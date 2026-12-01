@@ -65,7 +65,12 @@ async def test_api_report_related_reads_are_batched(database, size):
 async def test_read_queries_are_unlocked_and_mutations_can_lock(repository):
     session = CapturingSession()
     repo = repository(session)
-    for key in ["project", "sprint", "requirement"]:
+    keys = (
+        ["project"]
+        if repository is ResourceBindingRepository
+        else ["project", "sprint", "requirement"]
+    )
+    for key in keys:
         await getattr(repo, f"get_{key}")("id")
         assert "FOR UPDATE" not in session.statements[-1]
         await getattr(repo, f"get_{key}_for_update")("id")
@@ -622,7 +627,12 @@ async def test_export_manifest_bounds_bodies_and_defers_late_batch_failures(data
     assert len(json.dumps(manifest)) < 160_000
     sizes.clear()
     result = await exporter.push_suite(
-        "u", scope, ImportFunctionCasesToZentaoRequest(productId=1), None, manifest, "fingerprint"
+        "u",
+        scope,
+        ImportFunctionCasesToZentaoRequest(productId=1, executionId=3, storyId=4),
+        None,
+        manifest,
+        "fingerprint",
     )
     assert sizes == [500, 500]  # No body reads after the first changed item stops the push.
     assert writes == identifiers[:501]

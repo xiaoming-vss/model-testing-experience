@@ -62,6 +62,9 @@ class BugZentaoFieldsService:
         row = await self.pushes.row(bug_id)
         if row is None or row.status != "succeeded" or not row.remote_bug_id:
             raise AppError(409, "只有已关联的禅道 Bug 可以修改影响版本和指派人", 409)
+        target = row.target_json or {}
+        if not target.get("execution") or not target.get("story"):
+            raise AppError(409, "该 Bug 的禅道目标缺少执行或需求，请重新导入或推送", 409)
         endpoint, token = await BugZentaoAttachmentService(self.pushes).connection(
             bug, row, user_id
         )

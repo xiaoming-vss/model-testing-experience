@@ -191,30 +191,25 @@ class FunctionCasePushFlow:
             != connection.token
         ):
             raise ErrForbidden()
-        for kind, local_id, remote in (
-            ("project", scope.project_id, "project"),
-            ("sprint", scope.sprint_id, "execution"),
-            ("requirement", scope.requirement_id, "story"),
-        ):
-            binding = await self.session.scalar(
-                select(ResourceBinding)
-                .where(
-                    ResourceBinding.local_resource_type == kind,
-                    ResourceBinding.local_resource_id == local_id,
-                    ResourceBinding.provider == "zentao",
-                    ResourceBinding.status == "active",
-                )
-                .order_by(ResourceBinding.id)
-                .limit(1)
-                .with_for_update()
-                .execution_options(populate_existing=True)
+        binding = await self.session.scalar(
+            select(ResourceBinding)
+            .where(
+                ResourceBinding.local_resource_type == "project",
+                ResourceBinding.local_resource_id == scope.project_id,
+                ResourceBinding.provider == "zentao",
+                ResourceBinding.status == "active",
             )
-            if (
-                binding is None
-                or binding.instance_key != instance_key(connection.base_url)
-                or str(binding.remote_resource_id) != str(scope.target[remote])
-            ):
-                raise AppError(409, "禅道资源绑定已变化，请重新预览", 409)
+            .order_by(ResourceBinding.id)
+            .limit(1)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if (
+            binding is None
+            or binding.instance_key != instance_key(connection.base_url)
+            or str(binding.remote_resource_id) != str(scope.target["project"])
+        ):
+            raise AppError(409, "禅道资源绑定已变化，请重新预览", 409)
         case = await self.session.scalar(
             select(FunctionTestCase)
             .where(FunctionTestCase.case_id == case_id)

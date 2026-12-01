@@ -5,7 +5,6 @@ from testing_agent.repositories.bug import BugRepository
 from testing_agent.repositories.zentao_bug_import import (
     assignable_member,
     duplicate_local_id,
-    find_binding,
 )
 from testing_agent.schemas.bug_zentao_import import (
     ZentaoBugImportItemRequest,
@@ -86,14 +85,7 @@ class BugImportPreparation:
                 else "远端描述没有有效内容"
             )
             pending.append({"field": "description", "reason": reason})
-        sprint = await self._sprint_for_execution(
-            project_id, access.base_url, int(snapshot["execution"])
-        )
-        if sprint is None:
-            pending.append({"field": "foundSprintId", "reason": "远端执行未绑定本地迭代，请选择"})
-        requirement = await self._requirement_for_story(
-            project_id, access.base_url, int(snapshot["story"])
-        )
+        pending.append({"field": "foundSprintId", "reason": "请选择本地发现迭代"})
         duplicate_local = await duplicate_local_id(
             self.repository,
             project_id,
@@ -112,10 +104,10 @@ class BugImportPreparation:
             "priority": priority,
             **(status_fields or {}),
             "duplicateBugId": duplicate_local,
-            "foundSprintId": sprint[0] if sprint else "",
-            "foundSprintName": sprint[1] if sprint else "",
-            "requirementId": requirement[0] if requirement else "",
-            "requirementName": requirement[1] if requirement else "",
+            "foundSprintId": "",
+            "foundSprintName": "",
+            "requirementId": "",
+            "requirementName": "",
         }
         return {
             "remote_bug_id": remote_bug_id,
@@ -266,44 +258,3 @@ class BugImportPreparation:
             ),
             pending=pending,
         )
-
-    async def _sprint_for_execution(
-        self, project_id: str, instance_url: str, execution_id: int
-    ) -> tuple[str, str] | None:
-        if not execution_id:
-            return None
-        binding = await find_binding(
-            self.repository.session,
-            "sprint",
-            "execution",
-            str(execution_id),
-            instance_key(instance_url),
-        )
-        if binding is None:
-            return None
-        sprint = await self.repository.get_sprint(binding.local_resource_id)
-        if sprint is None or sprint.project_id != project_id:
-            return None
-        return sprint.sprint_id, sprint.name
-
-    async def _requirement_for_story(
-        self, project_id: str, instance_url: str, story_id: int
-    ) -> tuple[str, str] | None:
-        if not story_id:
-            return None
-        binding = await find_binding(
-            self.repository.session,
-            "requirement",
-            "story",
-            str(story_id),
-            instance_key(instance_url),
-        )
-        if binding is None:
-            return None
-        requirement = await self.repository.get_requirement(binding.local_resource_id)
-        if requirement is None:
-            return None
-        sprint = await self.repository.get_sprint(requirement.sprint_id)
-        if sprint is None or sprint.project_id != project_id:
-            return None
-        return requirement.requirement_id, requirement.name

@@ -106,11 +106,10 @@
       "maxLinesPerFunction": 153
     },
     "src/features/base-services/components/ZentaoBindingPanel.tsx": {
-      "maxLinesPerFunction": 371,
-      "maxLines": 526
+      "maxLinesPerFunction": 242
     },
     "src/features/bugs/components/BugZentaoImportModal.tsx": {
-      "maxLinesPerFunction": 257
+      "maxLinesPerFunction": 243
     },
     "src/features/bugs/components/BugZentaoPullModal.tsx": {
       "maxLinesPerFunction": 206
@@ -167,8 +166,8 @@
       "maxLines": 389
     },
     "src/features/projects/pages/ProjectsPage.tsx": {
-      "maxLinesPerFunction": 493,
-      "maxLines": 581
+      "maxLinesPerFunction": 444,
+      "maxLines": 523
     },
     "src/features/requirements/components/RequirementDrawer.tsx": {
       "maxLinesPerFunction": 222

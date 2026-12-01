@@ -92,25 +92,20 @@ async def prepared(tmp_path):
         session.add(
             ServiceAuthorization(service_id="service", user_id="actor", connection_id="connection")
         )
-        for kind, local, remote, identifier in [
-            ("project", "project", "project", 11),
-            ("sprint", "sprint", "execution", 22),
-            ("requirement", "requirement", "story", 33),
-        ]:
-            session.add(
-                ResourceBinding(
-                    binding_id=kind,
-                    user_id="actor",
-                    provider="zentao",
-                    connection_id="connection",
-                    local_resource_type=kind,
-                    local_resource_id=local,
-                    remote_resource_type=remote,
-                    remote_resource_id=str(identifier),
-                    instance_url="https://zentao.test",
-                    instance_key=instance_key("https://zentao.test"),
-                )
+        session.add(
+            ResourceBinding(
+                binding_id="project",
+                user_id="actor",
+                provider="zentao",
+                connection_id="connection",
+                local_resource_type="project",
+                local_resource_id="project",
+                remote_resource_type="project",
+                remote_resource_id="11",
+                instance_url="https://zentao.test",
+                instance_key=instance_key("https://zentao.test"),
             )
+        )
         await session.commit()
     scope = CasePushScope(
         "project",

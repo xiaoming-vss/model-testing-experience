@@ -39,7 +39,7 @@ def integration(api, setup):
 
 
 def submit(api, state, **extra):
-    body = {"requestId": uuid4().hex, **extra}
+    body = {"requestId": uuid4().hex, "executionId": 20, "storyId": 30, **extra}
     response = api.post(state["createUrl"], headers=state["owner"], json=body)
     assert response.status_code == 202, response.text
     return response.json()["data"], body

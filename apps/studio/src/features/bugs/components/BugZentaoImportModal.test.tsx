@@ -19,7 +19,7 @@ const candidates: ZentaoBugCandidate[] = [
 function preview(overrides: Partial<ZentaoBugImportPreview> = {}): ZentaoBugImportPreview {
   return {
     remoteBugId: 50, state: 'ready', title: '登录失败',
-    snapshot: {}, converted: { severity: 'fatal', priority: 'medium', status: 'active', foundSprintId: 'sprint-1', requirementId: '' },
+    snapshot: {}, converted: { severity: 'fatal', priority: 'medium', status: 'active' },
     description: { hasImages: false, hasContent: true },
     pending: [{ field: 'assigneeUserId', reason: '请选择平台责任人（Q05：不按账号自动映射）' }],
     errorMessage: '', ...overrides,
@@ -71,16 +71,19 @@ it('requires assignee and sprint before importing and reports per-item results',
   await userEvent.click(within(row).getByRole('checkbox'))
   await userEvent.click(screen.getByRole('button', { name: '下一步' }))
   expect(await screen.findByText('批量设置')).toBeInTheDocument()
-  // 未选择责任人/迭代时导入按钮保持禁用（Q05/Q06），按钮旁提示未分配责任人。
+  // 未选择责任人/迭代时导入按钮保持禁用（Q05/Q06），按钮旁提示未分配责任人和未选择迭代。
   expect(screen.getByRole('button', { name: /导入/ })).toBeDisabled()
-  expect(await screen.findByText('未分配责任人')).toBeInTheDocument()
+  expect(await screen.findByText(/未分配责任人/)).toBeInTheDocument()
+  expect(screen.getByText(/未选择发现迭代/)).toBeInTheDocument()
   // 预览 pending 不再展示：责任人提示随选择更新，含图说明放到导入结果里（R41）。
   expect(screen.queryByText(/请选择平台责任人/)).not.toBeInTheDocument()
-  // 发现迭代由绑定解析预填；责任人必须人工选择。
-  expect(screen.getByTitle('迭代一')).toBeInTheDocument()
+  // 发现迭代不再由绑定自动解析，需要人工选择；责任人必须人工选择。
+  expect(screen.queryByText('迭代一')).not.toBeInTheDocument()
   await userEvent.click(screen.getByLabelText('责任人-50'))
   await userEvent.click(await screen.findByText('开发甲'))
-  await waitFor(() => expect(screen.queryByText('未分配责任人')).not.toBeInTheDocument())
+  await userEvent.click(screen.getByLabelText('发现迭代-50'))
+  await userEvent.click(await screen.findByText('迭代一', { selector: '.ant-select-item-option-content' }))
+  await waitFor(() => expect(screen.queryByText(/未分配责任人/)).not.toBeInTheDocument())
   await userEvent.click(screen.getByRole('button', { name: /导入/ }))
   await waitFor(() => expect(importSpy).toHaveBeenCalledWith('p1', {
     requestId: expect.any(String),

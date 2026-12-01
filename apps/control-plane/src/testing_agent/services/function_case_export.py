@@ -19,9 +19,7 @@ from testing_agent.core.errors import (
 from testing_agent.domain.function_case_export import FunctionCaseExportReference
 from testing_agent.domain.integration_execution import digest
 from testing_agent.models.project import Project
-from testing_agent.models.requirement import Requirement
 from testing_agent.models.resource_binding import ResourceBinding
-from testing_agent.models.sprint import Sprint
 from testing_agent.repositories.function_test_case import FunctionTestCaseRepository
 from testing_agent.schemas.function_test_case import (
     CasePushReconcileRequest,
@@ -137,12 +135,11 @@ class FunctionCaseExporter:
             raise dynamic_error(ErrFunctionTestCaseImportInvalid, "测试集下没有可导入用例")
         target = await self.resolve_zentao_import_target(
             user_id,
-            requirement,
-            sprint,
             project,
+            request.execution_id,
+            request.story_id,
             request.product_id,
             request.module_id,
-            request.connection_id,
         )
         scope = self.scope(
             suite_id, requirement.requirement_id, sprint.sprint_id, project.project_id, target
@@ -300,55 +297,25 @@ class FunctionCaseExporter:
     async def resolve_zentao_import_target(
         self,
         user_id: str,
-        requirement: Requirement,
-        sprint: Sprint,
         project: Project,
+        remote_execution_id: int,
+        remote_story_id: int,
         product_id: int,
         module_id: int,
-        connection_id: str = "",
     ) -> ZentaoFunctionCaseImportTarget:
-
         project_binding = await self.get_required_binding(
             "project",
             project.project_id,
             "请先绑定所属项目",
         )
-        sprint_binding = await self.get_required_binding(
-            "sprint",
-            sprint.sprint_id,
-            "请先绑定所属迭代",
-        )
-        requirement_binding = await self.get_required_binding(
-            "requirement",
-            requirement.requirement_id,
-            "请先绑定所属需求",
-        )
-        self.validate_zentao_binding(project_binding, "project")
-        self.validate_zentao_binding(sprint_binding, "execution")
-        self.validate_zentao_binding(requirement_binding, "story")
         if (
-            project_binding.instance_key != sprint_binding.instance_key
-            or project_binding.instance_key != requirement_binding.instance_key
+            project_binding.provider != "zentao"
+            or project_binding.remote_resource_type != "project"
         ):
-            raise dynamic_error(
-                ErrResourceBindingInvalid,
-                "项目、迭代和需求必须绑定到同一禅道实例",
-            )
-        if sprint_binding.remote_parent_id != project_binding.remote_resource_id:
-            raise ErrResourceBindingInvalid()
-        if (
-            requirement_binding.remote_parent_id
-            and requirement_binding.remote_parent_id != sprint_binding.remote_resource_id
-        ):
-            raise dynamic_error(
-                ErrResourceBindingInvalid,
-                "需求绑定的禅道需求不属于所属迭代绑定的禅道执行",
-            )
+            raise dynamic_error(ErrResourceBindingInvalid, "项目绑定不是有效的禅道绑定")
 
         try:
             remote_project_id = parse_zentao_remote_id(project_binding.remote_resource_id)
-            remote_execution_id = parse_zentao_remote_id(sprint_binding.remote_resource_id)
-            remote_story_id = parse_zentao_remote_id(requirement_binding.remote_resource_id)
         except ValueError as exc:
             raise dynamic_error(ErrResourceBindingInvalid, str(exc)) from exc
 
@@ -357,7 +324,11 @@ class FunctionCaseExporter:
         access = self.zentao_access or ZentaoMcpAccess(self.integration_connection_service)
         connection = await access.resolve(user_id, project.project_id, project_binding.instance_url)
         await self.zentao_resource_client.validate_target(
-            connection, remote_project_id, remote_execution_id, remote_story_id, product_id
+            connection,
+            remote_project_id,
+            remote_execution_id,
+            remote_story_id,
+            product_id,
         )
         return ZentaoFunctionCaseImportTarget(
             connection=connection,
@@ -416,16 +387,6 @@ class FunctionCaseExporter:
             raise dynamic_error(ErrResourceBindingNotFound, message)
         return binding
 
-    @staticmethod
-    def validate_zentao_binding(binding: ResourceBinding, remote_resource_type: str) -> None:
-        aliases = {
-            "execution": {"execution", "sprint"},
-            "story": {"story", "requirement"},
-        }
-        allowed_types = aliases.get(remote_resource_type, {remote_resource_type})
-        if binding.provider != "zentao" or binding.remote_resource_type not in allowed_types:
-            raise dynamic_error(ErrResourceBindingInvalid, "资源绑定不是有效的禅道绑定")
-
     async def reconcile_operation(
         self,
         actor: str,
@@ -442,6 +403,8 @@ class FunctionCaseExporter:
             raise ErrNotFound()
         request = ImportFunctionCasesToZentaoRequest(
             productId=operation.target_json["productID"],
+            executionId=operation.target_json["execution"],
+            storyId=operation.target_json["story"],
             module_id=operation.payload_json["module"],
             case_ids=[operation.case_id],
         )

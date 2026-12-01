@@ -13,12 +13,7 @@ from testing_agent.services.function_test_case import FunctionTestCaseService
 class FakeFunctionCaseRepository:
     session = AuthorizationDatabase()
 
-    def __init__(
-        self,
-        *,
-        include_requirement_binding: bool = True,
-        legacy_remote_types: bool = False,
-    ):
+    def __init__(self, *, include_project_binding: bool = True):
         self.suite = SimpleNamespace(suite_id="suite-1", requirement_id="req-1")
         self.requirement = SimpleNamespace(requirement_id="req-1", sprint_id="sprint-1")
         self.sprint = SimpleNamespace(sprint_id="sprint-1", project_id="project-1")
@@ -45,8 +40,9 @@ class FakeFunctionCaseRepository:
                 content_json=None,
             ),
         }
-        self.bindings = {
-            ("project", "project-1"): SimpleNamespace(
+        self.bindings = {}
+        if include_project_binding:
+            self.bindings[("project", "project-1")] = SimpleNamespace(
                 provider="zentao",
                 instance_key="zentao-local",
                 instance_url="http://zentao.local",
@@ -54,26 +50,6 @@ class FakeFunctionCaseRepository:
                 remote_resource_type="project",
                 remote_resource_id="11",
                 remote_parent_id="",
-            ),
-            ("sprint", "sprint-1"): SimpleNamespace(
-                provider="zentao",
-                instance_key="zentao-local",
-                instance_url="http://zentao.local",
-                connection_id="conn-1",
-                remote_resource_type="sprint" if legacy_remote_types else "execution",
-                remote_resource_id="22",
-                remote_parent_id="11",
-            ),
-        }
-        if include_requirement_binding:
-            self.bindings[("requirement", "req-1")] = SimpleNamespace(
-                provider="zentao",
-                instance_key="zentao-local",
-                instance_url="http://zentao.local",
-                connection_id="conn-1",
-                remote_resource_type="requirement" if legacy_remote_types else "story",
-                remote_resource_id="33",
-                remote_parent_id="22",
             )
 
     async def get_suite(self, suite_id):
@@ -160,7 +136,7 @@ async def test_function_case_import_to_zentao_imports_all_cases():
     result = await service.import_to_zentao(
         "user-1",
         "suite-1",
-        {"productId": 9, "moduleId": 8},
+        {"productId": 9, "executionId": 22, "storyId": 33, "moduleId": 8},
     )
 
     assert result["suiteId"] == "suite-1"
@@ -204,7 +180,7 @@ async def test_function_case_import_to_zentao_imports_selected_cases():
     result = await service.import_to_zentao(
         "user-1",
         "suite-1",
-        {"productId": 9, "caseIds": ["case-2"]},
+        {"productId": 9, "executionId": 22, "storyId": 33, "caseIds": ["case-2"]},
     )
 
     assert result["importedCaseCount"] == 1
@@ -214,33 +190,20 @@ async def test_function_case_import_to_zentao_imports_selected_cases():
 
 
 @pytest.mark.asyncio
-async def test_function_case_import_to_zentao_accepts_legacy_binding_type_labels():
+async def test_function_case_import_to_zentao_rejects_missing_project_binding():
     service = FunctionCaseExporter(
-        FakeFunctionCaseRepository(legacy_remote_types=True),
-        FakeIntegrationConnectionService(),
-        FakeZentaoResourceClient(),
-    )
-
-    result = await service.import_to_zentao("user-1", "suite-1", {"productId": 9})
-
-    assert result["remoteProjectId"] == 11
-    assert result["remoteExecutionId"] == 22
-    assert result["importedCaseCount"] == 2
-
-
-@pytest.mark.asyncio
-async def test_function_case_import_to_zentao_rejects_missing_requirement_binding():
-    service = FunctionCaseExporter(
-        FakeFunctionCaseRepository(include_requirement_binding=False),
+        FakeFunctionCaseRepository(include_project_binding=False),
         FakeIntegrationConnectionService(),
         FakeZentaoResourceClient(),
     )
 
     with pytest.raises(type(ErrResourceBindingNotFound)) as exc_info:
-        await service.import_to_zentao("user-1", "suite-1", {"productId": 9})
+        await service.import_to_zentao(
+            "user-1", "suite-1", {"productId": 9, "executionId": 22, "storyId": 33}
+        )
 
     assert exc_info.value.code == ErrResourceBindingNotFound.code
-    assert exc_info.value.message == "请先绑定所属需求"
+    assert exc_info.value.message == "请先绑定所属项目"
 
 
 @pytest.mark.asyncio

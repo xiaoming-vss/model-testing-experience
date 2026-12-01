@@ -95,6 +95,8 @@ class Remote:
                 "instanceUrl": self.instance,
                 "apiBaseUrl": self.instance + "/api.php/v2",
             }
+        elif name == "get_executions_executionID":
+            data = {"execution": {"id": arguments["executionID"], "project": 10}}
         elif name == "get_projects_projectID_bugs":
             rows = [self._row(value) for value in self.details.values()]
             data = {"bugs": rows, "total": len(rows)}
@@ -273,7 +275,7 @@ def test_candidates_mark_linked_filter_and_paginate(api, setup):
 
     asyncio.run(seed_link())
     # 默认按当前迭代绑定的执行整套查询：只含 execution=20 的候选。
-    body = api.get(field["candidates"], headers=owner, params={"sprintId": field["sprint"]}).json()
+    body = api.get(field["candidates"], headers=owner, params={"executionId": 20}).json()
     assert body["code"] == 0, body
     data = body["data"]
     assert data["scope"] == "execution" and data["executionId"] == 20
@@ -288,39 +290,31 @@ def test_candidates_mark_linked_filter_and_paginate(api, setup):
     data = api.get(
         field["candidates"],
         headers=owner,
-        params={"sprintId": field["sprint"], "status": "resolved"},
+        params={"executionId": 20, "status": "resolved"},
     ).json()["data"]
     assert [item["remoteBugId"] for item in data["items"]] == [51]
 
     data = api.get(
         field["candidates"],
         headers=owner,
-        params={"sprintId": field["sprint"], "keyword": "缺陷 51"},
+        params={"executionId": 20, "keyword": "缺陷 51"},
     ).json()["data"]
     assert [item["remoteBugId"] for item in data["items"]] == [51]
 
     data = api.get(
         field["candidates"],
         headers=owner,
-        params={"sprintId": field["sprint"], "pageSize": 2, "page": 2},
+        params={"executionId": 20, "pageSize": 2, "page": 2},
     ).json()["data"]
     assert data["total"] == 7 and len(data["items"]) == 2
 
-    # 迭代未绑定执行：直接提示，不做项目范围回退（用户确认 2026-10-09）。
-    from support.function_case_library import make_sprint as make_sprint_helper
-
-    unbound = make_sprint_helper(api, owner, field["pid"], name="unbound")
-    response = api.get(field["candidates"], headers=owner, params={"sprintId": unbound})
-    assert response.status_code == 400
-    assert "未绑定禅道执行" in response.json()["message"]
-
-    # 未选择迭代时保持项目范围查询。
+    # 未选择执行时保持项目范围查询。
     data = api.get(field["candidates"], headers=owner).json()["data"]
     assert data["scope"] == "project" and data["executionId"] is None
     assert data["total"] == 8
 
 
-def test_preview_maps_bindings_and_reports_pending(api, setup):
+def test_preview_reports_manual_sprint_and_assignee(api, setup):
     field = setup
     owner = field["owner"]
     data = api.post(
@@ -333,15 +327,16 @@ def test_preview_maps_bindings_and_reports_pending(api, setup):
     assert ready["converted"]["severity"] == "fatal"
     assert ready["converted"]["priority"] == "medium"
     assert ready["converted"]["status"] == "active"
-    assert ready["converted"]["foundSprintId"] == field["sprint"]
-    assert ready["converted"]["requirementId"] == field["req"]
-    assert {"field": "assigneeUserId", "reason": ready["pending"][0]["reason"]} in ready["pending"]
+    assert ready["converted"]["foundSprintId"] == ""
+    assert ready["converted"]["requirementId"] == ""
+    assert [item["field"] for item in ready["pending"][:2]] == ["assigneeUserId", "foundSprintId"]
+    assert ready["pending"][1]["reason"] == "请选择本地发现迭代"
 
     manual = by_id[51]
     assert manual["state"] == "ready"
     # 优先级 2 现已无损映射为平台「高」，不再进入待映射清单。
     assert manual["converted"]["priority"] == "high"
-    assert [item["field"] for item in manual["pending"]] == ["assigneeUserId"]
+    assert [item["field"] for item in manual["pending"]] == ["assigneeUserId", "foundSprintId"]
     assert manual["converted"]["status"] == "resolved"
     assert manual["converted"]["resolvedBuild"] == "v2"
 

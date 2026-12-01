@@ -35,28 +35,6 @@ class UpdateResourceBindingRequest(StrictRequest):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
 
-class UpdateRequirementBindingRequest(StrictRequest):
-    remote_resource_id: str | None = None
-    """需求级 GitLab 仓库绑定更新:未传字段保持不变;基线分支不可清空。"""
-
-    connection_id: str = ""
-    mcp_service_id: str = Field(default="", max_length=64)
-    branch: str | None = Field(default=None)
-    baseline_branch: str | None = Field(default=None)
-
-    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
-
-
-class ZentaoBindingSummaryResponse(BaseModel):
-    binding_id: str
-    provider: Literal["zentao"]
-    remote_resource_id: str
-    remote_name_snapshot: str
-    status: Literal["active"]
-
-    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
-
-
 class ResourceBindingResponse(BaseModel):
     instance_url: str = ""
     binding_id: str = Field()

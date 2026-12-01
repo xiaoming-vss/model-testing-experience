@@ -84,8 +84,9 @@ class CasePushOptions(StrictRequest):
 
 
 class ImportFunctionCasesToZentaoRequest(CasePushOptions):
-    connection_id: str = Field(default="")
     product_id: int = Field(alias="productId", gt=0)
+    execution_id: int = Field(alias="executionId", gt=0)
+    story_id: int = Field(alias="storyId", gt=0)
     case_ids: list[str] = Field(default_factory=list, max_length=10000)
     module_id: int = Field(default=0, ge=0)
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)

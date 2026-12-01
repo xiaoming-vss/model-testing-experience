@@ -7,7 +7,6 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from pydantic.alias_generators import to_camel
 
 from testing_agent.core.enums import SprintStatus
-from testing_agent.schemas.resource_binding import ZentaoBindingSummaryResponse
 
 
 class CreateSprintRequest(BaseModel):
@@ -75,7 +74,7 @@ class SprintResponse(BaseModel):
 
 
 class SprintListItemResponse(SprintResponse):
-    zentao_binding: ZentaoBindingSummaryResponse | None = None
+    pass
 
 
 def require_aware_datetime(value: datetime) -> datetime:

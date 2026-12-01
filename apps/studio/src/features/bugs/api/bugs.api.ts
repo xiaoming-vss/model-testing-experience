@@ -33,7 +33,13 @@ export const bugsApi = {
     }),
   getBug: (bugId: string) => request<Bug>(`/v1/bugs/${bugId}`),
   getBugZentaoPush: (bugId: string) => request<BugZentaoPush>(`/v1/bugs/${bugId}/zentao-push`),
-  getBugZentaoPushOptions: (bugId: string) => request<BugZentaoPushOptions>(`/v1/bugs/${bugId}/zentao-push/options`),
+  getBugZentaoPushOptions: (bugId: string, target?: { executionId?: number; storyId?: number }) => {
+    const params = new URLSearchParams()
+    if (target?.executionId) params.set('executionId', String(target.executionId))
+    if (target?.storyId) params.set('storyId', String(target.storyId))
+    const query = params.size ? `?${params.toString()}` : ''
+    return request<BugZentaoPushOptions>(`/v1/bugs/${bugId}/zentao-push/options${query}`)
+  },
   submitBugZentaoSync: (bugId: string, body: Partial<BugZentaoPushPayload> & { requestId: string }) =>
     request<BugZentaoJob>(`/v1/bugs/${bugId}/zentao-sync-jobs`, {
       method: 'POST', body: JSON.stringify(body),
@@ -51,7 +57,7 @@ export const bugsApi = {
     }),
   listZentaoBugCandidates: (
     projectId: string,
-    params: { sprintId?: string; status?: string; keyword?: string; page?: number; pageSize?: number } = {},
+    params: { executionId?: number; status?: string; keyword?: string; page?: number; pageSize?: number } = {},
   ) =>
     request<ZentaoBugCandidateList>(
       `/v1/projects/${projectId}/zentao/bug-imports/candidates${buildQuery(params)}`,

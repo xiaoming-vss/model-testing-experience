@@ -2,8 +2,6 @@ export type ProjectRole = 'owner' | 'member' | 'viewer' | 'developer'
 export type ProjectAction = 'read' | 'write' | 'execute' | 'review' | 'manage' | 'project_read' | 'bug_read' | 'bug_handle'
 export type ProjectMember = { userId: string; name: string; role: ProjectRole }
 
-export type ZentaoBindingTargetType = 'project' | 'sprint' | 'requirement'
-
 export type ZentaoBinding = {
   mcpServiceId?: string
   instanceUrl?: string
@@ -30,7 +28,6 @@ export type Project = {
 }
 
 export type Sprint = {
-  zentaoBinding?: ZentaoBinding | null
   sprintId?: string
   projectId?: string
   name: string

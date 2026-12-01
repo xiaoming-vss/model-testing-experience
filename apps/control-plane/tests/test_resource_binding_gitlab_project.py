@@ -244,7 +244,7 @@ async def test_zentao_project_binding_can_be_reverified_by_owner():
 
 
 @pytest.mark.asyncio
-async def test_update_legacy_gitlab_requirement_binding_is_rejected():
+async def test_update_non_project_binding_is_rejected():
     repository = FakeRepository()
     repository.rows.append(
         _binding(
@@ -265,7 +265,7 @@ async def test_update_legacy_gitlab_requirement_binding_is_rejected():
             "user-1",
         )
 
-    assert "项目级 GitLab 群组绑定已移除" in exc_info.value.message
+    assert exc_info.value.http_code == 404
 
 
 @pytest.mark.asyncio

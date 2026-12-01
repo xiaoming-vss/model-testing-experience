@@ -40,7 +40,6 @@ it('缺陷未采集时仍可更新本地统计', async () => {
       ? { sprintId: 's1', projectId: 'p1', name: '当前迭代', status: 'completed' }
       : path.endsWith('/projects/p1')
         ? { projectId: 'p1', name: '项目', permissions: ['read', 'manage', 'execute', 'write'] }
-        : path.endsWith('/sprints/s1/bindings') ? { items: [{ provider: 'zentao', status: 'active', instanceUrl: 'http://zentao.local' }] }
           : path.includes('/daily-metrics/') ? (refreshed ? updatedSnapshot : snapshot)
           : path.includes('/daily-metrics?') ? { items: [refreshed ? updatedSnapshot : snapshot], total: 1 }
             : { items: [], total: 0 }

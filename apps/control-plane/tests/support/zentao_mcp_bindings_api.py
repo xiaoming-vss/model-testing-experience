@@ -42,7 +42,12 @@ class Remote:
                 values = range(1, 101) if page == 1 or self.mode == "repeat" else [101]
                 data = {
                     "projects": [
-                        {"id": str(i), "name": f"项目{i}", "deleted": "0"} for i in values
+                        {
+                            "id": str(i),
+                            "name": f"项目{i}",
+                            "deleted": "1" if self.mode == "deleted" and i == 101 else "0",
+                        }
+                        for i in values
                     ],
                     "pager": {"recTotal": 101},
                 }
@@ -109,14 +114,9 @@ def setup(api, monkeypatch):
     }
 
 
-def bind(api, s, kind, identifier):
-    path = {
-        "project": f"projects/{s['pid']}",
-        "sprint": f"sprints/{s['sprint']}",
-        "requirement": f"requirements/{s['req']}",
-    }[kind]
+def bind(api, s, identifier):
     return api.post(
-        f"/v1/{path}/bindings",
+        f"/v1/projects/{s['pid']}/bindings",
         headers=s["owner"],
         json={
             "provider": "zentao",
@@ -124,11 +124,6 @@ def bind(api, s, kind, identifier):
             "remoteNameSnapshot": "untrusted-name",
         },
     )
-
-
-def bind_parents(api, s):
-    assert bind(api, s, "project", 101).status_code == 200
-    assert bind(api, s, "sprint", 201).status_code == 200
 
 
 def add_mcp(api, s, token="second-token"):

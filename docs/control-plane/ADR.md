@@ -53,3 +53,4 @@
 - [0040 首阶段按页面盘点 UI 元素](adr/0040-ui-element-state-inventory.md)
 - [0041 首阶段源码盘点优先，DOM 只做核验与补采](adr/0041-source-first-ui-surface-verification.md)
 - [0042 API 用例支持 multipart 文件上传](adr/0042-api-case-file-upload.md)
+- [0043 禅道只保留项目绑定，执行与需求按需选择](adr/0043-zentao-project-only-binding-with-on-demand-execution-story.md)

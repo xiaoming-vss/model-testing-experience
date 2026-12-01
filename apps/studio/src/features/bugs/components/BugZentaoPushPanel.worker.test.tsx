@@ -4,6 +4,8 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { message } from '@/shared/utils/feedback'
 import * as auth from '@/features/auth/api/auth.api'
+import { api } from '@/services/api'
+import { zentaoMcpApi } from '@/features/base-services/api/zentaoMcp.api'
 import { saveFollowUp } from '../utils/zentaoFollowUp'
 import { bugsApi } from '../api/bugs.api'
 import type { BugZentaoJob, BugZentaoPush } from '../types'
@@ -22,9 +24,14 @@ const queued: BugZentaoJob = {
   jobId: 'j1', jobStatus: 'queued', taskType: 'zentao_bug_sync', protocolVersion: 1,
   result: { steps: {} },
 }
+const list = <T,>(items: T[]) => Object.assign([...items], { items: [...items], total: items.length })
 beforeEach(() => {
   sessionStorage.clear()
   vi.spyOn(auth, 'getAuthenticatedUserId').mockReturnValue('current-owner')
+  vi.spyOn(api, 'getProjectBindings').mockResolvedValue(list([{ provider: 'zentao', bindingId: 'b1', status: 'active', remoteResourceId: '10', mcpServiceId: 'mcp1' }]) as never)
+  vi.spyOn(zentaoMcpApi, 'resources').mockImplementation(async (_projectId, kind) => list(kind === 'executions'
+    ? [{ id: '20', name: '迭代一' }]
+    : [{ id: '30', name: '需求一' }]) as never)
   vi.spyOn(bugsApi, 'getBugZentaoPushOptions').mockResolvedValue({
     target: ready.target, builds: [{ id: 'trunk', name: '主干' }],
     users: [{ account: 'dev', name: '开发甲' }],
@@ -52,7 +59,7 @@ afterEach(() => {
 function mount(canWrite = true) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   clients.push(client)
-  render(<QueryClientProvider client={client}><BugZentaoPushPanel bugId="b1" canWrite={canWrite} /></QueryClientProvider>)
+  render(<QueryClientProvider client={client}><BugZentaoPushPanel bugId="b1" projectId="project" canWrite={canWrite} /></QueryClientProvider>)
   return client
 }
 
@@ -81,7 +88,8 @@ it('accepts a job without reporting remote success or using the old write endpoi
   await userEvent.click(screen.getByRole('button', { name: '确认推送' }))
   expect(await screen.findByText('禅道同步：已提交，等待执行')).toBeInTheDocument()
   expect(submit).toHaveBeenCalledExactlyOnceWith('b1', {
-    requestId: expect.any(String), openedBuild: ['trunk'], assignedTo: '', expectedTarget: ready.target,
+    requestId: expect.any(String), openedBuild: ['trunk'], assignedTo: '',
+    executionId: 20, storyId: 30, expectedTarget: ready.target,
   })
   expect(message.info).toHaveBeenCalledWith('已提交，执行结果将自动更新')
   expect(message.success).not.toHaveBeenCalled()

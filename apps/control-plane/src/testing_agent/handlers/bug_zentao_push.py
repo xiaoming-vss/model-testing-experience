@@ -1,4 +1,4 @@
-from fastapi import Depends
+from fastapi import Depends, Query
 
 from testing_agent.api.deps import (
     get_bug_service,
@@ -34,10 +34,12 @@ async def get_bug_zentao_push(
 
 async def get_bug_zentao_push_options(
     bug_id: str,
+    execution_id: int = Query(0, ge=0, alias="executionId"),
+    story_id: int = Query(0, ge=0, alias="storyId"),
     user_id: str = Depends(get_current_user_id),
     pushes: BugZentaoPushService = Depends(service),
 ):
-    return success_payload(await pushes.options(user_id, bug_id))
+    return success_payload(await pushes.options(user_id, bug_id, execution_id, story_id))
 
 
 async def reconcile_bug_zentao_push(

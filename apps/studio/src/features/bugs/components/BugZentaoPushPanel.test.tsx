@@ -2,6 +2,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { api } from '@/services/api'
+import { zentaoMcpApi } from '@/features/base-services/api/zentaoMcp.api'
 import { bugsApi } from '../api/bugs.api'
 import type { BugAttachment, BugZentaoJob, BugZentaoPush, BugZentaoPushOptions } from '../types'
 import { BugZentaoPushPanel } from './BugZentaoPushPanel'
@@ -20,9 +22,16 @@ const choices: BugZentaoPushOptions = {
   builds: [{ id: 'trunk', name: '主干 trunk' }, { id: '60', name: 'v1.0' }, { id: '61', name: 'v1.1' }],
   users: [{ account: 'dev', name: '开发甲' }],
 }
-beforeEach(() => { vi.spyOn(bugsApi, 'getBugZentaoPushOptions').mockResolvedValue({ ...choices,
-  current: { remoteBugId: 50, openedBuild: ['trunk'], assignedTo: '' },
-}) })
+const list = <T,>(items: T[]) => Object.assign([...items], { items: [...items], total: items.length })
+beforeEach(() => {
+  vi.spyOn(api, 'getProjectBindings').mockResolvedValue(list([{ provider: 'zentao', bindingId: 'b1', status: 'active', remoteResourceId: '10', mcpServiceId: 'mcp1' }]) as never)
+  vi.spyOn(zentaoMcpApi, 'resources').mockImplementation(async (_projectId, kind) => list(kind === 'executions'
+    ? [{ id: '20', name: '迭代一' }]
+    : [{ id: '30', name: '需求一' }]) as never)
+  vi.spyOn(bugsApi, 'getBugZentaoPushOptions').mockResolvedValue({ ...choices,
+    current: { remoteBugId: 50, openedBuild: ['trunk'], assignedTo: '' },
+  })
+})
 function submitted(result: BugZentaoPush, taskType: BugZentaoJob['taskType'] = 'zentao_bug_sync'): BugZentaoJob {
   const unknown = [result.status, result.attachmentStatus, result.descriptionStatus, result.fieldUpdateStatus].includes('unknown')
   const failed = [result.attachmentStatus, result.descriptionStatus, result.fieldUpdateStatus].includes('failed')
@@ -38,11 +47,11 @@ function submitted(result: BugZentaoPush, taskType: BugZentaoJob['taskType'] = '
 function mount(canWrite = true, attachments?: BugAttachment[]) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   clients.push(client)
-  render(<QueryClientProvider client={client}><BugZentaoPushPanel bugId="b1" canWrite={canWrite} attachments={attachments} /></QueryClientProvider>)
+  render(<QueryClientProvider client={client}><BugZentaoPushPanel bugId="b1" projectId="project" canWrite={canWrite} attachments={attachments} /></QueryClientProvider>)
   return client
 }
 
-it('shows bound targets and requires a manual confirmation before creating remotely', async () => {
+it('shows the target and requires a manual confirmation before creating remotely', async () => {
   vi.spyOn(bugsApi, 'getBugZentaoPush').mockResolvedValue(ready)
   const push = vi.spyOn(bugsApi, 'submitBugZentaoSync').mockImplementation(async () => {
     const result = { ...ready, status: 'succeeded' as const, ready: true, remoteBugId: 50 }
@@ -53,13 +62,16 @@ it('shows bound targets and requires a manual confirmation before creating remot
   await waitFor(() => expect(screen.getByRole('button', { name: '推送到禅道' })).toBeEnabled())
   expect(push).not.toHaveBeenCalled()
   await userEvent.click(screen.getByRole('button', { name: '推送到禅道' }))
-  expect(await screen.findByText('迭代一 (#20)')).toBeInTheDocument()
+  expect(await screen.findByText('项目一 (#10)')).toBeInTheDocument()
+  expect(await screen.findByText('迭代一 (20)')).toBeInTheDocument()
+  expect(await screen.findByText('需求一 (30)')).toBeInTheDocument()
   expect(screen.getByText('主干 trunk')).toBeInTheDocument()
   expect(push).not.toHaveBeenCalled()
   await userEvent.click(screen.getByRole('button', { name: '确认推送' }))
   expect(await screen.findByText('已推送 · 禅道 Bug #50')).toBeInTheDocument()
   expect(push).toHaveBeenCalledExactlyOnceWith('b1', {
-    openedBuild: ['trunk'], assignedTo: '', expectedTarget: choices.target, requestId: expect.any(String),
+    openedBuild: ['trunk'], assignedTo: '', executionId: 20, storyId: 30,
+    expectedTarget: choices.target, requestId: expect.any(String),
   })
   expect(screen.getByRole('button', { name: '推送到禅道' })).toBeEnabled()
 })
@@ -196,7 +208,8 @@ it('loads choices only on opening and submits multiple builds with the remote ac
   await userEvent.click(await screen.findByText('开发甲 (dev)'))
   await userEvent.click(screen.getByRole('button', { name: '确认推送' }))
   await waitFor(() => expect(push).toHaveBeenCalledExactlyOnceWith('b1', {
-    openedBuild: ['60', '61'], assignedTo: 'dev', expectedTarget: choices.target, requestId: expect.any(String),
+    openedBuild: ['60', '61'], assignedTo: 'dev', executionId: 20, storyId: 30,
+    expectedTarget: choices.target, requestId: expect.any(String),
   }))
 })
 

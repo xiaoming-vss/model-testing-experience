@@ -64,9 +64,11 @@ def dispatch(api, state, suffix, *, headers=None, body=None):
     settings = enable(api)
     headers = headers or state["owner"]
     url = state["url"].removesuffix("/zentao-push")
-    admitted = api.post(
-        url + "/" + suffix, headers=headers, json={**(body or {}), "requestId": uuid4().hex}
-    )
+    payload = {**(body or {}), "requestId": uuid4().hex}
+    if suffix == "zentao-sync-jobs":
+        payload.setdefault("executionId", 20)
+        payload.setdefault("storyId", 30)
+    admitted = api.post(url + "/" + suffix, headers=headers, json=payload)
     if admitted.status_code != 202:
         return admitted
     job = admitted.json()["data"]["jobId"]

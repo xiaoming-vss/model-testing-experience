@@ -86,6 +86,10 @@ class BugImportWriter:
             "mcpServiceId": context.service_id,
             "instanceUrl": instance_url,
             "project": context.remote_project_id,
+            "execution": int(snapshot["execution"] or 0),
+            "story": int(snapshot["story"] or 0),
+            "executionName": "",
+            "storyName": "",
         }
         bug = Bug(
             bug_id=self.new_id(),

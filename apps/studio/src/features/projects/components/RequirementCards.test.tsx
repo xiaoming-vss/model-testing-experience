@@ -20,7 +20,7 @@ const requirement: RequirementListItem = {
 
 function mount(renderActions: () => ReactNode = () => null) {
   return render(<MemoryRouter initialEntries={['/']}>
-    <RequirementCards requirements={[requirement]} renderActions={renderActions} renderBinding={() => null} />
+    <RequirementCards requirements={[requirement]} renderActions={renderActions} />
     <LocationProbe />
   </MemoryRouter>)
 }

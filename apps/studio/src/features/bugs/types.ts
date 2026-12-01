@@ -206,6 +206,8 @@ export type BugZentaoPushOptions = {
 export type BugZentaoPushPayload = {
   openedBuild: string[]
   assignedTo: string
+  executionId?: number
+  storyId?: number
   expectedTarget: BugZentaoPushOptions['target']
 }
 

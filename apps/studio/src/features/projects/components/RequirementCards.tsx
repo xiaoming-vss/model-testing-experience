@@ -8,10 +8,9 @@ import { RequirementCodeSummary, RequirementCreatedTime } from './RequirementMet
 import { EntityCard } from '@/shared/components/EntityCard'
 import { entityCardGridClass } from '@/shared/utils/surfaceClasses'
 
-export function RequirementCards<T extends Requirement & { sprintName: string }>({ requirements, renderActions, renderBinding }: {
+export function RequirementCards<T extends Requirement & { sprintName: string }>({ requirements, renderActions }: {
   requirements: T[]
   renderActions: (requirement: T) => ReactNode
-  renderBinding?: (requirement: T) => ReactNode
 }) {
   const navigate = useNavigate()
   return <div className={`entity-card-grid requirements-card-grid ${entityCardGridClass}`} aria-label="需求列表">
@@ -20,7 +19,6 @@ export function RequirementCards<T extends Requirement & { sprintName: string }>
       const openRequirement = () => {
         if (id) navigate(`/requirements/${id}`)
       }
-      const bindingStatus = renderBinding?.(requirement)
       const hasDocument = hasRequirementDocument(requirement)
       const documentSummary = getRequirementDocumentSummary(requirement)
       return <EntityCard key={id} className="requirements-card max-[680.01px]:[&_.entity-card-foot]:flex-wrap" titleId={`requirement-title-${id}`}
@@ -32,11 +30,7 @@ export function RequirementCards<T extends Requirement & { sprintName: string }>
           },
           { label: '创建时间', value: <RequirementCreatedTime requirement={requirement} /> },
         ]}
-        footerNote={<>
-          {bindingStatus}
-          {bindingStatus ? <span className="requirements-binding-separator text-[var(--srf-text-muted)] opacity-[0.55]" aria-hidden="true">·</span> : null}
-          <RequirementCodeSummary requirement={requirement} variant="status" />
-        </>}
+        footerNote={<RequirementCodeSummary requirement={requirement} variant="status" />}
         footerNoteClassName="requirements-card-bindings flex min-w-0 flex-[1_1_auto] flex-wrap items-center gap-2.5 whitespace-normal text-[10.5px] leading-[18px] text-[var(--srf-text-secondary)] max-[680.01px]:flex-[1_1_100%]"
         actions={renderActions(requirement)}
         actionsClassName="requirements-card-actions flex flex-none items-center justify-end max-[680.01px]:ml-auto"

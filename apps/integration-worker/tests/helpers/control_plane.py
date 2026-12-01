@@ -140,27 +140,22 @@ def main():
                     service_id="service", user_id="actor", connection_id="connection"
                 )
             )
-            for kind, local, remote, number, parent in (
-                ("project", "project", "project", "10", ""),
-                ("sprint", "sprint", "execution", "20", "10"),
-                ("requirement", "requirement", "story", "30", "20"),
-            ):
-                session.add(
-                    ResourceBinding(
-                        binding_id="binding-" + kind,
-                        user_id="actor",
-                        provider="zentao",
-                        instance_url=INSTANCE,
-                        instance_key=instance_key(INSTANCE),
-                        connection_id="connection",
-                        local_resource_type=kind,
-                        local_resource_id=local,
-                        remote_resource_type=remote,
-                        remote_resource_id=number,
-                        remote_parent_id=parent,
-                        extra_json={"mcpServiceId": "service"},
-                    )
+            session.add(
+                ResourceBinding(
+                    binding_id="binding-project",
+                    user_id="actor",
+                    provider="zentao",
+                    instance_url=INSTANCE,
+                    instance_key=instance_key(INSTANCE),
+                    connection_id="connection",
+                    local_resource_type="project",
+                    local_resource_id="project",
+                    remote_resource_type="project",
+                    remote_resource_id="10",
+                    remote_parent_id="",
+                    extra_json={"mcpServiceId": "service"},
                 )
+            )
             session.add(
                 StoredFile(
                     file_id="image",

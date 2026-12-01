@@ -196,27 +196,22 @@ async def case():
         )
         await session.flush()
         session.add(ServiceAuthorization(service_id="svc", user_id="u", connection_id="connection"))
-        for kind, local, external, identifier, parent in (
-            ("project", "p", "project", "10", ""),
-            ("sprint", "s", "execution", "20", "10"),
-            ("requirement", "r", "story", "30", "20"),
-        ):
-            session.add(
-                ResourceBinding(
-                    binding_id=kind,
-                    user_id="u",
-                    provider="zentao",
-                    instance_url=INSTANCE,
-                    instance_key=instance_key(INSTANCE),
-                    connection_id="connection",
-                    local_resource_type=kind,
-                    local_resource_id=local,
-                    remote_resource_type=external,
-                    remote_resource_id=identifier,
-                    remote_parent_id=parent,
-                    extra_json={"mcpServiceId": "svc"},
-                )
+        session.add(
+            ResourceBinding(
+                binding_id="project",
+                user_id="u",
+                provider="zentao",
+                instance_url=INSTANCE,
+                instance_key=instance_key(INSTANCE),
+                connection_id="connection",
+                local_resource_type="project",
+                local_resource_id="p",
+                remote_resource_type="project",
+                remote_resource_id="10",
+                remote_parent_id="",
+                extra_json={"mcpServiceId": "svc"},
             )
+        )
         await session.commit()
 
     def coordinator(session, config=settings):
@@ -247,8 +242,8 @@ async def restore(case, *, queued=True, mapped=False):
     async with case["sessions"]() as session:
         if mapped:
             target = (
-                await case["coordinator"](session).pushes.local_context(
-                    await session.get(Bug, 1), "u"
+                await case["coordinator"](session).pushes.selected_context(
+                    await session.get(Bug, 1), "u", 20, 30
                 )
             )[2]
             session.add(
@@ -280,7 +275,10 @@ async def restore(case, *, queued=True, mapped=False):
         job_id = None
         if queued:
             summary = await case["coordinator"](session, case["source"]).submit(
-                "u", "b", IntegrationSyncRequest(request_id="original-request"), "zentao_bug_sync"
+                "u",
+                "b",
+                IntegrationSyncRequest(request_id="original-request", execution_id=20, story_id=30),
+                "zentao_bug_sync",
             )
             job_id = summary["jobId"]
             job = await session.scalar(
@@ -347,7 +345,10 @@ async def test_positive_proof_links_external_bug_cancels_old_task_and_allows_onl
             ),
         )
         response = await case["coordinator"](session, enabled).submit(
-            "u", "b", IntegrationSyncRequest(request_id="new-manual-request"), "zentao_bug_sync"
+            "u",
+            "b",
+            IntegrationSyncRequest(request_id="new-manual-request", execution_id=20, story_id=30),
+            "zentao_bug_sync",
         )
         assert response["jobId"] != job_id and response["jobStatus"] == "queued"
         coordinator = case["coordinator"](session, enabled)
@@ -490,7 +491,10 @@ async def test_release_requires_every_current_mapping_and_quarantined_scope_revi
         )
         with pytest.raises(AppError, match="继续保持隔离"):
             await case["coordinator"](session, enabled).submit(
-                "u", "b", IntegrationSyncRequest(request_id="must-not-replay"), "zentao_bug_sync"
+                "u",
+                "b",
+                IntegrationSyncRequest(request_id="must-not-replay", execution_id=20, story_id=30),
+                "zentao_bug_sync",
             )
         await session.rollback()
 

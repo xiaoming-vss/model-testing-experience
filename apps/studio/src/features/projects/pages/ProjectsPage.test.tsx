@@ -14,15 +14,14 @@ function mount(board: string, sprintId?: string, documentType = 'word') {
   useWorkbenchStore.setState({ activeProjectId: 'p1', projectModalOpen: false, editingProject: null })
   const paths: string[] = []
   const project = { projectId: 'p1', name: '项目', role: 'owner', permissions: ['read', 'write', 'manage'] }
-  const binding = { provider: 'zentao', bindingId: 'b1', status: 'active', remoteResourceId: '301', remoteNameSnapshot: '绑定对象' }
-  const sprints = [1, 2, 3].map(n => ({ sprintId: `s${n}`, projectId: 'p1', name: `迭代${n}`, status: 'planned', zentaoBinding: n === 1 ? binding : null }))
+  const sprints = [1, 2, 3].map(n => ({ sprintId: `s${n}`, projectId: 'p1', name: `迭代${n}`, status: 'planned' }))
   vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
     const path = String(input)
     paths.push(path)
     const url = new URL(path, 'http://localhost')
     const page = Number(url.searchParams.get('page') ?? 1)
     const sprintId = url.searchParams.get('sprintId') ?? url.pathname.match(/\/sprints\/(s\d)\//)?.[1] ?? 's1'
-    const requirements = Array.from({ length: page === 1 ? 8 : 1 }, (_, n) => ({ requirementId: `${sprintId}-r${page}-${n}`, sprintId, sprintName: `迭代${sprintId.slice(1)}`, name: `需求${page}-${n}`, createdAt: '2026-10-13T05:21:04Z', codeBindings: n === 0 ? [{ repository: 'team/service', branch: 'dev' }, { repository: 'team/web', branch: 'main' }] : [], documentType, documentFileId: n === 0 ? 'file-1' : undefined, documentFilename: n === 0 ? '需求说明.docx' : undefined, zentaoBinding: n === 0 ? binding : null }))
+    const requirements = Array.from({ length: page === 1 ? 8 : 1 }, (_, n) => ({ requirementId: `${sprintId}-r${page}-${n}`, sprintId, sprintName: `迭代${sprintId.slice(1)}`, name: `需求${page}-${n}`, createdAt: '2026-10-13T05:21:04Z', codeBindings: n === 0 ? [{ repository: 'team/service', branch: 'dev' }, { repository: 'team/web', branch: 'main' }] : [], documentType, documentFileId: n === 0 ? 'file-1' : undefined, documentFilename: n === 0 ? '需求说明.docx' : undefined }))
     const data = path === '/v1/projects' ? { items: [project], total: 1 }
       : path === '/v1/projects/p1' ? project
         : path.endsWith('/sprints') ? { items: sprints, total: 3 }
@@ -48,11 +47,9 @@ it.each(['sprints', 'requirements'])('进入 %s 列表不逐条查询绑定，�
     }),
   ).toEqual([])
   if (board === 'sprints') {
-    expect(screen.getByText('禅道 已绑定')).toBeInTheDocument()
-    expect(screen.getByText('绑定对象')).toBeInTheDocument()
     const pageHeader = screen.getByRole('heading', { name: '项目' }).closest('.sprint-board-page-header')!
     expect(pageHeader.closest('.sprint-board-shell')).toBeNull()
-  } else expect(screen.getAllByText('禅道 已绑定')).toHaveLength(1)
+  }
 })
 
 it('需求板按 URL 恢复迭代范围，切换后重置分页', async () => {

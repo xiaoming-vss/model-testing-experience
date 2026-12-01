@@ -699,13 +699,19 @@ def upgrade() -> None:
             comment="建立或维护绑定时的个人连接标识；调用时重新解析操作者本人授权",
         ),
         sa.Column(
-            "local_resource_type", sa.String(length=30), nullable=False, comment="本地资源类型：project/sprint/requirement"
+            "local_resource_type",
+            sa.String(length=30),
+            nullable=False,
+            comment="本地资源类型：当前仅 project；历史 sprint/requirement 行不再读取或创建",
         ),
         sa.Column(
             "local_resource_id", sa.String(length=64), nullable=False, comment="本地资源业务标识"
         ),
         sa.Column(
-            "remote_resource_type", sa.String(length=30), nullable=False, comment="外部资源类型：zentao 为 project/execution/story，gitlab 为 repository"
+            "remote_resource_type",
+            sa.String(length=30),
+            nullable=False,
+            comment="外部资源类型：当前 project；历史 execution/story 与 gitlab repository 行保留原始语义",
         ),
         sa.Column(
             "remote_resource_id", sa.String(length=120), nullable=False, comment="外部资源标识"

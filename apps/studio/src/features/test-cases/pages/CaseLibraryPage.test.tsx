@@ -13,6 +13,16 @@ import { CaseLibraryPage } from './CaseLibraryPage'
 const testScope = vi.hoisted(() => ({ sprintId: 'sprint-1', requirementId: undefined as string | undefined }))
 
 vi.mock('@/shared/utils/feedback', () => ({ message: { success: vi.fn(), error: vi.fn() } }))
+vi.mock('@/features/base-services/api/useZentaoProjectTarget', () => ({
+  useZentaoProjectTarget: () => ({
+    binding: { provider: 'zentao', bindingId: 'b1', status: 'active', remoteResourceId: '10', mcpServiceId: 'mcp1' },
+    bindingsQuery: { isLoading: false },
+    executionsQuery: { isLoading: false },
+    storiesQuery: { isLoading: false },
+    executionOptions: [{ label: '迭代一 (20)', value: '20' }],
+    storyOptions: [{ label: '需求一 (30)', value: '30' }],
+  }),
+}))
 vi.mock('@/domain/projects/hooks/useSprintRequirementScope', () => ({
   useSprintRequirementScope: () => ({
     currentRequirementSelection: null,
@@ -475,10 +485,14 @@ it('用例推送使用项目 MCP，部分失败保留详情并阻止未知结果
   await selectSuite(container)
   await userEvent.click(button('导入'))
   await userEvent.click(await screen.findByText('导入禅道'))
+  await userEvent.click(screen.getByLabelText('禅道执行'))
+  await userEvent.click(await screen.findByText('迭代一 (20)', { selector: '.ant-select-item-option-content' }))
+  await userEvent.click(screen.getByLabelText('禅道需求'))
+  await userEvent.click(await screen.findByText('需求一 (30)', { selector: '.ant-select-item-option-content' }))
   await userEvent.click(button('预览并核对'))
   await screen.findByText('待推送用例')
   await userEvent.click(button('确认推送'))
-  await waitFor(() => expect(push).toHaveBeenCalledWith('suite-1', expect.objectContaining({ productId: 1, moduleId: 0, caseIds: undefined, choices: { 'case-1': 0 }, requestId: expect.any(String) })))
+  await waitFor(() => expect(push).toHaveBeenCalledWith('suite-1', expect.objectContaining({ productId: 1, moduleId: 0, executionId: 20, storyId: 30, caseIds: undefined, choices: { 'case-1': 0 }, requestId: expect.any(String) })))
   expect(await screen.findByText('推送未全部完成')).toBeInTheDocument()
   expect(screen.getByText(/请先在禅道核对/)).toBeInTheDocument()
   expect(button('用原请求查询／重试')).toBeDisabled()

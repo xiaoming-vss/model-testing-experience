@@ -115,10 +115,10 @@ async def _blockers(session, obj):
     elif isinstance(obj, m.ApiCollection):
         checks.append((m.ApiCase, m.ApiCase.collection_id == obj.collection_id, "测试用例"))
 
-    for model, kind, key in (
-        (m.Project, "project", "project_id"),
-        (m.Sprint, "sprint", "sprint_id"),
-        (m.Requirement, "requirement", "requirement_id"),
+    for model, key in (
+        (m.Project, "project_id"),
+        (m.Sprint, "sprint_id"),
+        (m.Requirement, "requirement_id"),
     ):
         if isinstance(obj, model):
             value = getattr(obj, key)
@@ -132,14 +132,15 @@ async def _blockers(session, obj):
                         "AI 任务",
                     )
                 )
-            checks.append(
-                (
-                    m.ResourceBinding,
-                    (m.ResourceBinding.local_resource_type == kind)
-                    & (m.ResourceBinding.local_resource_id == value),
-                    "资源绑定",
+            if isinstance(obj, m.Project):
+                checks.append(
+                    (
+                        m.ResourceBinding,
+                        (m.ResourceBinding.local_resource_type == "project")
+                        & (m.ResourceBinding.local_resource_id == value),
+                        "资源绑定",
+                    )
                 )
-            )
     blockers = []
     for child_model, condition, label in checks:
         ids = list(

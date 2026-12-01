@@ -55,6 +55,8 @@ class BugZentaoPushRequest(BaseModel):
         Field(default_factory=lambda: ["trunk"], min_length=1, max_length=50)
     )
     assigned_to: str = Field(default="", strict=True, max_length=100, pattern=r"^[^\s\x00-\x1f]*$")
+    execution_id: int | None = Field(default=None, gt=0, le=2_147_483_647)
+    story_id: int | None = Field(default=None, gt=0, le=2_147_483_647)
     expected_target: BugZentaoPushTarget | None = None
 
     @field_validator("opened_build")

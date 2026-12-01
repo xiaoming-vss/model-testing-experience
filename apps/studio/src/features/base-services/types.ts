@@ -69,12 +69,11 @@ export type ZentaoRemoteOption = {
   [key: string]: unknown
 }
 
-export type { ZentaoBinding, ZentaoBindingTargetType } from '@/domain/projects/types'
+export type { ZentaoBinding } from '@/domain/projects/types'
 
 export type CreateZentaoBindingPayload = {
   mcpServiceId?: string
   provider: 'zentao'
-  connectionId?: string
   remoteResourceId: string
 }
 

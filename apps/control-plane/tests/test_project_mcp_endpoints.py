@@ -223,7 +223,7 @@ def test_first_successful_authorization_persists_the_actual_instance(api, remote
 
 
 def test_owner_confirmed_target_switch_clears_only_this_projects_zentao_bindings(api, remote):
-    from support.function_case_library import make_requirement, make_sprint
+    from support.function_case_library import make_sprint
 
     from testing_agent.models.resource_binding import ResourceBinding
     from testing_agent.models.shared_service import SharedService
@@ -244,15 +244,12 @@ def test_owner_confirmed_target_switch_clears_only_this_projects_zentao_bindings
     authorize(api, owner, service, "owner-old")
     authorize(api, member, service, "member-old")
     sprint = make_sprint(api, owner, pid)
-    requirement = make_requirement(api, owner, sprint)
     other_sprint = make_sprint(api, owner, other_pid)
 
     async def seed():
         async with api.app.state.test_sessions() as session:
             for identifier, provider, local_id, target in (
                 ("switch-old", "zentao", pid, "https://zentao-a.test/subpath"),
-                ("switch-sprint", "zentao", sprint, "https://zentao-a.test/subpath"),
-                ("switch-req", "zentao", requirement, "https://zentao-a.test/subpath"),
                 ("switch-gitlab", "gitlab", pid, "https://gitlab.test"),
                 ("switch-other", "zentao", other_pid, "https://zentao-a.test/subpath"),
             ):
@@ -264,10 +261,7 @@ def test_owner_confirmed_target_switch_clears_only_this_projects_zentao_bindings
                         instance_url=target,
                         instance_key=instance_key(target),
                         connection_id="historical",
-                        local_resource_type={
-                            "switch-sprint": "sprint",
-                            "switch-req": "requirement",
-                        }.get(identifier, "project"),
+                        local_resource_type="project",
                         local_resource_id=local_id,
                         remote_resource_type="project",
                         remote_resource_id="10",

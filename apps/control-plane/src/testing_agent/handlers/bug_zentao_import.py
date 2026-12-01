@@ -26,7 +26,7 @@ def service(
 
 async def list_zentao_bug_candidates(
     project_id: str,
-    sprint_id: str = Query(default="", alias="sprintId", max_length=64),
+    execution_id: int = Query(default=0, ge=0, alias="executionId"),
     status: str = Query(default="", max_length=100),
     keyword: str = Query(default="", max_length=200),
     page: int = Query(default=1, ge=1),
@@ -37,7 +37,7 @@ async def list_zentao_bug_candidates(
     data = await imports.candidates(
         user_id,
         project_id,
-        sprint_id=sprint_id,
+        execution_id=execution_id,
         status=status,
         keyword=keyword,
         page=page,

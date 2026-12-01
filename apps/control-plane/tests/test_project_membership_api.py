@@ -435,12 +435,9 @@ def test_zentao_bindings_keep_instance_identity_without_sharing_credentials(api,
     monkeypatch.setattr("testing_agent.services.shared_service.discover_instance", identity)
     monkeypatch.setattr("testing_agent.services.zentao_mcp.discover_instance", identity)
     monkeypatch.setattr(ZentaoMcpResources, "get_project", remote_project)
-    monkeypatch.setattr(ZentaoMcpResources, "list_all_project_executions", executions)
     _, owner = account(api, "owner")
     _, member = account(api, "member")
     pid = project(api, owner)
-    rid = requirement(api, owner, pid)
-    sid = api.get(f"/v1/requirements/{rid}", headers=owner).json()["data"]["sprintId"]
     api.post(
         f"/v1/projects/{pid}/members", headers=owner, json={"name": "member", "role": "member"}
     )
@@ -465,18 +462,26 @@ def test_zentao_bindings_keep_instance_identity_without_sharing_credentials(api,
         == 200
     )
     body = {"provider": "zentao", "remoteResourceId": "1"}
-    assert api.post(f"/v1/projects/{pid}/bindings", headers=owner, json=body).status_code == 200
-    body["remoteResourceId"] = "invalid"
-    invalid = api.post(f"/v1/sprints/{sid}/bindings", headers=owner, json=body)
+    created_binding = api.post(f"/v1/projects/{pid}/bindings", headers=owner, json=body)
+    assert created_binding.status_code == 200, created_binding.text
+    binding_id = created_binding.json()["data"]["bindingId"]
+    invalid = api.patch(
+        f"/v1/projects/{pid}/bindings/{binding_id}",
+        headers=owner,
+        json={"remoteResourceId": "invalid"},
+    )
     assert invalid.status_code == 400, invalid.text
-    body["remoteResourceId"] = "2"
-    bound = api.post(f"/v1/sprints/{sid}/bindings", headers=owner, json=body)
+    bound = api.patch(
+        f"/v1/projects/{pid}/bindings/{binding_id}",
+        headers=owner,
+        json={"remoteResourceId": "1"},
+    )
     assert bound.status_code == 200, bound.text
     assert bound.json()["data"]["instanceUrl"] == "https://zentao.example"
-    listed = api.get(f"/v1/sprints/{sid}/bindings", headers=member)
+    listed = api.get(f"/v1/projects/{pid}/bindings", headers=member)
     assert listed.status_code == 200, listed.text
     assert listed.json()["data"]["total"] == 1
-    assert api.post(f"/v1/sprints/{sid}/bindings", headers=member, json=body).status_code == 403
+    assert api.post(f"/v1/projects/{pid}/bindings", headers=member, json=body).status_code == 403
 
 
 def test_shared_ai_task_requires_actor_llm_and_creator_loses_access_on_removal(api):

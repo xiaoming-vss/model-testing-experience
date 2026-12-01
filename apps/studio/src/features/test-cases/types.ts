@@ -45,8 +45,9 @@ export type ImportFunctionTestCasesToZentaoPayload = {
   requestId?: string
   restoreConfirmed?: boolean
   choices?: Record<string, number>
-  connectionId?: string
   productId: number
+  executionId: number
+  storyId: number
   caseIds?: string[]
   moduleId?: number
 }

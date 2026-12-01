@@ -84,7 +84,7 @@ class ZentaoBugImportPreview(BaseModel):
 
 class ZentaoBugCandidateListResponse(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
-    scope: str  # execution 按迭代绑定执行查询 / project 整个禅道项目
+    scope: str  # execution 按显式选择的禅道执行查询 / project 整个禅道项目
     execution_id: int | None = None
     total: int
     items: list[ZentaoBugCandidateItem]

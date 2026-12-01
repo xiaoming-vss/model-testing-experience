@@ -19,8 +19,8 @@ function integrationConnectionPath(projectId: string, provider: 'llm' | 'gitlab'
 }
 
 export const baseServicesApi = {
-  updateZentaoBinding: (target: 'project' | 'sprint' | 'requirement', resourceId: string, bindingId: string, body: { connectionId?: string; remoteResourceId: string; mcpServiceId?: string; confirmInstanceSwitch?: boolean }) =>
-    request<ZentaoBinding>(`/v1/${target}s/${resourceId}/bindings/${bindingId}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  updateProjectBinding: (projectId: string, bindingId: string, body: { remoteResourceId: string; mcpServiceId?: string; confirmInstanceSwitch?: boolean }) =>
+    request<ZentaoBinding>(`/v1/projects/${projectId}/bindings/${bindingId}`, { method: 'PATCH', body: JSON.stringify(body) }),
   getLlmConnections: (projectId: string) => request<ListResponse<LlmConnection>>(integrationPath(projectId, 'llm')),
   getGitlabConnections: (projectId: string) =>
     request<ListResponse<GitlabConnection>>(integrationPath(projectId, 'gitlab')),
@@ -32,27 +32,6 @@ export const baseServicesApi = {
     }),
   deleteProjectBinding: (projectId: string, bindingId: string) =>
     request<Record<string, never>>(`/v1/projects/${projectId}/bindings/${bindingId}`, {
-      method: 'DELETE',
-    }),
-  getSprintBindings: (sprintId: string) => request<ListResponse<ZentaoBinding>>(`/v1/sprints/${sprintId}/bindings`),
-  createSprintBinding: (sprintId: string, body: CreateZentaoBindingPayload) =>
-    request<ZentaoBinding>(`/v1/sprints/${sprintId}/bindings`, {
-      method: 'POST',
-      body: JSON.stringify(body),
-    }),
-  deleteSprintBinding: (sprintId: string, bindingId: string) =>
-    request<Record<string, never>>(`/v1/sprints/${sprintId}/bindings/${bindingId}`, {
-      method: 'DELETE',
-    }),
-  getRequirementBindings: (requirementId: string) =>
-    request<ListResponse<ZentaoBinding>>(`/v1/requirements/${requirementId}/bindings`),
-  createRequirementBinding: (requirementId: string, body: CreateZentaoBindingPayload) =>
-    request<ZentaoBinding>(`/v1/requirements/${requirementId}/bindings`, {
-      method: 'POST',
-      body: JSON.stringify(body),
-    }),
-  deleteRequirementBinding: (requirementId: string, bindingId: string) =>
-    request<Record<string, never>>(`/v1/requirements/${requirementId}/bindings/${bindingId}`, {
       method: 'DELETE',
     }),
   getGitlabGroups: (projectId: string, connectionId: string, search: string, page = 1, pageSize = 100) =>

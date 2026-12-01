@@ -166,17 +166,22 @@ class IntegrationBugService:
             fields.update(
                 description_summary(bug, row, imported_local_digest=imported_local_digest)
             )
+        ready = (
+            active is None
+            and self.settings.integration_execution.uses_worker(bug.project_id)
+            and self.settings.integration_execution.accept_submissions
+        )
         try:
             await self.pushes.bugs.get_accessible_entity(actor, bug_id, action="write")
             _, _, target = await self.context.local_target(bug, actor, row)
-            fields.update(
-                target=target,
-                ready=active is None
-                and self.settings.integration_execution.uses_worker(bug.project_id)
-                and self.settings.integration_execution.accept_submissions,
-            )
+            fields.update(target=target, ready=ready)
         except AppError as error:
-            fields.update(ready=False, reason=error.message)
+            try:
+                _, _, target = await self.pushes.project_context(bug, actor)
+            except AppError as project_error:
+                fields.update(ready=False, reason=project_error.message)
+            else:
+                fields.update(target=target, ready=ready, reason=error.message)
         if recovering:
             fields.update(ready=False, reason="恢复环境的外部集成尚未核对，已暂停所有远端写入")
         elif quarantine:

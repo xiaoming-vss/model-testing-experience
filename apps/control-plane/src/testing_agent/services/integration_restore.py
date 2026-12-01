@@ -216,12 +216,26 @@ class IntegrationRestoreService:
             .with_for_update()
         )
         require(active is None, "当前任务尚未排空或结果未知，请使用正常核对入口")
-        service, connection, target = await self.pushes.local_context(bug, actor, lock=True)
+        packet, entities = await self.packet(bug_id, restore_id)
+        frozen = None
+        if packet["push"]:
+            candidate = packet["push"].get("target_json") or {}
+            if candidate.get("execution") and candidate.get("story"):
+                frozen = candidate
+        if frozen is None:
+            for job in packet["jobs"]:
+                candidate = (job.get("snapshot_json") or {}).get("target") or {}
+                if candidate.get("execution") and candidate.get("story"):
+                    frozen = candidate
+                    break
+        require(frozen is not None, "该 Bug 没有可核对的禅道目标")
+        service, connection, target = await self.pushes.frozen_context(
+            bug, actor, frozen, lock=True
+        )
         subject = IntegrationSubject(
             bug.project_id, bug_id, actor, service.service_id, connection.connection_id
         )
         access = await self.authorization.access(subject)
-        packet, entities = await self.packet(bug_id, restore_id)
         if packet["push"]:
             require(
                 instance_key(packet["push"]["instance_url"]) == instance_key(target["instanceUrl"])

@@ -6,7 +6,6 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic.alias_generators import to_camel
 
 from testing_agent.schemas.common import StrictRequest
-from testing_agent.schemas.resource_binding import ZentaoBindingSummaryResponse
 
 # 需求文档只支持富文本与 Word/DOCX；历史 TXT 已通过迁移转换为富文本。
 DOCUMENT_TYPES = {"docx", "richtext"}
@@ -104,5 +103,4 @@ class RequirementOptionResponse(BaseModel):
 
 class RequirementListItemResponse(RequirementMetadataResponse):
     sprint_name: str
-    zentao_binding: ZentaoBindingSummaryResponse | None = None
     code_bindings: list[RequirementCodeSummaryResponse] = Field(default_factory=list)

@@ -14,14 +14,6 @@ async def project_binding(session, project_id):
     return await ResourceBindingRepository(session).active_project_binding(project_id)
 
 
-async def inherited_mcp_service_id(session, project_id, requested=""):
-    binding = await project_binding(session, project_id)
-    inherited = binding_service_id(binding)
-    if requested and requested != inherited:
-        raise AppError(400, "下级绑定须使用项目绑定所选的禅道 MCP", 400)
-    return inherited or requested
-
-
 async def select_mcp_service(session, project_id, service_id="", expected_instance=""):
     services = await SharedServiceCatalogRepository(session).zentao_mcp_services(project_id)
     if not service_id:

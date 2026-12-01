@@ -143,7 +143,7 @@ API 导入的专用校验与实体转换继续由 `api_import_payload.py` 和 `a
 
 表与字段的业务说明使用 MySQL 原生 `COMMENT`，在 SQLAlchemy 模型中随结构定义维护，并随唯一基线写入数据库；库的用途、查询方法及后续维护约定见[数据库结构描述](database-schema.md)。
 
-迭代列表 `GET /v1/projects/{project_id}/sprints` 同批返回每个迭代的 `zentaoBinding` 摘要（未绑定为 `null`）。需求列表使用 `GET /v1/projects/{project_id}/requirements`，支持可选 `sprintId` 筛选及 `page` / `pageSize` 分页（默认 1 / 20，最大每页 100 条），按创建时间和数据库 ID 倒序返回 `items` 与筛选后的 `total`。每项包含 `sprintName`、文档元数据和 `zentaoBinding`，不查询或返回 `documentContent`。两类列表都在项目读取授权后批量查询本地禅道绑定，不访问外部服务；单条需求详情与绑定管理接口保留原有契约。`test_project_list_queries.py` 验证分页、权限隔离、大字段排除和固定的绑定批量查询数。
+迭代列表 `GET /v1/projects/{project_id}/sprints` 只返回迭代数据。需求列表使用 `GET /v1/projects/{project_id}/requirements`，支持可选 `sprintId` 筛选及 `page` / `pageSize` 分页（默认 1 / 20，最大每页 100 条），按创建时间和数据库 ID 倒序返回 `items` 与筛选后的 `total`。每项包含 `sprintName`、文档元数据和软件仓库关联摘要，不查询或返回 `documentContent`。禅道绑定只保留项目级，通过 `/v1/projects/{project_id}/bindings` 读取和修改；迭代、需求列表不再返回 `zentaoBinding` 摘要。`test_project_list_queries.py` 验证分页、权限隔离和大字段排除。
 
 `GET /v1/sprints/{sprint_id}/requirements` 同样支持 `page` / `pageSize`（默认 1 / 20，最大 100），返回不含 `documentContent` 的需求元数据摘要；单条需求详情继续返回正文。`test_sprint_requirement_pagination.py` 验证分页、边界、权限和大字段排除。
 

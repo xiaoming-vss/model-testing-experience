@@ -12,10 +12,42 @@ import { getErrorMessage } from '@/utils/format'
 import { BugZentaoPullModal } from './BugZentaoPullModal'
 import { BugZentaoPushModal } from './BugZentaoPushModal'
 import { BugZentaoAttachmentRecovery } from './BugZentaoAttachmentRecovery'
+import { useZentaoProjectTarget } from '@/features/base-services/api/useZentaoProjectTarget'
 
 const labels: Record<BugZentaoPush['status'], string> = {
   not_pushed: '尚未推送', preparing: '正在核对目标', creating: '正在推送',
   succeeded: '已推送', failed: '推送失败', unknown: '结果待核对',
+}
+
+function usePushOptions({ bugId, projectId, open, canWrite, existing, executionId, storyId,
+  setOpenedBuild, setAssignedTo }: {
+  bugId: string; projectId?: string; open: boolean; canWrite: boolean; existing: boolean
+  executionId?: number; storyId?: number
+  setOpenedBuild: (value: string[]) => void; setAssignedTo: (value: string) => void
+}) {
+  const zentaoTarget = useZentaoProjectTarget(
+    projectId ?? '',
+    open && !existing,
+    executionId ? String(executionId) : undefined,
+  )
+  const options = useQuery({
+    queryKey: ['bugZentaoPushOptions', bugId, existing, executionId, storyId],
+    queryFn: async () => {
+      const target = !existing && executionId && storyId ? { executionId, storyId } : undefined
+      const result = target
+        ? await bugsApi.getBugZentaoPushOptions(bugId, target)
+        : await bugsApi.getBugZentaoPushOptions(bugId)
+      if (existing && result.current) {
+        setOpenedBuild(result.current.openedBuild)
+        setAssignedTo(result.current.assignedTo)
+      }
+      return result
+    },
+    enabled: open && canWrite,
+    staleTime: 0,
+    refetchOnWindowFocus: false,
+  })
+  return { zentaoTarget, options }
 }
 
 export function BugZentaoPushPanel({ bugId, projectId, canWrite, attachments = [] }: {
@@ -27,25 +59,17 @@ export function BugZentaoPushPanel({ bugId, projectId, canWrite, attachments = [
   const [remoteId, setRemoteId] = useState<number | null>(null)
   const [openedBuild, setOpenedBuild] = useState<string[]>(['trunk'])
   const [assignedTo, setAssignedTo] = useState('')
+  const [executionId, setExecutionId] = useState<number>()
+  const [storyId, setStoryId] = useState<number>()
   const queryKey = ['bugZentaoPush', bugId]
   const jobs = useBugZentaoStatus(bugId)
   const query = jobs.query
   const existing = query.data?.status === 'succeeded'
-  const options = useQuery({
-    queryKey: ['bugZentaoPushOptions', bugId, query.data?.target, existing],
-    queryFn: async () => {
-      const result = await bugsApi.getBugZentaoPushOptions(bugId)
-      if (existing && result.current) {
-        setOpenedBuild(result.current.openedBuild)
-        setAssignedTo(result.current.assignedTo)
-      }
-      return result
-    },
-    enabled: open && canWrite,
-    staleTime: 0,
-    refetchOnWindowFocus: false,
+  const { zentaoTarget, options } = usePushOptions({
+    bugId, projectId, open, canWrite, existing, executionId, storyId, setOpenedBuild, setAssignedTo,
   })
   const current = options.data?.current
+  const targetSelected = Boolean(options.data?.target.execution && options.data?.target.story)
   const unchangedBuilds = existing && !!current && sameBuilds(openedBuild, current.openedBuild)
   const unchangedAssignee = existing && !!current && assignedTo === current.assignedTo
   const choicesValid = !!options.data && !options.isFetching && !options.error
@@ -78,7 +102,7 @@ export function BugZentaoPushPanel({ bugId, projectId, canWrite, attachments = [
     mutationFn: async () => {
       if (existing && fieldsChanged) return jobs.submitFields(fieldPayload())
       if (!existing) return jobs.submitSync({
-        openedBuild, assignedTo, expectedTarget: options.data!.target,
+        openedBuild, assignedTo, executionId, storyId, expectedTarget: options.data!.target,
       })
       if (retrySync) return jobs.submitSync()
       return query.data!
@@ -104,7 +128,7 @@ export function BugZentaoPushPanel({ bugId, projectId, canWrite, attachments = [
   const busy = push.isPending || reconcile.isPending || jobBusy
   const fieldBusy = ['preparing', 'updating'].includes(data?.fieldUpdateStatus ?? '')
   const canConfirm = canWrite && !busy && !fieldBusy && choicesValid
-    && (existing ? !!current : data?.ready)
+    && (existing ? !!current : targetSelected)
     && data?.ready
   return <BugDetailPanel>
     <h2 className="bug-panel-title mb-4 flex items-center gap-2 border-b border-[var(--srf-divider)] pb-3 text-[14px] font-semibold text-[var(--srf-text)]">禅道同步</h2>
@@ -144,6 +168,8 @@ export function BugZentaoPushPanel({ bugId, projectId, canWrite, attachments = [
         onClick={() => {
           setOpenedBuild(data?.openedBuild ?? ['trunk'])
           setAssignedTo(data?.assignedTo ?? '')
+          setExecutionId(data?.target.execution)
+          setStoryId(data?.target.story)
           setOpen(true)
         }}>
         {data?.status === 'failed' || retrySync ? '重试推送到禅道' : '推送到禅道'}
@@ -152,6 +178,13 @@ export function BugZentaoPushPanel({ bugId, projectId, canWrite, attachments = [
     <BugZentaoPushModal open={open} data={data} busy={busy} pending={push.isPending}
       canConfirm={!!canConfirm} choicesValid={choicesValid} fieldsChanged={fieldsChanged}
       retrySync={!!retrySync} openedBuild={openedBuild} assignedTo={assignedTo}
+      executionId={executionId} storyId={storyId}
+      executionOptions={zentaoTarget.executionOptions.map(option => ({ ...option, value: Number(option.value) }))}
+      storyOptions={zentaoTarget.storyOptions.map(option => ({ ...option, value: Number(option.value) }))}
+      executionsLoading={zentaoTarget.executionsQuery.isLoading}
+      storiesLoading={zentaoTarget.storiesQuery.isLoading}
+      setExecutionId={(value) => { setExecutionId(value); setStoryId(undefined) }}
+      setStoryId={setStoryId}
       setOpenedBuild={setOpenedBuild} setAssignedTo={setAssignedTo} setOpen={setOpen}
       onConfirm={() => push.mutate()} options={options} />
     {data?.status === 'succeeded' && (

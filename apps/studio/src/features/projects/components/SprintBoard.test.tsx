@@ -21,8 +21,8 @@ function mount(sprints: Sprint[], viewer = false) {
   if (viewer) client.setQueryData(['projectAccess', 'project-1'], { projectId: 'project-1', role: 'viewer', permissions: ['read'] })
   const onDelete = vi.fn()
   render(<TestThemeProvider><QueryClientProvider client={client}><MemoryRouter><SprintBoard projectId="project-1"
-    sprints={sprints} loading={false} refreshing={false} error={null} renderBinding={() => '未绑定'}
-    onRefresh={vi.fn()} onEdit={vi.fn()} onBind={vi.fn()} onDelete={onDelete} /></MemoryRouter></QueryClientProvider></TestThemeProvider>)
+    sprints={sprints} loading={false} refreshing={false} error={null}
+    onRefresh={vi.fn()} onEdit={vi.fn()} onDelete={onDelete} /></MemoryRouter></QueryClientProvider></TestThemeProvider>)
   return { onDelete }
 }
 it('全量状态排序先于分页，历史接口排在最后的进行中迭代仍在首页', async () => {
@@ -53,10 +53,10 @@ it('卡片网格复用需求页的共享列宽', () => {
   mount([{ sprintId: 's1', name: '迭代 A', status: 'running' }])
   expect(screen.getByLabelText('迭代列表').className).toContain(entityCardGridClass)
 })
-it('只读成员保留详情链接但不能编辑、绑定或删除', () => {
+it('只读成员保留详情链接但不能编辑或删除', () => {
   mount([{ sprintId: 'active', name: '当前迭代', status: 'running' }], true)
   expect(screen.getByRole('link', { name: '当前迭代' })).toBeInTheDocument()
-  for (const name of ['编辑', '禅道绑定', '删除']) expect(screen.getByRole('button', { name })).toBeDisabled()
+  for (const name of ['编辑', '删除']) expect(screen.getByRole('button', { name })).toBeDisabled()
 })
 it('点击卡片空白处进入迭代详情，操作按钮保持原地', () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -65,8 +65,8 @@ it('点击卡片空白处进入迭代详情，操作按钮保持原地', () => {
   const onEdit = vi.fn()
   render(<TestThemeProvider><QueryClientProvider client={client}><MemoryRouter initialEntries={['/']}>
     <SprintBoard projectId="project-1" sprints={[{ sprintId: 's1', name: '迭代 A', status: 'running' }]}
-      loading={false} refreshing={false} error={null} renderBinding={() => '未绑定'}
-      onRefresh={vi.fn()} onEdit={onEdit} onBind={vi.fn()} onDelete={vi.fn()} />
+      loading={false} refreshing={false} error={null}
+      onRefresh={vi.fn()} onEdit={onEdit} onDelete={vi.fn()} />
     <LocationProbe />
   </MemoryRouter></QueryClientProvider></TestThemeProvider>)
   fireEvent.click(screen.getByRole('button', { name: '编辑' }))

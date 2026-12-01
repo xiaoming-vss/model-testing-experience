@@ -1,4 +1,4 @@
-"""List HTTP contracts: bounded payloads, batch binding reads and project isolation."""
+"""List HTTP contracts: bounded payloads, batch code bindings and project isolation."""
 
 import asyncio
 from datetime import UTC, datetime, timedelta
@@ -11,7 +11,6 @@ from testing_agent.models.requirement import Requirement
 from testing_agent.models.requirement_software_repository import (
     RequirementSoftwareRepository,
 )
-from testing_agent.models.resource_binding import ResourceBinding
 from testing_agent.models.software_repository import SoftwareRepository
 from testing_agent.models.sprint import Sprint
 
@@ -83,35 +82,6 @@ def lists(api):  # noqa: F811
                     for name in ("gitlab", "gitlab2")
                 ]
             )
-            for bid, kind, local, provider, status, remote in [
-                ("sprint-binding", "sprint", "s1", "zentao", "active", "201"),
-                ("req-binding", "requirement", "r24", "zentao", "active", "301"),
-                ("disabled", "requirement", "r23", "zentao", "disabled", "302"),
-                ("gitlab-off", "requirement", "r23", "gitlab", "unbound", "306"),
-                ("gitlab-foreign", "requirement", "foreign-r", "gitlab", "active", "307"),
-                ("foreign-binding", "requirement", "foreign-r", "zentao", "active", "304"),
-            ]:
-                session.add(
-                    ResourceBinding(
-                        binding_id=bid,
-                        user_id=user["userId"],
-                        provider=provider,
-                        connection_id="old-connection",
-                        local_resource_type=kind,
-                        local_resource_id=local,
-                        remote_resource_type=(
-                            "repository"
-                            if provider == "gitlab"
-                            else "execution"
-                            if kind == "sprint"
-                            else "story"
-                        ),
-                        extra_json={"branch": "dev", "private": "must-not-leak"},
-                        remote_resource_id=remote,
-                        remote_name_snapshot=bid,
-                        status=status,
-                    )
-                )
             await session.commit()
 
     asyncio.run(seed())
@@ -130,7 +100,7 @@ def lists(api):  # noqa: F811
     event.remove(engine, "before_cursor_execute", record)
 
 
-def test_requirement_pages_batch_bindings_and_do_not_load_document_bodies(lists):
+def test_requirement_pages_batch_code_bindings_and_do_not_load_document_bodies(lists):
     read, pid, sql = lists
     first = read(f"/v1/projects/{pid}/requirements?page=1&pageSize=20&sprintId=s1")
     assert first.status_code == 200, first.text
@@ -139,14 +109,7 @@ def test_requirement_pages_batch_bindings_and_do_not_load_document_bodies(lists)
     assert len(data["items"]) == 20
     assert [row["requirementId"] for row in data["items"]] == [f"r{i}" for i in range(24, 4, -1)]
     assert data["items"][0]["sprintName"] == "s1"
-    assert data["items"][0]["zentaoBinding"] == {
-        "bindingId": "req-binding",
-        "provider": "zentao",
-        "remoteResourceId": "301",
-        "remoteNameSnapshot": "req-binding",
-        "status": "active",
-    }
-    assert all(row["zentaoBinding"] is None for row in data["items"][1:])
+    assert all("zentaoBinding" not in row for row in data["items"])
     assert data["items"][2]["codeBindings"] == [
         {"repository": "team/gitlab", "branch": "dev", "baselineBranch": "main"},
         {"repository": "team/gitlab2", "branch": "dev", "baselineBranch": "main"},
@@ -155,7 +118,6 @@ def test_requirement_pages_batch_bindings_and_do_not_load_document_bodies(lists)
     assert "must-not-leak" not in first.text
     assert data["items"][0]["createdAt"]
     assert all("documentContent" not in row for row in data["items"])
-    assert len([s for s in sql if "FROM resource_bindings" in s]) == 1
     assert len([s for s in sql if "FROM requirement_software_repositories" in s]) == 1
     assert not any("requirements.document_content" in s for s in sql)
     second = read(f"/v1/projects/{pid}/requirements?page=2&pageSize=20").json()["data"]
@@ -170,15 +132,14 @@ def test_requirement_pages_batch_bindings_and_do_not_load_document_bodies(lists)
     assert detail["documentContent"].startswith("large body")
 
 
-def test_sprint_list_includes_bindings_in_one_batch(lists):
+def test_sprint_list_omits_removed_zentao_bindings(lists):
     read, pid, sql = lists
     response = read(f"/v1/projects/{pid}/sprints")
     assert response.status_code == 200, response.text
     rows = {row["sprintId"]: row for row in response.json()["data"]["items"]}
     assert set(rows) == {"s1", "s2"}
-    assert rows["s1"]["zentaoBinding"]["bindingId"] == "sprint-binding"
-    assert rows["s2"]["zentaoBinding"] is None
-    assert len([s for s in sql if "FROM resource_bindings" in s]) == 1
+    assert all("zentaoBinding" not in row for row in rows.values())
+    assert not any("FROM resource_bindings" in s for s in sql)
 
 
 def test_project_requirement_lists_validate_scope_and_page_bounds(lists):

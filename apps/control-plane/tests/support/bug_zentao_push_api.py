@@ -175,28 +175,23 @@ def setup(api, monkeypatch):
 
     async def seed():
         async with api.app.state.test_sessions() as session:
-            for kind, local_id, remote_kind, remote_id, parent in (
-                ("project", pid, "project", "10", ""),
-                ("sprint", sprint, "execution", "20", "10"),
-                ("requirement", req, "story", "30", "20"),
-            ):
-                session.add(
-                    ResourceBinding(
-                        binding_id=f"{kind}-binding",
-                        user_id=user["userId"],
-                        provider="zentao",
-                        instance_url=INSTANCE,
-                        instance_key=instance_key(INSTANCE),
-                        connection_id="original-zentao-connection",
-                        local_resource_type=kind,
-                        local_resource_id=local_id,
-                        remote_resource_type=remote_kind,
-                        remote_resource_id=remote_id,
-                        remote_parent_id=parent,
-                        remote_name_snapshot=f"remote-{kind}",
-                        status="active",
-                    )
+            session.add(
+                ResourceBinding(
+                    binding_id="project-binding",
+                    user_id=user["userId"],
+                    provider="zentao",
+                    instance_url=INSTANCE,
+                    instance_key=instance_key(INSTANCE),
+                    connection_id="original-zentao-connection",
+                    local_resource_type="project",
+                    local_resource_id=pid,
+                    remote_resource_type="project",
+                    remote_resource_id="10",
+                    remote_parent_id="",
+                    remote_name_snapshot="remote-project",
+                    status="active",
                 )
+            )
             await session.commit()
 
     asyncio.run(seed())

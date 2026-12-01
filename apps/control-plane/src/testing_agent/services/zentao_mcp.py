@@ -176,12 +176,6 @@ class ZentaoMcpResources:
                 )
         raise AppError(400, "禅道项目不存在或本人无权访问", 400)
 
-    async def list_all_project_executions(self, connection, remote_project_id):
-        return await self.read(connection, "executions", remote_project_id)
-
-    async def list_execution_stories(self, connection, remote_execution_id):
-        return await self.read(connection, "stories", remote_execution_id)
-
 
 class ZentaoMcpCandidateQuery:
     """Resolve the caller's MCP access and return binding candidates."""

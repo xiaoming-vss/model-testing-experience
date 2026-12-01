@@ -254,15 +254,20 @@ async def job_summary(tmp_path, job_id):
     }
 
 
+def sync_request():
+    return {"requestId": uuid4().hex, "executionId": 20, "storyId": 30}
+
+
 async def run_to_terminal(cp, tmp_path, *, upload_delay=0, fields=None, replicas=1, job_id=None):
     url, headers = cp
     async with httpx.AsyncClient(base_url=url) as client:
         if job_id is None:
             path = "zentao-field-update-jobs" if fields is not None else "zentao-sync-jobs"
+            body = sync_request() if fields is None else {"requestId": uuid4().hex, **fields}
             submitted = await client.post(
                 "/v1/bugs/bug/" + path,
                 headers=headers,
-                json={"requestId": uuid4().hex, **(fields or {})},
+                json=body,
             )
             assert submitted.status_code == 202, submitted.text
             job_id = submitted.json()["data"]["jobId"]
@@ -369,7 +374,7 @@ async def test_sigterm_drains_inflight_upload_and_restart_does_not_repeat_it(cp,
     remote[0].upload_delay = 12
     async with httpx.AsyncClient(base_url=url) as client:
         response = await client.post(
-            "/v1/bugs/bug/zentao-sync-jobs", headers=headers, json={"requestId": uuid4().hex}
+            "/v1/bugs/bug/zentao-sync-jobs", headers=headers, json=sync_request()
         )
         assert response.status_code == 202, response.text
         job_id = response.json()["data"]["jobId"]
@@ -412,7 +417,7 @@ async def test_crash_outbox_replay_acknowledges_a_manually_recovered_original_fa
     directory = tmp_path / "replica-0"
     async with httpx.AsyncClient(base_url=url) as client:
         submitted = await client.post(
-            "/v1/bugs/bug/zentao-sync-jobs", headers=headers, json={"requestId": uuid4().hex}
+            "/v1/bugs/bug/zentao-sync-jobs", headers=headers, json=sync_request()
         )
         assert submitted.status_code == 202, submitted.text
         job_id = submitted.json()["data"]["jobId"]

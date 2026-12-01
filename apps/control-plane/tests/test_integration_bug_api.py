@@ -80,7 +80,11 @@ def test_contradictory_confirmed_instance_is_rejected(api, integration, instance
         {**linked.target_json, "instanceUrl": instance},
         bug_id=state["bug"]["bugId"],
     )
-    response = api.post(state["createUrl"], headers=state["owner"], json={"requestId": uuid4().hex})
+    response = api.post(
+        state["createUrl"],
+        headers=state["owner"],
+        json={"requestId": uuid4().hex, "executionId": 20, "storyId": 30},
+    )
     assert response.status_code == 409, response.text
     assert len(rows(api, IntegrationJob)) == 1  # Only the already confirmed mapping's task.
     assert state["remote"].writes == []
@@ -446,7 +450,11 @@ def test_member_downgrade_revokes_integration_but_keeps_bug_read_access(api, int
         ).status_code
         == 200
     )
-    admitted = api.post(state["createUrl"], headers=headers, json={"requestId": uuid4().hex})
+    admitted = api.post(
+        state["createUrl"],
+        headers=headers,
+        json={"requestId": uuid4().hex, "executionId": 20, "storyId": 30},
+    )
     assert admitted.status_code == 202, admitted.text
     downgraded = api.patch(
         f"/v1/projects/{state['pid']}/members/{member['userId']}",

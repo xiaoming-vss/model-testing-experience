@@ -12,8 +12,8 @@
 - `domain/integration_execution.py`：任务归并、输入摘要、时间标准化及访问材料持久化检查。
 - 配置准备：统一配置新增专属令牌与运行代次、灰度项目及提交/领取开关；`manage.py upgrade-config` 幂等补齐缺项并保留原值和权限，执行默认关闭。控制面新认证器仅接受专属令牌，现有 Worker 路由保持原验证器。
 - `services/integration_authorization.py`：只读取本地项目 write 权限、Bug 归属、任务绑定服务和发起人本人连接；撤销、移除成员或降为只读/开发成员均拒绝新访问。凭据由独立 Cipher 解密，令牌从 repr 隐藏，替换凭据或端点会改变访问 revision；不执行远端实例发现。
-- `BugZentaoPushService.local_context`：从现有推送预检抽出纯本地绑定与本人连接解析；旧 `context` 继续在其后执行远端发现和实例校验。后续异步提交可冻结本地目标，避免在浏览器提交期间等待 MCP。
-- `integration_bug_context`、`integration_bug_steps`、`integration_bug`：冻结实际正文、创建参数、文件元数据及字段前后值，目标与源版本独立计算；预约和结果与既有 Bug/文件/正文/字段记录同事务更新。上传票据在当步预约后签发，仅存在 no-store 响应；派发控制面已验证的工具参数，不在控制面调用该工具。
+- `BugZentaoPushService.local_context`：从现有推送预检抽出纯本地项目绑定与本人连接解析，并校验推送记录中冻结的执行/需求目标；不再读取迭代或需求绑定。旧 `context` 继续在其后执行远端发现和实例校验。异步提交冻结项目、执行和需求，避免在浏览器提交期间等待 MCP。
+- `integration_bug_context`、`integration_bug_steps`、`integration_bug`：冻结实际正文、创建参数、文件元数据及字段前后值，目标与源版本独立计算。`target_revision` 由冻结的 project/execution/story、当前项目绑定身份及服务/端点构成，不包含子级绑定行；移除迭代/需求绑定不会使排队任务失配。预约和结果与既有 Bug/文件/正文/字段记录同事务更新。上传票据在当步预约后签发，仅存在 no-store 响应；派发控制面已验证的工具参数，不在控制面调用该工具。
 - 浏览器新增 `zentao-sync-jobs`、`zentao-field-update-jobs`、按 Bug 查询任务；内部新增 claim/input/access/heartbeat/prepare/result/evidence/completed 和 `preflight-failure`。prepare 支持明确的 write/noop/failed 决策，无变化不发写许可；前置失败接口只接受没有写入意图的步骤。最后结果或 noop 自动归并任务。
 - 授权撤销、成员降级/移除、用户与连接删除已挂接集成撤销；普通成员降为只读时，仅集成失去 write，不改变既有 AI/API/UI read 语义。实例归档、同实例换 MCP、绑定目标变更和资源删除检查未决写入；队列取消与领域 unknown 同事务落库，原意图仍可接收受限晚到证据。
 - 控制面已有租约扫描纳入集成任务，不依赖 Worker 在线。新增本地事务包装仅重试 MySQL 1205/1213 的已中止事务，不重试远端写入。写前权限与快照用当前锁定读取，避免 MySQL REPEATABLE READ 的旧快照重新授予权限。

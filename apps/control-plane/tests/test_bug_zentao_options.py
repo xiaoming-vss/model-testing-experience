@@ -31,7 +31,7 @@ def test_options_filter_build_scope_users_and_sensitive_fields(api, setup):
         {"id": "6", "account": "disabled", "disabled": True},
     ]
     remote.users[0].update(email="private@example.test", resetToken="never-expose")
-    result = api.get(setup["url"] + "/options", headers=setup["owner"])
+    result = api.get(setup["url"] + "/options?executionId=20&storyId=30", headers=setup["owner"])
     assert result.status_code == 200, result.text
     data = result.json()["data"]
     assert data["builds"] == [{"id": "trunk", "name": "主干 trunk"}, {"id": "60", "name": "v1.0"}]
@@ -41,10 +41,22 @@ def test_options_filter_build_scope_users_and_sensitive_fields(api, setup):
     assert set(remote.headers) == {"owner-secret"}
 
 
+def test_partial_target_selection_returns_project_target_without_remote_reads(api, setup):
+    result = api.get(setup["url"] + "/options?executionId=20", headers=setup["owner"])
+    assert result.status_code == 200, result.text
+    data = result.json()["data"]
+    assert data["target"]["project"] == 10
+    assert "execution" not in data["target"]
+    assert data["builds"] == [] and data["users"] == []
+    assert setup["remote"].calls == []
+
+
 def test_selected_builds_and_remote_account_are_persisted_and_retries_preserve_them(api, setup):
     remote = setup["remote"]
     remote.builds.append({**remote.builds[0], "id": "61", "name": "v1.1"})
-    options = api.get(setup["url"] + "/options", headers=setup["owner"]).json()["data"]
+    options = api.get(
+        setup["url"] + "/options?executionId=20&storyId=30", headers=setup["owner"]
+    ).json()["data"]
     body = {"openedBuild": ["60", "61"], "assignedTo": "dev", "expectedTarget": options["target"]}
     result = dispatch_sync(api, setup, headers=setup["owner"], json=body)
     assert result.json()["data"]["status"] == "succeeded", result.text
@@ -121,7 +133,7 @@ def test_options_read_all_pages_with_duplicate_build_rows(api, setup):
         1: {"users": [{"id": str(i), "account": f"dev{i}"} for i in range(1, 101)], "total": 101},
         2: {"users": [{"id": "101", "account": "last-user"}], "total": 101},
     }
-    response = api.get(setup["url"] + "/options", headers=setup["owner"])
+    response = api.get(setup["url"] + "/options?executionId=20&storyId=30", headers=setup["owner"])
     assert response.status_code == 200, response.text
     data = response.json()["data"]
     assert len(data["builds"]) == 102 and data["builds"][-1]["id"] == "101"
@@ -131,7 +143,7 @@ def test_options_read_all_pages_with_duplicate_build_rows(api, setup):
 
 def test_missing_mcp_paging_capability_is_explicit(api, setup):
     setup["remote"].paging_supported = False
-    response = api.get(setup["url"] + "/options", headers=setup["owner"])
+    response = api.get(setup["url"] + "/options?executionId=20&storyId=30", headers=setup["owner"])
     assert response.status_code == 502, response.text
     assert "分页参数" in response.text
     assert setup["remote"].writes == []
@@ -143,13 +155,25 @@ def test_repeated_or_incomplete_pages_are_rejected(api, setup):
         1: {"builds": remote.builds, "total": 2},
         2: {"builds": remote.builds, "total": 2},
     }
-    assert api.get(setup["url"] + "/options", headers=setup["owner"]).status_code == 502
+    assert (
+        api.get(
+            setup["url"] + "/options?executionId=20&storyId=30", headers=setup["owner"]
+        ).status_code
+        == 502
+    )
     remote.build_pages[2] = {"builds": [], "total": 2}
-    assert api.get(setup["url"] + "/options", headers=setup["owner"]).status_code == 502
+    assert (
+        api.get(
+            setup["url"] + "/options?executionId=20&storyId=30", headers=setup["owner"]
+        ).status_code
+        == 502
+    )
 
 
 def test_stale_target_snapshot_prevents_writing(api, setup):
-    options = api.get(setup["url"] + "/options", headers=setup["owner"]).json()["data"]
+    options = api.get(
+        setup["url"] + "/options?executionId=20&storyId=30", headers=setup["owner"]
+    ).json()["data"]
     options["target"]["instanceUrl"] = "http://other.test"
     response = dispatch_sync(
         api, setup, headers=setup["owner"], json={"expectedTarget": options["target"]}
@@ -168,6 +192,6 @@ def test_options_do_not_borrow_another_members_token(api, setup):
         ).status_code
         == 200
     )
-    result = api.get(setup["url"] + "/options", headers=member)
+    result = api.get(setup["url"] + "/options?executionId=20&storyId=30", headers=member)
     assert result.status_code == 400, result.text
     assert setup["remote"].calls == []

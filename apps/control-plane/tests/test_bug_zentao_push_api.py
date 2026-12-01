@@ -31,18 +31,11 @@ from testing_agent.models.resource_binding import ResourceBinding
 from testing_agent.services.mcp_client import McpClient
 
 
-def test_local_submission_context_does_not_contact_mcp(api, setup, monkeypatch):
+def test_local_submission_context_does_not_contact_mcp(api, setup):
     from testing_agent.api.deps import build_bug_service, get_integration_connection_service
     from testing_agent.core.config import get_settings
     from testing_agent.models.bug import Bug
     from testing_agent.services.bug_zentao_push import BugZentaoPushService
-
-    async def forbidden_discovery(*args, **kwargs):
-        raise AssertionError("Local submission must not contact MCP")
-
-    monkeypatch.setattr(
-        "testing_agent.services.bug_zentao_push.discover_instance", forbidden_discovery
-    )
 
     async def inspect_context():
         async with api.app.state.test_sessions() as session:
@@ -52,7 +45,7 @@ def test_local_submission_context_does_not_contact_mcp(api, setup, monkeypatch):
                 get_integration_connection_service(session, settings),
             )
             bug = await session.scalar(select(Bug).where(Bug.bug_id == setup["bug"]["bugId"]))
-            service, own, target = await pushes.local_context(bug, bug.reporter_user_id)
+            service, own, target = await pushes.selected_context(bug, bug.reporter_user_id, 20, 30)
             assert service.service_id == setup["sid"]
             assert own.user_id == bug.reporter_user_id
             assert target["instanceUrl"] == INSTANCE
@@ -92,16 +85,13 @@ def test_manual_push_uses_bindings_persists_result_and_never_recreates(api, setu
     assert any(item["action"] == "zentao_sync_job" for item in records.json()["data"]["items"])
 
 
-@pytest.mark.parametrize("mutation", ["missing-requirement", "wrong-parent", "wrong-instance"])
+@pytest.mark.parametrize("mutation", ["missing-project-binding", "wrong-instance"])
 def test_invalid_local_binding_prevents_remote_calls(api, setup, mutation):
-    from testing_agent.models.bug import Bug
     from testing_agent.models.shared_service import SharedService
 
     s = setup
-    if mutation == "missing-requirement":
-        change(api, Bug, "requirement_id", "", bug_id=s["bug"]["bugId"])
-    elif mutation == "wrong-parent":
-        change(api, ResourceBinding, "remote_parent_id", "999", binding_id="requirement-binding")
+    if mutation == "missing-project-binding":
+        change(api, ResourceBinding, "status", "unbound", binding_id="project-binding")
     else:
         change(api, SharedService, "zentao_instance_url", "http://other.test", service_id=s["sid"])
     assert api.get(s["url"], headers=s["owner"]).json()["data"]["ready"] is False
@@ -388,7 +378,7 @@ def test_switch_waits_for_an_active_bug_write_without_deleting_any_association(a
 
     async def check():
         async with api.app.state.test_sessions() as session:
-            assert len(list(await session.scalars(select(ResourceBinding)))) == 3
+            assert len(list(await session.scalars(select(ResourceBinding)))) == 1
             assert await session.scalar(select(BugZentaoPush)) is not None
 
     asyncio.run(check())
@@ -457,14 +447,6 @@ def test_push_inherits_project_mcp_and_cannot_borrow_other_service_authorization
             == 200
         )
     change(api, ResourceBinding, "extra_json", {"mcpServiceId": sid}, binding_id="project-binding")
-    # Stale child metadata must not override the root project's decision.
-    change(
-        api,
-        ResourceBinding,
-        "extra_json",
-        {"mcpServiceId": s["sid"]},
-        binding_id="requirement-binding",
-    )
     s["remote"].headers.clear()
     s["remote"].endpoints.clear()
     response = dispatch_sync(api, s, headers=s["owner"])

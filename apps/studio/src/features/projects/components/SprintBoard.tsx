@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Alert, Button, Empty, Popconfirm, Skeleton } from 'antd'
 import { AppIcon } from '@/shared/icons'
@@ -21,10 +21,10 @@ const groupKey = (status: string) => groups.some(group => group.key === status) 
 const displayTime = (value?: string) => formatTime(value).replace(/:\d{2}$/, '')
 
 export function SprintBoard({ projectId, sprints, loading, refreshing, error, deletingId,
-  onRefresh, onEdit, onDelete, onBind, renderBinding }: {
+  onRefresh, onEdit, onDelete }: {
   projectId?: string; sprints: Sprint[]; loading: boolean; refreshing: boolean; error: unknown; deletingId?: string
   onRefresh: () => void; onEdit: (sprint: Sprint) => void
-  onDelete: (id: string) => void; onBind: (sprint: Sprint) => void; renderBinding: (sprint: Sprint) => ReactNode
+  onDelete: (id: string) => void
 }) {
   const navigate = useNavigate()
   const [page, setPage] = useState(1)
@@ -51,10 +51,8 @@ export function SprintBoard({ projectId, sprints, loading, refreshing, error, de
           { label: '开始时间', value: <time>{displayTime(pickStartTime(sprint))}</time> },
           { label: '结束时间', value: <time>{displayTime(pickEndTime(sprint))}</time> },
         ]}
-        footerNote={renderBinding(sprint)} footerNoteClassName="sprint-board-binding flex min-w-0 flex-[1_1_auto] items-center whitespace-normal text-[10.5px] leading-[18px] text-[var(--srf-text-secondary)] max-[680.01px]:flex-[1_1_100%]"
         actions={<>
           <ProjectActionButton action="write" operation="edit" iconOnly onClick={() => onEdit(sprint)}>编辑</ProjectActionButton>
-          <ProjectActionButton action="manage" operation="bind" iconOnly onClick={() => onBind(sprint)}>禅道绑定</ProjectActionButton>
           <Popconfirm title="确认删除该迭代？" okText="删除" cancelText="取消" onConfirm={() => onDelete(normalizeSprintId(sprint))}>
             <ProjectActionButton action="write" operation="delete" iconOnly loading={deletingId === normalizeSprintId(sprint)}>删除</ProjectActionButton>
           </Popconfirm>

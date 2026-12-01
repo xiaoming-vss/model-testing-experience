@@ -1,12 +1,14 @@
 import { useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Input, Modal, Select, Space, Steps, Table, Tag, Typography } from 'antd'
+import type { TableProps } from 'antd'
 import { getErrorMessage } from '@/utils/format'
 import { message } from '@/shared/utils/feedback'
 import { randomId } from '@/shared/utils/crypto'
 import { ListPagination } from '@/shared/components/ListPagination'
 import { tableFooterClass } from '@/shared/utils/surfaceClasses'
 import { BugImportConfiguration, type ImportChoice } from './BugImportConfiguration'
+import { useZentaoProjectTarget } from '@/features/base-services/api/useZentaoProjectTarget'
 import bugStyles from '../styles/bugs.module.css'
 import { bugsApi } from '../api/bugs.api'
 import type {
@@ -24,7 +26,7 @@ import {
 type Props = {
   open: boolean
   projectId: string
-  /** 当前迭代：候选按其绑定的执行整套查询，发现迭代默认预填。 */
+  /** 当前迭代：作为发现迭代的默认值；候选执行由用户显式选择。 */
   defaultSprintId?: string | null
   onClose: () => void
 }
@@ -55,6 +57,36 @@ function pendingText(items: ZentaoBugPendingItem[]) {
   return items.map((item) => item.reason).join('；')
 }
 
+const candidateColumns: TableProps<ZentaoBugCandidate>['columns'] = [
+  {
+    title: '禅道编号',
+    dataIndex: 'remoteBugId',
+    width: 90,
+    render: (value: number) => `#${value}`,
+  },
+  { title: '标题', dataIndex: 'title', ellipsis: true },
+  {
+    title: '状态',
+    dataIndex: 'status',
+    width: 90,
+    render: (value: string) => BUG_STATUS_LABELS[value] || value || '—',
+  },
+  { title: '严重程度', dataIndex: 'severity', width: 90, render: severityText },
+  { title: '优先级', dataIndex: 'priority', width: 80, render: priorityText },
+  {
+    title: '责任人（禅道）',
+    dataIndex: 'assignedTo',
+    width: 110,
+    render: (value: string) => value || '—',
+  },
+  {
+    title: '平台关联',
+    dataIndex: 'linked',
+    width: 90,
+    render: (linked: boolean) => (linked ? <Tag color="default">已关联</Tag> : <Tag color="blue">可导入</Tag>),
+  },
+]
+
 export function BugZentaoImportModal({ open, projectId, defaultSprintId, onClose }: Props) {
   const client = useQueryClient()
   const [step, setStep] = useState(0)
@@ -62,16 +94,20 @@ export function BugZentaoImportModal({ open, projectId, defaultSprintId, onClose
   const [pageSize, setPageSize] = useState(10)
   const [status, setStatus] = useState('')
   const [keyword, setKeyword] = useState('')
+  const [executionId, setExecutionId] = useState<number>()
   const [selected, setSelected] = useState<number[]>([])
   const [choices, setChoices] = useState<Record<number, ImportChoice>>({})
   const [results, setResults] = useState<ZentaoBugImportResult[] | null>(null)
   const [importing, setImporting] = useState(false)
 
+  const zentaoTarget = useZentaoProjectTarget(projectId, open)
+  const executionOptions = zentaoTarget.executionOptions.map(option => ({ ...option, value: Number(option.value) }))
+
   const candidates = useQuery({
-    queryKey: ['zentaoBugCandidates', projectId, defaultSprintId, page, pageSize, status, keyword, open],
+    queryKey: ['zentaoBugCandidates', projectId, executionId, page, pageSize, status, keyword, open],
     queryFn: () =>
       bugsApi.listZentaoBugCandidates(projectId, {
-        sprintId: defaultSprintId || undefined,
+        executionId,
         page,
         pageSize,
         status,
@@ -109,6 +145,7 @@ export function BugZentaoImportModal({ open, projectId, defaultSprintId, onClose
     setPage(1)
     setStatus('')
     setKeyword('')
+    setExecutionId(undefined)
   }
   const close = () => {
     if (importing) return
@@ -122,10 +159,9 @@ export function BugZentaoImportModal({ open, projectId, defaultSprintId, onClose
       return next
     })
   }
-  // 发现迭代优先用绑定解析值，其次当前迭代；责任人必须人工选择（Q05/Q06）。
+  // 发现迭代优先用本次手动选择，其次当前页面迭代；责任人必须人工选择（Q05/Q06）。
   const sprintFor = (remoteBugId: number) =>
     choices[remoteBugId]?.foundSprintId ||
-    previewById.get(remoteBugId)?.converted.foundSprintId ||
     defaultSprintId ||
     ''
   const readyToImport = selected.filter((id) => {
@@ -163,36 +199,6 @@ export function BugZentaoImportModal({ open, projectId, defaultSprintId, onClose
       setImporting(false)
     }
   }
-
-  const columns = [
-    {
-      title: '禅道编号',
-      dataIndex: 'remoteBugId',
-      width: 90,
-      render: (value: number) => `#${value}`,
-    },
-    { title: '标题', dataIndex: 'title', ellipsis: true },
-    {
-      title: '状态',
-      dataIndex: 'status',
-      width: 90,
-      render: (value: string) => BUG_STATUS_LABELS[value] || value || '—',
-    },
-    { title: '严重程度', dataIndex: 'severity', width: 90, render: severityText },
-    { title: '优先级', dataIndex: 'priority', width: 80, render: priorityText },
-    {
-      title: '责任人（禅道）',
-      dataIndex: 'assignedTo',
-      width: 110,
-      render: (value: string) => value || '—',
-    },
-    {
-      title: '平台关联',
-      dataIndex: 'linked',
-      width: 90,
-      render: (linked: boolean) => (linked ? <Tag color="default">已关联</Tag> : <Tag color="blue">可导入</Tag>),
-    },
-  ]
 
   return (
     <Modal
@@ -241,6 +247,18 @@ export function BugZentaoImportModal({ open, projectId, defaultSprintId, onClose
         <div className="bug-import-step flex min-h-0 flex-1 flex-col gap-3">
           <Space wrap>
             <Select
+              aria-label="候选禅道执行筛选"
+              style={{ width: 220 }}
+              allowClear
+              placeholder="整个禅道项目"
+              loading={zentaoTarget.executionsQuery.isLoading}
+              value={executionId}
+              optionFilterProp="label"
+              showSearch
+              options={executionOptions}
+              onChange={(value) => { setExecutionId(value); setPage(1) }}
+            />
+            <Select
               aria-label="候选状态筛选"
               style={{ width: 140 }}
               allowClear
@@ -264,8 +282,8 @@ export function BugZentaoImportModal({ open, projectId, defaultSprintId, onClose
               showIcon
               title={
                 candidates.data.scope === 'execution'
-                  ? `候选范围：当前迭代绑定的禅道执行 #${candidates.data.executionId}`
-                  : '候选范围：整个禅道项目（未按迭代过滤）'
+                  ? `候选范围：禅道执行 #${candidates.data.executionId}`
+                  : '候选范围：整个禅道项目（未按执行过滤）'
               }
             />
           )}
@@ -281,7 +299,7 @@ export function BugZentaoImportModal({ open, projectId, defaultSprintId, onClose
             size="small"
             rowKey="remoteBugId"
             loading={candidates.isFetching}
-            columns={columns}
+            columns={candidateColumns}
             dataSource={candidates.data?.items ?? []}
             pagination={false}
             scroll={{ x: 820 }}

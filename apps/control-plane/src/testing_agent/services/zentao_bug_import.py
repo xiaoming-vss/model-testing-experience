@@ -14,7 +14,6 @@ from testing_agent.core.errors import AppError
 from testing_agent.core.sid import new_id
 from testing_agent.models.resource_binding import ResourceBinding
 from testing_agent.repositories.zentao_bug_import import (
-    execution_for_sprint,
     linked_remote_ids,
     project_binding,
 )
@@ -79,22 +78,26 @@ class ZentaoBugImportService:
         user_id: str,
         project_id: str,
         *,
-        sprint_id: str = "",
+        execution_id: int = 0,
         status: str = "",
         keyword: str = "",
         page: int = 1,
         page_size: int = 20,
     ) -> dict:
-        """按当前迭代绑定的执行整套查询候选；迭代未绑定执行时直接提示（用户确认）。"""
+        """按显式选择的禅道执行或整个项目查询候选。"""
         access, binding = await self._access(user_id, project_id)
-        execution_id = await execution_for_sprint(
-            self.repository, project_id, instance_key(access.base_url), sprint_id
-        )
-        if sprint_id and not execution_id:
-            raise AppError(400, "当前迭代未绑定禅道执行，请先在资源绑定中完成迭代绑定", 400)
         try:
             async with self.client_factory(access.endpoint, access.token) as client:
                 if execution_id:
+                    execution = (
+                        await client.call(
+                            "get_executions_executionID", {"executionID": execution_id}
+                        )
+                    ).get("execution", {})
+                    if str(execution.get("deleted", "0")).lower() in {"1", "true"} or str(
+                        execution.get("project")
+                    ) != str(binding.remote_resource_id):
+                        raise AppError(400, "所选禅道执行不属于当前项目绑定", 400)
                     rows = await paged_remote_bugs(
                         client,
                         "get_executions_executionID_bugs",

@@ -54,7 +54,6 @@ export type {
   RequirementUpdatePayload,
 } from '@/features/requirements/types'
 export type {
-  ZentaoBindingTargetType,
   ZentaoBinding,
   ZentaoRemoteOption,
 } from '@/features/base-services/types'

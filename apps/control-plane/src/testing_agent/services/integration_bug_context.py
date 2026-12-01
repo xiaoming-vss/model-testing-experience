@@ -78,44 +78,33 @@ class IntegrationBugContext:
             for f in files
         ]
 
-    async def bindings(self, bug, *, lock=False) -> list[dict[str, Any]]:
-        bindings: list[dict[str, Any]] = []
-        for kind, identifier in (
-            ("project", bug.project_id),
-            ("sprint", bug.found_sprint_id),
-            ("requirement", bug.requirement_id),
-        ):
-            query = (
-                select(ResourceBinding)
-                .where(
-                    ResourceBinding.provider == "zentao",
-                    ResourceBinding.status == "active",
-                    ResourceBinding.local_resource_type == kind,
-                    ResourceBinding.local_resource_id == identifier,
-                )
-                .order_by(ResourceBinding.id)
+    async def project_binding(self, bug, *, lock=False) -> dict[str, Any]:
+        query = (
+            select(ResourceBinding)
+            .where(
+                ResourceBinding.provider == "zentao",
+                ResourceBinding.status == "active",
+                ResourceBinding.local_resource_type == "project",
+                ResourceBinding.local_resource_id == bug.project_id,
             )
-            if lock:
-                query = query.with_for_update()
-            rows = list(await self.session.scalars(query.execution_options(populate_existing=True)))
-            bindings.extend(
-                {
-                    "bindingId": row.binding_id,
-                    "kind": kind,
-                    "localId": identifier,
-                    "remoteKind": row.remote_resource_type,
-                    "remoteId": row.remote_resource_id,
-                    "parentId": row.remote_parent_id,
-                    "instance": row.instance_key,
-                    "serviceId": binding_service_id(row),
-                }
-                for row in rows
-            )
-        return bindings
+            .order_by(ResourceBinding.id)
+        )
+        if lock:
+            query = query.with_for_update()
+        rows = list(await self.session.scalars(query.execution_options(populate_existing=True)))
+        require(len(rows) == 1, "项目禅道绑定已移除或不唯一")
+        row = rows[0]
+        return {
+            "bindingId": row.binding_id,
+            "kind": "project",
+            "localId": bug.project_id,
+            "remoteKind": row.remote_resource_type,
+            "remoteId": row.remote_resource_id,
+            "instance": row.instance_key,
+            "serviceId": binding_service_id(row),
+        }
 
-    async def local_target(self, bug, actor, row, *, lock=False):
-        if row is None or row.status != "succeeded" or not row.remote_bug_id:
-            return await self.pushes.local_context(bug, actor, lock=lock)
+    async def stored_target(self, bug, actor, row, *, lock=False):
         service = await select_mcp_service(
             self.session, bug.project_id, row.service_id, row.instance_url
         )
@@ -131,11 +120,7 @@ class IntegrationBugContext:
             await self.session.refresh(own, with_for_update=True)
         if not has_mcp_token(own):
             raise ErrForbidden()
-        project_bindings = [
-            b for b in await self.bindings(bug, lock=lock) if b["kind"] == "project"
-        ]
-        require(len(project_bindings) == 1, "项目禅道绑定已移除或不唯一")
-        bound = project_bindings[0]
+        bound = await self.project_binding(bug, lock=lock)
         require(
             bound["instance"] == instance_key(row.instance_url)
             and str(bound["remoteId"]) == str(row.target_json["project"])
@@ -156,14 +141,57 @@ class IntegrationBugContext:
         target.setdefault("mcpName", service.name)
         return service, own, target
 
-    async def target_revision(self, bug, actor, row) -> tuple[str, Any, Any, dict[str, Any]]:
-        service, own, target = await self.local_target(bug, actor, row, lock=True)
+    async def local_target(self, bug, actor, row, *, lock=False):
+        frozen = dict((row.target_json or {}) if row is not None else {})
+        require(
+            bool(frozen.get("execution") and frozen.get("story")),
+            "该 Bug 的禅道目标缺少执行或需求，请重新选择后推送",
+        )
+        return await self.stored_target(bug, actor, row, lock=lock)
+
+    async def submission_target(self, bug, actor, row, request, *, lock=False):
+        frozen = dict((row.target_json or {}) if row is not None else {})
+        if frozen.get("execution") and frozen.get("story"):
+            if request.execution_id and request.execution_id != frozen.get("execution"):
+                require(False, "该 Bug 已冻结原禅道目标，不能更换执行或需求")
+            if request.story_id and request.story_id != frozen.get("story"):
+                require(False, "该 Bug 已冻结原禅道目标，不能更换执行或需求")
+            return await self.stored_target(bug, actor, row, lock=lock)
+        return await self.pushes.selected_context(
+            bug,
+            actor,
+            request.execution_id,
+            request.story_id,
+            expected_target=request.expected_target,
+            lock=lock,
+        )
+
+    async def target_revision(self, bug, actor, target) -> tuple[str, Any, Any, dict[str, Any]]:
+        service = await select_mcp_service(
+            self.session,
+            bug.project_id,
+            str(target.get("mcpServiceId") or ""),
+            str(target["instanceUrl"]),
+        )
+        await self.session.refresh(service, with_for_update=True)
+        own = await self.pushes.catalog.own_connection(service, actor)
+        if own is not None:
+            await self.session.refresh(own, with_for_update=True)
+        if not has_mcp_token(own):
+            raise ErrForbidden()
+        bound = await self.project_binding(bug, lock=True)
+        require(
+            bound["instance"] == instance_key(target["instanceUrl"])
+            and str(bound["remoteId"]) == str(target["project"])
+            and (not bound["serviceId"] or bound["serviceId"] == service.service_id),
+            "项目禅道绑定或 MCP 关联已变化",
+        )
         semantic_target = {key: target[key] for key in ("project", "execution", "story")}
         semantic_target["instance"] = instance_key(target["instanceUrl"])
         revision = digest(
             {
                 "target": semantic_target,
-                "bindings": await self.bindings(bug, lock=True),
+                "bindingId": bound["bindingId"],
                 "serviceId": service.service_id,
                 "endpoint": service.base_url,
             }
@@ -189,7 +217,8 @@ class IntegrationBugContext:
 
     async def current(self, job):
         bug, row = await self.entities(job.actor_user_id, job.bug_id)
-        revision, service, own, target = await self.target_revision(bug, job.actor_user_id, row)
+        target = dict(job.snapshot_json["target"])
+        revision, service, own, target = await self.target_revision(bug, job.actor_user_id, target)
         require(
             service.service_id == job.service_id and own.connection_id == job.connection_id,
             "任务绑定的服务或本人连接已变化",
@@ -237,7 +266,8 @@ class IntegrationBugContext:
             require(
                 row.status == "failed" or stale_preflight, "原 Bug 创建仍在执行或结果未知，请先核对"
             )
-        revision, service, own, target = await self.target_revision(bug, actor, row)
+        _, _, target = await self.submission_target(bug, actor, row, request)
+        revision, service, own, target = await self.target_revision(bug, actor, target)
         if request.expected_target is not None:
             require(request.expected_target == target, "禅道目标已变化，请重新加载")
         files = await self.manifest(bug, lock=True)
@@ -364,7 +394,12 @@ class IntegrationBugContext:
             and request.expected_target == row.target_json,
             "原禅道 Bug 关联已变化",
         )
-        revision, service, own, target = await self.target_revision(bug, actor, row)
+        frozen = dict(row.target_json or {})
+        require(
+            bool(frozen.get("execution") and frozen.get("story")),
+            "该 Bug 的禅道目标缺少执行或需求，请重新选择后推送",
+        )
+        revision, service, own, target = await self.target_revision(bug, actor, frozen)
         before = {
             "openedBuild": request.expected_opened_build,
             "assignedTo": request.expected_assigned_to,

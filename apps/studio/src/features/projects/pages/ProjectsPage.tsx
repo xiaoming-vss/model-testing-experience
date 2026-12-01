@@ -27,14 +27,13 @@ import {
   Input,
   Space,
   Tag,
-  Tooltip,
   Typography,
 } from 'antd'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import dayjs from 'dayjs'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { type BindingDepth, ZentaoBindingModal, ZentaoBindingSummary } from '@/features/base-services/components/ZentaoBindingPanel'
+import { ZentaoBindingModal, ZentaoBindingSummary } from '@/features/base-services/components/ZentaoBindingPanel'
 import { RequirementCodeBindingModal } from '@/features/base-services/components/RequirementCodeBindingModal'
 import { useActiveProject } from '@/domain/projects/hooks/useActiveProject'
 import { useSprintBoundaryRefresh } from '@/domain/projects/hooks/useSprintBoundaryRefresh'
@@ -77,15 +76,6 @@ type RequirementViewState = {
   page: number
 }
 
-type ZentaoBindingTargetState = {
-  targetType: 'project' | 'sprint' | 'requirement'
-  resourceId: string
-  parentProjectId?: string
-  parentSprintId?: string
-  depth: BindingDepth
-  title: string
-}
-
 function toPickerValue(value?: string) {
   if (!value) return undefined
   const parsed = dayjs(value)
@@ -108,7 +98,7 @@ export function ProjectsPage() {
   const [requirementDocumentLoading, setRequirementDocumentLoading] = useState(false)
   const [searchParams, setSearchParams] = useSearchParams()
   const activeBoard = searchParams.get('board') === 'requirements' ? 'requirements' : 'sprints'
-  const [zentaoBindingTarget, setZentaoBindingTarget] = useState<ZentaoBindingTargetState | null>(null)
+  const [zentaoBindingOpen, setZentaoBindingOpen] = useState(false)
   const [codeBindingRequirement, setCodeBindingRequirement] = useState<RequirementPoolItem | null>(null)
   const [requirementView, setRequirementView] = useState<RequirementViewState>({ page: 1 })
   const [requirementPageSize, setRequirementPageSize] = useState(DEFAULT_PAGE_SIZE)
@@ -373,17 +363,10 @@ export function ProjectsPage() {
     requirementForm.resetFields()
   }
 
-  function openZentaoBinding(target: ZentaoBindingTargetState) {
-    setZentaoBindingTarget(target)
-  }
-
   const renderRequirementActions = (requirement: RequirementPoolItem) => (
-      <RequirementRowActions showBinding name={requirement.name} canWrite={can('write')} canManage={can('manage')}
+      <RequirementRowActions name={requirement.name} canWrite={can('write')} canManage={can('manage')}
         deleting={deleteRequirementMutation.isPending && deleteRequirementMutation.variables === normalizeRequirementId(requirement)}
         onEdit={() => openRequirementDrawer(requirement)}
-        onBind={() => openZentaoBinding({ targetType: 'requirement', resourceId: normalizeRequirementId(requirement),
-          parentProjectId: activeProjectId, parentSprintId: requirement.sprintIdForCreate,
-          depth: 'story', title: `绑定禅道需求 Story · ${requirement.name}` })}
         onCodeBind={() => setCodeBindingRequirement(requirement)}
         onDelete={() => deleteRequirementMutation.mutateAsync(normalizeRequirementId(requirement))} />
   )
@@ -438,27 +421,7 @@ export function ProjectsPage() {
                 loading={sprintsQuery.isLoading} refreshing={sprintsQuery.isFetching} error={sprintsQuery.error}
                 deletingId={deleteSprintMutation.isPending ? deleteSprintMutation.variables : undefined}
                 onRefresh={() => { void sprintsQuery.refetch() }}
-                renderBinding={sprint => {
-                  const binding = sprint.zentaoBinding
-                  const pending = Boolean(binding?.status && binding.status !== 'active')
-                  const remoteName = binding?.remoteNameSnapshot
-                  const remoteId = binding?.remoteResourceId
-                  const statusText = binding?.status === 'active' ? '已绑定' : binding?.status === 'disabled' ? '已停用' : binding?.status || '-'
-                  return <Tooltip title={binding ? <div className="sprint-board-binding-tooltip grid gap-0.5 text-[12px] leading-[18px] [&_span]:opacity-[0.68]">
-                    <div>{remoteName || remoteId || '-'}</div>
-                    <div><span>ID </span>{remoteId || '-'}</div>
-                    <div><span>状态 </span>{statusText}</div>
-                  </div> : undefined}>
-                    <span className={`sprint-board-binding-status inline-flex min-w-0 max-w-full items-center gap-1 whitespace-nowrap text-[10.5px] font-medium leading-[18px] [&_img]:h-[13px] [&_img]:w-[13px] [&_img]:opacity-40 [&_img]:grayscale focus-visible:rounded-[4px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--srf-accent)] ${binding ? pending ? 'is-pending text-[var(--app-status-warning-text)] [&_img]:opacity-100 [&_img]:grayscale-0' : 'is-bound text-[var(--srf-text)] [&_img]:opacity-100 [&_img]:grayscale-0' : 'text-[var(--srf-text-secondary)]'}`} tabIndex={binding ? 0 : undefined}>
-                      <AppIcon name="zentao" size={13} />
-                      <span>禅道 {binding ? pending ? '待确认' : '已绑定' : '未绑定'}</span>
-                      {binding && remoteName ? <><span className="sprint-board-binding-separator text-[var(--srf-text-muted)] opacity-[0.55]" aria-hidden="true">·</span><span className="sprint-board-binding-name max-w-[100px] min-w-0 overflow-hidden text-ellipsis whitespace-nowrap font-medium text-[var(--srf-text)]" title={remoteName}>{remoteName}</span></> : null}
-                    </span>
-                  </Tooltip>
-                }}
-                onEdit={openSprintDrawer} onDelete={id => deleteSprintMutation.mutate(id)}
-                onBind={sprint => openZentaoBinding({ targetType: 'sprint', resourceId: normalizeSprintId(sprint),
-                  parentProjectId: activeProjectId, depth: 'execution', title: `绑定禅道执行 · ${sprint.name}` })} />
+                onEdit={openSprintDrawer} onDelete={id => deleteSprintMutation.mutate(id)} />
             ) : (
               <ListSurface className="requirements-list-panel" scrollClassName="requirements-list-scroll"
                 notices={<>
@@ -489,25 +452,7 @@ export function ProjectsPage() {
                   <Empty description="暂无需求" />
                 ) : null}
                 {!sprintsQuery.isLoading && !requirementsQuery.isLoading && visibleRequirements.length > 0 ? (
-                  <RequirementCards requirements={visibleRequirements} renderActions={renderRequirementActions}
-                    renderBinding={requirement => {
-                      const binding = requirement.zentaoBinding
-                      const pending = Boolean(binding?.status && binding.status !== 'active')
-                      const className = `requirements-binding-item inline-flex items-center gap-1 whitespace-nowrap text-[10.5px] font-medium leading-[18px] [&_img]:h-[13px] [&_img]:w-[13px] [&_img]:opacity-40 [&_img]:grayscale focus-visible:rounded-[4px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--srf-accent)] ${binding ? pending ? 'is-pending text-[var(--app-status-warning-text)] [&_img]:opacity-100 [&_img]:grayscale-0' : 'is-bound text-[var(--srf-text)] [&_img]:opacity-100 [&_img]:grayscale-0' : 'text-[var(--srf-text-secondary)]'}`
-                      const remoteName = binding?.remoteNameSnapshot
-                      const remoteId = binding?.remoteResourceId
-                      const statusText = binding?.status === 'active' ? '已绑定' : binding?.status === 'disabled' ? '已停用' : binding?.status || '-'
-                      return <Tooltip title={binding ? <div className="requirements-binding-tooltip grid gap-0.5 text-[12px] leading-[18px] [&_span]:opacity-[0.68]">
-                        <div>{remoteName || remoteId || '-'}</div>
-                        <div><span>ID </span>{remoteId || '-'}</div>
-                        <div><span>状态 </span>{statusText}</div>
-                      </div> : undefined}>
-                        <span className={className} tabIndex={binding ? 0 : undefined}>
-                          <AppIcon name="zentao" size={14} />
-                          <span>禅道 {binding ? pending ? '待确认' : '已绑定' : '未绑定'}</span>
-                        </span>
-                      </Tooltip>
-                    }} />
+                  <RequirementCards requirements={visibleRequirements} renderActions={renderRequirementActions} />
                 ) : null}
               </ListSurface>
             )}
@@ -529,9 +474,9 @@ export function ProjectsPage() {
           <Card size="small">
             <div className="project-settings-row flex items-center justify-between gap-4">
               <Space size={10}><AppIcon name="zentao" size={32} /><Text strong>禅道</Text></Space>
-              <ProjectActionButton action="manage" icon={<LinkOutlined />} className="shrink-0" onClick={() => { closeProjectPanel(); if (activeProjectId) openZentaoBinding({ targetType: 'project', resourceId: activeProjectId, depth: 'project', title: `绑定禅道项目 · ${activeProject.name}` }) }}>配置</ProjectActionButton>
+              <ProjectActionButton action="manage" icon={<LinkOutlined />} className="shrink-0" onClick={() => { closeProjectPanel(); if (activeProjectId) setZentaoBindingOpen(true) }}>配置</ProjectActionButton>
             </div>
-            {activeProjectId ? <ZentaoBindingSummary targetType="project" resourceId={activeProjectId} variant="settings" /> : null}
+            {activeProjectId ? <ZentaoBindingSummary projectId={activeProjectId} /> : null}
           </Card>
           <Divider style={{ margin: '32px 0 20px' }} />
           <div className="project-settings-row flex items-center justify-between gap-4">
@@ -604,17 +549,12 @@ export function ProjectsPage() {
         />
       ) : null}
 
-      {zentaoBindingTarget ? (
+      {zentaoBindingOpen && activeProjectId ? (
         <ZentaoBindingModal
           open
-          onClose={() => setZentaoBindingTarget(null)}
-          projectId={zentaoBindingTarget.parentProjectId ?? (zentaoBindingTarget.targetType === 'project' ? zentaoBindingTarget.resourceId : activeProjectId ?? '')}
-          targetType={zentaoBindingTarget.targetType}
-          resourceId={zentaoBindingTarget.resourceId}
-          parentProjectId={zentaoBindingTarget.parentProjectId}
-          parentSprintId={zentaoBindingTarget.parentSprintId}
-          depth={zentaoBindingTarget.depth}
-          title={zentaoBindingTarget.title}
+          onClose={() => setZentaoBindingOpen(false)}
+          projectId={activeProjectId}
+          title={`绑定禅道项目 · ${activeProject?.name ?? ''}`}
         />
       ) : null}
 

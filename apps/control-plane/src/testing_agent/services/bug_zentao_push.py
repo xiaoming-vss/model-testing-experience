@@ -1,7 +1,6 @@
 """Read Bug integration context and recover verified remote associations locally."""
 
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
 
 from sqlalchemy import select, update
 
@@ -9,9 +8,7 @@ from testing_agent.core.errors import AppError
 from testing_agent.core.sid import new_id
 from testing_agent.models.bug_activity import BugActivity
 from testing_agent.models.bug_zentao_push import BugZentaoPush
-from testing_agent.models.requirement import Requirement
 from testing_agent.models.resource_binding import ResourceBinding
-from testing_agent.models.sprint import Sprint
 from testing_agent.schemas.bug_zentao_push import BugZentaoPushResponse
 from testing_agent.services.bug_zentao_fields import BugZentaoFieldsService, update_status
 from testing_agent.services.bug_zentao_options import build_options, user_options
@@ -21,7 +18,6 @@ from testing_agent.services.personal_credentials import has_mcp_token
 from testing_agent.services.service_instance import instance_key
 from testing_agent.services.shared_service import SharedServiceService
 from testing_agent.services.zentao_mcp_identity import validate_identity
-from testing_agent.services.zentao_mcp_instance import discover_instance
 from testing_agent.services.zentao_mcp_selection import binding_service_id, select_mcp_service
 
 SEVERITY = {"fatal": 1, "serious": 2, "normal": 3, "minor": 4}
@@ -83,76 +79,36 @@ class BugZentaoPushService:
             }
         return BugZentaoPushResponse(**fields).model_dump(by_alias=True)
 
-    async def local_context(self, bug, user_id, *, lock=False):
-        """Resolve bindings and personal authorization without contacting MCP.
-
-        Async submissions freeze this local target; the independent executor must
-        verify the actual remote instance and resources before requesting a write permit.
-        """
-
-        def current(query):
-            return (
-                query.with_for_update().execution_options(populate_existing=True) if lock else query
+    async def _unique_project_binding(self, bug, *, lock=False):
+        query = (
+            select(ResourceBinding)
+            .where(
+                ResourceBinding.provider == "zentao",
+                ResourceBinding.status == "active",
+                ResourceBinding.local_resource_type == "project",
+                ResourceBinding.local_resource_id == bug.project_id,
             )
-
-        sprint = await self.session.scalar(
-            current(
-                select(Sprint).where(
-                    Sprint.sprint_id == bug.found_sprint_id, Sprint.project_id == bug.project_id
-                )
-            )
+            .order_by(ResourceBinding.id)
         )
-        requirement = await self.session.scalar(
-            current(select(Requirement).where(Requirement.requirement_id == bug.requirement_id))
-        )
-        if sprint is None or requirement is None:
-            raise AppError(400, "推送需要有效的发现迭代和所属需求", 400)
-        requirement_sprint = await self.session.scalar(
-            current(
-                select(Sprint).where(
-                    Sprint.sprint_id == requirement.sprint_id, Sprint.project_id == bug.project_id
-                )
-            )
-        )
-        if requirement_sprint is None:
-            raise AppError(400, "所属需求不属于当前项目", 400)
-        bindings = []
-        for kind, identifier in (
-            ("project", bug.project_id),
-            ("sprint", bug.found_sprint_id),
-            ("requirement", bug.requirement_id),
-        ):
-            values = list(
-                await self.session.scalars(
-                    current(
-                        select(ResourceBinding).where(
-                            ResourceBinding.provider == "zentao",
-                            ResourceBinding.status == "active",
-                            ResourceBinding.local_resource_type == kind,
-                            ResourceBinding.local_resource_id == identifier,
-                        )
-                    )
-                )
-            )
-            if len(values) != 1:
-                raise AppError(400, "项目、发现迭代和需求必须具有唯一有效的禅道绑定", 400)
-            bindings.append(values[0])
-        project, execution, story = bindings
-        if (
-            [b.remote_resource_type for b in bindings] != ["project", "execution", "story"]
-            or len({b.instance_key for b in bindings}) != 1
-            or any(instance_key(b.instance_url) != project.instance_key for b in bindings)
-            or remote_id(execution.remote_parent_id) != remote_id(project.remote_resource_id)
-            or remote_id(story.remote_parent_id) != remote_id(execution.remote_resource_id)
-        ):
-            raise AppError(400, "禅道绑定的实例或层级不一致，需求须属于目标执行", 400)
-        chosen = binding_service_id(project)
+        if lock:
+            query = query.with_for_update().execution_options(populate_existing=True)
+        rows = list(await self.session.scalars(query))
+        if len(rows) != 1 or rows[0].remote_resource_type != "project":
+            raise AppError(400, "推送需要唯一有效的禅道项目绑定", 400)
+        return rows[0]
+
+    async def project_context(self, bug, user_id, *, lock=False):
+        """Resolve the project binding and personal authorization without contacting MCP."""
+        binding = await self._unique_project_binding(bug, lock=lock)
         service = await select_mcp_service(
-            self.session, bug.project_id, chosen, project.instance_url
+            self.session,
+            bug.project_id,
+            binding_service_id(binding),
+            binding.instance_url,
         )
         if (
             service.zentao_instance_url
-            and instance_key(service.zentao_instance_url) != project.instance_key
+            and instance_key(service.zentao_instance_url) != binding.instance_key
         ):
             raise AppError(409, "禅道 MCP 实例与当前项目绑定不一致，请先核对", 409)
         if lock:
@@ -165,37 +121,78 @@ class BugZentaoPushService:
         target = {
             "mcpServiceId": service.service_id,
             "mcpName": service.name,
-            "instanceUrl": project.instance_url,
-            "project": remote_id(project.remote_resource_id),
-            "execution": remote_id(execution.remote_resource_id),
-            "story": remote_id(story.remote_resource_id),
-            "projectName": project.remote_name_snapshot,
-            "executionName": execution.remote_name_snapshot,
-            "storyName": story.remote_name_snapshot,
+            "instanceUrl": binding.instance_url,
+            "project": remote_id(binding.remote_resource_id),
+            "projectName": binding.remote_name_snapshot,
         }
         return service, own, target
 
-    async def context(self, bug, user_id):
-        service, own, target = await self.local_context(bug, user_id)
-        info = await discover_instance(
-            service.base_url,
-            self.catalog.connections.credentials.mcp_token(
-                own, user_id=user_id, project_id=bug.project_id
-            ),
-            client_factory=self.client_factory,
+    @staticmethod
+    def _has_selection(target) -> bool:
+        return bool(target.get("execution") and target.get("story"))
+
+    async def frozen_context(self, bug, user_id, frozen, *, lock=False):
+        """Validate a frozen execution/story target against the current project binding."""
+        frozen = dict(frozen or {})
+        if not self._has_selection(frozen):
+            raise AppError(400, "该 Bug 的禅道目标缺少执行或需求，请重新选择后推送", 400)
+        service, own, target = await self.project_context(bug, user_id, lock=lock)
+        frozen_instance = str(frozen.get("instanceUrl") or "")
+        if frozen.get("project") != target["project"] or (
+            frozen_instance and instance_key(frozen_instance) != instance_key(target["instanceUrl"])
+        ):
+            raise AppError(409, "项目绑定或禅道实例已变化，请重新核对", 409)
+        target.update(
+            {
+                "execution": remote_id(frozen.get("execution")),
+                "story": remote_id(frozen.get("story")),
+                "executionName": str(frozen.get("executionName") or ""),
+                "storyName": str(frozen.get("storyName") or ""),
+            }
         )
-        await validate_identity(self.session, service, info)
-        if instance_key(info["instanceUrl"]) != instance_key(target["instanceUrl"]):
-            raise AppError(400, "MCP 实际连接的禅道实例与资源绑定不一致", 400)
-        return (
-            SimpleNamespace(
-                service_id=service.service_id,
-                base_url=service.base_url,
-                zentao_instance_url=info["instanceUrl"],
-            ),
-            own,
-            {**target, "instanceUrl": info["instanceUrl"]},
+        return service, own, target
+
+    async def stored_context(self, bug, user_id, row, *, lock=False):
+        """Reuse the frozen execution/story target saved on an existing push record."""
+        return await self.frozen_context(
+            bug, user_id, (row.target_json or {}) if row is not None else {}, lock=lock
         )
+
+    async def selected_context(
+        self,
+        bug,
+        user_id,
+        execution_id,
+        story_id,
+        *,
+        expected_target=None,
+        lock=False,
+    ):
+        """Build a target from an explicit execution/story selection and the project binding."""
+        if not execution_id or not story_id:
+            raise AppError(400, "请选择禅道执行和需求", 400)
+        service, own, target = await self.project_context(bug, user_id, lock=lock)
+        target.update(
+            {
+                "execution": remote_id(execution_id),
+                "story": remote_id(story_id),
+            }
+        )
+        expected = expected_target or {}
+        if (
+            expected.get("execution") == target["execution"]
+            and expected.get("story") == target["story"]
+        ):
+            target["executionName"] = str(expected.get("executionName") or "")
+            target["storyName"] = str(expected.get("storyName") or "")
+        else:
+            target["executionName"] = ""
+            target["storyName"] = ""
+        return service, own, target
+
+    async def local_context(self, bug, user_id, *, lock=False):
+        """Resolve the stored push target for restore and reconciliation."""
+        return await self.stored_context(bug, user_id, await self.row(bug.bug_id), lock=lock)
 
     @local_transaction
     async def set_state(
@@ -245,7 +242,7 @@ class BugZentaoPushService:
             )
         await self.session.commit()
 
-    async def verify_target(self, client, target):
+    async def resolve_target(self, client, target):
         execution = (
             await client.call("get_executions_executionID", {"executionID": target["execution"]})
         ).get("execution", {})
@@ -259,7 +256,7 @@ class BugZentaoPushService:
             or is_deleted(execution.get("deleted"))
             or is_deleted(story.get("deleted"))
         ):
-            raise AppError(400, "禅道执行或需求已变更，请重新核对绑定", 400)
+            raise AppError(400, "禅道执行或需求已变更，请重新核对选择", 400)
         stories = (
             await client.call(
                 "get_executions_executionID_stories", {"executionID": target["execution"]}
@@ -273,23 +270,53 @@ class BugZentaoPushService:
             and not is_deleted(item.get("deleted"))
             for item in stories
         ):
-            raise AppError(400, "绑定的禅道需求不属于目标执行", 400)
-        return remote_id(story.get("product"))
+            raise AppError(400, "禅道需求不属于目标执行", 400)
+        return (
+            remote_id(story.get("product")),
+            str(execution.get("name") or execution.get("title") or ""),
+            str(story.get("title") or story.get("name") or ""),
+        )
 
-    async def options(self, user_id, bug_id):
+    async def verify_target(self, client, target):
+        product, _, _ = await self.resolve_target(client, target)
+        return product
+
+    async def options(self, user_id, bug_id, execution_id=0, story_id=0):
         bug = await self.bugs.get_accessible_entity(user_id, bug_id, action="write")
         existing = await self.row(bug_id)
         if existing and existing.status == "succeeded":
             return await BugZentaoFieldsService(self).options(user_id, bug_id)
         if existing and existing.status not in {"failed", "preparing"}:
             raise AppError(409, "已关联或结果待核对的 Bug 不能重新选择推送字段", 409)
-        service, own, target = await self.context(bug, user_id)
+        service, own, target = await self.project_context(bug, user_id)
+        frozen = dict((existing.target_json or {}) if existing is not None else {})
+        if execution_id or story_id:
+            if not (execution_id and story_id):
+                return {"target": target, "builds": [], "users": []}
+            if existing is not None and self._has_selection(frozen):
+                if frozen.get("execution") != execution_id or frozen.get("story") != story_id:
+                    raise AppError(409, "该 Bug 已冻结原禅道目标，不能更换执行或需求", 409)
+            service, own, target = await self.selected_context(
+                bug,
+                user_id,
+                execution_id,
+                story_id,
+            )
+        elif self._has_selection(frozen):
+            service, own, target = await self.stored_context(bug, user_id, existing)
+        else:
+            return {"target": target, "builds": [], "users": []}
         token = self.catalog.connections.credentials.mcp_token(
             own, user_id=user_id, project_id=bug.project_id
         )
         try:
             async with self.client_factory(service.base_url, token) as client:
-                product_id = await self.verify_target(client, target)
+                product_id, execution_name, story_name = await self.resolve_target(client, target)
+                target = {
+                    **target,
+                    "executionName": execution_name,
+                    "storyName": story_name,
+                }
                 return {
                     "target": target,
                     "builds": await build_options(client, target, product_id),
@@ -303,7 +330,7 @@ class BugZentaoPushService:
         row = await self.row(bug_id)
         if row is None or self.response(row)["status"] != "unknown":
             raise AppError(409, "仅结果待核对的推送可以关联已有禅道 Bug", 409)
-        service, own, _ = await self.local_context(bug, user_id)
+        service, own, _ = await self.stored_context(bug, user_id, row)
         if service.zentao_instance_url != row.instance_url:
             raise AppError(409, "禅道实例已变更，不能核对原推送", 409)
         token = self.catalog.connections.credentials.mcp_token(

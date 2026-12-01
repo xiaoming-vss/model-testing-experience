@@ -1,41 +1,23 @@
 """Detect target changes so an owner can reset the project's remote associations."""
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, select
 from sqlalchemy.orm import load_only
 
 from testing_agent.core.errors import AppError
 from testing_agent.models.bug import Bug
 from testing_agent.models.bug_zentao_attachment import BugZentaoAttachment
 from testing_agent.models.bug_zentao_push import BugZentaoPush
-from testing_agent.models.requirement import Requirement
 from testing_agent.models.resource_binding import ResourceBinding
 from testing_agent.models.shared_service import ServiceAuthorization, SharedService
-from testing_agent.models.sprint import Sprint
 from testing_agent.services.service_instance import instance_key
 from testing_agent.services.zentao_mcp_selection import binding_service_id
 
 
 def project_binding_scope(project_id):
-    sprint_ids = select(Sprint.sprint_id).where(Sprint.project_id == project_id)
-    requirement_ids = select(Requirement.requirement_id).where(
-        Requirement.sprint_id.in_(sprint_ids)
-    )
     return and_(
         ResourceBinding.provider == "zentao",
-        or_(
-            and_(
-                ResourceBinding.local_resource_type == "project",
-                ResourceBinding.local_resource_id == project_id,
-            ),
-            and_(
-                ResourceBinding.local_resource_type == "sprint",
-                ResourceBinding.local_resource_id.in_(sprint_ids),
-            ),
-            and_(
-                ResourceBinding.local_resource_type == "requirement",
-                ResourceBinding.local_resource_id.in_(requirement_ids),
-            ),
-        ),
+        ResourceBinding.local_resource_type == "project",
+        ResourceBinding.local_resource_id == project_id,
     )
 
 

@@ -59,7 +59,9 @@ class ResourceBinding(Base):
         comment="建立或维护绑定时的个人连接标识；调用时重新解析操作者本人授权",
     )
     local_resource_type: Mapped[str] = mapped_column(
-        String(30), nullable=False, comment="本地资源类型：project/sprint/requirement"
+        String(30),
+        nullable=False,
+        comment="本地资源类型：当前仅 project；历史 sprint/requirement 行不再读取或创建",
     )
     local_resource_id: Mapped[str] = mapped_column(
         String(64), nullable=False, comment="本地资源业务标识"
@@ -67,7 +69,9 @@ class ResourceBinding(Base):
     remote_resource_type: Mapped[str] = mapped_column(
         String(30),
         nullable=False,
-        comment=("外部资源类型：zentao 为 project/execution/story，gitlab 为 repository"),
+        comment=(
+            "外部资源类型：当前 project；历史 execution/story 与 gitlab repository 行保留原始语义"
+        ),
     )
     remote_resource_id: Mapped[str] = mapped_column(
         String(120), nullable=False, comment="外部资源标识"
