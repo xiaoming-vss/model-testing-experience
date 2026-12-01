@@ -181,7 +181,7 @@ class WorkerContractTests(unittest.TestCase):
                 "LEASE_LOST_STATUSES = frozenset({401, 403, 404, 409, 410})"
             ),
             "perf-worker/src/testing_agent_perf_worker/control_plane/client.py": (
-                "_LEASE_REJECTION_STATUSES = {400, 401, 403, 404, 409, 422}"
+                "_LEASE_REJECTION_STATUSES = {401, 403, 404, 409}"
             ),
             "integration-worker/src/testing_agent_integration_worker/services/step_execution.py": (
                 "{403, 404, 409}"
