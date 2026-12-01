@@ -41,12 +41,19 @@ class PerfSuiteRunRepository(ResourceRepository):
         if not suite_ids:
             return {}
         latest = latest_per_resource(
-            select(PerfSuiteRun).where(PerfSuiteRun.suite_id.in_(suite_ids)),
+            select(PerfSuiteRun.suite_run_id).where(PerfSuiteRun.suite_id.in_(suite_ids)),
             PerfSuiteRun.suite_id,
             PerfSuiteRun.created_at,
             PerfSuiteRun.id,
         )
-        rows = (await self.session.scalars(latest)).all()
+        run_ids = list((await self.session.scalars(latest)).all())
+        if not run_ids:
+            return {}
+        rows = (
+            await self.session.scalars(
+                select(PerfSuiteRun).where(PerfSuiteRun.suite_run_id.in_(run_ids))
+            )
+        ).all()
         return {row.suite_id: row for row in rows}
 
     async def list_active(self, *, limit: int = 100) -> list[PerfSuiteRun]:

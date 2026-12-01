@@ -206,7 +206,7 @@ def test_swagger2_maps_base_path_body_and_form_data():
         },
     }
     endpoint = parse_openapi_document(form_document).endpoints[0]
-    assert endpoint.body_type == "form"
+    assert endpoint.body_type == "multipart"
     assert endpoint.body_schema["properties"]["file"]["type"] == "file"
     assert endpoint.body_schema["required"] == ["file"]
     assert endpoint.body_example == {"note": "hello"}

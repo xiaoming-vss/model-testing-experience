@@ -9,6 +9,7 @@ from testing_agent.handlers.api_worker import (
     complete_collection_item,
     complete_task,
     control_state,
+    download_file,
     get_snapshot,
     heartbeat,
     mark_collection_item_started,
@@ -51,5 +52,6 @@ router.post(
 )(complete_collection_item)
 
 router.get("/tasks/{task_id}/control")(control_state)
+router.get("/tasks/{task_id}/files/{file_id}")(download_file)
 
 router.post("/tasks/claim-next", response_model=ApiResponse[WorkerClaimPayload])(claim_api_ui_task)

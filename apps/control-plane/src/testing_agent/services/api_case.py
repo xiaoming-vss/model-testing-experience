@@ -28,6 +28,13 @@ from testing_agent.models.worker_task import WorkerTask
 from testing_agent.repositories.api_case import ApiCaseRepository
 from testing_agent.schemas.api_case import ApiCaseRequest, ApiCaseResponse
 from testing_agent.schemas.api_run import ApiCaseRunResponse, RunApiCaseRequest
+from testing_agent.services.api_case_files import (
+    bind_case_files,
+    bound_file_ids,
+    delete_case_files,
+    ensure_case_files_bound,
+    release_case_files,
+)
 from testing_agent.services.api_import_payload import normalize_json_value as normalize_json_value
 from testing_agent.services.api_request_render import render_api_case_request
 from testing_agent.services.case_lifecycle import (
@@ -38,6 +45,9 @@ from testing_agent.services.environment_access import authorized_environment_var
 from testing_agent.services.execution_secrets import protect_run
 from testing_agent.services.project_access import ProjectAction, require_project_id
 from testing_agent.services.resource_deletion import ResourceDeletion, SqlResourceDeletion
+from testing_agent.services.stored_file import StoredFileService
+
+API_CASE_BODY_TYPES = {"none", "json", "form", "multipart", "raw"}
 
 
 def dump(schema: type[BaseModel], obj: Any) -> dict[str, Any]:
@@ -46,6 +56,7 @@ def dump(schema: type[BaseModel], obj: Any) -> dict[str, Any]:
 
 def api_case_model_data(body: ApiCaseRequest) -> dict[str, Any]:
     data = body.model_dump(by_alias=False)
+    data.pop("files", None)
     data["headers_json"] = normalize_json_value(data.get("headers_json"))
     data["query_json"] = normalize_json_value(data.get("query_json"))
     data["body_json"] = normalize_json_value(data.get("body_json"))
@@ -77,6 +88,8 @@ def apply_api_case_patch(case: ApiCase, body: dict[str, Any]) -> None:
             continue
         if value is None:
             raise ErrBadRequest()
+        if snake_key == "body_type" and value not in API_CASE_BODY_TYPES:
+            raise ErrBadRequest()
         if snake_key in json_keys:
             value = normalize_json_value(value)
         setattr(case, snake_key, value)
@@ -100,10 +113,15 @@ class ApiCaseContext:
 
 class ApiCaseService:
     def __init__(
-        self, repository: ApiCaseRepository, *, deletion: ResourceDeletion | None = None
+        self,
+        repository: ApiCaseRepository,
+        *,
+        deletion: ResourceDeletion | None = None,
+        files: StoredFileService | None = None,
     ) -> None:
         self.deletion = deletion or SqlResourceDeletion()
         self.repository = repository
+        self.files = files
 
     async def get_accessible_collection(
         self, user_id: str, collection_id: str, *, action: ProjectAction = "read"
@@ -130,9 +148,18 @@ class ApiCaseService:
         return requirement, sprint
 
     async def get_accessible_context(
-        self, user_id: str, case_id: str, *, action: ProjectAction = "read"
+        self,
+        user_id: str,
+        case_id: str,
+        *,
+        action: ProjectAction = "read",
+        for_update: bool = False,
     ) -> ApiCaseContext:
-        api_case = await self.repository.get_case(case_id)
+        api_case = (
+            await self.repository.get_case(case_id, for_update=True)
+            if for_update
+            else await self.repository.get_case(case_id)
+        )
         if api_case is None:
             raise ErrNotFound()
         collection = await self.repository.get_collection(api_case.collection_id)
@@ -145,16 +172,27 @@ class ApiCaseService:
         return ApiCaseContext(api_case, collection, requirement, sprint, project)
 
     async def create(self, user_id: str, collection_id: str, body: ApiCaseRequest) -> dict:
-        await self.get_accessible_collection(user_id, collection_id, action="write")
+        collection = await self.get_accessible_collection(user_id, collection_id, action="write")
         exists = await self.repository.get_case_by_collection_and_name(collection_id, body.name)
         if exists is not None:
             raise ErrApiCaseNameAlreadyUse()
+        if body.files and body.body_type != "multipart":
+            raise dynamic_error(ErrBadRequest, "只有 multipart 请求体可以绑定文件部件")
         api_case = ApiCase(
             case_id=new_id(),
             collection_id=collection_id,
+            files_json=[],
             **api_case_model_data(body),
         )
         self.repository.add(api_case)
+        if body.files:
+            api_case.files_json = await bind_case_files(
+                self.files,
+                user_id,
+                collection.project_id,
+                api_case.case_id,
+                body.files,
+            )
         await self.repository.commit()
         await self.repository.refresh(api_case)
         return dump(ApiCaseResponse, api_case)
@@ -183,7 +221,9 @@ class ApiCaseService:
         return dump(ApiCaseResponse, context.api_case)
 
     async def update(self, user_id: str, case_id: str, body: dict[str, Any]) -> dict:
-        context = await self.get_accessible_context(user_id, case_id, action="write")
+        context = await self.get_accessible_context(
+            user_id, case_id, action="write", for_update=True
+        )
         name = body.get("name")
         if isinstance(name, str) and name != context.api_case.name:
             exists = await self.repository.get_case_by_collection_and_name(
@@ -191,7 +231,26 @@ class ApiCaseService:
             )
             if exists is not None:
                 raise ErrApiCaseNameAlreadyUse()
+        files_present = "files" in body
+        refs = body.pop("files", None) if files_present else None
         apply_api_case_patch(context.api_case, body)
+        old_files = list(context.api_case.files_json or [])
+        if context.api_case.body_type != "multipart":
+            if refs:
+                raise dynamic_error(ErrBadRequest, "只有 multipart 请求体可以绑定文件部件")
+            if old_files:
+                await release_case_files(self.repository.session, case_id)
+                context.api_case.files_json = []
+        elif files_present:
+            metadata = await bind_case_files(
+                self.files,
+                user_id,
+                context.project.project_id,
+                case_id,
+                refs or [],
+            )
+            context.api_case.files_json = metadata
+            await release_case_files(self.repository.session, case_id, bound_file_ids(metadata))
         await self.repository.commit()
         await self.repository.refresh(context.api_case)
         return dump(ApiCaseResponse, context.api_case)
@@ -209,7 +268,10 @@ class ApiCaseService:
         return list_payload([dump(ApiCaseResponse, by_id[case_id]) for case_id in case_ids])
 
     async def delete(self, user_id: str, case_id: str) -> dict:
-        context = await self.get_accessible_context(user_id, case_id, action="write")
+        context = await self.get_accessible_context(
+            user_id, case_id, action="write", for_update=True
+        )
+        await delete_case_files(self.repository.session, context.api_case.case_id)
         await self.deletion.delete(self.repository.session, context.api_case)
         await self.repository.commit()
         return {}
@@ -256,6 +318,9 @@ class ApiCaseService:
             sprint = requested_sprint
         env_vars = await authorized_environment_vars(
             self.repository.session, user_id, environment.environment_id
+        )
+        await ensure_case_files_bound(
+            self.repository.session, [context.api_case], context.project.project_id
         )
         rendered = render_api_case_request(context.api_case, environment, env_vars)
         run = ApiCaseRun(

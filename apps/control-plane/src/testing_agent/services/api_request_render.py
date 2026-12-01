@@ -32,6 +32,9 @@ def render_api_case_request(
     headers = render_string_map_json(getattr(api_case, "headers_json", None), variables, builtins)
     query = render_string_map_json(getattr(api_case, "query_json", None), variables, builtins)
     body_type = getattr(api_case, "body_type", "json") or "json"
+    files = case_files(api_case)
+    if body_type == "multipart":
+        headers = without_content_type(headers)
     snapshot = {
         "method": getattr(api_case, "method", ""),
         "url": final_url,
@@ -40,12 +43,14 @@ def render_api_case_request(
         "bodyType": body_type,
         "body": "",
     }
+    if body_type == "multipart":
+        snapshot["files"] = files
 
     if body_type == "json":
         snapshot["body"] = render_json_body(
             getattr(api_case, "body_json", None), variables, builtins
         )
-    elif body_type == "form":
+    elif body_type in {"form", "multipart"}:
         snapshot["body"] = json_compact(
             render_string_map_json(getattr(api_case, "body_json", None), variables, builtins)
         )
@@ -56,9 +61,7 @@ def render_api_case_request(
     elif body_type == "none":
         snapshot["body"] = ""
     else:
-        snapshot["body"] = render_json_body(
-            getattr(api_case, "body_json", None), variables, builtins
-        )
+        raise ValueError(f"unsupported API body type: {body_type}")
 
     return RenderedApiCaseRequest(snapshot=snapshot, runtime_vars=dict(variables))
 
@@ -68,7 +71,9 @@ def api_case_request_template(api_case: Any, environment: Any) -> dict[str, Any]
     headers_json = normalize_json_input(getattr(api_case, "headers_json", None)) or {}
     query_json = normalize_json_input(getattr(api_case, "query_json", None)) or {}
     body_json = normalize_json_input(getattr(api_case, "body_json", None))
-    return {
+    if body_type == "multipart":
+        headers_json = without_content_type(headers_json)
+    template = {
         "method": getattr(api_case, "method", ""),
         "baseUrl": getattr(environment, "base_url", ""),
         "urlTemplate": getattr(api_case, "url_template", ""),
@@ -77,11 +82,36 @@ def api_case_request_template(api_case: Any, environment: Any) -> dict[str, Any]
         "bodyType": body_type,
         "bodyJson": (
             json_compact(body_json)
-            if body_type in {"json", "form"} and body_json is not None
+            if body_type in {"json", "form", "multipart"} and body_json is not None
             else ""
         ),
         "bodyText": getattr(api_case, "body_text", ""),
         "timeoutMs": getattr(api_case, "timeout_ms", 5000),
+    }
+    if body_type == "multipart":
+        template["files"] = case_files(api_case)
+    return template
+
+
+def case_files(api_case: Any) -> list[dict[str, Any]]:
+    files = getattr(api_case, "files_json", None) or []
+    return [
+        {
+            "field": str(item.get("field") or ""),
+            "fileId": str(item.get("fileId") or item.get("file_id") or ""),
+            "filename": str(item.get("filename") or ""),
+            "contentType": str(item.get("contentType") or item.get("content_type") or ""),
+            "size": int(item.get("size") or 0),
+            "sha256": str(item.get("sha256") or ""),
+        }
+        for item in files
+        if isinstance(item, dict)
+    ]
+
+
+def without_content_type(headers: dict[str, Any]) -> dict[str, Any]:
+    return {
+        key: value for key, value in headers.items() if str(key).strip().lower() != "content-type"
     }
 
 

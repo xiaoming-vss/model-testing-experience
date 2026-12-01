@@ -45,13 +45,28 @@ class ApiCase(Base):
         JSON, nullable=True, comment="URL 查询参数模板 JSON"
     )
     body_type: Mapped[str] = mapped_column(
-        String(20), nullable=False, default="json", comment="请求体类型：none/json/form/raw"
+        String(20),
+        nullable=False,
+        default="json",
+        comment=(
+            "请求体类型：none/json/form/multipart/raw；"
+            "multipart 使用 bodyJson 文本部件和 files_json 文件部件"
+        ),
     )
     body_json: Mapped[dict[str, Any] | list[Any] | None] = mapped_column(
-        JSON, nullable=True, comment="结构化请求体模板 JSON"
+        JSON, nullable=True, comment="结构化请求体模板 JSON；multipart 时为文本部件"
     )
     body_text: Mapped[str] = mapped_column(
         Text, nullable=False, default="", comment="文本请求体模板"
+    )
+    files_json: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSON,
+        nullable=False,
+        default=list,
+        comment=(
+            "multipart 文件部件元数据数组：field/fileId/filename/contentType/size/sha256；"
+            "文件正文只存对象存储，fileId 为空表示待绑定"
+        ),
     )
     timeout_ms: Mapped[int] = mapped_column(
         Integer, nullable=False, default=5000, comment="请求超时时间，单位毫秒"
@@ -67,3 +82,7 @@ class ApiCase(Base):
         index=True,
         comment="用例标记失效时间（UTC）；空值表示有效",
     )
+
+    @property
+    def files(self) -> list[dict[str, Any]]:
+        return self.files_json or []

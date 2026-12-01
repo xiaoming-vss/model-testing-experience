@@ -24,8 +24,11 @@ class ApiCaseRepository(ResourceRepository):
             )
         )
 
-    async def get_case(self, case_id: str) -> ApiCase | None:
-        return await self.session.scalar(select(ApiCase).where(ApiCase.case_id == case_id))
+    async def get_case(self, case_id: str, *, for_update: bool = False) -> ApiCase | None:
+        query = select(ApiCase).where(ApiCase.case_id == case_id)
+        if for_update:
+            query = query.with_for_update()
+        return await self.session.scalar(query)
 
     async def get_execution_context(
         self, case_id: str

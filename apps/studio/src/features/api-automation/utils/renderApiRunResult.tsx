@@ -46,7 +46,7 @@ export function renderRunResultContent(params: {
   } = params
 
   if (view === 'request') {
-    const hasRequestSnapshot = Boolean(request?.url || request?.method || request?.bodyType || request?.headersJson || request?.queryJson || request?.body)
+    const hasRequestSnapshot = Boolean(request?.url || request?.method || request?.bodyType || request?.headersJson || request?.queryJson || request?.body || request?.files?.length)
     if (!hasRequestSnapshot) {
       return <Empty description="请求快照尚未生成" image={Empty.PRESENTED_IMAGE_SIMPLE} />
     }
@@ -61,6 +61,13 @@ export function renderRunResultContent(params: {
             headers: parseMaybeJsonValue(request?.headersJson),
             query: parseMaybeJsonValue(request?.queryJson),
             body: parseMaybeJsonValue(request?.body),
+            files: request?.files?.map((file) => ({
+              field: file.field,
+              fileId: file.fileId,
+              filename: file.filename,
+              contentType: file.contentType,
+              size: file.size,
+            })),
           },
           null,
           2,

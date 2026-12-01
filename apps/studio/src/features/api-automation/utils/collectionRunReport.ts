@@ -101,6 +101,7 @@ export function buildCollectionRunReportHtml(params: {
         headers: parseMaybeJsonValue(item.request?.headersJson),
         query: parseMaybeJsonValue(item.request?.queryJson),
         body: parseMaybeJsonValue(item.request?.body),
+        files: item.request?.files,
       }
       const responseSnapshot = parseMaybeJsonValue(item.response?.body)
       const runtimeVarsSnapshot = parseMaybeJsonValue(item.runtimeVarsJson)

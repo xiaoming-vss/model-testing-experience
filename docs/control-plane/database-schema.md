@@ -51,6 +51,14 @@ ORDER BY TABLE_NAME, ORDINAL_POSITION;
 
 结构决策与备选方案见 [ADR 0027](adr/0027-project-owned-api-ui-test-suites.md)。
 
+## API 用例 multipart 文件
+
+- `api_cases.body_type` 允许 `none/json/form/multipart/raw`。`multipart` 的文本部件保存在 `body_json`，文件部件保存在 `files_json`；其他请求体类型要求 `files_json` 为空。
+- `api_cases.files_json` 只保存文件部件元数据数组 `{field, fileId, filename, contentType, size, sha256}`，不保存字节；`fileId` 为空表示待绑定占位，单用例最多 10 个部件、总大小 100 MiB。
+- `stored_files` 新增代码级用途 `api_case_file`，对象目录 `api-case-files`，允许任意扩展名，单文件上限 50 MiB；文件与用例的关联为 `resource_type="api_case"`、`resource_id=case_id`。替换、删除用例或离开 multipart 时，不再被引用的文件标记 `deleting` 并设过期时间。
+- 运行创建时把文件元数据冻结到 `api_case_runs.request_snapshot_json.files`（集合运行使用创建时的条目和用例快照）；运行前若仍有空 `fileId` 或文件不可用则拒绝。Worker 通过内部流式端点取文件并校验冻结的 `size/sha256`。
+- 结构决策、存储与部署顺序见 [ADR 0042](adr/0042-api-case-file-upload.md)。已存在的本地开发库不会因重新执行 `alembic upgrade head` 获得基线内的新列；需手动补 `api_cases.files_json`（或重建空库后重新初始化）。
+
 ## 性能测试
 
 性能资产和执行账本与功能执行分开：
@@ -94,7 +102,7 @@ ORDER BY TABLE_NAME, ORDINAL_POSITION;
 - `ai_generate_tasks`：任务定义、归属、创建者和来源配置。
 - `ai_executions`：一次用户或系统发起的执行身份、发起者和创建时间。
 - `ai_generation_stages`：任务的稳定阶段，保存当前尝试和活动尝试；输入来源由候选内容的快照保存，不保存业务版本计数。
-- `ai_generation_attempts`：阶段内的生成、修订或人工编辑尝试，保存冻结输入、输出、错误和可选执行关联；人工编辑可以没有 Worker 队列。
+- `ai_generation_attempts`：阶段内的生成、修订或人工编辑尝试，保存冻结输入、输出、错误和可选执行关联；人工编辑可以没有 Worker 队列。UI 元素采集尝试可有独立的 `ui_browser_credentials` 加密字段，终止时清除。
 - `ai_generate_imports` 和 `ai_generate_import_requests`：正式资产导入的自包含来源回执及幂等请求，不依赖生成任务或尝试继续存在。
 
 预发布单基线包含 `requirement_generation_chains`、`ai_generation_candidates`、`ai_generation_stage_contents` 和 `ai_generation_review_receipts`，用于多候选和唯一当前内容。候选以 `(stage_id, origin_attempt_id)` 防止同一尝试重复入池，当前内容以阶段及 `(chain_id, stage)` 保证唯一，并保留空槽令牌；`source_candidate_id` 是阶段本地采用指针，采用和导入只校验该内容自身的冻结来源闭包，不要求上游阶段当前指针一致。材料、功能、API、UI 和画像候选的公开读取、派发、采用及清空入口已接入。

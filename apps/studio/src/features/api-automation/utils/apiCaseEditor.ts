@@ -1,6 +1,7 @@
 import type {
   ApiAssertRule,
   ApiCase,
+  ApiCaseFile,
   ApiCollectionRunItem,
   ApiEnvironment,
   ApiExtractRule,
@@ -28,6 +29,7 @@ export type ApiCaseFormValues = {
   bodyType?: ApiCase['bodyType']
   bodyJson?: string
   bodyText?: string
+  files?: ApiCaseFile[]
   timeoutMs?: number
   enabled?: boolean
   continueOnFailure?: boolean
@@ -45,6 +47,7 @@ export function createDefaultCaseFormValues(): ApiCaseFormValues {
     bodyType: 'none',
     bodyJson: '',
     bodyText: '',
+    files: [],
     timeoutMs: 30000,
     enabled: true,
     continueOnFailure: false,
@@ -119,6 +122,14 @@ export function stringifyKeyValuePairs(items?: Array<{ enabled?: boolean; key?: 
   )
 }
 
+export function serializeCaseFiles(files?: ApiCaseFile[]) {
+  return (files ?? []).map((item) => ({ field: item.field, fileId: item.fileId }))
+}
+
+function caseFilesKey(files?: ApiCaseFile[]) {
+  return JSON.stringify(serializeCaseFiles(files))
+}
+
 export function serializeCaseValues(values: ApiCaseFormValues): CreateApiCasePayload {
   return {
     name: values.name,
@@ -130,6 +141,7 @@ export function serializeCaseValues(values: ApiCaseFormValues): CreateApiCasePay
     bodyType: values.bodyType,
     bodyJson: values.bodyJson,
     bodyText: values.bodyText,
+    files: serializeCaseFiles(values.files),
     timeoutMs: values.timeoutMs,
     enabled: values.enabled,
     continueOnFailure: values.continueOnFailure,
@@ -150,6 +162,7 @@ export function buildCaseFormValues(apiCase: ApiCase): ApiCaseFormValues {
     bodyType: apiCase.bodyType ?? defaults.bodyType,
     bodyJson: apiCase.bodyJson ?? defaults.bodyJson,
     bodyText: apiCase.bodyText ?? defaults.bodyText,
+    files: apiCase.files ?? defaults.files,
     timeoutMs: apiCase.timeoutMs ?? defaults.timeoutMs,
     enabled: apiCase.enabled ?? defaults.enabled,
     continueOnFailure: apiCase.continueOnFailure ?? defaults.continueOnFailure,
@@ -170,6 +183,7 @@ export function buildApiCaseUpdatePayload(apiCase: ApiCase, values: ApiCaseFormV
   if (currentValues.bodyType !== values.bodyType) payload.bodyType = nextValues.bodyType
   if (normalizeText(currentValues.bodyJson) !== normalizeText(values.bodyJson)) payload.bodyJson = nextValues.bodyJson ?? ''
   if (normalizeText(currentValues.bodyText) !== normalizeText(values.bodyText)) payload.bodyText = nextValues.bodyText ?? ''
+  if (caseFilesKey(currentValues.files) !== caseFilesKey(values.files)) payload.files = nextValues.files
   if (currentValues.timeoutMs !== values.timeoutMs) payload.timeoutMs = nextValues.timeoutMs
   if (currentValues.enabled !== values.enabled) payload.enabled = nextValues.enabled
   if (currentValues.continueOnFailure !== values.continueOnFailure) payload.continueOnFailure = nextValues.continueOnFailure
@@ -195,6 +209,7 @@ export function mergeApiCaseWithFormValues(apiCase: ApiCase | null | undefined, 
     bodyType: values.bodyType,
     bodyJson: values.bodyJson,
     bodyText: values.bodyText,
+    files: values.files,
     timeoutMs: values.timeoutMs,
     enabled: values.enabled,
     continueOnFailure: values.continueOnFailure,

@@ -69,7 +69,7 @@ function chain(): GenerationChain {
     active: false, busy: false, sourceChanged: false, pendingCandidateCount: 1,
     stages: [
       {
-        stage: 'ui_surface', label: '元素控件清单', order: 0, state: 'approved', upstreamStages: [],
+        stage: 'ui_surface', label: 'UI 元素盘点', order: 0, state: 'approved', upstreamStages: [],
       },
       {
         stage: 'ui_design', label: 'UI 用例设计', order: 1, state: 'draft', upstreamStages: ['ui_surface'],
@@ -145,7 +145,7 @@ it('候选模式在画布显示当前内容和候选摘要', async () => {
   vi.mocked(repositoryProfileApi.getRepositoryProfileTasks).mockResolvedValue([] as never)
   const profiles = vi.spyOn(profileCandidatesApi, 'list').mockResolvedValue({ items: [], total: 0 } as never)
   mount()
-  expect(within(await screen.findByRole('button', { name: '元素控件清单 · 已采用' })).getByText('已有当前采用内容')).toBeInTheDocument()
+  expect(within(await screen.findByRole('button', { name: 'UI 元素盘点 · 已采用' })).getByText('已有当前采用内容')).toBeInTheDocument()
   expect(within(screen.getByRole('button', { name: 'UI 用例设计 · 有候选' })).getByText('已有候选内容')).toBeInTheDocument()
   profiles.mockRestore()
 })
@@ -220,7 +220,7 @@ it('执行失败且 Worker 未返回原因时仍展示失败详情和运行信�
   const failed = chain()
   failed.candidateMode = true
   failed.stages[0] = {
-    stage: 'ui_surface', label: '元素控件清单', order: 0, state: 'failed',
+    stage: 'ui_surface', label: 'UI 元素盘点', order: 0, state: 'failed',
     upstreamStages: [],
     errorMessage: '', failureRunId: 'failed-run-1234', failedAt: '2026-11-03T10:11:48Z',
   }
@@ -234,13 +234,13 @@ it('执行失败且 Worker 未返回原因时仍展示失败详情和运行信�
   const candidates = vi.spyOn(generationCandidatesApi, 'list').mockResolvedValue({ items: [], total: 0 } as never)
   mount()
   const user = userEvent.setup()
-  await user.click(await screen.findByRole('button', { name: '元素控件清单 · 执行失败' }))
+  await user.click(await screen.findByRole('button', { name: 'UI 元素盘点 · 执行失败' }))
   const inspector = screen.getByRole('complementary', { name: '阶段详情' })
   expect(within(inspector).getByRole('heading', { name: '失败详情' })).toBeInTheDocument()
   expect(within(inspector).getByText('阶段执行失败，Worker 未返回具体原因')).toBeInTheDocument()
   expect(within(inspector).getByText(/failed-run-1234/)).toBeInTheDocument()
   expect(within(inspector).getByText(/失败时间/)).toBeInTheDocument()
-  await user.click(screen.getByRole('button', { name: '元素控件清单 · 执行失败' }))
+  await user.click(screen.getByRole('button', { name: 'UI 元素盘点 · 执行失败' }))
   expect(await screen.findAllByText('阶段执行失败，Worker 未返回具体原因')).toHaveLength(2)
   profiles.mockRestore(); current.mockRestore(); candidates.mockRestore()
 })
@@ -329,7 +329,7 @@ it('返回时等待阅读区收回后恢复原画布', async () => {
 it('键盘 Enter 直接打开阶段', async () => {
   mount()
   const user = userEvent.setup()
-  const stage = await screen.findByRole('button', { name: '元素控件清单 · 已采用' })
+  const stage = await screen.findByRole('button', { name: 'UI 元素盘点 · 已采用' })
   stage.focus()
   await user.keyboard('{Enter}')
   expect(await screen.findByRole('dialog')).toBeInTheDocument()
@@ -741,9 +741,9 @@ it('需求分析分组内提供仓库画像候选，进入阅读区后在侧栏�
 
   await user.click(card)
   const inspector = screen.getByRole('complementary', { name: '阶段详情' })
-  expect(within(inspector).getByText('画像候选')).toBeInTheDocument()
-  expect(within(inspector).getByRole('button', { name: /候选 profile-.*当前/ })).toBeInTheDocument()
-  expect(within(inspector).getByText('上游追溯')).toBeInTheDocument()
+  expect(within(inspector).getByText('其他候选')).toBeInTheDocument()
+  expect(within(inspector).getByText('当前采用')).toBeInTheDocument()
+  expect(within(inspector).getByText('来源与依据')).toBeInTheDocument()
   expect(within(inspector).queryByText('阅读工具')).not.toBeInTheDocument()
   expect(within(inspector).queryByRole('button', { name: '打开画像结果' })).not.toBeInTheDocument()
   expect(within(inspector).queryByText('需求理解版本')).not.toBeInTheDocument()
@@ -753,8 +753,8 @@ it('需求分析分组内提供仓库画像候选，进入阅读区后在侧栏�
   expect(within(reading).getByText('整体画像')).toBeInTheDocument()
   expect(within(reading).getByText('team/repo-1')).toBeInTheDocument()
   expect(within(reading).queryByRole('button', { name: '重新生成画像' })).not.toBeInTheDocument()
-  expect(within(inspector).getByRole('heading', { name: '运行' })).toBeInTheDocument()
-  expect(within(inspector).getByRole('button', { name: '重新生成画像' })).toBeInTheDocument()
+  expect(within(inspector).getByRole('region', { name: '生成新版本' })).toBeInTheDocument()
+  expect(within(inspector).getByRole('button', { name: '开始生成' })).toBeInTheDocument()
 })
 
 it('仓库画像运行中复用阶段卡片的运行状态和加载动画', async () => {
@@ -940,7 +940,7 @@ it('运行光束只到紧邻下游，运行结束后恢复普通连线', async (
   vi.mocked(generationChainApi.overview).mockResolvedValue({ chains: [data] })
   vi.mocked(generationChainApi.chain).mockResolvedValue(data)
   mount()
-  await screen.findByRole('button', { name: '元素控件清单 · 运行中' })
+  await screen.findByRole('button', { name: 'UI 元素盘点 · 运行中' })
   await waitFor(() => expect(document.querySelector('[data-testid="rf__edge-ui:1"] .gc-flow-edge-output')).not.toBeNull())
   expect(document.querySelector('[data-testid="rf__edge-ui:2"] .gc-flow-edge-output')).toBeNull()
   expect(document.querySelector('[data-testid="rf__edge-ui:2"] .gc-flow-edge-stream')).not.toBeNull()
@@ -1114,8 +1114,12 @@ it('完整用例运行时在画布和阅读区展示模块子 Agent 进度', asy
   const panel = await screen.findByRole('region', { name: '模块生成进度' })
   expect(within(panel).getByText('子 Agent 执行进度')).toBeVisible()
   expect(within(panel).getByText('IMU 校验')).toBeVisible()
-  expect(within(panel).getByText('生成中', { exact: true })).toBeVisible()
-  expect(within(panel).getByText('3 条用例 · 21 秒')).toBeVisible()
+  const ledger = within(panel).getByRole('list', { name: '模块子任务' })
+  expect(within(ledger).getByText('生成中', { exact: true })).toBeVisible()
+  expect(within(ledger).getByText('3')).toBeVisible()
+  expect(within(ledger).getAllByText('条').length).toBeGreaterThan(0)
+  expect(within(ledger).getByText('21')).toBeVisible()
+  expect(within(ledger).getAllByText('秒').length).toBeGreaterThan(0)
   current.mockRestore()
   candidates.mockRestore()
   profiles.mockRestore()

@@ -77,6 +77,10 @@ def worker_payloads(
         run["gitlabCredentialsUrl"] = (
             f"/internal/ai-worker/tasks/{worker_task.task_id}/gitlab-credentials"
         )
+    if stage_name == "ui_surface" and run.get("uiSurfaceMaterial"):
+        run["uiSurfaceBrowserUrl"] = (
+            f"/internal/ai-worker/tasks/{worker_task.task_id}/ui-surface-browser"
+        )
     config_text = json.dumps(config, ensure_ascii=False)
     claim = {
         "taskId": worker_task.task_id,

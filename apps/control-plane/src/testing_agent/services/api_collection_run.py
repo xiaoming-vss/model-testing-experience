@@ -21,6 +21,7 @@ from testing_agent.models.sprint import Sprint
 from testing_agent.models.worker_task import WorkerTask
 from testing_agent.repositories.api_collection_run import ApiCollectionRunRepository
 from testing_agent.schemas.api_run import ApiCollectionRunResponse, RunApiCollectionRequest
+from testing_agent.services.api_case_files import ensure_case_files_bound
 from testing_agent.services.common import dump, paged_payload
 from testing_agent.services.environment_access import authorized_environment_vars
 from testing_agent.services.execution_secrets import protect_run
@@ -112,6 +113,7 @@ class ApiCollectionRunService:
         cases = [case for case in all_cases if case.invalidated_at is None]
         if all_cases and not cases:
             raise dynamic_error(ErrBadRequest, "API 测试集没有有效用例")
+        await ensure_case_files_bound(self.repository.session, cases, context.project.project_id)
         sprint = context.sprint
         if body.sprint_id is not None:
             requested_sprint = await self.repository.get_sprint(body.sprint_id)

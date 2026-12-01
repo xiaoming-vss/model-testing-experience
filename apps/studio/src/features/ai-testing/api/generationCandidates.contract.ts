@@ -62,6 +62,7 @@ export type CurrentSourceSelection = SourceNode & {
   expectedCandidateToken?: never
 }
 export type CandidateRunBody = {
+  uiSurfaceBrowser?: import('./generationChain.api').UiSurfaceBrowserInput
   connectionId: string
   requestId?: string
   refreshInputs?: boolean
@@ -122,7 +123,6 @@ export type CandidateDispositionResult = {
   disposition: 'rejected' | 'deleted'
   candidateToken: string | null
 }
-export type CurrentClearBody = { expectedCurrentToken: string; requestId: string }
 export type CurrentImportBody = {
   expectedCurrentToken: string
   expectedLineageHash: string
@@ -167,7 +167,6 @@ export type CandidateAdoptResult = {
   continuationAttemptId?: string | null
   continuationError?: string
 }
-export type CurrentClearResult = { requestId: string; contentToken: string; replayed: boolean }
 export type CurrentImportPreview = {
   currentToken: string
   fullLineageHash: string

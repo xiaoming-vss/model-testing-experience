@@ -489,7 +489,7 @@ def test_api_collection_item_delivery_failure_is_not_execution_error():
             completed.append(result)
 
     class CaseRunner:
-        async def run(self, case_run, runtime_vars):
+        async def run(self, case_run, runtime_vars, file_cache=None):
             executed.append(case_run["caseId"])
             return {"status": "success", "success": True, "runtimeVarsJson": "{}"}
 

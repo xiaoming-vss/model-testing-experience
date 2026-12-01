@@ -39,6 +39,19 @@ def candidate_request_signature(
     body = request.model_dump(mode="json", by_alias=True, exclude={"request_id"})
     # Existing requests were signed before this optional concurrency guard was
     # introduced. Preserve their replay signature when no guard was supplied.
+    body.pop("uiSurfaceBrowser", None)
+    if request.ui_surface_browser is not None:
+        # Bind replays without storing credentials or a bare password hash.
+        import hashlib
+        import hmac
+
+        from testing_agent.core.config import get_settings
+
+        body["uiSurfaceBrowser"] = hmac.new(
+            get_settings().integration_key.encode(),
+            json.dumps(request.ui_surface_browser.secret_payload(), sort_keys=True).encode(),
+            hashlib.sha256,
+        ).hexdigest()
     if request.required_current_source is None:
         body.pop("requiredCurrentSource", None)
     return request_signature(

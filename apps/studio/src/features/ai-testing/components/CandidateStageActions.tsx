@@ -5,6 +5,7 @@ import type { CandidateSummary } from '../api/generationCandidates.contract'
 type Props = {
   candidate: CandidateSummary
   continueLabel: string
+  reviewOnly?: boolean
   canAdopt: boolean
   canContinue: boolean
   canEdit: boolean
@@ -24,7 +25,7 @@ type Props = {
 }
 
 export function CandidateStageActions({
-  candidate, continueLabel, canAdopt, canContinue, canEdit, canRevise, canDispose,
+  candidate, continueLabel, reviewOnly, canAdopt, canContinue, canEdit, canRevise, canDispose,
   loading, editing, revisionOpen, revisionDirty, currentActive, onAdopt, onEdit, onSave, onCancelEdit, onRevise, onDispose,
 }: Props) {
   const disposeItems: MenuProps['items'] = canDispose
@@ -42,7 +43,7 @@ export function CandidateStageActions({
   return <>
     <div className="gc-candidate-dock-head">
       <span className="gc-candidate-dock-label">候选 {candidate.candidateId.slice(0, 8)}</span>
-      <span className="gc-candidate-dock-hint">{candidate.isCurrent ? '当前采用内容' : '采用后替换当前内容'}</span>
+      <span className="gc-candidate-dock-hint">{reviewOnly ? '待审核清单' : candidate.isCurrent ? '当前采用内容' : '采用后替换当前内容'}</span>
     </div>
     {editing ? <>
       <Button className="gc-candidate-primary" type="primary" block loading={loading} onClick={onSave}>保存{candidate.frozenAt || candidate.isCurrent || candidate.disposition !== 'available' ? '为新候选' : '候选'}</Button>

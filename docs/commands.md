@@ -2,7 +2,7 @@
 
 - 状态：现行
 - 负责人：platform maintainers
-- 最近复核：2026-11-20
+- 最近复核：2026-11-28
 - 复核周期：每季度
 - 适用范围：全仓库检查、测试、构建与部署校验命令
 - 变更/废弃：按[规范变更检查清单](agents/domain.md#规范变更检查清单)执行；影响跨项目契约时先记录 ADR 并通知消费方。
@@ -86,6 +86,8 @@ scripts/build_images.sh control-plane studio
 - 这两类用例共享一次性数据库或存储，`apps/control-plane/scripts/check.py` 会自动退回单进程。
 
 ## ai-worker
+
+首阶段元素采集的专项验证见 [UI UI 元素盘点](ai-worker/ui-element-collection.md)。
 
 工作目录：`apps/ai-worker`。Python 3.13；依赖组 `dev`（仅 Ruff）；测试框架为 unittest。
 

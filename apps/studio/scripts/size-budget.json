@@ -23,8 +23,8 @@
       "maxLinesPerFunction": 301
     },
     "src/features/ai-testing/components/CandidateStageWorkspace.tsx": {
-      "maxLinesPerFunction": 613,
-      "maxLines": 682
+      "maxLinesPerFunction": 609,
+      "maxLines": 681
     },
     "src/features/ai-testing/components/GeneratedCasesReviewView.tsx": {
       "maxLinesPerFunction": 278
@@ -51,12 +51,9 @@
     "src/features/ai-testing/components/UiGenerationSourceConfig.tsx": {
       "maxLinesPerFunction": 278
     },
-    "src/features/ai-testing/components/uiStageVisual/uiStageVisualUtils.ts": {
-      "maxLines": 346
-    },
     "src/features/ai-testing/hooks/useRequirementRepositoryProfileWorkspace.ts": {
-      "maxLinesPerFunction": 284,
-      "maxLines": 318
+      "maxLinesPerFunction": 274,
+      "maxLines": 308
     },
     "src/features/ai-testing/pages/AiSkillLibraryPage.tsx": {
       "maxLinesPerFunction": 206
@@ -66,8 +63,8 @@
       "maxLines": 388
     },
     "src/features/api-automation/components/ApiCaseEditor.tsx": {
-      "maxLinesPerFunction": 563,
-      "maxLines": 643
+      "maxLinesPerFunction": 569,
+      "maxLines": 651
     },
     "src/features/api-automation/components/ApiCaseExplorer.tsx": {
       "maxLinesPerFunction": 197
@@ -85,7 +82,7 @@
       "maxLinesPerFunction": 219
     },
     "src/features/api-automation/hooks/useApiCollectionDetailPage.ts": {
-      "maxLinesPerFunction": 230
+      "maxLinesPerFunction": 241
     },
     "src/features/api-automation/hooks/useApiExecution.ts": {
       "maxLinesPerFunction": 327,
@@ -99,7 +96,8 @@
       "maxLines": 463
     },
     "src/features/api-automation/utils/collectionRunReport.ts": {
-      "maxLinesPerFunction": 244
+      "maxLinesPerFunction": 245,
+      "maxLines": 301
     },
     "src/features/base-services/components/RequirementCodeBindingModal.tsx": {
       "maxLinesPerFunction": 322

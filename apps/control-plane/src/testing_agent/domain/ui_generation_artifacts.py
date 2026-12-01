@@ -87,7 +87,65 @@ def validate_surface(value: Any, cases: list[dict[str, Any]]) -> dict[str, Any]:
     covered = {cid for row in data["inspectionCoverage"] for cid in row.get("caseIds", [])}
     if covered != {case["caseId"] for case in cases}:
         raise ValueError("元素检查范围必须涵盖且只涵盖本次功能用例")
+    _validate_runtime_verification(data, pages)
     return data
+
+
+def _validate_runtime_verification(data: dict[str, Any], pages: set[str]) -> None:
+    allowed_types = {
+        "css",
+        "xpath",
+        "role",
+        "text",
+        "placeholder",
+        "label",
+        "test_id",
+        "testid",
+    }
+    for control in data.get("controls", []):
+        verification = control.get("verification")
+        if verification is not None:
+            if not isinstance(verification, dict) or verification.get("status") not in {
+                "confirmed",
+                "ambiguous",
+                "missing",
+                "not_checked",
+            }:
+                raise ValueError("控件运行时核验状态不合法")
+            locator = verification.get("locator")
+            if locator is not None and (
+                not isinstance(locator, dict)
+                or not locator.get("locatorValue")
+                or locator.get("locatorType") not in allowed_types
+            ):
+                raise ValueError("控件运行时核验定位不合法")
+    runtime = data.get("runtimeVerification")
+    if runtime is None:
+        return
+    if not isinstance(runtime, dict):
+        raise ValueError("运行时核验必须是对象")
+    scopes = runtime.get("scopes")
+    controls = runtime.get("controls")
+    if not isinstance(scopes, list) or not isinstance(controls, list):
+        raise ValueError("运行时核验缺少 scopes/controls 数组")
+    ids: set[str] = set()
+    for row in controls:
+        if (
+            not isinstance(row, dict)
+            or not isinstance(row.get("runtimeControlId"), str)
+            or not row["runtimeControlId"]
+            or row["runtimeControlId"] in ids
+            or row.get("pageId") not in pages
+        ):
+            raise ValueError("运行时补充控件标识或页面不合法")
+        ids.add(row["runtimeControlId"])
+        locator = row.get("locator")
+        if (
+            not isinstance(locator, dict)
+            or not locator.get("locatorValue")
+            or locator.get("locatorType") not in allowed_types
+        ):
+            raise ValueError("运行时补充控件缺少定位")
 
 
 def validate_design(value: Any, cases: list[dict[str, Any]]) -> dict[str, Any]:

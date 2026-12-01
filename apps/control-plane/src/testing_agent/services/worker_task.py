@@ -506,6 +506,13 @@ class WorkerTaskService:
             )
         raise ErrNotFound()
 
+    async def ui_surface_browser(self, task_id: str) -> dict:
+        from testing_agent.services.ui_surface_worker import get_ui_surface_browser
+
+        return await get_ui_surface_browser(
+            self.repository.session, task_id, cipher=self.credential_cipher
+        )
+
     async def requirement_document(self, task_id: str):
         task = await self.ai_worker_task(task_id)
         direct = DirectStageWorkerService(self.repository.session)

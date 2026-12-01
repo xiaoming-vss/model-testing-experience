@@ -1,10 +1,17 @@
 from __future__ import annotations
 
-from fastapi import Depends, Response
+from collections.abc import Iterator
+from typing import Annotated
+
+from fastapi import Depends, Query, Response
+from fastapi.responses import StreamingResponse
 
 from testing_agent.api.deps import get_worker_task_service
+from testing_agent.api.deps_testing import get_api_worker_file_service
 from testing_agent.core.errors import success_payload
+from testing_agent.core.object_storage import download_disposition
 from testing_agent.schemas.workers import WorkerClaimRequest, WorkerTaskEventRequest
+from testing_agent.services.api_worker_files import ApiWorkerFileService
 from testing_agent.services.worker_task import WorkerTaskService
 
 
@@ -83,3 +90,29 @@ async def claim_api_ui_task(
     if payload is None:
         return Response(status_code=204)
     return success_payload(payload)
+
+
+async def download_file(
+    task_id: str,
+    file_id: str,
+    worker_id: Annotated[str, Query(alias="workerId", min_length=1, max_length=120)],
+    service: ApiWorkerFileService = Depends(get_api_worker_file_service),
+):
+    row, body = await service.task_file(task_id, file_id, worker_id)
+    return StreamingResponse(
+        _iter_body(body),
+        media_type=row.content_type,
+        headers={
+            "Cache-Control": "no-store",
+            "Content-Length": str(row.size),
+            "Content-Disposition": download_disposition(row.filename),
+            "X-Content-SHA256": row.sha256,
+        },
+    )
+
+
+def _iter_body(body) -> Iterator[bytes]:
+    try:
+        yield from body.iter_chunks(1024 * 1024)
+    finally:
+        body.close()

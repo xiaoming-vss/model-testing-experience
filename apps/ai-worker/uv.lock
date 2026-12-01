@@ -815,6 +815,7 @@ source = { editable = "." }
 dependencies = [
     { name = "httpx" },
     { name = "jsonschema" },
+    { name = "mcp" },
     { name = "nanobot-ai" },
     { name = "pydantic" },
     { name = "pyyaml" },
@@ -829,6 +830,7 @@ dev = [
 requires-dist = [
     { name = "httpx" },
     { name = "jsonschema", specifier = ">=4.23,<5" },
+    { name = "mcp", specifier = "==1.28.0" },
     { name = "nanobot-ai", specifier = "==0.3.5" },
     { name = "pydantic" },
     { name = "pyyaml" },

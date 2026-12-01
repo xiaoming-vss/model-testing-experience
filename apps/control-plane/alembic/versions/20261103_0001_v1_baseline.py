@@ -977,9 +977,20 @@ def upgrade() -> None:
             nullable=True,
             comment="清理领取租约截止时间（UTC）；超时可由其他实例接管",
         ),
-        sa.Column("purpose", sa.String(length=32), nullable=False, comment="文件业务用途：requirement/attachment/project_skill/ui_artifact/perf_case_data"),
         sa.Column(
-            "resource_type", sa.String(length=32), nullable=False, comment="已关联的业务资源类型：requirement/bug/ai_generate_run/perf_case/project_skill/ui_worker_task；空字符串表示未关联"
+            "purpose",
+            sa.String(length=32),
+            nullable=False,
+            comment=(
+                "文件业务用途：requirement/attachment/project_skill/ui_artifact/"
+                "perf_case_data/api_case_file"
+            ),
+        ),
+        sa.Column(
+            "resource_type",
+            sa.String(length=32),
+            nullable=False,
+            comment="已关联的业务资源类型：requirement/bug/ai_generate_run/perf_case/project_skill/ui_worker_task/api_case；空字符串表示未关联",
         ),
         sa.Column(
             "resource_id", sa.String(length=64), nullable=False, comment="已关联的业务资源标识"
@@ -2865,6 +2876,12 @@ def upgrade() -> None:
             nullable=True,
             comment="本次生成或编辑的冻结输入快照",
         ),
+        sa.Column(
+            "ui_browser_credentials",
+            sa.Text(),
+            nullable=True,
+            comment="当前 UI 元素采集尝试的加密浏览器凭据，终止时清除",
+        ),
         sa.Column("revision_instruction", sa.Text(), nullable=True, comment="本次修订指令"),
         sa.Column(
             "status",
@@ -3428,9 +3445,28 @@ def upgrade() -> None:
         ),
         sa.Column("headers_json", mysql.JSON(), nullable=True, comment="请求头模板 JSON"),
         sa.Column("query_json", mysql.JSON(), nullable=True, comment="URL 查询参数模板 JSON"),
-        sa.Column("body_type", sa.String(length=20), nullable=False, comment="请求体类型：none/json/form/raw"),
-        sa.Column("body_json", mysql.JSON(), nullable=True, comment="结构化请求体模板 JSON"),
+        sa.Column(
+            "body_type",
+            sa.String(length=20),
+            nullable=False,
+            comment="请求体类型：none/json/form/multipart/raw；multipart 使用 bodyJson 文本部件和 files_json 文件部件",
+        ),
+        sa.Column(
+            "body_json",
+            mysql.JSON(),
+            nullable=True,
+            comment="结构化请求体模板 JSON；multipart 时为文本部件",
+        ),
         sa.Column("body_text", sa.Text(), nullable=False, comment="文本请求体模板"),
+        sa.Column(
+            "files_json",
+            mysql.JSON(),
+            nullable=False,
+            comment=(
+                "multipart 文件部件元数据数组：field/fileId/filename/contentType/size/sha256；"
+                "文件正文只存对象存储，fileId 为空表示待绑定"
+            ),
+        ),
         sa.Column("timeout_ms", sa.Integer(), nullable=False, comment="请求超时时间，单位毫秒"),
         sa.Column(
             "continue_on_failure",

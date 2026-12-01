@@ -110,14 +110,23 @@ def fingerprint_root_input(kind: RootKind, source: dict[str, Any]) -> RootSnapsh
     elif kind == "ui_repository_cases":
         resource_id = _text(source.get("taskId"))
         repository = source.get("sourceRepository")
-        cases = source.get("functionalCases")
+        material = source.get("uiSurfaceMaterial")
+        cases = source.get("functionalCases", [])
         batch = _text(source.get("uiSourceBatchId")) or None
         if (
             not resource_id
             or not _text(source.get("requirementId"))
             or not isinstance(repository, dict)
             or not isinstance(cases, list)
-            or not cases
+            or (
+                not cases
+                and not (
+                    isinstance(material, dict)
+                    and material.get("candidateId")
+                    and material.get("contentToken")
+                    and isinstance(material.get("content"), dict)
+                )
+            )
             or not batch
             or any(
                 not _text(repository.get(key))
@@ -136,6 +145,8 @@ def fingerprint_root_input(kind: RootKind, source: dict[str, Any]) -> RootSnapsh
             },
             "functionalCases": cases,
         }
+        if material:
+            payload["uiSurfaceMaterial"] = material
     else:
         raise IncompleteRootInput("unsupported root input")
     content_hash = _hash(payload)

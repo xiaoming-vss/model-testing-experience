@@ -42,35 +42,46 @@ _USAGE_FIELDS = (
 class NanobotAgent:
     """Adapt the Nanobot SDK to the shared agent contract."""
 
-    def __init__(self, sdk: Any, *, no_tools: bool = False) -> None:
+    def __init__(
+        self, sdk: Any, *, no_tools: bool = False, allowed_tools: tuple[str, ...] | None = None
+    ) -> None:
         self._sdk = sdk
         self._no_tools = no_tools
+        self._allowed_tools = () if no_tools else allowed_tools
 
     @classmethod
     def from_config(
-        cls, *, config_path: str | None = None, workspace: str | None = None, no_tools: bool = False
+        cls,
+        *,
+        config_path: str | None = None,
+        workspace: str | None = None,
+        no_tools: bool = False,
+        allowed_tools: tuple[str, ...] | None = None,
     ) -> NanobotAgent:
         from nanobot import Nanobot
 
         return cls(
-            Nanobot.from_config(config_path=config_path, workspace=workspace), no_tools=no_tools
+            Nanobot.from_config(config_path=config_path, workspace=workspace),
+            no_tools=no_tools,
+            allowed_tools=allowed_tools,
         )
 
     async def __aenter__(self) -> NanobotAgent:
-        if self._no_tools:
+        if self._allowed_tools is not None:
             # Prevent lazy MCP connections in SDK.run, not just tool invocation.
             if not hasattr(self._sdk, "_mcp_provider"):
                 raise RuntimeError("Nanobot SDK MCP provider is unavailable; refusing to run")
             self._sdk._mcp_provider = None
         await self._sdk.__aenter__()
-        if self._no_tools:
+        if self._allowed_tools is not None:
             # Pinned SDK 0.3.5 has no per-call allowlist. Remove all tools after MCP startup.
             # Keep this SDK-specific access in the adapter and fail closed on drift.
             try:
                 registry = self._tool_registry()
                 for name in tuple(registry.tool_names):
-                    registry.unregister(name)
-                if registry.tool_names:
+                    if name not in self._allowed_tools:
+                        registry.unregister(name)
+                if set(registry.tool_names) - set(self._allowed_tools):
                     raise RuntimeError("Unable to disable agent tools")
             except Exception:
                 await self._sdk.__aexit__(None, None, None)
@@ -100,7 +111,9 @@ class NanobotAgent:
             media=media,
             **({"ephemeral": True} if self._no_tools else {}),
         )
-        if self._no_tools and self._tool_registry().tool_names:
+        if self._allowed_tools is not None and set(self._tool_registry().tool_names) - set(
+            self._allowed_tools
+        ):
             raise RuntimeError("Agent tools were registered during a no-tools run")
         # The SDK only logs an error, an exhausted iteration budget or an empty reply, and
         # returns the placeholder or partial text as if it were an answer. Fail instead.

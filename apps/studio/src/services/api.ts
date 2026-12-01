@@ -21,6 +21,7 @@ export type {
   ApiAssertRule,
   ApiAssertSource,
   ApiCase,
+  ApiCaseFile,
   ApiCaseRunResult,
   ApiCollection,
   ApiCollectionRunItem,

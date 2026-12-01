@@ -48,9 +48,11 @@ PURPOSE_FOLDERS = {
     "project_skill": "skills",
     "ui_artifact": "ui-artifacts",
     "perf_case_data": "perf-case-data",
+    "api_case_file": "api-case-files",
 }
 
 PERF_CASE_DATA_MAX_BYTES = 50 * 1024 * 1024
+API_CASE_FILE_MAX_BYTES = 50 * 1024 * 1024
 
 
 class StoredFileService:
@@ -97,6 +99,9 @@ class StoredFileService:
         if body.purpose == "perf_case_data":
             allowed = {"csv", "json"}
             maximum = min(maximum, PERF_CASE_DATA_MAX_BYTES)
+        if body.purpose == "api_case_file":
+            allowed = None
+            maximum = min(maximum, API_CASE_FILE_MAX_BYTES)
         if (allowed is not None and ext not in allowed) or body.size > maximum:
             raise AppError(400, "文件类型不支持或超过大小限制", 400)
         file_id = new_id()

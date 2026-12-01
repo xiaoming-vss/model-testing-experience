@@ -53,6 +53,9 @@ class AiGenerationAttempt(Base):
     input_snapshot_json: Mapped[dict[str, Any] | None] = mapped_column(
         JSON(none_as_null=True), comment="本次生成或编辑的冻结输入快照"
     )
+    ui_browser_credentials: Mapped[str | None] = mapped_column(
+        Text, comment="当前 UI 元素采集尝试的加密浏览器凭据，终止时清除"
+    )
     revision_instruction: Mapped[str | None] = mapped_column(Text, comment="本次修订指令")
     status: Mapped[str] = mapped_column(
         String(20),

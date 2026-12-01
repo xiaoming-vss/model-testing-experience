@@ -112,6 +112,18 @@ def _parameter_example(parameter: dict[str, Any], schema: dict[str, Any]) -> Any
     return example
 
 
+def _swagger_form_file(parameter: dict[str, Any]) -> bool:
+    if str(parameter.get("type") or "").lower() == "file":
+        return True
+    if str(parameter.get("format") or "").lower() == "binary":
+        return True
+    items = parameter.get("items")
+    return isinstance(items, dict) and (
+        str(items.get("type") or "").lower() == "file"
+        or str(items.get("format") or "").lower() == "binary"
+    )
+
+
 def normalize_param_rows(
     rows: list[dict[str, Any]],
     location: str,
@@ -203,10 +215,11 @@ def swagger2_body(
             form_params.append(parameter)
     consumes = operation.get("consumes")
     media_types = [str(item) for item in consumes] if isinstance(consumes, list) else []
-    media_type = _swagger_media_type(media_types, form=bool(form_params))
+    has_form_file = any(_swagger_form_file(parameter) for parameter in form_params)
+    media_type = _swagger_media_type(media_types, form=bool(form_params), multipart=has_form_file)
     if body_param is not None:
         body_schema_value = resolver.resolve(body_param.get("schema"))
-        body_type = "form" if media_type in MEDIA_FORM_TYPES else "json"
+        body_type = _body_type_for_media(media_type) if media_type else "json"
         return {
             "body_type": body_type,
             "body_schema": body_schema_value,
@@ -236,10 +249,11 @@ def swagger2_body(
         body_schema: dict[str, Any] = {"type": "object", "properties": properties}
         if required:
             body_schema["required"] = required
+        body_type = "multipart" if has_form_file else "form"
         return {
-            "body_type": "form",
+            "body_type": body_type,
             "body_schema": body_schema,
-            "body_example": _body_example("form", body_schema, example or None),
+            "body_example": _body_example(body_type, body_schema, example or None),
             "body_text": "",
             "media_type": media_type,
         }
@@ -248,7 +262,7 @@ def swagger2_body(
 
 def _body_example(body_type: str, schema: Any, example: Any) -> Any:
     """Keeps the documented example; structured bodies without one get a derived placeholder."""
-    if example is not None or body_type not in {"json", "form"}:
+    if example is not None or body_type not in {"json", "form", "multipart"}:
         return example
     return generate_example(schema)
 
@@ -267,13 +281,20 @@ def _body_type_for_media(media_type: str) -> str:
     lowered = media_type.lower()
     if "json" in lowered:
         return "json"
+    if lowered == "multipart/form-data":
+        return "multipart"
     if lowered in MEDIA_FORM_TYPES:
         return "form"
     return "raw"
 
 
-def _swagger_media_type(media_types: list[str], *, form: bool) -> str:
-    if form:
+def _swagger_media_type(media_types: list[str], *, form: bool, multipart: bool = False) -> str:
+    if form or multipart:
+        if multipart:
+            for media_type in media_types:
+                if media_type.lower() == "multipart/form-data":
+                    return media_type
+            return "multipart/form-data"
         for media_type in media_types:
             if media_type.lower() in MEDIA_FORM_TYPES:
                 return media_type
@@ -316,6 +337,7 @@ def ensure_content_type(
         value = {
             "json": "application/json",
             "form": "application/x-www-form-urlencoded",
+            "multipart": "multipart/form-data",
             "raw": "text/plain",
         }.get(body_type, "")
     if not value:

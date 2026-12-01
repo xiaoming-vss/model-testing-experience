@@ -13,7 +13,12 @@ class FileUploadRequest(StrictRequest):
     size: int = Field(ge=0)
     sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     purpose: Literal[
-        "requirement", "attachment", "project_skill", "ui_artifact", "perf_case_data"
+        "requirement",
+        "attachment",
+        "project_skill",
+        "ui_artifact",
+        "perf_case_data",
+        "api_case_file",
     ] = "attachment"
 
 

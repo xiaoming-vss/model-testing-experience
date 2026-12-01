@@ -1397,3 +1397,201 @@ def test_candidate_source_check_detects_commit_and_token_changes(workflow, monke
     assert stale.status_code == 400 and stale.json()["data"]["reason"] == "concurrent_change"
     assert refused.status_code == 403
     assert raced.status_code == 400 and raced.json()["data"]["reason"] == "concurrent_change"
+
+
+def test_ui_surface_uses_functional_cases_and_keeps_credentials_private(workflow, monkeypatch):
+    from testing_agent.core.config import get_settings
+    from testing_agent.services.integration_credentials import IntegrationCredentialCipher
+
+    ui_ready(workflow, monkeypatch)
+
+    async def seed_connection(session):
+        session.add(
+            IntegrationConnection(
+                connection_id="ui-connection",
+                user_id=workflow.user["userId"],
+                project_id=workflow.pid,
+                provider="gitlab",
+                name="gitlab",
+                status="active",
+                base_url="https://gitlab.example.com",
+                secret_json={"token": "test"},
+            )
+        )
+        await session.commit()
+
+    run_in_app(workflow, seed_connection)
+    settings = get_settings()
+    browser = {
+        "url": "https://test-ui.example.test",
+        "loginNote": "账号 test-ui-user，密码 fixture-password-marker，验证码 2468",
+    }
+    body, response = ui_launch(
+        workflow, "ui_surface", sourceRepositoryId="frontend", uiSurfaceBrowser=browser
+    )
+    assert response.status_code == 200, response.text
+    attempt_id = response.json()["data"]["attemptId"]
+    task_id = body["requestId"]
+    internal = f"/internal/ai-worker/tasks/{task_id}"
+    worker_headers = {"X-Worker-Token": settings.worker_key}
+
+    async def claimed(session):
+        attempt = await session.get(AiGenerationAttempt, attempt_id)
+        source = attempt.input_snapshot_json["source"]
+        assert source["functionalCases"][0]["caseId"] == "C1"
+        assert source["uiSurfaceMaterial"]["content"] == material_artifact()
+        assert browser["loginNote"] not in json.dumps(attempt.input_snapshot_json)
+        assert (
+            json.loads(
+                IntegrationCredentialCipher(settings.integration_key).decrypt(
+                    attempt.ui_browser_credentials
+                )
+            )
+            == browser
+        )
+        task = await session.scalar(sa.select(WorkerTask).where(WorkerTask.task_id == task_id))
+        task.status = attempt.status = "running"
+        task.worker_id = "probe"
+        task.lease_expires_at = datetime.now(UTC) + timedelta(minutes=1)
+        await session.commit()
+        return source["uiSurfaceMaterial"]["candidateId"]
+
+    material_id = run_in_app(workflow, claimed)
+    snapshot = workflow.api.get(internal + "/snapshot", headers=worker_headers)
+    assert snapshot.status_code == 200, snapshot.text
+    snapshot_json = snapshot.json()
+    assert snapshot_json["currentStage"] == "ui_surface"
+    assert snapshot_json["run"]["uiWorkflowVersion"] == "ui_three_stage/1.0"
+    assert snapshot_json["run"]["uiSurfaceMaterial"]["candidateId"]
+    assert snapshot_json["run"]["functionalCases"][0]["caseId"] == "C1"
+    assert snapshot_json["run"]["uiSurfaceBrowserUrl"] == internal + "/ui-surface-browser"
+    assert workflow.api.get(internal + "/ui-surface-browser").status_code in {401, 403}
+    ready = workflow.api.get(internal + "/ui-surface-browser", headers=worker_headers)
+    assert ready.status_code == 200, ready.text
+    assert ready.json() == browser and ready.headers["Cache-Control"] == "no-store"
+    artifact = {
+        "schemaVersion": "ui_test_surface/1.0",
+        "materialCandidateId": material_id,
+        "app": {"framework": "react", "entryRoute": "/projects", "loginRoute": "/login"},
+        "pages": [
+            {
+                "pageId": "page-projects",
+                "route": "/projects",
+                "componentFile": "src/Projects.tsx",
+                "title": "项目列表",
+                "sourceRef": "src/Projects.tsx:10",
+            }
+        ],
+        "containers": [],
+        "controls": [
+            {
+                "controlId": "create-project",
+                "pageId": "page-projects",
+                "containerId": "",
+                "sourceRef": "src/Projects.tsx:20",
+                "controlType": "button",
+                "semanticName": "新建项目",
+                "visibleText": "新建项目",
+                "role": "button",
+                "uniqueness": "unknown",
+                "locatorCandidates": [
+                    {
+                        "locatorType": "css",
+                        "locatorValue": 'button[data-testid="create"]',
+                        "evidenceType": "source",
+                        "confirmed": False,
+                        "sourceRef": "src/Projects.tsx:20",
+                        "reason": "源码声明的 data-testid 唯一",
+                        "context": {"object": None, "state": "项目列表", "scope": "page-projects"},
+                    }
+                ],
+                "verification": {
+                    "status": "confirmed",
+                    "matches": 1,
+                    "tag": "button",
+                    "label": "新建项目",
+                    "locator": {
+                        "locatorType": "css",
+                        "locatorValue": 'button[data-testid="create"]',
+                    },
+                },
+            }
+        ],
+        "feedback": [],
+        "interactions": [],
+        "unknowns": [],
+        "inspectionCoverage": [
+            {
+                "area": "项目列表",
+                "caseIds": ["C1"],
+                "pageIds": ["page-projects"],
+                "componentFiles": ["src/Projects.tsx"],
+                "status": "inspected",
+                "reason": "",
+            }
+        ],
+        "evidenceIssues": [],
+        "runtimeVerification": {
+            "scopes": [
+                {
+                    "scopeId": "page:page-projects",
+                    "pageId": "page-projects",
+                    "containerId": "",
+                    "route": "/projects",
+                    "state": "项目列表",
+                    "reached": True,
+                    "reason": "",
+                    "durationMs": 1200,
+                    "sourceControls": 1,
+                    "confirmed": 1,
+                    "ambiguous": 0,
+                    "missing": 0,
+                    "notChecked": 0,
+                    "runtimeControls": 0,
+                }
+            ],
+            "controls": [],
+            "evidence": {},
+            "summary": {
+                "sourceControls": 1,
+                "confirmed": 1,
+                "ambiguous": 0,
+                "missing": 0,
+                "notChecked": 0,
+                "runtimeControls": 0,
+            },
+        },
+    }
+    progress = workflow.api.patch(
+        internal + "/progress",
+        headers=worker_headers,
+        json={
+            "attemptId": attempt_id,
+            "workerId": "probe",
+            "currentStage": "ui_surface",
+            "stageStatus": "waiting_review",
+            "configJson": {"uiSurface": artifact},
+        },
+    )
+    assert progress.status_code == 204, progress.text
+
+    async def terminal(session):
+        attempt = await session.get(AiGenerationAttempt, attempt_id)
+        assert attempt.status == "success"
+        assert attempt.ui_browser_credentials is None
+        assert json.loads(attempt.output_content) == artifact
+
+    run_in_app(workflow, terminal)
+    current = read(workflow, f"{workflow.ui_base}/stages/ui_surface/current")
+    assert not current.get("candidateId")
+    candidates = read(workflow, f"{workflow.ui_base}/stages/ui_surface/candidates")
+    assert len(candidates["items"]) == 1
+    surface_candidate = candidates["items"][0]
+    assert adopt(workflow, surface_candidate, "ui", "ui_surface")
+    _, design_run = ui_launch(
+        workflow,
+        "ui_design",
+        generationMode="trial",
+        sourceSelections=[source(surface_candidate, "ui", "ui_surface")],
+    )
+    assert design_run.status_code == 200, design_run.text

@@ -6,7 +6,7 @@ from typing import Any
 from testing_agent.core.errors import ErrApiCollectionImportInvalid, dynamic_error
 
 ALLOWED_IMPORT_METHODS = {"GET", "POST", "PUT", "DELETE", "PATCH"}
-ALLOWED_IMPORT_BODY_TYPES = {"json", "form", "raw", "none"}
+ALLOWED_IMPORT_BODY_TYPES = {"json", "form", "multipart", "raw", "none"}
 ALLOWED_IMPORT_EXTRACT_SOURCES = {"header", "body_jsonpath", "body_text", "status_code"}
 ALLOWED_IMPORT_ASSERT_SOURCES = {"status_code", "header", "body_jsonpath", "body_text"}
 ALLOWED_IMPORT_COMPARATORS = {
@@ -33,6 +33,7 @@ IMPORT_CASE_FIELDS = {
     "bodyType",
     "bodyJson",
     "bodyText",
+    "files",
     "timeoutMs",
     "continueOnFailure",
     "extractRules",
@@ -116,7 +117,7 @@ def check_unknown_fields(item: dict[str, Any], allowed: set[str], field_path: st
 
 
 def validate_import_body(case_index: int, body_type: str, body_json: Any, body_text: str) -> None:
-    if body_type in {"json", "form"}:
+    if body_type in {"json", "form", "multipart"}:
         if body_json is not None and not isinstance(body_json, dict):
             raise import_error(f"cases[{case_index}].bodyJson 必须是对象")
         return
@@ -127,6 +128,29 @@ def validate_import_body(case_index: int, body_type: str, body_json: Any, body_t
             raise import_error(f"cases[{case_index}].bodyType=none 时不支持 bodyJson")
         if str(body_text or "").strip():
             raise import_error(f"cases[{case_index}].bodyType=none 时不支持 bodyText")
+
+
+def validate_import_files(case_index: int, body_type: str, files: Any) -> None:
+    if files is None:
+        return
+    if not isinstance(files, list):
+        raise import_error(f"cases[{case_index}].files 必须是数组")
+    if len(files) > 10:
+        raise import_error(f"cases[{case_index}].files 最多 10 个文件部件")
+    if files and body_type != "multipart":
+        raise import_error(f"cases[{case_index}].bodyType 不是 multipart 时不能包含 files")
+    for file_index, item in enumerate(files):
+        path = f"cases[{case_index}].files[{file_index}]"
+        if not isinstance(item, dict):
+            raise import_error(f"{path} 必须是对象")
+        check_unknown_fields(item, {"field", "fileId"}, path)
+        field = str(item.get("field") or "").strip()
+        if not field:
+            raise import_error(f"{path}.field 不能为空")
+        if len(field) > 120:
+            raise import_error(f"{path}.field 长度不能超过 120")
+        if str(item.get("fileId") or "").strip():
+            raise import_error(f"{path}.fileId 不能直接引用文件，请在用例中上传绑定")
 
 
 async def repository_case_exists(repository: Any, collection_id: str, name: str) -> bool:
@@ -195,6 +219,7 @@ async def validate_api_collection_import_payload(
             item.get("bodyJson"),
             item.get("bodyText") or "",
         )
+        validate_import_files(case_index, body_type, item.get("files"))
         require_string_map(item.get("headers"), f"cases[{case_index}].headers")
         require_string_map(item.get("query"), f"cases[{case_index}].query")
 

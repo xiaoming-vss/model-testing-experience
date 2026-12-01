@@ -135,3 +135,82 @@ it('does not mark data-bound gaps or design conflicts as executable', () => {
   expect(screen.getByText('关联测试数据')).toBeInTheDocument()
   expect(screen.queryByText('全部就绪')).not.toBeInTheDocument()
 })
+
+it('renders the requirement-driven checklist with item and failure evidence', () => {
+  const base = { route: '/projects', state: '编辑项目', scope: '弹窗', materialRefs: ['M1'], sourceRef: 'Projects.tsx:48' }
+  const evidence = { matches: 1, tag: 'button', label: 'Close' }
+  const library = { locatorType: 'css', locatorValue: '#old', elementId: 'element-1', version: 2 }
+  render(<UiStageVisual stage="ui_surface" onShowRaw={() => {}} content={JSON.stringify({
+    schemaVersion: 'ui_element_checklist/1.0', materialCandidateId: 'material-v1',
+    items: [
+      { ...base, status: 'reuse', name: '项目名称', reason: '已有定位', libraryElement: library },
+      { ...base, status: 'new', name: '项目描述', reason: '现场已验证', locator: { locatorType: 'css', locatorValue: '#description' }, evidence },
+      { ...base, status: 'repair', name: '关闭按钮', reason: '旧定位已失效', locator: { locatorType: 'css', locatorValue: '#close' }, evidence, libraryElement: library, oldEvidence: { matches: 0, tag: '', label: '' } },
+    ],
+    gaps: ['验证码需要补充'],
+  })} />)
+  expect(screen.getByRole('region', { name: '待审核元素清单' })).toBeInTheDocument()
+  expect(screen.getByRole('heading', { name: '编辑项目' })).toBeInTheDocument()
+  expect(screen.getByText('新增候选 1')).toBeInTheDocument()
+  expect(screen.getByText('修订候选 1')).toBeInTheDocument()
+  expect(screen.getByText(/旧定位命中 0 个/)).toBeInTheDocument()
+  expect(screen.getByText('验证码需要补充')).toBeInTheDocument()
+})
+
+it('renders source surface verification and runtime-only controls', () => {
+  const content = JSON.stringify({
+    schemaVersion: 'ui_test_surface/1.0',
+    materialCandidateId: 'material-v1',
+    pages: [{ pageId: 'page-projects', route: '/projects', title: '项目列表', componentFile: 'Projects.tsx', sourceRef: 'Projects.tsx:10' }],
+    containers: [],
+    controls: [
+      {
+        controlId: 'create-project', pageId: 'page-projects', containerId: '',
+        sourceRef: 'Projects.tsx:20', controlType: 'button', semanticName: '新建项目',
+        visibleText: '新建项目', role: 'button', uniqueness: 'unknown',
+        locatorCandidates: [{ locatorType: 'css', locatorValue: 'button[data-testid="create"]', evidenceType: 'source', confirmed: false, sourceRef: 'Projects.tsx:20', reason: '源码唯一' }],
+        verification: { status: 'confirmed', matches: 1, tag: 'button', label: '新建项目', locator: { locatorType: 'css', locatorValue: 'button[data-testid="create"]' } },
+      },
+    ],
+    feedback: [], interactions: [], unknowns: [], inspectionCoverage: [], evidenceIssues: [],
+    runtimeVerification: {
+      scopes: [],
+      controls: [{
+        runtimeControlId: 'runtime-1', pageId: 'page-projects', scopeId: 'page:page-projects',
+        tag: 'button', role: 'button', label: '导出',
+        locator: { locatorType: 'xpath', locatorValue: "//button[normalize-space(.)='导出']" }, matches: 1,
+      }],
+      evidence: {}, summary: { sourceControls: 1, confirmed: 1, ambiguous: 0, missing: 0, notChecked: 0, runtimeControls: 1 },
+    },
+  })
+  render(<UiStageVisual stage="ui_surface" onShowRaw={() => {}} content={content} />)
+  expect(screen.getAllByText('已核验').length).toBeGreaterThan(0)
+  expect(screen.getAllByText('运行时补充').length).toBeGreaterThan(0)
+  expect(screen.getByText('导出')).toBeInTheDocument()
+  expect(screen.getAllByText('新建项目').length).toBeGreaterThan(0)
+})
+
+it('renders the state inventory with controls and target mapping', () => {
+  const content = JSON.stringify({
+    schemaVersion: 'ui_element_checklist/1.0', materialCandidateId: 'material-v1',
+    items: [], gaps: ['未发现目标页面'],
+    harvest: [{
+      route: '/projects', state: '项目列表', stateMarker: '项目', scope: 'page',
+      reached: true, truncated: false, reason: '', durationMs: 1200,
+      controls: [
+        {
+          tag: 'button', scope: 'page', label: '新建项目',
+          locator: { locatorType: 'css', locatorValue: 'button[data-testid="create"]' },
+          evidence: { matches: 1, tag: 'button', label: '新建项目' }, targetNames: ['新建项目'],
+        },
+        { tag: 'div', scope: 'page', label: '更多' },
+      ],
+    }],
+  })
+  render(<UiStageVisual stage="ui_surface" onShowRaw={() => {}} content={content} />)
+  expect(screen.getByRole('region', { name: '本次现场盘点' })).toBeInTheDocument()
+  expect(screen.getByText('2 个控件')).toBeInTheDocument()
+  expect(screen.getByText('需求：新建项目')).toBeInTheDocument()
+  expect(screen.getByText(/button\[data-testid="create"\]/)).toBeInTheDocument()
+  expect(screen.getByText('无可复用定位属性')).toBeInTheDocument()
+})

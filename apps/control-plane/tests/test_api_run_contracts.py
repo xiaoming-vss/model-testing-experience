@@ -77,6 +77,75 @@ def test_api_case_request_template_preserves_runtime_placeholders():
     }
 
 
+def test_api_case_request_render_multipart_includes_files_and_drops_content_type():
+    api_case = SimpleNamespace(
+        method="POST",
+        url_template="/upload",
+        headers_json={
+            "Content-Type": "multipart/form-data",
+            "Authorization": "Bearer {{token}}",
+        },
+        query_json=None,
+        body_type="multipart",
+        body_json={"remark": "{{keyword}}"},
+        body_text="",
+        files_json=[
+            {
+                "field": "file",
+                "fileId": "file-1",
+                "filename": "payload.bin",
+                "contentType": "application/octet-stream",
+                "size": 12,
+                "sha256": "a" * 64,
+            }
+        ],
+        timeout_ms=3000,
+    )
+    environment = SimpleNamespace(base_url="https://api.example.test")
+
+    rendered = render_api_case_request(
+        api_case,
+        environment,
+        [SimpleNamespace(var_key="token", value="secret")],
+    )
+
+    assert rendered.snapshot["bodyType"] == "multipart"
+    assert rendered.snapshot["headersJson"] == '{"Authorization":"Bearer secret"}'
+    assert rendered.snapshot["body"] == '{"remark":"{{keyword}}"}'
+    assert rendered.snapshot["files"] == api_case.files_json
+
+
+def test_api_case_request_template_includes_files_only_for_multipart():
+    api_case = SimpleNamespace(
+        method="POST",
+        url_template="/upload",
+        headers_json={"Content-Type": "multipart/form-data"},
+        query_json=None,
+        body_type="multipart",
+        body_json={"remark": "{{keyword}}"},
+        body_text="",
+        files_json=[{"field": "file", "fileId": "", "filename": "", "size": 0, "sha256": ""}],
+        timeout_ms=3000,
+    )
+    environment = SimpleNamespace(base_url="https://api.example.test")
+
+    template = api_case_request_template(api_case, environment)
+
+    assert template["bodyType"] == "multipart"
+    assert template["headersJson"] == "{}"
+    assert template["bodyJson"] == '{"remark":"{{keyword}}"}'
+    assert template["files"] == [
+        {
+            "field": "file",
+            "fileId": "",
+            "filename": "",
+            "contentType": "",
+            "size": 0,
+            "sha256": "",
+        }
+    ]
+
+
 @pytest.mark.asyncio
 async def test_save_extracted_environment_vars_upserts_successful_results(monkeypatch):
     class FakeSession:

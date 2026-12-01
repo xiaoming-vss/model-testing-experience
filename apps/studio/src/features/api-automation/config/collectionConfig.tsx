@@ -26,6 +26,7 @@ export const bodyTypeOptions: Array<{ label: string; value: NonNullable<ApiCase[
   { label: 'JSON', value: 'json' },
   // `form` 由 worker 作为表单体发出，落到请求上就是 x-www-form-urlencoded。
   { label: 'x-www-form-urlencoded', value: 'form' },
+  { label: 'multipart/form-data', value: 'multipart' },
   { label: 'raw', value: 'raw' },
 ]
 

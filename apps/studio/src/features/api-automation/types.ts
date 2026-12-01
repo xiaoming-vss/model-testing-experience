@@ -31,6 +31,15 @@ export type ApiEnvironmentVar = {
   updatedAt?: string
 }
 
+export type ApiCaseFile = {
+  field: string
+  fileId: string
+  filename?: string
+  contentType?: string
+  size?: number
+  sha256?: string
+}
+
 export type ApiCase = {
   caseId?: string
   collectionId?: string
@@ -40,11 +49,12 @@ export type ApiCase = {
   urlTemplate: string
   bodyJson?: string
   bodyText?: string
-  bodyType?: 'json' | 'form' | 'raw' | 'none'
+  bodyType?: 'json' | 'form' | 'multipart' | 'raw' | 'none'
   headersJson?: string
   headers?: unknown
   queryJson?: string
   query?: unknown
+  files?: ApiCaseFile[]
   enabled?: boolean
   continueOnFailure?: boolean
   timeoutMs?: number
@@ -140,6 +150,7 @@ export type CreateApiCasePayload = {
   bodyType?: ApiCase['bodyType']
   headersJson?: string
   queryJson?: string
+  files?: Array<Pick<ApiCaseFile, 'field' | 'fileId'>>
   enabled?: boolean
   continueOnFailure?: boolean
   timeoutMs?: number
@@ -192,6 +203,7 @@ export type ApiCaseRunRequestSnapshot = {
   queryJson?: string
   bodyType?: string
   body?: string
+  files?: ApiCaseFile[]
 }
 
 export type ApiCaseRunResponseSnapshot = {

@@ -16,7 +16,11 @@ export function RequirementRepositoryProfileReading({
           {workspace.candidateViewsLoading ? (
             <Empty description="正在读取画像候选" image={Empty.PRESENTED_IMAGE_SIMPLE} />
           ) : selectedProfileView?.profile ? (
-            <RepositoryProfileReportView profile={selectedProfileView.profile} />
+            <RepositoryProfileReportView
+              profile={selectedProfileView.profile}
+              candidateLabel={selectedProfileView.label}
+              generatedAt={selectedProfileView.createdAt}
+            />
           ) : selectedProfileView?.resultYaml ? (
             <pre className="ai-task-code-block repository-profile-raw max-h-[60vh] overflow-auto">{selectedProfileView.resultYaml}</pre>
           ) : (

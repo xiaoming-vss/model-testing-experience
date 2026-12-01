@@ -10,6 +10,7 @@ from uuid import uuid4
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from testing_agent.core.config import get_settings
 from testing_agent.core.errors import ErrBadRequest
 from testing_agent.db.savepoint import ensure_outer_transaction
 from testing_agent.domain.generation_chain import HISTORICAL_REQUIREMENT_STAGE, HISTORICAL_STAGES
@@ -27,6 +28,7 @@ from testing_agent.services.generation_candidate_snapshot import (
 from testing_agent.services.generation_source_selection import resolve_run_sources
 from testing_agent.services.historical_requirement_inputs import build_historical_requirement_input
 from testing_agent.services.historical_test_case_inputs import build_historical_test_case_input
+from testing_agent.services.integration_credentials import IntegrationCredentialCipher
 from testing_agent.services.stage_storage.dispatch import (
     dispatch_stage_attempt,
     replay_stage_attempt,
@@ -110,6 +112,8 @@ async def dispatch_candidate_stage(
         kind != "ui" or stage != "ui_surface"
     ):
         raise ErrBadRequest()
+    if request.ui_surface_browser is not None and (kind, stage) != ("ui", "ui_surface"):
+        raise ErrBadRequest()
     if request.gitlab_connection_id and kind != "ui":
         raise ErrBadRequest()
     if request.source_commit_mode != "profile" and (kind != "ui" or stage != "ui_surface"):
@@ -186,4 +190,9 @@ async def dispatch_candidate_stage(
         )
         if reused:
             raise ErrBadRequest()
+        if request.ui_surface_browser is not None:
+            cipher = IntegrationCredentialCipher(get_settings().integration_key)
+            attempt.ui_browser_credentials = cipher.encrypt(
+                json.dumps(request.ui_surface_browser.secret_payload(), ensure_ascii=False)
+            )
         return CandidateDispatchResult(attempt, False)

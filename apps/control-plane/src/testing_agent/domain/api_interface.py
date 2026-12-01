@@ -17,7 +17,7 @@ ALLOWED_METHODS: tuple[str, ...] = (
     "HEAD",
     "OPTIONS",
 )
-BODY_TYPES: tuple[str, ...] = ("none", "json", "form", "raw")
+BODY_TYPES: tuple[str, ...] = ("none", "json", "form", "multipart", "raw")
 ROW_TYPES: tuple[str, ...] = (
     "string",
     "integer",

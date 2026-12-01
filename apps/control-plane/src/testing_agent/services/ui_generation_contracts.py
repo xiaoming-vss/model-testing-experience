@@ -43,12 +43,21 @@ def validate_ui_yaml(raw: str) -> None:
 
 
 def validate_ui_output(run: Any, stage: str, value: Any) -> Any:
-    cases = (run.snapshot_json or {}).get("functionalCases", [])
+    source = run.snapshot_json or {}
+    cases = source.get("functionalCases", [])
     if not isinstance(cases, list) or not cases:
         raise dynamic_error(ErrBadRequest, "运行缺少正式功能用例快照")
     try:
         if stage == "ui_surface":
-            return validate_surface(value, cases)
+            artifact = validate_surface(value, cases)
+            material = source.get("uiSurfaceMaterial")
+            if (
+                isinstance(material, dict)
+                and artifact.get("materialCandidateId")
+                and artifact["materialCandidateId"] != material.get("candidateId")
+            ):
+                raise ValueError("元素清单与冻结的材料整理候选不一致")
+            return artifact
         if stage == "ui_design":
             return validate_design(value, cases)
         if stage == "ui_yaml":

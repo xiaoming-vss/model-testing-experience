@@ -94,6 +94,15 @@ async def gitlab_credentials(
     return await service.gitlab_credentials(task_id)
 
 
+async def ui_surface_browser(
+    task_id: str, service: WorkerTaskService = Depends(get_worker_task_service)
+):
+    return JSONResponse(
+        await service.ui_surface_browser(task_id),
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 async def requirement_document(
     task_id: str,
     service: WorkerTaskService = Depends(get_worker_task_service),

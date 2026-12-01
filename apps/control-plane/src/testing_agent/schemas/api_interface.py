@@ -27,7 +27,7 @@ class ApiInterfaceCreateRequest(BaseModel):
     headers: list[ApiInterfaceRow] = Field(default_factory=list, max_length=200)
     path_params: list[ApiInterfaceRow] = Field(default_factory=list, max_length=200)
     query_params: list[ApiInterfaceRow] = Field(default_factory=list, max_length=200)
-    body_type: Literal["none", "json", "form", "raw"] = "none"
+    body_type: Literal["none", "json", "form", "multipart", "raw"] = "none"
     body_schema: Any | None = None
     body_example: Any | None = None
     body_text: str = Field(default="", max_length=20000)
@@ -49,7 +49,7 @@ class ApiInterfaceUpdateRequest(BaseModel):
     headers: list[ApiInterfaceRow] | None = Field(default=None, max_length=200)
     path_params: list[ApiInterfaceRow] | None = Field(default=None, max_length=200)
     query_params: list[ApiInterfaceRow] | None = Field(default=None, max_length=200)
-    body_type: Literal["none", "json", "form", "raw"] | None = None
+    body_type: Literal["none", "json", "form", "multipart", "raw"] | None = None
     body_schema: Any | None = None
     body_example: Any | None = None
     body_text: str | None = Field(default=None, max_length=20000)

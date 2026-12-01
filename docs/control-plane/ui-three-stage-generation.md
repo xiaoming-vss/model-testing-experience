@@ -1,26 +1,40 @@
 # UI 用例三阶段生成与审核
 
-UI 生成使用当前采用的仓库画像、选定前端仓库和正式功能用例，依次生成元素控件清单、UI 用例设计和 YAML。每阶段可有多个候选、最多一份当前采用内容；试生成可显式选择候选，采用和导入时校验该内容自身的完整冻结来源，不要求上游当前内容一致。详见[需求生成链](generation-chain.md)。
+UI 生成依次生成 UI 元素盘点、UI 用例设计和 YAML。Studio 的 UI 元素盘点按已采用的材料整理、仓库画像、选定前端仓库和当前需求的正式功能用例发起。每阶段可有多个候选、最多一份当前采用内容；试生成可显式选择候选，采用和导入时校验该内容自身的完整冻结来源，不要求上游当前内容一致。详见[需求生成链](generation-chain.md)。
 
-## 使用流程
+## 按需求生成 UI 元素盘点
+
+Studio 在「UI 元素盘点」阶段提交测试环境 URL、登录说明和前端仓库选择。登录说明是一段自由文本，需写明账号、密码以及登录页要求的额外验证信息；采集模型按说明填写登录表单，不限定字段数量。控制面冻结已采用的材料整理正文及版本、前端 commit 和当前需求的正式功能用例。首阶段要求至少有一条已采用的正式功能用例；功能用例只圈定页面和流程范围，不用于逐目标语义匹配。
+
+AI Worker 先通过 `mtx-extract-ui-test-surface` Skill 从源码生成 `ui_test_surface/1.0`：登录页、页面、容器、控件、反馈、交互和检查覆盖都在源码阶段交付，每个元素带源码 `file:line` 和显示条件。随后通过 `mtx-verify-ui-surface` Skill 拉起 Playwright MCP，按源码页面/容器逐个核验控件是否存在、可见、唯一和可操作，并只补采源码没有覆盖的运行时元素。
+
+源码控件增加 `verification.status`（`confirmed`、`ambiguous`、`missing`、`not_checked`）；运行时确认的定位追加到 `locatorCandidates`。运行时补充控件、每个 scope 的到达情况和证据写入顶层 `runtimeVerification`。源码有、运行时没有的控件保留并标记，不能静默删除。产物不写入元素库，也不做命名归一、目标绑定或动态参数模板。
+
+`candidate-run` 中的 `uiSurfaceBrowser` 仅用于 `ui_surface`，携带测试环境 URL 与登录说明，经加密保存在当前尝试的独立字段中，由有效租约下的 Worker 获取；登录说明不进入输入快照和日志，只按轮次交给采集模型填写登录表单。正式功能用例由启动事务冻结；可传 `functionCaseIds` 限定范围，未传时使用当前需求全部正式用例。两者不属于互斥输入。候选发布仍使用原 `waiting_review` 事件；采用后可直接生成第二阶段。此版实现见 [ADR 0041](adr/0041-source-first-ui-surface-verification.md) · [AI Worker 安装和配置](../ai-worker/ui-element-collection.md)。
+
+## 既有三阶段协议
+
+未携带 `uiSurfaceBrowser` 的已有客户端沿用以下接口及原正式功能用例输入。
+
+### 使用流程
 
 1. 绑定代码仓库并采用仓库画像，选择前端仓库、commit 模式、正式功能用例和模型连接。默认使用画像冻结的 commit，也可选择启动时的最新 HEAD。
-2. 生成并检查元素控件清单、UI 用例设计和 YAML 候选。各阶段可重新生成、手工编辑或优化，也可用前序候选继续试生成。
+2. 生成并检查 UI 元素盘点、UI 用例设计和 YAML 候选。各阶段可重新生成、手工编辑或优化，也可用前序候选继续试生成。
 3. 按来源顺序采用候选；采用后可继续下一阶段。检查 YAML 的 `stepsJson` 和 `missingFields`，补齐缺口并采用后，选择正式 UI 套件预览和确认导入。
 
 切换或关闭时会提示处理未保存修改。`missingFields` 的补齐规则见 [UI YAML 人工补全](ui-yaml-completion.md)，变量和提取规则见 [UI 环境变量与后置提取](ui-environment-variables.md)。
 
-## 源码配置与来源检查
+### 源码配置与来源检查
 
 `source-options` 返回当前画像的安全仓库投影；`source-check` 使用操作者的个人 GitLab 连接比较当前分支 HEAD 与固定 commit，不修改既有候选。首阶段将仓库、commit 和所选正式用例冻结到来源快照，后续阶段使用同一来源；重新生成可创建新的输入批次。凭据及内部地址不进入浏览器响应。
 
-## 阶段协议
+### 阶段协议
 
 以下描述 Worker 产物和校验协议；涉及旧版审核或版本的表述以[需求生成链](generation-chain.md)的候选和当前内容规则为准。
 
 | 阶段 | 默认技能 | 产物 | 停止位置 |
 | --- | --- | --- | --- |
-| `ui_surface` | `mtx-extract-ui-test-surface` | `configJson.uiSurface`，`ui_test_surface/1.0` | `waiting_review` |
+| `ui_surface` | `mtx-extract-ui-test-surface` + `mtx-verify-ui-surface` | `configJson.uiSurface`，`ui_test_surface/1.0` | `waiting_review` |
 | `ui_design` | `mtx-map-functional-cases-to-ui-scenarios` | `configJson.uiDesign`，`ui_test_scenarios/2.0` | `waiting_review` |
 | `ui_yaml` | `mtx-generate-ui-test-case` | `resultYaml`，UI 用例列表 | 生成成功，整体审核仍为 `pending` |
 
@@ -48,11 +62,11 @@ Worker 对每批执行平台 YAML 草稿校验和用例范围检查，最多修�
 
 控制面和 Worker 都校验 JSON 版本、原用例覆盖和已确认的上游内容。YAML 草稿允许明确声明的缺失字段，正式导入使用完整 UI 导入校验。第一、二步不允许直接回传最终成功以跳过审核。
 
-## HTTP 接口
+### HTTP 接口
 
 UI 候选生成、采用和正式导入使用需求生成链接口，入口和来源校验见[需求生成链](generation-chain.md#接口)。首阶段通过 `candidate-run` 指定前端仓库、commit 模式和选中的功能用例；下游阶段可选择候选进行试生成。采用和导入前校验整条来源与当前采用内容一致。
 
-## 兼容与运维
+### 兼容与运维
 
 已采用的最终阶段当前内容可独立导入，不要求补造缺失的上游采用内容。默认技能继续通过统一 S3 文件生命周期维护，发布命令见 [默认技能维护](skills.md)。不要将技能实验目录一并发布。
 
@@ -62,7 +76,7 @@ UI 生成不再上传源码 ZIP，也不再调用源码包上传和 Worker 归�
 
 第三阶段恢复原始用例、stepsJson 与 missingFields 格式，参见 [UI YAML 待补内容](ui-yaml-completion.md)。历史扩展产物保留兼容读取；新生成结果不再包含数据对象、绑定模板、来源引用或设计冲突字段。
 
-## 第三阶段辅助复核
+### 第三阶段辅助复核
 
 确定性 YAML/字段/范围校验继续阻断生成，AI 语义复核改为辅助人工审核。两个 Worker 先完成全部模块及合并硬校验，将完整草稿保存到私有诊断目录，再进行每模块最多 120 秒的复核；报告格式最多修复一次。复核问题不触发重生成，复核调用失败也不丢弃草稿。生成结果仍为 success、人工审核仍为 pending。进程终止或用户取消不是复核降级成功；完成前的诊断文件不是平台已发布产物。
 

@@ -9,7 +9,7 @@
   "cases": [
     {
       "case_module": "登录",
-      "case_title": "【登录】验证使用正确用户名和密码登录成功",
+      "case_title": "【登录】用正确的用户名和密码登录后进入首页",
       "case_type": "功能测试",
       "priority": "1",
       "precondition": [
@@ -38,7 +38,7 @@
   "cases": [
     {
       "case_module": "登录",
-      "case_title": "【登录】验证用户名为空时阻止登录并提示填写用户名",
+      "case_title": "【登录】用户名为空时，提交表单会被拒绝",
       "case_type": "异常测试",
       "priority": "2",
       "precondition": [

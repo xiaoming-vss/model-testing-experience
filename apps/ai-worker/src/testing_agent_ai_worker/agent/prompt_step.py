@@ -17,8 +17,7 @@ async def run_agent_prompt(
     """Send an already assembled prompt to the configured agent backend.
 
     Unlike ``run_skill_step`` this does not inject a skill instruction; the
-    caller owns the prompt and the tool allowlist. Only the Pi backend supports
-    a per-call tool selection.
+    caller owns the prompt and the tool allowlist. The read-only selection maps to each backend.
     """
 
     async with create_agent(config_path=config_path, workspace=workspace, tools=tools) as bot:

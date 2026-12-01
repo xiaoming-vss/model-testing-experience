@@ -20,7 +20,7 @@ vi.mock('@/domain/projects/hooks/useProjectRequirementOptions', () => {
 })
 vi.mock('./UiGenerationInputsModal', () => ({
   UiGenerationInputsModal: ({ onSubmit }: { onSubmit: (inputs: unknown) => Promise<unknown> }) =>
-    <button onClick={() => void onSubmit({ functionCaseIds: ['case-a'], sourceProfileCandidateId: 'profile-a', sourceRepositoryId: 'repo-a', sourceCommitMode: 'profile' })}>确认 UI 输入</button>,
+    <button onClick={() => void onSubmit({ uiSurfaceBrowser: { url: 'https://test.example.test', loginNote: '账号 test，密码 fixture' }, sourceProfileCandidateId: 'profile-a', sourceRepositoryId: 'repo-a', sourceCommitMode: 'profile' })}>确认 UI 输入</button>,
 }))
 vi.mock('./RevisionSidePanel', () => ({
   RevisionSidePanel: ({ value, onChange, onAddAttachment, onSubmit, onCancel }: { value: string; onChange: (value: string) => void; onAddAttachment?: (item: { fileId: string; name: string }) => void; onSubmit: (connectionId: string) => void; onCancel: () => void }) =>
@@ -61,7 +61,7 @@ const candidate: CandidateSummary = { candidateId: 'candidate-b', snapshotId: 's
 const STAGE_NAMES: Record<string, string> = {
   requirement_review: '需求评审', extracting_text: '材料整理', historical_requirement_relations: '历史需求关联', historical_test_case_verification: '历史用例核验',
   requirement_analysis: '测试范围风险分析', case_names: '测试点', detailed_cases: '完整用例', interface_extract: '接口配置提取', api_design: '接口用例设计',
-  generate: 'API 用例生成', ui_surface: '元素控件清单', ui_design: 'UI 用例设计', ui_yaml: '用例 YAML',
+  generate: 'API 用例生成', ui_surface: 'UI 元素盘点', ui_design: 'UI 用例设计', ui_yaml: '用例 YAML',
 }
 function createClient() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -213,7 +213,7 @@ it.each([
   ['api', 'interface_extract', '接口配置提取', JSON.stringify({ login: { method: 'POST', path: '/v1/login', headers: { 'Content-Type': 'application/json' }, json: { name: 'string' }, response: { code: 'integer' } } }), '/v1/login'],
   ['api', 'api_design', '接口用例设计', JSON.stringify({ schemaVersion: 'api_test_design/1.0', interfaces: { get_task: { method: 'GET', path: '/tasks', cases: [{ id: 'c1', title: '查询任务', category: 'positive', priority: 'P0', intent: '查询任务', basis: { kind: 'positive', section: '', field: '', constraint: '' }, patch: {}, expected: { statusClass: '2xx', assertions: [] } }], uncovered: [] } } }), '查询任务'],
   ['api', 'generate', 'API 用例生成', '- name: 查询任务\n  method: GET\n  path: /api/tasks\n', '查询任务'],
-  ['ui', 'ui_surface', '元素控件清单', JSON.stringify({ schemaVersion: 'ui_test_surface/1.0', pages: [{ pageId: 'page', title: '数据检索', route: '/search' }], controls: [], unknowns: [], interactions: [] }), '数据检索'],
+  ['ui', 'ui_surface', 'UI 元素盘点', JSON.stringify({ schemaVersion: 'ui_test_surface/1.0', pages: [{ pageId: 'page', title: '数据检索', route: '/search' }], controls: [], unknowns: [], interactions: [] }), '数据检索'],
   ['ui', 'ui_design', 'UI 用例设计', JSON.stringify({ schemaVersion: 'ui_test_scenarios/2.0', cases: [{ caseId: 'case-1', name: '验证搜索', goal: '搜索', coverage: 'full', sourceTitle: '验证搜索', preconditions: [], limitations: [], steps: [] }], capabilities: { assertions: [], operations: [] } }), '验证搜索'],
   ['ui', 'ui_yaml', '用例 YAML', '- name: 验证搜索\n  enabled: true\n  stepsJson:\n    - orderNo: 1\n      stepName: 打开页面\n      keyword: open\n', '验证搜索'],
 ] as const)('renders %s stage %s in the candidate workspace', async (kind, stageName, label, body, expected) => {
@@ -655,7 +655,7 @@ it('blocks normal generation without an adopted upstream but allows a candidate 
 })
 
 it('UI 首阶段把当前画像、仓库、正式用例和个人授权作为候选输入', async () => {
-  const uiStage: GenerationChainStage = { ...stage, stage: 'ui_surface', label: '元素控件清单' }
+  const uiStage: GenerationChainStage = { ...stage, stage: 'ui_surface', label: 'UI 元素盘点' }
   vi.mocked(generationCandidatesApi.current).mockResolvedValue({ ...current, stage: 'ui_surface' })
   vi.mocked(generationCandidatesApi.list).mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 })
   vi.mocked(generationCandidatesApi.run).mockResolvedValue({ requestId: 'request', attemptId: 'attempt', replayed: false })
@@ -665,12 +665,12 @@ it('UI 首阶段把当前画像、仓库、正式用例和个人授权作为候�
   fireEvent.click(screen.getByRole('button', { name: '开始生成' }))
   fireEvent.click(screen.getByRole('button', { name: '确认 UI 输入' }))
   await waitFor(() => expect(generationCandidatesApi.run).toHaveBeenCalledWith('req', 'ui', 'ui_surface', expect.objectContaining({
-    sourceProfileCandidateId: 'profile-a', sourceRepositoryId: 'repo-a', sourceCommitMode: 'profile', functionCaseIds: ['case-a'], gitlabConnectionId: 'gitlab',
+    sourceProfileCandidateId: 'profile-a', sourceRepositoryId: 'repo-a', sourceCommitMode: 'profile', uiSurfaceBrowser: { url: 'https://test.example.test', loginNote: '账号 test，密码 fixture' }, gitlabConnectionId: 'gitlab',
   })))
 })
 
 it('检查候选冻结 commit，不改变候选来源', async () => {
-  const uiStage: GenerationChainStage = { ...stage, stage: 'ui_surface', label: '元素控件清单' }
+  const uiStage: GenerationChainStage = { ...stage, stage: 'ui_surface', label: 'UI 元素盘点' }
   vi.mocked(generationCandidatesApi.current).mockResolvedValue({ ...current, stage: 'ui_surface' })
   vi.mocked(generationCandidatesApi.list).mockResolvedValue({ items: [candidate], total: 1, page: 1, pageSize: 20 })
   vi.mocked(generationCandidatesApi.detail).mockResolvedValue({ ...candidate, content: 'candidate body', format: 'text', sourceInputs: {

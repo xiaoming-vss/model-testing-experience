@@ -29,6 +29,18 @@ def normalize_api_case(
         body_text = ""
     extract_rules = item.get("extractRules") or []
     assert_rules = item.get("assertRules") or []
+    files = [
+        {
+            "field": str(rule.get("field") or "").strip(),
+            "fileId": "",
+            "filename": "",
+            "contentType": "",
+            "size": 0,
+            "sha256": "",
+        }
+        for rule in (item.get("files") or [])
+        if isinstance(rule, dict) and str(rule.get("field") or "").strip()
+    ]
     return {
         "name": (
             str(item.get("name") or f"API Case {index + 1}").strip()
@@ -45,6 +57,7 @@ def normalize_api_case(
         "bodyType": body_type,
         "bodyJson": body_json,
         "bodyText": body_text,
+        "files": files,
         "timeoutMs": int_value(item.get("timeoutMs"), 5000),
         "continueOnFailure": bool_value(item.get("continueOnFailure"), False),
         "extractRules": [
@@ -100,6 +113,7 @@ def apply_api_case(case: ApiCase, item: dict[str, Any]) -> None:
     case.body_type = item["bodyType"]
     case.body_json = item["bodyJson"]
     case.body_text = item["bodyText"]
+    case.files_json = item.get("files") or []
     case.timeout_ms = item["timeoutMs"]
     case.continue_on_failure = item["continueOnFailure"]
     case.invalidated_at = None

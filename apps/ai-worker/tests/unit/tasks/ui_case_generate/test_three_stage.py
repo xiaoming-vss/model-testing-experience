@@ -49,6 +49,18 @@ class ThreeStageTests(unittest.TestCase):
         result = executor.execute(task, datetime.now().astimezone(), progress.append)
         return task, result, runner, progress
 
+    def test_material_surface_requires_source_and_verification_skills(self):
+        task = test_executor.UiCaseExecutorTests()._task()
+        task.checkpoint_enabled = True
+        task.current_stage = "ui_surface"
+        task.payload.metadata.update(
+            uiWorkflowVersion="ui_three_stage/1.0",
+            uiSurfaceMaterial={"candidateId": "material-1", "content": {}},
+        )
+        self.assertEqual(
+            required_skills(task), ["mtx-extract-ui-test-surface", "mtx-verify-ui-surface"]
+        )
+
     def test_surface_stops_for_review_and_calls_only_one_skill(self):
         with tempfile.TemporaryDirectory() as root:
             task, result, runner, progress = self.execute(

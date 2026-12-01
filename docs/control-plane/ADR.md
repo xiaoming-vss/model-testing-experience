@@ -2,7 +2,7 @@
 
 - 状态：现行
 - 负责人：control-plane maintainers
-- 最近复核：2026-11-27
+- 最近复核：2026-11-30
 - 复核周期：每季度
 - 适用范围：`docs/control-plane/adr/`
 - 变更/废弃：按[规范变更检查清单](../agents/domain.md#规范变更检查清单)执行。
@@ -49,3 +49,7 @@
 - [0036 禅道反向拉取应用同时校验两端摘要](adr/0036-zentao-pull-apply-checks-both-digests.md)
 - [0037 已拒绝候选可以删除](adr/0037-rejected-candidate-deletion.md)
 - [0038 完整用例生成前归并测试点和核对历史覆盖](adr/0038-plan-complete-cases-with-history.md)
+- [0039 按需求生成待审核元素控件清单](adr/0039-requirement-driven-ui-element-checklist.md)
+- [0040 首阶段按页面盘点 UI 元素](adr/0040-ui-element-state-inventory.md)
+- [0041 首阶段源码盘点优先，DOM 只做核验与补采](adr/0041-source-first-ui-surface-verification.md)
+- [0042 API 用例支持 multipart 文件上传](adr/0042-api-case-file-upload.md)

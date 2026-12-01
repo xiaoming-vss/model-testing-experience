@@ -8,6 +8,10 @@
 `ui_case_generate` 任务首阶段快照携带的单个前端仓库 pin（仓库、分支、冻结 commit）和 `gitlabCredentialsUrl`。Worker 使用本次 UI 发起人的个人 GitLab 凭据克隆该 commit，检出后的整个仓库目录是三阶段共用的源码根，`.git` 在交给模型前删除。
 _Avoid_: 源码归档、源码 ZIP、源码包
 
+**UI 元素盘点**：
+UI 用例生成首阶段候选。正式功能用例圈定检查范围，`mtx-extract-ui-test-surface` 先从冻结源码盘点登录页、页面、容器、控件和交互，`mtx-verify-ui-surface` 再用任务独享的 Playwright MCP 会话逐项核验并补采源码未覆盖的运行时元素。产物是 `ui_test_surface/1.0`，源码候选和运行时证据分开标记，不做需求目标匹配，不写入元素库。
+_Avoid_: 正式元素、已入库元素、目标匹配结果、页面盘点契约
+
 **UI 测试用例**：
 由 `ui_case_generate` 生成的可执行 UI 自动化用例；任务产物是 YAML 顶层列表，每一项均包含 `name`、`enabled`、`stepsJson` 和 `orderNo`。
 _Avoid_: UI 用例 JSON、测试步骤列表

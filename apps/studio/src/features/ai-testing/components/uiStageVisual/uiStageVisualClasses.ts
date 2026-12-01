@@ -62,3 +62,5 @@ export const uisvMissingValueClass = 'uisv-missing-value flex items-center gap-[
 export const uisvMissingValueTextClass = 'text-[11.5px] text-[var(--uisv-94a3b8)]'
 export const uisvMissingValueCodeClass = 'overflow-hidden text-ellipsis whitespace-nowrap text-[11.5px] text-[var(--uisv-475569)]'
 export const uisvFixListClass = 'uisv-fix-list m-0 ml-3.5 list-decimal p-0 text-[11.5px] leading-[1.65] text-[var(--uisv-64748b)]'
+
+export const uisvChecklistRowClass = 'flex flex-wrap items-center gap-2'

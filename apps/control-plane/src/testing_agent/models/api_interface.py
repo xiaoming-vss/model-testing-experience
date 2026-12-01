@@ -77,7 +77,10 @@ class ApiInterface(Base):
         JSON, nullable=False, default=list, comment="Query 参数定义数组"
     )
     body_type: Mapped[str] = mapped_column(
-        String(20), nullable=False, default="none", comment="请求体类型：none/json/form/raw"
+        String(20),
+        nullable=False,
+        default="none",
+        comment="请求体类型：none/json/form/multipart/raw",
     )
     body_schema_json: Mapped[Any | None] = mapped_column(
         JSON, nullable=True, comment="请求体 JSON Schema；无 schema 时为空"

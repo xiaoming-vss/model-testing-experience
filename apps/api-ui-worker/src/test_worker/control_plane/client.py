@@ -205,6 +205,52 @@ class ControlPlaneClient:
             raise ValueError(f"api task {task_id} snapshot is empty")
         return data
 
+    def download_api_case_file(
+        self, task_id: str, file_id: str, max_bytes: int
+    ) -> bytes:
+        """Stream one frozen multipart file and verify its size and SHA-256."""
+        import hashlib
+
+        pathname = f"/internal/api-worker/tasks/{task_id}/files/{file_id}"
+        params = {"workerId": self._config.worker_id}
+        attempts = 2
+        for attempt in range(attempts):
+            try:
+                with self._client.stream("GET", pathname, params=params) as response:
+                    if (
+                        response.status_code in {429, 500, 502, 503, 504}
+                        and attempt + 1 < attempts
+                    ):
+                        response.read()
+                        time.sleep(0.2)
+                        continue
+                    if response.status_code >= 400:
+                        raise ControlPlaneRequestError(
+                            "GET", pathname, response.status_code
+                        )
+                    digest = hashlib.sha256()
+                    chunks: list[bytes] = []
+                    count = 0
+                    for chunk in response.iter_bytes():
+                        count += len(chunk)
+                        if count > max_bytes:
+                            raise ValueError("测试文件超过下载大小限制")
+                        digest.update(chunk)
+                        chunks.append(chunk)
+                    content = b"".join(chunks)
+                    expected = response.headers.get("X-Content-SHA256", "")
+                    if expected and digest.hexdigest() != expected:
+                        raise ValueError("测试文件摘要校验失败")
+                    return content
+            except ControlPlaneRequestError:
+                raise
+            except httpx.HTTPError as exc:
+                if attempt + 1 < attempts:
+                    time.sleep(0.2)
+                    continue
+                raise ControlPlaneRequestError("GET", pathname, 0) from exc
+        raise ControlPlaneRequestError("GET", pathname, 0)
+
     def report_api_task_started(self, task_id: str, started_at: str) -> None:
         """上报 API 任务开始。"""
         self._request(

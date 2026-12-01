@@ -70,7 +70,15 @@ export type UiGenerationSourceCheck = {
   changed: boolean
 }
 
+/**
+ * 测试环境登录说明：账号、密码与额外验证信息写在同一条自由文本里，
+ * 由采集模型按说明填写登录表单，避免固定两字段装不下额外校验。
+ */
+export type UiSurfaceBrowserInput = { url: string; loginNote: string }
+
 export type UiGenerationRunInputs = {
+  requestId?: string
+  uiSurfaceBrowser?: UiSurfaceBrowserInput
   refreshInputs?: boolean
   functionCaseIds?: string[]
   sourceProfileCandidateId: string

@@ -25,7 +25,7 @@ export function InterfaceBodyPanel({
   onExampleText,
   onChange,
 }: Props) {
-  const isForm = draft.bodyType === 'form'
+  const isForm = draft.bodyType === 'form' || draft.bodyType === 'multipart'
 
   return (
     <div className="if-body-panel flex h-full min-h-0 flex-col gap-3.5">
@@ -74,7 +74,7 @@ export function InterfaceBodyPanel({
         </div>
       ) : null}
 
-      {draft.bodyType === 'json' || draft.bodyType === 'form' ? (
+      {draft.bodyType === 'json' || draft.bodyType === 'form' || draft.bodyType === 'multipart' ? (
         <InterfaceJsonEditorView
           schemaLabel={isForm ? '表单字段定义（JSON）' : '请求体 Schema（JSON）'}
           exampleLabel={isForm ? '表单示例（JSON）' : '请求体示例（JSON）'}

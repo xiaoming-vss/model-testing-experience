@@ -50,6 +50,13 @@ _MATERIAL_STAGES = {
 
 def _material_content(kind: str, stage: str, snapshot: object) -> str | None:
     """Expose only the frozen material of the stages listed in ``_MATERIAL_STAGES``."""
+    if (kind, stage) == ("ui", "ui_surface") and isinstance(snapshot, dict):
+        import json
+
+        value = (snapshot.get("source") or {}).get("uiSurfaceMaterial")
+        if not isinstance(value, dict) or value.get("content") is None:
+            return None
+        return json.dumps(value["content"], ensure_ascii=False)
     if stage not in _MATERIAL_STAGES.get(kind, frozenset()):
         return None
     source = snapshot.get("source") if isinstance(snapshot, dict) else None

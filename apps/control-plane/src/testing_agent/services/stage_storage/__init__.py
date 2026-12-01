@@ -187,6 +187,7 @@ class DirectStageStorage:
         attempt.output_content = content
         attempt.output_format = output_format
         attempt.output_context_json = deepcopy(output_context)
+        attempt.ui_browser_credentials = None
         attempt.status = "success"
         attempt.finished_at = datetime.now(UTC)
         stage.active_attempt_id = None

@@ -11,7 +11,7 @@
   "cases": [
     {
       "case_module": "报告编辑",
-      "case_title": "【报告编辑】验证修改名称并保存后重新打开显示新名称",
+      "case_title": "【报告编辑】保存报告的新名称后，重新打开仍显示新名称",
       "case_type": "功能测试",
       "priority": "2",
       "precondition": [
@@ -42,7 +42,7 @@
   "cases": [
     {
       "case_module": "深度开关",
-      "case_title": "【深度开关】验证深度生成过程中关闭开关，本次运行仍生成完整深度产物",
+      "case_title": "【深度开关】深度生成期间关闭开关，本次仍生成完整的深度信息和深度预览视频",
       "case_type": "功能测试",
       "priority": "2",
       "precondition": [

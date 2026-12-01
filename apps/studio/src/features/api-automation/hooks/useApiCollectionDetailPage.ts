@@ -188,6 +188,10 @@ export function useApiCollectionDetailPage() {
 
       await caseForm.validateFields()
       const values = caseState.getCompleteCaseFormValues()
+      if (values.bodyType === 'multipart' && (values.files ?? []).some((item) => !item.fileId?.trim())) {
+        message.warning('请先绑定全部 multipart 文件字段后再发送')
+        return
+      }
       const payload = buildApiCaseUpdatePayload(caseState.editingCase, values)
 
       if (Object.keys(payload).length > 0) {
@@ -212,6 +216,13 @@ export function useApiCollectionDetailPage() {
     }
     if (!cases.some((item) => !isCaseInvalidated(item))) {
       message.warning('当前 Collection 没有有效用例，失效用例不会参与运行')
+      return
+    }
+    const unbound = cases.filter((item) => !isCaseInvalidated(item)
+      && item.bodyType === 'multipart'
+      && (item.files ?? []).some((file) => !file.fileId?.trim()))
+    if (unbound.length > 0) {
+      message.warning(`以下用例还有未绑定的测试文件：${unbound.map((item) => item.name).join('、')}`)
       return
     }
 

@@ -8,6 +8,7 @@ import { validateJsonText } from '@/features/api-automation/utils/detailView'
 import type { ApiCaseFormValues } from '@/features/api-automation/utils/apiCaseEditor'
 import { JsonEditor, type JsonEditorCursor } from '@/shared/components/JsonEditor/JsonEditor'
 import { FormBodyEditor } from './FormBodyEditor'
+import { MultipartBodyEditor } from './MultipartBodyEditor'
 import { isJsonText as isJsonTextValid } from '@/shared/utils/value'
 import {
   KV_EMPTY_CLASS,
@@ -27,13 +28,14 @@ import type { ApiCase } from '@/services/api'
 type Props = {
   bodyType: NonNullable<ApiCase['bodyType']>
   templates: TemplatesProps
+  projectId?: string
 }
 
 /**
  * 请求体面板：类型胶囊条 + 编辑器动作条 + 编辑器 + 底部状态条。
  * 设计稿的状态条同时承担语法结论与光标位置，所以光标位置由编辑器回传。
  */
-export function ApiCaseBodyPanel({ bodyType, templates }: Props) {
+export function ApiCaseBodyPanel({ bodyType, templates, projectId }: Props) {
   const { renderEnvVarPicker, insertTemplateTextIntoJson, handleFormatBodyJson, handleCompressBodyJson, bodyJsonEditorRef } = templates
   const caseForm = Form.useFormInstance<ApiCaseFormValues>()
   const watchedBodyJson = Form.useWatch('bodyJson', caseForm)
@@ -64,7 +66,11 @@ export function ApiCaseBodyPanel({ bodyType, templates }: Props) {
           请求体随用例保存，支持 {'{{变量}}'} 模板和 JSON 语法校验。
         </p>
       </div>
-      <RequestBodyToolbar options={bodyTypeOptions} value={bodyType} onChange={value => caseForm.setFieldValue('bodyType', value)}
+      <RequestBodyToolbar options={bodyTypeOptions} value={bodyType} onChange={value => {
+        caseForm.setFieldValue('bodyType', value)
+        // AntD keeps unmounted field values; stale file parts would be sent with a non-multipart body.
+        if (value !== 'multipart') caseForm.setFieldValue('files', [])
+      }}
         json={bodyType === 'json'} onFormat={() => guardJsonAction(handleFormatBodyJson, '格式化')}
         onCompress={() => guardJsonAction(handleCompressBodyJson, '压缩')}
         variableControl={bodyType === 'json' ? renderEnvVarPicker({
@@ -128,6 +134,25 @@ export function ApiCaseBodyPanel({ bodyType, templates }: Props) {
           }]}
         >
           <FormBodyEditor />
+        </Form.Item>
+      ) : null}
+
+      {bodyType === 'multipart' ? (
+        <Form.Item
+          name="files"
+          className="api-body-editor-form-item"
+          style={{ marginBottom: 0 }}
+          validateTrigger={['onChange', 'onBlur']}
+          rules={[{
+            validator: async (_, value) => {
+              if (!Array.isArray(value)) return
+              if (value.some(item => !String(item?.field ?? '').trim())) {
+                throw new Error('文件字段名不能为空')
+              }
+            },
+          }]}
+        >
+          <MultipartBodyEditor projectId={projectId} />
         </Form.Item>
       ) : null}
 

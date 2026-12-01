@@ -57,8 +57,14 @@ RUN apt-get update \
 # Both execution backends ship in one image; `agent.backend` selects at runtime.
 COPY --from=pi-builder /usr/local/bin/node /usr/local/bin/node
 COPY --from=pi-builder /opt/pi/node_modules /opt/pi/node_modules
+# 浏览器版本必须与 @playwright/mcp 锁定的 Playwright 一致；不要改用系统 Chrome 或全局 playwright。
 RUN ln -s /opt/pi/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js \
-    /usr/local/bin/pi
+    /usr/local/bin/pi \
+    && ln -s /opt/pi/node_modules/@playwright/mcp/cli.js /usr/local/bin/playwright-mcp \
+    && PLAYWRIGHT_BROWSERS_PATH=/opt/playwright-browsers \
+       node /opt/pi/node_modules/playwright/cli.js install --with-deps chromium \
+    && rm -rf /var/lib/apt/lists/*
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright-browsers
 
 WORKDIR /app
 

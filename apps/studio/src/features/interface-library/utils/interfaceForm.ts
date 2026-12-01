@@ -5,6 +5,7 @@ export const ROW_TYPES = ['string', 'integer', 'number', 'boolean', 'array', 'ob
 export const BODY_TYPES = [
   { value: 'json', label: 'JSON' },
   { value: 'form', label: 'Form' },
+  { value: 'multipart', label: 'Multipart' },
   { value: 'raw', label: 'Raw' },
   { value: 'none', label: 'None' },
 ] as const

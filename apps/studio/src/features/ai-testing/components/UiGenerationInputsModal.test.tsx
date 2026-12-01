@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { TestThemeProvider } from '@/test/TestThemeProvider'
 import {
   generationChainApi,
@@ -17,17 +17,12 @@ afterEach(() => {
   clients.splice(0).forEach(client => client.clear())
   vi.restoreAllMocks()
 })
-beforeEach(() => {
-  vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
-    const path = new URL(String(input), 'http://localhost').pathname
-    const rows = path.endsWith('/function-test-suites')
-      ? [{ suiteId: 'suite', name: '功能' }]
-      : [{ caseId: 'c1', title: '转换成功' }, { caseId: 'c2', title: '转换失败' }]
-    return new Response(JSON.stringify({ code: 0, data: { items: rows, total: rows.length } }), {
-      headers: { 'Content-Type': 'application/json' },
-    })
-  })
-})
+const browser = { url: 'https://studio.example.test', loginNote: '账号 user，密码 test-pass，验证码 2468' }
+
+async function fillBrowser(user: ReturnType<typeof userEvent.setup>) {
+  await user.type(await screen.findByLabelText('测试环境 URL'), browser.url)
+  await user.type(screen.getByLabelText('登录说明'), browser.loginNote)
+}
 
 function repository(overrides: Partial<UiGenerationSourceRepository> = {}): UiGenerationSourceRepository {
   return {
@@ -53,14 +48,12 @@ function sourceOptions(): UiGenerationSourceOptions {
 function mount({
   options = sourceOptions(),
   refreshInputs = false,
-  source,
   onSubmit = vi.fn(async () => undefined),
   onOpenProfile = vi.fn(),
   candidateMode = false,
 }: {
   options?: UiGenerationSourceOptions
   refreshInputs?: boolean
-  source?: React.ComponentProps<typeof UiGenerationInputsModal>['source']
   onSubmit?: (inputs: UiGenerationRunInputs) => Promise<unknown>
   onOpenProfile?: () => void
   candidateMode?: boolean
@@ -75,7 +68,6 @@ function mount({
           requirementId="req"
           refreshInputs={refreshInputs}
           candidateMode={candidateMode}
-          source={source}
           sourceOptions={{ data: options, loading: false }}
           onOpenProfile={onOpenProfile}
           onSubmit={onSubmit}
@@ -87,27 +79,27 @@ function mount({
   return { onClose, onSubmit, onOpenProfile }
 }
 
-it('默认使用最新画像版本和唯一前端仓库，提交仓库来源与所选用例', async () => {
+it('默认使用最新画像版本和唯一前端仓库，提交仓库来源与测试环境', async () => {
   const { onSubmit, onClose } = mount()
   const user = userEvent.setup()
-  await waitFor(() => expect(screen.getByRole('button', { name: '下一步：选择用例' })).toBeEnabled())
+  await waitFor(() => expect(screen.getByRole('button', { name: '下一步：测试环境' })).toBeEnabled())
   expect(screen.getByText('当前已采用')).toBeInTheDocument()
   expect(screen.getByRole('radio', { name: '选择仓库 team/web' })).toBeChecked()
   expect(screen.getByText('a1b2c3d4')).toBeInTheDocument()
   expect(screen.getByText(/启动时使用当前画像冻结的 commit/)).toBeInTheDocument()
   expect(screen.queryByText('源码 ZIP')).not.toBeInTheDocument()
   expect(document.querySelector('input[type="file"]')).toBeNull()
-  await user.click(screen.getByRole('button', { name: '下一步：选择用例' }))
-  await screen.findByRole('checkbox', { name: '选择用例：转换成功' })
-  await user.click(screen.getByRole('checkbox', { name: '选择用例：转换失败' }))
+  await user.click(screen.getByRole('button', { name: '下一步：测试环境' }))
+  await fillBrowser(user)
   await user.click(screen.getByRole('button', { name: '核对配置' }))
   await user.click(screen.getByRole('button', { name: '上一步' }))
-  expect(await screen.findByRole('checkbox', { name: '选择用例：转换失败' })).not.toBeChecked()
+  expect(await screen.findByLabelText('测试环境 URL')).toHaveValue(browser.url)
   await user.click(screen.getByRole('button', { name: '核对配置' }))
   await user.click(await screen.findByRole('button', { name: '开始生成' }))
   await waitFor(() => expect(onSubmit).toHaveBeenCalledWith({
     refreshInputs: false,
-    functionCaseIds: ['c1'],
+    uiSurfaceBrowser: browser,
+    requestId: expect.any(String),
     sourceProfileCandidateId: 'pv2',
     sourceRepositoryId: 'repo-web',
     sourceCommitMode: 'profile',
@@ -123,20 +115,20 @@ it('当前画像模式只展示已采用画像，不提供历史画像选择', a
   expect(screen.queryByRole('group', { name: '选择仓库画像版本' })).not.toBeInTheDocument()
   expect(screen.getByRole('radio', { name: '选择仓库 team/web' })).toBeChecked()
   expect(screen.getByText(/使用当前画像冻结的 commit/)).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: '下一步：选择用例' })).toBeEnabled()
+  expect(screen.getByRole('button', { name: '下一步：测试环境' })).toBeEnabled()
 })
 
-it('候选生成可使用当前画像并提交所选正式用例', async () => {
+it('候选生成使用当前画像并提交独立测试环境', async () => {
   const options = sourceOptions()
   options.currentProfile = { ...options.currentProfile!, candidateId: 'candidate-a' }
   const { onSubmit } = mount({ options, candidateMode: true })
   const user = userEvent.setup()
-  await waitFor(() => expect(screen.getByRole('button', { name: '下一步：选择用例' })).toBeEnabled())
-  await user.click(screen.getByRole('button', { name: '下一步：选择用例' }))
-  await screen.findByRole('checkbox', { name: '选择用例：转换成功' })
+  await waitFor(() => expect(screen.getByRole('button', { name: '下一步：测试环境' })).toBeEnabled())
+  await user.click(screen.getByRole('button', { name: '下一步：测试环境' }))
+  await fillBrowser(user)
   await user.click(screen.getByRole('button', { name: '核对配置' }))
   await user.click(screen.getByRole('button', { name: '开始生成' }))
-  await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ sourceProfileCandidateId: 'candidate-a', sourceRepositoryId: 'repo-web', functionCaseIds: ['c1', 'c2'] })))
+  await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ sourceProfileCandidateId: 'candidate-a', sourceRepositoryId: 'repo-web', uiSurfaceBrowser: browser })))
 })
 
 it('多个前端仓库时必须先选择一个才能开始生成', async () => {
@@ -153,12 +145,12 @@ it('多个前端仓库时必须先选择一个才能开始生成', async () => {
   const { onSubmit } = mount({ options })
   const user = userEvent.setup()
   expect(screen.getByText('检测到 2 个前端仓库')).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: '下一步：选择用例' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: '下一步：测试环境' })).toBeDisabled()
   expect(screen.getByRole('radio', { name: '选择仓库 team/web' })).not.toBeChecked()
   await user.click(screen.getByRole('radio', { name: '选择仓库 team/admin' }))
-  await waitFor(() => expect(screen.getByRole('button', { name: '下一步：选择用例' })).toBeEnabled())
-  await user.click(screen.getByRole('button', { name: '下一步：选择用例' }))
-  await screen.findByRole('checkbox', { name: '选择用例：转换成功' })
+  await waitFor(() => expect(screen.getByRole('button', { name: '下一步：测试环境' })).toBeEnabled())
+  await user.click(screen.getByRole('button', { name: '下一步：测试环境' }))
+  await fillBrowser(user)
   await user.click(screen.getByRole('button', { name: '核对配置' }))
   await user.click(await screen.findByRole('button', { name: '开始生成' }))
   await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
@@ -172,7 +164,7 @@ it('没有画像版本时阻止生成并引导去生成仓库画像', async () =
   })
   const user = userEvent.setup()
   expect(await screen.findByText('尚未采用仓库画像')).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: '下一步：选择用例' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: '下一步：测试环境' })).toBeDisabled()
   await user.click(screen.getByRole('button', { name: '去生成仓库画像' }))
   expect(onOpenProfile).toHaveBeenCalled()
 })
@@ -186,7 +178,7 @@ it('可以切换最新 HEAD 并检查分支更新', async () => {
   })
   const { onSubmit } = mount()
   const user = userEvent.setup()
-  await waitFor(() => expect(screen.getByRole('button', { name: '下一步：选择用例' })).toBeEnabled())
+  await waitFor(() => expect(screen.getByRole('button', { name: '下一步：测试环境' })).toBeEnabled())
   await user.click(screen.getByRole('radio', { name: '使用分支最新 HEAD' }))
   expect(screen.getByText(/启动时解析该分支最新 HEAD/)).toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: '检查更新' }))
@@ -196,8 +188,8 @@ it('可以切换最新 HEAD 并检查分支更新', async () => {
     repositoryId: 'repo-web',
     pinnedCommit: 'a1b2c3d4',
   })
-  await user.click(screen.getByRole('button', { name: '下一步：选择用例' }))
-  await screen.findByRole('checkbox', { name: '选择用例：转换成功' })
+  await user.click(screen.getByRole('button', { name: '下一步：测试环境' }))
+  await fillBrowser(user)
   await user.click(screen.getByRole('button', { name: '核对配置' }))
   await user.click(await screen.findByRole('button', { name: '开始生成' }))
   await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
@@ -211,38 +203,23 @@ it('检查更新失败时显示接口错误并保留当前选择', async () => {
   )
   const { onSubmit } = mount()
   const user = userEvent.setup()
-  await waitFor(() => expect(screen.getByRole('button', { name: '下一步：选择用例' })).toBeEnabled())
+  await waitFor(() => expect(screen.getByRole('button', { name: '下一步：测试环境' })).toBeEnabled())
   await user.click(screen.getByRole('button', { name: '检查更新' }))
   expect(await screen.findByText('未找到所选仓库的 GitLab 个人授权，请先配置')).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: '下一步：选择用例' })).toBeEnabled()
+  expect(screen.getByRole('button', { name: '下一步：测试环境' })).toBeEnabled()
   expect(onSubmit).not.toHaveBeenCalled()
 })
 
-it('更换输入保留原功能用例选择并提交 refreshInputs', async () => {
-  const { onSubmit } = mount({
-    refreshInputs: true,
-    source: {
-      sourceKind: 'repository',
-      repository: {
-        repositoryId: 'repo-web',
-        pathWithNamespace: 'team/web',
-        branch: 'main',
-        commit: 'a1b2c3d4',
-        commitMode: 'profile',
-        profileCandidateId: 'pv2',
-        resolvedAt: '2026-11-09T10:00:00Z',
-      },
-      cases: [{ caseId: 'c2', title: '历史标题' }],
-    },
-  })
+it('更换输入要求重新提供测试环境并提交 refreshInputs', async () => {
+  const { onSubmit } = mount({ refreshInputs: true })
   const user = userEvent.setup()
-  await waitFor(() => expect(screen.getByRole('button', { name: '下一步：选择用例' })).toBeEnabled())
-  await user.click(screen.getByRole('button', { name: '下一步：选择用例' }))
-  expect(await screen.findByRole('checkbox', { name: '选择用例：转换成功' })).not.toBeChecked()
+  await user.click(await screen.findByRole('button', { name: '下一步：测试环境' }))
+  expect(screen.getByRole('button', { name: '核对配置' })).toBeDisabled()
+  await fillBrowser(user)
   await user.click(screen.getByRole('button', { name: '核对配置' }))
-  await user.click(await screen.findByRole('button', { name: '从元素控件清单重新生成' }))
+  expect(screen.queryByText(browser.loginNote)).not.toBeInTheDocument()
+  await user.click(await screen.findByRole('button', { name: '从UI 元素盘点重新生成' }))
   await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
-    refreshInputs: true,
-    functionCaseIds: ['c2'],
+    refreshInputs: true, uiSurfaceBrowser: browser,
   })))
 })

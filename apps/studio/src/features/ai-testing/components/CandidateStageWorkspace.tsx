@@ -1,6 +1,6 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Empty, Input, Modal, Pagination, Radio, Select, Spin, Tag } from 'antd'
-import { CheckOutlined, ClockCircleOutlined, InfoCircleOutlined, ThunderboltOutlined } from '@ant-design/icons'
+import { Alert, Button, Empty, Input, Modal, Pagination, Radio, Select, Spin } from 'antd'
+import { ClockCircleOutlined, InfoCircleOutlined, ThunderboltOutlined } from '@ant-design/icons'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { api, listItems } from '@/services/api'
@@ -20,7 +20,10 @@ import { GenerationArtifactFrame } from './GenerationArtifactFrame'
 import { CandidateStageActions } from './CandidateStageActions'
 import { RevisionSidePanel } from './RevisionSidePanel'
 import { UiGenerationInputsModal } from './UiGenerationInputsModal'
+import { parseUiElementChecklist, surfaceMaterialCandidateId } from './uiStageVisual/uiElementChecklist'
 import { UiGenerationSourceTrace } from './UiGenerationSourceTrace'
+import { AdoptedCard, SourceTraceCard } from './CandidateProvenance'
+import { selectedMetaText } from './candidateMeta'
 import { TraceablePointsView } from './TraceablePointsView'
 import { GeneratedCasesReviewView } from './GeneratedCasesReviewView'
 import { RequirementMaterialComparison } from './RequirementMaterialComparison'
@@ -118,6 +121,7 @@ export function CandidateStageWorkspace({ requirementId, projectId, kind, stage,
   const pendingIds = useRef<Record<string, { key: string; id: string }>>({})
   const closeConfirmed = useRef(false)
   const wasActive = useRef(false)
+  const pendingSurfaceAttempt = useRef<string | undefined>(undefined)
   const current = useQuery({
     queryKey: ['candidateWorkflow', requirementId, kind, stage.stage, 'current'],
     queryFn: () => generationCandidatesApi.current(requirementId, kind, stage.stage),
@@ -131,6 +135,14 @@ export function CandidateStageWorkspace({ requirementId, projectId, kind, stage,
     refetchInterval: current.data?.active ? CANDIDATE_ACTIVE_POLL_INTERVAL : false,
   })
   const refetchCandidates = candidates.refetch
+  useEffect(() => {
+    const attemptId = pendingSurfaceAttempt.current
+    if (!attemptId) return
+    const result = candidates.data?.items.find(item => item.currentAttemptId === attemptId)
+    if (!result) return
+    pendingSurfaceAttempt.current = undefined
+    if (selectedId === 'current') setSelectedId(result.candidateId)
+  }, [candidates.data, selectedId])
   useEffect(() => {
     if (current.data?.active) {
       wasActive.current = true
@@ -174,6 +186,8 @@ export function CandidateStageWorkspace({ requirementId, projectId, kind, stage,
   const candidate = detail.data
   const content = selectedId === 'current' ? current.data?.content : candidate?.content
   const contentFormat = selectedId === 'current' ? current.data?.format : candidate?.format
+  const uiChecklist = kind === 'ui' && stage.stage === 'ui_surface' ? parseUiElementChecklist(content) : null
+  const isUiCollection = Boolean(uiChecklist)
   const normalizedFormat = contentFormat?.toLowerCase()
   const rawModeLabel = normalizedFormat === 'yaml' ? 'YAML' : normalizedFormat === 'json' ? 'JSON' : '原文'
   const materialContent = selectedId === 'current' ? current.data?.materialContent : candidate?.materialContent
@@ -269,11 +283,15 @@ export function CandidateStageWorkspace({ requirementId, projectId, kind, stage,
       if (kind === 'ui' && !chooseGitlab) throw new Error('GitLab 授权选择不可用，请刷新页面')
       const gitlabConnectionId = kind === 'ui' ? await chooseGitlab!(projectId) : undefined
       const input = { connectionId: model.connectionId, instruction: model.instruction, generationMode: runMode,
-        ...(inputs ? { functionCaseIds: inputs.functionCaseIds, sourceRepositoryId: inputs.sourceRepositoryId, sourceProfileCandidateId: inputs.sourceProfileCandidateId, sourceCommitMode: inputs.sourceCommitMode } : {}),
+        ...(inputs ? { uiSurfaceBrowser: inputs.uiSurfaceBrowser, sourceRepositoryId: inputs.sourceRepositoryId, sourceProfileCandidateId: inputs.sourceProfileCandidateId, sourceCommitMode: inputs.sourceCommitMode } : {}),
         ...(gitlabConnectionId ? { gitlabConnectionId } : {}),
         ...(runMode === 'trial' ? { sourceSelections: selectedSourceList } : {}) } as CandidateRunBody
-      const requestId = idFor('run', input)
-      await generationCandidatesApi.run(requirementId, kind, stage.stage, { ...input, requestId })
+      const requestId = inputs?.requestId ?? idFor('run', input)
+      const result = await generationCandidatesApi.run(requirementId, kind, stage.stage, { ...input, requestId })
+      if (inputs?.uiSurfaceBrowser && result?.attemptId) {
+        pendingSurfaceAttempt.current = result.attemptId
+        setPage(1)
+      }
       delete pendingIds.current.run
       notify.success({ title: '已开始生成', description: '当前采用内容和已有候选会保留。' })
   }
@@ -455,11 +473,7 @@ export function CandidateStageWorkspace({ requirementId, projectId, kind, stage,
   const otherCandidates = visibleCandidates.filter(item => item.candidateId !== selectedId)
   const currentSummary = (candidates.data?.items ?? []).find(item => item.isCurrent || item.candidateId === current.data?.candidateId)
   const otherCount = Math.max(0, (candidates.data?.total ?? 0) - (current.data?.candidateId ? 1 : 0) - (!selectedIsCurrent && candidate ? 1 : 0))
-  const selectedMeta = selectedIsCurrent
-    ? current.data?.candidateId
-      ? `当前采用内容${currentSummary ? ` · ${formatCompactTime(currentSummary.createdAt)}` : ''}`
-      : '尚未采用'
-    : candidate ? `${formatCompactTime(candidate.createdAt)} · 未采用` : '读取候选…'
+  const selectedMeta = selectedMetaText({ selectedIsCurrent, currentCandidateId: current.data?.candidateId, summary: currentSummary, candidate })
   const contentStats = useMemo(() => stageContentStats(stage.stage, content, materialContent), [content, materialContent, stage.stage])
   const hasVisualView = kind !== 'requirement_analysis' || stage.stage === 'requirement_review' || stage.stage === 'extracting_text' || stage.stage === 'historical_requirement_relations' || stage.stage === 'historical_test_case_verification'
   const rawView = Boolean(content) && (!hasVisualView || (edit !== null && !visualEditable) || viewMode === 'raw' || !canRenderVisual(kind, edit ?? content ?? ''))
@@ -469,13 +483,7 @@ export function CandidateStageWorkspace({ requirementId, projectId, kind, stage,
   const edgeToEdgeRail = sidebarMode && !rawView && ((kind === 'function' && stage.stage === 'requirement_analysis') || stage.stage === 'historical_requirement_relations' || stage.stage === 'historical_test_case_verification')
   const edgeToEdgeGraph = sidebarMode && !rawView && kind === 'function' && (stage.stage === 'case_names' || stage.stage === 'detailed_cases')
   const selectedUiSourceInputs = selectedIsCurrent ? current.data?.sourceInputs : candidate?.sourceInputs
-  const sourceTraceView = <div className="gc-candidate-source">
-    <span className="gc-candidate-source-prefix">基于</span>
-    {sourceTrace?.length ? sourceTrace.map(item => <span key={`${item.chainKind}:${item.stage}`} className="gc-trace-chip" title={`${stageLabel(item.stage)} · ${item.sourceKind === 'current' ? '当前采用内容' : '候选'} ${item.candidateId}`}>
-      {stageLabel(item.stage)}<b>{item.sourceKind === 'current' ? '当前' : '候选'} {item.candidateId.slice(0, 8)}</b>
-    </span>) : stage.upstreamStages.length ? (selectedId !== 'current' && detail.isPending ? <span className="gc-trace-chip">读取来源…</span> : <span className="gc-trace-chip is-danger">来源信息不完整</span>) : <span className="gc-trace-chip">{kind === 'api' ? '接口库接口' : kind === 'ui' ? '源码输入' : '需求材料'}</span>}
-    <span className="gc-candidate-source-prefix">产出</span>
-  </div>
+  const sourceTraceView = <SourceTraceCard sourceTrace={sourceTrace} stage={stage} kind={kind} selectedIsCurrent={selectedIsCurrent} detailPending={detail.isPending} stageLabel={stageLabel} />
   const focusCard = <section className="gc-candidate-focus" aria-label="当前查看">
     <div className="gc-candidate-focus-head">
       <span className={`gc-candidate-focus-kind${selectedIsCurrent ? ' is-current' : ''}`}><span aria-hidden="true" />{selectedIsCurrent ? '当前采用' : '候选'}</span>
@@ -492,19 +500,10 @@ export function CandidateStageWorkspace({ requirementId, projectId, kind, stage,
     {sourceTraceView}
     {contentStats ? <div className="gc-candidate-stats" aria-label="内容概况">{contentStats.map(([value, unit]) => <span key={unit}><b>{value}</b> {unit}</span>)}</div> : null}
     {selectedIsCurrent && current.data?.invalidatedAt && current.data.invalidatedReason ? <p className="gc-candidate-reason">{current.data.invalidatedReason}</p> : null}
-    {kind === 'ui' && selectedUiSourceInputs ? <div className="gc-candidate-ui-source"><UiGenerationSourceTrace source={selectedUiSourceInputs} /><Button size="small" disabled={loading} onClick={checkUiSource}>检查分支更新</Button></div> : null}
+    {kind === 'ui' && selectedUiSourceInputs ? <div className="gc-candidate-ui-source"><UiGenerationSourceTrace source={selectedUiSourceInputs} materialCandidateId={uiChecklist?.materialCandidateId ?? surfaceMaterialCandidateId(content)} /><Button size="small" disabled={loading} onClick={checkUiSource}>检查分支更新</Button></div> : null}
     {uiSourceCheck && uiSourceCheck.candidateId === (selectedIsCurrent ? current.data?.candidateId : candidate?.candidateId) ? <Alert showIcon type={uiSourceCheck.changed ? 'warning' : 'info'} title={uiSourceCheck.changed ? '分支已有新提交，候选仍使用冻结的 commit。' : '分支 HEAD 与冻结 commit 一致。'} description={`冻结：${uiSourceCheck.pinnedCommit}；当前：${uiSourceCheck.currentCommit}`} /> : null}
   </section>
-  const adoptedCard = <button type="button" className={`gc-candidate-adopted${selectedIsCurrent ? ' is-selected' : ''}`} aria-label="查看当前内容" aria-pressed={selectedIsCurrent} onClick={() => changeSelection('current')}>
-    <span className="gc-candidate-adopted-main">
-      <span className="gc-candidate-adopted-label"><CheckOutlined aria-hidden />当前采用</span>
-      <span className="gc-candidate-adopted-id">{current.data?.candidateId ? <span className="gc-candidate-mono">{current.data.candidateId.slice(0, 8)}</span> : '尚未采用'}</span>
-      {currentSummary ? <span className="gc-candidate-adopted-time">{formatCompactTime(currentSummary.createdAt)}</span> : null}
-      {current.data?.invalidatedAt ? <Tag color="warning">已采用 · 待更新</Tag> : null}
-      {current.data?.active ? <Tag color="processing">生成中</Tag> : null}
-    </span>
-    <span className="gc-candidate-adopted-action">{selectedIsCurrent ? '查看中' : '查看'}</span>
-  </button>
+  const adoptedCard = <AdoptedCard current={current.data} summary={currentSummary} selectedIsCurrent={selectedIsCurrent} onSelect={() => changeSelection('current')} />
   const candidateGrid = <section className="gc-candidate-candidates" aria-label="候选版本">
     <div className="gc-candidate-section-head"><h3>其他候选</h3><span>{candidates.isPending ? '' : `${otherCount} 个`}</span></div>
     {candidates.isPending ? <Spin size="small" /> : null}
@@ -573,16 +572,16 @@ export function CandidateStageWorkspace({ requirementId, projectId, kind, stage,
       {generationCard}
     </div>
   </>
-  const canAdopt = Boolean(candidate && access.can('review') && candidate.disposition === 'available' && !candidate.isCurrent)
-  const canContinue = Boolean(candidate && access.can('review') && access.can('execute') && CONTINUATION_STAGES.has(stage.stage) && candidate.disposition === 'available' && !candidate.isCurrent)
-  const canEdit = Boolean(candidate && access.can('write') && candidate.currentAttemptId)
-  const canRevise = Boolean(candidate && access.can('execute') && candidate.disposition === 'available' && candidate.currentAttemptId)
+  const canAdopt = Boolean(!isUiCollection && candidate && access.can('review') && candidate.disposition === 'available' && !candidate.isCurrent)
+  const canContinue = Boolean(!isUiCollection && candidate && access.can('review') && access.can('execute') && CONTINUATION_STAGES.has(stage.stage) && candidate.disposition === 'available' && !candidate.isCurrent)
+  const canEdit = Boolean(!isUiCollection && candidate && access.can('write') && candidate.currentAttemptId)
+  const canRevise = Boolean(!isUiCollection && candidate && access.can('execute') && candidate.disposition === 'available' && candidate.currentAttemptId)
   const canDispose = Boolean(candidate && access.can('write') && !candidate.isCurrent)
   const candidateActions = candidate ? <section className="gc-candidate-dock" aria-label="阶段操作">
     <CandidateStageActions
       candidate={candidate}
       continueLabel={stage.stage === 'historical_requirement_relations' ? '采用并核验历史用例' : '采用并生成下一阶段'}
-      canAdopt={canAdopt} canContinue={canContinue} canEdit={canEdit} canRevise={canRevise} canDispose={canDispose}
+      reviewOnly={isUiCollection} canAdopt={canAdopt} canContinue={canContinue} canEdit={canEdit} canRevise={canRevise} canDispose={canDispose}
       loading={loading} editing={edit !== null} revisionOpen={revisionOpen} revisionDirty={revisionDirty} currentActive={Boolean(current.data?.active)}
       onAdopt={adopt} onEdit={startEdit} onSave={save} onCancelEdit={cancelEdit} onRevise={openRevision} onDispose={dispose}
     />

@@ -1,0 +1,171 @@
+/* 子 Agent 执行进度：阶段轨道的节点、连线与状态胶囊配色。
+ * 布局、间距与字号由组件 utility 负责；这里只处理轨道几何、
+ * 节点/连线状态和由注册 token 派生的状态色。 */
+
+.phases {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.phases3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.phases4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+
+.phase {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 8px;
+  padding-right: 16px;
+  color: var(--app-surface-text-muted);
+}
+
+.phase:last-child { padding-right: 0; }
+
+.phase::after {
+  content: '';
+  position: absolute;
+  z-index: 0;
+  top: 11px;
+  left: 11px;
+  right: -11px;
+  height: 1px;
+  background: var(--app-surface-divider);
+}
+
+.phase:last-child::after { display: none; }
+.phase.done::after { background: color-mix(in srgb, var(--app-result-success-text) 34%, var(--app-surface)); }
+
+.node {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--app-surface-border);
+  border-radius: 999px;
+  background: var(--app-surface);
+  color: var(--app-surface-text-muted);
+}
+
+.phase.done .node {
+  border-color: color-mix(in srgb, var(--app-result-success-text) 30%, var(--app-surface));
+  background: color-mix(in srgb, var(--app-result-success-text) 8%, var(--app-surface));
+  color: var(--app-result-success-text);
+}
+
+.phase.active .node {
+  border-color: var(--tone-border);
+  background: var(--tone-bg);
+  color: var(--tone-text);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--tone-text) 10%, transparent);
+}
+
+.phase.pending .node { border-style: dashed; }
+
+.dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--app-surface-text-muted);
+}
+
+.name { color: inherit; }
+.meta { color: var(--app-surface-text-muted); }
+
+.phase.done .name,
+.phase.active .name { color: var(--app-surface-text); }
+.phase.done .meta { color: var(--app-result-success-text); }
+.phase.active .meta { color: var(--tone-text); }
+.phase.failed .name,
+.phase.failed .meta { color: var(--tone-text); }
+
+.toneRun {
+  --tone-text: var(--app-accent);
+  --tone-bg: var(--app-accent-surface);
+  --tone-border: var(--app-accent-border);
+}
+
+.toneReview {
+  --tone-text: var(--app-status-review-text);
+  --tone-bg: var(--app-status-review-bg);
+  --tone-border: var(--app-status-review-border);
+}
+
+.toneOk {
+  --tone-text: var(--app-result-success-text);
+  --tone-bg: color-mix(in srgb, var(--app-result-success-text) 9%, var(--app-surface));
+  --tone-border: color-mix(in srgb, var(--app-result-success-text) 26%, var(--app-surface));
+}
+
+.toneWarn {
+  --tone-text: var(--app-status-warning-text);
+  --tone-bg: var(--app-status-warning-bg);
+  --tone-border: var(--app-status-warning-border);
+}
+
+.toneBad {
+  --tone-text: var(--app-result-failed-text);
+  --tone-bg: var(--app-danger-surface-soft);
+  --tone-border: var(--app-danger-border);
+}
+
+.toneIdle {
+  --tone-text: var(--app-surface-text-muted);
+  --tone-bg: var(--app-surface-chip);
+  --tone-border: var(--app-surface-border);
+}
+
+.phase.failed .node,
+.chip,
+.pill,
+.note {
+  border-color: var(--tone-border);
+  background: var(--tone-bg);
+  color: var(--tone-text);
+}
+
+.chipDot {
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: currentColor;
+}
+
+.statusText { color: var(--tone-text); }
+
+@media (max-width: 760px) {
+  .phases3,
+  .phases4 {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .phase {
+    flex-direction: row;
+    align-items: flex-start;
+    gap: 10px;
+    padding-right: 0;
+  }
+
+  .phase::after {
+    top: 11px;
+    right: auto;
+    bottom: -23px;
+    left: 11px;
+    width: 1px;
+    height: auto;
+  }
+
+  .phase:last-child::after { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .node :global(.anticon-spin) { animation: none; }
+}

@@ -10,8 +10,12 @@ from sqlalchemy import select
 
 from testing_agent.core.errors import ErrBadRequest, dynamic_error
 from testing_agent.domain.generation_source_closure import SourceClosureError
+from testing_agent.domain.requirement_artifacts import validate_artifact
 from testing_agent.models.software_repository import SoftwareRepository
-from testing_agent.repositories.generation_candidate_storage import candidate_stage_scope
+from testing_agent.repositories.generation_candidate_storage import (
+    candidate_stage_scope,
+    lock_stage_content,
+)
 from testing_agent.repositories.generation_root_inputs import lock_ui_repository_cases_source
 from testing_agent.schemas.generation_candidates import CandidateRunRequest
 from testing_agent.services.generation_application_scope import GenerationApplicationScope
@@ -52,6 +56,8 @@ class UiCandidateDispatch:
     async def run(
         self, *, requirement_id: str, stage: str, request: CandidateRunRequest, actor_id: str
     ) -> tuple[str, bool]:
+        if request.ui_surface_browser is not None and stage != "ui_surface":
+            raise ErrBadRequest()
         if self.chain.ui_sources is None:
             raise dynamic_error(ErrBadRequest, "UI 仓库源码解析未配置")
         if request.request_id is None:
@@ -223,6 +229,36 @@ class UiCandidateDispatch:
             ):
                 raise dynamic_error(ErrBadRequest, "请选择当前需求下至少一条正式功能用例")
             source["functionalCases"] = cases
+        if request.ui_surface_browser is not None:
+            material_scope = await candidate_stage_scope(
+                self.session,
+                requirement_id=requirement_id,
+                kind="requirement_analysis",
+                stage="extracting_text",
+            )
+            slot = (
+                await lock_stage_content(
+                    self.session, chain_id=material_scope[0], stage_id=material_scope[1]
+                )
+                if material_scope
+                else None
+            )
+            if (
+                slot is None
+                or not slot.content
+                or not slot.source_candidate_id
+                or slot.invalidated_at
+            ):
+                raise dynamic_error(ErrBadRequest, "请先采用当前需求的材料整理结果")
+            try:
+                material = validate_artifact(slot.content, "document_extraction")
+            except ValueError:
+                raise dynamic_error(ErrBadRequest, "当前材料整理结果无法读取") from None
+            source["uiSurfaceMaterial"] = {
+                "candidateId": slot.source_candidate_id,
+                "contentToken": slot.content_token,
+                "content": material,
+            }
         root, cases = await lock_ui_repository_cases_source(
             self.session, task=task, frozen_source=source
         )

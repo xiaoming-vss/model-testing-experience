@@ -213,15 +213,6 @@ export function useRequirementRepositoryProfileWorkspace(
     onSuccess: () => { reviewRequest.current = undefined; refresh(); message.success('已采用当前画像') },
     onError: reason => { refresh(); message.error(getErrorMessage(reason)) },
   })
-  const clearCurrent = useMutation({
-    mutationFn: async () => {
-      if (!currentProfileQuery.data?.candidateId) throw new Error('当前画像已变化，请刷新后重试')
-      const body = { expectedCurrentToken: currentProfileQuery.data.currentToken }
-      return profileCandidatesApi.clear(requirementId, { ...body, requestId: reviewId({ clear: body }) })
-    },
-    onSuccess: () => { reviewRequest.current = undefined; refresh(); message.success('已清空当前画像') },
-    onError: reason => { refresh(); message.error(getErrorMessage(reason)) },
-  })
   const dispose = useMutation({
     mutationFn: async () => {
       const candidate = candidateDetail.data
@@ -275,7 +266,7 @@ export function useRequirementRepositoryProfileWorkspace(
     },
   })
 
-  const busy = start.isPending || adopt.isPending || clearCurrent.isPending || dispose.isPending
+  const busy = start.isPending || adopt.isPending || dispose.isPending
   const runDisabledReason =
     materialQuery.isPending || (materialCandidateMode && currentMaterialQuery.isPending) || bindingsQuery.isPending || tasksQuery.isPending || candidateViewsLoading
       ? '正在读取运行信息，请稍候。'
@@ -323,7 +314,6 @@ export function useRequirementRepositoryProfileWorkspace(
     currentProfileError: currentProfileQuery.error,
     currentProfileLoading: currentProfileQuery.isPending && Boolean(candidatesQuery.data?.total),
     adopt,
-    clearCurrent,
     dispose,
     materialLoading: materialQuery.isPending,
     bindings,

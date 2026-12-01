@@ -13,6 +13,7 @@ import {
   buildCaseFormValues,
   formatOptionalValue,
   getCaseId,
+  serializeCaseFiles,
   stringifyKeyValuePairs,
   type ApiCaseFormValues
 } from '@/features/api-automation/utils/apiCaseEditor'
@@ -70,6 +71,7 @@ function normalizeCaseFormValues(values?: Partial<ApiCaseFormValues>) {
     bodyType: values?.bodyType ?? 'none',
     bodyJson: values?.bodyJson ?? '',
     bodyText: values?.bodyText ?? '',
+    files: JSON.stringify(serializeCaseFiles(values?.files)),
     timeoutMs: values?.timeoutMs ?? 0,
     enabled: values?.enabled ?? true,
     continueOnFailure: values?.continueOnFailure ?? false,
@@ -340,7 +342,13 @@ export function ApiCaseEditor({ caseForm, isCreatingCase, setDraftCaseValues, ge
           <span className="api-wb-tabs-extra">
             Content-Type:{' '}
             <span className="api-wb-tabs-extra-code rounded-[4px] bg-[var(--srf-chip)] px-1.5 py-px font-mono text-[var(--srf-chip-text)]">
-              {bodyType === 'json' ? 'application/json' : bodyType === 'form' ? 'application/x-www-form-urlencoded' : '—'}
+              {bodyType === 'json'
+                ? 'application/json'
+                : bodyType === 'form'
+                  ? 'application/x-www-form-urlencoded'
+                  : bodyType === 'multipart'
+                    ? 'multipart/form-data'
+                    : '—'}
             </span>
           </span>
         ) : undefined}
@@ -469,7 +477,7 @@ export function ApiCaseEditor({ caseForm, isCreatingCase, setDraftCaseValues, ge
           {
             key: 'body',
             label: <TabLabel label="请求体" dot={bodyType !== 'none'} />,
-            children: <ApiCaseBodyPanel bodyType={bodyType} templates={templates} />,
+            children: <ApiCaseBodyPanel bodyType={bodyType} templates={templates} projectId={projectId} />,
           },
           {
             key: 'settings',

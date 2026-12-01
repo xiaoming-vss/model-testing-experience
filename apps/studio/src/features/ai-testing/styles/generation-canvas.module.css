@@ -121,7 +121,6 @@
  .scope :global(.gc-inspector-drawer),
  .scope :global(.gc-inspector-rail) { transition: none; } }
 .scope :global(.gc-inspector-header h2) { margin: 0; font-size: 15px; line-height: 1.4; }
-.scope :global(.gc-inspector-versions > span) { color: var(--app-surface-text-muted); font-size: 12px; }
 .scope :global(.gc-inspector-trace .gc-trace-chip) { max-width: 100%; }
 @media (max-width: 900px) { .scope :global(.gc-inspector-drawer) { flex: 0 0 auto; min-height: 220px; } .scope :global(.gc-inspector-drawer.is-collapsed) { min-height: 48px; height: 48px; } .scope :global(.gc-inspector) { width: 100%; min-height: 220px; } .scope :global(.gc-inspector-toggle),
  .scope :global(.gc-inspector-drawer.is-collapsed .gc-inspector-toggle) { left: 50%; top: 0; transform: translate(-50%, -50%); width: 68px; height: 30px; } .scope :global(.gc-inspector-toggle::before) { left: 23px; top: 6px; width: 20px; height: 3px; } }

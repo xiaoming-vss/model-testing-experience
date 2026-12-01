@@ -192,3 +192,5 @@ UI 候选生成接受步骤级 `missingFields` 结构化待补项，明确字段
 测试点阶段契约与审查见 [可追溯测试点生成](traceable-test-points.md)。
 
 - [单用例图解任务及质量验收](case-visualization.md)。
+
+[UI 元素盘点](ui-element-collection.md)说明 Playwright MCP 的安装、测试环境配置和任务边界。

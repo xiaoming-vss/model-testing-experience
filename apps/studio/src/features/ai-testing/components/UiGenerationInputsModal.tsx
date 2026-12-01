@@ -1,20 +1,19 @@
-import { Alert, Button, Modal, Steps } from 'antd'
+import { Alert, Button, Input, Modal, Steps } from 'antd'
 import { useEffect, useRef, useState } from 'react'
 import { getErrorMessage } from '@/utils/format'
-import type { UiGenerationRunInputs, UiGenerationSourceInputs } from '../api/generationChain.api'
+import type { UiGenerationRunInputs, UiSurfaceBrowserInput } from '../api/generationChain.api'
 import { useUiGenerationSourceSelection } from '../hooks/useUiGenerationSourceSelection'
-import { UiGenerationCaseSelector } from './UiGenerationCaseSelector'
+import { randomId } from '@/shared/utils/crypto'
 import { UiGenerationSourceConfig, type UiGenerationSourceOptionsState } from './UiGenerationSourceConfig'
 import taskStyles from '../styles/ai-task-detail.module.css'
 
-const steps = [{ title: '选择源码' }, { title: '选择用例' }, { title: '核对配置' }]
+const steps = [{ title: '选择源码' }, { title: '测试环境' }, { title: '核对配置' }]
 
 export function UiGenerationInputsModal({
-  requirementId, refreshInputs, source, sourceOptions, busy = false, candidateMode = false, onOpenProfile, onClose, onSubmit,
+  requirementId, refreshInputs, sourceOptions, busy = false, candidateMode = false, onOpenProfile, onClose, onSubmit,
 }: {
   requirementId: string
   refreshInputs: boolean
-  source?: UiGenerationSourceInputs | null
   sourceOptions: UiGenerationSourceOptionsState
   busy?: boolean
   candidateMode?: boolean
@@ -23,8 +22,12 @@ export function UiGenerationInputsModal({
   onSubmit: (inputs: UiGenerationRunInputs) => Promise<unknown>
 }) {
   const [step, setStep] = useState(0)
-  const [ids, setIds] = useState<string[] | undefined>(() => source?.cases.length ? source.cases.map(item => item.caseId) : undefined)
-  const [ready, setReady] = useState(false)
+  const [browser, setBrowser] = useState<UiSurfaceBrowserInput>({ url: '', loginNote: '' })
+  const requestId = useRef(randomId())
+  const updateBrowser = (key: keyof UiSurfaceBrowserInput, value: string) => {
+    requestId.current = randomId()
+    setBrowser(current => ({ ...current, [key]: value }))
+  }
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<unknown>()
   const submitting = useRef(false)
@@ -32,19 +35,21 @@ export function UiGenerationInputsModal({
   const { selection, resolved, setRepositoryId, setCommitMode } = useUiGenerationSourceSelection(sourceOptions.data)
   const { profile, repository } = resolved
   const canContinueSource = !sourceOptions.loading && !sourceOptions.error && resolved.ready
-  const canSubmit = !saving && !busy && ready && Boolean(ids?.length) && canContinueSource
+  const canSubmit = !saving && !busy && canContinueSource
+    && /^https?:\/\/\S+$/i.test(browser.url.trim()) && Boolean(browser.loginNote.trim())
 
   useEffect(() => { stepTop.current?.closest('.ant-modal-body')?.scrollTo?.(0, 0) }, [step])
 
   async function submit() {
-    if (submitting.current || !canSubmit || !ids?.length || !profile || !repository) return
+    if (submitting.current || !canSubmit || !profile || !repository) return
     submitting.current = true
     setSaving(true)
     setError(undefined)
     try {
       await onSubmit({
         refreshInputs,
-        functionCaseIds: ids,
+        requestId: requestId.current,
+        uiSurfaceBrowser: { url: browser.url.trim(), loginNote: browser.loginNote.trim() },
         sourceProfileCandidateId: profile.candidateId,
         sourceRepositoryId: repository.repositoryId,
         sourceCommitMode: selection.commitMode,
@@ -59,7 +64,6 @@ export function UiGenerationInputsModal({
   }
 
   function changeStep(next: number) {
-    if (next === 1) setReady(false)
     setError(undefined)
     setStep(next)
   }
@@ -67,10 +71,10 @@ export function UiGenerationInputsModal({
   const footer = <div className="gc-ui-input-actions flex flex-wrap justify-end gap-2 border-t border-[var(--app-surface-divider)] pt-3">
     <Button onClick={onClose} disabled={saving}>取消</Button>
     {step > 0 ? <Button onClick={() => changeStep(step - 1)} disabled={saving}>上一步</Button> : null}
-    {step === 0 ? <Button type="primary" disabled={!canContinueSource || busy} onClick={() => changeStep(1)}>下一步：选择用例</Button>
+    {step === 0 ? <Button type="primary" disabled={!canContinueSource || busy} onClick={() => changeStep(1)}>下一步：测试环境</Button>
       : step === 1 ? <Button type="primary" disabled={!canSubmit} onClick={() => changeStep(2)}>核对配置</Button>
         : <Button type="primary" disabled={!canSubmit} loading={saving} onClick={() => void submit()}>
-          {refreshInputs ? '从元素控件清单重新生成' : '开始生成'}
+          {refreshInputs ? '从UI 元素盘点重新生成' : '开始生成'}
         </Button>}
   </div>
 
@@ -84,9 +88,19 @@ export function UiGenerationInputsModal({
       selection={selection} resolved={resolved} disabled={saving || busy}
       onRepositoryChange={setRepositoryId} onCommitModeChange={setCommitMode}
       onOpenProfile={onOpenProfile ? () => { onClose(); onOpenProfile() } : undefined} /> : null}
-    {step === 1 ? <fieldset disabled={saving || busy} className="gc-ui-input-cases gc-ui-input-step-panel m-0 mt-4 min-w-0 border-0 p-0 [&_.ui-generation-case-selector]:mb-0">
-      <UiGenerationCaseSelector requirementId={requirementId} open value={ids} onChange={setIds} onReady={setReady}
-        showIntro={false} tableHeight={320} />
+    {step === 1 ? <fieldset disabled={saving || busy} className="m-0 mt-4 grid min-w-0 gap-3 border-0 p-0">
+      <Alert showIcon type="info" title="以已采用的材料整理确定采集范围，只有定位有缺口时才打开测试环境。" />
+      <label className="grid gap-1">测试环境 URL
+        <Input value={browser.url} onChange={event => updateBrowser('url', event.target.value)} placeholder="https://test.example.com" />
+      </label>
+      <label className="grid gap-1">登录说明
+        <Input.TextArea value={browser.loginNote} autoComplete="off" autoSize={{ minRows: 2, maxRows: 4 }}
+          placeholder="例如：账号 test_user，密码 Test@1234；登录页还有验证码或租户号时也一并写在这里"
+          onChange={event => updateBrowser('loginNote', event.target.value)} />
+      </label>
+      <p className="m-0 text-xs text-[var(--app-surface-text-muted)]">
+        账号、密码和额外验证信息写在同一条说明里，采集时由模型按说明填写登录表单，不限于两个字段；内容随本次尝试加密保存，运行结束后清除。
+      </p>
     </fieldset> : null}
     {step === 2 ? <div className="gc-ui-input-confirm gc-ui-input-step-panel mt-4 grid gap-4">
       <dl className="gc-ui-input-summary m-0 grid grid-cols-[110px_minmax(0,1fr)] overflow-hidden rounded-[8px] border border-[var(--app-surface-divider)] [&>*]:m-0 [&>*]:border-b [&>*]:border-[var(--app-surface-divider)] [&>*]:px-3 [&>*]:py-2.5 [&>:nth-last-child(-n+2)]:border-b-0 [&_dd]:min-w-0 [&_dd]:[overflow-wrap:anywhere] [&_dt]:bg-[var(--app-surface-hover)] [&_dt]:text-[var(--app-surface-text-muted)] max-[640.01px]:grid-cols-[82px_minmax(0,1fr)]">
@@ -94,12 +108,13 @@ export function UiGenerationInputsModal({
         <dt>前端仓库</dt><dd>{repository?.pathWithNamespace ?? '未选择'}</dd>
         <dt>分支</dt><dd>{repository?.branch || '未记录'}</dd>
         <dt>Commit</dt><dd>{selection.commitMode === 'profile' ? repository?.commit || '未记录' : '启动时读取分支最新 HEAD'}</dd>
-        <dt>功能用例</dt><dd>{ids?.length ?? 0} 条</dd>
+        <dt>采集依据</dt><dd>当前采用的材料整理 + 当前需求的全部正式功能用例</dd>
+        <dt>测试环境</dt><dd>{browser.url.trim()}</dd>
       </dl>
       <Alert showIcon type={refreshInputs ? 'warning' : 'info'} title={candidateMode
         ? '将以本次输入生成一份候选，已有候选和当前内容会保留。'
-        : refreshInputs ? '本次将创建新的输入批次，从元素控件清单重新生成。'
-          : '将从元素控件清单开始生成，完成后生成候选结果。'} />
+        : refreshInputs ? '本次将创建新的输入批次，从UI 元素盘点重新生成。'
+          : '将从UI 元素盘点开始生成，完成后生成候选结果。'} />
     </div> : null}
   </Modal>
 }

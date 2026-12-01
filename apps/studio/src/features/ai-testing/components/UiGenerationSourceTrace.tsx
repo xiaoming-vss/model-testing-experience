@@ -1,9 +1,10 @@
 import { Button, Popover } from 'antd'
 import type { UiGenerationSourceInputs } from '../api/generationChain.api'
 
-export function UiGenerationSourceTrace({ source, loading = false }: {
+export function UiGenerationSourceTrace({ source, loading = false, materialCandidateId }: {
   source?: UiGenerationSourceInputs | null
   loading?: boolean
+  materialCandidateId?: string
 }) {
   if (loading) return <span className="gc-trace-chip">正在读取生成来源</span>
   if (!source) return <span className="gc-trace-chip">仓库与功能用例 <b>历史来源未记录</b></span>
@@ -22,7 +23,7 @@ export function UiGenerationSourceTrace({ source, loading = false }: {
         {source.sourceBatchId ? <div><dt>输入批次</dt><dd>{source.sourceBatchId}</dd></div> : null}
         <div><dt>源码根</dt><dd>整个仓库</dd></div>
       </dl> : <p>历史来源未记录仓库信息。</p>}
-      <h4>功能用例 · {caseCount} 条</h4>
+      {materialCandidateId ? <><h4>已采用的材料整理</h4><code>{materialCandidateId}</code></> : <h4>功能用例 · {caseCount} 条</h4>}
       {cases.map(item => <details key={item.caseId}>
         <summary>{item.title} · {item.caseId}</summary>
         <p>{item.suiteName}{item.module ? ` / ${item.module}` : ''}</p>
@@ -30,8 +31,8 @@ export function UiGenerationSourceTrace({ source, loading = false }: {
       </details>)}
     </section>
   }>
-    <Button type="link" size="small" className="gc-ui-source-trigger" aria-label="查看仓库和功能用例快照">
-      仓库：{repository?.pathWithNamespace || '历史来源未记录'} · 功能用例：{caseCount} 条
+    <Button type="link" size="small" className="gc-ui-source-trigger" aria-label={materialCandidateId ? "查看仓库和材料整理快照" : "查看仓库和功能用例快照"}>
+      仓库：{repository?.pathWithNamespace || '历史来源未记录'} · {materialCandidateId ? '材料整理' : `功能用例：${caseCount} 条`}
     </Button>
   </Popover>
 }

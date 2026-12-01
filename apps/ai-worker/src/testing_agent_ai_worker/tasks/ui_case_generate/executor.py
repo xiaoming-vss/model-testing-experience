@@ -116,6 +116,7 @@ class UiCaseExecutor(TaskExecutor):
             build_credentials_fetcher(client) if client is not None else None
         )
         self.skill_runner = skill_runner
+        self.client = client
         self.skill_name = skill_name
 
     def execute(self, task: Task, started_at: datetime, progress_callback) -> TaskResult | None:
@@ -132,6 +133,25 @@ class UiCaseExecutor(TaskExecutor):
                 from testing_agent_ai_worker.tasks.ui_case_generate.chain import execute_stage
 
                 with task_config_path(agent_config=self.agent_config, task=task) as config_path:
+                    if task.current_stage == "ui_surface" and task.payload.metadata.get(
+                        "uiSurfaceMaterial"
+                    ):
+                        from .surface import execute_surface
+
+                        if self.client is None:
+                            raise UserFacingError("浏览器凭据接口未配置")
+                        execute_surface(
+                            task=task,
+                            source_root=source_root,
+                            workspace=workspace,
+                            config_path=config_path,
+                            progress_callback=progress_callback,
+                            get=self.client.get,
+                            settings=self.ui_generation_config,
+                            skill_runner=self.skill_runner,
+                        )
+                        self._cleanup_repository_source(repository_source, success=True)
+                        return None
                     result = execute_stage(
                         task=task,
                         started_at=started_at,

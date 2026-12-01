@@ -17,12 +17,13 @@ class ApiCollectionRunner:
         self, control_plane_client: Any, case_runner: ApiCaseRunner | None = None
     ) -> None:
         self._control_plane_client = control_plane_client
-        self._case_runner = case_runner or ApiCaseRunner()
+        self._case_runner = case_runner or ApiCaseRunner(control_plane_client)
 
     async def run(self, snapshot: dict[str, Any]) -> dict[str, Any]:
         started_at = now_iso()
         started_monotonic = time.monotonic()
         runtime_vars: dict[str, str] = {}
+        file_cache: dict[str, bytes] = {}
         status_counts = {"success": 0, "failed": 0, "error": 0, "skipped": 0}
         halted = False
         last_error = ""
@@ -71,7 +72,9 @@ class ApiCollectionRunner:
                     "startedAt": item_started_at,
                 },
             )
-            result = await self._case_runner.run(case_run, runtime_vars)
+            result = await self._case_runner.run(
+                case_run, runtime_vars, file_cache=file_cache
+            )
             result["startedAt"] = item_started_at
             runtime_vars.update(load_runtime_vars(result.get("runtimeVarsJson")))
             await deliver(

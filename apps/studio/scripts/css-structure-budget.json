@@ -52,16 +52,16 @@
       "layoutDeclarations": 19
     },
     "src/app/styles/shell-header.css": {
-      "rules": 30,
-      "declarations": 82,
-      "selectors": 38,
-      "layoutDeclarations": 34
+      "rules": 29,
+      "declarations": 81,
+      "selectors": 36,
+      "layoutDeclarations": 33
     },
     "src/app/styles/shell.css": {
-      "rules": 40,
-      "declarations": 105,
-      "selectors": 52,
-      "layoutDeclarations": 70
+      "rules": 38,
+      "declarations": 101,
+      "selectors": 50,
+      "layoutDeclarations": 66
     },
     "src/app/styles/theme.css": {
       "rules": 6,
@@ -94,16 +94,22 @@
       "layoutDeclarations": 4
     },
     "src/features/ai-testing/styles/artifact-cases.module.css": {
-      "rules": 36,
-      "declarations": 119,
-      "selectors": 42,
-      "layoutDeclarations": 51
+      "rules": 11,
+      "declarations": 51,
+      "selectors": 12,
+      "layoutDeclarations": 22
     },
     "src/features/ai-testing/styles/candidate-workspace.module.css": {
-      "rules": 81,
-      "declarations": 326,
-      "selectors": 84,
-      "layoutDeclarations": 157
+      "rules": 78,
+      "declarations": 321,
+      "selectors": 81,
+      "layoutDeclarations": 153
+    },
+    "src/features/ai-testing/styles/generated-cases.module.css": {
+      "rules": 31,
+      "declarations": 141,
+      "selectors": 32,
+      "layoutDeclarations": 69
     },
     "src/features/ai-testing/styles/generation-canvas.module.css": {
       "rules": 106,
@@ -112,10 +118,22 @@
       "layoutDeclarations": 144
     },
     "src/features/ai-testing/styles/generation-chain.module.css": {
-      "rules": 69,
-      "declarations": 196,
-      "selectors": 70,
-      "layoutDeclarations": 97
+      "rules": 68,
+      "declarations": 195,
+      "selectors": 69,
+      "layoutDeclarations": 96
+    },
+    "src/features/ai-testing/styles/module-generation-progress.module.css": {
+      "rules": 33,
+      "declarations": 95,
+      "selectors": 39,
+      "layoutDeclarations": 43
+    },
+    "src/features/ai-testing/styles/requirement-material-reader.module.css": {
+      "rules": 1,
+      "declarations": 5,
+      "selectors": 1,
+      "layoutDeclarations": 0
     },
     "src/features/ai-testing/styles/test-scope.module.css": {
       "rules": 4,
@@ -124,10 +142,10 @@
       "layoutDeclarations": 3
     },
     "src/features/ai-testing/styles/traceable-points.module.css": {
-      "rules": 28,
-      "declarations": 115,
-      "selectors": 31,
-      "layoutDeclarations": 57
+      "rules": 26,
+      "declarations": 106,
+      "selectors": 29,
+      "layoutDeclarations": 52
     },
     "src/features/ai-testing/styles/ui-stage-visual.module.css": {
       "rules": 96,
@@ -142,10 +160,10 @@
       "layoutDeclarations": 3
     },
     "src/features/api-automation/styles/api-detail-shell.module.css": {
-      "rules": 22,
-      "declarations": 49,
-      "selectors": 25,
-      "layoutDeclarations": 15
+      "rules": 17,
+      "declarations": 34,
+      "selectors": 20,
+      "layoutDeclarations": 6
     },
     "src/features/bugs/styles/bugs.module.css": {
       "rules": 49,
@@ -155,15 +173,15 @@
     },
     "src/features/interface-library/styles/interface-detail.module.css": {
       "rules": 13,
-      "declarations": 36,
+      "declarations": 33,
       "selectors": 17,
-      "layoutDeclarations": 14
+      "layoutDeclarations": 13
     },
     "src/features/interface-library/styles/interface-library.module.css": {
-      "rules": 11,
-      "declarations": 22,
-      "selectors": 11,
-      "layoutDeclarations": 7
+      "rules": 9,
+      "declarations": 16,
+      "selectors": 9,
+      "layoutDeclarations": 5
     },
     "src/features/projects/styles/sprint-overview.module.css": {
       "rules": 29,
@@ -172,15 +190,15 @@
       "layoutDeclarations": 33
     },
     "src/features/requirements/styles/requirement-detail.module.css": {
-      "rules": 27,
-      "declarations": 58,
-      "selectors": 36,
-      "layoutDeclarations": 34
+      "rules": 26,
+      "declarations": 57,
+      "selectors": 34,
+      "layoutDeclarations": 33
     },
     "src/features/test-cases/styles/case-library.module.css": {
-      "rules": 22,
-      "declarations": 56,
-      "selectors": 26,
+      "rules": 21,
+      "declarations": 53,
+      "selectors": 25,
       "layoutDeclarations": 12
     },
     "src/features/test-orders/styles/test-order-workspace.module.css": {
@@ -237,6 +255,12 @@
       "selectors": 2,
       "layoutDeclarations": 0
     },
+    "src/shared/styles/editor-title-input.module.css": {
+      "rules": 2,
+      "declarations": 13,
+      "selectors": 3,
+      "layoutDeclarations": 2
+    },
     "src/shared/styles/entity-card.module.css": {
       "rules": 1,
       "declarations": 1,
@@ -286,10 +310,10 @@
       "layoutDeclarations": 20
     },
     "src/shared/styles/run-view.module.css": {
-      "rules": 18,
-      "declarations": 55,
-      "selectors": 18,
-      "layoutDeclarations": 35
+      "rules": 17,
+      "declarations": 53,
+      "selectors": 17,
+      "layoutDeclarations": 33
     },
     "src/shared/styles/scrollbars.css": {
       "rules": 9,
@@ -317,7 +341,7 @@
     },
     "src/shared/styles/ui-stage-visual-tokens.css": {
       "rules": 1,
-      "declarations": 86,
+      "declarations": 88,
       "selectors": 1,
       "layoutDeclarations": 0
     }
@@ -335,17 +359,9 @@
       "count": 2,
       "sample": "height: 100%;min-height: 0;display: flex;flex-direction: column;overflow: hidden"
     },
-    "ab29a1ab2c6d20ba": {
-      "count": 2,
-      "sample": "width: 1px;height: 1px;border: 0;opacity: 0;pointer-events: none"
-    },
     "c3a767a35bba8500": {
       "count": 2,
       "sample": "border-color: var(--app-danger-border);background: var(--app-danger-surface-soft);color: var(--app-profile-danger-text)"
-    },
-    "ca62359c8a710883": {
-      "count": 2,
-      "sample": "width: max-content;max-width: 360px;font: inherit"
     },
     "e38e5eb24a0f8a06": {
       "count": 2,

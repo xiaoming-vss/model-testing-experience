@@ -104,7 +104,7 @@ export type ApiInterface = Omit<ApiInterfaceListItem, 'sourceType'> & {
   headers: InterfaceRow[]
   pathParams: InterfaceRow[]
   queryParams: InterfaceRow[]
-  bodyType: 'none' | 'json' | 'form' | 'raw'
+  bodyType: 'none' | 'json' | 'form' | 'multipart' | 'raw'
   bodySchema: unknown
   bodyExample: unknown
   bodyText: string
@@ -128,7 +128,7 @@ export type CreateApiInterfacePayload = {
   headers?: InterfaceRow[]
   pathParams?: InterfaceRow[]
   queryParams?: InterfaceRow[]
-  bodyType?: 'none' | 'json' | 'form' | 'raw'
+  bodyType?: 'none' | 'json' | 'form' | 'multipart' | 'raw'
   bodySchema?: unknown
   bodyExample?: unknown
   bodyText?: string

@@ -20,7 +20,7 @@
 | --- | --- |
 | `__main__.py` | 入口与主循环，含 `poll` 与 `once` 两种模式 |
 | `ui/` | UI 执行：`case_runner.py`、`suite_runner.py`、`step_executor.py`、`step_normalizer.py`、`locator.py`、`browser_options.py`、`templates.py` |
-| `api/` | API 执行：`case_runner.py`、`collection_runner.py`、`http_client.py`、`rule_runtime.py`、`template_runtime.py` |
+| `api/` | API 执行：`case_runner.py`、`collection_runner.py`、`multipart.py`、`http_client.py`、`rule_runtime.py`、`template_runtime.py` |
 | `control_plane/client.py`、`control_plane/artifacts.py` | 控制面客户端及 S3 产物上传 |
 | `poller/task_poller.py` | 任务轮询 |
 | `contracts/types.py` | 任务、快照与结果类型 |
@@ -79,9 +79,13 @@ Worker 不再监听文件下载端口，9010 截图服务已移除。截图和 T
 
 - 统一领取：`/internal/api-worker/tasks/claim-next` 按 API/UI 队列优先级返回下一个任务；控制面不支持时回退到下面的分域领取接口（滚动升级垫片，移除条件见[实时执行](../control-plane/realtime-test-execution.md)）
 - UI 任务：`/internal/ui-worker/tasks/claim` 与 `/{task_id}/snapshot`，文件授权与完成为 `/{task_id}/files/uploads`、`/{task_id}/files/{file_id}/complete`；控制面校验 Worker、租约、执行人和项目归属
-- API 任务：`/internal/api-worker/tasks/claim` 与 `/{task_id}/snapshot`、`/started`、`/heartbeat`、`/completed`，集合任务另有 `/collection-items/{item_id}/started` 与 `/completed`
+- API 任务：`/internal/api-worker/tasks/claim` 与 `/{task_id}/snapshot`、`/started`、`/heartbeat`、`/completed`，集合任务另有 `/collection-items/{item_id}/started` 与 `/completed`；multipart 文件使用 `/{task_id}/files/{file_id}?workerId=` 流式下载，客户端校验 `size` / `sha256`，失败按 429/5xx 重试一次、租约失效立即结束
 
 设置 `TEST_WORKER_HEALTH_PORT` 时启动 `GET /healthz`（默认端口 8080，未设置时不监听，便于本地开发）；Kubernetes chart 用它提供存活/就绪探针，Compose 也会注入该变量并配置 HTTP 健康检查。Dockerfile 不声明 `HEALTHCHECK`。
+
+## API multipart 文件
+
+`api/case_runner.py` 遇到 `bodyType=multipart` 时先按 `files` 顺序从控制面下载文件（同一集合运行共享 `file_cache`），校验大小与 SHA-256 后用 `api/multipart.py` 在本地编码请求体；文本字段来自渲染后的 `bodyJson`，文件字段保留原文件名和 Content-Type。请求头中手工设置的 `Content-Type` 会被移除，由编码器写入带 boundary 的值；即使没有文件部件也发送真正的 multipart。空 `fileId`、离线模式或下载/校验失败把当前用例记为 `error`，集合运行按 `continueOnFailure` 决定是否继续。
 
 ## API 断言比较符
 

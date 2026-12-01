@@ -54,8 +54,6 @@ def create_agent(
     resolved_backend = backend or _configured_backend(config_path)
     if resolved_backend not in {"nanobot", "pi"}:
         raise ValueError(f"unsupported agent backend: {resolved_backend}")
-    if tools and resolved_backend != "pi":
-        raise ValueError("tool selection is only supported by the pi backend")
     if resolved_backend == "pi":
         from testing_agent_ai_worker.agent.pi import Pi
 
@@ -67,6 +65,7 @@ def create_agent(
         config_path=config_path,
         workspace=workspace,
         no_tools=tools is not None and not tools,
+        allowed_tools=tools,
     )
 
 

@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import json
 import time
 from datetime import datetime, timezone
 from typing import Any
 
 from .http_client import execute_request
+from .multipart import encode_multipart
 from .rule_runtime import run_assert_rules, run_extract_rules
 from .template_runtime import (
     dump_runtime_vars,
@@ -17,6 +20,11 @@ from .template_runtime import (
     render_template,
 )
 
+MAX_CASE_FILE_BYTES = 50 * 1024 * 1024
+MAX_CASE_FILES_TOTAL_BYTES = 100 * 1024 * 1024
+# One collection run keeps a file cache; cap it so repeated large cases cannot grow memory without bound.
+MAX_FILE_CACHE_BYTES = 200 * 1024 * 1024
+
 
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -25,8 +33,14 @@ def now_iso() -> str:
 class ApiCaseRunner:
     """Runs a single API case snapshot and returns a worker completion payload."""
 
+    def __init__(self, control_plane_client: Any | None = None) -> None:
+        self._control_plane_client = control_plane_client
+
     async def run(
-        self, snapshot: dict[str, Any], runtime_vars: dict[str, str] | None = None
+        self,
+        snapshot: dict[str, Any],
+        runtime_vars: dict[str, str] | None = None,
+        file_cache: dict[str, bytes] | None = None,
     ) -> dict[str, Any]:
         started_at = now_iso()
         started_monotonic = time.monotonic()
@@ -46,6 +60,12 @@ class ApiCaseRunner:
 
         try:
             request_snapshot, request = build_request(snapshot, vars_map)
+            if request.get("multipart"):
+                await self._attach_files(
+                    snapshot.get("taskId", ""),
+                    request,
+                    file_cache if file_cache is not None else {},
+                )
             response_snapshot = await execute_request(
                 request, request.get("timeoutMs", 30000)
             )
@@ -88,6 +108,60 @@ class ApiCaseRunner:
             "assertResults": assert_results,
         }
 
+    async def _attach_files(
+        self,
+        task_id: str,
+        request: dict[str, Any],
+        cache: dict[str, bytes],
+    ) -> None:
+        metadata = request.pop("files", []) or []
+        data = request.pop("data", {}) or {}
+        parts: list[tuple[str, str, str, bytes]] = []
+        total = 0
+        for item in metadata:
+            field = str(item.get("field") or "").strip()
+            file_id = str(item.get("fileId") or "").strip()
+            if not field:
+                raise ValueError("multipart 文件部件缺少字段名")
+            if not file_id:
+                raise ValueError(f"文件部件 {field} 尚未绑定测试文件")
+            content = cache.get(file_id)
+            if content is None:
+                if self._control_plane_client is None:
+                    raise ValueError("离线模式无法下载测试文件")
+                downloaded: bytes = await asyncio.to_thread(
+                    self._control_plane_client.download_api_case_file,
+                    task_id,
+                    file_id,
+                    MAX_CASE_FILE_BYTES,
+                )
+                cache[file_id] = downloaded
+                if sum(len(value) for value in cache.values()) > MAX_FILE_CACHE_BYTES:
+                    cache.clear()
+                content = downloaded
+            expected_size = int(item.get("size") or 0)
+            expected_sha = str(item.get("sha256") or "")
+            if expected_size and len(content) != expected_size:
+                raise ValueError(f"文件部件 {field} 大小校验失败")
+            if expected_sha and hashlib.sha256(content).hexdigest() != expected_sha:
+                raise ValueError(f"文件部件 {field} 摘要校验失败")
+            total += len(content)
+            if total > MAX_CASE_FILES_TOTAL_BYTES:
+                raise ValueError("multipart 文件总大小超过限制")
+            filename = str(item.get("filename") or file_id)
+            content_type = str(item.get("contentType") or "application/octet-stream")
+            parts.append((field, filename, content_type, content))
+        body, content_type = encode_multipart(data, parts)
+        headers = {
+            key: value
+            for key, value in (request.get("headers") or {}).items()
+            if str(key).strip().lower() != "content-type"
+        }
+        headers["Content-Type"] = content_type
+        request["headers"] = headers
+        request["content"] = body
+        request.pop("multipart", None)
+
 
 def build_request(
     snapshot_request: dict[str, Any], runtime_vars: dict[str, str]
@@ -117,6 +191,9 @@ def build_request_from_template(
     query = render_json_map(template.get("queryJson", "{}"), runtime_vars, builtins)
     body_type = template.get("bodyType") or "none"
     body = ""
+    files = normalize_files(template.get("files"))
+    if body_type == "multipart":
+        headers = without_content_type(headers)
     request: dict[str, Any] = {
         "method": method,
         "url": url,
@@ -131,13 +208,16 @@ def build_request_from_template(
         )
         request["json"] = json_body
         body = rendered_body
-    elif body_type == "form" and template.get("bodyJson"):
+    elif body_type in {"form", "multipart"} and template.get("bodyJson"):
         form_body = render_json_map(template.get("bodyJson"), runtime_vars, builtins)
         request["data"] = form_body
         body = json.dumps(form_body, ensure_ascii=False, separators=(",", ":"))
     elif body_type == "raw" and template.get("bodyText"):
         body = render_template(template.get("bodyText"), runtime_vars, builtins)
         request["content"] = body
+    if body_type == "multipart":
+        request["multipart"] = True
+        request["files"] = files
 
     request_snapshot = {
         "method": method,
@@ -147,6 +227,8 @@ def build_request_from_template(
         "bodyType": body_type,
         "body": body,
     }
+    if body_type == "multipart":
+        request_snapshot["files"] = files
     return request_snapshot, request
 
 
@@ -164,6 +246,9 @@ def build_request_from_rendered_snapshot(
     )
     body_type = snapshot_request.get("bodyType") or "none"
     body = render_template(snapshot_request.get("body", ""), runtime_vars, builtins)
+    files = normalize_files(snapshot_request.get("files"))
+    if body_type == "multipart":
+        headers = without_content_type(headers)
     request: dict[str, Any] = {
         "method": method,
         "url": url,
@@ -176,12 +261,15 @@ def build_request_from_rendered_snapshot(
         json_body, rendered_body = render_json_body(body, runtime_vars, builtins)
         request["json"] = json_body
         body = rendered_body
-    elif body_type == "form" and body:
+    elif body_type in {"form", "multipart"} and body:
         form_body = render_json_map(body, runtime_vars, builtins)
         request["data"] = form_body
         body = json.dumps(form_body, ensure_ascii=False, separators=(",", ":"))
     elif body_type == "raw" and body:
         request["content"] = body
+    if body_type == "multipart":
+        request["multipart"] = True
+        request["files"] = files
 
     request_snapshot = {
         "method": method,
@@ -191,7 +279,36 @@ def build_request_from_rendered_snapshot(
         "bodyType": body_type,
         "body": body,
     }
+    if body_type == "multipart":
+        request_snapshot["files"] = files
     return request_snapshot, request
+
+
+def normalize_files(raw: Any) -> list[dict[str, Any]]:
+    if not isinstance(raw, list):
+        return []
+    return [
+        {
+            "field": str(item.get("field") or ""),
+            "fileId": str(item.get("fileId") or item.get("file_id") or ""),
+            "filename": str(item.get("filename") or ""),
+            "contentType": str(
+                item.get("contentType") or item.get("content_type") or ""
+            ),
+            "size": int(item.get("size") or 0),
+            "sha256": str(item.get("sha256") or ""),
+        }
+        for item in raw
+        if isinstance(item, dict)
+    ]
+
+
+def without_content_type(headers: dict[str, Any]) -> dict[str, Any]:
+    return {
+        key: value
+        for key, value in headers.items()
+        if str(key).strip().lower() != "content-type"
+    }
 
 
 def join_base_url(base_url: str, path: str) -> str:

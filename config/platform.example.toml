@@ -141,6 +141,14 @@ git_timeout_seconds = 300
 workspace_retention_hours = 24
 max_repo_size_mb = 500
 max_repo_files = 200000
+# 一次 UI 首阶段尝试共用的浏览器核验预算，超时保留已完成的源码盘点和核验结果。
+browser_exploration_seconds = 900
+# 一次尝试最多访问的页面/容器状态数，超出的状态保留未核验记录。
+browser_max_states = 12
+# 仅用于自签名证书的内部测试环境；开启后不再校验证书，可能暴露登录凭据。
+browser_ignore_https_errors = false
+# 可选择本机已有 Chrome，例如 /usr/bin/google-chrome；镜像默认使用随镜像安装的 Chromium。
+browser_executable_path = ""
 
 [ai_worker.worker]
 max_concurrent_tasks = 2

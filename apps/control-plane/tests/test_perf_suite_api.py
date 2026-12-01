@@ -155,6 +155,18 @@ def test_perf_suite_crud(api):
     assert listed.json()["data"]["items"][0]["caseCount"] == 2
 
 
+def test_perf_suite_list_reports_latest_run(api):
+    headers, suite, _, _, environment_id, connection_id = _setup(api, "suite-latest-run")
+    run = _run_suite(api, headers, suite["suiteId"], environment_id, connection_id)
+
+    listed = api.get(f"/v1/projects/{suite['projectId']}/perf-suites", headers=headers)
+
+    assert listed.status_code == 200, listed.text
+    item = listed.json()["data"]["items"][0]
+    assert item["lastRunStatus"] == run["status"]
+    assert item["caseCount"] == 2
+
+
 def test_suite_detail_reports_invalidated_cases(api):
     worker_settings(api)
     _, headers = account(api, "suite-invalidated")

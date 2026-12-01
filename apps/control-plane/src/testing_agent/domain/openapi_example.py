@@ -64,6 +64,8 @@ def _document_values(node: dict[str, Any]) -> Iterator[Any]:
 
 
 def _placeholder(node: dict[str, Any], depth: int) -> Any:
+    if str(node.get("format") or "").lower() == "binary":
+        return _MISSING
     kind = _type(node)
     if kind == "object":
         return _object(node, depth)

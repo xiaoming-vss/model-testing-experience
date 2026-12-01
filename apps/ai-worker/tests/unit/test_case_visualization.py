@@ -200,7 +200,17 @@ class NoToolsTests(unittest.TestCase):
         with patch.object(NanobotAgent, "from_config") as from_config:
             create_agent(config_path="config.json", workspace="workspace", tools=[])
         from_config.assert_called_once_with(
-            config_path="config.json", workspace="workspace", no_tools=True
+            config_path="config.json", workspace="workspace", no_tools=True, allowed_tools=[]
+        )
+
+    def test_create_agent_forwards_a_non_empty_tool_selection(self):
+        with patch.object(NanobotAgent, "from_config") as from_config:
+            create_agent(config_path="config.json", workspace="workspace", tools=("read",))
+        from_config.assert_called_once_with(
+            config_path="config.json",
+            workspace="workspace",
+            no_tools=False,
+            allowed_tools=("read",),
         )
 
 

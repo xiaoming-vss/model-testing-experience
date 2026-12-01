@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 from dataclasses import replace
 
 import httpx
@@ -483,3 +484,96 @@ def test_claim_next_task_returns_the_unwrapped_task() -> None:
     )
 
     assert client.claim_next_task() == {"taskId": "task-1", "domain": "ui"}
+
+
+class _StreamResponse:
+    def __init__(self, response: httpx.Response) -> None:
+        self.response = response
+
+    def __enter__(self) -> httpx.Response:
+        return self.response
+
+    def __exit__(self, *args) -> bool:
+        return False
+
+
+class FakeStreamClient:
+    def __init__(self, responses: list[httpx.Response]) -> None:
+        self.responses = list(responses)
+        self.calls: list[tuple[str, str, dict | None]] = []
+
+    def stream(self, method: str, pathname: str, params: dict | None = None):
+        self.calls.append((method, pathname, params))
+        return _StreamResponse(self.responses.pop(0))
+
+
+def test_download_api_case_file_streams_and_verifies_sha256() -> None:
+    content = b"multipart-file-bytes"
+    client = ControlPlaneClient(_config())
+    transport = FakeStreamClient(
+        [
+            httpx.Response(
+                200,
+                content=content,
+                headers={"X-Content-SHA256": hashlib.sha256(content).hexdigest()},
+            )
+        ]
+    )
+    client._client = transport
+
+    assert client.download_api_case_file("task-1", "file-1", 1024) == content
+    assert transport.calls == [
+        (
+            "GET",
+            "/internal/api-worker/tasks/task-1/files/file-1",
+            {"workerId": "worker-a"},
+        )
+    ]
+
+
+def test_download_api_case_file_rejects_bad_digest_and_oversize() -> None:
+    client = ControlPlaneClient(_config())
+    client._client = FakeStreamClient(
+        [
+            httpx.Response(
+                200, content=b"content", headers={"X-Content-SHA256": "f" * 64}
+            )
+        ]
+    )
+    with pytest.raises(ValueError, match="摘要校验失败"):
+        client.download_api_case_file("task-1", "file-1", 1024)
+
+    client._client = FakeStreamClient([httpx.Response(200, content=b"content")])
+    with pytest.raises(ValueError, match="下载大小限制"):
+        client.download_api_case_file("task-1", "file-1", 3)
+
+
+def test_download_api_case_file_retries_server_errors_once() -> None:
+    content = b"retried"
+    client = ControlPlaneClient(_config())
+    transport = FakeStreamClient(
+        [
+            httpx.Response(503),
+            httpx.Response(
+                200,
+                content=content,
+                headers={"X-Content-SHA256": hashlib.sha256(content).hexdigest()},
+            ),
+        ]
+    )
+    client._client = transport
+
+    assert client.download_api_case_file("task-1", "file-1", 1024) == content
+    assert len(transport.calls) == 2
+
+
+def test_download_api_case_file_fails_fast_when_lease_is_lost() -> None:
+    client = ControlPlaneClient(_config())
+    transport = FakeStreamClient([httpx.Response(404)])
+    client._client = transport
+
+    with pytest.raises(ControlPlaneRequestError) as caught:
+        client.download_api_case_file("task-1", "file-1", 1024)
+
+    assert caught.value.status_code == 404
+    assert len(transport.calls) == 1

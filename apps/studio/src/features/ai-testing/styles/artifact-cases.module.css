@@ -62,11 +62,7 @@
   font-weight: 500;
 }
 
-/* ===== 仓库画像与运行进度：AntD 表格深层规则 ===== */
-
-.scope :global(.repository-profile-table .ant-table-expanded-row > td) {
-  background: var(--app-surface-hover);
-}
+/* ===== 运行进度：AntD 深层规则 ===== */
 
 @media (prefers-reduced-motion: reduce) {
   .scope :global(.module-generation-row .anticon-spin) {

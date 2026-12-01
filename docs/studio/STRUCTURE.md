@@ -271,6 +271,9 @@ JSON 编辑器玻璃外壳；规则/表单/卡片的尺寸与底色改为组件�
 - **`form` 请求体用键值表编辑**：`components/FormBodyEditor.tsx` 把对象型 `bodyJson` 拆成「字段名 / 字段值」两列，
   增删行后重新序列化为 JSON 对象；空键在提交时丢弃，空表保存为 `{}`。`ApiCaseBodyPanel` 对 `form` 仍校验
   `bodyJson` 必须是 JSON 对象，数组或非 JSON 内容改用 `json` / `raw` 模式。
+- **`multipart` 请求体复用文本字段表并追加文件部件**：`components/MultipartBodyEditor.tsx` 的文本字段仍写
+  `bodyJson`，文件行通过 `uploadStoredFile(..., 'api_case_file')` 直传后保存 `{field, fileId}` 及展示用元数据；
+  未绑定行显示“待绑定测试文件”，发送与运行测试集都会被前置校验阻止，后端仍做最终校验。
 - 请求面板不再覆盖全局按钮调色板；按钮外观由 `app/styles/buttons.css` 的公共层持有。
   `styles/detailRequestPanels.test.ts` 锁住“无按钮调色覆盖”和 `--srf-*` tone token 契约。
 - 状态条与徽标都是真实计算结果：合法性用与校验规则同一份判断，大小按 UTF-8 字节数，行 / 列来自编辑器光标；
@@ -283,7 +286,7 @@ JSON 编辑器玻璃外壳；规则/表单/卡片的尺寸与底色改为组件�
 | 请求头的「描述 / 备注」列 | 用例的 headers 只有键值，没有说明字段（与 Query 参数行的「说明」列同因） |
 | 请求头工具条的「载入项目预设头」 | 没有项目级预设头的数据源，不加入只会空转的入口 |
 | 请求体编辑器里的 `{{变量}}` 胶囊与悬停解析值 | 要在 CodeMirror 里加一层模板变量装饰与悬浮提示，属于编辑器能力而非面板样式；变量值到运行时才解析 |
-| 请求体的 `form-data` / `binary` / `GraphQL` 类型 | 后端只支持 `none` / `json` / `form`（x-www-form-urlencoded）/ `raw` 四种，补类型要连带改 worker 的发送逻辑 |
+| 请求体的 `GraphQL` 类型 | 后端支持 `none` / `json` / `form`（x-www-form-urlencoded）/ `multipart`（含文件部件）/ `raw`；GraphQL 需要额外的编辑器与 worker 发送逻辑 |
 | 用例列表底部「导出用例 (JSON)」与「自动排序: 开启」 | 没有导出接口，排序开关也没有对应字段（拖拽排序一直可用，开关状态没有数据可显示） |
 | 控制台右上角「格式化 / 复制」 | 响应体已经是格式化后的 JSON；复制没有现成实现，不新增未要求的交互 |
 | 用例名右侧的「标签」「预估耗时」 | 用例没有标签与耗时字段，换成了真实存在的请求方式、超时、后置操作数与启用状态 |

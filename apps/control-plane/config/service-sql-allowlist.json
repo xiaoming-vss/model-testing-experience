@@ -352,6 +352,14 @@
       "classification": "types-only",
       "reason": "导入 IntegrityError 仅用于把唯一约束冲突转成语义错误；SQL 由 repository 持有。"
     },
+    "services/api_case_files.py": {
+      "classification": "read-write",
+      "reason": "读取文件行并把不再引用的用例文件标记为 deleting；读写在 service 的同一事务/锁定路径内，保留直接 SQL。"
+    },
+    "services/api_worker_files.py": {
+      "classification": "read-write",
+      "reason": "Worker 交付前按任务租约锁定读取运行快照与文件元数据，并由 service 提交释放锁；保留直接 SQL。"
+    },
     "services/monitoring_connection.py": {
       "classification": "write",
       "reason": "删除连接时通过 repository.session 删除行并提交；写路径由 service 持有。"

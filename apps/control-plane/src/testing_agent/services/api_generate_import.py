@@ -12,6 +12,7 @@ from testing_agent.models.api_extract_rule import ApiExtractRule
 from testing_agent.repositories.ai_generate_task import AiGenerateTaskRepository
 from testing_agent.services.ai_task_access import RequireCollectionAccess
 from testing_agent.services.ai_task_output import generated_payload
+from testing_agent.services.api_case_files import bound_file_ids, release_case_files
 from testing_agent.services.api_import_entities import (
     add_api_rules,
     apply_api_case,
@@ -56,6 +57,7 @@ class ApiCandidateImporter:
             "bodyType": case.body_type,
             "bodyJson": case.body_json,
             "bodyText": case.body_text,
+            "files": case.files_json or [],
             "timeoutMs": case.timeout_ms,
             "continueOnFailure": case.continue_on_failure,
             "invalidatedAt": case.invalidated_at,
@@ -200,6 +202,12 @@ class ApiCandidateImporter:
                 await self.repository.flush()
                 add_api_rules(self.repository, target_case.case_id, item)
             else:
+                # 生成导入只带占位部件；旧用例已绑定的文件不再被引用，立即进入清理。
+                await release_case_files(
+                    self.repository.session,
+                    target_case.case_id,
+                    bound_file_ids(item.get("files") or []),
+                )
                 apply_api_case(target_case, item)
                 await self._replace_api_rules(target_case.case_id, item)
             changed_case_ids.add(target_case.case_id)

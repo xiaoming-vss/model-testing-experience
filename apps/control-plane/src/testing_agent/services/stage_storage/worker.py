@@ -99,6 +99,7 @@ class StageWorkerTransitions:
         if status not in {"failed", "error", "canceled"}:
             raise ErrBadRequest()
         stage, attempt = await self.current(stage_id, attempt_id, worker_task_id)
+        attempt.ui_browser_credentials = None
         attempt.status = status
         attempt.error_message = error_message
         attempt.finished_at = datetime.now(UTC)

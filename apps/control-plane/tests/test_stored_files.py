@@ -341,6 +341,7 @@ async def test_project_skill_file_is_verified_bound_and_downloaded_privately(fil
         ("attachment", "图片.png", "attachments"),
         ("project_skill", "SKILL.md", "skills"),
         ("ui_artifact", "trace.zip", "ui-artifacts"),
+        ("api_case_file", "payload.bin", "api-case-files"),
     ],
 )
 async def test_upload_ticket_uses_business_folder(files, purpose, filename, folder):
@@ -353,6 +354,22 @@ async def test_upload_ticket_uses_business_folder(files, purpose, filename, fold
     assert row.object_key == f"{prefix}/{filename}"
     assert row.staging_key == f"{prefix}/upload"
     assert ticket["upload"]["fields"]["key"] == row.staging_key
+
+
+@pytest.mark.asyncio
+async def test_api_case_file_accepts_any_extension_but_caps_size(files):
+    row, _ = await upload(files, b"binary", "payload.custom", "api_case_file")
+    assert row.content_type == "application/octet-stream"
+    assert row.object_key.endswith("/api-case-files/" + row.file_id + "/payload.custom")
+    body = FileUploadRequest(
+        project_id="p",
+        filename="large.bin",
+        size=50 * 1024 * 1024 + 1,
+        sha256="a" * 64,
+        purpose="api_case_file",
+    )
+    with pytest.raises(AppError, match="大小限制"):
+        await files.initiate("owner", body)
 
 
 @pytest.mark.asyncio

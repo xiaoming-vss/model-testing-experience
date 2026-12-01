@@ -34,6 +34,7 @@ from testing_agent.services.api_environment_var import ApiEnvironmentVarService
 from testing_agent.services.api_extract_rule import ApiExtractRuleService
 from testing_agent.services.api_interface import ApiInterfaceService
 from testing_agent.services.api_interface_import import ApiInterfaceImportService
+from testing_agent.services.api_worker_files import ApiWorkerFileService
 from testing_agent.services.function_case_export import FunctionCaseExporter
 from testing_agent.services.function_case_import import FunctionCaseImporter
 from testing_agent.services.function_test_case import FunctionTestCaseService
@@ -41,6 +42,7 @@ from testing_agent.services.function_test_suite import FunctionTestSuiteService
 from testing_agent.services.integration_connection import IntegrationConnectionService
 from testing_agent.services.integration_credentials import IntegrationCredentialCipher
 from testing_agent.services.monitoring_connection import MonitoringConnectionService
+from testing_agent.services.stored_file import StoredFileService
 from testing_agent.services.test_order import TestOrderService
 from testing_agent.services.test_order_case_visualization import (
     TestOrderCaseVisualizationService,
@@ -56,12 +58,17 @@ from testing_agent.services.ui_test_suite import UiTestSuiteService
 from testing_agent.services.zentao_mcp_cases import ZentaoMcpCases
 
 
-def get_api_case_service(session: AsyncSession = Depends(get_session)) -> ApiCaseService:
-    return ApiCaseService(ApiCaseRepository(session))
+def get_api_case_service(
+    session: AsyncSession = Depends(get_session),
+    files: StoredFileService = Depends(get_file_service),
+) -> ApiCaseService:
+    return ApiCaseService(ApiCaseRepository(session), files=files)
 
 
-def build_api_case_service(session: AsyncSession) -> ApiCaseService:
-    return ApiCaseService(ApiCaseRepository(session))
+def build_api_case_service(
+    session: AsyncSession, files: StoredFileService | None = None
+) -> ApiCaseService:
+    return ApiCaseService(ApiCaseRepository(session), files=files)
 
 
 def get_api_collection_service(
@@ -74,6 +81,13 @@ def get_api_collection_run_service(
     session: AsyncSession = Depends(get_session),
 ) -> ApiCollectionRunService:
     return ApiCollectionRunService(ApiCollectionRunRepository(session))
+
+
+def get_api_worker_file_service(
+    session: AsyncSession = Depends(get_session),
+    files: StoredFileService = Depends(get_file_service),
+) -> ApiWorkerFileService:
+    return ApiWorkerFileService(session, files)
 
 
 def get_api_environment_service(

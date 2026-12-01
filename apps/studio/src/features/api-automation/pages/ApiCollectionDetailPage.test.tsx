@@ -1,6 +1,7 @@
 import { ApiCollectionDetailPage } from '@/features/api-automation/pages/ApiCollectionDetailPage'
 import * as debugStream from '@/domain/runs/startDebugStream'
 import { api } from '@/services/api'
+import { message } from '@/shared/utils/feedback'
 import { TestThemeProvider as ThemeProvider } from '@/test/TestThemeProvider'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -105,6 +106,28 @@ afterEach(() => {
   vi.restoreAllMocks()
   vi.clearAllMocks()
 })
+
+it('存在未绑定 multipart 文件时阻止运行测试集并提示', async () => {
+  vi.mocked(api.getApiCases).mockResolvedValue(list([
+    {
+      ...cases[0],
+      bodyType: 'multipart' as const,
+      bodyJson: '{}',
+      files: [{ field: 'file', fileId: '' }],
+    },
+  ]))
+  const run = vi.spyOn(api, 'runApiCollection').mockResolvedValue({ status: 'success' })
+  renderPage()
+
+  await screen.findByText('xiaoming')
+  await userEvent.setup().click(screen.getByRole('button', { name: /运行测试集/ }))
+
+  await waitFor(() => expect(message.warning).toHaveBeenCalledWith(
+    '以下用例还有未绑定的测试文件：login',
+  ))
+  expect(run).not.toHaveBeenCalled()
+})
+
 
 it('顶栏给出测试集、需求、迭代与当前环境，运行测试集提交当前环境', async () => {
   const run = vi.spyOn(api, 'runApiCollection').mockResolvedValue({ status: 'success' })

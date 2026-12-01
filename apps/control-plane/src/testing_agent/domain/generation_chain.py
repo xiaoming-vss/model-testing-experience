@@ -40,7 +40,7 @@ STAGE_DEFINITIONS: dict[str, tuple[tuple[str, str], ...]] = {
         ("generate", "API 用例生成"),
     ),
     "ui": (
-        ("ui_surface", "元素控件清单"),
+        ("ui_surface", "UI 元素盘点"),
         ("ui_design", "UI 用例设计"),
         ("ui_yaml", "用例 YAML"),
     ),

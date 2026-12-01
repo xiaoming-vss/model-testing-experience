@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from testing_agent_ai_worker.config.models import PiConfig
 from testing_agent_ai_worker.models.execution import TaskStatus
@@ -13,6 +13,7 @@ from testing_agent_ai_worker.models.task import (
     TaskPayload,
 )
 from testing_agent_ai_worker.tasks.git_workspace import task_run_root
+from testing_agent_ai_worker.tasks.ui_case_generate import chain, surface
 from testing_agent_ai_worker.tasks.ui_case_generate.executor import UiCaseExecutor
 from testing_agent_ai_worker.tasks.ui_case_generate.repository_source import (
     RepositorySource,
@@ -135,6 +136,35 @@ class UiCaseSourceDispatchTests(unittest.TestCase):
             self.assertEqual(TaskStatus.FAILED, result.status)
             self.assertIn("GitLab 凭据不可用", result.error_message or "")
             preparer.prepare.assert_not_called()
+
+    def test_material_surface_runs_source_extraction_and_dom_verification(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            agent_config = PiConfig(runtime_root=root)
+            task = _task(
+                metadata={
+                    "uiWorkflowVersion": "ui_three_stage/1.0",
+                    "uiSurfaceMaterial": {"candidateId": "material-1", "content": {}},
+                }
+            )
+            task.current_stage = "ui_surface"
+            task.config_json = "{}"
+            run_root = task_run_root(agent_config, task)
+            executor = UiCaseExecutor(
+                agent_config=agent_config,
+                repository_source_preparer=_RecordingPreparer(run_root),
+                credentials_fetcher=Mock(return_value=credentials()),
+                client=Mock(),
+            )
+
+            with (
+                patch.object(surface, "execute_surface") as execute_surface,
+                patch.object(chain, "execute_stage") as execute_stage,
+            ):
+                result = executor.execute(task, datetime.now().astimezone(), lambda _: None)
+
+            self.assertIsNone(result)
+            execute_surface.assert_called_once()
+            execute_stage.assert_not_called()
 
     def test_three_stage_repository_surface_reports_source_identity(self) -> None:
         with tempfile.TemporaryDirectory() as root:

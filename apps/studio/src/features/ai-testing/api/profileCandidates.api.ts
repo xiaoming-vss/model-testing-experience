@@ -6,8 +6,6 @@ import type {
   CandidateDispositionBody,
   CandidateDispositionResult,
   CandidateList,
-  CurrentClearBody,
-  CurrentClearResult,
   CurrentStage,
 } from './generationCandidates.contract'
 
@@ -21,10 +19,6 @@ export const profileCandidatesApi = {
   current: (requirementId: string) => request<CurrentStage>(`${base(requirementId)}/current`),
   adopt: (requirementId: string, body: CandidateAdoptBody) =>
     request<CandidateAdoptResult>(`${base(requirementId)}/current/adopt`, {
-      method: 'POST', body: JSON.stringify(body),
-    }),
-  clear: (requirementId: string, body: CurrentClearBody) =>
-    request<CurrentClearResult>(`${base(requirementId)}/current/clear`, {
       method: 'POST', body: JSON.stringify(body),
     }),
   dispose: (requirementId: string, candidateId: string, body: CandidateDispositionBody) =>

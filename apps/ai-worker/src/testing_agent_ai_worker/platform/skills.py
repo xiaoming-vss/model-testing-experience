@@ -30,6 +30,8 @@ from testing_agent_ai_worker.skill_names import (
     TEST_ORDER_GRAPH_SKILL,
     TEST_POINTS_SKILL,
     TEST_REPORT_SKILL,
+    UI_SURFACE_SKILL,
+    UI_SURFACE_VERIFY_SKILL,
     UI_YAML_SKILL,
 )
 from testing_agent_ai_worker.tasks.requirement_analysis.document_type import extraction_skill
@@ -78,6 +80,8 @@ def required_skills(task):
 
         if not task.checkpoint_enabled or task.current_stage not in UI_SKILLS:
             raise UserFacingError("UI 三阶段生成需要有效阶段及人工审核")
+        if task.current_stage == "ui_surface" and task.payload.metadata.get("uiSurfaceMaterial"):
+            return [UI_SURFACE_SKILL, UI_SURFACE_VERIFY_SKILL]
         return [UI_SKILLS[task.current_stage]]
     stages = {
         "requirement_analysis": REQUIREMENT_SKILLS,

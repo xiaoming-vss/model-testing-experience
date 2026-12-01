@@ -16,6 +16,8 @@ from testing_agent.api.deps import (
 from testing_agent.app import create_app
 from testing_agent.core.errors import AppError
 from testing_agent.core.utc import naive_utcnow
+from testing_agent.models.api_case import ApiCase
+from testing_agent.models.api_collection import ApiCollection
 from testing_agent.models.bug import Bug
 from testing_agent.models.project_member import ProjectMember
 from testing_agent.models.project_skill_space import ProjectSkillSpace
@@ -58,6 +60,21 @@ async def linked_file(files, kind, *, suite_run=False):
             found_sprint_id="deleted-sprint",
         )
         resource_id, purpose = "access-b", "attachment"
+    elif kind == "api_case":
+        entities["collection"] = ApiCollection(
+            collection_id="access-c",
+            project_id="p",
+            name="access",
+        )
+        entities["case"] = ApiCase(
+            case_id="access-case",
+            collection_id="access-c",
+            name="access",
+            method="POST",
+            url_template="/upload",
+            body_type="multipart",
+        )
+        resource_id, purpose = "access-case", "api_case_file"
     elif kind == "requirement":
         resource_id, purpose = "access-r", "requirement"
     elif kind == "project_skill":
@@ -132,6 +149,16 @@ async def linked_file(files, kind, *, suite_run=False):
         entities[kind].document_file_id = row.file_id
     if kind == "project_skill":
         entities["skill"].manifest = [{"fileId": row.file_id, "path": filename}]
+    if kind == "api_case":
+        entities["case"].files_json = [
+            {
+                "field": "file",
+                "fileId": row.file_id,
+                "filename": filename,
+                "size": row.size,
+                "sha256": row.sha256,
+            }
+        ]
     await files.session.commit()
     return row, entities
 
@@ -203,7 +230,11 @@ async def test_requirement_delete_api_closes_both_download_routes(files):
 async def test_mismatched_business_project_is_not_readable(files, kind):
     row, entities = await linked_file(files, kind)
     entity = (
-        entities.get("sprint") or entities.get("bug") or entities.get("task") or entities["skill"]
+        entities.get("sprint")
+        or entities.get("bug")
+        or entities.get("task")
+        or entities.get("collection")
+        or entities["skill"]
     )
     entity.project_id = "q"
     await files.session.commit()
@@ -232,6 +263,15 @@ async def test_skill_file_removed_from_manifest_is_not_readable(files):
     with pytest.raises(AppError) as rejected:
         await files.download("viewer", row.file_id)
     assert rejected.value.http_code == 404
+
+
+async def test_case_files_are_only_delivered_to_workers(files):
+    row, _ = await linked_file(files, "api_case")
+    # ADR 0042: multipart bytes are streamed to the API worker, never exposed as a browser download.
+    for download in (files.download, lambda user_id, file_id: files.ticket(row)):
+        with pytest.raises(AppError) as rejected:
+            await download("viewer", row.file_id)
+        assert rejected.value.http_code == 404
 
 
 async def test_live_ui_debug_artifact_is_private_but_manual_artifact_is_shared(files):

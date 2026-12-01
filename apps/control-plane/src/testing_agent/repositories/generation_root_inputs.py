@@ -309,16 +309,17 @@ async def lock_ui_repository_cases_source(
         cases, key=lambda item: (suite_by_id[item.suite_id].id, item.order_no, item.id)
     )
     snapshot = project_ui_source_cases((item, suite_by_id[item.suite_id].name) for item in ordered)
-    root = fingerprint_root_input(
-        "ui_repository_cases",
-        {
-            "taskId": task.task_id,
-            "requirementId": task.requirement_id,
-            "sourceRepository": frozen_source.get("sourceRepository"),
-            "uiSourceBatchId": frozen_source.get("uiSourceBatchId"),
-            "functionalCases": snapshot,
-        },
-    )
+    payload = {
+        "taskId": task.task_id,
+        "requirementId": task.requirement_id,
+        "sourceRepository": frozen_source.get("sourceRepository"),
+        "uiSourceBatchId": frozen_source.get("uiSourceBatchId"),
+        "functionalCases": snapshot,
+    }
+    material = frozen_source.get("uiSurfaceMaterial")
+    if isinstance(material, dict):
+        payload["uiSurfaceMaterial"] = material
+    root = fingerprint_root_input("ui_repository_cases", payload)
     return root, snapshot
 
 

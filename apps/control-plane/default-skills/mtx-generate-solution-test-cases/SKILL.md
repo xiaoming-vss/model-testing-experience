@@ -25,7 +25,7 @@ description: 根据已审核的需求材料、测试范围风险分析和可追�
 
 ## 工作流程
 
-1. 每批起草前读取 [用例编写方法](prompts/case-writing.md)；其链接按场景读取，同一批无需逐条重复加载。以 [前置精简规则](prompts/case-writing.md#3-准备数据和起点) 控制准备信息；普通操作和运行中干预的粒度参考 [完整用例示例](references/concise-case-writing.md)，登录与校验类场景参考 [登录示例](references/login-examples.md)。
+1. 每批起草前读取 [用例编写方法](prompts/case-writing.md)，按其中的 [命名规则](prompts/case-writing.md#2-确定场景与名称) 拟定标题。按场景读取链接的参考，同一批读取一次即可。以 [前置精简规则](prompts/case-writing.md#3-准备数据和起点) 控制准备信息。普通操作和运行中干预参考 [完整用例示例](references/concise-case-writing.md)，登录与校验参考 [登录示例](references/login-examples.md)。
 2. 环境支持委派且批次有独立边界时，可读取 [委派规则](references/subagent.md)；小批次独立完成。
 3. 候选完成后执行 [输出前自查](prompts/case-self-review.md)，修正可修复问题；不额外输出自查报告，也不将自查称为独立审查。
 4. 按下方协议校验并交付。仅对当前批次或本轮修改承担覆盖责任，遵守候选保留规则。

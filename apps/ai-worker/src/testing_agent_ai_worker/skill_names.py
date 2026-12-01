@@ -11,6 +11,7 @@ CASE_PLANNING_SKILL = "mtx-plan-functional-case-generation"
 CASE_RELATIONS_SKILL = "mtx-analyze-test-case-relations"
 REPOSITORY_PROFILE_SKILL = "mtx-repository-profile-analysis"
 UI_SURFACE_SKILL = "mtx-extract-ui-test-surface"
+UI_SURFACE_VERIFY_SKILL = "mtx-verify-ui-surface"
 UI_DESIGN_SKILL = "mtx-map-functional-cases-to-ui-scenarios"
 UI_YAML_SKILL = "mtx-generate-ui-test-case"
 

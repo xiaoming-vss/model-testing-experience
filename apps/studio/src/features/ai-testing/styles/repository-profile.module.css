@@ -1,0 +1,16 @@
+/* 置信度环的入场动画；目标值由 SVG 的 stroke-dashoffset 内联提供。 */
+.ringProgress {
+  animation: ringFill 0.9s cubic-bezier(0.2, 0.7, 0.3, 1) both;
+}
+
+@keyframes ringFill {
+  from {
+    stroke-dashoffset: 113.1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ringProgress {
+    animation: none;
+  }
+}

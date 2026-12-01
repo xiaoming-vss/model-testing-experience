@@ -98,6 +98,56 @@ def test_internal_ui_worker_claim_returns_direct_task_payload():
     }
 
 
+def test_internal_api_worker_file_endpoint_streams_with_integrity_headers():
+    from testing_agent.api.deps_testing import get_api_worker_file_service
+
+    calls = []
+
+    class FakeFileService:
+        async def task_file(self, task_id, file_id, worker_id):
+            calls.append((task_id, file_id, worker_id))
+            row = SimpleNamespace(
+                content_type="application/octet-stream",
+                size=5,
+                filename="payload.bin",
+                sha256="abc123",
+            )
+
+            class Body:
+                def iter_chunks(self, size):
+                    yield b"hello"
+
+                def close(self):
+                    pass
+
+            return row, Body()
+
+    app = create_app(worker_settings())
+    app.dependency_overrides[get_api_worker_file_service] = lambda: FakeFileService()
+    app.dependency_overrides[get_settings] = worker_settings
+    client = TestClient(app)
+
+    unauthorized = client.get(
+        "/internal/api-worker/tasks/task-1/files/file-1",
+        params={"workerId": "worker-1"},
+    )
+    assert unauthorized.status_code == 401
+
+    response = client.get(
+        "/internal/api-worker/tasks/task-1/files/file-1",
+        params={"workerId": "worker-1"},
+        headers={"X-Worker-Token": "worker-token"},
+    )
+
+    assert response.status_code == 200
+    assert response.content == b"hello"
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["content-length"] == "5"
+    assert response.headers["x-content-sha256"] == "abc123"
+    assert "payload.bin" in response.headers["content-disposition"]
+    assert calls == [("task-1", "file-1", "worker-1")]
+
+
 def test_internal_ui_worker_claim_returns_204_when_no_task():
     class FakeWorkerService:
         async def claim(self, domain, body):

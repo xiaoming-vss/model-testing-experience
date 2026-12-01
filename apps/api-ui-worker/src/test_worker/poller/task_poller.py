@@ -137,7 +137,7 @@ class TaskPoller:
         self._control_plane_client = control_plane_client
         self._case_runner = case_runner
         self._suite_runner = suite_runner
-        self._api_case_runner = ApiCaseRunner()
+        self._api_case_runner = ApiCaseRunner(control_plane_client)
         self._api_collection_runner = ApiCollectionRunner(
             control_plane_client, self._api_case_runner
         )
