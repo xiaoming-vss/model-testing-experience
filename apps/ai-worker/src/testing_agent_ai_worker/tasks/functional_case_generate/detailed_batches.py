@@ -107,9 +107,9 @@ def _build_functional_detailed_case_body(
         [
             "【需求材料】",
             source_text.strip(),
-            "【需求分析/测试点 JSON】",
+            "【测试范围风险分析 JSON】",
             requirement_analysis_json.strip(),
-            "【测试用例名称 JSON】",
+            "【可追溯测试点 JSON】",
             case_names_json.strip(),
         ]
     )

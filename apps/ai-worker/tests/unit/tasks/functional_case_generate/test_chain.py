@@ -44,7 +44,7 @@ class FunctionalChainPromptTests(unittest.TestCase):
             names.split("【需求分析结果 JSON】\n\n", 1)[1].split("\n\n【输入版本】", 1)[0], reviewed
         )
         self.assertEqual(
-            cases.split("【需求分析/测试点 JSON】\n\n", 1)[1].split("\n\n", 1)[0], reviewed
+            cases.split("【测试范围风险分析 JSON】\n\n", 1)[1].split("\n\n", 1)[0], reviewed
         )
 
     def test_run_functional_chain_appends_stage_specific_json_only_instructions(self) -> None:
@@ -78,7 +78,10 @@ class FunctionalChainPromptTests(unittest.TestCase):
         self.assertIn(FUNCTIONAL_CASE_NAMES_JSON_ONLY_INSTRUCTION, case_names_message)
         self.assertIn("test_scope_impact_risk", case_names_message)
         self.assertEqual(sum("本次审查类型" in call["message"] for call in bot.calls), 3)
-        self.assertIn(FUNCTIONAL_DETAILED_CASES_JSON_ONLY_INSTRUCTION, bot.calls[-1]["message"])
+        detailed_message = bot.calls[-1]["message"]
+        self.assertIn(FUNCTIONAL_DETAILED_CASES_JSON_ONLY_INSTRUCTION, detailed_message)
+        self.assertIn("【可追溯测试点 JSON】", detailed_message)
+        self.assertNotIn("【测试用例名称 JSON】", detailed_message)
 
     def test_run_skill_step_appends_instruction_by_functional_skill_name(self) -> None:
         bot = FakeBot(_reply)
