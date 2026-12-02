@@ -1,11 +1,10 @@
-import { Button, Dropdown, Modal, Space, Tooltip } from 'antd'
-import { MoreOutlined } from '@ant-design/icons'
+import { Modal, Space } from 'antd'
 import { getErrorMessage } from '@/utils/format'
 import { message } from '@/shared/utils/feedback'
 import { ProjectActionButton } from '@/domain/projects/components/ProjectActionButton'
 
-export function RequirementRowActions({ name, canWrite, canManage, deleting, onEdit, onCodeBind, onDelete }: {
-  name: string; canWrite: boolean; canManage: boolean; deleting: boolean
+export function RequirementRowActions({ name, canWrite, deleting, onEdit, onCodeBind, onDelete }: {
+  name: string; canWrite: boolean; deleting: boolean
   onEdit: () => void; onCodeBind: () => void; onDelete: () => Promise<unknown>
 }) {
   const [modal, contextHolder] = Modal.useModal()
@@ -18,16 +17,8 @@ export function RequirementRowActions({ name, canWrite, canManage, deleting, onE
   })
   return <Space size={8}>
     {contextHolder}
-    <ProjectActionButton action="write" operation="edit" iconOnly aria-label="编辑需求" type="text" onClick={onEdit} />
-    <Dropdown trigger={['click']} menu={{ items: [
-      { key: 'code', label: '关联软件仓库', disabled: !canWrite },
-      { type: 'divider' },
-      { key: 'delete', label: '删除需求', danger: true, disabled: !canWrite || deleting },
-    ], onClick: ({ key }) => {
-      if (key === 'code' && canWrite) onCodeBind()
-      if (key === 'delete' && canWrite && !deleting) confirmDelete()
-    } }}>
-      <Tooltip title="更多操作"><Button type="text" className="project-requirement-more-action" aria-label="更多操作" icon={<MoreOutlined />} disabled={!canManage && !canWrite} loading={deleting} /></Tooltip>
-    </Dropdown>
+    <ProjectActionButton action="write" operation="edit" iconOnly aria-label="编辑需求" type="text" disabled={!canWrite} onClick={onEdit} />
+    <ProjectActionButton action="write" operation="bind" iconOnly aria-label="关联软件仓库" type="text" disabled={!canWrite} onClick={onCodeBind} />
+    <ProjectActionButton action="write" operation="delete" iconOnly aria-label="删除需求" type="text" disabled={!canWrite || deleting} loading={deleting} onClick={confirmDelete} />
   </Space>
 }

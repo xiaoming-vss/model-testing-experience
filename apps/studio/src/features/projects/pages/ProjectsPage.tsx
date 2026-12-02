@@ -364,7 +364,7 @@ export function ProjectsPage() {
   }
 
   const renderRequirementActions = (requirement: RequirementPoolItem) => (
-      <RequirementRowActions name={requirement.name} canWrite={can('write')} canManage={can('manage')}
+      <RequirementRowActions name={requirement.name} canWrite={can('write')}
         deleting={deleteRequirementMutation.isPending && deleteRequirementMutation.variables === normalizeRequirementId(requirement)}
         onEdit={() => openRequirementDrawer(requirement)}
         onCodeBind={() => setCodeBindingRequirement(requirement)}

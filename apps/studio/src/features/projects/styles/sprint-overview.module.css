@@ -76,12 +76,7 @@
 
 .root :global(.requirements-card) :global(.entity-card-meta) dd :global(.ant-typography) { color: inherit; font-size: inherit; font-weight: inherit; line-height: inherit; }
 
-/* Icon ink comes from the shared action layer: edit amber, bind teal.
-   The overflow trigger stays neutral so it does not compete with the actions. */
-.root :global(.requirements-card-actions) :global(.project-requirement-more-action) {
-  --button-current-text: var(--srf-text-muted);
-  --button-current-hover: var(--button-quiet-hover-bg, var(--srf-hover));
-}
+/* Icon ink comes from the shared action layer: edit amber, bind teal, delete red. */
 
 /* 需求页在窄屏锁定工作台高度，滚动交给列表板面。 */
 @media (max-width: 900px) {
