@@ -568,6 +568,39 @@ it('edits a generated test case through the candidate visual form', async () => 
   ))
 })
 
+it('deletes a generated case while editing the candidate', async () => {
+  vi.stubGlobal('DOMMatrixReadOnly', class { m22 = 1 })
+  vi.stubGlobal('ResizeObserver', class {
+    callback: ResizeObserverCallback
+    constructor(callback: ResizeObserverCallback) { this.callback = callback }
+    observe(target: Element) { queueMicrotask(() => this.callback([{ target, contentRect: { width: 400, height: 100 } } as ResizeObserverEntry], this as unknown as ResizeObserver)) }
+    unobserve() {}
+    disconnect() {}
+  })
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(400)
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(100)
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ x: 0, y: 0, width: 1200, height: 800, top: 0, right: 1200, bottom: 800, left: 0, toJSON: () => ({}) } as DOMRect)
+  const caseStage: GenerationChainStage = { ...stage, stage: 'detailed_cases', label: '完整用例' }
+  const body = JSON.stringify({ cases: [
+    { case_id: 'case-1', case_module: '模块', case_title: '保留' },
+    { case_id: 'case-2', case_module: '模块', case_title: '删除' },
+  ] })
+  vi.mocked(generationCandidatesApi.current).mockResolvedValue(current)
+  vi.mocked(generationCandidatesApi.list).mockResolvedValue({ items: [candidate], total: 1, page: 1, pageSize: 20 })
+  vi.mocked(generationCandidatesApi.detail).mockResolvedValue({ ...candidate, content: body, format: 'json' })
+  vi.mocked(generationCandidatesApi.edit).mockResolvedValue({} as never)
+  const client = createClient()
+  render(<QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="function" stage={caseStage} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} chooseConnection={async () => ({ connectionId: 'llm', instruction: '' })} /></QueryClientProvider>)
+  fireEvent.click(await screen.findByRole('button', { name: /候选 candidat/ }))
+  fireEvent.click(await screen.findByRole('button', { name: '编辑' }))
+  fireEvent.click(await screen.findByRole('button', { name: '删除用例：删除' }))
+  fireEvent.click(screen.getByRole('button', { name: '保存候选' }))
+  await waitFor(() => expect(generationCandidatesApi.edit).toHaveBeenCalledWith(
+    'req', 'function', 'detailed_cases', 'candidate-b',
+    expect.objectContaining({ content: expect.not.stringContaining('删除') }),
+  ))
+})
+
 it('formats compact JSON without treating formatting as an unsaved edit', async () => {
   setup()
   vi.mocked(generationCandidatesApi.detail).mockResolvedValue({ ...candidate, content: '{"questions":[]}', format: 'json' })

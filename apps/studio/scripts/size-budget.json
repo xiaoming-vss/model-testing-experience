@@ -42,9 +42,6 @@
     "src/features/ai-testing/components/RequirementReviewView.tsx": {
       "maxLines": 417
     },
-    "src/features/ai-testing/components/TraceablePointsGraph.tsx": {
-      "maxLines": 431
-    },
     "src/features/ai-testing/components/TraceablePointsView.tsx": {
       "maxLinesPerFunction": 271
     },

@@ -615,7 +615,7 @@ export function CandidateStageWorkspace({ requirementId, projectId, kind, stage,
                   : kind === 'function'
                     ? stage.stage === 'requirement_analysis' ? <RequirementAnalysisDiagramView content={content} materialContent={materialContent ?? undefined} />
                       : stage.stage === 'case_names' ? <TraceablePointsView content={edit ?? content} materialContent={materialContent ?? undefined} rootTitle={stage.label} onChange={edit !== null ? setEdit : undefined} />
-                        : <GeneratedCasesReviewView content={edit ?? content} rootTitle={stage.label} onChange={edit !== null ? setEdit : undefined} />
+                        : <GeneratedCasesReviewView content={edit ?? content} rootTitle={stage.label} onChange={edit !== null ? setEdit : undefined} allowDelete />
                     : kind === 'api'
                       ? stage.stage === 'interface_extract' ? <ApiConfigDiagramView content={content} />
                         : stage.stage === 'api_design' ? <ApiDesignDiagramView content={content} onShowRaw={() => setViewMode('raw')} />

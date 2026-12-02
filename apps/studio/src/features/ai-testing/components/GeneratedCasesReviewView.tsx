@@ -22,7 +22,7 @@ import artifactStyles from '../styles/artifact-cases.module.css'
 type Props = {
   content: string
   onChange?: (content: string) => void
-  /** 删除测试点只在候选草稿工作台开启；版本阅读弹窗只读展示。 */
+  /** 删除用例只在候选草稿工作台开启；版本阅读弹窗只读展示。 */
   allowDelete?: boolean
   rootTitle?: string
   selectedCaseKey?: string

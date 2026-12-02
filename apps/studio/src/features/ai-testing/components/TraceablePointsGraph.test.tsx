@@ -9,6 +9,7 @@ const content = JSON.stringify({
   reviewStatus: 'self_review_only',
   testPoints: [{
     id: 'P1', module: '配置', dimension: '功能场景', name: '【配置】验证保存', basis: 'derived',
+    confirmedCriteria: { condition: '名称含一个空格', expectedResult: '提交后保留空格' },
     materialBlockIds: ['B1'], testObjectIds: ['TO1'], impactAreaIds: [], riskIds: [], materialQuestionIds: [], scopeQuestionIds: [],
   }],
   coverageGaps: [],
@@ -62,6 +63,10 @@ describe('TraceablePointsGraph', () => {
     expect(screen.getByText('【配置】验证保存')).toBeInTheDocument()
     expect(screen.queryByText('P1')).not.toBeInTheDocument()
     expect(screen.getByText('推断')).toBeInTheDocument()
+    expect(screen.getByText('已确认条件')).toBeVisible()
+    expect(screen.getByText('名称含一个空格')).toBeVisible()
+    expect(screen.getByText('已确认预期')).toBeVisible()
+    expect(screen.getByText('提交后保留空格')).toBeVisible()
 
     fireEvent.click(screen.getByRole('button', { name: '编辑测试点名称' }))
     const input = screen.getByRole('textbox', { name: '测试点名称' })
