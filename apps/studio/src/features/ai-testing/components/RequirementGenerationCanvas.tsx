@@ -1,8 +1,9 @@
 import { ApartmentOutlined, AppstoreOutlined, BranchesOutlined, FileTextOutlined, LoadingOutlined, ProfileOutlined, UnorderedListOutlined } from '@ant-design/icons'
 import { Background, BackgroundVariant, BaseEdge, getBezierPath, Handle, MarkerType, Position, ReactFlow, ReactFlowProvider, useEdgesState, useNodesState, type Edge, type EdgeProps, type Node, type NodeProps } from '@xyflow/react'
-import { useEffect, useMemo, useRef, type CSSProperties } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { useThemeStore } from '@/shared/theme/theme.store'
 import type { GenerationChain, GenerationChainKind, GenerationChainStage } from '../api/generationChain.api'
+import { pulseGenerationNode, subscribeBeam } from '../utils/generationBeam'
 import '@xyflow/react/dist/style.css'
 
 import { generationStageClass, generationStageLabel } from '../utils/generationStageDisplay'
@@ -121,9 +122,10 @@ type EdgeRoute = { route?: 'profile' | 'document-material' | 'history-input'; op
 type GenerationFlowEdge = Edge<EdgeRoute & { running: boolean }, 'generationFlow'>
 // 320 单位/秒，每秒一束；12 段透明度渐变组成 87 单位的拖尾，沿实际曲线行进。
 const beamSegments = Array.from({ length: 12 }, (_, index) => ({
-  '--gc-beam-offset': `${(11 - index) * 7.25}px`,
+  base: (11 - index) * 7.25,
   opacity: (index / 11) ** 2.2,
-} as CSSProperties))
+}))
+const beamHaloOffset = beamSegments[0].base
 // 画像入线从材料整理右侧出弯，沿材料整理与画像之间的空隙下行，再接入画像左侧。
 function getProfilePath({ sourceX, sourceY, targetX, targetY }: EdgeProps) {
   const corridorX = Math.min(sourceX + 36, targetX - 20)
@@ -146,12 +148,34 @@ const flowRoutes = { profile: getProfilePath, 'document-material': getDocumentMa
 function FlowEdge(props: EdgeProps<GenerationFlowEdge>) {
   const route = props.data?.route
   const path = route ? flowRoutes[route](props) : getBezierPath(props)[0]
+  const beamActive = Boolean(props.data?.running) && !props.data?.optional
+  const beamRefs = useRef<Array<SVGPathElement | null>>([])
+  const haloRef = useRef<SVGPathElement | null>(null)
+  useEffect(() => {
+    if (!beamActive) return
+    const beam = beamRefs.current[0]
+    if (!beam || typeof beam.getTotalLength !== 'function') return
+    const distance = beam.getTotalLength()
+    if (!distance) return
+    const frame = beam.closest<HTMLElement>('.gc-canvas-frame')
+    return subscribeBeam({
+      frame,
+      distance,
+      tick: shift => {
+        beamRefs.current.forEach((element, index) => {
+          if (element) element.style.strokeDashoffset = String(beamSegments[index].base - shift)
+        })
+        if (haloRef.current) haloRef.current.style.strokeDashoffset = String(beamHaloOffset - shift)
+      },
+      onArrive: () => pulseGenerationNode(props.target, frame ?? document),
+    })
+  }, [beamActive, path, props.target])
   return <>
     {props.data?.optional ? <title>可选输入 · 历史用例核验结果</title> : null}
     <BaseEdge id={props.id} path={path} markerEnd={props.markerEnd} style={props.style} className="gc-flow-edge-track" />
-    {props.data?.optional ? null : props.data?.running ? <g className="gc-flow-edge-output" aria-hidden="true">
-      <path d={path} className="gc-flow-beam gc-flow-beam-halo" />
-      {beamSegments.map((style, index) => <path key={index} d={path} className="gc-flow-beam" style={style} />)}
+    {props.data?.optional ? null : beamActive ? <g className="gc-flow-edge-output" aria-hidden="true">
+      <path ref={element => { haloRef.current = element }} d={path} className="gc-flow-beam gc-flow-beam-halo" style={{ strokeDashoffset: beamHaloOffset }} />
+      {beamSegments.map((segment, index) => <path key={index} ref={element => { beamRefs.current[index] = element }} d={path} className="gc-flow-beam" style={{ opacity: segment.opacity, strokeDashoffset: segment.base }} />)}
     </g> : <path d={path} className="gc-flow-edge-stream" fill="none" aria-hidden="true" />}
   </>
 }

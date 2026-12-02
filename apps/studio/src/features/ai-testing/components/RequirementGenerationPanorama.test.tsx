@@ -52,6 +52,7 @@ beforeAll(() => {
   vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(100)
   document.addEventListener('mousedown', stopFlowDragInJsdom, true)
   vi.stubGlobal('DOMMatrixReadOnly', class { m22 = 1 })
+  Object.defineProperty(Element.prototype, 'getTotalLength', { configurable: true, value: () => 32 })
   vi.stubGlobal('ResizeObserver', class {
     callback: ResizeObserverCallback
     constructor(callback: ResizeObserverCallback) { this.callback = callback }
@@ -60,7 +61,7 @@ beforeAll(() => {
     disconnect() {}
   })
 })
-afterAll(() => { document.removeEventListener('mousedown', stopFlowDragInJsdom, true); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+afterAll(() => { document.removeEventListener('mousedown', stopFlowDragInJsdom, true); vi.restoreAllMocks(); vi.unstubAllGlobals(); delete (Element.prototype as { getTotalLength?: () => number }).getTotalLength })
 afterEach(() => { cleanup(); clients.forEach(client => client.clear()); clients.length = 0; vi.clearAllMocks() })
 
 function chain(): GenerationChain {
@@ -942,6 +943,7 @@ it('运行光束只到紧邻下游，运行结束后恢复普通连线', async (
   mount()
   await screen.findByRole('button', { name: 'UI 元素盘点 · 运行中' })
   await waitFor(() => expect(document.querySelector('[data-testid="rf__edge-ui:1"] .gc-flow-edge-output')).not.toBeNull())
+  await waitFor(() => expect(document.querySelector('[data-id="ui:ui_design"] .gc-flow-stage')).toHaveClass('is-beam-hit'), { timeout: 2500 })
   expect(document.querySelector('[data-testid="rf__edge-ui:2"] .gc-flow-edge-output')).toBeNull()
   expect(document.querySelector('[data-testid="rf__edge-ui:2"] .gc-flow-edge-stream')).not.toBeNull()
   const completed = { ...data, stages: data.stages.map((stage, index) => index === 0 ? { ...stage, state: 'approved' as const } : stage) }

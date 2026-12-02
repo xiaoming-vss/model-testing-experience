@@ -12,21 +12,36 @@
 .scope :global(.gc-canvas-frame[data-flow-visible="true"] .gc-flow-edge-stream) { animation-play-state: running; }
 .scope :global(.gc-canvas-stage.is-reading .gc-flow-edge-stream) { animation-play-state: paused; }
 @keyframes gc-edge-flow { from { stroke-dashoffset: 0; } to { stroke-dashoffset: -20; } }
-/* 每秒从运行节点发出一束紫色光线，仅沿该节点直接相连的出边输出。 */
+/* 运行光束由 JS 沿真实路径以 320px/s 推进，到达下游时触发卡片命中反馈。 */
 .scope :global(.gc-flow-edge-output) { pointer-events: none; }
 .scope :global(.gc-flow-edge-output .gc-flow-beam) {
   fill: none; stroke: var(--app-generation-running-accent); stroke-width: 1.8; stroke-linecap: butt;
-  stroke-dasharray: 7.25 312.75; animation: gc-beam-output 1s linear infinite; animation-play-state: paused;
+  stroke-dasharray: 7.25 312.75;
 }
-.scope :global(.gc-flow-edge-output .gc-flow-beam-halo) { --gc-beam-offset: 79.75px; stroke-width: 6; stroke-dasharray: 87 233; opacity: 0.1; }
-.scope :global(.gc-canvas-frame[data-flow-visible="true"] .gc-flow-beam) { animation-play-state: running; }
-.scope :global(.gc-canvas-stage.is-reading .gc-flow-beam) { animation-play-state: paused; }
-@keyframes gc-beam-output { from { stroke-dashoffset: var(--gc-beam-offset); } to { stroke-dashoffset: calc(var(--gc-beam-offset) - 320px); } }
+.scope :global(.gc-flow-edge-output .gc-flow-beam-halo) { stroke-width: 6; stroke-dasharray: 87 233; opacity: 0.1; }
+/* 命中下游卡片：先横向抖动，同时放大回弹，外圈浮出一层淡紫波纹。 */
+.scope :global(.gc-flow-stage.is-beam-hit .gc-node) {
+  animation: gc-node-hit 560ms cubic-bezier(0.22, 1, 0.36, 1), gc-node-hit-ring 560ms ease-out;
+}
+@keyframes gc-node-hit {
+  0% { transform: translateX(0) scale(1); }
+  12% { transform: translateX(-2.5px) scale(1.075); }
+  24% { transform: translateX(2.5px) scale(1.0585); }
+  38% { transform: translateX(-1.4px) scale(1.039); }
+  52% { transform: translateX(0.9px) scale(1.0225); }
+  68% { transform: translateX(-0.45px) scale(1.009); }
+  84% { transform: translateX(0.15px) scale(1.004); }
+  100% { transform: translateX(0) scale(1); }
+}
+@keyframes gc-node-hit-ring {
+  0% { outline: 2px solid color-mix(in srgb, var(--app-generation-running-accent) 55%, transparent); outline-offset: 0; }
+  100% { outline: 2px solid transparent; outline-offset: 8px; }
+}
 @media (prefers-reduced-motion: reduce) {
   .scope :global(.gc-canvas-frame .gc-flow-edge-track) { opacity: 0.65; }
   .scope :global(.gc-canvas-frame .gc-flow-edge-stream) { display: none; animation: none; }
   .scope :global(.gc-flow-edge-output) { display: none; }
-  .scope :global(.gc-flow-edge-output .gc-flow-beam) { animation: none; }
+  .scope :global(.gc-flow-stage.is-beam-hit .gc-node) { animation: none; }
 }
 /* 对齐容器 border-box，描边居中跨在外沿，避免背景在虚线外露出一圈。 */
 .scope :global(.gc-flow-group-outline) { position: absolute; inset: -1px; width: calc(100% + 2px); height: calc(100% + 2px); overflow: visible; pointer-events: none; }
