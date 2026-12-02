@@ -33,7 +33,7 @@ from testing_agent_ai_worker.tasks.functional_case_generate.summary import (
 )
 from testing_agent_ai_worker.tasks.functional_case_generate.validation import validate_output
 
-from .point_revision import PointRevision
+from .point_revision import build_point_revision
 
 EMPTY_CASES_JSON = '{"cases":[]}'
 
@@ -113,17 +113,10 @@ def execute_checkpoint_task(
         requirement_analysis_json = _require_config_json_text(config, "requirementAnalysis", stage)
         validate_output("requirement_analysis", requirement_analysis_json)
     if stage == "case_names":
-        point_revision: PointRevision | None = None
+        point_revision = None
         if revision:
             previous = json.loads(_require_config_json_text(config, "caseNames", stage))
-            point_revision = {
-                "instruction": revision,
-                "previousCriteria": {
-                    point["id"]: point["confirmedCriteria"]
-                    for point in previous.get("testPoints", [])
-                    if "confirmedCriteria" in point
-                },
-            }
+            point_revision = build_point_revision(revision, previous)
         case_names_json = _resolve_text_result(
             skill_runner(
                 input_text=revision_input(

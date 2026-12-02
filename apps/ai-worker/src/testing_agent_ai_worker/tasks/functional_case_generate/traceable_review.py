@@ -12,7 +12,7 @@ from testing_agent_ai_worker.traceable_test_points import validate_traceable_tes
 
 from .module_execution import ModuleProgress
 from .point_drafts import PointDraftGroup, draft_groups, generate_point_drafts
-from .point_revision import PointRevision
+from .point_revision import PointRevision, build_point_revision
 from .review_scope import revision_scope
 from .validation import OutputValidationError, context, generate_validated
 
@@ -325,6 +325,8 @@ async def _generate_reviewed_points(
         )
         if progress:
             await progress.emit(status="revising", issueCount=len(issues))
+        if point_revision is not None:
+            point_revision = build_point_revision(point_revision["instruction"], candidate)
         raw = await generate_validated(
             stage="traceable_case_names",
             inputs=correction,

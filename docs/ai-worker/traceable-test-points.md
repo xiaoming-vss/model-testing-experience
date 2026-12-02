@@ -4,7 +4,7 @@
 
 Worker 将初稿交给独立会话，分别检查依据、整体覆盖和拆分。依据审查每批最多 10 点。Pi 审查者可按 Skill 委派。覆盖审查指出有依据且可判定的测试点遗漏。最多修订三次，全部审查通过时写入 `reviewStatus=independent_reviewed`，修订后仍有意见时记录 `independent_review_failed` 和 `reviewIssues` 供人工核查。人工修改后页面将审查状态重置为 `self_review_only`。
 
-首次生成、重新生成及其自动审查修订省略 `confirmedCriteria`，Worker 在校验生成结果前清除模型误填的字段。「继续优化」中明确确认的条件或预期写进对应测试点的 `confirmedCriteria`。Worker 检查值是否来自本轮输入原文或同一测试点已有的确认，独立审查同时读取这两份依据。完整用例和历史用例归并从所选冻结版本读取确认内容，并按目标使用。详见[控制面 ADR 0044](../control-plane/adr/0044-confirmed-function-test-point-criteria.md)。
+首次生成、重新生成及其自动审查修订省略 `confirmedCriteria`，Worker 在校验生成结果前清除模型误填的字段。「继续优化」中明确确认的条件或预期写进对应测试点的 `confirmedCriteria`。Worker 保留本轮输入原文与该测试点已有的确认，删除误填的值。模型改写已有确认且缺少本轮依据时，Worker 恢复该字段原值。自动审查修订使用上一版通过校验的确认值。独立审查读取本轮用户输入及原候选的确认。完整用例和历史用例归并从所选冻结版本读取确认内容，并按目标使用。详见[控制面 ADR 0044](../control-plane/adr/0044-confirmed-function-test-point-criteria.md)。
 
 ## 初稿按测试对象并发生成
 

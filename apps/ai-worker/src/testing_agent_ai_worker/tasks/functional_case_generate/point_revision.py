@@ -1,4 +1,4 @@
-"""Check that revision criteria stay within what the user actually confirmed."""
+"""Keep user-confirmed criteria when revising test points."""
 
 from typing import TypedDict
 
@@ -10,18 +10,30 @@ class PointRevision(TypedDict):
     previousCriteria: dict[str, dict[str, str]]
 
 
-class UnconfirmedCriterionError(ValueError):
-    """A confirmed criterion is neither prior confirmation nor quote of this round."""
+def build_point_revision(instruction: str, previous: dict) -> PointRevision:
+    """Take the prior confirmation values from the points being revised."""
+    return {
+        "instruction": instruction,
+        "previousCriteria": {
+            point["id"]: point["confirmedCriteria"]
+            for point in previous.get("testPoints", [])
+            if "confirmedCriteria" in point
+        },
+    }
 
-    def __init__(self, point_index: int, field: str) -> None:
-        self.path = f"$.testPoints[{point_index}].confirmedCriteria.{field}"
-        super().__init__("确认判据须来自本轮用户原文或该测试点已有的确认。")
 
-
-def validate_point_confirmations(value: dict, revision: PointRevision) -> None:
-    """Require explicit user text for new or changed criteria in model output."""
-    for index, point in enumerate(value["testPoints"]):
+def retain_point_confirmations(value: dict, revision: PointRevision) -> None:
+    """Keep quoted criteria and restore prior values when the model invents changes."""
+    for point in value["testPoints"]:
+        supplied = point.pop("confirmedCriteria", None)
+        if supplied is None:
+            continue
         prior = revision["previousCriteria"].get(point["id"], {})
-        for field, text in point.get("confirmedCriteria", {}).items():
-            if text != prior.get(field) and text not in revision["instruction"]:
-                raise UnconfirmedCriterionError(index, field)
+        confirmed = {}
+        for field, text in supplied.items():
+            if text in revision["instruction"]:
+                confirmed[field] = text
+            elif field in prior:
+                confirmed[field] = prior[field]
+        if confirmed:
+            point["confirmedCriteria"] = confirmed

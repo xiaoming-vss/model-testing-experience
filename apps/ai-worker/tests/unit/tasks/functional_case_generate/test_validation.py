@@ -232,26 +232,28 @@ class RepairTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertNotIn("SECRET-TITLE", str(caught.exception))
 
-    async def test_unconfirmed_revision_criterion_reports_its_field_and_rule(self):
+    async def test_revision_repairs_bad_references_and_drops_unconfirmed_criteria(self):
         draft = traceable_points()
-        draft["testPoints"][0]["confirmedCriteria"] = {"expectedResult": "SECRET-CRITERION"}
+        point = draft["testPoints"][0]
+        point["confirmedCriteria"] = {"expectedResult": "已审核材料里的预期"}
+        calls = []
 
-        async def generate(_):
+        async def generate(prompt):
+            calls.append(prompt)
+            point["riskIds"] = ["unknown-risk"] if len(calls) == 1 else []
             return json.dumps(draft)
 
-        with self.assertRaises(OutputValidationError) as caught:
-            await generate_validated(
-                stage="traceable_case_names",
-                inputs="input",
-                generate=generate,
-                point_revision={"instruction": "打开登录页", "previousCriteria": {}},
-            )
-
-        message = str(caught.exception)
-        self.assertIn("共 3 次调用", message)
-        self.assertIn("$.testPoints[0].confirmedCriteria.expectedResult", message)
-        self.assertIn("确认判据须来自本轮用户原文", message)
-        self.assertNotIn("SECRET-CRITERION", message)
+        output = await generate_validated(
+            stage="traceable_case_names",
+            inputs="input",
+            generate=generate,
+            material=material(),
+            analysis=analysis(),
+            point_revision={"instruction": "补齐登录测试点", "previousCriteria": {}},
+        )
+        self.assertEqual(len(calls), 2)
+        self.assertIn("riskIds 引用了不存在的标识", calls[1])
+        self.assertEqual(json.loads(output), traceable_points())
 
     async def test_batch_duplicate_repairs_later_batch_no_partial_publish(self):
         calls, progress = [], []

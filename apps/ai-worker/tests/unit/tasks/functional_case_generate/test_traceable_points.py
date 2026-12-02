@@ -163,7 +163,7 @@ class TraceableReviewTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["reviewStatus"], "independent_reviewed")
         self.assertEqual(set(phases), {"generate", "audit-0-basis-0", "audit-0-coverage-1"})
 
-    async def test_revision_preserves_and_checks_confirmed_criteria(self):
+    async def test_revision_and_review_correction_preserve_confirmed_criteria(self):
         import tempfile
         from pathlib import Path
 
@@ -180,22 +180,32 @@ class TraceableReviewTest(unittest.IsolatedAsyncioTestCase):
         condition = "配置名称允许一个空格"
         expected = "保存后保留空格"
         revised_criteria = {"condition": condition, "expectedResult": expected}
-        answers = iter(["保存后删除空格", expected])
-        generation_prompts = []
+        phases = []
+        point = value["testPoints"][0]
+        point["confirmedCriteria"] = {"condition": condition, "expectedResult": "保存后删除空格"}
+        issue = {
+            "kind": "unsupported",
+            "targetType": "testPoint",
+            "targetId": point["id"],
+            "issue": "名称缺少验收条件",
+            "suggestion": "明确含空格的场景",
+            **{key: ids for key, ids in point.items() if key.endswith("Ids")},
+        }
 
         async def generate(prompt, phase):
+            phases.append(phase)
             if phase == "generate":
-                generation_prompts.append(prompt)
-                value["testPoints"][0]["confirmedCriteria"] = {
-                    "condition": condition,
-                    "expectedResult": next(answers),
-                }
+                return json.dumps(value, ensure_ascii=False)
+            if phase == "correct-0":
+                point["name"] += "后保留空格"
+                point["confirmedCriteria"]["condition"] = "配置名称允许两个空格"
                 return json.dumps(value, ensure_ascii=False)
             self.assertIn(f'"instruction": "{condition}"', prompt)
             self.assertIn(
                 f'"previousCriteria": {{"P1": {{"expectedResult": "{expected}"}}}}', prompt
             )
-            return '{"issues":[]}'
+            self.assertIn(json.dumps(revised_criteria, ensure_ascii=False), prompt)
+            return json.dumps({"issues": [issue] if phase == "audit-0-basis-0" else []})
 
         with tempfile.TemporaryDirectory() as tmp:
             ref = Path(tmp) / "skills/test/references"
@@ -214,9 +224,8 @@ class TraceableReviewTest(unittest.IsolatedAsyncioTestCase):
                     "previousCriteria": {"P1": {"expectedResult": expected}},
                 },
             )
-        self.assertEqual(len(generation_prompts), 2)
-        self.assertIn("$.testPoints[0].confirmedCriteria.expectedResult", generation_prompts[1])
-        self.assertIn("unconfirmed_criterion", generation_prompts[1])
+        self.assertEqual(phases.count("generate"), 1)
+        self.assertEqual(phases.count("correct-0"), 1)
         self.assertEqual(json.loads(result)["reviewStatus"], "independent_reviewed")
         self.assertEqual(
             _build_model_batches(result)[0]["payload"]["testPoints"][0]["confirmedCriteria"],
