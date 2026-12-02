@@ -22,14 +22,16 @@ from testing_agent.services.generation_candidate_snapshot import (
 from testing_agent.services.generation_source_selection import ResolvedRunSources, SelectedContent
 
 
-def source_fixture():
+def source_fixture(point_value=None):
     material = SelectedContent(
         "requirement_analysis", "extracting_text", json.dumps(material_artifact()), "json"
     )
     analysis = SelectedContent(
         "function", "requirement_analysis", json.dumps(scope_artifact()), "json"
     )
-    points = SelectedContent("function", "case_names", json.dumps(points_artifact()), "json")
+    points = SelectedContent(
+        "function", "case_names", json.dumps(point_value or points_artifact()), "json"
+    )
     records = [
         FrozenCandidateSource(
             requirement_id="req",
@@ -111,12 +113,14 @@ def build(request, sources):
 
 
 def test_snapshot_contains_selected_outputs_and_material_without_mutating_request():
-    request, sources = source_fixture()
+    points = points_artifact()
+    points["testPoints"][0]["confirmedCriteria"] = {"expectedResult": "保存后展示原文"}
+    request, sources = source_fixture(points)
     snapshot = build(request, sources)
     assert json.loads(snapshot["source"]["sourceContent"]) == material_artifact()
     assert snapshot["source"]["sourceFormat"] == "requirement_understanding_json"
     assert snapshot["config"]["requirementAnalysis"] == scope_artifact()
-    assert snapshot["config"]["caseNames"] == points_artifact()
+    assert snapshot["config"]["caseNames"] == points
     assert request.config_json == {"language": "zh"}
     assert snapshot["candidateInput"]["lineageHash"] == "lineage"
     assert snapshot["candidateBasisHash"].startswith("sha256:")

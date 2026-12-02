@@ -18,7 +18,7 @@ TARGET_SKILLS = (
 
 
 class RequirementAnswerHandoffSkillTests(unittest.TestCase):
-    def test_all_requirement_skills_state_answer_handoff_rule(self):
+    def test_requirement_skills_preserve_the_scope_of_confirmed_criteria(self):
         checked = 0
         for root in SKILL_ROOTS:
             for name in TARGET_SKILLS:
@@ -27,19 +27,24 @@ class RequirementAnswerHandoffSkillTests(unittest.TestCase):
                     continue
                 content = path.read_text(encoding="utf-8")
                 if name == "mtx-analyze-functional-requirements":
-                    prompt = root / name / "prompts" / "scope-analysis.md"
+                    prompt = (root / name / "prompts/scope-analysis.md").read_text(encoding="utf-8")
                     self.assertIn("prompts/scope-analysis.md", content)
-                    self.assertIn(
-                        "先将答复补充到材料整理并审核", prompt.read_text(encoding="utf-8")
-                    )
+                    self.assertIn("先将答复补充到材料整理并审核", prompt)
+                    self.assertIn("本期范围决定写在对应测试对象的 `description`", prompt)
                     checked += 1
                     continue
                 if name == "mtx-generate-traceable-test-points":
-                    self.assertIn("新增业务答复须先补充到材料整理并审核", content)
+                    self.assertIn("对应测试点的 `confirmedCriteria`", content)
+                    self.assertIn("需求本身的变更按材料整理流程确认", content)
+                    self.assertIn("`coverageGaps: []`", content)
+                    input_fields = (root / name / "references/input-fields.md").read_text(
+                        encoding="utf-8"
+                    )
+                    self.assertIn("`testObjects[].description` 中的本期范围决定", input_fields)
                     checked += 1
                     continue
-                self.assertIn("答复先回到材料整理", content)
-                self.assertIn("本阶段只读取冻结输入", content)
+                self.assertIn("同次冻结测试点的 `confirmedCriteria`", content)
+                self.assertIn("需求本身的变更通过材料整理流程确认", content)
                 material_prompt = (
                     root
                     / "mtx-organize-requirement-material"
@@ -48,6 +53,7 @@ class RequirementAnswerHandoffSkillTests(unittest.TestCase):
                 ).read_text(encoding="utf-8")
                 self.assertIn("删除已解决", material_prompt)
                 self.assertIn("部分答复只保留", material_prompt)
+                self.assertIn("写明本期排除的具体范围（含单项细节）", material_prompt)
                 checked += 1
         self.assertGreaterEqual(checked, len(TARGET_SKILLS))
 

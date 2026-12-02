@@ -18,31 +18,20 @@ def revision_scope(
     """Include direct changes, unresolved targets, and their immediate neighbours.
 
     Old references and modules matter when a correction moves or deletes a point.
-    Reference keys stay namespaced because different collections may reuse an ID.
     """
-    changes: dict[str, Any] = {}
-    seeds = list(issues)
-    changed_point_ids: set[str] = set()
-    direct_ids: dict[str, set[str]] = {}
-    for group in ("testPoints", "coverageGaps"):
-        before = {row["id"]: row for row in previous[group]}
-        after = {row["id"]: row for row in candidate[group]}
-        changed = [key for key, row in after.items() if row != before.get(key)]
-        removed = [key for key in before if key not in after]
-        changes[group] = {
-            "before": [before[key] for key in [*changed, *removed] if key in before],
-            "after": [after[key] for key in changed],
-        }
-        seeds.extend(changes[group]["before"])
-        seeds.extend(changes[group]["after"])
-        target_type = "testPoint" if group == "testPoints" else "coverageGap"
-        targets = {issue["targetId"] for issue in issues if issue["targetType"] == target_type}
-        direct_ids[group] = set(changed) | targets
-        seeds.extend(row for key, row in before.items() if key in targets)
-        seeds.extend(row for key, row in after.items() if key in targets)
-        if group == "testPoints":
-            changed_point_ids.update(changed)
-            changed_point_ids.update(targets)
+    before = {point["id"]: point for point in previous["testPoints"]}
+    after = {point["id"]: point for point in candidate["testPoints"]}
+    changed = [key for key, point in after.items() if point != before.get(key)]
+    removed = [key for key in before if key not in after]
+    changes = {
+        "before": [before[key] for key in [*changed, *removed] if key in before],
+        "after": [after[key] for key in changed],
+    }
+    targets = {issue["targetId"] for issue in issues if issue["targetType"] == "testPoint"}
+    direct_ids = set(changed) | targets
+    seeds = [*issues, *changes["before"], *changes["after"]]
+    seeds.extend(point for key, point in before.items() if key in targets)
+    seeds.extend(point for key, point in after.items() if key in targets)
 
     refs = {(field, value) for row in seeds for field in REFERENCE_FIELDS for value in row[field]}
     modules = {row["module"] for row in seeds if "module" in row}
@@ -53,17 +42,12 @@ def revision_scope(
         )
 
     return {
-        "changed": any(part["before"] or part["after"] for part in changes.values()),
-        "changes": changes,
-        "basis": [row for row in candidate["testPoints"] if row["id"] in changed_point_ids],
+        "changed": bool(changed or removed),
+        "changes": {"testPoints": changes},
+        "basis": [point for point in candidate["testPoints"] if point["id"] in direct_ids],
         "testPoints": [
-            row
-            for row in candidate["testPoints"]
-            if row["id"] in direct_ids["testPoints"] or affected(row)
-        ],
-        "coverageGaps": [
-            row
-            for row in candidate["coverageGaps"]
-            if row["id"] in direct_ids["coverageGaps"] or affected(row)
+            point
+            for point in candidate["testPoints"]
+            if point["id"] in direct_ids or affected(point)
         ],
     }

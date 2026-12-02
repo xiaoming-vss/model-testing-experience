@@ -9,7 +9,7 @@ from review_checks import TARGETS, validate_issues
 
 def main():
     if len(sys.argv) not in (6, 7):
-        print('用法: validate_review.py <材料.json> <范围分析.json> <候选.json> <审查.json> <basis|coverage|gaps> [批次ID.json]', file=sys.stderr)
+        print('用法: validate_review.py <材料.json> <范围分析.json> <候选.json> <审查.json> <basis|coverage> [批次ID.json]', file=sys.stderr)
         return 2
     try:
         material, scope, candidate, review = (read(path) for path in sys.argv[1:5])

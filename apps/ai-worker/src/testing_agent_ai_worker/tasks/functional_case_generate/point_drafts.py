@@ -45,14 +45,13 @@ def _check_group(value: dict[str, Any], index: int, groups: list[PointDraftGroup
     shared = len(groups) - 1
     if value["reviewStatus"] != "self_review_only" or value.get("reviewIssues"):
         raise ValueError("分组初稿须为 self_review_only，不提交独立审查意见")
-    for collection in ("testPoints", "coverageGaps"):
-        for entry in value[collection]:
-            assigned = {owners[key] for key in entry["testObjectIds"]}
-            owner = next(iter(assigned)) if len(assigned) == 1 else shared
-            if owner != index:
-                raise ValueError(
-                    f"分组范围错误：{entry['id']} 不属于本组，请只返回指定对象或公共范围的条目"
-                )
+    for point in value["testPoints"]:
+        assigned = {owners[key] for key in point["testObjectIds"]}
+        owner = next(iter(assigned)) if len(assigned) == 1 else shared
+        if owner != index:
+            raise ValueError(
+                f"分组范围错误：{point['id']} 不属于本组，请只返回指定对象或公共范围的测试点"
+            )
 
 
 def merge_drafts(outputs: list[str], material: dict[str, Any], scope: dict[str, Any]) -> str:
@@ -64,22 +63,19 @@ def merge_drafts(outputs: list[str], material: dict[str, Any], scope: dict[str, 
         "testPoints": [],
         "coverageGaps": [],
     }
-    for collection, prefix in (("testPoints", "tp"), ("coverageGaps", "gap")):
-        seen = set()
-        for output in outputs:
-            for entry in json.loads(output)[collection]:
-                content = {
-                    key: sorted(value) if key.endswith("Ids") else value
-                    for key, value in entry.items()
-                    if key != "id"
-                }
-                signature = json.dumps(content, ensure_ascii=False, sort_keys=True)
-                if signature in seen:
-                    continue
-                seen.add(signature)
-                result[collection].append(
-                    {**entry, "id": f"{prefix}-{len(result[collection]) + 1}"}
-                )
+    seen = set()
+    for output in outputs:
+        for point in json.loads(output)["testPoints"]:
+            content = {
+                key: sorted(value) if key.endswith("Ids") else value
+                for key, value in point.items()
+                if key != "id"
+            }
+            signature = json.dumps(content, ensure_ascii=False, sort_keys=True)
+            if signature in seen:
+                continue
+            seen.add(signature)
+            result["testPoints"].append({**point, "id": f"tp-{len(result['testPoints']) + 1}"})
     validate_traceable_test_points(result, material, scope)
     return json.dumps(result, ensure_ascii=False)
 
@@ -135,8 +131,8 @@ async def generate_point_drafts(
                         "testObjectIds 全部属于同一对象组的条目由该组负责；跨不同对象组或无对象引用的条目由公共组负责。"
                         "依据事实保留真实关联，不通过删除或伪造引用绕过归属。"
                         "本组输出仍为完整 traceable_test_points JSON 外壳，只有本组条目，reviewStatus=self_review_only。"
-                        "跨组及公共目标由公共组生成，已确认交互写测试点，确实未知才写覆盖缺口；不把分组边界本身当成业务缺口。"
-                        "保留上游来源 ID；局部测试点和缺口 ID 由平台合并后统一编号。"
+                        "跨组及公共目标由公共组生成。"
+                        "保留上游来源 ID。平台合并后统一分配测试点 ID。"
                     )
                 )
                 output = await generate_validated(

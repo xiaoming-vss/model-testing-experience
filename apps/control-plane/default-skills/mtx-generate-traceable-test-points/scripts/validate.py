@@ -42,7 +42,8 @@ def validate_artifacts(material, scope, output):
     risks = collect(scope, 'risks', '风险')
     sq = collect(scope, 'openQuestions', '分析问题')
     collect(output, 'testPoints', '测试点')
-    collect(output, 'coverageGaps', '覆盖缺口')
+    if output['coverageGaps']:
+        errors.append('新生成或修订的 coverageGaps 必须为空数组')
     def refs(entry, field, allowed, label):
         unknown = set(entry.get(field, [])) - allowed
         if unknown:
@@ -58,9 +59,8 @@ def validate_artifacts(material, scope, output):
         if point['name'].startswith((prefix + '测量', prefix + '观察')) and point['dimension'] not in ('性能场景', '长稳场景'):
             errors.append(f"测试点 {point['id']} 测量或观察仅适用于性能或长稳基线")
     targets = {'materialBlockIds':blocks, 'testObjectIds':objects, 'impactAreaIds':impacts, 'riskIds':risks, 'materialQuestionIds':mq, 'scopeQuestionIds':sq}
-    for field in ('testPoints', 'coverageGaps'):
-        for entry in output[field]:
-            for key, allowed in targets.items(): refs(entry, key, allowed, f"{field} {entry['id']}")
+    for point in output['testPoints']:
+        for key, allowed in targets.items(): refs(point, key, allowed, f"testPoints {point['id']}")
     errors.extend(validate_issues(output.get('reviewIssues', []), material, scope, output))
     if output['reviewStatus'] == 'independent_reviewed' and output.get('reviewIssues'):
         errors.append('independent_reviewed 不能包含未解决的 reviewIssues')

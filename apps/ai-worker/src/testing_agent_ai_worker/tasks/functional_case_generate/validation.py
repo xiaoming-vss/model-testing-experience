@@ -30,6 +30,11 @@ from testing_agent_ai_worker.traceable_test_points import (
 )
 
 from .contracts import CONTRACTS, DetailedCasesOutput
+from .point_revision import (
+    PointRevision,
+    UnconfirmedCriterionError,
+    validate_point_confirmations,
+)
 
 CLARIFICATION_PREFIX = "CLARIFICATION_REQUIRED:"
 
@@ -56,15 +61,33 @@ class CaseRetentionError(ValueError):
 
 
 def validate_output(
-    stage: str, raw: str, previous_cases=(), expected_case_ids=None, material=None, analysis=None
-):
+    stage: str,
+    raw: str,
+    previous_cases=(),
+    expected_case_ids=None,
+    material=None,
+    analysis=None,
+    *,
+    point_revision: PointRevision | None = None,
+) -> str:
+    """Validate and serialize a model response for the current stage."""
     parsed = strict_json(
         strip_json_fence(raw),
         duplicate_message="duplicate object key",
         constant_message="non-standard JSON value",
     )
     if stage == "traceable_case_names":
+        if isinstance(parsed, dict):
+            # Historical candidates use the shared validator without generation-time defaults.
+            if isinstance(parsed.get("coverageGaps"), list):
+                parsed["coverageGaps"] = []
+            if point_revision is None and isinstance(parsed.get("testPoints"), list):
+                for point in parsed["testPoints"]:
+                    if isinstance(point, dict):
+                        point.pop("confirmedCriteria", None)
         validate_traceable_test_points(parsed, material, analysis)
+        if point_revision is not None:
+            validate_point_confirmations(parsed, point_revision)
         return json.dumps(parsed, ensure_ascii=False)
     model = CONTRACTS[stage].model_validate(parsed)
     if stage == "requirement_analysis" and material is not None:
@@ -98,6 +121,10 @@ def validate_output(
 def issues_for(exc):
     if isinstance(exc, CaseRetentionError):
         return [{"path": "$.cases", "code": "case_retention", "expected": str(exc), "actual": ""}]
+    if isinstance(exc, UnconfirmedCriterionError):
+        return [
+            {"path": exc.path, "code": "unconfirmed_criterion", "expected": str(exc), "actual": ""}
+        ]
     if isinstance(exc, ValidationError):
         # Input values are model output. The repair prompt already quotes the raw answer,
         # so issues carry the location and the rule only.
@@ -125,7 +152,10 @@ def _failure_message(stage, module, attempt, errors) -> str:
         return f"{name} 模型输出被截断，请调整输出限制或缩小生成范围后重试"
     if first["code"] == "case_retention":
         return f"{name} 修订未通过校验。{first['expected']}"
-    detail = "；".join(f"{item['path']}（{item['code']}）" for item in errors[:5])
+    if first["code"] == "unconfirmed_criterion":
+        detail = f"{first['path']} {first['expected']}"
+    else:
+        detail = "；".join(f"{item['path']}（{item['code']}）" for item in errors[:5])
     more = f"，共 {len(errors)} 处" if len(errors) > 5 else ""
     return f"{name} 输出校验失败（共 {attempt + 1} 次调用）：{detail}{more}"
 
@@ -141,15 +171,17 @@ async def generate_validated(
     expected_case_ids=None,
     material=None,
     analysis=None,
+    point_revision: PointRevision | None = None,
     initial_response: str | None = None,
     post_validate: Callable[[dict], None] | None = None,
 ):
     """Return canonical JSON, or raise without publishing any invalid artifact."""
-    schema_data = (
-        traceable_validator().schema
-        if stage == "traceable_case_names"
-        else CONTRACTS[stage].model_json_schema(by_alias=True)
-    )
+    if stage == "traceable_case_names":
+        schema_data = traceable_validator().schema
+        if point_revision is None:
+            inputs += "\n\n常规生成及其自动审查修订中，每条测试点均省略 confirmedCriteria。"
+    else:
+        schema_data = CONTRACTS[stage].model_json_schema(by_alias=True)
     schema = json.dumps(schema_data, ensure_ascii=False)
     original = inputs + "\n\n【输出 JSON Schema】\n" + schema
     prompt = original
@@ -215,6 +247,7 @@ async def generate_validated(
                     expected_case_ids=expected_case_ids,
                     material=material,
                     analysis=analysis,
+                    point_revision=point_revision,
                 )
                 if post_validate is not None:
                     post_validate(json.loads(normalized))

@@ -23,6 +23,7 @@ from testing_agent_ai_worker.tasks.functional_case_generate.detailed_batches imp
 )
 
 from .module_execution import prepare_module_workspace
+from .point_revision import PointRevision
 from .traceable_review import generate_traceable_points
 from .validation import generate_validated, validate_output
 
@@ -161,6 +162,7 @@ async def run_functional_skill_step(
     expected_case_ids: list[str] | None = None,
     is_revision: bool = False,
     media: list[str] | None = None,
+    point_revision: PointRevision | None = None,
     from_config: Callable[..., Any] | None = None,
 ) -> str:
     """执行单步 skill。"""
@@ -188,6 +190,7 @@ async def run_functional_skill_step(
             return await generate_traceable_points(
                 generation_input=message,
                 parallel_draft=not is_revision,
+                point_revision=point_revision,
                 skill_name=skill_name,
                 material=material,
                 scope=scope,

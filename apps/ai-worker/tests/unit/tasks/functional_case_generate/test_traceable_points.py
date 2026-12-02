@@ -14,6 +14,14 @@ class TraceablePointTest(unittest.TestCase):
         from tests.unit.tasks.functional_case_generate.fixtures import traceable_modules
 
         artifact = traceable_modules("登录", "配置")
+        artifact["coverageGaps"] = [
+            {
+                "id": "G1",
+                "description": "旧候选的并发策略待确认",
+                "blockedCoverage": "并发提交结果",
+                **{k: v for k, v in artifact["testPoints"][0].items() if k.endswith("Ids")},
+            }
+        ]
         batches = _build_model_batches(json.dumps(artifact))
         self.assertEqual([batch["model_name"] for batch in batches], ["登录", "配置"])
         for batch, point in zip(batches, artifact["testPoints"], strict=True):
@@ -92,51 +100,53 @@ if __name__ == "__main__":
 
 
 class TraceableReviewTest(unittest.IsolatedAsyncioTestCase):
-    async def test_independent_review_checks_three_phases_before_passing(self):
+    async def test_generation_keeps_known_points_without_reopening_an_excluded_detail(self):
         import tempfile
         from pathlib import Path
 
         from testing_agent_ai_worker.tasks.functional_case_generate.traceable_review import (
             generate_traceable_points,
         )
+        from tests.unit.tasks.functional_case_generate.fixtures import analysis, traceable_modules
 
-        refs = {
-            "materialBlockIds": ["B1"],
-            "testObjectIds": [],
-            "impactAreaIds": [],
-            "riskIds": [],
-            "materialQuestionIds": [],
-            "scopeQuestionIds": [],
-        }
-        value = {
-            "schemaVersion": "1.0",
-            "artifactType": "traceable_test_points",
-            "reviewStatus": "self_review_only",
-            "testPoints": [
-                {
-                    "id": "P1",
-                    "module": "配置",
-                    "dimension": "功能场景",
-                    "name": "【配置】验证保存配置",
-                    "basis": "direct",
-                    **refs,
-                }
+        draft = traceable_modules("设备扫描")
+        draft["testPoints"][0]["name"] = "【设备扫描】验证扫描失败后提示检查网络"
+        draft["coverageGaps"] = [
+            {
+                "id": "G1",
+                "description": "请确认扫描失败提示的错误码",
+                "blockedCoverage": "逐个核对错误码与提示的映射",
+                "materialBlockIds": ["B1"],
+                "testObjectIds": [],
+                "impactAreaIds": [],
+                "riskIds": [],
+                "materialQuestionIds": [],
+                "scopeQuestionIds": [],
+            }
+        ]
+        material = {
+            "materialBlocks": [
+                {"id": "B1", "content": {"text": "扫描失败提示检查网络。本期不关注具体错误码。"}}
             ],
-            "coverageGaps": [],
+            "questions": [],
         }
-        material = {"materialBlocks": [{"id": "B1"}], "questions": []}
-        scope = {"testObjects": [], "impactAreas": [], "risks": [], "openQuestions": []}
+        scope = analysis()
+        scope["testObjects"] = [{"id": "O1", "description": "具体错误码不在本期验收范围"}]
         phases = []
 
-        async def generate(_prompt, phase):
+        async def generate(prompt, phase):
             phases.append(phase)
-            return json.dumps(value if phase == "generate" else {"issues": []})
+            if phase != "generate":
+                self.assertIn("具体错误码不在本期验收范围", prompt)
+                self.assertIn(json.dumps(draft["testPoints"], ensure_ascii=False), prompt)
+                self.assertNotIn("逐个核对错误码与提示的映射", prompt)
+            return json.dumps(draft if phase == "generate" else {"issues": []})
 
         with tempfile.TemporaryDirectory() as tmp:
-            ref = Path(tmp) / "skills/mtx-generate-traceable-test-points/references"
+            ref = Path(tmp) / "skills/test/references"
             ref.mkdir(parents=True)
-            (ref / "design-audit.md").write_text("审查")
-            (ref / "independent-review.md").write_text("审查协议")
+            for name in ("design-audit.md", "independent-review.md"):
+                (ref / name).write_text("review rules")
             result = json.loads(
                 await generate_traceable_points(
                     generation_input="input",
@@ -144,13 +154,74 @@ class TraceableReviewTest(unittest.IsolatedAsyncioTestCase):
                     scope=scope,
                     workspace=tmp,
                     generate=generate,
-                    skill_name="mtx-generate-traceable-test-points",
+                    skill_name="test",
                 )
             )
+
+        self.assertEqual(result["testPoints"], draft["testPoints"])
+        self.assertEqual(result["coverageGaps"], [])
         self.assertEqual(result["reviewStatus"], "independent_reviewed")
-        self.assertTrue(any("basis" in phase for phase in phases))
-        self.assertTrue(any("coverage" in phase for phase in phases))
-        self.assertTrue(any("gaps" in phase for phase in phases))
+        self.assertEqual(set(phases), {"generate", "audit-0-basis-0", "audit-0-coverage-1"})
+
+    async def test_revision_preserves_and_checks_confirmed_criteria(self):
+        import tempfile
+        from pathlib import Path
+
+        from testing_agent_ai_worker.tasks.functional_case_generate.traceable_review import (
+            generate_traceable_points,
+        )
+        from tests.unit.tasks.functional_case_generate.fixtures import (
+            analysis,
+            material,
+            traceable_modules,
+        )
+
+        value = traceable_modules("配置")
+        condition = "配置名称允许一个空格"
+        expected = "保存后保留空格"
+        revised_criteria = {"condition": condition, "expectedResult": expected}
+        answers = iter(["保存后删除空格", expected])
+        generation_prompts = []
+
+        async def generate(prompt, phase):
+            if phase == "generate":
+                generation_prompts.append(prompt)
+                value["testPoints"][0]["confirmedCriteria"] = {
+                    "condition": condition,
+                    "expectedResult": next(answers),
+                }
+                return json.dumps(value, ensure_ascii=False)
+            self.assertIn(f'"instruction": "{condition}"', prompt)
+            self.assertIn(
+                f'"previousCriteria": {{"P1": {{"expectedResult": "{expected}"}}}}', prompt
+            )
+            return '{"issues":[]}'
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ref = Path(tmp) / "skills/test/references"
+            ref.mkdir(parents=True)
+            for name in ("design-audit.md", "independent-review.md"):
+                (ref / name).write_text("review rules")
+            result = await generate_traceable_points(
+                generation_input="input",
+                material=material(),
+                scope=analysis(),
+                workspace=tmp,
+                generate=generate,
+                skill_name="test",
+                point_revision={
+                    "instruction": condition,
+                    "previousCriteria": {"P1": {"expectedResult": expected}},
+                },
+            )
+        self.assertEqual(len(generation_prompts), 2)
+        self.assertIn("$.testPoints[0].confirmedCriteria.expectedResult", generation_prompts[1])
+        self.assertIn("unconfirmed_criterion", generation_prompts[1])
+        self.assertEqual(json.loads(result)["reviewStatus"], "independent_reviewed")
+        self.assertEqual(
+            _build_model_batches(result)[0]["payload"]["testPoints"][0]["confirmedCriteria"],
+            revised_criteria,
+        )
 
     async def test_review_calls_use_independent_agent_contexts(self):
         import asyncio
@@ -365,12 +436,11 @@ class TraceableReviewTest(unittest.IsolatedAsyncioTestCase):
         material = {"materialBlocks": [{"id": "B1"}], "questions": []}
         scope = {"testObjects": [], "impactAreas": [], "risks": [], "openQuestions": []}
         with self.assertRaises(OutputValidationError):
-            _validate_review(
-                {"issues": [issue]}, "basis", [{"id": "P1"}], {"coverageGaps": []}, material, scope
-            )
+            _validate_review({"issues": [issue]}, "basis", [{"id": "P1"}], material, scope)
         issue["targetId"] = "P1"
         issue["materialBlockIds"] = ["missing"]
         with self.assertRaises(OutputValidationError):
-            _validate_review(
-                {"issues": [issue]}, "basis", [{"id": "P1"}], {"coverageGaps": []}, material, scope
-            )
+            _validate_review({"issues": [issue]}, "basis", [{"id": "P1"}], material, scope)
+        issue.update(kind="missing", targetType="missing", targetId=None, materialBlockIds=[])
+        with self.assertRaisesRegex(OutputValidationError, "遗漏测试点缺少材料依据"):
+            _validate_review({"issues": [issue]}, "coverage", [], material, scope)

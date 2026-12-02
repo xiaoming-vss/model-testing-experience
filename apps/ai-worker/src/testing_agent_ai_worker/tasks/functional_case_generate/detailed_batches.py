@@ -146,9 +146,11 @@ def _build_model_batches(
             module = target["module"]
             targets.setdefault(module, []).append(target)
             points = groups.setdefault(module, [])
-            primary = target["pointRefs"][0]
-            if primary["stage"] == "case_names":
-                points.append(by_id[primary["pointId"]])
+            for index, ref in enumerate(target["pointRefs"]):
+                if ref["stage"] == "case_names":
+                    point = by_id[ref["pointId"]]
+                    if index == 0 or "confirmedCriteria" in point:
+                        points.append(point)
     if plan is None and not groups:
         groups["空测试点分组"] = []
     batches = []

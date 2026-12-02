@@ -12,6 +12,7 @@ from testing_agent_ai_worker.traceable_test_points import validate_traceable_tes
 
 from .module_execution import ModuleProgress
 from .point_drafts import PointDraftGroup, draft_groups, generate_point_drafts
+from .point_revision import PointRevision
 from .review_scope import revision_scope
 from .validation import OutputValidationError, context, generate_validated
 
@@ -24,17 +25,14 @@ def _validate_review(
     review: dict[str, Any],
     phase: str,
     points: list[dict],
-    candidate: dict,
     material: dict,
     scope: dict,
 ) -> None:
     allowed = {
         "basis": {"testPoint"},
         "coverage": {"testPoint", "missing"},
-        "gaps": {"coverageGap", "missing"},
     }[phase]
     point_ids = {point["id"] for point in points}
-    gap_ids = {gap["id"] for gap in candidate["coverageGaps"]}
     refs = {
         "materialBlockIds": {row["id"] for row in material["materialBlocks"]},
         "materialQuestionIds": {row["id"] for row in material["questions"]},
@@ -50,7 +48,9 @@ def _validate_review(
         if target_type == "missing":
             if target is not None or issue["kind"] != "missing":
                 raise OutputValidationError("独立审查的遗漏目标无效")
-        elif target not in (point_ids if target_type == "testPoint" else gap_ids):
+            if not issue["materialBlockIds"]:
+                raise OutputValidationError("独立审查的遗漏测试点缺少材料依据")
+        elif target not in point_ids:
             raise OutputValidationError("独立审查引用了不存在的目标")
         if not any(issue[key] for key in refs):
             raise OutputValidationError("独立审查缺少材料或范围分析引用")
@@ -69,9 +69,10 @@ async def generate_traceable_points(
     skill_name: str,
     autonomous_review: bool = False,
     parallel_draft: bool = False,
+    point_revision: PointRevision | None = None,
 ) -> str:
     """Generate bounded groups and retain global review before publishing a candidate."""
-    groups = draft_groups(scope) if parallel_draft else []
+    groups = draft_groups(scope) if parallel_draft and point_revision is None else []
     progress = (
         ModuleProgress([group.label for group in groups], context.get(), stage="case_names")
         if groups
@@ -86,6 +87,7 @@ async def generate_traceable_points(
             generate=generate,
             skill_name=skill_name,
             autonomous_review=autonomous_review,
+            point_revision=point_revision,
             groups=groups,
             progress=progress,
         )
@@ -115,6 +117,7 @@ async def _generate_reviewed_points(
     generate: Callable[[str, str], Awaitable[Any]],
     skill_name: str,
     autonomous_review: bool = False,
+    point_revision: PointRevision | None,
     groups: list[PointDraftGroup],
     progress: ModuleProgress | None,
 ) -> str:
@@ -125,7 +128,14 @@ async def _generate_reviewed_points(
     delegation_rules = (
         (ref_dir / "subagent.md").read_text(encoding="utf-8") if autonomous_review else ""
     )
-    evidence = json.dumps({"material": material, "scope": scope}, ensure_ascii=False)
+    evidence = json.dumps(
+        {
+            "material": material,
+            "scope": scope,
+            **({"pointRevision": point_revision} if point_revision else {}),
+        },
+        ensure_ascii=False,
+    )
     history: list[dict] = []
     previous: dict[str, Any] | None = None
     issues: list[dict[str, Any]] = []
@@ -155,7 +165,8 @@ async def _generate_reviewed_points(
             )
 
     prompt = (
-        generation_input + "\n初稿的 reviewStatus 必须为 self_review_only；独立审查由平台执行。"
+        generation_input + "\n只输出本期有依据且可判定的测试点，coverageGaps 固定为 []。"
+        "reviewStatus 必须为 self_review_only。独立审查由平台执行。"
     )
     if groups and progress:
         raw = await generate_point_drafts(
@@ -172,6 +183,7 @@ async def _generate_reviewed_points(
             inputs=prompt,
             material=material,
             analysis=scope,
+            point_revision=point_revision,
             generate=lambda text: timed_generate(text, "generate"),
         )
     for round_no in range(MAX_CORRECTIONS + 1):
@@ -181,7 +193,7 @@ async def _generate_reviewed_points(
         validate_traceable_test_points(candidate, material, scope)
         points = candidate["testPoints"]
         basis_points = points
-        review_candidate = candidate
+        coverage_points = points
         revision_context = ""
         if previous is not None:
             selected = revision_scope(previous, candidate, issues)
@@ -195,19 +207,14 @@ async def _generate_reviewed_points(
                 candidate["reviewIssues"] = issues
                 return json.dumps(candidate, ensure_ascii=False)
             basis_points = selected["basis"]
-            review_candidate = {
-                **candidate,
-                "testPoints": selected["testPoints"],
-                "coverageGaps": selected["coverageGaps"],
-            }
+            coverage_points = selected["testPoints"]
             revision_context = (
                 "【平台限定的增量复核范围】\n"
                 "初稿已完成全量审查。本轮只核验未解决意见、变更及其影响，"
                 "不重新执行全量审查；技能中的全量审查要求仅适用于初稿。"
                 "before/after 包含修改前后及新增、删除条目；删除条目不能作为当前目标，"
                 "删除造成的遗漏使用 targetType=missing。待审数组不是全量候选，"
-                "不得把范围外条目未出现当成遗漏。核对变更是否导致重复、覆盖丢失或缺口变化。"
-                "basis 只核验本批依据；coverage/gaps 可参考相关条目，但只返回本类型的意见。\n"
+                "核对变更是否导致重复或丢失本期有依据的覆盖。\n"
                 + json.dumps(
                     {
                         "changes": selected["changes"],
@@ -219,13 +226,7 @@ async def _generate_reviewed_points(
             basis_points[i : i + BATCH_SIZE] for i in range(0, len(basis_points), BATCH_SIZE)
         ]
         tasks = [("basis", batch) for batch in batches]
-        tasks.extend(
-            [
-                ("coverage", review_candidate["testPoints"]),
-                ("gaps", review_candidate["coverageGaps"]),
-            ]
-        )
-        scheduled = [(i, phase, data) for i, (phase, data) in enumerate(tasks)]
+        tasks.append(("coverage", coverage_points))
         slots = asyncio.Semaphore(execution.review_concurrency if execution else 4)
 
         async def review_one(index: int, phase: str, entries: list[dict]) -> list[dict]:
@@ -245,17 +246,6 @@ async def _generate_reviewed_points(
                         else (
                             "本批只复核新增、修改或仍有未解决意见的测试点依据，不执行全量审查。"
                             if previous is not None
-                            else ""
-                        ),
-                        (
-                            "【相关交叉检查内容】\n"
-                            + json.dumps(
-                                review_candidate[
-                                    "coverageGaps" if phase == "coverage" else "testPoints"
-                                ],
-                                ensure_ascii=False,
-                            )
-                            if previous is not None and phase != "basis"
                             else ""
                         ),
                     ]
@@ -278,14 +268,7 @@ async def _generate_reviewed_points(
                     if limiter:
                         limiter.release()
                 review = json.loads(text)
-                _validate_review(
-                    review,
-                    phase,
-                    entries if phase != "gaps" else review_candidate["testPoints"],
-                    review_candidate,
-                    material,
-                    scope,
-                )
+                _validate_review(review, phase, entries, material, scope)
                 return review["issues"]
 
         if progress:
@@ -293,7 +276,7 @@ async def _generate_reviewed_points(
                 status="reviewing", reviewRound=round_no + 1, issueCount=len(issues)
             )
         review_tasks = [
-            asyncio.create_task(review_one(i, phase, data)) for i, phase, data in scheduled
+            asyncio.create_task(review_one(i, phase, data)) for i, (phase, data) in enumerate(tasks)
         ]
         try:
             results = await asyncio.gather(*review_tasks)
@@ -309,7 +292,7 @@ async def _generate_reviewed_points(
                 unique.setdefault(key, issue)
         issues = list(unique.values())
         LOGGER.info(
-            "traceable_review_round task_id=%s run_id=%s round=%d points=%d calls=%d issues=%d incremental=%s basis_points=%d coverage_points=%d gaps=%d",
+            "traceable_review_round task_id=%s run_id=%s round=%d points=%d calls=%d issues=%d incremental=%s basis_points=%d coverage_points=%d",
             execution.task_id if execution else "",
             execution.run_id if execution else "",
             round_no + 1,
@@ -318,8 +301,7 @@ async def _generate_reviewed_points(
             len(issues),
             previous is not None,
             len(basis_points),
-            len(review_candidate["testPoints"]),
-            len(review_candidate["coverageGaps"]),
+            len(coverage_points),
         )
         if not issues:
             candidate["reviewStatus"] = "independent_reviewed"
@@ -333,12 +315,12 @@ async def _generate_reviewed_points(
         previous = candidate
         correction = "\n\n".join(
             [
-                generation_input,
+                prompt,
                 "【当前候选】\n" + json.dumps(candidate, ensure_ascii=False),
                 "【尚未解决的审查意见】\n" + json.dumps(history, ensure_ascii=False),
-                "对照原材料逐项修正有依据的问题；保留未受影响的 ID，"
-                "未受影响的条目内容保持不变；未知的业务预期记录为覆盖缺口。"
-                "不得编造业务事实；输出完整修订 JSON，reviewStatus 为 self_review_only。",
+                "逐项对照批准的范围和业务依据修正测试点。"
+                "保留未受影响的条目内容和 ID。移除预期无依据的目标，保留同场景中可判定的部分。"
+                "输出完整修订 JSON。",
             ]
         )
         if progress:
@@ -348,6 +330,7 @@ async def _generate_reviewed_points(
             inputs=correction,
             material=material,
             analysis=scope,
+            point_revision=point_revision,
             generate=lambda text: timed_generate(text, f"correct-{round_no}"),
         )
     raise AssertionError("unreachable")

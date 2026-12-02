@@ -143,6 +143,11 @@ async def plan_case_generation(
             "module": point["module"],
             "title": point["name"],
             "ref": {"stage": "case_names", "pointId": point["id"]},
+            **(
+                {"confirmedCriteria": point["confirmedCriteria"]}
+                if "confirmedCriteria" in point
+                else {}
+            ),
         }
         for point in json.loads(strip_json_fence(case_names_json))["testPoints"]
     ]

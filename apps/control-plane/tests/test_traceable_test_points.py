@@ -77,10 +77,12 @@ async def test_stage_validates_frozen_material_and_analysis() -> None:
         "source": {"sourceContent": json.dumps(material)},
         "config": {"requirementAnalysis": scope},
     }
+    points = artifact()
+    points["testPoints"][0]["confirmedCriteria"] = {"condition": "名称含一个空格"}
     result, _ = await validate_generation_artifact(
-        SimpleNamespace(), "function", "case_names", json.dumps(artifact()), snapshot
+        SimpleNamespace(), "function", "case_names", json.dumps(points), snapshot
     )
-    assert json.loads(result)["testPoints"][0]["id"] == "P1"
+    assert json.loads(result) == points
     scope["testObjects"] = []
     with pytest.raises(AppError):
         await validate_generation_artifact(

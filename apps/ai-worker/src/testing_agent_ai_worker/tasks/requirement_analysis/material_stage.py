@@ -24,6 +24,7 @@ from testing_agent_ai_worker.tasks.requirement_analysis.validation import genera
 READABLE_INSTRUCTION = (
     "正式产物必须符合本阶段 JSON Schema，按本次产物交接说明返回。"
     "用户答复作为 user_confirmation 来源，仅用于明确覆盖的功能；"
+    "在对应功能说明中写入用户确认的业务规则和本期排除项，并引用答复。"
     "已解决问题删除，部分解决仅保留剩余问题；未涉及的材料及答复保持不变。"
     "修订图片仅作为本轮补充依据，不得推断图片未表达的行为。"
 )

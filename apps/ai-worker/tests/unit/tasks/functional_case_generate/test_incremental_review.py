@@ -73,7 +73,7 @@ class IncrementalReviewTest(unittest.IsolatedAsyncioTestCase):
         result, seen = await self.run_review(revise)
         self.assertEqual(result["reviewStatus"], "independent_reviewed")
         audits = {k: v for k, v in seen.items() if k.startswith("audit-1-")}
-        self.assertEqual(len(audits), 3)
+        self.assertEqual(len(audits), 2)
         for prompt in audits.values():
             self.assertNotIn("【模块20】验证登录", prompt)
         basis = next(v for k, v in audits.items() if "-basis-" in k)
@@ -156,48 +156,6 @@ class IncrementalReviewTest(unittest.IsolatedAsyncioTestCase):
         basis = next(v for k, v in seen.items() if k.startswith("audit-1-basis"))
         self.assertNotIn("【模块1】验证登录", basis)
 
-    async def test_added_gap_is_reviewed_and_can_remain_unresolved(self):
-        def revise(value):
-            point = value["testPoints"][0]
-            value["coverageGaps"] = [
-                {
-                    "id": "G1",
-                    "description": "边界待确认",
-                    "blockedCoverage": "边界用例",
-                    **{k: v for k, v in point.items() if k.endswith("Ids")},
-                }
-            ]
-            return value
-
-        def followup(prompt, phase):
-            if "-gaps-" not in phase:
-                return {"issues": []}
-            return {
-                "issues": [
-                    {
-                        "kind": "classification",
-                        "targetType": "coverageGap",
-                        "targetId": "G1",
-                        "issue": "缺口范围不准确",
-                        "suggestion": "明确范围",
-                        "materialBlockIds": ["B1"],
-                        "testObjectIds": [],
-                        "impactAreaIds": [],
-                        "riskIds": [],
-                        "materialQuestionIds": [],
-                        "scopeQuestionIds": [],
-                    }
-                ]
-            }
-
-        result, seen = await self.run_review(revise, followup=followup)
-        self.assertEqual(result["reviewStatus"], "independent_review_failed")
-        self.assertEqual(result["reviewIssues"][0]["targetId"], "G1")
-        gaps = next(v for k, v in seen.items() if k.startswith("audit-1-gaps"))
-        self.assertIn("边界待确认", gaps)
-        self.assertNotIn("【模块20】验证登录", gaps)
-        self.assertNotIn("需要核对 B1 的边界", seen["correct-1"])
-
     async def test_reordering_points_does_not_restart_review(self):
         def revise(value):
             value["testPoints"].reverse()
@@ -207,7 +165,7 @@ class IncrementalReviewTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["reviewStatus"], "independent_review_failed")
         self.assertFalse(any(key.startswith("audit-1-") for key in seen))
 
-    async def test_changed_gap_without_references_is_still_reviewed(self):
+    async def test_gap_only_correction_does_not_restart_review(self):
         def revise(value):
             value["coverageGaps"] = [
                 {
@@ -220,7 +178,7 @@ class IncrementalReviewTest(unittest.IsolatedAsyncioTestCase):
             return value
 
         result, seen = await self.run_review(revise)
-        self.assertEqual(result["reviewStatus"], "independent_reviewed")
-        gaps = next(v for k, v in seen.items() if k.startswith("audit-1-gaps"))
-        entries = json.loads(gaps.split("【待审内容】\n")[1].split("\n\n")[0])
-        self.assertEqual([entry["id"] for entry in entries], ["G1"])
+        self.assertEqual(result["coverageGaps"], [])
+        self.assertEqual(result["reviewStatus"], "independent_review_failed")
+        self.assertEqual(result["reviewIssues"][0]["targetId"], "P1")
+        self.assertFalse(any(key.startswith("audit-1-") for key in seen))

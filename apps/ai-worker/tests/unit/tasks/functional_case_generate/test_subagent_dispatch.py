@@ -39,7 +39,7 @@ class RecordingAgent:
 
 
 class SubagentDispatchTest(unittest.IsolatedAsyncioTestCase):
-    async def test_autonomous_review_receives_all_points_and_all_three_checks(self):
+    async def test_autonomous_review_receives_all_points_and_both_checks(self):
         import tempfile
         from pathlib import Path
 
@@ -76,7 +76,6 @@ class SubagentDispatchTest(unittest.IsolatedAsyncioTestCase):
                 "audit-0-basis-1",
                 "audit-0-basis-2",
                 "audit-0-coverage-3",
-                "audit-0-gaps-4",
             },
         )
         self.assertNotIn('"id": "P21"', seen["audit-0-basis-0"])

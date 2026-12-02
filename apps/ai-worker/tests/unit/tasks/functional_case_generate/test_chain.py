@@ -71,13 +71,13 @@ class FunctionalChainPromptTests(unittest.TestCase):
                 )
             )
         self.assertEqual(result.detailed_cases_output, '{"cases": []}')
-        self.assertEqual(len(bot.calls), 6)
+        self.assertEqual(len(bot.calls), 5)
         analysis_message, case_names_message = bot.calls[0]["message"], bot.calls[1]["message"]
         self.assertIn(FUNCTIONAL_ANALYSIS_JSON_ONLY_INSTRUCTION, analysis_message)
         self.assertIn("请先加载本地 skill：mtx-generate-traceable-test-points", case_names_message)
         self.assertIn(FUNCTIONAL_CASE_NAMES_JSON_ONLY_INSTRUCTION, case_names_message)
         self.assertIn("test_scope_impact_risk", case_names_message)
-        self.assertEqual(sum("本次审查类型" in call["message"] for call in bot.calls), 3)
+        self.assertEqual(sum("本次审查类型" in call["message"] for call in bot.calls), 2)
         detailed_message = bot.calls[-1]["message"]
         self.assertIn(FUNCTIONAL_DETAILED_CASES_JSON_ONLY_INSTRUCTION, detailed_message)
         self.assertIn("【可追溯测试点 JSON】", detailed_message)

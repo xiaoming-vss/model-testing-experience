@@ -11,7 +11,6 @@ STRUCTURED_REQUIREMENT_INPUT_INSTRUCTION = (
     "上游若为 readable_requirement_material 0.2 JSON，请读取 functions 中各章节及待确认问题，"
     "通过 materialBlockIds 查找 materialBlocks 的来源及定位；区分已确认、未确认、冲突和示例，"
     "不得将示例、历史规则或未经确认的内容当成产品事实。"
-    "用户已回答的问题必须先回写相关业务内容，再从 questions/openQuestions 删除已解决问题；保留尚未答复的问题。"
     "同一规则经多个入口引用仍是一条规则，不重复生成测试点。"
 )
 
@@ -25,11 +24,14 @@ FUNCTIONAL_ANALYSIS_JSON_ONLY_INSTRUCTION = (
     "不得在对象前后输出空行、解释、标题、注释、Markdown 代码块或第二个 JSON 对象。"
 )
 FUNCTIONAL_CASE_NAMES_JSON_ONLY_INSTRUCTION = STRUCTURED_REQUIREMENT_INPUT_INSTRUCTION + (
+    "采用上游确认的业务判据和测试范围。"
+    "继续优化时将用户明确确认的条件或预期写入对应测试点的 confirmedCriteria。"
     "请直接返回符合测试点生成 Skill 要求的可追溯测试点 JSON，"
     "不要返回详细测试步骤、cases/testCases、meta/config 包装结构，"
     "不要返回 Markdown 代码块、解释文字或其他说明。"
 )
 FUNCTIONAL_DETAILED_CASES_JSON_ONLY_INSTRUCTION = STRUCTURED_REQUIREMENT_INPUT_INSTRUCTION + (
+    "使用对应测试点的 confirmedCriteria 确定该点经用户确认的条件或预期。"
     "关键依据不足时，先返回以 CLARIFICATION_REQUIRED: 开头的简短澄清问题，"
     "注明受影响测试点和阻塞的操作或判定，不虚构控件、选项、路径或预期，"
     "不以 cases:[] 隐藏受阻测试点；该响应用于失败提示，不是正式阶段产物。"

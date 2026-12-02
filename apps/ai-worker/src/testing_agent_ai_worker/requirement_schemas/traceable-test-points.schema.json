@@ -104,6 +104,19 @@
             "derived"
           ]
         },
+        "confirmedCriteria": {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "condition": {
+              "$ref": "#/$defs/text"
+            },
+            "expectedResult": {
+              "$ref": "#/$defs/text"
+            }
+          }
+        },
         "materialBlockIds": {
           "allOf": [
             {

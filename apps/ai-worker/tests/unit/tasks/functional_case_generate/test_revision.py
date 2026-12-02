@@ -136,13 +136,26 @@ class FunctionalRevisionTests(unittest.TestCase):
                     skill_runner=skill,
                     chain_runner=lambda **kwargs: self.fail("must not run full chain"),
                 )
-                result = executor.execute(
-                    self.task(stage), datetime.now().astimezone(), progress.append
-                )
+                task = self.task(stage)
+                if stage == "case_names":
+                    config = json.loads(task.config_json)
+                    config["caseNames"] = traceable_modules("login")
+                    config["caseNames"]["testPoints"][0]["confirmedCriteria"] = {
+                        "expectedResult": "展示首页"
+                    }
+                    task.config_json = json.dumps(config)
+                result = executor.execute(task, datetime.now().astimezone(), progress.append)
                 self.assertIsNone(result)
                 self.assertIn(expected, calls[0]["input_text"])
                 if stage == "case_names":
                     self.assertTrue(calls[0]["is_revision"])
+                    self.assertEqual(
+                        calls[0]["point_revision"],
+                        {
+                            "instruction": "add error boundaries",
+                            "previousCriteria": {"P1": {"expectedResult": "展示首页"}},
+                        },
+                    )
                 self.assertIn("readable_requirement_material", calls[0]["input_text"])
                 self.assertIn("add error boundaries", calls[0]["input_text"])
                 self.assertEqual(progress[0].stage_status, "waiting_review")

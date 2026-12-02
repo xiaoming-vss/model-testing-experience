@@ -114,7 +114,7 @@ class TestScopeAnalysisOutput(Contract):
 
 class TraceableReviewIssue(Contract):
     kind: Literal["unsupported", "missing", "granularity", "classification"]
-    targetType: Literal["testPoint", "coverageGap", "missing"]
+    targetType: Literal["testPoint", "missing"]
     targetId: str | None
     issue: Text
     suggestion: Text

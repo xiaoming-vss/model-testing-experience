@@ -80,7 +80,10 @@ class ParallelPointTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.sleep(0.01)
                 active -= 1
                 ids = [["O1"], ["O2"], ["O1", "O2"]][index]
-                return json.dumps(point_output(ids, f"【登录】验证规则{index}"))
+                value = point_output(ids, f"【登录】验证规则{index}")
+                if index == 1:
+                    value["testPoints"][0]["confirmedCriteria"] = {"expectedResult": "登录成功"}
+                return json.dumps(value)
             self.assertEqual(active, 0)
             return '{"issues":[]}'
 
@@ -93,6 +96,8 @@ class ParallelPointTests(unittest.IsolatedAsyncioTestCase):
         coverage = next(prompt for prompt, phase in calls if "-coverage-" in phase)
         for point in result["testPoints"]:
             self.assertIn(point["name"], coverage)
+            self.assertNotIn("confirmedCriteria", point)
+        self.assertNotIn("登录成功", coverage)
         states = [event["moduleGeneration"] for event in events if "moduleGeneration" in event]
         self.assertEqual(states[-1]["status"], "completed")
         self.assertEqual(states[-1]["stage"], "case_names")
@@ -164,28 +169,35 @@ class ParallelPointTests(unittest.IsolatedAsyncioTestCase):
             if phase.startswith("correct-"):
                 value = json.loads(prompt.split("【当前候选】\n")[1].split("\n\n")[0])
                 value["testPoints"][0]["name"] += "边界"
+                value["testPoints"][0]["confirmedCriteria"] = {"condition": "新增确认条件"}
                 return json.dumps(value)
             return '{"issues":[]}'
 
         result, events = await self.run_points(generate)
         self.assertEqual(len([p for p in phase_calls if p.startswith("draft-")]), 3)
+        self.assertEqual(phase_calls.count("correct-0"), 1)
         self.assertEqual([p["id"] for p in result["testPoints"]], [p["id"] for p in current])
+        self.assertNotIn("confirmedCriteria", result["testPoints"][0])
         self.assertTrue(
             any(e.get("moduleGeneration", {}).get("status") == "revising" for e in events)
         )
 
-    async def test_small_or_explicit_revision_uses_existing_single_generation(self):
+    async def test_small_scope_or_disabled_parallel_uses_single_generation(self):
         for scope, parallel in [(scope_with_objects(1), True), (scope_with_objects(), False)]:
             phases = []
+            value = point_output(["O1"])
+            value["testPoints"][0]["confirmedCriteria"] = None
 
             async def generate(_prompt, phase):
                 phases.append(phase)
-                return json.dumps(point_output(["O1"])) if phase == "generate" else '{"issues":[]}'
+                return json.dumps(value) if phase == "generate" else '{"issues":[]}'
 
             result, _ = await self.run_points(generate, scope=scope, parallel=parallel)
             self.assertEqual(result["reviewStatus"], "independent_reviewed")
             self.assertEqual(phases[0], "generate")
+            self.assertEqual(phases.count("generate"), 1)
             self.assertFalse(any(p.startswith("draft-") for p in phases))
+            self.assertNotIn("confirmedCriteria", result["testPoints"][0])
 
     def test_many_objects_are_bounded_and_exact_duplicates_only_are_merged(self):
         from testing_agent_ai_worker.tasks.functional_case_generate.point_drafts import (

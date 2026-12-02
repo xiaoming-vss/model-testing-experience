@@ -97,7 +97,6 @@ class PiChainRunnerTests(unittest.IsolatedAsyncioTestCase):
                 json.dumps(value),
                 json.dumps({"issues": []}),
                 json.dumps({"issues": []}),
-                json.dumps({"issues": []}),
                 json.dumps({"cases": [{**case("【登录】验证登录"), "case_id": "MODEL-99"}]}),
             ]
         )
@@ -119,13 +118,13 @@ class PiChainRunnerTests(unittest.IsolatedAsyncioTestCase):
         generated_cases = json.loads(result.detailed_cases_output)["cases"]
         self.assertEqual(UUID(generated_cases[0]["case_id"]).version, 4)
         sessions = [call["session_key"] for call in factory.bot.calls]
+        self.assertEqual(len(sessions), 5)
         self.assertEqual(sessions[:2], ["demo:functional", "demo:functional"])
-        self.assertEqual(len(set(sessions[2:5])), 3)
-        self.assertTrue(all(":audit-" in session for session in sessions[2:5]))
-        self.assertTrue(sessions[5].startswith("demo:functional:module:"))
-        self.assertNotEqual(sessions[5], sessions[0])
+        self.assertEqual(len(set(sessions[2:-1])), 2)
+        self.assertTrue(all(":audit-" in session for session in sessions[2:-1]))
+        self.assertTrue(sessions[-1].startswith("demo:functional:module:"))
         self.assertIn("mtx-generate-traceable-test-points", factory.bot.calls[1]["message"])
-        self.assertIn('"module": "登录"', factory.bot.calls[5]["message"])
+        self.assertIn('"module": "登录"', factory.bot.calls[-1]["message"])
 
     async def test_each_stage_invokes_only_its_own_skill(self):
         from testing_agent_ai_worker.models.task import Task, TaskPayload

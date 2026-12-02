@@ -2,7 +2,7 @@
 
 - 状态：现行
 - 负责人：platform maintainers
-- 最近复核：2026-11-28
+- 最近复核：2026-12-02
 - 复核周期：每季度
 - 适用范围：全仓库检查、测试、构建与部署校验命令
 - 变更/废弃：按[规范变更检查清单](agents/domain.md#规范变更检查清单)执行；影响跨项目契约时先记录 ADR 并通知消费方。
@@ -72,6 +72,7 @@ scripts/build_images.sh control-plane studio
 | 快速门禁（跳过真实 MySQL/存储） | `uv run --locked --extra dev pytest -q -m "not mysql and not live" -n auto --dist loadfile` | 实测约 2 分钟；分层规则见 `apps/control-plane/tests/conftest.py`；不能替代交付前的全量测试 |
 | 定向测试 | `uv run --locked --extra dev pytest tests/<相关测试文件>.py -q` | 按[控制面开发规则](control-plane/development-rules.md#验证与交付)选择入口 |
 | 候选处置回归 | `uv run --locked --extra dev pytest tests/test_generation_candidate_api.py tests/test_hard_deletion.py -q` | 覆盖拒绝，以及删除未拒绝和已拒绝的候选 |
+| 可追溯测试点契约 | `uv run --locked --extra dev pytest tests/test_traceable_test_points.py tests/test_generation_candidate_snapshot.py -q` | 校验产物、引用及完整用例的冻结输入 |
 | 元素库回归 | `uv run --locked --extra dev pytest tests/test_ui_element_library.py -q` | 校验项目权限、分组、定位模板与版本冲突 |
 | 默认技能自带测试 | `for skill in default-skills/*/; do [ -d "$skill/tests" ] || continue; (cd "$skill" && python3 -m unittest discover -s tests -t tests); done` | 在 `apps/control-plane/` 下执行；只运行带 `tests/` 的技能，每个技能独立进程，避免同名脚本模块冲突；根测试 `tests.test_default_skills` 覆盖同一入口 |
 | Ruff 检查 | `uv run --locked --extra dev ruff check <修改的源码及测试路径>` | — |
@@ -96,6 +97,7 @@ scripts/build_images.sh control-plane studio
 | 安装 Python 依赖 | `uv sync --locked --group dev` | 锁文件未变更 |
 | 安装 Pi 运行时 | `npm ci` | 使用 Pi 后端时需要固定版本 CLI |
 | 测试 | `uv run --locked --group dev python -m unittest discover -s tests -v` | 部分用例按环境跳过 |
+| 功能测试点生成和复核 | `uv run --locked --group dev python -m unittest discover -s tests/unit/tasks/functional_case_generate -t .` | 模拟模型调用 |
 | Ruff 检查 | `uv run --locked --group dev ruff check .` | — |
 | Ruff 格式检查 | `uv run --locked --group dev ruff format --check <修改的源码及测试路径>` | — |
 

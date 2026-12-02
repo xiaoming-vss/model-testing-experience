@@ -2,7 +2,7 @@
 
 - 状态：现行
 - 负责人：control-plane maintainers
-- 最近复核：2026-11-30
+- 最近复核：2026-12-02
 - 复核周期：每季度
 - 适用范围：`docs/control-plane/adr/`
 - 变更/废弃：按[规范变更检查清单](../agents/domain.md#规范变更检查清单)执行。
@@ -54,3 +54,5 @@
 - [0041 首阶段源码盘点优先，DOM 只做核验与补采](adr/0041-source-first-ui-surface-verification.md)
 - [0042 API 用例支持 multipart 文件上传](adr/0042-api-case-file-upload.md)
 - [0043 禅道只保留项目绑定，执行与需求按需选择](adr/0043-zentao-project-only-binding-with-on-demand-execution-story.md)
+- [0044 功能测试点保存已确认的判据](adr/0044-confirmed-function-test-point-criteria.md)
+- [0045 功能测试澄清由材料整理和范围分析负责](adr/0045-clarify-before-functional-test-points.md)

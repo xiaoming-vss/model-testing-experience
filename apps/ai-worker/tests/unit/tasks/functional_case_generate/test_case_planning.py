@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, patch
 
 from testing_agent_ai_worker.tasks.functional_case_generate.case_planning import (
     _materialize_plan,
+    plan_case_generation,
 )
 from testing_agent_ai_worker.tasks.functional_case_generate.detailed_batches import (
     _build_model_batches,
@@ -30,6 +31,32 @@ def finding(case_id, decision):
 
 
 class CasePlanningTests(unittest.IsolatedAsyncioTestCase):
+    async def test_planning_keeps_confirmed_criteria_from_each_source_point(self):
+        artifact = traceable_modules("导出", "导出")
+        criteria = {"expectedResult": "保留空白列"}
+        artifact["testPoints"][1]["confirmedCriteria"] = criteria
+        names = json.dumps(artifact, ensure_ascii=False)
+        bot = AsyncMock()
+        bot.__aenter__.return_value = bot
+        bot.run.return_value = json.dumps({"groups": [group(["P1", "P2"], "导出")]})
+        with patch(
+            "testing_agent_ai_worker.tasks.functional_case_generate.case_planning._history_inputs",
+            return_value=([], []),
+        ):
+            plan = await plan_case_generation(
+                case_names_json=names,
+                material="{}",
+                history={},
+                factory=lambda **_: bot,
+                config_path=None,
+                workspace=None,
+                session_key="s",
+            )
+        self.assertIn(json.dumps(criteria, ensure_ascii=False), bot.run.call_args.args[0])
+        points = _build_model_batches(names, plan)[0]["payload"]["testPoints"]
+        self.assertEqual([p["id"] for p in points], ["P1", "P2"])
+        self.assertEqual(points[1]["confirmedCriteria"], criteria)
+
     def test_planning_routes_only_new_scenarios_to_module_batches(self):
         points = {
             "P1": point("P1", "导出"),

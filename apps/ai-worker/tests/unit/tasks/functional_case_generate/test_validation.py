@@ -232,6 +232,27 @@ class RepairTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertNotIn("SECRET-TITLE", str(caught.exception))
 
+    async def test_unconfirmed_revision_criterion_reports_its_field_and_rule(self):
+        draft = traceable_points()
+        draft["testPoints"][0]["confirmedCriteria"] = {"expectedResult": "SECRET-CRITERION"}
+
+        async def generate(_):
+            return json.dumps(draft)
+
+        with self.assertRaises(OutputValidationError) as caught:
+            await generate_validated(
+                stage="traceable_case_names",
+                inputs="input",
+                generate=generate,
+                point_revision={"instruction": "打开登录页", "previousCriteria": {}},
+            )
+
+        message = str(caught.exception)
+        self.assertIn("共 3 次调用", message)
+        self.assertIn("$.testPoints[0].confirmedCriteria.expectedResult", message)
+        self.assertIn("确认判据须来自本轮用户原文", message)
+        self.assertNotIn("SECRET-CRITERION", message)
+
     async def test_batch_duplicate_repairs_later_batch_no_partial_publish(self):
         calls, progress = [], []
 
@@ -295,7 +316,7 @@ class RepairTests(unittest.IsolatedAsyncioTestCase):
                 on_requirement_analysis_result=outputs.append,
                 on_case_names_result=outputs.append,
             )
-        self.assertEqual(len(calls), 7)
+        self.assertEqual(len(calls), 6)
         self.assertEqual(len(outputs), 2)
         self.assertEqual(json.loads(outputs[0]), analysis())
         self.assertEqual(json.loads(outputs[1])["reviewStatus"], "independent_reviewed")
@@ -425,7 +446,7 @@ class CheckpointValidationTests(unittest.TestCase):
                     task, datetime.now().astimezone(), progress.append
                 )
                 self.assertIsNone(result)
-                self.assertEqual(len(calls), 5 if stage == "case_names" else 2)
+                self.assertEqual(len(calls), 4 if stage == "case_names" else 2)
                 self.assertIn("补充异常", calls[1])
                 self.assertEqual(progress[-1].stage_status, "waiting_review")
                 expected = dict(valid)

@@ -15,7 +15,6 @@ FIELDS = {
 TARGETS = {
     'basis': {'testPoint'},
     'coverage': {'testPoint', 'missing'},
-    'gaps': {'coverageGap', 'missing'},
 }
 
 
@@ -26,7 +25,6 @@ def validate_issues(issues, material, scope, candidate, phase=None, batch=None):
     if errors:
         return errors
     points = {point['id'] for point in candidate['testPoints']}
-    gaps = {gap['id'] for gap in candidate['coverageGaps']}
     if phase is not None and phase not in TARGETS:
         return ['审查阶段无效']
     if phase == 'basis':
@@ -43,12 +41,14 @@ def validate_issues(issues, material, scope, candidate, phase=None, batch=None):
     for index, issue in enumerate(issues, 1):
         label = f'审查问题 {index}'
         target_type, target = issue['targetType'], issue['targetId']
-        if phase is not None and target_type not in TARGETS[phase]:
+        if target_type not in TARGETS[phase or 'coverage']:
             errors.append(f'{label}: 目标类型与审查阶段不匹配')
-        if target_type == 'missing':
+        elif target_type == 'missing':
             if target is not None or issue['kind'] != 'missing':
                 errors.append(f'{label}: 遗漏目标须为 null 且 kind 为 missing')
-        elif target not in (points if target_type == 'testPoint' else gaps):
+            if not issue['materialBlockIds']:
+                errors.append(f'{label}: 遗漏测试点须有材料依据')
+        elif target not in points:
             errors.append(f'{label}: 目标不存在或不在本批')
         for field, allowed in valid_ids.items():
             unknown = set(issue[field]) - allowed
