@@ -47,7 +47,7 @@ export type SuiteFormValues = {
 
 /** 一次禅道导入的目标：测试集、所属需求、要导入的用例（留空表示该测试集全部用例）。 */
 export type ZentaoImportTarget = {
-  suiteId: string
+  suiteId: string; suiteName: string
   requirementId?: string
   caseIds: string[]
   suiteCaseCount: number
@@ -456,7 +456,7 @@ export function useCaseLibraryPage() {
   function openZentaoImport(caseIds: string[]) {
     if (!selectedSuite?.suiteId) return
     setZentaoImportTarget({
-      suiteId: selectedSuite.suiteId,
+      suiteId: selectedSuite.suiteId, suiteName: selectedSuite.name,
       requirementId: suiteRequirementId(selectedSuite),
       caseIds,
       suiteCaseCount: suiteCaseCount(selectedSuite),

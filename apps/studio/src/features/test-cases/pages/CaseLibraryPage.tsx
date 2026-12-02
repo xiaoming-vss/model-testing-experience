@@ -45,6 +45,7 @@ export function CaseLibraryPage() {
         key={`${activeProjectId}:${zentaoImportTarget.suiteId}`}
         projectId={activeProjectId}
         suiteId={zentaoImportTarget.suiteId}
+        suiteName={zentaoImportTarget.suiteName}
         caseIds={zentaoImportTarget.caseIds}
         count={zentaoImportTarget.caseIds.length || zentaoImportTarget.suiteCaseCount}
         onClose={() => setZentaoImportTarget(null)}

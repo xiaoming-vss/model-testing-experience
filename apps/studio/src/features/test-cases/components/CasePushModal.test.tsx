@@ -59,6 +59,21 @@ it('请求失败后重试复用原编号和内容', async () => {
   expect(push.mock.calls[1][1]).toEqual(push.mock.calls[0][1])
 })
 
+it('推送未全部完成时可在结果页用原请求查询', async () => {
+  vi.spyOn(functionTestingApi, 'previewFunctionCasePush').mockResolvedValue({ canConfirmNotApplied: access.role === 'owner', items: [{ ...row, candidates: [] }] })
+  const push = vi.spyOn(functionTestingApi, 'importFunctionTestCasesToZentao').mockResolvedValue({ status: 'partial', importedCaseCount: 0, items: [{ caseId: 'case', status: 'failed', errorMessage: '连接中断' }] })
+  mount()
+  await selectTarget()
+  await userEvent.click(screen.getByRole('button', { name: '预览并核对' }))
+  await screen.findByText('登录成功')
+  await userEvent.click(screen.getByRole('button', { name: '确认推送' }))
+  const retry = await screen.findByRole('button', { name: '用原请求查询／重试' })
+  expect(retry).toBeEnabled()
+  await userEvent.click(retry)
+  await waitFor(() => expect(push).toHaveBeenCalledTimes(2))
+  expect(push.mock.calls[1][1]).toEqual(push.mock.calls[0][1])
+})
+
 it('重新打开时读取未决记录，阻止推送并提供核对入口', async () => {
   vi.spyOn(functionTestingApi, 'previewFunctionCasePush').mockResolvedValue({ canConfirmNotApplied: access.role === 'owner', items: [{ ...row, operation: { caseId: 'case', operationId: 'operation', status: 'uncertain' } }] })
   const reconcile = vi.spyOn(functionTestingApi, 'reconcileFunctionCasePush').mockResolvedValue({ status: 'success', remoteCaseId: 41 })
