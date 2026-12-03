@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { App } from 'antd'
 import { useState } from 'react'
 import { listItems } from '@/shared/api/request'
+import { message } from '@/shared/utils/feedback'
 import { DEFAULT_PAGE_SIZE } from '@/shared/utils/pagination'
 import { getErrorMessage } from '@/utils/format'
 import { elementLibraryApi } from '../api/elementLibrary.api'
@@ -22,7 +22,6 @@ export function useElementWorkspace(repositoryId: string) {
   const [selected, setSelected] = useState('')
   const [editor, setEditor] = useState<ElementDetail | 'new' | null>(null)
   const [groupModal, setGroupModal] = useState(false)
-  const { message } = App.useApp()
   const cache = useQueryClient()
   const root = ['uiElementLibrary', repositoryId]
   const groupsQuery = useQuery({ queryKey: [...root, 'groups'], queryFn: () => elementLibraryApi.getGroups(repositoryId) })

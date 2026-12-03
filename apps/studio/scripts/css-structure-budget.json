@@ -281,13 +281,13 @@
     },
     "src/shared/styles/github-dark-tokens.css": {
       "rules": 10,
-      "declarations": 194,
+      "declarations": 195,
       "selectors": 11,
       "layoutDeclarations": 0
     },
     "src/shared/styles/indigo-amber-light-tokens.css": {
       "rules": 6,
-      "declarations": 282,
+      "declarations": 283,
       "selectors": 6,
       "layoutDeclarations": 0
     },
@@ -323,7 +323,7 @@
     },
     "src/shared/styles/surface-tokens.css": {
       "rules": 37,
-      "declarations": 202,
+      "declarations": 203,
       "selectors": 40,
       "layoutDeclarations": 80
     },

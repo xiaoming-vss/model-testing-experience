@@ -18,7 +18,7 @@ import type { AdoptionCheck, CandidateAdoptBody, CandidateChainKind, CandidateRu
 import type { GenerationChainStage, UiGenerationRunInputs, UiGenerationSourceCheck } from '../api/generationChain.api'
 import { GenerationArtifactFrame } from './GenerationArtifactFrame'
 import { CandidateStageActions } from './CandidateStageActions'
-import { RevisionSidePanel } from './RevisionSidePanel'
+import { RevisionPanel } from './RevisionPanel'
 import { UiGenerationInputsModal } from './UiGenerationInputsModal'
 import { parseUiElementChecklist, surfaceMaterialCandidateId } from './uiStageVisual/uiElementChecklist'
 import { UiGenerationSourceTrace } from './UiGenerationSourceTrace'
@@ -466,6 +466,7 @@ export function CandidateStageWorkspace({ requirementId, projectId, kind, stage,
   const loading = operation.isPending
   // 画布内阅读时，候选内容与阶段操作分别挂到详情侧栏的内容区和底部操作区。
   const sidebarMode = Boolean(inspectorContainer && inspectorActionContainer)
+  const revisionHost = inspectorContainer ? inspectorContainer.closest<HTMLElement>('.gc-inspector') ?? inspectorContainer : null
   const selectedIsCurrent = selectedId === 'current'
   const selectedCandidateId = selectedIsCurrent ? current.data?.candidateId ?? '' : candidate?.candidateId ?? selectedId
   const selectedMode = selectedIsCurrent ? undefined : candidate ? candidateModeLabel(candidate) : undefined
@@ -598,6 +599,8 @@ export function CandidateStageWorkspace({ requirementId, projectId, kind, stage,
     <Button className="gc-candidate-primary" type="primary" block loading={loading} onClick={openImport}>预览并导入</Button>
   </section> : null
   const inspectorDock = candidateActions ?? (selectedIsCurrent ? importDock : null)
+  // 阅读态把优化面板放进右侧阶段栏；弹窗态仍放在正文下方。
+  const revisionProps = { projectId, value: revisionInstruction, onChange: setRevisionInstruction, loading, onSubmit: revise, onCancel: () => setRevisionOpen(false), ...(kind === 'ui' ? {} : { attachments: revisionAttachments.attachments, onAddAttachment: revisionAttachments.addAttachment, onRemoveAttachment: revisionAttachments.removeAttachment }) }
   return <><GenerationArtifactFrame hideHeader={sidebarMode} open={open} onCancel={close} title={`${stage.label} · 候选与当前内容`} className={`${chainStyles.scope} ${canvasStyles.scope} ${candidateStyles.scope} ${caseArtifactStyles.scope} ${uiStageStyles.scope} generation-chain-modal`} footer={null}>
     <div className={`flex min-h-0 flex-1 flex-col gap-3 overflow-auto ${edgeToEdgeRaw || edgeToEdgeRail || edgeToEdgeGraph ? 'p-0' : 'p-4'}`}>
       {stage.state === 'failed' ? <Alert showIcon type="error" title={stage.errorMessage || '阶段执行失败，Worker 未返回具体原因'} /> : null}
@@ -622,15 +625,13 @@ export function CandidateStageWorkspace({ requirementId, projectId, kind, stage,
                           : <ApiCandidateResultView content={content} />
                       : <UiStageVisual stage={stage.stage as UiGenerationStage} content={content} onShowRaw={() => setViewMode('raw')} />}</div>
           </div> : !detail.isPending && !current.isPending ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="此阶段还没有可查看的内容" /> : null}
-          {revisionOpen && candidate ? <RevisionSidePanel projectId={projectId} value={revisionInstruction} onChange={setRevisionInstruction} loading={loading}
-            {...(kind === 'ui' ? {} : { attachments: revisionAttachments.attachments, onAddAttachment: revisionAttachments.addAttachment, onRemoveAttachment: revisionAttachments.removeAttachment })}
-            onSubmit={revise} onCancel={() => setRevisionOpen(false)} /> : null}
+          {open && revisionOpen && candidate ? <RevisionPanel host={sidebarMode ? revisionHost : undefined} {...revisionProps} /> : null}
         </section>
     </div>
   </GenerationArtifactFrame>
-    {sidebarMode && open && inspectorContainer ? createPortal(currentTools, inspectorContainer) : null}
-    {sidebarMode && open && inspectorContainer && generationTools ? createPortal(generationTools, inspectorContainer) : null}
-    {sidebarMode && open && inspectorActionContainer && inspectorDock ? createPortal(inspectorDock, inspectorActionContainer) : null}
+    {sidebarMode && open && !revisionOpen && inspectorContainer ? createPortal(currentTools, inspectorContainer) : null}
+    {sidebarMode && open && !revisionOpen && inspectorContainer && generationTools ? createPortal(generationTools, inspectorContainer) : null}
+    {sidebarMode && open && !revisionOpen && inspectorActionContainer && inspectorDock ? createPortal(inspectorDock, inspectorActionContainer) : null}
     <CandidateImportModal
       open={importOpen}
       kind={kind}

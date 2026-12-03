@@ -15,9 +15,9 @@ import { parseQuestionRevisionDraft, revisionInstructionText, updateQuestionRevi
 const MAX_ATTACHMENTS = 6
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024
 const IMAGE_TYPES = ['image/png', 'image/jpeg']
-
 type Props = {
   footerContainer?: HTMLElement | null
+  rail?: boolean
   projectId?: string
   value: string
   onChange: (value: string) => void
@@ -30,7 +30,7 @@ type Props = {
   loading: boolean
 }
 
-export function RevisionSidePanel({ footerContainer, projectId, value, onChange, attachments, onAddAttachment, onRemoveAttachment, onSubmit, onCancel, loading }: Props) {
+export function RevisionSidePanel({ footerContainer, rail, projectId, value, onChange, attachments, onAddAttachment, onRemoveAttachment, onSubmit, onCancel, loading }: Props) {
   const [selectedId, setSelectedId] = useState<string>()
   const [uploading, setUploading] = useState(0)
   const [questionIndex, setQuestionIndex] = useState(0)
@@ -88,7 +88,7 @@ export function RevisionSidePanel({ footerContainer, projectId, value, onChange,
     }
   }
 
-  return <aside className="revision-side-panel flex min-h-0 min-w-[240px] flex-1 flex-col gap-3 overflow-auto rounded-xl border border-[var(--ai-border,var(--app-revision-border))] bg-[var(--ai-panel-soft,var(--app-revision-bg))] p-4" aria-label="继续优化" onPaste={event => {
+  return <aside className={`revision-side-panel flex min-h-0 min-w-[240px] flex-col gap-3 overflow-auto ${rail ? 'flex-auto px-4 py-3' : 'flex-1 rounded-xl border border-[var(--ai-border,var(--app-revision-border))] bg-[var(--ai-panel-soft,var(--app-revision-bg))] p-4'}`} aria-label="继续优化" onPaste={event => {
     if (!attachmentsEnabled) return
     const files = Array.from(event.clipboardData?.files ?? []).filter(file => file.type.startsWith('image/'))
     if (!files.length || loading || !projectId || imageAttachments.length + uploading >= MAX_ATTACHMENTS) return

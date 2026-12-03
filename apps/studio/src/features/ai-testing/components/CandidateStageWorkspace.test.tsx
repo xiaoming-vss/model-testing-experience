@@ -41,15 +41,19 @@ vi.mock('../api/generationCandidates.api', () => ({
 }))
 
 let workspaceInspector: HTMLDivElement
+let workspaceInspectorRoot: HTMLDivElement
 
 beforeEach(() => {
+  workspaceInspectorRoot = document.createElement('div')
+  workspaceInspectorRoot.className = 'gc-inspector'
   workspaceInspector = document.createElement('div')
-  document.body.append(workspaceInspector)
+  workspaceInspectorRoot.append(workspaceInspector)
+  document.body.append(workspaceInspectorRoot)
   vi.spyOn(api, 'getLlmConnections').mockResolvedValue({ items: [{ connectionId: 'llm', name: '本人模型', modelId: 'model', status: 'active' }], total: 1 } as never)
 })
 afterEach(() => {
   cleanup()
-  workspaceInspector.remove()
+  workspaceInspectorRoot.remove()
   document.querySelectorAll('[data-test-inspector]').forEach(element => element.remove())
   document.querySelectorAll('.ant-modal-root').forEach(element => element.remove())
   vi.clearAllMocks(); vi.restoreAllMocks(); vi.unstubAllGlobals()
@@ -417,6 +421,21 @@ it('submits revision of the selected candidate with its uploaded images', async 
   expect(generationCandidatesApi.revise).toHaveBeenCalledWith('req', 'requirement_analysis', 'extracting_text', 'candidate-b', expect.objectContaining({
     expectedCandidateToken: 'token-b', expectedAttemptId: 'attempt-b', connectionId: 'llm', instruction: '按截图补充', attachmentFileIds: ['image'],
   }))
+})
+
+it('opens revision in the right rail instead of below the reading body', async () => {
+  setup()
+  fireEvent.click(await screen.findByRole('button', { name: /候选 candidat/ }))
+  fireEvent.click(await screen.findByRole('button', { name: '继续优化' }))
+  const input = screen.getByRole('textbox', { name: '优化指令' })
+  const overlay = document.querySelector('.revision-rail-overlay')
+  expect(overlay).not.toBeNull()
+  expect(overlay).toHaveFocus()
+  expect(overlay?.contains(input)).toBe(true)
+  expect(input.closest('.gc-inspector')).toBe(workspaceInspectorRoot)
+  fireEvent.click(screen.getByRole('button', { name: '取消优化' }))
+  expect(document.querySelector('.revision-rail-overlay')).toBeNull()
+  expect(await screen.findByRole('button', { name: '继续优化' })).toBeInTheDocument()
 })
 
 it('retains answers to pending questions and submits only the readable instruction', async () => {

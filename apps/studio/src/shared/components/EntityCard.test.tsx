@@ -45,6 +45,15 @@ it('渲染标题、状态、主体、meta 与 footer 操作', () => {
   expect(screen.getByRole('button', { name: '运行' })).toBeInTheDocument()
 })
 
+it('把 meta 信息块排在主体内容之前', () => {
+  renderCard()
+
+  const meta = document.querySelector('.entity-card-meta')
+  const content = screen.getByText('主体内容')
+  expect(meta).not.toBeNull()
+  expect(meta!.compareDocumentPosition(content) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+})
+
 it('点卡片空白处进入，点内部操作不触发进入', async () => {
   const onOpen = renderCard()
   const user = userEvent.setup()

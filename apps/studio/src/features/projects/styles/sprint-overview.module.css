@@ -90,7 +90,6 @@
 /* ===== 迭代看板 ===== */
 .root :global(.sprint-board-scroll) > :global(.ant-alert) { margin-bottom: 16px; }
 .root :global(.sprint-board-scroll) > :global(.ant-empty) { margin: 48px 16px; }
-.root :global(.sprint-board-status)::before { content: ""; width: 5px; height: 5px; flex: 0 0 auto; border-radius: 50%; background: currentColor; }
 .root :global(.sprint-board-actions) :global(.ant-btn) {
   --action-tone: var(--app-action-read);
   --button-current-text: var(--app-action-read);

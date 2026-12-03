@@ -278,6 +278,7 @@
   --srf-accent-soft: #e8f1ff;
   --srf-accent-border: #bdd4f5;
   --srf-hover: var(--srf-list-header-bg);
+  --srf-card-meta-bg: #f7f9fc;
   --srf-chip: var(--srf-list-header-bg);
   --srf-chip-text: #46566e;
   --srf-count-badge: #d8e2ee;

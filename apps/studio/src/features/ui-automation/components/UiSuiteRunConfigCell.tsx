@@ -18,7 +18,7 @@ function screenshotTone(policy?: UiScreenshotPolicy) {
   return 'tone-amber'
 }
 
-const badgeClass = 'ui-suite-list-badge inline-flex items-center gap-1 whitespace-nowrap rounded-[4px] border border-[var(--srf-tone-border,var(--srf-card-border))] bg-[var(--srf-tone-bg,var(--srf-chip))] px-2 py-0.5 text-[10px] font-medium leading-[16px] text-[var(--srf-tone-text,var(--srf-chip-text))]'
+const badgeClass = 'ui-suite-list-badge inline-flex items-center gap-1 whitespace-nowrap rounded-[4px] border border-[var(--srf-tone-border,var(--srf-card-border))] bg-[var(--srf-tone-bg,var(--srf-chip))] px-1.5 py-px text-[12px] font-medium leading-4 text-[var(--srf-tone-text,var(--srf-chip-text))]'
 
 export function UiSuiteRunConfigCell({ suite }: { suite: UiTestSuite }) {
   const headless = suite.headless === true
@@ -28,7 +28,7 @@ export function UiSuiteRunConfigCell({ suite }: { suite: UiTestSuite }) {
   const policy = formatUiScreenshotPolicy(suite.screenshotPolicy)
 
   return (
-    <div className="ui-suite-list-config-cell flex flex-nowrap items-center gap-1.5">
+    <div className="ui-suite-list-config-cell flex flex-wrap items-center gap-1.5">
       <span className={`${badgeClass} ${headless ? 'tone-slate' : 'tone-green'}`}>
         {headless ? <EyeInvisibleOutlined className="text-xs" /> : <EyeOutlined className="text-xs" />}
         {headless ? '无头' : '可视'}

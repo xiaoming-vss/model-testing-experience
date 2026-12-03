@@ -125,7 +125,7 @@ export function RequirementDetailPage() {
             documentPreview={<RequirementDocumentPreviewContent embedded {...documentProps} />} /> : <Spin />}
         </section>
         {/* 阶段侧栏独立成卡片，挂在画布大容器外侧。 */}
-        <div className="requirement-detail-side flex min-h-0 min-w-0 flex-col flex-[0_0_304px] max-narrow:flex-none" ref={setInspectorHost} />
+        <div className="requirement-detail-side flex min-h-0 min-w-0 flex-col flex-[0_0_304px] min-[1100px]:has-[.revision-rail-overlay]:flex-[0_0_360px] max-narrow:flex-none" ref={setInspectorHost} />
       </div>
       <RequirementDrawer title="编辑需求" open={editing} mode="edit" form={form} loading={save.isPending} error={save.error}
         projectId={canonicalProjectId} documentLoading={documentLoading} documentError={documentError}

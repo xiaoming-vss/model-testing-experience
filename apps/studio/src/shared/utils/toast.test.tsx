@@ -2,15 +2,15 @@ import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import styles from '@/shared/styles/notify.module.css'
-import { message } from './feedback'
 import { notify } from './toast'
 
-vi.mock('./feedback', () => ({
-  message: { open: vi.fn(), destroy: vi.fn() },
+const channel = vi.hoisted(() => ({ open: vi.fn(), destroy: vi.fn() }))
+vi.mock('./feedbackChannel', () => ({
+  getFeedbackMessage: () => ({ open: channel.open, destroy: channel.destroy }),
 }))
 
-const openMock = vi.mocked(message.open)
-const destroyMock = vi.mocked(message.destroy)
+const openMock = channel.open
+const destroyMock = channel.destroy
 
 afterEach(() => {
   cleanup()

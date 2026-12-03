@@ -152,6 +152,8 @@
   --srf-accent-soft: var(--gh-blue-soft);
   --srf-accent-border: var(--gh-blue-border);
   --srf-hover: var(--gh-subtle);
+  /* 4% 白叠在卡片表面上，保留信息块层次而不形成第二个表面。 */
+  --srf-card-meta-bg: rgba(240, 246, 252, 0.04);
   --srf-chip: var(--gh-subtle);
   --srf-chip-text: var(--gh-muted);
   --srf-count-badge: var(--gh-blue-soft);

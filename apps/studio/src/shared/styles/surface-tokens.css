@@ -30,6 +30,8 @@
   --srf-accent-soft: #eff6ff;
   --srf-accent-border: #bfdbfe;
   --srf-hover: #f8fafc;
+  /* 实体卡片 meta 信息块的浅底，比 --srf-hover 更轻，避免压过正文。 */
+  --srf-card-meta-bg: #f7f9fc;
   --srf-chip: #f1f5f9;
   --srf-chip-text: #475569;
   /* 选中计数徽标的底色，比 accent-soft 再实一点。 */

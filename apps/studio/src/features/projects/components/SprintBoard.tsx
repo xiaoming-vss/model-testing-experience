@@ -44,7 +44,8 @@ export function SprintBoard({ projectId, sprints, loading, refreshing, error, de
       return <EntityCard key={sprintId} className={`sprint-board-card sprint-board-card-${group.key} max-[680.01px]:[&_.entity-card-foot]:flex-wrap`}
         titleAs="h3" titleId={`sprint-title-${sprintId}`}
         title={<Link to={`/projects/${projectId}/sprints/${sprintId}`} title={sprint.name}>{sprint.name}</Link>}
-        status={<span className={`sprint-board-status sprint-board-status-${group.key} inline-flex flex-none items-center gap-[5px] whitespace-nowrap text-[10.5px] font-medium leading-[18px] ${group.key === 'running' ? 'text-[var(--app-action-read)]' : group.key === 'completed' ? 'text-[var(--app-result-success-text)]' : 'text-[var(--srf-text-muted)]'}`}>
+        status={<span className={`sprint-board-status sprint-board-status-${group.key} inline-flex flex-none items-center gap-[5px] whitespace-nowrap rounded-full border border-[var(--srf-tone-border,var(--srf-card-border))] bg-[var(--srf-tone-bg,var(--srf-chip))] px-2 py-0.5 text-[12px] font-medium leading-4 text-[var(--srf-tone-text,var(--srf-chip-text))] ${group.key === 'running' ? 'tone-blue' : group.key === 'completed' ? 'tone-green' : 'tone-slate'}`}>
+          <span className="h-[5px] w-[5px] flex-none rounded-full bg-current" aria-hidden="true" />
           {group.key === 'other' ? sprint.status || '未知状态' : group.label}
         </span>}
         meta={[
@@ -59,9 +60,9 @@ export function SprintBoard({ projectId, sprints, loading, refreshing, error, de
         </>}
         actionsClassName="sprint-board-actions flex flex-none items-center justify-end text-[var(--app-action-read)] max-[680.01px]:ml-auto"
         onOpen={() => { if (sprintId && projectId) navigate(`/projects/${projectId}/sprints/${sprintId}`) }}>
-        <div className="sprint-board-doc m-0 mb-2.5 flex min-w-0 items-start gap-2 text-[10.5px] leading-4 text-[var(--srf-text-secondary)]">
-          <span className="sprint-board-doc-icon inline-flex h-[22px] w-[22px] flex-none items-center justify-center rounded-[6px] bg-[var(--app-accent-surface)] text-[var(--app-action-read)] [&_svg]:h-[13px] [&_svg]:w-[13px]" aria-hidden="true"><AppIcon name="sprint" size={13} /></span>
-          <span className="sprint-board-doc-text line-clamp-2 max-h-8 min-w-0 overflow-hidden [overflow-wrap:anywhere]" title={sprint.description || '暂无迭代描述'}>{sprint.description || '暂无迭代描述'}</span>
+        <div className="sprint-board-doc m-0 mb-2.5 flex min-w-0 items-start gap-2 text-[12.5px] leading-[19px] text-[var(--srf-text-secondary)]">
+          <span className="sprint-board-doc-icon inline-flex h-6 w-6 flex-none items-center justify-center rounded-[6px] bg-[var(--app-accent-surface)] text-[var(--app-action-read)] [&_svg]:h-[14px] [&_svg]:w-[14px]" aria-hidden="true"><AppIcon name="sprint" size={14} /></span>
+          <span className="sprint-board-doc-text line-clamp-2 max-h-[38px] min-w-0 overflow-hidden [overflow-wrap:anywhere]" title={sprint.description || '暂无迭代描述'}>{sprint.description || '暂无迭代描述'}</span>
         </div>
       </EntityCard>
     })}</div> : null}

@@ -47,7 +47,7 @@ export const serviceCardActionsClass =
   'mt-auto flex min-h-7 items-center justify-end gap-1.5 pt-1 [&_.ant-btn]:h-7 [&_.ant-btn]:w-7 [&_.ant-btn]:min-w-7'
 
 export const entityCardGridClass =
-  'grid grid-cols-[repeat(auto-fill,minmax(min(100%,328px),1fr))] content-start gap-4'
+  'grid grid-cols-[repeat(auto-fill,minmax(min(100%,360px),1fr))] content-start gap-4'
 
 /** 列表/抽屉/选择弹窗共用的页脚表面；分页与文案排布由 pagination.css 维护。 */
 export const tableFooterClass =
@@ -72,7 +72,7 @@ export const actionsColumnTitleClass = 'tp-actions-col-title inline-block text-c
 export const tableScrollClass = 'overflow-auto bg-[var(--app-surface)]'
 
 export const entityCardDescClass =
-  'line-clamp-2 mb-3 min-h-9 overflow-hidden text-[11.5px] leading-[18px] text-[var(--srf-text-secondary)]'
+  'line-clamp-2 mb-3 min-h-[38px] overflow-hidden text-[12.5px] leading-[19px] text-[var(--srf-text-secondary)]'
 
 export const entityCardDescEmptyClass = 'text-[var(--srf-text-muted)] italic'
 
