@@ -120,7 +120,7 @@ export function RequirementDetailPage() {
                 documentFileName: requirement.documentFilename, documentDownloadUrl: requirement.documentDownloadUrl,
                 file: undefined }); setEditing(true)
             }} />
-          {sprint.data ? <RequirementDesignWorkspace key={requirementId} requirementId={requirementId} projectId={sprint.data.projectId ?? ''}
+          {sprint.data ? <RequirementDesignWorkspace key={requirementId} requirementId={requirementId} requirementName={requirement.name} projectId={sprint.data.projectId ?? ''}
             canWrite={access.can('write')} onReadingNodeChange={handleReadingNode} inspectorHost={inspectorHost}
             documentPreview={<RequirementDocumentPreviewContent embedded {...documentProps} />} /> : <Spin />}
         </section>

@@ -1,6 +1,9 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import JSZip from 'jszip'
 import type { ButtonHTMLAttributes, ReactNode } from 'react'
+import { saveBlob } from '@/shared/utils/download'
+import { notify } from '@/shared/utils/toast'
 import type { TraceableGap, TraceableIssue } from '../utils/traceablePointsModel'
 import type { TraceableSelection } from '../utils/traceablePointsGraph'
 
@@ -10,6 +13,10 @@ type MockActionProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   icon?: ReactNode
   loading?: boolean
 }
+
+const saveImage = vi.fn<() => Promise<void>>()
+vi.mock('@/shared/utils/download', () => ({ saveBlob: vi.fn() }))
+vi.mock('@/shared/utils/toast', () => ({ notify: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }))
 
 vi.mock('@/domain/projects/components/ProjectActionButton', async () => {
   const React = await import('react')
@@ -35,7 +42,7 @@ vi.mock('./TraceablePointsGraph', async () => {
   const { forwardRef, useImperativeHandle } = React
   return {
     TraceablePointsGraph: forwardRef(function MockTraceablePointsGraph(props: MockGraphProps, ref) {
-      useImperativeHandle(ref, () => ({ saveImage: async () => undefined, fitView: () => undefined }))
+      useImperativeHandle(ref, () => ({ saveImage, fitView: () => undefined }))
       return React.createElement('div', {
         'data-testid': 'traceable-graph',
         'data-mode': props.mode,
@@ -77,7 +84,39 @@ const materialContent = JSON.stringify({
   materialBlocks: [{ id: 'B1', sourceId: 'S1', kind: 'paragraph', locator: '第一段', content: { text: '已确认的业务要求' } }],
 })
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.resetAllMocks()
+})
+
+async function selectExport(name: string) {
+  fireEvent.click(screen.getByRole('button', { name: '导出' }))
+  fireEvent.click(await screen.findByRole('menuitem', { name }))
+}
+
+async function readXMindDownload(callIndex: number, expectedFilename: string) {
+  await waitFor(() => expect(saveBlob).toHaveBeenCalledTimes(callIndex + 1))
+  const [blob, filename] = vi.mocked(saveBlob).mock.calls[callIndex]
+  expect(filename).toBe(expectedFilename)
+  const bytes = await new Promise<ArrayBuffer>((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(reader.result as ArrayBuffer)
+    reader.onerror = () => reject(reader.error)
+    reader.readAsArrayBuffer(blob)
+  })
+  const zip = await JSZip.loadAsync(bytes, { checkCRC32: true })
+  expect(JSON.parse(await zip.file('manifest.json')!.async('string'))['file-entries']).toEqual({
+    'content.json': {}, 'metadata.json': {},
+  })
+  expect(JSON.parse(await zip.file('metadata.json')!.async('string')).dataStructureVersion).toBe('2')
+  return JSON.parse(await zip.file('content.json')!.async('string'))[0].rootTopic
+}
+
+type XMindTopic = { title: string; children?: { attached: XMindTopic[] } }
+
+function topicTree(topic: XMindTopic): unknown[] {
+  return [topic.title, ...(topic.children?.attached.map(topicTree) ?? [])]
+}
 
 describe('TraceablePointsView', () => {
   it('三页签共用图谱，左侧索引不展示测试点编号', () => {
@@ -89,7 +128,7 @@ describe('TraceablePointsView', () => {
     expect(screen.getByTestId('traceable-graph')).toHaveAttribute('data-mode', 'points')
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: '测试点图谱' })).not.toBeInTheDocument()
-    expect(within(canvas).getByRole('button', { name: '保存图片' })).toBeInTheDocument()
+    expect(within(canvas).getByRole('button', { name: '导出' })).toBeInTheDocument()
     expect(screen.getByText('覆盖索引')).toBeInTheDocument()
     expect(screen.getByText('配置')).toBeInTheDocument()
     expect(screen.getByText('功能场景')).toBeInTheDocument()
@@ -157,5 +196,58 @@ describe('TraceablePointsView', () => {
   it('无效产物显示空状态', () => {
     render(<TraceablePointsView content="{}" />)
     expect(screen.getByText('测试点格式无效，请重新生成')).toBeInTheDocument()
+  })
+
+  it('从导出菜单保存当前图谱 PNG', async () => {
+    saveImage.mockResolvedValue(undefined)
+    render(<TraceablePointsView content={content} />)
+    fireEvent.click(screen.getByRole('button', { name: '全部展开' }))
+    await selectExport('保存图片（.png）')
+    expect(saveImage).toHaveBeenCalledOnce()
+    await waitFor(() => expect(notify.success).toHaveBeenCalledWith('图片已保存'))
+    expect(saveBlob).not.toHaveBeenCalled()
+  })
+
+  it('索引折叠并聚焦模块时导出完整 XMind，切换版本后读取新树', async () => {
+    const requirementName = '设备发现 / 绑定'
+    const filename = '设备发现 绑定-测试点.xmind'
+    const longTitle = '验证绑定后完整保留设备序列号、中文名称、特殊符号与全部参数。'.repeat(5)
+    const artifact = JSON.parse(content)
+    artifact.testPoints.push(
+      { id: 'P3', module: '发现', dimension: '功能场景', name: '发现在线设备' },
+      { id: 'P4', module: '配置', dimension: '功能场景', name: longTitle },
+    )
+    const { rerender } = render(<TraceablePointsView content={JSON.stringify(artifact)} requirementName={requirementName} />)
+    fireEvent.click(screen.getByRole('button', { name: /配置/ }))
+    expect(screen.getByTestId('traceable-graph')).toHaveAttribute('data-expanded', '')
+    expect(screen.getByTestId('traceable-graph')).toHaveAttribute('data-selection', '{"kind":"module","id":"module-0"}')
+    await selectExport('XMind（.xmind）')
+    expect(topicTree(await readXMindDownload(0, filename))).toEqual([
+      requirementName,
+      ['配置', ['功能场景', ['【配置】验证保存'], [longTitle]], ['异常场景', ['【配置】验证取消']]],
+      ['发现', ['功能场景', ['发现在线设备']]],
+    ])
+    expect(saveImage).not.toHaveBeenCalled()
+
+    const candidate = { ...artifact, testPoints: [{ module: '绑定', dimension: '恢复', name: '候选版重新绑定' }] }
+    rerender(<TraceablePointsView content={JSON.stringify(candidate)} requirementName={requirementName} />)
+    await selectExport('XMind（.xmind）')
+    expect(topicTree(await readXMindDownload(1, filename))).toEqual([
+      requirementName, ['绑定', ['恢复', ['候选版重新绑定']]],
+    ])
+  })
+
+  it('没有测试点时提示原因，下载失败时提示重试', async () => {
+    const empty = JSON.stringify({ artifactType: 'traceable_test_points', testPoints: [] })
+    const { rerender } = render(<TraceablePointsView content={empty} />)
+    await selectExport('XMind（.xmind）')
+    expect(notify.warning).toHaveBeenCalledWith('当前版本没有测试点可导出')
+    expect(saveBlob).not.toHaveBeenCalled()
+
+    rerender(<TraceablePointsView content={content} />)
+    vi.mocked(saveBlob).mockImplementationOnce(() => { throw new Error('download failed') })
+    await selectExport('XMind（.xmind）')
+    await waitFor(() => expect(notify.error).toHaveBeenCalledWith('XMind 导出失败，请重试'))
+    expect(screen.getByRole('button', { name: '导出' })).toBeEnabled()
   })
 })
