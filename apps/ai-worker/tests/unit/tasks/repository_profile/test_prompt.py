@@ -75,18 +75,18 @@ class RepositoryProfilePromptTests(unittest.TestCase):
         self.assertIn("repo-1", context.text)
         self.assertIn("src/", context.text)
         self.assertIn("repo-2", context.text)
-        self.assertIn("不要为它们输出", context.text)
+        self.assertIn("# 无法读取的仓库", context.text)
 
-    def test_prompt_contains_exact_contract_and_read_only_rules(self) -> None:
+    def test_prompt_passes_frozen_context_and_repair_feedback_to_skill(self) -> None:
         context = build_profile_context(self.task, self.workspace)
-        prompt = build_profile_prompt(context, self.workspace)
+        prompt = build_profile_prompt(
+            context, self.workspace, previous_output="旧画像", errors=[{"path": "repositories"}]
+        )
         self.assertIn("请先加载本地 skill：mtx-repository-profile-analysis", prompt)
         self.assertIn(str(self.root), prompt)
-        self.assertIn("read/grep/find/ls", prompt)
-        self.assertIn("只输出一个 JSON 对象", prompt)
-        self.assertIn("responsibilitySummary", prompt)
-        self.assertIn("unknown", prompt)
-        self.assertIn("不得增加任何字段", prompt)
+        self.assertIn(context.text, prompt)
+        self.assertIn("旧画像", prompt)
+        self.assertIn('{"path": "repositories"}', prompt)
 
     def test_context_accepts_full_approved_material(self) -> None:
         fixture = (

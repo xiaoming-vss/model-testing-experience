@@ -40,7 +40,6 @@ class YamlBatchTests(unittest.TestCase):
                 generate_yaml_batches(
                     body=body,
                     generate=generate,
-                    instruction="",
                     user_instruction="",
                     diagnostic_dir=Path(root),
                     report=events.append,
@@ -62,8 +61,8 @@ class YamlBatchTests(unittest.TestCase):
         before = deepcopy(body)
         calls = []
 
-        def generate(prompt, index, rules):
-            inputs, _ = json.JSONDecoder().raw_decode(prompt)
+        def generate(prompt, index):
+            inputs, prompt_end = json.JSONDecoder().raw_decode(prompt)
             self.assertNotIn("outputPath", inputs)
             self.assertEqual(
                 json.loads(Path(inputs["reviewedDesignPath"]).read_text()), inputs["design"]
@@ -72,6 +71,17 @@ class YamlBatchTests(unittest.TestCase):
                 [c["caseId"] for c in inputs["functionalCases"]],
                 [c["caseId"] for c in inputs["design"]["cases"]],
             )
+            self.assertEqual(
+                inputs["batch"],
+                {
+                    "index": index,
+                    "total": 2,
+                    "caseIds": [case["caseId"] for case in inputs["design"]["cases"]],
+                    "expectedCaseNames": [case["name"] for case in inputs["design"]["cases"]],
+                },
+            )
+            if index in calls:
+                self.assertIn("【校验问题】", prompt[prompt_end:])
             calls.append(index)
             rows = self.candidate(inputs["design"]["cases"])
             if index == 2 and calls.count(2) == 1:
@@ -99,7 +109,7 @@ class YamlBatchTests(unittest.TestCase):
         for wrong_name in (True, False):
             calls = []
 
-            def generate(prompt, index, rules):
+            def generate(prompt, index):
                 inputs, _ = json.JSONDecoder().raw_decode(prompt)
                 calls.append(index)
                 rows = self.candidate(inputs["design"]["cases"])
@@ -119,7 +129,7 @@ class YamlBatchTests(unittest.TestCase):
             self.candidate(body["design"]["cases"]), allow_unicode=True
         )
 
-        def generate(prompt, index, rules):
+        def generate(prompt, index):
             inputs, _ = json.JSONDecoder().raw_decode(prompt)
             current = yaml.safe_load(inputs["currentArtifact"])
             self.assertEqual(
@@ -168,7 +178,7 @@ class YamlBatchTests(unittest.TestCase):
             step["dataBindings"] = {"operationValue": "{{data.env.url}}"}
         body["currentArtifact"] = yaml.safe_dump(rows, allow_unicode=True)
 
-        def generate(prompt, index, rules):
+        def generate(prompt, index):
             inputs, _ = json.JSONDecoder().raw_decode(prompt)
             current = yaml.safe_load(inputs["currentArtifact"])
             for row in current:
@@ -185,7 +195,7 @@ class YamlBatchTests(unittest.TestCase):
     def test_expanded_output_is_repaired_before_merge(self):
         calls = []
 
-        def generate(prompt, index, rules):
+        def generate(prompt, index):
             inputs, _ = json.JSONDecoder().raw_decode(prompt)
             calls.append(index)
             rows = self.candidate(inputs["design"]["cases"])

@@ -74,7 +74,9 @@ class IncrementalReviewTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["reviewStatus"], "independent_reviewed")
         audits = {k: v for k, v in seen.items() if k.startswith("audit-1-")}
         self.assertEqual(len(audits), 2)
+        self.assertIn("本次审查模式：full", seen["audit-0-basis-0"])
         for prompt in audits.values():
+            self.assertIn("本次审查模式：incremental", prompt)
             self.assertNotIn("【模块20】验证登录", prompt)
         basis = next(v for k, v in audits.items() if "-basis-" in k)
         self.assertIn("【模块0】验证登录边界", basis)
@@ -96,8 +98,11 @@ class IncrementalReviewTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["reviewStatus"], "independent_reviewed")
         self.assertFalse(any(key.startswith("audit-1-basis") for key in seen))
         coverage = next(v for k, v in seen.items() if k.startswith("audit-1-coverage"))
-        self.assertIn('"id": "P1"', coverage)
-        self.assertIn("删除", coverage)
+        change_json = coverage.split("【平台限定的增量复核范围】\n", 1)[1]
+        change, _ = json.JSONDecoder().raw_decode(change_json)
+        changed_points = change["changes"]["testPoints"]
+        self.assertEqual([point["id"] for point in changed_points["before"]], ["P1"])
+        self.assertEqual(changed_points["after"], [])
         self.assertNotIn("【模块20】验证登录", coverage)
 
     async def test_new_points_addressing_missing_issue_receive_basis_review(self):

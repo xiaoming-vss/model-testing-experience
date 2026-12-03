@@ -125,15 +125,6 @@ async def generate_point_drafts(
                         },
                         ensure_ascii=False,
                     )
-                    + (
-                        "\n先读取 references/parallel-generation.md（位于本次测试点技能目录）。"
-                        "完整材料和范围分析均为冻结输入，仅在分派范围内生成，不再自主委派。"
-                        "testObjectIds 全部属于同一对象组的条目由该组负责；跨不同对象组或无对象引用的条目由公共组负责。"
-                        "依据事实保留真实关联，不通过删除或伪造引用绕过归属。"
-                        "本组输出仍为完整 traceable_test_points JSON 外壳，只有本组条目，reviewStatus=self_review_only。"
-                        "跨组及公共目标由公共组生成。"
-                        "保留上游来源 ID。平台合并后统一分配测试点 ID。"
-                    )
                 )
                 output = await generate_validated(
                     stage="traceable_case_names",

@@ -42,9 +42,12 @@ python <skill目录>/scripts/validate.py <输出文件>
 
 脚本校验 JSON 语法、重复键、Schema、ID 唯一、严重度证据、状态一致性和覆盖度引用。校验失败时修正后再次校验，不能把未通过校验的结果声称为正式产物。Schema 和脚本检查不能证明业务语义、原文引用或图片识读正确，仍需人工判断。
 
+收到 Worker 的校验问题时，用原材料和上一版报告修复问题，保留有依据且未受影响的结论、证据和 ID，按本次交接方式重新提交完整报告。
+
 ## 报告原则
 
 - 只输出一份 `issues` 登记表；不要另写“缺口与歧义”“跨源冲突”“TOP 3 风险”等多份重叠清单。
+- 本阶段只交付需求评审报告。测试点、用例和执行结论由后续任务处理。
 - 每个 issue 的 `question` 就是待确认问题；不要增加顶层 `questions` 数组。
 - 严重度使用 `blocker` / `major` / `minor`，不给 0–100 分、RPN 或红绿灯。
 - `blocked` 至少一个 blocker；`needs_clarification` 没有 blocker 且至少一个 major；`passed` 没有 blocker/major，允许 minor。

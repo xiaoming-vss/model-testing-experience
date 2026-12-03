@@ -30,4 +30,6 @@ description: 基于已审核的接口配置提取 JSON 设计 API 接口用例�
 
 只返回一个可由 JSON.parse 直接解析的 JSON 对象，`schemaVersion` 固定为 `api_test_design/1.0`。不返回 YAML、Markdown 代码块、解释文字或第二个 JSON 对象。
 
+收到 Worker 的校验问题时，以本批 `batch.interfaceNames` 和提取基线修复上一版设计，保留未受影响的用例，返回本批完整设计 JSON。`interfaces` 的接口集合须与本批一致。
+
 平台会校验接口集合、method/path、id/title 唯一性、basis 引用、patch 可应用性、预期状态、断言上限和覆盖规则；校验失败时按错误修正，不编造提取产物中不存在的字段或约束。

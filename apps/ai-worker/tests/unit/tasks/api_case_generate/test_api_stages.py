@@ -81,7 +81,8 @@ def design_for(names: list[str]) -> dict:
 
 
 def prompt_payload(message: str) -> dict:
-    return json.loads(message[message.index("{") : message.rindex("}") + 1])
+    payload, _ = json.JSONDecoder().raw_decode(message[message.index("{") :])
+    return payload
 
 
 def yaml_for(payload: dict) -> str:
@@ -172,9 +173,35 @@ class _Factory:
 
 
 class ApiStageBatchTests(unittest.IsolatedAsyncioTestCase):
+    async def test_checkpoint_extraction_passes_input_and_validation_feedback_to_skill(
+        self,
+    ) -> None:
+        source = json.dumps({"interfaces": [{"path": "/api/read_alpha", "method": "GET"}]})
+        user_instruction = "优先保留查询参数"
+        factory = _Factory(
+            lambda message: json.dumps(extraction(NAMES[:1])) if "【校验问题】" in message else "{}"
+        )
+        result = await run_api_stage(
+            stage="interface_extract",
+            input_text=source,
+            session_key="run-1",
+            extra_instruction=user_instruction,
+            from_config=factory,
+        )
+
+        self.assertEqual(json.loads(result), extraction(NAMES[:1]))
+        first, retry = factory.bot.calls
+        skill_line, body, extra = first.split("\n\n", 2)
+        self.assertIn("mtx-extract-interface-test-config", skill_line)
+        self.assertEqual(body, source)
+        self.assertEqual(extra, user_instruction)
+        self.assertIn(source, retry)
+        self.assertIn("【校验问题】", retry)
+
     async def test_design_uses_five_interface_batches_and_restores_order(self) -> None:
         workspace = self.enterContext(tempfile.TemporaryDirectory())
         events: list[dict] = []
+        user_instruction = "保留业务术语"
 
         def respond(message: str) -> str:
             payload = prompt_payload(message)
@@ -191,6 +218,7 @@ class ApiStageBatchTests(unittest.IsolatedAsyncioTestCase):
             ),
             session_key="run-1",
             workspace=workspace,
+            extra_instruction=user_instruction,
             from_config=factory,
             on_validation_progress=events.append,
         )
@@ -198,6 +226,10 @@ class ApiStageBatchTests(unittest.IsolatedAsyncioTestCase):
         result = json.loads(output)
         self.assertEqual(list(result["interfaces"]), NAMES)
         self.assertEqual(len(factory.bot.calls), 2)
+        for message in factory.bot.calls:
+            skill_line, _, extra = message.split("\n\n", 2)
+            self.assertIn("api-case-designer", skill_line)
+            self.assertEqual(extra, user_instruction)
         self.assertTrue(
             any(
                 event.get("batchIndex") == 1
@@ -218,6 +250,7 @@ class ApiStageBatchTests(unittest.IsolatedAsyncioTestCase):
         events: list[dict] = []
         extraction_data = extraction(NAMES)
         design = design_for(NAMES)
+        extra_instruction = "沿用本次需求中的术语"
 
         factory = _Factory(lambda message: yaml_for(prompt_payload(message)))
         output = await run_api_stage(
@@ -231,6 +264,7 @@ class ApiStageBatchTests(unittest.IsolatedAsyncioTestCase):
             ),
             session_key="run-1",
             workspace=workspace,
+            extra_instruction=extra_instruction,
             from_config=factory,
             on_validation_progress=events.append,
         )
@@ -239,6 +273,24 @@ class ApiStageBatchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(parsed["cases"]), 12)
         self.assertEqual([case["orderNo"] for case in parsed["cases"]], list(range(1, 13)))
         self.assertEqual(len(factory.bot.calls), 2)
+        case_ids = [
+            case["id"] for interface in design["interfaces"].values() for case in interface["cases"]
+        ]
+        for index, message in enumerate(factory.bot.calls, 1):
+            with self.subTest(batch=index):
+                skill_prompt, body, instruction = message.split("\n\n", 2)
+                self.assertIn("mtx-generate-api-test-case", skill_prompt)
+                self.assertEqual(instruction, extra_instruction)
+                start = (index - 1) * 10
+                self.assertEqual(
+                    json.loads(body)["batch"],
+                    {
+                        "index": index,
+                        "total": 2,
+                        "caseIds": case_ids[start : start + 10],
+                        "startOrderNo": start + 1,
+                    },
+                )
         self.assertTrue(
             any(event.get("batchIndex") == 1 and event.get("batchCount") == 2 for event in events)
         )
@@ -311,6 +363,7 @@ class ApiStageBatchTests(unittest.IsolatedAsyncioTestCase):
                 return yaml.safe_dump({"cases": []}, allow_unicode=True)
             return yaml_for(payload)
 
+        factory = _Factory(respond)
         with self.assertRaisesRegex(ValueError, r"API 用例生成第 2/2 批（用例 11-12）失败"):
             await run_api_stage(
                 stage="generate",
@@ -323,8 +376,14 @@ class ApiStageBatchTests(unittest.IsolatedAsyncioTestCase):
                 ),
                 session_key="run-1",
                 workspace=workspace,
-                from_config=_Factory(respond),
+                from_config=factory,
             )
+        self.assertEqual(len(factory.bot.calls), 4)
+        second_batch = prompt_payload(factory.bot.calls[1])["batch"]
+        for message in factory.bot.calls[2:]:
+            self.assertEqual(prompt_payload(message)["batch"], second_batch)
+            self.assertIn("cases: []", message)
+            self.assertIn("【校验问题】", message)
 
 
 if __name__ == "__main__":

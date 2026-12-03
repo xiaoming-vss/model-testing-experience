@@ -25,6 +25,6 @@ description: 将接口库中选中的接口定义转换为 API 自动化测试�
 
 ## 输出与校验
 
-正常完成时只返回一个 JSON 对象，以 snake_case 接口名称为键，不附 Markdown、解释或代码块。使用 `json` 表示 JSON 请求体、`data` 表示表单请求体；只创建实际存在的 `headers`、`path_params`、`query`、`json`、`data`、`response` 分区。
+正常完成时只返回一个接口配置 JSON 对象，直接以 snake_case 接口名称为键，不附元数据包装、测试用例、Markdown 或解释。使用 `json` 表示 JSON 请求体、`data` 表示表单请求体；只创建实际存在的 `headers`、`path_params`、`query`、`json`、`data`、`response` 分区。
 
 每个接口必须包含以 `/` 开头的 `path` 和有效 HTTP `method`，`json` 与 `data` 不能同时出现。字段字符串格式为 `"字段名": "数据类型 (是否必传, 附加约束) # 字段描述"`，没有描述时省略注释。平台会校验非空映射、snake_case、路径、方法、字段分区与请求体互斥；校验失败时按错误修正，不编造接口或字段。

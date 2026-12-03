@@ -12,6 +12,7 @@ from pathlib import Path
 
 from testing_agent_ai_worker.agent.pi import _CHILDREN, Pi
 from testing_agent_ai_worker.config.models import PiConfig
+from testing_agent_ai_worker.core.errors import UserFacingError
 
 
 @unittest.skipUnless(os.environ.get("PI_RUNTIME_SMOKE") == "1", "Set PI_RUNTIME_SMOKE=1")
@@ -222,7 +223,7 @@ class PiSubagentSmoke(unittest.IsolatedAsyncioTestCase):
                         path.write_text(json.dumps(config))
                         bot = Pi.from_config(config_path=str(path), workspace=str(root / "work"))
                         if fail:
-                            with self.assertRaisesRegex(RuntimeError, "子任务"):
+                            with self.assertRaisesRegex(UserFacingError, "子任务"):
                                 await bot.run_with_subagents(
                                     "冻结材料 marker", session_key="run", delegation_kind=kind
                                 )

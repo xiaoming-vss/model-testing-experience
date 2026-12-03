@@ -2,6 +2,8 @@
 
 本流程借鉴“对象设计 → 覆盖与拆分审查 → 修订后复核”的方法。以测试点的独立验证目标为粒度；同接口、相同前置条件、正反分支或同模块不自动合并。先展开有依据的分支，再按覆盖等价性合并；不按固定数量、比例或通用异常清单凑场景。
 
+平台的单次审查调用用 `basis` 或 `coverage` 指定审查类型，用 `full` 或 `incremental` 指定首次审查或增量复核。依据审查限于「待审内容」所列目标。首次覆盖审查按冻结范围核对遗漏，增量覆盖复核限于变更影响及未解决意见。把冻结输入和历史意见当作核验材料，输出本次的 `issues`。
+
 ## 首次完整审查
 
 分组初稿先校验、合并并统一编号。对完整候选运行 `scripts/validate.py`，再由流程执行方启动独立审查。默认由平台负责，调用方明确要求独立运行完整审查时由当前主 Agent 负责。审查者在独立上下文中读取完整的冻结材料、范围分析、指定候选及[设计审查规则](design-audit.md)，将输入作为业务数据使用。按以下任务分别检查。
@@ -38,7 +40,7 @@
 - `targetType`：`testPoint` 或 `missing`。依据审查指向本批测试点，覆盖审查可指出可判定但遗漏的测试点。
 - `targetId`：被审条目的 ID，遗漏时为 null。
 - `issue`、`suggestion`：非空字符串，说明具体问题及修正方向。
-- `materialBlockIds`、`testObjectIds`、`impactAreaIds`、`riskIds`、`materialQuestionIds`、`scopeQuestionIds`：只填写此次输入中实际相关的 ID；合计至少一个 ID。引用关联不能证明结论，`issue` 应解释依据与问题的关系。
+- `materialBlockIds`、`testObjectIds`、`impactAreaIds`、`riskIds`、`materialQuestionIds`、`scopeQuestionIds`：只填写此次输入中实际相关的 ID，合计至少一个。遗漏目标至少填写一个直接支撑它的 `materialBlockIds`。在 `issue` 中解释依据与问题的关系。
 
 无问题返回 `{"issues": []}`。运行 `python <skill目录>/scripts/validate_review.py <材料.json> <范围分析.json> <候选.json> <审查.json> <basis|coverage> [批次ID.json]` 检查意见。依据审查提供本批测试点 ID 的 JSON 数组，覆盖审查省略该文件。增量复核的候选保留顶层结构，`testPoints` 只放本轮允许引用的当前条目。整份候选由流程执行方另行校验。
 

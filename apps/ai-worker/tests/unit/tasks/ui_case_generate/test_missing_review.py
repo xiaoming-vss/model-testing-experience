@@ -16,9 +16,12 @@ class MissingReviewTests(unittest.TestCase):
     def run_review(self, response, *, bad_candidate=False):
         fixtures = test_yaml_batches.YamlBatchTests()
         body = fixtures.body()
+        body["currentArtifact"] = yaml.safe_dump(fixtures.candidate(body["design"]["cases"]))
+        body["revisionInstruction"] = "核对已修改的登录字段"
         calls, reviews, reports = [], [], []
+        review_inputs = {}
 
-        def generate(prompt, batch, rules):
+        def generate(prompt, batch):
             data, _ = json.JSONDecoder().raw_decode(prompt)
             calls.append(batch)
             return (
@@ -27,7 +30,18 @@ class MissingReviewTests(unittest.TestCase):
                 else yaml.safe_dump(fixtures.candidate(data["design"]["cases"]))
             )
 
-        def review(prompt, batch, rules):
+        def review(prompt, batch):
+            data, prompt_end = json.JSONDecoder().raw_decode(prompt)
+            self.assertEqual(data["taskMode"], "review")
+            self.assertEqual(data["batch"]["index"], batch)
+            self.assertEqual(data["revisionInstruction"], body["revisionInstruction"])
+            self.assertNotIn("currentArtifact", data)
+            if batch in review_inputs:
+                self.assertEqual(data, review_inputs[batch])
+                self.assertIn("报告格式问题", prompt[prompt_end:])
+                self.assertIn(str(response), prompt[prompt_end:])
+            else:
+                review_inputs[batch] = data
             reviews.append(batch)
             self.assertTrue((Path(root) / "candidate.yaml").is_file())
             if isinstance(response, BaseException):
@@ -41,7 +55,6 @@ class MissingReviewTests(unittest.TestCase):
                     generate=generate,
                     review=review,
                     review_report=reports.append,
-                    instruction="",
                     user_instruction="",
                     diagnostic_dir=Path(root),
                     report=lambda _: None,
@@ -112,7 +125,7 @@ class MissingReviewTests(unittest.TestCase):
 
         canceled = []
 
-        async def slow(*args):
+        async def slow(prompt):
             try:
                 await asyncio.sleep(60)
             finally:

@@ -131,7 +131,7 @@ class BuildCodeContextTests(unittest.TestCase):
         context = build_code_context(_task(), self.workspace, max_diff_chars=10_000)
 
         self.assertIn("需求理解正文", context.text)
-        self.assertIn("read/grep/find/ls", context.text)
+        self.assertIn("改动文件全文未预置", context.text)
         self.assertIn("team/repo-one", context.text)
         self.assertIn("abc123", context.text)
         self.assertIn("def456", context.text)

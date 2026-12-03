@@ -10,10 +10,8 @@ from typing import Any
 
 from testing_agent_ai_worker.agent import create_agent
 from testing_agent_ai_worker.agent.prompt import (
-    API_DESIGNER_JSON_ONLY_INSTRUCTION,
-    API_EXTRACTOR_JSON_ONLY_INSTRUCTION,
+    API_EXTRACTOR_LEGACY_JSON_ONLY_INSTRUCTION,
     API_GENERATOR_LEGACY_YAML_ONLY_INSTRUCTION,
-    API_GENERATOR_YAML_ONLY_INSTRUCTION,
     append_stage_instruction,
     build_skill_message,
 )
@@ -46,29 +44,6 @@ from testing_agent_ai_worker.tasks.output_repair import generate_validated
 class ChainRunResult:
     extractor_output: str
     generator_output: str
-
-
-def _build_api_extractor_instruction(extra_instruction: str) -> str:
-    """为接口配置提取阶段追加专用 JSON-only 输出约束。"""
-
-    return append_stage_instruction(extra_instruction, API_EXTRACTOR_JSON_ONLY_INSTRUCTION)
-
-
-def _build_api_designer_instruction(extra_instruction: str) -> str:
-    """为接口用例设计阶段追加专用 JSON-only 输出约束。"""
-
-    return append_stage_instruction(extra_instruction, API_DESIGNER_JSON_ONLY_INSTRUCTION)
-
-
-def _build_api_generator_instruction(extra_instruction: str, *, design_driven: bool = True) -> str:
-    """为 API 用例 YAML 生成阶段追加专用 YAML-only 输出约束。"""
-
-    stage_instruction = (
-        API_GENERATOR_YAML_ONLY_INSTRUCTION
-        if design_driven
-        else API_GENERATOR_LEGACY_YAML_ONLY_INSTRUCTION
-    )
-    return append_stage_instruction(extra_instruction, stage_instruction)
 
 
 def _stage_payload(input_text: str) -> dict[str, Any]:
@@ -122,7 +97,9 @@ async def run_chain(
             inputs=build_skill_message(
                 skill_name=extractor_skill_name,
                 body_text=source_text,
-                extra_instruction=_build_api_extractor_instruction(extra_instruction),
+                extra_instruction=append_stage_instruction(
+                    extra_instruction, API_EXTRACTOR_LEGACY_JSON_ONLY_INSTRUCTION
+                ),
             ),
             generate=lambda prompt: bot.run(prompt, session_key=session_key),
             validate=validate_extraction,
@@ -138,8 +115,8 @@ async def run_chain(
             inputs=build_skill_message(
                 skill_name=generator_skill_name,
                 body_text=extractor_output,
-                extra_instruction=_build_api_generator_instruction(
-                    extra_instruction, design_driven=False
+                extra_instruction=append_stage_instruction(
+                    extra_instruction, API_GENERATOR_LEGACY_YAML_ONLY_INSTRUCTION
                 ),
             ),
             generate=lambda prompt: bot.run(prompt, session_key=session_key),
@@ -175,24 +152,22 @@ async def run_api_stage(
         if current_design is not None and not isinstance(current_design, dict):
             raise UserFacingError("currentDesign 必须是对象")
         revision_instruction = str(payload.get("revisionInstruction") or "").strip()
-        skill = API_DESIGN_SKILL
-        instruction = _build_api_designer_instruction(extra_instruction)
         factory = from_config or create_agent
         async with factory(config_path=config_path, workspace=workspace) as bot:
             design = await generate_design_batches(
                 extraction=extraction,
                 requirement=_requirement_payload(payload),
-                instruction=instruction,
-                user_instruction="",
                 current_design=current_design,
                 revision_instruction=revision_instruction,
                 diagnostic_dir=(
                     Path(workspace) / "diagnostics" / "api-design" if workspace else None
                 ),
                 report=on_validation_progress or (lambda event: None),
-                generate=lambda prompt, batch, rules: bot.run(
+                generate=lambda prompt, batch: bot.run(
                     build_skill_message(
-                        skill_name=skill, body_text=prompt, extra_instruction=rules
+                        skill_name=API_DESIGN_SKILL,
+                        body_text=prompt,
+                        extra_instruction=extra_instruction,
                     ),
                     session_key=f"{session_key}:api-design:{batch}",
                     **({"media": media} if media else {}),
@@ -205,25 +180,23 @@ async def run_api_stage(
         design = _design_payload(payload, extraction)
         revision_instruction = str(payload.get("revisionInstruction") or "").strip()
         current_yaml = str(payload.get("currentYaml") or "")
-        skill = API_GENERATE_SKILL
-        instruction = _build_api_generator_instruction(extra_instruction)
         factory = from_config or create_agent
         async with factory(config_path=config_path, workspace=workspace) as bot:
             return await generate_cases_batches(
                 extraction=extraction,
                 design=design,
                 requirement=_requirement_payload(payload),
-                instruction=instruction,
-                user_instruction="",
                 current_yaml=current_yaml,
                 revision_instruction=revision_instruction,
                 diagnostic_dir=(
                     Path(workspace) / "diagnostics" / "api-cases" if workspace else None
                 ),
                 report=on_validation_progress or (lambda event: None),
-                generate=lambda prompt, batch, rules: bot.run(
+                generate=lambda prompt, batch: bot.run(
                     build_skill_message(
-                        skill_name=skill, body_text=prompt, extra_instruction=rules
+                        skill_name=API_GENERATE_SKILL,
+                        body_text=prompt,
+                        extra_instruction=extra_instruction,
                     ),
                     session_key=f"{session_key}:api-generate:{batch}",
                     **({"media": media} if media else {}),
@@ -231,7 +204,6 @@ async def run_api_stage(
             )
     if stage == "interface_extract":
         skill = API_EXTRACT_SKILL
-        instruction = _build_api_extractor_instruction(extra_instruction)
         validate = validate_extraction
     else:
         raise UserFacingError("不支持的 API 生成阶段")
@@ -240,7 +212,7 @@ async def run_api_stage(
         return await generate_validated(
             stage=stage,
             inputs=build_skill_message(
-                skill_name=skill, body_text=input_text, extra_instruction=instruction
+                skill_name=skill, body_text=input_text, extra_instruction=extra_instruction
             ),
             generate=lambda prompt: bot.run(
                 prompt, session_key=session_key, **({"media": media} if media else {})

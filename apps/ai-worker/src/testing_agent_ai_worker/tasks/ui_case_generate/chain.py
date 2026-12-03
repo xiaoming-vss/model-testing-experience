@@ -52,7 +52,6 @@ def execute_stage(
     config_path: str,
     skill_runner: Callable,
     validate_yaml: Callable[[str], int],
-    yaml_instruction: str = "",
     source_metadata: dict[str, Any] | None = None,
 ) -> TaskResult | None:
     if not task.checkpoint_enabled:
@@ -97,8 +96,7 @@ def execute_stage(
         inputs += "\n用户生成指令：\n" + task.payload.extra_instruction.strip()
     instruction = (
         "只执行当前阶段 " + stage + "，完成后等待人工审核；不得自动调用其他阶段。"
-        "以functionalCases原文定义业务目标。第一步只捕获元素；第二步不以缺定位或缺数据排除用例；"
-        "第三步返回YAML，未知字段使用missingFields，保留已知值，不返回阻塞字符串。"
+        "以functionalCases原文定义业务目标。第一步只捕获元素；第二步不以缺定位或缺数据排除用例。"
     )
     file_instruction = (
         "请读取并修复输入 outputPath 指定文件，将本阶段完整 JSON 写回同一文件。"
@@ -114,10 +112,6 @@ def execute_stage(
 
     def validate(raw: str) -> None:
         nonlocal artifact
-        if stage == "ui_yaml":
-            validate_yaml(raw)
-            artifact = raw
-            return
         parsed = read_stage_json(raw, output_path)
         artifact = validate_surface(parsed, cases)
 
@@ -161,27 +155,24 @@ def execute_stage(
         artifact = asyncio.run(
             generate_yaml_batches(
                 body=body,
-                instruction=instruction + yaml_instruction,
                 user_instruction=task.payload.extra_instruction,
                 diagnostic_dir=workspace / "diagnostics" / stage,
                 report=report,
                 validate_yaml=validate_yaml,
                 review_report=semantic_review.update,
-                review=lambda prompt, batch, rules: skill_runner(
+                review=lambda prompt, batch: skill_runner(
                     input_text=prompt,
                     session_key=f"{task.session_key}:ui-yaml-review:{batch}:{uuid4().hex}",
                     skill_name=UI_SKILLS[stage],
                     config_path=config_path,
                     workspace=str(workspace),
-                    extra_instruction=rules,
                 ),
-                generate=lambda prompt, batch, rules: skill_runner(
+                generate=lambda prompt, batch: skill_runner(
                     input_text=prompt,
                     session_key=f"{task.session_key}:ui-yaml:{batch}:{uuid4().hex}",
                     skill_name=UI_SKILLS[stage],
                     config_path=config_path,
                     workspace=str(workspace),
-                    extra_instruction=rules,
                 ),
             )
         )

@@ -18,12 +18,6 @@ from testing_agent_ai_worker.tasks.requirement_analysis.output import (
 )
 from testing_agent_ai_worker.tasks.requirement_analysis.validation import generate_validated
 
-REVIEW_INSTRUCTION = (
-    "正式产物必须符合本阶段 JSON Schema，按本次产物交接说明返回。"
-    "只输出需求评审报告，不生成测试用例、测试点或执行结论；"
-    "blocker 必须填写 failureMode；不要编造接口、SLA、字段、状态或业务规则。"
-)
-
 
 def execute_review_stage(
     *,
@@ -103,7 +97,6 @@ def execute_review_stage(
             "skill_name": REQUIREMENT_REVIEW_SKILL,
             "config_path": config_path,
             "workspace": str(workspace),
-            "extra_instruction": REVIEW_INSTRUCTION,
         },
     )
     progress_callback(

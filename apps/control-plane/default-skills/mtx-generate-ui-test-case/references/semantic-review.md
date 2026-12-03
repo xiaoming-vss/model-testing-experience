@@ -25,6 +25,10 @@ Do not run the generation/export workflow or require a passing audit to return t
 - **Declared setup prerequisites:** distinguish a required precondition from evidence that it has already been provisioned. A supplied shared-login/session declaration is accepted context; do not demand duplicate login flows merely because each case opens a protected URL. Conversely, the original case saying “already logged in” alone does not supply a reusable session to an executor known to start fresh. If source-backed routing and the actual execution context establish a missing authentication setup, retain that specific prerequisite in the editable draft or implement supported login steps with genuine missing inputs. Empty metadata alone is not proof of the executor's session behavior; check the available execution evidence. Do not invent credentials or silently assume an authenticated session.
 - **Uncertain risk or preference:** absence of proof is not a proven mismatch. Do not reject based solely on a different preferred locator, a hypothetical concurrent data change contrary to the fixture assumptions, or another case's prerequisites. Retain an actionable finding only when this case's required scope is demonstrably not handled.
 
+Apply the [fillability checks](handoff.md#fillability-check-before-adding-each-marker) to each declared gap and check whether a removed marker left its target unimplemented. Verify the consuming field, retained known values and record identity. Use one marker per root cause within a step. The same value may be needed in separate steps. Reserve `fields: []` for an independent preparation condition with no executable field.
+
+For `runtime_value`, trace values created or changed by this test and baselines that must be observed during it from their producer to the consumer. A pre-existing record ID or stable list can be supplied as fixture data even when read later or absent from the written prerequisites. Apply the [fixture and locator guidance](handoff.md#avoid-over-rejecting-valid-test-gaps) when source evidence is incomplete.
+
 ## Live input values
 
 For initial/current input or textarea values, follow [live-values.md](live-values.md). Verify the capture time, an effective comparison where the target requires one, and the unchanged independent expected value; recording alone does not assert a property.
@@ -32,6 +36,8 @@ For initial/current input or textarea values, follow [live-values.md](live-value
 ## Interaction equivalence
 
 Assess the event hit target and effect, not only the last DOM node named by a selector. A source-backed single-button wrapper can receive a locator click whose pointer actually lands on its child button, including an intentional disabled-button attempt. An ancestor selector alone is not proof of a different action. Conversely, a wide container or wrapper with several controls may hit another target. Establish the concrete geometry, event forwarding or observed hit target before accepting or rejecting equivalence; retain genuine uncertainty as a locator evidence gap rather than inventing an outcome.
+
+Judge locator predicates together with the keyword. Use the [source-backed predicate examples](handoff.md#source-backed-predicate-assertions) for exact row counts, checked state and OR alternatives. Verify the actual DOM, table scope, paging and virtualization before accepting an expression. Visibility of row N only establishes a lower bound of N rows.
 
 ## Collection and pagination checks
 

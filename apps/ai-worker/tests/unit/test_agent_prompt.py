@@ -1,8 +1,6 @@
 import unittest
 
 from testing_agent_ai_worker.agent.prompt import (
-    FUNCTIONAL_ANALYSIS_JSON_ONLY_INSTRUCTION,
-    FUNCTIONAL_DETAILED_CASES_JSON_ONLY_INSTRUCTION,
     append_stage_instruction,
     build_skill_message,
 )
@@ -33,22 +31,6 @@ class PiPromptTests(unittest.TestCase):
                 ]
             ),
         )
-
-    def test_functional_analysis_instruction_requires_exactly_one_json_object(self) -> None:
-        self.assertIn("且只能是一个", FUNCTIONAL_ANALYSIS_JSON_ONLY_INSTRUCTION)
-        self.assertIn("JSON.parse", FUNCTIONAL_ANALYSIS_JSON_ONLY_INSTRUCTION)
-        self.assertIn("第二个 JSON 对象", FUNCTIONAL_ANALYSIS_JSON_ONLY_INSTRUCTION)
-
-    def test_analysis_requires_reviewed_material_for_new_answers(self) -> None:
-        self.assertIn("材料整理 JSON 为唯一事实依据", FUNCTIONAL_ANALYSIS_JSON_ONLY_INSTRUCTION)
-        self.assertIn(
-            "新增业务答复需先纳入材料整理并审核", FUNCTIONAL_ANALYSIS_JSON_ONLY_INSTRUCTION
-        )
-
-    def test_functional_detailed_cases_instruction_requires_single_cases_json_object(self) -> None:
-        self.assertIn("cases 数组", FUNCTIONAL_DETAILED_CASES_JSON_ONLY_INSTRUCTION)
-        self.assertIn("且只能是一个", FUNCTIONAL_DETAILED_CASES_JSON_ONLY_INSTRUCTION)
-        self.assertIn("第二个 JSON 对象", FUNCTIONAL_DETAILED_CASES_JSON_ONLY_INSTRUCTION)
 
 
 if __name__ == "__main__":

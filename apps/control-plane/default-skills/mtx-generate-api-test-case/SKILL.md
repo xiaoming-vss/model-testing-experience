@@ -30,6 +30,6 @@ description: 将已通过审核的 API 测试配置 JSON 转换为平台可导�
 
 ## 输出与校验
 
-正常完成时只返回 YAML 对象，顶层为 `cases:` 数组，不附解释、标题、代码块或前后文本。每个用例包含 `name`、`orderNo`、`method`、`urlTemplate`，并按需包含 `description`、`enabled`、`headers`、`query`、`bodyType`、`bodyJson`、`timeoutMs`、`continueOnFailure`、`extractRules`、`assertRules`；不得输出 `request`、`extract`、`validate` 等包装段。
+正常完成时只返回 YAML 对象，顶层只包含 `cases:` 数组，不附解释、标题、代码块或前后文本。每个用例包含 `name`、`orderNo`、`method`、`urlTemplate`，并按需包含 `description`、`enabled`、`headers`、`query`、`bodyType`、`bodyJson`、`timeoutMs`、`continueOnFailure`、`extractRules`、`assertRules`；不得输出 `request`、`extract`、`validate` 等包装段。
 
-`orderNo` 必须是整数；用例名称不得重复；只使用平台支持的方法和比较符。平台会校验 `cases` 结构、字段类型、排序、名称唯一、请求体、提取及断言规则；校验失败时按错误修正，不编造接口、字段或预期。
+`orderNo` 必须是整数；用例名称不得重复；只使用平台支持的方法和比较符。平台会校验 `cases` 结构、字段类型、排序、名称唯一、请求体、提取及断言规则；校验失败时按错误修正，不编造接口、字段或预期。设计驱动模式按[校验重试规则](prompts/api-case-self-review.md#设计驱动模式的校验重试)重新提交。

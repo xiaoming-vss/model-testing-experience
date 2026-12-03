@@ -84,13 +84,12 @@ def validate_module(
 async def generate_yaml_batches(
     *,
     body: dict[str, Any],
-    generate: Callable,
-    instruction: str,
+    generate: Callable[[str, int], Any],
     user_instruction: str,
     diagnostic_dir: Path,
     report: Callable,
     validate_yaml: Callable[[str], int],
-    review: Callable | None = None,
+    review: Callable[[str, int], Any] | None = None,
     review_report: Callable[[dict[str, Any]], None] | None = None,
 ) -> str:
     cases = body["functionalCases"]
@@ -159,25 +158,11 @@ async def generate_yaml_batches(
         raw = await generate_validated(
             stage="ui_yaml",
             inputs=prompt,
-            generate=lambda text: generate(
-                text,
-                index,
-                instruction
-                + "\n使用平台原格式：用例只有 name/enabled/orderNo/stepsJson，步骤按原字段规则填写。"
-                "未知内容仅在步骤内 missingFields 标记，不增加数据管理、引用或设计冲突元数据。"
-                "本地自检使用 reviewedDesignPath 的已审核原始设计，逐项核对保留目标，不改写设计来通过校验。"
-                "同一步同一根因只标记一项；数据缺口不能误标为控件不存在，也不重复追加准备提醒。"
-                "只生成当前模块。直接返回完整 YAML list，即使只有一条也使用列表。"
-                "返回前核对列表长度等于 batch.expectedCaseNames 长度，逐项校验 name 与 orderNo；不能只返回前半批或后半批。"
-                "严格按 batch.expectedCaseNames 的名称和顺序逐条输出；本批用例 orderNo 从1连续递增，"
-                "每条用例的 stepsJson.orderNo 也从1递增。保留第二阶段所有 included 操作和断言、"
-                "前置条件、对象身份及观察时序。定位或数据未知时保留步骤和 missingFields。"
-                "仅 coverage=excluded 的设计不输出。不要输出文件回执或 Markdown。",
-            ),
+            generate=lambda text: generate(text, index),
             validate=validate_candidate,
             diagnostic_dir=diagnostic_dir / f"batch-{index:03d}",
             report=progress,
-            repair_instruction="直接返回修复后的本模块完整 YAML list；保留有效步骤和已知值，未知字段使用 missingFields，不删除用例规避错误。先判断缺口能否补齐；不得将已有等待时间置空冒充业务期望，不得改用可见性掩盖值比较或本次执行的动态取值缺口。使用块式 YAML 并正确引用包含冒号或 XPath 的字符串。",
+            repair_instruction="按 Skill 的生成修订规则返回本模块产物。",
         )
         review_inputs.append((index, inputs, raw, keep))
         rows = parse_yaml(raw)
@@ -209,7 +194,7 @@ async def generate_yaml_batches(
             outcome = await check_missing_semantics(
                 raw=raw,
                 inputs=inputs,
-                generate=lambda prompt, rules: review(prompt, batch_index, rules),
+                generate=lambda prompt: review(prompt, batch_index),
                 diagnostic_dir=diagnostic_dir / f"batch-{batch_index:03d}" / "missing-review",
             )
             issues = []

@@ -7,6 +7,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
+from testing_agent_ai_worker.agent.base import AgentResult
 from testing_agent_ai_worker.core.errors import UserFacingError
 from testing_agent_ai_worker.tasks.api_case_generate.design_contract import (
     DESIGN_SCHEMA_VERSION,
@@ -59,13 +60,11 @@ async def generate_design_batches(
     *,
     extraction: dict[str, Any],
     requirement: dict[str, Any],
-    instruction: str,
-    user_instruction: str,
     current_design: dict[str, Any] | None,
     revision_instruction: str,
     diagnostic_dir: Path | None,
     report: Callable[[dict[str, Any]], None],
-    generate: Callable[[str, int, str], Awaitable[str] | str],
+    generate: Callable[[str, int], Awaitable[AgentResult]],
 ) -> dict[str, Any]:
     """按接口分批生成设计并合并；任一批失败则整体失败。"""
 
@@ -82,9 +81,6 @@ async def generate_design_batches(
             current_design=current_design,
             revision_instruction=revision_instruction,
         )
-        prompt = json.dumps(payload, ensure_ascii=False)
-        if user_instruction.strip():
-            prompt += "\n用户生成指令：\n" + user_instruction.strip()
         metadata = {
             "batchIndex": index,
             "batchCount": len(batches),
@@ -95,24 +91,16 @@ async def generate_design_batches(
         def progress(event: dict[str, Any], metadata: dict[str, Any] = metadata) -> None:
             report({**event, **metadata})
 
-        rules = (
-            instruction + "\n本次仅设计 batch.interfaceNames 指定接口；"
-            "返回本批完整设计 JSON，interfaces 不得多、不得少。"
-            "不输出 Markdown、解释或其他 JSON 对象。"
-        )
         progress({"stage": "api_design", "status": "generating"})
         try:
             raw = await generate_validated(
                 stage="api_design",
-                inputs=prompt,
-                generate=lambda text, index=index, rules=rules: generate(text, index, rules),
+                inputs=json.dumps(payload, ensure_ascii=False),
+                generate=lambda text, index=index: generate(text, index),
                 validate=lambda text, batch=batch: _validate_batch(text, extraction, batch),
                 diagnostic_dir=(diagnostic_dir / f"batch-{index:03d}" if diagnostic_dir else None),
                 report=progress,
-                repair_instruction=(
-                    "直接返回修复后的本批完整设计 JSON；不得增删本批接口，"
-                    "不得输出 Markdown 或说明文字。"
-                ),
+                repair_instruction="按 Skill 的本批校验重试规则交付设计。",
             )
         except ValueError as exc:
             raise UserFacingError(

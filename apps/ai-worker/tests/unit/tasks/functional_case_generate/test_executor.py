@@ -6,10 +6,6 @@ from pathlib import Path
 
 import testing_agent_ai_worker.tasks.functional_case_generate.executor as executor_module
 from testing_agent_ai_worker.agent.paths import resolve_task_workspace
-from testing_agent_ai_worker.agent.prompt import (
-    FUNCTIONAL_ANALYSIS_JSON_ONLY_INSTRUCTION,
-    FUNCTIONAL_CASE_NAMES_JSON_ONLY_INSTRUCTION,
-)
 from testing_agent_ai_worker.config.models import PiConfig
 from testing_agent_ai_worker.models.execution import TaskProgress, TaskStatus
 from testing_agent_ai_worker.models.task import LlmCredentials, Task, TaskPayload
@@ -405,8 +401,7 @@ class FunctionalCaseExecutorTests(unittest.TestCase):
         self.assertIsNone(result)
         self.assertEqual(captured["input_text"], task.payload.source_content)
         self.assertEqual(captured["skill_name"], "mtx-analyze-functional-requirements")
-        self.assertIn(task.payload.extra_instruction, captured["extra_instruction"])
-        self.assertIn(FUNCTIONAL_ANALYSIS_JSON_ONLY_INSTRUCTION, captured["extra_instruction"])
+        self.assertEqual(captured["extra_instruction"], task.payload.extra_instruction)
         self.assertEqual(captured["session_key"], "run-functional-1")
         self.assertEqual(
             Path(str(captured["config_path"])).parent,
@@ -510,8 +505,7 @@ class FunctionalCaseExecutorTests(unittest.TestCase):
 
         self.assertIsNone(result)
         self.assertEqual(captured["skill_name"], "mtx-generate-traceable-test-points")
-        self.assertIn(task.payload.extra_instruction, captured["extra_instruction"])
-        self.assertIn(FUNCTIONAL_CASE_NAMES_JSON_ONLY_INSTRUCTION, captured["extra_instruction"])
+        self.assertEqual(task.payload.extra_instruction, captured["extra_instruction"])
         self.assertIn(task.payload.source_content, captured["input_text"])
         self.assertIn(json.dumps(requirement_analysis, ensure_ascii=False), captured["input_text"])
         self.assertEqual(len(progress_events), 1)

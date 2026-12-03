@@ -181,7 +181,7 @@ async def plan_case_generation(
             inputs=build_skill_message(
                 skill_name=CASE_PLANNING_SKILL,
                 body_text=json.dumps(payload, ensure_ascii=False),
-                extra_instruction="按本次冻结输入匹配并返回生成规划 JSON。",
+                extra_instruction="",
             ),
             generate=lambda prompt: bot.run(prompt, session_key=f"{session_key}:case_planning"),
             post_validate=validate_plan,

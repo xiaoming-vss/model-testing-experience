@@ -4,11 +4,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from testing_agent_ai_worker.agent.prompt import (
-    FUNCTIONAL_ANALYSIS_JSON_ONLY_INSTRUCTION,
-    FUNCTIONAL_CASE_NAMES_JSON_ONLY_INSTRUCTION,
-    FUNCTIONAL_DETAILED_CASES_JSON_ONLY_INSTRUCTION,
-)
 from testing_agent_ai_worker.skill_names import SCOPE_SKILL, TEST_POINTS_SKILL
 from testing_agent_ai_worker.tasks.functional_case_generate.chain import (
     _build_functional_case_names_body,
@@ -47,7 +42,7 @@ class FunctionalChainPromptTests(unittest.TestCase):
             cases.split("【测试范围风险分析 JSON】\n\n", 1)[1].split("\n\n", 1)[0], reviewed
         )
 
-    def test_run_functional_chain_appends_stage_specific_json_only_instructions(self) -> None:
+    def test_run_functional_chain_routes_traceable_points_through_skill(self) -> None:
         bot = FakeBot(_reply)
 
         def fake_from_config(**kwargs):
@@ -73,17 +68,23 @@ class FunctionalChainPromptTests(unittest.TestCase):
         self.assertEqual(result.detailed_cases_output, '{"cases": []}')
         self.assertEqual(len(bot.calls), 5)
         analysis_message, case_names_message = bot.calls[0]["message"], bot.calls[1]["message"]
-        self.assertIn(FUNCTIONAL_ANALYSIS_JSON_ONLY_INSTRUCTION, analysis_message)
+        self.assertIn(f"请先加载本地 skill：{SCOPE_SKILL}", analysis_message)
+        self.assertIn("优先覆盖核心业务链路\n\n【输出 JSON Schema】", analysis_message)
         self.assertIn("请先加载本地 skill：mtx-generate-traceable-test-points", case_names_message)
-        self.assertIn(FUNCTIONAL_CASE_NAMES_JSON_ONLY_INSTRUCTION, case_names_message)
         self.assertIn("test_scope_impact_risk", case_names_message)
+        self.assertIn(
+            "优先覆盖核心业务链路\n\n【平台生成参数】\n"
+            '{"reviewOwner": "platform", "allowConfirmedCriteria": false}',
+            case_names_message,
+        )
         self.assertEqual(sum("本次审查类型" in call["message"] for call in bot.calls), 2)
         detailed_message = bot.calls[-1]["message"]
-        self.assertIn(FUNCTIONAL_DETAILED_CASES_JSON_ONLY_INSTRUCTION, detailed_message)
+        self.assertIn("【程序分派的模块】", detailed_message)
+        self.assertIn("优先覆盖核心业务链路\n\n【输出 JSON Schema】", detailed_message)
         self.assertIn("【可追溯测试点 JSON】", detailed_message)
         self.assertNotIn("【测试用例名称 JSON】", detailed_message)
 
-    def test_run_skill_step_appends_instruction_by_functional_skill_name(self) -> None:
+    def test_run_skill_step_passes_user_instruction_to_the_scope_skill(self) -> None:
         bot = FakeBot(_reply)
 
         def fake_from_config(**kwargs):
@@ -102,7 +103,7 @@ class FunctionalChainPromptTests(unittest.TestCase):
         self.assertEqual(len(bot.calls), 1)
         message = bot.calls[0]["message"]
         self.assertIn("只看功能路径", message)
-        self.assertIn(FUNCTIONAL_ANALYSIS_JSON_ONLY_INSTRUCTION, message)
+        self.assertIn("只看功能路径\n\n【输出 JSON Schema】", message)
 
 
 if __name__ == "__main__":

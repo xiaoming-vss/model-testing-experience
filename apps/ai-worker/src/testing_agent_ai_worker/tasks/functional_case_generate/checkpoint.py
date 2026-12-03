@@ -21,9 +21,7 @@ from testing_agent_ai_worker.skill_names import (
     TEST_POINTS_SKILL,
 )
 from testing_agent_ai_worker.tasks.functional_case_generate.chain import (
-    _build_functional_analysis_instruction,
     _build_functional_case_names_body,
-    _build_functional_case_names_instruction,
     _build_functional_relation_body,
 )
 from testing_agent_ai_worker.tasks.functional_case_generate.summary import (
@@ -91,9 +89,7 @@ def execute_checkpoint_task(
                 skill_name=SCOPE_SKILL,
                 config_path=config_path,
                 workspace=str(workspace),
-                extra_instruction=_build_functional_analysis_instruction(
-                    task.payload.extra_instruction
-                ),
+                extra_instruction=task.payload.extra_instruction,
                 **({"media": media} if media else {}),
             )
         )
@@ -130,9 +126,7 @@ def execute_checkpoint_task(
                 skill_name=TEST_POINTS_SKILL,
                 config_path=config_path,
                 workspace=str(workspace),
-                extra_instruction=_build_functional_case_names_instruction(
-                    task.payload.extra_instruction
-                ),
+                extra_instruction=task.payload.extra_instruction,
                 **({"media": media} if media else {}),
                 **(
                     {"is_revision": True, "point_revision": point_revision}

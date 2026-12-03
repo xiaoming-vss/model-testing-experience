@@ -108,7 +108,14 @@ class ThreeStageTests(unittest.TestCase):
         self.assertEqual(intermediate, config)
         self.assertEqual(required_skills(task), ["mtx-generate-ui-test-case"])
         self.assertEqual(runner.call_count, 2)
-        self.assertIn(":ui-yaml-review:", runner.call_args.kwargs["session_key"])
+        generation, review = (call.kwargs for call in runner.call_args_list)
+        self.assertIn("用户生成指令：\n覆盖登录流程", generation["input_text"])
+        self.assertFalse(generation.get("extra_instruction"))
+        self.assertFalse(review.get("extra_instruction"))
+        self.assertIn(":ui-yaml-review:", review["session_key"])
+        review_input = json.loads(review["input_text"])
+        self.assertEqual(review_input["taskMode"], "review")
+        self.assertEqual(review_input["candidateYaml"], raw)
 
     def test_yaml_review_failure_returns_success_with_incomplete_report(self):
         config = {"uiSurface": read("surface"), "uiDesign": read("design")}

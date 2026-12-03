@@ -21,14 +21,6 @@ from testing_agent_ai_worker.tasks.requirement_analysis.output import (
 )
 from testing_agent_ai_worker.tasks.requirement_analysis.validation import generate_validated
 
-READABLE_INSTRUCTION = (
-    "正式产物必须符合本阶段 JSON Schema，按本次产物交接说明返回。"
-    "用户答复作为 user_confirmation 来源，仅用于明确覆盖的功能；"
-    "在对应功能说明中写入用户确认的业务规则和本期排除项，并引用答复。"
-    "已解决问题删除，部分解决仅保留剩余问题；未涉及的材料及答复保持不变。"
-    "修订图片仅作为本轮补充依据，不得推断图片未表达的行为。"
-)
-
 
 def execute_material_stage(
     *,
@@ -113,14 +105,7 @@ def execute_material_stage(
             "skill_name": name,
             "config_path": config_path,
             "workspace": str(workspace),
-            "extra_instruction": "\n\n".join(
-                part
-                for part in (
-                    task.payload.extra_instruction,
-                    READABLE_INSTRUCTION,
-                )
-                if part
-            ),
+            "extra_instruction": task.payload.extra_instruction,
         },
     )
     config_json = build_config_json(first_step_output=artifact)

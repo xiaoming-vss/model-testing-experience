@@ -11,7 +11,7 @@ description: 根据已审核的 UI 场景设计、正式功能用例和前端源
 
 ## 执行
 
-- 明确要求只读复核（例如 taskMode=review）时，读取 [语义复核提示词](prompts/yaml-advisory-review.md)。只有 candidateYaml 且没有明确生成或修订意图的旧调用，继续按只读复核处理；明确修订请求以该候选为起点，不因字段名误转为复核。
+- 明确请求只读复核或指定 `taskMode: "review"` 时，读取 [语义复核提示词](prompts/yaml-advisory-review.md)。此模式的 `revisionInstruction` 是候选形成时的背景。旧调用带有 `candidateYaml` 且没有明确生成或修订意图时默认复核，明确要求修订候选时进入生成修订流程。
 - 生成或修订时读取 [主提示词](prompts/yaml-generation.md)，导出前执行 [输出前自查](prompts/yaml-self-review.md)。
 
 ## 输出与校验

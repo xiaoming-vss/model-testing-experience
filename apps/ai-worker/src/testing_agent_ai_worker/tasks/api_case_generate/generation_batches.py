@@ -8,6 +8,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
+from testing_agent_ai_worker.agent.base import AgentResult
 from testing_agent_ai_worker.core.errors import UserFacingError
 from testing_agent_ai_worker.tasks.api_case_generate.design_contract import DESIGN_SCHEMA_VERSION
 from testing_agent_ai_worker.tasks.api_case_generate.generation_contract import (
@@ -83,13 +84,11 @@ async def generate_cases_batches(
     extraction: dict[str, Any],
     design: dict[str, Any],
     requirement: dict[str, Any],
-    instruction: str,
-    user_instruction: str,
     current_yaml: str,
     revision_instruction: str,
     diagnostic_dir: Path | None,
     report: Callable[[dict[str, Any]], None],
-    generate: Callable[[str, int, str], Awaitable[str] | str],
+    generate: Callable[[str, int], Awaitable[AgentResult]],
 ) -> str:
     """按设计顺序每 10 条一批生成 YAML，合并后再次全量校验。"""
 
@@ -114,9 +113,6 @@ async def generate_cases_batches(
                 _current_cases(current_yaml, rows, start_order_no)
             )
             payload["revisionInstruction"] = revision_instruction
-        prompt = json.dumps(payload, ensure_ascii=False)
-        if user_instruction.strip():
-            prompt += "\n用户生成指令：\n" + user_instruction.strip()
         metadata = {
             "batchIndex": index,
             "batchCount": len(batches),
@@ -129,19 +125,12 @@ async def generate_cases_batches(
         def progress(event: dict[str, Any], metadata: dict[str, Any] = metadata) -> None:
             report({**event, **metadata})
 
-        rules = (
-            instruction + f"\n本次仅生成 batch.caseIds 指定的 {len(rows)} 条设计用例，"
-            "一条设计对应一条 YAML，不多不少。"
-            f"orderNo 使用全局序号，从 {start_order_no} 开始递增。"
-            "保留设计补丁造成的非法或越界值，不得修复回合法值；"
-            "只输出纯 YAML 对象，不输出 Markdown、解释或其他内容。"
-        )
         progress({"stage": "api_case_generating", "status": "generating"})
         try:
             raw = await generate_validated(
                 stage="api_case_generating",
-                inputs=prompt,
-                generate=lambda text, index=index, rules=rules: generate(text, index, rules),
+                inputs=json.dumps(payload, ensure_ascii=False),
+                generate=lambda text, index=index: generate(text, index),
                 validate=lambda text, rows=rows, start_order_no=start_order_no: (
                     validate_generated_cases_json(
                         text,
@@ -152,10 +141,7 @@ async def generate_cases_batches(
                 ),
                 diagnostic_dir=(diagnostic_dir / f"batch-{index:03d}" if diagnostic_dir else None),
                 report=progress,
-                repair_instruction=(
-                    "直接返回修复后的本批完整 YAML；不得增删本批用例，"
-                    "不得把设计要求的非法值修复回合法值，不得输出 Markdown 或说明文字。"
-                ),
+                repair_instruction="按 Skill 的设计驱动模式校验重试规则返回结果。",
             )
         except ValueError as exc:
             raise UserFacingError(

@@ -12,11 +12,7 @@ from typing import Any
 from uuid import uuid4
 
 from testing_agent_ai_worker.agent import create_agent
-from testing_agent_ai_worker.agent.prompt import (
-    FUNCTIONAL_DETAILED_CASES_JSON_ONLY_INSTRUCTION,
-    append_stage_instruction,
-    build_skill_message,
-)
+from testing_agent_ai_worker.agent.prompt import build_skill_message
 from testing_agent_ai_worker.tasks.runtime_json import strip_json_fence
 from testing_agent_ai_worker.traceable_test_points import validate_traceable_test_points
 
@@ -26,12 +22,6 @@ from .module_execution import ModuleProgress, prepare_module_workspace
 from .validation import CaseRetentionError, context, generate_validated
 
 LOGGER = logging.getLogger("testing_agent_ai_worker")
-
-REVISION_RETENTION_RULE = (
-    "请保留未涉及修改的用例，输出当前模块优化后的完整用例集合。"
-    "确需删除的用例，把其 caseId 与原因写入 removedCases；"
-    "未列入 removedCases 的当前用例都必须出现在 cases 中。"
-)
 
 
 def _module_of(case: Any) -> str:
@@ -112,14 +102,6 @@ def _build_functional_detailed_case_body(
             "【可追溯测试点 JSON】",
             case_names_json.strip(),
         ]
-    )
-
-
-def _build_functional_detailed_case_instruction(extra_instruction: str) -> str:
-    """为 detailed cases 追加 JSON-only 约束。"""
-
-    return append_stage_instruction(
-        extra_instruction, FUNCTIONAL_DETAILED_CASES_JSON_ONLY_INSTRUCTION
     )
 
 
@@ -279,25 +261,18 @@ async def run_functional_detailed_case_batches(
         targets = batch.get("targets")
         if targets is not None:
             body += "\n\n【本批生成目标】\n" + json.dumps(targets, ensure_ascii=False)
-            body += (
-                "\n按目标清单逐项生成，每条用例填写 generationTargetId 为目标 id，"
-                "case_module 与该目标 module 一致。只展开此清单中的场景。"
-            )
         if revision_instruction:
             body += (
                 "\n\n【当前模块候选用例】\n"
                 + json.dumps({"cases": module_previous[batch["model_name"]]}, ensure_ascii=False)
                 + "\n\n【本轮优化要求】\n"
                 + revision_instruction
-                + "\n"
-                + REVISION_RETENTION_RULE
             )
         prompts.append(
             build_skill_message(
                 skill_name=skill_name,
-                body_text=body,
-                extra_instruction=_build_functional_detailed_case_instruction(extra_instruction)
-                + "\n本次是程序分派的独立模块任务，只处理本模块，不再委派子任务。",
+                body_text=body + "\n\n【程序分派的模块】\n" + batch["model_name"],
+                extra_instruction=extra_instruction,
             )
         )
 

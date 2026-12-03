@@ -41,16 +41,6 @@ from testing_agent_ai_worker.worker.runner import TaskExecutor
 from .ui_step_extract import normalize_save_to
 from .ui_variable_template import TOKEN_PATTERN, validate_step_variables
 
-UI_STAGE_YAML_INSTRUCTION = """直接返回平台原格式的 YAML 用例列表。
-每条用例仅包含 name、enabled、orderNo、stepsJson；每步包含 orderNo、stepName、keyword、continueOnFailure、enabled 及操作需要的字段。
-支持 locatorValue/operationValue 中的环境变量和步骤成功后的 saveTo 提取；按平台协议填写，不以未知静态数据替代可提取的运行时值。
-未知字段通过步骤内 missingFields 标记，每项包含 fields、operation、target、value、reason；缺失字段显式为 null，已知内容直接填写。
-同一步中同一根因的缺口合并为一项。仅缺记录ID时保留已知定位类型，在reason中说明缺少数据及已知行定位规则，不重复声明缺少控件或再追加准备提醒。
-无法操作或断言的目标由第二阶段筛选；保留已审核的可实现业务目标，不以人工确认替代断言。
-不输出 draftVersion、dataRequirements、dataBindings、designConflicts、sourceRefs、purpose 或新变量协议。
-"""
-
-
 VALID_UI_LOCATOR_TYPES = {
     "css",
     "xpath",
@@ -161,7 +151,6 @@ class UiCaseExecutor(TaskExecutor):
                         config_path=config_path,
                         skill_runner=self.skill_runner,
                         validate_yaml=_validate_ui_stage_yaml,
-                        yaml_instruction=UI_STAGE_YAML_INSTRUCTION,
                         source_metadata=repository_source.metadata,
                     )
                 self._cleanup_repository_source(repository_source, success=True)

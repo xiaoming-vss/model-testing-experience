@@ -1,10 +1,12 @@
 import tempfile
 import unittest
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 import yaml
 
+from testing_agent_ai_worker.agent.paths import resolve_task_workspace
 from testing_agent_ai_worker.config.models import (
     CodeRiskAnalysisConfig,
     NanobotConfig,
@@ -21,6 +23,7 @@ from testing_agent_ai_worker.models.task import (
     Task,
     TaskPayload,
 )
+from testing_agent_ai_worker.skill_names import CODE_RISK_SKILL
 from testing_agent_ai_worker.tasks.code_risk_analysis.context import ContextPackage
 from testing_agent_ai_worker.tasks.code_risk_analysis.executor import (
     READ_ONLY_TOOLS,
@@ -134,6 +137,12 @@ class CodeRiskAnalysisExecutorTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.agent_config = PiConfig(runtime_root=self.temp.name)
         self.task = _task()
+        self.skill_path = (
+            resolve_task_workspace(self.agent_config, self.task) / "skills" / CODE_RISK_SKILL
+        )
+        (self.skill_path / "references").mkdir(parents=True)
+        (self.skill_path / "SKILL.md").write_text("代码风险分析规则", encoding="utf-8")
+        (self.skill_path / "references" / "rules.md").write_text("证据要求", encoding="utf-8")
         self.run_root = code_run_root(self.agent_config, self.task)
         self.workspace = self._workspace()
 
@@ -193,7 +202,16 @@ class CodeRiskAnalysisExecutorTests(unittest.TestCase):
 
     def test_execute_success_builds_workspace_prompt_and_receipt(self) -> None:
         runner = _RecordingPromptRunner()
-        executor = self._executor(prompt_runner=runner)
+
+        def check_skill_and_run(**kwargs):
+            skill = Path(kwargs["workspace"]) / "skills" / CODE_RISK_SKILL
+            self.assertEqual((skill / "SKILL.md").read_text(encoding="utf-8"), "代码风险分析规则")
+            self.assertEqual(
+                (skill / "references" / "rules.md").read_text(encoding="utf-8"), "证据要求"
+            )
+            return runner(**kwargs)
+
+        executor = self._executor(prompt_runner=check_skill_and_run)
         progresses = []
 
         result = executor.execute(self.task, datetime.now().astimezone(), progresses.append)
@@ -203,6 +221,7 @@ class CodeRiskAnalysisExecutorTests(unittest.TestCase):
         call = runner.calls[0]
         self.assertEqual(READ_ONLY_TOOLS, call["tools"])
         self.assertEqual(str(self.workspace.code_root), call["workspace"])
+        self.assertIn(CODE_RISK_SKILL, call["input_text"])
         self.assertIn("需求理解记录正文", call["input_text"])
         self.assertNotIn("secret-token-1", call["input_text"])
         data = yaml.safe_load(result.output_yaml)
@@ -210,6 +229,17 @@ class CodeRiskAnalysisExecutorTests(unittest.TestCase):
         self.assertEqual("high", data["risks"][0]["level"])
         self.assertIn('"repositoryCount": 1', result.result_summary_json)
         self.assertFalse(self.run_root.exists())
+
+    def test_execute_requires_skill_before_calling_model(self) -> None:
+        (self.skill_path / "SKILL.md").unlink()
+        runner = _RecordingPromptRunner()
+        executor = self._executor(prompt_runner=runner)
+
+        result = executor.execute(self.task, datetime.now().astimezone(), lambda _p: None)
+
+        self.assertEqual(TaskStatus.FAILED, result.status)
+        self.assertIn(CODE_RISK_SKILL, result.error_message or "")
+        self.assertEqual([], runner.calls)
 
     def test_execute_accepts_awaitable_prompt_result(self) -> None:
         runner = _AsyncPromptRunner(

@@ -143,7 +143,7 @@ class SubagentDispatchTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(json.loads(result)["cases"][0]["case_id"], "existing-id")
         self.assertIn("优化预期", calls[0][0])
-        self.assertIn("独立模块任务", calls[0][0])
+        self.assertIn("【程序分派的模块】\n登录\n\n", calls[0][0])
         self.assertEqual(calls[0][1]["media"], ["/image.png"])
         self.assertNotIn("delegation_kind", calls[0][1])
 

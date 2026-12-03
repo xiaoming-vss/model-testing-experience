@@ -22,7 +22,6 @@ from pydantic import ValidationError
 from testing_agent_ai_worker.agent.base import AgentResult
 from testing_agent_ai_worker.agent.config_builder import task_config_path
 from testing_agent_ai_worker.agent.paths import resolve_task_workspace
-from testing_agent_ai_worker.agent.prompt import TEST_ORDER_GRAPH_JSON_ONLY_INSTRUCTION
 from testing_agent_ai_worker.agent.skill_step import run_skill_step
 from testing_agent_ai_worker.config.models import AgentBackendConfig
 from testing_agent_ai_worker.core.errors import (
@@ -226,7 +225,6 @@ class TestOrderGraphExecutor(TaskExecutor):
                         skill_name=self.skill_name,
                         config_path=config_path,
                         workspace=str(workspace),
-                        extra_instruction=TEST_ORDER_GRAPH_JSON_ONLY_INSTRUCTION,
                     )
                 )
             except Exception as exc:  # 调用失败同样按轮重试

@@ -195,8 +195,10 @@ class TraceableReviewTest(unittest.IsolatedAsyncioTestCase):
         async def generate(prompt, phase):
             phases.append(phase)
             if phase == "generate":
+                self.assertIn('"allowConfirmedCriteria": true', prompt)
                 return json.dumps(value, ensure_ascii=False)
             if phase == "correct-0":
+                self.assertIn('"allowConfirmedCriteria": true', prompt)
                 point["name"] += "后保留空格"
                 point["confirmedCriteria"]["condition"] = "配置名称允许两个空格"
                 return json.dumps(value, ensure_ascii=False)

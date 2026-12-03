@@ -167,14 +167,11 @@ async def generate_validated(
     """Return canonical JSON, or raise without publishing any invalid artifact."""
     if stage == "traceable_case_names":
         schema_data = traceable_validator().schema
-        if point_revision is None:
-            inputs += "\n\n常规生成及其自动审查修订中，每条测试点均省略 confirmedCriteria。"
-        else:
-            inputs += (
-                "\n\n已审核材料中的条件和预期写入测试点名称并保留材料引用。"
-                "confirmedCriteria 只保留同一测试点已有的确认，"
-                "或填写本轮用户明确确认的条件或预期原文。"
-            )
+        generation_parameters = {
+            "reviewOwner": "platform",
+            "allowConfirmedCriteria": point_revision is not None,
+        }
+        inputs += "\n\n【平台生成参数】\n" + json.dumps(generation_parameters)
     else:
         schema_data = CONTRACTS[stage].model_json_schema(by_alias=True)
     schema = json.dumps(schema_data, ensure_ascii=False)

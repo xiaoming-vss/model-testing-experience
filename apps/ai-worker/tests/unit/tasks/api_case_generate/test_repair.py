@@ -63,6 +63,11 @@ class ApiRepairTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(progress[1][1], EXTRACTED)
         self.assertTrue(bot.calls[1][0].startswith(bot.calls[0][0]))
         self.assertTrue(bot.calls[3][0].startswith(bot.calls[2][0]))
+        self.assertIn("接口配置 JSON", bot.calls[0][0])
+        _, source, instruction, legacy_rules = bot.calls[2][0].split("\n\n", 3)
+        self.assertEqual(source, EXTRACTED)
+        self.assertEqual(instruction, "只处理登录")
+        self.assertIn("严格按接口配置提取产物生成", legacy_rules)
         self.assertIn("只处理登录", bot.calls[3][0])
         self.assertTrue(all(call[1]["session_key"] == "run" for call in bot.calls))
 

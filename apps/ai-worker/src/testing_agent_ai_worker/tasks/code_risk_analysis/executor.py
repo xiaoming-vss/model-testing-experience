@@ -5,12 +5,14 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import shutil
 from datetime import datetime
 from typing import Any, Callable
 
 import yaml
 
 from testing_agent_ai_worker.agent.config_builder import task_config_path
+from testing_agent_ai_worker.agent.paths import resolve_task_workspace
 from testing_agent_ai_worker.agent.prompt_step import run_agent_prompt
 from testing_agent_ai_worker.config.models import (
     AgentBackendConfig,
@@ -22,6 +24,7 @@ from testing_agent_ai_worker.models.execution import TaskProgress, TaskResult, T
 from testing_agent_ai_worker.models.task import GitlabCredentials, Task
 from testing_agent_ai_worker.platform.http_client import PlatformHttpClient
 from testing_agent_ai_worker.platform.task_source import parse_gitlab_credentials
+from testing_agent_ai_worker.skill_names import CODE_RISK_SKILL
 from testing_agent_ai_worker.tasks.code_risk_analysis.context import (
     ContextPackage,
     build_code_context,
@@ -128,6 +131,11 @@ class CodeRiskAnalysisExecutor(TaskExecutor):
                 agent_config=self.agent_config,
                 config=self.code_risk_config,
             )
+            skill = resolve_task_workspace(self.agent_config, task) / "skills" / CODE_RISK_SKILL
+            if not (skill / "SKILL.md").is_file():
+                raise CodeWorkspaceError(f"代码风险分析缺少默认技能：{CODE_RISK_SKILL}")
+            # Pi discovers skills under the code workspace used for this call.
+            shutil.copytree(skill, prepared.code_root / "skills" / skill.name)
             context = self.context_builder(
                 task,
                 prepared,
