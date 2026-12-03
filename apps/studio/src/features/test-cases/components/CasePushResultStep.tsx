@@ -7,7 +7,6 @@ import type { CasePushPreviewItem } from '../types'
 import type { CasePushTargetState } from '../hooks/useCasePushTarget'
 import type { CasePushFlowState } from '../hooks/useCasePushWorkflow'
 import { summarizeResult } from '../utils/casePushModel'
-import { useCompactTable } from '../hooks/useCompactTable'
 import { CasePushReview } from './CasePushReview'
 import { resultColumns } from './casePushColumns'
 import {
@@ -72,7 +71,6 @@ function ResultRail({ target, count, summary, onModify }: {
 
 export function CasePushResultStep({ target, flow }: { target: CasePushTargetState; flow: CasePushFlowState }) {
   const items = flow.items ?? []
-  const compactTable = useCompactTable()
   const summary = summarizeResult(items, flow.choices, flow.importedCount)
   const current = clampPage(flow.page, items.length, flow.pageSize)
   const pageItems = pageSlice(items, current, flow.pageSize)
@@ -105,14 +103,13 @@ export function CasePushResultStep({ target, flow }: { target: CasePushTargetSta
             <CasePushReview key={flow.review.caseId} item={flow.review} owner={flow.owner} busy={flow.busy} onClose={flow.actions.closeReview} onConfirm={body => flow.actions.reconcileItem(flow.review!, body)} />
           </div>
         : <>
-            <div className={cx(pushStyles.table, pushTablePaneClass)}>
+            <div className={cx(pushStyles.table, pushTablePaneClass)} tabIndex={0} role="region" aria-label="推送结果列表">
               <Table<CasePushPreviewItem>
                 className="case-push-table"
                 tableLayout="fixed"
                 rowKey="caseId"
                 pagination={false}
                 dataSource={pageItems}
-                scroll={compactTable ? { x: 760 } : undefined}
                 columns={columns}
                 locale={{ emptyText: <div className="py-12 text-center text-[13px] text-[var(--srf-text-muted)]">暂无用例结果</div> }}
               />

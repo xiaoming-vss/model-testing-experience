@@ -1,4 +1,4 @@
-/* 导入禅道弹窗：把 AntD Table 收进固定高度的双栏工作区。 */
+/* 导入禅道弹窗：推送结果表格与窄屏布局。 */
 .table :global(.ant-table) {
   background: transparent;
   color: var(--srf-text);
@@ -44,4 +44,98 @@
 
 .table :global(.ant-table-cell-scrollbar) {
   box-shadow: none;
+}
+
+/* 窄屏把表格行折成卡片，避免用户横向拖动才能看到推送方式。 */
+@media (max-width: 640px) {
+  .table :global(.ant-table-thead) {
+    display: none;
+  }
+
+  .table :global(.ant-table-content > table) {
+    display: block;
+    width: 100%;
+  }
+
+  .table :global(.ant-table-tbody),
+  .table :global(.ant-table-tbody > tr.ant-table-row) {
+    display: block;
+    width: 100%;
+  }
+
+  .table :global(.ant-table-tbody > tr.ant-table-row) {
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--srf-divider);
+  }
+
+  .table :global(.ant-table-tbody > tr.ant-table-row > td.ant-table-cell) {
+    display: block;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+
+  .table :global(.ant-table-tbody > tr.ant-table-placeholder) {
+    display: block;
+  }
+
+  .table :global(.ant-table-tbody > tr.ant-table-placeholder > td.ant-table-cell) {
+    display: block;
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+
+  .table :global(.ant-table-tbody > tr.ant-table-row:hover > td.ant-table-cell) {
+    background: transparent;
+  }
+
+  .table :global(.ant-table-tbody > tr.ant-table-row > td.ant-table-cell:first-child) {
+    margin-bottom: 6px;
+  }
+
+  .table :global(.ant-table-tbody > tr.ant-table-row > td.ant-table-cell:nth-child(2)) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .table :global(.ant-table-tbody > tr.ant-table-row > td.ant-table-cell:nth-child(2))::before {
+    flex: none;
+    color: var(--srf-text-muted);
+    font-size: 12px;
+    line-height: 18px;
+  }
+
+  .table :global(.ant-table-tbody > tr.ant-table-row > td.ant-table-cell:nth-child(2)) {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .table :global(.ant-table-tbody > tr.ant-table-row > td.ant-table-cell:nth-child(2))::before {
+    content: '结果';
+  }
+
+  .table :global(.ant-table-tbody > tr.ant-table-row > td.ant-table-cell:nth-child(3)) {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 4px;
+  }
+
+  .table :global(.ant-table-tbody > tr.ant-table-row > td.ant-table-cell:nth-child(3))::before {
+    content: '禅道用例';
+  }
+
+  .table :global(.ant-typography) {
+    display: -webkit-box;
+    overflow: hidden;
+    white-space: normal;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
 }

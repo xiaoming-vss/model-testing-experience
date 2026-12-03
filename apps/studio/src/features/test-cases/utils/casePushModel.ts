@@ -2,28 +2,22 @@ import type { CasePushPreviewItem, FunctionTestCaseZentaoImportItem } from '../t
 
 export type TargetValues = { productId: number; moduleId: number; executionId: number; storyId: number }
 export type Step = 1 | 2 | 3
-export type ActionTone = 'new' | 'update' | 'bind' | 'neutral'
 
 export const unresolved = (operation?: FunctionTestCaseZentaoImportItem | null) =>
   operation?.status === 'uncertain' || operation?.status === 'pending'
 
-export function actionOf(item: CasePushPreviewItem, choices: Record<string, number>): { tone: ActionTone; label: string } {
-  if (item.mappedRemoteCaseId) return { tone: 'update', label: '将更新' }
-  const choice = choices[item.caseId]
-  if (choice === undefined) return { tone: 'neutral', label: '待选择' }
-  return choice === 0 ? { tone: 'new', label: '将新建' } : { tone: 'bind', label: '将绑定' }
-}
+export const hasSameNameCandidates = (item: CasePushPreviewItem) =>
+  !item.mappedRemoteCaseId && item.candidates.length > 0
 
 export function summarizeChoices(items: CasePushPreviewItem[], choices: Record<string, number>) {
   const stats = { new: 0, update: 0, bind: 0, missing: 0, pending: 0 }
   for (const item of items) {
-    if (unresolved(item.operation)) {
-      stats.pending += 1
-      continue
-    }
-    const tone = actionOf(item, choices).tone
-    if (tone === 'neutral') stats.missing += 1
-    else stats[tone] += 1
+    const choice = choices[item.caseId]
+    if (unresolved(item.operation)) stats.pending += 1
+    else if (item.mappedRemoteCaseId) stats.update += 1
+    else if (choice === undefined) stats.missing += 1
+    else if (choice === 0) stats.new += 1
+    else stats.bind += 1
   }
   return stats
 }

@@ -1,15 +1,12 @@
-/** Shared utility strings for the three case-push steps. Keeping them here
- * prevents the rail, field and note layouts from drifting between steps. */
-export const pushWorkspaceClass = 'grid h-full min-h-0 grid-cols-[288px_minmax(0,1fr)] max-narrow:grid-cols-1'
+export const pushWorkspaceClass = 'grid h-full min-h-0 grid-cols-[288px_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] max-narrow:grid-cols-1'
 export const pushRailClass = 'flex min-h-0 flex-col gap-5 overflow-y-auto border-r border-[var(--srf-card-border)] bg-[var(--srf-hover)] px-5 py-5 max-narrow:hidden'
 export const pushRailSectionClass = 'border-t border-[var(--srf-divider)] pt-4'
 export const pushRailLabelClass = 'm-0 text-[12px] font-semibold tracking-[0.04em] text-[var(--srf-text-muted)]'
 export const pushRailFieldsClass = 'mt-2 grid gap-0'
 export const pushRailTermClass = 'text-[12px] leading-[20px] text-[var(--srf-text-muted)]'
 export const pushRailValueClass = 'm-0 min-w-0 text-[13px] leading-[20px] text-[var(--srf-text-secondary)]'
-export const pushRailSourceClass = 'font-medium text-[var(--srf-text-secondary)]'
 export const pushRailStrongClass = 'font-semibold text-[var(--srf-text-secondary)]'
-export const pushRailNoteClass = 'mt-auto flex gap-2.5 rounded-[10px] border border-[var(--srf-card-border)] bg-[var(--srf-card)] p-3 text-[12px] leading-[18px] text-[var(--srf-text-muted)]'
+export const pushRailNoteClass = 'flex gap-2.5 rounded-[10px] border border-[var(--srf-card-border)] bg-[var(--srf-card)] p-3 text-[12px] leading-[18px] text-[var(--srf-text-muted)]'
 export const pushRailNoteIconClass = 'mt-0.5 flex-none text-[var(--srf-accent)]'
 export const pushRailDotClass = 'h-1.5 w-1.5 rounded-full bg-current'
 export const pushRailStatRowClass = 'flex items-center gap-2'

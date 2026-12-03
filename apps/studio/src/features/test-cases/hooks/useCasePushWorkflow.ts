@@ -123,6 +123,7 @@ export function useCasePushWorkflow({ projectId, suiteId, caseIds, values, setVa
       modifyTarget()
       return
     }
+    setPage(1)
     setStep(next)
   }
   function submit() {

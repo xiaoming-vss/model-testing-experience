@@ -519,7 +519,7 @@ it('全部用例勾选用例后按项目推送禅道', async () => {
   await userEvent.click(button('导入'))
   await userEvent.click(await screen.findByText('导入禅道'))
 
-  expect(await screen.findByText(/本次选择 1 条用例 · 来源：全部用例（跨测试集）/)).toBeInTheDocument()
+  expect(await screen.findByText('1 条用例 · 全部用例（跨测试集）')).toBeInTheDocument()
   await userEvent.click(screen.getByLabelText('禅道执行'))
   await userEvent.click(await screen.findByText('迭代一 (20)', { selector: '.ant-select-item-option-content' }))
   await userEvent.click(screen.getByLabelText('禅道需求'))
