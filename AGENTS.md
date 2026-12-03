@@ -8,6 +8,8 @@ This monorepo contains six independently runnable projects under apps/: studio, 
 
 Deployment source of truth: config/platform.example.toml plus local ignored config/platform.toml. Generate runtime configuration through scripts/manage.py. Do not commit secrets, generated configuration, databases, worker runtime state or dependency directories.
 
+When publishable files under `apps/control-plane/default-skills/` change, [sync the default skills](docs/control-plane/skills.md#初始化与覆盖更新) to the skill store used by the local AI Worker before local runtime acceptance. Read back the published files and verify their paths and SHA-256 digests against the working tree. If sync or verification is blocked, report the blocker and mark local runtime acceptance as pending.
+
 For orchestration changes run the root and Compose checks in [docs/commands.md](docs/commands.md#根目录与部署编排) after initializing local configuration. Run the relevant child-project checks in [docs/commands.md](docs/commands.md) for changes within a project.
 
 Control-plane database policy: before the first public release, keep exactly one editable Alembic baseline (`apps/control-plane/alembic/versions/20261103_0001_v1_baseline.py`) and edit it directly for schema changes; do not add update migrations. Freeze the baseline at first release, then add new revisions. See [database schema](docs/control-plane/database-schema.md) and [ADR 0014](docs/control-plane/adr/0014-pre-release-single-baseline.md).
