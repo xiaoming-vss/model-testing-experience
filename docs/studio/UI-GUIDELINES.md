@@ -309,7 +309,9 @@ Bug 列表的 ID 列直接显示数据库 `bugs.id`，数字搜索按同一 ID �
 
 画布默认按宽度和可读缩放定位，支持滚轮浏览、Ctrl + 滚轮缩放和「适应画布」总览；全展开后允许纵向/横向浏览，不强制挤入单屏。窄屏打开覆盖索引抽屉后，Escape 关闭抽屉。
 
-验证入口：`TraceablePointsView.test.tsx` 覆盖画布内三页签、索引、展开/收起、画布内保存图片、材料弹窗和重命名；`TraceablePointsGraph.test.tsx` 覆盖图内详情卡与编辑；`traceablePointsGraph.test.ts` 覆盖节点/边、缺口与审查卡片布局；`traceablePointsModel.test.ts` 覆盖产物数据、缺口关联与审查目标解析。配色和布局仍须用真实组件在浅色／深色浏览器中对照完整用例树图检查，并通过 `npm run check:theme`。
+画布右上角「导出」菜单提供「保存图片（.png）」和「XMind（.xmind）」。图片沿用图谱的画布节点范围。XMind 在浏览器中按当前查看的采用版或候选版生成需求 → 模块 → 场景 → 测试点，导出完整标题和顺序，折叠和画布视图不影响导出范围。
+
+验证入口：`TraceablePointsView.test.tsx` 覆盖画布内三页签、索引、展开/收起、PNG 与 XMind 导出、材料弹窗和重命名；`TraceablePointsGraph.test.tsx` 覆盖图内详情卡与编辑；`traceablePointsGraph.test.ts` 覆盖节点/边、缺口与审查卡片布局；`traceablePointsModel.test.ts` 覆盖产物数据、缺口关联与审查目标解析。配色和布局仍须用真实组件在浅色／深色浏览器中对照完整用例树图检查，并通过 `npm run check:theme`。
 
 完整用例阅读页同样使用图谱工作台，不保留顶部工具栏和右侧详情栏。左侧是 300px「用例索引」，列出模块、用例类型和计数；右侧画布展示模块 → 用例类型 → 用例，画布右上角浮动「全部展开／收起全部」「适应画布」「保存图谱」；1180px 以上保留索引栏，1180px 及以下把打开用例索引的入口并入同一浮动工具组，索引改为抽屉。宿主 `CandidateStageWorkspace` 对 `detailed_cases` 阅读态使用全出血容器。最终阶段的「导入正式用例」仍由宿主阶段操作区提供，不放进图谱组件；阅读态把入口固定在右侧栏底部操作区，预览、同名冲突对比和覆盖确认在弹窗内完成，正文不再保留底部导入条。
 

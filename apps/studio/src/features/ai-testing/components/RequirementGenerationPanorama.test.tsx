@@ -103,7 +103,7 @@ function mount(documentPreview?: import('react').ReactNode, onReadingNodeChange?
   clients.push(client)
   const readingNodeChange = onReadingNodeChange ?? vi.fn()
   render(<TestThemeProvider><QueryClientProvider client={client}><MemoryRouter>
-    <RequirementDesignWorkspace requirementId="req" projectId="project" canWrite documentPreview={documentPreview} onReadingNodeChange={readingNodeChange} inspectorHost={inspectorHost} />
+    <RequirementDesignWorkspace requirementId="req" requirementName="登录需求" projectId="project" canWrite documentPreview={documentPreview} onReadingNodeChange={readingNodeChange} inspectorHost={inspectorHost} />
   </MemoryRouter></QueryClientProvider></TestThemeProvider>)
   return () => {
     const reported = (readingNodeChange as ReturnType<typeof vi.fn>).mock.lastCall?.[0] as { leave?: () => void } | undefined

@@ -6,14 +6,11 @@ import {
   FileTextOutlined,
   MenuOutlined,
   MinusSquareOutlined,
-  PictureOutlined,
   PlusSquareOutlined,
   RightOutlined,
   WarningOutlined,
 } from '@ant-design/icons'
-import { ProjectActionButton } from '@/domain/projects/components/ProjectActionButton'
 import { ArtifactEvidence, ArtifactEvidenceItem, ArtifactEvidenceMissing, ArtifactRefChips } from '@/shared/components/ArtifactView'
-import { notify } from '@/shared/utils/toast'
 import { cx } from '@/shared/utils/cx'
 import { isRailOverlayViewport } from '@/shared/utils/viewport'
 import { toRecordArray } from '@/shared/utils/value'
@@ -22,6 +19,7 @@ import { buildTraceablePointsModel, TRACEABLE_REF_FIELDS, type TraceableGap, typ
 import type { TraceableSelection } from '../utils/traceablePointsGraph'
 import type { TraceableEvidenceRequest } from './TraceablePointDetailCard'
 import { TraceablePointsGraph, type TraceablePointsGraphHandle } from './TraceablePointsGraph'
+import { TraceablePointsExportMenu } from './TraceablePointsExportMenu'
 import { MaterialBlockContent } from './RequirementMaterialBlockContent'
 import type { MaterialBlock } from './requirementMaterial.types'
 import caseArtifactStyles from '../styles/artifact-cases.module.css'
@@ -32,6 +30,7 @@ type Props = {
   onChange?: (content: string) => void
   materialContent?: string
   rootTitle?: string
+  requirementName?: string
 }
 
 type Page = 'points' | 'issues' | 'gaps'
@@ -73,14 +72,13 @@ function EvidenceItems({ blockIds, blockById, sourceById }: {
   })}</>
 }
 
-export function TraceablePointsView({ content, onChange, materialContent, rootTitle = '测试点' }: Props) {
+export function TraceablePointsView({ content, onChange, materialContent, rootTitle = '测试点', requirementName = rootTitle }: Props) {
   const [page, setPage] = useState<Page>('points')
   const [selection, setSelection] = useState<TraceableSelection>({ kind: 'overview' })
   const [expandedScenes, setExpandedScenes] = useState<Set<string>>(() => new Set())
   const [collapsedModules, setCollapsedModules] = useState<Set<string>>(() => new Set())
   const [railOpen, setRailOpen] = useState(false)
   const [evidence, setEvidence] = useState<TraceableEvidenceRequest | null>(null)
-  const [savingImage, setSavingImage] = useState(false)
   const graphRef = useRef<TraceablePointsGraphHandle | null>(null)
 
   const model = useMemo(() => buildTraceablePointsModel(content, materialContent), [content, materialContent])
@@ -158,19 +156,6 @@ export function TraceablePointsView({ content, onChange, materialContent, rootTi
     }
     onChange(JSON.stringify(next, null, 2))
   }, [model, onChange])
-
-  const saveImage = async () => {
-    if (!graphRef.current) return
-    setSavingImage(true)
-    try {
-      await graphRef.current.saveImage()
-      notify.success('图片已保存')
-    } catch {
-      notify.error('图片导出失败，请重试')
-    } finally {
-      setSavingImage(false)
-    }
-  }
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -333,7 +318,7 @@ export function TraceablePointsView({ content, onChange, materialContent, rootTi
               </button>
               : null}
             <button type="button" className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-[6px] border border-app-surface-border bg-app-surface px-2 text-[10.5px] text-app-surface-text-muted hover:border-app-accent-border hover:bg-app-surface-hover hover:text-app-surface-text" title="适应画布" aria-label="适应画布" onClick={() => graphRef.current?.fitView()}><CompressOutlined aria-hidden />适应画布</button>
-            <ProjectActionButton action="write" size="small" icon={<PictureOutlined aria-hidden />} loading={savingImage} onClick={() => void saveImage()}>保存图片</ProjectActionButton>
+            <TraceablePointsExportMenu modules={model.modules} requirementName={requirementName} onSaveImage={() => graphRef.current?.saveImage()} />
           </div>
         </div>
 

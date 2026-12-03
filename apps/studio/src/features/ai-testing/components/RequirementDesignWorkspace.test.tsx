@@ -72,7 +72,7 @@ function mount(onOpenDocument = vi.fn(), canWrite = true) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   clients.push(client)
   render(<TestThemeProvider><QueryClientProvider client={client}><MemoryRouter>
-    <RequirementDesignWorkspace requirementId="req" projectId="project" canWrite={canWrite} onOpenDocument={onOpenDocument} />
+    <RequirementDesignWorkspace requirementId="req" requirementName="登录需求" projectId="project" canWrite={canWrite} onOpenDocument={onOpenDocument} />
   </MemoryRouter></QueryClientProvider></TestThemeProvider>)
   return { onOpenDocument }
 }
