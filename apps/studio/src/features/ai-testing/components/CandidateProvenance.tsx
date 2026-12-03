@@ -1,4 +1,4 @@
-import { CheckOutlined } from '@ant-design/icons'
+import { CheckOutlined, LoadingOutlined } from '@ant-design/icons'
 import { Tag } from 'antd'
 import { formatCompactTime } from '@/utils/format'
 import type { GenerationChainStage } from '../api/generationChain.api'
@@ -18,6 +18,13 @@ export function SourceTraceCard({ sourceTrace, stage, kind, selectedIsCurrent, d
       {stageLabel(item.stage)}<b>{item.sourceKind === 'current' ? '当前' : '候选'} {item.candidateId.slice(0, 8)}</b>
     </span>) : stage.upstreamStages.length ? (!selectedIsCurrent && detailPending ? <span className="gc-trace-chip">读取来源…</span> : <span className="gc-trace-chip is-danger">来源信息不完整</span>) : <span className="gc-trace-chip">{kind === 'api' ? '接口库接口' : kind === 'ui' ? '源码输入' : '需求材料'}</span>}
     <span className="gc-candidate-source-prefix">产出</span>
+  </div>
+}
+
+export function RunningCandidateTile() {
+  return <div className="gc-candidate-tile pointer-events-none" role="status" aria-label="正在生成新候选">
+    <span className="gc-candidate-tile-name"><LoadingOutlined spin aria-hidden />生成中</span>
+    <span className="gc-candidate-tile-meta">本次运行 · 完成后显示为候选</span>
   </div>
 }
 

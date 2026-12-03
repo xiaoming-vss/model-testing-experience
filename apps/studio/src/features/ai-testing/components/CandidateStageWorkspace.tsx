@@ -22,7 +22,7 @@ import { RevisionSidePanel } from './RevisionSidePanel'
 import { UiGenerationInputsModal } from './UiGenerationInputsModal'
 import { parseUiElementChecklist, surfaceMaterialCandidateId } from './uiStageVisual/uiElementChecklist'
 import { UiGenerationSourceTrace } from './UiGenerationSourceTrace'
-import { AdoptedCard, SourceTraceCard } from './CandidateProvenance'
+import { AdoptedCard, RunningCandidateTile, SourceTraceCard } from './CandidateProvenance'
 import { selectedMetaText } from './candidateMeta'
 import { TraceablePointsView } from './TraceablePointsView'
 import { GeneratedCasesReviewView } from './GeneratedCasesReviewView'
@@ -505,11 +505,11 @@ export function CandidateStageWorkspace({ requirementId, projectId, kind, stage,
   </section>
   const adoptedCard = <AdoptedCard current={current.data} summary={currentSummary} selectedIsCurrent={selectedIsCurrent} onSelect={() => changeSelection('current')} />
   const candidateGrid = <section className="gc-candidate-candidates" aria-label="候选版本">
-    <div className="gc-candidate-section-head"><h3>其他候选</h3><span>{candidates.isPending ? '' : `${otherCount} 个`}</span></div>
+    <div className="gc-candidate-section-head"><h3>其他候选</h3><span>{candidates.isPending ? '' : `${otherCount + (current.data?.active ? 1 : 0)} 个`}</span></div>
     {candidates.isPending ? <Spin size="small" /> : null}
     {candidates.error ? <Alert type="error" showIcon title={getErrorMessage(candidates.error)} action={<Button size="small" onClick={() => void candidates.refetch()}>重试</Button>} /> : null}
-    {otherCandidates.length ? <div className="gc-candidate-grid" role="group" aria-label="选择候选版本">
-      {otherCandidates.map(item => <button key={item.candidateId} type="button" className="gc-candidate-tile" onClick={() => changeSelection(item.candidateId)}
+    {otherCandidates.length || current.data?.active ? <div className="gc-candidate-grid" role="group" aria-label="选择候选版本">
+      {current.data?.active ? <RunningCandidateTile /> : null}{otherCandidates.map(item => <button key={item.candidateId} type="button" className="gc-candidate-tile" onClick={() => changeSelection(item.candidateId)}
         title={`${label(item)}${item.disposition === 'rejected' ? ' · 已拒绝' : ''}`}>
         <span className="gc-candidate-tile-name">候选 {item.candidateId.slice(0, 8)}</span>
         <span className="gc-candidate-tile-meta">{candidateModeLabel(item)} · {formatCompactTime(item.createdAt)}</span>
