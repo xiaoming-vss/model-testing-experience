@@ -135,6 +135,7 @@ function CaseLibraryFilterGroup({ page }: { page: CaseLibraryPageModel }) {
 
 function CaseLibraryToolbarActions({ page }: { page: CaseLibraryPageModel }) {
   const {
+    activeProjectId,
     casesQuery,
     suitesQuery,
     selectedSuite,
@@ -148,14 +149,21 @@ function CaseLibraryToolbarActions({ page }: { page: CaseLibraryPageModel }) {
   } = page
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
   const batchPending = batchInvalidateCasesMutation.isPending || batchDeleteCasesMutation.isPending
+  const suiteHasCases = selectedSuite ? suiteCaseCount(selectedSuite) > 0 : false
+  const canPushZentao = suiteHasCases || selectedCaseIds.length > 0
+  const zentaoHint = suiteHasCases || selectedCaseIds.length > 0
+    ? undefined
+    : selectedSuite
+      ? '该测试集没有可导入的用例'
+      : '请先勾选要导入禅道的用例'
 
   const importItems: MenuProps['items'] = [
-    { key: 'file', icon: <UploadOutlined />, label: '用例导入' },
+    ...(selectedSuite ? [{ key: 'file', icon: <UploadOutlined />, label: '用例导入' }] : []),
     {
       key: 'zentao',
       icon: <LinkOutlined />,
-      label: '导入禅道',
-      disabled: !selectedSuite || suiteCaseCount(selectedSuite) === 0,
+      label: <span title={zentaoHint}>导入禅道</span>,
+      disabled: !canPushZentao,
     },
   ]
 
@@ -206,7 +214,7 @@ function CaseLibraryToolbarActions({ page }: { page: CaseLibraryPageModel }) {
             }}
           />
         </Tooltip>
-        {selectedSuite ? (
+        {activeProjectId ? (
           <Dropdown
             trigger={['click']}
             menu={{

@@ -8,10 +8,10 @@ export const unresolved = (operation?: FunctionTestCaseZentaoImportItem | null) 
   operation?.status === 'uncertain' || operation?.status === 'pending'
 
 export function actionOf(item: CasePushPreviewItem, choices: Record<string, number>): { tone: ActionTone; label: string } {
-  if (item.mappedRemoteCaseId) return { tone: 'update', label: '更新' }
+  if (item.mappedRemoteCaseId) return { tone: 'update', label: '将更新' }
   const choice = choices[item.caseId]
   if (choice === undefined) return { tone: 'neutral', label: '待选择' }
-  return choice === 0 ? { tone: 'new', label: '新建' } : { tone: 'bind', label: '绑定' }
+  return choice === 0 ? { tone: 'new', label: '将新建' } : { tone: 'bind', label: '将绑定' }
 }
 
 export function summarizeChoices(items: CasePushPreviewItem[], choices: Record<string, number>) {
@@ -33,7 +33,9 @@ export function summarizeResult(items: CasePushPreviewItem[], choices: Record<st
   const failedCount = items.filter(item => item.operation?.status === 'failed').length
   const skippedCount = items.filter(item => item.operation?.status === 'skipped').length
   const succeeded = items.filter(item => item.operation?.status === 'success')
-  const successNew = succeeded.filter(item => !item.mappedRemoteCaseId && choices[item.caseId] === 0).length
+  const successNew = succeeded.filter(item => item.operation?.action
+    ? item.operation.action === 'create'
+    : !item.mappedRemoteCaseId && choices[item.caseId] === 0).length
   const successUpdate = succeeded.length - successNew
   const incompleteCount = failedCount + skippedCount
   const unsettledText = [

@@ -60,14 +60,23 @@ class FunctionTestCaseRepository(ResourceRepository):
         self, suite_id: str, case_ids: list[str] | None = None
     ) -> list[FunctionCaseExportReference]:
         """Freeze ordering/identity without retaining any case bodies."""
-        query = select(FunctionTestCase.case_id, FunctionTestCase.suite_id, FunctionTestCase.title)
         if case_ids is None:
+            query = select(
+                FunctionTestCase.case_id, FunctionTestCase.suite_id, FunctionTestCase.title
+            )
             rows = await self.session.execute(
                 query.where(FunctionTestCase.suite_id == suite_id).order_by(
                     FunctionTestCase.order_no, FunctionTestCase.id
                 )
             )
             return [FunctionCaseExportReference(*row) for row in rows]
+        return await self.export_references_by_ids(case_ids)
+
+    async def export_references_by_ids(
+        self, case_ids: list[str]
+    ) -> list[FunctionCaseExportReference]:
+        """Load selected references across suites without retaining case bodies."""
+        query = select(FunctionTestCase.case_id, FunctionTestCase.suite_id, FunctionTestCase.title)
         references: list[FunctionCaseExportReference] = []
         for offset in range(0, len(case_ids), 500):
             rows = await self.session.execute(
@@ -75,6 +84,19 @@ class FunctionTestCaseRepository(ResourceRepository):
             )
             references.extend(FunctionCaseExportReference(*row) for row in rows)
         return references
+
+    async def suite_project_ids(self, suite_ids: list[str]) -> dict[str, str]:
+        """Map suites to owning projects in bounded batches for cross-suite validation."""
+        projects: dict[str, str] = {}
+        for offset in range(0, len(suite_ids), 500):
+            rows = await self.session.execute(
+                select(FunctionTestSuite.suite_id, Sprint.project_id)
+                .join(Requirement, Requirement.requirement_id == FunctionTestSuite.requirement_id)
+                .join(Sprint, Sprint.sprint_id == Requirement.sprint_id)
+                .where(FunctionTestSuite.suite_id.in_(suite_ids[offset : offset + 500]))
+            )
+            projects.update({suite_id: project_id for suite_id, project_id in rows})
+        return projects
 
     async def list_cases_by_ids(self, case_ids: list[str]) -> list[FunctionTestCase]:
         """Bound SQL parameter counts while loading complete selected export content."""

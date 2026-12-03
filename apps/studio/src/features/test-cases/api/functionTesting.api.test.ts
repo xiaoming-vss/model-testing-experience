@@ -13,3 +13,17 @@ it('preserves partial push status and counts instead of normalizing the response
   expect(result).toEqual(data)
   expect(Array.isArray(result)).toBe(false)
 })
+
+it('uses the project-scoped endpoint for a cross-suite push', async () => {
+  const data = { status: 'success', suiteId: '', importedCaseCount: 1, items: [] }
+  const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ code: 0, data }), {
+    status: 200, headers: { 'Content-Type': 'application/json' },
+  }))
+  vi.stubGlobal('fetch', fetchMock)
+
+  await functionTestingApi.importProjectFunctionTestCasesToZentao('project-1', {
+    productId: 9, executionId: 21, storyId: 33, caseIds: ['case-1'],
+  })
+
+  expect(fetchMock.mock.calls[0]?.[0]).toContain('/v1/projects/project-1/function-test-cases/zentao/testcases/import')
+})

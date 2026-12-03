@@ -16,6 +16,23 @@ class RecordingFlow:
     async def admit(self, actor, scope, request_id, fingerprint, manifest):
         return manifest
 
+    async def preview(self, actor, scope, gateway, cases):
+        return {
+            "restoreRequired": False,
+            "canConfirmNotApplied": True,
+            "items": [
+                {
+                    "caseId": case_id,
+                    "title": payload["title"],
+                    "mappedRemoteCaseId": None,
+                    "mappedRemoteDeleted": False,
+                    "operation": None,
+                    "candidates": [],
+                }
+                for case_id, payload in cases.items()
+            ],
+        }
+
     async def push_one(self, actor, scope, gateway, *, case_id, payload, **kwargs):
         try:
             response = await self.client.create_test_cases(

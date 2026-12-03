@@ -54,7 +54,7 @@ export type ImportFunctionTestCasesToZentaoPayload = {
 
 export type FunctionTestCaseZentaoImportItem = {
   operationId?: string
-
+  action?: string
   errorMessage?: string
   caseId?: string
   remoteCaseId?: number
@@ -111,6 +111,7 @@ export type CasePushPreviewItem = {
   caseId: string
   title: string
   mappedRemoteCaseId: number | null
+  mappedRemoteDeleted?: boolean
   candidates: { id: number; title: string }[]
   operation: FunctionTestCaseZentaoImportItem | null
 }

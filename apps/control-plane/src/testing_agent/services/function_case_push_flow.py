@@ -39,8 +39,10 @@ from testing_agent.services.zentao_mcp import ZentaoMcpConnection
 
 @dataclass(frozen=True)
 class CasePushScope:
+    """Frozen push batch scope; suite_id is None for a project-wide (cross-suite) batch."""
+
     project_id: str
-    suite_id: str
+    suite_id: str | None
     requirement_id: str
     sprint_id: str
     connection: ZentaoMcpConnection
@@ -77,6 +79,7 @@ def operation_response(operation: FunctionCasePushOperation) -> dict[str, Any]:
         "caseId": operation.case_id,
         "operationId": operation.operation_id,
         "status": {"succeeded": "success", "unknown": "uncertain"}.get(status, status),
+        "action": operation.action,
         "remoteCaseId": operation.result_json.get("remoteCaseId")
         or operation.target_json.get("remoteCaseId")
         or 0,
@@ -98,6 +101,13 @@ class FunctionCasePushFlow:
         self.journal = CasePushJournal(self.journal_repository)
         self.credentials = credentials
         self.settings = settings
+
+    async def _require_scope_access(self, actor: str, scope: CasePushScope) -> None:
+        """Check execute authority for the frozen suite or, for a project batch, the project."""
+        if scope.suite_id is not None:
+            await self.access.get_accessible_suite(actor, scope.suite_id, action="execute")
+        else:
+            await require_project_id(self.session, actor, scope.project_id, "execute")
 
     async def guard(
         self,
@@ -133,15 +143,21 @@ class FunctionCasePushFlow:
             if not restore_confirmed or project.user_id != actor:
                 raise AppError(409, "恢复后的用例推送须由项目所有者确认远端核对", 409)
             reviewer = actor
-        _, requirement, sprint, current_project = await self.access.get_accessible_suite_context(
-            actor, scope.suite_id, action="execute"
-        )
-        if (requirement.requirement_id, sprint.sprint_id, current_project.project_id) != (
-            scope.requirement_id,
-            scope.sprint_id,
-            scope.project_id,
-        ):
-            raise AppError(409, "用例归属已变化，请重新预览", 409)
+        if scope.suite_id is not None:
+            (
+                _,
+                requirement,
+                sprint,
+                current_project,
+            ) = await self.access.get_accessible_suite_context(
+                actor, scope.suite_id, action="execute"
+            )
+            if (requirement.requirement_id, sprint.sprint_id, current_project.project_id) != (
+                scope.requirement_id,
+                scope.sprint_id,
+                scope.project_id,
+            ):
+                raise AppError(409, "用例归属已变化，请重新预览", 409)
         user = await self.session.scalar(
             select(User)
             .where(User.user_id == actor)
@@ -216,8 +232,17 @@ class FunctionCasePushFlow:
             .with_for_update()
             .execution_options(populate_existing=True)
         )
-        if case is None or case.suite_id != scope.suite_id:
+        if case is None:
             raise ErrNotFound()
+        if scope.suite_id is not None:
+            if case.suite_id != scope.suite_id:
+                raise ErrNotFound()
+        else:
+            _, _, _, case_project = await self.access.get_accessible_suite_context(
+                actor, case.suite_id, action="execute"
+            )
+            if case_project.project_id != scope.project_id:
+                raise ErrNotFound()
         if check_content and export_payload(case, scope.target) != payload:
             raise AppError(409, "用例内容已变化，请重新预览", 409)
         return restore_id, reviewer
@@ -242,7 +267,7 @@ class FunctionCasePushFlow:
             existing = await self.journal_repository.by_request(actor, request_id, case_id)
             if existing is not None:
                 # Replays still require current access and belong to the original actor.
-                await self.access.get_accessible_suite(actor, scope.suite_id, action="execute")
+                await self._require_scope_access(actor, scope)
                 if (
                     existing.request_digest != request_fingerprint
                     or existing.project_id != scope.project_id
@@ -265,6 +290,17 @@ class FunctionCasePushFlow:
             identifier = identity.remote_case_id if identity else None
             stored_target = dict(identity.target_json) if identity else None
             await self.session.rollback()
+            released_remote_case_id = None
+            if (
+                identifier is not None
+                and stored_target is not None
+                and await gateway.mapped_case_state(identifier, stored_target) == "deleted"
+            ):
+                released_remote_case_id, identifier, stored_target = identifier, None, None
+                if choice == released_remote_case_id:
+                    # The client choice came from the stale preview binding; re-evaluate it
+                    # as an unbound case instead of updating a deleted remote case.
+                    choice = None
             target = {k: v for k, v in scope.target.items() if k != "module"}
             if stored_target is not None and stored_target != target:
                 raise AppError(409, "已有映射的目标不同，请先核对映射", 409)
@@ -297,6 +333,7 @@ class FunctionCasePushFlow:
                         target=target,
                         payload=payload,
                         remote_case_id=identifier,
+                        released_remote_case_id=released_remote_case_id,
                         request_fingerprint=request_fingerprint,
                         restore_id=restore_id,
                         restore_reviewer=restore_reviewer,
@@ -340,14 +377,21 @@ class FunctionCasePushFlow:
         gateway: ZentaoCaseGateway,
         cases: dict[str, dict[str, Any]],
     ) -> dict[str, Any]:
-        _, _, _, project = await self.access.get_accessible_suite_context(
-            actor, scope.suite_id, action="execute"
-        )
+        if scope.suite_id is not None:
+            _, _, _, project = await self.access.get_accessible_suite_context(
+                actor, scope.suite_id, action="execute"
+            )
+        else:
+            project = await require_project_id(self.session, actor, scope.project_id, "execute")
         owner = project.user_id == actor
         identities = await self.journal_repository.identities_for(
             scope.project_id, instance_key(scope.connection.base_url), list(cases)
         )
-        mapped = {row.case_id: row.remote_case_id for row in identities}
+        bindings = [
+            (row.case_id, row.remote_case_id, dict(row.target_json))
+            for row in identities
+            if row.remote_case_id is not None
+        ]
         operations = await self.journal_repository.pending_for(scope.project_id, list(cases))
         pending = {row.case_id: operation_response(row) for row in operations}
         runtime = await restored_runtime(self.session)
@@ -365,6 +409,13 @@ class FunctionCasePushFlow:
             case_id not in reviewers for case_id in cases
         )
         await self.session.rollback()
+        mapped: dict[str, int] = {}
+        deleted: set[str] = set()
+        for case_id, remote_case_id, stored_target in bindings:
+            if await gateway.mapped_case_state(remote_case_id, stored_target) == "deleted":
+                deleted.add(case_id)
+            else:
+                mapped[case_id] = remote_case_id
         catalog = (
             await gateway.catalog(scope.target["execution"])
             if any(not mapped.get(key) for key in cases)
@@ -378,6 +429,7 @@ class FunctionCasePushFlow:
                     "caseId": case_id,
                     "title": payload["title"],
                     "mappedRemoteCaseId": mapped.get(case_id),
+                    "mappedRemoteDeleted": case_id in deleted,
                     "operation": pending.get(case_id),
                     "candidates": [
                         {"id": identifier, "title": item.get("title", "")}
@@ -411,7 +463,7 @@ class FunctionCasePushFlow:
             operation = await self.journal_repository.operation(operation_id, lock=False)
             if operation is None or operation.project_id != scope.project_id:
                 raise ErrNotFound()
-            await self.access.get_accessible_suite(actor, scope.suite_id, action="execute")
+            await self._require_scope_access(actor, scope)
             if not operation.active_key:
                 return await self.status(actor, operation_id)
             if operation.deadline.replace(tzinfo=UTC) > datetime.now(UTC):
@@ -538,7 +590,7 @@ class FunctionCasePushFlow:
             await self.session.scalar(
                 select(Project).where(Project.project_id == scope.project_id).with_for_update()
             )
-            await self.access.get_accessible_suite(actor, scope.suite_id, action="execute")
+            await self._require_scope_access(actor, scope)
             target_digest = digest([instance_key(scope.connection.base_url), scope.target])
             existing = await self.journal_repository.request(actor, request_id, lock=True)
             if existing is not None:

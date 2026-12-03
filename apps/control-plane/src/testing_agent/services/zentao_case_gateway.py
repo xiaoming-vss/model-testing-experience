@@ -2,7 +2,7 @@
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Any, Literal
 
 from testing_agent.core.errors import AppError
 from testing_agent.services.mcp_client import McpCallError, McpClient
@@ -93,18 +93,37 @@ class ZentaoCaseGateway:
         self.catalogs[execution] = result
         return result
 
-    async def detail(self, identifier: int, *, fresh: bool = False) -> dict[str, Any]:
-        if not fresh and identifier in self.details:
-            return self.details[identifier]
+    async def _case_record(self, identifier: int) -> dict[str, Any]:
         detail = (await self.client.call("get_testcases_caseID", {"caseID": identifier})).get(
             "testcase"
         )
         if not isinstance(detail, dict) or remote_id(detail.get("id")) != identifier:
             raise AppError(502, "禅道用例详情格式异常", 502)
+        return detail
+
+    async def detail(self, identifier: int, *, fresh: bool = False) -> dict[str, Any]:
+        if not fresh and identifier in self.details:
+            return self.details[identifier]
+        detail = await self._case_record(identifier)
         if deleted(detail.get("deleted")):
             raise AppError(409, "远端用例已删除，请核对映射", 409)
         self.details[identifier] = detail
         return detail
+
+    async def mapped_case_state(
+        self, identifier: int, target: dict[str, int]
+    ) -> Literal["alive", "deleted", "moved"]:
+        """Classify a recorded binding before the push is treated as an update.
+
+        Deleted cases disappear from the execution catalog, so the record is read directly
+        to distinguish deletion from a target move. Read failures propagate: an unreadable
+        case must never release a durable mapping.
+        """
+        execution = target.get("execution")
+        if execution and identifier in await self.catalog(execution):
+            return "alive"
+        detail = await self._case_record(identifier)
+        return "deleted" if deleted(detail.get("deleted")) else "moved"
 
     async def verify_target(self, identifier: int, target: dict[str, int]) -> dict[str, Any]:
         if identifier not in await self.catalog(target["execution"]):

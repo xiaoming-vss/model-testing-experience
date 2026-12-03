@@ -8,13 +8,17 @@
 
 用例库的“导入禅道”先选择禅道执行和需求、填写产品与模块，再预览所选用例。执行需属于项目绑定的远端项目，需求需属于所选执行，产品需属于该需求。已有稳定映射的用例按远端编号更新；没有映射但发现同名候选时，必须选择绑定具体编号或新建独立用例。同名本身不构成身份，同一远端实例中的用例编号不能绑定两条平台用例。预览不发出远端写入。
 
+“全部用例”视图按项目推送：请求必须显式给出用例编号，可跨测试集；服务端逐条校验用例所属测试集仍属于该项目，并按项目 `execute` 权限检查。一次项目级批次仍只选择一个禅道执行和需求，所有用例写入同一目标；跨平台需求的选择会挂在同一个禅道需求下，界面提示来源为“全部用例（跨测试集）”。
+
+预览会按映射记录的目标执行读取每条已绑定用例。目标执行中找不到用例或映射缺少执行编号时，读取远端详情。详情确认已删除时，该条按未绑定展示，提示操作者核对推送方式；远端读取失败时不改变绑定。推送时再次核对原绑定，确认删除后才在同一写许可事务内释放映射，并根据选择新建用例或绑定当前目标中已有的用例。原操作账本保留。仍存在但归属已变化的远端用例需要人工核对。
+
 服务端只读取项目绑定来解析 MCP 服务、实例和远端项目，再校验请求中的执行、需求和产品。绑定或更新既有用例前，再次确认远端用例属于目标执行、产品和需求。业务调用使用本次操作者本人的 MCP Token，共享绑定创建人的身份不提供凭据；开发成员和只读成员不能推送。
 
 网络预检后，短事务按项目锁顺序重新检查当前项目权限、账号状态、本人授权、MCP 地址、禅道实例、项目绑定和用例内容。任一项变化都会拒绝发放写许可。目标快照冻结在批次和操作账本中，重试与结果核对不重新选择。权限材料只驻留内存，不写入批次、映射和操作账本。
 
 ## 批次与一次写入
 
-- 原有单测试集与需求批量推送路径保留，新增可选 `requestId`、`choices` 和 `restoreConfirmed`。
+- 单测试集与项目级（跨测试集）批量推送路径并存，新增可选 `requestId`、`choices` 和 `restoreConfirmed`。
   `choices` 按平台用例编号索引：0 表示明确新建，正整数表示明确绑定远端编号，缺省时同名会被拒绝。
   新前端为同一次提交复用 `requestId`；旧客户端不传时由服务端分配，仍受稳定映射和未决互斥保护。
 - `function_case_push_requests` 冻结用户提交范围、目标摘要、用例选择、顺序及原内容摘要。
@@ -45,6 +49,10 @@
 列表暂时看不到就确认。账本保留原操作、理由、操作者、时间和只读证据摘要。解除只将原操作
 标为明确失败，不触发重试；原请求继续返回原回执，新推送必须重新预览并使用新请求编号。
 
+已绑定远端用例被明确判定删除（详情返回删除标记）的映射不进入上述人工解除流程：它没有
+未决写入，预览按未绑定展示，推送在写许可事务内自动释放。未决操作、读取失败或仅发生目标
+移动的映射仍按原规则核对，不能借自动释放绕过未知写入。
+
 ## 恢复与回滚
 
 共用持久化的集成恢复门控：运行代次或专属令牌不匹配、全局恢复尚未放行时，不能发放用例
@@ -59,11 +67,12 @@
 ## 接口
 
 - `POST /v1/function-test-suites/{suiteId}/zentao/testcases/preview`
-- `POST /v1/requirements/{requirementId}/zentao/testcases/preview`
 - `POST /v1/function-test-suites/{suiteId}/zentao/testcases/import`
-- `POST /v1/requirements/{requirementId}/zentao/testcases/import`
-- `GET /v1/function-case-push-operations/{operationId}`
 - `POST /v1/function-test-suites/{suiteId}/zentao/testcases/operations/{operationId}/reconcile`
+- `POST /v1/projects/{projectId}/function-test-cases/zentao/testcases/preview`
+- `POST /v1/projects/{projectId}/function-test-cases/zentao/testcases/import`
+- `POST /v1/projects/{projectId}/function-test-cases/zentao/testcases/operations/{operationId}/reconcile`
+- `GET /v1/function-case-push-operations/{operationId}`
 
 核对请求 `resolution=confirm` 需要 `remoteCaseId`；`resolution=not_applied` 需要 `reason` 和
 `confirmedNotApplied=true`。项目访问、资源归属、当前所有权和本人授权全部在服务端检查。

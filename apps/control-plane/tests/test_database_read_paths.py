@@ -626,7 +626,7 @@ async def test_export_manifest_bounds_bodies_and_defers_late_batch_failures(data
     assert all(set(value) == {"suiteId", "digest", "order"} for value in manifest.values())
     assert len(json.dumps(manifest)) < 160_000
     sizes.clear()
-    result = await exporter.push_suite(
+    result = await exporter.push_batch(
         "u",
         scope,
         ImportFunctionCasesToZentaoRequest(productId=1, executionId=3, storyId=4),

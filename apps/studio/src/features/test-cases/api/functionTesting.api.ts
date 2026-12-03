@@ -69,6 +69,19 @@ export const functionTestingApi = {
       method: 'POST',
       body: JSON.stringify(body),
     }, { normalizeListResponse: false }),
+  previewProjectFunctionCasePush: (projectId: string, body: ImportFunctionTestCasesToZentaoPayload) =>
+    request<{ items: CasePushPreviewItem[]; restoreRequired?: boolean; canConfirmNotApplied?: boolean }>(`/v1/projects/${projectId}/function-test-cases/zentao/testcases/preview`, {
+      method: 'POST', body: JSON.stringify(body),
+    }, { normalizeListResponse: false }),
+  reconcileProjectFunctionCasePush: (projectId: string, operationId: string, body: CasePushReconcilePayload) =>
+    request<FunctionTestCaseZentaoImportItem>(`/v1/projects/${projectId}/function-test-cases/zentao/testcases/operations/${operationId}/reconcile`, {
+      method: 'POST', body: JSON.stringify(body),
+    }),
+  importProjectFunctionTestCasesToZentao: (projectId: string, body: ImportFunctionTestCasesToZentaoPayload) =>
+    request<FunctionTestCaseZentaoImportResult>(`/v1/projects/${projectId}/function-test-cases/zentao/testcases/import`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }, { normalizeListResponse: false }),
   createFunctionTestCase: (suiteId: string, body: CreateFunctionTestCasePayload) =>
     request<FunctionTestCase>(`/v1/function-test-suites/${suiteId}/cases`, {
       method: 'POST',

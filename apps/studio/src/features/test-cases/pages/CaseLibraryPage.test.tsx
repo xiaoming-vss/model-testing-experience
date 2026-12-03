@@ -237,17 +237,21 @@ it('测试集的新建 / 编辑 / 删除都收在左栏底部', async () => {
   client.clear()
 })
 
-it('全部用例时不显示按测试集执行的那组动作', async () => {
+it('全部用例保留导入禅道入口，未勾选用例时禁用', async () => {
   vi.spyOn(api, 'getProjectFunctionTestSuites').mockImplementation(async () => listResponse([suite]))
   vi.spyOn(api, 'getProjectFunctionTestCases').mockImplementation(async () => listResponse([loginCase]))
   const client = buildClient()
   const { container } = renderPage(client)
 
   await screen.findByText('服务器部署判定【本地连接】')
-  // 新建 / 导入按测试集执行；批量操作要先勾选用例。未选中时都不出现。
+  // 新建用例仍按测试集执行；禅道推送可在全部用例里按勾选跨集执行。
   expect(screen.queryByText('新建用例')).toBeNull()
-  expect(screen.queryByText('导入')).toBeNull()
   expect(screen.queryByText(/批量操作/)).toBeNull()
+  expect(button('导入')).toBeEnabled()
+  await userEvent.click(button('导入'))
+  const zentaoItem = await screen.findByText('导入禅道')
+  expect(zentaoItem.closest('li')).toHaveAttribute('aria-disabled', 'true')
+  expect(screen.queryByText('用例导入')).toBeNull()
   // 编辑 / 删除测试集属于左栏底部那组，仍在，只是禁用
   const sidebar = container.querySelector('.api-case-sidebar') as HTMLElement
   expect(iconButton('编辑测试集', sidebar)).toBeDisabled()
@@ -496,6 +500,36 @@ it('用例推送使用项目 MCP，部分失败保留详情并阻止未知结果
   expect(await screen.findByText('推送未全部完成')).toBeInTheDocument()
   expect(screen.getByText(/请先在禅道核对/)).toBeInTheDocument()
   expect(button('用原请求查询／重试')).toBeDisabled()
+  client.clear()
+})
+
+it('全部用例勾选用例后按项目推送禅道', async () => {
+  vi.spyOn(api, 'getProjectFunctionTestSuites').mockResolvedValue(listResponse([suite]))
+  vi.spyOn(api, 'getProjectFunctionTestCases').mockResolvedValue(listResponse([loginCase]))
+  const preview = vi.spyOn(functionTestingApi, 'previewProjectFunctionCasePush').mockResolvedValue({ items: [{ caseId: 'case-1', title: '待推送用例', candidates: [], mappedRemoteCaseId: null, operation: null }] })
+  const push = vi.spyOn(functionTestingApi, 'importProjectFunctionTestCasesToZentao').mockResolvedValue({
+    status: 'success', importedCaseCount: 1,
+    items: [{ caseId: 'case-1', status: 'success', remoteCaseId: 100 }],
+  })
+  const client = buildClient()
+  renderPage(client)
+  await screen.findByText(loginCase.title)
+
+  await userEvent.click(checkbox(`选择用例：${loginCase.title}`))
+  await userEvent.click(button('导入'))
+  await userEvent.click(await screen.findByText('导入禅道'))
+
+  expect(await screen.findByText(/本次选择 1 条用例 · 来源：全部用例（跨测试集）/)).toBeInTheDocument()
+  await userEvent.click(screen.getByLabelText('禅道执行'))
+  await userEvent.click(await screen.findByText('迭代一 (20)', { selector: '.ant-select-item-option-content' }))
+  await userEvent.click(screen.getByLabelText('禅道需求'))
+  await userEvent.click(await screen.findByText('需求一 (30)', { selector: '.ant-select-item-option-content' }))
+  await userEvent.click(button('预览并核对'))
+  await screen.findByText('待推送用例')
+  await userEvent.click(button('确认推送'))
+
+  await waitFor(() => expect(preview).toHaveBeenCalledWith('project-1', expect.objectContaining({ caseIds: ['case-1'], executionId: 20, storyId: 30 })))
+  await waitFor(() => expect(push).toHaveBeenCalledWith('project-1', expect.objectContaining({ caseIds: ['case-1'], executionId: 20, storyId: 30, choices: { 'case-1': 0 } })))
   client.clear()
 })
 

@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -11,7 +12,10 @@ from support.initial_schema_migration import (
 from testing_agent.core.config import Settings
 from testing_agent.core.errors import AppError
 from testing_agent.models import Base
-from testing_agent.models.function_case_push import FunctionCasePushOperation
+from testing_agent.models.function_case_push import (
+    FunctionCasePushOperation,
+    FunctionCaseRemoteIdentity,
+)
 from testing_agent.models.function_test_case import FunctionTestCase
 from testing_agent.models.function_test_suite import FunctionTestSuite
 from testing_agent.models.integration_connection import IntegrationConnection
@@ -148,7 +152,9 @@ class Remote:
         self.writes.append(name)
         if self.failure:
             raise McpCallError("unknown", uncertain=True)
-        identifier = args.get("testcasID", 71)
+        identifier = args.get("testcasID")
+        if identifier is None:
+            identifier = max(self.rows, default=70) + 1
         payload = args["payload"]
         self.rows[identifier] = {
             "id": identifier,
@@ -191,6 +197,104 @@ async def test_real_flow_commits_before_network_and_replays_receipt(prepared):
         )
         assert result["remoteCaseId"] == 71
         assert remote.writes == ["post_testcases", "put_testcases_testcasID"]
+
+
+@pytest.mark.asyncio
+async def test_deleted_binding_is_marked_in_preview_and_recreated_on_push(prepared):
+    sessions, scope, credentials = prepared
+    async with sessions() as session:
+        flow = FunctionCasePushFlow(
+            FunctionTestCaseRepository(session), credentials, Settings.from_mapping({})
+        )
+        case = await session.scalar(select(FunctionTestCase))
+        payload = export_payload(case, scope.target)
+        remote = Remote(session, sessions)
+        first = await flow.push_one(
+            "actor",
+            scope,
+            ZentaoCaseGateway(remote),
+            case_id="case",
+            payload=payload,
+            request_id="first",
+            request_fingerprint="a" * 64,
+            choice=0,
+        )
+        assert first["status"] == "success" and first["remoteCaseId"] == 71
+        remote.rows[71]["deleted"] = "1"
+
+        new_target = {**scope.target, "story": 44}
+        new_scope = replace(scope, target=new_target)
+        new_payload = export_payload(case, new_target)
+        preview = await flow.preview(
+            "actor", new_scope, ZentaoCaseGateway(remote), {"case": new_payload}
+        )
+        assert preview["items"][0]["mappedRemoteCaseId"] is None
+        assert preview["items"][0]["mappedRemoteDeleted"] is True
+        identity = await session.scalar(select(FunctionCaseRemoteIdentity))
+        assert identity.remote_case_id == 71, "Preview must not release durable evidence"
+
+        result = await flow.push_one(
+            "actor",
+            new_scope,
+            ZentaoCaseGateway(remote),
+            case_id="case",
+            payload=new_payload,
+            request_id="second",
+            request_fingerprint="b" * 64,
+            choice=None,
+        )
+        assert result["status"] == "success"
+        assert result["action"] == "create"
+        assert result["remoteCaseId"] == 72
+        identity = await session.scalar(select(FunctionCaseRemoteIdentity))
+        assert identity.remote_case_id == 72
+        assert identity.target_json["story"] == 44
+        assert remote.writes == ["post_testcases", "post_testcases"]
+        operations = (await session.scalars(select(FunctionCasePushOperation))).all()
+        assert [operation.action for operation in operations] == ["create", "create"]
+
+
+@pytest.mark.asyncio
+async def test_incomplete_binding_does_not_treat_live_remote_case_as_deleted(prepared):
+    sessions, scope, credentials = prepared
+    async with sessions() as session:
+        flow = FunctionCasePushFlow(
+            FunctionTestCaseRepository(session), credentials, Settings.from_mapping({})
+        )
+        payload = export_payload(await session.scalar(select(FunctionTestCase)), scope.target)
+        remote = Remote(session, sessions)
+        await flow.push_one(
+            "actor",
+            scope,
+            ZentaoCaseGateway(remote),
+            case_id="case",
+            payload=payload,
+            request_id="first",
+            request_fingerprint="a" * 64,
+            choice=0,
+        )
+        identity = await session.scalar(select(FunctionCaseRemoteIdentity))
+        identity.target_json = {
+            key: value for key, value in identity.target_json.items() if key != "execution"
+        }
+        await session.commit()
+
+        preview = await flow.preview("actor", scope, ZentaoCaseGateway(remote), {"case": payload})
+        assert preview["items"][0]["mappedRemoteCaseId"] == 71
+        assert preview["items"][0]["mappedRemoteDeleted"] is False
+        with pytest.raises(AppError, match="已有映射的目标不同"):
+            await flow.push_one(
+                "actor",
+                scope,
+                ZentaoCaseGateway(remote),
+                case_id="case",
+                payload=payload,
+                request_id="second",
+                request_fingerprint="b" * 64,
+                choice=71,
+            )
+        assert remote.writes == ["post_testcases"]
+        assert await session.scalar(select(FunctionCaseRemoteIdentity.remote_case_id)) == 71
 
 
 @pytest.mark.asyncio
@@ -286,8 +390,13 @@ async def test_lost_receipt_never_reexecutes_remote_write(prepared, monkeypatch)
 
 
 @pytest.mark.asyncio
-async def test_reconciliation_checks_content_and_records_actor_without_write(prepared):
+@pytest.mark.parametrize("project_scope", [False, True], ids=["suite", "project"])
+async def test_reconciliation_checks_content_and_records_actor_without_write(
+    prepared, project_scope
+):
     sessions, scope, credentials = prepared
+    if project_scope:
+        scope = replace(scope, suite_id=None, requirement_id="", sprint_id="")
     async with sessions() as session:
         payload = export_payload(await session.scalar(select(FunctionTestCase)), scope.target)
         remote = Remote(session, sessions, failure="timeout")
@@ -459,3 +568,107 @@ async def test_non_owner_cannot_clear_unknown_write_even_with_admin_access(prepa
         operation = await session.scalar(select(FunctionCasePushOperation))
         assert operation.status == "unknown" and operation.active_key is not None
         assert remote.writes == ["post_testcases"]
+
+
+@pytest.mark.asyncio
+async def test_project_scope_previews_and_pushes_case_from_another_suite(prepared):
+    sessions, scope, credentials = prepared
+    async with sessions() as session:
+        session.add(
+            Requirement(requirement_id="requirement-2", sprint_id="sprint", name="requirement-2")
+        )
+        session.add(
+            FunctionTestSuite(suite_id="suite-2", requirement_id="requirement-2", name="suite-2")
+        )
+        session.add(
+            FunctionTestCase(
+                case_id="case-2",
+                suite_id="suite-2",
+                title="title-2",
+                steps="step",
+                expected_results="expected",
+            )
+        )
+        await session.commit()
+    async with sessions() as session:
+        flow = FunctionCasePushFlow(
+            FunctionTestCaseRepository(session), credentials, Settings.from_mapping({})
+        )
+        case = await session.scalar(
+            select(FunctionTestCase).where(FunctionTestCase.case_id == "case-2")
+        )
+        project_scope = replace(scope, suite_id=None, requirement_id="", sprint_id="")
+        payload = export_payload(case, project_scope.target)
+        remote = Remote(session, sessions)
+        gateway = ZentaoCaseGateway(remote)
+        preview = await flow.preview("actor", project_scope, gateway, {"case-2": payload})
+        assert [item["caseId"] for item in preview["items"]] == ["case-2"]
+        result = await flow.push_one(
+            "actor",
+            project_scope,
+            gateway,
+            case_id="case-2",
+            payload=payload,
+            request_id="project",
+            request_fingerprint="c" * 64,
+            choice=None,
+        )
+        assert result["status"] == "success" and result["remoteCaseId"] == 71
+        assert remote.writes == ["post_testcases"]
+
+
+@pytest.mark.asyncio
+async def test_project_scope_rejects_case_from_another_project(prepared):
+    sessions, scope, credentials = prepared
+    async with sessions() as session:
+        session.add(Project(project_id="other-project", user_id="other", name="other"))
+        session.add(
+            Sprint(
+                sprint_id="other-sprint",
+                project_id="other-project",
+                name="other",
+                start_time=datetime.now(UTC),
+                end_time=datetime.now(UTC) + timedelta(days=1),
+            )
+        )
+        session.add(
+            Requirement(requirement_id="other-requirement", sprint_id="other-sprint", name="other")
+        )
+        session.add(
+            FunctionTestSuite(
+                suite_id="other-suite", requirement_id="other-requirement", name="other"
+            )
+        )
+        session.add(
+            FunctionTestCase(
+                case_id="other-case",
+                suite_id="other-suite",
+                title="other",
+                steps="step",
+                expected_results="expected",
+            )
+        )
+        await session.commit()
+    async with sessions() as session:
+        flow = FunctionCasePushFlow(
+            FunctionTestCaseRepository(session), credentials, Settings.from_mapping({})
+        )
+        case = await session.scalar(
+            select(FunctionTestCase).where(FunctionTestCase.case_id == "other-case")
+        )
+        project_scope = replace(scope, suite_id=None, requirement_id="", sprint_id="")
+        payload = export_payload(case, project_scope.target)
+        remote = Remote(session, sessions)
+        with pytest.raises(AppError) as exc_info:
+            await flow.push_one(
+                "actor",
+                project_scope,
+                ZentaoCaseGateway(remote),
+                case_id="other-case",
+                payload=payload,
+                request_id="project-other",
+                request_fingerprint="d" * 64,
+                choice=None,
+            )
+        assert exc_info.value.code in {403, 404}
+        assert remote.writes == []

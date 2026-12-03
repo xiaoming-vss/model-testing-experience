@@ -6,7 +6,8 @@ import pytest
 from authorization_database import AuthorizationDatabase
 from support.function_case_export import exporter as FunctionCaseExporter
 
-from testing_agent.core.errors import ErrResourceBindingNotFound
+from testing_agent.core.errors import AppError, ErrResourceBindingNotFound
+from testing_agent.schemas.function_test_case import ImportProjectCasesToZentaoRequest
 from testing_agent.services.function_test_case import FunctionTestCaseService
 
 
@@ -14,7 +15,9 @@ class FakeFunctionCaseRepository:
     session = AuthorizationDatabase()
 
     def __init__(self, *, include_project_binding: bool = True):
-        self.suite = SimpleNamespace(suite_id="suite-1", requirement_id="req-1")
+        self.suites = {
+            "suite-1": SimpleNamespace(suite_id="suite-1", requirement_id="req-1"),
+        }
         self.requirement = SimpleNamespace(requirement_id="req-1", sprint_id="sprint-1")
         self.sprint = SimpleNamespace(sprint_id="sprint-1", project_id="project-1")
         self.project = SimpleNamespace(project_id="project-1", user_id="user-1")
@@ -53,7 +56,7 @@ class FakeFunctionCaseRepository:
             )
 
     async def get_suite(self, suite_id):
-        return self.suite if suite_id == self.suite.suite_id else None
+        return self.suites.get(suite_id)
 
     async def get_requirement(self, requirement_id):
         return self.requirement if requirement_id == self.requirement.requirement_id else None
@@ -75,6 +78,25 @@ class FakeFunctionCaseRepository:
         return [
             FunctionCaseExportReference(case.case_id, case.suite_id, case.title) for case in cases
         ]
+
+    async def export_references_by_ids(self, case_ids):
+        from testing_agent.domain.function_case_export import FunctionCaseExportReference
+
+        return [
+            FunctionCaseExportReference(case.case_id, case.suite_id, case.title)
+            for key, case in self.cases.items()
+            if key in case_ids
+        ]
+
+    async def suite_project_ids(self, suite_ids):
+        result = {}
+        for suite_id in suite_ids:
+            suite = self.suites.get(suite_id)
+            requirement = suite and await self.get_requirement(suite.requirement_id)
+            sprint = requirement and await self.get_sprint(requirement.sprint_id)
+            if sprint:
+                result[suite_id] = sprint.project_id
+        return result
 
     async def list_by_suite(self, suite_id, *, invalidated=None):
         return [case for case in self.cases.values() if case.suite_id == suite_id]
@@ -216,6 +238,113 @@ async def test_function_case_list_returns_total_and_items():
     assert [item["caseId"] for item in result["items"]] == ["case-1", "case-2"]
     assert result["items"][0]["suiteId"] == "suite-1"
     assert result["items"][0]["expectedResults"] == "1. 进入首页\n2. 显示欢迎语"
+
+
+@pytest.mark.asyncio
+async def test_project_import_pushes_selected_cases_across_suites():
+    repository = FakeFunctionCaseRepository()
+    repository.suites["suite-2"] = SimpleNamespace(suite_id="suite-2", requirement_id="req-1")
+    repository.cases["case-2"].suite_id = "suite-2"
+    zentao_client = FakeZentaoResourceClient()
+    service = FunctionCaseExporter(repository, FakeIntegrationConnectionService(), zentao_client)
+
+    result = await service.import_project_to_zentao(
+        "user-1",
+        "project-1",
+        {
+            "productId": 9,
+            "executionId": 22,
+            "storyId": 33,
+            "caseIds": ["case-2", "case-1"],
+        },
+    )
+
+    assert result["suiteId"] == ""
+    assert [item["caseId"] for item in result["items"]] == ["case-2", "case-1"]
+    assert [call[1]["cases"][0]["title"] for call in zentao_client.calls] == [
+        "登录失败",
+        "登录成功",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_project_preview_accepts_cross_suite_selection():
+    repository = FakeFunctionCaseRepository()
+    repository.suites["suite-2"] = SimpleNamespace(suite_id="suite-2", requirement_id="req-1")
+    repository.cases["case-2"].suite_id = "suite-2"
+    service = FunctionCaseExporter(
+        repository, FakeIntegrationConnectionService(), FakeZentaoResourceClient()
+    )
+
+    result = await service.preview_project(
+        "user-1",
+        "project-1",
+        ImportProjectCasesToZentaoRequest(
+            productId=9, executionId=22, storyId=33, caseIds=["case-1", "case-2"]
+        ),
+    )
+
+    assert [item["caseId"] for item in result["items"]] == ["case-1", "case-2"]
+    assert [item["title"] for item in result["items"]] == ["登录成功", "登录失败"]
+
+
+@pytest.mark.asyncio
+async def test_project_import_requires_explicit_case_selection():
+    service = FunctionCaseExporter(
+        FakeFunctionCaseRepository(),
+        FakeIntegrationConnectionService(),
+        FakeZentaoResourceClient(),
+    )
+
+    with pytest.raises(AppError) as exc_info:
+        await service.import_project_to_zentao(
+            "user-1",
+            "project-1",
+            {"productId": 9, "executionId": 22, "storyId": 33, "caseIds": []},
+        )
+
+    assert exc_info.value.code == 400
+
+
+@pytest.mark.asyncio
+async def test_project_import_rejects_case_from_another_project():
+    class CrossProjectRepository(FakeFunctionCaseRepository):
+        async def get_suite(self, suite_id):
+            if suite_id == "suite-2":
+                return SimpleNamespace(suite_id="suite-2", requirement_id="req-2")
+            return await super().get_suite(suite_id)
+
+        async def get_requirement(self, requirement_id):
+            if requirement_id == "req-2":
+                return SimpleNamespace(requirement_id="req-2", sprint_id="sprint-2")
+            return await super().get_requirement(requirement_id)
+
+        async def get_sprint(self, sprint_id):
+            if sprint_id == "sprint-2":
+                return SimpleNamespace(sprint_id="sprint-2", project_id="project-2")
+            return await super().get_sprint(sprint_id)
+
+        async def get_project(self, project_id):
+            if project_id == "project-2":
+                return SimpleNamespace(project_id="project-2", user_id="other-owner")
+            return await super().get_project(project_id)
+
+    repository = CrossProjectRepository()
+    repository.suites["suite-2"] = SimpleNamespace(suite_id="suite-2", requirement_id="req-2")
+    repository.cases["case-2"].suite_id = "suite-2"
+    service = FunctionCaseExporter(
+        repository, FakeIntegrationConnectionService(), FakeZentaoResourceClient()
+    )
+
+    with pytest.raises(AppError) as exc_info:
+        await service.import_project_to_zentao(
+            "user-1",
+            "project-1",
+            {"productId": 9, "executionId": 22, "storyId": 33, "caseIds": ["case-2"]},
+        )
+
+    assert exc_info.value.code == 3303
+    assert exc_info.value.message == "所选用例已不在当前项目（1 条），请刷新列表后重新选择"
 
 
 @pytest.fixture(autouse=True)

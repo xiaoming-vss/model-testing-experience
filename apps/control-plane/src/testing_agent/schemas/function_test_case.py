@@ -92,10 +92,17 @@ class ImportFunctionCasesToZentaoRequest(CasePushOptions):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
 
+class ImportProjectCasesToZentaoRequest(ImportFunctionCasesToZentaoRequest):
+    """项目级推送：用例可跨测试集，必须显式给出选择，不能按测试集整体展开。"""
+
+    case_ids: list[str] = Field(alias="caseIds", min_length=1, max_length=10000)
+
+
 class FunctionCaseZentaoImportItemResponse(BaseModel):
     operation_id: str | None = None
     case_id: str = Field()
     remote_case_id: int = Field()
+    action: str | None = None
     error_message: str | None = None
     status: str
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
@@ -139,6 +146,7 @@ class CasePushPreviewItem(BaseModel):
     case_id: str
     title: str
     mapped_remote_case_id: int | None = None
+    mapped_remote_deleted: bool = False
     operation: FunctionCaseZentaoImportItemResponse | None = None
     candidates: list[CasePushCandidate] = Field(default_factory=list)
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)

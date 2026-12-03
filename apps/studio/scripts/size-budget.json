@@ -170,8 +170,8 @@
       "maxLinesPerFunction": 222
     },
     "src/features/test-cases/hooks/useCaseLibraryPage.ts": {
-      "maxLinesPerFunction": 473,
-      "maxLines": 538
+      "maxLinesPerFunction": 471,
+      "maxLines": 536
     },
     "src/features/test-orders/components/AddCasesFromLibraryModal.tsx": {
       "maxLinesPerFunction": 342

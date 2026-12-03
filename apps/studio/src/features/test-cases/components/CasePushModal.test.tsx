@@ -3,17 +3,21 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '@/services/api'
+import { notify } from '@/shared/utils/toast'
 import { zentaoMcpApi } from '@/features/base-services/api/zentaoMcp.api'
 import { functionTestingApi } from '../api/functionTesting.api'
 import { CasePushModal } from './CasePushModal'
 
 const access = vi.hoisted(() => ({ role: 'owner' }))
 vi.mock('@/domain/projects/hooks/useProjectAccess', () => ({ useProjectAccess: () => ({ project: { role: access.role }, can: () => true }) }))
+vi.mock('@/shared/utils/toast', () => ({
+  notify: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
+}))
 const row = { caseId: 'case', title: '登录成功', candidates: [{ id: 41, title: '登录成功' }], mappedRemoteCaseId: null, operation: null }
 const list = <T,>(items: T[]) => Object.assign([...items], { items: [...items], total: items.length })
-function mount() {
+function mount(caseIds = ['case']) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
-  render(<QueryClientProvider client={client}><CasePushModal projectId="project" suiteId="suite" caseIds={['case']} count={1} onClose={vi.fn()} /></QueryClientProvider>)
+  render(<QueryClientProvider client={client}><CasePushModal projectId="project" suiteId="suite" caseIds={caseIds} count={caseIds.length} onClose={vi.fn()} /></QueryClientProvider>)
   return client
 }
 async function selectTarget() {
@@ -29,12 +33,13 @@ beforeEach(() => {
     ? [{ id: '20', name: '迭代一' }]
     : [{ id: '30', name: '需求一' }]) as never)
 })
-afterEach(() => { cleanup(); vi.restoreAllMocks() })
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.clearAllMocks() })
 
 it('同名用例没有默认覆盖选项，显式选择后才可提交', async () => {
   vi.spyOn(functionTestingApi, 'previewFunctionCasePush').mockResolvedValue({ canConfirmNotApplied: access.role === 'owner', items: [row] })
   const push = vi.spyOn(functionTestingApi, 'importFunctionTestCasesToZentao').mockResolvedValue({ status: 'success', importedCaseCount: 1, items: [{ caseId: 'case', status: 'success', remoteCaseId: 41 }] })
   mount()
+  expect(screen.getByTitle('测试集「当前测试集」')).toHaveTextContent('测试集「当前测试集」')
   await selectTarget()
   await userEvent.click(screen.getByRole('button', { name: '预览并核对' }))
   await screen.findByText('登录成功')
@@ -45,6 +50,42 @@ it('同名用例没有默认覆盖选项，显式选择后才可提交', async (
   await waitFor(() => expect(push).toHaveBeenCalledWith('suite', expect.objectContaining({ executionId: 20, storyId: 30, choices: { case: 41 }, requestId: expect.any(String) })))
 })
 
+it('预览失败使用全局轻提示，不在弹窗内堆叠错误条', async () => {
+  vi.spyOn(functionTestingApi, 'previewFunctionCasePush').mockRejectedValue(new Error('资源不存在'))
+  mount()
+  await selectTarget()
+  await userEvent.click(screen.getByRole('button', { name: '预览并核对' }))
+  await waitFor(() => expect(notify.error).toHaveBeenCalledWith({ title: '操作未完成', description: '资源不存在' }))
+  expect(screen.queryByText('操作未完成')).not.toBeInTheDocument()
+})
+
+it('批量改为新建时保留已有稳定映射', async () => {
+  vi.spyOn(functionTestingApi, 'previewFunctionCasePush').mockResolvedValue({ items: [
+    row,
+    { ...row, caseId: 'mapped', title: '稳定映射', mappedRemoteCaseId: 42, candidates: [] },
+  ] })
+  const push = vi.spyOn(functionTestingApi, 'importFunctionTestCasesToZentao').mockResolvedValue({ status: 'success', importedCaseCount: 2 })
+  mount(['case', 'mapped'])
+  await selectTarget()
+  await userEvent.click(screen.getByRole('button', { name: '预览并核对' }))
+  await userEvent.click(await screen.findByLabelText('推送方式：登录成功'))
+  await userEvent.click(await screen.findByText('绑定 #41 · 登录成功'))
+  await userEvent.click(screen.getByRole('button', { name: '未绑定按新建' }))
+  await userEvent.click(screen.getByRole('button', { name: '确认推送' }))
+  await waitFor(() => expect(push).toHaveBeenCalledWith('suite', expect.objectContaining({ choices: { case: 0, mapped: 42 } })))
+})
+
+it('已绑定用例在禅道删除后按新建推送', async () => {
+  vi.spyOn(functionTestingApi, 'previewFunctionCasePush').mockResolvedValue({ canConfirmNotApplied: access.role === 'owner', items: [{ ...row, candidates: [], mappedRemoteDeleted: true }] })
+  const push = vi.spyOn(functionTestingApi, 'importFunctionTestCasesToZentao').mockResolvedValue({ status: 'success', importedCaseCount: 1, items: [{ caseId: 'case', status: 'success', action: 'create', remoteCaseId: 42 }] })
+  mount()
+  await selectTarget()
+  await userEvent.click(screen.getByRole('button', { name: '预览并核对' }))
+  await screen.findByText('原绑定用例已在禅道删除，请核对推送方式')
+  await userEvent.click(screen.getByRole('button', { name: '确认推送' }))
+  await waitFor(() => expect(push).toHaveBeenCalledWith('suite', expect.objectContaining({ choices: { case: 0 } })))
+})
+
 it('请求失败后重试复用原编号和内容', async () => {
   vi.spyOn(functionTestingApi, 'previewFunctionCasePush').mockResolvedValue({ canConfirmNotApplied: access.role === 'owner', items: [{ ...row, candidates: [] }] })
   const push = vi.spyOn(functionTestingApi, 'importFunctionTestCasesToZentao').mockRejectedValueOnce(new Error('连接中断')).mockResolvedValue({ status: 'success', importedCaseCount: 1 })
@@ -53,7 +94,8 @@ it('请求失败后重试复用原编号和内容', async () => {
   await userEvent.click(screen.getByRole('button', { name: '预览并核对' }))
   await screen.findByText('登录成功')
   await userEvent.click(screen.getByRole('button', { name: '确认推送' }))
-  await screen.findByText(/连接中断/)
+  await waitFor(() => expect(notify.error).toHaveBeenCalledWith({ title: '操作未完成', description: '连接中断。可用原请求重试查询结果，系统不会重复发放写许可。' }))
+  expect(screen.queryByText('操作未完成')).not.toBeInTheDocument()
   await userEvent.click(await screen.findByRole('button', { name: '用原请求查询／重试' }))
   await waitFor(() => expect(push).toHaveBeenCalledTimes(2))
   expect(push.mock.calls[1][1]).toEqual(push.mock.calls[0][1])

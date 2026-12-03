@@ -81,6 +81,44 @@ async def test_lost_response_replays_receipt_without_another_write_permit(sessio
 
 
 @pytest.mark.asyncio
+async def test_verified_deleted_binding_is_released_under_the_write_permit(sessions):
+    async with sessions() as session:
+        journal = CasePushJournal(FunctionCasePushRepository(session))
+        permit = await journal.reserve(intent(remote_case_id=71))
+        await journal.record(permit.operation.operation_id, "succeeded", remote_case_id=71)
+        await session.commit()
+    async with sessions() as session:
+        journal = CasePushJournal(FunctionCasePushRepository(session))
+        changed_target = {"product": 1, "execution": 2, "story": 4}
+        with pytest.raises(AppError, match="映射或目标已变化"):
+            await journal.reserve(intent(request_id="changed", target=changed_target))
+        await session.rollback()
+        with pytest.raises(AppError, match="映射或目标已变化"):
+            await journal.reserve(
+                intent(
+                    request_id="wrong-release",
+                    target=changed_target,
+                    released_remote_case_id=99,
+                )
+            )
+        await session.rollback()
+        released = await journal.reserve(
+            intent(
+                request_id="recreate",
+                target=changed_target,
+                released_remote_case_id=71,
+            )
+        )
+        assert released.allowed
+        assert released.operation.action == "create"
+        identity = await session.get(FunctionCaseRemoteIdentity, released.operation.identity_id)
+        assert identity.remote_case_id is None
+        assert identity.target_json == changed_target
+        assert identity.revision == 2
+        await session.commit()
+
+
+@pytest.mark.asyncio
 async def test_same_title_different_cases_have_distinct_create_permits(sessions):
     async with sessions() as session:
         journal = CasePushJournal(FunctionCasePushRepository(session))

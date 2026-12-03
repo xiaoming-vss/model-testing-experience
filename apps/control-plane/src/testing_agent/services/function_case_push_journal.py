@@ -36,6 +36,8 @@ class CaseWriteIntent:
     payload: dict[str, Any]
     # None means explicit creation; an integer is a binding verified by the coordinator.
     remote_case_id: int | None = None
+    # Coordinator-verified deleted binding that may be released under this write permit.
+    released_remote_case_id: int | None = None
     request_fingerprint: str | None = None
     restore_id: str = ""
     restore_reviewer: str = ""
@@ -84,6 +86,8 @@ class CasePushJournal:
             raise conflict("该用例存在未决写入，请先核对原操作")
         identity = await self.repository.identity(intent.instance_key, intent.case_id)
         if identity is None:
+            if intent.released_remote_case_id is not None:
+                raise conflict("用例映射或目标已变化，请重新读取后确认")
             identity = FunctionCaseRemoteIdentity(
                 project_id=intent.project_id,
                 case_id=intent.case_id,
@@ -94,10 +98,19 @@ class CasePushJournal:
             )
             self.repository.add(identity)
             await self.repository.flush()
-        elif (
-            identity.project_id != intent.project_id
-            or identity.target_json != intent.target
-            or identity.remote_case_id not in (None, intent.remote_case_id)
+        elif identity.project_id != intent.project_id:
+            raise conflict("用例映射或目标已变化，请重新读取后确认")
+        elif intent.released_remote_case_id is not None:
+            # Release only the exact binding the coordinator verified as deleted; the same
+            # permit may then create a new case or bind a different verified remote case.
+            if identity.remote_case_id != intent.released_remote_case_id:
+                raise conflict("用例映射或目标已变化，请重新读取后确认")
+            identity.remote_case_id = intent.remote_case_id
+            identity.target_json = deepcopy(intent.target)
+            identity.revision += 1
+        elif identity.target_json != intent.target or identity.remote_case_id not in (
+            None,
+            intent.remote_case_id,
         ):
             raise conflict("用例映射或目标已变化，请重新读取后确认")
         if identity.remote_case_id is None and intent.remote_case_id is not None:

@@ -31,7 +31,15 @@ def push(api, setup, monkeypatch):
                 },
             )
         )
-    state = {"mode": "", "writes": [], "tokens": [], "reads": [], "endpoints": []}
+    state = {
+        "mode": "",
+        "writes": [],
+        "tokens": [],
+        "reads": [],
+        "endpoints": [],
+        "case_ids": case_ids,
+        "suite": suite,
+    }
 
     state["choices"] = {case_ids[0]: 41}
     state["rows"] = {41: {"id": 41, "title": "已有用例", "product": 9, "story": 301}}
@@ -49,7 +57,12 @@ def push(api, setup, monkeypatch):
         elif name == "get_executions_executionID_testcases":
             data = {
                 "testcases": [
-                    {"id": identifier + 1000, "case": identifier, "title": row["title"]}
+                    {
+                        "id": identifier + 1000,
+                        "case": identifier,
+                        "title": row["title"],
+                        "deleted": row.get("deleted"),
+                    }
                     for identifier, row in state["rows"].items()
                 ],
                 "total": len(state["rows"]),
@@ -135,6 +148,67 @@ def test_push_updates_and_creates_without_connector(api, push):
         "execution": 201,
     }
     assert set(state["tokens"]) == {"owner-token"}
+
+
+def test_project_push_accepts_cases_from_multiple_suites(api, push):
+    s, state, _ = push
+    other_suite = make_suite(api, s["owner"], s["req"], name="suite-2")
+    other_case = make_case(
+        api,
+        s["owner"],
+        other_suite,
+        title="跨集用例",
+        priority="P2",
+        content={
+            "preconditions": ["已登录"],
+            "steps": [{"action": "点击", "expected": "成功"}],
+        },
+    )
+    url = f"/v1/projects/{s['pid']}/function-test-cases/zentao/testcases"
+    case_ids = [state["case_ids"][0], other_case]
+    body = {
+        "productId": 9,
+        "executionId": 201,
+        "storyId": 301,
+        "moduleId": 3,
+        "choices": {**state["choices"], other_case: 0},
+        "caseIds": case_ids,
+    }
+    preview = api.post(f"{url}/preview", headers=s["owner"], json=body)
+    assert preview.status_code == 200, preview.text
+    assert [item["caseId"] for item in preview.json()["data"]["items"]] == case_ids
+    assert not state["writes"]
+
+    response = api.post(f"{url}/import", headers=s["owner"], json=body)
+    assert response.status_code == 200, response.text
+    data = response.json()["data"]
+    assert data["suiteId"] == ""
+    assert data["importedCaseCount"] == 2
+    assert [item["caseId"] for item in data["items"]] == case_ids
+
+    receipt = data["items"][1]
+    reconcile = api.post(
+        f"{url}/operations/{receipt['operationId']}/reconcile",
+        headers=s["owner"],
+        json={"resolution": "confirm", "remoteCaseId": receipt["remoteCaseId"]},
+    )
+    assert reconcile.status_code == 200, reconcile.text
+    assert reconcile.json()["data"] == receipt
+    assert [name for name, _ in state["writes"]] == [
+        "put_testcases_testcasID",
+        "post_testcases",
+    ]
+
+
+def test_project_push_requires_an_explicit_case_selection(api, push):
+    s, _, _ = push
+    response = api.post(
+        f"/v1/projects/{s['pid']}/function-test-cases/zentao/testcases/import",
+        headers=s["owner"],
+        json={"productId": 9, "executionId": 201, "storyId": 301, "caseIds": []},
+    )
+
+    assert response.status_code == 400
 
 
 def test_partial_write_is_reported_and_timeout_stops_remaining_cases(api, push):
@@ -307,6 +381,58 @@ def test_same_title_requires_explicit_choice_and_preview_preserves_candidate(api
     assert first["candidates"] == [{"id": 41, "title": "已有用例"}]
     assert first["mappedRemoteCaseId"] is None
     assert not state["writes"]
+
+
+def test_deleted_binding_is_marked_in_preview_and_recreated_on_push(api, push):
+    s, state, url = push
+    first = api.post(
+        url,
+        headers=s["owner"],
+        json={
+            "productId": 9,
+            "executionId": 201,
+            "storyId": 301,
+            "choices": state["choices"],
+        },
+    )
+    assert first.status_code == 200, first.text
+    assert first.json()["data"]["importedCaseCount"] == 3
+    assert [name for name, _ in state["writes"]] == [
+        "put_testcases_testcasID",
+        "post_testcases",
+        "post_testcases",
+    ]
+    created = [args["payload"]["title"] for name, args in state["writes"][1:]]
+    assert created == ["新用例", "第三用例"]
+    state["rows"][41]["deleted"] = "1"
+
+    preview = api.post(
+        url.removesuffix("/import") + "/preview",
+        headers=s["owner"],
+        json={"productId": 9, "executionId": 201, "storyId": 301},
+    )
+    assert preview.status_code == 200, preview.text
+    items = {item["title"]: item for item in preview.json()["data"]["items"]}
+    assert items["已有用例"]["mappedRemoteCaseId"] is None
+    assert items["已有用例"]["mappedRemoteDeleted"] is True
+    assert items["新用例"]["mappedRemoteCaseId"] is not None
+    assert items["新用例"]["mappedRemoteDeleted"] is False
+
+    before = len(state["writes"])
+    second = api.post(
+        url,
+        headers=s["owner"],
+        json={"productId": 9, "executionId": 201, "storyId": 301},
+    )
+    assert second.status_code == 200, second.text
+    data = second.json()["data"]
+    assert data["status"] == "success" and data["importedCaseCount"] == 3
+    assert [name for name, _ in state["writes"][before:]] == [
+        "post_testcases",
+        "put_testcases_testcasID",
+        "put_testcases_testcasID",
+    ]
+    assert [item["action"] for item in data["items"]] == ["create", "update", "update"]
 
 
 def test_http_retry_replays_original_operations_without_writes(api, push):

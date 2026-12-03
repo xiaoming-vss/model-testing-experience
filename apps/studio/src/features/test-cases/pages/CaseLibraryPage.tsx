@@ -42,7 +42,7 @@ export function CaseLibraryPage() {
       <FunctionCaseImportModal page={page} />
 
       {zentaoImportTarget && activeProjectId && <CasePushModal
-        key={`${activeProjectId}:${zentaoImportTarget.suiteId}`}
+        key={`${activeProjectId}:${zentaoImportTarget.suiteId ?? 'all'}`}
         projectId={activeProjectId}
         suiteId={zentaoImportTarget.suiteId}
         suiteName={zentaoImportTarget.suiteName}

@@ -19,6 +19,7 @@ from testing_agent.schemas.function_test_case import (
     FunctionCasesBatchDeleteRequest,
     FunctionCaseUpdateRequest,
     ImportFunctionCasesToZentaoRequest,
+    ImportProjectCasesToZentaoRequest,
 )
 from testing_agent.services.function_case_export import FunctionCaseExporter
 from testing_agent.services.function_case_import import FunctionCaseImporter
@@ -51,6 +52,15 @@ async def import_function_cases_to_zentao(
     service: FunctionCaseExporter = Depends(get_function_case_exporter),
 ):
     return success_payload(await service.import_to_zentao(user_id, suite_id, payload))
+
+
+async def import_project_function_cases_to_zentao(
+    project_id: str,
+    payload: ImportProjectCasesToZentaoRequest = Body(),
+    user_id: str = Depends(get_current_user_id),
+    service: FunctionCaseExporter = Depends(get_function_case_exporter),
+):
+    return success_payload(await service.import_project_to_zentao(user_id, project_id, payload))
 
 
 async def list_function_cases(
@@ -153,6 +163,15 @@ async def preview_function_case_push(
     return success_payload(await service.preview_suite(user_id, suite_id, body))
 
 
+async def preview_project_function_case_push(
+    project_id: str,
+    body: ImportProjectCasesToZentaoRequest,
+    user_id: str = Depends(get_current_user_id),
+    service: FunctionCaseExporter = Depends(get_function_case_exporter),
+):
+    return success_payload(await service.preview_project(user_id, project_id, body))
+
+
 async def reconcile_function_case_push(
     suite_id: str,
     operation_id: str,
@@ -161,3 +180,15 @@ async def reconcile_function_case_push(
     service: FunctionCaseExporter = Depends(get_function_case_exporter),
 ):
     return success_payload(await service.reconcile_operation(user_id, suite_id, operation_id, body))
+
+
+async def reconcile_project_function_case_push(
+    project_id: str,
+    operation_id: str,
+    body: CasePushReconcileRequest,
+    user_id: str = Depends(get_current_user_id),
+    service: FunctionCaseExporter = Depends(get_function_case_exporter),
+):
+    return success_payload(
+        await service.reconcile_project_operation(user_id, project_id, operation_id, body)
+    )

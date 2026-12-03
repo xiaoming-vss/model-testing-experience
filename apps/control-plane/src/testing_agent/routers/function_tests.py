@@ -10,10 +10,13 @@ from testing_agent.handlers.function_test_case import (
     get_function_case,
     import_function_cases,
     import_function_cases_to_zentao,
+    import_project_function_cases_to_zentao,
     list_function_cases,
     list_project_function_cases,
     preview_function_case_push,
+    preview_project_function_case_push,
     reconcile_function_case_push,
+    reconcile_project_function_case_push,
     update_function_case,
 )
 from testing_agent.handlers.function_test_suite import (
@@ -105,6 +108,19 @@ router.post(
     "/projects/{project_id}/function-test-cases/batch-invalidation",
     response_model=ApiResponse[CaseInvalidationResponse],
 )(batch_invalidate_function_cases)
+
+router.post(
+    "/projects/{project_id}/function-test-cases/zentao/testcases/preview",
+    response_model=ApiResponse[CasePushPreview],
+)(preview_project_function_case_push)
+router.post(
+    "/projects/{project_id}/function-test-cases/zentao/testcases/import",
+    response_model=ApiResponse[FunctionCaseZentaoImportResponse],
+)(import_project_function_cases_to_zentao)
+router.post(
+    "/projects/{project_id}/function-test-cases/zentao/testcases/operations/{operation_id}/reconcile",
+    response_model=ApiResponse[FunctionCaseZentaoImportItemResponse],
+)(reconcile_project_function_case_push)
 
 
 router.post(

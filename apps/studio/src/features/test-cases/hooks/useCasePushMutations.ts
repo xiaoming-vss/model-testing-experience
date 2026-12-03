@@ -6,7 +6,8 @@ import type { TargetValues } from '../utils/casePushModel'
 export type CasePushPreviewData = { items: CasePushPreviewItem[]; restoreRequired?: boolean; canConfirmNotApplied?: boolean }
 
 type Args = {
-  suiteId: string
+  projectId: string
+  suiteId?: string
   caseIds: string[]
   values: TargetValues | null
   isAlive: () => boolean
@@ -19,19 +20,25 @@ type Args = {
 }
 
 /** ZenTao preview, push and unresolved-write reconciliation mutations. */
-export function useCasePushMutations({ suiteId, caseIds, values, isAlive, onPreviewSuccess, onPushSuccess, onPreviewError, onPushError, onReconcileSuccess, onReconcileError }: Args) {
+export function useCasePushMutations({ projectId, suiteId, caseIds, values, isAlive, onPreviewSuccess, onPushSuccess, onPreviewError, onPushError, onReconcileSuccess, onReconcileError }: Args) {
   const preview = useMutation({
-    mutationFn: (target: TargetValues) => functionTestingApi.previewFunctionCasePush(suiteId, { ...target, caseIds: caseIds.length ? caseIds : undefined }),
+    mutationFn: (target: TargetValues) => suiteId
+      ? functionTestingApi.previewFunctionCasePush(suiteId, { ...target, caseIds: caseIds.length ? caseIds : undefined })
+      : functionTestingApi.previewProjectFunctionCasePush(projectId, { ...target, caseIds }),
     onSuccess: data => { if (isAlive()) onPreviewSuccess(data) },
     onError: failure => { if (isAlive()) onPreviewError(failure) },
   })
   const push = useMutation({
-    mutationFn: (body: ImportFunctionTestCasesToZentaoPayload) => functionTestingApi.importFunctionTestCasesToZentao(suiteId, body),
+    mutationFn: (body: ImportFunctionTestCasesToZentaoPayload) => suiteId
+      ? functionTestingApi.importFunctionTestCasesToZentao(suiteId, body)
+      : functionTestingApi.importProjectFunctionTestCasesToZentao(projectId, body),
     onSuccess: result => { if (isAlive()) onPushSuccess(result) },
     onError: failure => { if (isAlive()) onPushError(failure) },
   })
   const reconcile = useMutation({
-    mutationFn: ({ operationId, body }: { operationId: string; body: CasePushReconcilePayload }) => functionTestingApi.reconcileFunctionCasePush(suiteId, operationId, body),
+    mutationFn: ({ operationId, body }: { operationId: string; body: CasePushReconcilePayload }) => suiteId
+      ? functionTestingApi.reconcileFunctionCasePush(suiteId, operationId, body)
+      : functionTestingApi.reconcileProjectFunctionCasePush(projectId, operationId, body),
     onSuccess: () => {
       if (!isAlive()) return
       onReconcileSuccess()

@@ -1,0 +1,47 @@
+/* 导入禅道弹窗：把 AntD Table 收进固定高度的双栏工作区。 */
+.table :global(.ant-table) {
+  background: transparent;
+  color: var(--srf-text);
+}
+
+.table :global(.ant-table-container),
+.table :global(.ant-table-content) {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.table :global(.ant-table-thead > tr > th.ant-table-cell) {
+  height: 38px;
+  padding: 8px 20px;
+  border: 0;
+  border-bottom: 1px solid var(--srf-card-border);
+  background: var(--srf-list-header-bg);
+  color: var(--srf-text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.table :global(.ant-table-thead > tr > th.ant-table-cell::before) {
+  display: none;
+}
+
+.table :global(.ant-table-tbody > tr > td.ant-table-cell) {
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--srf-divider);
+  background: var(--srf-card);
+  font-size: 12px;
+}
+
+.table :global(.ant-table-tbody > tr:hover > td.ant-table-cell) {
+  background: var(--srf-hover);
+}
+
+.table :global(.ant-table-placeholder > td.ant-table-cell) {
+  background: var(--srf-card);
+}
+
+.table :global(.ant-table-cell-scrollbar) {
+  box-shadow: none;
+}

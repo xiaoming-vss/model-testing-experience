@@ -4,44 +4,38 @@ import { Fragment } from 'react'
 import type { ReactNode } from 'react'
 import { cx } from '@/shared/utils/cx'
 import type { CasePushPreviewItem } from '../types'
-import type { Step } from '../utils/casePushModel'
-
-const CHIP_TONE_CLASS = {
-  new: 'tone-blue',
-  update: 'tone-green',
-  bind: 'tone-purple',
-  warning: 'tone-amber',
-  failed: 'tone-red',
-  done: 'tone-green',
-} as const
-export type ChipTone = keyof typeof CHIP_TONE_CLASS | 'neutral'
-
-export function StatusChip({ tone, children }: { tone: ChipTone; children: ReactNode }) {
-  return <span className={cx(
-    'inline-flex items-center rounded-[4px] border px-2 py-0.5 text-[12px] leading-[18px]',
-    tone === 'neutral'
-      ? 'border-[var(--srf-card-border)] bg-[var(--srf-chip)] text-[var(--srf-text-secondary)]'
-      : cx(CHIP_TONE_CLASS[tone], 'border-[var(--srf-tone-border)] bg-[var(--srf-tone-bg)] text-[var(--srf-tone-text)]'),
-  )}>{children}</span>
-}
+import type { ActionTone, Step } from '../utils/casePushModel'
+import { pushRailDotClass } from './casePushClasses'
 
 export function CaseTitle({ item }: { item: CasePushPreviewItem }) {
   return <div className="min-w-0">
-    <Typography.Text className="block max-w-full text-[13px] leading-[20px]" ellipsis={{ tooltip: item.title }}>{item.title}</Typography.Text>
-    <span className="mt-0.5 flex items-center gap-1.5 text-[11px] leading-[16px] text-[var(--srf-text-muted)]">
-      <span className="rounded-[3px] bg-[var(--srf-chip)] px-1 font-mono text-[11px] text-[var(--srf-text-secondary)]">{item.caseId.slice(0, 8)}</span>
+    <div className="flex min-w-0 items-center gap-2.5">
+      <Typography.Text className="min-w-0 flex-1 text-[13px] leading-[20px]" ellipsis={{ tooltip: item.title }}>{item.title}</Typography.Text>
+      {item.candidates.length > 0 && !item.mappedRemoteCaseId && <span className="tone-amber inline-flex flex-none items-center gap-1 rounded-full border border-[var(--srf-tone-border)] bg-[var(--srf-tone-bg)] px-2 py-0.5 text-[12px] font-medium leading-[18px] text-[var(--srf-tone-text)]">
+        <i className={pushRailDotClass} aria-hidden="true" />同名候选
+      </span>}
+    </div>
+    <span className="mt-0.5 flex items-center gap-1.5 text-[12px] leading-[18px] text-[var(--srf-text-muted)]">
+      <span className="rounded-[3px] bg-[var(--srf-chip)] px-1 font-mono text-[12px] text-[var(--srf-text-secondary)]">{item.caseId.slice(0, 8)}</span>
     </span>
   </div>
 }
 
-export function ChipRow({ children }: { children: ReactNode }) {
-  return <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">{children}</div>
+const ACTION_TONE_CLASS: Record<ActionTone | 'warning' | 'failed' | 'done', string> = {
+  new: 'tone-blue',
+  update: 'tone-purple',
+  bind: 'tone-green',
+  neutral: '',
+  warning: 'tone-amber',
+  failed: 'tone-red',
+  done: 'tone-green',
 }
 
-export function TargetChip({ label, children }: { label: string; children: ReactNode }) {
-  return <span className="inline-flex items-center gap-1 rounded-[4px] border border-[var(--srf-card-border)] bg-[var(--srf-card)] px-2 py-0.5 text-[12px] leading-[18px] text-[var(--srf-text-secondary)]">
-    <span className="text-[var(--srf-text-muted)]">{label}</span>
-    {children}
+/** 推送结果用状态点和文字表达，避免表格里堆一排彩色胶囊。 */
+export function PushStatus({ tone, children }: { tone: ActionTone | 'warning' | 'failed' | 'done'; children: ReactNode }) {
+  return <span className={cx('inline-flex items-center gap-1.5 text-[12px] leading-[18px]', ACTION_TONE_CLASS[tone])}>
+    <i className="h-1.5 w-1.5 flex-none rounded-full bg-[var(--srf-tone-text,var(--srf-text-muted))]" aria-hidden="true" />
+    <span className="text-[var(--srf-text-secondary)]">{children}</span>
   </span>
 }
 
@@ -51,26 +45,26 @@ export function StepRail({ step, maxStep, busy, onSelect }: { step: Step; maxSte
     { value: 2, label: '预览核对' },
     { value: 3, label: '推送结果' },
   ]
-  return <nav aria-label="导入步骤" className="flex items-center gap-2.5 border-b border-[var(--srf-card-border)] px-6 pb-4 pt-1">
+  return <nav aria-label="导入步骤" className="flex items-center gap-2.5 border-b border-[var(--srf-card-border)] px-6 pb-3.5 pt-3">
     {items.map((item, index) => {
       const active = item.value === step
       const done = item.value < step
       return <Fragment key={item.value}>
-        {index > 0 && <span aria-hidden="true" className="h-px min-w-3 flex-1 bg-[var(--srf-card-border)]" />}
+        {index > 0 && <span aria-hidden="true" className="mx-1 h-px min-w-3 flex-1 bg-[var(--srf-card-border)]" />}
         <button
           type="button"
           disabled={busy || item.value > maxStep}
           aria-current={active ? 'step' : undefined}
           onClick={() => onSelect(item.value)}
           className={cx(
-            'inline-flex items-center gap-2 border-0 bg-transparent p-0 text-[12px] disabled:cursor-default',
-            active ? 'font-semibold leading-[18px] text-[var(--srf-text)]' : 'text-[var(--srf-text-secondary)] disabled:text-[var(--srf-text-muted)]',
+            'inline-flex items-center gap-2 border-0 bg-transparent p-0 text-[13px] disabled:cursor-default',
+            active ? 'font-semibold leading-[20px] text-[var(--srf-text)]' : 'text-[var(--srf-text-secondary)] disabled:text-[var(--srf-text-muted)]',
           )}
         >
           <span className={cx(
-            'grid h-[22px] w-[22px] flex-none place-items-center rounded-full border text-[12px] leading-none',
+            'grid h-[26px] w-[26px] flex-none place-items-center rounded-full border text-[12px] leading-none',
             active
-              ? 'border-[var(--srf-accent)] bg-[var(--srf-accent)] text-white ring-4 ring-[var(--srf-accent-soft)]'
+              ? 'border-[var(--srf-accent)] bg-[var(--srf-accent)] text-[var(--srf-on-accent)] ring-4 ring-[var(--srf-accent-soft)]'
               : done
                 ? 'border-[var(--srf-accent-border)] bg-[var(--srf-accent-soft)] text-[var(--srf-accent)]'
                 : 'border-[var(--srf-card-border)] bg-[var(--srf-card)] text-[var(--srf-text-secondary)]',

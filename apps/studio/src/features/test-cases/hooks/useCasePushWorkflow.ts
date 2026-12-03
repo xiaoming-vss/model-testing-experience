@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { DEFAULT_PAGE_SIZE } from '@/shared/utils/pagination'
 import { randomId } from '@/shared/utils/crypto'
+import { notify } from '@/shared/utils/toast'
 import { getErrorMessage } from '@/utils/format'
 import type { ProjectRole } from '@/domain/projects/types'
 import type { CasePushPreviewItem, CasePushReconcilePayload, FunctionTestCaseZentaoImportResult, ImportFunctionTestCasesToZentaoPayload } from '../types'
@@ -8,7 +9,8 @@ import { unresolved, type Step, type TargetValues } from '../utils/casePushModel
 import { useCasePushMutations, type CasePushPreviewData } from './useCasePushMutations'
 
 type Args = {
-  suiteId: string
+  projectId: string
+  suiteId?: string
   caseIds: string[]
   values: TargetValues | null
   setValues: (values: TargetValues | null) => void
@@ -17,12 +19,11 @@ type Args = {
 }
 
 /** State machine and actions for the three-step ZenTao import flow. */
-export function useCasePushWorkflow({ suiteId, caseIds, values, setValues, projectRole, canPreview }: Args) {
+export function useCasePushWorkflow({ projectId, suiteId, caseIds, values, setValues, projectRole, canPreview }: Args) {
   const [step, setStep] = useState<Step>(1)
   const [maxStep, setMaxStep] = useState<Step>(1)
   const [items, setItems] = useState<CasePushPreviewItem[] | null>(null)
   const [choices, setChoices] = useState<Record<string, number>>({})
-  const [error, setError] = useState('')
   const [feedback, setFeedback] = useState('')
   const [review, setReview] = useState<CasePushPreviewItem | null>(null)
   const [page, setPage] = useState(1)
@@ -42,7 +43,6 @@ export function useCasePushWorkflow({ suiteId, caseIds, values, setValues, proje
     setMayConfirm(Boolean(data.canConfirmNotApplied))
     setChoices(Object.fromEntries(data.items.flatMap(item => item.mappedRemoteCaseId ? [[item.caseId, item.mappedRemoteCaseId]] : item.candidates.length ? [] : [[item.caseId, 0]])))
     setPage(1)
-    setError('')
     setStep(2)
     setMaxStep(2)
   }
@@ -52,14 +52,13 @@ export function useCasePushWorkflow({ suiteId, caseIds, values, setValues, proje
     setFeedback(result.status === 'success' ? `已推送 ${succeeded} 条用例` : `已推送 ${succeeded} 条，部分用例未完成。请查看下方结果。`)
     const results = new Map((result.items ?? []).map(item => [item.caseId ?? '', item] as const))
     setItems(current => current?.map(item => ({ ...item, operation: results.get(item.caseId) ?? item.operation })) ?? null)
-    setError('')
     setPage(1)
     setStep(3)
     setMaxStep(3)
   }
-  function onPreviewError(failure: unknown) { if (alive.current) setError(getErrorMessage(failure)) }
-  function onPushError(failure: unknown) { if (alive.current) setError(`${getErrorMessage(failure)}。可用原请求重试查询结果，系统不会重复发放写许可。`) }
-  function onReconcileError(failure: unknown) { if (alive.current) setError(getErrorMessage(failure)) }
+  function onPreviewError(failure: unknown) { if (alive.current) notify.error({ title: '操作未完成', description: getErrorMessage(failure) }) }
+  function onPushError(failure: unknown) { if (alive.current) notify.error({ title: '操作未完成', description: `${getErrorMessage(failure)}。可用原请求重试查询结果，系统不会重复发放写许可。` }) }
+  function onReconcileError(failure: unknown) { if (alive.current) notify.error({ title: '操作未完成', description: getErrorMessage(failure) }) }
   function onReconcileSuccess() {
     if (!alive.current) return
     setReview(null)
@@ -68,7 +67,7 @@ export function useCasePushWorkflow({ suiteId, caseIds, values, setValues, proje
     setMaxStep(current => Math.max(current, 2) as Step)
   }
   const { preview, push, reconcile, busy } = useCasePushMutations({
-    suiteId, caseIds, values, isAlive: () => alive.current,
+    projectId, suiteId, caseIds, values, isAlive: () => alive.current,
     onPreviewSuccess, onPushSuccess, onPreviewError, onPushError, onReconcileSuccess, onReconcileError,
   })
   const owner = mayConfirm && projectRole === 'owner'
@@ -87,7 +86,6 @@ export function useCasePushWorkflow({ suiteId, caseIds, values, setValues, proje
     setRequestId(randomId())
     setImportedCount(0)
     setPage(1)
-    setError('')
     submitted.current = null
     setStep(1)
     setMaxStep(1)
@@ -102,7 +100,6 @@ export function useCasePushWorkflow({ suiteId, caseIds, values, setValues, proje
     setRequestId(randomId())
     setImportedCount(0)
     setPage(1)
-    setError('')
     submitted.current = null
     setStep(2)
     setMaxStep(current => Math.max(current, 2) as Step)
@@ -116,7 +113,6 @@ export function useCasePushWorkflow({ suiteId, caseIds, values, setValues, proje
     setRestoreConfirmed(false)
     setImportedCount(0)
     setPage(1)
-    setError('')
     submitted.current = null
     setStep(1)
     setMaxStep(1)
@@ -142,7 +138,6 @@ export function useCasePushWorkflow({ suiteId, caseIds, values, setValues, proje
   }
   function openReview(item: CasePushPreviewItem) {
     setReview(item)
-    setError('')
   }
   function closeReview() { setReview(null) }
   function reconcileItem(item: CasePushPreviewItem, body: CasePushReconcilePayload) {
@@ -150,7 +145,7 @@ export function useCasePushWorkflow({ suiteId, caseIds, values, setValues, proje
   }
   return {
     step, maxStep, busy, items, choices, setChoices,
-    error, feedback, review, page, pageSize, setPage, setPageSize,
+    feedback, review, page, pageSize, setPage, setPageSize,
     attempted, restoreRequired, restoreConfirmed, setRestoreConfirmed,
     owner, blocked, actionLabel, okDisabled, importedCount,
     actions: { loadPreview, refreshPreview, modifyTarget, selectStep, submit, openReview, closeReview, reconcileItem },
