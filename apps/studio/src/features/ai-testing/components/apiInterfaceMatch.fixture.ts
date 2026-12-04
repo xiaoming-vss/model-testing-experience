@@ -21,7 +21,7 @@ export function selectCreate(version = 1, origin: MatchSelection['origin'] = 'pr
 
 function action(actionId: string, verb: string, order = 1): MatchAction {
   return { actionId, verb, order, object: '订单', required: true, sourceBlockIds: ['materials-1'],
-    stateTransition: verb === '创建' ? { from: null, to: '待支付' } : null, preconditions: [] }
+    ...(verb === '创建' ? { stateTransition: { to: '待支付' } } : {}), preconditions: [] }
 }
 
 export function matchRun(overrides: Partial<MatchCandidate & MatchRun> = {}): MatchRun & MatchCandidate {

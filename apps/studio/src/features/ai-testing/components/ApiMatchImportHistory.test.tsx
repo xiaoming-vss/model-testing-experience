@@ -1,10 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { TestThemeProvider } from '@/test/TestThemeProvider'
 import type { CurrentImportRecord } from '../api/generationCandidates.contract'
-import { storeApiMatchImportRefs } from '../hooks/apiMatchImportHistory'
+import { rememberApiMatchImportRefs } from '../hooks/apiMatchImportHistory'
 import { ApiMatchImportHistory } from './ApiMatchImportHistory'
 import { matchRun } from './apiInterfaceMatch.fixture'
 
@@ -35,8 +35,8 @@ afterEach(() => {
 })
 
 it('重放导入回执保持同一入口，重新打开按实际 caseId 和顺序读取端点', async () => {
-  storeApiMatchImportRefs(client, 'req', 'result-1', [returned])
-  storeApiMatchImportRefs(client, 'req', 'result-1', [returned])
+  rememberApiMatchImportRefs(client, 'req', [returned])
+  rememberApiMatchImportRefs(client, 'req', [returned])
   const fetcher = vi.fn(async () => Response.json({ code: 0, message: 'OK', data: returned }))
   vi.stubGlobal('fetch', fetcher)
   const first = mount()
@@ -56,7 +56,7 @@ it('重放导入回执保持同一入口，重新打开按实际 caseId 和顺�
 })
 
 it.each([403, 404, 200])('无权限、跨需求或实际 caseId 不匹配时不展示缓存来源 %s', async status => {
-  storeApiMatchImportRefs(client, 'req', 'result-1', [returned])
+  rememberApiMatchImportRefs(client, 'req', [returned])
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({
     code: status === 200 ? 0 : status, message: '读取失败',
     data: { ...returned, changedCaseIds: ['unrelated-id'] },
@@ -68,4 +68,44 @@ it.each([403, 404, 200])('无权限、跨需求或实际 caseId 不匹配时不�
   await screen.findByRole('button', { name: '重试读取' })
   expect(screen.queryByText('case-9')).not.toBeInTheDocument()
   expect(screen.queryByText('unrelated-id')).not.toBeInTheDocument()
+})
+
+it('冷重开可按目标的生效回执读取原来源', async () => {
+  const fetcher = vi.fn(async (url: string) => Response.json({
+    code: 0, data: url.endsWith('/imports/import-1') ? returned : { candidateId: 'result-1', apiMatchContext: context },
+  }))
+  vi.stubGlobal('fetch', fetcher)
+  const user = userEvent.setup()
+  render(<TestThemeProvider><QueryClientProvider client={client}>
+    <ApiMatchImportHistory requirementId="req" candidateId="result-2" context={context}
+      targets={[{ value: 'collection-1', label: '订单接口用例', effectiveImportId: 'import-1' }]} />
+  </QueryClientProvider></TestThemeProvider>)
+  await user.click(await screen.findByText('查看正式导入来源'))
+  await user.click(await screen.findByRole('button', { name: /订单接口用例/ }))
+  expect(await screen.findByText('case-9')).toBeInTheDocument()
+  expect(await screen.findAllByText(/创建待支付订单 · 1. 创建订单/)).not.toHaveLength(0)
+  expect(fetcher).toHaveBeenCalledWith('/v1/requirements/req/generation/api/stages/generate/candidates/result-1', expect.anything())
+  expect(fetcher).toHaveBeenCalledWith('/v1/requirements/req/generation/api/stages/generate/imports/import-1', expect.anything())
+})
+
+it('凭历史回执 ID 查原候选并在会话内保留入口', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json({
+    code: 0, data: url.endsWith('/imports/import-1') ? returned : { candidateId: 'result-1', apiMatchContext: context },
+  })))
+  const first = render(<TestThemeProvider><QueryClientProvider client={client}>
+    <ApiMatchImportHistory requirementId="req" candidateId="adopted-later" />
+  </QueryClientProvider></TestThemeProvider>)
+  const user = userEvent.setup()
+  await user.click(screen.getByText('查看正式导入来源'))
+  const lookup = screen.getByRole('textbox', { name: '导入回执 ID' })
+  await user.type(lookup, 'import-1{Enter}')
+  expect(await screen.findByText('result-1')).toBeInTheDocument()
+  expect(await screen.findAllByText(/取消待支付订单 · 1. 取消订单/)).not.toHaveLength(0)
+  await screen.findByText('case-1')
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(lookup).toHaveFocus())
+  first.unmount()
+  mount()
+  await user.click(screen.getByText('查看正式导入来源'))
+  expect(await screen.findByRole('button', { name: '导入 import-1' })).toBeInTheDocument()
 })

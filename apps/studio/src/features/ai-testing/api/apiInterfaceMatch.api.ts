@@ -28,7 +28,7 @@ export type MatchAction = {
   required: boolean
   sourceBlockIds: string[]
   preconditions: { constraintId: string; text: string; basisStatus: string }[]
-  stateTransition: { from?: string | null; to?: string | null } | null
+  stateTransition?: { from?: string | null; to?: string | null } | null
 }
 export type MatchScenario = {
   scenarioId: string
@@ -196,17 +196,15 @@ export const apiInterfaceMatch = {
     }
     return receipt
   },
-  retryExtraction: async (requirementId: string, confirmationId: string, body: ConnectionCommand & { failedAttemptId: string }, source: { runId: string; candidateId: string }) => {
-    const identity = { requirementId, requestId: body.requestId, confirmationId, ...source }
+  retryExtraction: async (requirementId: string, confirmationId: string, body: ConnectionCommand & { failedAttemptId: string }, source: { runId: string; candidateId: string; firstAttemptId: string }) => {
+    const identity = { requirementId, requestId: body.requestId, confirmationId, runId: source.runId, candidateId: source.candidateId }
     const receipt = await extractionReceipt(send(`${path(requirementId)}/confirmations/${confirmationId}/retry-extraction`, body), identity, false)
-    if (receipt.extractionAttemptId === body.failedAttemptId) throw new Error('提取重试回执未返回新的尝试。')
+    if ([body.failedAttemptId, source.firstAttemptId].includes(receipt.extractionAttemptId)) {
+      throw new Error('提取重试回执未返回新的尝试，请重试上次请求。')
+    }
+    // The attempt and latest-confirmation projections do not bind an attempt to the submitted request ID.
     if (Object.keys(identity).some(key => !(key in receipt))) {
-      const { run } = await readRun(requirementId, source.runId).catch(() => {
-        throw new Error('暂时无法核对提取回执，请重试上次请求。')
-      })
-      if (run?.candidateId !== source.candidateId || run.confirmation?.confirmationId !== confirmationId) {
-        throw new Error('提取回执未能关联到当前确认，请重试上次请求。')
-      }
+      throw new Error('提取回执缺少本次重试的身份，请重试上次请求。')
     }
     return receipt
   },

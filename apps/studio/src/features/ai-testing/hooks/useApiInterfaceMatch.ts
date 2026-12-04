@@ -142,7 +142,8 @@ export function useApiInterfaceMatch(requirementId: string, actorId: string | un
     },
     retryExtraction: (connectionId: string, failedAttemptId: string) => {
       if (run?.candidateId && run.confirmation) submit({ kind: 'retryExtraction', runId: run.runId,
-        candidateId: run.candidateId, confirmationId: run.confirmation.confirmationId, body: { connectionId, failedAttemptId } })
+        candidateId: run.candidateId, confirmationId: run.confirmation.confirmationId,
+        firstAttemptId: run.confirmation.extractionAttemptId, body: { connectionId, failedAttemptId } })
     },
     refreshRequired: Boolean(run && refreshRunId === run.runId),
     matchDisabled: disabledCapabilities.includes('api_interface_match/1.0'),

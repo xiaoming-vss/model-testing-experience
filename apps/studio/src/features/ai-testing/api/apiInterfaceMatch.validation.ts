@@ -37,7 +37,7 @@ export function isMatchDraft(value: unknown): value is MatchDraft {
 const action = fields({
   actionId: id, order: version, verb: id, object: id, required: bool, sourceBlockIds: list(id),
   preconditions: list(fields({ constraintId: id, text: id, basisStatus: oneOf('explicit', 'inferred', 'needs_confirmation') })),
-  stateTransition: nullable(fields({ from: optional(nullable(text)), to: optional(nullable(text)) })),
+  stateTransition: optional(nullable(fields({ from: optional(nullable(text)), to: optional(nullable(text)) }))),
 })
 const dependency = fields({
   fromActionId: id, toActionId: id, kind: oneOf('sequence', 'state', 'data'),

@@ -1,18 +1,18 @@
 import { useQuery, type QueryClient } from '@tanstack/react-query'
+import type { ApiMatchImportReference } from '../api/apiMatchImport.api'
 import type { CurrentImportRecord } from '../api/generationCandidates.contract'
 
-type ImportReference = { importId: string; targetId: string }
-const key = (requirementId: string, candidateId: string) => ['apiMatchImportHistory', requirementId, candidateId]
+const key = (requirementId: string) => ['apiMatchImportHistory', requirementId]
 
-export function storeApiMatchImportRefs(client: QueryClient, requirementId: string, candidateId: string, records: CurrentImportRecord[]) {
-  const latest = records.filter(item => item.targetType === 'api_collection' && item.sourceCandidateId === candidateId && item.apiMatchCaseSources)
-    .map(({ importId, targetId }) => ({ importId, targetId }))
+export function rememberApiMatchImportRefs(client: QueryClient, requirementId: string, records: CurrentImportRecord[]) {
+  const latest = records.filter(item => item.targetType === 'api_collection')
+    .map(({ importId, targetId, sourceCandidateId }) => ({ importId, targetId, sourceCandidateId }))
   if (!latest.length) return
-  client.setQueryData<ImportReference[]>(key(requirementId, candidateId), (previous = []) =>
+  client.setQueryData<ApiMatchImportReference[]>(key(requirementId), (previous = []) =>
     [...latest, ...previous.filter(old => !latest.some(item => item.importId === old.importId))])
 }
 
-export function useApiMatchImportRefs(requirementId: string, candidateId: string) {
-  return useQuery<ImportReference[]>({ queryKey: key(requirementId, candidateId), enabled: false, queryFn: () => [],
+export function useApiMatchImportRefs(requirementId: string) {
+  return useQuery<ApiMatchImportReference[]>({ queryKey: key(requirementId), enabled: false, queryFn: () => [],
     gcTime: Infinity }).data ?? []
 }

@@ -9,14 +9,19 @@ const source = fields({
 })
 const gap = fields({ code: id, interfaceKey: id, actionId: id })
 
-function isReceipt(value: unknown, importId: string, candidateId: string, targetId: string) {
-  if (!record(value) || value.importId !== importId || value.targetType !== 'api_collection' ||
-    value.targetId !== targetId || !ids(value.changedCaseIds) || !integer(value.targetCaseCount) ||
-    (value.sourceCandidateId !== undefined && value.sourceCandidateId !== candidateId)) return false
+export type ApiMatchImportReference = { importId: string; targetId?: string; sourceCandidateId?: string }
+
+function isReceipt(value: unknown, expected: ApiMatchImportReference) {
+  if (!record(value) || value.importId !== expected.importId || value.targetType !== 'api_collection' ||
+    !id(value.targetId) || (expected.targetId && value.targetId !== expected.targetId) ||
+    !ids(value.changedCaseIds) || !integer(value.targetCaseCount) ||
+    (value.sourceCandidateId !== undefined && !id(value.sourceCandidateId)) ||
+    (expected.sourceCandidateId && value.sourceCandidateId !== expected.sourceCandidateId)) return false
+  const changed = new Set(value.changedCaseIds)
+  if (changed.size !== value.changedCaseIds.length) return false
   if (value.apiMatchCaseSources !== undefined) {
-    if (value.sourceCandidateId !== candidateId || !record(value.apiMatchCaseSources)) return false
+    if (!id(value.sourceCandidateId) || !record(value.apiMatchCaseSources)) return false
     const entries = Object.entries(value.apiMatchCaseSources)
-    const changed = new Set(value.changedCaseIds)
     if (entries.length !== changed.size || entries.some(([caseId, row]) => !changed.has(caseId) || !source(row))) return false
   }
   return value.apiMatchCoverageGaps === undefined ||
@@ -24,9 +29,8 @@ function isReceipt(value: unknown, importId: string, candidateId: string, target
 }
 
 export const apiMatchImport = {
-  receipt: async (requirementId: string, candidateId: string, entry: { importId: string; targetId: string }, signal?: AbortSignal) => {
+  receipt: async (requirementId: string, entry: ApiMatchImportReference, signal?: AbortSignal) => {
     const url = `/v1/requirements/${encodeURIComponent(requirementId)}/generation/api/stages/generate/imports/${encodeURIComponent(entry.importId)}`
-    return checked<CurrentImportRecord>(await request<unknown>(url, { signal }),
-      value => isReceipt(value, entry.importId, candidateId, entry.targetId))
+    return checked<CurrentImportRecord>(await request<unknown>(url, { signal }), value => isReceipt(value, entry))
   },
 }

@@ -92,3 +92,10 @@ export function CandidateEvidenceCard({ sourceTrace, stage, kind, selectedIsCurr
     <div className="gc-candidate-info-row"><span>依据</span><strong title={basisTitle}>{basisLabel}</strong></div>
   </section>
 }
+
+export function CandidateModeTag({ candidate }: { candidate?: CandidateSummary }) {
+  const mode = candidate && candidateModeLabel(candidate)
+  return mode && mode !== '生成'
+    ? <span className={`gc-candidate-pill${mode === '试生成' ? ' is-trial' : ''}`}>{mode}</span>
+    : null
+}
