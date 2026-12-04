@@ -6,7 +6,7 @@ import { canNavigateAway } from '@/shared/utils/unsavedChanges'
 import { notify } from '@/shared/utils/toast'
 import { generationCandidatesApi } from '../api/generationCandidates.api'
 import { generationChainApi } from '../api/generationChain.api'
-import type { CandidateChainKind, CandidateSummary, CurrentStage } from '../api/generationCandidates.contract'
+import type { CandidateChainKind, CandidateDetail, CandidateSummary, CurrentStage } from '../api/generationCandidates.contract'
 import type { GenerationChainStage } from '../api/generationChain.api'
 import { CandidateStageWorkspace } from './CandidateStageWorkspace'
 import readableMaterial from '@/domain/requirements/fixtures/readable-material.example.json?raw'
@@ -82,13 +82,13 @@ function createClient() {
   return client
 }
 
-function setup(overrides: Partial<CurrentStage> = {}, workspaceStage = stage, workspaceKind: CandidateChainKind = 'requirement_analysis') {
+function setup(overrides: Partial<CurrentStage> = {}, workspaceStage = stage, workspaceKind: CandidateChainKind = 'requirement_analysis', initialCandidate?: CandidateDetail) {
   vi.mocked(generationCandidatesApi.current).mockResolvedValue({ ...current, ...overrides })
   vi.mocked(generationCandidatesApi.list).mockResolvedValue({ items: [candidate], total: 1, page: 1, pageSize: 20 })
-  vi.mocked(generationCandidatesApi.detail).mockResolvedValue({ ...candidate, content: 'candidate body', format: 'text' })
+  vi.mocked(generationCandidatesApi.detail).mockResolvedValue(initialCandidate ?? { ...candidate, content: 'candidate body', format: 'text' })
   const client = createClient()
   const onClose = vi.fn()
-  render(<QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind={workspaceKind} stage={workspaceStage} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={onClose} chooseConnection={async () => ({ connectionId: 'llm', instruction: '' })} /></QueryClientProvider>)
+  render(<QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind={workspaceKind} stage={workspaceStage} initialCandidateId={initialCandidate?.candidateId} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={onClose} chooseConnection={async () => ({ connectionId: 'llm', instruction: '' })} /></QueryClientProvider>)
   return { client, onClose }
 }
 
@@ -867,4 +867,57 @@ it('shows cross-request coverage gaps for the adopted matched API result', async
   expect(source).toHaveTextContent('创建接口返回的订单 ID 需要传给取消接口。')
   expect(source).toHaveTextContent('设计覆盖缺口（1）')
   expect(generationCandidatesApi.detail).toHaveBeenCalledWith('req', 'api', 'generate', 'adopted-api')
+})
+
+it.each([true, false])('保留精确提取候选，采用槽位变化时只刷新标记（初始已采用 %s）', async alreadyAdopted => {
+  const extract = { ...stage, stage: 'interface_extract', label: '接口配置提取' }
+  const first = { ...current, stage: extract.stage, candidateId: candidate.candidateId,
+    content: JSON.stringify({ exact: { method: 'GET', path: '/exact-extraction' } }), format: 'json' }
+  const other = { ...first, candidateId: 'other-adopted', currentToken: 'changed',
+    content: JSON.stringify({ other: { method: 'GET', path: '/unrelated-later-extraction' } }) }
+  const { client } = setup(alreadyAdopted ? first : other, extract, 'api', {
+    ...candidate, isCurrent: alreadyAdopted, content: first.content, format: 'json',
+  })
+  const focus = () => screen.getByRole('region', { name: '当前查看' })
+  fireEvent.click(await screen.findByRole('radio', { name: 'JSON' }))
+  expect(await screen.findByDisplayValue(/exact-extraction/)).toBeInTheDocument()
+  if (!alreadyAdopted) {
+    vi.mocked(generationCandidatesApi.checkAdoption).mockResolvedValue({ canAdopt: true } as never)
+    vi.mocked(generationCandidatesApi.adopt).mockImplementation(async () => {
+      vi.mocked(generationCandidatesApi.current).mockResolvedValue(first)
+      return { attemptId: candidate.currentAttemptId } as never
+    })
+    fireEvent.click(await screen.findByRole('button', { name: '采用' }))
+    await waitFor(() => expect(generationCandidatesApi.adopt).toHaveBeenCalled())
+  }
+  await waitFor(() => expect(focus()).toHaveTextContent('当前采用'))
+  expect(screen.queryByRole('button', { name: '查看当前内容' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '采用' })).not.toBeInTheDocument()
+  vi.mocked(generationCandidatesApi.current).mockResolvedValue(other)
+  act(() => client.setQueryData(['candidateWorkflow', 'req', 'api', 'interface_extract', 'current'], other))
+  await waitFor(() => expect(focus()).toHaveTextContent('候选'))
+  expect(screen.queryByDisplayValue(/unrelated-later-extraction/)).not.toBeInTheDocument()
+  expect(screen.getByDisplayValue(/exact-extraction/)).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: '查看当前内容' }))
+  expect(await screen.findByDisplayValue(/unrelated-later-extraction/)).toBeInTheDocument()
+})
+
+it('在其他已采用候选旁可冷重开目标的授权生效回执', async () => {
+  const resultStage = { ...stage, stage: 'generate', label: 'API 用例生成' }
+  vi.spyOn(api, 'getApiCollections').mockResolvedValue({ items: [{
+    collectionId: 'collection-1', name: '订单用例集', effectiveImportId: 'receipt-1',
+  }] } as never)
+  const receipt = {
+    importId: 'receipt-1', targetType: 'api_collection', targetId: 'collection-1', sourceCandidateId: 'source-1',
+    changedCaseIds: ['case-8'], targetCaseCount: 4,
+    apiMatchCaseSources: { 'case-8': { caseOrderNo: 1, interfaceId: 'if-8', recordVersion: 2, actionIds: ['a8'] } },
+  }
+  const fetcher = vi.fn(async () => Response.json({ code: 0, data: receipt }))
+  vi.stubGlobal('fetch', fetcher)
+  setup({ stage: 'generate', candidateId: 'adopted-other', content: 'cases: []', format: 'yaml' }, resultStage, 'api')
+  fireEvent.click(await screen.findByText('查看正式导入来源'))
+  fireEvent.click(await screen.findByRole('button', { name: '查看 订单用例集 的生效回执' }))
+  expect(await screen.findByText('source-1')).toBeInTheDocument()
+  expect(await screen.findByText('case-8')).toBeInTheDocument()
+  expect(fetcher).toHaveBeenCalledWith('/v1/requirements/req/generation/api/stages/generate/imports/receipt-1', expect.anything())
 })

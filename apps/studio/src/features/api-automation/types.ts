@@ -2,6 +2,7 @@ export type ApiCollection = {
   collectionId?: string
   projectId?: string
   requirementId?: string | null
+  effectiveImportId?: string | null
   name: string
   description?: string
   createdAt?: string

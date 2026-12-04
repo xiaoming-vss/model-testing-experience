@@ -452,3 +452,69 @@ it('首次启动遇到锁内冲突时按控制面返回的 runId 读取草稿', 
   expect(fetcher.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)
   expect(screen.queryByRole('button', { name: '开始匹配' })).not.toBeInTheDocument()
 })
+
+it('按控端形状读取没有 stateTransition 的候选，重开后能确认恢复的草稿', async () => {
+  const run = matchRun({ scenarios: matchRun().scenarios.slice(0, 1) })
+  Reflect.deleteProperty(run.scenarios[0].actions[0], 'stateTransition')
+  snapshot = run
+  const first = mount()
+  expect(await screen.findByText('预选')).toBeInTheDocument()
+  first.unmount()
+  snapshot = { ...run, draftRevision: 4, selections: { create: selectCreate(1, 'candidate') } }
+  const reopened = mount({}, first.client)
+  await screen.findByText('候选选择')
+  extractionReply('extract-saved')
+  await userEvent.click(scopeButton())
+  await waitFor(() => expect(reopened.props.onOpenExtraction).toHaveBeenCalledWith({
+    attemptId: 'extract-saved', confirmationId: 'confirmation-1',
+  }))
+  const sent = fetcher.mock.calls.find(([, init]) => init?.method === 'POST')
+  expect(JSON.parse(String(sent?.[1]?.body))).toMatchObject({ expectedDraftRevision: 4 })
+})
+
+it.each([
+  ['original-extract', { requestId: undefined }],
+  ['unproven-extract', { requirementId: undefined }],
+  ['unproven-extract', { candidateId: 'other-candidate' }],
+  ['unproven-extract', { confirmationId: 'other-confirmation' }],
+  ['unproven-extract', { requestId: 'other-command' }],
+  ['failed-extract', {}],
+  ['original-extract', {}],
+])('旧式重试或身份不一致的回执保留原请求 %s %o', async (attemptId, extra) => {
+  snapshot = matchRun({ status: 'confirmed', confirmation: {
+    confirmationId: 'confirmation-1', extractionAttemptId: 'original-extract', scopeDigest: 'scope-digest',
+    latestExtractionAttempt: { attemptId: 'failed-extract', confirmationId: 'confirmation-1',
+      status: 'failed', candidateId: null, errorMessage: '提取失败' },
+  } })
+  const { props } = mount()
+  const retry = await screen.findByRole('button', { name: '重试配置提取' })
+  extractionReply(attemptId, extra)
+  await userEvent.click(retry)
+  const replay = await screen.findByRole('button', { name: '重试上次请求' })
+  await waitFor(() => expect(replay).toBeEnabled())
+  expect(props.onOpenExtraction).not.toHaveBeenCalled()
+  extractionReply('fresh-extract')
+  await userEvent.click(replay)
+  await waitFor(() => expect(props.onOpenExtraction).toHaveBeenCalledWith({
+    attemptId: 'fresh-extract', confirmationId: 'confirmation-1',
+  }))
+  expect(body(1)).toEqual(body(3))
+})
+
+it.each([null, { to: '完成' }])('允许合法状态变化投影 %o', async stateTransition => {
+  const run = matchRun()
+  run.scenarios[0].actions[0].stateTransition = stateTransition
+  snapshot = run
+  mount()
+  await screen.findByText('预选')
+  expect(screen.queryByRole('button', { name: '重试读取' })).not.toBeInTheDocument()
+})
+
+it('仍拒绝畸形状态变化投影', async () => {
+  const run = matchRun()
+  Object.assign(run.scenarios[0].actions[0], { stateTransition: { to: 123 } })
+  snapshot = run
+  mount()
+  await screen.findByRole('button', { name: '重试读取' })
+  expect(screen.queryByText('预选')).not.toBeInTheDocument()
+})
