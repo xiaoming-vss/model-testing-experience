@@ -46,6 +46,28 @@ async def get_generation_candidate(
     )
 
 
+async def get_api_extraction_attempt(
+    requirement_id: str,
+    attempt_id: str,
+    user_id: str = Depends(get_current_user_id),
+    service: GenerationChainService = Depends(get_generation_chain),
+):
+    return success_payload(
+        await CandidateQueries(service).extraction_attempt(requirement_id, attempt_id, user_id)
+    )
+
+
+async def get_api_import_record(
+    requirement_id: str,
+    import_id: str,
+    user_id: str = Depends(get_current_user_id),
+    service: GenerationChainService = Depends(get_generation_chain),
+):
+    return success_payload(
+        await CandidateQueries(service).api_import_record(requirement_id, import_id, user_id)
+    )
+
+
 async def check_ui_candidate_source(
     requirement_id: str,
     stage: str,

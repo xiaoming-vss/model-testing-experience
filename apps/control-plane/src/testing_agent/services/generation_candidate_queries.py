@@ -8,6 +8,7 @@ from testing_agent.domain.generation_chain import (
     HISTORICAL_STAGES,
     HISTORICAL_TEST_STAGE,
 )
+from testing_agent.repositories.api_interface_match import read_extraction_attempt
 from testing_agent.repositories.generation_candidate_storage import (
     candidate_stage_scope,
     current_source_candidate_id,
@@ -15,13 +16,16 @@ from testing_agent.repositories.generation_candidate_storage import (
     list_candidate_summaries,
     read_current_stage,
 )
+from testing_agent.repositories.generation_import_receipts import read_api_import_record
 from testing_agent.repositories.generation_schema import candidate_schema_installed
+from testing_agent.schemas.api_interface_match import MatchExtractionAttemptView
 from testing_agent.schemas.generation_candidates import (
     CandidateBasisSourceView,
     CandidateDetailView,
     CandidateListView,
     CandidateSourceTraceView,
     CandidateSummaryView,
+    CurrentImportRecordView,
     CurrentStageView,
 )
 from testing_agent.schemas.generation_chain import ChainSourceInputsView
@@ -171,6 +175,36 @@ class CandidateQueries:
             page=page,
             page_size=page_size,
         )
+
+    async def extraction_attempt(
+        self, requirement_id: str, attempt_id: str, user_id: str
+    ) -> MatchExtractionAttemptView:
+        scope = await self.scope(requirement_id, "api", "interface_extract", user_id)
+        if scope is None:
+            raise ErrNotFound()
+        view = await read_extraction_attempt(
+            self.session,
+            requirement_id=requirement_id,
+            chain_id=scope[0],
+            stage_id=scope[1],
+            attempt_id=attempt_id,
+        )
+        if view is None:
+            raise ErrNotFound()
+        return MatchExtractionAttemptView.model_validate(view)
+
+    async def api_import_record(
+        self, requirement_id: str, import_id: str, user_id: str
+    ) -> CurrentImportRecordView:
+        scope = await self.scope(requirement_id, "api", "generate", user_id)
+        if scope is None:
+            raise ErrNotFound()
+        view = await read_api_import_record(
+            self.session, requirement_id=requirement_id, chain_id=scope[0], import_id=import_id
+        )
+        if view is None:
+            raise ErrNotFound()
+        return CurrentImportRecordView.model_validate(view)
 
     async def detail(
         self, requirement_id: str, kind: DesignKind, stage: str, candidate_id: str, user_id: str

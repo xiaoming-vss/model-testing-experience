@@ -29,6 +29,7 @@ from testing_agent.schemas.requirement_software_repository import (
     RequirementSoftwareRepositoryUpdateRequest,
 )
 from testing_agent.services.integration_connection import IntegrationConnectionService
+from testing_agent.services.personal_credentials import gitlab_connection_stamp
 from testing_agent.services.project_access import (
     ProjectAction,
     require_project_access,
@@ -258,7 +259,7 @@ class RequirementSoftwareRepositoryService:
         project_id: str,
         repository_id: str,
         version: tuple[int, int, str, str],
-        connection: tuple[str, datetime] | None,
+        connection: tuple[str, bytes] | None,
     ) -> SoftwareRepository:
         repository = await self._software_repository(project_id, repository_id, lock=True)
         if self._repository_version(repository) != version:
@@ -267,12 +268,11 @@ class RequirementSoftwareRepositoryService:
             current_connection = await self.connections.get_active_personal(
                 user_id, "gitlab", connection[0], project_id, lock=True
             )
-            if (
-                current_connection.connection_id,
-                current_connection.updated_at,
-            ) != connection or normalize_instance_url(
-                current_connection.base_url
-            ) != normalize_instance_url(repository.repository_instance_url):
+            if gitlab_connection_stamp(current_connection) != connection[
+                1
+            ] or normalize_instance_url(current_connection.base_url) != normalize_instance_url(
+                repository.repository_instance_url
+            ):
                 raise ErrSoftwareRepositoryBindingChanged()
         return repository
 
@@ -297,7 +297,7 @@ class RequirementSoftwareRepositoryService:
         branch: str,
         baseline_branch: str,
         require_both: bool,
-    ) -> tuple[str, datetime] | None:
+    ) -> tuple[str, bytes] | None:
         values = [value for value in (branch, baseline_branch) if value.strip()]
         if require_both and len(values) != 2:
             raise ErrRequirementSoftwareRepositoryBranchRequired()
@@ -314,6 +314,7 @@ class RequirementSoftwareRepositoryService:
                 project_id,
                 repository.repository_instance_url,
             )
+            stamp = gitlab_connection_stamp(connection)
             for value in values:
                 info = await self.connections.get_gitlab_branch(
                     connection.connection_id,
@@ -327,7 +328,7 @@ class RequirementSoftwareRepositoryService:
                         ErrRequirementSoftwareRepositoryBranchRequired,
                         f"分支 {value} 不存在或当前操作人无权访问",
                     )
-            return connection.connection_id, connection.updated_at
+            return connection.connection_id, stamp
         except AppError:
             raise
         except Exception as exc:

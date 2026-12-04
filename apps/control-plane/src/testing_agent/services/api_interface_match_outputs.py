@@ -11,13 +11,14 @@ from testing_agent.domain.generation_source_closure import SourceClosureError
 from testing_agent.services.api_interface_match_request import (
     validate_case_request,
     validate_design_request,
+    validate_extracted_structure,
 )
 from testing_agent.services.import_payload import parse_import_payload
 
 
-def validate_confirmed_extraction(value: dict[str, Any], source: dict[str, Any]) -> None:
+def validate_confirmed_extraction(value: Any, source: dict[str, Any]) -> None:
     definitions = {item["interfaceKey"]: item for item in source["interfaces"]}
-    if set(value) != set(definitions):
+    if not isinstance(value, dict) or set(value) != set(definitions):
         raise ErrBadRequest()
     for key, definition in definitions.items():
         item = value[key]
@@ -36,22 +37,32 @@ def validate_confirmed_extraction(value: dict[str, Any], source: dict[str, Any])
             ("query", "query"),
         ):
             fields = item.get(name, {})
+            normalize = str.lower if name == "headers" else str
             required = {
-                str(param.get("name", "")).lower()
+                normalize(str(param.get("name", "")))
                 for param in definition[field]
                 if param.get("required") or name == "path_params"
             }
-            if not isinstance(fields, dict) or not required <= {field.lower() for field in fields}:
+            if not isinstance(fields, dict):
+                raise ErrBadRequest()
+            names = {normalize(field) for field in fields}
+            if len(names) != len(fields) or not required <= names:
                 raise ErrBadRequest()
         body_type = definition["bodyType"]
+        body_section = "json" if body_type == "json" else "data"
         if (
-            (body_type == "json" and "json" not in item)
-            or (body_type in {"form", "raw"} and "data" not in item)
-            or (body_type == "none" and ("json" in item or "data" in item))
+            (body_type in {"json", "form"} and not isinstance(item.get(body_section), dict))
+            or (
+                body_type == "raw"
+                and (
+                    not isinstance(item.get("data"), str) or item["data"] != definition["bodyText"]
+                )
+            )
+            or (body_type == "none" and {"json", "data"} & item.keys())
         ):
             raise ErrBadRequest()
         for schema, section in (
-            (definition["bodySchema"], "json" if body_type == "json" else "data"),
+            (definition["bodySchema"], body_section),
             (definition["responseSchema"], "response"),
         ):
             if schema is None:
@@ -59,9 +70,7 @@ def validate_confirmed_extraction(value: dict[str, Any], source: dict[str, Any])
             payload = item.get(section)
             if payload is None:
                 raise ErrBadRequest()
-            required = schema.get("required", []) if isinstance(schema, dict) else []
-            if required and (not isinstance(payload, dict) or not set(required) <= payload.keys()):
-                raise ErrBadRequest()
+            validate_extracted_structure(payload, schema)
 
 
 def _design_cases(design: Any, context: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -89,14 +98,16 @@ def _ids(row: dict[str, Any], key: str) -> set[str]:
 
 
 def validate_design_coverage(
-    summary: Any, design: Any, context: dict[str, Any], extraction: Any
+    summary: Any, design: Any, source: dict[str, Any], extraction: Any, *, frozen: bool = False
 ) -> dict[str, Any]:
     """Freeze the action and constraint identities that the design reported."""
+    context = source["apiMatchContext"]
+    validate_confirmed_extraction(extraction, source)
     cases = _design_cases(design, context)
-    if not isinstance(extraction, dict) or extraction.keys() != context["interfaces"].keys():
-        raise ErrBadRequest()
+    definitions = {item["interfaceKey"]: item for item in source["interfaces"]}
     for case in cases.values():
-        validate_design_request(case["case"], case["endpoint"], extraction[case["interfaceKey"]])
+        key = case["interfaceKey"]
+        validate_design_request(case["case"], case["endpoint"], extraction[key], definitions[key])
     constraints_by_action = {
         action["actionId"]: {item["constraintId"] for item in action["preconditions"]}
         for scenario in context["scenarios"]
@@ -128,13 +139,14 @@ def validate_design_coverage(
             <= {constraint for action in actions for constraint in constraints_by_action[action]}
         ):
             raise ErrBadRequest()
+        if frozen and constraints:
+            raise ErrBadRequest()
         normalized[case_id] = {
             **row,
             "actionIds": sorted(actions),
-            "constraintIds": sorted(constraints),
+            "constraintIds": [],
         }
     covered_actions = {action for row in normalized.values() for action in row["actionIds"]}
-    covered_constraints = {key for row in normalized.values() for key in row["constraintIds"]}
     gaps = []
     for interface_key, interface in sorted(context["interfaces"].items()):
         for action_id in interface["actionIds"]:
@@ -143,7 +155,7 @@ def validate_design_coverage(
                 gaps.append({**identity, "code": "action_not_covered"})
             gaps.extend(
                 {**identity, "constraintId": key, "code": "constraint_not_covered"}
-                for key in sorted(constraints_by_action[action_id] - covered_constraints)
+                for key in sorted(constraints_by_action[action_id])
             )
     return {
         "schemaVersion": value["schemaVersion"],
@@ -161,8 +173,9 @@ def validate_generated_sources(
     coverage = validate_design_coverage(
         {"apiMatchDesignCoverage": config.get("apiMatchDesignCoverage")},
         config.get("apiDesign"),
-        context,
+        source,
         config.get("apiExtraction"),
+        frozen=True,
     )
     coverage_by_id = {item["designCaseId"]: item for item in coverage["cases"]}
     value = summary.get("apiMatchCaseSources") if isinstance(summary, dict) else None
@@ -245,7 +258,7 @@ def validate_saved_api_match_artifact(
             return context
         if stage == "api_design":
             coverage = validate_design_coverage(
-                context, json.loads(content), match, config.get("apiExtraction")
+                context, json.loads(content), source, config.get("apiExtraction"), frozen=True
             )
             return {**(context or {}), "apiMatchDesignCoverage": coverage}
         persisted = (context or {})["apiMatchCaseSources"]

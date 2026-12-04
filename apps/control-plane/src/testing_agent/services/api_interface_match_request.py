@@ -8,7 +8,6 @@ from typing import Any, NoReturn
 from testing_agent.core.errors import ErrBadRequest, dynamic_error
 
 SECTIONS = {"headers", "query", "path_params", "json", "data"}
-REQUIRED = re.compile(r"(?<![非不])必传")
 INVALID_POINTER = re.compile(r"~(?![01])")
 RESPONSE_PATH = re.compile(r"\$(?:\.[A-Za-z0-9_-]+|\[[0-9]+\])*")
 RESPONSE_TOKEN = re.compile(r"\.([A-Za-z0-9_-]+)|\[([0-9]+)\]")
@@ -72,32 +71,22 @@ def _operations(case: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
 class RequestValue:
     value: Any
     literal: bool = False
-    required: set[str] = field(default_factory=set)
     removed: set[str] = field(default_factory=set)
     patched: bool = False
 
+    def materialize(self) -> Any:
+        if isinstance(self.value, dict):
+            return {key: node.materialize() for key, node in self.value.items()}
+        if isinstance(self.value, list):
+            return [node.materialize() for node in self.value]
+        return self.value
 
-def _request_value(
-    value: Any, *, literal: bool = False, previous: RequestValue | None = None
-) -> RequestValue:
+
+def _request_value(value: Any, *, literal: bool = False) -> RequestValue:
     if isinstance(value, dict):
-        prior = previous.value if previous and isinstance(previous.value, dict) else {}
-        required = (
-            previous.required.copy()
-            if previous
-            else {
-                key
-                for key, item in value.items()
-                if isinstance(item, str) and not literal and REQUIRED.search(item)
-            }
-        )
         return RequestValue(
-            {
-                key: _request_value(item, literal=literal, previous=prior.get(key))
-                for key, item in value.items()
-            },
+            {key: _request_value(item, literal=literal) for key, item in value.items()},
             literal,
-            required,
         )
     if isinstance(value, list):
         return RequestValue([_request_value(item, literal=literal) for item in value], literal)
@@ -118,9 +107,8 @@ def _patch(value: Any, operations: list[dict[str, Any]]) -> RequestValue:
         parent = target.value
         name = tokens[-1]
         op = step["op"]
-        if op != "remove" or isinstance(parent, list):
-            for container in parents:
-                container.patched = True
+        for container in parents:
+            container.patched = True
         if isinstance(parent, dict):
             if name not in parent and not (op == "add" and name in target.removed):
                 raise ErrBadRequest()
@@ -128,9 +116,7 @@ def _patch(value: Any, operations: list[dict[str, Any]]) -> RequestValue:
                 del parent[name]
                 target.removed.add(name)
             else:
-                parent[name] = _request_value(
-                    step["value"], literal=True, previous=parent.get(name)
-                )
+                parent[name] = _request_value(step["value"], literal=True)
                 target.removed.discard(name)
         elif isinstance(parent, list):
             if name == "-" and op == "add":
@@ -142,7 +128,7 @@ def _patch(value: Any, operations: list[dict[str, Any]]) -> RequestValue:
             if op == "add":
                 parent.insert(index, _request_value(step["value"], literal=True))
             elif op == "replace":
-                parent[index] = _request_value(step["value"], literal=True, previous=parent[index])
+                parent[index] = _request_value(step["value"], literal=True)
             else:
                 del parent[index]
         else:
@@ -178,14 +164,24 @@ def _expected_assertions(case: dict[str, Any]) -> Counter[tuple[str, str, str, s
 
 
 def validate_design_request(
-    case: dict[str, Any], endpoint: dict[str, Any], extraction: dict[str, Any]
+    case: dict[str, Any],
+    endpoint: dict[str, Any],
+    extraction: dict[str, Any],
+    definition: dict[str, Any],
 ) -> None:
     if any(endpoint.get(key) != extraction.get(key) for key in ("method", "path")):
         raise ErrBadRequest()
     for section, operations in _operations(case).items():
         if section not in extraction:
             raise ErrBadRequest()
-        _patch(extraction[section], operations)
+        expected = _patch(extraction[section], operations)
+        _check_value(
+            expected.materialize(),
+            expected,
+            _request_schema(section, definition),
+            negative=case["expected"]["statusClass"] == "4xx",
+            headers=section == "headers",
+        )
     for source, target, _, _ in _expected_assertions(case):
         if source == "body_jsonpath":
             if not RESPONSE_PATH.fullmatch(target):
@@ -193,6 +189,59 @@ def validate_design_request(
             tokens = tuple(key or index for key, index in RESPONSE_TOKEN.findall(target))
             if "response" not in extraction or not _at(extraction["response"], tokens)[0]:
                 _reject("设计断言字段不在冻结提取的响应中")
+
+
+def _schema_required(schema: dict[str, Any]) -> set[str]:
+    required = schema.get("required")
+    return (
+        {key for key in required if isinstance(key, str)} if isinstance(required, list) else set()
+    )
+
+
+def _schema_container(schema: dict[str, Any]) -> type[dict] | type[list] | None:
+    if schema.get("type") == "object" or "properties" in schema or _schema_required(schema):
+        return dict
+    if schema.get("type") == "array" or "items" in schema:
+        return list
+    return None
+
+
+def _schema_properties(schema: dict[str, Any]) -> dict[str, Any]:
+    properties = schema.get("properties")
+    return properties if isinstance(properties, dict) else {}
+
+
+def _request_schema(section: str, definition: dict[str, Any]) -> Any:
+    if section in {"headers", "query", "path_params"}:
+        field = "pathParams" if section == "path_params" else section
+        return {
+            "required": [
+                parameter["name"]
+                for parameter in definition[field]
+                if parameter.get("required") or section == "path_params"
+            ]
+        }
+    return definition.get("bodySchema")
+
+
+def validate_extracted_structure(value: Any, definition: Any) -> None:
+    """Check frozen containers recursively while allowing primitive extraction descriptors."""
+    schema = definition if isinstance(definition, dict) else {}
+    container = _schema_container(schema)
+    if container and not isinstance(value, container):
+        _reject("提取结果的对象或数组结构与冻结定义不一致")
+    if isinstance(value, dict):
+        properties = _schema_properties(schema)
+        additional = schema.get("additionalProperties")
+        if not _schema_required(schema) <= value.keys() or (
+            additional is False and not value.keys() <= properties.keys()
+        ):
+            _reject("提取结果的字段与冻结定义不一致")
+        for key, item in value.items():
+            validate_extracted_structure(item, properties.get(key, additional))
+    elif isinstance(value, list):
+        for item in value:
+            validate_extracted_structure(item, schema.get("items"))
 
 
 def _check_value(
@@ -205,17 +254,17 @@ def _check_value(
 ) -> None:
     schema = schema if isinstance(schema, dict) else {}
     value = expected.value
+    container = _schema_container(schema)
+    if container and not isinstance(actual, container):
+        if not (negative and expected.literal):
+            _reject("YAML 请求的对象或数组结构与冻结定义不一致")
+        # Only the exact replacement in a negative case can override a frozen type.
+        schema = {}
     if isinstance(value, dict):
         if not isinstance(actual, dict) or any(not isinstance(key, str) for key in actual):
             _reject("YAML 请求字段必须是对象")
-        declared = schema.get("properties")
-        properties = declared if isinstance(declared, dict) else {}
-        schema_required = schema.get("required")
-        required = expected.required | {
-            key
-            for key in (schema_required if isinstance(schema_required, list) else [])
-            if isinstance(key, str)
-        }
+        properties = _schema_properties(schema)
+        required = _schema_required(schema)
         normalize = str.lower if headers else str
         keys = {normalize(key): item for key, item in value.items()}
         required = {normalize(key) for key in required}
@@ -257,11 +306,8 @@ def _check_value(
             matches = type(actual) is type(value) and actual == value
         if not matches:
             _reject("YAML 缺少设计要求的补丁值")
-    elif isinstance(actual, (dict, list)) and (
-        schema.get("type") in ("object", "array") or "properties" in schema or "items" in schema
-    ):
-        # Extraction may describe an entire structured field with a placeholder.
-        _check_value(actual, _request_value(actual, literal=True), schema, negative=negative)
+    elif isinstance(actual, (dict, list)):
+        _reject("YAML 请求字段结构与冻结提取不一致")
 
 
 def validate_case_request(
@@ -271,7 +317,7 @@ def validate_case_request(
     extraction: dict[str, Any],
     definition: dict[str, Any],
 ) -> None:
-    validate_design_request(case, endpoint, extraction)
+    validate_design_request(case, endpoint, extraction, definition)
     operations = _operations(case)
     path = extraction["path"]
     path_parameters = _patch(extraction.get("path_params", {}), operations.get("path_params", []))
@@ -287,21 +333,18 @@ def validate_case_request(
         actual = row.get(name, {}) if name in {"headers", "query"} else row.get("bodyJson")
         if name == "data" and definition["bodyType"] == "raw":
             actual = row.get("bodyText")
-            if not isinstance(baseline, str) or actual != baseline:
+            if (
+                not isinstance(baseline, str)
+                or actual != baseline
+                or actual != definition["bodyText"]
+            ):
                 _reject("YAML 原始请求体与冻结提取不一致")
             continue
         expected = _patch(baseline, operations.get(name, []))
-        schema: Any
-        if name in {"headers", "query"}:
-            schema = {
-                "required": [item["name"] for item in definition[name] if item.get("required")]
-            }
-        else:
-            schema = definition.get("bodySchema")
         _check_value(
             actual,
             expected,
-            schema,
+            _request_schema(name, definition),
             negative=case["expected"]["statusClass"] == "4xx",
             headers=name == "headers",
         )

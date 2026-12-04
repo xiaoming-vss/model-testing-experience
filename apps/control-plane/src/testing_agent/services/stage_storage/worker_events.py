@@ -263,7 +263,7 @@ async def apply_stage_progress(
                 "apiMatchDesignCoverage": validate_design_coverage(
                     output_context,
                     json.loads(content),
-                    source["apiMatchContext"],
+                    source,
                     frozen_config.get("apiExtraction"),
                 )
             }

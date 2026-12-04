@@ -178,10 +178,22 @@ class MatchRunReceipt(MatchModel):
 
 class MatchConfirmationReceipt(MatchModel):
     confirmation_id: Id
+    requirement_id: Id | None = Field(default=None, exclude_if=lambda value: value is None)
+    request_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
+    run_id: Id | None = Field(default=None, exclude_if=lambda value: value is None)
+    candidate_id: Id | None = Field(default=None, exclude_if=lambda value: value is None)
     match_current_token: Id | None = Field(default=None, exclude_if=lambda value: value is None)
     extraction_attempt_id: Id
     status: Literal["extract_queued"]
     replayed: bool
+
+
+class MatchExtractionAttemptView(MatchModel):
+    attempt_id: Id
+    status: Literal["pending", "claimed", "running", "success", "failed", "canceled", "error"]
+    candidate_id: Id | None
+    confirmation_id: Id | None
+    error_message: str
 
 
 class MatchRunRead(MatchModel):

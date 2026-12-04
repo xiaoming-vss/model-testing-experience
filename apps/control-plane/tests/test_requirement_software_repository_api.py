@@ -7,7 +7,6 @@ stores its own working branch and baseline branch.
 from __future__ import annotations
 
 import asyncio
-from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import update
@@ -15,6 +14,7 @@ from support.api_assets import add_member, make_software_repository
 from support.project_api import account, project, requirement
 from support.project_api import api as api
 
+from testing_agent.models.integration_connection import IntegrationConnection
 from testing_agent.models.requirement_software_repository import (
     RequirementSoftwareRepository,
 )
@@ -26,13 +26,13 @@ def gitlab_branches(monkeypatch):
     async def resolve_personal_connection(
         self, user_id, provider, project_id, instance_url, connection_id=""
     ):
-        return SimpleNamespace(connection_id="connection-1", base_url=instance_url, updated_at=None)
+        return IntegrationConnection(connection_id="connection-1", base_url=instance_url)
 
     async def get_active_personal(
         self, user_id, provider, connection_id, project_id, *, lock=False
     ):
-        return SimpleNamespace(
-            connection_id=connection_id, base_url="https://gitlab.example.com", updated_at=None
+        return IntegrationConnection(
+            connection_id=connection_id, base_url="https://gitlab.example.com"
         )
 
     async def get_gitlab_branch(self, connection_id, project_id, repository_id, branch, *, user_id):

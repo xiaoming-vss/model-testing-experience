@@ -16,6 +16,45 @@ CONTEXT_VERSION = "api_match_context/1.0"
 INPUT_VERSION = "api_interface_match_input/1.0"
 POLICY_VERSION = "direct_reference/1.0"
 COMPLETE = {"complete", "empty"}
+COMPARISON_FIELDS = {
+    "interfaceId",
+    "recordVersion",
+    "softwareRepositoryId",
+    "softwareRepositoryName",
+    "name",
+    "method",
+    "path",
+    "fullPath",
+    "generatable",
+    "description",
+    "tags",
+    "requestSummary",
+    "responseSummary",
+    "summaryTruncated",
+}
+
+
+def _summary_field_exists(summary: dict[str, Any], pointer: str) -> bool:
+    if not pointer.startswith("/") or re.search(r"~(?![01])", pointer):
+        return False
+    value: Any = {key: summary[key] for key in COMPARISON_FIELDS if key in summary}
+    for token in pointer[1:].split("/"):
+        key = token.replace("~1", "/").replace("~0", "~")
+        if isinstance(value, dict) and key in value:
+            value = value[key]
+        elif isinstance(value, list) and re.fullmatch(r"0|[1-9][0-9]*", key):
+            if len(key) > len(str(len(value))) or int(key) >= len(value):
+                return False
+            value = value[int(key)]
+        else:
+            return False
+    return True
+
+
+def truncated_action_status(match: dict[str, Any]) -> str | None:
+    if any(gap["code"] == "limit_reached" for gap in match["unresolved"]):
+        return "needs_choice" if match["assessments"] else "search_incomplete"
+    return None
 
 
 def digest(value: Any) -> str:
@@ -289,6 +328,14 @@ def validate_match_output(raw: Any, frozen: dict[str, Any]) -> dict[str, Any]:
                 or not set(assessment["evidenceIds"]) <= evidence.keys()
             ):
                 raise ValueError("out-of-scope candidate or evidence")
+            if any(
+                "fieldPath" in difference
+                and not _summary_field_exists(catalog[identifier], difference["fieldPath"])
+                for difference in assessment["differences"]
+            ):
+                raise ValueError(
+                    "interface evidence pointer is outside its frozen candidate summary"
+                )
             assessed[identifier] = assessment
         ref = preselection(
             actions[action_id],
@@ -299,7 +346,7 @@ def validate_match_output(raw: Any, frozen: dict[str, Any]) -> dict[str, Any]:
             frozen["catalog"],
             frozen["repositories"],
         )
-        match["matchStatus"] = (
+        match["matchStatus"] = truncated_action_status(match) or (
             "clear"
             if ref
             else "search_incomplete"
