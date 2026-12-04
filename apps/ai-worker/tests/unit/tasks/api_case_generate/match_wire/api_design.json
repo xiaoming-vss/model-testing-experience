@@ -1,0 +1,218 @@
+{
+  "claim": {
+    "taskId": "ff7c265c-cd32-4871-8c77-d99bd2f50e2a",
+    "taskType": "api_case_generate",
+    "attemptId": "b018f233-fe49-49ab-9d48-2824ce6da10b",
+    "generateTaskId": "86244cbf-efbe-4cbc-a84c-8e15a938d640",
+    "projectId": "287eb8b9-f6d1-4d96-9ff0-5009efc3ad34",
+    "sprintId": "2fa28933-642b-4655-baa6-26d8146b73b3",
+    "requirementId": "3ebd8786-ef29-4be4-b7f1-f3496130c711",
+    "llmConnectionId": "llm",
+    "checkpointEnabled": true,
+    "currentStage": "api_design",
+    "configJson": "{\"apiExtraction\": {\"if_6f72646572732d637265617465\": {\"method\": \"POST\", \"path\": \"/orders\"}}}",
+    "leaseSeconds": 30
+  },
+  "snapshot": {
+    "taskType": "api_case_generate",
+    "candidateProtocol": "single-current/1",
+    "candidateInput": {
+      "generationMode": "current",
+      "lineageHash": "sha256:b713c0243ce3278fa594fa19f10485b4cb90a62870f00ecf241e832701eddd66",
+      "sources": [
+        {
+          "requirementId": "3ebd8786-ef29-4be4-b7f1-f3496130c711",
+          "chainKind": "api",
+          "stage": "interface_extract",
+          "sourceKind": "current",
+          "candidateId": "e7695e3c95ed47a0a70bf9c255baa889",
+          "snapshotId": "d995cad3c68f4c0192c9db899aa930c8",
+          "contentHash": "sha256:f27e713ddc3e9dc5b2f2a2556ebc0af5e2f92d282a41ccd2bc917661c1e445e9",
+          "basisHash": "sha256:a1f4ae7e8e57e57c08dc3ebfa395e1454d1ca3d0d7cbda3118bd69457ebf68ab",
+          "sourceBatchId": null,
+          "parentSnapshotIds": [],
+          "rootSnapshotIds": [
+            "9607730ffdd5055bd7ef935503983fbf9b6187de2e6e0a4ed96598897b6ad216"
+          ]
+        }
+      ],
+      "rootSources": [
+        {
+          "snapshotId": "9607730ffdd5055bd7ef935503983fbf9b6187de2e6e0a4ed96598897b6ad216",
+          "resourceKind": "api_match_confirmation",
+          "resourceId": "5249eb11-fbda-4fdc-85f3-401ce9e0d77b",
+          "contentHash": "sha256:d729dc68577e985169db045ca92b48e817107bb472f08791d6eaae707aaa95b9",
+          "sourceBatchId": null
+        }
+      ],
+      "selectedSources": [
+        {
+          "chainKind": "api",
+          "stage": "interface_extract",
+          "sourceKind": "current",
+          "candidateId": "e7695e3c95ed47a0a70bf9c255baa889",
+          "snapshotId": "d995cad3c68f4c0192c9db899aa930c8"
+        }
+      ]
+    },
+    "checkpointEnabled": true,
+    "currentStage": "api_design",
+    "configJson": "{\"apiExtraction\": {\"if_6f72646572732d637265617465\": {\"method\": \"POST\", \"path\": \"/orders\"}}}",
+    "run": {
+      "taskId": "86244cbf-efbe-4cbc-a84c-8e15a938d640",
+      "taskType": "api_case_generate",
+      "requirementId": "3ebd8786-ef29-4be4-b7f1-f3496130c711",
+      "sourceType": "interface_library",
+      "apiWorkflowVersion": "api_three_stage/1.0",
+      "softwareRepositories": [
+        {
+          "softwareRepositoryId": "frontend-binding",
+          "name": "frontend",
+          "basePath": "",
+          "gitRepository": {
+            "instanceUrl": "https://gitlab.example.com",
+            "pathWithNamespace": "team/frontend"
+          }
+        }
+      ],
+      "interfaces": [
+        {
+          "interfaceId": "orders-create",
+          "softwareRepositoryId": "frontend-binding",
+          "softwareRepositoryName": "frontend",
+          "name": "创建订单",
+          "method": "POST",
+          "path": "/orders",
+          "fullPath": "/orders",
+          "description": "",
+          "tags": [],
+          "headers": [],
+          "pathParams": [],
+          "query": [],
+          "bodyType": "none",
+          "bodySchema": null,
+          "bodyExample": null,
+          "bodyText": "",
+          "responseStatus": 200,
+          "responseDescription": "",
+          "responseSchema": null,
+          "responseExample": null,
+          "security": null,
+          "securitySchemes": null,
+          "interfaceKey": "if_6f72646572732d637265617465"
+        }
+      ],
+      "apiMatchContext": {
+        "schemaVersion": "api_match_context/1.0",
+        "confirmationId": "5249eb11-fbda-4fdc-85f3-401ce9e0d77b",
+        "inputRefs": {
+          "materialRef": {
+            "candidateId": "8600138312fd4556b26561485692c028",
+            "snapshotId": "a14957e80d964ce1a234050a2f284a3e",
+            "contentToken": "13fccea9907e41d1b62570f45765c848",
+            "contentHash": "sha256:9b3d4d014c56c37313305716f008ee51ecbecb62b282ec1bf1100414f4eb7b78",
+            "documentRootHash": "sha256:cb634e449cd2e87a42b2fecd8940e4eb7f85e8a155cdda485da5679c2d2671d1"
+          },
+          "profileRef": {
+            "candidateId": "1024608ec72d4767be9102103f123a4d",
+            "snapshotId": "0bdb22dcfe2d4d1eb82db05a69b3ca52",
+            "contentToken": "aed69e4fab024d65915cab465df1284e",
+            "contentHash": "sha256:cb953f9829e42d05d1d1380ce8bad32693db7b2adfe352e716f208ab59e8ef6a",
+            "bindingsDigest": "cdf20901fd4f5fec29181bb2523f04ba9bdaa56e5055673fe0bc1a701067b7cd"
+          },
+          "documentAttachmentIds": [],
+          "catalogDigest": "b100101891e610d78f3045726aa97a48532790716acd88b8550f4a4c628bd045"
+        },
+        "interfaces": {
+          "if_6f72646572732d637265617465": {
+            "interfaceId": "orders-create",
+            "recordVersion": 1,
+            "definitionDigest": "df0658bff7c68e8b916ac92c02458602c2f0d386122ced9aa4531aef861e527f",
+            "actionIds": [
+              "create"
+            ],
+            "automatic": true
+          }
+        },
+        "scenarioIds": [
+          "order"
+        ],
+        "excludedScenarioIds": [],
+        "scenarios": [
+          {
+            "scenarioId": "order",
+            "title": "订单",
+            "sourceBlockIds": [
+              "B1"
+            ],
+            "actions": [
+              {
+                "actionId": "create",
+                "order": 1,
+                "verb": "创建",
+                "object": "订单",
+                "required": true,
+                "sourceBlockIds": [
+                  "B1"
+                ],
+                "preconditions": [],
+                "references": [
+                  {
+                    "kind": "method_path",
+                    "method": "POST",
+                    "path": "/orders",
+                    "evidenceId": "ev"
+                  }
+                ]
+              }
+            ],
+            "dependencies": [],
+            "unresolved": []
+          }
+        ],
+        "evidence": [
+          {
+            "evidenceId": "ev",
+            "sourceBlockId": "B1",
+            "quote": "POST /orders",
+            "locator": "第1段"
+          }
+        ],
+        "coverageGaps": [],
+        "dependencies": [],
+        "policyVersion": "direct_reference/1.0",
+        "selections": {
+          "create": {
+            "interfaceId": "orders-create",
+            "recordVersion": 1,
+            "definitionDigest": "df0658bff7c68e8b916ac92c02458602c2f0d386122ced9aa4531aef861e527f",
+            "origin": "preselected"
+          }
+        },
+        "repositoryCoverage": [
+          {
+            "softwareRepositoryId": "frontend-binding",
+            "name": "frontend",
+            "status": "complete",
+            "bindingDigest": "6d5913dc5599364618c9d5d2a2c6bd7e5893283275bf8bc6532179ff7a03c90a",
+            "role": "frontend",
+            "responsibilitySummary": "ui"
+          }
+        ],
+        "repositoryReviews": {},
+        "scopeDigest": "sha256:d729dc68577e985169db045ca92b48e817107bb472f08791d6eaae707aaa95b9"
+      },
+      "generationChainManaged": true,
+      "requirement": {
+        "requirementId": "3ebd8786-ef29-4be4-b7f1-f3496130c711",
+        "name": "req · API 测试",
+        "instruction": ""
+      },
+      "instruction": "",
+      "name": "req · API 测试",
+      "attemptId": "b018f233-fe49-49ab-9d48-2824ce6da10b",
+      "projectId": "287eb8b9-f6d1-4d96-9ff0-5009efc3ad34",
+      "sprintId": "2fa28933-642b-4655-baa6-26d8146b73b3"
+    }
+  }
+}

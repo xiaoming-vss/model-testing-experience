@@ -37,6 +37,15 @@ from testing_agent_ai_worker.tasks.api_case_generate.design_contract import (
 from testing_agent_ai_worker.tasks.api_case_generate.generation_contract import (
     validate_generated_cases_json,
 )
+from testing_agent_ai_worker.tasks.api_case_generate.match_context import (
+    CONTEXT_FIELD,
+    COVERAGE_FIELD,
+    case_sources,
+    parse_matched_design,
+    validate_context,
+    validate_design_coverage,
+    validate_matched_extraction,
+)
 from testing_agent_ai_worker.tasks.result_summary import build_task_result_summary
 from testing_agent_ai_worker.worker.runner import TaskExecutor
 
@@ -82,6 +91,8 @@ class ApiCaseExecutor(TaskExecutor):
         workspace = resolve_task_workspace(self.agent_config, task)
         if task.payload.metadata.get("apiWorkflowVersion") == API_WORKFLOW_VERSION:
             return self._execute_stage(task, started_at, progress_callback, workspace)
+        if task.payload.api_match_context is not None:
+            raise UserFacingError("确认来源要求 API 三阶段工作流")
 
         with task_config_path(agent_config=self.agent_config, task=task) as config_path:
             result = self.chain_runner(
@@ -159,10 +170,15 @@ class ApiCaseExecutor(TaskExecutor):
         if not isinstance(config, dict):
             raise UserFacingError("configJson 必须是对象")
         stage = task.current_stage
+        context = task.payload.api_match_context
+        definitions = task.payload.interfaces
+        if context is not None:
+            validate_context(context, definitions)
         revision = str(config.get("revisionInstruction") or "").strip()
         instruction = self._build_api_instruction(task)
         extraction = None
         design = None
+        coverage = None
         if stage == "interface_extract":
             source = self._source_text(task)
             if revision:
@@ -196,6 +212,8 @@ class ApiCaseExecutor(TaskExecutor):
         else:
             extraction = self._extraction(config)
             design = self._design(config, extraction)
+            if context is not None:
+                coverage = validate_design_coverage(config.get(COVERAGE_FIELD), design, context)
             payload = {
                 "apiExtraction": extraction,
                 "apiDesign": design,
@@ -206,6 +224,15 @@ class ApiCaseExecutor(TaskExecutor):
                     config.get("resultYaml") or config.get("currentOutput") or ""
                 )
                 payload["revisionInstruction"] = revision
+            source = json.dumps(payload, ensure_ascii=False)
+        if context is not None:
+            if extraction is not None:
+                validate_matched_extraction(extraction, definitions)
+            payload = json.loads(source)
+            payload[CONTEXT_FIELD] = context
+            if coverage is not None:
+                payload[COVERAGE_FIELD] = coverage
+                payload["apiMatchDefinitions"] = definitions
             source = json.dumps(payload, ensure_ascii=False)
         media = []
         if revision:
@@ -240,7 +267,9 @@ class ApiCaseExecutor(TaskExecutor):
                 )
             )
         if stage == "interface_extract":
-            validate_extraction(output)
+            parsed = parse_extraction(output)
+            if context is not None:
+                validate_matched_extraction(parsed, definitions)
             progress_callback(
                 TaskProgress(
                     task_id=task.task_id,
@@ -248,14 +277,17 @@ class ApiCaseExecutor(TaskExecutor):
                     current_stage=stage,
                     stage_status="waiting_review",
                     intermediate_json_text=json.dumps(
-                        {"apiExtraction": json.loads(output)}, ensure_ascii=False
+                        {"apiExtraction": parsed}, ensure_ascii=False
                     ),
                 )
             )
             return None
         assert extraction is not None
         if stage == "api_design":
-            design = validate_design_json(output, extraction)
+            if context is not None:
+                design, coverage = parse_matched_design(output, extraction, context)
+            else:
+                design = validate_design_json(output, extraction)
             progress_callback(
                 TaskProgress(
                     task_id=task.task_id,
@@ -263,26 +295,61 @@ class ApiCaseExecutor(TaskExecutor):
                     current_stage=stage,
                     stage_status="waiting_review",
                     intermediate_json_text=json.dumps(
-                        {"apiExtraction": extraction, "apiDesign": design},
+                        {
+                            "apiExtraction": config["apiExtraction"]
+                            if context is not None
+                            else extraction,
+                            "apiDesign": design,
+                        },
                         ensure_ascii=False,
+                    ),
+                    result_summary_json=(
+                        json.dumps({COVERAGE_FIELD: coverage}, ensure_ascii=False)
+                        if coverage is not None
+                        else ""
                     ),
                 )
             )
             return None
         assert design is not None
-        validate_generated_cases_json(output, extraction, design)
+        validate_generated_cases_json(
+            output,
+            extraction,
+            design,
+            definitions={row["interfaceKey"]: row for row in definitions}
+            if coverage is not None
+            else None,
+        )
+        summary = self._build_result_summary_json(task, TaskStatus.SUCCESS, source, output, None)
+        if coverage is not None:
+            summary = json.dumps(
+                {
+                    **json.loads(summary),
+                    "apiMatchCaseSources": case_sources(design, coverage, context),
+                    "apiMatchCoverageGaps": coverage["coverageGaps"],
+                    "apiMatchCrossRequestGaps": [
+                        gap
+                        for gap in context["coverageGaps"]
+                        if gap["code"]
+                        in {"cross_request_data", "cross_request_state", "sequence_not_executed"}
+                    ],
+                },
+                ensure_ascii=False,
+            )
         return TaskResult(
             task_id=task.task_id,
             attempt_id=task.attempt_id,
             generate_task_id=task.generate_task_id,
             status=TaskStatus.SUCCESS,
             intermediate_json_text=json.dumps(
-                {"apiExtraction": extraction, "apiDesign": design}, ensure_ascii=False
+                {
+                    "apiExtraction": config["apiExtraction"] if context is not None else extraction,
+                    "apiDesign": config["apiDesign"] if context is not None else design,
+                },
+                ensure_ascii=False,
             ),
             output_yaml=output,
-            result_summary_json=self._build_result_summary_json(
-                task, TaskStatus.SUCCESS, source, output, None
-            ),
+            result_summary_json=summary,
             started_at=started_at,
             finished_at=datetime.now().astimezone(),
         )

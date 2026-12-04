@@ -10,6 +10,7 @@ import yaml
 
 from testing_agent_ai_worker.tasks.api_case_generate.contracts import Cases, parse_yaml
 from testing_agent_ai_worker.tasks.api_case_generate.design_contract import (
+    apply_patch_ops,
     pointer_tokens,
     resolve_pointer,
 )
@@ -51,6 +52,20 @@ def _status_pairs(status_class: str) -> set[tuple[str, str]]:
 
 
 def _strict_equal(actual: Any, expected: Any) -> bool:
+    if isinstance(expected, dict):
+        return (
+            isinstance(actual, dict)
+            and actual.keys() == expected.keys()
+            and all(_strict_equal(actual[key], value) for key, value in expected.items())
+        )
+    if isinstance(expected, list):
+        return (
+            isinstance(actual, list)
+            and len(actual) == len(expected)
+            and all(
+                _strict_equal(item, target) for item, target in zip(actual, expected, strict=True)
+            )
+        )
     if isinstance(expected, bool):
         return actual is expected
     if isinstance(expected, (int, float)) and not isinstance(expected, bool):
@@ -137,6 +152,7 @@ def _check_baseline_request(
     interface: dict[str, Any],
     design_case: dict[str, Any],
     path: str,
+    definition: dict | None = None,
 ) -> None:
     """校验生成请求覆盖且仅覆盖提取基线加上设计补丁后的字段集合。"""
 
@@ -146,15 +162,29 @@ def _check_baseline_request(
             if actual:
                 _fail(path, f"YAML 包含提取基线之外的 {section} 数据")
             continue
+        required = _required_keys(interface, section)
+        if definition is not None:
+            normalize = str.lower if section == "headers" else str
+            declared = {
+                normalize(item["name"]) for item in definition[section] if item.get("required")
+            }
+            required.update(name for name in expected if normalize(name) in declared)
         _compare_keys(
             actual,
             expected,
-            _required_keys(interface, section),
+            required,
             label=section,
             path=path,
         )
     body_section = "json" if "json" in interface else "data" if "data" in interface else None
     patch_sections = set(design_case.get("patch", {}))
+    if definition is not None:
+        if case.bodyType != definition["bodyType"] or (case.bodyType != "raw" and case.bodyText):
+            _fail(path, "YAML 请求体类型或正文与冻结接口不一致")
+        if case.bodyType == "raw":
+            if case.bodyText != interface.get("data"):
+                _fail(path, "YAML 原始请求体与冻结提取不一致")
+            return
     if body_section is None:
         if patch_sections & {"json", "data"}:
             _fail(path, "设计补丁引用了提取基线不存在的请求体")
@@ -168,29 +198,20 @@ def _check_baseline_request(
     if isinstance(base, dict):
         expected = _patch_expected_keys(interface, body_section, design_case)
         assert expected is not None
+        required = _required_keys(interface, body_section)
+        schema = definition.get("bodySchema") if definition is not None else None
+        if isinstance(schema, dict):
+            required.update(schema.get("required", []))
         _compare_keys(
             case.bodyJson,
             expected,
-            _required_keys(interface, body_section),
+            required,
             label=body_section,
             path=path,
         )
     elif isinstance(base, list):
         if not isinstance(case.bodyJson, list):
             _fail(path, f"YAML 的 {body_section} 请求体必须是数组")
-
-
-def _expected_list_length(base: list[Any], ops: list[dict[str, Any]]) -> int:
-    length = len(base)
-    for op in ops:
-        tokens = pointer_tokens(op.get("path"), "patch")
-        if len(tokens) != 1:
-            continue
-        if op["op"] == "remove":
-            length -= 1
-        elif op["op"] == "add":
-            length += 1
-    return length
 
 
 def _check_patch_effects(
@@ -206,54 +227,23 @@ def _check_patch_effects(
         compare = _header_equal if section == "headers" else _strict_equal
         if not isinstance(actual, (dict, list)):
             _fail(path, f"YAML 缺少 {section} 请求数据，无法落实补丁")
-        base = interface.get(section)
-        top_level_list = isinstance(base, list)
-        if top_level_list:
-            if not isinstance(actual, list):
-                _fail(path, f"YAML 的 {section} 必须是数组")
-            expected_length = _expected_list_length(base, ops)
-            if not isinstance(actual, list) or len(actual) != expected_length:
-                _fail(
-                    path,
-                    f"YAML 的 {section} 数组长度必须为 {expected_length}，"
-                    f"实际为 {len(actual) if isinstance(actual, list) else '非数组'}",
-                )
+        patched, _ = apply_patch_ops(interface, section, ops, path)
         for index, op in enumerate(ops):
-            tokens = pointer_tokens(op.get("path"), f"{path}.patch.{section}[{index}]")
-            last = tokens[-1]
-            if top_level_list:
-                # 顶层数组的删除/插入会移动索引，长度已在上方校验；单值补丁再核对元素值。
-                if len(ops) == 1 and op["op"] != "remove" and last != "-":
-                    if not last.isdigit() or int(last) >= len(actual):
-                        _fail(path, f"补丁目标 {section}{op['path']} 的数组索引越界")
-                    if not compare(actual[int(last)], op.get("value")):
-                        _fail(path, f"补丁目标 {section}{op['path']} 的值与设计不一致")
-                continue
+            tokens = pointer_tokens(op["path"], f"{path}.patch.{section}[{index}]")
+            _, expected_parent = resolve_pointer(patched, tokens[:-1])
             found, parent = resolve_pointer(actual, tokens[:-1])
-            if op["op"] == "remove":
-                if not found:
+            if isinstance(expected_parent, list):
+                if not found or not isinstance(parent, list) or len(parent) != len(expected_parent):
+                    _fail(path, f"YAML 的 {section} 补丁数组长度与设计不一致")
+                if op["op"] == "remove":
                     continue
-                present = (
-                    last in parent
-                    if isinstance(parent, dict)
-                    else isinstance(parent, list) and last.isdigit() and int(last) < len(parent)
-                )
-                if present:
+                if tokens[-1] == "-":
+                    tokens[-1] = str(len(parent) - 1)
+            exists, value = resolve_pointer(actual, tokens)
+            if op["op"] == "remove":
+                if exists:
                     _fail(path, f"补丁要求删除 {section}{op['path']}，YAML 中仍然存在")
-                continue
-            if not found:
-                _fail(path, f"补丁目标 {section}{op['path']} 的父容器在 YAML 中不存在")
-            if isinstance(parent, dict):
-                if last not in parent:
-                    _fail(path, f"补丁目标 {section}{op['path']} 在 YAML 中不存在")
-                actual_value = parent[last]
-            elif isinstance(parent, list):
-                if last == "-" or not last.isdigit() or int(last) >= len(parent):
-                    _fail(path, f"补丁目标 {section}{op['path']} 的数组索引越界")
-                actual_value = parent[int(last)]
-            else:
-                _fail(path, f"补丁目标 {section}{op['path']} 不是对象或数组")
-            if not compare(actual_value, op.get("value")):
+            elif not exists or not compare(value, op["value"]):
                 _fail(path, f"补丁目标 {section}{op['path']} 的值与设计不一致")
 
 
@@ -305,6 +295,7 @@ def validate_generated_cases_object(
     design: dict[str, Any],
     *,
     start_order_no: int = 1,
+    definitions: dict | None = None,
 ) -> Cases:
     """校验 YAML 对象与设计逐条对齐；支持单批的全局序号偏移。"""
 
@@ -338,7 +329,13 @@ def validate_generated_cases_object(
         if case.urlTemplate != expected_url:
             _fail(path, f"urlTemplate 必须是 {expected_url}")
         _check_body_type(case, design_case, path)
-        _check_baseline_request(case, baseline, design_case, path)
+        _check_baseline_request(
+            case,
+            baseline,
+            design_case,
+            path,
+            definitions[name] if definitions is not None else None,
+        )
         _check_patch_effects(case, baseline, design_case, path)
         _check_assertions(case, design_case, path)
     return cases
@@ -350,9 +347,10 @@ def validate_generated_cases_json(
     design: dict[str, Any],
     *,
     start_order_no: int = 1,
+    definitions: dict | None = None,
 ) -> Cases:
     return validate_generated_cases_object(
-        parse_yaml(raw), extraction, design, start_order_no=start_order_no
+        parse_yaml(raw), extraction, design, start_order_no=start_order_no, definitions=definitions
     )
 
 

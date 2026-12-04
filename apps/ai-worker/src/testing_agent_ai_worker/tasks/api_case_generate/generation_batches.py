@@ -18,6 +18,11 @@ from testing_agent_ai_worker.tasks.api_case_generate.generation_contract import 
     validate_generated_cases_json,
     validate_generated_cases_object,
 )
+from testing_agent_ai_worker.tasks.api_case_generate.match_context import (
+    CONTEXT_FIELD,
+    COVERAGE_FIELD,
+    context_for_interfaces,
+)
 from testing_agent_ai_worker.tasks.output_repair import generate_validated, parse_yaml
 
 GENERATION_BATCH_SIZE = 10
@@ -89,6 +94,9 @@ async def generate_cases_batches(
     diagnostic_dir: Path | None,
     report: Callable[[dict[str, Any]], None],
     generate: Callable[[str, int], Awaitable[AgentResult]],
+    match_context: dict | None = None,
+    match_coverage: dict | None = None,
+    definitions: dict | None = None,
 ) -> str:
     """按设计顺序每 10 条一批生成 YAML，合并后再次全量校验。"""
 
@@ -108,6 +116,28 @@ async def generate_cases_batches(
                 "startOrderNo": start_order_no,
             },
         }
+        batch_definitions = None
+        if match_context is not None:
+            case_ids = set(payload["batch"]["caseIds"])
+            names = list(payload["apiExtraction"])
+            payload[CONTEXT_FIELD] = context_for_interfaces(match_context, names)
+            payload[COVERAGE_FIELD] = [
+                row for row in match_coverage["cases"] if row["designCaseId"] in case_ids
+            ]
+            batch_definitions = {name: definitions[name] for name in names}
+            payload["apiMatchRequestRequirements"] = {
+                name: {
+                    "bodyType": item["bodyType"],
+                    "bodyRequired": item["bodySchema"].get("required", [])
+                    if isinstance(item.get("bodySchema"), dict)
+                    else [],
+                    **{
+                        section: [p["name"] for p in item[section] if p.get("required")]
+                        for section in ("headers", "query")
+                    },
+                }
+                for name, item in batch_definitions.items()
+            }
         if revision_instruction:
             payload["currentYaml"] = dump_case_dicts(
                 _current_cases(current_yaml, rows, start_order_no)
@@ -137,6 +167,7 @@ async def generate_cases_batches(
                         _extraction_subset(extraction, rows),
                         _design_subset(rows),
                         start_order_no=start_order_no,
+                        definitions=batch_definitions,
                     )
                 ),
                 diagnostic_dir=(diagnostic_dir / f"batch-{index:03d}" if diagnostic_dir else None),
@@ -153,6 +184,7 @@ async def generate_cases_batches(
             _extraction_subset(extraction, rows),
             _design_subset(rows),
             start_order_no=start_order_no,
+            definitions=batch_definitions,
         )
         merged_cases.extend(batch_cases.cases)
         offset += len(rows)
@@ -169,6 +201,7 @@ async def generate_cases_batches(
         extraction,
         design,
         start_order_no=1,
+        definitions=definitions,
     )
     output = dump_cases(merged.cases)
     report(

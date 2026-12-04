@@ -229,7 +229,7 @@ def _resolve_field(
     return tokens, value
 
 
-def _apply_ops(
+def apply_patch_ops(
     interface: dict[str, Any],
     section: str,
     ops: list[Any],
@@ -502,7 +502,7 @@ def _validate_patch(
             if set(op) - {"op", "path", "value"}:
                 _fail(f"{path}.{section}[{index}]", "只支持 op/path/value")
             normalized[section].append(deepcopy(op))
-        patched[section], _ = _apply_ops(
+        patched[section], _ = apply_patch_ops(
             interface, section, normalized[section], f"{path}.{section}"
         )
     return normalized, patched

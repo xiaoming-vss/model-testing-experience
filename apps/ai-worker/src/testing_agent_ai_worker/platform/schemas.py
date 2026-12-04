@@ -110,6 +110,12 @@ class PlatformSnapshotRun(PlatformResponseModel):
     )
     instruction: str = ""
     interfaces: list[dict[str, object]] = Field(default_factory=list)
+    api_match_input: dict[str, object] | None = Field(
+        default=None, validation_alias="apiMatchInput"
+    )
+    api_match_context: dict[str, object] | None = Field(
+        default=None, validation_alias="apiMatchContext"
+    )
     software_repositories: list[dict[str, object]] = Field(
         default_factory=list,
         validation_alias=AliasChoices("softwareRepositories", "software_repositories"),
