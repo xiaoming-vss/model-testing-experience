@@ -1,15 +1,6 @@
 /* 测试点图谱工作台：图内卡片与图谱画布皮肤。
  * 布局、间距与排版由组件 utility 承担；这里只保留跨组件复用的表面和节点形态。 */
 
-.rail {
-  background: var(--app-surface-hover);
-  transition: transform 0.2s ease;
-}
-
-.backdrop {
-  display: none;
-}
-
 .canvas {
   position: relative;
   display: flex;
@@ -162,34 +153,4 @@
   margin-top: 10px;
   padding-top: 9px;
   border-top: 1px solid var(--app-frame-divider-soft);
-}
-
-@media (max-width: 1180px) {
-  .rail {
-    position: absolute;
-    inset-block: 0;
-    left: 0;
-    z-index: 30;
-    width: 300px;
-    transform: translateX(-100%);
-    box-shadow: 0 12px 30px var(--app-testing-overlay-shadow);
-  }
-
-  .railOpen {
-    transform: translateX(0);
-  }
-
-  .backdrop {
-    position: absolute;
-    inset: 0;
-    z-index: 20;
-    display: block;
-    background: var(--app-revision-attachment-scrim);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .rail {
-    transition: none;
-  }
 }

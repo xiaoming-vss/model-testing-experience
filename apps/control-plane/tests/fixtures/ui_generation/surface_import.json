@@ -1,0 +1,266 @@
+{
+  "schemaVersion": "ui_test_surface/1.0",
+  "app": {
+    "framework": "fixture",
+    "sourceRoot": "."
+  },
+  "pages": [
+    {
+      "pageId": "records",
+      "route": "/records",
+      "componentFile": "records.vue",
+      "title": "记录",
+      "sourceRef": "records.vue:1"
+    },
+    {
+      "pageId": "order-detail",
+      "route": "/orders/:id",
+      "componentFile": "order-detail.vue",
+      "title": "订单详情",
+      "sourceRef": "order-detail.vue:1"
+    },
+    {
+      "pageId": "reports",
+      "route": "/reports",
+      "componentFile": "reports.vue",
+      "title": "报表",
+      "sourceRef": "reports.vue:1"
+    }
+  ],
+  "containers": [
+    {
+      "containerId": "records-table",
+      "pageId": "records",
+      "kind": "table",
+      "semanticName": "记录表格",
+      "sourceRef": "records.vue:4"
+    },
+    {
+      "containerId": "order-form",
+      "pageId": "order-detail",
+      "kind": "form",
+      "semanticName": "订单表单",
+      "sourceRef": "order-detail.vue:4"
+    }
+  ],
+  "controls": [
+    {
+      "controlId": "record-name",
+      "pageId": "records",
+      "containerId": "records-table",
+      "semanticName": "记录名称",
+      "controlType": "readOnlyText",
+      "role": "",
+      "visibleText": "示例记录",
+      "sourceRef": "records.vue:8",
+      "uniqueness": "confirmed",
+      "locatorCandidates": [
+        {
+          "locatorType": "test_id",
+          "locatorValue": "[data-testid=\"record-name\"]",
+          "evidenceType": "runtime",
+          "sourceRef": "records.vue:8",
+          "confirmed": true,
+          "stability": "stable"
+        }
+      ],
+      "verification": {
+        "status": "confirmed",
+        "locator": {
+          "locatorType": "test_id",
+          "locatorValue": "[data-testid=\"record-name\"]"
+        }
+      }
+    },
+    {
+      "controlId": "record-search",
+      "pageId": "records",
+      "containerId": "",
+      "semanticName": "搜索记录",
+      "controlType": "input",
+      "role": "textbox",
+      "visibleText": "搜索",
+      "sourceRef": "records.vue:12",
+      "uniqueness": "unknown",
+      "locatorCandidates": [
+        {
+          "locatorType": "test_id",
+          "locatorValue": "[data-testid=\"record-search\"]",
+          "evidenceType": "source",
+          "sourceRef": "records.vue:12",
+          "confirmed": false,
+          "stability": "stable"
+        }
+      ],
+      "verification": {
+        "status": "not_checked"
+      }
+    },
+    {
+      "controlId": "record-edit",
+      "pageId": "records",
+      "containerId": "records-table",
+      "semanticName": "编辑记录",
+      "controlType": "button",
+      "role": "button",
+      "visibleText": "编辑",
+      "sourceRef": "records.vue:16",
+      "uniqueness": "unknown",
+      "locatorCandidates": [
+        {
+          "locatorType": "test_id",
+          "locatorValue": "[data-testid=\"record-edit\"]",
+          "evidenceType": "runtime",
+          "sourceRef": "records.vue:16",
+          "confirmed": false,
+          "stability": "stable"
+        }
+      ],
+      "verification": {
+        "status": "ambiguous"
+      }
+    },
+    {
+      "controlId": "record-missing",
+      "pageId": "records",
+      "containerId": "",
+      "semanticName": "IP 列",
+      "controlType": "columnHeader",
+      "role": "",
+      "visibleText": "IP",
+      "sourceRef": "records.vue:20",
+      "uniqueness": "unknown",
+      "locatorCandidates": [
+        {
+          "locatorType": "text",
+          "locatorValue": "IP",
+          "evidenceType": "source",
+          "sourceRef": "records.vue:20",
+          "confirmed": false,
+          "stability": "stable"
+        }
+      ],
+      "verification": {
+        "status": "missing"
+      }
+    },
+    {
+      "controlId": "record-parameterized",
+      "pageId": "records",
+      "containerId": "records-table",
+      "semanticName": "行内编辑",
+      "controlType": "button",
+      "role": "button",
+      "visibleText": "编辑",
+      "sourceRef": "records.vue:24",
+      "uniqueness": "unknown",
+      "locatorCandidates": [
+        {
+          "locatorType": "xpath",
+          "locatorValue": "//tr[td[.='{{recordId|xpath}}']]//button[.='编辑']",
+          "evidenceType": "source",
+          "sourceRef": "records.vue:24",
+          "confirmed": false,
+          "stability": "stable"
+        }
+      ],
+      "verification": {
+        "status": "not_checked"
+      }
+    },
+    {
+      "controlId": "order-save",
+      "pageId": "order-detail",
+      "containerId": "order-form",
+      "semanticName": "保存订单",
+      "controlType": "button",
+      "role": "button",
+      "visibleText": "保存",
+      "sourceRef": "order-detail.vue:8",
+      "uniqueness": "unknown",
+      "locatorCandidates": [
+        {
+          "locatorType": "test_id",
+          "locatorValue": "[data-testid=\"order-save\"]",
+          "evidenceType": "source",
+          "sourceRef": "order-detail.vue:8",
+          "confirmed": false,
+          "stability": "stable"
+        }
+      ],
+      "verification": {
+        "status": "not_checked"
+      }
+    },
+    {
+      "controlId": "order-cancel",
+      "pageId": "order-detail",
+      "containerId": "order-form",
+      "semanticName": "取消编辑",
+      "controlType": "button",
+      "role": "button",
+      "visibleText": "取消",
+      "sourceRef": "order-detail.vue:12",
+      "uniqueness": "confirmed",
+      "locatorCandidates": [
+        {
+          "locatorType": "testid",
+          "locatorValue": "[data-testid=\"order-cancel\"]",
+          "evidenceType": "runtime",
+          "sourceRef": "order-detail.vue:12",
+          "confirmed": true,
+          "stability": "stable"
+        }
+      ],
+      "verification": {
+        "status": "confirmed",
+        "locator": {
+          "locatorType": "testid",
+          "locatorValue": "[data-testid=\"order-cancel\"]"
+        }
+      }
+    },
+    {
+      "controlId": "report-empty",
+      "pageId": "reports",
+      "containerId": "",
+      "semanticName": "空报表提示",
+      "controlType": "readOnlyText",
+      "role": "",
+      "visibleText": "暂无数据",
+      "sourceRef": "reports.vue:8",
+      "uniqueness": "unknown",
+      "locatorCandidates": []
+    }
+  ],
+  "feedback": [],
+  "interactions": [],
+  "unknowns": [],
+  "inspectionCoverage": [
+    {
+      "area": "records",
+      "caseIds": ["C1"],
+      "pageIds": ["records", "order-detail", "reports"],
+      "componentFiles": ["records.vue", "order-detail.vue", "reports.vue"],
+      "status": "inspected",
+      "reason": ""
+    }
+  ],
+  "runtimeVerification": {
+    "scopes": [],
+    "controls": [
+      {
+        "runtimeControlId": "runtime-toast",
+        "pageId": "records",
+        "tag": "div",
+        "label": "保存成功",
+        "containerId": "",
+        "locator": {
+          "locatorType": "test_id",
+          "locatorValue": "[data-testid=\"runtime-toast\"]"
+        },
+        "matches": 1
+      }
+    ]
+  }
+}

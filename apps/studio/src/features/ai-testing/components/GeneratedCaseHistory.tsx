@@ -4,11 +4,11 @@ import { CASE_DECISION } from '../utils/historicalCaseVerificationView'
 
 const decisions = ['modify', 'invalidate', 'reuse'] as const
 
-export function GeneratedCaseHistory({ findings }: { findings: Record<string, unknown>[] }) {
+export function GeneratedCaseHistory({ findings, showHeading = true }: { findings: Record<string, unknown>[]; showHeading?: boolean }) {
   if (!findings.length) return null
 
-  return <section className="mb-3 border-b border-app-surface-border px-2 pb-2 text-app-surface-text" aria-label="历史用例结论">
-    <h2 className="my-2 text-xs font-semibold">历史用例结论</h2>
+  return <section className={showHeading ? 'mb-3 border-b border-app-surface-border px-2 pb-2 text-app-surface-text' : 'text-app-surface-text'} aria-label="历史用例结论">
+    {showHeading ? <h2 className="my-2 text-xs font-semibold">历史用例结论</h2> : null}
     {decisions.map(decision => {
       const items = findings.filter(item => item.decision === decision)
       if (!items.length) return null

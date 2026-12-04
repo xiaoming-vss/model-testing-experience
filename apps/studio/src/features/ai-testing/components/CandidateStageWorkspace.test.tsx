@@ -5,7 +5,8 @@ import { api } from '@/services/api'
 import { canNavigateAway } from '@/shared/utils/unsavedChanges'
 import { notify } from '@/shared/utils/toast'
 import { generationCandidatesApi } from '../api/generationCandidates.api'
-import type { CandidateSummary, CurrentStage } from '../api/generationCandidates.contract'
+import { generationChainApi } from '../api/generationChain.api'
+import type { CandidateChainKind, CandidateSummary, CurrentStage } from '../api/generationCandidates.contract'
 import type { GenerationChainStage } from '../api/generationChain.api'
 import { CandidateStageWorkspace } from './CandidateStageWorkspace'
 import readableMaterial from '@/domain/requirements/fixtures/readable-material.example.json?raw'
@@ -38,6 +39,9 @@ vi.mock('../api/generationCandidates.api', () => ({
     current: vi.fn(), list: vi.fn(), detail: vi.fn(), run: vi.fn(), revise: vi.fn(), checkUiSource: vi.fn(), checkAdoption: vi.fn(), adopt: vi.fn(),
     edit: vi.fn(), derive: vi.fn(), dispose: vi.fn(), previewImport: vi.fn(), importCurrent: vi.fn(),
   },
+}))
+vi.mock('../api/generationChain.api', () => ({
+  generationChainApi: { uiSurfaceElementImport: vi.fn() },
 }))
 
 let workspaceInspector: HTMLDivElement
@@ -78,13 +82,13 @@ function createClient() {
   return client
 }
 
-function setup(overrides: Partial<CurrentStage> = {}, workspaceStage = stage) {
+function setup(overrides: Partial<CurrentStage> = {}, workspaceStage = stage, workspaceKind: CandidateChainKind = 'requirement_analysis') {
   vi.mocked(generationCandidatesApi.current).mockResolvedValue({ ...current, ...overrides })
   vi.mocked(generationCandidatesApi.list).mockResolvedValue({ items: [candidate], total: 1, page: 1, pageSize: 20 })
   vi.mocked(generationCandidatesApi.detail).mockResolvedValue({ ...candidate, content: 'candidate body', format: 'text' })
   const client = createClient()
   const onClose = vi.fn()
-  render(<QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="requirement_analysis" stage={workspaceStage} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={onClose} chooseConnection={async () => ({ connectionId: 'llm', instruction: '' })} /></QueryClientProvider>)
+  render(<QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind={workspaceKind} stage={workspaceStage} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={onClose} chooseConnection={async () => ({ connectionId: 'llm', instruction: '' })} /></QueryClientProvider>)
   return { client, onClose }
 }
 
@@ -816,4 +820,30 @@ it('moves the final-stage import entry into the sidebar footer and previews in a
   fireEvent.click(trigger)
   expect(await screen.findByText('登录')).toBeInTheDocument()
   expect(generationCandidatesApi.previewImport).toHaveBeenCalledWith('req', 'function', 'detailed_cases', { expectedCurrentToken: 'current-token', targetId: '' })
+})
+
+it('offers element-library import for adopted UI surface content', async () => {
+  const surfaceStage: GenerationChainStage = { stage: 'ui_surface', label: 'UI 元素盘点', order: 10, state: 'approved', upstreamStages: [] }
+  vi.mocked(generationChainApi.uiSurfaceElementImport).mockResolvedValue({
+    dryRun: true,
+    repository: { softwareRepositoryId: 'repo-1', name: '前台应用' },
+    groups: [{ routeTemplate: '/records', name: '记录', status: 'create', total: 1, create: 1, existing: 0, skipped: 0, verified: 1, pending: 0 }],
+    totals: { total: 1, create: 1, existing: 0, skipped: 0, verified: 1, pending: 0 },
+    skippedItems: [],
+    createdElementIds: [],
+  })
+  setup({
+    candidateId: 'surface-1',
+    content: JSON.stringify({ schemaVersion: 'ui_test_surface/1.0', app: {}, pages: [], controls: [] }),
+    format: 'json',
+  }, surfaceStage, 'ui')
+
+  const trigger = await screen.findByRole('button', { name: '导入元素库' })
+  expect(screen.getByRole('region', { name: '导入元素库' })).toBeInTheDocument()
+  fireEvent.click(trigger)
+  expect(await screen.findByText('本次可导入')).toBeInTheDocument()
+  expect(generationChainApi.uiSurfaceElementImport).toHaveBeenCalledWith('req', {
+    expectedCurrentToken: 'current-token',
+    dryRun: true,
+  })
 })

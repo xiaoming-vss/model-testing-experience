@@ -20,6 +20,7 @@ from support.ui_generation_fixtures import FIXTURES as UI_FIXTURES
 from support.ui_generation_fixtures import read as ui_fixture
 
 from testing_agent.api.deps_common import get_file_service
+from testing_agent.core.errors import ErrBadRequest, dynamic_error
 from testing_agent.domain.historical_test_case_artifacts import (
     VERIFICATION_RUN_RESULT,
     verification_run_header,
@@ -50,6 +51,7 @@ from testing_agent.services.service_instance import instance_key
 from testing_agent.services.stage_storage.authorization import DirectWorkerAuthority
 from testing_agent.services.stage_storage.payload import worker_payloads
 from testing_agent.services.stage_storage.worker import StageWorkerTransitions
+from testing_agent.services.ui_element import UiElementService
 from testing_agent.services.ui_generation_contracts import validate_ui_output
 from testing_agent.services.ui_generation_source import UiGenerationSourceService
 
@@ -653,7 +655,7 @@ def ui_complete(workflow, stage, body, response, fixture, *, yaml=False):
     )
 
 
-def ui_surface(workflow):
+def ui_surface(workflow, fixture="surface"):
     """Run the UI surface stage over case ``C1`` and complete it; returns the run."""
     body, response = ui_launch(
         workflow, "ui_surface", sourceRepositoryId="frontend", functionCaseIds=["C1"]
@@ -662,7 +664,7 @@ def ui_surface(workflow):
     return SimpleNamespace(
         body=body,
         response=response,
-        candidate=ui_complete(workflow, "ui_surface", body, response, "surface"),
+        candidate=ui_complete(workflow, "ui_surface", body, response, fixture),
     )
 
 
@@ -1298,6 +1300,139 @@ def test_ui_candidates_can_be_adopted_and_imported(workflow, monkeypatch):
     assert retry.status_code == 200 and retry.json()["data"]["replayed"], retry.text
 
 
+def test_ui_surface_elements_import_into_the_frozen_repository(workflow, monkeypatch):
+    ready = ui_ready(workflow, monkeypatch)
+    surface = ui_surface(workflow, "surface_import")
+    adopt(workflow, surface.candidate, "ui", "ui_surface")
+    current = read(workflow, f"{workflow.ui_base}/stages/ui_surface/current")
+    url = f"{workflow.ui_base}/stages/ui_surface/current/element-library-import"
+    library_url = "/v1/software-repositories/frontend-binding"
+
+    preview = workflow.api.post(
+        url,
+        headers=workflow.headers,
+        json={"expectedCurrentToken": current["currentToken"], "dryRun": True},
+    )
+    assert preview.status_code == 200, preview.text
+    preview_data = preview.json()["data"]
+    assert preview_data["repository"] == {
+        "softwareRepositoryId": "frontend-binding",
+        "name": "frontend",
+    }
+    assert preview_data["totals"] == {
+        "total": 9,
+        "create": 5,
+        "existing": 0,
+        "skipped": 4,
+        "verified": 3,
+        "pending": 2,
+    }
+    assert [
+        (group["routeTemplate"], group["create"], group["skipped"])
+        for group in preview_data["groups"]
+    ] == [("/records", 3, 3), ("/orders/:id", 2, 0)]
+    assert {item["reason"] for item in preview_data["skippedItems"]} == {
+        "ambiguous",
+        "missing",
+        "parameterized",
+        "no_locator",
+    }
+    assert read(workflow, library_url + "/ui-element-groups")["total"] == 0
+
+    records_only = workflow.api.post(
+        url,
+        headers=workflow.headers,
+        json={
+            "expectedCurrentToken": current["currentToken"],
+            "dryRun": False,
+            "routeTemplates": ["/records"],
+        },
+    )
+    assert records_only.status_code == 200, records_only.text
+    assert records_only.json()["data"]["totals"] == {
+        "total": 6,
+        "create": 3,
+        "existing": 0,
+        "skipped": 3,
+        "verified": 2,
+        "pending": 1,
+    }
+    groups = read(workflow, library_url + "/ui-element-groups")["items"]
+    assert [(group["routeTemplate"], group["elementCount"]) for group in groups] == [
+        ("/records", 3)
+    ]
+    elements = read(workflow, library_url + "/ui-elements", params={"pageSize": 100})["items"]
+    assert {(item["name"], item["verificationStatus"]) for item in elements} == {
+        ("记录名称", "verified"),
+        ("搜索记录", "pending"),
+        ("保存成功", "verified"),
+    }
+
+    retry_preview = workflow.api.post(
+        url,
+        headers=workflow.headers,
+        json={
+            "expectedCurrentToken": current["currentToken"],
+            "dryRun": True,
+            "routeTemplates": ["/records", "/orders/:id"],
+        },
+    )
+    assert retry_preview.status_code == 200, retry_preview.text
+    assert retry_preview.json()["data"]["totals"]["existing"] == 3
+    assert retry_preview.json()["data"]["totals"]["create"] == 2
+
+    remaining = workflow.api.post(
+        url,
+        headers=workflow.headers,
+        json={
+            "expectedCurrentToken": current["currentToken"],
+            "dryRun": False,
+            "routeTemplates": ["/orders/:id"],
+        },
+    )
+    assert remaining.status_code == 200, remaining.text
+    assert remaining.json()["data"]["totals"] == {
+        "total": 2,
+        "create": 2,
+        "existing": 0,
+        "skipped": 0,
+        "verified": 1,
+        "pending": 1,
+    }
+    assert len(remaining.json()["data"]["createdElementIds"]) == 2
+    groups = read(workflow, library_url + "/ui-element-groups")["items"]
+    assert [(group["routeTemplate"], group["elementCount"]) for group in groups] == [
+        ("/orders/:id", 2),
+        ("/records", 3),
+    ]
+
+    stale = workflow.api.post(
+        url,
+        headers=workflow.headers,
+        json={"expectedCurrentToken": "changed-token", "dryRun": True},
+    )
+    refused = workflow.api.post(
+        url,
+        headers=ready.viewer,
+        json={"expectedCurrentToken": current["currentToken"], "dryRun": True},
+    )
+    empty = workflow.api.post(
+        url,
+        headers=workflow.headers,
+        json={"expectedCurrentToken": current["currentToken"], "routeTemplates": []},
+    )
+    unknown = workflow.api.post(
+        url,
+        headers=workflow.headers,
+        json={"expectedCurrentToken": current["currentToken"], "routeTemplates": ["/missing"]},
+    )
+    assert stale.status_code == 400
+    assert stale.json()["data"]["reason"] == "concurrent_change"
+    assert refused.status_code == 403
+    assert empty.status_code == 400
+    assert unknown.status_code == 400
+
+
 def test_adoption_continuation_survives_a_concurrent_replacement(workflow, monkeypatch):
     branch, _ = adopted_cases(workflow)
     point_url = workflow.bases["function"] + "/stages/case_names"
@@ -1595,3 +1730,31 @@ def test_ui_surface_uses_functional_cases_and_keeps_credentials_private(workflow
         sourceSelections=[source(surface_candidate, "ui", "ui_surface")],
     )
     assert design_run.status_code == 200, design_run.text
+
+
+def test_ui_surface_element_import_rolls_back_when_a_later_group_fails(workflow, monkeypatch):
+    ui_ready(workflow, monkeypatch)
+    surface = ui_surface(workflow, "surface_import")
+    adopt(workflow, surface.candidate, "ui", "ui_surface")
+    current = read(workflow, f"{workflow.ui_base}/stages/ui_surface/current")
+    original = UiElementService._new_group
+    calls = 0
+
+    def fail_on_second_group(self, *args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise dynamic_error(ErrBadRequest, "模拟元素库写入失败")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(UiElementService, "_new_group", fail_on_second_group)
+    failed = workflow.api.post(
+        f"{workflow.ui_base}/stages/ui_surface/current/element-library-import",
+        headers=workflow.headers,
+        json={"expectedCurrentToken": current["currentToken"], "dryRun": False},
+    )
+
+    assert failed.status_code == 400
+    assert (
+        read(workflow, "/v1/software-repositories/frontend-binding/ui-element-groups")["total"] == 0
+    )

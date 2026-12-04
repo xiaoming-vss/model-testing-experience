@@ -88,14 +88,32 @@ describe('GeneratedCasesReviewView', () => {
     expect(within(history).getByText('调整数量上限')).toBeInTheDocument()
   })
 
-  it('渲染用例索引与总览，画布内提供展开、适应画布和保存图谱', async () => {
+  it('历史核验结论通过工具条弹窗查看', async () => {
+    render(<GeneratedCasesReviewView content={JSON.stringify({
+      cases: JSON.parse(content).cases,
+      historicalCaseFindings: [
+        { caseId: 'case-a', decision: 'reuse', title: '旧用例甲', pointRefs: [{ pointId: 'P1' }] },
+        { caseId: 'case-b', decision: 'modify', title: '旧用例乙', modificationHint: '调整数量上限' },
+        { caseId: 'case-c', decision: 'invalidate', title: '旧用例丙', reason: '旧规则已取消' },
+      ],
+    })} />)
+    expect(screen.queryByRole('dialog', { name: /历史用例结论/ })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /历史核验/ }))
+    const dialog = await screen.findByRole('dialog', { name: /历史用例结论/ })
+    expect(within(dialog).getByText('可复用')).toBeInTheDocument()
+    expect(within(dialog).getByText('需修改')).toBeInTheDocument()
+    expect(within(dialog).getByText('建议失效')).toBeInTheDocument()
+    expect(within(dialog).getByText('调整数量上限')).toBeInTheDocument()
+  })
+
+  it('渲染画布与工具条，不显示用例索引和右侧详情栏', async () => {
     render(<GeneratedCasesReviewView content={content} />)
     expect(screen.getByRole('heading', { name: '完整用例图谱' })).toHaveClass('sr-only')
-    expect(screen.getByText('用例索引')).toBeInTheDocument()
-    expect(screen.getByText('模块A')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /功能测试/ })).toBeInTheDocument()
+    expect(screen.queryByRole('complementary', { name: '用例索引' })).not.toBeInTheDocument()
+    expect(screen.getByText('只读产物')).toBeInTheDocument()
     expect(screen.queryByRole('textbox', { name: '搜索用例、模块或类型' })).not.toBeInTheDocument()
     const canvas = screen.getByRole('main', { name: '完整用例图谱' })
+    expect(within(canvas).getByRole('button', { name: /全部用例/ })).toBeInTheDocument()
     expect(within(canvas).getByRole('button', { name: '全部展开' })).toBeInTheDocument()
     expect(within(canvas).getByRole('button', { name: '适应画布' })).toBeInTheDocument()
     expect(within(canvas).getByRole('button', { name: '保存图谱' })).toBeInTheDocument()

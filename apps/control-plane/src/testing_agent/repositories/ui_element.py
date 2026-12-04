@@ -96,3 +96,19 @@ class UiElementRepository(BaseRepository):
             .where(UiElement.group_id == group_id, UiElement.locator_key == locator_key)
             .with_for_update()
         )
+
+    async def page_groups_for_import(
+        self, repository_id: str, *, for_update: bool
+    ) -> list[UiElementGroup]:
+        statement = select(UiElementGroup).where(
+            UiElementGroup.software_repository_id == repository_id, UiElementGroup.kind == "page"
+        )
+        if for_update:
+            statement = statement.with_for_update()
+        return list(await self.session.scalars(statement))
+
+    async def locator_keys_for_group(self, group_id: str, *, for_update: bool) -> set[str]:
+        statement = select(UiElement.locator_key).where(UiElement.group_id == group_id)
+        if for_update:
+            statement = statement.with_for_update()
+        return set(await self.session.scalars(statement))

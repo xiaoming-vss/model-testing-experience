@@ -1,18 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Empty, Modal } from 'antd'
+import { useCallback, useMemo, useRef, useState } from 'react'
+import { Dropdown, Empty, Modal, type MenuProps } from 'antd'
 import {
   CompressOutlined,
   DownOutlined,
-  FileTextOutlined,
-  MenuOutlined,
   MinusSquareOutlined,
   PlusSquareOutlined,
-  RightOutlined,
   WarningOutlined,
 } from '@ant-design/icons'
 import { ArtifactEvidence, ArtifactEvidenceItem, ArtifactEvidenceMissing, ArtifactRefChips } from '@/shared/components/ArtifactView'
 import { cx } from '@/shared/utils/cx'
-import { isRailOverlayViewport } from '@/shared/utils/viewport'
 import { toRecordArray } from '@/shared/utils/value'
 import { toDisplayText } from '../utils/functionalOutput'
 import { buildTraceablePointsModel, TRACEABLE_REF_FIELDS, type TraceableGap, type TraceableIssue, type TraceablePoint } from '../utils/traceablePointsModel'
@@ -20,10 +16,10 @@ import type { TraceableSelection } from '../utils/traceablePointsGraph'
 import type { TraceableEvidenceRequest } from './TraceablePointDetailCard'
 import { TraceablePointsGraph, type TraceablePointsGraphHandle } from './TraceablePointsGraph'
 import { TraceablePointsExportMenu } from './TraceablePointsExportMenu'
+import { GRAPH_TOOL_BUTTON_CLASS, GRAPH_TOOL_BUTTON_STRONG_CLASS } from './graphWorkbenchClasses'
 import { MaterialBlockContent } from './RequirementMaterialBlockContent'
 import type { MaterialBlock } from './requirementMaterial.types'
 import caseArtifactStyles from '../styles/artifact-cases.module.css'
-import styles from '../styles/traceable-points.module.css'
 
 type Props = {
   content: string
@@ -76,8 +72,6 @@ export function TraceablePointsView({ content, onChange, materialContent, rootTi
   const [page, setPage] = useState<Page>('points')
   const [selection, setSelection] = useState<TraceableSelection>({ kind: 'overview' })
   const [expandedScenes, setExpandedScenes] = useState<Set<string>>(() => new Set())
-  const [collapsedModules, setCollapsedModules] = useState<Set<string>>(() => new Set())
-  const [railOpen, setRailOpen] = useState(false)
   const [evidence, setEvidence] = useState<TraceableEvidenceRequest | null>(null)
   const graphRef = useRef<TraceablePointsGraphHandle | null>(null)
 
@@ -93,10 +87,6 @@ export function TraceablePointsView({ content, onChange, materialContent, rootTi
   const issueGap = activeIssue?.gapId ? model?.gaps.find(gap => gap.id === activeIssue.gapId) : undefined
   const graphGap = page === 'gaps' ? activeGap : issueGap
 
-  const closeRail = useCallback(() => {
-    if (isRailOverlayViewport()) setRailOpen(false)
-  }, [])
-
   const selectPage = (next: Page) => {
     setPage(next)
     if (next === 'gaps') setSelection(model?.gaps.length ? { kind: 'gap', id: model.gaps[0].id } : { kind: 'overview' })
@@ -110,8 +100,7 @@ export function TraceablePointsView({ content, onChange, materialContent, rootTi
     setExpandedScenes((current) => new Set(current).add(point.sceneId))
     setPage('points')
     setSelection({ kind: 'point', id: point.id })
-    closeRail()
-  }, [closeRail, model])
+  }, [model])
 
   const selectFromGraph = useCallback((next: TraceableSelection) => {
     if (next.kind === 'point') {
@@ -129,8 +118,7 @@ export function TraceablePointsView({ content, onChange, materialContent, rootTi
       return next
     })
     setSelection({ kind: 'scene', id: sceneId })
-    closeRail()
-  }, [closeRail])
+  }, [])
 
   const resetSelection = () => {
     if (page === 'gaps' && model?.gaps.length) setSelection({ kind: 'gap', id: model.gaps[0].id })
@@ -157,14 +145,6 @@ export function TraceablePointsView({ content, onChange, materialContent, rootTi
     onChange(JSON.stringify(next, null, 2))
   }, [model, onChange])
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && railOpen) setRailOpen(false)
-    }
-    document.addEventListener('keydown', onKeyDown)
-    return () => document.removeEventListener('keydown', onKeyDown)
-  }, [railOpen])
-
   if (!model) {
     return <div className="flex min-h-0 flex-1 items-center justify-center bg-app-surface p-6"><Empty description="测试点格式无效，请重新生成" /></div>
   }
@@ -176,97 +156,88 @@ export function TraceablePointsView({ content, onChange, materialContent, rootTi
   const selectedIssueGap = activeIssue?.gapId ? model.gaps.find(gap => gap.id === activeIssue.gapId) : undefined
 
   const focus = (() => {
-    if (page === 'gaps' && activeGap) return { label: activeGap.description, meta: '覆盖缺口', count: activeGap.relatedPointIds.length }
-    if (page === 'issues') {
-      if (!activeIssue) return { label: '审查结果', meta: '审查', count: model.issues.length }
-      return { label: issueTargetLabel(activeIssue, selectedIssuePoint, selectedIssueGap), meta: '审查问题', count: model.issues.length }
+    if (page === 'gaps' && activeGap) {
+      const index = Math.max(0, model.gaps.findIndex(gap => gap.id === activeGap.id))
+      return { label: `${index + 1}/${model.gaps.length} · ${activeGap.id} · ${activeGap.description}`, meta: '覆盖缺口', count: activeGap.relatedPointIds.length, menu: model.gaps.length > 0 }
     }
-    if (selectedPoint) return { label: selectedPoint.name, meta: '测试点', count: selectedPoint.refCount }
-    if (selectedScene) return { label: selectedScene.title, meta: '场景', count: selectedScene.points.length }
-    if (selectedModule) return { label: selectedModule.title, meta: '模块', count: selectedModule.points.length }
-    return { label: '全部测试点', meta: '模块', count: model.points.length }
+    if (page === 'issues') {
+      if (!activeIssue) return { label: '没有未解决的审查问题', meta: '审查', count: 0, menu: false }
+      const index = selection.kind === 'issue' ? selection.index : 0
+      return { label: `${index + 1}/${model.issues.length} · ${issueTargetLabel(activeIssue, selectedIssuePoint, selectedIssueGap)}`, meta: '审查问题', count: model.issues.length, menu: model.issues.length > 0 }
+    }
+    if (page === 'gaps') return { label: '暂无覆盖缺口', meta: '覆盖缺口', count: 0, menu: false }
+    if (selectedPoint) return { label: selectedPoint.name, meta: '测试点', count: selectedPoint.refCount, menu: false }
+    if (selectedScene) return { label: selectedScene.title, meta: '场景', count: selectedScene.points.length, menu: false }
+    if (selectedModule) return { label: selectedModule.title, meta: '模块', count: selectedModule.points.length, menu: false }
+    return { label: '全部测试点', meta: '模块', count: model.points.length, menu: false }
   })()
 
-  const reviewToneClass = reviewTone(model.reviewLabel)
-  const sceneCount = model.modules.reduce((sum, module) => sum + module.scenes.length, 0)
-  const railTitle = page === 'points' ? '覆盖索引' : page === 'gaps' ? '覆盖缺口' : '审查问题'
-  const railCount = page === 'points' ? sceneCount : page === 'gaps' ? model.gaps.length : model.issues.length
-  const railSubtitle = page === 'points'
-    ? `${model.modules.length} 个模块 · ${sceneCount} 个场景 · ${model.points.length} 个测试点`
+  const focusMenuItems: MenuProps['items'] = page === 'issues'
+    ? model.issues.map(issue => {
+      const point = issue.pointId ? model.pointById.get(issue.pointId) : undefined
+      const gap = issue.gapId ? model.gaps.find(entry => entry.id === issue.gapId) : undefined
+      return {
+        key: `issue-${issue.index}`,
+        label: (
+          <div className="flex max-w-[360px] flex-col gap-0.5 py-0.5">
+            <span className="flex min-w-0 items-center gap-1.5">
+              <span className="shrink-0 rounded-[3px] border border-app-request-error-border px-1 text-[9.5px] text-app-request-error-text">{ISSUE_KIND_LABEL[issue.kind] ?? '审查问题'}</span>
+              <span className="truncate text-[10px] text-app-surface-text-muted">{issueTargetLabel(issue, point, gap)}</span>
+            </span>
+            <span className="line-clamp-2 text-[11px] leading-[1.4] text-app-surface-text">{issue.issue}</span>
+          </div>
+        ),
+      }
+    })
     : page === 'gaps'
-      ? `${model.gaps.length} 个缺口 · ${new Set(model.gaps.flatMap(gap => gap.relatedPointIds)).size} 个关联测试点`
-      : `${model.issues.length} 个未解决问题 · ${model.reviewLabel}`
-  const activeSceneId = selectedPoint?.sceneId ?? selectedScene?.id
-  const allRailCollapsed = model.modules.length > 0 && model.modules.every(module => collapsedModules.has(module.id))
+      ? model.gaps.map(gap => ({
+        key: `gap-${gap.id}`,
+        label: (
+          <div className="flex max-w-[360px] flex-col gap-0.5 py-0.5">
+            <span className="flex items-center gap-1.5">
+              <span className="font-mono text-[9.5px] text-app-status-warning-text">{gap.id}</span>
+              <span className="text-[10px] text-app-surface-text-muted">{gap.relatedPointIds.length} 个关联测试点</span>
+            </span>
+            <span className="line-clamp-2 text-[11px] leading-[1.4] text-app-surface-text">{gap.description}</span>
+          </div>
+        ),
+      }))
+      : []
 
-  const toggleRailModules = () => {
-    setCollapsedModules(allRailCollapsed ? new Set() : new Set(model.modules.map(module => module.id)))
+  const focusMenuKeys = page === 'issues' && activeIssue
+    ? [`issue-${activeIssue.index}`]
+    : page === 'gaps' && activeGap
+      ? [`gap-${activeGap.id}`]
+      : []
+
+  const selectFocusMenuItem: MenuProps['onClick'] = ({ key }) => {
+    if (key.startsWith('issue-')) {
+      const index = Number(key.slice('issue-'.length))
+      if (Number.isInteger(index)) setSelection({ kind: 'issue', index })
+      return
+    }
+    if (key.startsWith('gap-')) setSelection({ kind: 'gap', id: key.slice('gap-'.length) })
   }
+
+  const focusChip = (
+    <button
+      type="button"
+      className="pointer-events-auto inline-flex min-w-0 max-w-[min(420px,calc(100vw_-_32px))] cursor-pointer items-center gap-1.5 rounded-[7px] border border-app-surface-border bg-app-surface px-2.5 py-1.5 text-[11px] text-app-surface-text hover:border-app-accent-border"
+      title={focus.menu ? (page === 'issues' ? '切换审查问题' : '切换覆盖缺口') : '回到总览'}
+      aria-haspopup={focus.menu ? 'menu' : undefined}
+      onClick={focus.menu ? undefined : resetSelection}
+    >
+      <span className="shrink-0 font-semibold text-app-accent">{focus.meta}</span>
+      <span className="min-w-0 truncate">{focus.label}</span>
+      <span className="shrink-0 rounded-[3px] bg-app-surface-hover px-1 font-mono text-[9.5px] text-app-surface-text-muted">{focus.count}</span>
+      {focus.menu ? <DownOutlined className="shrink-0 text-[10px] text-app-surface-text-muted" aria-hidden /> : null}
+    </button>
+  )
+
+  const reviewToneClass = reviewTone(model.reviewLabel)
 
   return <div className={cx('flex min-h-0 flex-1 flex-col overflow-hidden bg-app-surface', caseArtifactStyles.scope)}>
     <div className="relative flex min-h-0 flex-1 overflow-hidden">
-      <aside className={cx(styles.rail, 'flex h-full w-[300px] flex-none flex-col border-r border-app-surface-border max-[1360px]:w-[272px] max-[1180px]:w-[300px]', railOpen && styles.railOpen)} aria-label="测试点覆盖索引">
-        <div className="flex flex-none flex-col gap-1 px-3 pb-2 pt-3.5">
-          <div className="flex items-center gap-2">
-            <h2 className="m-0 text-[12px] font-semibold text-app-surface-text">{railTitle}</h2>
-            <span className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-app-surface-hover px-1.5 font-mono text-[9.5px] text-app-surface-text-muted">{railCount}</span>
-            <span className="ml-auto inline-flex items-center gap-0.5">
-              {page === 'points' && model.modules.length
-                ? <button type="button" className="inline-flex size-6 cursor-pointer items-center justify-center rounded-[5px] border-0 bg-transparent text-app-surface-text-muted hover:bg-app-surface-hover hover:text-app-surface-text" title={allRailCollapsed ? '展开索引列表' : '折叠索引列表'} aria-label={allRailCollapsed ? '展开索引列表' : '折叠索引列表'} onClick={toggleRailModules}>{allRailCollapsed ? <RightOutlined aria-hidden /> : <DownOutlined aria-hidden />}</button>
-                : null}
-              <button type="button" className="hidden size-6 cursor-pointer items-center justify-center rounded-[5px] border-0 bg-transparent text-[15px] leading-none text-app-surface-text-muted hover:bg-app-surface-hover hover:text-app-surface-text max-[1180px]:inline-flex" title="关闭覆盖索引" aria-label="关闭覆盖索引" onClick={() => setRailOpen(false)}><span aria-hidden>×</span></button>
-            </span>
-          </div>
-          <p className="m-0 text-[11px] leading-[1.45] text-app-surface-text-muted">{railSubtitle}</p>
-        </div>
-
-        <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
-          {page === 'points'
-            ? <div className="flex flex-col gap-0.5">{model.modules.map(module => {
-              const collapsed = collapsedModules.has(module.id)
-              return <div key={module.id}>
-                <button type="button" className={cx('flex w-full cursor-pointer items-center gap-1.5 rounded-[6px] border-0 bg-transparent px-2 py-1.5 text-left text-[11.5px] text-app-surface-text hover:bg-app-surface', selection.kind === 'module' && selection.id === module.id && 'bg-app-accent-selection ring-1 ring-inset ring-app-accent-border')} aria-expanded={!collapsed} onClick={() => { setCollapsedModules(current => { const next = new Set(current); if (next.has(module.id)) next.delete(module.id); else next.add(module.id); return next }); setSelection({ kind: 'module', id: module.id }) }}>
-                  {collapsed ? <RightOutlined className="text-[9px] text-app-surface-text-muted" aria-hidden /> : <DownOutlined className="text-[9px] text-app-surface-text-muted" aria-hidden />}
-                  <span className="min-w-0 flex-1 truncate font-semibold">{module.title}</span>
-                  <span className="font-mono text-[9.5px] text-app-surface-text-muted">{module.points.length}</span>
-                </button>
-                {collapsed ? null : <div className="ml-2.5 border-l border-app-surface-border pl-1.5">{module.scenes.map(scene => <button key={scene.id} type="button" className={cx('flex w-full cursor-pointer items-center gap-1.5 rounded-[5px] border-0 bg-transparent px-1.5 py-1 text-left text-[11px] text-app-surface-text-muted hover:bg-app-surface hover:text-app-surface-text', activeSceneId === scene.id && 'bg-app-accent-selection text-app-surface-text ring-1 ring-inset ring-app-accent-border')} onClick={() => toggleScene(scene.id)} title={`${scene.title} · ${scene.points.length} 个测试点`}>
-                  <i className="size-[5px] flex-none rounded-full bg-[var(--app-graph-edge-reference)]" aria-hidden />
-                  <span className="min-w-0 flex-1 truncate">{scene.title}</span>
-                  <span className="font-mono text-[9.5px]">{scene.points.length}</span>
-                </button>)}</div>}
-              </div>
-            })}</div>
-            : page === 'gaps'
-              ? (model.gaps.length
-                ? <div className="flex flex-col gap-0.5">{model.gaps.map(gap => <button key={gap.id} type="button" className={cx('flex w-full cursor-pointer flex-col gap-0.5 rounded-[6px] border-0 bg-transparent px-2 py-1.5 text-left hover:bg-app-surface', activeGap?.id === gap.id && 'bg-app-status-warning-bg ring-1 ring-inset ring-app-status-warning-border')} onClick={() => { setSelection({ kind: 'gap', id: gap.id }); closeRail() }}>
-                  <span className="flex items-center gap-1.5"><span className="font-mono text-[9.5px] text-app-status-warning-text">{gap.id}</span><span className="text-[9.5px] text-app-surface-text-muted">{gap.relatedPointIds.length} 个关联测试点</span></span>
-                  <span className="line-clamp-2 text-[11.5px] leading-[1.35] text-app-surface-text [overflow-wrap:anywhere]">{gap.description}</span>
-                </button>)}</div>
-                : <div className="px-3 py-10 text-center text-[11px] text-app-surface-text-muted">暂无覆盖缺口</div>)
-              : (!activeIssue
-                ? <div className="m-1 rounded-[8px] border border-[var(--app-status-approved-border)] bg-[var(--app-status-approved-bg)] p-3">
-                  <strong className="flex items-center gap-1.5 text-[11px] text-app-status-approved-text"><span aria-hidden>✓</span>{model.reviewLabel === '独立审查通过' ? '独立审查通过' : '没有未解决的审查问题'}</strong>
-                  <p className="m-0 mt-1.5 text-[11px] leading-[1.5] text-app-surface-text-muted">当前产物没有记录阻断、重要或次要审查问题。审查结果仅供人工判断。</p>
-                </div>
-                : <div className="flex flex-col gap-0.5">{model.issues.map(issue => {
-                  const point = issue.pointId ? model.pointById.get(issue.pointId) : undefined
-                  const gap = issue.gapId ? model.gaps.find(entry => entry.id === issue.gapId) : undefined
-                  return <button key={issue.index} type="button" className={cx('flex w-full cursor-pointer flex-col gap-0.5 rounded-[6px] border-0 bg-transparent px-2 py-1.5 text-left hover:bg-app-surface', activeIssue?.index === issue.index && 'bg-app-danger-surface-soft ring-1 ring-inset ring-app-request-error-border')} onClick={() => { setSelection({ kind: 'issue', index: issue.index }); closeRail() }}>
-                    <span className="flex items-center gap-1.5"><span className="rounded-[3px] border border-app-request-error-border px-1 text-[9.5px] text-app-request-error-text">{ISSUE_KIND_LABEL[issue.kind] ?? '审查问题'}</span><span className="truncate text-[9.5px] text-app-surface-text-muted">{issueTargetLabel(issue, point, gap)}</span></span>
-                    <span className="line-clamp-2 text-[11.5px] leading-[1.35] text-app-surface-text [overflow-wrap:anywhere]">{issue.issue}</span>
-                  </button>
-                })}</div>)}
-        </div>
-
-        <footer className="flex flex-none flex-wrap items-center gap-x-2 gap-y-1 border-t border-app-surface-border px-3 py-2 text-[10.5px] text-app-surface-text-muted">
-          <span className={cx('inline-flex h-[21px] items-center gap-1 rounded-[5px] border px-1.5', reviewToneClass)}><i className="size-1.5 rounded-full bg-current" aria-hidden />{model.reviewLabel}</span>
-          <span className="ml-auto inline-flex items-center gap-1"><FileTextOutlined aria-hidden />只读产物</span>
-        </footer>
-      </aside>
-
-      {railOpen ? <div className={styles.backdrop} aria-hidden onClick={() => setRailOpen(false)} /> : null}
-
       <main className="relative flex min-h-0 min-w-0 flex-1 flex-col" aria-label="测试点图谱">
         <TraceablePointsGraph
           ref={graphRef}
@@ -304,20 +275,33 @@ export function TraceablePointsView({ content, onChange, materialContent, rootTi
               </button>
             })}
           </div>
-          <button type="button" className="pointer-events-auto inline-flex min-w-0 max-w-[min(360px,100%)] cursor-pointer items-center gap-1.5 rounded-[7px] border border-app-surface-border bg-app-surface px-2.5 py-1.5 text-[11px] text-app-surface-text hover:border-app-accent-border" title="回到总览" onClick={resetSelection}>
-            <span className="shrink-0 font-semibold text-app-accent">{focus.meta}</span>
-            <span className="min-w-0 truncate">{focus.label}</span>
-            <span className="shrink-0 rounded-[3px] bg-app-surface-hover px-1 font-mono text-[9.5px] text-app-surface-text-muted">{focus.count}</span>
-          </button>
+          {focus.menu ? (
+            <Dropdown
+              trigger={['click']}
+              placement="bottomLeft"
+              menu={{
+                items: focusMenuItems,
+                onClick: selectFocusMenuItem,
+                selectable: true,
+                selectedKeys: focusMenuKeys,
+                style: { width: 420, maxWidth: 'calc(100vw - 32px)' },
+              }}
+            >
+              {focusChip}
+            </Dropdown>
+          ) : focusChip}
           <div className="pointer-events-auto ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5">
-            <button type="button" className="hidden size-7 cursor-pointer items-center justify-center rounded-[6px] border border-app-surface-border bg-app-surface text-app-surface-text-muted hover:bg-app-surface-hover hover:text-app-surface-text max-[1180px]:inline-flex" title="打开覆盖索引" aria-label="打开覆盖索引" onClick={() => setRailOpen(true)}><MenuOutlined aria-hidden /></button>
+            <span className={cx('inline-flex h-7 flex-none items-center gap-1 rounded-full border px-2 text-[10.5px]', reviewToneClass)} title={model.issues.length ? `${model.issues.length} 个未解决的审查问题` : '没有未解决的审查问题'}>
+              <i className="size-1.5 rounded-full bg-current" aria-hidden />
+              {model.reviewLabel}
+            </span>
             {page === 'points'
-              ? <button type="button" className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-[6px] border border-app-surface-border bg-app-surface px-2 text-[10.5px] text-app-surface-text hover:border-app-accent-border hover:bg-app-surface-hover" aria-pressed={allExpanded} onClick={toggleAll}>
+              ? <button type="button" className={GRAPH_TOOL_BUTTON_STRONG_CLASS} aria-pressed={allExpanded} onClick={toggleAll}>
                 {allExpanded ? <MinusSquareOutlined aria-hidden /> : <PlusSquareOutlined aria-hidden />}
                 {allExpanded ? '收起全部' : '全部展开'}
               </button>
               : null}
-            <button type="button" className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-[6px] border border-app-surface-border bg-app-surface px-2 text-[10.5px] text-app-surface-text-muted hover:border-app-accent-border hover:bg-app-surface-hover hover:text-app-surface-text" title="适应画布" aria-label="适应画布" onClick={() => graphRef.current?.fitView()}><CompressOutlined aria-hidden />适应画布</button>
+            <button type="button" className={GRAPH_TOOL_BUTTON_CLASS} title="适应画布" aria-label="适应画布" onClick={() => graphRef.current?.fitView()}><CompressOutlined aria-hidden />适应画布</button>
             <TraceablePointsExportMenu modules={model.modules} requirementName={requirementName} onSaveImage={() => graphRef.current?.saveImage()} />
           </div>
         </div>

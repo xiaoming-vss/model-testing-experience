@@ -122,3 +122,86 @@ class UiElementDetail(UiElementSummary):
     locator_value: str
     parameters: list[UiElementParameter] = Field(validation_alias="parameters_json")
     updated_at: datetime
+
+
+UiSurfaceImportSkipReason = Literal[
+    "ambiguous",
+    "missing",
+    "no_locator",
+    "parameterized",
+    "locator_too_long",
+    "unsupported_locator",
+    "duplicate",
+    "invalid_route",
+]
+
+
+class UiSurfaceElementImportRequest(UiElementRequest):
+    """Import the adopted surface into its frozen software repository."""
+
+    expected_current_token: Annotated[str, StringConstraints(min_length=1, max_length=128)]
+    dry_run: bool = False
+    route_templates: list[Route] | None = Field(default=None, max_length=64)
+
+    @model_validator(mode="after")
+    def validate_routes(self) -> UiSurfaceElementImportRequest:
+        if self.route_templates is None:
+            return self
+        if not self.route_templates:
+            raise ValueError("请至少选择一个页面")
+        if len(set(self.route_templates)) != len(self.route_templates):
+            raise ValueError("页面路由不能重复")
+        return self
+
+
+class UiSurfaceImportRepositoryView(BaseModel):
+    software_repository_id: str
+    name: str
+
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+
+class UiSurfaceImportGroupView(BaseModel):
+    route_template: str
+    name: str
+    status: Literal["create", "existing"]
+    total: int
+    create: int
+    existing: int
+    skipped: int
+    verified: int
+    pending: int
+
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+
+class UiSurfaceImportTotalsView(BaseModel):
+    total: int
+    create: int
+    existing: int
+    skipped: int
+    verified: int
+    pending: int
+
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+
+class UiSurfaceImportSkippedItemView(BaseModel):
+    control_id: str
+    name: str
+    page_id: str
+    route_template: str
+    reason: UiSurfaceImportSkipReason
+
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+
+class UiSurfaceElementImportResult(BaseModel):
+    dry_run: bool
+    repository: UiSurfaceImportRepositoryView
+    groups: list[UiSurfaceImportGroupView]
+    totals: UiSurfaceImportTotalsView
+    skipped_items: list[UiSurfaceImportSkippedItemView]
+    created_element_ids: list[str]
+
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)

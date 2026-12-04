@@ -141,6 +141,49 @@ export type GenerationChain = {
 
 export type GenerationChainOverview = { chains: GenerationChain[] }
 
+export type UiSurfaceImportSkipReason =
+  | 'ambiguous'
+  | 'missing'
+  | 'no_locator'
+  | 'parameterized'
+  | 'locator_too_long'
+  | 'unsupported_locator'
+  | 'duplicate'
+  | 'invalid_route'
+
+export type UiSurfaceElementImportGroup = {
+  routeTemplate: string
+  name: string
+  status: 'create' | 'existing'
+  total: number
+  create: number
+  existing: number
+  skipped: number
+  verified: number
+  pending: number
+}
+
+export type UiSurfaceElementImportResult = {
+  dryRun: boolean
+  repository: { softwareRepositoryId: string; name: string }
+  groups: UiSurfaceElementImportGroup[]
+  totals: { total: number; create: number; existing: number; skipped: number; verified: number; pending: number }
+  skippedItems: {
+    controlId: string
+    name: string
+    pageId: string
+    routeTemplate: string
+    reason: UiSurfaceImportSkipReason
+  }[]
+  createdElementIds: string[]
+}
+
+export type UiSurfaceElementImportBody = {
+  expectedCurrentToken: string
+  dryRun: boolean
+  routeTemplates?: string[]
+}
+
 export const generationChainApi = {
   overview: (requirementId: string) =>
     request<GenerationChainOverview>(`/v1/requirements/${requirementId}/generation`),
@@ -158,6 +201,11 @@ export const generationChainApi = {
   }) =>
     request<UiGenerationSourceCheck>(
       `/v1/requirements/${requirementId}/generation/ui/source-check`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+  uiSurfaceElementImport: (requirementId: string, body: UiSurfaceElementImportBody) =>
+    request<UiSurfaceElementImportResult>(
+      `/v1/requirements/${requirementId}/generation/ui/stages/ui_surface/current/element-library-import`,
       { method: 'POST', body: JSON.stringify(body) },
     ),
 }

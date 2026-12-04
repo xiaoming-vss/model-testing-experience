@@ -1,11 +1,10 @@
-import { CompressOutlined, DownOutlined, FileTextOutlined, MenuOutlined, MinusSquareOutlined, PictureOutlined, PlusSquareOutlined, RightOutlined } from '@ant-design/icons'
-import { Empty } from 'antd'
+import { CompressOutlined, FileTextOutlined, HistoryOutlined, MinusSquareOutlined, PictureOutlined, PlusSquareOutlined } from '@ant-design/icons'
+import { Empty, Modal } from 'antd'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ProjectActionButton } from '@/domain/projects/components/ProjectActionButton'
 import { JsonEditor } from '@/shared/components/JsonEditor/JsonEditor'
 import { notify } from '@/shared/utils/toast'
 import { cx } from '@/shared/utils/cx'
-import { isRailOverlayViewport } from '@/shared/utils/viewport'
 import { isJsonText } from '../utils/functionalOutput'
 import {
   buildGeneratedCasesModel,
@@ -16,7 +15,7 @@ import {
 import type { GeneratedCasesSelection } from '../utils/generatedCasesGraph'
 import { GeneratedCaseHistory } from './GeneratedCaseHistory'
 import { GeneratedCasesGraph, type GeneratedCasesGraphHandle } from './GeneratedCasesGraph'
-import workbenchStyles from '../styles/traceable-points.module.css'
+import { GRAPH_TOOL_BUTTON_CLASS, GRAPH_TOOL_BUTTON_STRONG_CLASS } from './graphWorkbenchClasses'
 import artifactStyles from '../styles/artifact-cases.module.css'
 
 type Props = {
@@ -29,13 +28,7 @@ type Props = {
   onCaseSelect?: (key: string, raw: Record<string, unknown>) => void
 }
 
-const PAGE_LABEL = '用例索引'
-
 const INLINE_GAP = 'inline-flex items-center gap-1'
-const RAIL_LIST = 'flex flex-col gap-0.5'
-const FLEX_TRUNCATE = 'min-w-0 flex-1 truncate'
-const CHEVRON = 'text-[9px] text-app-surface-text-muted'
-const HEADER_GROUP = 'flex items-center gap-2'
 const FOCUS_LABEL = 'min-w-0 truncate'
 
 function sceneIdsOf(model: GeneratedCasesModel) {
@@ -71,8 +64,7 @@ export function GeneratedCasesReviewView({
   const history = useMemo(() => readGeneratedCaseHistory(content), [content])
   const [selection, setSelection] = useState<GeneratedCasesSelection>({ kind: 'overview' })
   const [expandedScenes, setExpandedScenes] = useState<Set<string>>(() => new Set())
-  const [collapsedModules, setCollapsedModules] = useState<Set<string>>(() => new Set())
-  const [railOpen, setRailOpen] = useState(false)
+  const [historyOpen, setHistoryOpen] = useState(false)
   const [savingImage, setSavingImage] = useState(false)
   const [focusTick, setFocusTick] = useState(0)
   const graphRef = useRef<GeneratedCasesGraphHandle | null>(null)
@@ -81,23 +73,18 @@ export function GeneratedCasesReviewView({
   const allSceneIds = useMemo(() => (model ? sceneIdsOf(model) : []), [model])
   const allExpanded = allSceneIds.length > 0 && allSceneIds.every(id => expandedScenes.has(id))
   const activeEntry = selection.kind === 'case' && model ? model.entryByKey.get(selection.key) : undefined
-  const activeScene = activeEntry && model ? model.sceneByEntryKey.get(activeEntry.key) : undefined
   const canEdit = Boolean(onChange)
   const canDelete = Boolean(onChange && allowDelete)
-
-  const closeRail = useCallback(() => {
-    if (isRailOverlayViewport()) setRailOpen(false)
-  }, [])
+  const historyEntries = history ?? []
 
   const selectEntry = useCallback((entry: GeneratedCaseEntry, modelForScene: GeneratedCasesModel | null = model, options: { focus?: boolean } = {}) => {
     if (!modelForScene) return
     const scene = modelForScene.sceneByEntryKey.get(entry.key)
     if (scene) setExpandedScenes(current => new Set(current).add(scene.id))
     setSelection({ kind: 'case', key: entry.key })
-    closeRail()
     onCaseSelect?.(entry.key, entry.testCase.raw)
     if (options.focus) setFocusTick(tick => tick + 1)
-  }, [closeRail, model, onCaseSelect])
+  }, [model, onCaseSelect])
 
   useEffect(() => {
     if (autoSelectedEdit.current || !onChange || selectedCaseKey || !model?.entries.length) return
@@ -129,8 +116,7 @@ export function GeneratedCasesReviewView({
       return next
     })
     setSelection({ kind: 'scene', id: sceneId })
-    closeRail()
-  }, [closeRail])
+  }, [])
 
   const toggleModule = useCallback((module: GeneratedCasesModel['modules'][number]) => {
     const ids = scenesOfModule(module)
@@ -144,8 +130,7 @@ export function GeneratedCasesReviewView({
       return next
     })
     setSelection({ kind: 'module', id: module.id })
-    closeRail()
-  }, [closeRail])
+  }, [])
 
   const selectFromGraph = useCallback((next: GeneratedCasesSelection) => {
     if (next.kind === 'case' && model) {
@@ -233,26 +218,7 @@ export function GeneratedCasesReviewView({
     }
   }
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && railOpen) setRailOpen(false)
-    }
-    document.addEventListener('keydown', onKeyDown)
-    return () => document.removeEventListener('keydown', onKeyDown)
-  }, [railOpen])
-
   if (!model) return <GeneratedCasesFallback content={content} history={history} />
-
-  const sceneCount = model.modules.reduce((sum, module) => sum + module.scenes.length, 0)
-  const railTitle = PAGE_LABEL
-  const railCount = sceneCount
-  const railSubtitle = `${model.modules.length} 个模块 · ${sceneCount} 个用例类型 · ${model.entries.length} 个用例`
-  const activeSceneId = activeScene?.id ?? (selection.kind === 'scene' ? selection.id : undefined)
-  const allRailCollapsed = model.modules.length > 0 && model.modules.every(module => collapsedModules.has(module.id))
-
-  const toggleRailModules = () => {
-    setCollapsedModules(allRailCollapsed ? new Set() : new Set(model.modules.map(module => module.id)))
-  }
 
   const focus = (() => {
     if (activeEntry) return { label: activeEntry.testCase.displayName, meta: '用例', count: model.entries.length }
@@ -269,56 +235,6 @@ export function GeneratedCasesReviewView({
 
   return <div className={cx('flex min-h-0 flex-1 flex-col overflow-hidden bg-app-surface', artifactStyles.scope)}>
     <div className="relative flex min-h-0 flex-1 overflow-hidden">
-      <aside className={cx(workbenchStyles.rail, 'flex h-full w-[300px] flex-none flex-col border-r border-app-surface-border max-[1360px]:w-[272px] max-[1180px]:w-[300px]', railOpen && workbenchStyles.railOpen)} aria-label="用例索引">
-        <div className="flex flex-none flex-col gap-1 px-3 pb-2 pt-3.5">
-          <div className={HEADER_GROUP}>
-            <h2 className="m-0 text-[12px] font-semibold text-app-surface-text">{railTitle}</h2>
-            <span className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-app-surface-hover px-1.5 font-mono text-[9.5px] text-app-surface-text-muted">{railCount}</span>
-            <span className="ml-auto inline-flex items-center gap-0.5">
-              {model.modules.length
-                ? <button type="button" className="inline-flex size-6 cursor-pointer items-center justify-center rounded-[5px] border-0 bg-transparent text-app-surface-text-muted hover:bg-app-surface-hover hover:text-app-surface-text" title={allRailCollapsed ? '展开索引列表' : '折叠索引列表'} aria-label={allRailCollapsed ? '展开索引列表' : '折叠索引列表'} onClick={toggleRailModules}>{allRailCollapsed ? <RightOutlined aria-hidden /> : <DownOutlined aria-hidden />}</button>
-                : null}
-              <button type="button" className="hidden size-6 cursor-pointer items-center justify-center rounded-[5px] border-0 bg-transparent text-[15px] leading-none text-app-surface-text-muted hover:bg-app-surface-hover hover:text-app-surface-text max-[1180px]:inline-flex" title="关闭用例索引" aria-label="关闭用例索引" onClick={() => setRailOpen(false)}><span aria-hidden>×</span></button>
-            </span>
-          </div>
-          <p className="m-0 text-[11px] leading-[1.45] text-app-surface-text-muted">{railSubtitle}</p>
-        </div>
-
-        <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
-          {history ? <GeneratedCaseHistory findings={history} /> : null}
-          <div className={RAIL_LIST}>{model.modules.map(module => {
-              const collapsed = collapsedModules.has(module.id)
-              return <div key={module.id}>
-                <button type="button" className={cx('flex w-full cursor-pointer items-center gap-1.5 rounded-[6px] border-0 bg-transparent px-2 py-1.5 text-left text-[11.5px] text-app-surface-text hover:bg-app-surface', selection.kind === 'module' && selection.id === module.id && 'bg-app-accent-selection ring-1 ring-inset ring-app-accent-border')} aria-expanded={!collapsed} onClick={() => {
-                  setCollapsedModules(current => {
-                    const next = new Set(current)
-                    if (next.has(module.id)) next.delete(module.id)
-                    else next.add(module.id)
-                    return next
-                  })
-                  setSelection({ kind: 'module', id: module.id })
-                }}>
-                  {collapsed ? <RightOutlined className={CHEVRON} aria-hidden /> : <DownOutlined className={CHEVRON} aria-hidden />}
-                  <span className={`${FLEX_TRUNCATE} font-semibold`}>{module.title}</span>
-                  <span className="font-mono text-[9.5px] text-app-surface-text-muted">{module.entries.length}</span>
-                </button>
-                {collapsed ? null : <div className="ml-2.5 border-l border-app-surface-border pl-1.5">{module.scenes.map(scene => <button key={scene.id} type="button" className={cx('flex w-full cursor-pointer items-center gap-1.5 rounded-[5px] border-0 bg-transparent px-1.5 py-1 text-left text-[11px] text-app-surface-text-muted hover:bg-app-surface hover:text-app-surface-text', activeSceneId === scene.id && 'bg-app-accent-selection text-app-surface-text ring-1 ring-inset ring-app-accent-border')} onClick={() => toggleScene(scene.id)} title={`${scene.title} · ${scene.cases.length} 个用例`}>
-                  <i className="size-[5px] flex-none rounded-full bg-[var(--app-graph-edge-reference)]" aria-hidden />
-                  <span className={FLEX_TRUNCATE}>{scene.title}</span>
-                  <span className="font-mono text-[9.5px]">{scene.cases.length}</span>
-                </button>)}</div>}
-              </div>
-            })}</div>
-        </div>
-
-        <footer className="flex flex-none flex-wrap items-center gap-x-2 gap-y-1 border-t border-app-surface-border px-3 py-2 text-[10.5px] text-app-surface-text-muted">
-          <span className={INLINE_GAP}><FileTextOutlined aria-hidden />{canEdit ? '草稿可编辑' : '只读产物'}</span>
-          <span className="ml-auto font-mono">{model.entries.length} 用例</span>
-        </footer>
-      </aside>
-
-      {railOpen ? <div className={workbenchStyles.backdrop} aria-hidden onClick={() => setRailOpen(false)} /> : null}
-
       <main className="relative flex min-h-0 min-w-0 flex-1 flex-col" aria-label="完整用例图谱">
         <h1 className="sr-only">{rootTitle}图谱</h1>
         <GeneratedCasesGraph
@@ -346,12 +262,19 @@ export function GeneratedCasesReviewView({
             <span className="shrink-0 rounded-[3px] bg-app-surface-hover px-1 font-mono text-[9.5px] text-app-surface-text-muted">{focus.count}</span>
           </button>
           <div className="pointer-events-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5">
-            <button type="button" className="hidden size-7 cursor-pointer items-center justify-center rounded-[6px] border border-app-surface-border bg-app-surface text-app-surface-text-muted hover:bg-app-surface-hover hover:text-app-surface-text max-[1180px]:inline-flex" title="打开用例索引" aria-label="打开用例索引" onClick={() => setRailOpen(true)}><MenuOutlined aria-hidden /></button>
-            <button type="button" className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-[6px] border border-app-surface-border bg-app-surface px-2 text-[10.5px] text-app-surface-text hover:border-app-accent-border hover:bg-app-surface-hover" aria-pressed={allExpanded} onClick={toggleAll}>
+            <span className="inline-flex h-7 flex-none items-center gap-1 rounded-[6px] border border-app-surface-border bg-app-surface px-2 text-[10.5px] text-app-surface-text-muted" title={canEdit ? '当前候选可直接在图内详情卡编辑' : '当前产物只读'}>
+              <FileTextOutlined aria-hidden />{canEdit ? '草稿可编辑' : '只读产物'}
+            </span>
+            {historyEntries.length
+              ? <button type="button" className={GRAPH_TOOL_BUTTON_CLASS} title="查看历史用例核验结论" onClick={() => setHistoryOpen(true)}>
+                <HistoryOutlined aria-hidden />历史核验<span className="rounded-[3px] bg-app-surface-hover px-1 font-mono text-[9.5px]">{historyEntries.length}</span>
+              </button>
+              : null}
+            <button type="button" className={GRAPH_TOOL_BUTTON_STRONG_CLASS} aria-pressed={allExpanded} onClick={toggleAll}>
               {allExpanded ? <MinusSquareOutlined aria-hidden /> : <PlusSquareOutlined aria-hidden />}
               {allExpanded ? '收起全部' : '全部展开'}
             </button>
-            <button type="button" className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-[6px] border border-app-surface-border bg-app-surface px-2 text-[10.5px] text-app-surface-text-muted hover:border-app-accent-border hover:bg-app-surface-hover hover:text-app-surface-text" title="适应画布" aria-label="适应画布" onClick={() => graphRef.current?.fitView()}><CompressOutlined aria-hidden />适应画布</button>
+            <button type="button" className={GRAPH_TOOL_BUTTON_CLASS} title="适应画布" aria-label="适应画布" onClick={() => graphRef.current?.fitView()}><CompressOutlined aria-hidden />适应画布</button>
             <ProjectActionButton action="write" size="small" icon={<PictureOutlined aria-hidden />} loading={savingImage} onClick={() => void saveImage()}>保存图谱</ProjectActionButton>
           </div>
         </div>
@@ -364,5 +287,17 @@ export function GeneratedCasesReviewView({
         <span className="pointer-events-none absolute bottom-3 right-3 z-10 text-[10px] text-app-surface-text-muted">滚轮浏览 · Ctrl + 滚轮缩放</span>
       </main>
     </div>
+    <Modal
+      open={historyOpen}
+      title={<span className="flex flex-col gap-0.5"><span className="text-[10px] font-normal tracking-[0.04em] text-app-surface-text-muted">上一轮核验</span><span className="text-[13px] font-semibold text-app-surface-text">历史用例结论</span></span>}
+      footer={null}
+      width={640}
+      centered
+      destroyOnHidden
+      onCancel={() => setHistoryOpen(false)}
+      styles={{ body: { maxHeight: '68vh', overflowY: 'auto' } }}
+    >
+      {history ? <GeneratedCaseHistory findings={history} showHeading={false} /> : null}
+    </Modal>
   </div>
 }

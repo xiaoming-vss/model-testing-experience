@@ -7,6 +7,7 @@ from testing_agent.handlers.generation_candidate_workflow import (
     adopt_candidate,
     get_current_stage,
     import_current_stage,
+    import_ui_surface_elements,
     initialize_candidate_chain,
     preview_candidate_adoption,
     preview_current_import,
@@ -90,6 +91,7 @@ from testing_agent.schemas.requirement import (
     RequirementResponse,
 )
 from testing_agent.schemas.requirement_design import RequirementDesignResponse
+from testing_agent.schemas.ui_element import UiSurfaceElementImportResult
 
 router = APIRouter()
 
@@ -182,6 +184,10 @@ router.post(
     "/requirements/{requirement_id}/generation/ui/source-check",
     response_model=ApiResponse[UiGenerationSourceCheck],
 )(check_ui_generation_source)
+router.post(
+    "/requirements/{requirement_id}/generation/ui/stages/ui_surface/current/element-library-import",
+    response_model=ApiResponse[UiSurfaceElementImportResult],
+)(import_ui_surface_elements)
 router.get(
     "/requirements/{requirement_id}/generation/{kind}",
     response_model=ApiResponse[GenerationChainView],

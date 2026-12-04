@@ -8,9 +8,15 @@ Studio 在「UI 元素盘点」阶段提交测试环境 URL、登录说明和前
 
 AI Worker 先通过 `mtx-extract-ui-test-surface` Skill 从源码生成 `ui_test_surface/1.0`：登录页、页面、容器、控件、反馈、交互和检查覆盖都在源码阶段交付，每个元素带源码 `file:line` 和显示条件。随后通过 `mtx-verify-ui-surface` Skill 拉起 Playwright MCP，按源码页面/容器逐个核验控件是否存在、可见、唯一和可操作，并只补采源码没有覆盖的运行时元素。
 
-源码控件增加 `verification.status`（`confirmed`、`ambiguous`、`missing`、`not_checked`）；运行时确认的定位追加到 `locatorCandidates`。运行时补充控件、每个 scope 的到达情况和证据写入顶层 `runtimeVerification`。源码有、运行时没有的控件保留并标记，不能静默删除。产物不写入元素库，也不做命名归一、目标绑定或动态参数模板。
+源码控件增加 `verification.status`（`confirmed`、`ambiguous`、`missing`、`not_checked`）；运行时确认的定位追加到 `locatorCandidates`。运行时补充控件、每个 scope 的到达情况和证据写入顶层 `runtimeVerification`。源码有、运行时没有的控件保留并标记，不能静默删除。产物本身不自动写入元素库，也不做命名归一、目标绑定或动态参数模板；采用当前内容后，可在 Studio 预演并批量导入所属软件仓库，规则见[元素库](ui-element-library.md#从-ui-元素盘点导入)。
 
 `candidate-run` 中的 `uiSurfaceBrowser` 仅用于 `ui_surface`，携带测试环境 URL 与登录说明，经加密保存在当前尝试的独立字段中，由有效租约下的 Worker 获取；登录说明不进入输入快照和日志，只按轮次交给采集模型填写登录表单。正式功能用例由启动事务冻结；可传 `functionCaseIds` 限定范围，未传时使用当前需求全部正式用例。两者不属于互斥输入。候选发布仍使用原 `waiting_review` 事件；采用后可直接生成第二阶段。此版实现见 [ADR 0041](adr/0041-source-first-ui-surface-verification.md) · [AI Worker 安装和配置](../ai-worker/ui-element-collection.md)。
+
+## 从 UI 元素盘点导入元素库
+
+`ui_surface` 当前内容采用后，Studio 的「导入元素库」入口调用 `POST /v1/requirements/{requirementId}/generation/ui/stages/ui_surface/current/element-library-import`。请求必须携带当前内容 token；`dryRun: true` 只返回可导入、已存在、跳过和验证状态统计，`dryRun: false` 才写入。目标软件仓库由服务端从冻结来源快照的 `source.bindings[0]` 解析，并校验属于当前需求所在项目。
+
+导入按页面路由创建或复用页面分组；`confirmed` 或运行时唯一命中的控件写为 `verified`，仅源码推断或未核验的控件写为 `pending`；`ambiguous`、`missing`、无定位、参数模板和清单内重复项跳过并返回原因。已存在的同分组同定位元素不覆盖。一次确认在单个事务内写入，任意失败整体回滚。规则和接口字段见[元素库](ui-element-library.md#从-ui-元素盘点导入)与 [ADR 0047](adr/0047-ui-surface-element-library-import.md)。
 
 ## 既有三阶段协议
 

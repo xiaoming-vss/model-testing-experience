@@ -32,6 +32,7 @@ import { HistoricalCaseVerificationView } from './HistoricalCaseVerificationView
 import { RequirementReviewView } from './RequirementReviewView'
 import { RequirementAnalysisDiagramView } from './RequirementAnalysisView'
 import { CandidateImportModal } from './CandidateImportModal'
+import { UiSurfaceElementImportDock } from './UiSurfaceElementImportModal'
 import { ApiCandidateResultView, ApiConfigDiagramView } from './ApiConfigDiagramView'
 import { ApiDesignDiagramView } from './ApiDesignDiagramView'
 import { UiStageVisual } from './uiStageVisual/UiStageVisual'
@@ -480,7 +481,7 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
   const rawView = Boolean(content) && (!hasVisualView || (edit !== null && !visualEditable) || viewMode === 'raw' || !canRenderVisual(kind, edit ?? content ?? ''))
   const readingRaw = rawView && edit === null
   const edgeToEdgeRaw = readingRaw && sidebarMode
-  // 范围分析、历史需求关联、历史用例核验、测试点与完整用例图谱在画布阅读态自带左右分栏和滚动，不再叠加外层 16px 内距。
+  // 范围分析、历史需求关联和历史用例核验阅读态自带左右分栏和滚动；测试点与完整用例图谱使用全宽画布工作台。以上阅读态不再叠加外层 16px 内距。
   const edgeToEdgeRail = sidebarMode && !rawView && ((kind === 'function' && stage.stage === 'requirement_analysis') || stage.stage === 'historical_requirement_relations' || stage.stage === 'historical_test_case_verification')
   const edgeToEdgeGraph = sidebarMode && !rawView && kind === 'function' && (stage.stage === 'case_names' || stage.stage === 'detailed_cases')
   const selectedUiSourceInputs = selectedIsCurrent ? current.data?.sourceInputs : candidate?.sourceInputs
@@ -588,17 +589,16 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
     />
     {check && !check.canAdopt ? <Alert showIcon type="warning" title="还不能采用" description={<ul>{check.blockingSources.map(item => <li key={`${item.chainKind}:${item.stage}`}>{stageLabel(item.stage)}：内容或来源已变化，请刷新后重试</li>)}</ul>} /> : null}
   </section> : null
-  const canImportCurrent = Boolean(access.can('execute') && finalStage && selectedIsCurrent && current.data?.candidateId && !current.data.invalidatedAt && !(stage.stage === 'detailed_cases' && hasOnlyGeneratedCaseHistory(current.data.content)))
-  const importTargetText = kind === 'function' ? '按模块归入功能测试集' : '导入到所选正式目标'
-  const importDock = canImportCurrent ? <section className="gc-candidate-dock" aria-label="导入正式用例">
+  const elementImportDock = kind === 'ui' && stage.stage === 'ui_surface' && !isUiCollection && access.can('write') && selectedIsCurrent && current.data?.candidateId && !current.data.invalidatedAt ? <UiSurfaceElementImportDock requirementId={requirementId} currentToken={current.data?.currentToken} candidateId={current.data.candidateId} /> : null
+  const importDock = access.can('execute') && finalStage && selectedIsCurrent && current.data?.candidateId && !current.data.invalidatedAt && !(stage.stage === 'detailed_cases' && hasOnlyGeneratedCaseHistory(current.data.content)) ? <section className="gc-candidate-dock" aria-label="导入正式用例">
     <div className="gc-candidate-dock-head">
       <span className="gc-candidate-dock-label">导入正式用例</span>
       <span className="gc-candidate-dock-hint">最终阶段</span>
     </div>
-    <p className="m-0 text-[11px] leading-[1.55] text-app-surface-text-muted">{importTargetText}；先预览同名冲突，确认后写入正式用例库。</p>
+    <p className="m-0 text-[11px] leading-[1.55] text-app-surface-text-muted">{kind === 'function' ? '按模块归入功能测试集' : '导入到所选正式目标'}；先预览同名冲突，确认后写入正式用例库。</p>
     <Button className="gc-candidate-primary" type="primary" block loading={loading} onClick={openImport}>预览并导入</Button>
   </section> : null
-  const inspectorDock = candidateActions ?? (selectedIsCurrent ? importDock : null)
+  const inspectorDock = candidateActions ?? (selectedIsCurrent ? elementImportDock ?? importDock : null)
   // 阅读态把优化面板放进右侧阶段栏；弹窗态仍放在正文下方。
   const revisionProps = { projectId, value: revisionInstruction, onChange: setRevisionInstruction, loading, onSubmit: revise, onCancel: () => setRevisionOpen(false), ...(kind === 'ui' ? {} : { attachments: revisionAttachments.attachments, onAddAttachment: revisionAttachments.addAttachment, onRemoveAttachment: revisionAttachments.removeAttachment }) }
   return <><GenerationArtifactFrame hideHeader={sidebarMode} open={open} onCancel={close} title={`${stage.label} · 候选与当前内容`} className={`${chainStyles.scope} ${canvasStyles.scope} ${candidateStyles.scope} ${caseArtifactStyles.scope} ${uiStageStyles.scope} generation-chain-modal`} footer={null}>
