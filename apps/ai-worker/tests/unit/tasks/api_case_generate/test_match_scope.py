@@ -11,6 +11,7 @@ from .test_match_integration import (
     candidate_output,
     load_capture,
     material_output,
+    run_captured_stage,
 )
 
 
@@ -42,6 +43,64 @@ def respond(material, transform=lambda value: value):
 
 
 class MatchScopeTests(unittest.TestCase):
+    def test_implicit_gap_inherits_action_scope_in_worker_result(self):
+        material = material_output()
+        scenario = material["scenarios"][0]
+        create = scenario["actions"][0]
+        create["preconditions"] = [
+            {
+                "constraintId": "local-rule",
+                "text": "本动作约束",
+                "basisStatus": "explicit",
+                "sourceBlockIds": ["B1"],
+            }
+        ]
+        peer = copy.deepcopy(create)
+        peer.update(actionId="peer", order=2)
+        peer["preconditions"][0]["constraintId"] = "peer-rule"
+        scenario["actions"].append(peer)
+        gap = {
+            "code": "cross_request_state",
+            "scenarioId": "order",
+            "detail": "待核对",
+            "constraintId": "peer-rule",
+            "evidenceIds": ["ev"],
+        }
+        scenario["unresolved"] = [gap]
+        material["coverageGaps"] = [gap]
+
+        def assess(output, constraint_id, *, action_id=None):
+            action_match = next(
+                row for row in output["actionMatches"] if row["actionId"] == "create"
+            )
+            action_gap = {**gap, "constraintId": constraint_id}
+            if action_id is not None:
+                action_gap["actionId"] = action_id
+            action_match["unresolved"] = [action_gap]
+            return output
+
+        wire = load_capture("match")
+        bad = respond(material, lambda result: assess(result, "peer-rule"))
+        with self.assertRaisesRegex(ValueError, "缺口引用未知约束或证据"):
+            run_captured_stage(wire, "match", bad.responder)
+        for action_id in (None, "create"):
+            with self.subTest(action_id=action_id):
+                good = respond(
+                    material, lambda result: assess(result, "local-rule", action_id=action_id)
+                )
+                _, _, client = run_captured_stage(wire, "match", good.responder)
+                config = json.loads(client.post.call_args.kwargs["json_body"]["configJson"])
+                match_result = config["apiInterfaceMatch"]
+                action_gap = match_result["actionMatches"][0]["unresolved"][0]
+                self.assertEqual(action_gap["constraintId"], "local-rule")
+                self.assertEqual(action_gap.get("actionId"), action_id)
+                self.assertEqual(match_result["scenarios"][0]["unresolved"], [gap])
+                self.assertEqual(match_result["coverageGaps"], [gap])
+
+        material["coverageGaps"] = [{**gap, "actionId": "create"}]
+        with self.assertRaisesRegex(ValueError, "缺口引用未知约束或证据"):
+            run_captured_stage(wire, "match", respond(material).responder)
+
     def test_candidate_field_pointer_is_relative_to_the_delivered_summary(self):
         frozen = frozen_match()
         first = frozen["catalog"][0]
