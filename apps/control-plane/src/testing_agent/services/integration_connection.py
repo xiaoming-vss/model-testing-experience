@@ -159,10 +159,16 @@ class IntegrationConnectionService(
         return await self._update_api_key(connection, body, commit=commit)
 
     async def get_active_personal(
-        self, user_id: str, provider: str, connection_id: str, project_id: str = ""
+        self,
+        user_id: str,
+        provider: str,
+        connection_id: str,
+        project_id: str = "",
+        *,
+        lock: bool = False,
     ) -> IntegrationConnection:
         await self.ensure_project_access(user_id, project_id)
-        connection = await self.get_owned(user_id, provider, connection_id, project_id)
+        connection = await self.get_owned(user_id, provider, connection_id, project_id, lock=lock)
         if connection.status != ConnectionStatus.ACTIVE.value:
             raise ErrIntegrationConnectionAuthFailed()
         return connection

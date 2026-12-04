@@ -22,6 +22,7 @@
 [UI 生成仓库画像源码 ADR](adr/0011-ui-generation-repository-source.md)
 
 [项目级接口库 ADR](adr/0012-project-interface-library.md)
+｜[需求接口自动匹配契约](api-interface-match-contract.md)
 
 [元素库接口](ui-element-library.md)
 

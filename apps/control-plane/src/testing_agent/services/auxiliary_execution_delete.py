@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from testing_agent.core.enums import RUN_ACTIVE_STATUSES
 from testing_agent.core.errors import ErrAiGenerateTaskRunRunning, ErrNotFound
 from testing_agent.domain.ai_tasks import AUXILIARY_EXECUTION_TYPES
+from testing_agent.domain.api_interface_match import MATCH_TYPE
 from testing_agent.models.ai_execution import AiExecution
 from testing_agent.models.ai_generate_task import AiGenerateTask
 from testing_agent.models.ai_generation_attempt import AiGenerationAttempt
@@ -24,7 +25,10 @@ async def delete_auxiliary_execution(
     task_type = await session.scalar(
         select(AiGenerateTask.task_type).where(AiGenerateTask.task_id == task_id).with_for_update()
     )
-    if task_type not in AUXILIARY_EXECUTION_TYPES or task_type == "test_order_case_visualization":
+    if task_type not in AUXILIARY_EXECUTION_TYPES or task_type in {
+        "test_order_case_visualization",
+        MATCH_TYPE,
+    }:
         raise ErrNotFound()
     references = (
         await session.execute(

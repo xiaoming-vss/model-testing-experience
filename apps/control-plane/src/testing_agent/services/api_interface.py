@@ -35,6 +35,7 @@ from testing_agent.models.requirement import Requirement
 from testing_agent.models.software_repository import SoftwareRepository
 from testing_agent.models.sprint import Sprint
 from testing_agent.repositories.api_interface import ApiInterfaceRepository
+from testing_agent.repositories.api_interface_match import interface_summary
 from testing_agent.repositories.software_repository import SoftwareRepositoryRepository
 from testing_agent.schemas.api_interface import (
     ApiInterfaceCreateRequest,
@@ -153,7 +154,12 @@ class ApiInterfaceService:
             user_id, interface_id, action="read"
         )
         await self.repository.attach_requirements([interface])
-        return dump_interface(interface, software_repository_name=software_repository.name)
+        summary = interface_summary(interface, software_repository)
+        return {
+            **dump_interface(interface, software_repository_name=software_repository.name),
+            "definition_digest": summary["definitionDigest"],
+            "full_path": summary["fullPath"],
+        }
 
     async def create_group(
         self,
@@ -293,10 +299,8 @@ class ApiInterfaceService:
     async def create(
         self, user_id: str, software_repository_id: str, body: ApiInterfaceCreateRequest
     ) -> dict[str, Any]:
-        # Lock the software repository so a concurrent deletion cannot pass its
-        # interface count check between the ownership check and the insert below.
-        software_repository = await self._accessible_software_repository(
-            user_id, software_repository_id, action="write", for_update=True
+        software_repository, requirements = await self._lock_interface_scope(
+            user_id, software_repository_id, body.requirement_ids
         )
         payload = self._create_payload(body)
         if (
@@ -306,9 +310,6 @@ class ApiInterfaceService:
             is not None
         ):
             raise ErrApiInterfaceIdentityAlreadyUse()
-        requirements = await self._requirements(
-            software_repository.project_id, body.requirement_ids
-        )
         interface = ApiInterface(
             interface_id=new_id(),
             software_repository_id=software_repository_id,
@@ -337,9 +338,15 @@ class ApiInterfaceService:
     async def update(
         self, user_id: str, interface_id: str, body: ApiInterfaceUpdateRequest
     ) -> dict[str, Any]:
-        interface, software_repository = await self._accessible_interface(
-            user_id, interface_id, action="write", for_update=True
+        existing = await self.repository.get(interface_id)
+        if existing is None:
+            raise ErrApiInterfaceNotFound()
+        software_repository, requirements = await self._lock_interface_scope(
+            user_id, existing.software_repository_id, body.requirement_ids or []
         )
+        interface = await self.repository.get_for_update(interface_id)
+        if interface is None:
+            raise ErrApiInterfaceNotFound()
         await self.repository.attach_requirements([interface])
         fields = body.model_fields_set
         changed = False
@@ -464,9 +471,6 @@ class ApiInterfaceService:
         if "requirement_ids" in fields:
             if body.requirement_ids is None:
                 raise ErrBadRequest()
-            requirements = await self._requirements(
-                software_repository.project_id, body.requirement_ids
-            )
             current_ids = [row["requirement_id"] for row in _requirement_rows(interface)]
             next_ids = [requirement.requirement_id for requirement, _sprint in requirements]
             if set(current_ids) != set(next_ids):
@@ -500,11 +504,10 @@ class ApiInterfaceService:
         action: ProjectAction,
         for_update: bool = False,
     ) -> SoftwareRepository:
-        software_repository = (
-            await self.software_repositories.get_for_update(software_repository_id)
-            if for_update
-            else await self.software_repositories.get(software_repository_id)
-        )
+        if for_update:
+            locked, _ = await self._lock_interface_scope(user_id, software_repository_id, [])
+            return locked
+        software_repository = await self.software_repositories.get(software_repository_id)
         if software_repository is None:
             raise ErrSoftwareRepositoryNotFound()
         await require_project_id(
@@ -520,13 +523,17 @@ class ApiInterfaceService:
         action: ProjectAction,
         for_update: bool = False,
     ) -> tuple[ApiInterface, SoftwareRepository]:
-        interface = (
-            await self.repository.get_for_update(interface_id)
-            if for_update
-            else await self.repository.get(interface_id)
-        )
+        interface = await self.repository.get(interface_id)
         if interface is None:
             raise ErrApiInterfaceNotFound()
+        if for_update:
+            locked, _ = await self._lock_interface_scope(
+                user_id, interface.software_repository_id, []
+            )
+            interface = await self.repository.get_for_update(interface_id)
+            if interface is None:
+                raise ErrApiInterfaceNotFound()
+            return interface, locked
         software_repository = await self.software_repositories.get(interface.software_repository_id)
         if software_repository is None:
             raise ErrApiInterfaceNotFound()
@@ -535,14 +542,26 @@ class ApiInterfaceService:
         )
         return interface, software_repository
 
-    async def _requirements(
-        self, project_id: str, requirement_ids: list[str]
-    ) -> list[tuple[Requirement, Sprint]]:
-        ids = list(dict.fromkeys(str(value).strip() for value in requirement_ids if value))
-        rows = await self.repository.requirements_by_ids(project_id, ids)
+    async def _lock_interface_scope(
+        self, user_id: str, repository_id: str, requirement_ids: list[str]
+    ) -> tuple[SoftwareRepository, list[tuple[Requirement, Sprint]]]:
+        repository = await self.software_repositories.get(repository_id)
+        if repository is None:
+            raise ErrSoftwareRepositoryNotFound()
+        project_id = repository.project_id
+        # Discovery ends before locking, so permission and identity are re-read.
+        await self.repository.rollback()
+        await require_project_id(
+            self.repository.session, user_id, project_id, action="write", lock=True
+        )
+        ids = sorted({str(value).strip() for value in requirement_ids if value})
+        rows = await self.repository.requirements_by_ids(project_id, ids, lock=True)
         if len(rows) != len(ids):
             raise ErrApiInterfaceRequirementMismatch()
-        return rows
+        locked = await self.software_repositories.get_for_update(repository_id)
+        if locked is None or locked.project_id != project_id:
+            raise ErrSoftwareRepositoryNotFound()
+        return locked, rows
 
     def _create_payload(self, body: ApiInterfaceCreateRequest) -> dict[str, Any]:
         method = self._method(body.method)

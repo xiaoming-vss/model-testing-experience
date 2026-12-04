@@ -160,6 +160,15 @@ class CandidateDetailView(CandidateSummaryView):
     material_content: str | None = None
     source_trace: list[CandidateSourceTraceView] = Field(default_factory=list)
     basis_sources: list[CandidateBasisSourceView] = Field(default_factory=list)
+    api_match_context: dict[str, JsonValue] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    api_match_case_sources: dict[str, JsonValue] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    api_match_design_coverage: dict[str, JsonValue] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class FrozenCandidateSource(CandidateContract):
@@ -392,6 +401,9 @@ class CurrentImportPreviewResult(CandidateContract):
     preview_expires_at: int
     requires_confirmation: bool
     conflicts: list[dict[str, JsonValue]]
+    api_match_case_sources: dict[str, JsonValue] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class CurrentImportResult(CandidateContract):

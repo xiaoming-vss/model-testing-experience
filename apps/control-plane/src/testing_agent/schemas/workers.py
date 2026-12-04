@@ -35,6 +35,7 @@ def accept_worker_json_text(value: Any) -> Any:
 
 class WorkerClaimRequest(StrictRequest):
     worker_id: str = Field()
+    capabilities: list[str] = Field(default_factory=list, max_length=32)
 
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 

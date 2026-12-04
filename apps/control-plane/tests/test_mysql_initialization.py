@@ -227,3 +227,65 @@ async def test_mysql_hard_delete_waits_for_child_and_rechecks(
                 task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_api_match_forward_preparation_preserves_stamped_legacy_queue(mysql):  # noqa: F811
+    import importlib.util
+    from pathlib import Path
+
+    from testing_agent.repositories.worker_task import WorkerTaskRepository
+
+    spec = importlib.util.spec_from_file_location(
+        "prepare_api_interface_match_schema",
+        Path(__file__).parents[1] / "scripts/prepare_api_interface_match_schema.py",
+    )
+    assert spec and spec.loader
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    task_id = f"legacy-{uuid4().hex}"
+    with mysql.connect() as connection:
+        # The fixture owns a disposable, originally empty *_test database.
+        for table in (
+            "api_interface_match_confirmations",
+            "api_interface_match_runs",
+            "api_interface_match_receipts",
+        ):
+            connection.exec_driver_sql(f"DROP TABLE {table}")
+        connection.exec_driver_sql("ALTER TABLE worker_tasks DROP COLUMN required_capability")
+        connection.execute(
+            sa.text(
+                "INSERT INTO worker_tasks "
+                "(domain, task_id, task_type, run_id, status, "
+                "worker_id, error_message, created_at) "
+                "VALUES ('ai', :id, 'api_case_generate', 'existing-attempt', 'pending', '', '', "
+                "CURRENT_TIMESTAMP)"
+            ),
+            {"id": task_id},
+        )
+        connection.commit()
+        assert script.prepare(connection) is False
+        command.upgrade(migration_config(connection), "head")
+        assert script.prepare(connection) is False
+        assert script.prepare(connection, apply=True) is True
+        assert script.prepare(connection, apply=True) is True
+        assert script.prepare(connection) is True
+        assert (
+            connection.scalar(sa.text("SELECT version_num FROM alembic_version")) == "20261103_0001"
+        )
+        assert (
+            connection.scalar(
+                sa.text("SELECT COUNT(*) FROM worker_tasks WHERE task_id=:id"), {"id": task_id}
+            )
+            == 1
+        )
+        connection.commit()
+
+    engine, sessions = async_sessions(mysql)
+    try:
+        async with sessions() as session:
+            queue = await WorkerTaskRepository(session).claim_pending("ai")
+            assert queue is not None and queue.task_id == task_id
+            assert queue.required_capability is None
+    finally:
+        await engine.dispose()

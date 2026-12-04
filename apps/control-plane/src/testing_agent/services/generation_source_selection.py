@@ -9,7 +9,7 @@ the caller must roll back the whole transaction, including frozen candidates.
 # transaction-bound: candidate graph and current slots must be locked together.
 
 from dataclasses import dataclass
-from typing import Literal, cast
+from typing import Any, Literal, cast
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -59,6 +59,7 @@ class SelectedContent:
     content: str
     format: str
     frozen_material: str | None = None
+    context: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -302,6 +303,7 @@ async def resolve_run_sources(
                     if item.stage == HISTORICAL_TEST_STAGE
                     else None
                 ),
+                candidates[item.candidate_id].context_json,
             )
             for item in selected
         ),

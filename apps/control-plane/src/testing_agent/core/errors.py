@@ -165,6 +165,9 @@ ErrApiInterfaceImportTooLarge = AppError(
 )
 ErrApiInterfaceGroupNotFound = AppError(3818, "接口分组不存在", HTTPStatus.NOT_FOUND)
 ErrApiInterfaceGroupNameAlreadyUse = AppError(3819, "目标接口分组已存在", HTTPStatus.CONFLICT)
+ErrSoftwareRepositoryBindingChanged = AppError(
+    3820, "软件仓库、分支关联或 GitLab 连接已变化，请刷新后重试", HTTPStatus.CONFLICT
+)
 ErrPerfCaseNotFound = AppError(3901, "性能用例不存在", HTTPStatus.NOT_FOUND)
 ErrPerfCaseNameAlreadyUse = AppError(3902, "该性能用例名称已存在", HTTPStatus.CONFLICT)
 ErrPerfCaseInvalidated = AppError(3903, "性能用例已失效，不能执行", HTTPStatus.CONFLICT)

@@ -21,5 +21,8 @@ class ProjectAccessRepository(BaseRepository):
             )
         )
 
-    async def project(self, project_id: str) -> Project | None:
-        return await self.session.scalar(select(Project).where(Project.project_id == project_id))
+    async def project(self, project_id: str, *, lock: bool = False) -> Project | None:
+        statement = select(Project).where(Project.project_id == project_id)
+        if lock:
+            statement = statement.with_for_update().execution_options(populate_existing=True)
+        return await self.session.scalar(statement)

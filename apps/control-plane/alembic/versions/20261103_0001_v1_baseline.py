@@ -1139,7 +1139,8 @@ def upgrade() -> None:
             nullable=False,
             comment="所属任务业务标识；与任务域组成唯一键",
         ),
-        sa.Column("task_type", sa.String(length=50), nullable=False, comment="Worker 执行任务类型：AI 域 requirement_analysis/functional_case_generate/api_case_generate/ui_case_generate/repository_profile/test_report_generate/code_risk_analysis/test_order_graph/test_order_case_visualization；API 域 api_collection_run/api_case_debug；UI 域 suite_run/case_debug；性能域 perf_run"),
+        sa.Column("task_type", sa.String(length=50), nullable=False, comment="Worker 执行任务类型：AI 域 requirement_analysis/functional_case_generate/api_case_generate/ui_case_generate/repository_profile/api_interface_match/test_report_generate/code_risk_analysis/test_order_graph/test_order_case_visualization；API 域 api_collection_run/api_case_debug；UI 域 suite_run/case_debug；性能域 perf_run"),
+        api_match_capability_column(),
         sa.Column("run_id", sa.String(length=64), nullable=False, comment="运行业务标识"),
         sa.Column(
             "status",
@@ -1205,7 +1206,7 @@ def upgrade() -> None:
         "ai_generate_tasks",
         sa.Column("id", sa.Integer(), autoincrement=True, nullable=False, comment="数据库内部主键"),
         sa.Column("task_id", sa.String(length=64), nullable=False, comment="任务业务标识"),
-        sa.Column("task_type", sa.String(length=50), nullable=False, comment="任务类型：requirement_analysis/functional_case_generate/api_case_generate/ui_case_generate/repository_profile/test_report_generate/code_risk_analysis/test_order_graph/test_order_case_visualization"),
+        sa.Column("task_type", sa.String(length=50), nullable=False, comment="任务类型：requirement_analysis/functional_case_generate/api_case_generate/ui_case_generate/repository_profile/api_interface_match/test_report_generate/code_risk_analysis/test_order_graph/test_order_case_visualization"),
         sa.Column("name", sa.String(length=120), nullable=False, comment="AI 任务名称"),
         sa.Column("project_id", sa.String(length=64), nullable=False, comment="项目业务标识"),
         sa.Column("sprint_id", sa.String(length=64), nullable=False, comment="迭代业务标识；空字符串表示未关联迭代"),
@@ -2357,7 +2358,7 @@ def upgrade() -> None:
             "body_type",
             sa.String(length=20),
             nullable=False,
-            comment="请求体类型：none/json/form/raw",
+            comment="请求体类型：none/json/form/multipart/raw",
         ),
         sa.Column(
             "body_schema_json",
@@ -5029,7 +5030,7 @@ def upgrade() -> None:
         sa.Column(
             "requirement_id", sa.String(length=64), nullable=False, comment="所属需求业务标识"
         ),
-        sa.Column("kind", sa.String(length=40), nullable=False, comment="需求生成链类型：requirement_analysis/function/api/ui"),
+        sa.Column("kind", sa.String(length=40), nullable=False, comment="需求生成链类型：requirement_analysis/function/api/ui；需求级辅助链：repository_profile/api_interface_match"),
         sa.Column(
             "task_id", sa.String(length=64), nullable=False, comment="当前链绑定的生成任务业务标识"
         ),
@@ -5550,6 +5551,8 @@ def upgrade() -> None:
         ["target_type", "target_id", "imported_at"],
         unique=False,
     )
+    create_api_match_tables(op)
+    create_api_match_index(op)
     # The application requires the authentication runtime singleton before serving.
     op.execute(
         sa.text(
@@ -5560,9 +5563,171 @@ def upgrade() -> None:
     # ### end Alembic commands ###
 
 
+def api_match_capability_column():
+    return sa.Column(
+        "required_capability",
+        sa.String(length=64),
+        nullable=True,
+        comment="AI 任务需要的 Worker 协议能力；空值可由旧 Worker 领取",
+    )
+
+
+def create_api_match_tables(op, *, if_not_exists=False):
+    op.create_table(
+        "api_interface_match_runs",
+        sa.Column(
+            "run_id",
+            sa.String(length=64),
+            nullable=False,
+            comment="匹配运行标识，与独立匹配阶段尝试标识相同",
+        ),
+        sa.Column(
+            "requirement_id",
+            sa.String(length=64),
+            nullable=False,
+            comment="接口匹配所属需求业务标识",
+        ),
+        sa.Column(
+            "previous_run_id",
+            sa.String(length=64),
+            nullable=True,
+            comment="刷新或重试前的匹配运行标识，首次运行为空",
+        ),
+        sa.Column("draft_revision", sa.Integer(), nullable=False, comment="选择草稿的乐观并发版本"),
+        sa.Column(
+            "draft_json",
+            sa.JSON(),
+            nullable=False,
+            comment="按动作保存的选择、取消与按场景保存的仓库覆盖复核",
+        ),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            comment="匹配运行创建时间（UTC）",
+        ),
+        sa.ForeignKeyConstraint(
+            ["requirement_id"],
+            ["requirements.requirement_id"],
+            name=op.f("fk_api_interface_match_runs_requirement_id_requirements"),
+            ondelete="CASCADE",
+        ),
+        sa.ForeignKeyConstraint(
+            ["run_id"],
+            ["ai_generation_attempts.id"],
+            name=op.f("fk_api_interface_match_runs_run_id_ai_generation_attempts"),
+            ondelete="CASCADE",
+        ),
+        sa.PrimaryKeyConstraint("run_id", name=op.f("pk_api_interface_match_runs")),
+        if_not_exists=if_not_exists,
+        comment="需求接口匹配运行索引与可编辑选择草稿",
+    )
+    op.create_table(
+        "api_interface_match_confirmations",
+        sa.Column(
+            "confirmation_id",
+            sa.String(length=64),
+            nullable=False,
+            comment="接口匹配确认业务标识，也是生成来源根标识",
+        ),
+        sa.Column(
+            "run_id",
+            sa.String(length=64),
+            nullable=False,
+            comment="确认所采用的匹配运行标识，每轮至多确认一次",
+        ),
+        sa.Column(
+            "candidate_id", sa.String(length=64), nullable=False, comment="确认采用的匹配候选标识"
+        ),
+        sa.Column(
+            "confirmed_by", sa.String(length=64), nullable=False, comment="执行确认的用户业务标识"
+        ),
+        sa.Column(
+            "first_attempt_id",
+            sa.String(length=64),
+            nullable=False,
+            comment="确认原子派发的首次提取尝试标识",
+        ),
+        sa.Column(
+            "scope_digest",
+            sa.String(length=71),
+            nullable=False,
+            comment="确认范围规范 JSON 的 SHA-256 摘要",
+        ),
+        sa.Column(
+            "snapshot_json",
+            sa.JSON(),
+            nullable=False,
+            comment="冻结材料和画像引用、授权仓库、场景动作、接口定义及生成上下文",
+        ),
+        sa.Column(
+            "created_at", sa.DateTime(timezone=True), nullable=False, comment="确认时间（UTC）"
+        ),
+        sa.ForeignKeyConstraint(
+            ["run_id"],
+            ["api_interface_match_runs.run_id"],
+            name=op.f("fk_api_interface_match_confirmations_run_id_api_interface_match_runs"),
+            ondelete="CASCADE",
+        ),
+        sa.PrimaryKeyConstraint(
+            "confirmation_id", name=op.f("pk_api_interface_match_confirmations")
+        ),
+        sa.UniqueConstraint("run_id", name=op.f("uq_api_interface_match_confirmations_run_id")),
+        if_not_exists=if_not_exists,
+        comment="确认后的接口生成范围，供生成链与历史来源核验",
+    )
+    op.create_table(
+        "api_interface_match_receipts",
+        sa.Column(
+            "requirement_id", sa.String(length=64), nullable=False, comment="发起写入的需求业务标识"
+        ),
+        sa.Column(
+            "request_id",
+            sa.String(length=36),
+            nullable=False,
+            comment="浏览器请求 UUID，在同需求内唯一",
+        ),
+        sa.Column(
+            "signature",
+            sa.String(length=71),
+            nullable=False,
+            comment="绑定动作、请求载荷和发起人的摘要",
+        ),
+        sa.Column(
+            "response_json",
+            sa.JSON(),
+            nullable=False,
+            comment="成功写入返回的业务数据，用于同一请求原样重放",
+        ),
+        sa.ForeignKeyConstraint(
+            ["requirement_id"],
+            ["requirements.requirement_id"],
+            name=op.f("fk_api_interface_match_receipts_requirement_id_requirements"),
+            ondelete="CASCADE",
+        ),
+        sa.PrimaryKeyConstraint(
+            "requirement_id", "request_id", name=op.f("pk_api_interface_match_receipts")
+        ),
+        if_not_exists=if_not_exists,
+        comment="接口匹配浏览器写入的幂等回执，和工作流变更同提交",
+    )
+
+
+def create_api_match_index(op):
+    op.create_index(
+        "idx_api_match_requirement_created",
+        "api_interface_match_runs",
+        ["requirement_id", "created_at", "run_id"],
+        unique=False,
+    )
+
+
 def downgrade() -> None:
     """Downgrade schema."""
     # ### commands auto generated by Alembic - please adjust! ###
+    op.drop_table("api_interface_match_receipts")
+    op.drop_table("api_interface_match_confirmations")
+    op.drop_table("api_interface_match_runs")
     op.drop_table("ai_generate_imports")
     op.drop_table("ai_generate_import_requests")
     op.drop_table("ai_generation_review_receipts")

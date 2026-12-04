@@ -192,6 +192,17 @@ class ApiCandidateImporter:
             }
 
         changed_case_ids: set[str] = set()
+        matched_sources = (
+            (source.context or {}).get("apiMatchCaseSources")
+            if (source.source_snapshot.get("source") or {}).get("apiMatchContext") is not None
+            else None
+        )
+        source_by_name = (
+            {self._normalized_api_case_name(row["name"]): row for row in matched_sources["cases"]}
+            if matched_sources
+            else {}
+        )
+        imported_sources: dict[str, Any] = {}
         for item in generated_cases:
             normalized_name = self._normalized_api_case_name(item["name"])
             target_case = existing_by_name.get(normalized_name)
@@ -211,6 +222,10 @@ class ApiCandidateImporter:
                 apply_api_case(target_case, item)
                 await self._replace_api_rules(target_case.case_id, item)
             changed_case_ids.add(target_case.case_id)
+            if source_by_name:
+                if normalized_name not in source_by_name:
+                    raise ErrBadRequest()
+                imported_sources[target_case.case_id] = source_by_name[normalized_name]
         await self.repository.flush()
         return {
             "requiresConfirmation": False,
@@ -220,6 +235,7 @@ class ApiCandidateImporter:
                     "targetType": "api_collection",
                     "targetId": collection_id,
                     "changedCaseIds": sorted(changed_case_ids),
+                    **({"apiMatchCaseSources": imported_sources} if imported_sources else {}),
                 }
             ],
         }

@@ -59,9 +59,14 @@ async def require_project_access(
 
 
 async def require_project_id(
-    session: AsyncSession, user_id: str, project_id: str, action: ProjectAction = "read"
+    session: AsyncSession,
+    user_id: str,
+    project_id: str,
+    action: ProjectAction = "read",
+    *,
+    lock: bool = False,
 ) -> Project:
-    project = await ProjectAccessRepository(session).project(project_id)
+    project = await ProjectAccessRepository(session).project(project_id, lock=lock)
     if project is None:
         raise ErrNotFound()
     await require_project_access(session, user_id, project, action)

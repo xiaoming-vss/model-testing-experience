@@ -13,8 +13,9 @@ import pytest
 import sqlalchemy as sa
 import yaml as yaml_module
 from support.memory_storage import Storage
+from support.mysql_initialization import mysql  # noqa: F401
 from support.order_api import make_order
-from support.project_api import account, api, project, requirement  # noqa: F401
+from support.project_api import account, project, project_api_session, requirement
 from support.requirement_versions import material_artifact, points_artifact, scope_artifact
 from support.ui_generation_fixtures import FIXTURES as UI_FIXTURES
 from support.ui_generation_fixtures import read as ui_fixture
@@ -76,7 +77,15 @@ def in_session(app, action):
 
 
 @pytest.fixture
-def workflow(api, monkeypatch):  # noqa: F811
+def api(tmp_path, monkeypatch, request):
+    database = (
+        request.getfixturevalue("mysql") if getattr(request, "param", None) == "mysql" else None
+    )
+    yield from project_api_session(tmp_path, monkeypatch, database=database)
+
+
+@pytest.fixture
+def workflow(api, monkeypatch):
     """A requirement with a stored document and a model, and its two candidate chains started."""
     user, headers = account(api, "workflow-complete")
     pid = project(api, headers)
@@ -430,9 +439,9 @@ async def profile_snapshot(self, task, run_id, worker_id, instruction, **kwargs)
     }
 
 
-def run_profile(workflow, monkeypatch):
+def run_profile(workflow, monkeypatch, *, snapshot=profile_snapshot):
     """Create and run a repository-profile task and complete it; returns the candidates."""
-    monkeypatch.setattr(RepositoryProfileService, "build_snapshot", profile_snapshot)
+    monkeypatch.setattr(RepositoryProfileService, "build_snapshot", snapshot)
     task = workflow.api.post(
         f"/v1/projects/{workflow.pid}/repository-profile-tasks",
         headers=workflow.headers,
@@ -1757,4 +1766,1371 @@ def test_ui_surface_element_import_rolls_back_when_a_later_group_fails(workflow,
     assert failed.status_code == 400
     assert (
         read(workflow, "/v1/software-repositories/frontend-binding/ui-element-groups")["total"] == 0
+    )
+
+
+# ---- automatic API matching ----
+
+
+@pytest.fixture
+def api_match_ready(workflow, monkeypatch, request):
+    from dataclasses import replace
+
+    from testing_agent.core.config import ApiInterfaceMatchSettings
+    from testing_agent.services import api_interface_match_gate
+
+    match_settings = replace(
+        api_interface_match_gate.get_settings(),
+        api_interface_match=ApiInterfaceMatchSettings(enabled=True, generation_enabled=True),
+    )
+    monkeypatch.setattr(api_interface_match_gate, "get_settings", lambda: match_settings)
+    from testing_agent.core.config import get_settings
+    from testing_agent.domain.api_interface import path_key
+    from testing_agent.models.api_interface import ApiInterface
+    from testing_agent.models.requirement_software_repository import RequirementSoftwareRepository
+
+    body, receipt = launch(workflow, "requirement_analysis", "extracting_text")
+    artifact = material_artifact()
+    artifact["materialBlocks"][0]["content"]["text"] = "通过 POST /orders 创建订单"
+    candidate = complete(
+        workflow, "requirement_analysis", "extracting_text", body, receipt, artifact
+    )
+    adopt(workflow, candidate, "requirement_analysis", "extracting_text")
+    run_in_app(workflow, partial(seed_ui_source, workflow=workflow))
+
+    multirepo = getattr(request, "param", None) == "multi"
+
+    async def seed_interfaces(session):
+        session.add(
+            RequirementSoftwareRepository(
+                requirement_id=workflow.rid,
+                software_repository_id="frontend-binding",
+                branch="main",
+                created_by_user_id=workflow.user["userId"],
+            )
+        )
+        session.add(
+            ApiInterface(
+                interface_id="orders-create",
+                software_repository_id="frontend-binding",
+                name="创建订单",
+                method="POST",
+                path="/orders",
+                path_key=path_key("/orders"),
+            )
+        )
+        if multirepo:
+            session.add(
+                SoftwareRepository(
+                    software_repository_id="second-binding",
+                    project_id=workflow.pid,
+                    name="orders alternate",
+                    repository_project_id="frontend",
+                    repository_group_id="group",
+                    repository_instance_key=instance_key("https://git.other.example"),
+                    repository_instance_url="https://git.other.example",
+                    repository_path="team/frontend",
+                    repository_name="frontend",
+                    created_by_user_id=workflow.user["userId"],
+                )
+            )
+            await session.flush()
+            session.add(
+                RequirementSoftwareRepository(
+                    requirement_id=workflow.rid,
+                    software_repository_id="second-binding",
+                    branch="main",
+                    created_by_user_id=workflow.user["userId"],
+                )
+            )
+            session.add(
+                ApiInterface(
+                    interface_id="orders-alt",
+                    software_repository_id="second-binding",
+                    name="另一仓库创建订单",
+                    method="POST",
+                    path="/orders",
+                    path_key=path_key("/orders"),
+                )
+            )
+        await session.commit()
+
+    run_in_app(workflow, seed_interfaces)
+
+    async def multirepo_snapshot(*args, **kwargs):
+        value = await profile_snapshot(*args, **kwargs)
+        value["bindings"].append(
+            {
+                **value["bindings"][0],
+                "bindingId": "second-binding",
+                "softwareRepositoryId": "second-binding",
+                "instanceUrl": "https://git.other.example",
+            }
+        )
+        return value
+
+    profile = run_profile(
+        workflow, monkeypatch, snapshot=multirepo_snapshot if multirepo else profile_snapshot
+    )["items"][0]
+    adopt_profile(workflow, profile)
+
+    async def retire_fixture_workers(session):
+        await session.execute(sa.update(WorkerTask).values(status="success"))
+        await session.commit()
+
+    run_in_app(workflow, retire_fixture_workers)
+    workflow.match_url = f"/v1/requirements/{workflow.rid}/generation/api/interface-match"
+    workflow.worker_headers = {"X-Worker-Token": get_settings().worker_key}
+    workflow.bases["api"] = f"/v1/requirements/{workflow.rid}/generation/api"
+    return workflow
+
+
+def browser_post(workflow, path, *, status=202, **body):
+    response = workflow.api.post(
+        workflow.match_url + path,
+        headers=workflow.headers,
+        json={"requestId": str(uuid4()), "connectionId": "llm", **body},
+    )
+    assert response.status_code == status, response.text
+    return response.json()["data"]
+
+
+def match_worker_claim(workflow, capabilities=(), *, status=200):
+    response = workflow.api.post(
+        "/internal/ai-worker/tasks/claim",
+        headers=workflow.worker_headers,
+        json={"workerId": "match-fixture", "capabilities": list(capabilities)},
+    )
+    assert response.status_code == status, response.text
+    return response.json() if status == 200 else None
+
+
+def worker_event(workflow, claim, path, *, patch=False, expected_status=204, **body):
+    url = f"/internal/ai-worker/tasks/{claim['taskId']}/{path}"
+    call = workflow.api.patch if patch else workflow.api.post
+    response = call(
+        url,
+        headers=workflow.worker_headers,
+        json={
+            "workerId": "match-fixture",
+            "taskId": claim["taskId"],
+            "attemptId": claim["attemptId"],
+            **body,
+        },
+    )
+    assert response.status_code == expected_status, response.text
+    return response
+
+
+def simulated_match(
+    ready,
+    *,
+    interface_id="orders-create",
+    fit="direct",
+    request_id=None,
+    edit=None,
+    start_path="/runs",
+    start_data=None,
+):
+    params = start_data or {}
+    run = browser_post(
+        ready, start_path, **params, **({"requestId": request_id} if request_id else {})
+    )
+    match_worker_claim(ready, status=204)
+    claim = match_worker_claim(ready, ["api_interface_match/1.0"])
+    assert claim["attemptId"] == run["attemptId"]
+    assert claim["currentStage"] == "match"
+    response = ready.api.get(
+        f"/internal/ai-worker/tasks/{claim['taskId']}/snapshot",
+        headers=ready.worker_headers,
+    )
+    assert response.status_code == 200, response.text
+    snapshot = response.json()["run"]["apiMatchInput"]
+    version = next(
+        (row["recordVersion"] for row in snapshot["catalog"] if row["interfaceId"] == interface_id),
+        1,
+    )
+    output = {
+        "schemaVersion": "api_interface_match_result/1.0",
+        "skillRevision": "fixture-v1",
+        "evidence": [{"evidenceId": "ev", "sourceBlockId": "B1", "quote": "POST /orders"}],
+        "scenarios": [
+            {
+                "scenarioId": "order",
+                "title": "订单",
+                "sourceBlockIds": ["B1"],
+                "actions": [
+                    {
+                        "actionId": "create",
+                        "order": 1,
+                        "verb": "创建",
+                        "object": "订单",
+                        "required": True,
+                        "sourceBlockIds": ["B1"],
+                        "references": [
+                            {
+                                "kind": "method_path",
+                                "method": "POST",
+                                "path": "/orders",
+                                "evidenceId": "ev",
+                            }
+                        ],
+                    }
+                ],
+            }
+        ],
+        "actionMatches": [
+            {
+                "actionId": "create",
+                "assessments": [
+                    {
+                        "candidateRef": {"interfaceId": interface_id, "recordVersion": version},
+                        "fit": fit,
+                        "evidenceIds": ["ev"],
+                    }
+                ],
+            }
+        ],
+    }
+    if edit is not None:
+        edit(output)
+    worker_event(ready, claim, "started")
+    for _ in range(2):
+        worker_event(
+            ready,
+            claim,
+            "completed",
+            **{
+                "status": "success",
+                "configJson": {"apiInterfaceMatch": output},
+            },
+        )
+    return read(ready, ready.match_url + f"/runs/{run['runId']}")["run"], snapshot
+
+
+def confirmation_request(run, **overrides):
+    return {
+        "requestId": str(uuid4()),
+        "connectionId": "llm",
+        "candidateId": run["candidateId"],
+        "expectedDraftRevision": run["draftRevision"],
+        "scenarioIds": ["order"],
+        "acknowledgeExcludedScenarioIds": [],
+        **overrides,
+    }
+
+
+@pytest.mark.parametrize("api", ["sqlite", "mysql"], indirect=True)
+def test_match_queue_confirm_replay_and_extract(api_match_ready, monkeypatch):
+    from dataclasses import replace
+
+    from testing_agent.domain.generation_content_hash import generation_content_hash
+    from testing_agent.services import api_interface_match_gate, generation_current_import_source
+
+    ready = api_match_ready
+    configured = ready.api.patch(
+        "/v1/api-interfaces/orders-create",
+        headers=ready.headers,
+        json={
+            "bodyType": "json",
+            "bodySchema": {
+                "type": "object",
+                "required": ["order"],
+                "properties": {
+                    "order": {
+                        "type": "object",
+                        "required": ["customerId", "labels"],
+                        "additionalProperties": False,
+                        "properties": {
+                            "customerId": {"type": "string"},
+                            "labels": {"type": "array", "items": {"type": "string"}},
+                        },
+                    }
+                },
+            },
+        },
+    )
+    assert configured.status_code == 200, configured.text
+    request_id = str(uuid4())
+    run, snapshot = simulated_match(ready, request_id=request_id)
+    assert snapshot["schemaVersion"] == "api_interface_match_input/1.0"
+    assert run["eligibleScenarioIds"] == ["order"]
+    assert run["selections"]["create"]["origin"] == "preselected"
+    replay = browser_post(ready, "/runs", requestId=request_id)
+    assert replay["replayed"] and replay["runId"] == run["runId"]
+    match_worker_claim(ready, ["api_match_context/1.0"], status=204)
+    body = confirmation_request(run)
+    confirmed = browser_post(ready, f"/runs/{run['runId']}/confirm", **body)
+    replayed = browser_post(ready, f"/runs/{run['runId']}/confirm", **body)
+    assert replayed == {**confirmed, "replayed": True}
+    match_worker_claim(ready, status=204)
+    claim = match_worker_claim(ready, ["api_match_context/1.0"])
+    assert claim["attemptId"] == confirmed["extractionAttemptId"]
+    response = ready.api.get(
+        f"/internal/ai-worker/tasks/{claim['taskId']}/snapshot",
+        headers=ready.worker_headers,
+    )
+    assert response.status_code == 200, response.text
+    source = response.json()["run"]
+    context = source["apiMatchContext"]
+    key = source["interfaces"][0]["interfaceKey"]
+    assert context["confirmationId"] == confirmed["confirmationId"]
+    assert context["interfaces"][key]["actionIds"] == ["create"]
+    worker_event(ready, claim, "started")
+    extracted = {
+        key: {
+            "method": "POST",
+            "path": "/orders",
+            "json": {"order": {"customerId": "字符串（必传）", "labels": ["a", "b"]}},
+        }
+    }
+    invalid = {
+        "currentStage": "interface_extract",
+        "stageStatus": "waiting_review",
+        "configJson": {"apiExtraction": {key: {"method": "POST", "path": "/unrelated"}}},
+    }
+    worker_event(ready, claim, "progress", patch=True, expected_status=400, **invalid)
+    worker_event(
+        ready,
+        claim,
+        "progress",
+        patch=True,
+        currentStage="interface_extract",
+        stageStatus="waiting_review",
+        configJson={"apiExtraction": extracted},
+    )
+    listing = read(ready, ready.bases["api"] + "/stages/interface_extract/candidates")
+    adopt(ready, listing["items"][0], "api", "interface_extract")
+
+    # A later manual selection on the shared chain must not change the confirmed source.
+    async def seed_manual(session):
+        from testing_agent.domain.api_interface import path_key
+        from testing_agent.models.api_interface import ApiInterface
+
+        session.add(
+            ApiInterface(
+                interface_id="manual-only",
+                software_repository_id="frontend-binding",
+                name="手工选择",
+                method="GET",
+                path="/manual",
+                path_key=path_key("/manual"),
+            )
+        )
+        await session.commit()
+
+    run_in_app(ready, seed_manual)
+    manual = ready.api.post(
+        f"/v1/requirements/{ready.rid}/design/api/configuration",
+        headers=ready.headers,
+        json={"interfaceIds": ["manual-only"]},
+    )
+    assert manual.status_code == 200, manual.text
+    config = api_interface_match_gate.get_settings()
+    with monkeypatch.context() as gate:
+        gate.setattr(
+            api_interface_match_gate,
+            "get_settings",
+            lambda: replace(
+                config,
+                api_interface_match=replace(config.api_interface_match, generation_enabled=False),
+            ),
+        )
+        rejected = ready.api.post(
+            ready.bases["api"] + "/stages/api_design/candidate-run",
+            headers=ready.headers,
+            json={
+                "connectionId": "llm",
+                "requestId": str(uuid4()),
+                "generationMode": "current",
+            },
+        )
+        assert rejected.status_code == 409, rejected.text
+        assert rejected.json()["data"]["reason"] == "api_interface_match_disabled"
+    _, design = launch(ready, "api", "api_design")
+    design_claim = match_worker_claim(ready, ["api_match_context/1.0"])
+    assert design_claim["attemptId"] == design["attemptId"]
+    worker_event(ready, design_claim, "started")
+    design_value = {
+        "schemaVersion": "api_test_design/1.0",
+        "interfaces": {
+            key: {
+                "method": "POST",
+                "path": "/orders",
+                "cases": [
+                    {
+                        "id": "create-design",
+                        "title": "创建",
+                        "intent": "独立创建订单",
+                        "basis": {},
+                        "patch": {
+                            "json": [
+                                {"op": "replace", "path": "/order/labels/1", "value": "x"},
+                                {"op": "remove", "path": "/order/labels/0"},
+                            ]
+                        },
+                        "expected": {"statusClass": "2xx"},
+                    }
+                ],
+            }
+        },
+    }
+    coverage = {
+        "schemaVersion": "api_match_design_coverage/1.0",
+        "cases": [{"designCaseId": "create-design", "actionIds": ["create"], "constraintIds": []}],
+    }
+    worker_event(
+        ready,
+        design_claim,
+        "progress",
+        patch=True,
+        currentStage="api_design",
+        stageStatus="waiting_review",
+        configJson={
+            "apiDesign": design_value,
+            "apiExtraction": extracted,
+        },
+        resultSummaryJson={"apiMatchDesignCoverage": coverage},
+    )
+    listing = read(ready, ready.bases["api"] + "/stages/api_design/candidates")
+    adopt(ready, listing["items"][0], "api", "api_design")
+    _, generated = launch(ready, "api", "generate")
+    generator_claim = match_worker_claim(ready, ["api_match_context/1.0"])
+    assert generator_claim["attemptId"] == generated["attemptId"]
+    worker_event(ready, generator_claim, "started")
+    yaml_cases = yaml_module.safe_dump(
+        {
+            "cases": [
+                {
+                    "name": "创建",
+                    "description": "独立创建订单",
+                    "orderNo": 1,
+                    "method": "POST",
+                    "urlTemplate": "/orders",
+                    "bodyType": "json",
+                    "bodyJson": {"order": {"customerId": "customer", "labels": ["x"]}},
+                    "assertRules": [
+                        {
+                            "name": "status lower",
+                            "assertSource": "status_code",
+                            "comparator": "gte",
+                            "expectedValue": "200",
+                        },
+                        {
+                            "name": "status upper",
+                            "assertSource": "status_code",
+                            "comparator": "lt",
+                            "expectedValue": "300",
+                        },
+                    ],
+                }
+            ]
+        },
+        allow_unicode=True,
+    )
+    sidecar = {
+        "schemaVersion": "api_match_case_sources/1.0",
+        "cases": [
+            {
+                **coverage["cases"][0],
+                "caseOrderNo": 1,
+                "interfaceKey": key,
+                "interfaceId": "orders-create",
+                "recordVersion": configured.json()["data"]["version"],
+            }
+        ],
+    }
+    missing_status = yaml_module.safe_load(yaml_cases)
+    missing_status["cases"][0].pop("assertRules")
+    worker_event(
+        ready,
+        generator_claim,
+        "completed",
+        expected_status=400,
+        status="success",
+        resultYaml=yaml_module.safe_dump(missing_status),
+        configJson={
+            "apiDesign": design_value,
+            "apiExtraction": extracted,
+        },
+        resultSummaryJson={"apiMatchCaseSources": sidecar},
+    )
+    invalid_request = yaml_module.safe_load(yaml_cases)
+    invalid_order = invalid_request["cases"][0]["bodyJson"]["order"]
+    del invalid_order["customerId"]
+    invalid_order["inventedField"] = True
+    invalid_yaml = yaml_module.safe_dump(invalid_request)
+    worker_event(
+        ready,
+        generator_claim,
+        "completed",
+        expected_status=400,
+        status="success",
+        resultYaml=invalid_yaml,
+        configJson={"apiDesign": design_value, "apiExtraction": extracted},
+        resultSummaryJson={"apiMatchCaseSources": sidecar},
+    )
+    worker_event(
+        ready,
+        generator_claim,
+        "completed",
+        status="success",
+        resultYaml=yaml_cases,
+        configJson={
+            "apiDesign": design_value,
+            "apiExtraction": extracted,
+        },
+        resultSummaryJson={"apiMatchCaseSources": sidecar},
+    )
+    listing = read(ready, ready.bases["api"] + "/stages/generate/candidates")
+    generated_candidate = listing["items"][0]
+    stage_url = ready.bases["api"] + "/stages/generate"
+
+    async def seed_legacy_payload(session, content, *, adopted=False):
+        # Keep all stored hashes consistent to exercise semantic revalidation on read.
+        candidate = await session.get(AiGenerationCandidate, generated_candidate["candidateId"])
+        rows = [candidate]
+        if adopted:
+            rows.append(await session.get(AiGenerationStageContent, candidate.stage_id))
+        content_hash = generation_content_hash(content, "yaml")
+        for row in rows:
+            row.content = content
+            row.content_hash = content_hash
+            context = row.context_json
+            row.context_json = {
+                **context,
+                "apiMatchCaseSources": {
+                    **context["apiMatchCaseSources"],
+                    "contentHash": content_hash,
+                },
+            }
+        await session.commit()
+
+    run_in_app(ready, partial(seed_legacy_payload, content=invalid_yaml))
+    blocked_adoption = ready.api.post(
+        stage_url + "/adoption",
+        headers=ready.headers,
+        json={
+            "action": "adopt",
+            "candidateId": generated_candidate["candidateId"],
+            "expectedCandidateToken": generated_candidate["candidateToken"],
+            "expectedAttemptId": generated_candidate["currentAttemptId"],
+            "expectedCurrentToken": read(ready, stage_url + "/current")["currentToken"],
+            "requestId": str(uuid4()),
+        },
+    )
+    assert blocked_adoption.status_code == 400, blocked_adoption.text
+    assert blocked_adoption.json()["data"]["reason"] == "source_stale"
+    run_in_app(ready, partial(seed_legacy_payload, content=yaml_cases))
+    token = adopt(ready, generated_candidate, "api", "generate")
+    collection = ready.api.post(
+        f"/v1/requirements/{ready.rid}/api-collections",
+        headers=ready.headers,
+        json={"name": "match result"},
+    )
+    assert collection.status_code == 200, collection.text
+    target = collection.json()["data"]["collectionId"]
+    url = ready.bases["api"] + "/stages/generate/current"
+    preview = ready.api.post(
+        url + "/import-preview",
+        headers=ready.headers,
+        json={"expectedCurrentToken": token, "targetId": target},
+    )
+    assert preview.status_code == 200, preview.text
+    result = preview.json()["data"]
+    assert result["apiMatchCaseSources"]["cases"][0]["actionIds"] == ["create"]
+    import_body = {
+        "requestId": str(uuid4()),
+        "expectedCurrentToken": token,
+        "targetId": target,
+        "expectedLineageHash": result["fullLineageHash"],
+        "previewToken": result["previewToken"],
+    }
+    run_in_app(ready, partial(seed_legacy_payload, content=invalid_yaml, adopted=True))
+    with monkeypatch.context() as legacy:
+        # A preview from before the stricter validator can still have a valid signature.
+        legacy.setattr(
+            generation_current_import_source,
+            "validate_saved_api_match_artifact",
+            lambda stage, content, snapshot, context: context,
+        )
+        legacy_preview = ready.api.post(
+            url + "/import-preview",
+            headers=ready.headers,
+            json={"expectedCurrentToken": token, "targetId": target},
+        )
+    assert legacy_preview.status_code == 200, legacy_preview.text
+    legacy_result = legacy_preview.json()["data"]
+    blocked_import = ready.api.post(
+        url + "/import",
+        headers=ready.headers,
+        json={
+            **import_body,
+            "expectedLineageHash": legacy_result["fullLineageHash"],
+            "previewToken": legacy_result["previewToken"],
+        },
+    )
+    assert blocked_import.status_code == 400, blocked_import.text
+    assert blocked_import.json()["data"]["reason"] == "source_stale"
+    run_in_app(ready, partial(seed_legacy_payload, content=yaml_cases, adopted=True))
+    imported = ready.api.post(url + "/import", headers=ready.headers, json=import_body)
+    assert imported.status_code == 200, imported.text
+    case_id = imported.json()["data"]["changedCaseIds"][0]
+
+    async def evidence(session):
+        from testing_agent.models.ai_generate_import import AiGenerateImport
+
+        row = await session.scalar(
+            sa.select(AiGenerateImport).where(AiGenerateImport.target_id == target)
+        )
+        return row.source_snapshot_json
+
+    record = run_in_app(ready, evidence)
+    assert record["apiMatchContext"]["confirmationId"] == confirmed["confirmationId"]
+    assert record["apiMatchCaseSources"][case_id]["designCaseId"] == "create-design"
+    _, manual_attempt = launch(ready, "api", "interface_extract")
+    manual_claim = match_worker_claim(ready)
+    assert manual_claim["attemptId"] == manual_attempt["attemptId"]
+    manual_snapshot = ready.api.get(
+        f"/internal/ai-worker/tasks/{manual_claim['taskId']}/snapshot", headers=ready.worker_headers
+    )
+    assert manual_snapshot.status_code == 200, manual_snapshot.text
+    manual_source = manual_snapshot.json()["run"]
+    assert "apiMatchContext" not in manual_source
+    assert [item["interfaceId"] for item in manual_source["interfaces"]] == ["manual-only"]
+
+
+def test_match_rejects_out_of_catalog_and_semantic_preselection(api_match_ready):
+    ready = api_match_ready
+    failed, _ = simulated_match(ready, interface_id="foreign-interface")
+    assert failed["status"] == "failed" and "candidateId" not in failed
+    run, _ = simulated_match(ready, fit="semantic")
+    assert run["status"] == "awaiting_confirmation"
+    assert run["eligibleScenarioIds"] == []
+    assert (
+        browser_post(
+            ready, f"/runs/{run['runId']}/confirm", status=400, **confirmation_request(run)
+        )["reason"]
+        == "invalid_scenario_scope"
+    )
+
+
+@pytest.mark.parametrize("api", ["sqlite", "mysql"], indirect=True)
+def test_confirm_detects_changed_interface_and_rolls_back_dispatch(api_match_ready, monkeypatch):
+    from testing_agent.models.api_interface import ApiInterface
+    from testing_agent.services import api_interface_match
+
+    ready = api_match_ready
+    run, _ = simulated_match(ready)
+    original = api_interface_match.dispatch_candidate_stage
+
+    async def fail_after_dispatch(*args, **kwargs):
+        await original(*args, **kwargs)
+        raise dynamic_error(ErrBadRequest, "simulated queue failure")
+
+    body = confirmation_request(run)
+    path = f"/runs/{run['runId']}/confirm"
+    with monkeypatch.context() as patch:
+        patch.setattr(api_interface_match, "dispatch_candidate_stage", fail_after_dispatch)
+        assert browser_post(ready, path, status=409, **body)["reason"] == "stage_active"
+    match_worker_claim(ready, ["api_match_context/1.0"], status=204)
+    pending = read(ready, ready.match_url + f"/runs/{run['runId']}")["run"]
+    assert pending["status"] == "awaiting_confirmation"
+
+    async def edit_interface(session):
+        await session.execute(sa.update(ApiInterface).values(version=2))
+        await session.commit()
+
+    run_in_app(ready, edit_interface)
+    assert browser_post(ready, path, status=409, **body)["reason"] == "interface_version_changed"
+    match_worker_claim(ready, ["api_match_context/1.0"], status=204)
+
+
+@pytest.mark.parametrize("api", ["mysql"], indirect=True)
+def test_match_mysql_concurrent_confirmations(api_match_ready):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    ready = api_match_ready
+    run, _ = simulated_match(ready)
+    barrier = Barrier(2)
+    path = ready.match_url + f"/runs/{run['runId']}/confirm"
+    body = confirmation_request(run)
+
+    def submit(payload):
+        barrier.wait(timeout=10)
+        return ready.api.post(path, headers=ready.headers, json=payload)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(submit, body)
+        second = pool.submit(submit, confirmation_request(run))
+        replies = [first.result(timeout=20), second.result(timeout=20)]
+    assert sorted(reply.status_code for reply in replies) == [202, 409], [r.text for r in replies]
+    winner = next(reply.json()["data"] for reply in replies if reply.status_code == 202)
+    claim = match_worker_claim(ready, ["api_match_context/1.0"])
+    assert claim["attemptId"] == winner["extractionAttemptId"]
+    match_worker_claim(ready, ["api_match_context/1.0"], status=204)
+
+
+@pytest.mark.parametrize("api_match_ready", ["multi"], indirect=True)
+def test_match_preview_rechecks_direct_reference_in_current_catalog(api_match_ready):
+    ready = api_match_ready
+    alternate = "/v1/api-interfaces/orders-alt"
+    assert (
+        ready.api.patch(alternate, headers=ready.headers, json={"path": "/others"}).status_code
+        == 200
+    )
+    run, _ = simulated_match(ready)
+    run_path = f"/runs/{run['runId']}"
+    assert run["eligibleScenarioIds"] == ["order"]
+    assert (
+        ready.api.patch(alternate, headers=ready.headers, json={"path": "/orders"}).status_code
+        == 200
+    )
+    preview = read(ready, ready.match_url + run_path)["run"]
+    assert preview["eligibleScenarioIds"] == []
+    assert {"actionId": "create", "reason": "direct_reference_changed"} in preview["invalidations"]
+    rejected = browser_post(ready, run_path + "/confirm", status=409, **confirmation_request(run))
+    assert rejected["reason"] == "direct_reference_changed"
+    match_worker_claim(ready, ["api_match_context/1.0"], status=204)
+
+
+@pytest.mark.parametrize("api", ["mysql"], indirect=True)
+@pytest.mark.parametrize("during_wait", ["confirm", "patch", "rebind", "edit"])
+def test_match_mysql_gitlab_wait_does_not_hold_project_lock(
+    api_match_ready, monkeypatch, during_wait
+):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from testing_agent.services.integration_connection import IntegrationConnectionService
+
+    ready = api_match_ready
+    run, _ = simulated_match(ready)
+    branch_waiting, resume = Event(), Event()
+    instance_url = "https://gitlab.example.com"
+
+    async def resolve(self, user_id, provider, project_id, instance_url, connection_id=""):
+        return SimpleNamespace(connection_id="gitlab", base_url=instance_url, updated_at=None)
+
+    async def branch(self, connection_id, project_id, repository_id, branch, *, user_id):
+        if branch == "feature/pending":
+            branch_waiting.set()
+            assert await asyncio.to_thread(resume.wait, 10)
+        return {"name": branch}
+
+    async def active(self, user_id, provider, connection_id, project_id, *, lock=False):
+        return SimpleNamespace(connection_id="gitlab", base_url=instance_url, updated_at=None)
+
+    async def scope(self, connection_id, project_id, group_id, repository_id, *, user_id):
+        return repository_id
+
+    async def project_info(self, connection_id, project_id, repository_id, *, user_id):
+        if during_wait == "edit":
+            branch_waiting.set()
+            assert await asyncio.to_thread(resume.wait, 10)
+        return {"pathWithNamespace": "team/new"}
+
+    service = IntegrationConnectionService
+    monkeypatch.setattr(service, "resolve_personal_connection", resolve)
+    monkeypatch.setattr(service, "get_gitlab_branch", branch)
+    monkeypatch.setattr(service, "get_active_personal", active)
+    monkeypatch.setattr(service, "ensure_gitlab_repository_scope", scope)
+    monkeypatch.setattr(service, "get_gitlab_project", project_info)
+    association = f"/v1/requirements/{ready.rid}/software-repositories/frontend-binding"
+    confirm = ready.match_url + f"/runs/{run['runId']}/confirm"
+    repository = "/v1/software-repositories/frontend-binding"
+    rebind = {"repository": {"connectionId": "gitlab", "groupId": "team", "repositoryId": "new"}}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        pending = pool.submit(
+            ready.api.patch,
+            repository if during_wait == "edit" else association,
+            headers=ready.headers,
+            json=rebind if during_wait == "edit" else {"branch": "feature/pending"},
+        )
+        try:
+            assert branch_waiting.wait(10)
+            if during_wait == "confirm":
+                concurrent = pool.submit(
+                    ready.api.post, confirm, headers=ready.headers, json=confirmation_request(run)
+                )
+            elif during_wait == "patch":
+                concurrent = pool.submit(
+                    ready.api.patch,
+                    association,
+                    headers=ready.headers,
+                    json={"branch": "feature/winner"},
+                )
+            elif during_wait == "rebind":
+                concurrent = pool.submit(
+                    ready.api.patch, repository, headers=ready.headers, json=rebind
+                )
+            else:
+                concurrent = pool.submit(
+                    ready.api.patch,
+                    repository,
+                    headers=ready.headers,
+                    json={"description": "并发编辑"},
+                )
+            other = concurrent.result(timeout=5)
+        finally:
+            resume.set()
+        response = pending.result(timeout=15)
+    assert other.status_code == (202 if during_wait == "confirm" else 200), other.text
+    assert response.status_code == (200 if during_wait == "confirm" else 409), response.text
+    if during_wait in {"patch", "rebind"}:
+        rejected = browser_post(
+            ready, f"/runs/{run['runId']}/confirm", status=409, **confirmation_request(run)
+        )
+        assert rejected["reason"] == "source_stale"
+        match_worker_claim(ready, ["api_match_context/1.0"], status=204)
+    if during_wait == "edit":
+        latest = read(ready, repository)
+        assert latest["description"] == "并发编辑"
+        assert latest["repository"]["projectId"] == "frontend"
+
+
+@pytest.mark.parametrize("api_match_ready", ["multi"], indirect=True)
+def test_match_conflicting_repositories_and_partial_query_review(api_match_ready, monkeypatch):
+    from sqlalchemy.exc import ProgrammingError
+
+    from testing_agent.repositories import api_interface_match
+
+    ready = api_match_ready
+    run, frozen = simulated_match(ready)
+    assert {item["interfaceId"] for item in frozen["catalog"]} == {"orders-create", "orders-alt"}
+    assert run["selections"] == {}
+    original = api_interface_match.read_repository_page
+
+    async def one_repository_fails(session, repository_id, after, remaining):
+        if repository_id == "second-binding":
+            raise ProgrammingError("mock SQL", (), RuntimeError("simulated partial failure"))
+        return await original(session, repository_id, after, remaining)
+
+    monkeypatch.setattr(api_interface_match, "read_repository_page", one_repository_fails)
+    partial_run, _ = simulated_match(ready)
+    assert partial_run["actionMatches"][0]["matchStatus"] == "search_incomplete"
+    assert {item["status"] for item in partial_run["repositories"]} == {"complete", "failed"}
+    summary = partial_run["catalog"][0]
+    path = ready.match_url + f"/runs/{partial_run['runId']}/selection"
+    selection = {
+        "requestId": str(uuid4()),
+        "expectedDraftRevision": 0,
+        "changes": [
+            {
+                "actionId": "create",
+                "selection": {
+                    **{
+                        name: summary[name]
+                        for name in ("interfaceId", "recordVersion", "definitionDigest")
+                    },
+                    "origin": "candidate",
+                },
+            }
+        ],
+    }
+    first = ready.api.patch(path, headers=ready.headers, json=selection)
+    assert first.status_code == 200, first.text
+    assert first.json()["data"]["eligibleScenarioIds"] == []
+    assert (
+        browser_post(
+            ready,
+            f"/runs/{partial_run['runId']}/confirm",
+            status=400,
+            **confirmation_request(partial_run, expectedDraftRevision=1),
+        )["reason"]
+        == "invalid_scenario_scope"
+    )
+    reviewed = ready.api.patch(
+        path,
+        headers=ready.headers,
+        json={
+            "requestId": str(uuid4()),
+            "expectedDraftRevision": 1,
+            "changes": [],
+            "repositoryReviews": [
+                {
+                    "scenarioId": "order",
+                    "acknowledged": True,
+                    "coverageToken": partial_run["coverageToken"],
+                }
+            ],
+        },
+    )
+    assert reviewed.status_code == 200, reviewed.text
+    assert reviewed.json()["data"]["eligibleScenarioIds"] == ["order"]
+    confirmed = browser_post(
+        ready,
+        f"/runs/{partial_run['runId']}/confirm",
+        **confirmation_request(partial_run, expectedDraftRevision=2),
+    )
+    assert confirmed["status"] == "extract_queued"
+
+
+def test_match_browser_permissions_and_cross_project_selection(api_match_ready):
+    from testing_agent.domain.api_interface import path_key
+    from testing_agent.models.api_interface import ApiInterface
+
+    ready = api_match_ready
+    _, developer = account(ready.api, "match-developer")
+    response = ready.api.post(
+        f"/v1/projects/{ready.pid}/members",
+        headers=ready.headers,
+        json={"name": "match-developer", "role": "developer"},
+    )
+    assert response.status_code == 200, response.text
+    denied = ready.api.get(ready.match_url + "/runs/latest", headers=developer)
+    assert denied.status_code == 403, denied.text
+    pid = project(ready.api, ready.headers, "match other project")
+
+    async def seed(session):
+        session.add(
+            SoftwareRepository(
+                software_repository_id="foreign",
+                project_id=pid,
+                name="foreign",
+                created_by_user_id=ready.user["userId"],
+            )
+        )
+        await session.flush()
+        session.add(
+            ApiInterface(
+                interface_id="foreign",
+                software_repository_id="foreign",
+                name="foreign",
+                method="POST",
+                path="/orders",
+                path_key=path_key("/orders"),
+            )
+        )
+        await session.commit()
+
+    run_in_app(ready, seed)
+    run, frozen = simulated_match(ready)
+    assert [row["interfaceId"] for row in frozen["catalog"]] == ["orders-create"]
+    response = ready.api.patch(
+        ready.match_url + f"/runs/{run['runId']}/selection",
+        headers=ready.headers,
+        json={
+            "requestId": str(uuid4()),
+            "expectedDraftRevision": 0,
+            "changes": [
+                {
+                    "actionId": "create",
+                    "selection": {
+                        "interfaceId": "foreign",
+                        "recordVersion": 1,
+                        "definitionDigest": "fake",
+                        "origin": "manual_supplement",
+                    },
+                }
+            ],
+        },
+    )
+    assert response.status_code == 409, response.text
+    assert "foreign" not in response.text
+
+
+def test_match_retry_extract_and_stop_stale_queue(api_match_ready):
+    from testing_agent.models.api_interface import ApiInterface
+
+    ready = api_match_ready
+    run, _ = simulated_match(ready)
+    confirmed = browser_post(ready, f"/runs/{run['runId']}/confirm", **confirmation_request(run))
+    claim = match_worker_claim(ready, ["api_match_context/1.0"])
+    worker_event(ready, claim, "started")
+    worker_event(
+        ready, claim, "completed", status="failed", errorMessage="isolated generation failure"
+    )
+    path = f"/confirmations/{confirmed['confirmationId']}/retry-extraction"
+    body = {"requestId": str(uuid4()), "failedAttemptId": claim["attemptId"]}
+    retry = browser_post(ready, path, **body)
+    assert retry["extractionAttemptId"] != claim["attemptId"]
+    assert browser_post(ready, path, **body) == {**retry, "replayed": True}
+
+    async def edit_interface(session):
+        await session.execute(sa.update(ApiInterface).values(version=2))
+        await session.commit()
+
+    run_in_app(ready, edit_interface)
+    match_worker_claim(ready, ["api_match_context/1.0"], status=204)
+    latest = read(ready, ready.match_url + "/runs/latest")["run"]
+    assert latest["freshness"] == "needs_review"
+    assert latest["confirmation"]["confirmationId"] == retry["confirmationId"]
+
+
+def test_match_empty_catalog_and_query_failure_are_distinct(api_match_ready, monkeypatch):
+    from sqlalchemy.exc import ProgrammingError
+
+    from testing_agent.models.api_interface import ApiInterface
+    from testing_agent.repositories import api_interface_match
+
+    ready = api_match_ready
+
+    async def empty_catalog(session):
+        await session.execute(sa.delete(ApiInterface))
+        await session.commit()
+
+    run_in_app(ready, empty_catalog)
+    run = browser_post(ready, "/runs")
+    claim = match_worker_claim(ready, ["api_interface_match/1.0"])
+    worker_event(ready, claim, "started")
+    worker_event(
+        ready,
+        claim,
+        "completed",
+        status="success",
+        configJson={
+            "apiInterfaceMatch": {
+                "schemaVersion": "api_interface_match_result/1.0",
+                "skillRevision": "fixture-v1",
+                "evidence": [],
+                "scenarios": [],
+                "actionMatches": [],
+            }
+        },
+    )
+    current = read(ready, ready.match_url + f"/runs/{run['runId']}")["run"]
+    assert current["repositories"][0]["status"] == "empty"
+    assert current["eligibleScenarioIds"] == []
+    rejected = ready.api.post(
+        ready.match_url + f"/runs/{run['runId']}/confirm",
+        headers=ready.headers,
+        json=confirmation_request(current, scenarioIds=[]),
+    )
+    assert rejected.status_code == 400, rejected.text
+
+    async def fail_query(*args):
+        raise ProgrammingError("mock SQL", (), RuntimeError("simulated catalog failure"))
+
+    monkeypatch.setattr(api_interface_match, "read_repository_page", fail_query)
+    failed = browser_post(ready, "/runs")
+    assert failed["status"] == "failed"
+    match_worker_claim(ready, ["api_interface_match/1.0"], status=204)
+    current = read(ready, ready.match_url + f"/runs/{failed['runId']}")["run"]
+    assert current["failureReason"] == "repo_query_failed"
+
+
+@pytest.mark.parametrize("api", ["mysql"], indirect=True)
+def test_match_mysql_confirm_waits_for_definition_update(api_match_ready, monkeypatch):
+    from asyncio import to_thread
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from testing_agent.repositories.api_interface import ApiInterfaceRepository
+    from testing_agent.services.generation_application_scope import GenerationApplicationScope
+
+    ready = api_match_ready
+    run, _ = simulated_match(ready)
+    update_locked, confirm_started = Event(), Event()
+    lock_interface = ApiInterfaceRepository.get_for_update
+    lock_scope = GenerationApplicationScope.lock_scope
+
+    async def at_update(repository, identifier):
+        interface = await lock_interface(repository, identifier)
+        update_locked.set()
+        assert await to_thread(confirm_started.wait, 10)
+        return interface
+
+    async def at_confirmation(scope, *args, **kwargs):
+        confirm_started.set()
+        return await lock_scope(scope, *args, **kwargs)
+
+    monkeypatch.setattr(ApiInterfaceRepository, "get_for_update", at_update)
+    monkeypatch.setattr(GenerationApplicationScope, "lock_scope", at_confirmation)
+    path = ready.match_url + f"/runs/{run['runId']}/confirm"
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        updated = pool.submit(
+            ready.api.patch,
+            "/v1/api-interfaces/orders-create",
+            headers=ready.headers,
+            json={"description": "更新订单接口约定"},
+        )
+        assert update_locked.wait(timeout=10)
+        confirmation = pool.submit(
+            ready.api.post, path, headers=ready.headers, json=confirmation_request(run)
+        )
+        changed = updated.result(timeout=15)
+        result = confirmation.result(timeout=15)
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["data"]["version"] == 2
+    assert result.status_code == 409, result.text
+    assert result.json()["data"]["reason"] == "interface_version_changed"
+    match_worker_claim(ready, ["api_match_context/1.0"], status=204)
+
+
+@pytest.mark.parametrize("api", ["mysql"], indirect=True)
+def test_match_mysql_create_linked_interface_during_confirmation(api_match_ready, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from testing_agent.repositories.api_interface import ApiInterfaceRepository
+    from testing_agent.repositories.software_repository import SoftwareRepositoryRepository
+    from testing_agent.services import api_interface_match_source
+
+    ready = api_match_ready
+    run, _ = simulated_match(ready)
+    ready_to_confirm, create_started, locked_parents = Event(), Event(), Event()
+    original = api_interface_match_source.lock_repository_bindings
+    lock_repository = SoftwareRepositoryRepository.get_for_update
+    lock_requirements = ApiInterfaceRepository.requirements_by_ids
+
+    async def at_confirmation(session, *args, **kwargs):
+        ready_to_confirm.set()
+        assert create_started.wait(timeout=5)
+        return await original(session, *args, **kwargs)
+
+    async def at_create(repository, identifier):
+        assert locked_parents.is_set()
+        return await lock_repository(repository, identifier)
+
+    async def at_requirements(repository, *args, **kwargs):
+        assert kwargs.get("lock")
+        result = await lock_requirements(repository, *args, **kwargs)
+        locked_parents.set()
+        return result
+
+    monkeypatch.setattr(api_interface_match_source, "lock_repository_bindings", at_confirmation)
+    monkeypatch.setattr(SoftwareRepositoryRepository, "get_for_update", at_create)
+    monkeypatch.setattr(ApiInterfaceRepository, "requirements_by_ids", at_requirements)
+
+    def create():
+        assert ready_to_confirm.wait(timeout=5)
+        create_started.set()
+        return ready.api.post(
+            "/v1/software-repositories/frontend-binding/interfaces",
+            headers=ready.headers,
+            json={
+                "name": "关联订单",
+                "method": "GET",
+                "path": "/related",
+                "requirementIds": [ready.rid],
+            },
+        )
+
+    with ThreadPoolExecutor() as pool:
+        confirmed = pool.submit(
+            ready.api.post,
+            ready.match_url + f"/runs/{run['runId']}/confirm",
+            headers=ready.headers,
+            json=confirmation_request(run),
+        )
+        created = pool.submit(create)
+        confirm_response, create_response = confirmed.result(20), created.result(20)
+    assert confirm_response.status_code == 202, confirm_response.text
+    assert create_response.status_code == 200, create_response.text
+    assert create_response.json()["data"]["requirements"][0]["requirementId"] == ready.rid
+
+
+@pytest.mark.parametrize("api", ["sqlite", "mysql"], indirect=True)
+@pytest.mark.parametrize("recovery", ["disabled", "unclaimed"])
+def test_match_gate_phase_and_pending_recovery(api_match_ready, monkeypatch, recovery):
+    from dataclasses import replace
+
+    from testing_agent.core.config import ApiInterfaceMatchSettings
+    from testing_agent.repositories.worker_task import WorkerTaskRepository
+    from testing_agent.services import api_interface_match_gate
+    from testing_agent.services.worker_task import WorkerTaskService
+
+    ready = api_match_ready
+    initial = api_interface_match_gate.get_settings()
+
+    def gate(*, matching=False, generation=False):
+        config = replace(
+            initial, api_interface_match=ApiInterfaceMatchSettings(matching, generation)
+        )
+        monkeypatch.setattr(api_interface_match_gate, "get_settings", lambda: config)
+
+    gate()
+    assert browser_post(ready, "/runs", status=409)["reason"] == "api_interface_match_disabled"
+    gate(matching=True)
+    run, _ = simulated_match(ready)
+    path = f"/runs/{run['runId']}/confirm"
+    assert (
+        browser_post(ready, path, status=409, **confirmation_request(run))["capability"]
+        == "api_match_context/1.0"
+    )
+
+    gate(matching=True, generation=True)
+    confirmed = browser_post(ready, path, **confirmation_request(run))
+    if recovery == "disabled":
+        gate(matching=True)
+    else:
+
+        async def age_pending(session):
+            await session.execute(
+                sa.update(WorkerTask)
+                .where(WorkerTask.run_id == confirmed["extractionAttemptId"])
+                .values(created_at=datetime.now(UTC) - timedelta(minutes=6))
+            )
+            await session.commit()
+
+        run_in_app(ready, age_pending)
+    match_worker_claim(ready, ["api_match_context/1.0"], status=204)
+
+    async def sweep(session):
+        return await WorkerTaskService(WorkerTaskRepository(session)).expire_leases("ai")
+
+    assert run_in_app(ready, sweep) == 1
+    manual = ready.api.post(
+        f"/v1/requirements/{ready.rid}/design/api/configuration",
+        headers=ready.headers,
+        json={"interfaceIds": ["orders-create"]},
+    )
+    assert manual.status_code == 200, manual.text
+    _, extraction = launch(ready, "api", "interface_extract")
+    assert match_worker_claim(ready)["attemptId"] == extraction["attemptId"]
+
+
+@pytest.mark.parametrize("block", ["scenario_gap", "conflict", "precondition", "execution_gap"])
+def test_match_preselection_considers_scoped_evidence(api_match_ready, block):
+    ready = api_match_ready
+
+    def edit(output):
+        action = output["scenarios"][0]["actions"][0]
+        if block == "precondition":
+            action["preconditions"] = [
+                {
+                    "constraintId": "review-order",
+                    "text": "预先确认用户资格",
+                    "basisStatus": "needs_confirmation",
+                    "sourceBlockIds": ["B1"],
+                }
+            ]
+            return
+        gap = {
+            "scenarioId": "order",
+            "code": "cross_request_data" if block == "execution_gap" else "conflicting_evidence",
+            "detail": "示例约束",
+        }
+        if block != "scenario_gap":
+            gap["actionId"] = "create"
+        output["coverageGaps"] = [gap]
+
+    run, _ = simulated_match(ready, edit=edit)
+    if block == "execution_gap":
+        assert run["selections"]["create"]["origin"] == "preselected"
+        browser_post(ready, f"/runs/{run['runId']}/confirm", **confirmation_request(run))
+    else:
+        assert run["actionMatches"][0]["matchStatus"] == "needs_choice"
+        assert run["eligibleScenarioIds"] == []
+
+
+@pytest.mark.parametrize("first_seen", [True, False, None])
+def test_match_refresh_preserves_manual_selection_and_cancellation(api_match_ready, first_seen):
+    ready = api_match_ready
+
+    def no_candidates(output):
+        output["actionMatches"][0]["assessments"] = []
+
+    first, _ = simulated_match(
+        ready,
+        fit="direct" if first_seen is None else "semantic",
+        edit=no_candidates if first_seen is False else None,
+    )
+    summary = first["catalog"][0]
+    choice = (
+        None
+        if first_seen is None
+        else {
+            "interfaceId": summary["interfaceId"],
+            "recordVersion": summary["recordVersion"],
+            "definitionDigest": summary["definitionDigest"],
+            "origin": "candidate" if first_seen else "manual_supplement",
+        }
+    )
+    response = ready.api.patch(
+        ready.match_url + f"/runs/{first['runId']}/selection",
+        headers=ready.headers,
+        json={
+            "requestId": str(uuid4()),
+            "expectedDraftRevision": 0,
+            "changes": [{"actionId": "create", "selection": choice}],
+        },
+    )
+    assert response.status_code == 200, response.text
+    refreshed, _ = simulated_match(
+        ready,
+        fit="direct" if first_seen is None else "semantic",
+        edit=no_candidates if first_seen is True else None,
+        start_path=f"/runs/{first['runId']}/retry",
+        start_data={"reason": "refresh_sources"},
+    )
+    if first_seen is None:
+        assert refreshed["selections"] == {"create": None}
+        assert refreshed["eligibleScenarioIds"] == []
+    else:
+        assert refreshed["selections"]["create"]["origin"] == (
+            "manual_supplement" if first_seen else "candidate"
+        )
+        assert refreshed["eligibleScenarioIds"] == ["order"]
+        browser_post(
+            ready, f"/runs/{refreshed['runId']}/confirm", **confirmation_request(refreshed)
+        )
+
+
+def test_match_preview_uses_cross_scenario_dependency_closure(api_match_ready):
+    ready = api_match_ready
+
+    def two_actions(output):
+        main = output["scenarios"][0]
+        prerequisite = {
+            **main,
+            "scenarioId": "prerequisite",
+            "actions": [{**main["actions"][0], "actionId": "authorize", "verb": "授权"}],
+        }
+        main["dependencies"] = [
+            {
+                "fromActionId": "authorize",
+                "toActionId": "create",
+                "kind": "sequence",
+                "sourceBlockIds": ["B1"],
+            }
+        ]
+        output["scenarios"].append(prerequisite)
+        output["actionMatches"].append(
+            {
+                **output["actionMatches"][0],
+                "actionId": "authorize",
+                "assessments": [],
+            }
+        )
+
+    run, _ = simulated_match(ready, edit=two_actions)
+    assert run["eligibleScenarioIds"] == []
+    summary = run["catalog"][0]
+    response = ready.api.patch(
+        ready.match_url + f"/runs/{run['runId']}/selection",
+        headers=ready.headers,
+        json={
+            "requestId": str(uuid4()),
+            "expectedDraftRevision": 0,
+            "changes": [
+                {
+                    "actionId": "authorize",
+                    "selection": {
+                        "interfaceId": summary["interfaceId"],
+                        "recordVersion": summary["recordVersion"],
+                        "definitionDigest": summary["definitionDigest"],
+                        "origin": "manual_supplement",
+                    },
+                }
+            ],
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["eligibleScenarioIds"] == ["order", "prerequisite"]
+    blocked = browser_post(
+        ready,
+        f"/runs/{run['runId']}/confirm",
+        status=400,
+        **confirmation_request(
+            run, expectedDraftRevision=1, acknowledgeExcludedScenarioIds=["prerequisite"]
+        ),
+    )
+    assert blocked["reason"] == "incomplete_dependency_scope"
+    browser_post(
+        ready,
+        f"/runs/{run['runId']}/confirm",
+        **confirmation_request(run, expectedDraftRevision=1, scenarioIds=["order", "prerequisite"]),
     )

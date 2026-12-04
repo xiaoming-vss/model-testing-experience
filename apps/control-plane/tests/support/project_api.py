@@ -21,15 +21,28 @@ def sqlite_longtext(type_, compiler, **kwargs):
 
 @pytest.fixture
 def api(tmp_path, monkeypatch):
+    yield from project_api_session(tmp_path, monkeypatch)
+
+
+def project_api_session(tmp_path, monkeypatch, *, database=None):
     # Hashing at the default bcrypt cost dominates account setup, and no API test depends on it.
     gensalt = bcrypt.gensalt
     monkeypatch.setattr(bcrypt, "gensalt", lambda **options: gensalt(rounds=4, **options))
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'api.db'}")
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    if database is not None:
+        from sqlalchemy.pool import NullPool
+
+        from support.mysql_initialization import async_sessions, clear_schema
+
+        clear_schema(database)
+        engine, sessions = async_sessions(database, poolclass=NullPool)
+    else:
+        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'api.db'}")
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
 
     async def initialize():
         async with engine.begin() as connection:
-            await connection.run_sync(Base.metadata.create_all)
+            if database is None:
+                await connection.run_sync(Base.metadata.create_all)
             from testing_agent.models.auth_runtime import AuthRuntime
 
             await connection.execute(

@@ -265,21 +265,21 @@ class ApiInterfaceRepository(BaseRepository):
             interface.requirements = by_interface.get(interface.interface_id, [])
 
     async def requirements_by_ids(
-        self, project_id: str, requirement_ids: list[str]
+        self, project_id: str, requirement_ids: list[str], *, lock: bool = False
     ) -> list[tuple[Requirement, Sprint]]:
         if not requirement_ids:
             return []
-        rows = (
-            await self.session.execute(
-                select(Requirement, Sprint)
-                .join(Sprint, Sprint.sprint_id == Requirement.sprint_id)
-                .where(
-                    Requirement.requirement_id.in_(requirement_ids),
-                    Sprint.project_id == project_id,
-                )
-                .order_by(Requirement.name.asc(), Requirement.id.asc())
-            )
-        ).all()
+        statement = (
+            select(Requirement, Sprint)
+            .join(Sprint, Sprint.sprint_id == Requirement.sprint_id)
+            .where(Requirement.requirement_id.in_(requirement_ids), Sprint.project_id == project_id)
+        )
+        if lock:
+            statement = statement.order_by(Sprint.id, Requirement.id)
+            statement = statement.with_for_update().execution_options(populate_existing=True)
+        else:
+            statement = statement.order_by(Requirement.name, Requirement.id)
+        rows = (await self.session.execute(statement)).all()
         return [(requirement, sprint) for requirement, sprint in rows]
 
     async def replace_requirements(

@@ -36,7 +36,12 @@ class RequirementGenerationChain(Base):
         comment="所属需求业务标识",
     )
     kind: Mapped[str] = mapped_column(
-        String(40), nullable=False, comment=("需求生成链类型：requirement_analysis/function/api/ui")
+        String(40),
+        nullable=False,
+        comment=(
+            "需求生成链类型：requirement_analysis/function/api/ui；"
+            "需求级辅助链：repository_profile/api_interface_match"
+        ),
     )
     task_id: Mapped[str] = mapped_column(
         ForeignKey("ai_generate_tasks.task_id", ondelete="RESTRICT"),

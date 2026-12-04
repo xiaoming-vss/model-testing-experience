@@ -42,6 +42,7 @@ class CurrentImportPreview:
     preview_expires_at: int
     requires_confirmation: bool
     conflicts: list[dict[str, Any]]
+    api_match_case_sources: dict[str, Any] | None = None
 
 
 class _ConfirmationRequired(Exception):
@@ -191,6 +192,10 @@ class CurrentImportCoordinator:
             preview_expires_at=preview.expires_at,
             requires_confirmation=bool(conflicts),
             conflicts=conflicts,
+            api_match_case_sources=(preview.source.context or {}).get("apiMatchCaseSources")
+            if (preview.source.source_snapshot.get("source") or {}).get("apiMatchContext")
+            is not None
+            else None,
         )
 
     async def execute(

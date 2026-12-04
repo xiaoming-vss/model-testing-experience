@@ -199,6 +199,13 @@ class CandidateQueries:
                 "created_by": candidate.created_by,
                 "created_at": candidate.created_at,
                 "is_current": candidate.candidate_id == current_id,
+                "api_match_context": (
+                    (candidate.source_snapshot_json or {}).get("source") or {}
+                ).get("apiMatchContext"),
+                "api_match_case_sources": (candidate.context_json or {}).get("apiMatchCaseSources"),
+                "api_match_design_coverage": (candidate.context_json or {}).get(
+                    "apiMatchDesignCoverage"
+                ),
                 "content": candidate.content,
                 "format": candidate.format,
                 "source_inputs": _ui_source(kind, candidate.source_snapshot_json),

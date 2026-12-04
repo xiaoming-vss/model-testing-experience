@@ -12,11 +12,11 @@ from testing_agent.domain.generation_source_closure import RootKey, SourceClosur
 from testing_agent.models.generation_candidates import AiGenerationCandidate
 from testing_agent.repositories.generation_candidate_storage import candidate_stage_scope
 from testing_agent.repositories.generation_root_inputs import (
-    lock_api_interface_root,
     lock_ui_repository_cases_root,
 )
 from testing_agent.schemas.generation_candidates import CandidateAdoptRequest
 from testing_agent.schemas.requirement_design import DesignKind
+from testing_agent.services.api_interface_match_source import lock_api_source_root
 from testing_agent.services.generation_document_preparation import (
     PreparedRequirementDocument,
     lock_prepared_requirement_root,
@@ -49,9 +49,7 @@ async def lock_adoption_roots(
             if prepared_document is None or prepared_document.requirement_id != requirement_id:
                 raise SourceClosureError("source_unknown")
             root = await lock_prepared_requirement_root(session, prepared=prepared_document)
-        elif kind == "api":
-            root = await lock_api_interface_root(session, task=task)
-        elif kind == "ui":
+        elif kind in {"api", "ui"}:
             row = (
                 await session.execute(
                     select(
@@ -73,8 +71,12 @@ async def lock_adoption_roots(
             source = snapshot.get("source") if isinstance(snapshot, dict) else None
             if not isinstance(source, dict):
                 raise SourceClosureError("source_unknown")
-            root = await lock_ui_repository_cases_root(
-                session, task=task, frozen_source=deepcopy(source)
+            root = (
+                await lock_api_source_root(session, task=task, frozen_source=source)
+                if kind == "api"
+                else await lock_ui_repository_cases_root(
+                    session, task=task, frozen_source=deepcopy(source)
+                )
             )
         else:
             raise SourceClosureError("source_unknown")

@@ -260,9 +260,8 @@ class ApiInterfaceImportService:
         software_repository = await self.software_repositories.get(software_repository_id)
         if software_repository is None:
             raise ErrSoftwareRepositoryNotFound()
-        await require_project_id(
-            self.interfaces.session, user_id, software_repository.project_id, action="write"
-        )
+        project_id = software_repository.project_id
+        await require_project_id(self.interfaces.session, user_id, project_id, action="write")
         # End the pre-check snapshot before parsing the upload. The write transaction below
         # must observe membership and interface rows committed while parsing.
         await self.interfaces.rollback()
@@ -270,14 +269,14 @@ class ApiInterfaceImportService:
         if not source_digest or digest != source_digest:
             raise ErrApiInterfaceImportSourceChanged()
 
+        project = await require_project_id(
+            self.interfaces.session, user_id, project_id, action="write", lock=True
+        )
         software_repository = await self.software_repositories.get_for_update(
             software_repository_id
         )
-        if software_repository is None:
+        if software_repository is None or software_repository.project_id != project_id:
             raise ErrSoftwareRepositoryNotFound()
-        project = await require_project_id(
-            self.interfaces.session, user_id, software_repository.project_id, action="write"
-        )
         role = await project_role(self.interfaces.session, user_id, project)
         base_path_changed = bool(
             parsed.base_path and parsed.base_path != software_repository.base_path
