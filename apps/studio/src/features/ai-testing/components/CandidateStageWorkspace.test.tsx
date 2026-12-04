@@ -847,3 +847,24 @@ it('offers element-library import for adopted UI surface content', async () => {
     dryRun: true,
   })
 })
+
+it('shows cross-request coverage gaps for the adopted matched API result', async () => {
+  const apiStage: GenerationChainStage = { ...stage, stage: 'generate', label: 'API 用例生成' }
+  setup({ stage: apiStage.stage, candidateId: 'adopted-api', content: 'cases: []\n', format: 'yaml' }, apiStage, 'api')
+  vi.mocked(generationCandidatesApi.detail).mockResolvedValue({
+    ...candidate, candidateId: 'adopted-api', isCurrent: true, content: 'cases: []\n', format: 'yaml',
+    apiMatchContext: {
+      confirmationId: 'cf-1', scenarioIds: ['sc-1'], excludedScenarioIds: ['sc-2'],
+      evidence: [], scenarios: [{ scenarioId: 'sc-1', title: '下单后取消', actions: [], dependencies: [], unresolved: [] }],
+      coverageGaps: [{ code: 'cross_request_data', scenarioId: 'sc-1', detail: '创建接口返回的订单 ID 需要传给取消接口。' }],
+    },
+    apiMatchCaseSources: { cases: [{ caseOrderNo: 1, name: '取消订单', interfaceId: 'if-1', recordVersion: 3, actionIds: ['a1'] }],
+      coverageGaps: [{ code: 'action_not_covered', interfaceKey: 'if_1', actionId: 'a2' }] },
+  })
+  const source = await screen.findByRole('region', { name: '接口匹配来源' })
+  expect(source).toHaveTextContent('已确认场景 · 下单后取消')
+  expect(source).toHaveTextContent('本次排除 1 个场景')
+  expect(source).toHaveTextContent('创建接口返回的订单 ID 需要传给取消接口。')
+  expect(source).toHaveTextContent('设计覆盖缺口（1）')
+  expect(generationCandidatesApi.detail).toHaveBeenCalledWith('req', 'api', 'generate', 'adopted-api')
+})

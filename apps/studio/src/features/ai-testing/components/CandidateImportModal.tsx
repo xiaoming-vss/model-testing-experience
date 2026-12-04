@@ -1,4 +1,5 @@
 import { Alert, Button, Modal, Select } from 'antd'
+import { ApiMatchOutputCoverage } from './ApiMatchArtifactSource'
 import type { CandidateChainKind, CurrentImportPreview } from '../api/generationCandidates.contract'
 
 const ROW_WRAP = 'flex flex-wrap items-center gap-2'
@@ -97,6 +98,7 @@ export function CandidateImportModal({
       </section>
 
       {preview ? <section className={STACK} aria-label="导入预览">
+        {preview.apiMatchCaseSources ? <ApiMatchOutputCoverage gaps={preview.apiMatchCaseSources.coverageGaps} /> : null}
         <Alert
           showIcon
           type={preview.requiresConfirmation ? 'warning' : 'info'}

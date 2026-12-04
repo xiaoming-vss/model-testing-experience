@@ -16,15 +16,12 @@
     "src/features/admin/pages/AccountManagementPage.tsx": {
       "maxLinesPerFunction": 248
     },
-    "src/features/ai-testing/components/ApiGenerationSourcePanel.tsx": {
-      "maxLinesPerFunction": 169
-    },
     "src/features/ai-testing/components/ApiInterfaceSelector.tsx": {
       "maxLinesPerFunction": 301
     },
     "src/features/ai-testing/components/CandidateStageWorkspace.tsx": {
-      "maxLinesPerFunction": 608,
-      "maxLines": 681
+      "maxLinesPerFunction": 602,
+      "maxLines": 671
     },
     "src/features/ai-testing/components/GeneratedCasesReviewView.tsx": {
       "maxLinesPerFunction": 228
@@ -33,7 +30,7 @@
       "maxLinesPerFunction": 167
     },
     "src/features/ai-testing/components/RequirementGenerationPanorama.tsx": {
-      "maxLinesPerFunction": 277
+      "maxLinesPerFunction": 276
     },
     "src/features/ai-testing/components/RequirementMaterialReader.tsx": {
       "maxLinesPerFunction": 355,

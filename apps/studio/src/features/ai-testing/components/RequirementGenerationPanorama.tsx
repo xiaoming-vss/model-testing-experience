@@ -25,6 +25,10 @@ import { animateInspectorContents, animateReadingExit, setReadingOrigin } from '
 import { generationFailureMeta } from '../utils/generationStageDisplay'
 import { getRunPipelineModel } from '../utils/runPipeline'
 
+function uiSourceState(query: ReturnType<typeof useUiGenerationSourceOptions>) {
+  return { loading: query.isLoading, data: query.data, error: query.error, reload: () => { void query.refetch() } }
+}
+
 const laneOrder: GenerationChainKind[] = ['requirement_analysis', 'function', 'api', 'ui']
 /** 侧栏可交给页面级容器渲染，避免被画布大容器包裹；未提供 host 时保持内嵌。 */
 function InspectorPortal({ host, children }: { host?: HTMLElement | null; children: ReactNode }) {
@@ -55,6 +59,7 @@ export function RequirementGenerationPanorama({ requirementId, requirementName, 
   const [inspectorContainer, setInspectorContainer] = useState<HTMLDivElement | null>(null)
   const [documentOpen, setDocumentOpen] = useState(false)
   const [modalOpen, setModalOpen] = useState(false)
+  const [extractionAttempt, setExtractionAttempt] = useState<string>()
   const [relationsOpen, setRelationsOpen] = useState(false)
   const [profileReadingOpen, setProfileReadingOpen] = useState(false)
   const [special, setSpecial] = useState<SpecialKind | null>(null)
@@ -72,12 +77,7 @@ export function RequirementGenerationPanorama({ requirementId, requirementName, 
   )
   const uiSourceOptionsEnabled = Boolean(requirementId && projectId) && (sourceSelected === 'ui' || selected?.kind === 'ui')
   const uiSourceOptions = useUiGenerationSourceOptions(requirementId, uiSourceOptionsEnabled)
-  const uiSourceOptionsState = {
-    data: uiSourceOptions.data,
-    loading: uiSourceOptions.isLoading,
-    error: uiSourceOptions.error,
-    reload: () => { void uiSourceOptions.refetch() },
-  }
+  const uiSourceOptionsState = uiSourceState(uiSourceOptions)
   useLayoutEffect(() => {
     const isReading = modalOpen || relationsOpen || documentOpen || profileReadingOpen
     if (isReading) setReadingOrigin(stageRef.current, originRef.current)
@@ -124,10 +124,11 @@ export function RequirementGenerationPanorama({ requirementId, requirementName, 
     if (special || selected?.kind !== kind || selected.stage !== entry.stage) openStage(kind, entry.stage)
     return true
   }
-  const openStageContent = (kind: GenerationChainKind, entry: GenerationChainStage, origin?: HTMLElement) => {
+  const openStageContent = (kind: GenerationChainKind, entry: GenerationChainStage, origin?: HTMLElement, attemptId?: string) => {
     originRef.current = origin
     setReadingOrigin(stageRef.current, origin)
     if (!selectStage(kind, entry)) return
+    setExtractionAttempt(attemptId)
     setModalOpen(true)
   }
   const closeReading = (finish: () => void) => {
@@ -252,7 +253,7 @@ export function RequirementGenerationPanorama({ requirementId, requirementName, 
       onOpenStage={openStageContent} onOpenSpecial={openSpecial} onOpenTab={tab => { if (guardChanges()) onOpenTab(tab) }} /></div>      <GenerationArtifactFrame hideHeader open={documentOpen} title="需求文档" onCancel={() => closeReading(() => setDocumentOpen(false))}
         className="generation-chain-document">{documentPreview}</GenerationArtifactFrame>
       <GenerationChainModal inspectorContainer={inspectorContainer} inspectorActionContainer={inspectorActionContainer} workspace={workspace} requirementId={requirementId} requirementName={requirementName} projectId={projectId} open={modalOpen}
-        uiSourceOptions={uiSourceOptionsState} onOpenProfile={openProfileGuide}
+        uiSourceOptions={uiSourceOptionsState} onOpenProfile={openProfileGuide} initialAttemptId={extractionAttempt}
         chooseGitlab={profileWorkspace.personalGitlab.choose} gitlabDialog={profileWorkspace.personalGitlab.dialog}
         onClose={closeStageReading} onOpenLegacy={onOpenTab} />
       <GenerationArtifactFrame hideHeader open={profileReadingOpen} title="仓库画像" onCancel={closeProfileReading}
@@ -294,9 +295,11 @@ export function RequirementGenerationPanorama({ requirementId, requirementName, 
               }
             })() }}
             onOpenProfile={openProfileGuide} /> : null}
-          {sourceSelected === 'api' ? <ApiGenerationSourcePanel key={sourceChain?.taskId ?? 'new-api-source'} requirementId={requirementId} projectId={projectId} taskId={sourceChain?.taskId} canWrite={canWrite}
+          {sourceSelected === 'api' ? <ApiGenerationSourcePanel key={requirementId} requirementId={requirementId} projectId={projectId} taskId={sourceChain?.taskId} canWrite={canWrite}
             busy={Boolean(sourceChain?.busy || sourceChain?.stages.some(item => item.state === 'running'))}
-            profileCandidate={profileLatestCandidate} profileLoading={profileWorkspace.candidateViewsLoading} onOpenProfile={openProfileGuide} onSaved={refresh} /> : null}
+            profileCandidate={profileLatestCandidate} profileLoading={profileWorkspace.candidateViewsLoading} onOpenProfile={openProfileGuide} onSaved={refresh}
+            extractionStage={sourceChain?.stages.find(item => item.stage === 'interface_extract')} onOpenStage={openStageContent}
+            materialStage={chains.find(item => item.kind === 'requirement_analysis')?.stages.find(item => item.stage === 'extracting_text')} /> : null}
           {activeChain?.kind === 'api' && activeStage?.blockedReason ? <section className="gc-inspector-section">
             <Alert showIcon type="info" title={activeStage.blockedReason} />
           </section> : null}

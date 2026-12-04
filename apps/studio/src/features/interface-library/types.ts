@@ -115,6 +115,8 @@ export type ApiInterface = Omit<ApiInterfaceListItem, 'sourceType'> & {
   security: unknown
   securitySchemes: unknown
   version: number
+  definitionDigest?: string
+  fullPath?: string
   source: ApiInterfaceSource
   createdAt?: string
 }

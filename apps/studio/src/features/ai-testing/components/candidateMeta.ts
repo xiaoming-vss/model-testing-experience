@@ -14,3 +14,9 @@ export function selectedMetaText({ selectedIsCurrent, currentCandidateId, summar
   }
   return candidate ? `${formatCompactTime(candidate.createdAt)} · 未采用` : '读取候选…'
 }
+
+export function candidateModeLabel(candidate: CandidateSummary) {
+  if (candidate.generationMode === 'trial') return '试生成'
+  if (candidate.derivedFromCandidateId) return '编辑派生'
+  return '生成'
+}

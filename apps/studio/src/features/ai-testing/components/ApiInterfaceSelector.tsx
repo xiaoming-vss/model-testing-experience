@@ -16,6 +16,7 @@ type Props = {
   value?: string[]
   onChange?: (interfaceIds: string[]) => void
   disabled?: boolean
+  single?: boolean
   /** 仓库画像建议的后端仓库；只作为默认筛选范围，不限制其他软件仓库。 */
   suggestedRepositories?: ApiSuggestedRepository[]
 }
@@ -49,7 +50,7 @@ export function ApiInterfaceSelector({
   requirementId,
   value = [],
   onChange = () => {},
-  disabled = false,
+  disabled = false, single = false,
   suggestedRepositories = [],
 }: Props) {
   const [keyword, setKeyword] = useState('')
@@ -109,7 +110,7 @@ export function ApiInterfaceSelector({
     effectiveScope === 'project' ||
     (effectiveScope === 'requirement' &&
       (requirementId
-        ? requirementScopeReady && scopedRepositoryIds.length === 0
+        ? !single && requirementScopeReady && scopedRepositoryIds.length === 0
         : true))
 
   const repositoryQueries = useQueries({
@@ -275,7 +276,7 @@ export function ApiInterfaceSelector({
       ) : null}
       {requirementId && effectiveScope === 'requirement' && requirementScopeReady && !scopedRepositoryIds.length ? (
         <span className="api-interface-selector-empty text-xs text-[var(--app-surface-text-muted)]">
-          该需求尚未关联软件仓库，已展示项目全部接口。
+          {single ? '该需求尚未关联软件仓库，可切换到项目全部接口。' : '该需求尚未关联软件仓库，已展示项目全部接口。'}
         </span>
       ) : null}
       {repositoryOptions.length ? (
@@ -304,7 +305,7 @@ export function ApiInterfaceSelector({
               onChange={value => setTagFilter(value || undefined)}
             />
           ) : null}
-          <Button
+          {!single ? <Button
             size="small"
             disabled={
               disabled ||
@@ -314,7 +315,7 @@ export function ApiInterfaceSelector({
             onClick={selectVisibleInterfaces}
           >
             全选筛选结果
-          </Button>
+          </Button> : null}
         </div>
       ) : null}
       {bindingsQuery.isError ? (
@@ -328,18 +329,18 @@ export function ApiInterfaceSelector({
         <Alert showIcon type="error" title={getErrorMessage(error)} />
       ) : null}
       <Select
-        mode="multiple"
+        mode={single ? undefined : 'multiple'}
         allowClear
         showSearch
         filterOption={false}
         aria-label="选择接口"
-        placeholder="搜索并选择接口，可多选"
+        placeholder={single ? '搜索并选择一个接口' : '搜索并选择接口，可多选'}
         disabled={disabled}
         loading={loading || bindingsLoading}
-        value={value}
+        value={single ? value[0] : value}
         options={options}
         onSearch={setKeyword}
-        onChange={nextValue => onChange(nextValue)}
+        onChange={nextValue => onChange(Array.isArray(nextValue) ? nextValue : nextValue ? [nextValue] : [])}
         optionFilterProp="label"
       />
       {!loading && !bindingsLoading && !visibleInterfaces.length ? (
