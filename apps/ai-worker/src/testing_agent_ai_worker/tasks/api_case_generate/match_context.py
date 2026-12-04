@@ -11,7 +11,9 @@ from testing_agent_ai_worker.tasks.api_case_generate.design_contract import (
     validate_design_object,
 )
 from testing_agent_ai_worker.tasks.api_case_generate.generation_contract import flatten_design
-from testing_agent_ai_worker.tasks.api_case_generate.matched_request import (
+from testing_agent_ai_worker.tasks.api_case_generate.request_schema import (
+    PARAMETER_SECTIONS,
+    request_schemas,
     validate_extracted_structure,
 )
 from testing_agent_ai_worker.tasks.api_interface_match.contracts import CONTEXT_VERSION
@@ -21,6 +23,7 @@ COVERAGE_VERSION = "api_match_design_coverage/1.0"
 SOURCES_VERSION = "api_match_case_sources/1.0"
 COVERAGE_FIELD = "apiMatchDesignCoverage"
 CONTEXT_FIELD = "apiMatchContext"
+DEFINITIONS_FIELD = "apiMatchDefinitions"
 
 DESIGN_INSTRUCTION = (
     "逐个按已确认的动作、前置和响应证据设计可执行的单请求用例。"
@@ -29,6 +32,9 @@ DESIGN_INSTRUCTION = (
     "cases 为数组，每条与设计用例一一对应，有 designCaseId、actionIds 和 constraintIds。"
     "actionIds 至少一项，只能引用该接口绑定的动作。constraintIds 返回空数组。"
     "当前协议无法把约束 ID 绑定到可核查的设计依据，程序保留约束缺口。"
+    "按本批 apiMatchRequestRequirements 区分必填和可选字段，提取描述中的必传字样不决定必填性。"
+    "正向保留冻结必填字段。最小正向只移除可选字段。4xx 必填缺失用例用 remove 明确删除对应字段。"
+    "路径参数始终存在，使用非法值测试路径参数。"
     "匹配来源的 data 字符串为不可拆分的 raw 正文。设计按接口实际参数覆盖，正文不参与字段补丁。"
     "每条用例独立，跨请求依赖、状态准备和顺序只作为覆盖缺口。"
 )
@@ -79,19 +85,11 @@ def validate_matched_extraction(extraction: dict, definitions: list[dict]) -> No
         endpoint = extraction[definition["interfaceKey"]]
         if endpoint["method"] != definition["method"] or endpoint["path"] != definition["fullPath"]:
             raise ValueError("提取方法和完整路径必须与冻结定义一致")
-        for section, field in (
-            ("headers", "headers"),
-            ("path_params", "pathParams"),
-            ("query", "query"),
-        ):
-            normalize = str.lower if section == "headers" else str
-            required = {
-                normalize(param["name"])
-                for param in definition[field]
-                if param.get("required") or section == "path_params"
-            }
-            if not required <= {normalize(key) for key in endpoint.get(section, {})}:
-                raise ValueError("提取结果遗漏冻结的必要请求字段")
+        schemas = request_schemas(definition)
+        for section in PARAMETER_SECTIONS:
+            validate_extracted_structure(
+                endpoint.get(section, {}), schemas[section], headers=section == "headers"
+            )
         body_type = definition["bodyType"]
         body_section = "json" if body_type == "json" else "data"
         if (
@@ -108,7 +106,7 @@ def validate_matched_extraction(extraction: dict, definitions: list[dict]) -> No
         ):
             raise ValueError("提取请求体类型必须与冻结定义一致")
         for schema, section in (
-            (definition["bodySchema"], body_section),
+            (schemas.get(body_section, definition["bodySchema"]), body_section),
             (definition["responseSchema"], "response"),
         ):
             if schema is None:
@@ -230,11 +228,13 @@ def validate_design_coverage(
     return {"schemaVersion": COVERAGE_VERSION, "cases": normalized, "coverageGaps": gaps}
 
 
-def parse_matched_design(raw: str, extraction: dict, context: dict) -> tuple[dict, dict]:
+def parse_matched_design(
+    raw: str, extraction: dict, context: dict, definitions: dict
+) -> tuple[dict, dict]:
     value = parse_json(raw)
     if not isinstance(value, dict) or set(value) != {"apiDesign", COVERAGE_FIELD}:
         raise ValueError("确认来源设计必须同时返回设计和覆盖记录")
-    design = validate_design_object(value["apiDesign"], extraction, matched=True)
+    design = validate_design_object(value["apiDesign"], extraction, definitions=definitions)
     return design, validate_design_coverage(value[COVERAGE_FIELD], design, context)
 
 

@@ -23,7 +23,7 @@ from testing_agent_ai_worker.tasks.api_case_generate.match_context import (
     COVERAGE_FIELD,
     context_for_interfaces,
 )
-from testing_agent_ai_worker.tasks.api_case_generate.matched_request import request_structure
+from testing_agent_ai_worker.tasks.api_case_generate.request_schema import request_requirements
 from testing_agent_ai_worker.tasks.output_repair import generate_validated, parse_yaml
 
 GENERATION_BATCH_SIZE = 10
@@ -127,15 +127,7 @@ async def generate_cases_batches(
             ]
             batch_definitions = {name: definitions[name] for name in names}
             payload["apiMatchRequestRequirements"] = {
-                name: {
-                    "bodyType": item["bodyType"],
-                    "bodySchema": request_structure(item.get("bodySchema")),
-                    **{
-                        section: [p["name"] for p in item[section] if p.get("required")]
-                        for section in ("headers", "query")
-                    },
-                }
-                for name, item in batch_definitions.items()
+                name: request_requirements(item) for name, item in batch_definitions.items()
             }
         if revision_instruction:
             payload["currentYaml"] = dump_case_dicts(

@@ -3,58 +3,15 @@
 from dataclasses import dataclass, field
 from typing import Any
 
-from testing_agent_ai_worker.tasks.api_case_generate.contracts import REQUIRED_MARKER, ApiCase
+from testing_agent_ai_worker.tasks.api_case_generate.contracts import ApiCase
 from testing_agent_ai_worker.tasks.api_case_generate.design_contract import pointer_tokens
-
-
-def _schema(value: Any) -> dict:
-    return value if isinstance(value, dict) else {}
-
-
-def _required(schema: dict) -> set[str]:
-    fields = schema.get("required")
-    return {key for key in fields if isinstance(key, str)} if isinstance(fields, list) else set()
-
-
-def _property(schema: dict, key: str) -> Any:
-    return _schema(schema.get("properties")).get(key, schema.get("additionalProperties"))
-
-
-def request_structure(definition: Any) -> Any:
-    """Project the request schema fields used by structural validation into the prompt."""
-    if not isinstance(definition, dict):
-        return definition if isinstance(definition, bool) else None
-    shape = {key: definition[key] for key in ("type", "required") if key in definition}
-    if isinstance(definition.get("properties"), dict):
-        shape["properties"] = {
-            key: request_structure(value) for key, value in definition["properties"].items()
-        }
-    for key in ("items", "additionalProperties"):
-        if key in definition:
-            shape[key] = request_structure(definition[key])
-    return shape
-
-
-def validate_extracted_structure(value: Any, definition: Any) -> None:
-    """Check schema containers and required descendants without treating descriptors as values."""
-    schema = _schema(definition)
-    if schema.get("type") == "object" or "properties" in schema or _required(schema):
-        if not isinstance(value, dict) or not _required(schema) <= value.keys():
-            raise ValueError("提取结果遗漏冻结的请求体或响应字段")
-    if schema.get("type") == "array" or "items" in schema:
-        if not isinstance(value, list):
-            raise ValueError("提取结果的冻结数组结构不完整")
-    if isinstance(value, dict):
-        if (
-            schema.get("additionalProperties") is False
-            and not value.keys() <= _schema(schema.get("properties")).keys()
-        ):
-            raise ValueError("提取结果包含冻结定义之外的字段")
-        for key, item in value.items():
-            validate_extracted_structure(item, _property(schema, key))
-    elif isinstance(value, list):
-        for item in value:
-            validate_extracted_structure(item, schema.get("items"))
+from testing_agent_ai_worker.tasks.api_case_generate.request_schema import (
+    object_schema,
+    property_schema,
+    request_schemas,
+    required_keys,
+    validate_extracted_structure,
+)
 
 
 @dataclass
@@ -62,35 +19,14 @@ class _RequestNode:
     value: Any
     literal: bool = False
     touched: bool = False
-    required: set[str] = field(default_factory=set)
     removed: set[str] = field(default_factory=set)
 
     @classmethod
-    def from_value(
-        cls, value: Any, *, literal: bool = False, previous: "_RequestNode | None" = None
-    ) -> "_RequestNode":
+    def from_value(cls, value: Any, *, literal: bool = False) -> "_RequestNode":
         if isinstance(value, dict):
-            object_replacement = previous is not None and isinstance(previous.value, dict)
-            prior = previous.value if object_replacement else {}
-            required = (
-                previous.required.copy()
-                if object_replacement
-                else {
-                    key
-                    for key, item in value.items()
-                    if not literal and isinstance(item, str) and REQUIRED_MARKER.search(item)
-                }
-            )
-            return cls(
-                {
-                    key: cls.from_value(item, literal=literal, previous=prior.get(key))
-                    for key, item in value.items()
-                },
-                literal=literal,
-                required=required,
-            )
-        if isinstance(value, list):
-            return cls([cls.from_value(item, literal=literal) for item in value], literal=literal)
+            value = {key: cls.from_value(item, literal=literal) for key, item in value.items()}
+        elif isinstance(value, list):
+            value = [cls.from_value(item, literal=literal) for item in value]
         return cls(value, literal=literal)
 
 
@@ -134,9 +70,7 @@ def _apply(value: Any, operations: list[dict], *, parameter: bool = False) -> _R
                 del parent[key]
                 target.removed.add(key)
             else:
-                parent[key] = _RequestNode.from_value(
-                    step["value"], literal=True, previous=parent.get(key)
-                )
+                parent[key] = _RequestNode.from_value(step["value"], literal=True)
                 target.removed.discard(key)
         elif isinstance(parent, list):
             index = len(parent) if key == "-" and op == "add" else _array_index(key, len(parent))
@@ -147,9 +81,7 @@ def _apply(value: Any, operations: list[dict], *, parameter: bool = False) -> _R
             elif op == "add":
                 parent.insert(index, _RequestNode.from_value(step["value"], literal=True))
             else:
-                parent[index] = _RequestNode.from_value(
-                    step["value"], literal=True, previous=parent[index]
-                )
+                parent[index] = _RequestNode.from_value(step["value"], literal=True)
         else:
             raise ValueError("设计补丁目标必须为对象或数组")
     return root
@@ -158,17 +90,20 @@ def _apply(value: Any, operations: list[dict], *, parameter: bool = False) -> _R
 def _check_value(
     actual: Any, expected: _RequestNode, definition: Any, *, negative: bool, headers: bool = False
 ) -> None:
-    schema = _schema(definition)
+    schema = object_schema(definition)
     value = expected.value
     if isinstance(value, dict):
         if not isinstance(actual, dict) or any(not isinstance(key, str) for key in actual):
             raise ValueError("YAML 请求字段必须是对象")
         normalize = str.lower if headers else str
-        required = {normalize(key) for key in expected.required | _required(schema)}
-        if negative:
-            required -= {normalize(key) for key in expected.removed}
-        keys = {normalize(key): item for key, item in value.items()}
+        required = required_keys(schema, headers=headers)
         fields = {normalize(key): item for key, item in actual.items()}
+        if negative:
+            removed = {normalize(key) for key in expected.removed}
+            if headers and removed & fields.keys():
+                raise ValueError("YAML 仍包含设计要求删除的同名请求头")
+            required -= removed
+        keys = {normalize(key): item for key, item in value.items()}
         required.update(
             key for key, item in keys.items() if expected.literal or item.literal or item.touched
         )
@@ -179,13 +114,13 @@ def _check_value(
             or len(fields) != len(actual)
             or (
                 schema.get("additionalProperties") is False
-                and not actual.keys() <= _schema(schema.get("properties")).keys()
+                and not actual.keys() <= object_schema(schema.get("properties")).keys()
             )
         ):
             raise ValueError("YAML 请求包含冻结提取及补丁之外的字段")
         for key, item in fields.items():
             _check_value(
-                item, keys[key], _property(schema, key), negative=negative, headers=headers
+                item, keys[key], property_schema(schema, key), negative=negative, headers=headers
             )
     elif isinstance(value, list):
         if not isinstance(actual, list) or len(actual) != len(value):
@@ -226,13 +161,13 @@ def validate_matched_request(
     if case.urlTemplate != path:
         raise ValueError("YAML 的 URL 与设计路径补丁不一致")
 
+    schemas = request_schemas(definition)
     for name in ("headers", "query"):
         expected = _apply(extraction.get(name, {}), patch.get(name, []), parameter=True)
-        schema = {"required": [row["name"] for row in definition[name] if row.get("required")]}
         _check_value(
             getattr(case, name),
             expected,
-            schema,
+            schemas[name],
             negative=status == "4xx",
             headers=name == "headers",
         )
@@ -248,6 +183,4 @@ def validate_matched_request(
             raise ValueError("YAML 原始请求体与冻结提取不一致")
     elif section is not None:
         expected = _apply(extraction[section], patch.get(section, []))
-        _check_value(
-            case.bodyJson, expected, definition.get("bodySchema"), negative=status == "4xx"
-        )
+        _check_value(case.bodyJson, expected, schemas[section], negative=status == "4xx")

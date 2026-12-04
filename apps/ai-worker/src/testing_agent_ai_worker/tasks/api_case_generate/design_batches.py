@@ -22,6 +22,7 @@ from testing_agent_ai_worker.tasks.api_case_generate.match_context import (
     parse_matched_design,
     validate_design_coverage,
 )
+from testing_agent_ai_worker.tasks.api_case_generate.request_schema import request_requirements
 from testing_agent_ai_worker.tasks.output_repair import generate_validated
 
 DESIGN_BATCH_SIZE = 5
@@ -74,6 +75,7 @@ async def generate_design_batches(
     report: Callable[[dict[str, Any]], None],
     generate: Callable[[str, int], Awaitable[AgentResult]],
     match_context: dict | None = None,
+    definitions: dict | None = None,
 ) -> dict[str, Any]:
     """按接口分批生成设计并合并；任一批失败则整体失败。"""
 
@@ -102,12 +104,17 @@ async def generate_design_batches(
         context = (
             context_for_interfaces(match_context, batch) if match_context is not None else None
         )
+        batch_definitions = None
         if context is not None:
             payload[CONTEXT_FIELD] = context
+            batch_definitions = {name: definitions[name] for name in batch}
+            payload["apiMatchRequestRequirements"] = {
+                name: request_requirements(item) for name, item in batch_definitions.items()
+            }
 
-        def validate(raw: str, subset: dict = subset, context: dict | None = context) -> tuple:
+        def validate(raw: str) -> tuple:
             if context is not None:
-                return parse_matched_design(raw, subset, context)
+                return parse_matched_design(raw, subset, context, batch_definitions)
             return validate_design_json(raw, subset), None
 
         def progress(event: dict[str, Any], metadata: dict[str, Any] = metadata) -> None:
@@ -143,7 +150,7 @@ async def generate_design_batches(
     result = validate_design_object(
         {"schemaVersion": DESIGN_SCHEMA_VERSION, "interfaces": merged},
         extraction,
-        matched=match_context is not None,
+        definitions=definitions,
     )
     ordered = {
         "schemaVersion": DESIGN_SCHEMA_VERSION,

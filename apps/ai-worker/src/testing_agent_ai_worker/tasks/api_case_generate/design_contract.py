@@ -12,6 +12,11 @@ import re
 from copy import deepcopy
 from typing import Any
 
+from testing_agent_ai_worker.tasks.api_case_generate.request_schema import (
+    request_fields,
+    request_schemas,
+    validate_extracted_structure,
+)
 from testing_agent_ai_worker.tasks.runtime_json import strict_json as loads_strict_json
 
 DESIGN_SCHEMA_VERSION = "api_test_design/1.0"
@@ -434,6 +439,7 @@ def _validate_basis(
     raw: Any,
     path: str,
     interface: dict[str, Any],
+    required_refs: set[tuple[str, str]] | None,
 ) -> tuple[dict[str, Any], Any]:
     basis = _object(raw, path)
     if set(basis) - {"kind", "section", "field", "constraint"}:
@@ -458,8 +464,14 @@ def _validate_basis(
     if kind == "required":
         if constraint != "required":
             _fail(path, "required 依据的 constraint 必须是 required")
-        if not _required(value):
-            _fail(path, "字段在提取产物中未标记必传")
+        required = _required(value) if required_refs is None else (section, field) in required_refs
+        if not required:
+            _fail(
+                path,
+                "字段在提取产物中未标记必传"
+                if required_refs is None
+                else "冻结定义未要求此字段必传",
+            )
     elif kind == "constraint":
         if not constraint:
             _fail(path, "constraint 依据必须提供约束原文")
@@ -584,6 +596,8 @@ def _validate_case(
     raw: Any,
     path: str,
     interface: dict[str, Any],
+    schemas: dict | None,
+    required_refs: set[tuple[str, str]] | None,
 ) -> dict[str, Any]:
     case = _object(raw, path)
     allowed = {"id", "title", "category", "priority", "intent", "basis", "patch", "expected"}
@@ -601,8 +615,8 @@ def _validate_case(
     if priority not in PRIORITIES:
         _fail(path, "priority 必须是 P0/P1/P2")
     intent = _text(case["intent"], f"{path}.intent", maximum=512)
-    basis, field_value = _validate_basis(case["basis"], f"{path}.basis", interface)
-    patch, _ = _validate_patch(case.get("patch"), f"{path}.patch", interface)
+    basis, field_value = _validate_basis(case["basis"], f"{path}.basis", interface, required_refs)
+    patch, patched = _validate_patch(case.get("patch"), f"{path}.patch", interface)
     expected = _validate_expected(
         case["expected"],
         f"{path}.expected",
@@ -610,16 +624,20 @@ def _validate_case(
         response=interface.get("response"),
     )
     status_class = expected["statusClass"]
+    if schemas is not None and status_class == "2xx":
+        for section, value in patched.items():
+            validate_extracted_structure(value, schemas.get(section), headers=section == "headers")
     if basis["kind"] == "positive":
         if category != "positive":
             _fail(path, "positive 依据只能用于正向用例")
         for section, ops in patch.items():
             if any(op["op"] != "remove" for op in ops):
                 _fail(path, "正向用例只允许删除可选字段")
-            for op in ops:
-                _, target = _resolve_field(interface, section, op["path"], path)
-                if _required(target):
-                    _fail(path, "正向用例不能删除必传字段")
+            if schemas is None:
+                for op in ops:
+                    _, target = _resolve_field(interface, section, op["path"], path)
+                    if _required(target):
+                        _fail(path, "正向用例不能删除必传字段")
     elif basis["kind"] == "required":
         if category != "negative" or status_class != "4xx":
             _fail(path, "必填缺失必须是反向 4xx 用例")
@@ -697,6 +715,7 @@ def _validate_uncovered(
     raw: Any,
     path: str,
     interface: dict[str, Any],
+    required_refs: set[tuple[str, str]] | None,
 ) -> dict[str, Any]:
     item = _object(raw, path)
     if set(item) - {"kind", "section", "field", "constraint", "reason"}:
@@ -717,7 +736,8 @@ def _validate_uncovered(
         _fail(path, "reason 不受支持")
     _, value = _resolve_field(interface, section, field, path)
     if kind == "required":
-        if constraint != "required" or not _required(value):
+        required = _required(value) if required_refs is None else (section, field) in required_refs
+        if constraint != "required" or not required:
             _fail(path, "uncovered 必填引用无效")
     elif kind == "constraint":
         if not constraint or not _constraint_matches(value, constraint):
@@ -742,10 +762,34 @@ def _same_reference(left: dict[str, Any], right: dict[str, Any]) -> bool:
     )
 
 
+def _matched_fields(baseline: dict, schemas: dict) -> dict[tuple[str, str], bool]:
+    return {
+        (section, pointer): required
+        for section, schema in schemas.items()
+        if section != "path_params"
+        for pointer, required in request_fields(
+            baseline.get(section), schema, headers=section == "headers"
+        )
+        if section not in {"headers", "query"} or pointer.count("/") == 1
+    }
+
+
+def _matched_minimum(case: dict, baseline: dict, schemas: dict, path: str) -> bool:
+    remaining = {
+        **baseline,
+        **{
+            section: apply_patch_ops(baseline, section, ops, path)[0]
+            for section, ops in case["patch"].items()
+        },
+    }
+    return all(_matched_fields(remaining, schemas).values())
+
+
 def _validate_interface(
     name: str,
     raw: Any,
     baseline: dict[str, Any],
+    schemas: dict | None,
 ) -> dict[str, Any]:
     path = f"interfaces.{name}"
     item = _object(raw, path)
@@ -760,12 +804,16 @@ def _validate_interface(
     cases = _array(item.get("cases"), f"{path}.cases")
     if not cases:
         _fail(f"{path}.cases", "接口用例不能为空")
+    frozen_fields = _matched_fields(baseline, schemas) if schemas is not None else {}
+    frozen_required = {ref for ref, required in frozen_fields.items() if required}
+    required_refs = frozen_required if schemas is not None else None
     normalized_cases = [
-        _validate_case(case, _case_path(name, index), baseline) for index, case in enumerate(cases)
+        _validate_case(case, _case_path(name, index), baseline, schemas, required_refs)
+        for index, case in enumerate(cases)
     ]
     uncovered_raw = item.get("uncovered", [])
     uncovered = [
-        _validate_uncovered(row, f"{path}.uncovered[{index}]", baseline)
+        _validate_uncovered(row, f"{path}.uncovered[{index}]", baseline, required_refs)
         for index, row in enumerate(_array(uncovered_raw, f"{path}.uncovered"))
     ]
 
@@ -774,34 +822,37 @@ def _validate_interface(
         _fail(path, "每个接口至少需要一条正向用例")
     if not any(not case["patch"] for case in positives):
         _fail(path, "每个接口至少需要一条全参数正向用例")
-    optional = _collect_optional(baseline)
-    if optional and not any(
-        case["patch"] and all(op["op"] == "remove" for ops in case["patch"].values() for op in ops)
-        for case in positives
-    ):
+    if schemas is None:
+        optional = bool(_collect_optional(baseline))
+        has_minimum = any(case["patch"] for case in positives)
+        required_refs = {(section, field) for section, field, _ in _collect_required(baseline)}
+    else:
+        optional = len(frozen_required) < len(frozen_fields)
+        has_minimum = optional and any(
+            case["patch"] and _matched_minimum(case, baseline, schemas, path) for case in positives
+        )
+    if optional and not has_minimum:
         _fail(path, "存在可选字段时需要一条仅必填最小参数正向用例")
 
-    required_fields = _collect_required(baseline)
     required_cases = [case for case in normalized_cases if case["basis"]["kind"] == "required"]
     if len(required_cases) > 3:
         _fail(path, "每个接口最多 3 条必填缺失用例")
-    if not required_fields and required_cases:
+    if not required_refs and required_cases:
         _fail(path, "没有必传字段时不能设计必填缺失用例")
-    if required_fields and not required_cases:
+    if required_refs and not required_cases:
         _fail(path, "存在必传字段时至少需要一条必填缺失用例")
     covered_required = {
         (case["basis"]["section"], case["basis"]["field"]) for case in required_cases
     }
-    required_refs = {(section, field) for section, field, _ in required_fields}
     missing_required = required_refs - covered_required
-    if missing_required and len(required_fields) <= 3:
+    if missing_required and len(required_refs) <= 3:
         _fail(path, "每个必传字段都需要一条必填缺失用例")
-    if not missing_required and len(required_fields) > 3 and len(required_cases) != 3:
+    if not missing_required and len(required_refs) > 3 and len(required_cases) != 3:
         _fail(path, "必传字段超过 3 个时必须取前 3 个字段设计缺失用例")
     uncovered_required = {
         (row["section"], row["field"]) for row in uncovered if row["kind"] == "required"
     }
-    if len(required_fields) > 3 and missing_required - uncovered_required:
+    if len(required_refs) > 3 and missing_required - uncovered_required:
         _fail(path, "超出上限的必填约束必须写入 uncovered")
 
     type_cases = [case for case in normalized_cases if case["basis"]["kind"] == "type"]
@@ -875,7 +926,7 @@ def validate_design_object(
     design: Any,
     extraction: dict[str, Any],
     *,
-    matched: bool = False,
+    definitions: dict | None = None,
 ) -> dict[str, Any]:
     """校验完整或分批设计对象，返回规范化结构。"""
 
@@ -904,9 +955,12 @@ def validate_design_object(
         baseline = extraction[name]
         if not isinstance(baseline, dict):
             _fail(f"interfaces.{name}", "提取产物接口配置必须是对象")
-        if matched and isinstance(baseline.get("data"), str):
+        definition = definitions[name] if definitions is not None else None
+        if definition is not None and definition["bodyType"] == "raw":
             baseline = {section: value for section, value in baseline.items() if section != "data"}
-        item = _validate_interface(name, raw, baseline)
+        item = _validate_interface(
+            name, raw, baseline, request_schemas(definition) if definition is not None else None
+        )
         for case in item["cases"]:
             if case["id"] in ids:
                 _fail(

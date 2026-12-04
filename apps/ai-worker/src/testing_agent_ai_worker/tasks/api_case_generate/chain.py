@@ -41,6 +41,7 @@ from testing_agent_ai_worker.tasks.api_case_generate.generation_batches import (
 from testing_agent_ai_worker.tasks.api_case_generate.match_context import (
     CONTEXT_FIELD,
     COVERAGE_FIELD,
+    DEFINITIONS_FIELD,
     DESIGN_INSTRUCTION,
     validate_matched_extraction,
 )
@@ -68,11 +69,13 @@ def _extraction_payload(payload: dict[str, Any]) -> dict[str, Any]:
     return validate_extraction_object(value)
 
 
-def _design_payload(payload: dict[str, Any], extraction: dict[str, Any]) -> dict[str, Any]:
+def _design_payload(
+    payload: dict[str, Any], extraction: dict[str, Any], definitions: dict | None
+) -> dict[str, Any]:
     value = payload.get("apiDesign")
     if isinstance(value, str):
         value = parse_design_json(value)
-    return validate_design_object(value, extraction, matched=payload.get(CONTEXT_FIELD) is not None)
+    return validate_design_object(value, extraction, definitions=definitions)
 
 
 def _requirement_payload(payload: dict[str, Any]) -> dict[str, Any]:
@@ -170,6 +173,7 @@ async def run_api_stage(
                 current_design=current_design,
                 revision_instruction=revision_instruction,
                 match_context=context,
+                definitions=payload[DEFINITIONS_FIELD] if context is not None else None,
                 diagnostic_dir=(
                     Path(workspace) / "diagnostics" / "api-design" if workspace else None
                 ),
@@ -188,15 +192,17 @@ async def run_api_stage(
     if stage == "generate":
         payload = _stage_payload(input_text)
         extraction = _extraction_payload(payload)
-        design = _design_payload(payload, extraction)
+        context = payload.get(CONTEXT_FIELD)
+        definitions = payload[DEFINITIONS_FIELD] if context is not None else None
+        design = _design_payload(payload, extraction, definitions)
         revision_instruction = str(payload.get("revisionInstruction") or "").strip()
         current_yaml = str(payload.get("currentYaml") or "")
-        context = payload.get(CONTEXT_FIELD)
         if context is not None:
             extra_instruction = append_stage_instruction(
                 extra_instruction,
                 "确认来源沿用单请求 YAML。落实本批设计和覆盖记录提供的单请求夹具与断言。"
                 "遵循 apiMatchRequestRequirements 的请求体类型及嵌套必填字段。"
+                "依据冻结定义判定必填，忽略提取描述中的必传字样。"
                 "按设计顺序应用补丁，基于数组变化后的最终索引生成请求。"
                 "raw 使用 bodyText 原样发送冻结 data 字符串。"
                 "不把跨请求依赖或缺口转换为执行步骤、提取规则或虚构的夹具。",
@@ -211,11 +217,7 @@ async def run_api_stage(
                 revision_instruction=revision_instruction,
                 match_context=context,
                 match_coverage=payload.get(COVERAGE_FIELD),
-                definitions=(
-                    {row["interfaceKey"]: row for row in payload["apiMatchDefinitions"]}
-                    if context is not None
-                    else None
-                ),
+                definitions=definitions,
                 diagnostic_dir=(
                     Path(workspace) / "diagnostics" / "api-cases" if workspace else None
                 ),
