@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from testing_agent.core.errors import (
     AppError,
     ErrBadRequest,
+    ErrSoftwareRepositoryBindingChanged,
     ErrSoftwareRepositoryHasInterfaces,
     ErrSoftwareRepositoryHasRequirements,
     ErrSoftwareRepositoryHasUiElementGroups,
@@ -18,6 +19,7 @@ from testing_agent.core.errors import (
 )
 from testing_agent.core.sid import new_id
 from testing_agent.domain.api_interface import normalize_base_path
+from testing_agent.models.integration_connection import IntegrationConnection
 from testing_agent.models.software_repository import SoftwareRepository
 from testing_agent.repositories.requirement_software_repository import (
     RequirementSoftwareRepositoryRepository,
@@ -98,7 +100,7 @@ class SoftwareRepositoryService:
         name = self._name(body.name)
         description = body.description.strip()
         base_path = self._base_path(body.base_path)
-        repository = await self._repository_values(user_id, project_id, body.repository)
+        repository, _ = await self._repository_values(user_id, project_id, body.repository)
         if await self.repository.get_by_project_and_name(project_id, name) is not None:
             raise ErrSoftwareRepositoryNameAlreadyUse()
         software_repository = SoftwareRepository(
@@ -124,10 +126,46 @@ class SoftwareRepositoryService:
     async def update(
         self, user_id: str, software_repository_id: str, body: SoftwareRepositoryUpdateRequest
     ) -> dict[str, Any]:
-        software_repository = await self._accessible_repository(
-            user_id, software_repository_id, action="manage", for_update=True
-        )
         fields = body.model_fields_set
+        software_repository = await self._accessible_repository(
+            user_id, software_repository_id, action="manage"
+        )
+        project_id = software_repository.project_id
+        initial_version = (
+            software_repository.id,
+            software_repository.version,
+            software_repository.repository_instance_url,
+            software_repository.repository_project_id,
+        )
+        repository = None
+        if "repository" in fields:
+            if body.repository is None:
+                raise dynamic_error(ErrBadRequest, "软件仓库必须绑定 Git 仓库，不能清除")
+            repository, preflight_connection = await self._repository_values(
+                user_id, project_id, body.repository
+            )
+            connection_updated_at = preflight_connection.updated_at
+        await self.repository.rollback()
+        software_repository = await self._lock_repository(
+            user_id, software_repository_id, project_id, action="manage"
+        )
+        if repository is not None and body.repository is not None and self.connections is not None:
+            if (
+                software_repository.id,
+                software_repository.version,
+                software_repository.repository_instance_url,
+                software_repository.repository_project_id,
+            ) != initial_version:
+                raise ErrSoftwareRepositoryBindingChanged()
+            connection = await self.connections.get_active_personal(
+                user_id, "gitlab", body.repository.connection_id, project_id, lock=True
+            )
+            if (
+                connection.updated_at != connection_updated_at
+                or normalize_instance_url(connection.base_url)
+                != repository["repository_instance_url"]
+            ):
+                raise ErrSoftwareRepositoryBindingChanged()
         changed = False
         if "name" in fields:
             if body.name is None:
@@ -159,12 +197,7 @@ class SoftwareRepositoryService:
             if base_path != software_repository.base_path:
                 software_repository.base_path = base_path
                 changed = True
-        if "repository" in fields:
-            if body.repository is None:
-                raise dynamic_error(ErrBadRequest, "软件仓库必须绑定 Git 仓库，不能清除")
-            repository = await self._repository_values(
-                user_id, software_repository.project_id, body.repository
-            )
+        if repository is not None:
             identity_changed = any(
                 getattr(software_repository, key) != repository[key]
                 for key in ("repository_project_id", "repository_instance_key")
@@ -222,13 +255,21 @@ class SoftwareRepositoryService:
         project_id = repository.project_id
         if for_update:
             await self.repository.rollback()
+            return await self._lock_repository(
+                user_id, software_repository_id, project_id, action=action
+            )
+        await require_project_id(self.repository.session, user_id, project_id, action=action)
+        return repository
+
+    async def _lock_repository(
+        self, user_id: str, repository_id: str, project_id: str, *, action: ProjectAction
+    ) -> SoftwareRepository:
         await require_project_id(
-            self.repository.session, user_id, project_id, action=action, lock=for_update
+            self.repository.session, user_id, project_id, action=action, lock=True
         )
-        if for_update:
-            repository = await self.repository.get_for_update(software_repository_id)
-            if repository is None or repository.project_id != project_id:
-                raise ErrSoftwareRepositoryNotFound()
+        repository = await self.repository.get_for_update(repository_id)
+        if repository is None or repository.project_id != project_id:
+            raise ErrSoftwareRepositoryNotFound()
         return repository
 
     async def _attach_counts(self, repository: SoftwareRepository) -> None:
@@ -253,7 +294,7 @@ class SoftwareRepositoryService:
         user_id: str,
         project_id: str,
         repository: SoftwareRepositoryPayload,
-    ) -> dict[str, str]:
+    ) -> tuple[dict[str, str], IntegrationConnection]:
         if self.connections is None:
             raise ErrSoftwareRepositoryRepositoryInvalid()
         try:
@@ -287,7 +328,7 @@ class SoftwareRepositoryService:
             "repository_path": path,
             "repository_name": path.rsplit("/", 1)[-1],
             "repository_instance_url": normalize_instance_url(connection.base_url),
-        }
+        }, connection
 
 
 __all__ = ["SoftwareRepositoryService", "dump_software_repository"]

@@ -26,7 +26,14 @@ def gitlab_branches(monkeypatch):
     async def resolve_personal_connection(
         self, user_id, provider, project_id, instance_url, connection_id=""
     ):
-        return SimpleNamespace(connection_id="connection-1", base_url=instance_url)
+        return SimpleNamespace(connection_id="connection-1", base_url=instance_url, updated_at=None)
+
+    async def get_active_personal(
+        self, user_id, provider, connection_id, project_id, *, lock=False
+    ):
+        return SimpleNamespace(
+            connection_id=connection_id, base_url="https://gitlab.example.com", updated_at=None
+        )
 
     async def get_gitlab_branch(self, connection_id, project_id, repository_id, branch, *, user_id):
         return {"name": branch}
@@ -34,6 +41,7 @@ def gitlab_branches(monkeypatch):
     monkeypatch.setattr(
         IntegrationConnectionService, "resolve_personal_connection", resolve_personal_connection
     )
+    monkeypatch.setattr(IntegrationConnectionService, "get_active_personal", get_active_personal)
     monkeypatch.setattr(IntegrationConnectionService, "get_gitlab_branch", get_gitlab_branch)
 
 

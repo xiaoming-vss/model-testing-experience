@@ -1946,6 +1946,10 @@ def simulated_match(
     )
     assert response.status_code == 200, response.text
     snapshot = response.json()["run"]["apiMatchInput"]
+    version = next(
+        (row["recordVersion"] for row in snapshot["catalog"] if row["interfaceId"] == interface_id),
+        1,
+    )
     output = {
         "schemaVersion": "api_interface_match_result/1.0",
         "skillRevision": "fixture-v1",
@@ -1980,7 +1984,7 @@ def simulated_match(
                 "actionId": "create",
                 "assessments": [
                     {
-                        "candidateRef": {"interfaceId": interface_id, "recordVersion": 1},
+                        "candidateRef": {"interfaceId": interface_id, "recordVersion": version},
                         "fit": fit,
                         "evidenceIds": ["ev"],
                     }
@@ -2020,9 +2024,33 @@ def confirmation_request(run, **overrides):
 def test_match_queue_confirm_replay_and_extract(api_match_ready, monkeypatch):
     from dataclasses import replace
 
-    from testing_agent.services import api_interface_match_gate
+    from testing_agent.domain.generation_content_hash import generation_content_hash
+    from testing_agent.services import api_interface_match_gate, generation_current_import_source
 
     ready = api_match_ready
+    configured = ready.api.patch(
+        "/v1/api-interfaces/orders-create",
+        headers=ready.headers,
+        json={
+            "bodyType": "json",
+            "bodySchema": {
+                "type": "object",
+                "required": ["order"],
+                "properties": {
+                    "order": {
+                        "type": "object",
+                        "required": ["customerId", "labels"],
+                        "additionalProperties": False,
+                        "properties": {
+                            "customerId": {"type": "string"},
+                            "labels": {"type": "array", "items": {"type": "string"}},
+                        },
+                    }
+                },
+            },
+        },
+    )
+    assert configured.status_code == 200, configured.text
     request_id = str(uuid4())
     run, snapshot = simulated_match(ready, request_id=request_id)
     assert snapshot["schemaVersion"] == "api_interface_match_input/1.0"
@@ -2049,6 +2077,13 @@ def test_match_queue_confirm_replay_and_extract(api_match_ready, monkeypatch):
     assert context["confirmationId"] == confirmed["confirmationId"]
     assert context["interfaces"][key]["actionIds"] == ["create"]
     worker_event(ready, claim, "started")
+    extracted = {
+        key: {
+            "method": "POST",
+            "path": "/orders",
+            "json": {"order": {"customerId": "字符串（必传）", "labels": ["a", "b"]}},
+        }
+    }
     invalid = {
         "currentStage": "interface_extract",
         "stageStatus": "waiting_review",
@@ -2062,7 +2097,7 @@ def test_match_queue_confirm_replay_and_extract(api_match_ready, monkeypatch):
         patch=True,
         currentStage="interface_extract",
         stageStatus="waiting_review",
-        configJson={"apiExtraction": {key: {"method": "POST", "path": "/orders"}}},
+        configJson={"apiExtraction": extracted},
     )
     listing = read(ready, ready.bases["api"] + "/stages/interface_extract/candidates")
     adopt(ready, listing["items"][0], "api", "interface_extract")
@@ -2128,6 +2163,12 @@ def test_match_queue_confirm_replay_and_extract(api_match_ready, monkeypatch):
                         "title": "创建",
                         "intent": "独立创建订单",
                         "basis": {},
+                        "patch": {
+                            "json": [
+                                {"op": "replace", "path": "/order/labels/1", "value": "x"},
+                                {"op": "remove", "path": "/order/labels/0"},
+                            ]
+                        },
                         "expected": {"statusClass": "2xx"},
                     }
                 ],
@@ -2147,7 +2188,7 @@ def test_match_queue_confirm_replay_and_extract(api_match_ready, monkeypatch):
         stageStatus="waiting_review",
         configJson={
             "apiDesign": design_value,
-            "apiExtraction": {key: {"method": "POST", "path": "/orders"}},
+            "apiExtraction": extracted,
         },
         resultSummaryJson={"apiMatchDesignCoverage": coverage},
     )
@@ -2166,7 +2207,8 @@ def test_match_queue_confirm_replay_and_extract(api_match_ready, monkeypatch):
                     "orderNo": 1,
                     "method": "POST",
                     "urlTemplate": "/orders",
-                    "bodyType": "none",
+                    "bodyType": "json",
+                    "bodyJson": {"order": {"customerId": "customer", "labels": ["x"]}},
                     "assertRules": [
                         {
                             "name": "status lower",
@@ -2194,7 +2236,7 @@ def test_match_queue_confirm_replay_and_extract(api_match_ready, monkeypatch):
                 "caseOrderNo": 1,
                 "interfaceKey": key,
                 "interfaceId": "orders-create",
-                "recordVersion": 1,
+                "recordVersion": configured.json()["data"]["version"],
             }
         ],
     }
@@ -2209,8 +2251,23 @@ def test_match_queue_confirm_replay_and_extract(api_match_ready, monkeypatch):
         resultYaml=yaml_module.safe_dump(missing_status),
         configJson={
             "apiDesign": design_value,
-            "apiExtraction": {key: {"method": "POST", "path": "/orders"}},
+            "apiExtraction": extracted,
         },
+        resultSummaryJson={"apiMatchCaseSources": sidecar},
+    )
+    invalid_request = yaml_module.safe_load(yaml_cases)
+    invalid_order = invalid_request["cases"][0]["bodyJson"]["order"]
+    del invalid_order["customerId"]
+    invalid_order["inventedField"] = True
+    invalid_yaml = yaml_module.safe_dump(invalid_request)
+    worker_event(
+        ready,
+        generator_claim,
+        "completed",
+        expected_status=400,
+        status="success",
+        resultYaml=invalid_yaml,
+        configJson={"apiDesign": design_value, "apiExtraction": extracted},
         resultSummaryJson={"apiMatchCaseSources": sidecar},
     )
     worker_event(
@@ -2221,12 +2278,51 @@ def test_match_queue_confirm_replay_and_extract(api_match_ready, monkeypatch):
         resultYaml=yaml_cases,
         configJson={
             "apiDesign": design_value,
-            "apiExtraction": {key: {"method": "POST", "path": "/orders"}},
+            "apiExtraction": extracted,
         },
         resultSummaryJson={"apiMatchCaseSources": sidecar},
     )
     listing = read(ready, ready.bases["api"] + "/stages/generate/candidates")
-    token = adopt(ready, listing["items"][0], "api", "generate")
+    generated_candidate = listing["items"][0]
+    stage_url = ready.bases["api"] + "/stages/generate"
+
+    async def seed_legacy_payload(session, content, *, adopted=False):
+        # Keep all stored hashes consistent to exercise semantic revalidation on read.
+        candidate = await session.get(AiGenerationCandidate, generated_candidate["candidateId"])
+        rows = [candidate]
+        if adopted:
+            rows.append(await session.get(AiGenerationStageContent, candidate.stage_id))
+        content_hash = generation_content_hash(content, "yaml")
+        for row in rows:
+            row.content = content
+            row.content_hash = content_hash
+            context = row.context_json
+            row.context_json = {
+                **context,
+                "apiMatchCaseSources": {
+                    **context["apiMatchCaseSources"],
+                    "contentHash": content_hash,
+                },
+            }
+        await session.commit()
+
+    run_in_app(ready, partial(seed_legacy_payload, content=invalid_yaml))
+    blocked_adoption = ready.api.post(
+        stage_url + "/adoption",
+        headers=ready.headers,
+        json={
+            "action": "adopt",
+            "candidateId": generated_candidate["candidateId"],
+            "expectedCandidateToken": generated_candidate["candidateToken"],
+            "expectedAttemptId": generated_candidate["currentAttemptId"],
+            "expectedCurrentToken": read(ready, stage_url + "/current")["currentToken"],
+            "requestId": str(uuid4()),
+        },
+    )
+    assert blocked_adoption.status_code == 400, blocked_adoption.text
+    assert blocked_adoption.json()["data"]["reason"] == "source_stale"
+    run_in_app(ready, partial(seed_legacy_payload, content=yaml_cases))
+    token = adopt(ready, generated_candidate, "api", "generate")
     collection = ready.api.post(
         f"/v1/requirements/{ready.rid}/api-collections",
         headers=ready.headers,
@@ -2243,17 +2339,41 @@ def test_match_queue_confirm_replay_and_extract(api_match_ready, monkeypatch):
     assert preview.status_code == 200, preview.text
     result = preview.json()["data"]
     assert result["apiMatchCaseSources"]["cases"][0]["actionIds"] == ["create"]
-    imported = ready.api.post(
+    import_body = {
+        "requestId": str(uuid4()),
+        "expectedCurrentToken": token,
+        "targetId": target,
+        "expectedLineageHash": result["fullLineageHash"],
+        "previewToken": result["previewToken"],
+    }
+    run_in_app(ready, partial(seed_legacy_payload, content=invalid_yaml, adopted=True))
+    with monkeypatch.context() as legacy:
+        # A preview from before the stricter validator can still have a valid signature.
+        legacy.setattr(
+            generation_current_import_source,
+            "validate_saved_api_match_artifact",
+            lambda stage, content, snapshot, context: context,
+        )
+        legacy_preview = ready.api.post(
+            url + "/import-preview",
+            headers=ready.headers,
+            json={"expectedCurrentToken": token, "targetId": target},
+        )
+    assert legacy_preview.status_code == 200, legacy_preview.text
+    legacy_result = legacy_preview.json()["data"]
+    blocked_import = ready.api.post(
         url + "/import",
         headers=ready.headers,
         json={
-            "requestId": str(uuid4()),
-            "expectedCurrentToken": token,
-            "targetId": target,
-            "expectedLineageHash": result["fullLineageHash"],
-            "previewToken": result["previewToken"],
+            **import_body,
+            "expectedLineageHash": legacy_result["fullLineageHash"],
+            "previewToken": legacy_result["previewToken"],
         },
     )
+    assert blocked_import.status_code == 400, blocked_import.text
+    assert blocked_import.json()["data"]["reason"] == "source_stale"
+    run_in_app(ready, partial(seed_legacy_payload, content=yaml_cases, adopted=True))
+    imported = ready.api.post(url + "/import", headers=ready.headers, json=import_body)
     assert imported.status_code == 200, imported.text
     case_id = imported.json()["data"]["changedCaseIds"][0]
 
@@ -2350,6 +2470,124 @@ def test_match_mysql_concurrent_confirmations(api_match_ready):
     claim = match_worker_claim(ready, ["api_match_context/1.0"])
     assert claim["attemptId"] == winner["extractionAttemptId"]
     match_worker_claim(ready, ["api_match_context/1.0"], status=204)
+
+
+@pytest.mark.parametrize("api_match_ready", ["multi"], indirect=True)
+def test_match_preview_rechecks_direct_reference_in_current_catalog(api_match_ready):
+    ready = api_match_ready
+    alternate = "/v1/api-interfaces/orders-alt"
+    assert (
+        ready.api.patch(alternate, headers=ready.headers, json={"path": "/others"}).status_code
+        == 200
+    )
+    run, _ = simulated_match(ready)
+    run_path = f"/runs/{run['runId']}"
+    assert run["eligibleScenarioIds"] == ["order"]
+    assert (
+        ready.api.patch(alternate, headers=ready.headers, json={"path": "/orders"}).status_code
+        == 200
+    )
+    preview = read(ready, ready.match_url + run_path)["run"]
+    assert preview["eligibleScenarioIds"] == []
+    assert {"actionId": "create", "reason": "direct_reference_changed"} in preview["invalidations"]
+    rejected = browser_post(ready, run_path + "/confirm", status=409, **confirmation_request(run))
+    assert rejected["reason"] == "direct_reference_changed"
+    match_worker_claim(ready, ["api_match_context/1.0"], status=204)
+
+
+@pytest.mark.parametrize("api", ["mysql"], indirect=True)
+@pytest.mark.parametrize("during_wait", ["confirm", "patch", "rebind", "edit"])
+def test_match_mysql_gitlab_wait_does_not_hold_project_lock(
+    api_match_ready, monkeypatch, during_wait
+):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from testing_agent.services.integration_connection import IntegrationConnectionService
+
+    ready = api_match_ready
+    run, _ = simulated_match(ready)
+    branch_waiting, resume = Event(), Event()
+    instance_url = "https://gitlab.example.com"
+
+    async def resolve(self, user_id, provider, project_id, instance_url, connection_id=""):
+        return SimpleNamespace(connection_id="gitlab", base_url=instance_url, updated_at=None)
+
+    async def branch(self, connection_id, project_id, repository_id, branch, *, user_id):
+        if branch == "feature/pending":
+            branch_waiting.set()
+            assert await asyncio.to_thread(resume.wait, 10)
+        return {"name": branch}
+
+    async def active(self, user_id, provider, connection_id, project_id, *, lock=False):
+        return SimpleNamespace(connection_id="gitlab", base_url=instance_url, updated_at=None)
+
+    async def scope(self, connection_id, project_id, group_id, repository_id, *, user_id):
+        return repository_id
+
+    async def project_info(self, connection_id, project_id, repository_id, *, user_id):
+        if during_wait == "edit":
+            branch_waiting.set()
+            assert await asyncio.to_thread(resume.wait, 10)
+        return {"pathWithNamespace": "team/new"}
+
+    service = IntegrationConnectionService
+    monkeypatch.setattr(service, "resolve_personal_connection", resolve)
+    monkeypatch.setattr(service, "get_gitlab_branch", branch)
+    monkeypatch.setattr(service, "get_active_personal", active)
+    monkeypatch.setattr(service, "ensure_gitlab_repository_scope", scope)
+    monkeypatch.setattr(service, "get_gitlab_project", project_info)
+    association = f"/v1/requirements/{ready.rid}/software-repositories/frontend-binding"
+    confirm = ready.match_url + f"/runs/{run['runId']}/confirm"
+    repository = "/v1/software-repositories/frontend-binding"
+    rebind = {"repository": {"connectionId": "gitlab", "groupId": "team", "repositoryId": "new"}}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        pending = pool.submit(
+            ready.api.patch,
+            repository if during_wait == "edit" else association,
+            headers=ready.headers,
+            json=rebind if during_wait == "edit" else {"branch": "feature/pending"},
+        )
+        try:
+            assert branch_waiting.wait(10)
+            if during_wait == "confirm":
+                concurrent = pool.submit(
+                    ready.api.post, confirm, headers=ready.headers, json=confirmation_request(run)
+                )
+            elif during_wait == "patch":
+                concurrent = pool.submit(
+                    ready.api.patch,
+                    association,
+                    headers=ready.headers,
+                    json={"branch": "feature/winner"},
+                )
+            elif during_wait == "rebind":
+                concurrent = pool.submit(
+                    ready.api.patch, repository, headers=ready.headers, json=rebind
+                )
+            else:
+                concurrent = pool.submit(
+                    ready.api.patch,
+                    repository,
+                    headers=ready.headers,
+                    json={"description": "并发编辑"},
+                )
+            other = concurrent.result(timeout=5)
+        finally:
+            resume.set()
+        response = pending.result(timeout=15)
+    assert other.status_code == (202 if during_wait == "confirm" else 200), other.text
+    assert response.status_code == (200 if during_wait == "confirm" else 409), response.text
+    if during_wait in {"patch", "rebind"}:
+        rejected = browser_post(
+            ready, f"/runs/{run['runId']}/confirm", status=409, **confirmation_request(run)
+        )
+        assert rejected["reason"] == "source_stale"
+        match_worker_claim(ready, ["api_match_context/1.0"], status=204)
+    if during_wait == "edit":
+        latest = read(ready, repository)
+        assert latest["description"] == "并发编辑"
+        assert latest["repository"]["projectId"] == "frontend"
 
 
 @pytest.mark.parametrize("api_match_ready", ["multi"], indirect=True)

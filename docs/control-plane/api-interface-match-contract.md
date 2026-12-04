@@ -22,6 +22,7 @@ Worker 领取请求可传 `capabilities: string[]`。匹配需 `api_interface_ma
 - `changes[]` 使用 `{actionId, selection}`。选择对象为 `{interfaceId,recordVersion,definitionDigest,origin}`，也可显式传 `null` 取消。来源为 `preselected`、`candidate` 或 `manual_supplement`。现有接口详情增加 `definitionDigest` 和 `fullPath`，手动补选用详情的 `version` 填 `recordVersion`。
 - 部分查询时 `run.coverageToken` 标识该候选的覆盖情况。`repositoryReviews[]` 使用 `{scenarioId,coverageToken,acknowledged}`。需要覆盖复核的场景先补齐必需动作并保存复核，再在确认请求传入 `scenarioIds`。用 `acknowledgeExcludedScenarioIds` 明确其余场景。当前版本对部分覆盖统一要求逐选入场景复核。
 - 刷新保留证据、动作、约束及依赖能唯一对齐的人工选择或取消状态。匹配新候选时重新派生 `candidate` 或 `manual_supplement`，回传未对齐的原动作和失效原因。可确认场景采用依赖闭包，确认请求的场景子集也必须闭合。浏览器按 `invalidations[]` 提示过期选择，切换接口版本后提交新草稿。重新匹配使用 `reason=match_failed` 或 `refresh_sources`。提取重试针对同一确认来源的最近失败尝试。
+- 预览和草稿保存按接口 ID 或方法和路径查找实时目录中的直接引用。预选引用失去唯一性或已失效时，`invalidations[]` 增加 `{actionId, reason: "direct_reference_changed"}`，`eligibleScenarioIds` 排除受影响的场景及依赖它的场景。冻结候选和草稿选择保留供用户复核。确认仍在事务内重验。若目录在预览后变化，确认可以返回 HTTP 409 `direct_reference_changed`，浏览器据此重新读取并提示用户复核。
 
 [浏览器请求与匹配结果模型](../../apps/control-plane/src/testing_agent/schemas/api_interface_match.py)
 
@@ -36,6 +37,7 @@ Worker 领取请求可传 `capabilities: string[]`。匹配需 `api_interface_ma
 - 提取使用现有 `waiting_review` 进展事件和 `configJson.apiExtraction`。键为 `if_` 加接口平台 ID 的 UTF-8 十六进制表示。控制面检查键集合、方法、完整路径，以及对应定义的必要请求和响应字段。
 - 设计沿用 `configJson.apiDesign`，同时在同一进展事件提交 `resultSummaryJson.apiMatchDesignCoverage`。其 `schemaVersion` 为 `api_match_design_coverage/1.0`，`cases[]` 包含 `designCaseId,actionIds,constraintIds`。控制面检查接口、动作、约束和设计用例引用，按同一接口上的每个有效动作和约束派生 `coverageGaps`。业务断言中的 `body_jsonpath` 必须引用冻结提取响应中的字段。生成快照把已校验的覆盖记录置于 `configJson.apiMatchDesignCoverage`。
 - 最终 YAML 沿用单请求 `cases[]`。同一完成事件的 `resultSummaryJson.apiMatchCaseSources` 使用 `schemaVersion=api_match_case_sources/1.0`，按生成顺序回传 `{caseOrderNo,designCaseId,interfaceKey,interfaceId,recordVersion,actionIds,constraintIds}`。同时回传原冻结 `apiExtraction` 和 `apiDesign`。控制面比对已冻结提取、设计、覆盖记录和实际 YAML，核对请求字段、补丁效果、状态码区间和业务断言，并绑定产物摘要。采用和导入重新应用同一校验。候选详情和导入预览提供旁路来源，导入回执按实际写入的 `caseId` 保存关联。
+- 生成、采用和导入用设计列出的顺序应用对象与数组补丁，再检查最终路径、值和结构。嵌套对象按冻结提取与接口定义中的 `properties`、`required` 和 `additionalProperties` 核对字段，数组按最终索引及 `items` 核对。设计期望为 `4xx` 且用 `remove` 明确删除的必填字段允许缺失。
 - 控制面派生的 `coverageGaps[]` 包含 `{code,interfaceKey,actionId}`，`constraint_not_covered` 另含 `constraintId`。其余类型为 `action_not_covered`。设计候选的 `apiMatchDesignCoverage`、生成候选和导入预览的 `apiMatchCaseSources` 均包含这组缺口。导入回执证据将其保存为 `apiMatchCoverageGaps`。确认阶段的跨请求缺口仍从 `apiMatchContext.coverageGaps` 读取。
 - 确认来源的提取、设计及生成沿用普通的采用与 AI 修订流程。自动分支的自由内容编辑要求使用受检的 AI 修订；手动分支沿用现有编辑。确认中的跨请求状态、顺序和传值只记录为缺口。
 
@@ -43,6 +45,7 @@ Worker 领取请求可传 `capabilities: string[]`。匹配需 `api_interface_ma
 
 - 预发布基线仍为 `20261103_0001`，已有同版本数据库时执行下方附加式准备。
 - 目录读使用每仓 100 行的有界游标、每仓 1000 条和累计 1.5 MB 摘要上限；材料入口上限为 1 MB。每仓读用独立保存点，在同一个授权和锁定事务中收敛；超限或普通查询失败会阻止预选。死锁、锁超时和连接失效使整次事务失败。保留有效的用户选择，刷新仍重新读取实时目录。
+- 仓关联和换绑先查询 GitLab，再进入项目写事务。发现仓库、关联版本或 GitLab 连接记录与验证时不一致，写入返回 HTTP 409 `code=3820`，可刷新后重试。权限或连接失效继续返回对应授权错误。
 - 可选范围分析暂缺省并记录原因；浏览器轮询返回有界结果快照，无场景分页。正式联调前仍需测量大目录锁等待及返回体积。
 - 单请求业务规则的语义一致性和真实技能文件版本由 AI Worker 集成验证。控制面测试通过模拟 Worker 回传验证版本、引用、租约、覆盖旁路及落库。
 

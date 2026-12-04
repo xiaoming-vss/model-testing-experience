@@ -149,6 +149,76 @@ def test_matched_case_rejects_design_assertion_outside_frozen_response(matched_c
 
 
 @pytest.mark.parametrize(
+    "case_type",
+    [
+        "nested",
+        "missing",
+        "extra",
+        "shift",
+        "wrong_shift",
+        "negative",
+        "positive_remove",
+        "restore",
+    ],
+)
+def test_match_applies_patches_before_checking_nested_request(matched_case, case_type):
+    source, config, summary, row = matched_case
+    definition = source["interfaces"][0]
+    extraction = config["apiExtraction"]["if_1"]
+    design = config["apiDesign"]["interfaces"]["if_1"]["cases"][0]
+    definition["bodySchema"]["properties"] = {
+        "order": {
+            "type": "object",
+            "properties": {"customerId": {"type": "string"}, "quantity": {"type": "integer"}},
+            "required": ["customerId"],
+            "additionalProperties": False,
+        }
+    }
+    extraction["json"]["order"]["customerId"] = "字符串（必传）"
+    row["bodyJson"]["order"]["customerId"] = "customer"
+    if case_type == "missing":
+        del row["bodyJson"]["order"]["customerId"]
+    elif case_type == "extra":
+        extraction["json"]["order"]["inventedField"] = "字符串"
+        row["bodyJson"]["order"]["inventedField"] = "unexpected"
+    elif case_type in {"shift", "wrong_shift"}:
+        extraction["json"]["order"]["values"] = ["a", "b"]
+        definition["bodySchema"]["properties"]["order"]["properties"]["values"] = {"type": "array"}
+        design["patch"]["json"].extend(
+            [
+                {"op": "replace", "path": "/order/values/1", "value": "x"},
+                {"op": "remove", "path": "/order/values/0"},
+            ]
+        )
+        row["bodyJson"]["order"]["values"] = ["x" if case_type == "shift" else "b"]
+    elif case_type in {"negative", "positive_remove", "restore"}:
+        design["patch"]["json"] = [{"op": "remove", "path": "/order/customerId"}]
+        if case_type == "restore":
+            design["patch"]["json"].append(
+                {"op": "add", "path": "/order/customerId", "value": "customer"}
+            )
+        else:
+            del row["bodyJson"]["order"]["customerId"]
+        if case_type == "negative":
+            design["expected"]["statusClass"] = "4xx"
+            row["assertRules"][0]["expectedValue"] = "400"
+            row["assertRules"][1]["expectedValue"] = "500"
+
+    content = yaml.safe_dump({"cases": [row]})
+    if case_type in {"missing", "extra", "wrong_shift", "positive_remove"}:
+        with pytest.raises(AppError):
+            validate_generated_sources(summary, content, source, config)
+    else:
+        receipt = validate_generated_sources(summary, content, source, config)
+        assert validate_saved_api_match_artifact(
+            "generate",
+            content,
+            {"source": source, "config": config},
+            {"apiMatchCaseSources": receipt},
+        ) == {"apiMatchCaseSources": receipt}
+
+
+@pytest.mark.parametrize(
     "difference", ["status", "disabled", "business", "patch", "required", "extra"]
 )
 def test_matched_case_rejects_different_request_or_assertion(matched_case, difference):

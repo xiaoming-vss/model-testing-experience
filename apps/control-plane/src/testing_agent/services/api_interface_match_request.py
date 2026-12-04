@@ -2,8 +2,8 @@
 
 import re
 from collections import Counter
-from copy import deepcopy
-from typing import Any
+from dataclasses import dataclass, field
+from typing import Any, NoReturn
 
 from testing_agent.core.errors import ErrBadRequest, dynamic_error
 
@@ -14,7 +14,7 @@ RESPONSE_PATH = re.compile(r"\$(?:\.[A-Za-z0-9_-]+|\[[0-9]+\])*")
 RESPONSE_TOKEN = re.compile(r"\.([A-Za-z0-9_-]+)|\[([0-9]+)\]")
 
 
-def _reject(message: str) -> None:
+def _reject(message: str) -> NoReturn:
     raise dynamic_error(ErrBadRequest, message)
 
 
@@ -24,17 +24,22 @@ def _pointer(path: Any) -> tuple[str, ...]:
     return tuple(part.replace("~1", "/").replace("~0", "~") for part in path[1:].split("/"))
 
 
+def _array_index(token: str, length: int) -> int | None:
+    index = token.lstrip("0") or "0"
+    if not token or not index.isascii() or not index.isdecimal() or len(index) > len(str(length)):
+        return None
+    return int(index)
+
+
 def _at(value: Any, tokens: tuple[str, ...]) -> tuple[bool, Any]:
     for part in tokens:
         if isinstance(value, dict) and part in value:
             value = value[part]
-        elif (
-            isinstance(value, list)
-            and part.isascii()
-            and part.isdecimal()
-            and int(part) < len(value)
-        ):
-            value = value[int(part)]
+        elif isinstance(value, list):
+            index = _array_index(part, len(value))
+            if index is None or index >= len(value):
+                return False, None
+            value = value[index]
         else:
             return False, None
     return True, value
@@ -47,7 +52,6 @@ def _operations(case: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
     for section, operations in patch.items():
         if not isinstance(operations, list):
             raise ErrBadRequest()
-        seen: set[tuple[str, ...]] = set()
         for step in operations:
             if (
                 not isinstance(step, dict)
@@ -57,45 +61,88 @@ def _operations(case: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
             ):
                 raise ErrBadRequest()
             tokens = _pointer(step["path"])
-            if (section in {"headers", "query", "path_params"} and len(tokens) != 1) or any(
-                tokens[: len(prior)] == prior or prior[: len(tokens)] == tokens for prior in seen
-            ):
+            if section in {"headers", "query", "path_params"} and len(tokens) != 1:
                 raise ErrBadRequest()
             if section == "path_params" and step["op"] == "remove":
                 raise ErrBadRequest()
-            seen.add(tokens)
     return patch
 
 
-def _patch(value: Any, operations: list[dict[str, Any]]) -> Any:
-    patched = deepcopy(value)
+@dataclass
+class RequestValue:
+    value: Any
+    literal: bool = False
+    required: set[str] = field(default_factory=set)
+    removed: set[str] = field(default_factory=set)
+    patched: bool = False
+
+
+def _request_value(
+    value: Any, *, literal: bool = False, previous: RequestValue | None = None
+) -> RequestValue:
+    if isinstance(value, dict):
+        prior = previous.value if previous and isinstance(previous.value, dict) else {}
+        required = (
+            previous.required.copy()
+            if previous
+            else {
+                key
+                for key, item in value.items()
+                if isinstance(item, str) and not literal and REQUIRED.search(item)
+            }
+        )
+        return RequestValue(
+            {
+                key: _request_value(item, literal=literal, previous=prior.get(key))
+                for key, item in value.items()
+            },
+            literal,
+            required,
+        )
+    if isinstance(value, list):
+        return RequestValue([_request_value(item, literal=literal) for item in value], literal)
+    return RequestValue(value, literal)
+
+
+def _patch(value: Any, operations: list[dict[str, Any]]) -> RequestValue:
+    patched = _request_value(value)
     for step in operations:
         tokens = _pointer(step["path"])
-        found, parent = _at(patched, tokens[:-1])
+        target = patched
+        parents = [target]
+        for token in tokens[:-1]:
+            found, target = _at(target.value, (token,))
+            if not found:
+                raise ErrBadRequest()
+            parents.append(target)
+        parent = target.value
         name = tokens[-1]
         op = step["op"]
-        if not found:
-            raise ErrBadRequest()
+        if op != "remove" or isinstance(parent, list):
+            for container in parents:
+                container.patched = True
         if isinstance(parent, dict):
-            if name not in parent:
+            if name not in parent and not (op == "add" and name in target.removed):
                 raise ErrBadRequest()
             if op == "remove":
                 del parent[name]
+                target.removed.add(name)
             else:
-                parent[name] = step["value"]
+                parent[name] = _request_value(
+                    step["value"], literal=True, previous=parent.get(name)
+                )
+                target.removed.discard(name)
         elif isinstance(parent, list):
             if name == "-" and op == "add":
-                parent.append(step["value"])
+                parent.append(_request_value(step["value"], literal=True))
                 continue
-            if not name.isascii() or not name.isdecimal():
-                raise ErrBadRequest()
-            index = int(name)
-            if index > len(parent) or (index == len(parent) and op != "add"):
+            index = _array_index(name, len(parent))
+            if index is None or index > len(parent) or (index == len(parent) and op != "add"):
                 raise ErrBadRequest()
             if op == "add":
-                parent.insert(index, step["value"])
+                parent.insert(index, _request_value(step["value"], literal=True))
             elif op == "replace":
-                parent[index] = step["value"]
+                parent[index] = _request_value(step["value"], literal=True, previous=parent[index])
             else:
                 del parent[index]
         else:
@@ -148,79 +195,73 @@ def validate_design_request(
                 _reject("设计断言字段不在冻结提取的响应中")
 
 
-def _same_value(actual: Any, expected: Any) -> bool:
-    if isinstance(actual, dict) and isinstance(expected, dict):
-        return actual.keys() == expected.keys() and all(
-            _same_value(value, expected[key]) for key, value in actual.items()
-        )
-    if isinstance(actual, list) and isinstance(expected, list):
-        return len(actual) == len(expected) and all(
-            _same_value(left, right) for left, right in zip(actual, expected, strict=True)
-        )
-    if type(actual) in {int, float} and type(expected) in {int, float}:
-        return actual == expected
-    return type(actual) is type(expected) and actual == expected
-
-
-def _check_section(
+def _check_value(
     actual: Any,
-    base: Any,
-    operations: list[dict[str, Any]],
-    required: set[str],
+    expected: RequestValue,
+    schema: Any,
     *,
+    negative: bool,
     headers: bool = False,
 ) -> None:
-    patched = _patch(base, operations)
-    normalize = str.lower if headers else str
-    if isinstance(patched, dict):
+    schema = schema if isinstance(schema, dict) else {}
+    value = expected.value
+    if isinstance(value, dict):
         if not isinstance(actual, dict) or any(not isinstance(key, str) for key in actual):
             _reject("YAML 请求字段必须是对象")
-        compare_keys = {normalize(key) for key in patched}
-        actual_keys = {normalize(key) for key in actual}
-        specified = {
-            normalize(tokens[0])
-            for step in operations
-            if step["op"] != "remove" and len(tokens := _pointer(step["path"])) == 1
+        declared = schema.get("properties")
+        properties = declared if isinstance(declared, dict) else {}
+        schema_required = schema.get("required")
+        required = expected.required | {
+            key
+            for key in (schema_required if isinstance(schema_required, list) else [])
+            if isinstance(key, str)
         }
+        normalize = str.lower if headers else str
+        keys = {normalize(key): item for key, item in value.items()}
+        required = {normalize(key) for key in required}
+        if negative:
+            required -= {normalize(key) for key in expected.removed}
+        required.update(
+            key for key, item in keys.items() if expected.literal or item.literal or item.patched
+        )
+        actual_fields = {normalize(key): item for key, item in actual.items()}
         if (
-            len(actual_keys) != len(actual)
-            or not actual_keys <= compare_keys
-            or not (({normalize(key) for key in required} & compare_keys) | specified)
-            <= actual_keys
+            len(actual_fields) != len(actual)
+            or not required <= actual_fields.keys()
+            or not actual_fields.keys() <= keys.keys()
+            or (
+                schema.get("additionalProperties") is False
+                and not actual.keys() <= properties.keys()
+            )
         ):
             _reject("YAML 请求字段与冻结提取及设计补丁不一致")
-    elif isinstance(patched, list) and (
-        not isinstance(actual, list) or len(actual) != len(patched)
-    ):
-        _reject("YAML 请求数组与设计补丁不一致")
-    if headers and isinstance(actual, dict):
-        actual = {key.lower(): value for key, value in actual.items()}
-    for step in operations:
-        tokens = _pointer(step["path"])
+        for key, item in actual_fields.items():
+            _check_value(
+                item,
+                keys[key],
+                properties.get(key, schema.get("additionalProperties")),
+                negative=negative,
+                headers=headers,
+            )
+    elif isinstance(value, list):
+        if not isinstance(actual, list) or len(actual) != len(value):
+            _reject("YAML 请求数组与设计补丁不一致")
+        for item, expected_item in zip(actual, value, strict=True):
+            _check_value(item, expected_item, schema.get("items"), negative=negative)
+    elif expected.literal:
         if headers:
-            tokens = (tokens[0].lower(), *tokens[1:])
-        found, value = _at(actual, tokens)
-        # Array removals shift the indices. Verify length at the affected array.
-        _, parent = _at(patched, _pointer(step["path"])[:-1])
-        if isinstance(parent, list):
-            exists, actual_parent = _at(actual, tokens[:-1])
-            if (
-                not exists
-                or not isinstance(actual_parent, list)
-                or len(actual_parent) != len(parent)
-            ):
-                _reject("YAML 请求数组与设计补丁不一致")
-            if tokens[-1] == "-":
-                found, value = bool(actual_parent), actual_parent[-1] if actual_parent else None
-            if step["op"] == "remove":
-                continue
-        if step["op"] == "remove":
-            if found:
-                _reject("YAML 缺少设计要求的字段删除")
-        elif not found or not (
-            str(value) == str(step["value"]) if headers else _same_value(value, step["value"])
-        ):
+            matches = str(actual) == str(value)
+        elif type(actual) in {int, float} and type(value) in {int, float}:
+            matches = actual == value
+        else:
+            matches = type(actual) is type(value) and actual == value
+        if not matches:
             _reject("YAML 缺少设计要求的补丁值")
+    elif isinstance(actual, (dict, list)) and (
+        schema.get("type") in ("object", "array") or "properties" in schema or "items" in schema
+    ):
+        # Extraction may describe an entire structured field with a placeholder.
+        _check_value(actual, _request_value(actual, literal=True), schema, negative=negative)
 
 
 def validate_case_request(
@@ -233,9 +274,10 @@ def validate_case_request(
     validate_design_request(case, endpoint, extraction)
     operations = _operations(case)
     path = extraction["path"]
-    for step in operations.get("path_params", []):
-        (token,) = _pointer(step["path"])
-        path = path.replace("{" + token + "}", str(step["value"]))
+    path_parameters = _patch(extraction.get("path_params", {}), operations.get("path_params", []))
+    for token, parameter in path_parameters.value.items():
+        if parameter.literal:
+            path = path.replace("{" + token + "}", str(parameter.value))
     if row.get("urlTemplate") != path:
         _reject("YAML 的 URL 与设计路径补丁不一致")
     for name in ("headers", "query", "json", "data"):
@@ -248,23 +290,20 @@ def validate_case_request(
             if not isinstance(baseline, str) or actual != baseline:
                 _reject("YAML 原始请求体与冻结提取不一致")
             continue
-        required = (
-            {
-                key
-                for key, value in baseline.items()
-                if isinstance(value, str) and REQUIRED.search(value)
-            }
-            if isinstance(baseline, dict)
-            else set()
-        )
+        expected = _patch(baseline, operations.get(name, []))
+        schema: Any
         if name in {"headers", "query"}:
-            required.update(item["name"] for item in definition[name] if item.get("required"))
+            schema = {
+                "required": [item["name"] for item in definition[name] if item.get("required")]
+            }
         else:
             schema = definition.get("bodySchema")
-            if isinstance(schema, dict):
-                required.update(schema.get("required", []))
-        _check_section(
-            actual, baseline, operations.get(name, []), required, headers=name == "headers"
+        _check_value(
+            actual,
+            expected,
+            schema,
+            negative=case["expected"]["statusClass"] == "4xx",
+            headers=name == "headers",
         )
     body_type = definition["bodyType"]
     if (

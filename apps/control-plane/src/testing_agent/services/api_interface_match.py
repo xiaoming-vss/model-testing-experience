@@ -23,6 +23,7 @@ from testing_agent.domain.api_interface_match import (
     POLICY_VERSION,
     action_alignment,
     digest,
+    direct_matches,
     preselection,
 )
 from testing_agent.domain.generation_chain import stage_names
@@ -40,10 +41,12 @@ from testing_agent.models.api_interface_match import (
     ApiInterfaceMatchRun,
 )
 from testing_agent.models.generation_candidates import AiGenerationCandidate
+from testing_agent.models.software_repository import SoftwareRepository
 from testing_agent.models.worker_task import WorkerTask
 from testing_agent.repositories.api_interface_match import (
     find_run,
     read_catalog,
+    read_direct_references,
     read_interface_summaries,
     run_output,
 )
@@ -507,9 +510,10 @@ class ApiInterfaceMatch:
                 if latest and latest.run_id != run.run_id and not confirmed
                 else "current"
             )
+            repositories: dict[str, SoftwareRepository] = {}
             if freshness == "current":
                 try:
-                    await recheck_match_inputs(
+                    repositories, _ = await recheck_match_inputs(
                         self.session,
                         requirement_id=self.requirement_id,
                         project_id=parent.project_id,
@@ -566,7 +570,12 @@ class ApiInterfaceMatch:
                 chosen = draft(run, result, frozen)
                 token = coverage_token(frozen, candidate.candidate_id)
                 selected = chosen["selections"]
-                stale = await self._selection_invalidations(parent.project_id, chosen)
+                stale = await self._selection_invalidations(
+                    parent.project_id,
+                    chosen,
+                    result,
+                    repositories if freshness == "current" and not confirmed else {},
+                )
                 earlier = run.draft_json.get("carryActionIds", {})
                 if earlier:
                     aligned = set(action_alignment(result, frozen["materialBlocks"]).values())
@@ -612,6 +621,8 @@ class ApiInterfaceMatch:
         self,
         project_id: str,
         chosen: dict[str, Any],
+        result: dict[str, Any],
+        repositories: dict[str, SoftwareRepository],
     ) -> dict[str, dict[str, Any]]:
         selected = chosen["selections"]
         summaries = await read_interface_summaries(
@@ -638,6 +649,25 @@ class ApiInterfaceMatch:
                 }
             elif not current["generatable"]:
                 stale[action_id] = {"actionId": action_id, "reason": "unsupported_definition"}
+        direct = {
+            action_id: selected[action_id]["interfaceId"]
+            for action_id, selection in selected.items()
+            if repositories
+            and selection
+            and selection["origin"] == "preselected"
+            and action_id not in stale
+        }
+        if direct:
+            actions = actions_by_id(result)
+            evidence = {item["evidenceId"]: item for item in result["evidence"]}
+            catalog = await read_direct_references(
+                self.session,
+                repositories,
+                [ref for action_id in direct for ref in actions[action_id]["references"]],
+            )
+            for action_id, identifier in direct.items():
+                if direct_matches(actions[action_id], evidence, catalog) != {identifier}:
+                    stale[action_id] = {"actionId": action_id, "reason": "direct_reference_changed"}
         return stale
 
     async def _editable(
@@ -662,7 +692,7 @@ class ApiInterfaceMatch:
             run, candidate, result, frozen = await self._editable(
                 run_id, request.expected_draft_revision
             )
-            await recheck_match_inputs(
+            repositories, _ = await recheck_match_inputs(
                 self.session,
                 requirement_id=self.requirement_id,
                 project_id=parent.project_id,
@@ -708,7 +738,9 @@ class ApiInterfaceMatch:
                 chosen["repositoryReviews"][review.scenario_id] = (
                     token if review.acknowledged else None
                 )
-            stale = await self._selection_invalidations(parent.project_id, chosen)
+            stale = await self._selection_invalidations(
+                parent.project_id, chosen, result, repositories
+            )
             eligible = {
                 **chosen,
                 "selections": {

@@ -2,12 +2,14 @@
 
 import json
 import logging
+from itertools import batched
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, tuple_
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from testing_agent.domain.api_interface import normalize_path, path_key
 from testing_agent.domain.api_interface_match import digest
 from testing_agent.domain.generation_source_closure import SourceClosureError
 from testing_agent.models.ai_generation_attempt import AiGenerationAttempt
@@ -171,6 +173,68 @@ async def read_interface_summaries(
         )
     )
     return {row.interface_id: interface_summary(row, repo) for row, repo in rows}
+
+
+async def read_direct_references(
+    session: AsyncSession,
+    repositories: dict[str, SoftwareRepository],
+    references: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Read only keys that can match evidence, including repo-relative forms of full paths."""
+    identifiers = {
+        ref["interfaceId"]
+        for ref in references
+        if ref["kind"] == "interface_id" and ref.get("interfaceId")
+    }
+    keys = set()
+    for ref in references:
+        if ref["kind"] != "method_path" or not ref.get("method") or not ref.get("path"):
+            continue
+        try:
+            path = normalize_path(ref["path"])
+        except ValueError:
+            continue
+        for repository_id, repository in repositories.items():
+            if ref.get("softwareRepositoryId") not in (None, repository_id):
+                continue
+            method = ref["method"].upper()
+            keys.add((repository_id, method, path_key(path)))
+            base = repository.base_path.rstrip("/")
+            if base and path.startswith(base + "/"):
+                keys.add((repository_id, method, path_key(path[len(base) :])))
+    query = select(
+        ApiInterface.interface_id,
+        ApiInterface.software_repository_id,
+        ApiInterface.method,
+        ApiInterface.path,
+    )
+    identity = tuple_(
+        ApiInterface.software_repository_id, ApiInterface.method, ApiInterface.path_key
+    )
+    rows: set[tuple[str, str, str, str]] = set()
+    for batch in batched(sorted(identifiers), 200):
+        rows.update(
+            (
+                await session.execute(
+                    query.where(
+                        ApiInterface.software_repository_id.in_(repositories),
+                        ApiInterface.interface_id.in_(batch),
+                    )
+                )
+            ).tuples()
+        )
+    for key_batch in batched(sorted(keys), 200):
+        rows.update((await session.execute(query.where(identity.in_(key_batch)))).tuples())
+    return [
+        {
+            "interfaceId": identifier,
+            "softwareRepositoryId": repository_id,
+            "method": method,
+            "path": path,
+            "fullPath": repositories[repository_id].base_path.rstrip("/") + path,
+        }
+        for identifier, repository_id, method, path in rows
+    ]
 
 
 async def read_repository_page(
