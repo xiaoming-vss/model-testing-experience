@@ -41,6 +41,12 @@
     "json": [{"op": "remove", "path": "/order/note"}]
   },
   "invalidPositive": {"json": [{"op": "remove", "path": "/order/customerId"}]},
+  "headerIdentity": {
+    "duplicateExtraction": {"x-tenant": "string", "X-Tenant": "string"},
+    "negativePatch": {"headers": [{"op": "remove", "path": "/x-tenant"}]},
+    "validNegativeHeaders": {},
+    "invalidNegativeHeaders": {"X-TENANT": "tenant"}
+  },
   "negativeTargets": [["json", "/order/customerId"], ["json", "/order/items/1/value"], ["headers", "/x-tenant"]],
   "uncoveredTargets": [["json", "/order"], ["json", "/order/items"], ["json", "/order/items/0/value"], ["query", "/region"]]
 }

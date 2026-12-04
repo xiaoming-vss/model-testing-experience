@@ -70,8 +70,11 @@ def validate_extracted_structure(value: Any, definition: Any, *, headers: bool =
     schema = object_schema(definition)
     required = required_keys(schema, headers=headers)
     normalize = str.lower if headers else str
+    keys = {normalize(key) for key in value} if isinstance(value, dict) else set()
+    if headers and isinstance(value, dict) and len(keys) != len(value):
+        raise ValueError("冻结提取包含大小写重复的同名请求头")
     if schema.get("type") == "object" or "properties" in schema or required:
-        if not isinstance(value, dict) or not required <= {normalize(key) for key in value}:
+        if not isinstance(value, dict) or not required <= keys:
             raise ValueError("缺少冻结必传字段或对象结构不一致")
     if schema.get("type") == "array" or "items" in schema:
         if not isinstance(value, list):

@@ -96,6 +96,66 @@ def _generated_rows(design):
 
 
 class FrozenRequirementsWorkflowTests(unittest.TestCase):
+    def test_matching_rejects_case_insensitive_header_duplicates_at_extraction_and_recheck(self):
+        fixture = json.loads(FIXTURE.read_text(encoding="utf-8"))
+        wire = _wire("interface_extract", fixture)
+        key = wire["snapshot"]["run"]["interfaces"][0]["interfaceKey"]
+        extraction = {
+            key: {
+                **fixture["extraction"],
+                "headers": fixture["headerIdentity"]["duplicateExtraction"],
+            }
+        }
+        with self.assertRaisesRegex(ValueError, "大小写重复的同名请求头"):
+            run_captured_stage(wire, "interface_extract", lambda _: extraction)
+
+        frozen_config = {"apiExtraction": extraction, **_design(fixture, key)}
+        for stage in ("api_design", "generate"):
+            with (
+                self.subTest(stage=stage),
+                self.assertRaisesRegex(ValueError, "大小写重复的同名请求头"),
+            ):
+                run_captured_stage(
+                    _wire(stage, fixture, frozen_config),
+                    stage,
+                    lambda _: self.fail("duplicate frozen headers reached the model"),
+                )
+
+        wire["snapshot"]["run"].pop("apiMatchContext")
+        _, _, client = run_captured_stage(wire, "interface_extract", lambda _: extraction)
+        config = json.loads(client.patch.call_args.kwargs["json_body"]["configJson"])
+        self.assertEqual(config["apiExtraction"], extraction)
+
+    def test_matching_preserves_single_header_and_requires_negative_case_to_omit_it(self):
+        fixture = json.loads(FIXTURE.read_text(encoding="utf-8"))
+        wire = _wire("interface_extract", fixture)
+        key = wire["snapshot"]["run"]["interfaces"][0]["interfaceKey"]
+        extraction = {key: fixture["extraction"]}
+        _, _, client = run_captured_stage(wire, "interface_extract", lambda _: extraction)
+        config = json.loads(client.patch.call_args.kwargs["json_body"]["configJson"])
+        self.assertEqual(config["apiExtraction"][key]["headers"], {"x-tenant": "string"})
+
+        design = _design(fixture, key)
+        negative = design["apiDesign"]["interfaces"][key]["cases"][-1]
+        headers = fixture["headerIdentity"]
+        self.assertEqual(negative["patch"], headers["negativePatch"])
+        _, _, client = run_captured_stage(
+            _wire("api_design", fixture, config), "api_design", lambda _: design
+        )
+        reviewed = client.patch.call_args.kwargs["json_body"]
+        config = {**json.loads(reviewed["configJson"]), **json.loads(reviewed["resultSummaryJson"])}
+        wire = _wire("generate", fixture, config)
+        rows = _generated_rows(config["apiDesign"])
+        rows["cases"][-1]["headers"] = headers["validNegativeHeaders"]
+        _, _, client = run_captured_stage(wire, "generate", lambda _: yaml.safe_dump(rows))
+        generated = yaml.safe_load(client.post.call_args.kwargs["json_body"]["resultYaml"])
+        self.assertEqual(generated["cases"][0]["headers"], {"X-Tenant": "tenant"})
+        self.assertEqual(generated["cases"][-1]["headers"], {})
+
+        rows["cases"][-1]["headers"] = headers["invalidNegativeHeaders"]
+        with self.assertRaisesRegex(ValueError, "仍包含设计要求删除的同名请求头"):
+            run_captured_stage(wire, "generate", lambda _: yaml.safe_dump(rows))
+
     def test_required_only_requests_do_not_need_a_minimum_variant(self):
         fixture = json.loads(FIXTURE.read_text(encoding="utf-8"))
         fixture["interface"]["query"].pop()

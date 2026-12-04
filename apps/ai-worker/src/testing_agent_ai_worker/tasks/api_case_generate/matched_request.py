@@ -97,10 +97,13 @@ def _check_value(
             raise ValueError("YAML 请求字段必须是对象")
         normalize = str.lower if headers else str
         required = required_keys(schema, headers=headers)
-        if negative:
-            required -= {normalize(key) for key in expected.removed}
-        keys = {normalize(key): item for key, item in value.items()}
         fields = {normalize(key): item for key, item in actual.items()}
+        if negative:
+            removed = {normalize(key) for key in expected.removed}
+            if headers and removed & fields.keys():
+                raise ValueError("YAML 仍包含设计要求删除的同名请求头")
+            required -= removed
+        keys = {normalize(key): item for key, item in value.items()}
         required.update(
             key for key, item in keys.items() if expected.literal or item.literal or item.touched
         )

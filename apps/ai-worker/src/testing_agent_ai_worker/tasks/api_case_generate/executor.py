@@ -179,7 +179,9 @@ class ApiCaseExecutor(TaskExecutor):
             match_definitions = {row["interfaceKey"]: row for row in definitions}
         revision = str(config.get("revisionInstruction") or "").strip()
         instruction = self._build_api_instruction(task)
-        extraction = None
+        extraction = self._extraction(config) if stage != "interface_extract" else None
+        if context is not None and extraction is not None:
+            validate_matched_extraction(extraction, definitions)
         design = None
         coverage = None
         if stage == "interface_extract":
@@ -193,7 +195,6 @@ class ApiCaseExecutor(TaskExecutor):
                 )
                 instruction += f"\n当前阶段产物：\n{current_text}\n优化要求：\n{revision}"
         elif stage == "api_design":
-            extraction = self._extraction(config)
             source = json.dumps(
                 {
                     "apiExtraction": extraction,
@@ -213,7 +214,6 @@ class ApiCaseExecutor(TaskExecutor):
                 payload["revisionInstruction"] = revision
                 source = json.dumps(payload, ensure_ascii=False)
         else:
-            extraction = self._extraction(config)
             design = self._design(config, extraction, definitions=match_definitions)
             if context is not None:
                 coverage = validate_design_coverage(
@@ -231,8 +231,6 @@ class ApiCaseExecutor(TaskExecutor):
                 payload["revisionInstruction"] = revision
             source = json.dumps(payload, ensure_ascii=False)
         if context is not None:
-            if extraction is not None:
-                validate_matched_extraction(extraction, definitions)
             payload = json.loads(source)
             payload[CONTEXT_FIELD] = context
             if stage != "interface_extract":
