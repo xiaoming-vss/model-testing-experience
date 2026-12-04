@@ -89,7 +89,7 @@ export function FunctionalCaseRelationsViewer({ projectId, embedded = false, con
 
   return (
     <ProjectAccessScope resourceError={runQuery.error} projectId={projectId}>
-      <div className={`ai-relations-page ${caseRelationsStyles.scope} flex h-full max-h-full min-h-0 flex-col overflow-hidden${embedded ? " is-embedded bg-[var(--app-surface)]" : " rounded-lg border border-[var(--ant-color-border-secondary)] bg-[var(--ant-color-bg-layout)]"}`}>
+      <div className={`ai-relations-page ${caseRelationsStyles.scope} flex h-full max-h-full min-h-0 flex-col overflow-hidden${embedded ? " is-embedded min-w-0 flex-1 bg-[var(--app-surface)]" : " rounded-lg border border-[var(--ant-color-border-secondary)] bg-[var(--ant-color-bg-layout)]"}`}>
         {sidebarTools}
         {!embedded ? <div className="ai-relations-page-bar flex flex-none flex-wrap items-center gap-2.5 border-b border-[var(--ant-color-border-secondary)] bg-[var(--ant-color-bg-container)] px-4 py-[9px]">
           <div className="ai-relations-page-heading flex min-w-0 flex-col gap-px">
