@@ -229,7 +229,7 @@ def _resolve_field(
     return tokens, value
 
 
-def _apply_ops(
+def apply_patch_ops(
     interface: dict[str, Any],
     section: str,
     ops: list[Any],
@@ -502,7 +502,7 @@ def _validate_patch(
             if set(op) - {"op", "path", "value"}:
                 _fail(f"{path}.{section}[{index}]", "只支持 op/path/value")
             normalized[section].append(deepcopy(op))
-        patched[section], _ = _apply_ops(
+        patched[section], _ = apply_patch_ops(
             interface, section, normalized[section], f"{path}.{section}"
         )
     return normalized, patched
@@ -874,6 +874,8 @@ def _validate_interface(
 def validate_design_object(
     design: Any,
     extraction: dict[str, Any],
+    *,
+    matched: bool = False,
 ) -> dict[str, Any]:
     """校验完整或分批设计对象，返回规范化结构。"""
 
@@ -902,6 +904,8 @@ def validate_design_object(
         baseline = extraction[name]
         if not isinstance(baseline, dict):
             _fail(f"interfaces.{name}", "提取产物接口配置必须是对象")
+        if matched and isinstance(baseline.get("data"), str):
+            baseline = {section: value for section, value in baseline.items() if section != "data"}
         item = _validate_interface(name, raw, baseline)
         for case in item["cases"]:
             if case["id"] in ids:

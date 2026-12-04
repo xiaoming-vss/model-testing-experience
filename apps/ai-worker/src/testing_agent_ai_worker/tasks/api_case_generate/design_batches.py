@@ -14,6 +14,14 @@ from testing_agent_ai_worker.tasks.api_case_generate.design_contract import (
     validate_design_json,
     validate_design_object,
 )
+from testing_agent_ai_worker.tasks.api_case_generate.match_context import (
+    CONTEXT_FIELD,
+    COVERAGE_FIELD,
+    COVERAGE_VERSION,
+    context_for_interfaces,
+    parse_matched_design,
+    validate_design_coverage,
+)
 from testing_agent_ai_worker.tasks.output_repair import generate_validated
 
 DESIGN_BATCH_SIZE = 5
@@ -65,12 +73,14 @@ async def generate_design_batches(
     diagnostic_dir: Path | None,
     report: Callable[[dict[str, Any]], None],
     generate: Callable[[str, int], Awaitable[AgentResult]],
+    match_context: dict | None = None,
 ) -> dict[str, Any]:
     """按接口分批生成设计并合并；任一批失败则整体失败。"""
 
     names = list(extraction)
     batches = design_interface_batches(names)
     merged: dict[str, Any] = {}
+    coverage_rows = []
     for index, batch in enumerate(batches, 1):
         payload = _batch_payload(
             extraction,
@@ -88,6 +98,18 @@ async def generate_design_batches(
             "completedInterfaces": len(merged),
         }
 
+        subset = {name: extraction[name] for name in batch}
+        context = (
+            context_for_interfaces(match_context, batch) if match_context is not None else None
+        )
+        if context is not None:
+            payload[CONTEXT_FIELD] = context
+
+        def validate(raw: str, subset: dict = subset, context: dict | None = context) -> tuple:
+            if context is not None:
+                return parse_matched_design(raw, subset, context)
+            return validate_design_json(raw, subset), None
+
         def progress(event: dict[str, Any], metadata: dict[str, Any] = metadata) -> None:
             report({**event, **metadata})
 
@@ -97,7 +119,7 @@ async def generate_design_batches(
                 stage="api_design",
                 inputs=json.dumps(payload, ensure_ascii=False),
                 generate=lambda text, index=index: generate(text, index),
-                validate=lambda text, batch=batch: _validate_batch(text, extraction, batch),
+                validate=validate,
                 diagnostic_dir=(diagnostic_dir / f"batch-{index:03d}" if diagnostic_dir else None),
                 report=progress,
                 repair_instruction="按 Skill 的本批校验重试规则交付设计。",
@@ -106,7 +128,9 @@ async def generate_design_batches(
             raise UserFacingError(
                 f"接口用例设计第 {index}/{len(batches)} 批（接口 {', '.join(batch)}）失败：{exc}"
             ) from exc
-        parsed = validate_design_json(raw, {name: extraction[name] for name in batch})
+        parsed, coverage = validate(raw)
+        if coverage is not None:
+            coverage_rows.extend(coverage["cases"])
         merged.update(parsed["interfaces"])
         metadata["completedInterfaces"] = len(merged)
         progress(
@@ -119,6 +143,7 @@ async def generate_design_batches(
     result = validate_design_object(
         {"schemaVersion": DESIGN_SCHEMA_VERSION, "interfaces": merged},
         extraction,
+        matched=match_context is not None,
     )
     ordered = {
         "schemaVersion": DESIGN_SCHEMA_VERSION,
@@ -133,9 +158,13 @@ async def generate_design_batches(
             "caseCount": sum(len(item["cases"]) for item in ordered["interfaces"].values()),
         }
     )
-    return ordered
-
-
-def _validate_batch(raw: str, extraction: dict[str, Any], batch: list[str]) -> dict[str, Any]:
-    subset = {name: extraction[name] for name in batch}
-    return validate_design_json(raw, subset)
+    if match_context is None:
+        return ordered
+    return {
+        "apiDesign": ordered,
+        COVERAGE_FIELD: validate_design_coverage(
+            {"schemaVersion": COVERAGE_VERSION, "cases": coverage_rows},
+            ordered,
+            match_context,
+        ),
+    }

@@ -89,15 +89,16 @@ class HttpClaimTaskSource:
     snapshot_path_template: str
     llm_credentials_path_template: str
     worker_id: str
+    capabilities: tuple[str, ...] = ()
 
     def poll_task(self) -> Task | None:
         """执行一次完整的平台任务获取流程。"""
 
         try:
-            claim_payload = self.client.post(
-                self.claim_path,
-                json_body={"workerId": self.worker_id},
-            )
+            body: dict[str, str | list[str]] = {"workerId": self.worker_id}
+            if self.capabilities:
+                body["capabilities"] = list(self.capabilities)
+            claim_payload = self.client.post(self.claim_path, json_body=body)
             if not claim_payload:
                 return None
 
@@ -238,6 +239,8 @@ class HttpClaimTaskSource:
                 openapi_content=snapshot_task.source_content,
                 source_content=snapshot_task.source_content,
                 interfaces=snapshot_task.interfaces,
+                api_match_input=snapshot_task.api_match_input,
+                api_match_context=snapshot_task.api_match_context,
                 software_repositories=snapshot_task.software_repositories,
                 document_download_url=snapshot_task.document_download_url,
                 document_type=document_type,

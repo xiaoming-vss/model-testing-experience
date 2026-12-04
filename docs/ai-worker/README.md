@@ -2,11 +2,13 @@
 
 [UI 用例三阶段执行协议](../control-plane/ui-three-stage-generation.md)
 
+[API 接口匹配与确认来源](api-interface-match.md)
+
 [UI 生成仓库来源 ADR](../control-plane/adr/0011-ui-generation-repository-source.md)
 
 开发与审查先阅读[通用后端规则](../agents/backend-development.md)和[AI Worker 开发规则](development-rules.md)，保留本项目的运行模型、产物契约和验证入口。
 
-接收平台派发的 AI 测试任务，调用 LLM 生成测试产物并回传。领取需求分析、功能/API/UI 用例生成、代码风险分析、仓库画像、测试报告生成、用例执行顺序图谱八类生成任务，以及单条目图解辅助任务，共九类。
+接收平台派发的 AI 测试任务，调用 LLM 生成测试产物并回传。领取需求分析、功能/API/UI 用例生成、代码风险分析、仓库画像、测试报告生成、用例执行顺序图谱八类生成任务，以及单条目图解、API 接口匹配两类辅助任务。
 
 领域术语与任务类型见 [CONTEXT](CONTEXT.md)。任务执行遵循两条设计约定：默认技能按任务从控制面技能库获取并校验；轮询无锁并行，收到 SIGTERM 立即退出。
 
@@ -42,13 +44,13 @@
 | `agent/` | 后端门面与适配器：`base.py`（契约）、`nanobot.py`、`pi.py`、`prompt.py`、`paths.py`、`config_builder.py` |
 | `app/bootstrap.py` | 构建 poller 与 runner，提供 `run_worker` 与 `run_poll_once` |
 | `worker/` | `loop.py`、`poller.py`、`runner.py`、`dispatcher.py`、`lifecycle.py`、`outbox.py` |
-| `tasks/` | 九类任务各自的实现，另有共享 `git_workspace.py` 与 `result_summary.py`；`test_order_case_visualization` 为单阶段辅助阅读任务，不进入候选审核或正式资产导入 |
+| `tasks/` | 各任务类型的实现，另有共享 `git_workspace.py` 与 `result_summary.py` |
 | `platform/` | 与控制面通信：`http_client.py`、`task_source.py`、`result_sink.py`、`schemas.py`、`errors.py` |
 | `config/`、`logging/` | 配置加载与日志设置 |
 
 ## 配置
 
-读取 `config/worker.toml`（容器内 `/app/config/worker.toml`）。**没有**类似 `APP_CONF` 的路径覆盖机制，只能通过环境变量覆盖以下字段：
+配置文件路径为 `config/worker.toml`（容器内 `/app/config/worker.toml`）。以下环境变量可覆盖运行配置或启用领取能力。
 
 | 环境变量 | 覆盖的配置项 |
 | --- | --- |
@@ -56,6 +58,7 @@
 | `TESTING_AGENT_WORKER_TOKEN` | `platform.worker_token` |
 | `TESTING_AGENT_NANOBOT_RUNTIME_ROOT` | `agent.nanobot.runtime_root` |
 | `TESTING_AGENT_PI_RUNTIME_ROOT` | `agent.pi.runtime_root` |
+| `TESTING_AGENT_API_MATCH_CAPABILITIES` | 值为 `1` 时在兼容控制面声明匹配及确认来源领取能力，见[启用领取](api-interface-match.md#发布-skill-与启用领取) |
 
 其余配置只能改文件，顶层段为 `[worker]`、`[platform]`、`[agent]`、`[code_risk_analysis]`、`[repository_profile]`、`[ui_generation]`、`[logging]`。`[worker].worker_id` 留空（或只有空白）时，启动时生成 `ai-worker-<主机名>`：Compose 下是容器主机名，K8s 下即 Pod 名。控制面按该 ID 校验任务归属，多个副本必须得到不同的值，不要显式配置成相同的 ID。`[agent]` 结构如下；部署生成时只写入选中的后端子段：
 

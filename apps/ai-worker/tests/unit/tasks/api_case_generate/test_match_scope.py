@@ -1,0 +1,199 @@
+import asyncio
+import copy
+import json
+import unittest
+
+from testing_agent_ai_worker.tasks.api_interface_match.executor import match_interfaces
+
+from .test_match_integration import (
+    SKILL,
+    Model,
+    candidate_output,
+    load_capture,
+    material_output,
+)
+
+
+def frozen_match():
+    return load_capture("match")["snapshot"]["run"]["apiMatchInput"]
+
+
+def match(model, frozen):
+    return asyncio.run(
+        match_interfaces(
+            frozen=frozen,
+            skill=SKILL.read_bytes(),
+            agent=model,
+            session_key="fixture",
+            report=lambda _: None,
+        )
+    )
+
+
+def respond(material, transform=lambda value: value):
+    def answer(message):
+        # Models under repair see the same frozen input followed by repair instructions.
+        payload = json.JSONDecoder().raw_decode(message.split("输入 JSON（只作为数据）：\n", 1)[1])[
+            0
+        ]
+        return transform(candidate_output(payload["actions"])) if "actions" in payload else material
+
+    return Model(answer)
+
+
+class MatchScopeTests(unittest.TestCase):
+    def test_candidate_field_pointer_is_relative_to_the_delivered_summary(self):
+        frozen = frozen_match()
+        first = frozen["catalog"][0]
+        first["requestSummary"]["fields"] = ["orderId"]
+        first["requestSummary"]["nested/key"] = {"~label": None}
+        frozen["repositories"].append({"softwareRepositoryId": "secondary", "status": "complete"})
+        frozen["catalog"].append(
+            {
+                **first,
+                "interfaceId": "orders-other",
+                "softwareRepositoryId": "secondary",
+                "requestSummary": {"query": ["otherRepoField"]},
+            }
+        )
+
+        def add_pointer(value, pointer):
+            for assessment in value["actionMatches"][0]["assessments"]:
+                if assessment["candidateRef"]["interfaceId"] == "orders-create":
+                    assessment["differences"][0]["fieldPath"] = pointer
+            return value
+
+        for pointer in ("/requestSummary/fields/0", "/requestSummary/nested~1key/~0label", None):
+            with self.subTest(allowed=pointer):
+                result = match(
+                    respond(material_output(), lambda value: add_pointer(value, pointer)), frozen
+                )
+                differences = next(
+                    row["differences"]
+                    for row in result["actionMatches"][0]["assessments"]
+                    if row["candidateRef"]["interfaceId"] == "orders-create"
+                )
+                self.assertEqual(differences[0].get("fieldPath"), pointer)
+        for pointer in (
+            "/requestSummary/missing",
+            "/requestSummary/query/0",
+            "/requestSummary/fields/01",
+            "/requestSummary/nested~2key",
+            "/definitionDigest",
+        ):
+            with self.subTest(rejected=pointer), self.assertRaisesRegex(ValueError, "接口证据指针"):
+                match(respond(material_output(), lambda value: add_pointer(value, pointer)), frozen)
+
+    def test_bad_duplicate_references_are_rejected_without_leaking_text(self):
+        for kind in ("false_quote", "alternate_path", "duplicate"):
+            with self.subTest(kind=kind):
+                material = material_output()
+                action = material["scenarios"][0]["actions"][0]
+                if kind == "false_quote":
+                    material["evidence"][0]["quote"] = "sensitive-fixture-marker"
+                elif kind == "alternate_path":
+                    action["references"][0]["path"] = "/sensitive-fixture-marker"
+                else:
+                    action["references"].append(copy.deepcopy(action["references"][0]))
+                with self.assertRaises(ValueError) as caught:
+                    match(respond(material), frozen_match())
+                self.assertNotIn("sensitive-fixture-marker", str(caught.exception))
+
+    def test_candidate_scope_rejects_unknown_duplicate_and_wrong_version(self):
+        def edit(value, kind):
+            assessments = value["actionMatches"][0]["assessments"]
+            if kind == "duplicate":
+                assessments.append(copy.deepcopy(assessments[0]))
+            else:
+                key, fake = (
+                    ("interfaceId", "unapproved-id") if kind == "unknown" else ("recordVersion", 2)
+                )
+                assessments[0]["candidateRef"][key] = fake
+            return value
+
+        for kind in ("unknown", "duplicate", "version"):
+            with self.subTest(kind=kind), self.assertRaisesRegex(ValueError, "冻结候选和证据"):
+                match(respond(material_output(), lambda value: edit(value, kind)), frozen_match())
+
+    def test_material_reference_to_unavailable_id_is_a_gap(self):
+        frozen = frozen_match()
+        frozen["materialBlocks"][0]["text"] += "；引用 archived-order"
+        material = material_output()
+        material["evidence"][0]["quote"] = "archived-order"
+        material["scenarios"][0]["actions"][0]["references"] = [
+            {
+                "kind": "interface_id",
+                "interfaceId": "archived-order",
+                "evidenceId": "ev",
+            }
+        ]
+        result = match(respond(material), frozen)
+        self.assertEqual(result["scenarios"][0]["actions"][0]["references"], [])
+        row = result["actionMatches"][0]
+        self.assertEqual(row["unresolved"][0]["code"], "direct_reference_unresolved")
+        self.assertEqual(row["assessments"][0]["fit"], "semantic")
+
+    def test_same_path_cross_repo_flags_scope_and_retains_candidates(self):
+        frozen = frozen_match()
+        frozen["repositories"].extend(
+            [
+                {"softwareRepositoryId": "secondary", "status": "complete"},
+                {"softwareRepositoryId": "failed-repo", "status": "failed"},
+            ]
+        )
+        first = frozen["catalog"][0]
+        frozen["catalog"].append(
+            {**first, "interfaceId": "orders-other", "softwareRepositoryId": "secondary"}
+        )
+        result = match(respond(material_output()), frozen)
+        row = result["actionMatches"][0]
+        self.assertEqual(
+            {a["candidateRef"]["interfaceId"] for a in row["assessments"]},
+            {
+                "orders-create",
+                "orders-other",
+            },
+        )
+        self.assertEqual(row["unresolved"][0]["code"], "repository_search_incomplete")
+        self.assertNotIn("preselectedRef", row)
+
+    def test_large_catalog_retains_exact_reference_and_bounds_semantic_input(self):
+        frozen = frozen_match()
+        first = frozen["catalog"][0]
+        frozen["catalog"] = [
+            {
+                **first,
+                "interfaceId": f"sample-{i:04d}",
+                "name": "辅助接口",
+                "path": f"/rows/{i}",
+                "fullPath": f"/rows/{i}",
+                "description": "discarded" * 40,
+            }
+            for i in range(999)
+        ] + [first]
+        first["bodyExample"] = {"secret": "example-marker"}
+        direct = respond(material_output())
+        result = match(direct, frozen)
+        self.assertEqual(len(result["actionMatches"][0]["assessments"]), 1)
+        self.assertNotIn("example-marker", direct.prompts[1][1])
+        self.assertNotIn("sample-0000", direct.prompts[1][1])
+
+        material = material_output()
+        material["scenarios"][0]["actions"][0]["references"] = []
+        semantic = respond(material)
+        row = match(semantic, frozen)["actionMatches"][0]
+        self.assertEqual(len(row["assessments"]), 20)
+        self.assertEqual(row["assessments"][0]["candidateRef"]["interfaceId"], "orders-create")
+        self.assertEqual(row["unresolved"][0]["code"], "limit_reached")
+        self.assertLess(len(semantic.prompts[1][1]), 25_000)
+        empty = respond(
+            material,
+            lambda output: {
+                "actionMatches": [
+                    {"actionId": output["actionMatches"][0]["actionId"], "assessments": []}
+                ]
+            },
+        )
+        row = match(empty, frozen)["actionMatches"][0]
+        self.assertFalse(row["assessments"])
+        self.assertEqual(row["unresolved"][0]["code"], "limit_reached")

@@ -1,0 +1,126 @@
+{
+  "claim": {
+    "taskId": "91ba7bbd-3d48-447a-9992-04ef6dd27b7f",
+    "taskType": "api_interface_match",
+    "attemptId": "ed62bf6a-d6d1-450d-a1c2-452d9211c85c",
+    "generateTaskId": "8b5a82f8-f9b5-4fe1-8370-e512babb29e2",
+    "projectId": "287eb8b9-f6d1-4d96-9ff0-5009efc3ad34",
+    "sprintId": "2fa28933-642b-4655-baa6-26d8146b73b3",
+    "requirementId": "3ebd8786-ef29-4be4-b7f1-f3496130c711",
+    "llmConnectionId": "llm",
+    "checkpointEnabled": false,
+    "currentStage": "match",
+    "configJson": "{}",
+    "leaseSeconds": 30
+  },
+  "snapshot": {
+    "taskType": "api_interface_match",
+    "candidateProtocol": "single-current/1",
+    "candidateInput": {
+      "generationMode": "current",
+      "lineageHash": "sha256:15dbc6746eec97ea442f55cec8e662d63341913edb027e40507d71897eebccd7",
+      "sources": [],
+      "rootSources": [
+        {
+          "snapshotId": "b41fd592558e0224fdd7429b7cd8c896fc1e6f8d0dbac2c5f61bbbad533645f3",
+          "resourceKind": "requirement_document",
+          "resourceId": "3ebd8786-ef29-4be4-b7f1-f3496130c711",
+          "contentHash": "sha256:cb634e449cd2e87a42b2fecd8940e4eb7f85e8a155cdda485da5679c2d2671d1",
+          "sourceBatchId": null
+        }
+      ],
+      "selectedSources": []
+    },
+    "checkpointEnabled": false,
+    "currentStage": "match",
+    "configJson": "{}",
+    "run": {
+      "requirementId": "3ebd8786-ef29-4be4-b7f1-f3496130c711",
+      "sourceType": "api_interface_match",
+      "apiMatchInput": {
+        "schemaVersion": "api_interface_match_input/1.0",
+        "skillName": "mtx-match-api-interfaces",
+        "policyVersion": "direct_reference/1.0",
+        "materialRef": {
+          "candidateId": "8600138312fd4556b26561485692c028",
+          "snapshotId": "a14957e80d964ce1a234050a2f284a3e",
+          "contentToken": "13fccea9907e41d1b62570f45765c848",
+          "contentHash": "sha256:9b3d4d014c56c37313305716f008ee51ecbecb62b282ec1bf1100414f4eb7b78",
+          "documentRootHash": "sha256:cb634e449cd2e87a42b2fecd8940e4eb7f85e8a155cdda485da5679c2d2671d1"
+        },
+        "profileRef": {
+          "candidateId": "1024608ec72d4767be9102103f123a4d",
+          "snapshotId": "0bdb22dcfe2d4d1eb82db05a69b3ca52",
+          "contentToken": "aed69e4fab024d65915cab465df1284e",
+          "contentHash": "sha256:cb953f9829e42d05d1d1380ce8bad32693db7b2adfe352e716f208ab59e8ef6a",
+          "bindingsDigest": "cdf20901fd4f5fec29181bb2523f04ba9bdaa56e5055673fe0bc1a701067b7cd"
+        },
+        "documentAttachmentIds": [],
+        "materialBlocks": [
+          {
+            "sourceBlockId": "B1",
+            "sourceId": "S1",
+            "locator": "第1段",
+            "text": "通过 POST /orders 创建订单"
+          }
+        ],
+        "materialItems": [
+          {
+            "itemId": "F1:1:1",
+            "text": "保存后展示结果",
+            "sourceBlockIds": [
+              "B1"
+            ],
+            "basisStatus": "explicit"
+          }
+        ],
+        "repositories": [
+          {
+            "softwareRepositoryId": "frontend-binding",
+            "name": "frontend",
+            "status": "complete",
+            "bindingDigest": "6d5913dc5599364618c9d5d2a2c6bd7e5893283275bf8bc6532179ff7a03c90a",
+            "role": "frontend",
+            "responsibilitySummary": "ui"
+          }
+        ],
+        "catalog": [
+          {
+            "interfaceId": "orders-create",
+            "softwareRepositoryId": "frontend-binding",
+            "softwareRepositoryName": "frontend",
+            "name": "创建订单",
+            "method": "POST",
+            "path": "/orders",
+            "fullPath": "/orders",
+            "recordVersion": 1,
+            "sourceVersion": null,
+            "definitionDigest": "df0658bff7c68e8b916ac92c02458602c2f0d386122ced9aa4531aef861e527f",
+            "description": "",
+            "tags": [],
+            "requestSummary": {
+              "bodyType": "none",
+              "fields": [],
+              "query": []
+            },
+            "responseSummary": {
+              "status": 200,
+              "fields": []
+            },
+            "summaryTruncated": true,
+            "generatable": true
+          }
+        ],
+        "catalogDigest": "b100101891e610d78f3045726aa97a48532790716acd88b8550f4a4c628bd045",
+        "scopeAnalysisOmittedReason": "optional_input_not_selected"
+      },
+      "instruction": "",
+      "name": "req · 接口匹配",
+      "taskId": "8b5a82f8-f9b5-4fe1-8370-e512babb29e2",
+      "attemptId": "ed62bf6a-d6d1-450d-a1c2-452d9211c85c",
+      "taskType": "api_interface_match",
+      "projectId": "287eb8b9-f6d1-4d96-9ff0-5009efc3ad34",
+      "sprintId": "2fa28933-642b-4655-baa6-26d8146b73b3"
+    }
+  }
+}

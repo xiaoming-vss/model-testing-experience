@@ -16,6 +16,7 @@ from testing_agent_ai_worker.skill_names import (
     API_DESIGN_SKILL,
     API_EXTRACT_SKILL,
     API_GENERATE_SKILL,
+    API_MATCH_SKILL,
     CASE_PLANNING_SKILL,
     CASE_RELATIONS_SKILL,
     CASE_VISUALIZATION_SKILL,
@@ -49,6 +50,7 @@ FUNCTIONAL_SKILLS = {
     "relation_analysis": CASE_RELATIONS_SKILL,
 }
 TASK_SKILLS = {
+    "api_interface_match": [API_MATCH_SKILL],
     "test_order_case_visualization": [CASE_VISUALIZATION_SKILL],
     "api_case_generate": [API_EXTRACT_SKILL, API_GENERATE_SKILL],
     "ui_case_generate": [UI_YAML_SKILL],

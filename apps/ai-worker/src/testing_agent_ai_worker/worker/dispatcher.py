@@ -16,6 +16,7 @@ class WorkerTaskDispatcherExecutor(TaskExecutor):
         self,
         *,
         api_executor: TaskExecutor,
+        api_match_executor: TaskExecutor | None = None,
         functional_executor: TaskExecutor,
         requirement_executor: TaskExecutor,
         test_report_executor: TaskExecutor | None = None,
@@ -29,6 +30,7 @@ class WorkerTaskDispatcherExecutor(TaskExecutor):
         self.case_visualization_executor = case_visualization_executor
         self.skill_preparer = skill_preparer
         self.api_executor = api_executor
+        self.api_match_executor = api_match_executor
         self.functional_executor = functional_executor
         self.requirement_executor = requirement_executor
         self.test_report_executor = test_report_executor
@@ -50,6 +52,8 @@ class WorkerTaskDispatcherExecutor(TaskExecutor):
             return self.case_visualization_executor.execute(task, started_at, progress_callback)
         if task.task_type == "api_case_generate":
             return self.api_executor.execute(task, started_at, progress_callback)
+        if task.task_type == "api_interface_match" and self.api_match_executor is not None:
+            return self.api_match_executor.execute(task, started_at, progress_callback)
         if task.task_type == "functional_case_generate":
             return self.functional_executor.execute(task, started_at, progress_callback)
         if task.task_type == "requirement_analysis":
