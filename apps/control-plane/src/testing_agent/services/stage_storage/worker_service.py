@@ -121,7 +121,11 @@ class DirectStageWorkerService:
 
     async def expire(self, task: WorkerTask) -> None:
         """Expire only the queue's still-current stage attempt; caller commits."""
-        message = "Worker 心跳超时，执行已终止，请重试"
+        message = (
+            "接口匹配任务未获有效 Worker 领取，已释放阶段，请重试"
+            if task.status == "pending"
+            else "Worker 心跳超时，执行已终止，请重试"
+        )
         await self._fail_attempt(task, message)
         task.status = "failed"
         task.error_message = message

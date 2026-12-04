@@ -88,6 +88,11 @@ rate_limit_window_minutes = 15
 user_expire_hours = 72
 super_admin_expire_hours = 24
 
+[control_plane.api_interface_match]
+# 仅在对应 Worker 与技能已经验收后启用；独立部署默认关闭。
+enabled = false
+generation_enabled = false
+
 [control_plane.integration_execution]
 # 默认关闭；完成真实链路和项目验收后，按项目灰度启用。
 enabled = false

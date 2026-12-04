@@ -37,13 +37,19 @@ def unique_by_git_repository(
 
 
 class RequirementSoftwareRepositoryRepository(BaseRepository):
-    async def get_requirement(self, requirement_id: str) -> Requirement | None:
-        return await self.session.scalar(
-            select(Requirement).where(Requirement.requirement_id == requirement_id)
-        )
+    async def get_requirement(
+        self, requirement_id: str, *, lock: bool = False
+    ) -> Requirement | None:
+        statement = select(Requirement).where(Requirement.requirement_id == requirement_id)
+        if lock:
+            statement = statement.with_for_update().execution_options(populate_existing=True)
+        return await self.session.scalar(statement)
 
-    async def get_sprint(self, sprint_id: str) -> Sprint | None:
-        return await self.session.scalar(select(Sprint).where(Sprint.sprint_id == sprint_id))
+    async def get_sprint(self, sprint_id: str, *, lock: bool = False) -> Sprint | None:
+        statement = select(Sprint).where(Sprint.sprint_id == sprint_id)
+        if lock:
+            statement = statement.with_for_update().execution_options(populate_existing=True)
+        return await self.session.scalar(statement)
 
     async def get_project(self, project_id: str) -> Project | None:
         return await self.session.scalar(select(Project).where(Project.project_id == project_id))

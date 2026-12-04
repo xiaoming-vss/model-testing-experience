@@ -141,6 +141,54 @@ def action_alignment(result: dict[str, Any], blocks: list[dict[str, Any]]) -> di
     return {action: value for action, value in hashes.items() if counts[value] == 1}
 
 
+EXECUTION_GAPS = {"cross_request_data", "cross_request_state", "sequence_not_executed"}
+
+
+def preselection(
+    action: dict[str, Any],
+    scenario: dict[str, Any],
+    match: dict[str, Any],
+    gaps: list[dict[str, Any]],
+    evidence: dict[str, dict[str, Any]],
+    catalog: list[dict[str, Any]],
+    repositories: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Use one evidence policy both at publication and with the live catalog."""
+    action_id = action["actionId"]
+    if (
+        not repositories
+        or any(item["status"] not in COMPLETE for item in repositories)
+        or any(item["basisStatus"] == "needs_confirmation" for item in action["preconditions"])
+        or any(
+            gap["scenarioId"] == scenario["scenarioId"]
+            and gap.get("actionId") in {None, action_id}
+            and gap["code"] not in EXECUTION_GAPS
+            for gap in gaps
+        )
+        or any(gap["code"] not in EXECUTION_GAPS for gap in match["unresolved"])
+        or any(
+            gap.get("actionId") in {None, action_id} and gap["code"] not in EXECUTION_GAPS
+            for gap in scenario["unresolved"]
+        )
+    ):
+        return None
+    direct = direct_matches(action, evidence, catalog)
+    if not direct or len(direct) != 1:
+        return None
+    identifier = next(iter(direct))
+    current = next(item for item in catalog if item["interfaceId"] == identifier)
+    for item in match["assessments"]:
+        ref = item["candidateRef"]
+        if (
+            ref == {"interfaceId": identifier, "recordVersion": current["recordVersion"]}
+            and item["fit"] == "direct"
+            and current["generatable"]
+            and all(value["judgment"] in {"supports", "matches"} for value in item["differences"])
+        ):
+            return ref
+    return None
+
+
 def validate_match_output(raw: Any, frozen: dict[str, Any]) -> dict[str, Any]:
     """Validate all references before deriving any preselection or publishing a candidate."""
     if len(json.dumps(raw, ensure_ascii=False).encode()) > 1_500_000:
@@ -158,11 +206,8 @@ def validate_match_output(raw: Any, frozen: dict[str, Any]) -> dict[str, Any]:
         item["locator"] = block["locator"]
     scenarios = _unique(result["scenarios"], "scenarioId")
     all_actions = [action for row in scenarios.values() for action in row["actions"]]
-    unsettled = {
-        action["actionId"]
-        for row in scenarios.values()
-        for action in row["actions"]
-        if any(gap.get("actionId") in {None, action["actionId"]} for gap in row["unresolved"])
+    scenario_by_action = {
+        action["actionId"]: row for row in scenarios.values() for action in row["actions"]
     }
     actions = _unique(all_actions, "actionId")
     matches = _unique(result["actionMatches"], "actionId")
@@ -245,27 +290,15 @@ def validate_match_output(raw: Any, frozen: dict[str, Any]) -> dict[str, Any]:
             ):
                 raise ValueError("out-of-scope candidate or evidence")
             assessed[identifier] = assessment
-        direct = direct_matches(actions[action_id], evidence, frozen["catalog"])
-        ref = None
-        if (
-            complete
-            and direct
-            and len(direct) == 1
-            and not match["unresolved"]
-            and action_id not in unsettled
-        ):
-            identifier = next(iter(direct))
-            assessment = assessed.get(identifier)
-            if (
-                assessment
-                and assessment["fit"] == "direct"
-                and all(
-                    item["judgment"] in {"supports", "matches"}
-                    for item in assessment["differences"]
-                )
-                and catalog[identifier]["generatable"]
-            ):
-                ref = assessment["candidateRef"]
+        ref = preselection(
+            actions[action_id],
+            scenario_by_action[action_id],
+            match,
+            result["coverageGaps"],
+            evidence,
+            frozen["catalog"],
+            frozen["repositories"],
+        )
         match["matchStatus"] = (
             "clear"
             if ref

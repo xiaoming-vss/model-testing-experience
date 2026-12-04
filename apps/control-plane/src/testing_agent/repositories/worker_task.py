@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Select, select
+from sqlalchemy import Select, and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from testing_agent.domain.worker_context import WorkerExecutionContext
@@ -17,6 +17,8 @@ from testing_agent.models.ui_test_suite_run import UiTestSuiteRunItem
 from testing_agent.models.worker_task import WorkerTask
 from testing_agent.repositories.base import BaseRepository
 from testing_agent.repositories.worker_context import read_worker_context
+
+MATCH_PENDING_TIMEOUT = timedelta(minutes=5)
 
 
 def expiry_candidate_ids(domain: str, now: datetime) -> Select[Any]:
@@ -59,12 +61,30 @@ class WorkerTaskRepository(BaseRepository):
     async def execution_context(self, task: WorkerTask) -> WorkerExecutionContext:
         return await self.session.run_sync(lambda sync: read_worker_context(sync, task))
 
-    async def expired_tasks(self, domain: str) -> list[WorkerTask]:
+    async def expired_tasks(
+        self, domain: str, *, disabled_capabilities: frozenset[str] = frozenset()
+    ) -> list[WorkerTask]:
         now = datetime.now(UTC)
         # Discover without range locks, then lock exact primary keys. This allows heartbeats
         # and other sweepers to update neighboring lease-index entries under MySQL RR.
         identifiers = await self.session.scalars(expiry_candidate_ids(domain, now))
         candidates = list(identifiers)
+        if domain == "ai":
+            pending = await self.session.scalars(
+                select(WorkerTask.id)
+                .where(
+                    WorkerTask.domain == "ai",
+                    WorkerTask.status == "pending",
+                    WorkerTask.required_capability.is_not(None),
+                    or_(
+                        WorkerTask.required_capability.in_(disabled_capabilities),
+                        WorkerTask.created_at <= now - MATCH_PENDING_TIMEOUT,
+                    ),
+                )
+                .order_by(WorkerTask.created_at, WorkerTask.id)
+                .limit(100)
+            )
+            candidates = [*pending, *candidates]
         tasks: list[WorkerTask] = []
         offset = 0
         while offset < len(candidates) and len(tasks) < 100:
@@ -79,7 +99,16 @@ class WorkerTaskRepository(BaseRepository):
                 .execution_options(populate_existing=True)
             )
             for task in rows:
-                if task.domain != domain or task.status not in {"claimed", "running", "stopping"}:
+                if task.domain != domain:
+                    continue
+                if domain == "ai" and task.status == "pending" and task.required_capability:
+                    if (
+                        task.required_capability in disabled_capabilities
+                        or task.created_at.replace(tzinfo=UTC) <= now - MATCH_PENDING_TIMEOUT
+                    ):
+                        tasks.append(task)
+                    continue
+                if task.status not in {"claimed", "running", "stopping"}:
                     continue
                 lease = task.lease_expires_at
                 if lease is None or lease.replace(tzinfo=UTC) > now:
@@ -103,7 +132,10 @@ class WorkerTaskRepository(BaseRepository):
                 WorkerTask.domain == domain,
                 WorkerTask.status == "pending",
                 WorkerTask.required_capability.is_(None)
-                | WorkerTask.required_capability.in_(capabilities),
+                | and_(
+                    WorkerTask.required_capability.in_(capabilities),
+                    WorkerTask.created_at > datetime.now(UTC) - MATCH_PENDING_TIMEOUT,
+                ),
             )
             .order_by(WorkerTask.created_at.asc(), WorkerTask.id.asc())
             .with_hint(

@@ -15,11 +15,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from testing_agent.core.errors import ErrBadRequest, ErrNotFound, dynamic_error
 from testing_agent.db.savepoint import ensure_outer_transaction
-from testing_agent.domain.api_interface_match import CONTEXT_VERSION, MATCH_CAPABILITY, MATCH_TYPE
 from testing_agent.models.ai_generate_task import AiGenerateTask
 from testing_agent.models.ai_generation_attempt import AiGenerationAttempt
 from testing_agent.models.ai_generation_stage import AiGenerationStage
 from testing_agent.models.worker_task import WorkerTask
+from testing_agent.services.api_interface_match_gate import (
+    require_match_capability,
+    required_capability,
+)
 from testing_agent.services.stage_storage import DirectStageStorage
 
 
@@ -141,6 +144,9 @@ async def _dispatch_stage_attempt(
     """Reserve one stage and enqueue once; return attempt and whether it was reused."""
     if not request_id or not actor_id or (execution_id and new_execution_id):
         raise ErrBadRequest()
+    capability = required_capability(task.task_type, input_snapshot)
+    if capability:
+        require_match_capability(capability)
     if reserved_worker is None:
         worker, replay = await reserve_worker_identity(session, task, request_id, attempt_id)
     else:
@@ -206,11 +212,7 @@ async def _dispatch_stage_attempt(
         review_required=review_required,
         allow_multiple_candidates=allow_multiple_candidates,
     )
-    source = input_snapshot.get("source") or {}
-    if task.task_type == MATCH_TYPE:
-        worker.required_capability = MATCH_CAPABILITY
-    elif task.task_type == "api_case_generate" and source.get("apiMatchContext") is not None:
-        worker.required_capability = CONTEXT_VERSION
+    worker.required_capability = capability
     worker.run_id = attempt.id
     await session.flush()
     return attempt, False

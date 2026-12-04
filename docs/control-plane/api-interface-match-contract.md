@@ -11,7 +11,7 @@
 | POST /runs/{runId}/retry | requestId, connectionId, reason | 新 runId, previousRunId, attemptId, status, replayed |
 | POST /confirmations/{confirmationId}/retry-extraction | requestId, connectionId, failedAttemptId | confirmationId, extractionAttemptId, status, replayed |
 
-Worker 领取请求可传 `capabilities: string[]`。匹配需 `api_interface_match/1.0`，匹配来源的 API 提取、设计及生成需 `api_match_context/1.0`。未声明能力的 Worker 继续领取原任务。匹配领取的 `taskType` 为 `api_interface_match`，`currentStage` 为 `match`。GET snapshot 的 `run.apiMatchInput` 版本为 `api_interface_match_input/1.0`；最终完成事件用 `configJson.apiInterfaceMatch` 返回 `api_interface_match_result/1.0`。控制面补充 `matchStatus` 与 `preselectedRef`，Worker 不提交这两个派生字段。
+Worker 领取请求可传 `capabilities: string[]`。匹配需 `api_interface_match/1.0`，匹配来源的 API 提取、设计及生成需 `api_match_context/1.0`。未声明能力的 Worker 继续领取原任务。匹配领取的 `taskType` 为 `api_interface_match`，`currentStage` 为 `match`。GET snapshot 的 `run.apiMatchInput` 版本为 `api_interface_match_input/1.0`；最终完成事件用 `configJson.apiInterfaceMatch` 返回 `api_interface_match_result/1.0`。控制面补充 `matchStatus` 与 `preselectedRef`，Worker 不提交这两个派生字段。相关动作、场景或顶层缺口的冲突证据，以及 `needs_confirmation` 前置约束，都需要人工决定。跨请求数据、状态和顺序缺口保留，仍可预选其他条件符合的直接引用。
 
 匹配确认来源的三阶段任务沿用 `api_case_generate` 类型，`run.apiMatchContext.schemaVersion` 为 `api_match_context/1.0`。各接口的 `interfaceKey` 由控制面分配，`run.interfaces[]` 和提取产物使用同一组键。上下文包括 confirmationId、scopeDigest、interfaces（以键索引，含接口 ID、版本、动作 ID）、scenarioIds、excludedScenarioIds、scenarios、evidence 和 coverageGaps。手动任务缺省此字段。
 
@@ -21,7 +21,7 @@ Worker 领取请求可传 `capabilities: string[]`。匹配需 `api_interface_ma
 - `run.freshness` 为 `current`、`needs_review` 或 `superseded`。候选包含 `candidateId`、`candidateVersion`、`scenarios`、`actionMatches`、`catalog`、`evidence`、`coverageGaps`。浏览器仍需处理来源失效、版本变化和重复写入返回的 409。正式确认后通过 `confirmation.extractionAttemptId` 衔接现有候选流程。
 - `changes[]` 使用 `{actionId, selection}`。选择对象为 `{interfaceId,recordVersion,definitionDigest,origin}`，也可显式传 `null` 取消。来源为 `preselected`、`candidate` 或 `manual_supplement`。现有接口详情增加 `definitionDigest` 和 `fullPath`，手动补选用详情的 `version` 填 `recordVersion`。
 - 部分查询时 `run.coverageToken` 标识该候选的覆盖情况。`repositoryReviews[]` 使用 `{scenarioId,coverageToken,acknowledged}`。需要覆盖复核的场景先补齐必需动作并保存复核，再在确认请求传入 `scenarioIds`。用 `acknowledgeExcludedScenarioIds` 明确其余场景。当前版本对部分覆盖统一要求逐选入场景复核。
-- 刷新保留证据、动作、约束及依赖能唯一对齐的人工选择或取消状态。浏览器按 `invalidations[]` 提示过期选择，切换接口版本后提交新草稿。重新匹配使用 `reason=match_failed` 或 `refresh_sources`。提取重试针对同一确认来源的最近失败尝试。
+- 刷新保留证据、动作、约束及依赖能唯一对齐的人工选择或取消状态。匹配新候选时重新派生 `candidate` 或 `manual_supplement`，回传未对齐的原动作和失效原因。可确认场景采用依赖闭包，确认请求的场景子集也必须闭合。浏览器按 `invalidations[]` 提示过期选择，切换接口版本后提交新草稿。重新匹配使用 `reason=match_failed` 或 `refresh_sources`。提取重试针对同一确认来源的最近失败尝试。
 
 [浏览器请求与匹配结果模型](../../apps/control-plane/src/testing_agent/schemas/api_interface_match.py)
 
@@ -34,17 +34,40 @@ Worker 领取请求可传 `capabilities: string[]`。匹配需 `api_interface_ma
 ## API 下游回传
 
 - 提取使用现有 `waiting_review` 进展事件和 `configJson.apiExtraction`。键为 `if_` 加接口平台 ID 的 UTF-8 十六进制表示。控制面检查键集合、方法、完整路径，以及对应定义的必要请求和响应字段。
-- 设计沿用 `configJson.apiDesign`，同时在同一进展事件提交 `resultSummaryJson.apiMatchDesignCoverage`。其 `schemaVersion` 为 `api_match_design_coverage/1.0`，`cases[]` 包含 `designCaseId,actionIds,constraintIds`。控制面检查接口、动作、约束和设计用例引用，生成快照把已校验的覆盖记录置于 `configJson.apiMatchDesignCoverage`。
-- 最终 YAML 沿用单请求 `cases[]`。同一完成事件的 `resultSummaryJson.apiMatchCaseSources` 使用 `schemaVersion=api_match_case_sources/1.0`，按生成顺序回传 `{caseOrderNo,designCaseId,interfaceKey,interfaceId,recordVersion,actionIds,constraintIds}`。同时回传原冻结 `apiExtraction` 和 `apiDesign`。控制面比对已冻结设计、覆盖记录和实际 YAML，绑定产物摘要。候选详情和导入预览提供旁路来源，导入回执按实际写入的 `caseId` 保存关联。
+- 设计沿用 `configJson.apiDesign`，同时在同一进展事件提交 `resultSummaryJson.apiMatchDesignCoverage`。其 `schemaVersion` 为 `api_match_design_coverage/1.0`，`cases[]` 包含 `designCaseId,actionIds,constraintIds`。控制面检查接口、动作、约束和设计用例引用，按同一接口上的每个有效动作和约束派生 `coverageGaps`。业务断言中的 `body_jsonpath` 必须引用冻结提取响应中的字段。生成快照把已校验的覆盖记录置于 `configJson.apiMatchDesignCoverage`。
+- 最终 YAML 沿用单请求 `cases[]`。同一完成事件的 `resultSummaryJson.apiMatchCaseSources` 使用 `schemaVersion=api_match_case_sources/1.0`，按生成顺序回传 `{caseOrderNo,designCaseId,interfaceKey,interfaceId,recordVersion,actionIds,constraintIds}`。同时回传原冻结 `apiExtraction` 和 `apiDesign`。控制面比对已冻结提取、设计、覆盖记录和实际 YAML，核对请求字段、补丁效果、状态码区间和业务断言，并绑定产物摘要。采用和导入重新应用同一校验。候选详情和导入预览提供旁路来源，导入回执按实际写入的 `caseId` 保存关联。
+- 控制面派生的 `coverageGaps[]` 包含 `{code,interfaceKey,actionId}`，`constraint_not_covered` 另含 `constraintId`。其余类型为 `action_not_covered`。设计候选的 `apiMatchDesignCoverage`、生成候选和导入预览的 `apiMatchCaseSources` 均包含这组缺口。导入回执证据将其保存为 `apiMatchCoverageGaps`。确认阶段的跨请求缺口仍从 `apiMatchContext.coverageGaps` 读取。
 - 确认来源的提取、设计及生成沿用普通的采用与 AI 修订流程。自动分支的自由内容编辑要求使用受检的 AI 修订；手动分支沿用现有编辑。确认中的跨请求状态、顺序和传值只记录为缺口。
 
 ## 本轮实现边界
 
-- 单一预发布基线新增三张工作流表和领取能力列。数据库已经记录原基线版本时，按预发布基线策略在可重建环境应用，普通 `upgrade head` 不会再次执行已记录的 revision。
+- 预发布基线仍为 `20261103_0001`，已有同版本数据库时执行下方附加式准备。
 - 目录读使用每仓 100 行的有界游标、每仓 1000 条和累计 1.5 MB 摘要上限；材料入口上限为 1 MB。每仓读用独立保存点，在同一个授权和锁定事务中收敛；超限或普通查询失败会阻止预选。死锁、锁超时和连接失效使整次事务失败。保留有效的用户选择，刷新仍重新读取实时目录。
 - 可选范围分析暂缺省并记录原因；浏览器轮询返回有界结果快照，无场景分页。正式联调前仍需测量大目录锁等待及返回体积。
 - 单请求业务规则的语义一致性和真实技能文件版本由 AI Worker 集成验证。控制面测试通过模拟 Worker 回传验证版本、引用、租约、覆盖旁路及落库。
 
+## 部署、启用与回滚
+
+平台配置使用 `[control_plane.api_interface_match]`，运行文件为 `[api_interface_match]`。两个开关均默认为 `false`。部署控制面和数据库结构后，验收 Worker 领取能力及技能再切换相应开关。
+
+| 开关 | 启用条件与行为 |
+| --- | --- |
+| `enabled` | 具备 `api_interface_match/1.0` 的 Worker 与匹配 Skill 已验收。开放新匹配、匹配重试和草稿写入。 |
+| `generation_enabled` | `enabled=true`，且具备 `api_match_context/1.0` 的 Worker 已通过提取、设计和生成回传验收。开放确认、提取重试、自动下游和自动修订派发。 |
+
+服务端门控返回 HTTP 409，带 `reason=api_interface_match_disabled` 和对应 `capability`。旧 Worker 继续领取手动任务。停止功能时先关闭两个开关并重新加载全部控制面实例。租约扫描会将对应的待领取任务置失败并释放阶段槽，已经领取的任务可完成或按原租约失效。启用状态下未领取超过五分钟的任务同样释放，待对应 Worker 恢复后可按原流程重试。回退至不认识能力字段的控制面之前，先确认新能力任务均结束或已失效，保留已写入的审计数据。
+
+### 已记录相同基线号的 MySQL
+
+在控制面新版本启动前，从新检出目录使用明确指定的目标控制面 TOML 运行检查。旧应用可在准备期间继续使用原表。MySQL DDL 会取得元数据锁，应用步骤安排在合适的维护窗口；执行账号需在目标库具备相关加列、建表和建索引权限。
+
+```sh
+uv run --locked --no-dev python scripts/prepare_api_interface_match_schema.py --config "$CONTROL_PLANE_CONFIG"
+uv run --locked --no-dev python scripts/prepare_api_interface_match_schema.py --config "$CONTROL_PLANE_CONFIG" --apply
+uv run --locked --no-dev python scripts/prepare_api_interface_match_schema.py --config "$CONTROL_PLANE_CONFIG"
+```
+
+首次检查缺对象时退出 1，成功检查退出 0。脚本在 MySQL 命名锁下从当前单基线复用静态定义，仅添加缺失的空表、索引和可空能力列，已有队列行保持原值和空能力。它检查已有列和匹配表结构，支持中断后重跑，保持基线号和已有记录。异常结构需按检查结果处理；脚本作用范围为此功能的四项结构，其他历史 schema 差异沿用既有运维流程。空库沿用 `alembic upgrade head`。
 
 ## 兼容核对与验收入口
 
@@ -56,5 +79,12 @@ Worker 领取请求可传 `capabilities: string[]`。匹配需 `api_interface_ma
 
 ```sh
 uv run --locked --extra dev python scripts/check.py --fast
-uv run --locked --extra dev pytest -q tests/test_generation_candidate_workflow_e2e_api.py tests/test_mysql_initialization.py tests/test_schema_comments.py
+uv run --locked --extra dev pytest -q tests/test_api_interface_match_alignment.py \
+  tests/test_generation_candidate_workflow_e2e_api.py tests/test_mysql_initialization.py \
+  -k 'match or confirm_detects' --tb=short
+uv run --locked --extra dev pytest -q tests/test_generation_*_mysql.py \
+  tests/test_worker_expiry_mysql.py tests/test_mysql_initialization.py tests/test_schema_comments.py \
+  tests/test_generation_candidate_workflow_e2e_api.py tests/test_api_interface_match_alignment.py \
+  tests/test_api_interfaces.py tests/test_requirement_software_repository_api.py \
+  tests/test_worker_contract.py --tb=short
 ```

@@ -9,6 +9,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from testing_agent.domain.api_interface_match import digest
+from testing_agent.domain.generation_source_closure import SourceClosureError
 from testing_agent.models.ai_generation_attempt import AiGenerationAttempt
 from testing_agent.models.api_interface import ApiInterface
 from testing_agent.models.api_interface_match import (
@@ -70,22 +71,39 @@ async def run_output(
 async def lock_repository_bindings(
     session: AsyncSession, requirement_id: str, project_id: str
 ) -> dict[str, tuple[SoftwareRepository, str]]:
-    rows = await session.execute(
-        select(SoftwareRepository, RequirementSoftwareRepository.branch)
-        .join(
-            RequirementSoftwareRepository,
-            RequirementSoftwareRepository.software_repository_id
-            == SoftwareRepository.software_repository_id,
-        )
+    repositories = await session.scalars(
+        select(SoftwareRepository)
         .where(
-            RequirementSoftwareRepository.requirement_id == requirement_id,
             SoftwareRepository.project_id == project_id,
+            SoftwareRepository.software_repository_id.in_(
+                select(RequirementSoftwareRepository.software_repository_id).where(
+                    RequirementSoftwareRepository.requirement_id == requirement_id
+                )
+            ),
         )
         .order_by(SoftwareRepository.software_repository_id)
         .with_for_update()
         .execution_options(populate_existing=True)
     )
-    return {repo.software_repository_id: (repo, branch) for repo, branch in rows}
+    by_id = {row.software_repository_id: row for row in repositories}
+    rows = await session.execute(
+        select(
+            RequirementSoftwareRepository.software_repository_id,
+            RequirementSoftwareRepository.branch,
+        )
+        .where(
+            RequirementSoftwareRepository.requirement_id == requirement_id,
+        )
+        .order_by(RequirementSoftwareRepository.software_repository_id)
+        .with_for_update()
+    )
+    associations = dict(rows.tuples().all())
+    if associations.keys() != by_id.keys():
+        raise SourceClosureError("source_stale")
+    return {
+        repository_id: (by_id[repository_id], branch)
+        for repository_id, branch in associations.items()
+    }
 
 
 def interface_summary(row: ApiInterface, repository: SoftwareRepository) -> dict[str, Any]:

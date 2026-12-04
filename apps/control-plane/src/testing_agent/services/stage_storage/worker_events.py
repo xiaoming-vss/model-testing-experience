@@ -244,6 +244,12 @@ async def apply_stage_progress(
     if body.stage_status == "waiting_review":
         if body.current_stage != stage or is_final_stage(kind, stage):
             raise ErrBadRequest()
+        if (
+            stage == "api_design"
+            and source.get("apiMatchContext") is not None
+            and body.config_json is None
+        ):
+            raise ErrBadRequest()
         # 只有等待审核的进展会落产物，需要核对上游输入；running 心跳不读取 config。
         supplied = _check_inputs(stage, frozen_config, body.config_json)
         content, output_format = await _artifact(
@@ -255,7 +261,10 @@ async def apply_stage_progress(
         if stage == "api_design" and source.get("apiMatchContext") is not None:
             output_context = {
                 "apiMatchDesignCoverage": validate_design_coverage(
-                    output_context, json.loads(content), source["apiMatchContext"]
+                    output_context,
+                    json.loads(content),
+                    source["apiMatchContext"],
+                    frozen_config.get("apiExtraction"),
                 )
             }
         await transitions.completed(
@@ -324,6 +333,12 @@ async def apply_stage_completion(
         elif not is_final_stage(kind, stage):
             raise ErrBadRequest()
         else:
+            if (
+                kind == "api"
+                and source.get("apiMatchContext") is not None
+                and body.config_json is None
+            ):
+                raise ErrBadRequest()
             supplied = _check_inputs(stage, frozen_config, body.config_json)
             content, output_format = await _artifact(
                 session,

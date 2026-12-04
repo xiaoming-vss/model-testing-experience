@@ -195,11 +195,8 @@ class SoftwareRepositoryService:
         return dump_software_repository(software_repository)
 
     async def delete(self, user_id: str, software_repository_id: str) -> dict[str, Any]:
-        software_repository = await self.repository.get_for_update(software_repository_id)
-        if software_repository is None:
-            raise ErrSoftwareRepositoryNotFound()
-        await require_project_id(
-            self.repository.session, user_id, software_repository.project_id, action="manage"
+        software_repository = await self._accessible_repository(
+            user_id, software_repository_id, action="manage", for_update=True
         )
         if await self.repository.count_interfaces(software_repository_id) > 0:
             raise ErrSoftwareRepositoryHasInterfaces()
@@ -219,16 +216,19 @@ class SoftwareRepositoryService:
         action: ProjectAction,
         for_update: bool = False,
     ) -> SoftwareRepository:
-        repository = (
-            await self.repository.get_for_update(software_repository_id)
-            if for_update
-            else await self.repository.get(software_repository_id)
-        )
+        repository = await self.repository.get(software_repository_id)
         if repository is None:
             raise ErrSoftwareRepositoryNotFound()
+        project_id = repository.project_id
+        if for_update:
+            await self.repository.rollback()
         await require_project_id(
-            self.repository.session, user_id, repository.project_id, action=action
+            self.repository.session, user_id, project_id, action=action, lock=for_update
         )
+        if for_update:
+            repository = await self.repository.get_for_update(software_repository_id)
+            if repository is None or repository.project_id != project_id:
+                raise ErrSoftwareRepositoryNotFound()
         return repository
 
     async def _attach_counts(self, repository: SoftwareRepository) -> None:

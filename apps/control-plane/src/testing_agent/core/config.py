@@ -90,6 +90,18 @@ class LoginSecuritySettings:
 
 
 @dataclass(frozen=True, slots=True)
+class ApiInterfaceMatchSettings:
+    enabled: bool = False
+    generation_enabled: bool = False
+
+    def __post_init__(self) -> None:
+        if type(self.enabled) is not bool or type(self.generation_enabled) is not bool:
+            raise ValueError("api_interface_match switches must be booleans")
+        if self.generation_enabled and not self.enabled:
+            raise ValueError("api_interface_match.generation_enabled requires enabled")
+
+
+@dataclass(frozen=True, slots=True)
 class Settings:
     env: str
     http_host: str
@@ -102,6 +114,7 @@ class Settings:
     integration_worker_key: str = ""
     perf_worker_key: str = ""
     integration_execution: IntegrationExecutionSettings = IntegrationExecutionSettings()
+    api_interface_match: ApiInterfaceMatchSettings = ApiInterfaceMatchSettings()
     jwt_user_expire_hours: int = 72
     jwt_super_admin_expire_hours: int = 24
     super_admin: SuperAdminSettings = SuperAdminSettings()
@@ -149,6 +162,7 @@ class Settings:
             integration_worker_key=security.get("integration_worker", {}).get("key", ""),
             perf_worker_key=security.get("perf_worker", {}).get("key", ""),
             integration_execution=IntegrationExecutionSettings(**execution),
+            api_interface_match=ApiInterfaceMatchSettings(**data.get("api_interface_match", {})),
             s3=ObjectStorageSettings(**data.get("storage", {}).get("s3", {})),
             env=data.get("env", "local"),
             http_host=data.get("http", {}).get("host", "127.0.0.1"),

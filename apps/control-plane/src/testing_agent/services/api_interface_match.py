@@ -17,12 +17,13 @@ from testing_agent.domain.api_interface_match import (
     COMPLETE,
     CONTEXT_VERSION,
     INPUT_VERSION,
+    MATCH_CAPABILITY,
     MATCH_STAGE,
     MATCH_TYPE,
     POLICY_VERSION,
     action_alignment,
     digest,
-    direct_matches,
+    preselection,
 )
 from testing_agent.domain.generation_chain import stage_names
 from testing_agent.domain.generation_root_fingerprints import (
@@ -67,6 +68,7 @@ from testing_agent.schemas.api_interface_match import (
 )
 from testing_agent.schemas.generation_candidates import CandidateRunRequest
 from testing_agent.schemas.requirement_design import DesignKind
+from testing_agent.services.api_interface_match_gate import require_match_capability
 from testing_agent.services.api_interface_match_source import (
     MatchInputError,
     adopted_match_sources,
@@ -119,39 +121,52 @@ def draft(
 ) -> dict[str, Any]:
     catalog = {item["interfaceId"]: item for item in frozen["catalog"]}
     selections: dict[str, dict[str, Any] | None] = {}
-    for match in result["actionMatches"]:
-        ref = match.get("preselectedRef")
-        if ref:
-            selections[match["actionId"]] = {
-                **ref,
-                "definitionDigest": catalog[ref["interfaceId"]]["definitionDigest"],
-                "origin": "preselected",
-            }
+    evidence = {item["evidenceId"]: item for item in result["evidence"]}
+    matches = matches_by_action(result)
+    for scenario in result["scenarios"]:
+        for action in scenario["actions"]:
+            match = matches[action["actionId"]]
+            ref = preselection(
+                action,
+                scenario,
+                match,
+                result["coverageGaps"],
+                evidence,
+                frozen["catalog"],
+                frozen["repositories"],
+            )
+            if ref:
+                selections[action["actionId"]] = {
+                    **ref,
+                    "definitionDigest": catalog[ref["interfaceId"]]["definitionDigest"],
+                    "origin": "preselected",
+                }
+            elif match.pop("preselectedRef", None):
+                match["matchStatus"] = "needs_choice"
     carry = run.draft_json.get("carry", {})
     if carry:
-        matches = matches_by_action(result)
         for action_id, identity in action_alignment(result, frozen["materialBlocks"]).items():
-            if identity not in carry:
-                continue
-            selection = carry[identity]
-            if selection is None or selection["origin"] == "manual_supplement":
+            if identity in carry:
+                selection = carry[identity]
+                if selection is not None:
+                    assessed = matches[action_id]["assessments"]
+                    origin = (
+                        "candidate"
+                        if any(
+                            item["candidateRef"]["interfaceId"] == selection["interfaceId"]
+                            for item in assessed
+                        )
+                        else "manual_supplement"
+                    )
+                    selection = {**selection, "origin": origin}
                 selections[action_id] = selection
-                continue
-            current = catalog.get(selection["interfaceId"])
-            if (
-                current
-                and current["definitionDigest"] == selection["definitionDigest"]
-                and any(
-                    item["candidateRef"]
-                    == {
-                        "interfaceId": selection["interfaceId"],
-                        "recordVersion": selection["recordVersion"],
-                    }
-                    for item in matches[action_id]["assessments"]
-                )
-            ):
-                selections[action_id] = selection
-    selections.update(run.draft_json.get("selections", {}))
+    for action_id, selection in run.draft_json.get("selections", {}).items():
+        if (
+            selection is None
+            or selection["origin"] != "preselected"
+            or selections.get(action_id) == selection
+        ):
+            selections[action_id] = selection
     return {
         "selections": selections,
         "repositoryReviews": dict(run.draft_json.get("repositoryReviews", {})),
@@ -167,18 +182,32 @@ def coverage_token(frozen: dict[str, Any], candidate_id: str) -> str | None:
 
 
 def eligible_scenarios(
-    result: dict[str, Any], chosen: dict[str, Any], token: str | None
+    result: dict[str, Any],
+    chosen: dict[str, Any],
+    token: str | None,
+    *,
+    scope: set[str] | None = None,
 ) -> list[str]:
     selections = chosen["selections"]
-    return [
-        item["scenarioId"]
+    active = {
+        item["scenarioId"]: {
+            action["actionId"] for action in item["actions"] if selections.get(action["actionId"])
+        }
         for item in result["scenarios"]
-        if any(selections.get(action["actionId"]) for action in item["actions"])
+        if (scope is None or item["scenarioId"] in scope)
         and all(
             selections.get(action["actionId"]) for action in item["actions"] if action["required"]
         )
         and (token is None or chosen["repositoryReviews"].get(item["scenarioId"]) == token)
-    ]
+    }
+    edges = [edge for item in result["scenarios"] for edge in item["dependencies"]]
+    while True:
+        selected = set().union(*active.values())
+        missing = {edge["toActionId"] for edge in edges if edge["fromActionId"] not in selected}
+        closed = {key: ids for key, ids in active.items() if ids and not missing & ids}
+        if len(closed) == len(active):
+            return list(closed)
+        active = closed
 
 
 class ApiInterfaceMatch:
@@ -293,6 +322,7 @@ class ApiInterfaceMatch:
         return run
 
     async def start(self, request: StartMatch, previous_id: str | None = None) -> dict[str, Any]:
+        require_match_capability(MATCH_CAPABILITY)
         async with self.transaction("execute") as parent:
             await self._connection(request, parent)
             signature, replay = await self._receipt(request, "start", previous_id or "")
@@ -317,6 +347,7 @@ class ApiInterfaceMatch:
             if previous_id and (latest is None or latest.run_id != previous_id):
                 await self._run(previous_id, latest=True)
             carry: dict[str, Any] = {}
+            carry_action_ids: dict[str, str | None] = {}
             if latest is not None:
                 attempt, earlier_candidate, _ = await run_output(self.session, latest, lock=True)
                 if attempt.status in ACTIVE:
@@ -335,11 +366,16 @@ class ApiInterfaceMatch:
                     earlier = json.loads(earlier_candidate.content)
                     align = action_alignment(earlier, frozen_input(attempt)["materialBlocks"])
                     choices = draft(latest, earlier, frozen_input(attempt))["selections"]
+                    choices = {
+                        action_id: selected
+                        for action_id, selected in choices.items()
+                        if selected is None or selected["origin"] != "preselected"
+                    }
+                    carry_action_ids = {action_id: align.get(action_id) for action_id in choices}
                     carry = {
                         align[action_id]: selected
                         for action_id, selected in choices.items()
                         if action_id in align
-                        and (selected is None or selected["origin"] != "preselected")
                     }
             root = await lock_prepared_requirement_root(self.session, prepared=prepared)
             material, profile, repositories, status = await adopted_match_sources(
@@ -412,7 +448,9 @@ class ApiInterfaceMatch:
                     run_id=run_id,
                     requirement_id=self.requirement_id,
                     previous_run_id=previous_id,
-                    draft_json={"carry": carry} if carry else {},
+                    draft_json={"carry": carry, "carryActionIds": carry_action_ids}
+                    if carry_action_ids
+                    else {},
                 )
             )
             result = {
@@ -528,32 +566,15 @@ class ApiInterfaceMatch:
                 chosen = draft(run, result, frozen)
                 token = coverage_token(frozen, candidate.candidate_id)
                 selected = chosen["selections"]
-                summaries = await read_interface_summaries(
-                    self.session,
-                    parent.project_id,
-                    {item["interfaceId"] for item in selected.values() if item is not None},
-                )
-                stale = {}
-                for action_id, selection in selected.items():
-                    if selection is None:
-                        continue
-                    current = summaries.get(selection["interfaceId"])
-                    if current is None:
-                        stale[action_id] = {
-                            "actionId": action_id,
-                            "reason": "interface_unavailable",
-                        }
-                    elif any(
-                        selection[key] != current[key]
-                        for key in ("recordVersion", "definitionDigest")
-                    ):
-                        stale[action_id] = {
-                            "actionId": action_id,
-                            "reason": "interface_version_changed",
-                            "interfaceId": current["interfaceId"],
-                            "expectedVersion": selection["recordVersion"],
-                            "actualVersion": current["recordVersion"],
-                        }
+                stale = await self._selection_invalidations(parent.project_id, chosen)
+                earlier = run.draft_json.get("carryActionIds", {})
+                if earlier:
+                    aligned = set(action_alignment(result, frozen["materialBlocks"]).values())
+                    view["invalidations"].extend(
+                        {"previousActionId": action_id, "reason": "action_alignment_changed"}
+                        for action_id, identity in earlier.items()
+                        if identity not in aligned
+                    )
                 view["invalidations"].extend(stale.values())
                 if stale and freshness == "current":
                     view["freshness"] = "needs_review"
@@ -587,6 +608,38 @@ class ApiInterfaceMatch:
                 }
             return view
 
+    async def _selection_invalidations(
+        self,
+        project_id: str,
+        chosen: dict[str, Any],
+    ) -> dict[str, dict[str, Any]]:
+        selected = chosen["selections"]
+        summaries = await read_interface_summaries(
+            self.session,
+            project_id,
+            {item["interfaceId"] for item in selected.values() if item is not None},
+        )
+        stale: dict[str, dict[str, Any]] = {}
+        for action_id, selection in selected.items():
+            if selection is None:
+                continue
+            current = summaries.get(selection["interfaceId"])
+            if current is None:
+                stale[action_id] = {"actionId": action_id, "reason": "interface_unavailable"}
+            elif any(
+                selection[key] != current[key] for key in ("recordVersion", "definitionDigest")
+            ):
+                stale[action_id] = {
+                    "actionId": action_id,
+                    "reason": "interface_version_changed",
+                    "interfaceId": current["interfaceId"],
+                    "expectedVersion": selection["recordVersion"],
+                    "actualVersion": current["recordVersion"],
+                }
+            elif not current["generatable"]:
+                stale[action_id] = {"actionId": action_id, "reason": "unsupported_definition"}
+        return stale
+
     async def _editable(
         self, run_id: str, expected_revision: int
     ) -> tuple[ApiInterfaceMatchRun, AiGenerationCandidate, dict[str, Any], dict[str, Any]]:
@@ -601,6 +654,7 @@ class ApiInterfaceMatch:
         return run, candidate, json.loads(candidate.content), frozen_input(attempt)
 
     async def update_selection(self, run_id: str, request: UpdateSelection) -> dict[str, Any]:
+        require_match_capability(MATCH_CAPABILITY)
         async with self.transaction("write") as parent:
             signature, replay = await self._receipt(request, "selection", run_id)
             if replay is not None:
@@ -654,7 +708,18 @@ class ApiInterfaceMatch:
                 chosen["repositoryReviews"][review.scenario_id] = (
                     token if review.acknowledged else None
                 )
-            run.draft_json = {**chosen, "updatedBy": self.actor_id}
+            stale = await self._selection_invalidations(parent.project_id, chosen)
+            eligible = {
+                **chosen,
+                "selections": {
+                    key: value for key, value in chosen["selections"].items() if key not in stale
+                },
+            }
+            run.draft_json = {
+                **chosen,
+                "updatedBy": self.actor_id,
+                "carryActionIds": run.draft_json.get("carryActionIds", {}),
+            }
             run.draft_revision += 1
             return self._record(
                 request,
@@ -662,8 +727,8 @@ class ApiInterfaceMatch:
                 {
                     "draftRevision": run.draft_revision,
                     **chosen,
-                    "invalidations": [],
-                    "eligibleScenarioIds": eligible_scenarios(result, chosen, token),
+                    "invalidations": list(stale.values()),
+                    "eligibleScenarioIds": eligible_scenarios(result, eligible, token),
                 },
             )
 
@@ -693,6 +758,7 @@ class ApiInterfaceMatch:
             raise match_error("invalid_selection_origin")
 
     async def confirm(self, run_id: str, request: ConfirmMatch) -> dict[str, Any]:
+        require_match_capability(CONTEXT_VERSION)
         async with self.transaction("review") as parent:
             await self._connection(request, parent)
             signature, replay = await self._receipt(request, "confirm", run_id)
@@ -730,18 +796,21 @@ class ApiInterfaceMatch:
                 for action in item["actions"]
                 if chosen["selections"].get(action["actionId"])
             }
+            if scenario_ids != set(eligible_scenarios(result, chosen, token, scope=scenario_ids)):
+                raise match_error("incomplete_dependency_scope")
             all_dependencies = [
                 edge for item in result["scenarios"] for edge in item["dependencies"]
             ]
             dependencies = [edge for edge in all_dependencies if edge["toActionId"] in selected]
-            if any(edge["fromActionId"] not in selected for edge in dependencies):
-                raise match_error("incomplete_dependency_scope")
             task = await self._task("api", parent)
             interface_ids = sorted({item.interface_id for item in selected.values()})
             repo_snapshots, definitions, summaries = await lock_selected_interfaces(
                 self.session, task=task, interface_ids=interface_ids
             )
             actions = actions_by_id(result)
+            scenario_by_action_data = {
+                a["actionId"]: row for row in scenarios for a in row["actions"]
+            }
             matches = matches_by_action(result)
             evidence = {item["evidenceId"]: item for item in result["evidence"]}
             catalog = (
@@ -758,9 +827,19 @@ class ApiInterfaceMatch:
                 ):
                     raise match_error("source_stale", conflict=True)
                 if selection.origin == "preselected" and (
-                    any(item["status"] not in COMPLETE for item in status)
-                    or direct_matches(actions[action_id], evidence, catalog)
-                    != {selection.interface_id}
+                    preselection(
+                        actions[action_id],
+                        scenario_by_action_data[action_id],
+                        matches[action_id],
+                        result["coverageGaps"],
+                        evidence,
+                        catalog,
+                        status,
+                    )
+                    != {
+                        "interfaceId": selection.interface_id,
+                        "recordVersion": selection.record_version,
+                    }
                 ):
                     raise match_error("direct_reference_changed", conflict=True, actionId=action_id)
             confirmation_id = new_id()
@@ -885,6 +964,7 @@ class ApiInterfaceMatch:
     async def retry_extraction(
         self, confirmation_id: str, request: RetryExtraction
     ) -> dict[str, Any]:
+        require_match_capability(CONTEXT_VERSION)
         async with self.transaction("execute") as parent:
             await self._connection(request, parent)
             signature, replay = await self._receipt(request, "retry-extraction", confirmation_id)

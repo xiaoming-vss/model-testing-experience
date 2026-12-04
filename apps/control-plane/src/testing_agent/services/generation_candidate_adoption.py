@@ -22,6 +22,7 @@ from testing_agent.schemas.generation_candidates import (
     ChainKind,
 )
 from testing_agent.schemas.requirement_design import DesignKind
+from testing_agent.services.api_interface_match_outputs import validate_saved_api_match_artifact
 from testing_agent.services.generation_source_resolution import (
     ResolvedCandidateSelection,
     lock_candidate_source_closure,
@@ -109,6 +110,10 @@ async def inspect_candidate_adoption(
         or slot.content_token != request.expected_current_token
     ):
         blocks[(kind, stage)] = "concurrent_change"
+    if kind == "api" and target is not None:
+        validate_saved_api_match_artifact(
+            stage, target.content, target.source_snapshot_json, target.context_json
+        )
     result = [
         AdoptionBlock(chain_kind=cast(ChainKind, key[0]), stage=key[1], reason=blocks[key])
         for key in sorted(blocks)

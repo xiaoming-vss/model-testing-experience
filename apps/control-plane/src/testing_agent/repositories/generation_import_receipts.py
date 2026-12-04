@@ -198,6 +198,8 @@ async def record_current_import(
             if not isinstance(case_sources, dict) or set(case_sources) != set(ids):
                 raise ErrBadRequest()
             item_evidence["apiMatchCaseSources"] = case_sources
+            sidecar = (source.context or {}).get("apiMatchCaseSources") or {}
+            item_evidence["apiMatchCoverageGaps"] = deepcopy(sidecar.get("coverageGaps", []))
         record = AiGenerateImport(
             import_id=f"gi-{uuid4().hex}",
             request_id=request.request_id,

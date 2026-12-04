@@ -30,6 +30,7 @@ from testing_agent.services.integration_connection import IntegrationConnectionS
 from testing_agent.services.project_access import (
     ProjectAction,
     require_project_access,
+    require_project_id,
 )
 
 
@@ -89,7 +90,9 @@ class RequirementSoftwareRepositoryService:
         body: RequirementSoftwareRepositoryCreateRequest,
     ) -> dict[str, Any]:
         _requirement, project_id = await self._scope(user_id, requirement_id, action="write")
-        repository = await self._software_repository(project_id, body.software_repository_id)
+        repository = await self._software_repository(
+            project_id, body.software_repository_id, lock=True
+        )
         await self._validate_branches(
             user_id,
             project_id,
@@ -126,10 +129,10 @@ class RequirementSoftwareRepositoryService:
         body: RequirementSoftwareRepositoryUpdateRequest,
     ) -> dict[str, Any]:
         _requirement, project_id = await self._scope(user_id, requirement_id, action="write")
+        repository = await self._software_repository(project_id, software_repository_id, lock=True)
         association = await self.repository.get_for_update(requirement_id, software_repository_id)
         if association is None:
             raise ErrNotFound()
-        repository = await self._software_repository(project_id, software_repository_id)
         fields = body.model_fields_set
         branch = association.branch
         baseline_branch = association.baseline_branch
@@ -167,7 +170,8 @@ class RequirementSoftwareRepositoryService:
     async def delete(
         self, user_id: str, requirement_id: str, software_repository_id: str
     ) -> dict[str, Any]:
-        await self._scope(user_id, requirement_id, action="write")
+        _requirement, project_id = await self._scope(user_id, requirement_id, action="write")
+        await self._software_repository(project_id, software_repository_id, lock=True)
         association = await self.repository.get_for_update(requirement_id, software_repository_id)
         if association is None:
             raise ErrNotFound()
@@ -188,12 +192,31 @@ class RequirementSoftwareRepositoryService:
         if project is None:
             raise ErrNotFound()
         await require_project_access(self.repository.session, user_id, project, action=action)
-        return requirement, project.project_id
+        project_id, sprint_id = project.project_id, sprint.sprint_id
+        if action == "write":
+            await self.repository.rollback()
+            await require_project_id(
+                self.repository.session, user_id, project_id, action="write", lock=True
+            )
+            sprint = await self.repository.get_sprint(sprint_id, lock=True)
+            requirement = await self.repository.get_requirement(requirement_id, lock=True)
+            if (
+                sprint is None
+                or sprint.project_id != project_id
+                or requirement is None
+                or requirement.sprint_id != sprint_id
+            ):
+                raise ErrNotFound()
+        return requirement, project_id
 
     async def _software_repository(
-        self, project_id: str, software_repository_id: str
+        self, project_id: str, software_repository_id: str, *, lock: bool = False
     ) -> SoftwareRepository:
-        repository = await self.software_repositories.get(software_repository_id)
+        repository = (
+            await self.software_repositories.get_for_update(software_repository_id)
+            if lock
+            else await self.software_repositories.get(software_repository_id)
+        )
         if repository is None or repository.project_id != project_id:
             raise ErrNotFound()
         return repository

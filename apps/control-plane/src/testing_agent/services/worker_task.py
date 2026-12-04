@@ -25,6 +25,7 @@ from testing_agent.schemas.workers import (
     WorkerProgressRequest,
     WorkerTaskEventRequest,
 )
+from testing_agent.services.api_interface_match_gate import disabled_match_capabilities
 from testing_agent.services.code_risk_analysis import gitlab_credentials_payload
 from testing_agent.services.execution_secrets import private_payload, redact
 from testing_agent.services.integration_credentials import IntegrationCredentialCipher
@@ -103,7 +104,13 @@ class WorkerTaskService:
                 raise ErrForbidden()
 
     async def expire_leases(self, domain: str) -> int:
-        tasks = await self.repository.expired_tasks(domain)
+        tasks = (
+            await self.repository.expired_tasks(
+                domain, disabled_capabilities=disabled_match_capabilities()
+            )
+            if domain == "ai"
+            else await self.repository.expired_tasks(domain)
+        )
         processed = []
         for task in tasks:
             if domain == "ai":
@@ -162,9 +169,14 @@ class WorkerTaskService:
     async def claim(self, domain: str, body: WorkerClaimRequest) -> dict | None:
         if not body.worker_id or not body.worker_id.strip():
             raise ErrBadRequest()
+        capabilities = (
+            tuple(sorted(set(body.capabilities) - disabled_match_capabilities()))
+            if domain == "ai"
+            else ()
+        )
         task = (
-            await self.repository.claim_pending(domain, tuple(body.capabilities))
-            if domain == "ai" and body.capabilities
+            await self.repository.claim_pending(domain, capabilities)
+            if capabilities
             else await self.repository.claim_pending(domain)
         )
         return await self._claim_task(domain, task, body)

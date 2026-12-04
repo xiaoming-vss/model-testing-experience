@@ -20,6 +20,7 @@ from testing_agent.repositories.generation_candidate_storage import (
     lock_stage_content,
 )
 from testing_agent.schemas.requirement_design import DesignKind
+from testing_agent.services.api_interface_match_outputs import validate_saved_api_match_artifact
 from testing_agent.services.generation_source_resolution import (
     ResolvedCandidateSelection,
     lock_candidate_source_closure,
@@ -116,6 +117,7 @@ async def lock_current_import_source(
         or slot.lineage_hash != candidate.lineage_hash
     ):
         raise SourceClosureError("source_stale")
+    normalized_context = slot.context_json
     if (slot.source_snapshot_json.get("source") or {}).get("apiMatchContext") is not None:
         case_sources = (slot.context_json or {}).get("apiMatchCaseSources")
         if (
@@ -124,6 +126,9 @@ async def lock_current_import_source(
             or slot.context_json != candidate.context_json
         ):
             raise SourceClosureError("source_stale")
+        normalized_context = validate_saved_api_match_artifact(
+            stage, slot.content, slot.source_snapshot_json, slot.context_json
+        )
     return CurrentImportSource(
         requirement_id=requirement_id,
         chain_id=chain_id,
@@ -137,7 +142,7 @@ async def lock_current_import_source(
         content_token=slot.content_token,
         content=slot.content,
         format=slot.format,
-        context=deepcopy(slot.context_json),
+        context=deepcopy(normalized_context),
         source_manifest=deepcopy(slot.source_manifest_json),
         source_snapshot=deepcopy(slot.source_snapshot_json),
         upstream_outputs=tuple(

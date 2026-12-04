@@ -1140,12 +1140,7 @@ def upgrade() -> None:
             comment="所属任务业务标识；与任务域组成唯一键",
         ),
         sa.Column("task_type", sa.String(length=50), nullable=False, comment="Worker 执行任务类型：AI 域 requirement_analysis/functional_case_generate/api_case_generate/ui_case_generate/repository_profile/api_interface_match/test_report_generate/code_risk_analysis/test_order_graph/test_order_case_visualization；API 域 api_collection_run/api_case_debug；UI 域 suite_run/case_debug；性能域 perf_run"),
-        sa.Column(
-            "required_capability",
-            sa.String(length=64),
-            nullable=True,
-            comment="AI 任务需要的 Worker 协议能力；空值可由旧 Worker 领取",
-        ),
+        api_match_capability_column(),
         sa.Column("run_id", sa.String(length=64), nullable=False, comment="运行业务标识"),
         sa.Column(
             "status",
@@ -5556,6 +5551,28 @@ def upgrade() -> None:
         ["target_type", "target_id", "imported_at"],
         unique=False,
     )
+    create_api_match_tables(op)
+    create_api_match_index(op)
+    # The application requires the authentication runtime singleton before serving.
+    op.execute(
+        sa.text(
+            "INSERT INTO auth_runtime (id, mode, fingerprint, generation, reconcile_owner) "
+            "VALUES (1, 'local', '', 0, '')"
+        )
+    )
+    # ### end Alembic commands ###
+
+
+def api_match_capability_column():
+    return sa.Column(
+        "required_capability",
+        sa.String(length=64),
+        nullable=True,
+        comment="AI 任务需要的 Worker 协议能力；空值可由旧 Worker 领取",
+    )
+
+
+def create_api_match_tables(op, *, if_not_exists=False):
     op.create_table(
         "api_interface_match_runs",
         sa.Column(
@@ -5602,6 +5619,7 @@ def upgrade() -> None:
             ondelete="CASCADE",
         ),
         sa.PrimaryKeyConstraint("run_id", name=op.f("pk_api_interface_match_runs")),
+        if_not_exists=if_not_exists,
         comment="需求接口匹配运行索引与可编辑选择草稿",
     )
     op.create_table(
@@ -5655,6 +5673,7 @@ def upgrade() -> None:
             "confirmation_id", name=op.f("pk_api_interface_match_confirmations")
         ),
         sa.UniqueConstraint("run_id", name=op.f("uq_api_interface_match_confirmations_run_id")),
+        if_not_exists=if_not_exists,
         comment="确认后的接口生成范围，供生成链与历史来源核验",
     )
     op.create_table(
@@ -5689,22 +5708,18 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint(
             "requirement_id", "request_id", name=op.f("pk_api_interface_match_receipts")
         ),
+        if_not_exists=if_not_exists,
         comment="接口匹配浏览器写入的幂等回执，和工作流变更同提交",
     )
+
+
+def create_api_match_index(op):
     op.create_index(
         "idx_api_match_requirement_created",
         "api_interface_match_runs",
         ["requirement_id", "created_at", "run_id"],
         unique=False,
     )
-    # The application requires the authentication runtime singleton before serving.
-    op.execute(
-        sa.text(
-            "INSERT INTO auth_runtime (id, mode, fingerprint, generation, reconcile_owner) "
-            "VALUES (1, 'local', '', 0, '')"
-        )
-    )
-    # ### end Alembic commands ###
 
 
 def downgrade() -> None:
