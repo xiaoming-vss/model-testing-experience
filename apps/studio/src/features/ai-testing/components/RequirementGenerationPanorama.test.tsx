@@ -9,7 +9,7 @@ import { api } from '@/services/api'
 import { canNavigateAway } from '@/shared/utils/unsavedChanges'
 import { requirementDesignApi } from '../api/requirementDesign.api'
 import { apiInterfaceMatch } from '../api/apiInterfaceMatch.api'
-import { matchRun } from '../__fixtures__/apiInterfaceMatch'
+import { matchRun } from './apiInterfaceMatch.fixture'
 import { generationChainApi } from '../api/generationChain.api'
 import { generationCandidatesApi } from '../api/generationCandidates.api'
 import { profileCandidatesApi } from '../api/profileCandidates.api'
@@ -49,7 +49,7 @@ const stopFlowDragInJsdom = (event: MouseEvent) => {
   if ((event.target as Element).closest('.react-flow__node button, .gc-flow-group')) event.stopPropagation()
 }
 // React Flow measures nodes before exposing them; jsdom has no layout engine.
-beforeAll(() => {
+beforeAll(async () => {
   vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(180)
   vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(100)
   document.addEventListener('mousedown', stopFlowDragInJsdom, true)
@@ -62,6 +62,7 @@ beforeAll(() => {
     unobserve() {}
     disconnect() {}
   })
+  await import('./CandidateStageWorkspace')
 })
 afterAll(() => { document.removeEventListener('mousedown', stopFlowDragInJsdom, true); vi.restoreAllMocks(); vi.unstubAllGlobals(); delete (Element.prototype as { getTotalLength?: () => number }).getTotalLength })
 afterEach(() => { cleanup(); clients.forEach(client => client.clear()); clients.length = 0; vi.clearAllMocks() })
@@ -105,7 +106,7 @@ function mount(documentPreview?: import('react').ReactNode, onReadingNodeChange?
   clients.push(client)
   const readingNodeChange = onReadingNodeChange ?? vi.fn()
   render(<TestThemeProvider><QueryClientProvider client={client}><MemoryRouter>
-    <RequirementDesignWorkspace requirementId="req" requirementName="登录需求" projectId="project" canWrite documentPreview={documentPreview} onReadingNodeChange={readingNodeChange} inspectorHost={inspectorHost} />
+    <RequirementDesignWorkspace actorId="actor-1" requirementId="req" requirementName="登录需求" projectId="project" canWrite documentPreview={documentPreview} onReadingNodeChange={readingNodeChange} inspectorHost={inspectorHost} />
   </MemoryRouter></QueryClientProvider></TestThemeProvider>)
   return () => {
     const reported = (readingNodeChange as ReturnType<typeof vi.fn>).mock.lastCall?.[0] as { leave?: () => void } | undefined
@@ -177,7 +178,7 @@ it('单击阶段在画布内打开候选和当前内容', async () => {
   expect(within(inspector).getAllByText('当前采用').length).toBeGreaterThan(0)
   // 候选切换沿用旧版本选择的位置，正文不再保留常驻候选左栏。
   expect(within(dialog).queryByRole('region', { name: '候选列表' })).not.toBeInTheDocument()
-  await user.click(within(inspector).getByRole('button', { name: /候选 candidat/ }))
+  await user.click(await within(inspector).findByRole('button', { name: /候选 candidat/ }))
   await waitFor(() => expect(detail).toHaveBeenCalledWith('req', 'ui', 'ui_design', 'candidate-1'))
   profiles.mockRestore(); current.mockRestore(); list.mockRestore(); detail.mockRestore()
 })
@@ -572,7 +573,11 @@ it('从选接口确认匹配后打开本次接口配置提取候选', async () =
     currentAttemptId: 'attempt-from-confirmation', derivedFromCandidateId: null, disposition: 'available' as const,
     generationMode: 'current' as const, frozenAt: null, createdBy: 'user', createdAt: '2026-11-19T10:00:00Z', isCurrent: false }
   const list = vi.spyOn(generationCandidatesApi, 'list').mockResolvedValue({ items: [candidate], total: 1, page: 1, pageSize: 20 })
-  const detail = vi.spyOn(generationCandidatesApi, 'detail').mockResolvedValue({ ...candidate, content: '{}', format: 'json' })
+  const detail = vi.spyOn(generationCandidatesApi, 'detail').mockResolvedValue({ ...candidate, content: '{}', format: 'json',
+    apiMatchContext: { confirmationId: 'cf-1', scenarioIds: ['sc-create'], excludedScenarioIds: [], coverageGaps: [], scenarios: [], evidence: [] } })
+  const attempt = vi.spyOn(apiInterfaceMatch, 'attempt').mockResolvedValue({
+    attemptId: candidate.currentAttemptId, confirmationId: 'cf-1', candidateId: candidate.candidateId, status: 'success', errorMessage: '',
+  })
   try {
     mount()
     const user = userEvent.setup()
@@ -583,7 +588,7 @@ it('从选接口确认匹配后打开本次接口配置提取候选', async () =
     expect(confirm).toHaveBeenCalledWith('req', 'run-1', expect.objectContaining({ scenarioIds: ['sc-create'] }))
     expect(requirementDesignApi.configure).not.toHaveBeenCalled()
   } finally {
-    profiles.mockRestore(); latest.mockRestore(); confirm.mockRestore(); current.mockRestore(); list.mockRestore(); detail.mockRestore()
+    profiles.mockRestore(); latest.mockRestore(); confirm.mockRestore(); current.mockRestore(); list.mockRestore(); detail.mockRestore(); attempt.mockRestore()
   }
 })
 

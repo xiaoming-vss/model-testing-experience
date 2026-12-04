@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { TestThemeProvider } from '@/test/TestThemeProvider'
 import { interfaceLibraryApi } from '@/features/interface-library/api/interfaceLibrary.api'
-import { createInterface, matchBase, matchRun, selectCreate } from '../__fixtures__/apiInterfaceMatch'
+import { createInterface, matchBase, matchRun, selectCreate } from './apiInterfaceMatch.fixture'
 import type { MatchDraft, MatchRun } from '../api/apiInterfaceMatch.api'
 import { ApiInterfaceMatchModal } from './ApiInterfaceMatchModal'
 
@@ -27,18 +27,26 @@ const draftResponse = ({ draftRevision, selections, repositoryReviews, invalidat
   json({ draftRevision, selections, repositoryReviews, invalidations, eligibleScenarioIds })
 const body = (index: number) => JSON.parse(String(fetcher.mock.calls[index][1]?.body))
 const methods = () => fetcher.mock.calls.map(([, init]) => init?.method ?? 'GET')
+const extractionReply = (attemptId: string, extra: Record<string, unknown> = {}) => {
+  fetcher.mockImplementationOnce(async (_url, init) => {
+    const submitted = JSON.parse(String(init?.body))
+    return json({ confirmationId: 'confirmation-1', extractionAttemptId: attemptId, matchCurrentToken: 'match-token',
+      requirementId: 'req', requestId: submitted.requestId, candidateId: 'candidate-1', runId: 'run-1',
+      status: 'extract_queued', replayed: true, ...extra })
+  })
+}
 
-function mount(overrides: Partial<Parameters<typeof ApiInterfaceMatchModal>[0]> = {}) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  clients.push(client)
+function mount(overrides: Partial<Parameters<typeof ApiInterfaceMatchModal>[0]> = {},
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
+  if (!clients.includes(client)) clients.push(client)
   const props = {
-    projectId: 'project', requirementId: 'req', canWrite: true, busy: false,
+    actorId: 'actor-1', projectId: 'project', requirementId: 'req', canWrite: true, busy: false,
     onOpenExtraction: vi.fn(), onClose: vi.fn(), onManual: vi.fn(), ...overrides,
   }
   const result = render(<TestThemeProvider><QueryClientProvider client={client}>
     <ApiInterfaceMatchModal {...props} />
   </QueryClientProvider></TestThemeProvider>)
-  return { ...result, props }
+  return { ...result, props, client }
 }
 
 beforeEach(() => {
@@ -62,7 +70,7 @@ it('启动独立运行，重新打开后轮询到匹配候选', async () => {
   const { unmount } = mount()
   const user = userEvent.setup()
   await screen.findByRole('button', { name: '开始匹配' })
-  fetcher.mockImplementationOnce(async (url, init) => {
+  fetcher.mockImplementationOnce(async () => refreshGet()).mockImplementationOnce(async (url, init) => {
     expect(url).toBe(`${matchBase}/runs`)
     expect(init?.method).toBe('POST')
     snapshot = { runId: 'run-1', attemptId: 'run-1', previousRunId: null, status: 'queued', freshness: 'current', repositories: [], invalidations: [] }
@@ -70,7 +78,7 @@ it('启动独立运行，重新打开后轮询到匹配候选', async () => {
   })
   await user.click(screen.getByRole('button', { name: '开始匹配' }))
   await screen.findByText('等待匹配')
-  expect(body(1)).toEqual({ requestId: expect.stringMatching(/^[\da-f-]{36}$/), connectionId: 'personal-llm' })
+  expect(body(2)).toEqual({ requestId: expect.stringMatching(/^[\da-f-]{36}$/), connectionId: 'personal-llm' })
   unmount()
   mount()
   await screen.findByText('等待匹配')
@@ -106,9 +114,9 @@ it('显示证据，取消预选并从服务端恢复草稿，然后显式确认�
   expect(scopeButton()).toBeDisabled()
   await user.click(screen.getByRole('checkbox', { name: '创建待支付订单' }))
   expect(screen.getByText('本次排除 · 取消待支付订单')).toBeVisible()
-  fetcher.mockResolvedValueOnce(json({ confirmationId: 'confirmation-1', status: 'extract_queued', extractionAttemptId: 'extract-attempt-1', replayed: true }))
+  extractionReply('extract-attempt-1')
   await user.click(scopeButton())
-  await waitFor(() => expect(props.onOpenExtraction).toHaveBeenCalledWith('extract-attempt-1'))
+  await waitFor(() => expect(props.onOpenExtraction).toHaveBeenCalledWith({ attemptId: 'extract-attempt-1', confirmationId: 'confirmation-1' }))
   expect(body(5)).toMatchObject({ expectedDraftRevision: 2, candidateId: 'candidate-1', connectionId: 'personal-llm',
     scenarioIds: ['sc-create'], acknowledgeExcludedScenarioIds: ['sc-cancel'] })
 })
@@ -193,9 +201,9 @@ it('网络故障后逐字重放确认体并进入原提取尝试', async () => {
   await screen.findByText('预选')
   fetcher.mockRejectedValueOnce(new TypeError('网络连接中断'))
   await user.click(scopeButton())
-  fetcher.mockResolvedValueOnce(json({ confirmationId: 'confirmation-1', extractionAttemptId: 'extract-attempt-original', status: 'extract_queued', replayed: true }))
+  extractionReply('extract-attempt-original')
   await user.click(await screen.findByRole('button', { name: '重试上次请求' }))
-  await waitFor(() => expect(props.onOpenExtraction).toHaveBeenCalledWith('extract-attempt-original'))
+  await waitFor(() => expect(props.onOpenExtraction).toHaveBeenCalledWith({ attemptId: 'extract-attempt-original', confirmationId: 'confirmation-1' }))
   expect(fetcher.mock.calls[1][1]?.body).toBe(fetcher.mock.calls[3][1]?.body)
   expect(methods()).toEqual(['GET', 'POST', 'GET', 'POST', 'GET'])
 })
@@ -205,7 +213,7 @@ it('匹配开关关闭时显示手动入口并阻止重复发起', async () => {
   const { props } = mount()
   const user = userEvent.setup()
   const start = await screen.findByRole('button', { name: '开始匹配' })
-  fetcher.mockResolvedValueOnce(json({ reason: 'api_interface_match_disabled', capability: 'api_interface_match/1.0' }, 409))
+  fetcher.mockImplementationOnce(async () => refreshGet()).mockResolvedValueOnce(json({ reason: 'api_interface_match_disabled', capability: 'api_interface_match/1.0' }, 409))
   await user.click(start)
   await screen.findByText('此阶段暂未启用。可使用手动选择接口。')
   expect(screen.queryByRole('button', { name: '开始匹配' })).not.toBeInTheDocument()
@@ -238,7 +246,7 @@ it('无读权限时隐藏运行数据，无写权限时只展示草稿', async (
 })
 
 it('目录为空且无场景时保留手动入口，全仓查询失败提供重试', async () => {
-  snapshot = matchRun({ scenarios: [], actionMatches: [], catalog: [], eligibleScenarioIds: [],
+  snapshot = matchRun({ scenarios: [], actionMatches: [], catalog: [], eligibleScenarioIds: [], selections: {},
     repositories: [{ name: '订单服务', status: 'empty' }] })
   const { unmount } = mount()
   await screen.findByText('材料中没有可供匹配的场景。')
@@ -277,23 +285,21 @@ it('只选依赖其他场景的场景时不能确认，勾选依赖后才能确�
   expect(screen.getByText('所选范围缺少依赖动作，请包含依赖场景或调整选择。')).toBeVisible()
   await userEvent.click(screen.getByRole('checkbox', { name: '创建待支付订单' }))
   expect(scopeButton()).toBeEnabled()
-  expect(screen.getByText(/已选 2 个场景、1 个去重接口/)).toBeVisible()
+  expect(screen.getByText(/已选 2 个有效场景、1 个去重接口/)).toBeVisible()
 })
 
 it('已确认匹配可查看初始提取或重试最新失败尝试', async () => {
   snapshot = matchRun({ status: 'confirmed', confirmation: {
     confirmationId: 'confirmation-1', extractionAttemptId: 'original-extract', scopeDigest: 'scope-digest',
+    latestExtractionAttempt: { attemptId: 'failed-extract', confirmationId: 'confirmation-1', status: 'failed', candidateId: null, errorMessage: '提取失败' },
   } })
   const { props } = mount({ failureAttemptId: 'failed-extract' })
   const user = userEvent.setup()
   await user.click(await screen.findByRole('button', { name: '查看接口配置提取' }))
-  expect(props.onOpenExtraction).toHaveBeenCalledWith('original-extract')
-  fetcher.mockImplementationOnce(async (url) => {
-    expect(url).toBe(`${matchBase}/confirmations/confirmation-1/retry-extraction`)
-    return json({ confirmationId: 'confirmation-1', extractionAttemptId: 'retried-extract', status: 'extract_queued', replayed: false })
-  })
+  expect(props.onOpenExtraction).toHaveBeenCalledWith({ attemptId: 'failed-extract', confirmationId: 'confirmation-1' })
+  extractionReply('retried-extract')
   await user.click(screen.getByRole('button', { name: '重试配置提取' }))
-  await waitFor(() => expect(props.onOpenExtraction).toHaveBeenLastCalledWith('retried-extract'))
+  await waitFor(() => expect(props.onOpenExtraction).toHaveBeenLastCalledWith({ attemptId: 'retried-extract', confirmationId: 'confirmation-1' }))
   expect(body(1)).toMatchObject({ failedAttemptId: 'failed-extract', connectionId: 'personal-llm' })
 })
 
@@ -318,4 +324,131 @@ it('确认前版本变化后标记原动作版本并保留其他有效选择', a
   await userEvent.click(screen.getByRole('button', { name: /取消待支付订单 · 必需动作/ }))
   expect(await screen.findByText(/已选 独立取消接口/)).toBeVisible()
   expect(screen.getByRole('button', { name: '刷新匹配' })).toBeEnabled()
+})
+
+it('畸形读回保留预选草稿且锁写', async () => {
+  mount()
+  await screen.findByText('预选')
+  fetcher.mockResolvedValueOnce(json({ reason: 'draft_revision_conflict' }, 409))
+    .mockResolvedValueOnce(new Response('<html>proxy</html>', { status: 200 }))
+  await userEvent.click(screen.getByRole('button', { name: '取消选择' }))
+  await screen.findByRole('button', { name: '重试读取' })
+  expect(screen.getByText('预选')).toBeVisible()
+  expect(screen.queryByRole('button', { name: '开始匹配' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '取消选择' })).not.toBeInTheDocument()
+})
+
+it.each([
+  () => new Response('<html>proxy</html>', { status: 200 }),
+  () => json({ extractionAttemptId: 'other-attempt' }),
+  () => { throw new TypeError('网络连接中断') },
+])('确认结果未知时关闭重开仍可逐字重放', async reply => {
+  snapshot = matchRun({ scenarios: matchRun().scenarios.slice(0, 1) })
+  const { unmount, props, client } = mount()
+  await screen.findByText('预选')
+  fetcher.mockImplementationOnce(async () => reply())
+  await userEvent.click(scopeButton())
+  await screen.findByRole('button', { name: '重试上次请求' })
+  expect(props.onOpenExtraction).not.toHaveBeenCalled()
+  const original = fetcher.mock.calls.find(([, init]) => init?.method === 'POST')?.[1]?.body
+  unmount()
+  const reopened = mount({}, client)
+  const replay = await screen.findByRole('button', { name: '重试上次请求' })
+  expect(scopeButton()).toBeDisabled()
+  extractionReply('extract-attempt-original')
+  await userEvent.click(replay)
+  await waitFor(() => expect(reopened.props.onOpenExtraction).toHaveBeenCalled())
+  expect(fetcher.mock.calls.filter(([, init]) => init?.method === 'POST').map(([, init]) => init?.body)).toEqual([original, original])
+})
+
+it('开始匹配前复查其他标签页是否已创建运行', async () => {
+  snapshot = null
+  mount()
+  const start = await screen.findByRole('button', { name: '开始匹配' })
+  snapshot = matchRun()
+  await userEvent.click(start)
+  await screen.findByText('预选')
+  expect(methods()).not.toContain('POST')
+})
+
+it('键盘空格和 Enter 切换场景，关闭补选后焦点返回动作按钮', async () => {
+  vi.spyOn(interfaceLibraryApi, 'getRequirementSoftwareRepositories').mockResolvedValue([] as never)
+  mount()
+  const user = userEvent.setup()
+  const panel = await screen.findByRole('button', { name: /取消待支付订单 · 必需动作/ })
+  panel.focus()
+  await user.keyboard('[Space]')
+  expect(panel).toHaveAttribute('aria-expanded', 'true')
+  await user.keyboard('{Enter}')
+  expect(panel).toHaveAttribute('aria-expanded', 'false')
+  await user.keyboard('[Space]')
+  const action = screen.getByRole('region', { name: '1. 取消订单' })
+  const trigger = within(action).getByRole('button', { name: '从接口库补选' })
+  trigger.focus()
+  await user.keyboard('{Enter}')
+  const dialog = (await screen.findByText('为「取消订单」补选接口')).closest<HTMLElement>('[role=dialog]')!
+  await user.click(within(dialog).getByRole('button', { name: /返\s*回/ }))
+  await waitFor(() => expect(trigger).toHaveFocus())
+})
+
+it('检索截断导致无场景时提示待复核，完整空结果说明无场景', async () => {
+  snapshot = matchRun({ scenarios: [], actionMatches: [], catalog: [], eligibleScenarioIds: [], selections: {},
+    coverageToken: 'limited-scope', repositories: [{ name: '订单服务', status: 'limited' }] })
+  mount()
+  expect(await screen.findByText('检索范围不完整，暂未返回可供匹配的场景。')).toBeInTheDocument()
+  expect(screen.getByText(/订单服务.*超出检索上限/)).toBeInTheDocument()
+  expect(screen.queryByText('材料中没有可供匹配的场景。')).not.toBeInTheDocument()
+})
+
+it('回执身份不匹配时保留重放，且其他账号和需求看不到待确认命令', async () => {
+  snapshot = matchRun({ scenarios: matchRun().scenarios.slice(0, 1) })
+  const first = mount()
+  await screen.findByText('预选')
+  extractionReply('wrong-attempt', { requirementId: 'other-req' })
+  await userEvent.click(scopeButton())
+  await screen.findByRole('button', { name: '重试上次请求' })
+  expect(first.props.onOpenExtraction).not.toHaveBeenCalled()
+  first.unmount()
+  const otherActor = mount({ actorId: 'actor-2' }, first.client)
+  await screen.findByText('预选')
+  expect(screen.queryByRole('button', { name: '重试上次请求' })).not.toBeInTheDocument()
+  otherActor.unmount()
+  fetcher.mockImplementationOnce(async () => refreshGet())
+  const otherRequirement = mount({ requirementId: 'other-req' }, first.client)
+  await screen.findByText('预选')
+  expect(screen.queryByRole('button', { name: '重试上次请求' })).not.toBeInTheDocument()
+  otherRequirement.unmount()
+  mount({}, first.client)
+  expect(await screen.findByRole('button', { name: '重试上次请求' })).toBeInTheDocument()
+})
+
+it('手动提取的失败不会为自动确认打开重试', async () => {
+  snapshot = matchRun({ status: 'confirmed', confirmation: {
+    confirmationId: 'confirmation-1', extractionAttemptId: 'extract-1', scopeDigest: 'digest',
+    latestExtractionAttempt: { attemptId: 'manual-failed', status: 'failed', candidateId: null,
+      confirmationId: null, errorMessage: '配置提取未完成' },
+  } })
+  const { props } = mount({ failureAttemptId: 'manual-failed' })
+  const view = await screen.findByRole('button', { name: '查看接口配置提取' })
+  expect(screen.queryByRole('button', { name: '重试配置提取' })).not.toBeInTheDocument()
+  await userEvent.click(view)
+  expect(props.onOpenExtraction).toHaveBeenCalledWith({ attemptId: 'extract-1', confirmationId: 'confirmation-1' })
+})
+
+
+it('首次启动遇到锁内冲突时按控制面返回的 runId 读取草稿', async () => {
+  snapshot = null
+  mount()
+  const start = await screen.findByRole('button', { name: '开始匹配' })
+  fetcher.mockImplementationOnce(async () => refreshGet()).mockImplementationOnce(async () => {
+    snapshot = matchRun()
+    return json({ reason: 'editable_run_exists', runId: 'run-1' }, 409)
+  }).mockImplementationOnce(async url => {
+    expect(url).toBe(`${matchBase}/runs/run-1`)
+    return refreshGet()
+  })
+  await userEvent.click(start)
+  expect(await screen.findByText('预选')).toBeVisible()
+  expect(fetcher.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)
+  expect(screen.queryByRole('button', { name: '开始匹配' })).not.toBeInTheDocument()
 })

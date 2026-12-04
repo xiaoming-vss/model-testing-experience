@@ -1,20 +1,22 @@
-import { Alert, Button, Tag } from 'antd'
+import { Alert, Button, Skeleton, Tag } from 'antd'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { lazy, Suspense, useMemo, useRef, useState } from 'react'
 import { getErrorMessage } from '@/utils/format'
+import type { ExtractionTarget } from '../api/apiInterfaceMatch.api'
 import { requirementDesignApi } from '../api/requirementDesign.api'
 import type { GenerationChainStage } from '../api/generationChain.api'
 import type { RepositoryProfileCandidateView } from '../types'
 import { formatProfileConfidence, repositoryRoleMeta } from '../utils/repositoryProfileDisplay'
-import { ApiInterfaceMatchModal } from './ApiInterfaceMatchModal'
 import { RequirementDesignConfigurationModal } from './RequirementDesignConfigurationModal'
 import type { ApiSuggestedRepository } from './ApiInterfaceSelector'
+
+const ApiInterfaceMatchModal = lazy(() => import('./ApiInterfaceMatchModal').then(module => ({ default: module.ApiInterfaceMatchModal })))
 
 const backendRoles = new Set(['backend', 'fullstack'])
 
 /** 维护 API 测试当前选择的接口；接口来自接口库，仓库画像只提供后端仓库建议。 */
 export function ApiGenerationSourcePanel({
-  requirementId,
+  actorId, requirementId,
   projectId,
   taskId,
   canWrite,
@@ -27,7 +29,7 @@ export function ApiGenerationSourcePanel({
   onOpenStage,
   onSaved,
 }: {
-  requirementId: string
+  actorId?: string; requirementId: string
   projectId: string
   taskId?: string
   canWrite: boolean
@@ -37,11 +39,12 @@ export function ApiGenerationSourcePanel({
   onOpenProfile?: () => void
   materialStage?: GenerationChainStage
   extractionStage?: GenerationChainStage
-  onOpenStage?: (kind: 'api' | 'requirement_analysis', stage: GenerationChainStage, origin?: HTMLElement, attemptId?: string) => void
+  onOpenStage?: (kind: 'api' | 'requirement_analysis', stage: GenerationChainStage, origin?: HTMLElement, target?: ExtractionTarget) => void
   onSaved: () => void
 }) {
   const [open, setOpen] = useState(false)
   const [matchOpen, setMatchOpen] = useState(false)
+  const matchEntry = useRef<HTMLButtonElement>(null)
   const client = useQueryClient()
   const design = useQuery({
     queryKey: ['requirementDesignOverview', requirementId],
@@ -97,16 +100,16 @@ export function ApiGenerationSourcePanel({
             {canWrite ? (count ? '查看 / 修改接口' : '选择接口') : '查看接口'}
           </Button>
         ) : null}
-        <Button size="small" onClick={() => setMatchOpen(true)}>接口匹配</Button>
-        {matchOpen ? <ApiInterfaceMatchModal requirementId={requirementId} projectId={projectId}
+        <Button ref={matchEntry} size="small" onClick={() => setMatchOpen(true)}>接口匹配</Button>
+        {matchOpen ? <Suspense fallback={<Skeleton paragraph={false} />}><ApiInterfaceMatchModal key={actorId} actorId={actorId} requirementId={requirementId} projectId={projectId}
           canWrite={canWrite} busy={busy} failureAttemptId={extractionStage?.failureRunId}
-          onClose={() => setMatchOpen(false)}
+          onClose={() => { setMatchOpen(false); requestAnimationFrame(() => matchEntry.current?.focus()) }}
           onManual={canWrite && !busy ? () => { setMatchOpen(false); setOpen(true) } : undefined}
           onOpenProfile={onOpenProfile} onOpenMaterial={materialStage && (() => onOpenStage?.('requirement_analysis', materialStage))}
-          onOpenExtraction={attemptId => {
+          onOpenExtraction={target => {
             onSaved()
-            onOpenStage?.('api', extractionStage ?? { stage: 'interface_extract', label: '接口配置提取', state: 'running', order: 0, upstreamStages: [] }, undefined, attemptId)
-          }} /> : null}
+            onOpenStage?.('api', extractionStage ?? { stage: 'interface_extract', label: '接口配置提取', state: 'running', order: 0, upstreamStages: [] }, undefined, target)
+          }} /></Suspense> : null}
         {design.error ? (
           <Alert
             showIcon

@@ -7,6 +7,7 @@ import { getErrorMessage } from '@/utils/format'
 import { randomId } from '@/shared/utils/crypto'
 import { message } from '@/shared/utils/feedback'
 import { canNavigateAway } from '@/shared/utils/unsavedChanges'
+import type { ExtractionTarget } from '../api/apiInterfaceMatch.api'
 import { requirementDesignApi } from '../api/requirementDesign.api'
 import { generationCandidatesApi } from '../api/generationCandidates.api'
 import { useRequirementGenerationChain } from '../hooks/useRequirementGenerationChain'
@@ -38,8 +39,8 @@ type SpecialKind = 'content' | 'codeRisk' | 'repositoryProfile' | 'relations'
 export type RequirementReadingNodeKind = 'document' | 'stage' | 'relations'
 /** 阅读态交给页面标题栏的面包屑末项；leave 用于点上级需求名时退回生成流程。 */
 export type RequirementReadingNode = { label: string; leave?: () => void; kind?: RequirementReadingNodeKind }
-export function RequirementGenerationPanorama({ requirementId, requirementName, projectId, canWrite, onOpenTab, documentPreview, onReadingNodeChange, inspectorHost }: {
-  canWrite: boolean
+export function RequirementGenerationPanorama({ actorId, requirementId, requirementName, projectId, canWrite, onOpenTab, documentPreview, onReadingNodeChange, inspectorHost }: {
+  actorId?: string; canWrite: boolean
   documentPreview?: ReactNode
   requirementId: string; requirementName: string; projectId: string
   onOpenTab: (tab: 'content' | GenerationChainKind | 'codeRisk') => void
@@ -59,7 +60,7 @@ export function RequirementGenerationPanorama({ requirementId, requirementName, 
   const [inspectorContainer, setInspectorContainer] = useState<HTMLDivElement | null>(null)
   const [documentOpen, setDocumentOpen] = useState(false)
   const [modalOpen, setModalOpen] = useState(false)
-  const [extractionAttempt, setExtractionAttempt] = useState<string>()
+  const [extractionAttempt, setExtractionAttempt] = useState<ExtractionTarget>()
   const [relationsOpen, setRelationsOpen] = useState(false)
   const [profileReadingOpen, setProfileReadingOpen] = useState(false)
   const [special, setSpecial] = useState<SpecialKind | null>(null)
@@ -124,11 +125,11 @@ export function RequirementGenerationPanorama({ requirementId, requirementName, 
     if (special || selected?.kind !== kind || selected.stage !== entry.stage) openStage(kind, entry.stage)
     return true
   }
-  const openStageContent = (kind: GenerationChainKind, entry: GenerationChainStage, origin?: HTMLElement, attemptId?: string) => {
+  const openStageContent = (kind: GenerationChainKind, entry: GenerationChainStage, origin?: HTMLElement, target?: ExtractionTarget) => {
     originRef.current = origin
     setReadingOrigin(stageRef.current, origin)
     if (!selectStage(kind, entry)) return
-    setExtractionAttempt(attemptId)
+    setExtractionAttempt(target)
     setModalOpen(true)
   }
   const closeReading = (finish: () => void) => {
@@ -253,7 +254,7 @@ export function RequirementGenerationPanorama({ requirementId, requirementName, 
       onOpenStage={openStageContent} onOpenSpecial={openSpecial} onOpenTab={tab => { if (guardChanges()) onOpenTab(tab) }} /></div>      <GenerationArtifactFrame hideHeader open={documentOpen} title="需求文档" onCancel={() => closeReading(() => setDocumentOpen(false))}
         className="generation-chain-document">{documentPreview}</GenerationArtifactFrame>
       <GenerationChainModal inspectorContainer={inspectorContainer} inspectorActionContainer={inspectorActionContainer} workspace={workspace} requirementId={requirementId} requirementName={requirementName} projectId={projectId} open={modalOpen}
-        uiSourceOptions={uiSourceOptionsState} onOpenProfile={openProfileGuide} initialAttemptId={extractionAttempt}
+        uiSourceOptions={uiSourceOptionsState} onOpenProfile={openProfileGuide} extractionTarget={extractionAttempt}
         chooseGitlab={profileWorkspace.personalGitlab.choose} gitlabDialog={profileWorkspace.personalGitlab.dialog}
         onClose={closeStageReading} onOpenLegacy={onOpenTab} />
       <GenerationArtifactFrame hideHeader open={profileReadingOpen} title="仓库画像" onCancel={closeProfileReading}
@@ -295,12 +296,12 @@ export function RequirementGenerationPanorama({ requirementId, requirementName, 
               }
             })() }}
             onOpenProfile={openProfileGuide} /> : null}
-          {sourceSelected === 'api' ? <ApiGenerationSourcePanel key={requirementId} requirementId={requirementId} projectId={projectId} taskId={sourceChain?.taskId} canWrite={canWrite}
+          {sourceSelected === 'api' ? <ApiGenerationSourcePanel key={requirementId} actorId={actorId} requirementId={requirementId} projectId={projectId} taskId={sourceChain?.taskId} canWrite={canWrite}
             busy={Boolean(sourceChain?.busy || sourceChain?.stages.some(item => item.state === 'running'))}
             profileCandidate={profileLatestCandidate} profileLoading={profileWorkspace.candidateViewsLoading} onOpenProfile={openProfileGuide} onSaved={refresh}
             extractionStage={sourceChain?.stages.find(item => item.stage === 'interface_extract')} onOpenStage={openStageContent}
             materialStage={chains.find(item => item.kind === 'requirement_analysis')?.stages.find(item => item.stage === 'extracting_text')} /> : null}
-          {activeChain?.kind === 'api' && activeStage?.blockedReason ? <section className="gc-inspector-section">
+          {!(modalOpen && extractionAttempt) && activeChain?.kind === 'api' && activeStage?.blockedReason ? <section className="gc-inspector-section">
             <Alert showIcon type="info" title={activeStage.blockedReason} />
           </section> : null}
           {workspace.detail.error && !special && !sourceSelected ? <Alert type="error" showIcon title={getErrorMessage(workspace.detail.error)} action={<Button onClick={() => void workspace.detail.refetch()}>重试</Button>} /> : null}
@@ -311,7 +312,7 @@ export function RequirementGenerationPanorama({ requirementId, requirementName, 
               <p>可比较多份候选、选择试生成来源，并采用任意基于有效冻结来源的结果。</p>
               <Button onClick={() => openStageContent(activeChain.kind, activeStage)}>打开候选工作区</Button>
             </section> : null}
-            {activeStage?.state === 'failed' ? <section className="gc-inspector-section" key={`${inspectorSelection}:failure`}><h3>失败详情</h3><Alert showIcon type="error" style={{ whiteSpace: 'pre-line' }} title={activeStage.errorMessage || '阶段执行失败，Worker 未返回具体原因'} /><p className="gc-failure-meta m-0 text-[11px] leading-[1.6] text-[var(--app-surface-text-muted)] [overflow-wrap:anywhere]">{generationFailureMeta(activeStage) || '请重新执行；若持续失败，请查看 Worker 日志。'}</p></section> : null}
+            {!(modalOpen && extractionAttempt) && activeStage?.state === 'failed' ? <section className="gc-inspector-section" key={`${inspectorSelection}:failure`}><h3>失败详情</h3><Alert showIcon type="error" style={{ whiteSpace: 'pre-line' }} title={activeStage.errorMessage || '阶段执行失败，Worker 未返回具体原因'} /><p className="gc-failure-meta m-0 text-[11px] leading-[1.6] text-[var(--app-surface-text-muted)] [overflow-wrap:anywhere]">{generationFailureMeta(activeStage) || '请重新执行；若持续失败，请查看 Worker 日志。'}</p></section> : null}
 </>}
           <div ref={setInspectorContainer} />
         </div><div className="gc-inspector-footer max-h-[60%] flex-none overflow-auto empty:hidden" ref={setInspectorActionContainer} /></> : <Empty description="选择一个阶段查看详情" image={Empty.PRESENTED_IMAGE_SIMPLE} />}

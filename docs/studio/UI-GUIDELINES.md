@@ -615,7 +615,11 @@ Bug 列表的 ID 列直接显示数据库 `bugs.id`，数字搜索按同一 ID �
 
 生成全景的 API 测试来源侧栏通过 `ApiGenerationSourcePanel.tsx` 提供接口匹配和手动选择入口。匹配弹窗 `ApiInterfaceMatchModal.tsx` 复用连接选择弹窗与 `ApiInterfaceSelector.tsx` 的单选模式。按场景展开动作、接口和材料依据，局部检索时在各场景保存覆盖复核。生成范围由服务端返回的可确认场景和用户明确选择的依赖闭包共同约束。确认冲突会重新读取匹配草稿，有效映射由服务端在刷新候选时保留。
 
-接口配置提取沿用候选工作区。已采用的匹配来源和跨请求覆盖缺口通过 `ApiMatchArtifactSource.tsx` 展示。弹窗正文独立滚动，页脚保留手动选择和关闭操作。状态更新使用实时播报，错误将焦点移到恢复提示。
+匹配读取只在明确收到 `run: null` 时提供首次启动。首次写入前复查，模型连接已选择但复查读到其他成员的运行时回到该草稿。读取或解码失败保留最后有效草稿并暂停写入。网络故障或不完整回执保留同一操作者和需求上的原请求 ID 与请求体，关闭重开可按原请求重试。待重放数据只保存在当前登录会话的内存中。
+
+接口配置提取继续使用候选工作区。自动确认优先按 `interface_extract/attempts/{attemptId}` 读取确切尝试，校验 `confirmationId` 后才显示候选或失败。尝试状态为 `pending`、`claimed`、`running`、`success`、`failed`、`canceled` 或 `error`。例如排队响应为 `{"attemptId":"extract-1","status":"pending","candidateId":null,"confirmationId":"confirm-1","errorMessage":""}`。关窗重开读取同一确认的 `latestExtractionAttempt`，只有匹配该确认的最近失败可重试。
+
+已采用和导入预览展示接口 ID、版本、场景、动作顺序和具体跨请求缺口。成功导入的回执入口按 `generate/imports/{importId}` 读取授权证据，逐用例映射以实际 `caseId` 为键。确认弹窗正文独立滚动，页脚保留手动选择和关闭操作。场景标题可用空格或 Enter 展开，状态更新使用实时播报，错误将焦点移到恢复提示，关闭补选弹窗回到触发按钮。
 
 ### 接口配置提取
 

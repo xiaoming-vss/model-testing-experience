@@ -1,6 +1,6 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Empty, Input, Modal, Pagination, Radio, Select, Spin } from 'antd'
-import { InfoCircleOutlined, ThunderboltOutlined } from '@ant-design/icons'
+import { ThunderboltOutlined } from '@ant-design/icons'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { api, listItems } from '@/services/api'
@@ -22,7 +22,7 @@ import { RevisionPanel } from './RevisionPanel'
 import { UiGenerationInputsModal } from './UiGenerationInputsModal'
 import { parseUiElementChecklist, surfaceMaterialCandidateId } from './uiStageVisual/uiElementChecklist'
 import { UiGenerationSourceTrace } from './UiGenerationSourceTrace'
-import { AdoptedCard, RecentCandidates, RunningCandidateTile, SourceTraceCard } from './CandidateProvenance'
+import { AdoptedCard, CandidateEvidenceCard, RecentCandidates, RunningCandidateTile, SourceTraceCard } from './CandidateProvenance'
 import { candidateModeLabel, selectedMetaText } from './candidateMeta'
 import { TraceablePointsView } from './TraceablePointsView'
 import { GeneratedCasesReviewView } from './GeneratedCasesReviewView'
@@ -33,6 +33,8 @@ import { RequirementReviewView } from './RequirementReviewView'
 import { RequirementAnalysisDiagramView } from './RequirementAnalysisView'
 import { CandidateImportModal } from './CandidateImportModal'
 import { UiSurfaceElementImportDock } from './UiSurfaceElementImportModal'
+import { storeApiMatchImportRefs } from '../hooks/apiMatchImportHistory'
+import { ApiMatchImportHistory } from './ApiMatchImportHistory'
 import { ApiMatchArtifactSource } from './ApiMatchArtifactSource'
 import { ApiCandidateResultView, ApiConfigDiagramView } from './ApiConfigDiagramView'
 import { ApiDesignDiagramView } from './ApiDesignDiagramView'
@@ -73,13 +75,13 @@ function canRenderVisual(kind: CandidateChainKind, content: string) {
 }
 
 /** A single stage workspace; it reads current content and candidates separately. */
-export function CandidateStageWorkspace({ requirementId, requirementName = requirementId, projectId, kind, stage, open, onClose, chooseConnection, chooseGitlab, gitlabDialog, uiSourceOptions, onOpenProfile, inspectorContainer, inspectorActionContainer, initialAttemptId }: {
+export function CandidateStageWorkspace({ requirementId, requirementName = requirementId, projectId, kind, stage, open, onClose, chooseConnection, chooseGitlab, gitlabDialog, uiSourceOptions, onOpenProfile, inspectorContainer, inspectorActionContainer, initialCandidateId }: {
   requirementId: string; requirementName?: string
   projectId: string
   kind: CandidateChainKind
   stage: GenerationChainStage
   open: boolean
-  initialAttemptId?: string
+  initialCandidateId?: string
   inspectorContainer?: HTMLElement | null
   inspectorActionContainer?: HTMLElement | null
   onClose: () => void
@@ -95,7 +97,7 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
   const [uiInputsOpen, setUiInputsOpen] = useState(false)
   const [uiSourceCheck, setUiSourceCheck] = useState<(UiGenerationSourceCheck & { candidateId: string }) | null>(null)
   const [page, setPage] = useState(1)
-  const [selectedId, setSelectedId] = useState('current')
+  const [selectedId, setSelectedId] = useState(initialCandidateId ?? 'current')
   const [edit, setEdit] = useState<string | null>(null)
   const [editBaseline, setEditBaseline] = useState('')
   const [revisionOpen, setRevisionOpen] = useState(false)
@@ -118,7 +120,7 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
   const pendingIds = useRef<Record<string, { key: string; id: string }>>({})
   const closeConfirmed = useRef(false)
   const wasActive = useRef(false)
-  const pendingCandidateAttempt = useRef(initialAttemptId)
+  const pendingCandidateAttempt = useRef<string | undefined>(undefined)
   const current = useQuery({
     queryKey: ['candidateWorkflow', requirementId, kind, stage.stage, 'current'],
     queryFn: () => generationCandidatesApi.current(requirementId, kind, stage.stage),
@@ -450,6 +452,7 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
       try {
         const result = await generationCandidatesApi.importCurrent(requirementId, kind, stage.stage, { ...body, requestId: idFor('import', body) })
         if (result.requiresConfirmation) throw new Error('导入目标已发生冲突，请重新预览')
+        if (kind === 'api' && result.imported) storeApiMatchImportRefs(client, requirementId, preview.candidateId, result.importRecords ?? [])
         delete pendingIds.current.import
         importPreviewRequest.current += 1
         setPreview(null)
@@ -499,6 +502,8 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
     {sourceTraceView}
     {detail.data?.apiMatchContext ? <ApiMatchArtifactSource context={detail.data.apiMatchContext}
       generated={detail.data.apiMatchCaseSources} designGaps={detail.data.apiMatchDesignCoverage?.coverageGaps} /> : null}
+    {kind === 'api' && stage.stage === 'generate' && selectedIsCurrent && detail.data?.apiMatchContext
+      ? <ApiMatchImportHistory key={detail.data.candidateId} requirementId={requirementId} candidateId={detail.data.candidateId} context={detail.data.apiMatchContext} /> : null}
     {contentStats ? <div className="gc-candidate-stats" aria-label="内容概况">{contentStats.map(([value, unit]) => <span key={unit}><b>{value}</b> {unit}</span>)}</div> : null}
     {selectedIsCurrent && current.data?.invalidatedAt && current.data.invalidatedReason ? <p className="gc-candidate-reason">{current.data.invalidatedReason}</p> : null}
     {kind === 'ui' && selectedUiSourceInputs ? <div className="gc-candidate-ui-source"><UiGenerationSourceTrace source={selectedUiSourceInputs} materialCandidateId={uiChecklist?.materialCandidateId ?? surfaceMaterialCandidateId(content)} /><Button size="small" disabled={loading} onClick={checkUiSource}>检查分支更新</Button></div> : null}
@@ -525,27 +530,6 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
     {current.error ? <Alert showIcon type="error" title="当前内容读取失败" description={getErrorMessage(current.error)} action={<Button size="small" onClick={() => void current.refetch()}>重试</Button>} /> : null}
     {candidateGrid}
   </>
-  const sourceLabel = sourceTrace?.length
-    ? sourceTrace.map(item => stageLabel(item.stage)).join(' · ')
-    : stage.upstreamStages.length ? '上游候选' : kind === 'api' ? '接口库' : kind === 'ui' ? '源码仓库' : '需求材料'
-  const generationLabel = selectedIsCurrent
-    ? current.data?.candidateId ? '当前采用内容' : '—'
-    : candidate?.generationMode === 'trial' ? '候选试生成'
-      : candidate?.derivedFromCandidateId ? '编辑派生'
-        : stage.upstreamStages.length ? '当前上游' : '直接生成'
-  const basisSources = selectedIsCurrent ? current.data?.basisSources : candidate?.basisSources
-  const basisLabel = basisSources?.length
-    ? `${basisSources.slice(0, 3).map(item => `${stageLabel(item.stage)} ${item.candidateId.slice(0, 8)}`).join(' · ')}${basisSources.length > 3 ? ` 等 ${basisSources.length} 项` : ''}`
-    : '依据未记录'
-  const basisTitle = basisSources?.length
-    ? basisSources.map(item => `${stageLabel(item.stage)} · 候选 ${item.candidateId} · 快照 ${item.snapshotId}`).join('\n')
-    : undefined
-  const sourceCard = <section className="gc-candidate-info-card" aria-label="来源与依据">
-    <div className="gc-candidate-info-head"><InfoCircleOutlined aria-hidden />来源与依据</div>
-    <div className="gc-candidate-info-row"><span>来源</span><strong>{sourceLabel}</strong></div>
-    {!selectedIsCurrent ? <div className="gc-candidate-info-row"><span>生成方式</span><strong>{generationLabel}</strong></div> : null}
-    <div className="gc-candidate-info-row"><span>依据</span><strong title={basisTitle}>{basisLabel}</strong></div>
-  </section>
   const generationCard = access.can('execute') ? <section className="gc-candidate-gen-card" aria-label="生成新版本">
     <div className="gc-candidate-gen-head">
       <span className="gc-candidate-gen-icon"><ThunderboltOutlined aria-hidden /></span>
@@ -555,7 +539,8 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
   </section> : null
   const generationTools = <>
     <div className="gc-candidate-info-group">
-      {sourceCard}
+      <CandidateEvidenceCard sourceTrace={sourceTrace} stage={stage} kind={kind} selectedIsCurrent={selectedIsCurrent}
+        current={current.data} candidate={candidate} stageLabel={stageLabel} />
       <RecentCandidates items={candidates.data?.items ?? []} />
     </div>
     <div className={`gc-candidate-generate${sidebarMode ? ' is-sidebar' : ''}`}>
@@ -629,7 +614,7 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
       targetOptions={targets.data ?? []}
       targetsLoading={targets.isPending}
       targetsError={targets.error ? getErrorMessage(targets.error) : null}
-      preview={preview}
+      preview={preview} matchContext={selectedIsCurrent ? detail.data?.apiMatchContext : undefined}
       loading={loading}
       onTargetChange={changeImportTarget}
       onPreview={previewImport}

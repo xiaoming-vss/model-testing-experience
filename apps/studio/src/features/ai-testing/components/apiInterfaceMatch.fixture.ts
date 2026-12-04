@@ -25,7 +25,7 @@ function action(actionId: string, verb: string, order = 1): MatchAction {
 }
 
 export function matchRun(overrides: Partial<MatchCandidate & MatchRun> = {}): MatchRun & MatchCandidate {
-  return {
+  const run: MatchRun & MatchCandidate = {
     runId: 'run-1', attemptId: 'run-1', previousRunId: null, status: 'awaiting_confirmation', freshness: 'current',
     candidateId: 'candidate-1', candidateVersion: 'match-version-1', draftRevision: 0,
     repositories: [{ softwareRepositoryId: 'repo-order', name: '订单服务', status: 'complete' }],
@@ -48,4 +48,11 @@ export function matchRun(overrides: Partial<MatchCandidate & MatchRun> = {}): Ma
     catalog: [createInterface()],
     ...overrides,
   }
+  if (overrides.scenarios) {
+    const scenarioIds = new Set(run.scenarios.map(item => item.scenarioId))
+    const actionIds = new Set(run.scenarios.flatMap(item => item.actions.map(action => action.actionId)))
+    run.actionMatches = run.actionMatches.filter(item => actionIds.has(item.actionId))
+    run.coverageGaps = run.coverageGaps.filter(item => scenarioIds.has(item.scenarioId))
+  }
+  return run
 }

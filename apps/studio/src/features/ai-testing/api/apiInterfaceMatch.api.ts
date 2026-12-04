@@ -1,4 +1,5 @@
 import { ApiError, request } from '@/shared/api/request'
+import { checked, fields, id as validId, isExtractionAttempt, isMatchDraft, isMatchRun, oneOf, record } from './apiInterfaceMatch.validation'
 
 export type InterfaceRef = { interfaceId: string; recordVersion: number }
 export type MatchSelection = InterfaceRef & {
@@ -50,7 +51,7 @@ export type MatchAssessment = {
 export type MatchActionResult = {
   actionId: string
   matchStatus: 'clear' | 'needs_choice' | 'unmatched' | 'search_incomplete'
-  preselectedRef: InterfaceRef | null
+  preselectedRef?: InterfaceRef | null
   assessments: MatchAssessment[]
   unresolved: MatchGap[]
 }
@@ -99,6 +100,15 @@ export type MatchCandidate = MatchDraft & {
   evidence: MatchEvidence[]
   coverageGaps: MatchGap[]
 }
+export type ExtractionTarget = { attemptId: string; confirmationId: string }
+export type ExtractionAttempt = {
+  attemptId: string
+  confirmationId: string | null
+  status: 'pending' | 'claimed' | 'running' | 'success' | 'failed' | 'canceled' | 'error'
+  candidateId: string | null
+  errorMessage: string
+}
+
 export type MatchRun = {
   runId: string
   previousRunId: string | null
@@ -112,7 +122,7 @@ export type MatchRun = {
     name?: string
     status: 'complete' | 'empty' | 'failed' | 'binding_stale' | 'limited'
   }[]
-  confirmation?: { confirmationId: string; extractionAttemptId: string; scopeDigest: string }
+  confirmation?: { confirmationId: string; extractionAttemptId: string; scopeDigest: string; latestExtractionAttempt?: ExtractionAttempt | null }
 } & (MatchCandidate | { candidateId?: undefined })
 
 type ConnectionCommand = { requestId: string; connectionId: string }
@@ -124,8 +134,12 @@ export type MatchConfirmScope = {
   scenarioIds: string[]
   acknowledgeExcludedScenarioIds: string[]
 }
-type RunReceipt = { runId: string; attemptId: string; status: 'queued' | 'failed'; replayed: boolean }
+type RunReceipt = { previousRunId?: string; runId: string; attemptId: string; status: 'queued' | 'failed'; replayed: boolean }
 type ExtractionReceipt = {
+  requirementId?: string
+  requestId?: string
+  runId?: string
+  candidateId?: string
   confirmationId: string
   extractionAttemptId: string
   matchCurrentToken?: string
@@ -141,26 +155,80 @@ function send<T>(url: string, body: object, method = 'POST') {
   return request<T>(url, { method, body: JSON.stringify(body) })
 }
 
+async function readRun(requirementId: string, runId: string | null, signal?: AbortSignal) {
+  const value = await request<unknown>(`${path(requirementId)}/runs/${runId ? encodeURIComponent(runId) : 'latest'}`, { signal })
+  return checked<{ run: MatchRun | null }>(value, item => record(item) &&
+    (runId ? isMatchRun(item.run) && item.run.runId === runId : item.run === null || isMatchRun(item.run)))
+}
+
+async function runReceipt(value: Promise<unknown>, previousRunId?: string) {
+  return checked<RunReceipt>(await value, receipt => record(receipt) &&
+    fields({ runId: validId, attemptId: validId, status: oneOf('queued', 'failed'), replayed: v => typeof v === 'boolean' })(receipt) &&
+    receipt.previousRunId === previousRunId && (!previousRunId || receipt.runId !== previousRunId))
+}
+
+async function extractionReceipt(response: Promise<unknown>, identity: Record<string, string>, confirm: boolean) {
+  return checked<ExtractionReceipt>(await response, item => record(item) &&
+    fields({ confirmationId: validId, extractionAttemptId: validId, status: oneOf('extract_queued'), replayed: value => typeof value === 'boolean' })(item) &&
+    (!confirm || validId(item.matchCurrentToken)) &&
+    Object.entries(identity).every(([key, value]) => item[key] === undefined || item[key] === value))
+}
+
 export const apiInterfaceMatch = {
-  latest: (id: string, signal?: AbortSignal) =>
-    request<{ run: MatchRun | null }>(`${path(id)}/runs/latest`, { signal }),
-  start: (id: string, body: ConnectionCommand) =>
-    send<RunReceipt>(`${path(id)}/runs`, body),
-  retry: (id: string, runId: string, body: ConnectionCommand & { reason: 'match_failed' | 'refresh_sources' }) =>
-    send<RunReceipt>(`${path(id)}/runs/${runId}/retry`, body),
-  update: (id: string, runId: string, body: MatchDraftChange & { requestId: string; expectedDraftRevision: number }) =>
-    send<MatchDraft>(`${path(id)}/runs/${runId}/selection`, body, 'PATCH'),
-  confirm: (id: string, runId: string, body: ConnectionCommand & MatchConfirmScope & { candidateId: string; expectedDraftRevision: number }) =>
-    send<ExtractionReceipt>(`${path(id)}/runs/${runId}/confirm`, body),
-  retryExtraction: (id: string, confirmationId: string, body: ConnectionCommand & { failedAttemptId: string }) =>
-    send<ExtractionReceipt>(`${path(id)}/confirmations/${confirmationId}/retry-extraction`, body),
+  latest: (requirementId: string, signal?: AbortSignal) => readRun(requirementId, null, signal),
+  read: (requirementId: string, runId: string) => readRun(requirementId, runId),
+  start: (requirementId: string, body: ConnectionCommand) =>
+    runReceipt(send(`${path(requirementId)}/runs`, body)),
+  retry: (requirementId: string, runId: string, body: ConnectionCommand & { reason: 'match_failed' | 'refresh_sources' }) =>
+    runReceipt(send(`${path(requirementId)}/runs/${runId}/retry`, body), runId),
+  update: async (requirementId: string, runId: string, body: MatchDraftChange & { requestId: string; expectedDraftRevision: number }) =>
+    checked<MatchDraft>(await send(`${path(requirementId)}/runs/${runId}/selection`, body, 'PATCH'),
+      item => isMatchDraft(item) && item.draftRevision === body.expectedDraftRevision + 1),
+  confirm: async (requirementId: string, runId: string, body: ConnectionCommand & MatchConfirmScope & { candidateId: string; expectedDraftRevision: number }) => {
+    const identity = { requirementId, requestId: body.requestId, runId, candidateId: body.candidateId }
+    const receipt = await extractionReceipt(send(`${path(requirementId)}/runs/${runId}/confirm`, body), identity, true)
+    if (Object.keys(identity).some(key => !(key in receipt))) {
+      const { run } = await readRun(requirementId, runId).catch(() => { throw new Error('暂时无法核对确认回执，请重试上次请求。') })
+      if (run?.candidateId !== body.candidateId || run.confirmation?.confirmationId !== receipt.confirmationId ||
+        run.confirmation.extractionAttemptId !== receipt.extractionAttemptId) {
+        throw new Error('确认回执未能关联到当前匹配，请重试上次请求。')
+      }
+    }
+    return receipt
+  },
+  retryExtraction: async (requirementId: string, confirmationId: string, body: ConnectionCommand & { failedAttemptId: string }, source: { runId: string; candidateId: string }) => {
+    const identity = { requirementId, requestId: body.requestId, confirmationId, ...source }
+    const receipt = await extractionReceipt(send(`${path(requirementId)}/confirmations/${confirmationId}/retry-extraction`, body), identity, false)
+    if (receipt.extractionAttemptId === body.failedAttemptId) throw new Error('提取重试回执未返回新的尝试。')
+    if (Object.keys(identity).some(key => !(key in receipt))) {
+      const { run } = await readRun(requirementId, source.runId).catch(() => {
+        throw new Error('暂时无法核对提取回执，请重试上次请求。')
+      })
+      if (run?.candidateId !== source.candidateId || run.confirmation?.confirmationId !== confirmationId) {
+        throw new Error('提取回执未能关联到当前确认，请重试上次请求。')
+      }
+    }
+    return receipt
+  },
+  attempt: async (requirementId: string, target: ExtractionTarget, signal?: AbortSignal) => {
+    const url = `/v1/requirements/${encodeURIComponent(requirementId)}/generation/api/stages/interface_extract/attempts/${encodeURIComponent(target.attemptId)}`
+    return checked<ExtractionAttempt>(await request<unknown>(url, { signal }), item => isExtractionAttempt(item) &&
+      item.attemptId === target.attemptId && item.confirmationId === target.confirmationId)
+  },
 }
 
 export function matchErrorData(error: unknown) {
-  return error instanceof ApiError ? error.data as { reason?: string; capability?: string } | null : null
+  return error instanceof ApiError ? error.data as { reason?: string; capability?: string; runId?: string } | null : null
 }
 
+export type ApiMatchCaseSource = {
+  caseOrderNo: number; name?: string; interfaceId: string; recordVersion: number; actionIds: string[]
+  interfaceKey?: string
+  designCaseId?: string
+  constraintIds?: string[]
+}
 export type ApiMatchOutputSources = {
+  confirmationId?: string
   coverageGaps: MatchCoverage[]
-  cases: { caseOrderNo: number; name: string; interfaceId: string; recordVersion: number; actionIds: string[] }[]
+  cases: ApiMatchCaseSource[]
 }
