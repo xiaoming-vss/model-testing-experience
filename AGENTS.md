@@ -1,6 +1,6 @@
 # Repository instructions
 
-> Status: active | Owner: repository maintainers | Last reviewed: 2026-11-21 | Review cadence: quarterly
+> Status: active | Owner: repository maintainers | Last reviewed: 2026-12-04 | Review cadence: quarterly
 >
 > Change/deprecation: follow the [spec change checklist](docs/agents/domain.md#规范变更检查清单); record an ADR and notify consumers for cross-project contract changes.
 
@@ -21,3 +21,7 @@ Change hygiene: when a change replaces behavior, remove the old code and logic i
 Design prototypes are disposable working artifacts. Keep them out of app source directories; while options are still being compared keep them under the repository-root .scratch/ directory (ignored by git). Once an option is selected, delete the prototype files instead of archiving or committing them.
 
 For backend development or review in control-plane, ai-worker, api-ui-worker, integration-worker or perf-worker, read and follow the [shared backend rules](docs/agents/backend-development.md) and the target project's linked development rules before editing code or protocols.
+
+## Child-topic completion
+
+When a child topic finishes work on a Git branch, the parent agent commits the scoped child changes and merges the child branch into the parent topic's branch before closing the task. If the merge conflicts, follow the [merge conflict skill](.agents/skills/resolving-merge-conflicts/SKILL.md) to resolve the conflicts and finish the merge. Verify the merged result using the relevant [project checks](docs/commands.md). Once the checks pass and the parent branch contains the child branch tip, detach the child worktree if needed and delete the local child branch with `git branch -d`.
