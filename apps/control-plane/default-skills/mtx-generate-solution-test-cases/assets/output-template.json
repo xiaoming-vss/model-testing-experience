@@ -4,7 +4,7 @@
       "case_module": "业务模块名称",
       "case_title": "【业务模块名称】本条用例的具体场景名称",
       "case_type": "测试类型",
-      "priority": "2",
+      "priority": "3",
       "precondition": [
         "1. 必要前置条件。"
       ],

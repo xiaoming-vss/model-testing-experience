@@ -40,7 +40,7 @@
       "case_module": "登录",
       "case_title": "【登录】用户名为空时，提交表单会被拒绝",
       "case_type": "异常测试",
-      "priority": "2",
+      "priority": "3",
       "precondition": [
         "1. 准备一个已启用的本地账号及其正确密码。",
         "2. 当前客户端未登录。"
