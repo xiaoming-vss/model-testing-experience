@@ -109,6 +109,7 @@ def generate_response(design):
     cases = []
     for endpoint in design["interfaces"].values():
         for case in endpoint["cases"]:
+            success = case["expected"]["statusClass"] == "2xx"
             cases.append(
                 {
                     "name": case["title"],
@@ -122,13 +123,13 @@ def generate_response(design):
                             "name": "lower",
                             "assertSource": "status_code",
                             "comparator": "gte",
-                            "expectedValue": "200",
+                            "expectedValue": "200" if success else "400",
                         },
                         {
                             "name": "upper",
                             "assertSource": "status_code",
                             "comparator": "lt",
-                            "expectedValue": "300",
+                            "expectedValue": "300" if success else "500",
                         },
                     ],
                 }
@@ -219,6 +220,46 @@ def run_captured_stage(wire, stage, responder=None):
 
 
 class CapturedMatchContractTests(unittest.TestCase):
+    def test_confirmed_raw_body_passes_each_stage_without_body_patches(self):
+        generate_wire = load_capture("generate")
+        generate_config = json.loads(generate_wire["snapshot"]["configJson"])
+        key = generate_wire["snapshot"]["run"]["interfaces"][0]["interfaceKey"]
+        body = "line one\nline two\n"
+        definition = {"bodyType": "raw", "bodyText": body}
+        extraction = {key: {"method": "POST", "path": "/orders", "data": body}}
+        extract_wire = load_capture("interface_extract")
+        extract_wire["snapshot"]["run"]["interfaces"][0].update(definition)
+        _, _, transport = run_captured_stage(
+            extract_wire, "interface_extract", lambda _: extraction
+        )
+        self.assertEqual(
+            json.loads(transport.patch.call_args.kwargs["json_body"]["configJson"]),
+            {
+                "apiExtraction": extraction,
+            },
+        )
+
+        design_wire = load_capture("api_design")
+        design_wire["snapshot"]["run"]["interfaces"][0].update(definition)
+        design_wire["snapshot"]["configJson"] = json.dumps({"apiExtraction": extraction})
+        _, model, transport = run_captured_stage(design_wire, "api_design")
+        self.assertIn("不可拆分的 raw 正文", model.prompts[0][1])
+        approved = transport.patch.call_args.kwargs["json_body"]
+        generate_config.update(json.loads(approved["configJson"]))
+        generate_config.update(json.loads(approved["resultSummaryJson"]))
+        generate_wire["snapshot"]["run"]["interfaces"][0].update(definition)
+        generate_wire["snapshot"]["configJson"] = json.dumps(generate_config)
+        rows = yaml.safe_load(generate_response(generate_config["apiDesign"]))
+        rows["cases"][0].update(definition)
+        _, _, transport = run_captured_stage(
+            generate_wire, "generate", lambda _: yaml.safe_dump(rows)
+        )
+        result = transport.post.call_args.kwargs["json_body"]
+        self.assertEqual(yaml.safe_load(result["resultYaml"])["cases"][0]["bodyText"], body)
+        rows["cases"][0]["bodyText"] = body.rstrip()
+        with self.assertRaisesRegex(ValueError, "原始请求体与冻结提取不一致"):
+            run_captured_stage(generate_wire, "generate", lambda _: yaml.safe_dump(rows))
+
     def test_nested_array_patch_and_frozen_request_requirements(self):
         wire = load_capture("generate")["snapshot"]
         frozen = json.loads(wire["configJson"])
@@ -360,7 +401,10 @@ class CapturedMatchContractTests(unittest.TestCase):
             run_captured_stage(wire, "api_design", lambda _: {})
         for payload in (wire["claim"], wire["snapshot"]["run"]):
             payload["attemptId"] = "retry-design-attempt"
-        _, model, client = run_captured_stage(wire, "api_design")
+        model_output = json.loads(load_capture("generate")["snapshot"]["configJson"])
+        model_output.pop("apiExtraction")
+        model_output["apiMatchDesignCoverage"]["cases"][0]["constraintIds"] = ["fixture"]
+        _, model, client = run_captured_stage(wire, "api_design", lambda _: model_output)
         self.assertIn("sequence_not_executed", model.prompts[0][1])
         request = client.patch.call_args.kwargs["json_body"]
         self.assertEqual(request["attemptId"], "retry-design-attempt")
@@ -369,6 +413,7 @@ class CapturedMatchContractTests(unittest.TestCase):
             json.loads(wire["snapshot"]["configJson"])["apiExtraction"],
         )
         summary = json.loads(request["resultSummaryJson"])["apiMatchDesignCoverage"]
+        self.assertEqual(summary["cases"][0]["constraintIds"], [])
         self.assertEqual(
             {row["code"] for row in summary["coverageGaps"]},
             {
@@ -376,3 +421,27 @@ class CapturedMatchContractTests(unittest.TestCase):
                 "constraint_not_covered",
             },
         )
+
+        generation = load_capture("generate")
+        generation["snapshot"]["run"]["apiMatchContext"] = context
+        config = {
+            **json.loads(request["configJson"]),
+            "apiMatchDesignCoverage": summary,
+        }
+        generation["snapshot"]["configJson"] = json.dumps(config)
+        _, _, client = run_captured_stage(generation, "generate")
+        result = json.loads(client.post.call_args.kwargs["json_body"]["resultSummaryJson"])
+        self.assertEqual(result["apiMatchCrossRequestGaps"], context["coverageGaps"])
+        self.assertEqual(result["apiMatchCoverageGaps"], summary["coverageGaps"])
+        summary["cases"][0]["actionIds"].append("inspect")
+        generation["snapshot"]["configJson"] = json.dumps(config)
+        _, _, client = run_captured_stage(generation, "generate")
+        result = json.loads(client.post.call_args.kwargs["json_body"]["resultSummaryJson"])
+        self.assertEqual(
+            result["apiMatchCaseSources"]["cases"][0]["actionIds"], ["create", "inspect"]
+        )
+        self.assertEqual(result["apiMatchCrossRequestGaps"], context["coverageGaps"])
+        summary["cases"][0]["constraintIds"] = ["fixture"]
+        generation["snapshot"]["configJson"] = json.dumps(config)
+        with self.assertRaisesRegex(ValueError, "重新生成并审核设计"):
+            run_captured_stage(generation, "generate")

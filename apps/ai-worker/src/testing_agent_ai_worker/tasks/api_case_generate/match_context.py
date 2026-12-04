@@ -11,6 +11,9 @@ from testing_agent_ai_worker.tasks.api_case_generate.design_contract import (
     validate_design_object,
 )
 from testing_agent_ai_worker.tasks.api_case_generate.generation_contract import flatten_design
+from testing_agent_ai_worker.tasks.api_case_generate.matched_request import (
+    validate_extracted_structure,
+)
 from testing_agent_ai_worker.tasks.api_interface_match.contracts import CONTEXT_VERSION
 from testing_agent_ai_worker.tasks.api_interface_match.scope import index, parse_json
 
@@ -24,8 +27,9 @@ DESIGN_INSTRUCTION = (
     "返回 JSON 对象，字段为 apiDesign（原 Skill 的完整设计）和 apiMatchDesignCoverage。"
     "apiMatchDesignCoverage 的 schemaVersion 为 api_match_design_coverage/1.0，"
     "cases 为数组，每条与设计用例一一对应，有 designCaseId、actionIds 和 constraintIds。"
-    "actionIds 至少一项，只能引用该接口绑定的动作。只有用例的请求夹具或断言能核验前置时，"
-    "才在 constraintIds 中引用已归属动作下的对应约束。保留无法实现的关联，由程序派生缺口。"
+    "actionIds 至少一项，只能引用该接口绑定的动作。constraintIds 返回空数组。"
+    "当前协议无法把约束 ID 绑定到可核查的设计依据，程序保留约束缺口。"
+    "匹配来源的 data 字符串为不可拆分的 raw 正文。设计按接口实际参数覆盖，正文不参与字段补丁。"
     "每条用例独立，跨请求依赖、状态准备和顺序只作为覆盖缺口。"
 )
 
@@ -110,11 +114,9 @@ def validate_matched_extraction(extraction: dict, definitions: list[dict]) -> No
             if schema is None:
                 continue
             payload = endpoint.get(section)
-            required = schema.get("required", []) if isinstance(schema, dict) else []
-            if payload is None or (
-                required and (not isinstance(payload, dict) or not set(required) <= payload.keys())
-            ):
+            if payload is None:
                 raise ValueError("提取结果遗漏冻结的请求体或响应字段")
+            validate_extracted_structure(payload, schema)
 
 
 def _actions(context: dict) -> dict:
@@ -165,7 +167,9 @@ def context_for_interfaces(context: dict, names: list[str]) -> dict:
     }
 
 
-def validate_design_coverage(value: Any, design: dict, context: dict) -> dict:
+def validate_design_coverage(
+    value: Any, design: dict, context: dict, *, frozen: bool = False
+) -> dict:
     """Verify exactly one scoped coverage row per case and derive uncovered identities."""
     if (
         not isinstance(value, dict)
@@ -193,18 +197,12 @@ def validate_design_coverage(value: Any, design: dict, context: dict) -> dict:
     }
     normalized = []
     covered_actions = set()
-    covered_constraints = set()
     for key, _, case in cases:
         for section, operations in case["patch"].items():
-            paths = []
-            for step in operations:
-                tokens = pointer_tokens(step["path"])
-                if (section in {"headers", "query", "path_params"} and len(tokens) != 1) or any(
-                    tokens[: len(prior)] == prior or prior[: len(tokens)] == tokens
-                    for prior in paths
-                ):
-                    raise ValueError("确认来源的设计补丁路径必须独立，参数区只允许顶层字段")
-                paths.append(tokens)
+            if section in {"headers", "query", "path_params"} and any(
+                len(pointer_tokens(step["path"])) != 1 for step in operations
+            ):
+                raise ValueError("确认来源的参数区补丁只允许顶层字段")
         row = rows[case["id"]]
         linked = _ids(row["actionIds"])
         constraints = _ids(row["constraintIds"])
@@ -215,10 +213,10 @@ def validate_design_coverage(value: Any, design: dict, context: dict) -> dict:
         ):
             raise ValueError("设计覆盖引用超出已确认接口的动作或约束")
         covered_actions.update(linked)
-        covered_constraints.update(constraints)
-        normalized.append(
-            {**row, "actionIds": sorted(linked), "constraintIds": sorted(constraints)}
-        )
+        if frozen and constraints:
+            raise UserFacingError("已审核设计的约束来源缺少可核查依据，请重新生成并审核设计")
+        # v1 carries IDs without a verifiable link to a request value, patch or assertion.
+        normalized.append({**row, "actionIds": sorted(linked), "constraintIds": []})
     gaps = []
     for key, interface in sorted(context["interfaces"].items()):
         for aid in interface["actionIds"]:
@@ -227,7 +225,7 @@ def validate_design_coverage(value: Any, design: dict, context: dict) -> dict:
                 gaps.append({**identity, "code": "action_not_covered"})
             gaps.extend(
                 {**identity, "constraintId": cid, "code": "constraint_not_covered"}
-                for cid in sorted(constraint_ids[aid] - covered_constraints)
+                for cid in sorted(constraint_ids[aid])
             )
     return {"schemaVersion": COVERAGE_VERSION, "cases": normalized, "coverageGaps": gaps}
 
@@ -236,7 +234,7 @@ def parse_matched_design(raw: str, extraction: dict, context: dict) -> tuple[dic
     value = parse_json(raw)
     if not isinstance(value, dict) or set(value) != {"apiDesign", COVERAGE_FIELD}:
         raise ValueError("确认来源设计必须同时返回设计和覆盖记录")
-    design = validate_design_object(value["apiDesign"], extraction)
+    design = validate_design_object(value["apiDesign"], extraction, matched=True)
     return design, validate_design_coverage(value[COVERAGE_FIELD], design, context)
 
 

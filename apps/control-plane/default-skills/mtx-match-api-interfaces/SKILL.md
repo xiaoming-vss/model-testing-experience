@@ -18,6 +18,6 @@ description: 从冻结需求材料提取 API 业务场景和动作，再对比�
 ## candidate_analysis
 
 1. 逐动作比较本批次给出的目录摘要。返回每个动作一条 `actionMatches`，可附多个具备实际关联的候选。每项 `candidateRef` 精确引用摘要的 `interfaceId` 与 `recordVersion`。同路径跨仓记录保持独立。
-2. 对照业务目的、适用前置、触发方式、请求字段、状态变化和响应效果，给出 `differences`。用 `supports` 或 `matches` 描述正面依据，`conflicts` 指出矛盾，`unknown` 标明摘要无法证明的条件。比较仓库职责时注明依据。引用动作证据时使用该动作输入中的 `evidenceId`。
+2. 对照业务目的、适用前置、触发方式、请求字段、状态变化和响应效果，给出 `differences`。用 `supports` 或 `matches` 描述正面依据，`conflicts` 指出有依据的矛盾。引用接口字段时，`fieldPath` 使用相对于当前候选摘要的 JSON Pointer，例如 `/requestSummary/fields/0` 指向字段名列表的首项。只有能在该摘要解析到的路径才可引用。若摘要无法证明字段或行为，使用 `unknown` 并省略无依据的指针。文字说明可以省略指针，仍须说明所见证据。引用动作证据时使用该动作输入中的 `evidenceId`。
 3. 用 `direct` 表示 `directInterfaceIds` 中有原文依据且无已知语义矛盾的接口。用 `semantic` 表示根据业务证据推断的匹配，`possible` 表示证据不足，`conflict` 表示候选有实质冲突。歧义、不可生成接口和前置或效果冲突应有具体依据。无合适候选时返回空 `assessments`，说明已比较范围内的缺口。
 4. 输出由控制面派生的预选与匹配状态之外的候选证据。确认、接口写入、外部查询和用例生成由平台流程处理。

@@ -1,13 +1,16 @@
 # API 接口匹配与确认来源
 
-控制面 ADR 0048 定义匹配、确认与三阶段派发。消费者基线为 `c03729b55d5e06e88b1f72c296b0b1eaeadea3e4` 的 `docs/control-plane/api-interface-match-contract.md`。
+控制面 ADR 0048 定义匹配、确认与三阶段派发。联调契约固定到 `45fdddc4024fe1b0c30ae53ed2f3f3c8b03f82dd` 的 `docs/control-plane/api-interface-match-contract.md`。
 
 - `api_interface_match/match` 读取 `run.apiMatchInput`，从冻结材料提取场景、动作、依赖及证据。Worker 先在完整可见目录核对明确引用，再按动作词项在所有冻结仓库摘要中召回。比较调用最多每批 4 个动作、每动作 20 条摘要。对相同方法和路径的不同仓库记录分别保留身份。范围不完整、字面引用无法闭合、候选上限触发时保留对应缺口。
 - 匹配调用使用任务专属会话，禁用工具。Worker 校验材料摘引及来源、动作和依赖闭合、候选身份和版本。目录中无对应记录的字面 ID 留在原文证据和缺口中。Worker 从已按清单校验的 `SKILL.md` 字节计算 `skillRevision`。回传 `configJson.apiInterfaceMatch`。控制面验证明确引用基数并派生匹配状态和预选。
 - 确认来源的 `api_case_generate` 消费 `run.apiMatchContext`。提取保留控制面分配的 UTF-8 十六进制接口键。设计按当前接口批次提供动作及约束，等待审核事件带 `resultSummaryJson.apiMatchDesignCoverage`。生成沿用单请求 YAML 与原冻结提取、设计，按全局 `orderNo` 回传 `resultSummaryJson.apiMatchCaseSources`。响应字段断言、请求补丁和逐条来源均经校验。设计缺口来自覆盖记录，跨请求顺序、状态和传值缺口来自确认上下文。
+- 候选的 `differences[].fieldPath` 可省略。给出时必须是能在该候选实际送模的摘要中解析的 JSON Pointer。候选目录之外的直接字面引用保存在材料证据中。
+- 第一期 v1 用例来源能验证动作身份。约束 ID 缺少与冻结设计项的可验证关联，Worker 回传空 `constraintIds` 并保留 `constraint_not_covered`。早期设计已采用且含未核验的约束 ID 时，需重新生成并审核设计。
+- 匹配来源提取递归检查必要请求和响应字段、对象与数组项。生成按设计顺序应用补丁，在最终索引验证结构、必要字段和补丁值。只有 4xx 用例明确执行的删除允许省略必填字段。raw 正文以完整 `data` 字符串提取，设计按其他实际参数覆盖，YAML `bodyText` 与冻结正文逐字一致。
 - 设计和生成仍以阶段为重试边界。任一批失败时本阶段没有候选，重试读取新 attempt 的冻结配置并复用成功且有效的上游。已经生成的终态事件沿用 Worker outbox 重投。手动及历史快照缺省 `apiMatchContext`，按原有流程执行。
 
-固定版控制面会根据仓库覆盖派生 `search_incomplete`。仓库完整但语义比较截断且候选为空时，Worker 回传 `limit_reached`，该版控制面的状态仍可能为 `unmatched`。集成时应保留缺口并核对状态推导。
+固定版控制面已对生成、采用和导入应用顺序补丁校验。仓库完整但语义比较截断且候选为空时，Worker 保留动作级 `limit_reached`，该版控制面仍可能派生 `unmatched`。控制面侧的截断状态、候选证据指针、覆盖依据及提取结构复查待集成，完整链路验收需复验描述型占位不能绕过对象和数组要求。
 
 ## 发布 Skill 与启用领取
 
@@ -34,16 +37,24 @@
 
 ## 消费者验收
 
-`apps/ai-worker/tests/unit/tasks/api_case_generate/match_wire/` 保存固定提交在隔离 SQLite HTTP 测试中实际返回的四组 `claim` 和 `snapshot`。材料、接口和账号均由控制面测试生成。设计阶段的模型夹具使用完整的现有 Worker 设计字段。消费者用真实快照解析、Skill 清单校验、阶段执行器和 HTTP 序列化，模型及签名下载使用模拟实现。
+`apps/ai-worker/tests/unit/tasks/api_case_generate/match_wire/` 保存控制面 `c03729b5` 在隔离 SQLite HTTP 测试中实际返回的四组 `claim` 和 `snapshot`。材料、接口和账号均由控制面测试生成。设计阶段的模型夹具使用完整的现有 Worker 设计字段。消费者用真实快照解析、Skill 清单校验、阶段执行器和 HTTP 序列化，模型及签名下载使用模拟实现。
 
 在 `apps/ai-worker` 运行：
 
 ```sh
 uv run --locked --group dev python -m unittest -v \
   tests.unit.tasks.api_case_generate.test_match_integration \
-  tests.unit.tasks.api_case_generate.test_match_scope
+  tests.unit.tasks.api_case_generate.test_match_scope \
+  tests.unit.tasks.api_case_generate.test_match_request_structure
 uv run --locked --group dev python -m unittest discover -s tests -v
 uv run --locked --group dev ruff check .
 ```
 
-在独立 SQLite 应用中，将上述模拟模型经实际 Worker sink 产生的事件提交给固定提交的控制面，已通过匹配结果重放、确认、提取、设计、生成、正式导入及后续手动配置测试。这里验证了线上字段形状、控制面产物校验和状态推进。模型语义质量、大目录线上延迟、共享技能库同步与回读均待集成验收。同步及回读完成前，本地运行验收保持待完成。
+`match_request_alignment.json` 包含两端共用的有效和无效请求，覆盖替换后移位、插入、覆盖、删除后恢复、负向删除和嵌套形态。在固定版控制面的 `apps/control-plane` 下使用隔离配置运行同一夹具：
+
+```sh
+APP_CONF="$ISOLATED_CONTROL_PLANE_CONFIG" uv run --locked --extra dev python \
+  "$WORKER_REPO/apps/ai-worker/tests/unit/tasks/api_case_generate/check_match_request_control_plane.py"
+```
+
+Worker 全量 617 项中 612 项通过、5 项集成用例跳过。固定版控制面在隔离 SQLite 的匹配 HTTP 回归和请求对齐专项中通过 34 项，另通过 6 组两端共用的请求对照。用该版控制面的实际 raw 确认快照运行 Worker，模拟模型经实际 Worker sink 回传的提取、设计、生成及正式导入通过。真实 Skill 读回、模型语义质量及大目录线上延迟待集成验收。

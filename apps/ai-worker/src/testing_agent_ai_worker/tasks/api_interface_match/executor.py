@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import re
 from datetime import datetime
 from pathlib import Path
 
@@ -47,6 +48,24 @@ def _read_analysis(raw: str, blocks: dict) -> dict:
     return value
 
 
+def _summary_field_exists(summary: dict, pointer: str) -> bool:
+    """Resolve a JSON Pointer relative to the exact candidate supplied to the model."""
+    if not pointer.startswith("/") or re.search(r"~(?![01])", pointer):
+        return False
+    value = summary
+    for token in pointer[1:].split("/"):
+        key = token.replace("~1", "/").replace("~0", "~")
+        if isinstance(value, dict) and key in value:
+            value = value[key]
+        elif isinstance(value, list) and re.fullmatch(r"0|[1-9][0-9]*", key):
+            if len(key) > len(str(len(value))) or int(key) >= len(value):
+                return False
+            value = value[int(key)]
+        else:
+            return False
+    return True
+
+
 def _assessments(raw: str, batch: dict, evidence: dict, scenarios: dict) -> dict:
     rows = CandidateAnalysis.model_validate(parse_json(raw)).model_dump(
         by_alias=True, exclude_none=True
@@ -56,20 +75,27 @@ def _assessments(raw: str, batch: dict, evidence: dict, scenarios: dict) -> dict
         raise ValueError("每个批次动作必须有一条匹配结果")
     for action_id, match in matches.items():
         entry = batch[action_id]
-        scope = {row["interfaceId"]: row["recordVersion"] for row in entry["catalog"]}
+        scope = index(entry["catalog"], "interfaceId")
         seen = set()
         allowed_evidence = {item["evidenceId"] for item in entry["evidence"]}
         for assessment in match["assessments"]:
             ref = assessment["candidateRef"]
             key = ref["interfaceId"]
+            candidate = scope.get(key)
             if (
-                scope.get(key) != ref["recordVersion"]
+                candidate is None
+                or candidate["recordVersion"] != ref["recordVersion"]
                 or key in seen
                 or not set(assessment["evidenceIds"]) <= allowed_evidence
             ):
                 raise ValueError("候选重复或引用超出当前动作的冻结候选和证据")
             if assessment["fit"] == "direct" and key not in entry["directInterfaceIds"]:
                 raise ValueError("直接候选必须有可验证的明确材料引用")
+            for difference in assessment["differences"]:
+                if "fieldPath" in difference and not _summary_field_exists(
+                    candidate, difference["fieldPath"]
+                ):
+                    raise ValueError("接口证据指针必须指向本候选的冻结摘要字段")
             seen.add(key)
         if any(not set(item["evidenceIds"]) <= allowed_evidence for item in match["unresolved"]):
             raise ValueError("动作缺口引用超出当前动作的冻结证据")

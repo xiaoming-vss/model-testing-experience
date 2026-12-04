@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
-import re
 from collections import Counter
 from typing import Any
 
 import yaml
 
-from testing_agent_ai_worker.tasks.api_case_generate.contracts import Cases, parse_yaml
+from testing_agent_ai_worker.tasks.api_case_generate.contracts import (
+    REQUIRED_MARKER,
+    Cases,
+    parse_yaml,
+)
 from testing_agent_ai_worker.tasks.api_case_generate.design_contract import (
     apply_patch_ops,
     pointer_tokens,
     resolve_pointer,
 )
+from testing_agent_ai_worker.tasks.api_case_generate.matched_request import validate_matched_request
 
 
 class GenerationAlignmentError(ValueError):
@@ -115,9 +119,6 @@ def _patch_expected_keys(
     return expected
 
 
-_REQUIRED_MARKER = re.compile(r"(?<![非不])必传")
-
-
 def _required_keys(interface: dict[str, Any], section: str) -> set[str]:
     base = interface.get(section)
     if not isinstance(base, dict):
@@ -125,7 +126,7 @@ def _required_keys(interface: dict[str, Any], section: str) -> set[str]:
     return {
         key
         for key, value in base.items()
-        if isinstance(value, str) and _REQUIRED_MARKER.search(value)
+        if isinstance(value, str) and REQUIRED_MARKER.search(value)
     }
 
 
@@ -152,7 +153,6 @@ def _check_baseline_request(
     interface: dict[str, Any],
     design_case: dict[str, Any],
     path: str,
-    definition: dict | None = None,
 ) -> None:
     """校验生成请求覆盖且仅覆盖提取基线加上设计补丁后的字段集合。"""
 
@@ -162,29 +162,15 @@ def _check_baseline_request(
             if actual:
                 _fail(path, f"YAML 包含提取基线之外的 {section} 数据")
             continue
-        required = _required_keys(interface, section)
-        if definition is not None:
-            normalize = str.lower if section == "headers" else str
-            declared = {
-                normalize(item["name"]) for item in definition[section] if item.get("required")
-            }
-            required.update(name for name in expected if normalize(name) in declared)
         _compare_keys(
             actual,
             expected,
-            required,
+            _required_keys(interface, section),
             label=section,
             path=path,
         )
     body_section = "json" if "json" in interface else "data" if "data" in interface else None
     patch_sections = set(design_case.get("patch", {}))
-    if definition is not None:
-        if case.bodyType != definition["bodyType"] or (case.bodyType != "raw" and case.bodyText):
-            _fail(path, "YAML 请求体类型或正文与冻结接口不一致")
-        if case.bodyType == "raw":
-            if case.bodyText != interface.get("data"):
-                _fail(path, "YAML 原始请求体与冻结提取不一致")
-            return
     if body_section is None:
         if patch_sections & {"json", "data"}:
             _fail(path, "设计补丁引用了提取基线不存在的请求体")
@@ -198,14 +184,10 @@ def _check_baseline_request(
     if isinstance(base, dict):
         expected = _patch_expected_keys(interface, body_section, design_case)
         assert expected is not None
-        required = _required_keys(interface, body_section)
-        schema = definition.get("bodySchema") if definition is not None else None
-        if isinstance(schema, dict):
-            required.update(schema.get("required", []))
         _compare_keys(
             case.bodyJson,
             expected,
-            required,
+            _required_keys(interface, body_section),
             label=body_section,
             path=path,
         )
@@ -325,18 +307,15 @@ def validate_generated_cases_object(
             _fail(path, "不允许生成设计之外的提取规则")
         if case.method != interface["method"]:
             _fail(path, f"method 必须与接口 {name} 的提取基线一致")
-        expected_url = _expected_url(interface, design_case)
-        if case.urlTemplate != expected_url:
-            _fail(path, f"urlTemplate 必须是 {expected_url}")
-        _check_body_type(case, design_case, path)
-        _check_baseline_request(
-            case,
-            baseline,
-            design_case,
-            path,
-            definitions[name] if definitions is not None else None,
-        )
-        _check_patch_effects(case, baseline, design_case, path)
+        if definitions is not None:
+            validate_matched_request(case, baseline, design_case, definitions[name])
+        else:
+            expected_url = _expected_url(interface, design_case)
+            if case.urlTemplate != expected_url:
+                _fail(path, f"urlTemplate 必须是 {expected_url}")
+            _check_body_type(case, design_case, path)
+            _check_baseline_request(case, baseline, design_case, path)
+            _check_patch_effects(case, baseline, design_case, path)
         _check_assertions(case, design_case, path)
     return cases
 

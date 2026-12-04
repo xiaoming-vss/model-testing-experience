@@ -1,0 +1,242 @@
+[
+  {
+    "name": "replace_then_shift",
+    "extraction": {
+      "order": {
+        "values": [
+          "a",
+          "b"
+        ]
+      }
+    },
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/order/values/1",
+        "value": "x"
+      },
+      {
+        "op": "remove",
+        "path": "/order/values/0"
+      }
+    ],
+    "valid": {
+      "order": {
+        "values": [
+          "x"
+        ]
+      }
+    },
+    "invalid": {
+      "order": {
+        "values": [
+          "b"
+        ]
+      }
+    }
+  },
+  {
+    "name": "insert_then_insert",
+    "extraction": {
+      "order": {
+        "values": [
+          "a",
+          "b"
+        ]
+      }
+    },
+    "patch": [
+      {
+        "op": "add",
+        "path": "/order/values/0",
+        "value": "x"
+      },
+      {
+        "op": "add",
+        "path": "/order/values/1",
+        "value": "y"
+      }
+    ],
+    "valid": {
+      "order": {
+        "values": [
+          "x",
+          "y",
+          "a",
+          "b"
+        ]
+      }
+    },
+    "invalid": {
+      "order": {
+        "values": [
+          "x",
+          "a",
+          "y",
+          "b"
+        ]
+      }
+    }
+  },
+  {
+    "name": "overwrite",
+    "extraction": {
+      "order": {
+        "values": [
+          "a",
+          "b"
+        ]
+      }
+    },
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/order/values/0",
+        "value": "x"
+      },
+      {
+        "op": "replace",
+        "path": "/order/values/0",
+        "value": "y"
+      }
+    ],
+    "valid": {
+      "order": {
+        "values": [
+          "y",
+          "b"
+        ]
+      }
+    },
+    "invalid": {
+      "order": {
+        "values": [
+          "x",
+          "b"
+        ]
+      }
+    }
+  },
+  {
+    "name": "remove_then_restore",
+    "extraction": {
+      "order": {
+        "customerId": "string (必传)"
+      }
+    },
+    "patch": [
+      {
+        "op": "remove",
+        "path": "/order/customerId"
+      },
+      {
+        "op": "add",
+        "path": "/order/customerId",
+        "value": "new"
+      }
+    ],
+    "valid": {
+      "order": {
+        "customerId": "new"
+      }
+    },
+    "invalid": {
+      "order": {}
+    }
+  },
+  {
+    "name": "remove_one_required_array_item_field",
+    "statusClass": "4xx",
+    "extraction": {
+      "items": [
+        {
+          "value": "string (必传)"
+        },
+        {
+          "value": "string (必传)"
+        }
+      ]
+    },
+    "schema": {
+      "required": [
+        "items"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "value"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "value": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "patch": [
+      {
+        "op": "remove",
+        "path": "/items/0/value"
+      }
+    ],
+    "valid": {
+      "items": [
+        {},
+        {
+          "value": "b"
+        }
+      ]
+    },
+    "invalid": {
+      "items": [
+        {},
+        {}
+      ]
+    }
+  },
+  {
+    "name": "wrong_nested_container",
+    "extraction": {
+      "items": [
+        {
+          "value": "string (必传)"
+        }
+      ]
+    },
+    "schema": {
+      "required": [
+        "items"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "value"
+            ]
+          }
+        }
+      }
+    },
+    "patch": [],
+    "valid": {
+      "items": [
+        {
+          "value": "b"
+        }
+      ]
+    },
+    "invalid": {
+      "items": [
+        "b"
+      ]
+    }
+  }
+]

@@ -42,6 +42,48 @@ def respond(material, transform=lambda value: value):
 
 
 class MatchScopeTests(unittest.TestCase):
+    def test_candidate_field_pointer_is_relative_to_the_delivered_summary(self):
+        frozen = frozen_match()
+        first = frozen["catalog"][0]
+        first["requestSummary"]["fields"] = ["orderId"]
+        first["requestSummary"]["nested/key"] = {"~label": None}
+        frozen["repositories"].append({"softwareRepositoryId": "secondary", "status": "complete"})
+        frozen["catalog"].append(
+            {
+                **first,
+                "interfaceId": "orders-other",
+                "softwareRepositoryId": "secondary",
+                "requestSummary": {"query": ["otherRepoField"]},
+            }
+        )
+
+        def add_pointer(value, pointer):
+            for assessment in value["actionMatches"][0]["assessments"]:
+                if assessment["candidateRef"]["interfaceId"] == "orders-create":
+                    assessment["differences"][0]["fieldPath"] = pointer
+            return value
+
+        for pointer in ("/requestSummary/fields/0", "/requestSummary/nested~1key/~0label", None):
+            with self.subTest(allowed=pointer):
+                result = match(
+                    respond(material_output(), lambda value: add_pointer(value, pointer)), frozen
+                )
+                differences = next(
+                    row["differences"]
+                    for row in result["actionMatches"][0]["assessments"]
+                    if row["candidateRef"]["interfaceId"] == "orders-create"
+                )
+                self.assertEqual(differences[0].get("fieldPath"), pointer)
+        for pointer in (
+            "/requestSummary/missing",
+            "/requestSummary/query/0",
+            "/requestSummary/fields/01",
+            "/requestSummary/nested~2key",
+            "/definitionDigest",
+        ):
+            with self.subTest(rejected=pointer), self.assertRaisesRegex(ValueError, "接口证据指针"):
+                match(respond(material_output(), lambda value: add_pointer(value, pointer)), frozen)
+
     def test_bad_duplicate_references_are_rejected_without_leaking_text(self):
         for kind in ("false_quote", "alternate_path", "duplicate"):
             with self.subTest(kind=kind):
@@ -144,3 +186,14 @@ class MatchScopeTests(unittest.TestCase):
         self.assertEqual(row["assessments"][0]["candidateRef"]["interfaceId"], "orders-create")
         self.assertEqual(row["unresolved"][0]["code"], "limit_reached")
         self.assertLess(len(semantic.prompts[1][1]), 25_000)
+        empty = respond(
+            material,
+            lambda output: {
+                "actionMatches": [
+                    {"actionId": output["actionMatches"][0]["actionId"], "assessments": []}
+                ]
+            },
+        )
+        row = match(empty, frozen)["actionMatches"][0]
+        self.assertFalse(row["assessments"])
+        self.assertEqual(row["unresolved"][0]["code"], "limit_reached")

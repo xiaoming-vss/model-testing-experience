@@ -143,6 +143,7 @@ async def generate_design_batches(
     result = validate_design_object(
         {"schemaVersion": DESIGN_SCHEMA_VERSION, "interfaces": merged},
         extraction,
+        matched=match_context is not None,
     )
     ordered = {
         "schemaVersion": DESIGN_SCHEMA_VERSION,

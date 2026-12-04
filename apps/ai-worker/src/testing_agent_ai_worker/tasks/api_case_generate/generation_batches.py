@@ -23,6 +23,7 @@ from testing_agent_ai_worker.tasks.api_case_generate.match_context import (
     COVERAGE_FIELD,
     context_for_interfaces,
 )
+from testing_agent_ai_worker.tasks.api_case_generate.matched_request import request_structure
 from testing_agent_ai_worker.tasks.output_repair import generate_validated, parse_yaml
 
 GENERATION_BATCH_SIZE = 10
@@ -128,9 +129,7 @@ async def generate_cases_batches(
             payload["apiMatchRequestRequirements"] = {
                 name: {
                     "bodyType": item["bodyType"],
-                    "bodyRequired": item["bodySchema"].get("required", [])
-                    if isinstance(item.get("bodySchema"), dict)
-                    else [],
+                    "bodySchema": request_structure(item.get("bodySchema")),
                     **{
                         section: [p["name"] for p in item[section] if p.get("required")]
                         for section in ("headers", "query")

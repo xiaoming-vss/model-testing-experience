@@ -72,7 +72,7 @@ def _design_payload(payload: dict[str, Any], extraction: dict[str, Any]) -> dict
     value = payload.get("apiDesign")
     if isinstance(value, str):
         value = parse_design_json(value)
-    return validate_design_object(value, extraction)
+    return validate_design_object(value, extraction, matched=payload.get(CONTEXT_FIELD) is not None)
 
 
 def _requirement_payload(payload: dict[str, Any]) -> dict[str, Any]:
@@ -196,7 +196,8 @@ async def run_api_stage(
             extra_instruction = append_stage_instruction(
                 extra_instruction,
                 "确认来源沿用单请求 YAML。落实本批设计和覆盖记录提供的单请求夹具与断言。"
-                "遵循 apiMatchRequestRequirements 的请求体类型及必填字段。"
+                "遵循 apiMatchRequestRequirements 的请求体类型及嵌套必填字段。"
+                "按设计顺序应用补丁，基于数组变化后的最终索引生成请求。"
                 "raw 使用 bodyText 原样发送冻结 data 字符串。"
                 "不把跨请求依赖或缺口转换为执行步骤、提取规则或虚构的夹具。",
             )
@@ -245,7 +246,8 @@ async def run_api_stage(
             extra_instruction = append_stage_instruction(
                 extra_instruction,
                 "确认来源以 interfaces 中的 interfaceKey 原样作为输出键，方法和路径使用 method 和 fullPath。"
-                "保留冻结定义的请求和响应字段。raw 请求体以 data 字符串保存原文。"
+                "保留冻结定义的请求和响应字段，包括嵌套对象和数组项内的必要字段。"
+                "raw 请求体以 data 字符串保存原文。"
                 "apiMatchContext 是动作和证据上下文，不作为接口定义，也不扩展接口集合。",
             )
     else:

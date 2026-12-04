@@ -211,9 +211,11 @@ class ApiCaseExecutor(TaskExecutor):
                 source = json.dumps(payload, ensure_ascii=False)
         else:
             extraction = self._extraction(config)
-            design = self._design(config, extraction)
+            design = self._design(config, extraction, matched=context is not None)
             if context is not None:
-                coverage = validate_design_coverage(config.get(COVERAGE_FIELD), design, context)
+                coverage = validate_design_coverage(
+                    config.get(COVERAGE_FIELD), design, context, frozen=True
+                )
             payload = {
                 "apiExtraction": extraction,
                 "apiDesign": design,
@@ -364,13 +366,13 @@ class ApiCaseExecutor(TaskExecutor):
         return validate_extraction_object(value)
 
     @staticmethod
-    def _design(config: dict, extraction: dict) -> dict:
+    def _design(config: dict, extraction: dict, *, matched: bool = False) -> dict:
         value = config.get("apiDesign")
         if value is None:
             raise UserFacingError("缺少已审核的接口用例设计")
         if isinstance(value, str):
             value = parse_design_json(value)
-        return validate_design_object(value, extraction)
+        return validate_design_object(value, extraction, matched=matched)
 
     @staticmethod
     def _requirement_context(task: Task, instruction: str) -> dict:
