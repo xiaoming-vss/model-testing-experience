@@ -1,6 +1,7 @@
 import { Alert, Button, Form, Space, Spin } from 'antd'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useAuthStore } from '@/features/auth/store/auth.store'
 import { useWorkbenchStore } from '@/domain/projects/store/workbench.store'
 import { useNavigate, useParams } from 'react-router-dom'
 import { RequirementDocumentPreviewContent } from '@/features/requirements/components/RequirementDocumentPreviewModal'
@@ -27,6 +28,7 @@ import uiStageStyles from '@/features/ai-testing/styles/ui-stage-visual.module.c
 
 export function RequirementDetailPage() {
   const { requirementId = '' } = useParams()
+  const actorId = useAuthStore(state => state.user?.userId)
   const navigate = useNavigate()
   const documentHydrationSeq = useRef(0)
   const [documentLoading, setDocumentLoading] = useState(false)
@@ -120,7 +122,7 @@ export function RequirementDetailPage() {
                 documentFileName: requirement.documentFilename, documentDownloadUrl: requirement.documentDownloadUrl,
                 file: undefined }); setEditing(true)
             }} />
-          {sprint.data ? <RequirementDesignWorkspace key={requirementId} requirementId={requirementId} requirementName={requirement.name} projectId={sprint.data.projectId ?? ''}
+          {sprint.data ? <RequirementDesignWorkspace key={requirementId} actorId={actorId} requirementId={requirementId} requirementName={requirement.name} projectId={sprint.data.projectId ?? ''}
             canWrite={access.can('write')} onReadingNodeChange={handleReadingNode} inspectorHost={inspectorHost}
             documentPreview={<RequirementDocumentPreviewContent embedded {...documentProps} />} /> : <Spin />}
         </section>

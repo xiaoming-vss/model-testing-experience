@@ -1,9 +1,9 @@
-import { CheckOutlined, ClockCircleOutlined, LoadingOutlined } from '@ant-design/icons'
+import { CheckOutlined, ClockCircleOutlined, InfoCircleOutlined, LoadingOutlined } from '@ant-design/icons'
 import { Tag } from 'antd'
 import { candidateModeLabel } from './candidateMeta'
 import { formatCompactTime } from '@/utils/format'
 import type { GenerationChainStage } from '../api/generationChain.api'
-import type { CandidateChainKind, CandidateSourceTrace, CandidateSummary, CurrentStage } from '../api/generationCandidates.contract'
+import type { CandidateChainKind, CandidateDetail, CandidateSourceTrace, CandidateSummary, CurrentStage } from '../api/generationCandidates.contract'
 
 export function SourceTraceCard({ sourceTrace, stage, kind, selectedIsCurrent, detailPending, stageLabel }: {
   sourceTrace?: CandidateSourceTrace[]
@@ -58,4 +58,37 @@ export function RecentCandidates({ items }: { items: CandidateSummary[] }) {
       {item.isCurrent ? <span className="gc-candidate-activity-current">当前</span> : null}
     </div>)}
   </section> : null
+}
+
+
+export function CandidateEvidenceCard({ sourceTrace, stage, kind, selectedIsCurrent, current, candidate, stageLabel }: {
+  sourceTrace?: CandidateSourceTrace[]
+  stage: GenerationChainStage
+  kind: CandidateChainKind
+  selectedIsCurrent: boolean
+  current?: CurrentStage
+  candidate?: CandidateDetail
+  stageLabel: (stage: string) => string
+}) {
+  const sourceLabel = sourceTrace?.length
+    ? sourceTrace.map(item => stageLabel(item.stage)).join(' · ')
+    : stage.upstreamStages.length ? '上游候选' : kind === 'api' ? '接口库' : kind === 'ui' ? '源码仓库' : '需求材料'
+  const generationLabel = selectedIsCurrent
+    ? current?.candidateId ? '当前采用内容' : '—'
+    : candidate?.generationMode === 'trial' ? '候选试生成'
+      : candidate?.derivedFromCandidateId ? '编辑派生'
+        : stage.upstreamStages.length ? '当前上游' : '直接生成'
+  const basisSources = selectedIsCurrent ? current?.basisSources : candidate?.basisSources
+  const basisLabel = basisSources?.length
+    ? `${basisSources.slice(0, 3).map(item => `${stageLabel(item.stage)} ${item.candidateId.slice(0, 8)}`).join(' · ')}${basisSources.length > 3 ? ` 等 ${basisSources.length} 项` : ''}`
+    : '依据未记录'
+  const basisTitle = basisSources?.length
+    ? basisSources.map(item => `${stageLabel(item.stage)} · 候选 ${item.candidateId} · 快照 ${item.snapshotId}`).join('\n')
+    : undefined
+  return <section className="gc-candidate-info-card" aria-label="来源与依据">
+    <div className="gc-candidate-info-head"><InfoCircleOutlined aria-hidden />来源与依据</div>
+    <div className="gc-candidate-info-row"><span>来源</span><strong>{sourceLabel}</strong></div>
+    {!selectedIsCurrent ? <div className="gc-candidate-info-row"><span>生成方式</span><strong>{generationLabel}</strong></div> : null}
+    <div className="gc-candidate-info-row"><span>依据</span><strong title={basisTitle}>{basisLabel}</strong></div>
+  </section>
 }

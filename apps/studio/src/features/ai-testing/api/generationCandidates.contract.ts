@@ -1,5 +1,5 @@
 /** Candidate read contracts and target contracts for subsequent write flows. */
-import type { ApiMatchContext, ApiMatchOutputSources, MatchCoverage } from './apiInterfaceMatch.api'
+import type { ApiMatchCaseSource, ApiMatchContext, ApiMatchOutputSources, MatchCoverage } from './apiInterfaceMatch.api'
 import type { UiGenerationSourceInputs } from './generationChain.api'
 export type CandidateChainKind = 'requirement_analysis' | 'function' | 'api' | 'ui'
 export type CandidateDisposition = 'available' | 'rejected'
@@ -184,12 +184,22 @@ export type CurrentImportPreview = {
   requiresConfirmation: boolean
   conflicts: Record<string, unknown>[]
 }
+export type CurrentImportRecord = {
+  importId: string
+  targetType: string
+  targetId: string
+  changedCaseIds: string[]
+  targetCaseCount: number
+  sourceCandidateId?: string
+  apiMatchCaseSources?: Record<string, ApiMatchCaseSource>
+  apiMatchCoverageGaps?: MatchCoverage[]
+}
 export type CurrentImportResult = {
   imported: boolean
   replayed: boolean
   requiresConfirmation: boolean
   conflicts: Record<string, unknown>[]
-  importRecords: Record<string, unknown>[]
+  importRecords: CurrentImportRecord[]
   changedCaseIds: string[]
 }
 export type AdoptionCheck = {

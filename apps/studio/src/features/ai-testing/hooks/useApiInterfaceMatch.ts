@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import { ApiError } from '@/shared/api/request'
 import { usePaneActive } from '@/shared/ui/paneActivity'
 import { randomId } from '@/shared/utils/crypto'
 import { getErrorMessage } from '@/utils/format'
+import { isFinalMatchError, runMatchCommand, type MatchCommand } from '../api/apiMatchCommands'
 import { apiInterfaceMatch, matchErrorData, type MatchConfirmScope, type MatchDraftChange } from '../api/apiInterfaceMatch.api'
 
 const reasons: Record<string, string> = {
@@ -23,6 +24,7 @@ const reasons: Record<string, string> = {
   interface_unavailable: '接口已不可用，请重新选择。',
   unsupported_definition: '此接口定义暂不支持生成，请更换接口。',
   draft_revision_conflict: '草稿已被更新。已选接口以刷新后的草稿为准，请复核后提交。',
+  editable_run_exists: '其他成员或标签页已创建匹配，请查看最新运行。',
   draft_unavailable: '此草稿已确认或已替换，请查看最新运行。',
   superseded: '有更新的匹配运行，请查看最新运行。',
   candidate_changed: '匹配候选已更新，请复核最新候选。',
@@ -46,12 +48,20 @@ export function describeMatchError(error: unknown) {
 
 const catalogConflicts = new Set(['source_stale', 'source_conflict', 'direct_reference_changed'])
 
-export function useApiInterfaceMatch(requirementId: string, open: boolean) {
+type PendingCommand = { command: MatchCommand; requestId: string; state: 'sending' | 'unknown' }
+
+export function useApiInterfaceMatch(requirementId: string, actorId: string | undefined, open: boolean) {
   const paneActive = usePaneActive()
   const client = useQueryClient()
-  const key = ['apiInterfaceMatch', requirementId, 'latest']
+  const key = ['apiInterfaceMatch', actorId, requirementId, 'latest']
+  const pendingKey = ['apiInterfaceMatch', actorId, requirementId, 'pending']
+  // The app query cache survives modal unmounts and is cleared by the auth provider.
+  const pending = useQuery<PendingCommand | null>({
+    queryKey: pendingKey, queryFn: () => null, enabled: false, gcTime: Infinity,
+  }).data
   const [disabledCapabilities, setDisabledCapabilities] = useState<string[]>([])
   const [refreshRunId, setRefreshRunId] = useState<string>()
+  const [commandError, setCommandError] = useState<Error>()
   const read = useQuery({
     queryKey: key,
     queryFn: ({ signal }) => apiInterfaceMatch.latest(requirementId, signal),
@@ -63,77 +73,85 @@ export function useApiInterfaceMatch(requirementId: string, open: boolean) {
     },
   })
   const run = read.data?.run
-  const command = useRef<(() => Promise<string | undefined>) | null>(null)
-  const lock = useRef(false)
   const mutation = useMutation({
-    mutationFn: async (write: () => Promise<string | undefined>) => {
-      await client.cancelQueries({ queryKey: key })
+    mutationFn: async ({ command, requestId, replay }: { command: MatchCommand; requestId: string; replay: boolean }) => {
+      const ownsCommand = () => client.getQueryData<PendingCommand>(pendingKey)?.requestId === requestId
+      let sent = replay
       try {
-        const attemptId = await write()
-        command.current = null
-        return attemptId
+        await client.cancelQueries({ queryKey: key })
+        if (command.kind === 'start' && !replay) {
+          const latest = await apiInterfaceMatch.latest(requirementId)
+          if (!ownsCommand()) return
+          client.setQueryData(key, latest)
+          if (latest.run !== null) throw new Error(reasons.editable_run_exists)
+        }
+        if (!ownsCommand()) return
+        sent = true
+        const target = await runMatchCommand(requirementId, command, requestId)
+        if (ownsCommand()) return target
       } catch (error) {
-        const { reason, capability } = matchErrorData(error) ?? {}
-        // A transport failure leaves the outcome unknown. Reuse the exact command.
-        if (error instanceof ApiError && error.status < 500) command.current = null
+        const { reason, capability, runId } = matchErrorData(error) ?? {}
         if (reason === 'api_interface_match_disabled' && capability) {
           setDisabledCapabilities(previous => [...previous, capability])
         }
+        if (reason === 'editable_run_exists' && typeof runId === 'string' && runId && ownsCommand()) {
+          const latest = await apiInterfaceMatch.read(requirementId, runId).catch(() => undefined)
+          if (latest && ownsCommand()) client.setQueryData(key, latest)
+        }
         if (run && reason && catalogConflicts.has(reason)) setRefreshRunId(run.runId)
+        if (ownsCommand() && sent && !isFinalMatchError(error)) {
+          client.setQueryData<PendingCommand>(pendingKey, { command, requestId, state: 'unknown' })
+        }
         throw error
       } finally {
-        await client.cancelQueries({ queryKey: key })
-        await client.invalidateQueries({ queryKey: key })
-        lock.current = false
+        if (ownsCommand()) {
+          await client.cancelQueries({ queryKey: key })
+          await client.invalidateQueries({ queryKey: key })
+          if (ownsCommand() && client.getQueryData<PendingCommand>(pendingKey)?.state === 'sending') {
+            client.setQueryData(pendingKey, null)
+          }
+        }
       }
     },
   })
-  function submit(write: (requestId: string) => Promise<string | undefined>) {
-    if (lock.current) return
-    lock.current = true
+  const ready = Boolean(actorId && read.isSuccess && !read.isFetching && read.data)
+  function submit(command: MatchCommand) {
+    if (client.getQueryData(pendingKey)) return
+    const latest = client.getQueryState(key)
+    if (!ready || latest?.status !== 'success' || latest.fetchStatus !== 'idle' || latest.data !== read.data) {
+      setCommandError(new Error('匹配运行正在更新或草稿已变化，请复核后重新提交。'))
+      return
+    }
+    setCommandError(undefined)
     const requestId = randomId()
-    const replay = () => write(requestId)
-    command.current = replay
-    mutation.mutate(replay)
-  }
-  const update = (change: MatchDraftChange) => {
-    if (!run?.candidateId) return
-    submit(async requestId => {
-      await apiInterfaceMatch.update(requirementId, run.runId, {
-        ...change, requestId, expectedDraftRevision: run.draftRevision,
-      })
-      return undefined
-    })
-  }
-  const start = (connectionId: string, reason?: 'refresh_sources' | 'match_failed') => submit(async requestId => {
-    const body = { requestId, connectionId }
-    if (run && reason) await apiInterfaceMatch.retry(requirementId, run.runId, { ...body, reason })
-    else await apiInterfaceMatch.start(requirementId, body)
-    return undefined
-  })
-  const confirm = (connectionId: string, scope: MatchConfirmScope) => {
-    if (!run?.candidateId) return
-    submit(async requestId => (await apiInterfaceMatch.confirm(requirementId, run.runId, {
-      ...scope, requestId, connectionId, candidateId: run.candidateId, expectedDraftRevision: run.draftRevision,
-    })).extractionAttemptId)
-  }
-  const retryExtraction = (connectionId: string, failedAttemptId: string) => {
-    const confirmationId = run?.confirmation?.confirmationId
-    if (!confirmationId) return
-    submit(async requestId => (await apiInterfaceMatch.retryExtraction(requirementId, confirmationId, {
-      requestId, connectionId, failedAttemptId,
-    })).extractionAttemptId)
+    client.setQueryData<PendingCommand>(pendingKey, { command, requestId, state: 'sending' })
+    mutation.mutate({ command, requestId, replay: false })
   }
   return {
-    read, run, start, update, confirm, retryExtraction, mutation,
+    read, run, mutation, ready, pending, commandError,
+    start: (connectionId: string, reason?: 'refresh_sources' | 'match_failed') => {
+      if (run && reason) submit({ kind: 'retry', runId: run.runId, body: { connectionId, reason } })
+      else if (run === null) submit({ kind: 'start', body: { connectionId } })
+    },
+    update: (change: MatchDraftChange) => {
+      if (run?.candidateId) submit({ kind: 'update', runId: run.runId, body: { ...change, expectedDraftRevision: run.draftRevision } })
+    },
+    confirm: (connectionId: string, scope: MatchConfirmScope) => {
+      if (run?.candidateId) submit({ kind: 'confirm', runId: run.runId,
+        body: { ...scope, connectionId, candidateId: run.candidateId, expectedDraftRevision: run.draftRevision } })
+    },
+    retryExtraction: (connectionId: string, failedAttemptId: string) => {
+      if (run?.candidateId && run.confirmation) submit({ kind: 'retryExtraction', runId: run.runId,
+        candidateId: run.candidateId, confirmationId: run.confirmation.confirmationId, body: { connectionId, failedAttemptId } })
+    },
     refreshRequired: Boolean(run && refreshRunId === run.runId),
     matchDisabled: disabledCapabilities.includes('api_interface_match/1.0'),
     generationDisabled: disabledCapabilities.some(item => item === 'api_interface_match/1.0' || item === 'api_match_context/1.0'),
-    canReplay: Boolean(mutation.error && (!(mutation.error instanceof ApiError) || mutation.error.status >= 500)),
     retryCommand: () => {
-      if (!command.current || lock.current) return
-      lock.current = true
-      mutation.mutate(command.current)
+      const saved = client.getQueryData<PendingCommand>(pendingKey)
+      if (!actorId || saved?.state !== 'unknown' || read.isFetching) return
+      client.setQueryData(pendingKey, { ...saved, state: 'sending' })
+      mutation.mutate({ command: saved.command, requestId: saved.requestId, replay: true })
     },
   }
 }

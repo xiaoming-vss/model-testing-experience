@@ -1,5 +1,6 @@
 import { Alert, Button, Modal, Select } from 'antd'
-import { ApiMatchOutputCoverage } from './ApiMatchArtifactSource'
+import type { ApiMatchContext } from '../api/apiInterfaceMatch.api'
+import { ApiMatchArtifactSource, ApiMatchCaseSourceList, ApiMatchOutputCoverage } from './ApiMatchArtifactSource'
 import type { CandidateChainKind, CurrentImportPreview } from '../api/generationCandidates.contract'
 
 const ROW_WRAP = 'flex flex-wrap items-center gap-2'
@@ -11,6 +12,7 @@ type Props = {
   open: boolean
   kind: CandidateChainKind
   candidateId?: string
+  matchContext?: ApiMatchContext
   targetId: string
   targetOptions: { value: string; label: string }[]
   targetsLoading: boolean
@@ -45,7 +47,7 @@ function ConflictCard({ conflict, index }: { conflict: Record<string, unknown>; 
 
 /** 最终阶段的正式导入：侧栏或底栏只放入口，预览、冲突对比和确认都在弹窗内完成。 */
 export function CandidateImportModal({
-  open, kind, candidateId, targetId, targetOptions, targetsLoading, targetsError, preview, loading,
+  open, kind, candidateId, matchContext, targetId, targetOptions, targetsLoading, targetsError, preview, loading,
   onTargetChange, onPreview, onImport, onClose,
 }: Props) {
   const targetReady = kind === 'function' || Boolean(targetId)
@@ -98,7 +100,11 @@ export function CandidateImportModal({
       </section>
 
       {preview ? <section className={STACK} aria-label="导入预览">
-        {preview.apiMatchCaseSources ? <ApiMatchOutputCoverage gaps={preview.apiMatchCaseSources.coverageGaps} /> : null}
+        {preview.apiMatchCaseSources ? (matchContext && preview.candidateId === candidateId &&
+          (!preview.apiMatchCaseSources.confirmationId || preview.apiMatchCaseSources.confirmationId === matchContext.confirmationId)
+          ? <ApiMatchArtifactSource context={matchContext} generated={preview.apiMatchCaseSources} />
+          : <><ApiMatchCaseSourceList rows={preview.apiMatchCaseSources.cases} />
+            <ApiMatchOutputCoverage gaps={preview.apiMatchCaseSources.coverageGaps} /></>) : null}
         <Alert
           showIcon
           type={preview.requiresConfirmation ? 'warning' : 'info'}
