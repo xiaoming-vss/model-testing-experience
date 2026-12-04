@@ -96,6 +96,76 @@ def _generated_rows(design):
 
 
 class FrozenRequirementsWorkflowTests(unittest.TestCase):
+    def test_positive_design_preserves_array_order_when_removing_optional_input(self):
+        fixture = json.loads(FIXTURE.read_text(encoding="utf-8"))
+        items_schema = fixture["interface"]["bodySchema"]["properties"]["order"]["properties"][
+            "items"
+        ]
+        items_schema["minItems"] = 1
+        items_schema["items"]["properties"]["note"] = {"type": "string"}
+        fixture["extraction"]["json"]["order"]["items"].append(
+            {"value": "string", "note": "string"}
+        )
+        fixture["uncoveredTargets"].append(["json", "/order/items/2/value"])
+        fixture["validMinimum"]["json"].append({"op": "remove", "path": "/order/items/2/note"})
+        wire = _wire("api_design", fixture)
+        key = wire["snapshot"]["run"]["interfaces"][0]["interfaceKey"]
+        wire["snapshot"]["configJson"] = json.dumps({"apiExtraction": {key: fixture["extraction"]}})
+        proposal = _design(fixture, key)
+        endpoint = proposal["apiDesign"]["interfaces"][key]
+        endpoint["cases"].append(
+            {
+                **endpoint["cases"][0],
+                "id": "remove-sample-item-and-note",
+                "title": "省略首条示例明细和剩余末条明细的备注",
+                "patch": {
+                    "json": [
+                        {"op": "remove", "path": "/order/items/0"},
+                        {"op": "remove", "path": "/order/items/1/note"},
+                    ]
+                },
+            }
+        )
+        proposal["apiMatchDesignCoverage"]["cases"].append(
+            {
+                "designCaseId": endpoint["cases"][-1]["id"],
+                "actionIds": ["create"],
+                "constraintIds": [],
+            }
+        )
+        _, _, client = run_captured_stage(wire, "api_design", lambda _: proposal)
+        reviewed = client.patch.call_args.kwargs["json_body"]
+        config = {**json.loads(reviewed["configJson"]), **json.loads(reviewed["resultSummaryJson"])}
+        design = config["apiDesign"]
+        ordered = yaml.safe_load(generate_response(design))["cases"][-1]
+        baseline_design = copy.deepcopy(design)
+        baseline_design["interfaces"][key]["cases"].pop()
+        rows = _generated_rows(baseline_design)
+        for row in rows["cases"]:
+            rows_items = row["bodyJson"]["order"]["items"]
+            rows_items.append({"value": "c"})
+            if row["orderNo"] != 2:
+                rows_items[-1]["note"] = "可选备注"
+        ordered.update(
+            headers={"X-Tenant": "tenant"},
+            query={"region": "east"},
+            bodyType="json",
+            bodyJson={
+                "order": {"customerId": "customer", "items": [{"value": "b"}, {"value": "c"}]}
+            },
+        )
+        rows["cases"].append(ordered)
+        generate_wire = _wire("generate", fixture, config)
+        _, _, client = run_captured_stage(generate_wire, "generate", lambda _: yaml.safe_dump(rows))
+        result = client.post.call_args.kwargs["json_body"]
+        self.assertEqual(
+            yaml.safe_load(result["resultYaml"])["cases"][-1]["bodyJson"], ordered["bodyJson"]
+        )
+
+        ordered["bodyJson"]["order"]["items"][1]["note"] = "可选备注"
+        with self.assertRaisesRegex(ValueError, "补丁之外的字段"):
+            run_captured_stage(generate_wire, "generate", lambda _: yaml.safe_dump(rows))
+
     def test_matching_rejects_case_insensitive_header_duplicates_at_extraction_and_recheck(self):
         fixture = json.loads(FIXTURE.read_text(encoding="utf-8"))
         wire = _wire("interface_extract", fixture)

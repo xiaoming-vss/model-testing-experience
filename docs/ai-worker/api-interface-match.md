@@ -6,6 +6,7 @@
 - 匹配调用使用任务专属会话，禁用工具。Worker 校验材料摘引及来源、动作和依赖闭合、候选身份和版本。目录中无对应记录的字面 ID 留在原文证据和缺口中。Worker 从已按清单校验的 `SKILL.md` 字节计算 `skillRevision`。回传 `configJson.apiInterfaceMatch`。控制面验证明确引用基数并派生匹配状态和预选。
 - 确认来源的 `api_case_generate` 消费 `run.apiMatchContext`。提取保留控制面分配的 UTF-8 十六进制接口键。设计按当前接口批次提供动作及约束，等待审核事件带 `resultSummaryJson.apiMatchDesignCoverage`。生成沿用单请求 YAML 与原冻结提取、设计，按全局 `orderNo` 回传 `resultSummaryJson.apiMatchCaseSources`。响应字段断言、请求补丁和逐条来源均经校验。设计缺口来自覆盖记录，跨请求顺序、状态和传值缺口来自确认上下文。
 - 候选的 `differences[].fieldPath` 可省略。给出时必须是能在该候选实际送模的摘要中解析的 JSON Pointer。候选目录之外的直接字面引用保存在材料证据中。
+- 缺口按容器校验归属。动作级缺口省略 `actionId` 时使用所在动作的证据与约束范围。场景级和顶层缺口省略 `actionId` 时使用所指场景的范围。
 - 第一期 v1 用例来源能验证动作身份。约束 ID 缺少与冻结设计项的可验证关联，Worker 回传空 `constraintIds` 并保留 `constraint_not_covered`。早期设计已采用且含未核验的约束 ID 时，需重新生成并审核设计。
 - 匹配来源提取递归检查必要请求和响应字段、对象与数组项。生成按设计顺序应用补丁，在最终索引验证结构、必要字段和补丁值。只有 4xx 用例明确执行的删除允许省略必填字段。raw 正文以完整 `data` 字符串提取，设计按其他实际参数覆盖，YAML `bodyText` 与冻结正文逐字一致。
 - 匹配来源的提取、设计批次、修订、结果复核和生成共用冻结定义中的必填规则。提取描述中的“必传”保留为文本。2xx 补丁必须留下必填字段，仍按实际可选字段提供最小正向用例。路径参数始终存在，可通过替换非法值验证。已有自动设计若与冻结定义冲突，需要修订并重新采用。
@@ -52,7 +53,9 @@ uv run --locked --group dev python -m unittest discover -s tests -v
 uv run --locked --group dev ruff check .
 ```
 
-`match_request_alignment.json` 包含两端共用的有效和无效请求，覆盖替换后移位、插入、覆盖、删除后恢复、负向删除和嵌套形态。在固定版控制面的 `apps/control-plane` 下使用隔离配置运行同一夹具：
+`match_request_alignment.json` 包含两端的请求校验对照，覆盖替换后移位、插入、覆盖、删除后恢复、负向删除和嵌套形态。`restore_removed_field` 只验证底层顺序补丁求值。首版正向设计的补丁只允许删除，最小正向用例保留所有必填字段。Worker 设计到生成的对照另外验证了先移除一条可省略的示例明细，再删除移位后明细的可选备注。该用例的 YAML 和来源旁路也通过了控制面 `7d29d9ee` 的生成及保存产物复验。
+
+在固定版控制面的 `apps/control-plane` 下使用隔离配置运行同一夹具：
 
 ```sh
 APP_CONF="$ISOLATED_CONTROL_PLANE_CONFIG" uv run --locked --extra dev python \
@@ -61,4 +64,4 @@ APP_CONF="$ISOLATED_CONTROL_PLANE_CONFIG" uv run --locked --extra dev python \
 
 Worker 全量 619 项中 614 项通过、5 项集成用例跳过。固定版控制面在隔离 SQLite 的匹配 HTTP 回归和请求对齐专项中通过 34 项，另通过 6 组两端共用的请求对照。用该版控制面的实际 raw 确认快照运行 Worker，模拟模型经实际 Worker sink 回传的提取、设计、生成及正式导入通过。真实 Skill 读回、模型语义质量及大目录线上延迟待集成验收。
 
-`match_required_fields.json` 提供 Worker 执行器回归使用的冻结接口、提取产物和补丁，覆盖无标记必传字段、递归数组项、参数区及正负向删除。冻结定义决定 `expand` 可选，即使提取描述含“必传”，Worker 的 2xx 最小请求仍可删除该参数。在 `45fdddc4` 中同一请求会因该文字标记被拒绝。控制面设计、生成及保存复验集成时，应以这组输入验证同一冻结规则。控制面提供的 `tests/fixtures/api-match-frozen-requests.json` 共 10 组结构和补丁对照均与 Worker 判定一致。
+`match_required_fields.json` 提供 Worker 执行器回归使用的冻结接口、提取产物和补丁，覆盖无标记必传字段、递归数组项、参数区及正负向删除。冻结定义决定 `expand` 可选，即使提取描述含“必传”，Worker 的 2xx 最小请求仍可删除该参数。在 `45fdddc4` 中同一请求会因该文字标记被拒绝。控制面设计、生成及保存复验集成时，应以这组输入验证同一冻结规则。控制面提供的[共用冻结请求夹具](../../apps/control-plane/tests/fixtures/api-match-frozen-requests.json)共 10 组结构和补丁对照，提取及请求校验的判定一致。

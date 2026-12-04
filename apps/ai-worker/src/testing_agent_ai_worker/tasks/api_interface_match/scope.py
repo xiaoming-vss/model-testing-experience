@@ -187,20 +187,22 @@ def validate_gaps(
         scenario = scenarios.get(gap["scenarioId"])
         if (
             not scenario
-            or (scenario_id and scenario_id != gap["scenarioId"])
-            or (action_id and gap.get("actionId") not in {None, action_id})
+            or (scenario_id is not None and scenario_id != gap["scenarioId"])
+            or (action_id is not None and gap.get("actionId") not in {None, action_id})
         ):
             raise ValueError("缺口未关联当前冻结场景或动作")
         actions = {action["actionId"]: action for action in scenario["actions"]}
         selected = actions.values()
-        if gap.get("actionId"):
-            if gap["actionId"] not in actions:
+        effective_action = action_id if action_id is not None else gap.get("actionId")
+        if effective_action is not None:
+            if effective_action not in actions:
                 raise ValueError("缺口引用未知动作")
-            selected = [actions[gap["actionId"]]]
+            selected = [actions[effective_action]]
         constraints = {
             rule["constraintId"] for action in selected for rule in action["preconditions"]
         }
-        if not _belongs(gap["evidenceIds"], evidence, set(scenario["sourceBlockIds"])) or (
+        owner = actions[action_id] if action_id is not None else scenario
+        if not _belongs(gap["evidenceIds"], evidence, set(owner["sourceBlockIds"])) or (
             gap.get("constraintId") and gap["constraintId"] not in constraints
         ):
             raise ValueError("缺口引用未知约束或证据")
