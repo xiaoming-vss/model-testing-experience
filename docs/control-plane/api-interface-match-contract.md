@@ -38,6 +38,8 @@ Worker 领取请求可传 `capabilities: string[]`。匹配需 `api_interface_ma
 
 动作级 `limit_reached` 作为比较不完整的证据保留。有候选时发布 `needs_choice`，空评估发布 `search_incomplete`，两种情况均禁预选。覆盖完整且未截断的空评估为 `unmatched`。提供的 `fieldPath` 必须是对该候选送入比较的冻结摘要可解析的 JSON Pointer，例如 `/responseSummary/status`。纯文字说明可以省略 `fieldPath`。
 
+缺口按其所在容器校验后才参与状态、预选和确认冻结。`actionMatches[].unresolved` 必须属于该动作及其场景，证据来自该动作的材料。`scenarios[].unresolved` 必须属于所在场景，顶层 `coverageGaps` 按每条的 `scenarioId` 定位，两者的证据来自对应场景的材料。显式 `actionId` 必须属于该场景，动作容器内若省略则按所在动作核对归属。提供的 `constraintId` 必须属于该动作，场景或顶层缺口未指定动作时可引用该场景中任一动作的约束。`evidenceIds` 可省略，缺省为空。归属无效的回传使匹配运行失败，无候选可确认。
+
 ## API 下游回传
 
 - 提取使用现有 `waiting_review` 进展事件和 `configJson.apiExtraction`。键为 `if_` 加接口平台 ID 的 UTF-8 十六进制表示。控制面检查键集合、方法、完整路径，以及对应定义的必要请求和响应字段。

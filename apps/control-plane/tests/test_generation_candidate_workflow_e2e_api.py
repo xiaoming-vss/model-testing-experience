@@ -1793,6 +1793,11 @@ def api_match_ready(workflow, monkeypatch, request):
     body, receipt = launch(workflow, "requirement_analysis", "extracting_text")
     artifact = material_artifact()
     artifact["materialBlocks"][0]["content"]["text"] = "通过 POST /orders 创建订单"
+    if getattr(request, "param", None) == "scoped_gaps":
+        other = deepcopy(artifact["materialBlocks"][0])
+        other["id"] = "B2"
+        other["content"]["text"] = "核对用户授权"
+        artifact["materialBlocks"].append(other)
     candidate = complete(
         workflow, "requirement_analysis", "extracting_text", body, receipt, artifact
     )
@@ -3380,6 +3385,134 @@ def test_match_preselection_considers_scoped_evidence(api_match_ready, block):
     else:
         assert run["actionMatches"][0]["matchStatus"] == "needs_choice"
         assert run["eligibleScenarioIds"] == []
+
+
+@pytest.mark.parametrize("api_match_ready", ["scoped_gaps"], indirect=True)
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        "action_scenario",
+        "action_peer",
+        "top_constraint",
+        "scenario_scenario",
+        "implicit_action_constraint",
+        "action_evidence",
+        "scenario_evidence",
+        "top_evidence",
+        None,
+    ],
+)
+def test_match_http_preserves_gap_container_scope(api_match_ready, invalid):
+    ready = api_match_ready
+
+    def edit(output):
+        order = output["scenarios"][0]
+        order["sourceBlockIds"] = ["B1", "B2"]
+        authorize = {
+            "actionId": "authorize",
+            "order": 1,
+            "verb": "核对",
+            "object": "用户授权",
+            "required": True,
+            "sourceBlockIds": ["B2"],
+            "preconditions": [
+                {
+                    "constraintId": "owned-by-authorize",
+                    "text": "核对用户授权",
+                    "basisStatus": "explicit",
+                    "sourceBlockIds": ["B2"],
+                }
+            ],
+        }
+        other = {
+            "scenarioId": "other-scenario",
+            "title": "授权",
+            "sourceBlockIds": ["B2"],
+            "actions": [authorize],
+        }
+        output["scenarios"].append(other)
+        output["evidence"].append(
+            {"evidenceId": "ev-auth", "sourceBlockId": "B2", "quote": "核对用户授权"}
+        )
+        output["actionMatches"].append({"actionId": "authorize", "assessments": []})
+        order_gap = {"scenarioId": "order", "code": "cross_request_data", "detail": "传值"}
+        auth_gap = {
+            "scenarioId": "other-scenario",
+            "actionId": "authorize",
+            "constraintId": "owned-by-authorize",
+            "evidenceIds": ["ev-auth"],
+            "code": "insufficient_evidence",
+            "detail": "核对授权",
+        }
+        match = output["actionMatches"][0]
+        if invalid == "action_scenario":
+            match.update(assessments=[], unresolved=[{**auth_gap, "code": "limit_reached"}])
+        elif invalid == "top_constraint":
+            output["coverageGaps"] = [
+                {
+                    **order_gap,
+                    "code": "insufficient_evidence",
+                    "actionId": "create",
+                    "constraintId": "owned-by-authorize",
+                }
+            ]
+        elif invalid == "scenario_scenario":
+            order["unresolved"] = [auth_gap]
+        elif invalid in {"action_peer", "implicit_action_constraint"}:
+            order["actions"].append({**authorize, "order": 2})
+            output["scenarios"].remove(other)
+            gap = {**order_gap, "constraintId": "owned-by-authorize"}
+            if invalid == "action_peer":
+                gap["actionId"] = "authorize"
+            match["unresolved"] = [gap]
+        elif invalid == "action_evidence":
+            match["unresolved"] = [{**order_gap, "evidenceIds": ["ev-auth"]}]
+        elif invalid == "scenario_evidence":
+            other["unresolved"] = [{**auth_gap, "evidenceIds": ["ev"]}]
+        elif invalid == "top_evidence":
+            output["coverageGaps"] = [{**auth_gap, "evidenceIds": ["ev"]}]
+        else:
+            match["unresolved"] = [order_gap]
+            order["unresolved"] = [{**order_gap, "actionId": "create", "evidenceIds": ["ev-auth"]}]
+            other["unresolved"] = [auth_gap]
+            output["coverageGaps"] = [order_gap, auth_gap]
+
+    run, _ = simulated_match(ready, edit=edit)
+    path = f"/runs/{run['runId']}/confirm"
+    if invalid:
+        assert run["status"] == "failed"
+        assert "candidateId" not in run
+        assert "confirmation" not in run
+        assert browser_post(
+            ready,
+            path,
+            status=409,
+            candidateId="missing-candidate",
+            expectedDraftRevision=0,
+            scenarioIds=["order"],
+            acknowledgeExcludedScenarioIds=["other-scenario"],
+        ) == {"reason": "draft_unavailable"}
+        match_worker_claim(ready, ["api_match_context/1.0"], status=204)
+        return
+
+    assert run["selections"]["create"]["origin"] == "preselected"
+    assert "actionId" not in run["actionMatches"][0]["unresolved"][0]
+    assert run["eligibleScenarioIds"] == ["order"]
+    confirmed = browser_post(
+        ready, path, **confirmation_request(run, acknowledgeExcludedScenarioIds=["other-scenario"])
+    )
+    claim = match_worker_claim(ready, ["api_match_context/1.0"])
+    assert claim["attemptId"] == confirmed["extractionAttemptId"]
+    response = ready.api.get(
+        f"/internal/ai-worker/tasks/{claim['taskId']}/snapshot", headers=ready.worker_headers
+    )
+    assert response.status_code == 200, response.text
+    context = response.json()["run"]["apiMatchContext"]
+    assert context["scenarioIds"] == ["order"]
+    assert context["excludedScenarioIds"] == ["other-scenario"]
+    assert context["scenarios"] == [run["scenarios"][0]]
+    assert context["coverageGaps"] == [run["coverageGaps"][0]]
+    assert set(context["selections"]) == {"create"}
 
 
 @pytest.mark.parametrize(

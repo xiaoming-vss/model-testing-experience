@@ -119,6 +119,48 @@ def _unique(items: list[dict[str, Any]], key: str) -> dict[str, dict[str, Any]]:
     return result
 
 
+def _validate_gaps(
+    gaps: list[dict[str, Any]],
+    evidence: dict[str, dict[str, Any]],
+    scenarios: dict[str, dict[str, Any]],
+    *,
+    scenario_id: str | None = None,
+    action_id: str | None = None,
+) -> None:
+    for gap in gaps:
+        scenario = scenarios.get(gap["scenarioId"])
+        declared_action = gap.get("actionId")
+        if (
+            not scenario
+            or (scenario_id is not None and gap["scenarioId"] != scenario_id)
+            or (action_id is not None and declared_action not in {None, action_id})
+        ):
+            raise ValueError("coverage gap is outside its scenario or action")
+
+        effective_action = action_id or declared_action
+        owners = [
+            action
+            for action in scenario["actions"]
+            if effective_action is None or action["actionId"] == effective_action
+        ]
+        if not owners:
+            raise ValueError("coverage gap references an unknown action in its scenario")
+        source_blocks = set((owners[0] if action_id is not None else scenario)["sourceBlockIds"])
+        constraint_id = gap.get("constraintId")
+        if any(
+            evidence.get(identifier, {}).get("sourceBlockId") not in source_blocks
+            for identifier in gap["evidenceIds"]
+        ) or (
+            constraint_id is not None
+            and not any(
+                constraint["constraintId"] == constraint_id
+                for action in owners
+                for constraint in action["preconditions"]
+            )
+        ):
+            raise ValueError("coverage gap references evidence or a constraint outside its scope")
+
+
 def action_alignment(result: dict[str, Any], blocks: list[dict[str, Any]]) -> dict[str, str]:
     """Identify only uniquely aligned actions with the same evidence and dependency meanings."""
     by_block = {item["sourceBlockId"]: digest(item) for item in blocks}
@@ -252,12 +294,11 @@ def validate_match_output(raw: Any, frozen: dict[str, Any]) -> dict[str, Any]:
     matches = _unique(result["actionMatches"], "actionId")
     if len(actions) > 150 or set(actions) != set(matches):
         raise ValueError("every action must have one match result")
-    constraints = _unique(
+    _unique(
         [constraint for action in all_actions for constraint in action["preconditions"]],
         "constraintId",
     )
     graph: TopologicalSorter[str] = TopologicalSorter()
-    gaps = list(result["coverageGaps"])
     for scenario in scenarios.values():
         local = set(scenario["sourceBlockIds"])
         if not local <= blocks.keys():
@@ -307,7 +348,18 @@ def validate_match_output(raw: Any, frozen: dict[str, Any]) -> dict[str, Any]:
             ):
                 raise ValueError("unresolved dependency")
             graph.add(target, origin)
-        gaps.extend(scenario["unresolved"])
+        _validate_gaps(
+            scenario["unresolved"], evidence, scenarios, scenario_id=scenario["scenarioId"]
+        )
+    _validate_gaps(result["coverageGaps"], evidence, scenarios)
+    for action_id, match in matches.items():
+        _validate_gaps(
+            match["unresolved"],
+            evidence,
+            scenarios,
+            scenario_id=scenario_by_action[action_id]["scenarioId"],
+            action_id=action_id,
+        )
     try:
         tuple(graph.static_order())
     except CycleError as exc:
@@ -317,7 +369,6 @@ def validate_match_output(raw: Any, frozen: dict[str, Any]) -> dict[str, Any]:
     )
     for action_id, match in matches.items():
         assessed = {}
-        gaps.extend(match["unresolved"])
         for assessment in match["assessments"]:
             ref = assessment["candidateRef"]
             identifier = ref["interfaceId"]
@@ -357,16 +408,4 @@ def validate_match_output(raw: Any, frozen: dict[str, Any]) -> dict[str, Any]:
         )
         if ref:
             match["preselectedRef"] = ref
-    for gap in gaps:
-        gap_scenario = scenarios.get(gap["scenarioId"])
-        if (
-            not gap_scenario
-            or not set(gap["evidenceIds"]) <= evidence.keys()
-            or (
-                gap.get("actionId")
-                and gap["actionId"] not in {a["actionId"] for a in gap_scenario["actions"]}
-            )
-            or (gap.get("constraintId") and gap["constraintId"] not in constraints)
-        ):
-            raise ValueError("unresolved coverage gap")
     return result
