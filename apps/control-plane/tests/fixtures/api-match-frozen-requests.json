@@ -1,0 +1,99 @@
+{
+  "schema": {
+    "type": "object",
+    "required": ["order"],
+    "additionalProperties": false,
+    "properties": {
+      "order": {
+        "type": "object",
+        "required": ["customerId", "items"],
+        "additionalProperties": false,
+        "properties": {
+          "customerId": {"type": "string"},
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["value"],
+              "additionalProperties": false,
+              "properties": {"value": {"type": "string"}}
+            }
+          }
+        }
+      }
+    }
+  },
+  "extraction": {"order": {"customerId": "字符串（必传）", "items": [{"value": "字符串"}, {"value": "字符串"}]}},
+  "cases": [
+    {
+      "name": "described_object",
+      "extraction": {"order": "订单对象"},
+      "body": {"order": "not an object"},
+      "acceptExtraction": false,
+      "acceptRequest": false
+    },
+    {
+      "name": "scalar_instead_of_object",
+      "body": {"order": "not an object"},
+      "acceptRequest": false
+    },
+    {
+      "name": "object_instead_of_array",
+      "body": {"order": {"customerId": "sample-customer", "items": {}}},
+      "acceptRequest": false
+    },
+    {
+      "name": "incomplete_array_extraction",
+      "extraction": {"order": {"customerId": "字符串", "items": [{}]}},
+      "body": {"order": {"customerId": "sample-customer", "items": [{}]}},
+      "acceptExtraction": false,
+      "acceptRequest": false
+    },
+    {
+      "name": "incomplete_array_after_remove",
+      "patch": [{"op": "remove", "path": "/order/items/0"}],
+      "body": {"order": {"customerId": "sample-customer", "items": [{}]}},
+      "acceptRequest": false
+    },
+    {
+      "name": "shift_then_check_final_value",
+      "patch": [
+        {"op": "replace", "path": "/order/items/1/value", "value": "x"},
+        {"op": "remove", "path": "/order/items/0"}
+      ],
+      "body": {"order": {"customerId": "sample-customer", "items": [{"value": "x"}]}},
+      "acceptRequest": true
+    },
+    {
+      "name": "restore_removed_field",
+      "patch": [
+        {"op": "remove", "path": "/order/items/0/value"},
+        {"op": "add", "path": "/order/items/0/value", "value": "restored"}
+      ],
+      "body": {"order": {"customerId": "sample-customer", "items": [{"value": "restored"}, {"value": "b"}]}},
+      "acceptRequest": true
+    },
+    {
+      "name": "explicit_negative_missing",
+      "statusClass": "4xx",
+      "patch": [{"op": "remove", "path": "/order/items/1/value"}],
+      "body": {"order": {"customerId": "sample-customer", "items": [{"value": "a"}, {}]}},
+      "acceptRequest": true
+    },
+    {
+      "name": "positive_remove_frozen_required_without_marker",
+      "extraction": {"order": {"customerId": "字符串", "items": [{"value": "字符串"}, {"value": "字符串"}]}},
+      "patch": [{"op": "remove", "path": "/order/customerId"}],
+      "body": {"order": {"items": [{"value": "a"}, {"value": "b"}]}},
+      "acceptDesign": false,
+      "acceptRequest": false
+    },
+    {
+      "name": "explicit_negative_container_type",
+      "statusClass": "4xx",
+      "patch": [{"op": "replace", "path": "/order", "value": "invalid-object"}],
+      "body": {"order": "invalid-object"},
+      "acceptRequest": true
+    }
+  ]
+}

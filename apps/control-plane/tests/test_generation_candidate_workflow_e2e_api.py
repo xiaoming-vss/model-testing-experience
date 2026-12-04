@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from hashlib import sha256
@@ -2033,6 +2034,8 @@ def test_match_queue_confirm_replay_and_extract(api_match_ready, monkeypatch):
         headers=ready.headers,
         json={
             "bodyType": "json",
+            "headers": [{"name": "X-Tenant", "required": True}],
+            "queryParams": [{"name": "expand", "required": False}],
             "bodySchema": {
                 "type": "object",
                 "required": ["order"],
@@ -2052,7 +2055,18 @@ def test_match_queue_confirm_replay_and_extract(api_match_ready, monkeypatch):
     )
     assert configured.status_code == 200, configured.text
     request_id = str(uuid4())
-    run, snapshot = simulated_match(ready, request_id=request_id)
+
+    def precondition(output):
+        output["scenarios"][0]["actions"][0]["preconditions"] = [
+            {
+                "constraintId": "requires-ready",
+                "text": "已有就绪状态",
+                "basisStatus": "explicit",
+                "sourceBlockIds": ["B1"],
+            }
+        ]
+
+    run, snapshot = simulated_match(ready, request_id=request_id, edit=precondition)
     assert snapshot["schemaVersion"] == "api_interface_match_input/1.0"
     assert run["eligibleScenarioIds"] == ["order"]
     assert run["selections"]["create"]["origin"] == "preselected"
@@ -2063,6 +2077,26 @@ def test_match_queue_confirm_replay_and_extract(api_match_ready, monkeypatch):
     confirmed = browser_post(ready, f"/runs/{run['runId']}/confirm", **body)
     replayed = browser_post(ready, f"/runs/{run['runId']}/confirm", **body)
     assert replayed == {**confirmed, "replayed": True}
+    assert {
+        key: confirmed[key] for key in ("requirementId", "requestId", "runId", "candidateId")
+    } == {
+        "requirementId": ready.rid,
+        "requestId": body["requestId"],
+        "runId": run["runId"],
+        "candidateId": run["candidateId"],
+    }
+    extraction_base = ready.bases["api"] + "/stages/interface_extract"
+    attempt_path = extraction_base + f"/attempts/{confirmed['extractionAttemptId']}"
+    pending = read(ready, attempt_path)
+    assert pending == {
+        "attemptId": confirmed["extractionAttemptId"],
+        "status": "pending",
+        "candidateId": None,
+        "confirmationId": confirmed["confirmationId"],
+        "errorMessage": "",
+    }
+    current_match = read(ready, ready.match_url + "/runs/latest")["run"]
+    assert current_match["confirmation"]["latestExtractionAttempt"] == pending
     match_worker_claim(ready, status=204)
     claim = match_worker_claim(ready, ["api_match_context/1.0"])
     assert claim["attemptId"] == confirmed["extractionAttemptId"]
@@ -2081,13 +2115,36 @@ def test_match_queue_confirm_replay_and_extract(api_match_ready, monkeypatch):
         key: {
             "method": "POST",
             "path": "/orders",
-            "json": {"order": {"customerId": "字符串（必传）", "labels": ["a", "b"]}},
+            "headers": {"x-tenant": "string"},
+            "query": {"expand": "string（必传）"},
+            "json": {"order": {"customerId": "字符串", "labels": ["a", "b"]}},
         }
     }
     invalid = {
         "currentStage": "interface_extract",
         "stageStatus": "waiting_review",
         "configJson": {"apiExtraction": {key: {"method": "POST", "path": "/unrelated"}}},
+    }
+    worker_event(ready, claim, "progress", patch=True, expected_status=400, **invalid)
+    duplicated_headers = deepcopy(extracted)
+    duplicated_headers[key]["headers"]["X-Tenant"] = "duplicated synthetic header"
+    worker_event(
+        ready,
+        claim,
+        "progress",
+        patch=True,
+        expected_status=400,
+        currentStage="interface_extract",
+        stageStatus="waiting_review",
+        configJson={"apiExtraction": duplicated_headers},
+    )
+    invalid = {
+        **invalid,
+        "configJson": {
+            "apiExtraction": {
+                key: {**extracted[key], "json": {"order": "订单对象的描述"}},
+            }
+        },
     }
     worker_event(ready, claim, "progress", patch=True, expected_status=400, **invalid)
     worker_event(
@@ -2100,6 +2157,12 @@ def test_match_queue_confirm_replay_and_extract(api_match_ready, monkeypatch):
         configJson={"apiExtraction": extracted},
     )
     listing = read(ready, ready.bases["api"] + "/stages/interface_extract/candidates")
+    completed_extraction = read(ready, attempt_path)
+    assert completed_extraction == {
+        **pending,
+        "status": "success",
+        "candidateId": listing["items"][0]["candidateId"],
+    }
     adopt(ready, listing["items"][0], "api", "interface_extract")
 
     # A later manual selection on the shared chain must not change the confirmed source.
@@ -2164,21 +2227,48 @@ def test_match_queue_confirm_replay_and_extract(api_match_ready, monkeypatch):
                         "intent": "独立创建订单",
                         "basis": {},
                         "patch": {
+                            "query": [{"op": "remove", "path": "/expand"}],
                             "json": [
                                 {"op": "replace", "path": "/order/labels/1", "value": "x"},
                                 {"op": "remove", "path": "/order/labels/0"},
-                            ]
+                            ],
                         },
                         "expected": {"statusClass": "2xx"},
-                    }
+                    },
+                    {
+                        "id": "missing-header-design",
+                        "title": "缺少租户头",
+                        "intent": "缺少必要租户头时拒绝请求",
+                        "basis": {},
+                        "patch": {"headers": [{"op": "remove", "path": "/x-tenant"}]},
+                        "expected": {"statusClass": "4xx"},
+                    },
                 ],
             }
         },
     }
     coverage = {
         "schemaVersion": "api_match_design_coverage/1.0",
-        "cases": [{"designCaseId": "create-design", "actionIds": ["create"], "constraintIds": []}],
+        "cases": [
+            {"designCaseId": case_id, "actionIds": ["create"], "constraintIds": []}
+            for case_id in ("create-design", "missing-header-design")
+        ],
     }
+    invalid_design = deepcopy(design_value)
+    invalid_design["interfaces"][key]["cases"][0]["patch"]["json"].append(
+        {"op": "remove", "path": "/order/customerId"}
+    )
+    worker_event(
+        ready,
+        design_claim,
+        "progress",
+        patch=True,
+        expected_status=400,
+        currentStage="api_design",
+        stageStatus="waiting_review",
+        configJson={"apiDesign": invalid_design, "apiExtraction": extracted},
+        resultSummaryJson={"apiMatchDesignCoverage": coverage},
+    )
     worker_event(
         ready,
         design_claim,
@@ -2190,7 +2280,15 @@ def test_match_queue_confirm_replay_and_extract(api_match_ready, monkeypatch):
             "apiDesign": design_value,
             "apiExtraction": extracted,
         },
-        resultSummaryJson={"apiMatchDesignCoverage": coverage},
+        resultSummaryJson={
+            "apiMatchDesignCoverage": {
+                **coverage,
+                "cases": [
+                    {**coverage["cases"][0], "constraintIds": ["requires-ready"]},
+                    coverage["cases"][1],
+                ],
+            }
+        },
     )
     listing = read(ready, ready.bases["api"] + "/stages/api_design/candidates")
     adopt(ready, listing["items"][0], "api", "api_design")
@@ -2207,6 +2305,7 @@ def test_match_queue_confirm_replay_and_extract(api_match_ready, monkeypatch):
                     "orderNo": 1,
                     "method": "POST",
                     "urlTemplate": "/orders",
+                    "headers": {"X-Tenant": "synthetic-tenant"},
                     "bodyType": "json",
                     "bodyJson": {"order": {"customerId": "customer", "labels": ["x"]}},
                     "assertRules": [
@@ -2228,16 +2327,31 @@ def test_match_queue_confirm_replay_and_extract(api_match_ready, monkeypatch):
         },
         allow_unicode=True,
     )
+    payload = yaml_module.safe_load(yaml_cases)
+    negative = deepcopy(payload["cases"][0])
+    negative.update(
+        name="缺少租户头",
+        description="缺少必要租户头时拒绝请求",
+        orderNo=2,
+        headers={},
+        query={"expand": "details"},
+        bodyJson={"order": {"customerId": "customer", "labels": ["a", "b"]}},
+    )
+    negative["assertRules"][0]["expectedValue"] = "400"
+    negative["assertRules"][1]["expectedValue"] = "500"
+    payload["cases"].append(negative)
+    yaml_cases = yaml_module.safe_dump(payload, allow_unicode=True)
     sidecar = {
         "schemaVersion": "api_match_case_sources/1.0",
         "cases": [
             {
-                **coverage["cases"][0],
-                "caseOrderNo": 1,
+                **row,
+                "caseOrderNo": order,
                 "interfaceKey": key,
                 "interfaceId": "orders-create",
                 "recordVersion": configured.json()["data"]["version"],
             }
+            for order, row in enumerate(coverage["cases"], start=1)
         ],
     }
     missing_status = yaml_module.safe_load(yaml_cases)
@@ -2267,6 +2381,19 @@ def test_match_queue_confirm_replay_and_extract(api_match_ready, monkeypatch):
         expected_status=400,
         status="success",
         resultYaml=invalid_yaml,
+        configJson={"apiDesign": design_value, "apiExtraction": extracted},
+        resultSummaryJson={"apiMatchCaseSources": sidecar},
+    )
+    retained_header = deepcopy(payload)
+    retained_header["cases"][1]["headers"] = {"X-TENANT": "synthetic-tenant"}
+    retained_header_yaml = yaml_module.safe_dump(retained_header)
+    worker_event(
+        ready,
+        generator_claim,
+        "completed",
+        expected_status=400,
+        status="success",
+        resultYaml=retained_header_yaml,
         configJson={"apiDesign": design_value, "apiExtraction": extracted},
         resultSummaryJson={"apiMatchCaseSources": sidecar},
     )
@@ -2306,7 +2433,7 @@ def test_match_queue_confirm_replay_and_extract(api_match_ready, monkeypatch):
             }
         await session.commit()
 
-    run_in_app(ready, partial(seed_legacy_payload, content=invalid_yaml))
+    run_in_app(ready, partial(seed_legacy_payload, content=retained_header_yaml))
     blocked_adoption = ready.api.post(
         stage_url + "/adoption",
         headers=ready.headers,
@@ -2339,6 +2466,15 @@ def test_match_queue_confirm_replay_and_extract(api_match_ready, monkeypatch):
     assert preview.status_code == 200, preview.text
     result = preview.json()["data"]
     assert result["apiMatchCaseSources"]["cases"][0]["actionIds"] == ["create"]
+    assert result["apiMatchCaseSources"]["cases"][0]["constraintIds"] == []
+    assert result["apiMatchCaseSources"]["coverageGaps"] == [
+        {
+            "interfaceKey": key,
+            "actionId": "create",
+            "constraintId": "requires-ready",
+            "code": "constraint_not_covered",
+        }
+    ]
     import_body = {
         "requestId": str(uuid4()),
         "expectedCurrentToken": token,
@@ -2346,7 +2482,7 @@ def test_match_queue_confirm_replay_and_extract(api_match_ready, monkeypatch):
         "expectedLineageHash": result["fullLineageHash"],
         "previewToken": result["previewToken"],
     }
-    run_in_app(ready, partial(seed_legacy_payload, content=invalid_yaml, adopted=True))
+    run_in_app(ready, partial(seed_legacy_payload, content=retained_header_yaml, adopted=True))
     with monkeypatch.context() as legacy:
         # A preview from before the stricter validator can still have a valid signature.
         legacy.setattr(
@@ -2375,7 +2511,34 @@ def test_match_queue_confirm_replay_and_extract(api_match_ready, monkeypatch):
     run_in_app(ready, partial(seed_legacy_payload, content=yaml_cases, adopted=True))
     imported = ready.api.post(url + "/import", headers=ready.headers, json=import_body)
     assert imported.status_code == 200, imported.text
-    case_id = imported.json()["data"]["changedCaseIds"][0]
+    case_ids = set(imported.json()["data"]["changedCaseIds"])
+    record_view = imported.json()["data"]["importRecords"][0]
+    import_path = stage_url + f"/imports/{record_view['importId']}"
+    assert read(ready, import_path) == record_view
+    assert record_view["sourceCandidateId"] == generated_candidate["candidateId"]
+    assert len(case_ids) == 2 and set(record_view["apiMatchCaseSources"]) == case_ids
+    assert {entry["designCaseId"] for entry in record_view["apiMatchCaseSources"].values()} == {
+        "create-design",
+        "missing-header-design",
+    }
+    assert {entry["interfaceId"] for entry in record_view["apiMatchCaseSources"].values()} == {
+        "orders-create"
+    }
+    assert record_view["apiMatchCoverageGaps"] == result["apiMatchCaseSources"]["coverageGaps"]
+    replay_import = ready.api.post(url + "/import", headers=ready.headers, json=import_body)
+    assert replay_import.json()["data"] == {**imported.json()["data"], "replayed": True}
+    _, outsider = account(ready.api, "match-receipt-outsider")
+    other_project = project(ready.api, ready.headers, "receipt-other-project")
+    other_req = requirement(ready.api, ready.headers, other_project)
+    for path in (attempt_path, import_path):
+        assert ready.api.get(path, headers=outsider).status_code == 403
+        assert (
+            ready.api.get(
+                path.replace(f"/requirements/{ready.rid}/", f"/requirements/{other_req}/"),
+                headers=ready.headers,
+            ).status_code
+            == 404
+        )
 
     async def evidence(session):
         from testing_agent.models.ai_generate_import import AiGenerateImport
@@ -2387,7 +2550,7 @@ def test_match_queue_confirm_replay_and_extract(api_match_ready, monkeypatch):
 
     record = run_in_app(ready, evidence)
     assert record["apiMatchContext"]["confirmationId"] == confirmed["confirmationId"]
-    assert record["apiMatchCaseSources"][case_id]["designCaseId"] == "create-design"
+    assert record["apiMatchCaseSources"] == record_view["apiMatchCaseSources"]
     _, manual_attempt = launch(ready, "api", "interface_extract")
     manual_claim = match_worker_claim(ready)
     assert manual_claim["attemptId"] == manual_attempt["attemptId"]
@@ -2398,6 +2561,38 @@ def test_match_queue_confirm_replay_and_extract(api_match_ready, monkeypatch):
     manual_source = manual_snapshot.json()["run"]
     assert "apiMatchContext" not in manual_source
     assert [item["interfaceId"] for item in manual_source["interfaces"]] == ["manual-only"]
+    manual_attempt_view = read(ready, extraction_base + f"/attempts/{manual_claim['attemptId']}")
+    assert manual_attempt_view["confirmationId"] is None
+    assert manual_attempt_view["status"] == "claimed"
+
+    async def newer_history(session):
+        candidate = await session.get(AiGenerationCandidate, completed_extraction["candidateId"])
+        for number in range(21):
+            session.add(
+                AiGenerationCandidate(
+                    candidate_id=f"synthetic-newer-extraction-{number}",
+                    snapshot_id=f"synthetic-newer-snapshot-{number}",
+                    chain_id=candidate.chain_id,
+                    stage_id=candidate.stage_id,
+                    content=candidate.content,
+                    format=candidate.format,
+                    candidate_token=str(uuid4()),
+                    disposition="available",
+                    generation_mode="trial",
+                    created_by=ready.user["userId"],
+                    created_at=datetime.now(UTC) + timedelta(seconds=1),
+                )
+            )
+        await session.commit()
+
+    run_in_app(ready, newer_history)
+    first_page = read(ready, extraction_base + "/candidates?page=1&pageSize=20")
+    assert completed_extraction["candidateId"] not in {
+        item["candidateId"] for item in first_page["items"]
+    }
+    assert read(ready, attempt_path) == completed_extraction
+    historical_match = read(ready, ready.match_url + f"/runs/{run['runId']}")["run"]
+    assert historical_match["confirmation"]["latestExtractionAttempt"] == completed_extraction
 
 
 def test_match_rejects_out_of_catalog_and_semantic_preselection(api_match_ready):
@@ -2496,6 +2691,154 @@ def test_match_preview_rechecks_direct_reference_in_current_catalog(api_match_re
 
 
 @pytest.mark.parametrize("api", ["mysql"], indirect=True)
+@pytest.mark.parametrize("operation", ["association", "rebind"])
+@pytest.mark.parametrize("change", ["unchanged", "token", "security", "revoked"])
+def test_match_mysql_gitlab_revalidation_detects_same_second_change(
+    workflow, monkeypatch, operation, change
+):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from testing_agent.models.requirement_software_repository import RequirementSoftwareRepository
+    from testing_agent.services.integration_connection import IntegrationConnectionService
+
+    ready = workflow
+    entered, release = Event(), Event()
+    instance = "https://gitlab.auth-fixture.example"
+    same_second = datetime(2026, 1, 1, 0, 0, 1, tzinfo=UTC)
+
+    async def seed(session):
+        session.add_all(
+            [
+                IntegrationConnection(
+                    connection_id="gitlab-version-fixture",
+                    user_id=ready.user["userId"],
+                    provider="gitlab",
+                    project_id=ready.pid,
+                    name="test-gitlab",
+                    base_url=instance,
+                    auth_type="personal_access_token",
+                    access_token="synthetic-old",
+                    updated_at=same_second + timedelta(microseconds=100_000),
+                ),
+                SoftwareRepository(
+                    software_repository_id="binding-version-fixture",
+                    project_id=ready.pid,
+                    name="original",
+                    repository_project_id="old",
+                    repository_group_id="team",
+                    repository_instance_key=instance_key(instance),
+                    repository_instance_url=instance,
+                    repository_path="team/old",
+                    repository_name="old",
+                    created_by_user_id=ready.user["userId"],
+                ),
+            ]
+        )
+        await session.flush()
+        session.add(
+            RequirementSoftwareRepository(
+                requirement_id=ready.rid,
+                software_repository_id="binding-version-fixture",
+                branch="main",
+                baseline_branch="release",
+                created_by_user_id=ready.user["userId"],
+            )
+        )
+        await session.commit()
+
+    run_in_app(ready, seed)
+
+    async def pause():
+        entered.set()
+        assert await asyncio.to_thread(release.wait, 10)
+
+    async def branch(self, connection_id, project_id, repository_id, branch, *, user_id):
+        if branch == "feature/synthetic":
+            await pause()
+        return {"name": branch}
+
+    async def scope(self, connection_id, project_id, group_id, repository_id, *, user_id):
+        return repository_id
+
+    async def project_info(self, connection_id, project_id, repository_id, *, user_id):
+        await pause()
+        return {"pathWithNamespace": "team/new"}
+
+    async def mutate(session):
+        query = sa.select(IntegrationConnection).where(
+            IntegrationConnection.connection_id == "gitlab-version-fixture"
+        )
+        connection = await session.scalar(query)
+        original = connection.updated_at
+        changes = {
+            "token": {"access_token": "synthetic-new"},
+            "security": {"extra_json": {"insecureSkipVerify": True}},
+            "revoked": {"status": "auth_failed"},
+            "unchanged": {},
+        }[change]
+        if changes:
+            await session.execute(
+                sa.update(IntegrationConnection)
+                .where(IntegrationConnection.id == connection.id)
+                .values(**changes, updated_at=same_second + timedelta(microseconds=200_000))
+            )
+            await session.commit()
+        return original, await session.scalar(
+            query.with_only_columns(IntegrationConnection.updated_at)
+        )
+
+    service = IntegrationConnectionService
+    monkeypatch.setattr(service, "get_gitlab_branch", branch)
+    monkeypatch.setattr(service, "ensure_gitlab_repository_scope", scope)
+    monkeypatch.setattr(service, "get_gitlab_project", project_info)
+    repos = f"/v1/requirements/{ready.rid}/software-repositories"
+    repo = "/v1/software-repositories/binding-version-fixture"
+    payload = {
+        "name": "renamed",
+        "repository": {
+            "connectionId": "gitlab-version-fixture",
+            "groupId": "team",
+            "repositoryId": "new",
+        },
+    }
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(
+            ready.api.patch,
+            repos + "/binding-version-fixture" if operation == "association" else repo,
+            headers=ready.headers,
+            json={"branch": "feature/synthetic", "baselineBranch": "baseline"}
+            if operation == "association"
+            else payload,
+        )
+        try:
+            assert entered.wait(10)
+            before, after = run_in_app(ready, mutate)
+            assert before == after
+        finally:
+            release.set()
+        response = pending.result(timeout=12)
+    association = read(ready, repos)["items"][0]
+    current = read(ready, repo)
+    if change == "unchanged":
+        assert response.status_code == 200, response.text
+        if operation == "association":
+            assert (association["branch"], association["baselineBranch"]) == (
+                "feature/synthetic",
+                "baseline",
+            )
+        else:
+            assert (association["branch"], association["baselineBranch"]) == ("", "")
+            assert current["repository"]["projectId"] == "new"
+    else:
+        assert response.status_code == (400 if change == "revoked" else 409), response.text
+        assert response.json()["code"] == (3403 if change == "revoked" else 3820)
+        assert (association["branch"], association["baselineBranch"]) == ("main", "release")
+        assert current["name"] == "original" and current["repository"]["projectId"] == "old"
+        assert "synthetic-old" not in response.text and "synthetic-new" not in response.text
+
+
+@pytest.mark.parametrize("api", ["mysql"], indirect=True)
 @pytest.mark.parametrize("during_wait", ["confirm", "patch", "rebind", "edit"])
 def test_match_mysql_gitlab_wait_does_not_hold_project_lock(
     api_match_ready, monkeypatch, during_wait
@@ -2511,7 +2854,7 @@ def test_match_mysql_gitlab_wait_does_not_hold_project_lock(
     instance_url = "https://gitlab.example.com"
 
     async def resolve(self, user_id, provider, project_id, instance_url, connection_id=""):
-        return SimpleNamespace(connection_id="gitlab", base_url=instance_url, updated_at=None)
+        return IntegrationConnection(connection_id="gitlab", base_url=instance_url)
 
     async def branch(self, connection_id, project_id, repository_id, branch, *, user_id):
         if branch == "feature/pending":
@@ -2520,7 +2863,7 @@ def test_match_mysql_gitlab_wait_does_not_hold_project_lock(
         return {"name": branch}
 
     async def active(self, user_id, provider, connection_id, project_id, *, lock=False):
-        return SimpleNamespace(connection_id="gitlab", base_url=instance_url, updated_at=None)
+        return IntegrationConnection(connection_id="gitlab", base_url=instance_url)
 
     async def scope(self, connection_id, project_id, group_id, repository_id, *, user_id):
         return repository_id
@@ -2608,7 +2951,9 @@ def test_match_conflicting_repositories_and_partial_query_review(api_match_ready
         return await original(session, repository_id, after, remaining)
 
     monkeypatch.setattr(api_interface_match, "read_repository_page", one_repository_fails)
-    partial_run, _ = simulated_match(ready)
+    partial_run, _ = simulated_match(
+        ready, start_path=f"/runs/{run['runId']}/retry", start_data={"reason": "refresh_sources"}
+    )
     assert partial_run["actionMatches"][0]["matchStatus"] == "search_incomplete"
     assert {item["status"] for item in partial_run["repositories"]} == {"complete", "failed"}
     summary = partial_run["catalog"][0]
@@ -2740,13 +3085,34 @@ def test_match_retry_extract_and_stop_stale_queue(api_match_ready):
     claim = match_worker_claim(ready, ["api_match_context/1.0"])
     worker_event(ready, claim, "started")
     worker_event(
-        ready, claim, "completed", status="failed", errorMessage="isolated generation failure"
+        ready, claim, "completed", status="failed", errorMessage="worker-only synthetic credential"
     )
+    attempt_url = ready.bases["api"] + "/stages/interface_extract/attempts/" + claim["attemptId"]
+    failed = read(ready, attempt_url)
+    assert failed == {
+        "attemptId": claim["attemptId"],
+        "status": "failed",
+        "candidateId": None,
+        "confirmationId": confirmed["confirmationId"],
+        "errorMessage": "接口提取失败，请重试",
+    }
+    match_view = read(ready, ready.match_url + "/runs/latest")["run"]
+    assert match_view["confirmation"]["latestExtractionAttempt"] == failed
     path = f"/confirmations/{confirmed['confirmationId']}/retry-extraction"
     body = {"requestId": str(uuid4()), "failedAttemptId": claim["attemptId"]}
     retry = browser_post(ready, path, **body)
     assert retry["extractionAttemptId"] != claim["attemptId"]
+    assert retry["requirementId"] == ready.rid and retry["requestId"] == body["requestId"]
+    assert retry["runId"] == run["runId"] and retry["candidateId"] == run["candidateId"]
     assert browser_post(ready, path, **body) == {**retry, "replayed": True}
+    match_view = read(ready, ready.match_url + "/runs/latest")["run"]
+    assert match_view["confirmation"]["latestExtractionAttempt"] == {
+        **failed,
+        "attemptId": retry["extractionAttemptId"],
+        "status": "pending",
+        "errorMessage": "",
+    }
+    assert read(ready, attempt_url) == failed
 
     async def edit_interface(session):
         await session.execute(sa.update(ApiInterface).values(version=2))
@@ -2804,7 +3170,7 @@ def test_match_empty_catalog_and_query_failure_are_distinct(api_match_ready, mon
         raise ProgrammingError("mock SQL", (), RuntimeError("simulated catalog failure"))
 
     monkeypatch.setattr(api_interface_match, "read_repository_page", fail_query)
-    failed = browser_post(ready, "/runs")
+    failed = browser_post(ready, f"/runs/{run['runId']}/retry", reason="refresh_sources")
     assert failed["status"] == "failed"
     match_worker_claim(ready, ["api_interface_match/1.0"], status=204)
     current = read(ready, ready.match_url + f"/runs/{failed['runId']}")["run"]
@@ -3014,6 +3380,109 @@ def test_match_preselection_considers_scoped_evidence(api_match_ready, block):
     else:
         assert run["actionMatches"][0]["matchStatus"] == "needs_choice"
         assert run["eligibleScenarioIds"] == []
+
+
+@pytest.mark.parametrize(
+    ("truncated", "has_candidate", "status"),
+    [(True, False, "search_incomplete"), (True, True, "needs_choice"), (False, False, "unmatched")],
+)
+def test_match_http_publish_worker_comparison_limit(
+    api_match_ready, truncated, has_candidate, status
+):
+    def edit(output):
+        match = output["actionMatches"][0]
+        if not has_candidate:
+            match["assessments"] = []
+        if truncated:
+            # The v1 action-gap row emitted by the Worker for its 20-candidate cap.
+            match["unresolved"] = [
+                {
+                    "code": "limit_reached",
+                    "scenarioId": "order",
+                    "actionId": "create",
+                    "evidenceIds": [],
+                    "detail": "候选超过单动作 20 条比较上限，需人工核对其余目录",
+                }
+            ]
+
+    run, _ = simulated_match(api_match_ready, edit=edit)
+    match = run["actionMatches"][0]
+    assert match["matchStatus"] == status
+    assert bool(match["unresolved"]) is truncated
+    assert "preselectedRef" not in match
+    assert run["eligibleScenarioIds"] == []
+
+
+@pytest.mark.parametrize(
+    ("pointer", "accepted"),
+    [
+        (None, True),
+        ("/responseSummary/status", True),
+        ("/responseSummary/missing", False),
+        ("/tags/0", False),
+        ("/definitionDigest", False),
+        ("/responseSummary/~2", False),
+    ],
+)
+def test_match_http_resolves_interface_evidence_against_its_candidate(
+    api_match_ready, pointer, accepted
+):
+    def edit(output):
+        difference = {"dimension": "response", "judgment": "supports", "note": "合成接口摘要证据"}
+        if pointer is not None:
+            difference["fieldPath"] = pointer
+        output["actionMatches"][0]["assessments"][0]["differences"] = [difference]
+
+    run, _ = simulated_match(api_match_ready, edit=edit)
+    assert run["status"] == ("awaiting_confirmation" if accepted else "failed")
+    if accepted:
+        assert (
+            run["actionMatches"][0]["assessments"][0]["differences"][0]["note"]
+            == "合成接口摘要证据"
+        )
+    else:
+        assert "candidateId" not in run
+
+
+@pytest.mark.parametrize("api", ["sqlite", "mysql"], indirect=True)
+def test_match_first_start_cannot_replace_existing_editable_run(api_match_ready):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    ready = api_match_ready
+    latest_url = ready.match_url + "/runs/latest"
+    assert read(ready, latest_url)["run"] is None
+    request_id = str(uuid4())
+    opened, _ = simulated_match(ready, request_id=request_id)
+    canceled = ready.api.patch(
+        ready.match_url + f"/runs/{opened['runId']}/selection",
+        headers=ready.headers,
+        json={
+            "requestId": str(uuid4()),
+            "expectedDraftRevision": 0,
+            "changes": [{"actionId": "create", "selection": None}],
+        },
+    )
+    assert canceled.status_code == 200, canceled.text
+    barrier = Barrier(2)
+
+    def submit():
+        barrier.wait(timeout=10)
+        return browser_post(ready, "/runs", status=409)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        pending = [pool.submit(submit), pool.submit(submit)]
+        assert [item.result(timeout=20) for item in pending] == [
+            {"reason": "editable_run_exists", "runId": opened["runId"]},
+        ] * 2
+    latest = read(ready, latest_url)["run"]
+    assert latest["runId"] == opened["runId"]
+    assert latest["selections"]["create"] is None
+    assert browser_post(ready, "/runs", requestId=request_id)["replayed"]
+    refreshed, _ = simulated_match(
+        ready, start_path=f"/runs/{opened['runId']}/retry", start_data={"reason": "refresh_sources"}
+    )
+    assert refreshed["selections"]["create"] is None
 
 
 @pytest.mark.parametrize("first_seen", [True, False, None])

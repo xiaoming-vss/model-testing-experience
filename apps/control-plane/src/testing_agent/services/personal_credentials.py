@@ -1,5 +1,8 @@
 """Deliver provider credentials only from a caller's own authorized connection."""
 
+import hmac
+import json
+import secrets
 from typing import TypeGuard
 
 from testing_agent.core.enums import ConnectionStatus
@@ -9,7 +12,28 @@ from testing_agent.core.errors import (
     dynamic_error,
 )
 from testing_agent.models.integration_connection import IntegrationConnection
+from testing_agent.services.connection_security import connection_security_flags
 from testing_agent.services.integration_credentials import IntegrationCredentialCipher
+
+_CONNECTION_STAMP_KEY = secrets.token_bytes(32)
+
+
+def gitlab_connection_stamp(connection: IntegrationConnection) -> bytes:
+    """Compare the inspected GitLab authorization within this process only."""
+    state = (
+        connection.id,
+        connection.connection_id,
+        connection.user_id,
+        connection.project_id,
+        connection.provider,
+        connection.base_url,
+        connection.auth_type,
+        connection.status,
+        connection.access_token,
+        connection_security_flags(connection.extra_json),
+        connection.updated_at.isoformat() if connection.updated_at else None,
+    )
+    return hmac.digest(_CONNECTION_STAMP_KEY, json.dumps(state).encode(), "sha256")
 
 
 def has_mcp_token(connection: IntegrationConnection | None) -> TypeGuard[IntegrationConnection]:

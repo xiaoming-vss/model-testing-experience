@@ -19,7 +19,6 @@ from testing_agent.core.errors import (
 )
 from testing_agent.core.sid import new_id
 from testing_agent.domain.api_interface import normalize_base_path
-from testing_agent.models.integration_connection import IntegrationConnection
 from testing_agent.models.software_repository import SoftwareRepository
 from testing_agent.repositories.requirement_software_repository import (
     RequirementSoftwareRepositoryRepository,
@@ -32,6 +31,7 @@ from testing_agent.schemas.software_repository import (
     SoftwareRepositoryUpdateRequest,
 )
 from testing_agent.services.integration_connection import IntegrationConnectionService
+from testing_agent.services.personal_credentials import gitlab_connection_stamp
 from testing_agent.services.project_access import ProjectAction, require_project_id
 from testing_agent.services.resource_deletion import ResourceDeletion, SqlResourceDeletion
 from testing_agent.services.service_instance import instance_key, normalize_instance_url
@@ -141,10 +141,9 @@ class SoftwareRepositoryService:
         if "repository" in fields:
             if body.repository is None:
                 raise dynamic_error(ErrBadRequest, "软件仓库必须绑定 Git 仓库，不能清除")
-            repository, preflight_connection = await self._repository_values(
+            repository, connection_stamp = await self._repository_values(
                 user_id, project_id, body.repository
             )
-            connection_updated_at = preflight_connection.updated_at
         await self.repository.rollback()
         software_repository = await self._lock_repository(
             user_id, software_repository_id, project_id, action="manage"
@@ -161,7 +160,7 @@ class SoftwareRepositoryService:
                 user_id, "gitlab", body.repository.connection_id, project_id, lock=True
             )
             if (
-                connection.updated_at != connection_updated_at
+                gitlab_connection_stamp(connection) != connection_stamp
                 or normalize_instance_url(connection.base_url)
                 != repository["repository_instance_url"]
             ):
@@ -294,13 +293,14 @@ class SoftwareRepositoryService:
         user_id: str,
         project_id: str,
         repository: SoftwareRepositoryPayload,
-    ) -> tuple[dict[str, str], IntegrationConnection]:
+    ) -> tuple[dict[str, str], bytes]:
         if self.connections is None:
             raise ErrSoftwareRepositoryRepositoryInvalid()
         try:
             connection = await self.connections.get_active_personal(
                 user_id, "gitlab", repository.connection_id, project_id
             )
+            stamp = gitlab_connection_stamp(connection)
             canonical_id = await self.connections.ensure_gitlab_repository_scope(
                 repository.connection_id,
                 project_id,
@@ -328,7 +328,7 @@ class SoftwareRepositoryService:
             "repository_path": path,
             "repository_name": path.rsplit("/", 1)[-1],
             "repository_instance_url": normalize_instance_url(connection.base_url),
-        }, connection
+        }, stamp
 
 
 __all__ = ["SoftwareRepositoryService", "dump_software_repository"]

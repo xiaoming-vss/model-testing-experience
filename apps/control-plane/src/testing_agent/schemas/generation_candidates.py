@@ -415,6 +415,23 @@ class CurrentImportResult(CandidateContract):
     changed_case_ids: list[str] = Field(default_factory=list)
 
 
+class CurrentImportRecordView(CandidateContract):
+    import_id: Identifier
+    target_type: Literal["api_collection"]
+    target_id: Identifier
+    changed_case_ids: list[str]
+    target_case_count: int
+    api_match_case_sources: dict[str, JsonValue] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    api_match_coverage_gaps: list[dict[str, JsonValue]] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    source_candidate_id: Identifier | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+
+
 class AdoptionBlock(CandidateContract):
     chain_kind: ChainKind
     stage: Identifier

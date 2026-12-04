@@ -13,12 +13,92 @@ from testing_agent.core.errors import ErrBadRequest, dynamic_error
 from testing_agent.domain.generation_import_evidence import import_source_evidence
 from testing_agent.domain.generation_import_source import CurrentImportSource
 from testing_agent.models.ai_generate_import import AiGenerateImport, AiGenerateImportRequest
+from testing_agent.models.ai_generate_task import AiGenerateTask
 from testing_agent.models.api_case import ApiCase
 from testing_agent.models.api_collection import ApiCollection
 from testing_agent.models.function_test_case import FunctionTestCase
 from testing_agent.models.function_test_suite import FunctionTestSuite
+from testing_agent.models.generation_candidates import RequirementGenerationChain
 from testing_agent.models.ui_test_case import UiTestCase
 from testing_agent.models.ui_test_suite import UiTestSuite
+
+
+def import_record_view(record: AiGenerateImport) -> dict[str, Any]:
+    result: dict[str, Any] = {
+        "importId": record.import_id,
+        "targetType": record.target_type,
+        "targetId": record.target_id,
+        "changedCaseIds": record.changed_case_ids_json,
+        "targetCaseCount": record.target_case_count,
+    }
+    snapshot = record.source_snapshot_json or {}
+    case_sources = snapshot.get("apiMatchCaseSources")
+    if record.kind == "api" and isinstance(case_sources, dict):
+        fields = {
+            "caseOrderNo",
+            "designCaseId",
+            "interfaceKey",
+            "interfaceId",
+            "recordVersion",
+            "actionIds",
+            "constraintIds",
+            "name",
+        }
+        result["apiMatchCaseSources"] = {
+            case_id: {
+                key: deepcopy(value)
+                for key, value in source.items()
+                if key in fields
+                and (
+                    type(value) in (str, int)
+                    or (isinstance(value, list) and all(isinstance(item, str) for item in value))
+                )
+            }
+            for case_id in record.changed_case_ids_json
+            if isinstance(source := case_sources.get(case_id), dict)
+        }
+        gaps = snapshot.get("apiMatchCoverageGaps")
+        if isinstance(gaps, list):
+            result["apiMatchCoverageGaps"] = [
+                {
+                    key: value
+                    for key, value in gap.items()
+                    if key in {"code", "interfaceKey", "actionId", "constraintId"}
+                    and isinstance(value, str)
+                }
+                for gap in gaps
+                if isinstance(gap, dict)
+            ]
+        if record.source_candidate_id:
+            result["sourceCandidateId"] = record.source_candidate_id
+    return result
+
+
+async def read_api_import_record(
+    session: AsyncSession, *, requirement_id: str, chain_id: str, import_id: str
+) -> dict[str, Any] | None:
+    """Read an import receipt within the caller-authorized current chain and target."""
+    record = await session.scalar(
+        select(AiGenerateImport)
+        .join(AiGenerateTask, AiGenerateTask.task_id == AiGenerateImport.task_id)
+        .join(
+            RequirementGenerationChain, RequirementGenerationChain.task_id == AiGenerateTask.task_id
+        )
+        .join(ApiCollection, ApiCollection.collection_id == AiGenerateImport.target_id)
+        .where(
+            AiGenerateImport.import_id == import_id,
+            AiGenerateImport.source_kind == "current",
+            AiGenerateImport.kind == "api",
+            AiGenerateImport.stage == "generate",
+            AiGenerateImport.target_type == "api_collection",
+            AiGenerateImport.requirement_id == requirement_id,
+            AiGenerateTask.requirement_id == requirement_id,
+            RequirementGenerationChain.chain_id == chain_id,
+            ApiCollection.requirement_id == requirement_id,
+            ApiCollection.project_id == AiGenerateTask.project_id,
+        )
+    )
+    return import_record_view(record) if record is not None else None
 
 
 async def read_completed_import_request(
@@ -232,15 +312,7 @@ async def record_current_import(
         )
         session.add(record)
         target.effective_import_id = record.import_id
-        records.append(
-            {
-                "importId": record.import_id,
-                "targetType": expected_type,
-                "targetId": identifier,
-                "changedCaseIds": sorted(ids),
-                "targetCaseCount": count,
-            }
-        )
+        records.append(import_record_view(record))
         changed_ids.update(cast(list[str], ids))
     await session.flush()
     result = {"imported": True, "importRecords": records, "changedCaseIds": sorted(changed_ids)}

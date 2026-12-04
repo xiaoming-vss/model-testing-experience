@@ -20,6 +20,8 @@ from testing_agent.handlers.generation_candidates import (
     derive_generation_candidate,
     dispose_generation_candidate,
     edit_generation_candidate,
+    get_api_extraction_attempt,
+    get_api_import_record,
     get_current_candidate_relations,
     get_generation_candidate,
     list_generation_candidates,
@@ -64,6 +66,7 @@ from testing_agent.schemas.ai_generate_task import (
 )
 from testing_agent.schemas.api_interface_match import (
     MatchConfirmationReceipt,
+    MatchExtractionAttemptView,
     MatchRunRead,
     MatchRunReceipt,
     MatchSelectionReceipt,
@@ -82,6 +85,7 @@ from testing_agent.schemas.generation_candidates import (
     CandidateRunResult,
     CurrentClearResult,
     CurrentImportPreviewResult,
+    CurrentImportRecordView,
     CurrentImportResult,
     CurrentStageView,
 )
@@ -207,6 +211,14 @@ router.get(
     "/requirements/{requirement_id}/generation/{kind}/stages/{stage}/current",
     response_model=ApiResponse[CurrentStageView],
 )(get_current_stage)
+router.get(
+    "/requirements/{requirement_id}/generation/api/stages/interface_extract/attempts/{attempt_id}",
+    response_model=ApiResponse[MatchExtractionAttemptView],
+)(get_api_extraction_attempt)
+router.get(
+    "/requirements/{requirement_id}/generation/api/stages/generate/imports/{import_id}",
+    response_model=ApiResponse[CurrentImportRecordView],
+)(get_api_import_record)
 router.post(
     "/requirements/{requirement_id}/generation/{kind}/stages/{stage}/candidate-run",
     response_model=ApiResponse[CandidateRunResult],

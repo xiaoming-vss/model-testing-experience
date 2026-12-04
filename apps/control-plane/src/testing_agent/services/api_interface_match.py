@@ -25,6 +25,7 @@ from testing_agent.domain.api_interface_match import (
     digest,
     direct_matches,
     preselection,
+    truncated_action_status,
 )
 from testing_agent.domain.generation_chain import stage_names
 from testing_agent.domain.generation_root_fingerprints import (
@@ -44,9 +45,11 @@ from testing_agent.models.generation_candidates import AiGenerationCandidate
 from testing_agent.models.software_repository import SoftwareRepository
 from testing_agent.models.worker_task import WorkerTask
 from testing_agent.repositories.api_interface_match import (
+    find_confirmation,
     find_run,
     read_catalog,
     read_direct_references,
+    read_extraction_attempt,
     read_interface_summaries,
     run_output,
 )
@@ -268,7 +271,28 @@ class ApiInterfaceMatch:
             return signature, None
         if row.signature != signature:
             raise match_error("request_id_conflict", conflict=True)
-        return signature, {**row.response_json, "replayed": True}
+        response = {**row.response_json, "replayed": True}
+        if operation in {"confirm", "retry-extraction"} and "runId" not in response:
+            confirmation = await find_confirmation(
+                self.session, self.requirement_id, response["confirmationId"]
+            )
+            if confirmation is not None:
+                response.update(
+                    self._confirmation_receipt_identity(
+                        request, confirmation.run_id, confirmation.candidate_id
+                    )
+                )
+        return signature, response
+
+    def _confirmation_receipt_identity(
+        self, request: MatchCommand, run_id: str, candidate_id: str
+    ) -> dict[str, str]:
+        return {
+            "requirementId": self.requirement_id,
+            "requestId": str(request.request_id),
+            "runId": run_id,
+            "candidateId": candidate_id,
+        }
 
     def _record(
         self, request: MatchCommand, signature: str, response: dict[str, Any]
@@ -324,6 +348,15 @@ class ApiInterfaceMatch:
                 raise match_error("superseded", conflict=True)
         return run
 
+    @staticmethod
+    def _reject_editable_start(
+        latest: ApiInterfaceMatchRun,
+        candidate: AiGenerationCandidate | None,
+        confirmed: ApiInterfaceMatchConfirmation | None,
+    ) -> None:
+        if confirmed is None and candidate is not None and candidate.disposition == "available":
+            raise match_error("editable_run_exists", conflict=True, runId=latest.run_id)
+
     async def start(self, request: StartMatch, previous_id: str | None = None) -> dict[str, Any]:
         require_match_capability(MATCH_CAPABILITY)
         async with self.transaction("execute") as parent:
@@ -331,6 +364,11 @@ class ApiInterfaceMatch:
             signature, replay = await self._receipt(request, "start", previous_id or "")
             if replay is not None:
                 return replay
+            if previous_id is None:
+                latest = await find_run(self.session, self.requirement_id, lock=True)
+                if latest is not None:
+                    _, candidate, confirmed = await run_output(self.session, latest, lock=True)
+                    self._reject_editable_start(latest, candidate, confirmed)
         if self.chain.files is None:
             raise match_error("missing_material")
         try:
@@ -352,9 +390,13 @@ class ApiInterfaceMatch:
             carry: dict[str, Any] = {}
             carry_action_ids: dict[str, str | None] = {}
             if latest is not None:
-                attempt, earlier_candidate, _ = await run_output(self.session, latest, lock=True)
+                attempt, earlier_candidate, confirmed = await run_output(
+                    self.session, latest, lock=True
+                )
                 if attempt.status in ACTIVE:
                     raise match_error("stage_active", conflict=True)
+                if previous_id is None:
+                    self._reject_editable_start(latest, earlier_candidate, confirmed)
                 if (
                     isinstance(request, RetryMatch)
                     and request.reason == "match_failed"
@@ -505,6 +547,16 @@ class ApiInterfaceMatch:
             attempt, candidate, confirmed = await run_output(self.session, run)
             frozen = frozen_input(attempt)
             latest = await find_run(self.session, self.requirement_id)
+            extraction_scope = (
+                await candidate_stage_scope(
+                    self.session,
+                    requirement_id=self.requirement_id,
+                    kind="api",
+                    stage="interface_extract",
+                )
+                if confirmed
+                else None
+            )
             freshness = (
                 "superseded"
                 if latest and latest.run_id != run.run_id and not confirmed
@@ -520,16 +572,12 @@ class ApiInterfaceMatch:
                         frozen=frozen,
                     )
                     if confirmed:
-                        scope = await candidate_stage_scope(
-                            self.session,
-                            requirement_id=self.requirement_id,
-                            kind="api",
-                            stage="interface_extract",
-                        )
-                        if not scope:
+                        if not extraction_scope:
                             raise SourceClosureError("source_unknown")
                         await lock_confirmed_api_source(
-                            self.session, task=scope[2], confirmation_id=confirmed.confirmation_id
+                            self.session,
+                            task=extraction_scope[2],
+                            confirmation_id=confirmed.confirmation_id,
                         )
                 except SourceClosureError:
                     freshness = "needs_review"
@@ -567,6 +615,9 @@ class ApiInterfaceMatch:
                 )
             if candidate:
                 result = json.loads(candidate.content)
+                for match in result["actionMatches"]:
+                    if action_status := truncated_action_status(match):
+                        match["matchStatus"] = action_status
                 chosen = draft(run, result, frozen)
                 token = coverage_token(frozen, candidate.candidate_id)
                 selected = chosen["selections"]
@@ -614,6 +665,17 @@ class ApiInterfaceMatch:
                     "confirmationId": confirmed.confirmation_id,
                     "scopeDigest": confirmed.scope_digest,
                     "extractionAttemptId": confirmed.first_attempt_id,
+                    "latestExtractionAttempt": (
+                        await read_extraction_attempt(
+                            self.session,
+                            requirement_id=self.requirement_id,
+                            chain_id=extraction_scope[0],
+                            stage_id=extraction_scope[1],
+                            confirmation_id=confirmed.confirmation_id,
+                        )
+                        if extraction_scope
+                        else None
+                    ),
                 }
             return view
 
@@ -985,6 +1047,9 @@ class ApiInterfaceMatch:
                 request,
                 signature,
                 {
+                    **self._confirmation_receipt_identity(
+                        request, run.run_id, candidate.candidate_id
+                    ),
                     "confirmationId": confirmation_id,
                     "matchCurrentToken": match_token,
                     "extractionAttemptId": extraction.id,
@@ -1014,6 +1079,11 @@ class ApiInterfaceMatch:
             root, source = await lock_confirmed_api_source(
                 self.session, task=task, confirmation_id=confirmation_id
             )
+            confirmation = await find_confirmation(
+                self.session, self.requirement_id, confirmation_id
+            )
+            if confirmation is None:
+                raise ErrNotFound()
             attempt = await self.session.scalar(
                 select(AiGenerationAttempt)
                 .where(
@@ -1050,6 +1120,9 @@ class ApiInterfaceMatch:
                 request,
                 signature,
                 {
+                    **self._confirmation_receipt_identity(
+                        request, confirmation.run_id, confirmation.candidate_id
+                    ),
                     "confirmationId": confirmation_id,
                     "extractionAttemptId": result.id,
                     "status": "extract_queued",

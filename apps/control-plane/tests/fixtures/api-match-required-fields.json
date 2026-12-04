@@ -1,0 +1,52 @@
+{
+  "interface": {
+    "bodyType": "json",
+    "fullPath": "/orders/{orderId}",
+    "headers": [{"name": "X-Tenant", "required": true}],
+    "pathParams": [{"name": "orderId", "required": true}],
+    "query": [{"name": "region", "required": true}, {"name": "expand", "required": false}],
+    "bodySchema": {
+      "type": "object",
+      "required": ["order"],
+      "properties": {
+        "order": {
+          "type": "object",
+          "required": ["customerId", "items"],
+          "properties": {
+            "customerId": {"type": "string"},
+            "note": {"type": "string"},
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["value"],
+                "properties": {"value": {"type": "string"}}
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "extraction": {
+    "method": "POST",
+    "path": "/orders/{orderId}",
+    "headers": {"x-tenant": "string"},
+    "path_params": {"orderId": "string"},
+    "query": {"region": "string", "expand": "string（必传）"},
+    "json": {"order": {"customerId": "string", "note": "string", "items": [{"value": "string"}, {"value": "string"}]}}
+  },
+  "validMinimum": {
+    "query": [{"op": "remove", "path": "/expand"}],
+    "json": [{"op": "remove", "path": "/order/note"}]
+  },
+  "invalidPositive": {"json": [{"op": "remove", "path": "/order/customerId"}]},
+  "headerIdentity": {
+    "duplicateExtraction": {"x-tenant": "string", "X-Tenant": "string"},
+    "negativePatch": {"headers": [{"op": "remove", "path": "/x-tenant"}]},
+    "validNegativeHeaders": {},
+    "invalidNegativeHeaders": {"X-TENANT": "tenant"}
+  },
+  "negativeTargets": [["json", "/order/customerId"], ["json", "/order/items/1/value"], ["headers", "/x-tenant"]],
+  "uncoveredTargets": [["json", "/order"], ["json", "/order/items"], ["json", "/order/items/0/value"], ["query", "/region"]]
+}

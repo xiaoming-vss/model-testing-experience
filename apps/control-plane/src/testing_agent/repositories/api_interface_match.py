@@ -5,7 +5,7 @@ import logging
 from itertools import batched
 from typing import Any
 
-from sqlalchemy import select, tuple_
+from sqlalchemy import and_, select, tuple_
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -27,6 +27,89 @@ logger = logging.getLogger(__name__)
 CATALOG_PAGE = 100
 CATALOG_REPOSITORY_LIMIT = 1000
 CATALOG_BYTE_LIMIT = 1_500_000
+
+
+async def read_extraction_attempt(
+    session: AsyncSession,
+    *,
+    requirement_id: str,
+    chain_id: str,
+    stage_id: str,
+    attempt_id: str | None = None,
+    confirmation_id: str | None = None,
+) -> dict[str, Any] | None:
+    """Project an authorized extraction attempt without worker messages or snapshots."""
+    attempt = AiGenerationAttempt
+    candidate = AiGenerationCandidate
+    confirmation = ApiInterfaceMatchConfirmation
+    run = ApiInterfaceMatchRun
+    source_id = attempt.input_snapshot_json["source"]["apiMatchContext"][
+        "confirmationId"
+    ].as_string()
+    query = (
+        select(
+            attempt.id,
+            attempt.status,
+            candidate.candidate_id,
+            run.run_id,
+            confirmation.confirmation_id,
+        )
+        .select_from(attempt)
+        .outerjoin(
+            candidate,
+            and_(
+                candidate.stage_id == attempt.stage_id,
+                candidate.chain_id == chain_id,
+                candidate.current_attempt_id == attempt.id,
+                candidate.disposition != "deleted",
+            ),
+        )
+        .outerjoin(confirmation, confirmation.confirmation_id == source_id)
+        .outerjoin(
+            run, and_(run.run_id == confirmation.run_id, run.requirement_id == requirement_id)
+        )
+        .where(attempt.stage_id == stage_id)
+    )
+    if attempt_id is not None:
+        query = query.where(attempt.id == attempt_id)
+    elif confirmation_id is not None:
+        query = query.where(
+            run.run_id.is_not(None), confirmation.confirmation_id == confirmation_id
+        )
+    else:
+        raise ValueError("attempt or confirmation identity required")
+    row = (await session.execute(query.order_by(attempt.attempt_no.desc()).limit(1))).one_or_none()
+    if row is None:
+        return None
+    identifier, status, candidate_id, match_run_id, match_confirmation_id = row
+    message = {
+        "failed": "接口提取失败，请重试",
+        "error": "接口提取失败，请重试",
+        "canceled": "接口提取已取消",
+    }.get(status, "")
+    return {
+        "attemptId": identifier,
+        "status": status,
+        "candidateId": candidate_id,
+        "confirmationId": match_confirmation_id if match_run_id is not None else None,
+        "errorMessage": message,
+    }
+
+
+async def find_confirmation(
+    session: AsyncSession, requirement_id: str, confirmation_id: str
+) -> ApiInterfaceMatchConfirmation | None:
+    return await session.scalar(
+        select(ApiInterfaceMatchConfirmation)
+        .join(
+            ApiInterfaceMatchRun,
+            ApiInterfaceMatchRun.run_id == ApiInterfaceMatchConfirmation.run_id,
+        )
+        .where(
+            ApiInterfaceMatchRun.requirement_id == requirement_id,
+            ApiInterfaceMatchConfirmation.confirmation_id == confirmation_id,
+        )
+    )
 
 
 async def find_run(
