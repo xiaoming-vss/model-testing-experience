@@ -1,6 +1,6 @@
 # API 接口匹配与确认来源
 
-控制面 ADR 0048 定义匹配、确认与三阶段派发。联调契约固定到 `45fdddc4024fe1b0c30ae53ed2f3f3c8b03f82dd` 的 `docs/control-plane/api-interface-match-contract.md`。
+控制面 ADR 0048 定义匹配、确认与三阶段派发。当前联调验收使用控制面 `7d29d9ee9e45703433c168edce050298cf46fd2c` 的 [API 接口匹配契约](../control-plane/api-interface-match-contract.md)。`45fdddc4024fe1b0c30ae53ed2f3f3c8b03f82dd` 保留作历史对照。
 
 - `api_interface_match/match` 读取 `run.apiMatchInput`，从冻结材料提取场景、动作、依赖及证据。Worker 先在完整可见目录核对明确引用，再按动作词项在所有冻结仓库摘要中召回。比较调用最多每批 4 个动作、每动作 20 条摘要。对相同方法和路径的不同仓库记录分别保留身份。范围不完整、字面引用无法闭合、候选上限触发时保留对应缺口。
 - 匹配调用使用任务专属会话，禁用工具。Worker 校验材料摘引及来源、动作和依赖闭合、候选身份和版本。目录中无对应记录的字面 ID 留在原文证据和缺口中。Worker 从已按清单校验的 `SKILL.md` 字节计算 `skillRevision`。回传 `configJson.apiInterfaceMatch`。控制面验证明确引用基数并派生匹配状态和预选。
@@ -12,7 +12,7 @@
 - 匹配来源的提取、设计批次、修订、结果复核和生成共用冻结定义中的必填规则。提取描述中的“必传”保留为文本。2xx 补丁必须留下必填字段，仍按实际可选字段提供最小正向用例。路径参数始终存在，可通过替换非法值验证。已有自动设计若与冻结定义冲突，需要修订并重新采用。
 - 设计和生成仍以阶段为重试边界。任一批失败时本阶段没有候选，重试读取新 attempt 的冻结配置并复用成功且有效的上游。已经生成的终态事件沿用 Worker outbox 重投。手动及历史快照缺省 `apiMatchContext`，按原有流程执行。
 
-固定版控制面已对生成、采用和导入应用顺序补丁校验。仓库完整但语义比较截断且候选为空时，Worker 保留动作级 `limit_reached`，该版控制面仍可能派生 `unmatched`。控制面侧的截断状态、候选证据指针、覆盖依据及提取结构复查待集成，完整链路验收需复验描述型占位不能绕过对象和数组要求。
+当前固定版控制面在比较截断且评估为空时发布 `search_incomplete`。无截断且评估为空时发布 `unmatched`。动作级缺口只影响所属动作，控制面在发布候选和冻结确认范围前校验归属。
 
 ## 发布 Skill 与启用领取
 
@@ -62,6 +62,6 @@ APP_CONF="$ISOLATED_CONTROL_PLANE_CONFIG" uv run --locked --extra dev python \
   "$WORKER_REPO/apps/ai-worker/tests/unit/tasks/api_case_generate/check_match_request_control_plane.py"
 ```
 
-Worker 全量 619 项中 614 项通过、5 项集成用例跳过。固定版控制面在隔离 SQLite 的匹配 HTTP 回归和请求对齐专项中通过 34 项，另通过 6 组两端共用的请求对照。用该版控制面的实际 raw 确认快照运行 Worker，模拟模型经实际 Worker sink 回传的提取、设计、生成及正式导入通过。真实 Skill 读回、模型语义质量及大目录线上延迟待集成验收。
+历史对照中 Worker 全量 619 项有 614 项通过、5 项集成用例跳过。历史控制面 `45fdddc4` 在隔离 SQLite 的匹配 HTTP 回归和请求对齐专项中通过 34 项，另通过 6 组两端共用的请求对照。用该版控制面的实际 raw 确认快照运行 Worker，模拟模型经实际 Worker sink 回传的提取、设计、生成及正式导入通过。真实 Skill 读回、模型语义质量及大目录线上延迟待集成验收。
 
 `match_required_fields.json` 提供 Worker 执行器回归使用的冻结接口、提取产物和补丁，覆盖无标记必传字段、递归数组项、参数区及正负向删除。冻结定义决定 `expand` 可选，即使提取描述含“必传”，Worker 的 2xx 最小请求仍可删除该参数。在 `45fdddc4` 中同一请求会因该文字标记被拒绝。控制面设计、生成及保存复验集成时，应以这组输入验证同一冻结规则。控制面提供的[共用冻结请求夹具](../../apps/control-plane/tests/fixtures/api-match-frozen-requests.json)共 10 组结构和补丁对照，提取及请求校验的判定一致。
