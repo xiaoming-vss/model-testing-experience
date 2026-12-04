@@ -3,6 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter
 from fastapi.responses import Response
 
+from testing_agent.handlers import api_interface_match
 from testing_agent.handlers.generation_candidate_workflow import (
     adopt_candidate,
     get_current_stage,
@@ -60,6 +61,12 @@ from testing_agent.schemas.ai_generate_task import (
     AiGenerateRunHistoryResponse,
     AiGenerateTaskResponse,
     AiGenerateTaskRunResponse,
+)
+from testing_agent.schemas.api_interface_match import (
+    MatchConfirmationReceipt,
+    MatchRunRead,
+    MatchRunReceipt,
+    MatchSelectionReceipt,
 )
 from testing_agent.schemas.common import ApiResponse, EmptyData, ListResponse
 from testing_agent.schemas.generation_candidates import (
@@ -256,3 +263,33 @@ router.post(
     "/requirements/{requirement_id}/generation/{kind}/stages/{stage}/candidates/{candidate_id}/revision",
     response_model=ApiResponse[CandidateRunResult],
 )(revise_candidate_stage)
+
+
+_match_path = "/requirements/{requirement_id}/generation/api/interface-match"
+router.post(_match_path + "/runs", status_code=202, response_model=ApiResponse[MatchRunReceipt])(
+    api_interface_match.start_match
+)
+router.get(_match_path + "/runs/latest", response_model=ApiResponse[MatchRunRead])(
+    api_interface_match.latest_match
+)
+router.get(_match_path + "/runs/{run_id}", response_model=ApiResponse[MatchRunRead])(
+    api_interface_match.read_match
+)
+router.patch(
+    _match_path + "/runs/{run_id}/selection", response_model=ApiResponse[MatchSelectionReceipt]
+)(api_interface_match.update_match)
+router.post(
+    _match_path + "/runs/{run_id}/confirm",
+    status_code=202,
+    response_model=ApiResponse[MatchConfirmationReceipt],
+)(api_interface_match.confirm_match)
+router.post(
+    _match_path + "/runs/{run_id}/retry",
+    status_code=202,
+    response_model=ApiResponse[MatchRunReceipt],
+)(api_interface_match.retry_match)
+router.post(
+    _match_path + "/confirmations/{confirmation_id}/retry-extraction",
+    status_code=202,
+    response_model=ApiResponse[MatchConfirmationReceipt],
+)(api_interface_match.retry_match_extraction)

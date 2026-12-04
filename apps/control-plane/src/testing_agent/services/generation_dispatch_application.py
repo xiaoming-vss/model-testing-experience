@@ -15,6 +15,7 @@ from testing_agent.repositories.generation_current_chain import ensure_empty_slo
 from testing_agent.repositories.generation_root_inputs import lock_api_generation_source
 from testing_agent.schemas.generation_candidates import CandidateRunRequest
 from testing_agent.schemas.requirement_design import DesignKind
+from testing_agent.services.api_interface_match_source import confirmed_api_upstream
 from testing_agent.services.generation_application_scope import GenerationApplicationScope
 from testing_agent.services.generation_candidate_dispatch import (
     dispatch_candidate_stage,
@@ -166,26 +167,32 @@ class CandidateDispatchApplication:
                 else:
                     source["sourceType"] = "requirement"
             elif kind == "api":
-                root, repositories, interfaces = await lock_api_generation_source(
-                    self.session, task=task
+                confirmed = await confirmed_api_upstream(
+                    self.session, task=task, stage=stage, request=request
                 )
-                requirement = await self.chain.tasks.get_requirement(requirement_id)
-                if requirement is None:
-                    raise SourceClosureError("source_unknown")
-                source.update(
-                    {
-                        "sourceType": "interface_library",
-                        "interfaces": interfaces,
-                        "softwareRepositories": repositories,
-                        "apiWorkflowVersion": "api_three_stage/1.0",
-                        "requirement": {
-                            "requirementId": requirement_id,
-                            "name": requirement.name,
-                            "instruction": request.instruction or "",
-                        },
-                    }
-                )
-                source.pop("sourceContent", None)
+                if confirmed is not None:
+                    root, source = confirmed
+                else:
+                    root, repositories, interfaces = await lock_api_generation_source(
+                        self.session, task=task
+                    )
+                    requirement = await self.chain.tasks.get_requirement(requirement_id)
+                    if requirement is None:
+                        raise SourceClosureError("source_unknown")
+                    source.update(
+                        {
+                            "sourceType": "interface_library",
+                            "interfaces": interfaces,
+                            "softwareRepositories": repositories,
+                            "apiWorkflowVersion": "api_three_stage/1.0",
+                            "requirement": {
+                                "requirementId": requirement_id,
+                                "name": requirement.name,
+                                "instruction": request.instruction or "",
+                            },
+                        }
+                    )
+                    source.pop("sourceContent", None)
             else:
                 raise SourceClosureError("source_unknown")
             result = await dispatch_candidate_stage(

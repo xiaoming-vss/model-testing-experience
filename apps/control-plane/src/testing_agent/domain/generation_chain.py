@@ -47,7 +47,10 @@ STAGE_DEFINITIONS: dict[str, tuple[tuple[str, str], ...]] = {
 }
 
 # The profile has an independent current slot; it is not one of the canvas chains.
-AUXILIARY_STAGE_DEFINITIONS = {"repository_profile": (("generate", "仓库画像"),)}
+AUXILIARY_STAGE_DEFINITIONS = {
+    "repository_profile": (("generate", "仓库画像"),),
+    "api_interface_match": (("match", "接口匹配"),),
+}
 
 # Functional generation consumes the current adopted material content.
 STAGE_UPSTREAMS: dict[str, tuple[str, ...]] = {

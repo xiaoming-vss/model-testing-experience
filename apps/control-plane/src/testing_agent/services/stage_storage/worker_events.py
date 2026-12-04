@@ -12,11 +12,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from testing_agent.core.errors import ErrBadRequest, dynamic_error
 from testing_agent.domain.ai_tasks import task_type_for
+from testing_agent.domain.api_interface_match import MATCH_TYPE, validate_match_output
 from testing_agent.domain.generation_chain import STAGE_CONFIG_FIELDS, is_final_stage
 from testing_agent.models.worker_task import WorkerTask
 from testing_agent.repositories.ai_generate_task import AiGenerateTaskRepository
 from testing_agent.schemas.requirement_design import DesignKind
 from testing_agent.schemas.workers import WorkerProgressRequest, WorkerTaskEventRequest
+from testing_agent.services.api_interface_match_outputs import (
+    validate_design_coverage,
+    validate_generated_sources,
+)
 from testing_agent.services.generation_artifact_validation import validate_generation_artifact
 from testing_agent.services.stage_storage.worker import StageWorkerTransitions
 from testing_agent.services.worker_domains.events import final_run_status
@@ -147,6 +152,7 @@ async def apply_auxiliary_completion(
     stage_id: str,
     attempt_id: str,
     body: WorkerTaskEventRequest,
+    source: dict[str, Any] | None = None,
 ) -> None:
     """Persist a single-stage result or error under its original attempt."""
     if (
@@ -159,7 +165,27 @@ async def apply_auxiliary_completion(
     transitions = StageWorkerTransitions(session)
     status = final_run_status(body.status)
     snapshot = body.snapshot_json or {}
-    if status == "success":
+    if status == "success" and task.task_type == MATCH_TYPE:
+        supplied = body.config_json if isinstance(body.config_json, dict) else {}
+        try:
+            validated = validate_match_output(
+                supplied.get("apiInterfaceMatch"), (source or {})["apiMatchInput"]
+            )
+        except (TypeError, ValueError, KeyError):
+            message = "匹配结果结构或来源引用无效"
+            await transitions.failed(stage_id, attempt_id, task.task_id, error_message=message)
+            task.error_message = message
+            status = "failed"
+        else:
+            await transitions.completed(
+                stage_id,
+                attempt_id,
+                task.task_id,
+                content=json.dumps(validated, ensure_ascii=False),
+                output_format="json",
+                output_context=None,
+            )
+    elif status == "success":
         output = (
             body.result_yaml
             or body.output_yaml
@@ -223,15 +249,22 @@ async def apply_stage_progress(
         content, output_format = await _artifact(
             session, kind, stage, source, supplied, frozen_config, None
         )
+        output_context = (
+            body.result_summary_json if isinstance(body.result_summary_json, dict) else None
+        )
+        if stage == "api_design" and source.get("apiMatchContext") is not None:
+            output_context = {
+                "apiMatchDesignCoverage": validate_design_coverage(
+                    output_context, json.loads(content), source["apiMatchContext"]
+                )
+            }
         await transitions.completed(
             stage_id,
             attempt_id,
             task.task_id,
             content=content,
             output_format=output_format,
-            output_context=body.result_summary_json
-            if isinstance(body.result_summary_json, dict)
-            else None,
+            output_context=output_context,
         )
         task.status = "success"
         task.finished_at = datetime.now(UTC)
@@ -301,15 +334,22 @@ async def apply_stage_completion(
                 frozen_config,
                 body.result_yaml or body.output_yaml,
             )
+            output_context = (
+                body.result_summary_json if isinstance(body.result_summary_json, dict) else None
+            )
+            if kind == "api" and source.get("apiMatchContext") is not None:
+                output_context = {
+                    "apiMatchCaseSources": validate_generated_sources(
+                        output_context, content, source, frozen_config
+                    )
+                }
             await transitions.completed(
                 stage_id,
                 attempt_id,
                 task.task_id,
                 content=content,
                 output_format=output_format,
-                output_context=body.result_summary_json
-                if isinstance(body.result_summary_json, dict)
-                else None,
+                output_context=output_context,
             )
         task.status = "success"
     elif status in {"failed", "error", "canceled"}:

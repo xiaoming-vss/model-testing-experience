@@ -8,7 +8,9 @@ from typing import Any, Literal
 from testing_agent.domain.generation_chain import stage_names
 from testing_agent.domain.generation_source_closure import RootSnapshot
 
-RootKind = Literal["requirement_document", "api_interfaces", "ui_repository_cases"]
+RootKind = Literal[
+    "requirement_document", "api_interfaces", "api_match_confirmation", "ui_repository_cases"
+]
 
 
 class IncompleteRootInput(ValueError):
@@ -107,6 +109,23 @@ def fingerprint_root_input(kind: RootKind, source: dict[str, Any]) -> RootSnapsh
             "softwareRepositories": repositories,
             "requirementId": source.get("requirementId") or "",
         }
+    elif kind == "api_match_confirmation":
+        context = source.get("apiMatchContext")
+        if (
+            not isinstance(context, dict)
+            or context.get("schemaVersion") != "api_match_context/1.0"
+            or not _text(context.get("confirmationId"))
+        ):
+            raise IncompleteRootInput("confirmed API scope is unavailable")
+        resource_id = context["confirmationId"]
+        definition = fingerprint_root_input("api_interfaces", source)
+        payload = {
+            "taskId": definition.resource_id,
+            "definitionsHash": definition.content_hash,
+            "context": {key: value for key, value in context.items() if key != "scopeDigest"},
+        }
+        if context.get("scopeDigest") not in (None, _hash(payload)):
+            raise IncompleteRootInput("confirmed API scope digest differs")
     elif kind == "ui_repository_cases":
         resource_id = _text(source.get("taskId"))
         repository = source.get("sourceRepository")

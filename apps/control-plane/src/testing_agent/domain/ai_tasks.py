@@ -4,6 +4,7 @@ AUXILIARY_EXECUTION_TYPES = frozenset(
     {
         "code_risk_analysis",
         "repository_profile",
+        "api_interface_match",
         "test_report_generate",
         "test_order_graph",
         "test_order_case_visualization",
@@ -12,7 +13,7 @@ AUXILIARY_EXECUTION_TYPES = frozenset(
 
 
 def task_type_for(kind: str) -> str:
-    if kind == "test_order_case_visualization":
+    if kind in {"test_order_case_visualization", "api_interface_match"}:
         return kind
     if kind == "ui":
         return "ui_case_generate"

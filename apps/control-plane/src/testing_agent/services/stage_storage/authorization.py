@@ -110,11 +110,16 @@ async def authorize_worker_actor(
         raise ErrForbidden()
     if not await session.scalar(select(User.user_id).where(User.user_id == actor)):
         raise ErrForbidden()
+    from testing_agent.domain.api_interface_match import MATCH_TYPE
+
     await require_project_id(
         session,
         actor,
         task.project_id,
-        action="execute" if task.task_type == "test_order_case_visualization" else "read",
+        action="execute"
+        if task.task_type in {"test_order_case_visualization", MATCH_TYPE}
+        or source.get("apiMatchContext")
+        else "read",
     )
     if task.task_type == "test_order_case_visualization":
         from testing_agent.models.case_visualization import TestOrderEntryVisualization

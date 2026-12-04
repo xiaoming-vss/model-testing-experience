@@ -20,6 +20,7 @@ from testing_agent.services.ai_task_output import (
     validate_function_candidate_cases,
 )
 from testing_agent.services.api_import_payload import validate_api_collection_import_payload
+from testing_agent.services.api_interface_match_outputs import validate_confirmed_extraction
 from testing_agent.services.import_payload import parse_import_payload
 from testing_agent.services.requirement_analysis_contracts import artifact
 from testing_agent.services.ui_generation_contracts import validate_ui_output
@@ -223,6 +224,8 @@ async def validate_generation_artifact(
         if not isinstance(value, dict) or not value:
             raise dynamic_error(ErrBadRequest, "阶段产物必须是非空 JSON 对象")
         source, config = _frozen_inputs(source_snapshot)
+        if kind == "api" and source.get("apiMatchContext") is not None:
+            validate_confirmed_extraction(_strict_json_object(content), source)
         if kind == "function" and stage == "requirement_analysis":
             raw_material = source.get("sourceContent")
             try:

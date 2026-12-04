@@ -39,7 +39,11 @@ def worker_payloads(
         config["revisionInstruction"] = authority.revision_instruction
     task = authority.task
     auxiliary = task.task_type in AUXILIARY_EXECUTION_TYPES
-    worker_stage = stage_name if not auxiliary or task.task_type == "test_order_graph" else ""
+    worker_stage = (
+        stage_name
+        if not auxiliary or task.task_type in {"test_order_graph", "api_interface_match"}
+        else ""
+    )
     run = deepcopy(source)
     run.pop("runId", None)
     run.setdefault("name", task.name)

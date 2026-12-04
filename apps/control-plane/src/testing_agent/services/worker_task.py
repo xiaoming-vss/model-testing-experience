@@ -162,7 +162,11 @@ class WorkerTaskService:
     async def claim(self, domain: str, body: WorkerClaimRequest) -> dict | None:
         if not body.worker_id or not body.worker_id.strip():
             raise ErrBadRequest()
-        task = await self.repository.claim_pending(domain)
+        task = (
+            await self.repository.claim_pending(domain, tuple(body.capabilities))
+            if domain == "ai" and body.capabilities
+            else await self.repository.claim_pending(domain)
+        )
         return await self._claim_task(domain, task, body)
 
     async def claim_api_ui(self, body: WorkerClaimRequest) -> dict | None:

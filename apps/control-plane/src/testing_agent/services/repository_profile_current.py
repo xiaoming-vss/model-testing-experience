@@ -8,6 +8,7 @@ from datetime import datetime
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from testing_agent.core.errors import ErrBadRequest, dynamic_error
 from testing_agent.domain.generation_root_fingerprints import IncompleteRootInput
@@ -40,6 +41,8 @@ class CurrentProfileSource:
     created_at: datetime
     profile: dict[str, Any]
     bindings: list[dict[str, Any]]
+    content_hash: str = ""
+    material_ref: dict[str, Any] | None = None
 
 
 class RepositoryProfileCurrent:
@@ -98,76 +101,95 @@ class RepositoryProfileCurrent:
         source_id: str,
         expected: CurrentProfileSource | None = None,
     ) -> CurrentProfileSource:
-        """Verify the adopted profile under the caller's parent locks.
+        return await lock_verified_profile(
+            self.session,
+            requirement_id=requirement_id,
+            document_root=document_root,
+            source_id=source_id,
+            expected=expected,
+        )
 
-        For a remote Git lookup, pass the previously verified profile as
-        ``expected`` to prevent a changed profile or slot from reaching dispatch.
-        The caller owns the transaction and must prepare and verify the document.
-        """
-        scope = await candidate_stage_scope(
-            self.session, requirement_id=requirement_id, kind=PROFILE_KIND, stage=PROFILE_STAGE
+
+async def lock_verified_profile(
+    session: AsyncSession,
+    *,
+    requirement_id: str,
+    document_root: RootSnapshot,
+    source_id: str,
+    expected: CurrentProfileSource | None = None,
+) -> CurrentProfileSource:
+    """Verify the adopted profile under the caller's parent locks.
+
+    For a remote Git lookup, pass the previously verified profile as
+    ``expected`` to prevent a changed profile or slot from reaching dispatch.
+    The caller owns the transaction and must prepare and verify the document.
+    """
+    scope = await candidate_stage_scope(
+        session, requirement_id=requirement_id, kind=PROFILE_KIND, stage=PROFILE_STAGE
+    )
+    if scope is None:
+        raise SourceClosureError("concurrent_change")
+    candidate = await session.scalar(
+        select(AiGenerationCandidate)
+        .where(
+            AiGenerationCandidate.candidate_id == source_id,
+            AiGenerationCandidate.chain_id == scope[0],
+            AiGenerationCandidate.stage_id == scope[1],
         )
-        if scope is None:
-            raise SourceClosureError("concurrent_change")
-        candidate = await self.session.scalar(
-            select(AiGenerationCandidate)
-            .where(
-                AiGenerationCandidate.candidate_id == source_id,
-                AiGenerationCandidate.chain_id == scope[0],
-                AiGenerationCandidate.stage_id == scope[1],
-            )
-            .with_for_update()
-            .execution_options(populate_existing=True)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    slot = await session.scalar(
+        select(AiGenerationStageContent)
+        .where(
+            AiGenerationStageContent.chain_id == scope[0],
+            AiGenerationStageContent.stage_id == scope[1],
         )
-        slot = await self.session.scalar(
-            select(AiGenerationStageContent)
-            .where(
-                AiGenerationStageContent.chain_id == scope[0],
-                AiGenerationStageContent.stage_id == scope[1],
-            )
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
-        if expected is not None and (
-            candidate is None
-            or slot is None
-            or (candidate.candidate_id, candidate.snapshot_id, slot.content_token)
-            != (expected.candidate_id, expected.snapshot_id, expected.current_token)
-        ):
-            raise SourceClosureError("concurrent_change")
-        if (
-            candidate is None
-            or slot is None
-            or slot.source_candidate_id != source_id
-            or candidate.disposition != "available"
-            or slot.invalidated_at is not None
-            or slot.content != candidate.content
-            or slot.format != candidate.format
-            or slot.context_json != candidate.context_json
-            or slot.source_attempt_id != candidate.current_attempt_id
-            or slot.content_hash != candidate.content_hash
-            or slot.basis_hash != candidate.basis_hash
-            or slot.lineage_hash != candidate.lineage_hash
-            or slot.source_manifest_json != candidate.source_manifest_json
-            or slot.source_snapshot_json != candidate.source_snapshot_json
-        ):
-            raise SourceClosureError("source_stale")
-        RepositoryProfileAdoption.validate_candidate(candidate, document_root=document_root)
-        profile = parse_repository_profile(candidate.content)
-        snapshot = candidate.source_snapshot_json or {}
-        source = snapshot.get("source") or {}
-        bindings = source.get("bindings") if isinstance(source, dict) else None
-        if (
-            profile is None
-            or not isinstance(bindings, list)
-            or any(not isinstance(item, dict) for item in bindings)
-        ):
-            raise SourceClosureError("source_unknown")
-        return CurrentProfileSource(
-            candidate_id=candidate.candidate_id,
-            snapshot_id=candidate.snapshot_id,
-            current_token=slot.content_token,
-            created_at=candidate.created_at,
-            profile=profile,
-            bindings=deepcopy(bindings),
-        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if expected is not None and (
+        candidate is None
+        or slot is None
+        or (candidate.candidate_id, candidate.snapshot_id, slot.content_token)
+        != (expected.candidate_id, expected.snapshot_id, expected.current_token)
+    ):
+        raise SourceClosureError("concurrent_change")
+    if (
+        candidate is None
+        or slot is None
+        or slot.source_candidate_id != source_id
+        or candidate.disposition != "available"
+        or slot.invalidated_at is not None
+        or slot.content != candidate.content
+        or slot.format != candidate.format
+        or slot.context_json != candidate.context_json
+        or slot.source_attempt_id != candidate.current_attempt_id
+        or slot.content_hash != candidate.content_hash
+        or slot.basis_hash != candidate.basis_hash
+        or slot.lineage_hash != candidate.lineage_hash
+        or slot.source_manifest_json != candidate.source_manifest_json
+        or slot.source_snapshot_json != candidate.source_snapshot_json
+    ):
+        raise SourceClosureError("source_stale")
+    RepositoryProfileAdoption.validate_candidate(candidate, document_root=document_root)
+    profile = parse_repository_profile(candidate.content)
+    snapshot = candidate.source_snapshot_json or {}
+    source = snapshot.get("source") or {}
+    bindings = source.get("bindings") if isinstance(source, dict) else None
+    if (
+        profile is None
+        or not isinstance(bindings, list)
+        or any(not isinstance(item, dict) for item in bindings)
+    ):
+        raise SourceClosureError("source_unknown")
+    return CurrentProfileSource(
+        candidate_id=candidate.candidate_id,
+        snapshot_id=candidate.snapshot_id,
+        current_token=slot.content_token,
+        created_at=candidate.created_at,
+        profile=profile,
+        bindings=deepcopy(bindings),
+        content_hash=candidate.content_hash or "",
+        material_ref=deepcopy(source.get("requirementMaterialCurrent")),
+    )

@@ -116,6 +116,14 @@ async def lock_current_import_source(
         or slot.lineage_hash != candidate.lineage_hash
     ):
         raise SourceClosureError("source_stale")
+    if (slot.source_snapshot_json.get("source") or {}).get("apiMatchContext") is not None:
+        case_sources = (slot.context_json or {}).get("apiMatchCaseSources")
+        if (
+            not isinstance(case_sources, dict)
+            or case_sources.get("contentHash") != slot_content_hash
+            or slot.context_json != candidate.context_json
+        ):
+            raise SourceClosureError("source_stale")
     return CurrentImportSource(
         requirement_id=requirement_id,
         chain_id=chain_id,

@@ -87,7 +87,9 @@ class WorkerTaskRepository(BaseRepository):
                 tasks.append(task)
         return tasks
 
-    async def claim_pending(self, domain: str) -> WorkerTask | None:
+    async def claim_pending(
+        self, domain: str, capabilities: tuple[str, ...] = ()
+    ) -> WorkerTask | None:
         # Match the API/UI claim path: READ COMMITTED avoids next-key/gap locks
         # when the row leaves the pending index under MySQL REPEATABLE READ.
         if (
@@ -97,7 +99,12 @@ class WorkerTaskRepository(BaseRepository):
             await self.session.connection(execution_options={"isolation_level": "READ COMMITTED"})
         row = await self.session.scalar(
             select(WorkerTask)
-            .where(WorkerTask.domain == domain, WorkerTask.status == "pending")
+            .where(
+                WorkerTask.domain == domain,
+                WorkerTask.status == "pending",
+                WorkerTask.required_capability.is_(None)
+                | WorkerTask.required_capability.in_(capabilities),
+            )
             .order_by(WorkerTask.created_at.asc(), WorkerTask.id.asc())
             .with_hint(
                 WorkerTask, "FORCE INDEX (idx_worker_status_created_domain)", dialect_name="mysql"

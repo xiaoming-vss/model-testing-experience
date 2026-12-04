@@ -14,6 +14,7 @@ from testing_agent.core.errors import (
     ErrWorkerLeaseLost,
 )
 from testing_agent.domain.ai_tasks import AUXILIARY_EXECUTION_TYPES
+from testing_agent.domain.generation_source_closure import SourceClosureError
 from testing_agent.models.ai_generation_attempt import AiGenerationAttempt
 from testing_agent.models.ai_generation_stage import AiGenerationStage
 from testing_agent.models.worker_task import WorkerTask
@@ -23,7 +24,10 @@ from testing_agent.schemas.workers import (
     WorkerProgressRequest,
     WorkerTaskEventRequest,
 )
-from testing_agent.services.stage_storage.authorization import authorize_stage_worker
+from testing_agent.services.stage_storage.authorization import (
+    DirectWorkerAuthority,
+    authorize_stage_worker,
+)
 from testing_agent.services.stage_storage.payload import worker_payloads
 from testing_agent.services.stage_storage.worker import StageWorkerTransitions
 from testing_agent.services.stage_storage.worker_events import (
@@ -124,8 +128,29 @@ class DirectStageWorkerService:
         task.finished_at = datetime.now(UTC)
         task.lease_expires_at = task.finished_at
 
+    async def _check_confirmed_source(
+        self, task: WorkerTask, authority: DirectWorkerAuthority
+    ) -> None:
+        source = authority.input_snapshot.get("source") or {}
+        if source.get("apiMatchContext") is None or task.status == "running":
+            return
+        from testing_agent.services.api_interface_match_source import lock_api_source_root
+
+        try:
+            await lock_api_source_root(self.session, task=authority.task, frozen_source=source)
+        except SourceClosureError as exc:
+            message = "已确认的接口匹配来源失效，请刷新后重新确认"
+            await self._fail_attempt(task, message)
+            task.status = "failed"
+            task.error_message = message
+            task.finished_at = datetime.now(UTC)
+            task.lease_expires_at = task.finished_at
+            await self.session.commit()
+            raise ErrForbidden() from exc
+
     async def claim(self, task: WorkerTask, body: WorkerClaimRequest) -> dict[str, Any]:
         authority = await self.authorize(task, pending=True)
+        await self._check_confirmed_source(task, authority)
         stage, attempt = await self.transitions.current(
             authority.stage_id, authority.attempt_id, task.task_id
         )
@@ -138,6 +163,7 @@ class DirectStageWorkerService:
 
     async def snapshot(self, task: WorkerTask) -> dict[str, Any]:
         authority = await self.authorize(task)
+        await self._check_confirmed_source(task, authority)
         stage = await self._stage(authority.stage_id)
         _, snapshot = worker_payloads(authority, task, stage_name=stage.stage, lease_seconds=30)
         return snapshot
@@ -155,6 +181,7 @@ class DirectStageWorkerService:
         if body.run_id and body.run_id != task.run_id:
             raise ErrBadRequest()
         authority = await self.authorize(task)
+        await self._check_confirmed_source(task, authority)
         await self.transitions.started(authority.stage_id, authority.attempt_id, task.task_id)
         await apply_event_to_task(task, body, "running")
         await self.session.commit()
@@ -244,7 +271,12 @@ class DirectStageWorkerService:
             )
         elif task.task_type in AUXILIARY_EXECUTION_TYPES:
             await apply_auxiliary_completion(
-                self.session, task, stage_id=stage.id, attempt_id=authority.attempt_id, body=body
+                self.session,
+                task,
+                stage_id=stage.id,
+                attempt_id=authority.attempt_id,
+                body=body,
+                source=source,
             )
         else:
             await apply_stage_completion(

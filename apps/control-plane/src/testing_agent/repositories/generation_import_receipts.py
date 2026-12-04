@@ -192,6 +192,12 @@ async def record_current_import(
         )
         if count is None or count < len(ids):
             raise ErrBadRequest()
+        item_evidence = deepcopy(evidence)
+        case_sources = change.get("apiMatchCaseSources")
+        if case_sources is not None:
+            if not isinstance(case_sources, dict) or set(case_sources) != set(ids):
+                raise ErrBadRequest()
+            item_evidence["apiMatchCaseSources"] = case_sources
         record = AiGenerateImport(
             import_id=f"gi-{uuid4().hex}",
             request_id=request.request_id,
@@ -210,7 +216,7 @@ async def record_current_import(
             basis_hash=source.basis_hash,
             lineage_hash=source.full_lineage_hash,
             source_manifest_json=deepcopy(source.source_manifest),
-            source_snapshot_json=deepcopy(evidence),
+            source_snapshot_json=item_evidence,
             reviewer_user_id=source.confirmed_by,
             reviewed_at=source.confirmed_at,
             review_comment=source.review_comment,

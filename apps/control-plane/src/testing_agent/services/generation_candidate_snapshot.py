@@ -114,7 +114,16 @@ def build_candidate_input_snapshot(
     config = deepcopy(normalize_config_json(request.config_json))
     if set(config) & (
         set(STAGE_CONFIG_FIELDS.values())
-        | {"resultYaml", "revisionInstruction", "revisionAttachments", "historyCasePlanning"}
+        | {
+            "resultYaml",
+            "revisionInstruction",
+            "revisionAttachments",
+            "historyCasePlanning",
+            "apiMatchContext",
+            "apiMatchInput",
+            "apiMatchDesignCoverage",
+            "apiMatchCaseSources",
+        }
     ):
         raise SourceClosureError("source_conflict")
     source["instruction"] = request.instruction or ""
@@ -130,7 +139,7 @@ def build_candidate_input_snapshot(
     )
     root_kind = {
         "requirement_analysis": "requirement_document",
-        "api": "api_interfaces",
+        "api": "api_match_confirmation" if "apiMatchContext" in source else "api_interfaces",
         "ui": "ui_repository_cases",
     }.get(kind)
     if root_kind is not None:
@@ -167,6 +176,12 @@ def build_candidate_input_snapshot(
             config[STAGE_CONFIG_FIELDS[item.stage]] = artifact_value(
                 item.stage, item.content, item.format
             )
+    if kind == "api" and stage == "generate" and source.get("apiMatchContext") is not None:
+        design = selected.get(("api", "api_design"))
+        coverage = (design.context or {}).get("apiMatchDesignCoverage") if design else None
+        if not isinstance(coverage, dict):
+            raise SourceClosureError("source_unknown")
+        config["apiMatchDesignCoverage"] = coverage
     history = selected.get(("requirement_analysis", HISTORICAL_TEST_STAGE))
     if kind == "function" and stage == "detailed_cases" and history is not None:
         if not history.frozen_material:

@@ -9,10 +9,16 @@ from testing_agent.repositories.integration_connection import IntegrationConnect
 
 
 async def require_personal_connection(
-    session: AsyncSession, user_id: str, provider: str, connection_id: str, project_id: str
+    session: AsyncSession,
+    user_id: str,
+    provider: str,
+    connection_id: str,
+    project_id: str,
+    *,
+    lock: bool = False,
 ) -> IntegrationConnection:
     connection = await IntegrationConnectionRepository(session).get(
-        user_id, provider, connection_id, project_id
+        user_id, provider, connection_id, project_id, lock=lock
     )
     if connection is None:
         raise ErrNotFound()

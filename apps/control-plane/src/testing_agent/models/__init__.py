@@ -13,6 +13,11 @@ from testing_agent.models.api_environment import ApiEnvironment
 from testing_agent.models.api_environment_var import ApiEnvironmentVar
 from testing_agent.models.api_extract_rule import ApiExtractRule
 from testing_agent.models.api_interface import ApiInterface
+from testing_agent.models.api_interface_match import (
+    ApiInterfaceMatchConfirmation,
+    ApiInterfaceMatchReceipt,
+    ApiInterfaceMatchRun,
+)
 from testing_agent.models.api_interface_requirement import ApiInterfaceRequirement
 from testing_agent.models.auth_runtime import AuthRuntime
 from testing_agent.models.bug import Bug
@@ -78,6 +83,9 @@ from testing_agent.models.user import User
 from testing_agent.models.worker_task import WorkerTask
 
 __all__ = [
+    "ApiInterfaceMatchConfirmation",
+    "ApiInterfaceMatchReceipt",
+    "ApiInterfaceMatchRun",
     "UiElement",
     "UiElementGroup",
     "AiGenerationCandidate",

@@ -29,11 +29,14 @@ class WorkerTask(Base):
         nullable=False,
         comment=(
             "Worker 执行任务类型：AI 域 requirement_analysis/functional_case_gene"
-            "rate/api_case_generate/ui_case_generate/repository_profile/t"
+            "rate/api_case_generate/ui_case_generate/repository_profile/api_interface_match/t"
             "est_report_generate/code_risk_analysis/test_order_graph/test"
             "_order_case_visualization；API 域 api_collection_run/api_case_"
             "debug；UI 域 suite_run/case_debug；性能域 perf_run"
         ),
+    )
+    required_capability: Mapped[str | None] = mapped_column(
+        String(64), comment="AI 任务需要的 Worker 协议能力；空值可由旧 Worker 领取"
     )
     run_id: Mapped[str] = mapped_column(
         String(64), index=True, nullable=False, comment="运行业务标识"

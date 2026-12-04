@@ -138,6 +138,8 @@ class ApiInterfaceResponse(BaseModel):
     security: Any | None = None
     security_schemes: Any | None = None
     version: int = 1
+    definition_digest: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    full_path: str | None = Field(default=None, exclude_if=lambda value: value is None)
     requirements: list[ApiInterfaceRequirementResponse] = Field(default_factory=list)
     source: ApiInterfaceSourceResponse = Field(default_factory=ApiInterfaceSourceResponse)
     created_at: datetime | str | None = None

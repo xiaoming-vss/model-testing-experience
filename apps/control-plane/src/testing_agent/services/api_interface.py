@@ -35,6 +35,7 @@ from testing_agent.models.requirement import Requirement
 from testing_agent.models.software_repository import SoftwareRepository
 from testing_agent.models.sprint import Sprint
 from testing_agent.repositories.api_interface import ApiInterfaceRepository
+from testing_agent.repositories.api_interface_match import interface_summary
 from testing_agent.repositories.software_repository import SoftwareRepositoryRepository
 from testing_agent.schemas.api_interface import (
     ApiInterfaceCreateRequest,
@@ -153,7 +154,12 @@ class ApiInterfaceService:
             user_id, interface_id, action="read"
         )
         await self.repository.attach_requirements([interface])
-        return dump_interface(interface, software_repository_name=software_repository.name)
+        summary = interface_summary(interface, software_repository)
+        return {
+            **dump_interface(interface, software_repository_name=software_repository.name),
+            "definition_digest": summary["definitionDigest"],
+            "full_path": summary["fullPath"],
+        }
 
     async def create_group(
         self,

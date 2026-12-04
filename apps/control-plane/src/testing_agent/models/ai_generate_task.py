@@ -29,7 +29,7 @@ class AiGenerateTask(Base):
         default="api_case_generate",
         comment=(
             "任务类型：requirement_analysis/functional_case_generate/api_case_"
-            "generate/ui_case_generate/repository_profile/test_report_gen"
+            "generate/ui_case_generate/repository_profile/api_interface_match/test_report_gen"
             "erate/code_risk_analysis/test_order_graph/test_order_case_vi"
             "sualization"
         ),
