@@ -40,6 +40,7 @@ from testing_agent_ai_worker.tasks.api_case_generate.generation_contract import 
 from testing_agent_ai_worker.tasks.api_case_generate.match_context import (
     CONTEXT_FIELD,
     COVERAGE_FIELD,
+    DEFINITIONS_FIELD,
     case_sources,
     parse_matched_design,
     validate_context,
@@ -172,8 +173,10 @@ class ApiCaseExecutor(TaskExecutor):
         stage = task.current_stage
         context = task.payload.api_match_context
         definitions = task.payload.interfaces
+        match_definitions = None
         if context is not None:
             validate_context(context, definitions)
+            match_definitions = {row["interfaceKey"]: row for row in definitions}
         revision = str(config.get("revisionInstruction") or "").strip()
         instruction = self._build_api_instruction(task)
         extraction = None
@@ -211,7 +214,7 @@ class ApiCaseExecutor(TaskExecutor):
                 source = json.dumps(payload, ensure_ascii=False)
         else:
             extraction = self._extraction(config)
-            design = self._design(config, extraction, matched=context is not None)
+            design = self._design(config, extraction, definitions=match_definitions)
             if context is not None:
                 coverage = validate_design_coverage(
                     config.get(COVERAGE_FIELD), design, context, frozen=True
@@ -232,9 +235,10 @@ class ApiCaseExecutor(TaskExecutor):
                 validate_matched_extraction(extraction, definitions)
             payload = json.loads(source)
             payload[CONTEXT_FIELD] = context
+            if stage != "interface_extract":
+                payload[DEFINITIONS_FIELD] = match_definitions
             if coverage is not None:
                 payload[COVERAGE_FIELD] = coverage
-                payload["apiMatchDefinitions"] = definitions
             source = json.dumps(payload, ensure_ascii=False)
         media = []
         if revision:
@@ -287,7 +291,9 @@ class ApiCaseExecutor(TaskExecutor):
         assert extraction is not None
         if stage == "api_design":
             if context is not None:
-                design, coverage = parse_matched_design(output, extraction, context)
+                design, coverage = parse_matched_design(
+                    output, extraction, context, match_definitions
+                )
             else:
                 design = validate_design_json(output, extraction)
             progress_callback(
@@ -318,9 +324,7 @@ class ApiCaseExecutor(TaskExecutor):
             output,
             extraction,
             design,
-            definitions={row["interfaceKey"]: row for row in definitions}
-            if coverage is not None
-            else None,
+            definitions=match_definitions,
         )
         summary = self._build_result_summary_json(task, TaskStatus.SUCCESS, source, output, None)
         if coverage is not None:
@@ -366,13 +370,13 @@ class ApiCaseExecutor(TaskExecutor):
         return validate_extraction_object(value)
 
     @staticmethod
-    def _design(config: dict, extraction: dict, *, matched: bool = False) -> dict:
+    def _design(config: dict, extraction: dict, *, definitions: dict | None = None) -> dict:
         value = config.get("apiDesign")
         if value is None:
             raise UserFacingError("缺少已审核的接口用例设计")
         if isinstance(value, str):
             value = parse_design_json(value)
-        return validate_design_object(value, extraction, matched=matched)
+        return validate_design_object(value, extraction, definitions=definitions)
 
     @staticmethod
     def _requirement_context(task: Task, instruction: str) -> dict:

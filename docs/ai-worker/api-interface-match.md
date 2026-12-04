@@ -8,6 +8,7 @@
 - 候选的 `differences[].fieldPath` 可省略。给出时必须是能在该候选实际送模的摘要中解析的 JSON Pointer。候选目录之外的直接字面引用保存在材料证据中。
 - 第一期 v1 用例来源能验证动作身份。约束 ID 缺少与冻结设计项的可验证关联，Worker 回传空 `constraintIds` 并保留 `constraint_not_covered`。早期设计已采用且含未核验的约束 ID 时，需重新生成并审核设计。
 - 匹配来源提取递归检查必要请求和响应字段、对象与数组项。生成按设计顺序应用补丁，在最终索引验证结构、必要字段和补丁值。只有 4xx 用例明确执行的删除允许省略必填字段。raw 正文以完整 `data` 字符串提取，设计按其他实际参数覆盖，YAML `bodyText` 与冻结正文逐字一致。
+- 匹配来源的提取、设计批次、修订、结果复核和生成共用冻结定义中的必填规则。提取描述中的“必传”保留为文本。2xx 补丁必须留下必填字段，仍按实际可选字段提供最小正向用例。路径参数始终存在，可通过替换非法值验证。已有自动设计若与冻结定义冲突，需要修订并重新采用。
 - 设计和生成仍以阶段为重试边界。任一批失败时本阶段没有候选，重试读取新 attempt 的冻结配置并复用成功且有效的上游。已经生成的终态事件沿用 Worker outbox 重投。手动及历史快照缺省 `apiMatchContext`，按原有流程执行。
 
 固定版控制面已对生成、采用和导入应用顺序补丁校验。仓库完整但语义比较截断且候选为空时，Worker 保留动作级 `limit_reached`，该版控制面仍可能派生 `unmatched`。控制面侧的截断状态、候选证据指针、覆盖依据及提取结构复查待集成，完整链路验收需复验描述型占位不能绕过对象和数组要求。
@@ -45,7 +46,8 @@
 uv run --locked --group dev python -m unittest -v \
   tests.unit.tasks.api_case_generate.test_match_integration \
   tests.unit.tasks.api_case_generate.test_match_scope \
-  tests.unit.tasks.api_case_generate.test_match_request_structure
+  tests.unit.tasks.api_case_generate.test_match_request_structure \
+  tests.unit.tasks.api_case_generate.test_match_required_workflow
 uv run --locked --group dev python -m unittest discover -s tests -v
 uv run --locked --group dev ruff check .
 ```
@@ -57,4 +59,6 @@ APP_CONF="$ISOLATED_CONTROL_PLANE_CONFIG" uv run --locked --extra dev python \
   "$WORKER_REPO/apps/ai-worker/tests/unit/tasks/api_case_generate/check_match_request_control_plane.py"
 ```
 
-Worker 全量 617 项中 612 项通过、5 项集成用例跳过。固定版控制面在隔离 SQLite 的匹配 HTTP 回归和请求对齐专项中通过 34 项，另通过 6 组两端共用的请求对照。用该版控制面的实际 raw 确认快照运行 Worker，模拟模型经实际 Worker sink 回传的提取、设计、生成及正式导入通过。真实 Skill 读回、模型语义质量及大目录线上延迟待集成验收。
+Worker 全量 619 项中 614 项通过、5 项集成用例跳过。固定版控制面在隔离 SQLite 的匹配 HTTP 回归和请求对齐专项中通过 34 项，另通过 6 组两端共用的请求对照。用该版控制面的实际 raw 确认快照运行 Worker，模拟模型经实际 Worker sink 回传的提取、设计、生成及正式导入通过。真实 Skill 读回、模型语义质量及大目录线上延迟待集成验收。
+
+`match_required_fields.json` 提供 Worker 执行器回归使用的冻结接口、提取产物和补丁，覆盖无标记必传字段、递归数组项、参数区及正负向删除。冻结定义决定 `expand` 可选，即使提取描述含“必传”，Worker 的 2xx 最小请求仍可删除该参数。在 `45fdddc4` 中同一请求会因该文字标记被拒绝。控制面设计、生成及保存复验集成时，应以这组输入验证同一冻结规则。控制面提供的 `tests/fixtures/api-match-frozen-requests.json` 共 10 组结构和补丁对照均与 Worker 判定一致。
