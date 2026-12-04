@@ -1,4 +1,5 @@
 /** Candidate read contracts and target contracts for subsequent write flows. */
+import type { ApiMatchContext, ApiMatchOutputSources, MatchCoverage } from './apiInterfaceMatch.api'
 import type { UiGenerationSourceInputs } from './generationChain.api'
 export type CandidateChainKind = 'requirement_analysis' | 'function' | 'api' | 'ui'
 export type CandidateDisposition = 'available' | 'rejected'
@@ -37,6 +38,9 @@ export type CandidateList = {
   pageSize: number
 }
 export type CandidateDetail = CandidateSummary & {
+  apiMatchContext?: ApiMatchContext
+  apiMatchCaseSources?: ApiMatchOutputSources
+  apiMatchDesignCoverage?: { coverageGaps: MatchCoverage[] }
   content: string
   format: string
   sourceInputs?: UiGenerationSourceInputs | null
@@ -168,6 +172,7 @@ export type CandidateAdoptResult = {
   continuationError?: string
 }
 export type CurrentImportPreview = {
+  apiMatchCaseSources?: ApiMatchOutputSources
   currentToken: string
   fullLineageHash: string
   contentHash: string

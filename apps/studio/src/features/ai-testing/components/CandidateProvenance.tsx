@@ -1,5 +1,6 @@
-import { CheckOutlined, LoadingOutlined } from '@ant-design/icons'
+import { CheckOutlined, ClockCircleOutlined, LoadingOutlined } from '@ant-design/icons'
 import { Tag } from 'antd'
+import { candidateModeLabel } from './candidateMeta'
 import { formatCompactTime } from '@/utils/format'
 import type { GenerationChainStage } from '../api/generationChain.api'
 import type { CandidateChainKind, CandidateSourceTrace, CandidateSummary, CurrentStage } from '../api/generationCandidates.contract'
@@ -44,4 +45,17 @@ export function AdoptedCard({ current, summary, selectedIsCurrent, onSelect }: {
     </span>
     <span className="gc-candidate-adopted-action">{selectedIsCurrent ? '查看中' : '查看'}</span>
   </button>
+}
+
+export function RecentCandidates({ items }: { items: CandidateSummary[] }) {
+  const recentCandidates = [...items].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 3)
+  return recentCandidates.length ? <section className="gc-candidate-info-card" aria-label="最近生成">
+    <div className="gc-candidate-info-head"><ClockCircleOutlined aria-hidden />最近生成</div>
+    {recentCandidates.map(item => <div className="gc-candidate-activity-row" key={item.candidateId}>
+      <span className="gc-candidate-activity-time">{formatCompactTime(item.createdAt)}</span>
+      <span className="gc-candidate-activity-mode">{candidateModeLabel(item)}</span>
+      <span className="gc-candidate-activity-id">{item.candidateId.slice(0, 8)}</span>
+      {item.isCurrent ? <span className="gc-candidate-activity-current">当前</span> : null}
+    </div>)}
+  </section> : null
 }

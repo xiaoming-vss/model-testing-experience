@@ -8,12 +8,13 @@ import { GenerationArtifactFrame } from './GenerationArtifactFrame'
 import type { UiGenerationSourceOptionsState } from './UiGenerationSourceConfig'
 
 /** Present the current stage through the candidate workflow. */
-export function GenerationChainModal({ workspace, requirementId, requirementName, projectId, open, onClose, onOpenLegacy, inspectorContainer, inspectorActionContainer, uiSourceOptions, onOpenProfile, chooseGitlab, gitlabDialog }: {
+export function GenerationChainModal({ workspace, requirementId, requirementName, projectId, open, onClose, onOpenLegacy, inspectorContainer, inspectorActionContainer, uiSourceOptions, onOpenProfile, chooseGitlab, gitlabDialog, initialAttemptId }: {
   workspace: GenerationChainWorkspace
   requirementId: string
   requirementName: string
   projectId: string
   open: boolean
+  initialAttemptId?: string
   onClose: () => void
   onOpenLegacy: (kind: GenerationChainKind) => void
   inspectorContainer?: HTMLElement | null
@@ -26,8 +27,8 @@ export function GenerationChainModal({ workspace, requirementId, requirementName
   const { chain, stage, selected, detail } = workspace
   if (!selected) return null
   if (stage && chain?.candidateMode) {
-    return <CandidateStageWorkspace key={`${selected.kind}:${selected.stage}`} requirementId={requirementId} requirementName={requirementName}
-      projectId={projectId} kind={selected.kind} stage={stage} open={open} onClose={onClose}
+    return <CandidateStageWorkspace key={`${selected.kind}:${selected.stage}:${initialAttemptId ?? ''}`} requirementId={requirementId} requirementName={requirementName}
+      projectId={projectId} kind={selected.kind} stage={stage} initialAttemptId={initialAttemptId} open={open} onClose={onClose}
       inspectorContainer={inspectorContainer} inspectorActionContainer={inspectorActionContainer}
       chooseConnection={() => workspace.personalLlm.chooseRun(false, { label: '生成要求（选填）', placeholder: '补充本次生成需要关注的内容' })}
       uiSourceOptions={uiSourceOptions} onOpenProfile={onOpenProfile} chooseGitlab={chooseGitlab} gitlabDialog={gitlabDialog} />

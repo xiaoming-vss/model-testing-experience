@@ -2,7 +2,7 @@
 
 - 状态：现行
 - 负责人：studio maintainers
-- 最近复核：2026-12-03
+- 最近复核：2026-12-05
 - 复核周期：每季度
 - 适用范围：`apps/studio/` 界面布局与交互规则
 - 变更/废弃：按[规范变更检查清单](../agents/domain.md#规范变更检查清单)执行；影响跨项目契约时先记录 ADR 并通知消费方。
@@ -610,6 +610,12 @@ Bug 列表的 ID 列直接显示数据库 `bugs.id`，数字搜索按同一 ID �
 交互默认选中首个接口并展开其首条用例；切换接口重置分类筛选和展开状态。数据来自 `api_test_design/1.0` 的 `interfaces` 归一化结果，断言来源／比较符与未覆盖原因由 `apiDesignDiagram.ts` 转为中文展示。样式消费 `--ai-*` 与 `--app-*` 语义 token，展开动效位于 `api-design.module.css`，不新增页面级全局 CSS。
 
 实现：`features/ai-testing/components/ApiDesignDiagramView/`（主视图、接口导航、详情、用例项与语义色映射）、`features/ai-testing/utils/apiDesignDiagram.ts`、`features/ai-testing/styles/api-design.module.css`。验证：`ApiDesignDiagramView/ApiDesignDiagramView.test.tsx` 覆盖覆盖摘要、接口切换与未覆盖定位、搜索空态、分类筛选、展开收起、复制与解析／空态；真实布局需在桌面、窄屏和浅色／深色下检查。
+
+### API 接口匹配
+
+生成全景的 API 测试来源侧栏通过 `ApiGenerationSourcePanel.tsx` 提供接口匹配和手动选择入口。匹配弹窗 `ApiInterfaceMatchModal.tsx` 复用连接选择弹窗与 `ApiInterfaceSelector.tsx` 的单选模式。按场景展开动作、接口和材料依据，局部检索时在各场景保存覆盖复核。生成范围由服务端返回的可确认场景和用户明确选择的依赖闭包共同约束。确认冲突会重新读取匹配草稿，有效映射由服务端在刷新候选时保留。
+
+接口配置提取沿用候选工作区。已采用的匹配来源和跨请求覆盖缺口通过 `ApiMatchArtifactSource.tsx` 展示。弹窗正文独立滚动，页脚保留手动选择和关闭操作。状态更新使用实时播报，错误将焦点移到恢复提示。
 
 ### 接口配置提取
 

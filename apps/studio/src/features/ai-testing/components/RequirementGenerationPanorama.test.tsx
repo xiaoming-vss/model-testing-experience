@@ -8,6 +8,8 @@ import { TestThemeProvider } from '@/test/TestThemeProvider'
 import { api } from '@/services/api'
 import { canNavigateAway } from '@/shared/utils/unsavedChanges'
 import { requirementDesignApi } from '../api/requirementDesign.api'
+import { apiInterfaceMatch } from '../api/apiInterfaceMatch.api'
+import { matchRun } from '../__fixtures__/apiInterfaceMatch'
 import { generationChainApi } from '../api/generationChain.api'
 import { generationCandidatesApi } from '../api/generationCandidates.api'
 import { profileCandidatesApi } from '../api/profileCandidates.api'
@@ -550,6 +552,40 @@ it('API 测试从分组侧栏打开接口选择弹框并保存', async () => {
 
 
 
+
+it('从选接口确认匹配后打开本次接口配置提取候选', async () => {
+  const extract: GenerationChainStage = { stage: 'interface_extract', label: '接口配置提取', order: 0, state: 'draft', upstreamStages: [] }
+  const chain = { ...emptyChain('api', 'API 测试'), configured: true, candidateMode: true, stages: [extract] }
+  vi.mocked(generationChainApi.overview).mockResolvedValue({ chains: [chain] })
+  vi.mocked(generationChainApi.chain).mockResolvedValue(chain)
+  const profiles = vi.spyOn(profileCandidatesApi, 'list').mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 })
+  const run = matchRun({ scenarios: matchRun().scenarios.slice(0, 1) })
+  const latest = vi.spyOn(apiInterfaceMatch, 'latest').mockResolvedValue({ run })
+  const confirm = vi.spyOn(apiInterfaceMatch, 'confirm').mockResolvedValue({
+    confirmationId: 'cf-1', extractionAttemptId: 'attempt-from-confirmation', status: 'extract_queued', replayed: true,
+  })
+  const current = vi.spyOn(generationCandidatesApi, 'current').mockResolvedValue({
+    stage: 'interface_extract', currentToken: 'slot', candidateId: null, content: null, format: null,
+    invalidatedAt: null, invalidatedReason: null, active: false,
+  })
+  const candidate = { candidateId: 'new-extraction', snapshotId: 'snapshot-extraction', candidateToken: 'token-extraction',
+    currentAttemptId: 'attempt-from-confirmation', derivedFromCandidateId: null, disposition: 'available' as const,
+    generationMode: 'current' as const, frozenAt: null, createdBy: 'user', createdAt: '2026-11-19T10:00:00Z', isCurrent: false }
+  const list = vi.spyOn(generationCandidatesApi, 'list').mockResolvedValue({ items: [candidate], total: 1, page: 1, pageSize: 20 })
+  const detail = vi.spyOn(generationCandidatesApi, 'detail').mockResolvedValue({ ...candidate, content: '{}', format: 'json' })
+  try {
+    mount()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: '选择API 测试分组' }))
+    await user.click(await screen.findByRole('button', { name: '接口匹配' }))
+    await user.click(await screen.findByRole('button', { name: '确认并提取配置' }))
+    await waitFor(() => expect(detail).toHaveBeenCalledWith('req', 'api', 'interface_extract', 'new-extraction'))
+    expect(confirm).toHaveBeenCalledWith('req', 'run-1', expect.objectContaining({ scenarioIds: ['sc-create'] }))
+    expect(requirementDesignApi.configure).not.toHaveBeenCalled()
+  } finally {
+    profiles.mockRestore(); latest.mockRestore(); confirm.mockRestore(); current.mockRestore(); list.mockRestore(); detail.mockRestore()
+  }
+})
 
 it('测试点复核失败时展示每条具体问题', async () => {
   const detail = '测试点复核未通过（2 项问题）\n1. 报告生成：缺少成功条件\n2. 语义切片：缺少前置条件'
