@@ -1,15 +1,16 @@
 import { Alert, Button, Modal, Skeleton } from 'antd'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { ApiError } from '@/shared/api/request'
 import { usePaneActive } from '@/shared/ui/paneActivity'
 import { useProjectAccess } from '@/domain/projects/hooks/useProjectAccess'
 import { matchErrorData, type ExtractionTarget, type MatchRun } from '../api/apiInterfaceMatch.api'
 import { describeMatchError, matchErrorLabel, useApiInterfaceMatch } from '../hooks/useApiInterfaceMatch'
 import { usePersonalLlmChoice } from '../hooks/usePersonalLlmChoice'
+import { describeMatchScope } from '../utils/apiMatchPresentation'
 import { ApiMatchInterfacePicker, type MatchInterfacePicker } from './ApiMatchInterfacePicker'
 import { ApiMatchScenarios } from './ApiMatchScenarios'
 import { ApiMatchScope } from './ApiMatchScope'
-import { matchActionsClass } from './apiMatchLayout'
+import { matchActionsClass, matchPlainListClass, matchToolbarClass } from './apiMatchLayout'
 
 const repositoryStatus = { complete: '已查询', empty: '目录为空', failed: '查询失败', binding_stale: '绑定已失效', limited: '超出检索上限' }
 const runStatus = { queued: '等待匹配', running: '正在匹配接口', awaiting_confirmation: '匹配完成，待确认', confirmed: '已确认', failed: '匹配失败' }
@@ -79,14 +80,27 @@ export function ApiInterfaceMatchModal({
   const target = confirmedTarget(confirmed, failureAttemptId)
   const pendingKind = match.pending?.command.kind
   const replayAllowed = pendingKind === 'update' ? canWrite && access.can('write') : pendingKind === 'confirm' ? canConfirm : canExecute
+  const draft = selectedRun?.candidateId && !confirmed ? selectedRun : undefined
+  const eligible = new Set(draft && !refreshRequired
+    ? describeMatchScope(draft, draft.scenarios).validScenarios.map(scenario => scenario.scenarioId)
+    : [])
 
-  return <Modal open={active} centered width={800} title="接口匹配" onCancel={locked ? undefined : onClose}
+  return <Modal open={active} centered width={1120} title="接口匹配" onCancel={locked ? undefined : onClose}
     closable={!locked} keyboard={!locked} mask={{ closable: false }}
-    footer={<div className="flex flex-wrap justify-end gap-2">
-      {onManual ? <Button disabled={locked} onClick={onManual}>手动选择接口</Button> : null}
-      <Button disabled={locked} onClick={onClose}>关闭</Button>
+    classNames={{
+      container: 'flex max-h-[calc(100dvh-32px)] min-h-0 flex-col p-4',
+      body: 'min-h-0 overflow-auto',
+    }}
+    footer={<div className="grid min-w-0 gap-2">
+      {draft?.scenarios.length ? <ApiMatchScope draft={draft} eligible={eligible}
+        disabled={!canConfirm || locked || busy || refreshRequired || !match.ready || Boolean(match.pending) || match.generationDisabled}
+        onConfirm={canConfirm ? scope => void withConnection(id => match.confirm(id, scope)) : undefined} /> : null}
+      <div className="flex flex-wrap justify-end gap-2">
+        {onManual ? <Button disabled={locked} onClick={onManual}>手动选择接口</Button> : null}
+        <Button disabled={locked} onClick={onClose}>关闭</Button>
+      </div>
     </div>}>
-    <div className="grid max-h-[63vh] min-w-0 gap-3 overflow-y-auto px-1 py-1" aria-busy={locked || read.isPending}>
+    <div className="tp-surface grid min-w-0 gap-3 px-1 py-1 [overflow-wrap:anywhere]" aria-busy={locked || read.isPending}>
       {read.isPending && !read.error ? <Skeleton paragraph={{ rows: 2 }} /> : null}
       {error || match.pending?.state === 'unknown' ? <div tabIndex={-1} ref={errorRef}>
         <Alert showIcon type={unavailable ? 'info' : 'warning'}
@@ -98,17 +112,17 @@ export function ApiInterfaceMatchModal({
           {guide ? <Button size="small" onClick={guide}>{reason === 'missing_material' ? '查看材料整理' : '查看仓库画像'}</Button> : null}
         </div>
       </div> : null}
-      {selectedRun ? <div role="status">
-        {runStatus[selectedRun.status]}{selectedRun.freshness !== 'current' ? ' · 来源需复核' : ''}
-      </div> : null}
-      {selectedRun?.repositories.length ? <details open={selectedRun.repositories.some(item => !['complete', 'empty'].includes(item.status))}>
-        <summary>软件仓库检索范围（{selectedRun.repositories.length}）</summary>
-        <ul className="m-0 pl-5 [overflow-wrap:anywhere]">
-          {selectedRun.repositories.map((item, index) => <li key={item.softwareRepositoryId ?? index}>
-            {item.name ?? '绑定仓库'} · {repositoryStatus[item.status]}
-          </li>)}
-        </ul>
-      </details> : null}
+      <div className={matchToolbarClass}>
+        <div role="status" className={`${matchActionsClass} items-center`}>
+          {selectedRun ? <span className="tp-tone-tag tone-blue">{runStatus[selectedRun.status]}</span> : null}
+          {selectedRun && refreshRequired ? <span className="tp-tone-tag tone-amber">来源需复核</span> : null}
+          {draft ? <strong>{eligible.size}/{draft.scenarios.length} 个场景可生成</strong> : null}
+        </div>
+        <span className="text-app-surface-text-muted">接口候选来自 MTX 接口库</span>
+      </div>
+      {selectedRun && (selectedRun.repositories.length > 0 || draft?.coverageToken)
+        ? <RepositoryCoverage repositories={selectedRun.repositories} needsReview={Boolean(draft?.coverageToken)} />
+        : null}
       {selectedRun?.status === 'failed' ? <Alert showIcon type="warning" title={matchErrorLabel(selectedRun.failureReason) ?? '接口匹配未完成。'} /> : null}
       {!selectedRun && read.isSuccess ? <p className="m-0">从当前采用的材料整理和仓库画像匹配业务场景所需的接口。</p> : null}
       {selectedRun?.invalidations.filter(item => !item.actionId).map((item, index) =>
@@ -116,17 +130,12 @@ export function ApiInterfaceMatchModal({
           description={item.previousActionId ? `原动作 ${item.previousActionId}` : undefined} />)}
       {match.refreshRequired && selectedRun?.freshness === 'current' && !error
         ? <Alert showIcon type="warning" title="匹配目录已改变，请刷新匹配后确认。" /> : null}
-      {selectedRun?.candidateId && !confirmed ? <>
-        {selectedRun.coverageToken ? <Alert type="warning" showIcon title="软件仓库检索不完整，选入的场景需逐项复核。" /> : null}
-        {selectedRun.scenarios.length ? <ApiMatchScenarios key={selectedRun.candidateId} draft={selectedRun} editable={editable} projectId={projectId}
+      {draft ? (draft.scenarios.length ? <ApiMatchScenarios key={draft.candidateId} draft={draft} eligible={eligible} editable={editable} projectId={projectId}
           update={match.update} openPicker={value => {
             pickerTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
             setPicker(value)
-          }} /> : <Alert type="info" title={selectedRun.coverageToken ? '检索范围不完整，暂未返回可供匹配的场景。' : '材料中没有可供匹配的场景。'} />}
-        {selectedRun.scenarios.length && canConfirm ? <ApiMatchScope draft={selectedRun}
-          disabled={locked || busy || refreshRequired || !match.ready || Boolean(match.pending) || match.generationDisabled}
-          onConfirm={scope => void withConnection(id => match.confirm(id, scope))} /> : null}
-      </> : null}
+          }} /> : <Alert type="info" title={draft.coverageToken ? '检索范围不完整，暂未返回可供匹配的场景。' : '材料中没有可供匹配的场景。'} />)
+        : null}
       {target ? <div className={matchActionsClass}>
         <Button disabled={locked} onClick={() => openExtraction?.({ attemptId: target.attemptId, confirmationId: target.confirmationId })}>查看接口配置提取</Button>
         {canExecute && target.failed && !refreshRequired && !match.generationDisabled ? <Button disabled={locked || !match.ready || Boolean(match.pending)}
@@ -147,6 +156,38 @@ export function ApiInterfaceMatchModal({
   </Modal>
 }
 
+function RepositoryCoverage({ repositories, needsReview }: { repositories: MatchRun['repositories']; needsReview: boolean }) {
+  const [open, setOpen] = useState(false)
+  const id = useId()
+  const reasons = (['limited', 'failed', 'binding_stale'] as const).flatMap(status => {
+    const count = repositories.filter(item => item.status === status).length
+    return count ? [`${count} 个仓库${repositoryStatus[status]}`] : []
+  })
+  const incomplete = needsReview || reasons.length > 0
+  return <section aria-label="软件仓库检索范围" className="rounded-lg border border-app-surface-border px-3 py-2">
+    <div className={matchToolbarClass}>
+      {incomplete ? <div className={`${matchActionsClass} items-center`}>
+        <strong className="tp-tone-tag tone-amber">检索范围不完整</strong>
+        <span>{reasons.join('，') || '服务端未返回具体原因'}</span>
+      </div> : <strong>软件仓库检索范围</strong>}
+      <Button size="small" aria-expanded={open} aria-controls={id} onClick={() => setOpen(value => !value)}>
+        {open ? '收起仓库状态' : `查看仓库状态（${repositories.length}）`}
+      </Button>
+    </div>
+    <div id={id} hidden={!open} className="pt-2">
+      {repositories.length ? <ul className={matchPlainListClass}>
+        {repositories.map((item, index) => <li key={item.softwareRepositoryId ?? index}
+          className="flex flex-wrap justify-between gap-2 border-t border-[var(--app-list-row-border)] py-2">
+          <span>{item.name || item.softwareRepositoryId || '仓库名称未返回'}</span>
+          <span className={`tp-tone-tag tone-${item.status === 'complete' ? 'green' : item.status === 'empty' ? 'slate' : 'amber'}`}>
+            {repositoryStatus[item.status]}
+          </span>
+        </li>)}
+      </ul> : <p className="my-2">服务端未返回仓库检索记录。</p>}
+      {needsReview ? <p className="mb-0 mt-2 text-app-surface-text-muted">选入场景前需逐项复核仓库覆盖。</p> : null}
+    </div>
+  </section>
+}
 
 function confirmedTarget(confirmed: MatchRun['confirmation'], failureAttemptId?: string) {
   if (!confirmed) return

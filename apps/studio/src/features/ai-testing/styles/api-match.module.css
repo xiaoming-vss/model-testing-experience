@@ -1,0 +1,26 @@
+.table thead {
+  background: var(--srf-list-header-bg);
+  color: var(--app-surface-text-muted);
+}
+
+.table thead th:not(:first-child) {
+  width: 16%;
+  white-space: nowrap;
+}
+
+.table thead th:last-child {
+  width: 12%;
+}
+
+.table tbody > tr:not(.detail) {
+  border-bottom: 1px solid var(--app-list-row-border);
+}
+
+.expanded,
+.detail {
+  background: var(--app-surface-hover);
+}
+
+.table .toggle {
+  padding-inline: 0.25rem;
+}

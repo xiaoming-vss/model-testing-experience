@@ -36,6 +36,16 @@ const extractionReply = (attemptId: string, extra: Record<string, unknown> = {})
   })
 }
 
+const coverageTable = () => within(screen.getByRole('table', { name: '场景覆盖清单' }))
+const filterCoverage = (name: string) => userEvent.click(within(screen.getByRole('group', { name: '按覆盖状态筛选' }))
+  .getByRole('button', { name }))
+async function showCreate() {
+  const title = await screen.findByRole('rowheader', { name: '创建待支付订单' })
+  const toggle = within(title.closest('tr')!).getByRole('button')
+  if (toggle.getAttribute('aria-expanded') === 'false') await userEvent.click(toggle)
+  return screen.findByText('预选')
+}
+
 function mount(overrides: Partial<Parameters<typeof ApiInterfaceMatchModal>[0]> = {},
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   if (!clients.includes(client)) clients.push(client)
@@ -89,9 +99,11 @@ it('启动独立运行，重新打开后轮询到匹配候选', async () => {
 it('显示证据，取消预选并从服务端恢复草稿，然后显式确认独立场景', async () => {
   const { props } = mount()
   const user = userEvent.setup()
-  await screen.findByText('预选')
+  await showCreate()
+  await user.click(screen.getByText('接口候选（1）'))
   await user.click(screen.getByText('匹配依据与字段差异'))
-  expect(screen.getByText('使用 POST /v1/orders 创建待支付订单。')).toBeVisible()
+  const action = screen.getByRole('region', { name: '1. 创建订单' })
+  expect(within(action).getByText('使用 POST /v1/orders 创建待支付订单。')).toBeVisible()
   expect(scopeButton()).toBeDisabled()
   fetcher.mockImplementationOnce(async (url, init) => {
     expect(url).toBe(`${matchBase}/runs/run-1/selection`)
@@ -139,9 +151,12 @@ it('按动作补选一个接口，使用当前定义摘要，并逐场景保存�
   }
   vi.spyOn(interfaceLibraryApi, 'getSoftwareRepositoryApiInterfaces').mockResolvedValue(mockList([manual as never]))
   vi.spyOn(interfaceLibraryApi, 'getApiInterface').mockResolvedValue(manual as never)
-  mount()
+  const { props } = mount()
   const user = userEvent.setup()
-  await screen.findByText('支付服务 · 查询失败')
+  await waitFor(() => expect(screen.getByText('1 个仓库查询失败')).toBeVisible())
+  await user.click(screen.getByRole('button', { name: '查看仓库状态（2）' }))
+  expect(screen.getByText('支付服务')).toBeVisible()
+  expect(screen.getByText('查询失败')).toBeVisible()
   expect(screen.getByRole('checkbox', { name: '已复核此场景的软件仓库覆盖范围' })).toBeDisabled()
   await user.click(screen.getByRole('button', { name: '从接口库补选' }))
   const picker = (await screen.findByText('为「创建订单」补选接口')).closest<HTMLElement>('[role=dialog]')!
@@ -157,6 +172,10 @@ it('按动作补选一个接口，使用当前定义摘要，并逐场景保存�
   })
   await user.click(within(picker).getByRole('button', { name: '保存选择' }))
   await screen.findByText('人工补选')
+  await filterCoverage('待复核')
+  expect(coverageTable().getByRole('rowheader', { name: '创建待支付订单' })).toBeVisible()
+  expect(coverageTable().queryByRole('rowheader', { name: '取消待支付订单' })).not.toBeInTheDocument()
+  expect(scopeButton()).toBeDisabled()
   expect(body(1)).toMatchObject({ changes: [{ actionId: 'create', selection: {
     interfaceId: 'if-manual', recordVersion: 4, definitionDigest: 'manual-digest-v4', origin: 'manual_supplement',
   } }] })
@@ -167,9 +186,17 @@ it('按动作补选一个接口，使用当前定义摘要，并逐场景保存�
   })
   const review = screen.getByRole('checkbox', { name: '已复核此场景的软件仓库覆盖范围' })
   await user.click(review)
-  await waitFor(() => expect(review).toBeChecked())
+  await waitFor(() => expect(coverageTable().getByText('没有符合该状态的场景。')).toBeVisible())
+  await filterCoverage('可生成')
+  expect(screen.getByRole('checkbox', { name: '已复核此场景的软件仓库覆盖范围' })).toBeChecked()
   expect(body(3)).toMatchObject({ expectedDraftRevision: 1, changes: [],
     repositoryReviews: [{ scenarioId: 'sc-create', coverageToken: 'partial-token', acknowledged: true }] })
+  await user.click(screen.getByRole('checkbox', { name: '仅生成所选独立场景' }))
+  await user.click(screen.getByRole('checkbox', { name: '创建待支付订单' }))
+  extractionReply('extract-manual')
+  await user.click(scopeButton())
+  await waitFor(() => expect(props.onOpenExtraction).toHaveBeenCalledWith({ attemptId: 'extract-manual', confirmationId: 'confirmation-1' }))
+  expect(body(5)).toMatchObject({ expectedDraftRevision: 2, scenarioIds: ['sc-create'], acknowledgeExcludedScenarioIds: ['sc-cancel'] })
 })
 
 it('确认遇到过期直接引用先重新读草稿，再以同一 run 刷新来源并保留有效选择', async () => {
@@ -191,14 +218,14 @@ it('确认遇到过期直接引用先重新读草稿，再以同一 run 刷新�
   await user.click(screen.getByRole('button', { name: '刷新匹配' }))
   await waitFor(() => expect(scopeButton()).toBeEnabled())
   expect(body(3)).toMatchObject({ connectionId: 'personal-llm', reason: 'refresh_sources' })
-  expect(screen.getByText('候选选择')).toBeVisible()
+  expect(await screen.findByText('候选选择')).toBeVisible()
 })
 
 it('网络故障后逐字重放确认体并进入原提取尝试', async () => {
   snapshot = matchRun({ scenarios: matchRun().scenarios.slice(0, 1) })
   const { props } = mount()
   const user = userEvent.setup()
-  await screen.findByText('预选')
+  await showCreate()
   fetcher.mockRejectedValueOnce(new TypeError('网络连接中断'))
   await user.click(scopeButton())
   extractionReply('extract-attempt-original')
@@ -224,7 +251,7 @@ it('匹配开关关闭时显示手动入口并阻止重复发起', async () => {
 it('生成开关关闭仍允许保存匹配草稿', async () => {
   snapshot = matchRun({ scenarios: matchRun().scenarios.slice(0, 1) })
   mount()
-  await screen.findByText('预选')
+  await showCreate()
   fetcher.mockResolvedValueOnce(json({ reason: 'api_interface_match_disabled', capability: 'api_match_context/1.0' }, 409))
   await userEvent.click(scopeButton())
   await screen.findByText('此阶段暂未启用。可使用手动选择接口。')
@@ -240,7 +267,7 @@ it('无读权限时隐藏运行数据，无写权限时只展示草稿', async (
   unmount()
   access.can.mockReturnValue(false)
   mount({ canWrite: false })
-  await screen.findByText('预选')
+  await showCreate()
   expect(screen.queryByRole('button', { name: '取消选择' })).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '确认并提取配置' })).not.toBeInTheDocument()
 })
@@ -263,7 +290,7 @@ it('目录为空且无场景时保留手动入口，全仓查询失败提供重�
 
 it('跨标签页修订冲突时刷新服务端草稿，不重放旧修订', async () => {
   mount()
-  await screen.findByText('预选')
+  await showCreate()
   fetcher.mockImplementationOnce(async () => {
     snapshot = matchRun({ draftRevision: 3, selections: { create: selectCreate(1, 'candidate') } })
     return json({ reason: 'draft_revision_conflict', draftRevision: 3 }, 409)
@@ -278,7 +305,7 @@ it('只选依赖其他场景的场景时不能确认，勾选依赖后才能确�
   snapshot = matchRun({ eligibleScenarioIds: ['sc-create', 'sc-cancel'],
     selections: { create: selectCreate(), cancel: selectCreate(1, 'candidate') } })
   mount()
-  await screen.findByText('预选')
+  await showCreate()
   await userEvent.click(screen.getByRole('checkbox', { name: '仅生成所选独立场景' }))
   await userEvent.click(screen.getByRole('checkbox', { name: '取消待支付订单' }))
   expect(scopeButton()).toBeDisabled()
@@ -286,6 +313,30 @@ it('只选依赖其他场景的场景时不能确认，勾选依赖后才能确�
   await userEvent.click(screen.getByRole('checkbox', { name: '创建待支付订单' }))
   expect(scopeButton()).toBeEnabled()
   expect(screen.getByText(/已选 2 个有效场景、1 个去重接口/)).toBeVisible()
+})
+
+it('按真实覆盖状态筛选，动作选齐但依赖未就绪仍不可生成', async () => {
+  snapshot = matchRun({ eligibleScenarioIds: [], selections: { cancel: selectCreate() } })
+  mount()
+  await waitFor(() => expect(screen.getByRole('table', { name: '场景覆盖清单' })).toBeVisible())
+  expect(screen.getByRole('button', { name: '创建待支付订单 · 收起' })).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.getByText('已有候选待选')).toBeVisible()
+  await userEvent.click(screen.getByRole('button', { name: '查看仓库状态（1）' }))
+  expect(screen.getByText('已查询')).toBeVisible()
+  await filterCoverage('待补齐')
+  expect(coverageTable().getByRole('rowheader', { name: '创建待支付订单' })).toBeVisible()
+  expect(coverageTable().queryByRole('rowheader', { name: '取消待支付订单' })).not.toBeInTheDocument()
+  await filterCoverage('待复核')
+  const blocked = coverageTable().getByRole('rowheader', { name: '取消待支付订单' }).closest('tr')!
+  expect(within(blocked).getByText('1/1')).toBeVisible()
+  expect(within(blocked).getByText('待复核')).toBeVisible()
+  await userEvent.click(screen.getByText('跨请求依赖（1）'))
+  expect(screen.getByText(/创建订单 → 1. 取消订单 · 跨请求传值/)).toBeVisible()
+  await filterCoverage('可生成')
+  expect(coverageTable().getByText('没有符合该状态的场景。')).toBeVisible()
+  expect(screen.getByText(/全部场景 · 当前选入 2 个场景/)).toBeVisible()
+  expect(scopeButton()).toBeDisabled()
+  expect(methods()).toEqual(['GET'])
 })
 
 it('已确认匹配可查看初始提取或重试最新失败尝试', async () => {
@@ -312,7 +363,7 @@ it('确认前版本变化后标记原动作版本并保留其他有效选择', a
     ...createInterface(1), interfaceId: 'if-cancel', version: 1, name: '独立取消接口',
   } as never)
   mount()
-  await screen.findByText('预选')
+  await showCreate()
   fetcher.mockImplementationOnce(async () => {
     snapshot = { ...before, freshness: 'needs_review', eligibleScenarioIds: [],
       invalidations: [{ reason: 'interface_version_changed', actionId: 'create', interfaceId: 'if-create', expectedVersion: 1, actualVersion: 2 }] }
@@ -321,14 +372,14 @@ it('确认前版本变化后标记原动作版本并保留其他有效选择', a
   await userEvent.click(scopeButton())
   expect(await screen.findByText('接口定义版本已变化，请复核最新定义。 v1 → v2')).toBeVisible()
   expect(scopeButton()).toBeDisabled()
-  await userEvent.click(screen.getByRole('button', { name: /取消待支付订单 · 必需动作/ }))
+  await userEvent.click(screen.getByRole('button', { name: /取消待支付订单 ·/ }))
   expect(await screen.findByText(/已选 独立取消接口/)).toBeVisible()
   expect(screen.getByRole('button', { name: '刷新匹配' })).toBeEnabled()
 })
 
 it('畸形读回保留预选草稿且锁写', async () => {
   mount()
-  await screen.findByText('预选')
+  await showCreate()
   fetcher.mockResolvedValueOnce(json({ reason: 'draft_revision_conflict' }, 409))
     .mockResolvedValueOnce(new Response('<html>proxy</html>', { status: 200 }))
   await userEvent.click(screen.getByRole('button', { name: '取消选择' }))
@@ -345,7 +396,7 @@ it.each([
 ])('确认结果未知时关闭重开仍可逐字重放', async reply => {
   snapshot = matchRun({ scenarios: matchRun().scenarios.slice(0, 1) })
   const { unmount, props, client } = mount()
-  await screen.findByText('预选')
+  await showCreate()
   fetcher.mockImplementationOnce(async () => reply())
   await userEvent.click(scopeButton())
   await screen.findByRole('button', { name: '重试上次请求' })
@@ -367,7 +418,7 @@ it('开始匹配前复查其他标签页是否已创建运行', async () => {
   const start = await screen.findByRole('button', { name: '开始匹配' })
   snapshot = matchRun()
   await userEvent.click(start)
-  await screen.findByText('预选')
+  await showCreate()
   expect(methods()).not.toContain('POST')
 })
 
@@ -375,13 +426,13 @@ it('键盘空格和 Enter 切换场景，关闭补选后焦点返回动作按钮
   vi.spyOn(interfaceLibraryApi, 'getRequirementSoftwareRepositories').mockResolvedValue([] as never)
   mount()
   const user = userEvent.setup()
-  const panel = await screen.findByRole('button', { name: /取消待支付订单 · 必需动作/ })
+  const panel = await screen.findByRole('button', { name: /取消待支付订单 ·/ })
+  expect(panel).toHaveAttribute('aria-expanded', 'true')
   panel.focus()
   await user.keyboard('[Space]')
-  expect(panel).toHaveAttribute('aria-expanded', 'true')
-  await user.keyboard('{Enter}')
   expect(panel).toHaveAttribute('aria-expanded', 'false')
-  await user.keyboard('[Space]')
+  await user.keyboard('{Enter}')
+  expect(panel).toHaveAttribute('aria-expanded', 'true')
   const action = screen.getByRole('region', { name: '1. 取消订单' })
   const trigger = within(action).getByRole('button', { name: '从接口库补选' })
   trigger.focus()
@@ -396,26 +447,29 @@ it('检索截断导致无场景时提示待复核，完整空结果说明无场�
     coverageToken: 'limited-scope', repositories: [{ name: '订单服务', status: 'limited' }] })
   mount()
   expect(await screen.findByText('检索范围不完整，暂未返回可供匹配的场景。')).toBeInTheDocument()
-  expect(screen.getByText(/订单服务.*超出检索上限/)).toBeInTheDocument()
+  await waitFor(() => expect(screen.getByText('1 个仓库超出检索上限')).toBeVisible())
+  await userEvent.click(screen.getByRole('button', { name: '查看仓库状态（1）' }))
+  expect(screen.getByText('订单服务')).toBeVisible()
+  expect(screen.getByText('超出检索上限')).toBeVisible()
   expect(screen.queryByText('材料中没有可供匹配的场景。')).not.toBeInTheDocument()
 })
 
 it('回执身份不匹配时保留重放，且其他账号和需求看不到待确认命令', async () => {
   snapshot = matchRun({ scenarios: matchRun().scenarios.slice(0, 1) })
   const first = mount()
-  await screen.findByText('预选')
+  await showCreate()
   extractionReply('wrong-attempt', { requirementId: 'other-req' })
   await userEvent.click(scopeButton())
   await screen.findByRole('button', { name: '重试上次请求' })
   expect(first.props.onOpenExtraction).not.toHaveBeenCalled()
   first.unmount()
   const otherActor = mount({ actorId: 'actor-2' }, first.client)
-  await screen.findByText('预选')
+  await showCreate()
   expect(screen.queryByRole('button', { name: '重试上次请求' })).not.toBeInTheDocument()
   otherActor.unmount()
   fetcher.mockImplementationOnce(async () => refreshGet())
   const otherRequirement = mount({ requirementId: 'other-req' }, first.client)
-  await screen.findByText('预选')
+  await showCreate()
   expect(screen.queryByRole('button', { name: '重试上次请求' })).not.toBeInTheDocument()
   otherRequirement.unmount()
   mount({}, first.client)
@@ -448,7 +502,7 @@ it('首次启动遇到锁内冲突时按控制面返回的 runId 读取草稿', 
     return refreshGet()
   })
   await userEvent.click(start)
-  expect(await screen.findByText('预选')).toBeVisible()
+  expect(await showCreate()).toBeVisible()
   expect(fetcher.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)
   expect(screen.queryByRole('button', { name: '开始匹配' })).not.toBeInTheDocument()
 })
@@ -458,7 +512,7 @@ it('按控端形状读取没有 stateTransition 的候选，重开后能确认�
   Reflect.deleteProperty(run.scenarios[0].actions[0], 'stateTransition')
   snapshot = run
   const first = mount()
-  expect(await screen.findByText('预选')).toBeInTheDocument()
+  expect(await showCreate()).toBeInTheDocument()
   first.unmount()
   snapshot = { ...run, draftRevision: 4, selections: { create: selectCreate(1, 'candidate') } }
   const reopened = mount({}, first.client)
@@ -506,7 +560,7 @@ it.each([null, { to: '完成' }])('允许合法状态变化投影 %o', async sta
   run.scenarios[0].actions[0].stateTransition = stateTransition
   snapshot = run
   mount()
-  await screen.findByText('预选')
+  await showCreate()
   expect(screen.queryByRole('button', { name: '重试读取' })).not.toBeInTheDocument()
 })
 

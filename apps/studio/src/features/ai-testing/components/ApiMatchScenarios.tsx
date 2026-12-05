@@ -1,175 +1,139 @@
-import { DownOutlined, RightOutlined } from '@ant-design/icons'
-import { Button, Checkbox, Tag } from 'antd'
-import { useQuery } from '@tanstack/react-query'
-import { useId, useMemo, useState, type ReactNode } from 'react'
-import { interfaceLibraryApi } from '@/features/interface-library/api/interfaceLibrary.api'
-import type {
-  MatchAction, MatchActionResult, MatchAssessment, MatchCandidate, MatchCatalogEntry,
-  MatchDraftChange, MatchEvidence, MatchSelection,
-} from '../api/apiInterfaceMatch.api'
+import { Button, Checkbox } from 'antd'
+import { useId, useState, Fragment } from 'react'
+import type { MatchCandidate, MatchDraftChange } from '../api/apiInterfaceMatch.api'
 import { matchErrorLabel } from '../hooks/useApiInterfaceMatch'
+import { actionLabel, dependencyLabels, interfaceKey } from '../utils/apiMatchPresentation'
+import styles from '../styles/api-match.module.css'
+import { ApiMatchAction } from './ApiMatchAction'
 import type { MatchInterfacePicker } from './ApiMatchInterfacePicker'
 import { MatchGaps } from './ApiMatchGaps'
-import { matchActionsClass, matchListClass } from './apiMatchLayout'
+import { matchHeadingClass, matchListClass, matchToolbarClass } from './apiMatchLayout'
 
-const statuses = {
-  clear: '明确匹配', needs_choice: '待选择', unmatched: '未匹配', search_incomplete: '检索不完整',
+const coverage = {
+  missing: { label: '待补齐', tone: 'slate' },
+  review: { label: '待复核', tone: 'amber' },
+  ready: { label: '可生成', tone: 'green' },
 }
-const fits = { direct: '直接引用', semantic: '语义匹配', possible: '可能匹配', conflict: '依据冲突' }
-const origins = { preselected: '预选', candidate: '候选选择', manual_supplement: '人工补选' }
-const dependencyKinds = { sequence: '顺序', state: '状态', data: '传值' }
-const actionLabel = (action: MatchAction) => `${action.order}. ${action.verb}${action.object}`
-const interfaceKey = (id: string, version: number) => `${id}:${version}`
+type Filter = 'all' | keyof typeof coverage
+const filters: Filter[] = ['all', 'missing', 'review', 'ready']
 
-function ScenarioPanel({ title, defaultOpen, children }: { title: string; defaultOpen: boolean; children: ReactNode }) {
-  const [open, setOpen] = useState(defaultOpen)
-  const panel = useId()
-  return <section className="min-w-0 border-b border-[var(--app-surface-divider)]">
-    <h3 className="m-0 text-sm"><button type="button" aria-expanded={open} aria-controls={panel}
-      className="flex w-full cursor-pointer items-center gap-2 rounded-md border-0 bg-transparent px-2 py-2 text-left text-inherit hover:bg-app-surface-hover [overflow-wrap:anywhere]"
-      onClick={() => setOpen(value => !value)}>
-      {open ? <DownOutlined aria-hidden /> : <RightOutlined aria-hidden />}
-      <span className="min-w-0">{title}</span>
-    </button></h3>
-    <div id={panel} hidden={!open} className="px-2 pb-2">{open ? children : null}</div>
-  </section>
-}
-
-function AssessmentItem({ assessment, entry, evidence, chosen, editable, onPick, onPreview }: {
-  assessment: MatchAssessment
-  entry: MatchCatalogEntry
-  evidence: Map<string, MatchEvidence>
-  chosen: boolean
-  editable: boolean
-  onPick: () => void
-  onPreview: () => void
-}) {
-  return <li className="grid min-w-0 gap-2 border-t border-[var(--app-surface-divider)] py-2 [overflow-wrap:anywhere]">
-    <div>
-      <strong>{entry.name}</strong> <Tag>{fits[assessment.fit]}</Tag>
-      <div><code>{entry.method} {entry.fullPath}</code></div>
-      <div>{entry.softwareRepositoryName} · 记录 v{entry.recordVersion}{entry.sourceVersion ? ` · 来源 ${entry.sourceVersion}` : ''}</div>
-    </div>
-    <details>
-      <summary>匹配依据与字段差异</summary>
-      {entry.description ? <p>{entry.description}</p> : null}
-      {assessment.evidenceIds.map(id => {
-        const item = evidence.get(id)
-        return item ? <figure key={id}>
-          <blockquote className="m-0">{item.quote}</blockquote>
-          <figcaption>{item.locator || item.sourceBlockId}</figcaption>
-        </figure> : null
-      })}
-      <ul className={matchListClass}>
-        {assessment.differences.map(({ dimension, fieldPath, note }, index) =>
-          <li key={`${dimension}:${index}`}>{fieldPath || dimension} · {note}</li>)}
-        <li>请求字段 · {[...entry.requestSummary.query, ...entry.requestSummary.fields].join('、') || '无'}</li>
-        <li>响应 {entry.responseSummary.status} · {entry.responseSummary.fields.join('、') || '无字段'}</li>
-      </ul>
-    </details>
-    <div className={matchActionsClass}>
-      <Button size="small" onClick={onPreview}>查看接口定义</Button>
-      {editable ? <Button size="small" disabled={chosen || !entry.generatable} onClick={onPick}>
-        {chosen ? '已选' : entry.generatable ? '选用此接口' : '暂不支持生成'}
-      </Button> : null}
-    </div>
-  </li>
-}
-
-function ActionRow({ action, match, selected, catalog, evidence, editable, stale, projectId, choose, openPicker }: {
-  action: MatchAction
-  match: MatchActionResult
-  selected?: MatchSelection | null
-  catalog: Map<string, MatchCatalogEntry>
-  evidence: Map<string, MatchEvidence>
-  editable: boolean
-  stale?: string
-  projectId: string
-  choose: (selection: MatchSelection | null) => void
-  openPicker: (picker: MatchInterfacePicker) => void
-}) {
-  const entry = selected ? catalog.get(interfaceKey(selected.interfaceId, selected.recordVersion)) : undefined
-  const detail = useQuery({
-    queryKey: ['apiMatchInterfaceDefinition', projectId, selected?.interfaceId],
-    queryFn: () => interfaceLibraryApi.getApiInterface(selected!.interfaceId),
-    enabled: Boolean(selected && !entry && !stale),
-    retry: false,
-  })
-  const live = !stale && !detail.isError && detail.data?.version === selected?.recordVersion ? detail.data : undefined
-  const definition = entry ?? live
-  const picker = { action, match, selected }
-  return <section className="grid min-w-0 gap-2 border-t border-[var(--app-surface-divider)] py-3 [overflow-wrap:anywhere]" aria-label={actionLabel(action)}>
-    <div>
-      <strong>{actionLabel(action)}</strong> <Tag>{action.required ? '必需' : '可选'}</Tag>
-      <Tag>{statuses[match.matchStatus]}</Tag>
-      {selected ? <Tag>{stale ? '选择已失效' : origins[selected.origin]}</Tag> : null}
-    </div>
-    {action.stateTransition ? <div>状态变化 · {action.stateTransition.from || '未指定'} → {action.stateTransition.to || '未指定'}</div> : null}
-    {action.preconditions.map(rule => <div key={rule.constraintId}>前置 · {rule.text}{rule.basisStatus === 'needs_confirmation' ? '（待确认）' : ''}</div>)}
-    <MatchGaps gaps={match.unresolved} />
-    {selected ? <div>
-      已选 {definition ? `${definition.name} · ${definition.method} ${definition.fullPath ?? ''} · ${definition.softwareRepositoryName}` : selected.interfaceId} · 记录 v{selected.recordVersion}
-      {!entry || stale ? <Button size="small" type="link" onClick={() => openPicker({ ...picker, previewId: selected.interfaceId })}>查看当前定义</Button> : null}
-    </div> : null}
-    {stale ? <div>{stale}</div> : null}
-    {match.assessments.length ? <ul className="m-0 list-none p-0">
-      {match.assessments.map(assessment => {
-        const { interfaceId, recordVersion } = assessment.candidateRef
-        const key = interfaceKey(interfaceId, recordVersion)
-        const item = catalog.get(key)
-        return item ? <AssessmentItem key={key} assessment={assessment} entry={item} evidence={evidence}
-          chosen={selected?.interfaceId === interfaceId && selected.recordVersion === recordVersion}
-          editable={editable} onPreview={() => openPicker({ ...picker, previewId: interfaceId, previewVersion: recordVersion })}
-          onPick={() => choose({ interfaceId, recordVersion, definitionDigest: item.definitionDigest, origin: 'candidate' })} /> : null
-      })}
-    </ul> : <div>{match.matchStatus === 'search_incomplete' ? '检索不完整，未返回候选接口。' : '暂无候选接口'}</div>}
-    {editable ? <div className={matchActionsClass}>
-      <Button size="small" onClick={() => openPicker(picker)}>从接口库补选</Button>
-      {selected ? <Button size="small" onClick={() => choose(null)}>取消选择</Button> : null}
-    </div> : null}
-  </section>
-}
-
-export function ApiMatchScenarios({ draft, editable, projectId, update, openPicker }: {
+export function ApiMatchScenarios({ draft, eligible, editable, projectId, update, openPicker }: {
   draft: MatchCandidate
+  eligible: ReadonlySet<string>
   projectId: string
   editable: boolean
   update: (change: MatchDraftChange) => void
   openPicker: (picker: MatchInterfacePicker) => void
 }) {
-  const catalog = useMemo(() => new Map(draft.catalog.map(item => [interfaceKey(item.interfaceId, item.recordVersion), item])), [draft.catalog])
-  const evidence = useMemo(() => new Map(draft.evidence.map(item => [item.evidenceId, item])), [draft.evidence])
-  const matchByAction = new Map(draft.actionMatches.map(item => [item.actionId, item]))
+  const [filter, setFilter] = useState<Filter>('all')
+  const id = useId()
+  const catalog = new Map(draft.catalog.map(item => [interfaceKey(item.interfaceId, item.recordVersion), item]))
+  const evidence = new Map(draft.evidence.map(item => [item.evidenceId, item]))
+  const matches = new Map(draft.actionMatches.map(item => [item.actionId, item]))
   const labels = new Map(draft.scenarios.flatMap(item => item.actions.map(action => [action.actionId, actionLabel(action)])))
   const invalidated = new Map(draft.invalidations.filter(item => item.actionId).map(item => [item.actionId, item]))
-  const selected = (action: MatchAction) => Boolean(draft.selections[action.actionId] && !invalidated.has(action.actionId))
   const reviewToken = draft.coverageToken
-  return <div>{draft.scenarios.map((scenario, index) => {
-      const required = scenario.actions.filter(item => item.required)
-      const filled = required.filter(selected).length
-      const reviewed = Boolean(reviewToken && draft.repositoryReviews[scenario.scenarioId] === reviewToken)
-      return <ScenarioPanel key={scenario.scenarioId} defaultOpen={index === 0}
-        title={`${scenario.title} · 必需动作已选 ${filled}/${required.length}`}>
-          {scenario.dependencies.length ? <ul className="m-0 pl-5 [overflow-wrap:anywhere]" aria-label="跨请求依赖">
-            {scenario.dependencies.map((edge, index) => <li key={index}>
-              {labels.get(edge.fromActionId)} → {labels.get(edge.toActionId)} · {dependencyKinds[edge.kind]}
-              {edge.binding?.valueName ? `（${edge.binding.valueName}）` : ''}
-            </li>)}
-          </ul> : null}
-          <MatchGaps gaps={[...scenario.unresolved, ...draft.coverageGaps.filter(gap => gap.scenarioId === scenario.scenarioId)]} />
-          {[...scenario.actions].sort((a, b) => a.order - b.order).map(action => {
-            const match = matchByAction.get(action.actionId)
-            const stale = invalidated.get(action.actionId)
-            return match ? <ActionRow key={action.actionId} action={action} match={match} catalog={catalog} projectId={projectId} evidence={evidence}
-              selected={draft.selections[action.actionId]} editable={editable} openPicker={openPicker}
-              stale={stale ? `${matchErrorLabel(stale.reason) ?? '接口选择需复核'}${stale.actualVersion ? ` v${stale.expectedVersion} → v${stale.actualVersion}` : ''}` : undefined}
-              choose={selection => update({ changes: [{ actionId: action.actionId, selection }], repositoryReviews: [] })} /> : null
-          })}
-          {reviewToken ? <Checkbox checked={reviewed}
-            disabled={!editable || (!reviewed && (required.length !== filled || !scenario.actions.some(selected)))}
-            onChange={event => update({ changes: [], repositoryReviews: [
-              { scenarioId: scenario.scenarioId, coverageToken: reviewToken, acknowledged: event.target.checked },
-            ] })}>已复核此场景的软件仓库覆盖范围</Checkbox> : null}
-      </ScenarioPanel>
-    })}</div>
+  const rows = draft.scenarios.map((scenario, index) => {
+    const required = scenario.actions.filter(action => action.required)
+    const selected = scenario.actions.filter(action => draft.selections[action.actionId] && !invalidated.has(action.actionId))
+    const filled = selected.filter(action => action.required).length
+    const missing = required.some(action => !draft.selections[action.actionId]) || !scenario.actions.some(action => draft.selections[action.actionId])
+    const status: keyof typeof coverage = eligible.has(scenario.scenarioId) ? 'ready' : missing ? 'missing' : 'review'
+    return { scenario, index, required: required.length, selected: selected.length, filled, status }
+  })
+  const filtered = (value: Filter) => rows.filter(row => value === 'all' || row.status === value)
+  const preferred = (items: typeof rows): string | null => {
+    const withActions = items.filter(row => row.scenario.actions.length)
+    const row = withActions.find(row => row.status === 'missing')
+      ?? withActions.find(row => row.status === 'review') ?? withActions[0]
+    return row?.scenario.scenarioId ?? null
+  }
+  const [expanded, setExpanded] = useState(() => preferred(rows))
+  const visible = filtered(filter)
+  const openId = expanded === null || visible.some(row => row.scenario.scenarioId === expanded)
+    ? expanded : preferred(visible)
+
+  return <section className="tp-list-panel min-w-0 rounded-lg border border-app-surface-border" aria-labelledby={`${id}-title`}>
+    <div className={`${matchToolbarClass} px-4 pt-4`}>
+      <h3 id={`${id}-title`} className={matchHeadingClass}>场景覆盖清单</h3>
+      <div className="flex flex-wrap gap-1.5" role="group" aria-label="按覆盖状态筛选">
+        {filters.map(value => <Button key={value} size="small" autoInsertSpace={false} type={filter === value ? 'primary' : 'default'}
+          aria-pressed={filter === value} onClick={() => {
+            if (filter === value) return
+            const next = filtered(value)
+            setFilter(value)
+            setExpanded(next.some(row => row.scenario.scenarioId === openId) ? openId : preferred(next))
+          }}>
+          {value === 'all' ? '全部' : coverage[value].label}
+        </Button>)}
+      </div>
+    </div>
+    <div className="tp-list-body">
+      <div className="tp-list-scroll">
+        <table className={`${styles.table} w-full border-collapse text-left [overflow-wrap:anywhere] [&_:is(th,td)]:p-2 max-narrow-sm:[&_:is(th,td)]:px-1`}
+          aria-labelledby={`${id}-title`}>
+          <thead><tr>
+            <th scope="col">业务场景</th><th scope="col">必需动作</th><th scope="col">覆盖状态</th><th scope="col">操作</th>
+          </tr></thead>
+          <tbody>
+            {visible.length ? visible.map(({ scenario, index, required, selected, filled, status }) => {
+              const { scenarioId } = scenario
+              const open = openId === scenarioId
+              const reviewed = Boolean(reviewToken && draft.repositoryReviews[scenarioId] === reviewToken)
+              const panel = `${id}-${index}`
+              const sourceIds = new Set(scenario.actions.flatMap(action => action.sourceBlockIds))
+              const material = draft.evidence.filter(item => sourceIds.has(item.sourceBlockId))
+              const operation = open ? '收起' : status === 'missing' && editable ? '补齐' : '查看'
+              return <Fragment key={scenarioId}>
+                <tr className={open ? styles.expanded : undefined}>
+                  <th scope="row">{scenario.title}</th>
+                  <td className="tabular-nums" aria-label={`已选 ${filled} 个必需动作，共 ${required} 个`}>{filled}/{required}</td>
+                  <td><span className={`tp-tone-tag tone-${coverage[status].tone}`}>{coverage[status].label}</span></td>
+                  <td><Button size="small" type="link" className={styles.toggle} aria-label={`${scenario.title} · ${operation}`}
+                    aria-expanded={open} aria-controls={panel} onClick={() => setExpanded(open ? null : scenarioId)}>
+                    {operation}
+                  </Button></td>
+                </tr>
+                <tr hidden={!open} className={styles.detail}>
+                  <td colSpan={4} id={panel}>
+                    {open ? <section className="grid gap-2 py-3" aria-label={`${scenario.title}详情`}>
+                      <details>
+                        <summary className="cursor-pointer">需求材料依据</summary>
+                        {material.length ? material.map(item => <figure key={item.evidenceId} className="mx-0 my-2">
+                          <blockquote className="m-0">{item.quote}</blockquote>
+                          <figcaption className="text-app-surface-text-muted">{item.locator || item.sourceBlockId}</figcaption>
+                        </figure>) : <p className="my-2">服务端未返回此场景的材料引文。</p>}
+                        {sourceIds.size ? <p className="my-2 text-app-surface-text-muted">材料块 · {[...sourceIds].join('、')}</p> : null}
+                      </details>
+                      {scenario.dependencies.length ? <details>
+                        <summary className="cursor-pointer">跨请求依赖（{scenario.dependencies.length}）</summary>
+                        <ul className={matchListClass}>{scenario.dependencies.map((edge, index) => <li key={index}>
+                          {labels.get(edge.fromActionId)} → {labels.get(edge.toActionId)} · {dependencyLabels[edge.kind]}
+                          {edge.binding?.valueName ? `（${edge.binding.valueName}）` : ''}
+                        </li>)}</ul>
+                      </details> : null}
+                      <MatchGaps gaps={[...scenario.unresolved, ...draft.coverageGaps.filter(gap => gap.scenarioId === scenarioId)]} />
+                      {[...scenario.actions].sort((a, b) => a.order - b.order).map(action => {
+                        const match = matches.get(action.actionId)
+                        const stale = invalidated.get(action.actionId)
+                        return match ? <ApiMatchAction key={action.actionId} action={action} match={match} catalog={catalog}
+                          projectId={projectId} evidence={evidence} selected={draft.selections[action.actionId]}
+                          editable={editable} openPicker={openPicker}
+                          stale={stale ? `${matchErrorLabel(stale.reason) ?? '接口选择需复核'}${stale.actualVersion ? ` v${stale.expectedVersion} → v${stale.actualVersion}` : ''}` : undefined}
+                          choose={selection => update({ changes: [{ actionId: action.actionId, selection }], repositoryReviews: [] })} /> : null
+                      })}
+                      {reviewToken ? <Checkbox checked={reviewed} disabled={!editable || (!reviewed && (required !== filled || !selected))}
+                        onChange={event => update({ changes: [], repositoryReviews: [
+                          { scenarioId, coverageToken: reviewToken, acknowledged: event.target.checked },
+                        ] })}>已复核此场景的软件仓库覆盖范围</Checkbox> : null}
+                    </section> : null}
+                  </td>
+                </tr>
+              </Fragment>
+            }) : <tr><td colSpan={4} className="py-5 text-center text-app-surface-text-muted">没有符合该状态的场景。</td></tr>}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
 }
