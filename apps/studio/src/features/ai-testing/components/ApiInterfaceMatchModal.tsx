@@ -12,6 +12,12 @@ import { ApiMatchScenarios } from './ApiMatchScenarios'
 import { ApiMatchScope } from './ApiMatchScope'
 import { matchActionsClass, matchPlainListClass, matchToolbarClass } from './apiMatchLayout'
 
+const layout = {
+  container: 'flex max-h-[calc(100dvh-64px)] flex-col p-4 max-narrow-sm:max-h-[calc(100dvh-24px)] max-narrow-sm:p-3',
+  header: 'shrink-0',
+  body: 'min-h-0 overflow-y-auto',
+  footer: 'shrink-0',
+}
 const repositoryStatus = { complete: '已查询', empty: '目录为空', failed: '查询失败', binding_stale: '绑定已失效', limited: '超出检索上限' }
 const runStatus = { queued: '等待匹配', running: '正在匹配接口', awaiting_confirmation: '匹配完成，待确认', confirmed: '已确认', failed: '匹配失败' }
 
@@ -94,12 +100,9 @@ export function ApiInterfaceMatchModal({
     ? describeMatchScope(draft, draft.scenarios).validScenarios.map(scenario => scenario.scenarioId)
     : [])
 
-  return <Modal open={active} centered width={1120} title="接口匹配" onCancel={locked ? undefined : onClose}
+  return <Modal open={active} centered width={1080} title="接口匹配" onCancel={locked ? undefined : onClose}
     closable={!locked} keyboard={!locked} mask={{ closable: false }}
-    classNames={{
-      container: 'flex max-h-[calc(100dvh-32px)] min-h-0 flex-col p-4',
-      body: 'min-h-0 overflow-auto',
-    }}
+    classNames={layout}
     footer={<div className="grid min-w-0 gap-2">
       {draft?.scenarios.length ? <ApiMatchScope draft={draft} eligible={eligible}
         disabled={!canConfirm || locked || busy || refreshRequired || !match.ready || Boolean(match.pending) || match.generationDisabled}

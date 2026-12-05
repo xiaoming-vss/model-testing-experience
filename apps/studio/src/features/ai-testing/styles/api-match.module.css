@@ -3,22 +3,16 @@
   color: var(--app-surface-text-muted);
 }
 
-.table thead th:not(:first-child) {
-  width: 16%;
-  white-space: nowrap;
-}
-
-.table thead th:last-child {
-  width: 12%;
-}
-
 .table tbody > tr:not(.detail) {
   border-bottom: 1px solid var(--app-list-row-border);
 }
 
-.expanded,
-.detail {
+.expanded {
   background: var(--app-surface-hover);
+}
+
+.detail:not([hidden]) {
+  border-bottom: 1px solid var(--app-list-row-border);
 }
 
 .table .toggle {

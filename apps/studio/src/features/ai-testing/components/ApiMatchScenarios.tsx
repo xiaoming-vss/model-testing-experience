@@ -27,6 +27,7 @@ export function ApiMatchScenarios({ draft, eligible, editable, savingDraft, proj
   openPicker: (picker: MatchInterfacePicker) => void
 }) {
   const [filter, setFilter] = useState<Filter>('all')
+  const [expanded, setExpanded] = useState<string | null>(null)
   const id = useId()
   const catalog = new Map(draft.catalog.map(item => [interfaceKey(item.interfaceId, item.recordVersion), item]))
   const evidence = new Map(draft.evidence.map(item => [item.evidenceId, item]))
@@ -42,45 +43,35 @@ export function ApiMatchScenarios({ draft, eligible, editable, savingDraft, proj
     const status: keyof typeof coverage = eligible.has(scenario.scenarioId) ? 'ready' : missing ? 'missing' : 'review'
     return { scenario, index, required: required.length, selected: selected.length, filled, status }
   })
-  const filtered = (value: Filter) => rows.filter(row => value === 'all' || row.status === value)
-  const preferred = (items: typeof rows): string | null => {
-    const withActions = items.filter(row => row.scenario.actions.length)
-    const row = withActions.find(row => row.status === 'missing')
-      ?? withActions.find(row => row.status === 'review') ?? withActions[0]
-    return row?.scenario.scenarioId ?? null
+  const visible = rows.filter(row => filter === 'all' || row.status === filter)
+  if (expanded !== null && !visible.some(row => row.scenario.scenarioId === expanded)) {
+    setExpanded(null)
   }
-  const [expanded, setExpanded] = useState(() => preferred(rows))
-  const visible = filtered(filter)
-  const openId = expanded === null || visible.some(row => row.scenario.scenarioId === expanded)
-    ? expanded : preferred(visible)
 
   return <section data-match-scenario-list className="tp-list-panel min-w-0 rounded-lg border border-app-surface-border" aria-labelledby={`${id}-title`}>
     <div className={`${matchToolbarClass} px-4 pt-4`}>
       <h3 id={`${id}-title`} className={matchHeadingClass}>场景覆盖清单</h3>
       <div className="flex flex-wrap gap-1.5" role="group" aria-label="按覆盖状态筛选">
         {filters.map(value => <Button key={value} size="small" autoInsertSpace={false} type={filter === value ? 'primary' : 'default'}
-          aria-pressed={filter === value} onClick={() => {
-            if (filter === value) return
-            const next = filtered(value)
-            setFilter(value)
-            setExpanded(next.some(row => row.scenario.scenarioId === openId) ? openId : preferred(next))
-          }}>
+          aria-pressed={filter === value} onClick={() => setFilter(value)}>
           {value === 'all' ? '全部' : coverage[value].label}
         </Button>)}
       </div>
     </div>
     <div className="tp-list-body">
       <div className="tp-list-scroll">
-        <table className={`${styles.table} w-full border-collapse text-left [overflow-wrap:anywhere] [&_:is(th,td)]:p-2 max-narrow-sm:[&_:is(th,td)]:px-1`}
+        <table className={`${styles.table} w-full table-fixed border-collapse text-left [overflow-wrap:anywhere] [&_:is(th,td)]:px-2 [&_:is(th,td)]:py-1.5 max-narrow-sm:[&_:is(th,td)]:px-1`}
           aria-labelledby={`${id}-title`}>
           <thead><tr>
-            <th scope="col">业务场景</th><th scope="col">必需动作</th><th scope="col">覆盖状态</th>
-            <th scope="col" className="text-right"><span className="tp-actions-col-title inline-block w-9 text-center">操作</span></th>
+            <th scope="col">业务场景</th>
+            <th scope="col" className="w-[16%] whitespace-nowrap max-narrow-sm:w-14">必需动作</th>
+            <th scope="col" className="w-[16%] whitespace-nowrap max-narrow-sm:w-14">覆盖状态</th>
+            <th scope="col" className="w-[12%] text-right max-narrow-sm:w-10"><span className="tp-actions-col-title inline-block w-9 text-center">操作</span></th>
           </tr></thead>
           <tbody>
             {visible.length ? visible.map(({ scenario, index, required, selected, filled, status }) => {
               const { scenarioId } = scenario
-              const open = openId === scenarioId
+              const open = expanded === scenarioId
               const reviewed = Boolean(reviewToken && draft.repositoryReviews[scenarioId] === reviewToken)
               const panel = `${id}-${index}`
               const sourceIds = new Set(scenario.actions.flatMap(action => action.sourceBlockIds))
@@ -98,27 +89,29 @@ export function ApiMatchScenarios({ draft, eligible, editable, savingDraft, proj
                 </tr>
                 <tr hidden={!open} className={styles.detail}>
                   <td colSpan={4} id={panel}>
-                    {open ? <section className="grid gap-2 py-3" aria-label={`${scenario.title}详情`}>
-                      <details>
-                        <summary className="cursor-pointer">需求材料依据</summary>
-                        {material.length ? material.map(item => <figure key={item.evidenceId} className="mx-0 my-2">
-                          <blockquote className="m-0">{item.quote}</blockquote>
-                          <figcaption className="text-app-surface-text-muted">{item.locator || item.sourceBlockId}</figcaption>
-                        </figure>) : <p className="my-2">服务端未返回此场景的材料引文。</p>}
-                        {sourceIds.size ? <p className="my-2 text-app-surface-text-muted">材料块 · {[...sourceIds].join('、')}</p> : null}
-                      </details>
-                      {scenario.dependencies.length ? <details>
-                        <summary className="cursor-pointer">跨请求依赖（{scenario.dependencies.length}）</summary>
-                        <ul className={matchListClass}>{scenario.dependencies.map((edge, index) => <li key={index}>
-                          {labels.get(edge.fromActionId)} → {labels.get(edge.toActionId)} · {dependencyLabels[edge.kind]}
-                          {edge.binding?.valueName ? `（${edge.binding.valueName}）` : ''}
-                        </li>)}</ul>
-                      </details> : null}
-                      <MatchGaps gaps={[...scenario.unresolved, ...draft.coverageGaps.filter(gap => gap.scenarioId === scenarioId)]} />
+                    {open ? <section className="grid gap-2 border-l border-app-accent-border py-1 pl-3 max-narrow-sm:pl-2" aria-label={`${scenario.title}详情`}>
+                      <div className="flex flex-wrap gap-x-4 gap-y-1">
+                        <details className="max-w-full">
+                          <summary className="cursor-pointer">需求材料依据</summary>
+                          {material.length ? material.map(item => <figure key={item.evidenceId} className="mx-0 my-2">
+                            <blockquote className="m-0">{item.quote}</blockquote>
+                            <figcaption className="text-app-surface-text-muted">{item.locator || item.sourceBlockId}</figcaption>
+                          </figure>) : <p className="my-2">服务端未返回此场景的材料引文。</p>}
+                          {sourceIds.size ? <p className="my-2 text-app-surface-text-muted">材料块 · {[...sourceIds].join('、')}</p> : null}
+                        </details>
+                        {scenario.dependencies.length ? <details>
+                          <summary className="cursor-pointer">跨请求依赖（{scenario.dependencies.length}）</summary>
+                          <ul className={matchListClass}>{scenario.dependencies.map((edge, index) => <li key={index}>
+                            {labels.get(edge.fromActionId)} → {labels.get(edge.toActionId)} · {dependencyLabels[edge.kind]}
+                            {edge.binding?.valueName ? `（${edge.binding.valueName}）` : ''}
+                          </li>)}</ul>
+                        </details> : null}
+                        <MatchGaps gaps={[...scenario.unresolved, ...draft.coverageGaps.filter(gap => gap.scenarioId === scenarioId)]} />
+                      </div>
                       {[...scenario.actions].sort((a, b) => a.order - b.order).map(action => {
                         const match = matches.get(action.actionId)
                         const stale = invalidated.get(action.actionId)
-                        return match ? <ApiMatchAction key={action.actionId} action={action} match={match} catalog={catalog}
+                        return match ? <ApiMatchAction key={action.actionId} action={action} match={match} catalog={catalog} candidateGroup={panel}
                           projectId={projectId} evidence={evidence} selected={draft.selections[action.actionId]}
                           editable={editable} savingDraft={savingDraft} openPicker={openPicker}
                           stale={stale ? `${matchErrorLabel(stale.reason) ?? '接口选择需复核'}${stale.actualVersion ? ` v${stale.expectedVersion} → v${stale.actualVersion}` : ''}` : undefined}

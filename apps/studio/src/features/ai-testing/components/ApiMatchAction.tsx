@@ -7,7 +7,7 @@ import type {
 import type { MatchInterfacePicker } from './ApiMatchInterfacePicker'
 import { MatchGaps } from './ApiMatchGaps'
 import { actionLabel, interfaceKey } from '../utils/apiMatchPresentation'
-import { matchActionsClass, matchListClass, matchPlainListClass } from './apiMatchLayout'
+import { matchActionsClass, matchListClass } from './apiMatchLayout'
 
 const statuses = {
   clear: '明确匹配', needs_choice: '待选择', unmatched: '查无匹配', search_incomplete: '检索不完整',
@@ -25,7 +25,7 @@ function AssessmentItem({ assessment, entry, evidence, chosen, editable, savingD
   onPick: () => void
   onPreview: () => void
 }) {
-  return <li className="grid min-w-0 gap-2 border-t border-[var(--app-surface-divider)] py-2 [overflow-wrap:anywhere]">
+  return <li className="grid min-w-0 gap-2 rounded-md border border-app-surface-border bg-app-surface p-2 [overflow-wrap:anywhere]">
     <div>
       <strong>{entry.name}</strong> <Tag>{fits[assessment.fit]}</Tag>
       <div><code>{entry.method} {entry.fullPath}</code></div>
@@ -58,7 +58,7 @@ function AssessmentItem({ assessment, entry, evidence, chosen, editable, savingD
   </li>
 }
 
-export function ApiMatchAction({ action, match, selected, catalog, evidence, editable, savingDraft, stale, projectId, choose, openPicker }: {
+export function ApiMatchAction({ action, match, selected, catalog, evidence, editable, savingDraft, stale, projectId, candidateGroup, choose, openPicker }: {
   action: MatchAction
   match: MatchActionResult
   selected?: MatchSelection | null
@@ -68,6 +68,7 @@ export function ApiMatchAction({ action, match, selected, catalog, evidence, edi
   savingDraft: boolean
   stale?: string
   projectId: string
+  candidateGroup: string
   choose: (selection: MatchSelection | null) => void
   openPicker: (picker: MatchInterfacePicker) => void
 }) {
@@ -83,48 +84,57 @@ export function ApiMatchAction({ action, match, selected, catalog, evidence, edi
   const path = entry?.fullPath ?? live?.fullPath ?? live?.path
   const candidates = match.assessments.length
   const picker = { action, match, selected }
-  return <section className="grid min-w-0 gap-2 border-t border-[var(--app-surface-divider)] py-3 [overflow-wrap:anywhere]" aria-label={actionLabel(action)}>
-    <div className={`${matchActionsClass} items-center`}>
-      <strong>{actionLabel(action)}</strong>
-      <span className="tp-tone-tag tone-slate">{action.required ? '必需' : '可选'}</span>
-      {match.matchStatus === 'search_incomplete' || !selected
-        ? <Tag>{match.matchStatus === 'search_incomplete' ? '检索不完整' : candidates ? '已有候选待选' : statuses[match.matchStatus]}</Tag>
-        : null}
-      {selected ? <Tag>{stale ? '选择已失效' : origins[selected.origin]}</Tag> : null}
-    </div>
-    {action.stateTransition ? <div>状态变化 · {action.stateTransition.from || '未指定'} → {action.stateTransition.to || '未指定'}</div> : null}
-    {action.preconditions.map(rule => <div key={rule.constraintId}>前置 · {rule.text}{rule.basisStatus === 'needs_confirmation' ? '（待确认）' : ''}</div>)}
-    <MatchGaps gaps={match.unresolved} />
-    {selected ? <div>
-      <strong>已选 {definition?.name || selected.interfaceId}</strong>
-      <div className="text-app-surface-text-muted">
-        {definition ? <><code>{definition.method} {path}</code> · {definition.softwareRepositoryName || '仓库名称未返回'} · </> : null}
-        记录 v{selected.recordVersion}
+  return <section className="grid min-w-0 gap-1 border-t border-[var(--app-surface-divider)] py-2 [overflow-wrap:anywhere]" aria-label={actionLabel(action)}>
+    <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
+      <div className="min-w-0 basis-64 grow">
+        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+          <strong>{actionLabel(action)}</strong>
+          <span className="tp-tone-tag tone-slate">{action.required ? '必需' : '可选'}</span>
+          {match.matchStatus === 'search_incomplete' || (!selected && !candidates)
+            ? <span className="tp-tone-tag tone-slate">{statuses[match.matchStatus]}</span>
+            : null}
+          {selected ? <span className={`tp-tone-tag tone-${stale ? 'amber' : 'slate'}`}>{stale ? '选择已失效' : origins[selected.origin]}</span> : null}
+        </div>
+        {selected ? <div className="mt-1 text-app-surface-text-muted">
+          <strong>已选 {definition?.name || selected.interfaceId}</strong>
+          {definition ? <> · <code>{definition.method} {path}</code> · {definition.softwareRepositoryName || '仓库名称未返回'}</> : null}
+          {' · '}记录 v{selected.recordVersion}
+          {!entry || stale ? <Button size="small" type="link" onClick={() => openPicker({ ...picker, previewId: selected.interfaceId })}>查看当前定义</Button> : null}
+        </div> : null}
+        {stale ? <div>{stale}</div> : null}
       </div>
-      {!entry || stale ? <Button size="small" type="link" onClick={() => openPicker({ ...picker, previewId: selected.interfaceId })}>查看当前定义</Button> : null}
-    </div> : null}
-    {stale ? <div>{stale}</div> : null}
-    {candidates ? <details open={!selected || Boolean(stale)}>
-      <summary className="cursor-pointer">接口候选（{candidates}）</summary>
-      <ul className={matchPlainListClass}>
-        {match.assessments.map(assessment => {
-          const { interfaceId, recordVersion } = assessment.candidateRef
-          const key = interfaceKey(interfaceId, recordVersion)
-          const item = catalog.get(key)
-          return item ? <AssessmentItem key={key} assessment={assessment} entry={item} evidence={evidence}
-            chosen={selected?.interfaceId === interfaceId && selected.recordVersion === recordVersion}
-            editable={editable} savingDraft={savingDraft}
-            onPreview={() => openPicker({ ...picker, previewId: interfaceId, previewVersion: recordVersion })}
-            onPick={() => choose({ interfaceId, recordVersion, definitionDigest: item.definitionDigest, origin: 'candidate' })} /> : null
-        })}
-      </ul>
-    </details> : !selected ? <div className="text-app-surface-text-muted">
-      {match.matchStatus === 'search_incomplete' ? '检索不完整，未返回候选接口。'
-        : match.matchStatus === 'unmatched' ? '本轮检索未找到匹配接口。' : '服务端未返回候选接口。'}
-    </div> : null}
-    {editable || savingDraft ? <div className={matchActionsClass}>
-      <Button size="small" disabled={!editable} onClick={() => openPicker(picker)}>{selected ? '从接口库更换' : '从接口库补选'}</Button>
-      {selected ? <Button size="small" disabled={!editable} onClick={() => choose(null)}>取消选择</Button> : null}
-    </div> : null}
+      {editable || savingDraft ? <div className={matchActionsClass}>
+        <Button size="small" disabled={!editable} onClick={() => openPicker(picker)}>{selected ? '从接口库更换' : '从接口库补选'}</Button>
+        {selected ? <Button size="small" disabled={!editable} onClick={() => choose(null)}>取消选择</Button> : null}
+      </div> : null}
+    </div>
+    <div className="flex flex-wrap gap-x-4 gap-y-1 [&>details[open]]:basis-full">
+      {candidates ? <details name={candidateGroup}>
+        <summary className="cursor-pointer">接口候选（{candidates}）</summary>
+        <ul className="my-2 grid list-none gap-2 rounded-md bg-app-surface-hover p-2">
+          {match.assessments.map(assessment => {
+            const { interfaceId, recordVersion } = assessment.candidateRef
+            const key = interfaceKey(interfaceId, recordVersion)
+            const item = catalog.get(key)
+            return item ? <AssessmentItem key={key} assessment={assessment} entry={item} evidence={evidence}
+              chosen={selected?.interfaceId === interfaceId && selected.recordVersion === recordVersion}
+              editable={editable} savingDraft={savingDraft}
+              onPreview={() => openPicker({ ...picker, previewId: interfaceId, previewVersion: recordVersion })}
+              onPick={() => choose({ interfaceId, recordVersion, definitionDigest: item.definitionDigest, origin: 'candidate' })} /> : null
+          })}
+        </ul>
+      </details> : !selected ? <div className="text-app-surface-text-muted">
+        {match.matchStatus === 'search_incomplete' ? '检索不完整，未返回候选接口。'
+          : match.matchStatus === 'unmatched' ? '本轮检索未找到匹配接口。' : '服务端未返回候选接口。'}
+      </div> : null}
+      {action.stateTransition || action.preconditions.length ? <details>
+        <summary className="cursor-pointer">动作条件</summary>
+        <ul className={matchListClass}>
+          {action.stateTransition ? <li>状态变化 · {action.stateTransition.from || '未指定'} → {action.stateTransition.to || '未指定'}</li> : null}
+          {action.preconditions.map(rule => <li key={rule.constraintId}>前置 · {rule.text}{rule.basisStatus === 'needs_confirmation' ? '（待确认）' : ''}</li>)}
+        </ul>
+      </details> : null}
+      <MatchGaps gaps={match.unresolved} />
+    </div>
   </section>
 }
