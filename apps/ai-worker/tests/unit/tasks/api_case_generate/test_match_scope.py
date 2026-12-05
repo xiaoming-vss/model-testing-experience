@@ -3,6 +3,7 @@ import copy
 import json
 import unittest
 
+from testing_agent_ai_worker.models.task import Task
 from testing_agent_ai_worker.tasks.api_interface_match.executor import match_interfaces
 
 from .test_match_integration import (
@@ -19,14 +20,19 @@ def frozen_match():
     return load_capture("match")["snapshot"]["run"]["apiMatchInput"]
 
 
-def match(model, frozen):
+def match(model, frozen, report=lambda _: None):
     return asyncio.run(
         match_interfaces(
             frozen=frozen,
             skill=SKILL.read_bytes(),
             agent=model,
-            session_key="fixture",
-            report=lambda _: None,
+            task=Task(
+                task_id="fixture-task",
+                attempt_id="fixture-attempt",
+                task_type="api_interface_match",
+                payload={},
+            ),
+            report=report,
         )
     )
 
@@ -43,6 +49,120 @@ def respond(material, transform=lambda value: value):
 
 
 class MatchScopeTests(unittest.TestCase):
+    def test_match_logs_each_batch_and_repair_without_payloads(self):
+        frozen = frozen_match()
+        frozen["materialBlocks"][0]["text"] += " material-marker"
+        frozen["catalog"][0]["requestSummary"]["fields"] = ["body-marker"]
+        material = material_output()
+        actions = material["scenarios"][0]["actions"]
+        actions.extend(
+            {**actions[0], "actionId": f"action-{order}", "order": order}
+            for order in range(5, 1, -1)
+        )
+        actions[0]["object"] = "model-output-marker"
+        attempts = 0
+
+        def repair_once(output):
+            nonlocal attempts
+            attempts += 1
+            return "repair-output-marker" if attempts == 1 else output
+
+        progress = []
+        model = respond(material, repair_once)
+        with self.assertLogs("testing_agent_ai_worker", "INFO") as logs:
+            result = match(model, frozen, progress.append)
+        self.assertEqual(
+            progress,
+            [
+                {"status": "material_analysis"},
+                {"status": "candidate_analysis", "batchIndex": 1},
+                {"stage": "match", "repairAttempt": 1, "maxRepairs": 2, "status": "repairing"},
+                {"status": "candidate_analysis", "batchIndex": 2},
+            ],
+        )
+        self.assertEqual(
+            [row["actionId"] for row in result["actionMatches"]],
+            ["create", "action-2", "action-3", "action-4", "action-5"],
+        )
+        self.assertEqual(
+            [key for key, _ in model.prompts],
+            [f"fixture-attempt:match:{suffix}" for suffix in ("material", "1", "1", "2")],
+        )
+        expected = [
+            ("INFO", "material_analysis", "started", 1, 1, 1, 0, 0),
+            ("INFO", "material_analysis", "completed", 1, 1, 1, 0, 0),
+            ("INFO", "candidate_analysis", "started", 1, 2, 4, 4, 0),
+            ("WARNING", "candidate_analysis", "repairing", 1, 2, 4, 4, 1),
+            ("INFO", "candidate_analysis", "completed", 1, 2, 4, 4, 1),
+            ("INFO", "candidate_analysis", "started", 2, 2, 1, 1, 0),
+            ("INFO", "candidate_analysis", "completed", 2, 2, 1, 1, 0),
+        ]
+        self.assertEqual(len(logs.records), len(expected))
+        for record, (level, phase, status, batch, total, inputs, candidates, repair) in zip(
+            logs.records, expected, strict=True
+        ):
+            self.assertEqual(record.levelname, level)
+            self.assertRegex(
+                record.getMessage(),
+                r"^api_interface_match_call task_id=fixture-task attempt_id=fixture-attempt "
+                rf"phase={phase} status={status} batch_index={batch} batch_count={total} "
+                rf"input_count={inputs} candidate_count={candidates} repair_attempt={repair} "
+                r"elapsed_ms=\d+$",
+            )
+        for marker in (
+            "/orders",
+            "material-marker",
+            "body-marker",
+            "model-output-marker",
+            "repair-output-marker",
+        ):
+            self.assertNotIn(marker, "\n".join(logs.output))
+
+    def test_match_logs_failed_batch_without_exception_text(self):
+        material = material_output()
+        actions = material["scenarios"][0]["actions"]
+        actions.extend(
+            {**actions[0], "actionId": f"action-{order}", "order": order} for order in range(2, 10)
+        )
+        error = RuntimeError("provider credential marker")
+
+        def fail_second_batch(output):
+            if output["actionMatches"][0]["actionId"] == "action-5":
+                raise error
+            return output
+
+        progress = []
+        with self.assertLogs("testing_agent_ai_worker", "INFO") as logs:
+            with self.assertRaises(RuntimeError) as caught:
+                match(respond(material, fail_second_batch), frozen_match(), progress.append)
+        self.assertIs(caught.exception, error)
+        self.assertEqual(
+            progress,
+            [
+                {"status": "material_analysis"},
+                {"status": "candidate_analysis", "batchIndex": 1},
+                {"status": "candidate_analysis", "batchIndex": 2},
+            ],
+        )
+        self.assertIn(
+            "phase=candidate_analysis status=failed batch_index=2 batch_count=3", logs.output[-1]
+        )
+        self.assertNotIn("provider credential marker", "\n".join(logs.output))
+        self.assertIsNone(logs.records[-1].exc_info)
+
+    def test_no_candidates_only_logs_material_analysis(self):
+        frozen = frozen_match()
+        frozen["catalog"] = []
+        progress = []
+        model = respond(material_output())
+        with self.assertLogs("testing_agent_ai_worker", "INFO") as logs:
+            result = match(model, frozen, progress.append)
+        self.assertEqual(progress, [{"status": "material_analysis"}])
+        self.assertEqual(len(model.prompts), 1)
+        self.assertFalse(result["actionMatches"][0]["assessments"])
+        self.assertEqual(len(logs.output), 2)
+        self.assertTrue(all("phase=material_analysis" in line for line in logs.output))
+
     def test_implicit_gap_inherits_action_scope_in_worker_result(self):
         material = material_output()
         scenario = material["scenarios"][0]

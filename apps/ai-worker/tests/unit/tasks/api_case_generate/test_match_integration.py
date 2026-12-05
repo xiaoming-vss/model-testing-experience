@@ -308,7 +308,28 @@ class CapturedMatchContractTests(unittest.TestCase):
                     self.assertNotIn("capabilities", body)
 
     def test_match_returns_skill_digest_and_verified_evidence(self):
-        task, model, client = run_captured_stage(load_capture("match"), "match")
+        with self.assertLogs("testing_agent_ai_worker", "INFO") as logs:
+            task, model, client = run_captured_stage(load_capture("match"), "match")
+        candidate_calls = [
+            record.getMessage()
+            for record in logs.records
+            if record.getMessage().startswith("api_interface_match_call ")
+            and "phase=candidate_analysis" in record.getMessage()
+        ]
+        self.assertEqual(len(candidate_calls), 2)
+        for status, message in zip(("started", "completed"), candidate_calls, strict=True):
+            self.assertIn(
+                f"task_id={task.task_id} attempt_id={task.attempt_id} phase=candidate_analysis "
+                f"status={status} batch_index=1 batch_count=1",
+                message,
+            )
+        self.assertEqual(
+            [
+                json.loads(call.kwargs["json_body"]["resultSummaryJson"])["apiMatchProgress"]
+                for call in client.patch.call_args_list
+            ],
+            [{"status": "material_analysis"}, {"status": "candidate_analysis", "batchIndex": 1}],
+        )
         request = client.post.call_args.kwargs["json_body"]
         self.assertEqual(request["attemptId"], task.attempt_id)
         output = json.loads(request["configJson"])["apiInterfaceMatch"]

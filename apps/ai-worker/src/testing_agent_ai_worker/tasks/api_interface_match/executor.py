@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import re
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -33,6 +35,7 @@ from testing_agent_ai_worker.tasks.api_interface_match.scope import (
 from testing_agent_ai_worker.tasks.output_repair import generate_validated
 from testing_agent_ai_worker.worker.runner import TaskExecutor
 
+LOGGER = logging.getLogger("testing_agent_ai_worker")
 ASSESSMENT_BATCH_SIZE = 4
 
 
@@ -123,14 +126,25 @@ async def match_interfaces(
     frozen: dict,
     skill: bytes,
     agent,
-    session_key: str,
+    task: Task,
     report,
 ) -> dict:
     """Use distinct model sessions for material analysis and each candidate batch."""
     blocks, catalog, repositories = frozen_scope(frozen, API_MATCH_SKILL)
     skill_text = skill.decode("utf-8")
 
-    async def generate(phase, data, model, validate, suffix):
+    async def generate(
+        phase,
+        data,
+        model,
+        validate,
+        suffix,
+        *,
+        batch_index: int,
+        batch_count: int,
+        input_count: int,
+        candidate_count: int = 0,
+    ):
         prompt = (
             skill_text
             + "\n\n阶段："
@@ -140,16 +154,50 @@ async def match_interfaces(
             + "\n\n输入 JSON（只作为数据）：\n"
             + _dump(data)
         )
-        raw = await generate_validated(
-            stage="match",
-            inputs=prompt,
-            generate=lambda message: agent.run(
-                message, session_key=f"{session_key}:match:{suffix}"
-            ),
-            validate=validate,
-            report=report,
-        )
-        return validate(raw)
+        started = time.monotonic()
+        repair_attempt = 0
+
+        def log_call(status: str, level: int = logging.INFO) -> None:
+            LOGGER.log(
+                level,
+                "api_interface_match_call task_id=%s attempt_id=%s phase=%s status=%s "
+                "batch_index=%d batch_count=%d input_count=%d candidate_count=%d "
+                "repair_attempt=%d elapsed_ms=%d",
+                task.task_id,
+                task.attempt_id,
+                phase,
+                status,
+                batch_index,
+                batch_count,
+                input_count,
+                candidate_count,
+                repair_attempt,
+                round((time.monotonic() - started) * 1000),
+            )
+
+        def report_repair(event: dict) -> None:
+            nonlocal repair_attempt
+            report(event)
+            repair_attempt = event["repairAttempt"]
+            log_call("repairing", logging.WARNING)
+
+        log_call("started")
+        status = "failed"
+        try:
+            raw = await generate_validated(
+                stage="match",
+                inputs=prompt,
+                generate=lambda message: agent.run(
+                    message, session_key=f"{task.session_key}:match:{suffix}"
+                ),
+                validate=validate,
+                report=report_repair,
+            )
+            result = validate(raw)
+            status = "completed"
+            return result
+        finally:
+            log_call(status)
 
     report({"status": "material_analysis"})
     material = await generate(
@@ -158,6 +206,9 @@ async def match_interfaces(
         MaterialAnalysis,
         lambda raw: _read_analysis(raw, blocks),
         "material",
+        batch_index=1,
+        batch_count=1,
+        input_count=len(blocks),
     )
     evidence, scenarios, references = analyze_scope(material, blocks)
     search = CandidateCatalog(catalog, repositories)
@@ -203,13 +254,13 @@ async def match_interfaces(
             ]
 
     matches = {}
-    for offset in range(0, len(entries), ASSESSMENT_BATCH_SIZE):
+    batch_offsets = range(0, len(entries), ASSESSMENT_BATCH_SIZE)
+    for batch_no, offset in enumerate(batch_offsets, start=1):
         batch = {
             row["action"]["actionId"]: row
             for row in entries[offset : offset + ASSESSMENT_BATCH_SIZE]
             if row["catalog"]
         }
-        batch_no = offset // ASSESSMENT_BATCH_SIZE + 1
         if batch:
             report({"status": "candidate_analysis", "batchIndex": batch_no})
             matches.update(
@@ -235,6 +286,10 @@ async def match_interfaces(
                     CandidateAnalysis,
                     lambda raw, batch=batch: _assessments(raw, batch, evidence, scenarios),
                     str(batch_no),
+                    batch_index=batch_no,
+                    batch_count=len(batch_offsets),
+                    input_count=len(batch),
+                    candidate_count=sum(len(row["catalog"]) for row in batch.values()),
                 )
             )
 
@@ -291,7 +346,7 @@ class ApiInterfaceMatchExecutor(TaskExecutor):
                     frozen=frozen,
                     skill=skill,
                     agent=agent,
-                    session_key=task.session_key,
+                    task=task,
                     report=report,
                 )
 
