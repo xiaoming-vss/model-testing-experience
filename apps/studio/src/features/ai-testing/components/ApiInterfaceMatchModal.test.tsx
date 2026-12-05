@@ -40,6 +40,30 @@ const coverageTable = () => within(screen.getByRole('table', { name: '场景覆�
 const coverageFilter = (name: string) => within(screen.getByRole('group', { name: '按覆盖状态筛选' }))
   .getByRole('button', { name })
 const filterCoverage = (name: string) => userEvent.click(coverageFilter(name))
+function deferDraftReply(reply: () => Response) {
+  let release!: () => void
+  const saving = new Promise<void>(resolve => { release = resolve })
+  fetcher.mockImplementationOnce(async () => {
+    await saving
+    return reply()
+  })
+  return release
+}
+
+async function moveDraftFocus(user: ReturnType<typeof userEvent.setup>, destination: string) {
+  const repositoryButton = within(screen.getByRole('region', { name: '软件仓库检索范围' })).getByRole('button')
+  repositoryButton.focus()
+  if (destination === '仓库按钮') return repositoryButton
+  for (const name of ['全部', '待补齐', '待复核', '可生成']) {
+    await user.tab()
+    expect(coverageFilter(name)).toHaveFocus()
+  }
+  await user.tab()
+  const scenarioToggle = screen.getByRole('button', { name: '创建待支付订单 · 收起' })
+  expect(scenarioToggle).toHaveFocus()
+  return scenarioToggle
+}
+
 async function showCreate() {
   const title = await screen.findByRole('rowheader', { name: '创建待支付订单' })
   const toggle = within(title.closest('tr')!).getByRole('button')
@@ -134,7 +158,12 @@ it('显示证据，取消预选并从服务端恢复草稿，然后显式确认�
     scenarioIds: ['sc-create'], acknowledgeExcludedScenarioIds: ['sc-cancel'] })
 })
 
-it.each(['全部', '待补齐'])('在%s按动作补选接口并逐场景保存部分仓复核', async initialFilter => {
+it.each([
+  { initialFilter: '全部', destination: '原控件' },
+  { initialFilter: '待补齐', destination: '原控件' },
+  { initialFilter: '待补齐', destination: '仓库按钮' },
+  { initialFilter: '待补齐', destination: '场景收起' },
+])('在$initialFilter按动作补选接口并复核（等待补选回执时焦点移至$destination）', async ({ initialFilter, destination }) => {
   const partial = matchRun({
     coverageToken: 'partial-token', eligibleScenarioIds: [],
     actionMatches: matchRun().actionMatches.map(item => ({ ...item, matchStatus: 'search_incomplete', preselectedRef: null })),
@@ -168,7 +197,7 @@ it.each(['全部', '待补齐'])('在%s按动作补选接口并逐场景保存�
   await user.click(within(picker).getByRole('combobox', { name: '选择接口' }))
   await user.click(await screen.findByText('POST /orders/manual · 订单服务'))
   await within(picker).findByText('手工订单接口')
-  fetcher.mockImplementationOnce(async () => {
+  const releaseSupplement = deferDraftReply(() => {
     snapshot = { ...partial, draftRevision: 1, selections: {
       create: { interfaceId: 'if-manual', recordVersion: 4, definitionDigest: 'manual-digest-v4', origin: 'manual_supplement' },
     } }
@@ -176,9 +205,15 @@ it.each(['全部', '待补齐'])('在%s按动作补选接口并逐场景保存�
   })
   within(picker).getByRole('button', { name: '保存选择' }).focus()
   await user.keyboard('{Enter}')
+  let movedFocus: HTMLElement | undefined
+  if (destination !== '原控件') {
+    await waitFor(() => expect(supplement).toBeDisabled())
+    movedFocus = await moveDraftFocus(user, destination)
+  }
+  releaseSupplement()
   if (initialFilter === '待补齐') {
     await waitFor(() => expect(coverageTable().queryByRole('rowheader', { name: '创建待支付订单' })).not.toBeInTheDocument())
-    await waitFor(() => expect(coverageFilter(initialFilter)).toHaveFocus())
+    await waitFor(() => expect(destination === '仓库按钮' ? movedFocus : coverageFilter(initialFilter)).toHaveFocus())
   } else {
     await waitFor(() => expect(supplement).toHaveAccessibleName('从接口库更换'))
     await waitFor(() => expect(supplement).toHaveFocus())
@@ -214,34 +249,33 @@ it.each(['全部', '待补齐'])('在%s按动作补选接口并逐场景保存�
 })
 
 it.each([
-  { filter: '全部', moveFocus: false },
-  { filter: '待复核', moveFocus: false },
-  { filter: '待复核', moveFocus: true },
-])('复核回执保留当前焦点（$filter，用户移动焦点 $moveFocus）', async ({ filter, moveFocus }) => {
+  { filter: '全部', destination: '原控件' },
+  { filter: '全部', destination: '场景收起' },
+  { filter: '待复核', destination: '原控件' },
+  { filter: '待复核', destination: '仓库按钮' },
+  { filter: '待复核', destination: '场景收起' },
+])('复核回执恢复清单焦点（$filter，等待回执时焦点移至$destination）', async ({ filter, destination }) => {
   const run = matchRun({ scenarios: matchRun().scenarios.slice(0, 1), coverageToken: 'partial', eligibleScenarioIds: [] })
   snapshot = run
   mount()
   const review = await screen.findByRole('checkbox', { name: '已复核此场景的软件仓库覆盖范围' })
   await filterCoverage(filter)
-  let release!: () => void
-  const saving = new Promise<void>(resolve => { release = resolve })
-  fetcher.mockImplementationOnce(async () => {
-    await saving
+  const release = deferDraftReply(() => {
     snapshot = { ...run, draftRevision: 1, repositoryReviews: { 'sc-create': 'partial' }, eligibleScenarioIds: ['sc-create'] }
     return draftResponse(snapshot)
   })
+  const user = userEvent.setup()
   review.focus()
-  await userEvent.keyboard('[Space]')
+  await user.keyboard('[Space]')
   await waitFor(() => expect(review).toBeDisabled())
-  const outside = screen.getByRole('button', { name: '查看仓库状态（1）' })
-  if (moveFocus) outside.focus()
+  const focused = destination === '原控件' ? review : await moveDraftFocus(user, destination)
   release()
   if (filter === '待复核') {
     await waitFor(() => expect(coverageTable().getByText('没有符合该状态的场景。')).toBeVisible())
-    await waitFor(() => expect(moveFocus ? outside : coverageFilter(filter)).toHaveFocus())
+    await waitFor(() => expect(destination === '仓库按钮' ? focused : coverageFilter(filter)).toHaveFocus())
   } else {
     await waitFor(() => expect(review).toBeChecked())
-    expect(review).toHaveFocus()
+    expect(focused).toHaveFocus()
   }
 })
 
@@ -484,7 +518,8 @@ it('键盘空格和 Enter 切换场景，关闭补选后焦点返回动作按钮
   trigger.focus()
   await user.keyboard('{Enter}')
   const dialog = (await screen.findByText('为「取消订单」补选接口')).closest<HTMLElement>('[role=dialog]')!
-  await user.click(within(dialog).getByRole('button', { name: /返\s*回/ }))
+  within(dialog).getByRole('button', { name: /返\s*回/ }).focus()
+  await user.keyboard('{Enter}')
   await waitFor(() => expect(trigger).toHaveFocus())
 })
 

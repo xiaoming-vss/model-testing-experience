@@ -173,29 +173,32 @@ function useDraftFocus(update: (change: MatchDraftChange) => void, { active, bus
   revision?: number
   pickerOpen: boolean
 }) {
-  const origin = useRef<{ trigger: HTMLElement; list: HTMLElement }>(null)
+  const origin = useRef<{ target: HTMLElement | null; list: HTMLElement }>(null)
   useEffect(() => {
-    function clearTransferredFocus(event: FocusEvent) {
-      if (event.target !== document.body && event.target !== origin.current?.trigger) origin.current = null
+    function trackFocus(event: FocusEvent) {
+      const focus = origin.current
+      const target = event.target
+      if (!focus || target === document.body) return
+      focus.target = target instanceof HTMLElement && focus.list.contains(target) ? target : null
     }
-    document.addEventListener('focusin', clearTransferredFocus)
-    return () => document.removeEventListener('focusin', clearTransferredFocus)
+    document.addEventListener('focusin', trackFocus)
+    return () => document.removeEventListener('focusin', trackFocus)
   }, [])
   useLayoutEffect(() => {
     if (active && (busy || pickerOpen)) return
     const focus = origin.current
     origin.current = null
     // A disabled or removed control can leave focus on the body while the draft reloads.
-    if (!active || failed || !focus?.list.isConnected || document.activeElement !== document.body) return
-    if (focus.trigger.isConnected && !focus.trigger.matches(':disabled') && !focus.trigger.closest('[hidden]')) {
-      focus.trigger.focus()
+    if (!active || failed || !focus?.target || !focus.list.isConnected || document.activeElement !== document.body) return
+    if (focus.target.isConnected && !focus.target.matches(':disabled') && !focus.target.closest('[hidden]')) {
+      focus.target.focus()
     } else {
       focus.list.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.focus()
     }
   }, [active, busy, failed, pickerOpen, revision])
   return (change: MatchDraftChange, trigger = document.activeElement) => {
     const list = trigger?.closest<HTMLElement>('[data-match-scenario-list]')
-    origin.current = trigger instanceof HTMLElement && list ? { trigger, list } : null
+    origin.current = trigger instanceof HTMLElement && list ? { target: trigger, list } : null
     update(change)
   }
 }
