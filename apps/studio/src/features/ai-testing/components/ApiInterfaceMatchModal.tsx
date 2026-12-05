@@ -1,9 +1,9 @@
 import { Alert, Button, Modal, Skeleton } from 'antd'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { ApiError } from '@/shared/api/request'
 import { usePaneActive } from '@/shared/ui/paneActivity'
 import { useProjectAccess } from '@/domain/projects/hooks/useProjectAccess'
-import { matchErrorData, type ExtractionTarget, type MatchRun } from '../api/apiInterfaceMatch.api'
+import { matchErrorData, type ExtractionTarget, type MatchDraftChange, type MatchRun } from '../api/apiInterfaceMatch.api'
 import { describeMatchError, matchErrorLabel, useApiInterfaceMatch } from '../hooks/useApiInterfaceMatch'
 import { usePersonalLlmChoice } from '../hooks/usePersonalLlmChoice'
 import { describeMatchScope } from '../utils/apiMatchPresentation'
@@ -43,6 +43,8 @@ export function ApiInterfaceMatchModal({
   const errorRef = useRef<HTMLDivElement>(null)
   const running = run?.status === 'queued' || run?.status === 'running'
   const locked = choosing || mutation.isPending || match.pending?.state === 'sending'
+  const savingDraft = (match.pending?.state === 'sending' && match.pending.command.kind === 'update')
+    || (mutation.isPending && mutation.variables?.command.kind === 'update')
   const unavailable = read.error instanceof ApiError && read.error.status === 404
   const unauthorized = read.error instanceof ApiError && (read.error.status === 401 || read.error.status === 403)
   const reason = matchErrorData(error)?.reason
@@ -55,9 +57,16 @@ export function ApiInterfaceMatchModal({
   const refreshRequired = Boolean(run?.freshness !== 'current' || match.refreshRequired)
   const openExtraction = onOpenExtraction
   function closePicker() {
+    const trigger = pickerTrigger.current
     setPicker(undefined)
-    requestAnimationFrame(() => pickerTrigger.current?.focus())
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body) trigger?.focus()
+    })
   }
+  const updateDraft = useDraftFocus(match.update, {
+    active, busy: locked || read.isFetching, failed: Boolean(error),
+    revision: run?.candidateId ? run.draftRevision : undefined, pickerOpen: Boolean(picker),
+  })
   useEffect(() => { if (error) errorRef.current?.focus() }, [error])
   useEffect(() => {
     if (active && mutation.data) openExtraction?.(mutation.data)
@@ -130,8 +139,8 @@ export function ApiInterfaceMatchModal({
           description={item.previousActionId ? `原动作 ${item.previousActionId}` : undefined} />)}
       {match.refreshRequired && selectedRun?.freshness === 'current' && !error
         ? <Alert showIcon type="warning" title="匹配目录已改变，请刷新匹配后确认。" /> : null}
-      {draft ? (draft.scenarios.length ? <ApiMatchScenarios key={draft.candidateId} draft={draft} eligible={eligible} editable={editable} projectId={projectId}
-          update={match.update} openPicker={value => {
+      {draft ? (draft.scenarios.length ? <ApiMatchScenarios key={draft.candidateId} draft={draft} eligible={eligible}
+          editable={editable} savingDraft={savingDraft} projectId={projectId} update={updateDraft} openPicker={value => {
             pickerTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
             setPicker(value)
           }} /> : <Alert type="info" title={draft.coverageToken ? '检索范围不完整，暂未返回可供匹配的场景。' : '材料中没有可供匹配的场景。'} />)
@@ -150,10 +159,45 @@ export function ApiInterfaceMatchModal({
     {active ? llm.dialog : null}
     {active && picker ? <ApiMatchInterfacePicker projectId={projectId} requirementId={requirementId} picker={picker}
       onClose={closePicker} onSelect={(actionId, selection) => {
-        closePicker()
-        if (editable) match.update({ changes: [{ actionId, selection }], repositoryReviews: [] })
+        if (!editable) return closePicker()
+        setPicker(undefined)
+        updateDraft({ changes: [{ actionId, selection }], repositoryReviews: [] }, pickerTrigger.current)
       }} /> : null}
   </Modal>
+}
+
+function useDraftFocus(update: (change: MatchDraftChange) => void, { active, busy, failed, revision, pickerOpen }: {
+  active: boolean
+  busy: boolean
+  failed: boolean
+  revision?: number
+  pickerOpen: boolean
+}) {
+  const origin = useRef<{ trigger: HTMLElement; list: HTMLElement }>(null)
+  useEffect(() => {
+    function clearTransferredFocus(event: FocusEvent) {
+      if (event.target !== document.body && event.target !== origin.current?.trigger) origin.current = null
+    }
+    document.addEventListener('focusin', clearTransferredFocus)
+    return () => document.removeEventListener('focusin', clearTransferredFocus)
+  }, [])
+  useLayoutEffect(() => {
+    if (active && (busy || pickerOpen)) return
+    const focus = origin.current
+    origin.current = null
+    // A disabled or removed control can leave focus on the body while the draft reloads.
+    if (!active || failed || !focus?.list.isConnected || document.activeElement !== document.body) return
+    if (focus.trigger.isConnected && !focus.trigger.matches(':disabled') && !focus.trigger.closest('[hidden]')) {
+      focus.trigger.focus()
+    } else {
+      focus.list.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.focus()
+    }
+  }, [active, busy, failed, pickerOpen, revision])
+  return (change: MatchDraftChange, trigger = document.activeElement) => {
+    const list = trigger?.closest<HTMLElement>('[data-match-scenario-list]')
+    origin.current = trigger instanceof HTMLElement && list ? { trigger, list } : null
+    update(change)
+  }
 }
 
 function RepositoryCoverage({ repositories, needsReview }: { repositories: MatchRun['repositories']; needsReview: boolean }) {

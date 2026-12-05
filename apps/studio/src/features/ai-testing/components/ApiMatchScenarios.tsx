@@ -17,11 +17,12 @@ const coverage = {
 type Filter = 'all' | keyof typeof coverage
 const filters: Filter[] = ['all', 'missing', 'review', 'ready']
 
-export function ApiMatchScenarios({ draft, eligible, editable, projectId, update, openPicker }: {
+export function ApiMatchScenarios({ draft, eligible, editable, savingDraft, projectId, update, openPicker }: {
   draft: MatchCandidate
   eligible: ReadonlySet<string>
   projectId: string
   editable: boolean
+  savingDraft: boolean
   update: (change: MatchDraftChange) => void
   openPicker: (picker: MatchInterfacePicker) => void
 }) {
@@ -53,7 +54,7 @@ export function ApiMatchScenarios({ draft, eligible, editable, projectId, update
   const openId = expanded === null || visible.some(row => row.scenario.scenarioId === expanded)
     ? expanded : preferred(visible)
 
-  return <section className="tp-list-panel min-w-0 rounded-lg border border-app-surface-border" aria-labelledby={`${id}-title`}>
+  return <section data-match-scenario-list className="tp-list-panel min-w-0 rounded-lg border border-app-surface-border" aria-labelledby={`${id}-title`}>
     <div className={`${matchToolbarClass} px-4 pt-4`}>
       <h3 id={`${id}-title`} className={matchHeadingClass}>场景覆盖清单</h3>
       <div className="flex flex-wrap gap-1.5" role="group" aria-label="按覆盖状态筛选">
@@ -73,7 +74,8 @@ export function ApiMatchScenarios({ draft, eligible, editable, projectId, update
         <table className={`${styles.table} w-full border-collapse text-left [overflow-wrap:anywhere] [&_:is(th,td)]:p-2 max-narrow-sm:[&_:is(th,td)]:px-1`}
           aria-labelledby={`${id}-title`}>
           <thead><tr>
-            <th scope="col">业务场景</th><th scope="col">必需动作</th><th scope="col">覆盖状态</th><th scope="col">操作</th>
+            <th scope="col">业务场景</th><th scope="col">必需动作</th><th scope="col">覆盖状态</th>
+            <th scope="col" className="text-right"><span className="tp-actions-col-title inline-block w-9 text-center">操作</span></th>
           </tr></thead>
           <tbody>
             {visible.length ? visible.map(({ scenario, index, required, selected, filled, status }) => {
@@ -89,7 +91,7 @@ export function ApiMatchScenarios({ draft, eligible, editable, projectId, update
                   <th scope="row">{scenario.title}</th>
                   <td className="tabular-nums" aria-label={`已选 ${filled} 个必需动作，共 ${required} 个`}>{filled}/{required}</td>
                   <td><span className={`tp-tone-tag tone-${coverage[status].tone}`}>{coverage[status].label}</span></td>
-                  <td><Button size="small" type="link" className={styles.toggle} aria-label={`${scenario.title} · ${operation}`}
+                  <td className="text-right"><Button size="small" type="link" className={`${styles.toggle} w-9`} aria-label={`${scenario.title} · ${operation}`}
                     aria-expanded={open} aria-controls={panel} onClick={() => setExpanded(open ? null : scenarioId)}>
                     {operation}
                   </Button></td>
@@ -118,7 +120,7 @@ export function ApiMatchScenarios({ draft, eligible, editable, projectId, update
                         const stale = invalidated.get(action.actionId)
                         return match ? <ApiMatchAction key={action.actionId} action={action} match={match} catalog={catalog}
                           projectId={projectId} evidence={evidence} selected={draft.selections[action.actionId]}
-                          editable={editable} openPicker={openPicker}
+                          editable={editable} savingDraft={savingDraft} openPicker={openPicker}
                           stale={stale ? `${matchErrorLabel(stale.reason) ?? '接口选择需复核'}${stale.actualVersion ? ` v${stale.expectedVersion} → v${stale.actualVersion}` : ''}` : undefined}
                           choose={selection => update({ changes: [{ actionId: action.actionId, selection }], repositoryReviews: [] })} /> : null
                       })}

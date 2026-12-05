@@ -15,12 +15,13 @@ const statuses = {
 const fits = { direct: '直接引用', semantic: '语义匹配', possible: '可能匹配', conflict: '依据冲突' }
 const origins = { preselected: '预选', candidate: '候选选择', manual_supplement: '人工补选' }
 
-function AssessmentItem({ assessment, entry, evidence, chosen, editable, onPick, onPreview }: {
+function AssessmentItem({ assessment, entry, evidence, chosen, editable, savingDraft, onPick, onPreview }: {
   assessment: MatchAssessment
   entry: MatchCatalogEntry
   evidence: Map<string, MatchEvidence>
   chosen: boolean
   editable: boolean
+  savingDraft: boolean
   onPick: () => void
   onPreview: () => void
 }) {
@@ -50,20 +51,21 @@ function AssessmentItem({ assessment, entry, evidence, chosen, editable, onPick,
     </details>
     <div className={matchActionsClass}>
       <Button size="small" onClick={onPreview}>查看接口定义</Button>
-      {editable ? <Button size="small" disabled={chosen || !entry.generatable} onClick={onPick}>
+      {editable || savingDraft ? <Button size="small" disabled={!editable || chosen || !entry.generatable} onClick={onPick}>
         {chosen ? '已选' : entry.generatable ? '选用此接口' : '暂不支持生成'}
       </Button> : null}
     </div>
   </li>
 }
 
-export function ApiMatchAction({ action, match, selected, catalog, evidence, editable, stale, projectId, choose, openPicker }: {
+export function ApiMatchAction({ action, match, selected, catalog, evidence, editable, savingDraft, stale, projectId, choose, openPicker }: {
   action: MatchAction
   match: MatchActionResult
   selected?: MatchSelection | null
   catalog: Map<string, MatchCatalogEntry>
   evidence: Map<string, MatchEvidence>
   editable: boolean
+  savingDraft: boolean
   stale?: string
   projectId: string
   choose: (selection: MatchSelection | null) => void
@@ -111,7 +113,8 @@ export function ApiMatchAction({ action, match, selected, catalog, evidence, edi
           const item = catalog.get(key)
           return item ? <AssessmentItem key={key} assessment={assessment} entry={item} evidence={evidence}
             chosen={selected?.interfaceId === interfaceId && selected.recordVersion === recordVersion}
-            editable={editable} onPreview={() => openPicker({ ...picker, previewId: interfaceId, previewVersion: recordVersion })}
+            editable={editable} savingDraft={savingDraft}
+            onPreview={() => openPicker({ ...picker, previewId: interfaceId, previewVersion: recordVersion })}
             onPick={() => choose({ interfaceId, recordVersion, definitionDigest: item.definitionDigest, origin: 'candidate' })} /> : null
         })}
       </ul>
@@ -119,9 +122,9 @@ export function ApiMatchAction({ action, match, selected, catalog, evidence, edi
       {match.matchStatus === 'search_incomplete' ? '检索不完整，未返回候选接口。'
         : match.matchStatus === 'unmatched' ? '本轮检索未找到匹配接口。' : '服务端未返回候选接口。'}
     </div> : null}
-    {editable ? <div className={matchActionsClass}>
-      <Button size="small" onClick={() => openPicker(picker)}>{selected ? '从接口库更换' : '从接口库补选'}</Button>
-      {selected ? <Button size="small" onClick={() => choose(null)}>取消选择</Button> : null}
+    {editable || savingDraft ? <div className={matchActionsClass}>
+      <Button size="small" disabled={!editable} onClick={() => openPicker(picker)}>{selected ? '从接口库更换' : '从接口库补选'}</Button>
+      {selected ? <Button size="small" disabled={!editable} onClick={() => choose(null)}>取消选择</Button> : null}
     </div> : null}
   </section>
 }

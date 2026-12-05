@@ -37,8 +37,9 @@ const extractionReply = (attemptId: string, extra: Record<string, unknown> = {})
 }
 
 const coverageTable = () => within(screen.getByRole('table', { name: '场景覆盖清单' }))
-const filterCoverage = (name: string) => userEvent.click(within(screen.getByRole('group', { name: '按覆盖状态筛选' }))
-  .getByRole('button', { name }))
+const coverageFilter = (name: string) => within(screen.getByRole('group', { name: '按覆盖状态筛选' }))
+  .getByRole('button', { name })
+const filterCoverage = (name: string) => userEvent.click(coverageFilter(name))
 async function showCreate() {
   const title = await screen.findByRole('rowheader', { name: '创建待支付订单' })
   const toggle = within(title.closest('tr')!).getByRole('button')
@@ -133,7 +134,7 @@ it('显示证据，取消预选并从服务端恢复草稿，然后显式确认�
     scenarioIds: ['sc-create'], acknowledgeExcludedScenarioIds: ['sc-cancel'] })
 })
 
-it('按动作补选一个接口，使用当前定义摘要，并逐场景保存部分仓复核', async () => {
+it.each(['全部', '待补齐'])('在%s按动作补选接口并逐场景保存部分仓复核', async initialFilter => {
   const partial = matchRun({
     coverageToken: 'partial-token', eligibleScenarioIds: [],
     actionMatches: matchRun().actionMatches.map(item => ({ ...item, matchStatus: 'search_incomplete', preselectedRef: null })),
@@ -157,8 +158,11 @@ it('按动作补选一个接口，使用当前定义摘要，并逐场景保存�
   await user.click(screen.getByRole('button', { name: '查看仓库状态（2）' }))
   expect(screen.getByText('支付服务')).toBeVisible()
   expect(screen.getByText('查询失败')).toBeVisible()
+  await filterCoverage(initialFilter)
   expect(screen.getByRole('checkbox', { name: '已复核此场景的软件仓库覆盖范围' })).toBeDisabled()
-  await user.click(screen.getByRole('button', { name: '从接口库补选' }))
+  const supplement = screen.getByRole('button', { name: '从接口库补选' })
+  supplement.focus()
+  await user.keyboard('{Enter}')
   const picker = (await screen.findByText('为「创建订单」补选接口')).closest<HTMLElement>('[role=dialog]')!
   expect(within(picker).queryByText('全选筛选结果')).not.toBeInTheDocument()
   await user.click(within(picker).getByRole('combobox', { name: '选择接口' }))
@@ -170,9 +174,17 @@ it('按动作补选一个接口，使用当前定义摘要，并逐场景保存�
     } }
     return draftResponse(snapshot)
   })
-  await user.click(within(picker).getByRole('button', { name: '保存选择' }))
-  await screen.findByText('人工补选')
+  within(picker).getByRole('button', { name: '保存选择' }).focus()
+  await user.keyboard('{Enter}')
+  if (initialFilter === '待补齐') {
+    await waitFor(() => expect(coverageTable().queryByRole('rowheader', { name: '创建待支付订单' })).not.toBeInTheDocument())
+    await waitFor(() => expect(coverageFilter(initialFilter)).toHaveFocus())
+  } else {
+    await waitFor(() => expect(supplement).toHaveAccessibleName('从接口库更换'))
+    await waitFor(() => expect(supplement).toHaveFocus())
+  }
   await filterCoverage('待复核')
+  expect(screen.getByText('人工补选')).toBeVisible()
   expect(coverageTable().getByRole('rowheader', { name: '创建待支付订单' })).toBeVisible()
   expect(coverageTable().queryByRole('rowheader', { name: '取消待支付订单' })).not.toBeInTheDocument()
   expect(scopeButton()).toBeDisabled()
@@ -185,8 +197,10 @@ it('按动作补选一个接口，使用当前定义摘要，并逐场景保存�
     return draftResponse(snapshot)
   })
   const review = screen.getByRole('checkbox', { name: '已复核此场景的软件仓库覆盖范围' })
-  await user.click(review)
+  review.focus()
+  await user.keyboard('[Space]')
   await waitFor(() => expect(coverageTable().getByText('没有符合该状态的场景。')).toBeVisible())
+  await waitFor(() => expect(coverageFilter('待复核')).toHaveFocus())
   await filterCoverage('可生成')
   expect(screen.getByRole('checkbox', { name: '已复核此场景的软件仓库覆盖范围' })).toBeChecked()
   expect(body(3)).toMatchObject({ expectedDraftRevision: 1, changes: [],
@@ -197,6 +211,38 @@ it('按动作补选一个接口，使用当前定义摘要，并逐场景保存�
   await user.click(scopeButton())
   await waitFor(() => expect(props.onOpenExtraction).toHaveBeenCalledWith({ attemptId: 'extract-manual', confirmationId: 'confirmation-1' }))
   expect(body(5)).toMatchObject({ expectedDraftRevision: 2, scenarioIds: ['sc-create'], acknowledgeExcludedScenarioIds: ['sc-cancel'] })
+})
+
+it.each([
+  { filter: '全部', moveFocus: false },
+  { filter: '待复核', moveFocus: false },
+  { filter: '待复核', moveFocus: true },
+])('复核回执保留当前焦点（$filter，用户移动焦点 $moveFocus）', async ({ filter, moveFocus }) => {
+  const run = matchRun({ scenarios: matchRun().scenarios.slice(0, 1), coverageToken: 'partial', eligibleScenarioIds: [] })
+  snapshot = run
+  mount()
+  const review = await screen.findByRole('checkbox', { name: '已复核此场景的软件仓库覆盖范围' })
+  await filterCoverage(filter)
+  let release!: () => void
+  const saving = new Promise<void>(resolve => { release = resolve })
+  fetcher.mockImplementationOnce(async () => {
+    await saving
+    snapshot = { ...run, draftRevision: 1, repositoryReviews: { 'sc-create': 'partial' }, eligibleScenarioIds: ['sc-create'] }
+    return draftResponse(snapshot)
+  })
+  review.focus()
+  await userEvent.keyboard('[Space]')
+  await waitFor(() => expect(review).toBeDisabled())
+  const outside = screen.getByRole('button', { name: '查看仓库状态（1）' })
+  if (moveFocus) outside.focus()
+  release()
+  if (filter === '待复核') {
+    await waitFor(() => expect(coverageTable().getByText('没有符合该状态的场景。')).toBeVisible())
+    await waitFor(() => expect(moveFocus ? outside : coverageFilter(filter)).toHaveFocus())
+  } else {
+    await waitFor(() => expect(review).toBeChecked())
+    expect(review).toHaveFocus()
+  }
 })
 
 it('确认遇到过期直接引用先重新读草稿，再以同一 run 刷新来源并保留有效选择', async () => {
