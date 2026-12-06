@@ -1,11 +1,15 @@
 import { ApiError, request } from '@/shared/api/request'
 import { generationCandidatesApi } from './generationCandidates.api'
-import type { AdoptionCheck, CandidateAdoptBody, CandidateDetail, CandidateList, CandidateRunResult, CandidateSummary, CurrentStage } from './generationCandidates.contract'
+import type { AdoptionCheck, CandidateAdoptBody, CandidateDetail, CandidateList, CandidateRunResult, CandidateSummary, CurrentSourceSelection, CurrentStage } from './generationCandidates.contract'
 import { checked, isExtractionAttempt, record } from './apiInterfaceMatch.validation'
 import type { ExtractionAttempt } from './apiInterfaceMatch.api'
 
 export const INTERFACE_CONFIG_STAGE = 'interface_config'
 export const INTERFACE_CONFIG_LABEL = '接口配置'
+
+export function interfaceConfigCurrentSource(contentToken: string): CurrentSourceSelection {
+  return { chainKind: 'api', stage: INTERFACE_CONFIG_STAGE, sourceKind: 'current', expectedCurrentToken: contentToken }
+}
 
 export type InterfaceConfigItem = {
   interfaceId: string
@@ -132,7 +136,7 @@ export const interfaceConfigApi = {
   continueExtraction: (requirementId: string, body: { requestId: string; connectionId: string; observed: ConfigRetryObservation }) =>
     generationCandidatesApi.run(requirementId, 'api', 'interface_extract', {
       requestId: body.requestId, connectionId: body.connectionId,
-      requiredCurrentSource: { chainKind: 'api', stage: INTERFACE_CONFIG_STAGE, sourceKind: 'current', expectedCurrentToken: body.observed.contentToken },
+      requiredCurrentSource: interfaceConfigCurrentSource(body.observed.contentToken),
       continuationRetry: { expectedAttemptId: body.observed.attemptId },
     }),
   extraction: async (requirementId: string, target: ConfigExtractionTarget, signal: AbortSignal) => {

@@ -33,7 +33,7 @@ export function useApiMatchExtraction(requirementId: string, target: ExtractionT
     queryKey: ['apiMatchExtraction', requirementId, target.confirmationId, target.attemptId,
       target.confirmationId === null ? [target.configCandidateId, target.configSnapshotId, target.currentToken] : null],
     enabled: open && active,
-    retry: false,
+    retry: false, refetchOnWindowFocus: target.confirmationId === null,
     queryFn: async ({ signal }) => {
       if (target.confirmationId === null) return interfaceConfigApi.extraction(requirementId, target, signal)
       try {

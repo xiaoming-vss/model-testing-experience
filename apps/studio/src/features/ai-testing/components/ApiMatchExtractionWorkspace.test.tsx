@@ -56,7 +56,7 @@ function mountRecovery(actorId = 'actor') {
     candidateId: target.configCandidateId, contentToken: target.currentToken,
   }))
   const rendered = render(<QueryClientProvider client={client}><ConfigExtractionRecovery open actorId={actorId}
-    projectId="project" requirementId="req" onClose={() => undefined} fallback={<p>普通候选工作区</p>}
+    projectId="project" requirementId="req" onClose={() => undefined} fallback={() => <p>普通候选工作区</p>}
     inspectorContainer={side} inspectorActionContainer={dock}
     chooseConnection={async () => ({ connectionId: 'llm', instruction: '' })} onRetryConfig={onRetry} /></QueryClientProvider>)
   return { side, dock, onRetry, close: () => { rendered.unmount(); side.remove(); dock.remove() } }
@@ -70,7 +70,7 @@ it.each([true, false])('recovers A with writes disabled and attempt already pres
     const path = String(input)
     if (path === `${api}/interface_config/current`) return reply({ ...current, currentToken: current.contentToken,
       capabilities: { unifiedEnabled: false, matchEnabled: false } })
-    if (path === `${api}/interface_config/continuation`) return reply({ continuation: current === adoptedA ? latestA : adoptedB })
+    if (path === `${api}/interface_config/continuation?candidateId=config-b&contentToken=token-b`) return reply({ continuation: adoptedB })
     if (path === `${api}/interface_config/continuation?candidateId=config-a&contentToken=token-a`) return reply({ continuation: latestA })
     if (path === `${api}/interface_extract/candidate-run`) {
       commands.push(JSON.parse(String(init?.body)))
@@ -121,7 +121,7 @@ it('shows only the exact successful A2 artifact until the user switches to curre
     const path = String(input)
     if (path === `${api}/interface_config/current`) return reply({ ...adoptedB, currentToken: adoptedB.contentToken,
       capabilities: { unifiedEnabled: false, matchEnabled: false } })
-    if (path === `${api}/interface_config/continuation`) return reply({ continuation: adoptedB })
+    if (path === `${api}/interface_config/continuation?candidateId=config-b&contentToken=token-b`) return reply({ continuation: adoptedB })
     if (path === `${api}/interface_config/continuation?candidateId=config-a&contentToken=token-a`) return reply({ continuation: a2 })
     if (path === `${api}/interface_extract/attempts/extract-a2` || path === `${api}/interface_extract/attempts/extract-b`) {
       const source = path.endsWith('extract-a2') ? a2 : adoptedB

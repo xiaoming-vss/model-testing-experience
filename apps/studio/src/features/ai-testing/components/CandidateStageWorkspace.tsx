@@ -53,6 +53,7 @@ import caseArtifactStyles from '../styles/artifact-cases.module.css'
 import uiStageStyles from '../styles/ui-stage-visual.module.css'
 
 type SourceChoice = CandidateSourceSelection | CurrentSourceSelection
+export type CandidateRunSourceGuard = { source: CurrentSourceSelection; onStart: () => void; onError: (error: unknown) => never }
 const PAGE_SIZE = 20
 const CONTINUATION_STAGES = new Set(['requirement_review', 'requirement_analysis', 'case_names', 'interface_extract', 'api_design', 'ui_surface', 'ui_design', 'historical_requirement_relations'])
 
@@ -75,13 +76,13 @@ function canRenderVisual(kind: CandidateChainKind, content: string) {
 }
 
 /** A single stage workspace; it reads current content and candidates separately. */
-export function CandidateStageWorkspace({ requirementId, requirementName = requirementId, projectId, kind, stage, open, onClose, chooseConnection, chooseGitlab, gitlabDialog, uiSourceOptions, onOpenProfile, inspectorContainer, inspectorActionContainer, initialCandidateId }: {
+export function CandidateStageWorkspace({ requirementId, requirementName = requirementId, projectId, kind, stage, open, onClose, chooseConnection, chooseGitlab, gitlabDialog, uiSourceOptions, onOpenProfile, inspectorContainer, inspectorActionContainer, initialCandidateId, runSourceGuard }: {
   requirementId: string; requirementName?: string
   projectId: string
   kind: CandidateChainKind
   stage: GenerationChainStage
   open: boolean
-  initialCandidateId?: string
+  initialCandidateId?: string; runSourceGuard?: CandidateRunSourceGuard
   inspectorContainer?: HTMLElement | null
   inspectorActionContainer?: HTMLElement | null
   onClose: () => void
@@ -285,9 +286,9 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
       const input = { connectionId: model.connectionId, instruction: model.instruction, generationMode: runMode,
         ...(inputs ? { uiSurfaceBrowser: inputs.uiSurfaceBrowser, sourceRepositoryId: inputs.sourceRepositoryId, sourceProfileCandidateId: inputs.sourceProfileCandidateId, sourceCommitMode: inputs.sourceCommitMode } : {}),
         ...(gitlabConnectionId ? { gitlabConnectionId } : {}),
-        ...(runMode === 'trial' ? { sourceSelections: selectedSourceList } : {}) } as CandidateRunBody
+        ...(runMode === 'trial' ? { sourceSelections: selectedSourceList } : runSourceGuard ? { requiredCurrentSource: runSourceGuard.source } : {}) } as CandidateRunBody
       const requestId = inputs?.requestId ?? idFor('run', input)
-      const result = await generationCandidatesApi.run(requirementId, kind, stage.stage, { ...input, requestId })
+      const result = await generationCandidatesApi.run(requirementId, kind, stage.stage, { ...input, requestId }).catch(input.requiredCurrentSource ? runSourceGuard?.onError : undefined)
       if (inputs?.uiSurfaceBrowser && result?.attemptId) {
         pendingCandidateAttempt.current = result.attemptId
         setPage(1)
@@ -298,7 +299,7 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
   function run() {
     if (!trialAvailable) {
       if (kind === 'ui' && stage.stage === 'ui_surface') { setUiInputsOpen(true); return }
-      perform(() => executeRun())
+      runSourceGuard?.onStart(); perform(() => executeRun())
       return
     }
     setChoices({})

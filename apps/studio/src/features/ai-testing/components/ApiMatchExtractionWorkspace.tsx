@@ -1,17 +1,19 @@
 import { Alert, Button, Skeleton } from 'antd'
-import { useState, type ComponentProps, type ReactNode } from 'react'
+import { useEffect, useState, type ComponentProps, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { useQueryClient } from '@tanstack/react-query'
 import { ApiError } from '@/shared/api/request'
+import { usePaneActive } from '@/shared/ui/paneActivity'
 import { getErrorMessage } from '@/utils/format'
 import { useProjectAccess } from '@/domain/projects/hooks/useProjectAccess'
 import type { ExtractionTarget } from '../api/apiInterfaceMatch.api'
-import { configExtractionTarget, type ConfigContinuation, type ConfigExtractionTarget } from '../api/interfaceConfig.api'
+import { configErrorData, configExtractionTarget, interfaceConfigCurrentSource, type ConfigContinuation, type ConfigExtractionTarget } from '../api/interfaceConfig.api'
 import type { GenerationChainStage } from '../api/generationChain.api'
 import { activeExtraction, useApiMatchExtraction } from '../hooks/useApiMatchExtraction'
-import { useConfigContinuation, useInterfaceConfig, useInterfaceConfigCurrent } from '../hooks/useInterfaceConfig'
+import { refreshCurrentConfigExtraction, useConfigContinuation, useInterfaceConfig, useInterfaceConfigCurrent } from '../hooks/useInterfaceConfig'
 import { configExtractionSelection } from '../utils/configExtractionSelection'
 import { ApiConfigDiagramView } from './ApiConfigDiagramView'
-import { CandidateStageWorkspace } from './CandidateStageWorkspace'
+import { CandidateStageWorkspace, type CandidateRunSourceGuard } from './CandidateStageWorkspace'
 import { GenerationArtifactFrame } from './GenerationArtifactFrame'
 import candidateStyles from '../styles/candidate-workspace.module.css'
 
@@ -62,25 +64,48 @@ export function ApiMatchExtractionWorkspace({ stage, target, actorId, onRetryCon
     </>} />
 }
 
-export function ConfigExtractionRecovery({ target, fallback, ...props }: ExtractionProps & { target?: ConfigExtractionTarget; fallback: ReactNode }) {
+export function ConfigExtractionRecovery({ target, fallback, ...props }: ExtractionProps & {
+  target?: ConfigExtractionTarget; fallback: (guard?: CandidateRunSourceGuard) => ReactNode
+}) {
   const { actorId, projectId, requirementId, open, onRetryConfig } = props
+  const client = useQueryClient()
+  const active = usePaneActive()
   const selection = configExtractionSelection(actorId, projectId, requirementId)
   const [showCurrent, setShowCurrent] = useState(false)
   const [retryObservation, setRetryObservation] = useState<ConfigContinuation>()
+  const [runConflict, setRunConflict] = useState(false)
   const selected = retryObservation ?? (showCurrent ? undefined : target ? {
     candidateId: target.configCandidateId, contentToken: target.currentToken,
   } : selection.read())
   const identity = selected ? { candidateId: selected.candidateId, contentToken: selected.contentToken } : undefined
+  const pinned = Boolean(identity)
   const current = useInterfaceConfigCurrent(requirementId, open)
-  const permitted = Boolean(identity || current.data?.candidateId)
-  const recovery = useConfigContinuation(requirementId, actorId, identity, open && permitted)
+  const currentIdentity = current.data?.candidateId && current.data.currentToken
+    ? { candidateId: current.data.candidateId, contentToken: current.data.currentToken } : undefined
+  const permitted = Boolean(identity || currentIdentity)
+  const recovery = useConfigContinuation(requirementId, actorId, identity ?? currentIdentity, open && permitted)
+  useEffect(() => {
+    if (!open || !active || pinned) return
+    const refresh = () => { if (!document.hidden) void refreshCurrentConfigExtraction(client, requirementId) }
+    window.addEventListener('focus', refresh)
+    return () => window.removeEventListener('focus', refresh)
+  }, [active, client, open, pinned, requirementId])
   const observedSnapshotId = retryObservation?.snapshotId ?? (!showCurrent ? target?.configSnapshotId : undefined)
   const recovered = recovery.isPending ? retryObservation : recovery.data
   const receipt = !recovery.isError && (!observedSnapshotId || recovered?.snapshotId === observedSnapshotId) ? recovered : null
   const exact = receipt ? configExtractionTarget(receipt) : !showCurrent ? target : undefined
-  const matchesCurrent = !current.isError && current.data?.candidateId === exact?.configCandidateId &&
-    current.data?.currentToken === exact?.currentToken
-  const readOnly = Boolean(identity || !matchesCurrent)
+  const runSourceGuard = !pinned && current.isSuccess && currentIdentity ? {
+    source: interfaceConfigCurrentSource(currentIdentity.contentToken),
+    onStart: () => setRunConflict(false),
+    onError: (error: unknown) => {
+      if (['concurrent_change', 'pending_upstream', 'source_stale'].includes(configErrorData(error)?.reason ?? '')) {
+        setRunConflict(true)
+        void refreshCurrentConfigExtraction(client, requirementId)
+      }
+      throw error
+    },
+  } : undefined
+  const readOnly = !runSourceGuard
   const onShowCurrent = readOnly && (identity || exact) ? () => {
     selection.clear()
     void current.refetch()
@@ -91,22 +116,30 @@ export function ConfigExtractionRecovery({ target, fallback, ...props }: Extract
     selection.remember(observed)
     setRetryObservation(observed)
   }
-  if (exact) return <ApiMatchExtractionWorkspace key={exact.attemptId} {...props} target={exact} readOnly={readOnly}
-    onShowCurrent={onShowCurrent} onObservedRetry={recordRetry} />
-  if (!identity && !current.isPending && !permitted) return fallback
-  if (!identity && (recovery.isSuccess && !receipt || recovery.error instanceof ApiError && recovery.error.status === 404)) return fallback
-  if (receipt && !receipt.attemptId && !receipt.errorCode && !receipt.errorMessage && !identity) return fallback
+  const currentNotice = open && !pinned && currentIdentity ? <Alert className="mb-3" type={runConflict ? 'warning' : 'info'}
+    title={`当前采用的接口配置 ${currentIdentity.candidateId.slice(0, 8)}`}
+    description={runConflict ? '上次生成使用的接口配置已变化，请核对当前版本后重新开始生成。' : undefined} /> : null
+  const withCurrentNotice = (content: ReactNode) => <>
+    {open && props.inspectorContainer && currentNotice ? createPortal(currentNotice, props.inspectorContainer) : currentNotice}
+    {content}
+  </>
+  if (exact) return withCurrentNotice(<ApiMatchExtractionWorkspace key={exact.attemptId} {...props} target={exact} readOnly={readOnly}
+    runSourceGuard={runSourceGuard} onShowCurrent={onShowCurrent} onObservedRetry={recordRetry} />)
+  if (!identity && !permitted && (current.isSuccess || current.error instanceof ApiError && current.error.status === 404)) return fallback()
+  if (runSourceGuard && (recovery.isSuccess && !receipt || recovery.error instanceof ApiError && recovery.error.status === 404 ||
+      receipt && !receipt.attemptId && !receipt.errorCode && !receipt.errorMessage)) return withCurrentNotice(fallback(runSourceGuard))
   const pending = current.isPending && !identity || recovery.isPending && permitted && !receipt
   const failed = Boolean(receipt && (receipt.errorMessage || receipt.errorCode))
-  return <ExtractionReading {...props} pending={pending} warning={!pending}
+  const currentReadFailed = !identity && current.isError
+  return withCurrentNotice(<ExtractionReading {...props} pending={pending} warning={!pending}
     title={pending ? '正在定位此次配置提取' : failed ? '已采用，配置提取未启动' : '无法恢复此次配置提取'}
-    description={receipt?.errorMessage ?? (recovery.error ? getErrorMessage(recovery.error) : undefined)}
+    description={receipt?.errorMessage ?? (currentReadFailed ? getErrorMessage(current.error) : recovery.error ? getErrorMessage(recovery.error) : undefined)}
     version={receipt ? `接口配置版本 ${receipt.candidateId.slice(0, 8)}` : undefined} actions={<>
       {failed && receipt && onRetryConfig ? <RetryConfigExtraction {...props} receipt={receipt}
         onObservedRetry={recordRetry} onRetry={onRetryConfig} /> : null}
-      {!pending && !failed && <Button onClick={() => void recovery.refetch()}>刷新本次提取</Button>}
+      {!pending && !failed && <Button onClick={() => void (currentReadFailed ? current.refetch() : recovery.refetch())}>刷新本次提取</Button>}
       {onShowCurrent && <Button onClick={onShowCurrent}>查看当前版本的提取</Button>}
-    </>} />
+    </>} />)
 }
 
 function ExtractionReading({ open, onClose, inspectorContainer, inspectorActionContainer, title, description, pending, warning, version, artifact, actions }:

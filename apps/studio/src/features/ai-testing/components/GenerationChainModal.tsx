@@ -7,6 +7,7 @@ import type { ExtractionTarget } from '../api/apiInterfaceMatch.api'
 import { INTERFACE_CONFIG_STAGE, type ConfigExtractionTarget } from '../api/interfaceConfig.api'
 import { configExtractionSelection } from '../utils/configExtractionSelection'
 import { GenerationArtifactFrame } from './GenerationArtifactFrame'
+import type { CandidateRunSourceGuard } from './CandidateStageWorkspace'
 import type { UiGenerationSourceOptionsState } from './UiGenerationSourceConfig'
 
 const CandidateStageWorkspace = lazy(() => import('./CandidateStageWorkspace').then(module => ({ default: module.CandidateStageWorkspace })))
@@ -48,10 +49,10 @@ export function GenerationChainModal({ workspace, requirementId, requirementName
       chooseConnection={workspace.personalLlm.choose} onOpenExtraction={openConfigExtraction}
       onRecordExtraction={selection.remember} onOpenLegacyExtraction={onOpenExtraction} /></Suspense>
   }
-  const generic = stage && chain?.candidateMode
+  const generic = (runSourceGuard?: CandidateRunSourceGuard) => stage && chain?.candidateMode
     ? <Suspense fallback={open ? <Spin /> : null}><CandidateStageWorkspace key={`${selected.kind}:${selected.stage}`} requirementId={requirementId} requirementName={requirementName}
       projectId={projectId} kind={selected.kind} stage={stage} open={open} onClose={onClose}
-      inspectorContainer={inspectorContainer} inspectorActionContainer={inspectorActionContainer}
+      inspectorContainer={inspectorContainer} inspectorActionContainer={inspectorActionContainer} runSourceGuard={runSourceGuard}
       chooseConnection={() => workspace.personalLlm.chooseRun(false, { label: '生成要求（选填）', placeholder: '补充本次生成需要关注的内容' })}
       uiSourceOptions={uiSourceOptions} onOpenProfile={onOpenProfile} chooseGitlab={chooseGitlab} gitlabDialog={gitlabDialog} /></Suspense>
     : <GenerationArtifactFrame open={open} onCancel={onClose} footer={null}
@@ -62,7 +63,7 @@ export function GenerationChainModal({ workspace, requirementId, requirementName
         : <Alert showIcon type="info" title="请先完成生成设置"
             action={<Button type="primary" onClick={() => onOpenLegacy(selected.kind)}>前往设置</Button>} />}
   </GenerationArtifactFrame>
-  if (!open || selected.kind !== 'api' || selected.stage !== 'interface_extract') return generic
+  if (!open || selected.kind !== 'api' || selected.stage !== 'interface_extract') return generic()
   const extractionProps = { stage, open, onClose, actorId, requirementId, requirementName, projectId, inspectorContainer,
     inspectorActionContainer, chooseConnection: () => workspace.personalLlm.chooseRun(false) }
   return <Suspense fallback={<Spin />}>
