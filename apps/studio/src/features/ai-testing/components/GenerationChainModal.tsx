@@ -4,20 +4,24 @@ import type { GenerationChainKind } from '../api/generationChain.api'
 import type { GenerationChainWorkspace } from '../hooks/useRequirementGenerationChain'
 import { getErrorMessage } from '@/utils/format'
 import type { ExtractionTarget } from '../api/apiInterfaceMatch.api'
+import { INTERFACE_CONFIG_STAGE, type ConfigExtractionTarget } from '../api/interfaceConfig.api'
 import { GenerationArtifactFrame } from './GenerationArtifactFrame'
 import type { UiGenerationSourceOptionsState } from './UiGenerationSourceConfig'
 
 const CandidateStageWorkspace = lazy(() => import('./CandidateStageWorkspace').then(module => ({ default: module.CandidateStageWorkspace })))
 const ApiMatchExtractionWorkspace = lazy(() => import('./ApiMatchExtractionWorkspace').then(module => ({ default: module.ApiMatchExtractionWorkspace })))
+const InterfaceConfigWorkspace = lazy(() => import('./InterfaceConfigWorkspace').then(module => ({ default: module.InterfaceConfigWorkspace })))
 
 /** Present the current stage through the candidate workflow. */
-export function GenerationChainModal({ workspace, requirementId, requirementName, projectId, open, onClose, onOpenLegacy, inspectorContainer, inspectorActionContainer, uiSourceOptions, onOpenProfile, chooseGitlab, gitlabDialog, extractionTarget }: {
+export function GenerationChainModal({ workspace, requirementId, requirementName, projectId, actorId, open, onClose, onOpenLegacy, inspectorContainer, inspectorActionContainer, uiSourceOptions, onOpenProfile, chooseGitlab, gitlabDialog, extractionTarget, onOpenConfigExtraction }: {
   workspace: GenerationChainWorkspace
   requirementId: string
   requirementName: string
   projectId: string
   open: boolean
-  extractionTarget?: ExtractionTarget
+  actorId?: string
+  extractionTarget?: ExtractionTarget | ConfigExtractionTarget
+  onOpenConfigExtraction: (target: ConfigExtractionTarget) => void
   onClose: () => void
   onOpenLegacy: (kind: GenerationChainKind) => void
   inspectorContainer?: HTMLElement | null
@@ -29,8 +33,16 @@ export function GenerationChainModal({ workspace, requirementId, requirementName
 }) {
   const { chain, stage, selected, detail } = workspace
   if (!selected) return null
+  if (selected.kind === 'api' && selected.stage === INTERFACE_CONFIG_STAGE) {
+    if (!open) return null
+    return <Suspense fallback={<Spin />}><InterfaceConfigWorkspace key={requirementId}
+      requirementId={requirementId} projectId={projectId} actorId={actorId} open={open} onClose={onClose}
+      inspectorContainer={inspectorContainer} inspectorActionContainer={inspectorActionContainer}
+      chooseConnection={workspace.personalLlm.choose} onOpenExtraction={onOpenConfigExtraction} /></Suspense>
+  }
   if (open && selected.kind === 'api' && selected.stage === 'interface_extract' && extractionTarget) {
     return <Suspense fallback={<Spin />}><ApiMatchExtractionWorkspace key={extractionTarget.attemptId} target={extractionTarget} stage={stage} open={open} onClose={onClose}
+      actorId={actorId} onRetryConfig={onOpenConfigExtraction}
       requirementId={requirementId} requirementName={requirementName} projectId={projectId}
       inspectorContainer={inspectorContainer} inspectorActionContainer={inspectorActionContainer}
       chooseConnection={() => workspace.personalLlm.chooseRun(false)} /></Suspense>

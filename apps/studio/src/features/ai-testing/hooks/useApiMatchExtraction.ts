@@ -4,6 +4,7 @@ import { ApiError } from '@/shared/api/request'
 import { usePaneActive } from '@/shared/ui/paneActivity'
 import { apiInterfaceMatch, type ExtractionAttempt, type ExtractionTarget } from '../api/apiInterfaceMatch.api'
 import { generationCandidatesApi } from '../api/generationCandidates.api'
+import { interfaceConfigApi, type ConfigExtractionTarget } from '../api/interfaceConfig.api'
 import type { GenerationChainStage } from '../api/generationChain.api'
 
 const stageName = 'interface_extract'
@@ -26,13 +27,14 @@ async function legacyAttempt(requirementId: string, target: ExtractionTarget, st
   }
 }
 
-export function useApiMatchExtraction(requirementId: string, target: ExtractionTarget, stage: GenerationChainStage | undefined, open: boolean) {
+export function useApiMatchExtraction(requirementId: string, target: ExtractionTarget | ConfigExtractionTarget, stage: GenerationChainStage | undefined, open: boolean) {
   const active = usePaneActive()
   const attempt = useQuery({
-    queryKey: ['apiMatchExtraction', requirementId, target.confirmationId, target.attemptId],
+    queryKey: ['apiMatchExtraction', requirementId, target.confirmationId, target.attemptId, 'configCandidateId' in target ? target.configCandidateId : null],
     enabled: open && active,
     retry: false,
     queryFn: async ({ signal }) => {
+      if (target.confirmationId === null) return interfaceConfigApi.extraction(requirementId, target, signal)
       try {
         return await apiInterfaceMatch.attempt(requirementId, target, signal)
       } catch (error) {
@@ -50,8 +52,12 @@ export function useApiMatchExtraction(requirementId: string, target: ExtractionT
     retry: false,
     queryFn: () => generationCandidatesApi.detail(requirementId, 'api', stageName, candidateId!),
   })
+  const exactOrigin = target.confirmationId === null
+    ? !candidate.data?.apiMatchContext && (!candidate.data?.sourceTrace?.some(item => item.stage === 'interface_config')
+      || candidate.data.sourceTrace.some(item => item.stage === 'interface_config' && item.candidateId === target.configCandidateId))
+    : candidate.data?.apiMatchContext?.confirmationId === target.confirmationId
   const exactCandidate = !candidate.isError && candidate.data?.candidateId === candidateId &&
-    candidate.data?.currentAttemptId === target.attemptId && candidate.data?.apiMatchContext?.confirmationId === target.confirmationId
+    candidate.data?.currentAttemptId === target.attemptId && exactOrigin
     ? candidate.data : undefined
   return { attempt, candidate, exactCandidate }
 }

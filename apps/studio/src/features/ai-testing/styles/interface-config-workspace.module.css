@@ -1,0 +1,16 @@
+/* 选集短时让阶段侧栏紧接清单，保留原画布实例供返回时使用。 */
+@media (max-width: 900px) {
+  :global(.gc-canvas-stage.is-reading):has(> .compact) {
+    height: auto;
+    min-height: 0;
+  }
+  :global(.gc-canvas-stage):has(> .compact) > :global(.gc-canvas-map) {
+    position: absolute;
+    inset: 0;
+    visibility: hidden;
+  }
+  :global(.gc-canvas-stage.is-reading) > .compact:global(.gc-embedded-artifact) {
+    position: relative;
+    height: auto;
+  }
+}

@@ -224,7 +224,7 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
       window.removeEventListener('popstate', popState, true)
     }
   }, [editingDirty, revisionDirty])
-  const trialAvailable = stage.upstreamStages.length > 0 && !['historical_requirement_relations', 'historical_test_case_verification'].includes(stage.stage)
+  const trialAvailable = stage.upstreamStages.some(name => name !== 'interface_config') && !['historical_requirement_relations', 'historical_test_case_verification'].includes(stage.stage)
   function sourceChoiceAt(name: string, index: number): SourceChoice | undefined {
     const chosen = choices[name]
     if (chosen) return chosen
@@ -634,7 +634,7 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
             const chosen = sourceChoiceAt(name, index)
             const options = [
               ...(info.data?.slot.candidateId && !info.data.slot.invalidatedAt ? [{ value: 'current', label: '当前采用内容' }] : []),
-              ...(info.data?.list.items ?? []).filter(item => item.disposition === 'available').map(item => ({ value: item.candidateId, label: label(item) })),
+              ...(name === 'interface_config' ? [] : info.data?.list.items ?? []).filter(item => item.disposition === 'available').map(item => ({ value: item.candidateId, label: label(item) })),
             ]
             return <div className="flex flex-col gap-1" key={name}><span className={candidateStyles.dialogHint}>{stageLabel(name)}</span><Select className="w-full" aria-label={`选择 ${stageLabel(name)} 来源`} placeholder="请选择一份来源" loading={info.isPending} value={chosen?.sourceKind === 'current' ? 'current' : chosen?.candidateId} options={options} onChange={value => {
               if (value === 'current' && info.data?.slot.currentToken) setChoices(old => ({ ...old, [name]: { chainKind: upstreamKind, stage: name, sourceKind: 'current', expectedCurrentToken: info.data!.slot.currentToken } }))

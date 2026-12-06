@@ -1,0 +1,192 @@
+import { useEffect, useRef, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { CANDIDATE_ACTIVE_POLL_INTERVAL, CANDIDATE_IDLE_POLL_INTERVAL } from '@/domain/runs/polling'
+import { ApiError } from '@/shared/api/request'
+import { usePaneActive } from '@/shared/ui/paneActivity'
+import { randomId } from '@/shared/utils/crypto'
+import { getErrorMessage } from '@/utils/format'
+import { configErrorData, interfaceConfigApi, type InterfaceConfigAttempt } from '../api/interfaceConfig.api'
+
+const rootKey = (requirementId: string) => ['interfaceConfig', requirementId] as const
+export const configDetailKey = (requirementId: string, id: string) => [...rootKey(requirementId), 'candidate', id] as const
+const pageSize = 20
+
+type Args<K extends keyof typeof interfaceConfigApi> = Parameters<(typeof interfaceConfigApi)[K]>
+type Command =
+  | { kind: 'run'; body: Args<'run'>[1] }
+  | { kind: 'create'; body: Args<'create'>[1] }
+  | { kind: 'edit' | 'derive'; id: string; body: Args<'edit'>[2] }
+  | { kind: 'adopt'; body: Args<'adopt'>[1] }
+  | { kind: 'continueExtraction'; body: Args<'continueExtraction'>[1] }
+type Pending = { command: Command; uncertain: boolean }
+type Receipt =
+  | { kind: 'run' | 'continueExtraction'; attemptId: string }
+  | { kind: 'create' | 'edit' | 'derive'; candidateId: string }
+  | ({ kind: 'adopt' } & Awaited<ReturnType<typeof interfaceConfigApi.adopt>>)
+
+type WithoutRequestId<T> = T extends { requestId: string } ? Omit<T, 'requestId'> : never
+export type ConfigCommand = Command extends infer C ? C extends Command
+  ? Omit<C, 'body'> & { body: WithoutRequestId<C['body']> }
+  : never : never
+
+const errorLabels: Record<string, string> = {
+  stage_active: '已有匹配在运行，等待本次运行完成即可。',
+  concurrent_change: '配置已被更新。已刷新最新版本，请复核后重试。',
+  candidate_frozen: '该候选已冻结。补选时将保存为新候选。',
+  request_reused: '请求已用于其他操作，请复核当前版本后重试。',
+  source_stale: '配置依据已更新，请复核后重试。',
+  source_conflict: '配置依据与当前操作不一致，请复核后重试。',
+  missing_material: '请先采用材料整理结果。',
+  empty_repository_scope: '需求暂无可用关联仓库，仍可从接口库添加。',
+  api_interface_match_disabled: '自动匹配暂未启用，仍可从接口库添加。',
+  api_interface_config_disabled: '接口配置修改暂未启用，可查看已采用的版本。',
+  interface_unavailable: '清单包含不可用接口，请移除或从库重新添加。',
+  empty_interface_selection: '请至少保留一个可用接口。',
+}
+
+export function configErrorLabel(error: unknown) {
+  if (error instanceof ApiError && error.status === 403) return '当前账号无权执行此操作。'
+  return errorLabels[configErrorData(error)?.reason ?? ''] ?? getErrorMessage(error)
+}
+
+export function useInterfaceConfigCurrent(requirementId: string, enabled = true) {
+  const active = usePaneActive()
+  return useQuery({
+    queryKey: [...rootKey(requirementId), 'current'],
+    queryFn: () => interfaceConfigApi.current(requirementId),
+    enabled: enabled && active && Boolean(requirementId),
+    retry: false,
+  })
+}
+
+function refreshing(attempt?: InterfaceConfigAttempt | null) {
+  return attempt?.status === 'queued' || attempt?.status === 'running'
+}
+
+export function useInterfaceConfig(requirementId: string, actorId: string | undefined, enabled: boolean) {
+  const client = useQueryClient()
+  const paneActive = usePaneActive()
+  const current = useInterfaceConfigCurrent(requirementId, enabled)
+  const [candidateId, setCandidateId] = useState<string>()
+  const [targetAttempt, setTargetAttempt] = useState<string>()
+  const [page, setPage] = useState(1)
+  const [error, setError] = useState<{ message: string; command: Command }>()
+  const pendingKey = [...rootKey(requirementId), 'command', actorId]
+  const pending = useQuery<Pending | null>({
+    queryKey: pendingKey, queryFn: () => null, enabled: false, gcTime: Infinity,
+  }).data
+  const candidates = useQuery({
+    queryKey: [...rootKey(requirementId), 'candidates', page],
+    queryFn: () => interfaceConfigApi.list(requirementId, page, pageSize),
+    enabled: enabled && paneActive, retry: false,
+  })
+  const candidate = useQuery({
+    queryKey: configDetailKey(requirementId, candidateId ?? ''),
+    queryFn: () => interfaceConfigApi.detail(requirementId, candidateId!),
+    enabled: enabled && paneActive && Boolean(candidateId),
+    retry: false,
+  })
+  const latest = useQuery({
+    queryKey: [...rootKey(requirementId), 'attempt', targetAttempt ?? 'latest'],
+    queryFn: () => interfaceConfigApi.attempt(requirementId, targetAttempt),
+    enabled: enabled && paneActive,
+    retry: false,
+    refetchInterval: query => !paneActive || query.state.error ? false
+      : refreshing(query.state.data?.attempt) || (targetAttempt && !query.state.data?.attempt)
+        ? CANDIDATE_ACTIVE_POLL_INTERVAL : CANDIDATE_IDLE_POLL_INTERVAL,
+  })
+  const attempt = latest.data?.attempt
+  const lastSucceeded = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (attempt?.status !== 'succeeded' || lastSucceeded.current === attempt.attemptId) return
+    lastSucceeded.current = attempt.attemptId
+    void client.invalidateQueries({ queryKey: [...rootKey(requirementId), 'candidates'] })
+      void client.invalidateQueries({ queryKey: ['generationChain', requirementId] })
+  }, [attempt, client, requirementId])
+
+  async function refresh() {
+    await Promise.all([
+      client.invalidateQueries({ queryKey: rootKey(requirementId) }),
+      client.invalidateQueries({ queryKey: ['generationChain', requirementId] }),
+      client.invalidateQueries({ queryKey: ['candidateWorkflow', requirementId, 'api'] }),
+    ])
+  }
+
+  async function perform(command: Command, replay = false): Promise<Receipt | undefined> {
+    const saved = client.getQueryData<Pending | null>(pendingKey)
+    if (saved && (!replay || !saved.uncertain || saved.command !== command)) return
+    client.setQueryData<Pending>(pendingKey, { command, uncertain: false })
+    const ownsCommand = () => client.getQueryData<Pending | null>(pendingKey)?.command.body.requestId === command.body.requestId
+    setError(undefined)
+    let uncertain = false
+    try {
+      let receipt: Receipt
+      switch (command.kind) {
+        case 'run': {
+          const result = await interfaceConfigApi.run(requirementId, command.body)
+          if (ownsCommand()) setTargetAttempt(result.attemptId)
+          receipt = { kind: command.kind, attemptId: result.attemptId }
+          break
+        }
+        case 'create':
+        case 'edit': {
+          const result = command.kind === 'create'
+            ? await interfaceConfigApi.create(requirementId, command.body)
+            : await interfaceConfigApi.edit(requirementId, command.id, command.body)
+          // A replay returns the original receipt, which may describe an older version.
+          if (ownsCommand()) setCandidateId(result.candidate.candidateId)
+          receipt = { kind: command.kind, candidateId: result.candidate.candidateId }
+          break
+        }
+        case 'derive': {
+          const result = await interfaceConfigApi.derive(requirementId, command.id, command.body)
+          if (ownsCommand()) setCandidateId(result.candidateId)
+          receipt = { kind: command.kind, candidateId: result.candidateId }
+          break
+        }
+        case 'adopt': {
+          if (!replay) {
+            const check = await interfaceConfigApi.checkAdoption(requirementId, command.body)
+            if (!check.canAdopt) {
+              const reason = check.blockingSources?.[0]?.reason
+              throw new ApiError('无法采用该候选，请复核选集。', 409, 409, { reason })
+            }
+          }
+          // On replay, server adoption deduplicates by requestId before checking stale tokens.
+          const result = await interfaceConfigApi.adopt(requirementId, command.body)
+          if (ownsCommand()) setCandidateId(undefined)
+          receipt = { kind: command.kind, ...result }
+          break
+        }
+        case 'continueExtraction': {
+          const result = await interfaceConfigApi.continueExtraction(requirementId, command.body)
+          receipt = { kind: command.kind, attemptId: result.attemptId }
+          break
+        }
+      }
+      if (!ownsCommand()) return
+      return receipt
+    } catch (failure) {
+      if (!ownsCommand()) return
+      const data = configErrorData(failure)
+      if (data?.reason === 'stage_active' && data.attemptId) setTargetAttempt(data.attemptId)
+      uncertain = !(failure instanceof ApiError) || failure.status >= 500 || failure.status === 408
+      setError({ message: configErrorLabel(failure), command })
+    } finally {
+      if (ownsCommand()) {
+        await refresh()
+        if (ownsCommand()) client.setQueryData<Pending | null>(pendingKey, uncertain ? { command, uncertain } : null)
+      }
+    }
+  }
+
+  function submit(command: ConfigCommand) {
+    return perform({ ...command, body: { ...command.body, requestId: randomId() } } as Command)
+  }
+
+  return {
+    current, candidate, candidates, candidateId, setCandidateId, page, setPage, pageSize, latest, attempt,
+    running: refreshing(attempt) || Boolean(targetAttempt && latest.isPending), pending, error, submit,
+    replay: () => pending?.uncertain ? perform(pending.command, true) : Promise.resolve(undefined),
+  }
+}

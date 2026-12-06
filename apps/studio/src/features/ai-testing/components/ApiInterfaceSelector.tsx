@@ -14,6 +14,7 @@ type Props = {
   projectId: string
   requirementId?: string
   value?: string[]
+  excludedInterfaceIds?: readonly string[]
   onChange?: (interfaceIds: string[]) => void
   disabled?: boolean
   single?: boolean
@@ -48,7 +49,7 @@ async function fetchAllInterfaces(
 export function ApiInterfaceSelector({
   projectId,
   requirementId,
-  value = [],
+  value = [], excludedInterfaceIds,
   onChange = () => {},
   disabled = false, single = false,
   suggestedRepositories = [],
@@ -164,11 +165,11 @@ export function ApiInterfaceSelector({
   const visibleInterfaces = useMemo(
     () =>
       interfaces.filter(item => {
-        if (repositoryFilter && item.softwareRepositoryId !== repositoryFilter) return false
+        if (excludedInterfaceIds?.includes(item.interfaceId) || (repositoryFilter && item.softwareRepositoryId !== repositoryFilter)) return false
         if (tagFilter && !(item.tags ?? []).some(tag => tag.trim() === tagFilter)) return false
         return true
       }),
-    [interfaces, repositoryFilter, tagFilter],
+    [interfaces, repositoryFilter, tagFilter, excludedInterfaceIds],
   )
 
   const options = useMemo(() => {

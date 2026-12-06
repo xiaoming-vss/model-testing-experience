@@ -8,6 +8,7 @@ import { randomId } from '@/shared/utils/crypto'
 import { message } from '@/shared/utils/feedback'
 import { canNavigateAway } from '@/shared/utils/unsavedChanges'
 import type { ExtractionTarget } from '../api/apiInterfaceMatch.api'
+import { INTERFACE_CONFIG_LABEL, INTERFACE_CONFIG_STAGE, type ConfigExtractionTarget } from '../api/interfaceConfig.api'
 import { requirementDesignApi } from '../api/requirementDesign.api'
 import { generationCandidatesApi } from '../api/generationCandidates.api'
 import { useRequirementGenerationChain } from '../hooks/useRequirementGenerationChain'
@@ -19,7 +20,7 @@ import { GenerationChainModal } from './GenerationChainModal'
 import { RequirementRepositoryProfileInspector } from './RequirementRepositoryProfileInspector'
 import { RequirementRepositoryProfileReading } from './RequirementRepositoryProfileReading'
 import { UiGenerationSourcePanel } from './UiGenerationSourcePanel'
-import { ApiGenerationSourcePanel } from './ApiGenerationSourcePanel'
+import { ApiConfigurationSource } from './ApiGenerationSourcePanel'
 import { FunctionalCaseRelationsModal } from './FunctionalCaseRelationsModal'
 import { RequirementGenerationCanvas } from './RequirementGenerationCanvas'
 import { animateInspectorContents, animateReadingExit, setReadingOrigin } from './readingTransition'
@@ -60,7 +61,7 @@ export function RequirementGenerationPanorama({ actorId, requirementId, requirem
   const [inspectorContainer, setInspectorContainer] = useState<HTMLDivElement | null>(null)
   const [documentOpen, setDocumentOpen] = useState(false)
   const [modalOpen, setModalOpen] = useState(false)
-  const [extractionAttempt, setExtractionAttempt] = useState<ExtractionTarget>()
+  const [extractionAttempt, setExtractionAttempt] = useState<ExtractionTarget | ConfigExtractionTarget>()
   const [relationsOpen, setRelationsOpen] = useState(false)
   const [profileReadingOpen, setProfileReadingOpen] = useState(false)
   const [special, setSpecial] = useState<SpecialKind | null>(null)
@@ -125,7 +126,7 @@ export function RequirementGenerationPanorama({ actorId, requirementId, requirem
     if (special || selected?.kind !== kind || selected.stage !== entry.stage) openStage(kind, entry.stage)
     return true
   }
-  const openStageContent = (kind: GenerationChainKind, entry: GenerationChainStage, origin?: HTMLElement, target?: ExtractionTarget) => {
+  const openStageContent = (kind: GenerationChainKind, entry: GenerationChainStage, origin?: HTMLElement, target?: ExtractionTarget | ConfigExtractionTarget) => {
     originRef.current = origin
     setReadingOrigin(stageRef.current, origin)
     if (!selectStage(kind, entry)) return
@@ -158,9 +159,9 @@ export function RequirementGenerationPanorama({ actorId, requirementId, requirem
     if (profileReadingOpen) { onReadingNodeChange({ label: '仓库画像', leave: () => setProfileReadingOpen(false) }); return }
     if (documentOpen) { onReadingNodeChange({ label: '需求文档', leave: leaveReadingAction, kind: 'document' }); return }
     if (relationsOpen) { onReadingNodeChange({ label: '用例图谱', leave: leaveReadingAction, kind: 'relations' }); return }
-    if (modalOpen && stage) { onReadingNodeChange({ label: stage.label, leave: leaveReadingAction, kind: 'stage' }); return }
+    if (modalOpen && (stage || selected?.stage === INTERFACE_CONFIG_STAGE)) { onReadingNodeChange({ label: stage?.label ?? INTERFACE_CONFIG_LABEL, leave: leaveReadingAction, kind: 'stage' }); return }
     onReadingNodeChange(null)
-  }, [onReadingNodeChange, profileReadingOpen, documentOpen, relationsOpen, modalOpen, stage, leaveReadingAction])
+  }, [onReadingNodeChange, profileReadingOpen, documentOpen, relationsOpen, modalOpen, stage, selected?.stage, leaveReadingAction])
   const selectSpecial = (value: SpecialKind) => {
     if (!guardChanges()) return false
     setInspectorOpen(true)
@@ -249,12 +250,12 @@ export function RequirementGenerationPanorama({ actorId, requirementId, requirem
   const inspectorSelection = sourceSelected ? `${sourceSelected}-source` : special ?? `${selected?.kind}:${selected?.stage}`
   return <div className="gc-panorama gc-canvas-panorama flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-hidden p-0">
     {workspace.personalLlm.dialog}
-    <div className="gc-canvas-workspace flex min-h-0 min-w-0 flex-1 gap-3 max-[900.01px]:flex-col max-[900.01px]:overflow-auto"><div ref={stageRef} className={`gc-canvas-stage relative flex min-h-0 min-w-0 flex-1 max-[900.01px]:h-[min(60vh,600px)] max-[900.01px]:min-h-[380px] max-[900.01px]:flex-none${modalOpen || relationsOpen || documentOpen || profileReadingOpen ? ' is-reading' : ''}`}><div className="gc-canvas-map flex min-h-0 min-w-0 flex-1" inert={modalOpen || relationsOpen || documentOpen || profileReadingOpen}><RequirementGenerationCanvas canWrite={canWrite} chains={visibleChains} selected={inspectorOpen && !sourceSelected ? selected : undefined} special={inspectorOpen ? special : null} profile={profileCard} relations={relations}
+    <div className="gc-canvas-workspace flex min-h-0 min-w-0 flex-1 gap-3 max-[900.01px]:flex-col max-[900.01px]:overflow-auto"><div ref={stageRef} className={`gc-canvas-stage relative flex min-h-0 min-w-0 flex-1 max-[900.01px]:h-[min(60vh,600px)] max-[900.01px]:min-h-[380px] max-[900.01px]:flex-none${readingOpen ? ' is-reading' : ''}`}><div className="gc-canvas-map flex min-h-0 min-w-0 flex-1" inert={readingOpen}><RequirementGenerationCanvas canWrite={canWrite} chains={visibleChains} selected={inspectorOpen && !sourceSelected ? selected : undefined} special={inspectorOpen ? special : null} profile={profileCard} relations={relations}
       sourceSelected={inspectorOpen ? sourceSelected : null} onSelectSource={kind => { if (!guardChanges()) return; setInspectorOpen(true); setSourceSelected(kind); setSpecial(null); setModalOpen(false); setDocumentOpen(false); setRelationsOpen(false) }}
       onOpenStage={openStageContent} onOpenSpecial={openSpecial} onOpenTab={tab => { if (guardChanges()) onOpenTab(tab) }} /></div>      <GenerationArtifactFrame hideHeader open={documentOpen} title="需求文档" onCancel={() => closeReading(() => setDocumentOpen(false))}
         className="generation-chain-document">{documentPreview}</GenerationArtifactFrame>
-      <GenerationChainModal inspectorContainer={inspectorContainer} inspectorActionContainer={inspectorActionContainer} workspace={workspace} requirementId={requirementId} requirementName={requirementName} projectId={projectId} open={modalOpen}
-        uiSourceOptions={uiSourceOptionsState} onOpenProfile={openProfileGuide} extractionTarget={extractionAttempt}
+      <GenerationChainModal inspectorContainer={inspectorContainer} inspectorActionContainer={inspectorActionContainer} workspace={workspace} requirementId={requirementId} requirementName={requirementName} projectId={projectId} actorId={actorId} open={modalOpen}
+        uiSourceOptions={uiSourceOptionsState} onOpenProfile={openProfileGuide} extractionTarget={extractionAttempt} onOpenConfigExtraction={target => openStageContent('api', extractionStageEntry(chains), undefined, target)}
         chooseGitlab={profileWorkspace.personalGitlab.choose} gitlabDialog={profileWorkspace.personalGitlab.dialog}
         onClose={closeStageReading} onOpenLegacy={onOpenTab} />
       <GenerationArtifactFrame hideHeader open={profileReadingOpen} title="仓库画像" onCancel={closeProfileReading}
@@ -269,7 +270,7 @@ export function RequirementGenerationPanorama({ actorId, requirementId, requirem
       {readingOpen ? <button type="button" className="gc-inspector-toggle" aria-controls={inspectorId} aria-expanded={!inspectorCollapsed} aria-label={inspectorCollapsed ? '展开阶段详情' : '收起阶段详情'} title={inspectorCollapsed ? '展开阶段详情' : '收起阶段详情'} onClick={() => setInspectorCollapsed(value => !value)}>{inspectorCollapsed ? <LeftOutlined aria-hidden /> : <RightOutlined aria-hidden />}</button> : null}
       <aside id={inspectorId} ref={inspectorRef} className="gc-inspector relative flex h-full w-[304px] min-w-0 min-h-0 flex-col overflow-hidden rounded-[12px] border border-[var(--app-surface-border)] bg-[var(--app-surface)] min-[1100px]:has-[.revision-rail-overlay]:w-[360px] max-narrow:w-full max-narrow:min-h-[220px] max-narrow:has-[.revision-rail-overlay]:[&>[inert]]:hidden" aria-label="阶段详情" inert={inspectorCollapsed} aria-hidden={inspectorCollapsed || undefined}>
       {special || selected || sourceSelected ? <><div className="gc-inspector-header flex flex-none items-center justify-between gap-2 border-b border-[var(--app-surface-divider)] bg-[var(--app-list-toolbar-bg)] px-4 py-3" key={inspectorSelection}>
-        <h2 className="min-w-0 flex-1 truncate">{sourceSelected ? sourceChain?.label : special === 'content' ? '需求文档' : special === 'codeRisk' ? '代码风险分析' : special === 'repositoryProfile' ? '仓库画像' : special === 'relations' ? '用例图谱' : activeStage?.label ?? '阶段详情'}</h2>
+        <h2 className="min-w-0 flex-1 truncate">{sourceSelected ? sourceChain?.label : special === 'content' ? '需求文档' : special === 'codeRisk' ? '代码风险分析' : special === 'repositoryProfile' ? '仓库画像' : special === 'relations' ? '用例图谱' : activeStage?.label ?? (selected?.stage === INTERFACE_CONFIG_STAGE ? INTERFACE_CONFIG_LABEL : '阶段详情')}</h2>
         {!modalOpen && !relationsOpen && !documentOpen && !profileReadingOpen ? <Button type="text" size="small" icon={<CloseOutlined />} aria-label="关闭阶段详情" onClick={() => { if (guardChanges()) { setInspectorOpen(false); workspace.clearStage() } }} /> : null}
       </div>
         <div className="gc-inspector-content min-h-0 flex-1 overflow-auto px-4 pt-4 pb-4 [&>.gc-inspector-section]:mt-4 [&>.gc-inspector-section]:flex [&>.gc-inspector-section]:flex-col [&>.gc-inspector-section]:gap-2.5 [&>.gc-inspector-section]:border-t [&>.gc-inspector-section]:border-[var(--app-surface-divider)] [&>.gc-inspector-section]:pt-4 [&>.gc-inspector-section:first-child]:border-t-0 [&>.gc-inspector-section:first-child]:pt-0 [&>.gc-inspector-section_h3]:m-0 [&>.gc-inspector-section_h3]:text-[12px] [&>.gc-inspector-section_h3]:font-semibold">
@@ -296,7 +297,7 @@ export function RequirementGenerationPanorama({ actorId, requirementId, requirem
               }
             })() }}
             onOpenProfile={openProfileGuide} /> : null}
-          {sourceSelected === 'api' ? <ApiGenerationSourcePanel key={requirementId} actorId={actorId} requirementId={requirementId} projectId={projectId} taskId={sourceChain?.taskId} canWrite={canWrite}
+          {sourceSelected === 'api' ? <ApiConfigurationSource key={requirementId} actorId={actorId} requirementId={requirementId} projectId={projectId} taskId={sourceChain?.taskId} canWrite={canWrite}
             busy={Boolean(sourceChain?.busy || sourceChain?.stages.some(item => item.state === 'running'))}
             profileCandidate={profileLatestCandidate} profileLoading={profileWorkspace.candidateViewsLoading} onOpenProfile={openProfileGuide} onSaved={refresh}
             extractionStage={sourceChain?.stages.find(item => item.stage === 'interface_extract')} onOpenStage={openStageContent}
@@ -320,4 +321,9 @@ export function RequirementGenerationPanorama({ actorId, requirementId, requirem
     {!chains.length ? <Empty description="暂无生成链" /> : null}
 
   </div>
+}
+
+function extractionStageEntry(chains: GenerationChain[]): GenerationChainStage {
+  return chains.find(item => item.kind === 'api')?.stages.find(item => item.stage === 'interface_extract')
+    ?? { stage: 'interface_extract', label: '接口配置提取', state: 'running', order: 1, upstreamStages: [] }
 }

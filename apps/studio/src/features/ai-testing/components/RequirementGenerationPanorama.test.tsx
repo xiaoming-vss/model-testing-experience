@@ -12,6 +12,7 @@ import { apiInterfaceMatch } from '../api/apiInterfaceMatch.api'
 import { matchRun } from './apiInterfaceMatch.fixture'
 import { generationChainApi } from '../api/generationChain.api'
 import { generationCandidatesApi } from '../api/generationCandidates.api'
+import { interfaceConfigApi } from '../api/interfaceConfig.api'
 import { profileCandidatesApi } from '../api/profileCandidates.api'
 import { repositoryProfileApi } from '../api/repositoryProfile.api'
 import { interfaceLibraryApi } from '@/features/interface-library/api/interfaceLibrary.api'
@@ -117,6 +118,7 @@ function mount(documentPreview?: import('react').ReactNode, onReadingNodeChange?
 
 
 beforeEach(() => {
+  vi.spyOn(interfaceConfigApi, 'current').mockResolvedValue({ capabilities: { unifiedEnabled: false, matchEnabled: false } } as never)
   vi.mocked(generationChainApi.uiSourceOptions).mockResolvedValue(sourceOptions())
   vi.mocked(generationChainApi.uiSourceCheck).mockResolvedValue({
     pinnedCommit: 'a1b2c3d4', currentCommit: 'a1b2c3d4', branch: 'main', changed: false,
@@ -518,7 +520,7 @@ it('API 测试从分组侧栏打开接口选择弹框并保存', async () => {
   const user = userEvent.setup()
   await user.click(await screen.findByRole('button', { name: /开始API 测试/ }))
   const inspector = screen.getByRole('complementary', { name: '阶段详情' })
-  expect(within(inspector).getByText('尚未选择接口')).toBeInTheDocument()
+  expect(await within(inspector).findByText('尚未选择接口')).toBeInTheDocument()
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   await user.click(within(inspector).getByRole('button', { name: '选择接口' }))
   const dialog = await screen.findByRole('dialog')
@@ -532,6 +534,31 @@ it('API 测试从分组侧栏打开接口选择弹框并保存', async () => {
       expect.objectContaining({ interfaceIds: ['interface-1'] }),
     ),
   )
+})
+
+it('API 分组使用统一接口配置入口，未初始化链也可读取历史种子', async () => {
+  const apiChain = emptyChain('api', 'API 测试')
+  vi.mocked(generationChainApi.overview).mockResolvedValue({ chains: [apiChain] })
+  vi.mocked(generationChainApi.chain).mockResolvedValue(apiChain)
+  vi.spyOn(interfaceConfigApi, 'current').mockResolvedValue({
+    stage: 'interface_config', currentToken: 'virtual', candidateId: null, active: false, format: null, content: null,
+    invalidatedAt: null, invalidatedReason: null, capabilities: { unifiedEnabled: true, matchEnabled: false },
+    legacySeed: { kind: 'manual_task', taskId: 'legacy', seedToken: 'seed', interfaceCount: 1, interfaceConfig: {
+      schemaVersion: 'api_interface_config/1.0', interfaceIds: ['old'], items: [
+        { interfaceId: 'old', source: 'manual', availability: 'available', name: '历史订单查询', method: 'GET', path: '/orders' },
+      ],
+    } },
+  })
+  vi.spyOn(interfaceConfigApi, 'list').mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 })
+  vi.spyOn(interfaceConfigApi, 'attempt').mockResolvedValue({ attempt: null })
+  mount()
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: /开始API 测试/ }))
+  await user.click(await screen.findByRole('button', { name: '接口配置（历史已选 1 个）' }))
+  expect(await screen.findByText('历史订单查询')).toBeVisible()
+  expect(screen.queryByRole('button', { name: '接口匹配' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '开始生成' })).not.toBeInTheDocument()
+  expect(requirementDesignApi.configure).not.toHaveBeenCalledWith('req', 'api', expect.anything())
 })
 
 

@@ -1,0 +1,118 @@
+import { ApiError, request } from '@/shared/api/request'
+import { generationCandidatesApi } from './generationCandidates.api'
+import type { AdoptionCheck, CandidateAdoptBody, CandidateDetail, CandidateList, CandidateRunResult, CandidateSummary, CurrentStage } from './generationCandidates.contract'
+import { checked, isExtractionAttempt, record } from './apiInterfaceMatch.validation'
+import type { ExtractionAttempt } from './apiInterfaceMatch.api'
+
+export const INTERFACE_CONFIG_STAGE = 'interface_config'
+export const INTERFACE_CONFIG_LABEL = '接口配置'
+
+export type InterfaceConfigItem = {
+  interfaceId: string
+  name?: string | null
+  method?: string | null
+  path?: string | null
+  fullPath?: string | null
+  softwareRepositoryId?: string | null
+  softwareRepositoryName?: string | null
+  source: 'automatic' | 'manual'
+  availability: 'available' | 'unavailable'
+}
+
+export type InterfaceConfig = {
+  schemaVersion: 'api_interface_config/1.0'
+  interfaceIds: string[]
+  items: InterfaceConfigItem[]
+}
+
+export type LegacySeed = {
+  taskId: string
+  seedToken: string
+  interfaceCount: number
+  interfaceConfig: InterfaceConfig
+} & ({ kind: 'manual_task' } | { kind: 'confirmed_match'; confirmationId: string })
+
+type LegacySource = { expectedSeedToken: string } & (
+  { kind: 'manual_task'; taskId: string } | { kind: 'confirmed_match'; confirmationId: string }
+)
+
+export function configLegacySource(seed: LegacySeed): LegacySource {
+  return seed.kind === 'manual_task'
+    ? { kind: seed.kind, taskId: seed.taskId, expectedSeedToken: seed.seedToken }
+    : { kind: seed.kind, confirmationId: seed.confirmationId, expectedSeedToken: seed.seedToken }
+}
+
+export type InterfaceConfigCurrent = CurrentStage & {
+  interfaceConfig?: InterfaceConfig | null
+  capabilities?: { unifiedEnabled: boolean; matchEnabled: boolean }
+  legacySeed?: LegacySeed | null
+}
+
+export type InterfaceConfigCandidate = CandidateDetail & { editable: boolean; interfaceConfig: InterfaceConfig }
+export type InterfaceConfigSummary = CandidateSummary & { interfaceCount: number }
+export type ConfigExtractionTarget = { attemptId: string; confirmationId: null; configCandidateId: string; currentToken: string }
+export type InterfaceConfigAttempt = {
+  attemptId: string
+  status: 'queued' | 'running' | 'succeeded' | 'empty' | 'failed'
+  candidateId?: string | null
+  errorCode?: string | null
+  errorMessage?: string | null
+  warnings?: string[]
+}
+
+type CandidateGuard = { expectedCandidateToken: string; expectedAttemptId: string }
+export type ConfigRunBase =
+  | { kind: 'current'; expectedCurrentToken: string }
+  | ({ kind: 'candidate'; candidateId: string } & CandidateGuard)
+  | { kind: 'legacy'; legacySource: LegacySource }
+
+export type ConfigChanges = { addInterfaceIds?: string[]; removeInterfaceIds?: string[] }
+type ConfigRun = { requestId: string; connectionId: string } & (
+  { base?: ConfigRunBase; retryAttemptId?: never } | { retryAttemptId: string; base?: never }
+)
+type CandidateReceipt = { candidate: InterfaceConfigCandidate; replayed: boolean }
+
+function path(requirementId: string) {
+  return `/v1/requirements/${encodeURIComponent(requirementId)}/generation/api/stages/${INTERFACE_CONFIG_STAGE}`
+}
+
+function send<T>(url: string, body: object, method = 'POST') {
+  return request<T>(url, { method, body: JSON.stringify(body) })
+}
+
+export const interfaceConfigApi = {
+  current: (requirementId: string) => request<InterfaceConfigCurrent>(`${path(requirementId)}/current`),
+  list: (requirementId: string, page: number, pageSize: number) =>
+    request<Omit<CandidateList, 'items'> & { items: InterfaceConfigSummary[] }>(`${path(requirementId)}/candidates?page=${page}&pageSize=${pageSize}`),
+  detail: (requirementId: string, candidateId: string) =>
+    request<InterfaceConfigCandidate>(`${path(requirementId)}/candidates/${encodeURIComponent(candidateId)}`),
+  run: (requirementId: string, body: ConfigRun) =>
+    send<CandidateRunResult & { status: 'queued' | 'failed' }>(`${path(requirementId)}/candidate-run`, body),
+  attempt: (requirementId: string, attemptId?: string) =>
+    request<{ attempt: InterfaceConfigAttempt | null }>(`${path(requirementId)}/attempts/${attemptId ? encodeURIComponent(attemptId) : 'latest'}`),
+  create: (requirementId: string, body: { requestId: string; legacySource?: LegacySource } & ConfigChanges) =>
+    send<CandidateReceipt>(`${path(requirementId)}/candidates`, body),
+  edit: (requirementId: string, candidateId: string, body: { requestId: string } & CandidateGuard & ConfigChanges) =>
+    send<CandidateReceipt>(`${path(requirementId)}/candidates/${encodeURIComponent(candidateId)}`, body, 'PATCH'),
+  derive: (requirementId: string, candidateId: string, body: { requestId: string } & CandidateGuard & ConfigChanges) =>
+    send<{ candidateId: string }>(`${path(requirementId)}/candidates/${encodeURIComponent(candidateId)}/derive`, body),
+  checkAdoption: (requirementId: string, body: CandidateAdoptBody) =>
+    send<AdoptionCheck>(`${path(requirementId)}/adoption/check`, body),
+  adopt: (requirementId: string, body: CandidateAdoptBody) =>
+    generationCandidatesApi.adopt(requirementId, 'api', INTERFACE_CONFIG_STAGE, body),
+  continueExtraction: (requirementId: string, body: { requestId: string; connectionId: string; currentToken: string }) =>
+    generationCandidatesApi.run(requirementId, 'api', 'interface_extract', {
+      requestId: body.requestId, connectionId: body.connectionId,
+      requiredCurrentSource: { chainKind: 'api', stage: INTERFACE_CONFIG_STAGE, sourceKind: 'current', expectedCurrentToken: body.currentToken },
+    }),
+  extraction: async (requirementId: string, target: ConfigExtractionTarget, signal: AbortSignal) => {
+    const url = `/v1/requirements/${encodeURIComponent(requirementId)}/generation/api/stages/interface_extract/attempts/${encodeURIComponent(target.attemptId)}`
+    return checked<ExtractionAttempt>(await request<unknown>(url, { signal }), item =>
+      record(item) && record(item.interfaceConfigRef) && item.interfaceConfigRef.candidateId === target.configCandidateId &&
+      isExtractionAttempt(item) && item.attemptId === target.attemptId && item.confirmationId === null)
+  },
+}
+
+export function configErrorData(error: unknown) {
+  return error instanceof ApiError ? error.data as { reason?: string; attemptId?: string } | null : null
+}
