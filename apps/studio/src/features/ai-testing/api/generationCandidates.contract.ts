@@ -66,6 +66,7 @@ export type CurrentSourceSelection = SourceNode & {
   expectedCandidateToken?: never
 }
 export type CandidateRunBody = {
+  continuationRetry?: { expectedAttemptId: string | null }
   requiredCurrentSource?: CurrentSourceSelection
   uiSurfaceBrowser?: import('./generationChain.api').UiSurfaceBrowserInput
   connectionId: string

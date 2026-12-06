@@ -10,6 +10,7 @@ import type { GenerationChainStage } from '../api/generationChain.api'
 import { activeExtraction, useApiMatchExtraction } from '../hooks/useApiMatchExtraction'
 import { useConfigContinuation, useInterfaceConfig, useInterfaceConfigCurrent } from '../hooks/useInterfaceConfig'
 import { configExtractionSelection } from '../utils/configExtractionSelection'
+import { ApiConfigDiagramView } from './ApiConfigDiagramView'
 import { CandidateStageWorkspace } from './CandidateStageWorkspace'
 import { GenerationArtifactFrame } from './GenerationArtifactFrame'
 import candidateStyles from '../styles/candidate-workspace.module.css'
@@ -19,17 +20,23 @@ type ExtractionProps = Omit<ComponentProps<typeof CandidateStageWorkspace>, 'kin
   actorId?: string
   onRetryConfig?: (target: ConfigExtractionTarget) => void
 }
-type Props = ExtractionProps & { target: ExtractionTarget | ConfigExtractionTarget; onShowCurrent?: () => void }
+type Props = ExtractionProps & {
+  target: ExtractionTarget | ConfigExtractionTarget
+  readOnly?: boolean
+  onShowCurrent?: () => void
+  onObservedRetry?: (receipt: ConfigContinuation) => void
+}
 
-export function ApiMatchExtractionWorkspace({ stage, target, actorId, onRetryConfig, onShowCurrent, ...props }: Props) {
+export function ApiMatchExtractionWorkspace({ stage, target, actorId, onRetryConfig, readOnly, onShowCurrent, onObservedRetry, ...props }: Props) {
   const { attempt, candidate, exactCandidate } = useApiMatchExtraction(props.requirementId, target, stage, props.open)
-  if (exactCandidate) return <><CandidateStageWorkspace {...props}
+  if (exactCandidate && readOnly) return <ExtractionReading {...props} title="提取产物只读" pending={false} warning={false}
+    version={`提取尝试 ${target.attemptId}`} artifact={exactCandidate.content}
+    actions={onShowCurrent && <Button onClick={onShowCurrent}>查看当前版本的提取</Button>} />
+
+  if (exactCandidate) return <CandidateStageWorkspace {...props}
     kind="api" initialCandidateId={exactCandidate.candidateId}
     stage={{ stage: 'interface_extract', label: stage?.label ?? '接口配置提取', order: stage?.order ?? 0,
       state: 'draft', upstreamStages: stage?.upstreamStages ?? [] }} />
-    {onShowCurrent && props.inspectorActionContainer && createPortal(
-      <div className="px-4 pb-4"><Button block onClick={onShowCurrent}>查看当前版本的提取</Button></div>, props.inspectorActionContainer)}
-  </>
 
   const info = attempt.data
   const denied = attempt.isError || candidate.isError
@@ -48,8 +55,9 @@ export function ApiMatchExtractionWorkspace({ stage, target, actorId, onRetryCon
     version={`提取尝试 ${target.attemptId}`} actions={<>
       {!pending && <Button onClick={refresh}>刷新本次提取</Button>}
       {failed && target.confirmationId === null && onRetryConfig ? <RetryConfigExtraction
-        {...props} actorId={actorId} receipt={{ candidateId: target.configCandidateId, snapshotId: target.configSnapshotId, contentToken: target.currentToken }}
-        onRetry={onRetryConfig} /> : null}
+        {...props} actorId={actorId} receipt={{ candidateId: target.configCandidateId, snapshotId: target.configSnapshotId,
+          contentToken: target.currentToken, attemptId: target.attemptId, errorMessage: info?.errorMessage }}
+        onObservedRetry={onObservedRetry} onRetry={onRetryConfig} /> : null}
       {onShowCurrent && <Button onClick={onShowCurrent}>查看当前版本的提取</Button>}
     </>} />
 }
@@ -58,74 +66,95 @@ export function ConfigExtractionRecovery({ target, fallback, ...props }: Extract
   const { actorId, projectId, requirementId, open, onRetryConfig } = props
   const selection = configExtractionSelection(actorId, projectId, requirementId)
   const [showCurrent, setShowCurrent] = useState(false)
-  const identity = showCurrent ? undefined : target ? { candidateId: target.configCandidateId, contentToken: target.currentToken } : selection.read()
+  const [retryObservation, setRetryObservation] = useState<ConfigContinuation>()
+  const selected = retryObservation ?? (showCurrent ? undefined : target ? {
+    candidateId: target.configCandidateId, contentToken: target.currentToken,
+  } : selection.read())
+  const identity = selected ? { candidateId: selected.candidateId, contentToken: selected.contentToken } : undefined
   const current = useInterfaceConfigCurrent(requirementId, open)
   const permitted = Boolean(identity || current.data?.candidateId)
   const recovery = useConfigContinuation(requirementId, actorId, identity, open && permitted)
-  const receipt = !recovery.isError && (showCurrent || !target || recovery.data?.snapshotId === target.configSnapshotId)
-    ? recovery.data : null
+  const observedSnapshotId = retryObservation?.snapshotId ?? (!showCurrent ? target?.configSnapshotId : undefined)
+  const recovered = recovery.isPending ? retryObservation : recovery.data
+  const receipt = !recovery.isError && (!observedSnapshotId || recovered?.snapshotId === observedSnapshotId) ? recovered : null
   const exact = receipt ? configExtractionTarget(receipt) : !showCurrent ? target : undefined
-  const historical = identity && current.data && (identity.candidateId !== current.data.candidateId || identity.contentToken !== current.data.currentToken)
-  const onShowCurrent = historical ? () => { selection.clear(); setShowCurrent(true) } : undefined
-  if (exact) return <ApiMatchExtractionWorkspace key={exact.attemptId} {...props} target={exact} onShowCurrent={onShowCurrent} />
+  const matchesCurrent = !current.isError && current.data?.candidateId === exact?.configCandidateId &&
+    current.data?.currentToken === exact?.currentToken
+  const readOnly = Boolean(identity || !matchesCurrent)
+  const onShowCurrent = readOnly && (identity || exact) ? () => {
+    selection.clear()
+    void current.refetch()
+    setRetryObservation(undefined)
+    setShowCurrent(true)
+  } : undefined
+  function recordRetry(observed: ConfigContinuation) {
+    selection.remember(observed)
+    setRetryObservation(observed)
+  }
+  if (exact) return <ApiMatchExtractionWorkspace key={exact.attemptId} {...props} target={exact} readOnly={readOnly}
+    onShowCurrent={onShowCurrent} onObservedRetry={recordRetry} />
   if (!identity && !current.isPending && !permitted) return fallback
   if (!identity && (recovery.isSuccess && !receipt || recovery.error instanceof ApiError && recovery.error.status === 404)) return fallback
   if (receipt && !receipt.attemptId && !receipt.errorCode && !receipt.errorMessage && !identity) return fallback
-  const pending = current.isPending && !identity || recovery.isPending && permitted
+  const pending = current.isPending && !identity || recovery.isPending && permitted && !receipt
   const failed = Boolean(receipt && (receipt.errorMessage || receipt.errorCode))
   return <ExtractionReading {...props} pending={pending} warning={!pending}
     title={pending ? '正在定位此次配置提取' : failed ? '已采用，配置提取未启动' : '无法恢复此次配置提取'}
     description={receipt?.errorMessage ?? (recovery.error ? getErrorMessage(recovery.error) : undefined)}
     version={receipt ? `接口配置版本 ${receipt.candidateId.slice(0, 8)}` : undefined} actions={<>
-      {failed && receipt && onRetryConfig ? <RetryConfigExtraction {...props} receipt={receipt} onRetry={next => {
-        setShowCurrent(false); onRetryConfig(next)
-      }} /> : null}
+      {failed && receipt && onRetryConfig ? <RetryConfigExtraction {...props} receipt={receipt}
+        onObservedRetry={recordRetry} onRetry={onRetryConfig} /> : null}
       {!pending && !failed && <Button onClick={() => void recovery.refetch()}>刷新本次提取</Button>}
       {onShowCurrent && <Button onClick={onShowCurrent}>查看当前版本的提取</Button>}
     </>} />
 }
 
-function ExtractionReading({ open, onClose, inspectorContainer, inspectorActionContainer, title, description, pending, warning, version, actions }:
+function ExtractionReading({ open, onClose, inspectorContainer, inspectorActionContainer, title, description, pending, warning, version, artifact, actions }:
   Pick<Props, 'open' | 'onClose' | 'inspectorContainer' | 'inspectorActionContainer'> & {
-    title: string; description?: string; pending: boolean; warning: boolean; version?: string; actions: ReactNode
+    title: string; description?: string; pending: boolean; warning: boolean; version?: string; artifact?: string; actions: ReactNode
   }) {
   const status = <p className="m-0 [overflow-wrap:anywhere]">{version}</p>
   const controls = <div className="flex flex-wrap gap-2 p-4">{actions}</div>
   return <>
     <GenerationArtifactFrame open={open} hideHeader={Boolean(inspectorContainer)} onCancel={onClose} title="接口配置提取" className="generation-chain-modal">
       <div className="grid gap-3 p-4 [overflow-wrap:anywhere]">
-        <Alert showIcon type={warning ? 'warning' : 'info'} title={title} description={description} />
+        {artifact === undefined ? <Alert showIcon type={warning ? 'warning' : 'info'} title={title} description={description} />
+          : <ApiConfigDiagramView content={artifact} />}
         {!inspectorContainer && version && status}
         {pending && <Skeleton paragraph={{ rows: 2 }} />}
       </div>
       {!inspectorActionContainer && !pending && controls}
     </GenerationArtifactFrame>
     {open && inspectorContainer && createPortal(<section aria-label="提取状态" className={candidateStyles.scope}>
-      <div className="gc-candidate-focus"><strong>提取记录</strong>{version && status}</div>
+      <div className="gc-candidate-focus"><strong>{artifact === undefined ? '提取记录' : title}</strong>{version && status}</div>
     </section>, inspectorContainer)}
     {open && inspectorActionContainer && !pending && createPortal(controls, inspectorActionContainer)}
   </>
 }
 
-function RetryConfigExtraction({ requirementId, projectId, actorId, receipt, chooseConnection, onRetry }: {
-  requirementId: string; projectId: string; actorId?: string; receipt: Pick<ConfigContinuation, 'candidateId' | 'snapshotId' | 'contentToken'>
+function RetryConfigExtraction({ requirementId, projectId, actorId, receipt, chooseConnection, onObservedRetry, onRetry }: {
+  requirementId: string; projectId: string; actorId?: string; receipt: ConfigContinuation
+  onObservedRetry?: (receipt: ConfigContinuation) => void
   chooseConnection: Props['chooseConnection']; onRetry: (target: ConfigExtractionTarget) => void
 }) {
   const { can } = useProjectAccess(projectId)
-  const { data: current } = useInterfaceConfigCurrent(requirementId)
+  const { data: current, isError } = useInterfaceConfigCurrent(requirementId)
   const { submit, replay, pending, error } = useInterfaceConfig(requirementId, actorId, false)
   const [choosing, setChoosing] = useState(false)
   const [choiceError, setChoiceError] = useState<string>()
-  if (!can('execute') || !current?.capabilities?.unifiedEnabled ||
-      current.candidateId !== receipt.candidateId || current.currentToken !== receipt.contentToken) return null
+  if (!can('execute') || isError || current?.candidateId !== receipt.candidateId || current.currentToken !== receipt.contentToken) return null
+  const saved = pending?.command.kind === 'continueExtraction' ? pending.command.body.observed : undefined
+  const canReplay = pending?.uncertain && saved?.candidateId === receipt.candidateId &&
+    saved.contentToken === receipt.contentToken && saved.snapshotId === receipt.snapshotId
   async function retry() {
     setChoosing(true)
     setChoiceError(undefined)
     try {
-      const result = pending?.uncertain ? await replay() : await submit({ kind: 'continueExtraction',
-        body: { connectionId: (await chooseConnection()).connectionId, currentToken: receipt.contentToken } })
-      const next = result?.kind === 'continueExtraction' && configExtractionTarget({ ...receipt, attemptId: result.attemptId })
-      if (next) onRetry(next)
+      const connection = pending ? null : await chooseConnection()
+      onObservedRetry?.(receipt)
+      const result = canReplay ? await replay() : connection ? await submit({ kind: 'continueExtraction',
+        body: { connectionId: connection.connectionId, observed: receipt } }) : undefined
+      if (result?.kind === 'continueExtraction') onRetry(result.target)
     } catch (reason) {
       const message = getErrorMessage(reason)
       if (!['已取消操作', '已取消上一次操作', '页面已关闭'].includes(message)) setChoiceError(message)
@@ -134,9 +163,8 @@ function RetryConfigExtraction({ requirementId, projectId, actorId, receipt, cho
     }
   }
   return <>
-    <Button loading={choosing} disabled={Boolean(pending && (!pending.uncertain ||
-      pending.command.kind !== 'continueExtraction' || pending.command.body.currentToken !== receipt.contentToken))}
-      onClick={() => void retry()}>{pending?.uncertain ? '重试上次提取请求' : '重试提取'}</Button>
+    <Button loading={choosing} disabled={Boolean(pending && !canReplay)}
+      onClick={() => void retry()}>{canReplay ? '重试上次提取请求' : '重试提取'}</Button>
     {choiceError || error ? <Alert className="w-full" type="error" showIcon title={choiceError ?? error?.message} /> : null}
   </>
 }

@@ -42,7 +42,8 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
   const footer = <section className={candidateStyles.scope} aria-label="阶段操作">
     <div className="gc-candidate-dock">
       {pending?.uncertain ? <Alert type="warning" showIcon title="上次请求的结果尚未确认"
-        action={<Button size="small" onClick={() => void replay()}>重试上次请求</Button>} /> : null}
+        action={<Button size="small" disabled={pending.command.kind === 'continueExtraction' && !can('execute')}
+          onClick={() => void replay()}>重试上次请求</Button>} /> : null}
       {!pending?.uncertain && (localError || error) ? <Alert type="error" showIcon title={localError ?? error?.message}
         action={!busy && error?.command.kind === 'edit' && error.command.id === shownId && error.command.body.removeInterfaceIds?.length
           ? <Button size="small" onClick={() => void save({ removeInterfaceIds: error.command.kind === 'edit' ? error.command.body.removeInterfaceIds : undefined })}>重试移除</Button> : undefined} /> : null}
@@ -75,7 +76,7 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
             : <Button type="primary" disabled>采用</Button>}
         </> : null}
         {isCurrentView && legacyRunId ? <Button disabled={busy} onClick={() => setLegacyRun(legacyRunId)}>查看旧版匹配</Button> : null}
-        {continuation && !continuation.attemptId && (continuation.errorCode || continuation.errorMessage) && can('execute') && slot?.capabilities?.unifiedEnabled
+        {continuation && !continuation.attemptId && (continuation.errorCode || continuation.errorMessage) && can('execute') && !readError
           ? <Button disabled={busy} onClick={() => void withConnection(retryExtraction)}>重试提取</Button> : null}
         {continuation?.attemptId ? <Button onClick={() => openExtraction(continuation)}>查看本次提取</Button> : null}
       </>}

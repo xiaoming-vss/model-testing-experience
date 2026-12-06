@@ -33,15 +33,17 @@ it('reads a continuation by both adoption identifiers and rejects a receipt for 
   expect(fetch.mock.calls.map(([url]) => url)).toEqual([path, `${path}?candidateId=config%2Fa&contentToken=token%2Ba`, `${path}?candidateId=config%2Fa&contentToken=token%2Ba`])
 })
 
-it('passes the exact adopted slot token when retrying only the extraction', async () => {
+it.each([null, 'extract-failed'])('passes the exact adopted slot token and observed attempt %s when retrying extraction', async attemptId => {
   const fetch = vi.fn(async () => response({ requestId: 'request', attemptId: 'extract-retry', replayed: false }))
   vi.stubGlobal('fetch', fetch)
-  await interfaceConfigApi.continueExtraction('requirement-a', { requestId: 'request', connectionId: 'model', currentToken: 'current-a' })
+  await interfaceConfigApi.continueExtraction('requirement-a', { requestId: 'request', connectionId: 'model',
+    observed: { candidateId: 'config-a', snapshotId: 'snapshot-a', contentToken: 'current-a', attemptId } })
   const [path, init] = fetch.mock.calls[0] as unknown as [string, RequestInit]
   expect(path).toBe('/v1/requirements/requirement-a/generation/api/stages/interface_extract/candidate-run')
   expect(JSON.parse(String(init.body))).toEqual({
     requestId: 'request', connectionId: 'model',
     requiredCurrentSource: { chainKind: 'api', stage: 'interface_config', sourceKind: 'current', expectedCurrentToken: 'current-a' },
+    continuationRetry: { expectedAttemptId: attemptId },
   })
 })
 

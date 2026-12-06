@@ -42,19 +42,22 @@ let failTransport: boolean
 let calls: { path: string; method: string; body: Record<string, unknown> }[]
 const onOpenExtraction = vi.fn()
 const prefix = '/v1/requirements/req/generation/api/stages/interface_config'
+const extractRun = '/v1/requirements/req/generation/api/stages/interface_extract/candidate-run'
+let extractReply: ((body: Record<string, unknown>) => Response) | undefined
 const chooseConnection = vi.fn(async () => 'model')
 const ok = (data: unknown, status = 200) => new Response(JSON.stringify({ code: status >= 400 ? status : 0, message: 'test', data }), { status })
 
 beforeEach(() => {
   slot = { stage: 'interface_config', currentToken: 'slot-token', candidateId: null, content: null, format: null, invalidatedAt: null,
     invalidatedReason: null, active: false, capabilities: { unifiedEnabled: true, matchEnabled: true } }
-  candidate = null; attempt = null; continuation = null; latestAttempt = undefined; failEdit = false; failTransport = false; calls = []
+  candidate = null; attempt = null; continuation = null; latestAttempt = undefined; extractReply = undefined; failEdit = false; failTransport = false; calls = []
   vi.stubGlobal('fetch', vi.fn(async (input: string, init: RequestInit = {}) => {
     const method = init.method ?? 'GET'
     const path = input.replace(prefix, '')
     const body = init.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {}
     calls.push({ path, body, method })
     if (path === '/current') return ok(slot)
+    if (path === extractRun && extractReply) return extractReply(body)
     if (path.startsWith('/continuation')) return ok({ continuation })
     if (path.startsWith('/candidates?')) return ok({ items: candidate ? [{ ...candidate, interfaceCount: candidate.interfaceConfig.items.length }] : [], total: candidate ? 1 : 0 })
     if (path === '/attempts/latest') return ok({ attempt: latestAttempt === undefined ? attempt : latestAttempt })
@@ -209,12 +212,55 @@ it('opens only the server-confirmed legacy run inside the unified workspace', as
   close()
 })
 
-it('shows an adopted configuration when mutation capabilities are disabled', async () => {
+it.each(['unavailable', 'not-queued', 'succeeded'])('keeps configuration mutations disabled with an adopted configuration and %s extraction', async state => {
   slot = { ...slot, candidateId: 'adopted-v1', capabilities: { unifiedEnabled: false, matchEnabled: false }, interfaceConfig: listing([manual]) }
+  if (state !== 'unavailable') continuation = { candidateId: 'adopted-v1', contentToken: slot.currentToken, snapshotId: 'snapshot',
+    attemptId: state === 'not-queued' ? null : 'extract-success', errorCode: state === 'not-queued' ? 'continuation_not_queued' : '' }
   const { close } = mount()
   expect(await screen.findByText('订单明细')).toBeVisible()
   const actions = within(screen.getByRole('region', { name: '阶段操作' }))
-  expect(actions.queryByRole('button')).not.toBeInTheDocument()
+  if (state === 'not-queued') expect(await actions.findByRole('button', { name: '重试提取' })).toBeEnabled()
+  if (state === 'succeeded') expect(await actions.findByRole('button', { name: '查看本次提取' })).toBeEnabled()
+  for (const name of ['开始生成', '从接口库添加', '编辑为新候选', '采用']) expect(actions.queryByRole('button', { name })).not.toBeInTheDocument()
+  close()
+})
+
+it.each(['replaced', 'lost-after', 'lost-before', 'adoption-changed'])('recovers the unqueued extraction from the configuration workspace after %s', async mode => {
+  slot = { ...slot, candidateId: 'config-a', currentToken: 'token-a', interfaceConfig: listing([manual]),
+    capabilities: { unifiedEnabled: false, matchEnabled: false } }
+  const original = { candidateId: 'config-a', snapshotId: 'snapshot-a', contentToken: 'token-a', attemptId: null, errorCode: 'continuation_not_queued' }
+  continuation = original
+  extractReply = body => {
+    if (mode === 'adoption-changed') {
+      slot = { ...slot, candidateId: 'config-b', currentToken: 'token-b', interfaceConfig: listing([row]) }
+      return ok({ reason: 'concurrent_change' }, 409)
+    }
+    if (mode === 'lost-before' && writes(extractRun).length === 1) throw new TypeError('request never arrived')
+    continuation = { ...original, attemptId: 'extract-a2', errorCode: '' }
+    if (mode === 'replaced') return ok({ reason: 'continuation_changed', attemptId: 'extract-a2' }, 409)
+    if (mode === 'lost-after') throw new TypeError('response lost after dispatch')
+    return ok({ requestId: body.requestId, attemptId: 'extract-a2', replayed: false })
+  }
+  const { close } = mount()
+  fireEvent.click(await screen.findByRole('button', { name: '重试提取' }))
+  if (mode === 'lost-before') {
+    fireEvent.click(await screen.findByRole('button', { name: '重试上次请求' }))
+    expect(writes(extractRun)[1].body).toEqual(writes(extractRun)[0].body)
+  }
+  if (mode === 'adoption-changed') {
+    expect(await screen.findByText('配置已被更新。已刷新最新版本，请复核后重试。')).toBeVisible()
+    expect(await screen.findByText('退货申请')).toBeVisible()
+    expect(onOpenExtraction).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: '重试提取' })).not.toBeInTheDocument()
+  } else {
+    await waitFor(() => expect(onOpenExtraction).toHaveBeenCalledWith({ attemptId: 'extract-a2', confirmationId: null,
+      configCandidateId: 'config-a', configSnapshotId: 'snapshot-a', currentToken: 'token-a' }))
+  }
+  expect(writes(extractRun)).toHaveLength(mode === 'lost-before' ? 2 : 1)
+  expect(writes(extractRun)[0].body).toMatchObject({ requiredCurrentSource: { expectedCurrentToken: 'token-a' },
+    continuationRetry: { expectedAttemptId: null } })
+  if (mode !== 'lost-before') expect(calls.some(call => call.path === '/continuation?candidateId=config-a&contentToken=token-a')).toBe(true)
+  expect(chooseConnection).toHaveBeenCalledTimes(1)
   close()
 })
 
