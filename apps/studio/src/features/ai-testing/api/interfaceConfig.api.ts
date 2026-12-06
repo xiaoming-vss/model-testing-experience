@@ -58,6 +58,7 @@ export type ConfigContinuation = ConfigContinuationIdentity & {
   errorCode?: string | null
   errorMessage?: string | null
 }
+export type ConfigRetryObservation = Pick<ConfigContinuation, 'candidateId' | 'snapshotId' | 'contentToken' | 'attemptId'>
 export type ConfigExtractionTarget = { attemptId: string; confirmationId: null; configCandidateId: string; configSnapshotId: string; currentToken: string }
 
 export function configExtractionTarget(receipt: ConfigContinuation): ConfigExtractionTarget | undefined {
@@ -128,10 +129,11 @@ export const interfaceConfigApi = {
     send<AdoptionCheck>(`${path(requirementId)}/adoption/check`, body),
   adopt: (requirementId: string, body: CandidateAdoptBody) =>
     generationCandidatesApi.adopt(requirementId, 'api', INTERFACE_CONFIG_STAGE, body),
-  continueExtraction: (requirementId: string, body: { requestId: string; connectionId: string; currentToken: string }) =>
+  continueExtraction: (requirementId: string, body: { requestId: string; connectionId: string; observed: ConfigRetryObservation }) =>
     generationCandidatesApi.run(requirementId, 'api', 'interface_extract', {
       requestId: body.requestId, connectionId: body.connectionId,
-      requiredCurrentSource: { chainKind: 'api', stage: INTERFACE_CONFIG_STAGE, sourceKind: 'current', expectedCurrentToken: body.currentToken },
+      requiredCurrentSource: { chainKind: 'api', stage: INTERFACE_CONFIG_STAGE, sourceKind: 'current', expectedCurrentToken: body.observed.contentToken },
+      continuationRetry: { expectedAttemptId: body.observed.attemptId },
     }),
   extraction: async (requirementId: string, target: ConfigExtractionTarget, signal: AbortSignal) => {
     const url = `/v1/requirements/${encodeURIComponent(requirementId)}/generation/api/stages/interface_extract/attempts/${encodeURIComponent(target.attemptId)}`

@@ -156,16 +156,15 @@ export function useConfigWorkspace({ actorId, projectId, requirementId, open, ch
 
   async function retryExtraction(connectionId: string) {
     if (!continuation) return
-    const receipt = await submit({ kind: 'continueExtraction', body: { connectionId, currentToken: continuation.contentToken } })
-    if (receipt?.kind === 'continueExtraction') showAdoption({ ...continuation, errorMessage: undefined, errorCode: undefined, attemptId: receipt.attemptId })
+    const receipt = await submit({ kind: 'continueExtraction', body: { connectionId, observed: continuation } })
+    if (receipt?.kind === 'continueExtraction' && mounted.current) onOpenExtraction(receipt.target)
   }
 
   async function replay() {
-    const previous = pending?.command.kind === 'continueExtraction' && pending.command.body.currentToken === continuation?.contentToken
-      ? continuation : null
+    if (pending?.command.kind === 'continueExtraction' && !can('execute')) return
     const receipt = await state.replay()
     if (receipt?.kind === 'adopt') await acceptAdoption(receipt)
-    if (receipt?.kind === 'continueExtraction' && previous) showAdoption({ ...previous, errorMessage: undefined, errorCode: undefined, attemptId: receipt.attemptId })
+    if (receipt?.kind === 'continueExtraction' && mounted.current) onOpenExtraction(receipt.target)
     if (receipt?.kind === 'create' || receipt?.kind === 'edit' || receipt?.kind === 'derive') cancelPicking()
   }
 

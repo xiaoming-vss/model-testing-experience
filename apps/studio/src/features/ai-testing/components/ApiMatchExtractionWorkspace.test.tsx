@@ -8,7 +8,9 @@ import { configExtractionSelection } from '../utils/configExtractionSelection'
 import { ApiMatchExtractionWorkspace, ConfigExtractionRecovery } from './ApiMatchExtractionWorkspace'
 
 vi.mock('./CandidateStageWorkspace', () => ({
-  CandidateStageWorkspace: ({ initialCandidateId }: { initialCandidateId: string }) => <div>提取候选 {initialCandidateId}</div>,
+  CandidateStageWorkspace: ({ initialCandidateId }: { initialCandidateId: string }) => <div>提取候选 {initialCandidateId}
+    <button type="button">开始生成</button><button type="button">编辑</button><button type="button">采用</button>
+  </div>,
 }))
 vi.mock('@/domain/projects/hooks/useProjectAccess', () => ({ useProjectAccess: () => ({ can: () => true }) }))
 
@@ -60,20 +62,21 @@ function mountRecovery(actorId = 'actor') {
   return { side, dock, onRetry, close: () => { rendered.unmount(); side.remove(); dock.remove() } }
 }
 
-it.each([true, false])('recovers A after reload with attempt already present=%s, retries A, and stays on A2 after B is adopted elsewhere', async hasAttempt => {
+it.each([true, false])('recovers A with writes disabled and attempt already present=%s and follows a replacement from the same adoption', async hasAttempt => {
   let latestA = hasAttempt ? adoptedA : { ...adoptedA, attemptId: null, errorCode: 'continuation_not_queued', errorMessage: '尚未排队' }
   let current = adoptedA
-  const expectedTokens: string[] = []
+  const commands: unknown[] = []
   fetcher.mockImplementation(async (input, init) => {
     const path = String(input)
     if (path === `${api}/interface_config/current`) return reply({ ...current, currentToken: current.contentToken,
-      capabilities: { unifiedEnabled: true, matchEnabled: true } })
+      capabilities: { unifiedEnabled: false, matchEnabled: false } })
     if (path === `${api}/interface_config/continuation`) return reply({ continuation: current === adoptedA ? latestA : adoptedB })
     if (path === `${api}/interface_config/continuation?candidateId=config-a&contentToken=token-a`) return reply({ continuation: latestA })
     if (path === `${api}/interface_extract/candidate-run`) {
-      expectedTokens.push(JSON.parse(String(init?.body)).requiredCurrentSource.expectedCurrentToken)
+      commands.push(JSON.parse(String(init?.body)))
       latestA = { ...adoptedA, attemptId: 'extract-a2' }
-      return reply({ attemptId: latestA.attemptId })
+      if (hasAttempt) return reply({ reason: 'continuation_changed', attemptId: latestA.attemptId }, 409)
+      throw new TypeError('response lost after dispatch')
     }
     if (path.startsWith(`${api}/interface_extract/attempts/`)) {
       const attemptId = path.split('/').at(-1)
@@ -90,7 +93,11 @@ it.each([true, false])('recovers A after reload with attempt already present=%s,
   fireEvent.click(await within(first.dock).findByRole('button', { name: '重试提取' }))
   await waitFor(() => expect(first.onRetry).toHaveBeenCalledWith({ attemptId: 'extract-a2', confirmationId: null,
     configCandidateId: 'config-a', configSnapshotId: 'snapshot-a', currentToken: 'token-a' }))
-  expect(expectedTokens).toEqual(['token-a'])
+  expect(commands).toEqual([expect.objectContaining({
+    requiredCurrentSource: { chainKind: 'api', stage: 'interface_config', sourceKind: 'current', expectedCurrentToken: 'token-a' },
+    continuationRetry: { expectedAttemptId: hasAttempt ? 'extract-a' : null },
+  })])
+  expect(fetcher.mock.calls.some(([path]) => path === `${api}/interface_config/continuation?candidateId=config-a&contentToken=token-a`)).toBe(true)
   first.close()
 
   current = adoptedB
@@ -105,6 +112,68 @@ it.each([true, false])('recovers A after reload with attempt already present=%s,
   const otherActor = mountRecovery('other-actor')
   expect(await within(otherActor.side).findByText('提取尝试 extract-b')).toBeVisible()
   otherActor.close()
+})
+
+it('shows only the exact successful A2 artifact until the user switches to current B', async () => {
+  const a2 = { ...adoptedA, attemptId: 'extract-a2' }
+  configExtractionSelection('actor', 'project', 'req').remember({ candidateId: a2.candidateId, contentToken: a2.contentToken })
+  fetcher.mockImplementation(async input => {
+    const path = String(input)
+    if (path === `${api}/interface_config/current`) return reply({ ...adoptedB, currentToken: adoptedB.contentToken,
+      capabilities: { unifiedEnabled: false, matchEnabled: false } })
+    if (path === `${api}/interface_config/continuation`) return reply({ continuation: adoptedB })
+    if (path === `${api}/interface_config/continuation?candidateId=config-a&contentToken=token-a`) return reply({ continuation: a2 })
+    if (path === `${api}/interface_extract/attempts/extract-a2` || path === `${api}/interface_extract/attempts/extract-b`) {
+      const source = path.endsWith('extract-a2') ? a2 : adoptedB
+      return reply({ attemptId: source.attemptId, status: 'success', confirmationId: null, candidateId: `result-${source.candidateId}`,
+        errorMessage: '', interfaceConfigRef: { candidateId: source.candidateId, snapshotId: source.snapshotId } })
+    }
+    throw Error(`Unexpected request ${path}`)
+  })
+  const detail = vi.spyOn(generationCandidatesApi, 'detail').mockImplementation(async (_id, _kind, _stage, candidateId) => ({
+    candidateId, currentAttemptId: candidateId.endsWith('-a') ? 'extract-a2' : 'extract-b',
+    content: JSON.stringify({ '历史冻结产物 A2': { method: 'GET', path: '/historical-a2' } }),
+  } as never))
+  const view = mountRecovery()
+  expect(await screen.findByRole('heading', { name: '历史冻结产物 A2' })).toBeVisible()
+  expect(within(view.side).getByText('提取产物只读')).toBeVisible()
+  for (const name of ['开始生成', '编辑', '采用', '重试提取']) expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
+  expect(detail.mock.calls.map(call => call[3])).toEqual(['result-config-a'])
+  fireEvent.click(await within(view.dock).findByRole('button', { name: '查看当前版本的提取' }))
+  expect(await screen.findByText('提取候选 result-config-b')).toBeVisible()
+  expect(screen.getByRole('button', { name: '开始生成' })).toBeVisible()
+  expect(screen.queryByRole('heading', { name: '历史冻结产物 A2' })).not.toBeInTheDocument()
+  view.close()
+})
+
+it('refreshes exact attempt details when a conflict changes the state of the same attempt', async () => {
+  let completed = false
+  fetcher.mockImplementation(async (input, init) => {
+    const path = String(input)
+    if (path === `${api}/interface_config/current`) return reply({ ...adoptedA, currentToken: adoptedA.contentToken })
+    if (path.startsWith(`${api}/interface_config/continuation`)) {
+      return reply({ continuation: { ...adoptedA, errorCode: completed ? '' : 'extraction_failed' } })
+    }
+    if (path === `${api}/interface_extract/candidate-run`) {
+      expect(JSON.parse(String(init?.body)).continuationRetry).toEqual({ expectedAttemptId: 'extract-a' })
+      completed = true
+      return reply({ reason: 'continuation_changed', attemptId: adoptedA.attemptId }, 409)
+    }
+    if (path === `${api}/interface_extract/attempts/extract-a`) {
+      return reply({ attemptId: 'extract-a', status: completed ? 'success' : 'failed', confirmationId: null,
+        candidateId: completed ? 'result-config-a' : null, errorMessage: '',
+        interfaceConfigRef: { candidateId: adoptedA.candidateId, snapshotId: adoptedA.snapshotId } })
+    }
+    throw Error(`Unexpected request ${path}`)
+  })
+  vi.spyOn(generationCandidatesApi, 'detail').mockResolvedValue({ candidateId: 'result-config-a', currentAttemptId: 'extract-a',
+    content: JSON.stringify({ '已完成的同次提取': { method: 'GET', path: '/completed' } }) } as never)
+  const view = mountRecovery()
+  fireEvent.click(await within(view.dock).findByRole('button', { name: '重试提取' }))
+  expect(await screen.findByRole('heading', { name: '已完成的同次提取' })).toBeVisible()
+  expect(view.onRetry).not.toHaveBeenCalled()
+  expect(fetcher.mock.calls.filter(([path]) => path === `${api}/interface_extract/candidate-run`)).toHaveLength(1)
+  view.close()
 })
 
 it('按尝试定位指定候选，当前已采用或候选分页不参与定位', async () => {

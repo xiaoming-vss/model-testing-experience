@@ -5,7 +5,7 @@ import { ApiError } from '@/shared/api/request'
 import { usePaneActive } from '@/shared/ui/paneActivity'
 import { randomId } from '@/shared/utils/crypto'
 import { getErrorMessage } from '@/utils/format'
-import { configErrorData, interfaceConfigApi, type ConfigContinuationIdentity, type InterfaceConfigAttempt } from '../api/interfaceConfig.api'
+import { configErrorData, configExtractionTarget, interfaceConfigApi, type ConfigContinuationIdentity, type ConfigExtractionTarget, type ConfigRetryObservation, type InterfaceConfigAttempt } from '../api/interfaceConfig.api'
 
 const rootKey = (requirementId: string) => ['interfaceConfig', requirementId] as const
 export const configDetailKey = (requirementId: string, id: string) => [...rootKey(requirementId), 'candidate', id] as const
@@ -20,7 +20,8 @@ type Command =
   | { kind: 'continueExtraction'; body: Args<'continueExtraction'>[1] }
 type Pending = { command: Command; uncertain: boolean }
 type Receipt =
-  | { kind: 'run' | 'continueExtraction'; attemptId: string }
+  | { kind: 'run'; attemptId: string }
+  | { kind: 'continueExtraction'; target: ConfigExtractionTarget }
   | { kind: 'create' | 'edit' | 'derive'; candidateId: string }
   | ({ kind: 'adopt' } & Awaited<ReturnType<typeof interfaceConfigApi.adopt>>)
 
@@ -32,6 +33,7 @@ export type ConfigCommand = Command extends infer C ? C extends Command
 const errorLabels: Record<string, string> = {
   stage_active: '已有匹配在运行，等待本次运行完成即可。',
   concurrent_change: '配置已被更新。已刷新最新版本，请复核后重试。',
+  continuation_changed: '本次提取状态已变化。已刷新提取记录，请复核后重试。',
   candidate_frozen: '该候选已冻结。补选时将保存为新候选。',
   request_reused: '请求已用于其他操作，请复核当前版本后重试。',
   source_stale: '配置依据已更新，请复核后重试。',
@@ -71,6 +73,12 @@ export function useConfigContinuation(requirementId: string, actorId?: string, i
 
 function refreshing(attempt?: InterfaceConfigAttempt | null) {
   return attempt?.status === 'queued' || attempt?.status === 'running'
+}
+
+async function readReplacementExtraction(requirementId: string, observed: ConfigRetryObservation) {
+  const { candidateId, contentToken } = observed
+  const latest = await interfaceConfigApi.continuation(requirementId, { candidateId, contentToken }).catch(() => null)
+  if (latest?.snapshotId === observed.snapshotId && latest.attemptId !== observed.attemptId) return configExtractionTarget(latest)
 }
 
 export function useInterfaceConfig(requirementId: string, actorId: string | undefined, enabled: boolean) {
@@ -130,11 +138,12 @@ export function useInterfaceConfig(requirementId: string, actorId: string | unde
     }
   }, [client, ownStatus, requirementId, targetAttempt])
 
-  async function refresh() {
+  async function refresh(command: Command) {
     await Promise.all([
       client.invalidateQueries({ queryKey: rootKey(requirementId) }),
       client.invalidateQueries({ queryKey: ['generationChain', requirementId] }),
       client.invalidateQueries({ queryKey: ['candidateWorkflow', requirementId, 'api'] }),
+      command.kind === 'continueExtraction' && client.invalidateQueries({ queryKey: ['apiMatchExtraction', requirementId] }),
     ])
   }
 
@@ -186,7 +195,9 @@ export function useInterfaceConfig(requirementId: string, actorId: string | unde
         }
         case 'continueExtraction': {
           const result = await interfaceConfigApi.continueExtraction(requirementId, command.body)
-          receipt = { kind: command.kind, attemptId: result.attemptId }
+          const target = configExtractionTarget({ ...command.body.observed, attemptId: result.attemptId })
+          if (!target) throw new Error('未收到本次提取的尝试标识。')
+          receipt = { kind: command.kind, target }
           break
         }
       }
@@ -197,10 +208,18 @@ export function useInterfaceConfig(requirementId: string, actorId: string | unde
       const data = configErrorData(failure)
       if (data?.reason === 'stage_active' && data.attemptId) setTargetAttempt(data.attemptId)
       uncertain = !(failure instanceof ApiError) || failure.status >= 500 || failure.status === 408
+      if (command.kind === 'continueExtraction' && (uncertain || data?.reason === 'continuation_changed' || data?.reason === 'concurrent_change')) {
+        const target = await readReplacementExtraction(requirementId, command.body.observed)
+        if (!ownsCommand()) return
+        if (target) {
+          uncertain = false
+          return { kind: command.kind, target }
+        }
+      }
       setError({ message: configErrorLabel(failure), command, legacyMatchRunId: data?.reason === 'stage_active' ? data.legacyMatchRunId : undefined })
     } finally {
       if (ownsCommand()) {
-        await refresh()
+        await refresh(command)
         if (ownsCommand()) client.setQueryData<Pending | null>(pendingKey, uncertain ? { command, uncertain } : null)
       }
     }
