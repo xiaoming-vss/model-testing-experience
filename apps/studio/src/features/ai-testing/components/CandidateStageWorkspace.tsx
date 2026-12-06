@@ -57,9 +57,8 @@ export type CandidateRunSourceGuard = { source: CurrentSourceSelection; onStart:
 const PAGE_SIZE = 20
 const CONTINUATION_STAGES = new Set(['requirement_review', 'requirement_analysis', 'case_names', 'interface_extract', 'api_design', 'ui_surface', 'ui_design', 'historical_requirement_relations'])
 
-function sourceKind(stage: string, ownKind: CandidateChainKind): CandidateChainKind {
-  return stage === 'extracting_text' ? 'requirement_analysis' : ownKind
-}
+const sourceKind = (stage: string, ownKind: CandidateChainKind): CandidateChainKind =>
+  stage === 'extracting_text' ? 'requirement_analysis' : ownKind
 
 function label(candidate: CandidateSummary) {
   return `候选 ${candidate.candidateId.slice(0, 8)} · ${formatCompactTime(candidate.createdAt)}`
