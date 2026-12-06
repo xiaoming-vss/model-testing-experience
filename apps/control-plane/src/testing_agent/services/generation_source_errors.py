@@ -23,3 +23,12 @@ def source_error(reason: str) -> AppError:
 
 def closure_error(error: SourceClosureError) -> AppError:
     return source_error(error.reason)
+
+
+def continuation_changed(attempt_id: str | None) -> AppError:
+    return AppError(
+        409,
+        "接口配置续跑状态已变化，请刷新后重试",
+        409,
+        {"reason": "continuation_changed", "attemptId": attempt_id},
+    )

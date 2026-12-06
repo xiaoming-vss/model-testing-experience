@@ -27,6 +27,8 @@
 
 `GET /continuation` 默认恢复当前采用，传精确候选 ID 和采用令牌可读取同需求的历史采用。匹配的提取取该次采用最新的首次执行或重试；已请求续跑但尚未排队会从采用回执恢复 `attemptId:null,errorCode:"continuation_not_queued"`。已排队尝试可按 `attemptId` 查询详情。历史查询不改变当前，重试必须携带被采用版本的 `requiredCurrentSource.expectedCurrentToken`。旧快照没有采用令牌时，只通过原采用回执的确定续跑标识恢复首次提取。统一采用请求用原 UUID 重放时，只回读该次采用下的最新精确尝试和续跑状态。尚未排队时继续通过显式提取重试推进。每次采用的自动续跑在写锁内检查并复用已经排队或完成的同次采用提取。
 
+两个恢复入口均使用 `POST /v1/requirements/{requirementId}/generation/api/stages/interface_extract/candidate-run`。除 `requestId` 和本人 `connectionId` 外，恢复请求提交 `requiredCurrentSource:{chainKind:"api",stage:"interface_config",sourceKind:"current",expectedCurrentToken}` 及 `continuationRetry:{expectedAttemptId}`。从 `GET /continuation` 观察到 `continuation_not_queued` 时显式传 `expectedAttemptId:null`，观察到 `extraction_failed` 或 `extraction_canceled` 时传该尝试 ID。控制面在同一派发写锁内检查采用令牌与最新精确续跑状态。观察过期时返回 HTTP 409，`data:{reason:"continuation_changed",attemptId}` 给出同次采用的最新尝试 ID，尚无尝试时为 `null`。客户端按同一采用身份重新读 `GET /continuation`。采用令牌过期沿用原 `concurrent_change`；无采用时保持原上游守卫。成功响应仍为 `{requestId,attemptId,replayed}`，相同请求重放原已派发尝试。省略 `continuationRetry` 或传 `null` 时沿用普通派发语义，用户仍可在提取成功后主动开始新一轮生成。
+
 ## 版本与 Worker
 
 匹配仍以 `api_interface_match/1.0` 领取和回传原协议。控制面验证目录版本、绑定、出处与冲突后投影 ID。显式引用只纳入唯一对应的接口，引用失效或冲突时该动作返回 `direct_reference_unresolved` 警告并略过替代项。无显式引用的动作可依据独立业务证据匹配，请求和响应摘要的未知字段及未覆盖动作不参与采用门槛。无画像可用时只查有效关联仓。配置采用后显式续跑使用被冻结的候选/快照引用及 `requiredCurrentSource`。对应提取尝试在 `/v1/requirements/{requirementId}/generation/api/stages/interface_extract/attempts/{attemptId}` 返回 `interfaceConfigRef`。Worker 保持 `api_three_stage/1.0` 普通接口库定义形状，配置引用、标签和排除列表留在控制面。统一来源异步任务在领取、快照、凭据读取和活动事件应用时重验发起人的项目执行权限及个人连接。设计、生成、采用、修订和导入按其实际冻结来源解析。

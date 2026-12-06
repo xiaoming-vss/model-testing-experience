@@ -56,6 +56,8 @@ def candidate_request_signature(
         ).hexdigest()
     if request.required_current_source is None:
         body.pop("requiredCurrentSource", None)
+    if request.continuation_retry is None:
+        body.pop("continuationRetry", None)
     return request_signature(
         "generation-candidate-stage-run",
         {"requirementId": requirement_id, "kind": kind, "stage": stage, "request": body},
