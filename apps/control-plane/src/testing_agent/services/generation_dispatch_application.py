@@ -5,6 +5,7 @@ from typing import Any
 from uuid import uuid4
 
 from testing_agent.core.errors import ErrBadRequest, dynamic_error
+from testing_agent.db.savepoint import ensure_outer_transaction
 from testing_agent.domain.api_interface_config import CONFIG_REF
 from testing_agent.domain.generation_chain import API_INTERFACE_CONFIG, HISTORICAL_STAGES
 from testing_agent.domain.generation_root_fingerprints import IncompleteRootInput
@@ -35,7 +36,11 @@ from testing_agent.services.generation_document_preparation import (
     lock_prepared_requirement_root,
     prepare_requirement_document,
 )
-from testing_agent.services.generation_source_errors import closure_error, source_error
+from testing_agent.services.generation_source_errors import (
+    closure_error,
+    continuation_changed,
+    source_error,
+)
 from testing_agent.services.personal_authorization import require_personal_connection
 
 
@@ -104,7 +109,10 @@ class CandidateDispatchApplication:
         """Dispatch using only locked current roots and explicit candidate selections."""
         try:
             self.chain.validate_stage(kind, stage)
-            if stage == API_INTERFACE_CONFIG:
+            retry = request.continuation_retry
+            if stage == API_INTERFACE_CONFIG or (
+                retry is not None and (kind, stage) != ("api", "interface_extract")
+            ):
                 raise ErrBadRequest()
             if request.request_id is None:
                 request = request.model_copy(update={"request_id": uuid4()})
@@ -138,6 +146,9 @@ class CandidateDispatchApplication:
                     self.session, requirement_id=requirement_id, files=self.chain.files
                 )
                 await self.session.rollback()
+            if retry is not None or continuation_candidate_id is not None:
+                # SQLite ignores FOR UPDATE, so acquire its write lock before observing state.
+                await self.session.run_sync(ensure_outer_transaction, write=True)
             await self.scope.lock_parents(requirement_id, actor_id, parent)
             task = await self._task(requirement_id, kind, stage, ensure_stage=True)
             await require_personal_connection(
@@ -189,24 +200,40 @@ class CandidateDispatchApplication:
                         else None
                     )
                     if configuration is not None:
-                        if continuation_candidate_id is not None:
+                        if continuation_candidate_id is not None or retry is not None:
                             guard = request.required_current_source
                             if (
                                 guard is None
-                                or configuration["candidateId"] != continuation_candidate_id
                                 or configuration["contentToken"] != guard.expected_current_token
+                                or (
+                                    continuation_candidate_id is not None
+                                    and configuration["candidateId"] != continuation_candidate_id
+                                )
                             ):
                                 raise SourceClosureError("concurrent_change")
-                            # A user may explicitly retry after the adoption transaction commits.
                             config = ApiInterfaceConfig(self.chain, requirement_id, actor_id)
                             recovery = await config.continuation(
-                                continuation_candidate_id, configuration["contentToken"]
+                                configuration["candidateId"], configuration["contentToken"]
                             )
-                            if recovery.continuation and recovery.continuation.attempt_id:
-                                attempt_id = recovery.continuation.attempt_id
+                            continuation = recovery.continuation
+                            latest_attempt_id = continuation.attempt_id if continuation else None
+                            if retry is not None:
+                                if (
+                                    continuation is None
+                                    or latest_attempt_id != retry.expected_attempt_id
+                                    or continuation.error_code
+                                    not in {
+                                        "continuation_not_queued",
+                                        "extraction_failed",
+                                        "extraction_canceled",
+                                    }
+                                ):
+                                    raise continuation_changed(latest_attempt_id)
+                            elif latest_attempt_id is not None:
+                                # A user may explicitly retry after the adoption commits.
                                 await self.session.rollback()
                                 return CandidateRunReceipt(
-                                    str(request.request_id), attempt_id, True
+                                    str(request.request_id), latest_attempt_id, True
                                 )
                         source[CONFIG_REF] = configuration
                         root, repositories, interfaces = await lock_configured_definitions(

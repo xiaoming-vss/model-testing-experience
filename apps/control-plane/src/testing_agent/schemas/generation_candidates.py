@@ -81,12 +81,17 @@ class UiSurfaceBrowserInput(CandidateContract):
         }
 
 
+class ContinuationRetry(CandidateContract):
+    expected_attempt_id: Identifier | None
+
+
 class CandidateRunRequest(CandidateContract):
     connection_id: Identifier
     generation_mode: Literal["current", "trial"] = "current"
     request_id: UUID | None = None
     source_selections: list[SourceSelection] = Field(default_factory=list)
     required_current_source: SourceSelection | None = None
+    continuation_retry: ContinuationRetry | None = None
     refresh_inputs: bool = False
     function_case_ids: list[Identifier] | None = None
     ui_surface_browser: UiSurfaceBrowserInput | None = None
@@ -106,6 +111,14 @@ class CandidateRunRequest(CandidateContract):
             or self.required_current_source.source_kind != "current"
         ):
             raise ValueError("a required current source is valid only for current mode")
+        if self.continuation_retry is not None and (
+            self.required_current_source is None
+            or (self.required_current_source.chain_kind, self.required_current_source.stage)
+            != ("api", "interface_config")
+        ):
+            raise ValueError(
+                "a continuation retry requires the current API interface configuration"
+            )
         nodes = [(source.chain_kind, source.stage) for source in self.source_selections]
         if len(nodes) != len(set(nodes)):
             raise ValueError("each upstream stage may have only one selected source")
