@@ -30,7 +30,8 @@ async function legacyAttempt(requirementId: string, target: ExtractionTarget, st
 export function useApiMatchExtraction(requirementId: string, target: ExtractionTarget | ConfigExtractionTarget, stage: GenerationChainStage | undefined, open: boolean) {
   const active = usePaneActive()
   const attempt = useQuery({
-    queryKey: ['apiMatchExtraction', requirementId, target.confirmationId, target.attemptId, 'configCandidateId' in target ? target.configCandidateId : null],
+    queryKey: ['apiMatchExtraction', requirementId, target.confirmationId, target.attemptId,
+      target.confirmationId === null ? [target.configCandidateId, target.configSnapshotId, target.currentToken] : null],
     enabled: open && active,
     retry: false,
     queryFn: async ({ signal }) => {

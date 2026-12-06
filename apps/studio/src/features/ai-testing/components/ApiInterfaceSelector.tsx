@@ -17,6 +17,7 @@ type Props = {
   excludedInterfaceIds?: readonly string[]
   onChange?: (interfaceIds: string[]) => void
   disabled?: boolean
+  autoFocus?: boolean
   single?: boolean
   /** 仓库画像建议的后端仓库；只作为默认筛选范围，不限制其他软件仓库。 */
   suggestedRepositories?: ApiSuggestedRepository[]
@@ -51,7 +52,7 @@ export function ApiInterfaceSelector({
   requirementId,
   value = [], excludedInterfaceIds,
   onChange = () => {},
-  disabled = false, single = false,
+  disabled = false, single = false, autoFocus,
   suggestedRepositories = [],
 }: Props) {
   const [keyword, setKeyword] = useState('')
@@ -336,7 +337,7 @@ export function ApiInterfaceSelector({
         filterOption={false}
         aria-label="选择接口"
         placeholder={single ? '搜索并选择一个接口' : '搜索并选择接口，可多选'}
-        disabled={disabled}
+        disabled={disabled} autoFocus={autoFocus}
         loading={loading || bindingsLoading}
         value={single ? value[0] : value}
         options={options}

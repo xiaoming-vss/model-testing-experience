@@ -50,21 +50,23 @@ const catalogConflicts = new Set(['source_stale', 'source_conflict', 'direct_ref
 
 type PendingCommand = { command: MatchCommand; requestId: string; state: 'sending' | 'unknown' }
 
-export function useApiInterfaceMatch(requirementId: string, actorId: string | undefined, open: boolean) {
+export function useApiInterfaceMatch(requirementId: string, actorId: string | undefined, open: boolean, recoveryRunId?: string) {
   const paneActive = usePaneActive()
   const client = useQueryClient()
-  const key = ['apiInterfaceMatch', actorId, requirementId, 'latest']
+  const key = ['apiInterfaceMatch', actorId, requirementId, recoveryRunId ?? 'latest']
   const pendingKey = ['apiInterfaceMatch', actorId, requirementId, 'pending']
   // The app query cache survives modal unmounts and is cleared by the auth provider.
-  const pending = useQuery<PendingCommand | null>({
+  const storedPending = useQuery<PendingCommand | null>({
     queryKey: pendingKey, queryFn: () => null, enabled: false, gcTime: Infinity,
   }).data
+  const pending = !recoveryRunId || (storedPending && 'runId' in storedPending.command && storedPending.command.runId === recoveryRunId)
+    ? storedPending : undefined
   const [disabledCapabilities, setDisabledCapabilities] = useState<string[]>([])
   const [refreshRunId, setRefreshRunId] = useState<string>()
   const [commandError, setCommandError] = useState<Error>()
   const read = useQuery({
     queryKey: key,
-    queryFn: ({ signal }) => apiInterfaceMatch.latest(requirementId, signal),
+    queryFn: ({ signal }) => recoveryRunId ? apiInterfaceMatch.read(requirementId, recoveryRunId, signal) : apiInterfaceMatch.latest(requirementId, signal),
     enabled: open && paneActive,
     retry: false,
     refetchInterval: query => {
@@ -94,7 +96,7 @@ export function useApiInterfaceMatch(requirementId: string, actorId: string | un
         if (reason === 'api_interface_match_disabled' && capability) {
           setDisabledCapabilities(previous => [...previous, capability])
         }
-        if (reason === 'editable_run_exists' && typeof runId === 'string' && runId && ownsCommand()) {
+        if (!recoveryRunId && reason === 'editable_run_exists' && typeof runId === 'string' && runId && ownsCommand()) {
           const latest = await apiInterfaceMatch.read(requirementId, runId).catch(() => undefined)
           if (latest && ownsCommand()) client.setQueryData(key, latest)
         }
@@ -130,6 +132,7 @@ export function useApiInterfaceMatch(requirementId: string, actorId: string | un
   return {
     read, run, mutation, ready, pending, commandError,
     start: (connectionId: string, reason?: 'refresh_sources' | 'match_failed') => {
+      if (recoveryRunId) return
       if (run && reason) submit({ kind: 'retry', runId: run.runId, body: { connectionId, reason } })
       else if (run === null) submit({ kind: 'start', body: { connectionId } })
     },
@@ -151,6 +154,7 @@ export function useApiInterfaceMatch(requirementId: string, actorId: string | un
     retryCommand: () => {
       const saved = client.getQueryData<PendingCommand>(pendingKey)
       if (!actorId || saved?.state !== 'unknown' || read.isFetching) return
+      if (recoveryRunId && (!('runId' in saved.command) || saved.command.runId !== recoveryRunId)) return
       client.setQueryData(pendingKey, { ...saved, state: 'sending' })
       mutation.mutate({ command: saved.command, requestId: saved.requestId, replay: true })
     },

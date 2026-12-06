@@ -29,13 +29,14 @@ export function RunningCandidateTile() {
   </div>
 }
 
-export function AdoptedCard({ current, summary, selectedIsCurrent, onSelect }: {
+export function AdoptedCard({ current, summary, selectedIsCurrent, disabled, onSelect }: {
   current?: CurrentStage
   summary?: CandidateSummary
   selectedIsCurrent: boolean
+  disabled?: boolean
   onSelect: () => void
 }) {
-  return <button type="button" className={`gc-candidate-adopted${selectedIsCurrent ? ' is-selected' : ''}`} aria-label="查看当前内容" aria-pressed={selectedIsCurrent} onClick={onSelect}>
+  return <button type="button" className={`gc-candidate-adopted${selectedIsCurrent ? ' is-selected' : ''}`} aria-label="查看当前内容" aria-pressed={selectedIsCurrent} disabled={disabled} onClick={onSelect}>
     <span className="gc-candidate-adopted-main">
       <span className="gc-candidate-adopted-label"><CheckOutlined aria-hidden />当前采用</span>
       <span className="gc-candidate-adopted-id">{current?.candidateId ? <span className="gc-candidate-mono">{current.candidateId.slice(0, 8)}</span> : '尚未采用'}</span>

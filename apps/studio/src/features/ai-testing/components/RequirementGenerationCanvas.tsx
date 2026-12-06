@@ -3,6 +3,7 @@ import { Background, BackgroundVariant, BaseEdge, getBezierPath, Handle, MarkerT
 import { useEffect, useMemo, useRef } from 'react'
 import { useThemeStore } from '@/shared/theme/theme.store'
 import type { GenerationChain, GenerationChainKind, GenerationChainStage } from '../api/generationChain.api'
+import { INTERFACE_CONFIG_STAGE } from '../api/interfaceConfig.api'
 import { pulseGenerationNode, subscribeBeam } from '../utils/generationBeam'
 import '@xyflow/react/dist/style.css'
 
@@ -10,7 +11,7 @@ import { generationStageClass, generationStageLabel } from '../utils/generationS
 
 type GroupData = { kind: GenerationChainKind; label: string; status: string; active?: boolean; unconfigured?: boolean; readOnlyUnconfigured?: boolean; onConfigure?: () => void; onSelect?: () => void }
 type CardActions = { onOpen: (origin?: HTMLElement) => void }
-type StageData = { stage: GenerationChainStage; active: boolean } & CardActions
+type StageData = { stage: GenerationChainStage; active: boolean; displayOrder?: number } & CardActions
 type SpecialData = { kind: 'content' | 'codeRisk'; active: boolean } & CardActions
 type ProfileCardData = { index: string; statusLabel: string; statusClass: string; running: boolean; versionLabel?: string; meta: string }
 type ProfileData = ProfileCardData & { active: boolean } & CardActions
@@ -80,7 +81,7 @@ function StageCard({ data }: NodeProps<StageNode>) {
   return <div className="gc-flow-stage relative w-full">{ports}
     {stage.stage === 'detailed_cases' ? <Handle type="target" position={Position.Left} id={historyInputHandle} className="gc-flow-handle" style={{ top: 'calc(50% + 8px)' }} /> : null}
     <button type="button" className={`${NODE_CLASS} ${generationStageClass(stage)}${data.active ? ' is-selected' : ''}`} {...cardActions(data)} aria-label={`${stage.label} · ${generationStageLabel(stage)}`} aria-pressed={data.active} aria-busy={stage.state === 'running'}>
-    <span className={NODE_TOP_CLASS}><span className={NODE_INDEX_CLASS}>{String(stage.order + 1).padStart(2, '0')}</span><span className={NODE_STATE_CLASS}>{stage.state === 'running' ? <LoadingOutlined className="gc-running-indicator" aria-hidden /> : null}{generationStageLabel(stage)}</span></span>
+    <span className={NODE_TOP_CLASS}><span className={NODE_INDEX_CLASS}>{String((data.displayOrder ?? stage.order) + 1).padStart(2, '0')}</span><span className={NODE_STATE_CLASS}>{stage.state === 'running' ? <LoadingOutlined className="gc-running-indicator" aria-hidden /> : null}{generationStageLabel(stage)}</span></span>
     <span className={NODE_MAIN_CLASS}><Icon aria-hidden /><strong className={NODE_TITLE_CLASS}>{stage.label}</strong></span><span className={NODE_META_CLASS}><span className={NODE_META_TEXT_CLASS}>{summary}</span></span>
   </button></div>
 }
@@ -221,7 +222,7 @@ function buildCanvas({ chains, selected, special, profile, relations, canWrite, 
     const groupId = `group:${chain.kind}`
     const status = !chain.configured ? '未开始' : chain.pendingCandidateCount ? `${chain.pendingCandidateCount} 个候选待处理` : chain.stages.length > 0 && chain.stages.every(stage => ['approved', 'imported'].includes(stage.state)) ? '已全部采用' : '已配置'
     const profileCard = chain.kind === 'requirement_analysis' && chain.configured ? profile : undefined
-    const stages = chain.stages.filter(stage => stage !== verification)
+    const stages = chain.stages.filter(stage => stage !== verification && (chain.kind !== 'api' || stage.stage !== INTERFACE_CONFIG_STAGE))
     const count = stages.length
     const staggered = isStaggered(chain.kind)
     const groupWidth = chain.kind === 'requirement_analysis'
@@ -241,7 +242,7 @@ function buildCanvas({ chains, selected, special, profile, relations, canWrite, 
           x: stageInset + index * (groupWidth - stageInset * 2 - itemWidth) / Math.max(1, count - 1),
           y: index % 2 === 1 ? stageBottom : stageTop,
         } : { x: functionStageInset + index * (itemWidth + functionStageGap), y: stageTop }
-      nodes.push({ id, type: 'stage', parentId: groupId, extent: 'parent', position, style: { width: itemWidth }, data: { stage: entry, active: !special && selected?.kind === chain.kind && selected.stage === entry.stage, onOpen: (origin) => onOpenStage(chain.kind, entry, origin) } })
+      nodes.push({ id, type: 'stage', parentId: groupId, extent: 'parent', position, style: { width: itemWidth }, data: { stage: entry, displayOrder: chain.kind === 'api' ? index : undefined, active: !special && selected?.kind === chain.kind && selected.stage === entry.stage, onOpen: (origin) => onOpenStage(chain.kind, entry, origin) } })
       if (chain.kind === 'requirement_analysis') {
         if (entry.upstreamStages.length === 0) {
           edges.push({
@@ -318,7 +319,8 @@ function buildCanvas({ chains, selected, special, profile, relations, canWrite, 
     for (const kind of ['api', 'ui'] as const) {
       const targetChain = chains.find(item => item.kind === kind)
       if (!targetChain) continue
-      const target = targetChain.configured && targetChain.stages[0] ? `${kind}:${targetChain.stages[0].stage}` : `group:${kind}`
+      const first = targetChain.stages.find(stage => kind !== 'api' || stage.stage !== INTERFACE_CONFIG_STAGE)
+      const target = targetChain.configured && first ? `${kind}:${first.stage}` : `group:${kind}`
       // API 与 UI 共用仓库画像提供的软件仓库上下文，两条下游都从画像卡片出线。
       if (profileNode) {
         edges.push({ id: `profile-to-${kind}`, source: 'profile', sourceHandle: 'right', target })

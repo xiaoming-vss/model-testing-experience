@@ -1,0 +1,176 @@
+import { useEffect, useRef, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import { useProjectAccess } from '@/domain/projects/hooks/useProjectAccess'
+import type { ExtractionTarget } from '../api/apiInterfaceMatch.api'
+import { configExtractionTarget, configLegacySource, interfaceConfigApi, type ConfigChanges, type ConfigContinuation, type ConfigContinuationIdentity, type ConfigExtractionTarget, type ConfigRunBase } from '../api/interfaceConfig.api'
+import type { CandidateAdoptResult } from '../api/generationCandidates.contract'
+import { configDetailKey, configErrorLabel, useConfigContinuation, useInterfaceConfig } from './useInterfaceConfig'
+
+export type InterfaceConfigWorkspaceProps = {
+  actorId?: string
+  projectId: string
+  requirementId: string
+  open: boolean
+  onClose: () => void
+  chooseConnection: () => Promise<string>
+  onOpenExtraction: (target: ConfigExtractionTarget) => void
+  onRecordExtraction?: (identity: ConfigContinuationIdentity) => void
+  onOpenLegacyExtraction?: (target: ExtractionTarget) => void
+  inspectorContainer?: HTMLElement | null
+  inspectorActionContainer?: HTMLElement | null
+}
+
+export function useConfigWorkspace({ actorId, projectId, requirementId, open, chooseConnection, onOpenExtraction, onRecordExtraction }: InterfaceConfigWorkspaceProps) {
+  const client = useQueryClient()
+  const { can } = useProjectAccess(projectId)
+  const state = useInterfaceConfig(requirementId, actorId, open)
+  const { current, candidate, candidateId, pending, running, submit } = state
+  const [picking, setPicking] = useState(false)
+  const [additions, setAdditions] = useState<string[]>([])
+  const [choosing, setChoosing] = useState(false)
+  const [localError, setLocalError] = useState<string>()
+  const [recentReceipt, setRecentReceipt] = useState<ConfigContinuation>()
+  const choiceOpen = useRef(false)
+  const mounted = useRef(false)
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+  const slot = current.data
+  const recovery = useConfigContinuation(requirementId, actorId, undefined, open && Boolean(slot?.candidateId))
+  const isCurrentView = !candidateId || slot?.candidateId === candidateId
+  const seed = isCurrentView && !slot?.candidateId ? slot?.legacySeed : undefined
+  const list = isCurrentView ? slot?.interfaceConfig ?? seed?.interfaceConfig : candidate.data?.interfaceConfig
+  const shownId = isCurrentView ? slot?.candidateId : candidateId
+  const selected = candidate.data
+  const canWrite = Boolean(slot?.capabilities?.unifiedEnabled) && can('write')
+  const canGenerate = Boolean(slot?.capabilities?.unifiedEnabled && slot.capabilities.matchEnabled) && can('execute')
+  const canReview = Boolean(slot?.capabilities?.unifiedEnabled) && can('review')
+  const editable = !isCurrentView && selected?.editable && selected.disposition === 'available'
+  const busy = Boolean(pending || choosing)
+  const canChange = canWrite && (isCurrentView || Boolean(selected?.disposition === 'available'))
+  const canAdopt = canReview && !isCurrentView && selected?.disposition === 'available' &&
+    Boolean(list?.items.length && list.items.every(item => item.availability === 'available'))
+  const serverReceipt = recovery.data
+  const immediateError = serverReceipt && !serverReceipt.attemptId && recentReceipt?.contentToken === serverReceipt.contentToken
+    ? recentReceipt.errorMessage : undefined
+  const recovered = serverReceipt ? { ...serverReceipt, errorMessage: immediateError ?? serverReceipt.errorMessage } : recentReceipt
+  const continuation = isCurrentView && recovered?.candidateId === slot?.candidateId && recovered?.contentToken === slot?.currentToken
+    ? recovered : null
+  const base: ConfigRunBase | undefined = !isCurrentView
+    ? selected?.currentAttemptId ? { kind: 'candidate', candidateId: selected.candidateId, expectedAttemptId: selected.currentAttemptId, expectedCandidateToken: selected.candidateToken } : undefined
+    : slot?.candidateId ? { kind: 'current', expectedCurrentToken: slot.currentToken }
+      : seed ? { kind: 'legacy', legacySource: configLegacySource(seed) } : undefined
+
+  function openExtraction(result: ConfigContinuation) {
+    const target = configExtractionTarget(result)
+    if (mounted.current && target) onOpenExtraction(target)
+  }
+
+  function cancelPicking() {
+    setPicking(false)
+    setAdditions([])
+  }
+
+  function selectVersion(id?: string) {
+    if (busy || picking) return
+    setLocalError(undefined)
+    state.setCandidateId(id)
+  }
+
+  async function withConnection(action: (id: string) => Promise<void>) {
+    if (choiceOpen.current) return
+    choiceOpen.current = true
+    setChoosing(true)
+    setLocalError(undefined)
+    try {
+      await action(await chooseConnection())
+    } catch (reason) {
+      const message = configErrorLabel(reason)
+      if (!['已取消操作', '已取消上一次操作', '页面已关闭'].includes(message)) setLocalError(message)
+    } finally {
+      choiceOpen.current = false
+      setChoosing(false)
+    }
+  }
+
+  function generate(retryAttemptId?: string) {
+    if (!canGenerate || busy || running || (candidateId && !isCurrentView && !base)) return
+    void withConnection(async connectionId => {
+      await submit({ kind: 'run', body: retryAttemptId ? { connectionId, retryAttemptId } : { connectionId, base } })
+    })
+  }
+
+  async function save(changes: ConfigChanges) {
+    if (!canChange || busy) return
+    setLocalError(undefined)
+    if (!shownId) {
+      if (await submit({ kind: 'create', body: { ...changes, legacySource: seed ? configLegacySource(seed) : undefined } })) cancelPicking()
+      return
+    }
+    try {
+      const source = isCurrentView
+        ? await client.fetchQuery({
+            queryKey: configDetailKey(requirementId, shownId),
+            queryFn: () => interfaceConfigApi.detail(requirementId, shownId),
+          })
+        : selected
+      if (!source?.currentAttemptId) { setLocalError('无法读取版本，请刷新后重试。'); return }
+      const receipt = await submit({
+        kind: editable ? 'edit' : 'derive', id: source.candidateId,
+        body: { ...changes, expectedAttemptId: source.currentAttemptId, expectedCandidateToken: source.candidateToken },
+      })
+      if (receipt) cancelPicking()
+    } catch (reason) { setLocalError(configErrorLabel(reason)) }
+  }
+
+  function showAdoption(result: ConfigContinuation) {
+    setRecentReceipt(result)
+    openExtraction(result)
+  }
+
+  async function acceptAdoption(receipt: CandidateAdoptResult) {
+    const identity = { candidateId: receipt.candidateId, contentToken: receipt.contentToken }
+    if (mounted.current && !receipt.continuationAttemptId && receipt.continuationError) onRecordExtraction?.(identity)
+    const snapshotId = selected?.candidateId === receipt.candidateId ? selected.snapshotId : undefined
+    if (snapshotId) showAdoption({ ...identity, snapshotId, errorMessage: receipt.continuationError, attemptId: receipt.continuationAttemptId ?? null })
+    else if (receipt.continuationAttemptId || receipt.continuationError) {
+      try {
+        const recovered = await interfaceConfigApi.continuation(requirementId, identity)
+        if (recovered) showAdoption(recovered)
+      } catch (reason) { setLocalError(configErrorLabel(reason)) }
+    }
+  }
+
+  async function adopt(continueAfter?: boolean) {
+    if (!canAdopt || !slot || !selected?.currentAttemptId || busy) return
+    const identity = {
+      action: 'adopt' as const, candidateId: selected.candidateId, expectedCurrentToken: slot.currentToken,
+      expectedCandidateToken: selected.candidateToken, expectedAttemptId: selected.currentAttemptId,
+    }
+    async function commit(connectionId?: string) {
+      setLocalError(undefined)
+      const receipt = await submit({ kind: 'adopt', body: connectionId ? { ...identity, continueAfter: true, connectionId } : identity })
+      if (receipt?.kind === 'adopt') await acceptAdoption(receipt)
+    }
+    if (continueAfter) await withConnection(commit)
+    else await commit()
+  }
+
+  async function retryExtraction(connectionId: string) {
+    if (!continuation) return
+    const receipt = await submit({ kind: 'continueExtraction', body: { connectionId, currentToken: continuation.contentToken } })
+    if (receipt?.kind === 'continueExtraction') showAdoption({ ...continuation, errorMessage: undefined, errorCode: undefined, attemptId: receipt.attemptId })
+  }
+
+  async function replay() {
+    const previous = pending?.command.kind === 'continueExtraction' && pending.command.body.currentToken === continuation?.contentToken
+      ? continuation : null
+    const receipt = await state.replay()
+    if (receipt?.kind === 'adopt') await acceptAdoption(receipt)
+    if (receipt?.kind === 'continueExtraction' && previous) showAdoption({ ...previous, errorMessage: undefined, errorCode: undefined, attemptId: receipt.attemptId })
+    if (receipt?.kind === 'create' || receipt?.kind === 'edit' || receipt?.kind === 'derive') cancelPicking()
+  }
+
+  const readError = current.error ?? (!isCurrentView ? candidate.error : null)
+  return { state, slot, isCurrentView, seed, list, shownId, selected, can, canChange, canGenerate, canReview, canAdopt,
+    editable, busy, continuation, recovery, picking, setPicking, additions, setAdditions, localError, setLocalError, base, readError,
+    openExtraction, cancelPicking, selectVersion, withConnection, generate, save, adopt, retryExtraction, replay }
+}

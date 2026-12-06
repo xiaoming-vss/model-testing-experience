@@ -561,6 +561,41 @@ it('API 分组使用统一接口配置入口，未初始化链也可读取历史
   expect(requirementDesignApi.configure).not.toHaveBeenCalledWith('req', 'api', expect.anything())
 })
 
+it.each([true, false])('已配置 API 链仅保留原三阶段，统一采用在能力=%s 时仍由侧栏进入', async unifiedEnabled => {
+  const stages = [
+    { stage: 'interface_config', label: '接口配置', order: 0, state: 'approved', upstreamStages: [] },
+    { stage: 'interface_extract', label: '接口配置提取', order: 1, state: 'draft', upstreamStages: ['interface_config'] },
+    { stage: 'api_design', label: '接口用例设计', order: 2, state: 'not_started', upstreamStages: ['interface_extract'] },
+    { stage: 'generate', label: 'API 用例生成', order: 3, state: 'not_started', upstreamStages: ['api_design'] },
+  ] as GenerationChain['stages']
+  const apiChain = { ...emptyChain('api', 'API 测试'), configured: true, candidateMode: true, stages }
+  vi.mocked(generationChainApi.overview).mockResolvedValue({ chains: [apiChain] })
+  vi.mocked(generationChainApi.chain).mockResolvedValue(apiChain)
+  const profiles = vi.spyOn(profileCandidatesApi, 'list').mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 })
+  vi.spyOn(interfaceConfigApi, 'current').mockResolvedValue({
+    stage: 'interface_config', currentToken: 'adopted', candidateId: 'config-a', active: false, format: null, content: null,
+    invalidatedAt: null, invalidatedReason: null, capabilities: { unifiedEnabled, matchEnabled: unifiedEnabled },
+    interfaceConfig: { schemaVersion: 'api_interface_config/1.0', interfaceIds: ['order'], items: [
+      { interfaceId: 'order', source: 'manual', availability: 'available', name: '已采用订单接口' },
+    ] },
+  })
+  vi.spyOn(interfaceConfigApi, 'continuation').mockResolvedValue(null)
+  vi.spyOn(interfaceConfigApi, 'list').mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 })
+  vi.spyOn(interfaceConfigApi, 'attempt').mockResolvedValue({ attempt: null })
+  mount()
+  const user = userEvent.setup()
+  expect(await screen.findByRole('button', { name: /^接口配置提取 ·/ })).toHaveTextContent('01')
+  expect(screen.getByRole('button', { name: /^接口用例设计 ·/ })).toHaveTextContent('02')
+  expect(screen.getByRole('button', { name: /^API 用例生成 ·/ })).toHaveTextContent('03')
+  expect(screen.queryByRole('button', { name: /^接口配置 ·/ })).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: '选择API 测试分组' }))
+  await user.click(await screen.findByRole('button', { name: '接口配置（已选 1 个）' }))
+  expect(await screen.findByText('已采用订单接口')).toBeVisible()
+  expect(screen.queryByRole('button', { name: '接口匹配' })).not.toBeInTheDocument()
+  expect(Boolean(screen.queryByRole('button', { name: '开始生成' }))).toBe(unifiedEnabled)
+  profiles.mockRestore()
+})
+
 
 
 

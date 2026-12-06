@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { CANDIDATE_ACTIVE_POLL_INTERVAL, CANDIDATE_IDLE_POLL_INTERVAL } from '@/domain/runs/polling'
 import { ApiError } from '@/shared/api/request'
 import { usePaneActive } from '@/shared/ui/paneActivity'
 import { randomId } from '@/shared/utils/crypto'
 import { getErrorMessage } from '@/utils/format'
-import { configErrorData, interfaceConfigApi, type InterfaceConfigAttempt } from '../api/interfaceConfig.api'
+import { configErrorData, interfaceConfigApi, type ConfigContinuationIdentity, type InterfaceConfigAttempt } from '../api/interfaceConfig.api'
 
 const rootKey = (requirementId: string) => ['interfaceConfig', requirementId] as const
 export const configDetailKey = (requirementId: string, id: string) => [...rootKey(requirementId), 'candidate', id] as const
@@ -42,6 +42,7 @@ const errorLabels: Record<string, string> = {
   api_interface_config_disabled: '接口配置修改暂未启用，可查看已采用的版本。',
   interface_unavailable: '清单包含不可用接口，请移除或从库重新添加。',
   empty_interface_selection: '请至少保留一个可用接口。',
+  ambiguous_legacy_source: '存在多份历史接口配置，请返回 API 测试分组查看原有配置。',
 }
 
 export function configErrorLabel(error: unknown) {
@@ -59,6 +60,15 @@ export function useInterfaceConfigCurrent(requirementId: string, enabled = true)
   })
 }
 
+export function useConfigContinuation(requirementId: string, actorId?: string, identity?: ConfigContinuationIdentity, enabled = true) {
+  const active = usePaneActive()
+  return useQuery({
+    queryKey: [...rootKey(requirementId), 'continuation', actorId, identity],
+    queryFn: ({ signal }) => interfaceConfigApi.continuation(requirementId, identity, signal),
+    enabled: enabled && active && Boolean(requirementId), retry: false,
+  })
+}
+
 function refreshing(attempt?: InterfaceConfigAttempt | null) {
   return attempt?.status === 'queued' || attempt?.status === 'running'
 }
@@ -70,7 +80,7 @@ export function useInterfaceConfig(requirementId: string, actorId: string | unde
   const [candidateId, setCandidateId] = useState<string>()
   const [targetAttempt, setTargetAttempt] = useState<string>()
   const [page, setPage] = useState(1)
-  const [error, setError] = useState<{ message: string; command: Command }>()
+  const [error, setError] = useState<{ message: string; command: Command; legacyMatchRunId?: string }>()
   const pendingKey = [...rootKey(requirementId), 'command', actorId]
   const pending = useQuery<Pending | null>({
     queryKey: pendingKey, queryFn: () => null, enabled: false, gcTime: Infinity,
@@ -87,22 +97,38 @@ export function useInterfaceConfig(requirementId: string, actorId: string | unde
     retry: false,
   })
   const latest = useQuery({
-    queryKey: [...rootKey(requirementId), 'attempt', targetAttempt ?? 'latest'],
-    queryFn: () => interfaceConfigApi.attempt(requirementId, targetAttempt),
+    queryKey: [...rootKey(requirementId), 'attempt', 'latest'],
+    queryFn: () => interfaceConfigApi.attempt(requirementId),
     enabled: enabled && paneActive,
     retry: false,
     refetchInterval: query => !paneActive || query.state.error ? false
-      : refreshing(query.state.data?.attempt) || (targetAttempt && !query.state.data?.attempt)
-        ? CANDIDATE_ACTIVE_POLL_INTERVAL : CANDIDATE_IDLE_POLL_INTERVAL,
+      : refreshing(query.state.data?.attempt) ? CANDIDATE_ACTIVE_POLL_INTERVAL : CANDIDATE_IDLE_POLL_INTERVAL,
   })
-  const attempt = latest.data?.attempt
-  const lastSucceeded = useRef<string | undefined>(undefined)
+  const exact = useQuery({
+    queryKey: [...rootKey(requirementId), 'attempt', targetAttempt],
+    queryFn: () => interfaceConfigApi.attempt(requirementId, targetAttempt),
+    enabled: enabled && paneActive && Boolean(targetAttempt), retry: false,
+    refetchInterval: query => !paneActive || query.state.error ? false
+      : !query.state.data?.attempt || refreshing(query.state.data.attempt) ? CANDIDATE_ACTIVE_POLL_INTERVAL : false,
+  })
+  const ownAttempt = exact.data?.attempt
+  const latestAttempt = latest.data?.attempt
+  const waitingForOwn = Boolean(targetAttempt && !exact.isError && (!ownAttempt || refreshing(ownAttempt)))
+  const attempt = waitingForOwn ? ownAttempt : latestAttempt ?? ownAttempt
+  const result = ownAttempt?.status === 'succeeded' ? ownAttempt : attempt
+  const ownSucceededId = ownAttempt?.status === 'succeeded' ? ownAttempt.attemptId : undefined
+  const latestSucceededId = latestAttempt?.status === 'succeeded' ? latestAttempt.attemptId : undefined
   useEffect(() => {
-    if (attempt?.status !== 'succeeded' || lastSucceeded.current === attempt.attemptId) return
-    lastSucceeded.current = attempt.attemptId
+    if (!ownSucceededId && !latestSucceededId) return
     void client.invalidateQueries({ queryKey: [...rootKey(requirementId), 'candidates'] })
-      void client.invalidateQueries({ queryKey: ['generationChain', requirementId] })
-  }, [attempt, client, requirementId])
+    void client.invalidateQueries({ queryKey: ['generationChain', requirementId] })
+  }, [client, latestSucceededId, ownSucceededId, requirementId])
+  const ownStatus = ownAttempt?.status
+  useEffect(() => {
+    if (ownStatus && !['queued', 'running'].includes(ownStatus)) {
+      void client.invalidateQueries({ queryKey: [...rootKey(requirementId), 'attempt', 'latest'] })
+    }
+  }, [client, ownStatus, requirementId, targetAttempt])
 
   async function refresh() {
     await Promise.all([
@@ -171,7 +197,7 @@ export function useInterfaceConfig(requirementId: string, actorId: string | unde
       const data = configErrorData(failure)
       if (data?.reason === 'stage_active' && data.attemptId) setTargetAttempt(data.attemptId)
       uncertain = !(failure instanceof ApiError) || failure.status >= 500 || failure.status === 408
-      setError({ message: configErrorLabel(failure), command })
+      setError({ message: configErrorLabel(failure), command, legacyMatchRunId: data?.reason === 'stage_active' ? data.legacyMatchRunId : undefined })
     } finally {
       if (ownsCommand()) {
         await refresh()
@@ -185,8 +211,8 @@ export function useInterfaceConfig(requirementId: string, actorId: string | unde
   }
 
   return {
-    current, candidate, candidates, candidateId, setCandidateId, page, setPage, pageSize, latest, attempt,
-    running: refreshing(attempt) || Boolean(targetAttempt && latest.isPending), pending, error, submit,
+    current, candidate, candidates, candidateId, setCandidateId, page, setPage, pageSize, latest, exact, attempt, result,
+    running: refreshing(attempt) || waitingForOwn, pending, error, submit,
     replay: () => pending?.uncertain ? perform(pending.command, true) : Promise.resolve(undefined),
   }
 }

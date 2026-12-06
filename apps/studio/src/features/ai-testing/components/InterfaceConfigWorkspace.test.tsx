@@ -1,12 +1,17 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { InterfaceConfigCandidate, InterfaceConfigCurrent, InterfaceConfigItem } from '../api/interfaceConfig.api'
+import { MemoryRouter } from 'react-router-dom'
+import { canNavigateAway } from '@/shared/utils/unsavedChanges'
+import { TestThemeProvider } from '@/test/TestThemeProvider'
+import type { ConfigContinuation, InterfaceConfigCandidate, InterfaceConfigCurrent, InterfaceConfigItem } from '../api/interfaceConfig.api'
+import { matchBase } from './apiInterfaceMatch.fixture'
 import { InterfaceConfigWorkspace } from './InterfaceConfigWorkspace'
 
 vi.mock('@/domain/projects/hooks/useProjectAccess', () => ({ useProjectAccess: () => ({ can: () => true }) }))
 vi.mock('./ApiInterfaceSelector', () => ({
-  ApiInterfaceSelector: ({ onChange }: { onChange: (ids: string[]) => void }) => <button onClick={() => onChange(['b'])}>选择订单明细</button>,
+  ApiInterfaceSelector: ({ onChange, autoFocus }: { onChange: (ids: string[]) => void; autoFocus: boolean }) =>
+    <button autoFocus={autoFocus} onClick={() => onChange(['b'])}>选择订单明细</button>,
 }))
 
 const row: InterfaceConfigItem = {
@@ -30,6 +35,8 @@ function makeCandidate(items = [row]): InterfaceConfigCandidate {
 let slot: InterfaceConfigCurrent
 let candidate: InterfaceConfigCandidate | null
 let attempt: object | null
+let continuation: ConfigContinuation | null
+let latestAttempt: object | null | undefined
 let failEdit: boolean
 let failTransport: boolean
 let calls: { path: string; method: string; body: Record<string, unknown> }[]
@@ -41,15 +48,19 @@ const ok = (data: unknown, status = 200) => new Response(JSON.stringify({ code: 
 beforeEach(() => {
   slot = { stage: 'interface_config', currentToken: 'slot-token', candidateId: null, content: null, format: null, invalidatedAt: null,
     invalidatedReason: null, active: false, capabilities: { unifiedEnabled: true, matchEnabled: true } }
-  candidate = null; attempt = null; failEdit = false; failTransport = false; calls = []
+  candidate = null; attempt = null; continuation = null; latestAttempt = undefined; failEdit = false; failTransport = false; calls = []
   vi.stubGlobal('fetch', vi.fn(async (input: string, init: RequestInit = {}) => {
     const method = init.method ?? 'GET'
     const path = input.replace(prefix, '')
     const body = init.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {}
     calls.push({ path, body, method })
     if (path === '/current') return ok(slot)
+    if (path.startsWith('/continuation')) return ok({ continuation })
     if (path.startsWith('/candidates?')) return ok({ items: candidate ? [{ ...candidate, interfaceCount: candidate.interfaceConfig.items.length }] : [], total: candidate ? 1 : 0 })
+    if (path === '/attempts/latest') return ok({ attempt: latestAttempt === undefined ? attempt : latestAttempt })
     if (path.startsWith('/attempts/')) return ok({ attempt })
+    if (path === `${matchBase}/runs/legacy-run`) return ok({ run: { runId: 'legacy-run', attemptId: 'legacy-attempt', previousRunId: null,
+      status: 'running', freshness: 'current', repositories: [], invalidations: [] } })
     if (path === '/candidate-run') {
       if (failTransport) { failTransport = false; throw new TypeError('fetch failed') }
       candidate = makeCandidate()
@@ -73,6 +84,7 @@ beforeEach(() => {
     if (path === '/adoption/check') return ok({ canAdopt: true, blockingSources: [] })
     if (path === '/adoption') {
       slot = { ...slot, candidateId: 'version-2', currentToken: 'adopted', interfaceConfig: candidate?.interfaceConfig }
+      if (body.continueAfter) continuation = { candidateId: 'version-2', snapshotId: 'snapshot', contentToken: 'adopted', attemptId: 'extract-attempt' }
       return ok({ requestId: body.requestId, candidateId: 'version-2', contentToken: 'adopted', replayed: false,
         continuationAttemptId: body.continueAfter ? 'extract-attempt' : null })
     }
@@ -85,10 +97,10 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks() })
 function mount(client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   const body = document.createElement('div'); const footer = document.createElement('div')
   document.body.append(body, footer)
-  const result = render(<QueryClientProvider client={client}>
+  const result = render(<TestThemeProvider><QueryClientProvider client={client}><MemoryRouter>
     <InterfaceConfigWorkspace open projectId="project" requirementId="req" actorId="actor" onClose={() => undefined}
       chooseConnection={chooseConnection} onOpenExtraction={onOpenExtraction} inspectorContainer={body} inspectorActionContainer={footer} />
-  </QueryClientProvider>)
+  </MemoryRouter></QueryClientProvider></TestThemeProvider>)
   return { client, close: () => { result.unmount(); body.remove(); footer.remove() } }
 }
 
@@ -114,9 +126,10 @@ it('generates one candidate, preserves the current list, and only runs extractio
   await waitFor(() => expect(screen.queryByText('退货申请')).not.toBeInTheDocument())
   click('更多操作')
   fireEvent.click(await screen.findByRole('menuitem', { name: '采用并生成下一阶段' }))
-  await waitFor(() => expect(onOpenExtraction).toHaveBeenCalledWith({ attemptId: 'extract-attempt', confirmationId: null, configCandidateId: 'version-2', currentToken: 'adopted' }))
+  await waitFor(() => expect(onOpenExtraction).toHaveBeenCalledWith({ attemptId: 'extract-attempt', confirmationId: null,
+    configCandidateId: 'version-2', configSnapshotId: 'snapshot', currentToken: 'adopted' }))
   expect(writes('/adoption')[0].body).toMatchObject({ continueAfter: true, expectedCurrentToken: 'slot-token', connectionId: 'model' })
-  expect(await screen.findByText('已采用，已排队提取')).toBeVisible()
+  expect(await screen.findByText('已采用，可查看本次提取')).toBeVisible()
   close()
 })
 
@@ -145,15 +158,54 @@ it('refreshes a conflicting edit and keeps the staged additions for an explicit 
   fireEvent.click(await screen.findByRole('button', { name: /候选 version-/ }))
   await screen.findByText('退货申请')
   click('从接口库添加')
+  expect(screen.getByRole('button', { name: '选择订单明细' })).toHaveFocus()
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
   click('选择订单明细')
   click('加入清单')
   await screen.findByText('配置已被更新。已刷新最新版本，请复核后重试。')
+  expect(canNavigateAway()).toBe(false)
+  expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(false)
+  expect(confirm).toHaveBeenCalledWith('有未提交的接口选择，确定放弃并离开吗？')
   click('加入清单')
   await screen.findByText('订单明细')
+  expect(screen.getByRole('button', { name: '从接口库添加' })).toHaveFocus()
+  expect(canNavigateAway()).toBe(true)
   const [first, second] = writes('/candidates/version-2')
   expect(first.body).toMatchObject({ expectedCandidateToken: 'candidate-token', addInterfaceIds: ['b'] })
   expect(second.body).toMatchObject({ expectedCandidateToken: 'new-token', addInterfaceIds: ['b'] })
   expect(second.body.requestId).not.toEqual(first.body.requestId)
+  confirm.mockRestore()
+  close()
+})
+
+it('shows empty-result warnings and resumes latest after an exact run finishes', async () => {
+  attempt = { attemptId: 'empty', status: 'empty', warnings: ['repo_query_failed'] }
+  const { client, close } = mount()
+  expect(await screen.findByText('部分仓库或接口未能纳入匹配，仍可核对清单并从接口库补选。')).toBeVisible()
+  latestAttempt = null
+  click('重试')
+  await screen.findByRole('button', { name: /候选 version-/ })
+  latestAttempt = { attemptId: 'started-elsewhere', status: 'running' }
+  await act(() => client.invalidateQueries({ queryKey: ['interfaceConfig', 'req', 'attempt', 'latest'] }))
+  expect(screen.getByRole('status', { name: '正在生成新候选' })).toBeVisible()
+  expect(calls.some(call => call.path === '/attempts/run-2')).toBe(true)
+  const listReads = () => calls.filter(call => call.path.startsWith('/candidates?')).length
+  const beforeFinish = listReads()
+  latestAttempt = { attemptId: 'started-elsewhere', status: 'succeeded', candidateId: 'external-candidate' }
+  await act(() => client.invalidateQueries({ queryKey: ['interfaceConfig', 'req', 'attempt', 'latest'] }))
+  await waitFor(() => expect(listReads()).toBeGreaterThan(beforeFinish))
+  close()
+})
+
+it('opens only the server-confirmed legacy run inside the unified workspace', async () => {
+  slot.legacyMatchRunId = 'legacy-run'
+  const { close } = mount()
+  fireEvent.click(await screen.findByRole('button', { name: '查看旧版匹配' }))
+  expect(await screen.findByText('正在匹配接口')).toBeInTheDocument()
+  expect(screen.getByRole('dialog', { name: '旧版接口匹配' })).toBeInTheDocument()
+  expect(calls.some(call => call.path === `${matchBase}/runs/legacy-run`)).toBe(true)
+  expect(calls.some(call => call.path === `${matchBase}/runs/latest`)).toBe(false)
+  expect(screen.queryByRole('button', { name: '开始匹配' })).not.toBeInTheDocument()
   close()
 })
 

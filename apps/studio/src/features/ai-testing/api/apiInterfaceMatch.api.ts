@@ -176,7 +176,7 @@ async function extractionReceipt(response: Promise<unknown>, identity: Record<st
 
 export const apiInterfaceMatch = {
   latest: (requirementId: string, signal?: AbortSignal) => readRun(requirementId, null, signal),
-  read: (requirementId: string, runId: string) => readRun(requirementId, runId),
+  read: (requirementId: string, runId: string, signal?: AbortSignal) => readRun(requirementId, runId, signal),
   start: (requirementId: string, body: ConnectionCommand) =>
     runReceipt(send(`${path(requirementId)}/runs`, body)),
   retry: (requirementId: string, runId: string, body: ConnectionCommand & { reason: 'match_failed' | 'refresh_sources' }) =>

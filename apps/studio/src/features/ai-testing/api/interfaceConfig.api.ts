@@ -46,11 +46,25 @@ export type InterfaceConfigCurrent = CurrentStage & {
   interfaceConfig?: InterfaceConfig | null
   capabilities?: { unifiedEnabled: boolean; matchEnabled: boolean }
   legacySeed?: LegacySeed | null
+  legacyMatchRunId?: string | null
 }
 
 export type InterfaceConfigCandidate = CandidateDetail & { editable: boolean; interfaceConfig: InterfaceConfig }
 export type InterfaceConfigSummary = CandidateSummary & { interfaceCount: number }
-export type ConfigExtractionTarget = { attemptId: string; confirmationId: null; configCandidateId: string; currentToken: string }
+export type ConfigContinuationIdentity = { candidateId: string; contentToken: string }
+export type ConfigContinuation = ConfigContinuationIdentity & {
+  snapshotId: string
+  attemptId: string | null
+  errorCode?: string | null
+  errorMessage?: string | null
+}
+export type ConfigExtractionTarget = { attemptId: string; confirmationId: null; configCandidateId: string; configSnapshotId: string; currentToken: string }
+
+export function configExtractionTarget(receipt: ConfigContinuation): ConfigExtractionTarget | undefined {
+  if (!receipt.attemptId) return
+  return { attemptId: receipt.attemptId, confirmationId: null, configCandidateId: receipt.candidateId,
+    configSnapshotId: receipt.snapshotId, currentToken: receipt.contentToken }
+}
 export type InterfaceConfigAttempt = {
   attemptId: string
   status: 'queued' | 'running' | 'succeeded' | 'empty' | 'failed'
@@ -82,6 +96,20 @@ function send<T>(url: string, body: object, method = 'POST') {
 
 export const interfaceConfigApi = {
   current: (requirementId: string) => request<InterfaceConfigCurrent>(`${path(requirementId)}/current`),
+  continuation: async (requirementId: string, identity?: ConfigContinuationIdentity, signal?: AbortSignal) => {
+    const query = identity ? `?${new URLSearchParams(identity)}` : ''
+    const result = checked<{ continuation: ConfigContinuation | null }>(
+      await request<unknown>(`${path(requirementId)}/continuation${query}`, { signal }), item => {
+        if (!record(item)) return false
+        const value = item.continuation
+        return value === null || record(value) && typeof value.candidateId === 'string' && Boolean(value.candidateId) &&
+          typeof value.snapshotId === 'string' && Boolean(value.snapshotId) && typeof value.contentToken === 'string' && Boolean(value.contentToken) &&
+          (value.attemptId === null || typeof value.attemptId === 'string' && Boolean(value.attemptId)) &&
+          (value.errorCode == null || typeof value.errorCode === 'string') && (value.errorMessage == null || typeof value.errorMessage === 'string') &&
+          (!identity || value.candidateId === identity.candidateId && value.contentToken === identity.contentToken)
+      })
+    return result.continuation
+  },
   list: (requirementId: string, page: number, pageSize: number) =>
     request<Omit<CandidateList, 'items'> & { items: InterfaceConfigSummary[] }>(`${path(requirementId)}/candidates?page=${page}&pageSize=${pageSize}`),
   detail: (requirementId: string, candidateId: string) =>
@@ -109,10 +137,11 @@ export const interfaceConfigApi = {
     const url = `/v1/requirements/${encodeURIComponent(requirementId)}/generation/api/stages/interface_extract/attempts/${encodeURIComponent(target.attemptId)}`
     return checked<ExtractionAttempt>(await request<unknown>(url, { signal }), item =>
       record(item) && record(item.interfaceConfigRef) && item.interfaceConfigRef.candidateId === target.configCandidateId &&
+      item.interfaceConfigRef.snapshotId === target.configSnapshotId &&
       isExtractionAttempt(item) && item.attemptId === target.attemptId && item.confirmationId === null)
   },
 }
 
 export function configErrorData(error: unknown) {
-  return error instanceof ApiError ? error.data as { reason?: string; attemptId?: string } | null : null
+  return error instanceof ApiError ? error.data as { reason?: string; attemptId?: string; legacyMatchRunId?: string } | null : null
 }

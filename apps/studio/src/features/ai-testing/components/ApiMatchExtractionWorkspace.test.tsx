@@ -1,13 +1,16 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { PaneActiveContext } from '@/shared/ui/paneActivity'
 import { generationCandidatesApi } from '../api/generationCandidates.api'
-import { ApiMatchExtractionWorkspace } from './ApiMatchExtractionWorkspace'
+import type { ConfigContinuation, ConfigExtractionTarget } from '../api/interfaceConfig.api'
+import { configExtractionSelection } from '../utils/configExtractionSelection'
+import { ApiMatchExtractionWorkspace, ConfigExtractionRecovery } from './ApiMatchExtractionWorkspace'
 
 vi.mock('./CandidateStageWorkspace', () => ({
   CandidateStageWorkspace: ({ initialCandidateId }: { initialCandidateId: string }) => <div>提取候选 {initialCandidateId}</div>,
 }))
+vi.mock('@/domain/projects/hooks/useProjectAccess', () => ({ useProjectAccess: () => ({ can: () => true }) }))
 
 const url = '/v1/requirements/req/generation/api/stages/interface_extract/attempts/extract-1'
 const target = { attemptId: 'extract-1', confirmationId: 'confirmation-1' }
@@ -35,6 +38,73 @@ afterEach(() => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
   vi.useRealTimers()
+  window.sessionStorage.clear()
+})
+
+const api = '/v1/requirements/req/generation/api/stages'
+const adoptedA: ConfigContinuation = { candidateId: 'config-a', snapshotId: 'snapshot-a', contentToken: 'token-a', attemptId: 'extract-a' }
+const adoptedB: ConfigContinuation = { candidateId: 'config-b', snapshotId: 'snapshot-b', contentToken: 'token-b', attemptId: 'extract-b' }
+
+function mountRecovery(actorId = 'actor') {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const side = document.createElement('div'); const dock = document.createElement('div')
+  document.body.append(side, dock)
+  clients.push(client)
+  const onRetry = vi.fn((target: ConfigExtractionTarget) => configExtractionSelection(actorId, 'project', 'req').remember({
+    candidateId: target.configCandidateId, contentToken: target.currentToken,
+  }))
+  const rendered = render(<QueryClientProvider client={client}><ConfigExtractionRecovery open actorId={actorId}
+    projectId="project" requirementId="req" onClose={() => undefined} fallback={<p>普通候选工作区</p>}
+    inspectorContainer={side} inspectorActionContainer={dock}
+    chooseConnection={async () => ({ connectionId: 'llm', instruction: '' })} onRetryConfig={onRetry} /></QueryClientProvider>)
+  return { side, dock, onRetry, close: () => { rendered.unmount(); side.remove(); dock.remove() } }
+}
+
+it.each([true, false])('recovers A after reload with attempt already present=%s, retries A, and stays on A2 after B is adopted elsewhere', async hasAttempt => {
+  let latestA = hasAttempt ? adoptedA : { ...adoptedA, attemptId: null, errorCode: 'continuation_not_queued', errorMessage: '尚未排队' }
+  let current = adoptedA
+  const expectedTokens: string[] = []
+  fetcher.mockImplementation(async (input, init) => {
+    const path = String(input)
+    if (path === `${api}/interface_config/current`) return reply({ ...current, currentToken: current.contentToken,
+      capabilities: { unifiedEnabled: true, matchEnabled: true } })
+    if (path === `${api}/interface_config/continuation`) return reply({ continuation: current === adoptedA ? latestA : adoptedB })
+    if (path === `${api}/interface_config/continuation?candidateId=config-a&contentToken=token-a`) return reply({ continuation: latestA })
+    if (path === `${api}/interface_extract/candidate-run`) {
+      expectedTokens.push(JSON.parse(String(init?.body)).requiredCurrentSource.expectedCurrentToken)
+      latestA = { ...adoptedA, attemptId: 'extract-a2' }
+      return reply({ attemptId: latestA.attemptId })
+    }
+    if (path.startsWith(`${api}/interface_extract/attempts/`)) {
+      const attemptId = path.split('/').at(-1)
+      const source = attemptId === 'extract-b' ? adoptedB : adoptedA
+      return reply({ attemptId, status: 'failed', confirmationId: null, candidateId: null, errorMessage: '提取失败',
+        interfaceConfigRef: { candidateId: source.candidateId, snapshotId: source.snapshotId } })
+    }
+    throw Error(`Unexpected request ${path}`)
+  })
+  const first = mountRecovery()
+  expect(await screen.findByText(hasAttempt ? '本次配置提取未完成' : '已采用，配置提取未启动')).toBeVisible()
+  expect(screen.queryByRole('button', { name: '返回流程' })).not.toBeInTheDocument()
+  expect(within(first.side).getByText('提取记录')).toBeVisible()
+  fireEvent.click(await within(first.dock).findByRole('button', { name: '重试提取' }))
+  await waitFor(() => expect(first.onRetry).toHaveBeenCalledWith({ attemptId: 'extract-a2', confirmationId: null,
+    configCandidateId: 'config-a', configSnapshotId: 'snapshot-a', currentToken: 'token-a' }))
+  expect(expectedTokens).toEqual(['token-a'])
+  first.close()
+
+  current = adoptedB
+  const reopened = mountRecovery()
+  expect(await within(reopened.side).findByText('提取尝试 extract-a2')).toBeVisible()
+  expect(screen.queryByRole('button', { name: '重试提取' })).not.toBeInTheDocument()
+  expect(screen.queryByText('提取尝试 extract-b')).not.toBeInTheDocument()
+  expect(fetcher.mock.calls.some(([path]) => path === `${api}/interface_config/continuation?candidateId=config-a&contentToken=token-a`)).toBe(true)
+  fireEvent.click(await within(reopened.dock).findByRole('button', { name: '查看当前版本的提取' }))
+  expect(await within(reopened.side).findByText('提取尝试 extract-b')).toBeVisible()
+  reopened.close()
+  const otherActor = mountRecovery('other-actor')
+  expect(await within(otherActor.side).findByText('提取尝试 extract-b')).toBeVisible()
+  otherActor.close()
 })
 
 it('按尝试定位指定候选，当前已采用或候选分页不参与定位', async () => {

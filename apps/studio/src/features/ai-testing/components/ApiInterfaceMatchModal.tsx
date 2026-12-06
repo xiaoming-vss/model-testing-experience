@@ -22,7 +22,7 @@ const repositoryStatus = { complete: '已查询', empty: '目录为空', failed:
 const runStatus = { queued: '等待匹配', running: '正在匹配接口', awaiting_confirmation: '匹配完成，待确认', confirmed: '已确认', failed: '匹配失败' }
 
 export function ApiInterfaceMatchModal({
-  projectId, requirementId, actorId, canWrite, busy, failureAttemptId, onClose, onManual, onOpenProfile, onOpenMaterial, onOpenExtraction,
+  projectId, requirementId, actorId, canWrite, busy, failureAttemptId, recoveryRunId, onClose, onManual, onOpenProfile, onOpenMaterial, onOpenExtraction,
 }: {
   actorId?: string
   projectId: string
@@ -30,6 +30,7 @@ export function ApiInterfaceMatchModal({
   canWrite: boolean
   busy: boolean
   failureAttemptId?: string
+  recoveryRunId?: string
   onClose: () => void
   onManual?: () => void
   onOpenProfile?: () => void
@@ -38,7 +39,7 @@ export function ApiInterfaceMatchModal({
 }) {
   const active = usePaneActive()
   const access = useProjectAccess(projectId)
-  const match = useApiInterfaceMatch(requirementId, actorId, active)
+  const match = useApiInterfaceMatch(requirementId, actorId, active, recoveryRunId)
   const llm = usePersonalLlmChoice(projectId)
   const [picker, setPicker] = useState<MatchInterfacePicker>()
   const pickerTrigger = useRef<HTMLElement>(null)
@@ -59,7 +60,7 @@ export function ApiInterfaceMatchModal({
     && run.freshness !== 'superseded' && !run.invalidations.some(item => item.reason === 'source_stale'))
   const canExecute = access.can('execute')
   const canConfirm = canExecute && access.can('review')
-  const canStart = canExecute && !match.matchDisabled && !match.pending && !locked && !running && match.ready
+  const canStart = !recoveryRunId && canExecute && !match.matchDisabled && !match.pending && !locked && !running && match.ready
   const refreshRequired = Boolean(run?.freshness !== 'current' || match.refreshRequired)
   const openExtraction = onOpenExtraction
   function closePicker() {
@@ -100,7 +101,7 @@ export function ApiInterfaceMatchModal({
     ? describeMatchScope(draft, draft.scenarios).validScenarios.map(scenario => scenario.scenarioId)
     : [])
 
-  return <Modal open={active} centered width={1080} title="接口匹配" onCancel={locked ? undefined : onClose}
+  return <Modal open={active} centered width={1080} title={recoveryRunId ? '旧版接口匹配' : '接口匹配'} onCancel={locked ? undefined : onClose}
     closable={!locked} keyboard={!locked} mask={{ closable: false }}
     classNames={layout}
     footer={<div className="grid min-w-0 gap-2">
@@ -116,7 +117,8 @@ export function ApiInterfaceMatchModal({
       {read.isPending && !read.error ? <Skeleton paragraph={{ rows: 2 }} /> : null}
       {error || match.pending?.state === 'unknown' ? <div tabIndex={-1} ref={errorRef}>
         <Alert showIcon type={unavailable ? 'info' : 'warning'}
-          title={unavailable ? '当前控制面尚未提供接口匹配，可使用手动选择接口。' : error ? describeMatchError(error) : '上次请求的结果暂未确认，请按原请求重试。'} />
+          title={unavailable ? (recoveryRunId ? '此旧版匹配已不可恢复。' : '当前控制面尚未提供接口匹配，可使用手动选择接口。')
+            : error ? describeMatchError(error) : '上次请求的结果暂未确认，请按原请求重试。'} />
         <div className={matchActionsClass}>
           {read.isError && !unavailable && !unauthorized ? <Button size="small" onClick={() => void read.refetch()}>重试读取</Button> : null}
           {match.pending?.state === 'unknown' ? <Button size="small" disabled={locked || !replayAllowed || read.isFetching || unauthorized}
@@ -136,7 +138,7 @@ export function ApiInterfaceMatchModal({
         ? <RepositoryCoverage repositories={selectedRun.repositories} needsReview={Boolean(draft?.coverageToken)} />
         : null}
       {selectedRun?.status === 'failed' ? <Alert showIcon type="warning" title={matchErrorLabel(selectedRun.failureReason) ?? '接口匹配未完成。'} /> : null}
-      {!selectedRun && read.isSuccess ? <p className="m-0">从当前采用的材料整理和仓库画像匹配业务场景所需的接口。</p> : null}
+      {!selectedRun && read.isSuccess ? <p className="m-0">{recoveryRunId ? '此旧版匹配已不可恢复。' : '从当前采用的材料整理和仓库画像匹配业务场景所需的接口。'}</p> : null}
       {selectedRun?.invalidations.filter(item => !item.actionId).map((item, index) =>
         <Alert key={index} type="warning" showIcon title={matchErrorLabel(item.reason) ?? '匹配来源需复核'}
           description={item.previousActionId ? `原动作 ${item.previousActionId}` : undefined} />)}
