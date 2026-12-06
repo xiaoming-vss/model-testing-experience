@@ -106,6 +106,6 @@ _Avoid_: 受影响测试、被影响用例
 
 `functional_case_generate` 的 `relation_analysis` 阶段为需求画布生成用例图谱。控制面冻结所选完整用例版本及其生成时使用的材料整理结果，首次生成和重新生成均只将这两份内容交给 `mtx-analyze-test-case-relations`。输出沿用关系协议 2.0。
 
-`api_interface_match` 是独立的候选辅助任务。它依据冻结材料和授权目录生成证据与候选。控制面完成预选和确认后，`api_case_generate` 才消费确认上下文。用例保持单请求，跨请求依赖记录为覆盖缺口。见 [API 接口匹配与确认来源](api-interface-match.md)。
+`api_interface_match` 是独立的候选辅助任务。它依据冻结材料和授权目录生成证据与候选。统一接口配置由控制面归一和采用，`api_case_generate` 接收普通接口库定义快照；历史确认来源继续消费原确认上下文。见[统一接口配置](../control-plane/api-interface-config-contract.md)和[历史确认来源](api-interface-match.md)。
 
 `test_order_graph` 的图谱输入由控制端组装（需求、用例、需求用例关联）经 `configJson.graphInput` 传入，`cases[]` 字段名与 `mtx-analyze-test-case-relations` 的输入契约一致，因此不需要转换层。执行时使用 `update-test-case-graph` 按批次累积图谱。

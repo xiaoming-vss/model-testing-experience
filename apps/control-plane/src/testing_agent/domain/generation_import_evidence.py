@@ -66,6 +66,11 @@ def import_source_evidence(snapshot: dict[str, Any]) -> dict[str, Any]:
                 raise ValueError("input identities are incomplete")
             result[output] = [item[id_key] for item in items]
     context = source.get("apiMatchContext")
+    configuration = source.get("apiInterfaceConfigRef")
+    if isinstance(configuration, dict):
+        result["apiInterfaceConfigRef"] = {
+            key: configuration[key] for key in ("schemaVersion", "candidateId", "snapshotId")
+        }
     if isinstance(context, dict):
         result["apiMatchContext"] = {
             key: context[key]

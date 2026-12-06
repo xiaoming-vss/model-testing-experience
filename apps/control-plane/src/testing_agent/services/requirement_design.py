@@ -5,6 +5,7 @@ from typing import Any
 from testing_agent.core.errors import AppError, ErrBadRequest, ErrNotFound, dynamic_error
 from testing_agent.models.requirement import Requirement
 from testing_agent.repositories.ai_generate_task import AiGenerateTaskRepository
+from testing_agent.repositories.api_interface_config import has_adopted_configuration
 from testing_agent.repositories.generation_chain import GenerationChainRepository
 from testing_agent.repositories.generation_schema import candidate_schema_installed
 from testing_agent.repositories.requirement_design import RequirementDesignRepository
@@ -138,6 +139,13 @@ class RequirementDesignService:
             if body.instruction is not None:
                 changes["instruction"] = body.instruction
             if kind == "api" and body.interface_ids is not None:
+                if await has_adopted_configuration(self.task_repository.session, requirement_id):
+                    raise AppError(
+                        409,
+                        "请在接口配置阶段修改已采用清单",
+                        409,
+                        {"reason": "interface_config_adopted"},
+                    )
                 if not body.interface_ids:
                     raise AppError(400, "请至少选择一个接口", 400)
                 changes["interfaceIds"] = body.interface_ids

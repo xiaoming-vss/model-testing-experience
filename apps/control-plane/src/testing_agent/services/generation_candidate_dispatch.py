@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from testing_agent.core.config import get_settings
 from testing_agent.core.errors import ErrBadRequest
 from testing_agent.db.savepoint import ensure_outer_transaction
+from testing_agent.domain.api_interface_config import CONFIG_REF
 from testing_agent.domain.generation_chain import HISTORICAL_REQUIREMENT_STAGE, HISTORICAL_STAGES
 from testing_agent.domain.generation_source_closure import RootKey, RootSnapshot, SourceClosureError
 from testing_agent.models.ai_generate_task import AiGenerateTask
@@ -150,6 +151,7 @@ async def dispatch_candidate_stage(
             request=request,
             current_root_hashes=current_root_hashes,
             direct_roots=direct_roots,
+            configured_api=stage == "interface_extract" and CONFIG_REF in source,
         )
         if stage in HISTORICAL_STAGES:
             builder = (

@@ -93,9 +93,13 @@ class LoginSecuritySettings:
 class ApiInterfaceMatchSettings:
     enabled: bool = False
     generation_enabled: bool = False
+    unified_config_enabled: bool = False
 
     def __post_init__(self) -> None:
-        if type(self.enabled) is not bool or type(self.generation_enabled) is not bool:
+        if any(
+            type(value) is not bool
+            for value in (self.enabled, self.generation_enabled, self.unified_config_enabled)
+        ):
             raise ValueError("api_interface_match switches must be booleans")
         if self.generation_enabled and not self.enabled:
             raise ValueError("api_interface_match.generation_enabled requires enabled")

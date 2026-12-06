@@ -1,5 +1,7 @@
 # MTX API 接口匹配 v1 契约
 
+统一接口配置沿用本文的匹配 Worker 协议。需求浏览器的新入口与其普通接口库下游见[统一接口配置契约](api-interface-config-contract.md)。
+
 浏览器基址 `/v1/requirements/{requirementId}/generation/api/interface-match`。成功使用现有 `code/message/data` 信封，冲突 HTTP 409 的 `data.reason` 是机器可读原因。写入请求的 `requestId` 为 UUID，重放须使用原身份及请求体。
 
 | 操作 | 请求 | 响应 data |

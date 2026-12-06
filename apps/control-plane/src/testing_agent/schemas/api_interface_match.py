@@ -194,6 +194,9 @@ class MatchExtractionAttemptView(MatchModel):
     candidate_id: Id | None
     confirmation_id: Id | None
     error_message: str
+    interface_config_ref: dict[str, JsonValue] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class MatchRunRead(MatchModel):

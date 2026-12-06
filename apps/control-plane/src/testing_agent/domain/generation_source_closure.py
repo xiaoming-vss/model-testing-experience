@@ -25,6 +25,8 @@ BlockReason = Literal[
     "source_stale",
     "pending_upstream",
     "concurrent_change",
+    "empty_interface_selection",
+    "interface_unavailable",
 ]
 
 

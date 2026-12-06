@@ -9,6 +9,8 @@ _MESSAGES = {
     "source_unknown": "来源信息不完整或不可用，请重新生成",
     "source_conflict": "所选来源或目标不一致，请刷新后重试",
     "concurrent_change": "内容、来源或目标已变化，请刷新后重试",
+    "empty_interface_selection": "请至少选择一个接口",
+    "interface_unavailable": "选中的接口不可用，请更新清单",
 }
 
 

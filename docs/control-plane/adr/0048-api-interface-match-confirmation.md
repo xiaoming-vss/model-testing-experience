@@ -3,7 +3,7 @@
 - 状态：已接受
 - 日期：2026-12-04
 - 取代：—
-- 被取代：—
+- 被取代：[ADR 0049](0049-unified-api-interface-configuration.md)（统一入口，旧确认协议继续读取及精确重试）
 - 关联：[ADR 0013](0013-software-repository-and-interface-library-api-generation.md)、[ADR 0014](0014-pre-release-single-baseline.md)、[ADR 0017](0017-api-design-before-generation.md)、[ADR 0024](0024-generation-candidates-current.md)
 
 需求级辅助阶段 `api_interface_match/match` 使用 AI 阶段尝试及候选机制。控制面冻结采用材料、采用画像以及平台仓库绑定；模型只能引用本次冻结目录。直接引用必须在完整范围内唯一并可从材料验证才允许预选，语义匹配由成员确认。

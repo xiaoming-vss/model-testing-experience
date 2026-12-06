@@ -14,7 +14,7 @@ from testing_agent.core.sid import new_id
 from testing_agent.domain.ai_tasks import (
     task_type_for,
 )
-from testing_agent.domain.generation_chain import stage_names
+from testing_agent.domain.generation_chain import initial_stage_names
 from testing_agent.models.ai_generate_task import AiGenerateTask
 from testing_agent.repositories.ai_generate_task import AiGenerateTaskRepository
 from testing_agent.repositories.api_interface import ApiInterfaceRepository
@@ -139,7 +139,7 @@ class GenerationTaskCommands:
                 kind=cast(DesignKind, kind),
                 task_id=task.task_id,
             )
-            for stage_name in stage_names(kind):
+            for stage_name in initial_stage_names(kind):
                 stage, _ = await lock_or_create_stage(
                     self.repository.session, task.task_id, stage_name
                 )

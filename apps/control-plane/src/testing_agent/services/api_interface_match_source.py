@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from testing_agent.core.errors import AppError, ErrBadRequest
+from testing_agent.domain.api_interface_config import CONFIG_REF
 from testing_agent.domain.api_interface_match import CONTEXT_VERSION, digest
 from testing_agent.domain.generation_root_fingerprints import (
     IncompleteRootInput,
@@ -41,6 +42,7 @@ from testing_agent.repositories.generation_root_inputs import (
     lock_requirement_document_root,
 )
 from testing_agent.schemas.generation_candidates import CandidateRunRequest
+from testing_agent.services.api_interface_config_source import lock_frozen_configured_root
 from testing_agent.services.generation_current_material import (
     CurrentMaterial,
     lock_current_material,
@@ -328,6 +330,8 @@ async def lock_confirmed_api_source(
 async def lock_api_source_root(
     session: AsyncSession, *, task: AiGenerateTask, frozen_source: dict[str, Any]
 ) -> RootSnapshot:
+    if CONFIG_REF in frozen_source:
+        return await lock_frozen_configured_root(session, task=task, source=frozen_source)
     context = frozen_source.get("apiMatchContext")
     if context is None:
         root, _, _ = await lock_api_generation_source(session, task=task)
@@ -351,14 +355,11 @@ async def lock_api_source_root(
     return root
 
 
-async def confirmed_api_upstream(
+async def _selected_api_source(
     session: AsyncSession, *, task: AiGenerateTask, stage: str, request: CandidateRunRequest
-) -> tuple[RootSnapshot, dict[str, Any]] | None:
-    """Select the API branch from the persisted extraction upstream."""
-    if stage == "interface_extract":
-        return None
+) -> dict[str, Any] | None:
     scope = await candidate_stage_scope(
-        session, requirement_id=task.requirement_id, kind="api", stage="interface_extract"
+        session, requirement_id=task.requirement_id, kind="api", stage=stage
     )
     if scope is None:
         raise SourceClosureError("pending_upstream")
@@ -367,7 +368,7 @@ async def confirmed_api_upstream(
         (
             item
             for item in request.source_selections
-            if item.chain_kind == "api" and item.stage == "interface_extract"
+            if item.chain_kind == "api" and item.stage == stage
         ),
         None,
     )
@@ -387,7 +388,23 @@ async def confirmed_api_upstream(
             )
         )
     source = snapshot.get("source") if isinstance(snapshot, dict) else None
-    if not isinstance(source, dict) or source.get("apiMatchContext") is None:
+    return source if isinstance(source, dict) else None
+
+
+async def frozen_api_upstream(
+    session: AsyncSession, *, task: AiGenerateTask, stage: str, request: CandidateRunRequest
+) -> tuple[RootSnapshot, dict[str, Any]] | None:
+    """Select the API branch from the persisted extraction upstream."""
+    if stage == "interface_extract":
+        return None
+    source = await _selected_api_source(
+        session, task=task, stage="interface_extract", request=request
+    )
+    if stage == "generate" and source is not None:
+        design = await _selected_api_source(session, task=task, stage="api_design", request=request)
+        if design is not None and design.get(CONFIG_REF) != source.get(CONFIG_REF):
+            raise SourceClosureError("source_conflict")
+    if source is None or (source.get("apiMatchContext") is None and CONFIG_REF not in source):
         return None
     root = await lock_api_source_root(session, task=task, frozen_source=source)
     return root, source

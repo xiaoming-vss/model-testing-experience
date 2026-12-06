@@ -12,7 +12,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from testing_agent.domain.ai_tasks import task_type_for
-from testing_agent.domain.generation_chain import stage_names
+from testing_agent.domain.api_interface_config import CONFIG_REF, InterfaceConfigSelection
+from testing_agent.domain.generation_chain import API_INTERFACE_CONFIG, stage_names
 from testing_agent.domain.generation_root_fingerprints import (
     IncompleteRootInput,
     fingerprint_generation_basis,
@@ -247,6 +248,32 @@ async def lock_candidate_source_closure(
         snapshot = item.source_snapshot
         if not isinstance(snapshot, dict):
             raise SourceClosureError("source_unknown")
+        if item.record.stage == "interface_extract":
+            manifest = FrozenCandidateInput.model_validate(item.record.source_manifest)
+            configuration = next(
+                (
+                    choice
+                    for choice in manifest.selected_sources
+                    if choice.stage == API_INTERFACE_CONFIG
+                ),
+                None,
+            )
+            ref = (snapshot.get("source") or {}).get(CONFIG_REF)
+            if (ref is None) != (configuration is None):
+                raise SourceClosureError("source_conflict")
+            if configuration is not None:
+                configuration_record = read[configuration.candidate_id].record
+                if (
+                    not isinstance(ref, dict)
+                    or configuration.source_kind != "current"
+                    or ref.get("candidateId") != configuration.candidate_id
+                    or ref.get("snapshotId") != configuration.snapshot_id
+                    or ref.get("interfaceIds")
+                    != InterfaceConfigSelection.model_validate_json(
+                        configuration_record.content
+                    ).interface_ids
+                ):
+                    raise SourceClosureError("source_conflict")
         config = snapshot.get("config")
         if not isinstance(config, dict):
             raise SourceClosureError("source_unknown")

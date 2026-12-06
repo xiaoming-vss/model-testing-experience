@@ -65,7 +65,7 @@ def test_frozen_selection_keeps_how_this_run_selected_the_same_snapshot() -> Non
 
 
 def test_requirement_review_remains_independent_and_all_stages_are_defined() -> None:
-    assert sum(len(stages) for stages in STAGE_DEFINITIONS.values()) == 13
+    assert sum(len(stages) for stages in STAGE_DEFINITIONS.values()) == 14
     assert upstream_stages("requirement_analysis", "extracting_text") == ()
     assert upstream_stages("requirement_analysis", HISTORICAL_REQUIREMENT_STAGE) == (
         "extracting_text",

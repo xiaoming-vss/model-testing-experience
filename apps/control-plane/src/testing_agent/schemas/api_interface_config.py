@@ -1,0 +1,174 @@
+"""Browser contracts for the requirement's interface configuration stage."""
+
+from typing import Annotated, Literal
+
+from pydantic import Field, model_validator
+
+from testing_agent.schemas.api_interface_match import MatchCommand, StartMatch
+from testing_agent.schemas.generation_candidates import (
+    CandidateContract,
+    CandidateDetailView,
+    CandidateSummaryView,
+    CurrentStageView,
+    Identifier,
+)
+
+
+class InterfaceConfigItem(CandidateContract):
+    interface_id: Identifier
+    source: Literal["automatic", "manual"]
+    availability: Literal["available", "unavailable"]
+    name: str = ""
+    method: str = ""
+    path: str = ""
+    full_path: str = ""
+    software_repository_id: str = ""
+    software_repository_name: str = ""
+
+
+class InterfaceConfigView(CandidateContract):
+    schema_version: Literal["api_interface_config/1.0"] = "api_interface_config/1.0"
+    interface_ids: list[Identifier]
+    items: list[InterfaceConfigItem]
+
+
+class LegacySource(CandidateContract):
+    kind: Literal["manual_task", "confirmed_match"]
+    task_id: Identifier | None = None
+    confirmation_id: Identifier | None = None
+    expected_seed_token: str = Field(min_length=1, max_length=128)
+
+    @model_validator(mode="after")
+    def validate_identity(self):
+        if self.kind == "manual_task" and self.task_id and not self.confirmation_id:
+            return self
+        if self.kind == "confirmed_match" and self.confirmation_id and not self.task_id:
+            return self
+        raise ValueError("请选择明确的历史来源")
+
+
+class LegacySeed(CandidateContract):
+    kind: Literal["manual_task", "confirmed_match"]
+    task_id: Identifier
+    confirmation_id: Identifier | None = None
+    seed_token: str
+    interface_count: int
+    interface_config: InterfaceConfigView
+
+
+class ConfigCapabilities(CandidateContract):
+    unified_enabled: bool
+    match_enabled: bool
+
+
+class ConfigCurrent(CurrentStageView):
+    capabilities: ConfigCapabilities
+    interface_config: InterfaceConfigView | None = None
+    legacy_seed: LegacySeed | None = None
+
+
+class ConfigDetail(CandidateDetailView):
+    interface_config: InterfaceConfigView
+    interface_count: int
+    editable: bool
+
+
+class ConfigSummary(CandidateSummaryView):
+    interface_count: int
+
+
+class ConfigList(CandidateContract):
+    items: list[ConfigSummary]
+    total: int
+    page: int
+    page_size: int
+
+
+class ConfigMutationResult(CandidateContract):
+    candidate: ConfigDetail
+    replayed: bool
+
+
+class CurrentBase(CandidateContract):
+    kind: Literal["current"]
+    expected_current_token: Identifier
+
+
+class CandidateBase(CandidateContract):
+    kind: Literal["candidate"]
+    candidate_id: Identifier
+    expected_candidate_token: Identifier
+    expected_attempt_id: Identifier
+
+
+class LegacyBase(CandidateContract):
+    kind: Literal["legacy"]
+    legacy_source: LegacySource
+
+
+class ConfigRun(StartMatch):
+    base: (
+        Annotated[CurrentBase | CandidateBase | LegacyBase, Field(discriminator="kind")] | None
+    ) = None
+    retry_attempt_id: Identifier | None = None
+
+    @model_validator(mode="after")
+    def validate_base(self):
+        if self.base and self.retry_attempt_id:
+            raise ValueError("重试与新基准互斥")
+        return self
+
+
+class ConfigRunReceipt(CandidateContract):
+    request_id: str
+    attempt_id: Identifier
+    status: Literal["queued", "failed"]
+    replayed: bool
+
+
+class ConfigAttempt(CandidateContract):
+    attempt_id: Identifier
+    status: Literal["queued", "running", "succeeded", "empty", "failed"]
+    candidate_id: Identifier | None = None
+    error_code: str = ""
+    error_message: str = ""
+    warnings: list[str] = Field(default_factory=list)
+
+
+class ConfigAttemptRead(CandidateContract):
+    attempt: ConfigAttempt | None
+
+
+class ConfigDelta(MatchCommand):
+    add_interface_ids: list[Identifier] = Field(default_factory=list, max_length=1000)
+    remove_interface_ids: list[Identifier] = Field(default_factory=list, max_length=1000)
+
+    @model_validator(mode="after")
+    def validate_delta(self):
+        if set(self.add_interface_ids) & set(self.remove_interface_ids):
+            raise ValueError("同一个接口不能同时添加和移除")
+        return self
+
+
+class ConfigCreate(ConfigDelta):
+    interface_ids: list[Identifier] | None = Field(default=None, max_length=1000)
+    legacy_source: LegacySource | None = None
+
+    @model_validator(mode="after")
+    def validate_seed(self):
+        if self.interface_ids is not None and self.legacy_source is not None:
+            raise ValueError("初始清单与历史来源互斥")
+        return self
+
+
+class ConfigEdit(ConfigDelta):
+    expected_candidate_token: Identifier
+    expected_attempt_id: Identifier
+
+
+class ConfigPatch(ConfigEdit):
+    @model_validator(mode="after")
+    def validate_operation(self):
+        if not self.add_interface_ids and not self.remove_interface_ids:
+            raise ValueError("请提交至少一个接口变更")
+        return self

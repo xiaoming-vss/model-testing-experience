@@ -53,6 +53,7 @@ async def read_extraction_attempt(
             candidate.candidate_id,
             run.run_id,
             confirmation.confirmation_id,
+            attempt.input_snapshot_json["source"]["apiInterfaceConfigRef"],
         )
         .select_from(attempt)
         .outerjoin(
@@ -81,7 +82,7 @@ async def read_extraction_attempt(
     row = (await session.execute(query.order_by(attempt.attempt_no.desc()).limit(1))).one_or_none()
     if row is None:
         return None
-    identifier, status, candidate_id, match_run_id, match_confirmation_id = row
+    identifier, status, candidate_id, match_run_id, match_confirmation_id, config_ref = row
     message = {
         "failed": "接口提取失败，请重试",
         "error": "接口提取失败，请重试",
@@ -93,6 +94,7 @@ async def read_extraction_attempt(
         "candidateId": candidate_id,
         "confirmationId": match_confirmation_id if match_run_id is not None else None,
         "errorMessage": message,
+        **({"interfaceConfigRef": config_ref} if isinstance(config_ref, dict) else {}),
     }
 
 

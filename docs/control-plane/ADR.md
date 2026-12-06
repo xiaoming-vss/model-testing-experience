@@ -56,3 +56,5 @@
 - [0043 禅道只保留项目绑定，执行与需求按需选择](adr/0043-zentao-project-only-binding-with-on-demand-execution-story.md)
 - [0044 功能测试点保存已确认的判据](adr/0044-confirmed-function-test-point-criteria.md)
 - [0045 功能测试澄清由材料整理和范围分析负责](adr/0045-clarify-before-functional-test-points.md)
+- [0048 需求接口匹配与确认来源](adr/0048-api-interface-match-confirmation.md)
+- [0049 统一 API 接口配置采用](adr/0049-unified-api-interface-configuration.md)

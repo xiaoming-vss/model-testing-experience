@@ -4,7 +4,7 @@ from dataclasses import replace
 from uuid import uuid5
 
 from testing_agent.core.errors import AppError, ErrBadRequest, dynamic_error
-from testing_agent.domain.generation_chain import stage_names, upstream_stages
+from testing_agent.domain.generation_chain import API_INTERFACE_CONFIG, stage_names, upstream_stages
 from testing_agent.domain.generation_root_fingerprints import IncompleteRootInput
 from testing_agent.domain.generation_source_closure import SourceClosureError
 from testing_agent.schemas.generation_candidates import (
@@ -15,6 +15,8 @@ from testing_agent.schemas.generation_candidates import (
     SourceSelection,
 )
 from testing_agent.schemas.requirement_design import DesignKind
+from testing_agent.services.api_interface_config import require_config_enabled
+from testing_agent.services.api_interface_match import match_error
 from testing_agent.services.generation_adoption_roots import lock_adoption_roots
 from testing_agent.services.generation_application_scope import GenerationApplicationScope
 from testing_agent.services.generation_candidate_adoption import inspect_candidate_adoption
@@ -163,6 +165,8 @@ class CandidateAdoptionApplication:
             if replay is not None:
                 await self.session.rollback()
                 return await self._continue(requirement_id, kind, stage, request, actor_id, replay)
+            if stage == API_INTERFACE_CONFIG:
+                require_config_enabled()
             # Never hold business locks while reading the object store. After
             # preparation, reauthorize and recheck all parents and document IDs.
             prepared = await self._prepare_document(requirement_id, kind)
@@ -203,6 +207,11 @@ class CandidateAdoptionApplication:
             raise source_error("source_unknown") from exc
         except SourceClosureError as exc:
             await self.session.rollback()
+            if stage == API_INTERFACE_CONFIG and exc.reason in {
+                "concurrent_change",
+                "interface_unavailable",
+            }:
+                raise match_error(exc.reason, conflict=True) from exc
             raise closure_error(exc) from exc
         except Exception:
             await self.session.rollback()
@@ -222,9 +231,12 @@ class CandidateAdoptionApplication:
             return receipt
         stages = stage_names(kind)
         index = stages.index(stage)
-        advisory_review = kind == "requirement_analysis" and stage == "requirement_review"
+        can_continue = (kind, stage) in {
+            ("requirement_analysis", "requirement_review"),
+            ("api", API_INTERFACE_CONFIG),
+        }
         if index + 1 >= len(stages) or (
-            stage not in upstream_stages(kind, stages[index + 1]) and not advisory_review
+            stage not in upstream_stages(kind, stages[index + 1]) and not can_continue
         ):
             return replace(receipt, continuation_error="当前阶段没有可继续的依赖阶段")
         if not request.connection_id:

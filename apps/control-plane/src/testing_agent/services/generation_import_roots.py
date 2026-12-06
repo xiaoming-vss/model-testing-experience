@@ -15,6 +15,7 @@ from testing_agent.repositories.generation_root_inputs import (
     lock_ui_repository_cases_root,
 )
 from testing_agent.schemas.requirement_design import DesignKind
+from testing_agent.services.api_interface_config_source import configured_source_roots
 from testing_agent.services.api_interface_match_source import lock_api_source_root
 from testing_agent.services.generation_document_preparation import (
     PreparedRequirementDocument,
@@ -44,6 +45,7 @@ async def lock_import_roots(
     if scope is None:
         raise SourceClosureError("source_unknown")
     chain_id, stage_id, task = scope
+    api_source = None
     try:
         if kind == "function":
             if prepared_document is None or prepared_document.requirement_id != requirement_id:
@@ -70,15 +72,16 @@ async def lock_import_roots(
             source = snapshot.get("source") if isinstance(snapshot, dict) else None
             if not isinstance(source, dict):
                 raise SourceClosureError("source_unknown")
-            root = (
-                await lock_api_source_root(session, task=task, frozen_source=source)
-                if kind == "api"
-                else await lock_ui_repository_cases_root(
+            if kind == "api":
+                api_source = source
+                root = await lock_api_source_root(session, task=task, frozen_source=source)
+            else:
+                root = await lock_ui_repository_cases_root(
                     session, task=task, frozen_source=deepcopy(source)
                 )
-            )
         else:
             raise SourceClosureError("source_unknown")
     except IncompleteRootInput as exc:
         raise SourceClosureError("source_unknown") from exc
-    return {root.key: root.content_hash}
+    roots = configured_source_roots(task, api_source, root) if api_source is not None else (root,)
+    return {root.key: root.content_hash for root in roots}

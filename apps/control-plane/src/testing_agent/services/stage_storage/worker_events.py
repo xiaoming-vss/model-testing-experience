@@ -177,7 +177,7 @@ async def apply_auxiliary_completion(
             task.error_message = message
             status = "failed"
         else:
-            await transitions.completed(
+            attempt = await transitions.completed(
                 stage_id,
                 attempt_id,
                 task.task_id,
@@ -185,6 +185,15 @@ async def apply_auxiliary_completion(
                 output_format="json",
                 output_context=None,
             )
+            if (source or {}).get("apiInterfaceConfigRun") is not None:
+                from testing_agent.services.api_interface_config_match import (
+                    publish_interface_configuration,
+                )
+
+                assert source is not None
+                attempt.output_context_json = await publish_interface_configuration(
+                    session, attempt, source, validated
+                )
     elif status == "success":
         output = (
             body.result_yaml

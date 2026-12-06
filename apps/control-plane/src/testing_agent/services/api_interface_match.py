@@ -27,7 +27,7 @@ from testing_agent.domain.api_interface_match import (
     preselection,
     truncated_action_status,
 )
-from testing_agent.domain.generation_chain import stage_names
+from testing_agent.domain.generation_chain import initial_stage_names
 from testing_agent.domain.generation_root_fingerprints import (
     IncompleteRootInput,
     fingerprint_root_input,
@@ -44,6 +44,7 @@ from testing_agent.models.api_interface_match import (
 from testing_agent.models.generation_candidates import AiGenerationCandidate
 from testing_agent.models.software_repository import SoftwareRepository
 from testing_agent.models.worker_task import WorkerTask
+from testing_agent.repositories.api_interface_config import has_adopted_configuration
 from testing_agent.repositories.api_interface_match import (
     find_confirmation,
     find_run,
@@ -242,7 +243,9 @@ class ApiInterfaceMatch:
             await self.session.rollback()
             raise
 
-    async def _connection(self, request: StartMatch, parent: GenerationParentIdentity) -> None:
+    async def require_connection(
+        self, request: StartMatch, parent: GenerationParentIdentity
+    ) -> None:
         await self.chain.access.ensure_project_access(
             self.actor_id, parent.project_id, action="execute"
         )
@@ -250,8 +253,13 @@ class ApiInterfaceMatch:
             self.session, self.actor_id, "llm", request.connection_id, parent.project_id, lock=True
         )
 
-    async def _receipt(
-        self, request: MatchCommand, operation: str, resource_id: str = ""
+    async def get_receipt(
+        self,
+        request: MatchCommand,
+        operation: str,
+        resource_id: str = "",
+        *,
+        conflict_reason: str = "request_id_conflict",
     ) -> tuple[str, dict[str, Any] | None]:
         signature = digest(
             {
@@ -270,7 +278,7 @@ class ApiInterfaceMatch:
         if row is None:
             return signature, None
         if row.signature != signature:
-            raise match_error("request_id_conflict", conflict=True)
+            raise match_error(conflict_reason, conflict=True)
         response = {**row.response_json, "replayed": True}
         if operation in {"confirm", "retry-extraction"} and "runId" not in response:
             confirmation = await find_confirmation(
@@ -294,7 +302,7 @@ class ApiInterfaceMatch:
             "candidateId": candidate_id,
         }
 
-    def _record(
+    def record_receipt(
         self, request: MatchCommand, signature: str, response: dict[str, Any]
     ) -> dict[str, Any]:
         self.session.add(
@@ -307,8 +315,10 @@ class ApiInterfaceMatch:
         )
         return response
 
-    async def _task(self, kind: DesignKind, parent: GenerationParentIdentity) -> AiGenerateTask:
-        stage_name = stage_names(kind)[0]
+    async def ensure_task(
+        self, kind: DesignKind, parent: GenerationParentIdentity
+    ) -> AiGenerateTask:
+        stage_name = initial_stage_names(kind)[0]
         scope = await candidate_stage_scope(
             self.session, requirement_id=self.requirement_id, kind=kind, stage=stage_name
         )
@@ -333,7 +343,7 @@ class ApiInterfaceMatch:
         chain = await bind_current_chain(
             self.session, task_id=task.task_id, requirement_id=self.requirement_id, kind=kind
         )
-        for name in stage_names(kind):
+        for name in initial_stage_names(kind):
             stage, _ = await lock_or_create_stage(self.session, task.task_id, name)
             await ensure_empty_slot(self.session, chain_id=chain.chain_id, stage_id=stage.id)
         return task
@@ -360,11 +370,13 @@ class ApiInterfaceMatch:
     async def start(self, request: StartMatch, previous_id: str | None = None) -> dict[str, Any]:
         require_match_capability(MATCH_CAPABILITY)
         async with self.transaction("execute") as parent:
-            await self._connection(request, parent)
-            signature, replay = await self._receipt(request, "start", previous_id or "")
+            await self.require_connection(request, parent)
+            signature, replay = await self.get_receipt(request, "start", previous_id or "")
             if replay is not None:
                 return replay
             if previous_id is None:
+                if await has_adopted_configuration(self.session, self.requirement_id):
+                    raise match_error("interface_config_adopted", conflict=True)
                 latest = await find_run(self.session, self.requirement_id, lock=True)
                 if latest is not None:
                     _, candidate, confirmed = await run_output(self.session, latest, lock=True)
@@ -380,10 +392,14 @@ class ApiInterfaceMatch:
         finally:
             await self.session.rollback()
         async with self.transaction("execute") as parent:
-            await self._connection(request, parent)
-            signature, replay = await self._receipt(request, "start", previous_id or "")
+            await self.require_connection(request, parent)
+            signature, replay = await self.get_receipt(request, "start", previous_id or "")
             if replay is not None:
                 return replay
+            if previous_id is None and await has_adopted_configuration(
+                self.session, self.requirement_id
+            ):
+                raise match_error("interface_config_adopted", conflict=True)
             latest = await find_run(self.session, self.requirement_id, lock=True)
             if previous_id and (latest is None or latest.run_id != previous_id):
                 await self._run(previous_id, latest=True)
@@ -453,9 +469,9 @@ class ApiInterfaceMatch:
                 "catalogDigest": digest({"repositories": status, "catalog": catalog}),
                 "scopeAnalysisOmittedReason": "optional_input_not_selected",
             }
-            task = await self._task(MATCH_KIND, parent)
+            task = await self.ensure_task(MATCH_KIND, parent)
             # The browser receipt owns idempotency, while the stage owns the queue identity.
-            dispatched = await self._dispatch(
+            dispatched = await self.queue_attempt(
                 task,
                 MATCH_KIND,
                 MATCH_STAGE,
@@ -506,9 +522,9 @@ class ApiInterfaceMatch:
             }
             if previous_id:
                 result["previousRunId"] = previous_id
-            return self._record(request, signature, result)
+            return self.record_receipt(request, signature, result)
 
-    async def _dispatch(
+    async def queue_attempt(
         self,
         task: AiGenerateTask,
         kind: DesignKind,
@@ -748,7 +764,7 @@ class ApiInterfaceMatch:
     async def update_selection(self, run_id: str, request: UpdateSelection) -> dict[str, Any]:
         require_match_capability(MATCH_CAPABILITY)
         async with self.transaction("write") as parent:
-            signature, replay = await self._receipt(request, "selection", run_id)
+            signature, replay = await self.get_receipt(request, "selection", run_id)
             if replay is not None:
                 return replay
             run, candidate, result, frozen = await self._editable(
@@ -770,7 +786,7 @@ class ApiInterfaceMatch:
             )
             summaries: dict[str, Any] = {}
             if selected_ids:
-                task = await self._task("api", parent)
+                task = await self.ensure_task("api", parent)
                 _, _, summaries = await lock_selected_interfaces(
                     self.session, task=task, interface_ids=selected_ids
                 )
@@ -815,7 +831,7 @@ class ApiInterfaceMatch:
                 "carryActionIds": run.draft_json.get("carryActionIds", {}),
             }
             run.draft_revision += 1
-            return self._record(
+            return self.record_receipt(
                 request,
                 signature,
                 {
@@ -854,8 +870,8 @@ class ApiInterfaceMatch:
     async def confirm(self, run_id: str, request: ConfirmMatch) -> dict[str, Any]:
         require_match_capability(CONTEXT_VERSION)
         async with self.transaction("review") as parent:
-            await self._connection(request, parent)
-            signature, replay = await self._receipt(request, "confirm", run_id)
+            await self.require_connection(request, parent)
+            signature, replay = await self.get_receipt(request, "confirm", run_id)
             if replay is not None:
                 return replay
             run, candidate, result, frozen = await self._editable(
@@ -896,7 +912,7 @@ class ApiInterfaceMatch:
                 edge for item in result["scenarios"] for edge in item["dependencies"]
             ]
             dependencies = [edge for edge in all_dependencies if edge["toActionId"] in selected]
-            task = await self._task("api", parent)
+            task = await self.ensure_task("api", parent)
             interface_ids = sorted({item.interface_id for item in selected.values()})
             repo_snapshots, definitions, summaries = await lock_selected_interfaces(
                 self.session, task=task, interface_ids=interface_ids
@@ -1029,7 +1045,7 @@ class ApiInterfaceMatch:
             )
             if match_token is None:
                 raise match_error("candidate_changed", conflict=True)
-            extraction = await self._dispatch(
+            extraction = await self.queue_attempt(
                 task, "api", "interface_extract", request, root, source
             )
             self.session.add(
@@ -1043,7 +1059,7 @@ class ApiInterfaceMatch:
                     snapshot_json={"source": source, "inputs": inputs},
                 )
             )
-            return self._record(
+            return self.record_receipt(
                 request,
                 signature,
                 {
@@ -1063,8 +1079,8 @@ class ApiInterfaceMatch:
     ) -> dict[str, Any]:
         require_match_capability(CONTEXT_VERSION)
         async with self.transaction("execute") as parent:
-            await self._connection(request, parent)
-            signature, replay = await self._receipt(request, "retry-extraction", confirmation_id)
+            await self.require_connection(request, parent)
+            signature, replay = await self.get_receipt(request, "retry-extraction", confirmation_id)
             if replay is not None:
                 return replay
             scope = await candidate_stage_scope(
@@ -1115,8 +1131,10 @@ class ApiInterfaceMatch:
             )
             if latest != attempt.id:
                 raise match_error("extraction_superseded", conflict=True)
-            result = await self._dispatch(task, "api", "interface_extract", request, root, source)
-            return self._record(
+            result = await self.queue_attempt(
+                task, "api", "interface_extract", request, root, source
+            )
+            return self.record_receipt(
                 request,
                 signature,
                 {

@@ -5,7 +5,8 @@ from typing import Any
 from uuid import uuid4
 
 from testing_agent.core.errors import ErrBadRequest, dynamic_error
-from testing_agent.domain.generation_chain import HISTORICAL_STAGES
+from testing_agent.domain.api_interface_config import CONFIG_REF
+from testing_agent.domain.generation_chain import API_INTERFACE_CONFIG, HISTORICAL_STAGES
 from testing_agent.domain.generation_root_fingerprints import IncompleteRootInput
 from testing_agent.domain.generation_source_closure import SourceClosureError
 from testing_agent.models.ai_generate_task import AiGenerateTask
@@ -15,7 +16,12 @@ from testing_agent.repositories.generation_current_chain import ensure_empty_slo
 from testing_agent.repositories.generation_root_inputs import lock_api_generation_source
 from testing_agent.schemas.generation_candidates import CandidateRunRequest
 from testing_agent.schemas.requirement_design import DesignKind
-from testing_agent.services.api_interface_match_source import confirmed_api_upstream
+from testing_agent.services.api_interface_config_source import (
+    configured_source_roots,
+    current_interface_configuration,
+    lock_configured_definitions,
+)
+from testing_agent.services.api_interface_match_source import frozen_api_upstream
 from testing_agent.services.generation_application_scope import GenerationApplicationScope
 from testing_agent.services.generation_candidate_dispatch import (
     dispatch_candidate_stage,
@@ -96,6 +102,8 @@ class CandidateDispatchApplication:
         """Dispatch using only locked current roots and explicit candidate selections."""
         try:
             self.chain.validate_stage(kind, stage)
+            if stage == API_INTERFACE_CONFIG:
+                raise ErrBadRequest()
             if request.request_id is None:
                 request = request.model_copy(update={"request_id": uuid4()})
             if kind == "ui":
@@ -167,15 +175,31 @@ class CandidateDispatchApplication:
                 else:
                     source["sourceType"] = "requirement"
             elif kind == "api":
-                confirmed = await confirmed_api_upstream(
+                upstream = await frozen_api_upstream(
                     self.session, task=task, stage=stage, request=request
                 )
-                if confirmed is not None:
-                    root, source = confirmed
+                if upstream is not None:
+                    root, source = upstream
                 else:
-                    root, repositories, interfaces = await lock_api_generation_source(
-                        self.session, task=task
+                    configuration = (
+                        await current_interface_configuration(self.session, task=task)
+                        if stage == "interface_extract"
+                        else None
                     )
+                    if configuration is not None:
+                        source[CONFIG_REF] = configuration
+                        root, repositories, interfaces = await lock_configured_definitions(
+                            self.session, task=task, interface_ids=configuration["interfaceIds"]
+                        )
+                    else:
+                        if (
+                            request.required_current_source
+                            and request.required_current_source.stage == API_INTERFACE_CONFIG
+                        ):
+                            raise SourceClosureError("pending_upstream")
+                        root, repositories, interfaces = await lock_api_generation_source(
+                            self.session, task=task
+                        )
                     requirement = await self.chain.tasks.get_requirement(requirement_id)
                     if requirement is None:
                         raise SourceClosureError("source_unknown")
@@ -195,6 +219,7 @@ class CandidateDispatchApplication:
                     source.pop("sourceContent", None)
             else:
                 raise SourceClosureError("source_unknown")
+            roots = configured_source_roots(task, source, root)
             result = await dispatch_candidate_stage(
                 self.session,
                 task=task,
@@ -203,8 +228,8 @@ class CandidateDispatchApplication:
                 request=request,
                 actor_id=actor_id,
                 source=source,
-                current_root_hashes={root.key: root.content_hash},
-                direct_roots=(root,),
+                current_root_hashes={root.key: root.content_hash for root in roots},
+                direct_roots=roots,
             )
             receipt = CandidateRunReceipt(
                 str(request.request_id), result.attempt.id, result.replayed

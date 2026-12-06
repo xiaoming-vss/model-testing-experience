@@ -3,11 +3,13 @@
 # transaction-bound: candidate, ancestor slots and target slot are locked together.
 
 from dataclasses import dataclass
-from typing import Literal, cast
+from typing import cast
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from testing_agent.domain.api_interface_config import InterfaceConfigSelection
+from testing_agent.domain.generation_chain import API_INTERFACE_CONFIG
 from testing_agent.domain.generation_source_closure import RootKey, SourceClosureError
 from testing_agent.models.generation_candidates import AiGenerationCandidate
 from testing_agent.repositories.generation_candidate_storage import (
@@ -17,11 +19,13 @@ from testing_agent.repositories.generation_candidate_storage import (
 )
 from testing_agent.schemas.generation_candidates import (
     AdoptionBlock,
+    AdoptionBlockReason,
     AdoptionCheck,
     CandidateAdoptRequest,
     ChainKind,
 )
 from testing_agent.schemas.requirement_design import DesignKind
+from testing_agent.services.api_interface_config_source import lock_configured_definitions
 from testing_agent.services.api_interface_match_outputs import validate_saved_api_match_artifact
 from testing_agent.services.generation_source_resolution import (
     ResolvedCandidateSelection,
@@ -100,7 +104,7 @@ async def inspect_candidate_adoption(
         .execution_options(populate_existing=True)
     )
     slot = await lock_stage_content(session, chain_id=chain_id, stage_id=stage_id)
-    blocks: dict[tuple[str, str], Literal["concurrent_change"]] = {}
+    blocks: dict[tuple[str, str], AdoptionBlockReason] = {}
     if (
         target is None
         or target.current_attempt_id != request.expected_attempt_id
@@ -110,6 +114,17 @@ async def inspect_candidate_adoption(
         or slot.content_token != request.expected_current_token
     ):
         blocks[(kind, stage)] = "concurrent_change"
+    if stage == API_INTERFACE_CONFIG and target is not None and not blocks:
+        selection = InterfaceConfigSelection.model_validate_json(target.content)
+        if not selection.interface_ids:
+            blocks[(kind, stage)] = "empty_interface_selection"
+        else:
+            try:
+                await lock_configured_definitions(
+                    session, task=scope[2], interface_ids=selection.interface_ids
+                )
+            except SourceClosureError:
+                blocks[(kind, stage)] = "interface_unavailable"
     if kind == "api" and target is not None:
         validate_saved_api_match_artifact(
             stage, target.content, target.source_snapshot_json, target.context_json
