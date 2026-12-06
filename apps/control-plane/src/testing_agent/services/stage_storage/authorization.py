@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from testing_agent.core.errors import ErrForbidden
+from testing_agent.domain.api_interface_config import CONFIG_REF
 from testing_agent.models.ai_generate_task import AiGenerateTask
 from testing_agent.models.ai_generation_attempt import AiGenerationAttempt
 from testing_agent.models.ai_generation_stage import AiGenerationStage
@@ -119,6 +120,7 @@ async def authorize_worker_actor(
         action="execute"
         if task.task_type in {"test_order_case_visualization", MATCH_TYPE}
         or source.get("apiMatchContext")
+        or (task.task_type == "api_case_generate" and CONFIG_REF in source)
         else "read",
     )
     if task.task_type == "test_order_case_visualization":

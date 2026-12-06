@@ -52,6 +52,7 @@ from testing_agent.repositories.api_interface_match import (
     read_direct_references,
     read_extraction_attempt,
     read_interface_summaries,
+    read_match_recovery_status,
     run_output,
 )
 from testing_agent.repositories.auxiliary_execution import lock_or_create_stage
@@ -366,6 +367,20 @@ class ApiInterfaceMatch:
     ) -> None:
         if confirmed is None and candidate is not None and candidate.disposition == "available":
             raise match_error("editable_run_exists", conflict=True, runId=latest.run_id)
+
+    async def recoverable_run_id(self, active_attempt_id: str | None = None) -> str | None:
+        """Read a recoverable old run within an already authorized requirement."""
+        state = await read_match_recovery_status(
+            self.session, self.requirement_id, active_attempt_id
+        )
+        if state is None:
+            return None
+        run_id, status, candidate_disposition, confirmed = state
+        if confirmed is None and (
+            status in ACTIVE or (status == "success" and candidate_disposition == "available")
+        ):
+            return run_id
+        return None
 
     async def start(self, request: StartMatch, previous_id: str | None = None) -> dict[str, Any]:
         require_match_capability(MATCH_CAPABILITY)

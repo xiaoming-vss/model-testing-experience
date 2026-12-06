@@ -155,6 +155,28 @@ async def run_output(
     return attempt, candidate, confirmation
 
 
+async def read_match_recovery_status(
+    session: AsyncSession, requirement_id: str, run_id: str | None
+) -> tuple[str, str, str | None, str | None] | None:
+    run = ApiInterfaceMatchRun
+    attempt = AiGenerationAttempt
+    candidate = AiGenerationCandidate
+    confirmation = ApiInterfaceMatchConfirmation
+    query = (
+        select(run.run_id, attempt.status, candidate.disposition, confirmation.confirmation_id)
+        .select_from(run)
+        .join(attempt, attempt.id == run.run_id)
+        .outerjoin(candidate, candidate.current_attempt_id == attempt.id)
+        .outerjoin(confirmation, confirmation.run_id == run.run_id)
+        .where(run.requirement_id == requirement_id)
+        .order_by(attempt.attempt_no.desc(), run.run_id.desc())
+        .limit(1)
+    )
+    if run_id is not None:
+        query = query.where(run.run_id == run_id)
+    return (await session.execute(query)).tuples().one_or_none()
+
+
 async def lock_repository_bindings(
     session: AsyncSession, requirement_id: str, project_id: str
 ) -> dict[str, tuple[SoftwareRepository, str]]:

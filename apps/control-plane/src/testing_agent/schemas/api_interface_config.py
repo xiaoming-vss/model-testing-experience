@@ -65,6 +65,20 @@ class ConfigCurrent(CurrentStageView):
     capabilities: ConfigCapabilities
     interface_config: InterfaceConfigView | None = None
     legacy_seed: LegacySeed | None = None
+    legacy_match_run_id: Identifier | None = None
+
+
+class ConfigContinuation(CandidateContract):
+    candidate_id: Identifier
+    snapshot_id: Identifier
+    content_token: Identifier
+    attempt_id: Identifier | None = None
+    error_code: str = ""
+    error_message: str = ""
+
+
+class ConfigContinuationRead(CandidateContract):
+    continuation: ConfigContinuation | None
 
 
 class ConfigDetail(CandidateDetailView):

@@ -51,6 +51,7 @@ async def current_interface_configuration(
         "schemaVersion": CONFIG_VERSION,
         "candidateId": row.candidate_id,
         "snapshotId": row.snapshot_id,
+        "contentToken": slot.content_token,
         "interfaceIds": selection.interface_ids,
     }
 

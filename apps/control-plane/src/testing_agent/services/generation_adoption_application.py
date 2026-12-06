@@ -15,7 +15,7 @@ from testing_agent.schemas.generation_candidates import (
     SourceSelection,
 )
 from testing_agent.schemas.requirement_design import DesignKind
-from testing_agent.services.api_interface_config import require_config_enabled
+from testing_agent.services.api_interface_config import require_config_write
 from testing_agent.services.api_interface_match import match_error
 from testing_agent.services.generation_adoption_roots import lock_adoption_roots
 from testing_agent.services.generation_application_scope import GenerationApplicationScope
@@ -165,8 +165,6 @@ class CandidateAdoptionApplication:
             if replay is not None:
                 await self.session.rollback()
                 return await self._continue(requirement_id, kind, stage, request, actor_id, replay)
-            if stage == API_INTERFACE_CONFIG:
-                require_config_enabled()
             # Never hold business locks while reading the object store. After
             # preparation, reauthorize and recheck all parents and document IDs.
             prepared = await self._prepare_document(requirement_id, kind)
@@ -183,6 +181,8 @@ class CandidateAdoptionApplication:
             if replay is not None:
                 await self.session.rollback()
                 return await self._continue(requirement_id, kind, stage, request, actor_id, replay)
+            if stage == API_INTERFACE_CONFIG:
+                await require_config_write(self.session, requirement_id)
             roots = await lock_adoption_roots(
                 self.session,
                 requirement_id=requirement_id,

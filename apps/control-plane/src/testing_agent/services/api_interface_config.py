@@ -8,7 +8,7 @@ from typing import Any, Literal
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from testing_agent.core.config import get_settings
-from testing_agent.core.errors import ErrNotFound
+from testing_agent.core.errors import ErrBadRequest, ErrNotFound
 from testing_agent.domain.api_interface_config import InterfaceConfigSelection, configuration_scope
 from testing_agent.domain.api_interface_match import digest
 from testing_agent.domain.generation_chain import API_INTERFACE_CONFIG as STAGE
@@ -18,11 +18,15 @@ from testing_agent.domain.generation_source_closure import resolve_source_closur
 from testing_agent.models.ai_generate_task import AiGenerateTask
 from testing_agent.models.generation_candidates import AiGenerationCandidate
 from testing_agent.repositories.api_interface_config import (
+    LegacyInterfaceSources,
+    blocks_initial_configuration,
+    configuration_adoption,
     configuration_attempt,
     configuration_candidate,
     configuration_contents,
-    current_legacy_confirmation,
+    latest_configuration_extraction,
     legacy_api_task,
+    legacy_interface_sources,
     local_configuration_attempt,
 )
 from testing_agent.repositories.api_interface_match import (
@@ -38,10 +42,13 @@ from testing_agent.repositories.generation_candidate_storage import (
     CandidateEditSnapshot,
     candidate_stage_scope,
     edit_unfrozen_candidate_if_unchanged,
+    read_current_stage,
 )
 from testing_agent.repositories.generation_current_chain import ensure_empty_slot
 from testing_agent.schemas.api_interface_config import (
     ConfigCapabilities,
+    ConfigContinuation,
+    ConfigContinuationRead,
     ConfigCreate,
     ConfigCurrent,
     ConfigDetail,
@@ -62,9 +69,12 @@ from testing_agent.services.generation_candidate_queries import CandidateQueries
 from testing_agent.services.generation_chain import GenerationChainService
 
 
-def require_config_enabled() -> None:
+async def require_config_write(session: AsyncSession, requirement_id: str) -> None:
+    """Check cutover while the caller holds the requirement's write scope."""
     if not get_settings().api_interface_match.unified_config_enabled:
         raise match_error("api_interface_config_disabled", conflict=True)
+    if await blocks_initial_configuration(session, requirement_id):
+        raise match_error("ambiguous_legacy_source", conflict=True)
 
 
 async def display_configuration(
@@ -221,30 +231,31 @@ class ApiInterfaceConfig:
         return sprint.project_id
 
     async def legacy(
-        self, project_id: str, source: LegacySource | None = None
+        self,
+        project_id: str,
+        source: LegacySource | None = None,
+        *,
+        inputs: LegacyInterfaceSources | None = None,
     ) -> tuple[LegacySeed, InterfaceConfigSelection] | None:
-        bound_id = await self.chain.repository.candidate_chain_task(self.requirement_id, "api")
-        task_id = source.task_id if source and source.kind == "manual_task" else bound_id
         confirmation = None
+        task = None
         if source is None:
-            confirmation = await current_legacy_confirmation(self.session, self.requirement_id)
+            inputs = inputs or await legacy_interface_sources(self.session, self.requirement_id)
+            if inputs.ambiguous:
+                return None
+            confirmation = inputs.confirmation
+            task = inputs.manual[0] if inputs.manual else None
         elif source.kind == "confirmed_match":
             confirmation = await find_confirmation(
                 self.session, self.requirement_id, source.confirmation_id or ""
             )
             if confirmation is None:
                 raise ErrNotFound()
-        task = await legacy_api_task(self.session, self.requirement_id, task_id=task_id)
-        if source is None and (task is None or not task.interface_ids_json):
-            task = await legacy_api_task(
-                self.session, self.requirement_id, task_id=None, with_selection=True
-            )
+        elif source.task_id:
+            task = await legacy_api_task(self.session, self.requirement_id, task_id=source.task_id)
         if task is not None and task.project_id != project_id:
             raise ErrNotFound()
         manual = list(dict.fromkeys(task.interface_ids_json or [])) if task else []
-        # Two populated legacy inputs have independent provenance.
-        if source is None and manual and confirmation is not None:
-            return None
         kind: Literal["manual_task", "confirmed_match"]
         if confirmation is not None:
             frozen = confirmation.snapshot_json["source"]
@@ -307,22 +318,88 @@ class ApiInterfaceConfig:
             current.active = latest.status in ACTIVE
         view = None
         legacy = None
+        unified_enabled = settings.unified_config_enabled
         if current.content:
             view = await display_configuration(
                 self.session,
                 project_id,
                 InterfaceConfigSelection.model_validate_json(current.content),
             )
-        elif settings.unified_config_enabled:
-            legacy = await self.legacy(project_id)
+        elif unified_enabled:
+            inputs = await legacy_interface_sources(self.session, self.requirement_id)
+            unified_enabled = not inputs.ambiguous
+            if unified_enabled:
+                legacy = await self.legacy(project_id, inputs=inputs)
         return ConfigCurrent(
             **current.model_dump(),
             interface_config=view,
             legacy_seed=legacy[0] if legacy else None,
+            legacy_match_run_id=await self.match.recoverable_run_id(),
             capabilities=ConfigCapabilities(
-                unified_enabled=settings.unified_config_enabled,
-                match_enabled=settings.unified_config_enabled and settings.enabled,
+                unified_enabled=unified_enabled,
+                match_enabled=unified_enabled and settings.enabled,
             ),
+        )
+
+    async def continuation(
+        self, candidate_id: str | None, content_token: str | None
+    ) -> ConfigContinuationRead:
+        await self.project_id()
+        if (candidate_id is None) != (content_token is None):
+            raise ErrBadRequest()
+        scoped = await self.scope()
+        if scoped is None:
+            if candidate_id is not None:
+                raise ErrNotFound()
+            return ConfigContinuationRead(continuation=None)
+        exact = candidate_id is not None
+        if not exact:
+            current = await read_current_stage(self.session, chain_id=scoped[0], stage_id=scoped[1])
+            if current is not None:
+                candidate_id = current[0].source_candidate_id
+                content_token = current[0].content_token
+        if not candidate_id or not content_token:
+            return ConfigContinuationRead(continuation=None)
+        identity = await configuration_adoption(
+            self.session,
+            chain_id=scoped[0],
+            stage_id=scoped[1],
+            candidate_id=candidate_id,
+            content_token=content_token,
+        )
+        if identity is None:
+            if exact:
+                raise ErrNotFound()
+            return ConfigContinuationRead(continuation=None)
+        adoption, candidate = identity
+        extraction = await candidate_stage_scope(
+            self.session, requirement_id=self.requirement_id, kind="api", stage="interface_extract"
+        )
+        attempt = (
+            await latest_configuration_extraction(
+                self.session, stage_id=extraction[1], candidate=candidate, adoption=adoption
+            )
+            if extraction and extraction[0] == scoped[0]
+            else None
+        )
+        if attempt is None and not adoption.continuation_request_id:
+            return ConfigContinuationRead(continuation=None)
+        status = attempt[1] if attempt else "not_queued"
+        code, message = {
+            "not_queued": ("continuation_not_queued", "已采用，接口配置提取尚未排队，请重试"),
+            "failed": ("extraction_failed", "接口配置提取失败，请重试"),
+            "error": ("extraction_failed", "接口配置提取失败，请重试"),
+            "canceled": ("extraction_canceled", "接口配置提取已取消，请重试"),
+        }.get(status, ("", ""))
+        return ConfigContinuationRead(
+            continuation=ConfigContinuation(
+                candidate_id=candidate_id,
+                snapshot_id=candidate.snapshot_id,
+                content_token=content_token,
+                attempt_id=attempt[0] if attempt else None,
+                error_code=code,
+                error_message=message,
+            )
         )
 
     async def detail(self, candidate_id: str) -> ConfigDetail:
@@ -385,7 +462,7 @@ class ApiInterfaceConfig:
             )
             if replay is not None:
                 return replay
-            require_config_enabled()
+            await require_config_write(self.session, self.requirement_id)
             legacy = None
             if isinstance(request, ConfigCreate) and request.legacy_source:
                 legacy = await self.legacy(parent.project_id, request.legacy_source)
@@ -413,25 +490,30 @@ class ApiInterfaceConfig:
                 raise match_error("invalid_selection")
             if set(remove) - set(selection.interface_ids) - set(selection.excluded_interface_ids):
                 raise match_error("invalid_selection")
-            asked = set(add)
+            asked = {
+                identifier for identifier in add if selection.sources.get(identifier) != "manual"
+            }
             rows = await read_interface_summaries(self.session, parent.project_id, asked)
             if asked - rows.keys():
                 raise match_error(
                     "interface_unavailable", conflict=True, interfaceIds=sorted(asked - rows.keys())
                 )
-            selection = selection.apply(add, remove)
-            if len(selection.interface_ids) > 1000 or len(selection.excluded_interface_ids) > 5000:
-                raise match_error("interface_config_limit")
-            identifier = await local_candidate(
-                self.session,
-                task=scoped[2],
-                chain_id=scoped[0],
-                stage_id=scoped[1],
-                actor_id=self.actor_id,
-                selection=selection,
-                parent=original,
-                edit=operation == "patch",
-            )
+            updated = selection.apply(add, remove)
+            if operation == "patch" and updated == selection:
+                identifier = candidate_id
+            else:
+                if len(updated.interface_ids) > 1000 or len(updated.excluded_interface_ids) > 5000:
+                    raise match_error("interface_config_limit")
+                identifier = await local_candidate(
+                    self.session,
+                    task=scoped[2],
+                    chain_id=scoped[0],
+                    stage_id=scoped[1],
+                    actor_id=self.actor_id,
+                    selection=updated,
+                    parent=original,
+                    edit=operation == "patch",
+                )
             detail = await self.detail(identifier)
             result = detail.model_dump(mode="json", by_alias=True)
             if derive:

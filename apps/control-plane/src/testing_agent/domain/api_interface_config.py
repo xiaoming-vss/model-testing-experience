@@ -53,7 +53,9 @@ def configuration_scope(task_id: str, requirement_id: str, project_id: str):
     )
 
 
-def related_interfaces(result: dict[str, Any], catalog: list[dict[str, Any]]) -> set[str]:
+def related_interfaces(
+    result: dict[str, Any], catalog: list[dict[str, Any]]
+) -> tuple[set[str], bool]:
     """Select evidence-backed relevance without requiring definition field evidence."""
     evidence = {item["evidenceId"]: item for item in result["evidence"]}
     actions = {
@@ -62,9 +64,17 @@ def related_interfaces(result: dict[str, Any], catalog: list[dict[str, Any]]) ->
         for action in scenario["actions"]
     }
     matches = set()
+    unresolved_reference = False
     for match in result["actionMatches"]:
         action = actions[match["actionId"]]
+        if any(gap["code"] == "direct_reference_unresolved" for gap in match["unresolved"]):
+            # The Worker may have removed an out-of-scope reference from the returned action.
+            unresolved_reference = True
+            continue
         direct = direct_matches(action, evidence, catalog) or set()
+        if action["references"] and len(direct) != 1:
+            unresolved_reference = True
+            continue
         for assessment in match["assessments"]:
             identifier = assessment["candidateRef"]["interfaceId"]
             differences = assessment["differences"]
@@ -72,8 +82,9 @@ def related_interfaces(result: dict[str, Any], catalog: list[dict[str, Any]]) ->
                 row["judgment"] == "conflicts" for row in differences
             ):
                 continue
-            if direct == {identifier}:
-                matches.add(identifier)
+            if direct:
+                if identifier in direct:
+                    matches.add(identifier)
                 continue
             if assessment["fit"] not in {"semantic", "possible"}:
                 continue
@@ -89,4 +100,4 @@ def related_interfaces(result: dict[str, Any], catalog: list[dict[str, Any]]) ->
             )
             if has_material and has_business_evidence:
                 matches.add(identifier)
-    return matches
+    return matches, unresolved_reference

@@ -32,6 +32,7 @@ from testing_agent.models.software_repository import SoftwareRepository
 from testing_agent.models.worker_task import WorkerTask
 from testing_agent.repositories.api_interface_config import (
     active_match_attempt,
+    blocks_initial_configuration,
     configuration_attempt,
 )
 from testing_agent.repositories.api_interface_match import (
@@ -54,7 +55,7 @@ from testing_agent.schemas.api_interface_config import (
 from testing_agent.services.api_interface_config import (
     ApiInterfaceConfig,
     local_candidate,
-    require_config_enabled,
+    require_config_write,
 )
 from testing_agent.services.api_interface_match import MATCH_KIND, match_error
 from testing_agent.services.api_interface_match_gate import require_match_capability
@@ -161,7 +162,7 @@ class InterfaceConfigMatch:
             )
             if replay is not None:
                 return replay
-            require_config_enabled()
+            await require_config_write(self.session, self.requirement_id)
             require_match_capability(MATCH_CAPABILITY)
         files = self.config.chain.files
         if files is None:
@@ -181,6 +182,8 @@ class InterfaceConfigMatch:
             )
             if replay is not None:
                 return replay
+            await require_config_write(self.session, self.requirement_id)
+            require_match_capability(MATCH_CAPABILITY)
             await self.match.ensure_task(MATCH_KIND, parent)
             match_scope = await candidate_stage_scope(
                 self.session, requirement_id=self.requirement_id, kind=MATCH_KIND, stage=MATCH_STAGE
@@ -191,6 +194,10 @@ class InterfaceConfigMatch:
                     self.session, self.requirement_id, active
                 )
                 metadata = {"attemptId": active} if scoped_attempt else {}
+                if not scoped_attempt and (
+                    legacy_run := await self.match.recoverable_run_id(active)
+                ):
+                    metadata["legacyMatchRunId"] = legacy_run
                 raise match_error("stage_active", conflict=True, **metadata)
             # Read any precise legacy seed before allocating the new API task.
             scoped = await self.config.scope()
@@ -354,10 +361,13 @@ async def publish_interface_configuration(
     )
     if scoped is None or scoped[2].task_id != target["taskId"] or not attempt.requested_by:
         raise ErrNotFound()
+    if await blocks_initial_configuration(session, source["requirementId"]):
+        return {CONFIG_RUN: {"candidateId": None, "warnings": ["ambiguous_legacy_source"]}}
     frozen = source["apiMatchInput"]
     base = InterfaceConfigSelection.model_validate(target["base"])
     catalog = {row["interfaceId"]: row for row in frozen["catalog"]}
-    matched = related_interfaces(result, frozen["catalog"]) - set(base.excluded_interface_ids)
+    related, unresolved_reference = related_interfaces(result, frozen["catalog"])
+    matched = related - set(base.excluded_interface_ids)
     task = scoped[2]
     bindings = await lock_repository_bindings(session, task.requirement_id, task.project_id)
     current = await read_interface_summaries(
@@ -376,6 +386,8 @@ async def publish_interface_configuration(
         )
     }
     warnings = []
+    if unresolved_reference:
+        warnings.append("direct_reference_unresolved")
     if matched - valid:
         warnings.append("catalog_changed")
     if any(row["status"] not in COMPLETE for row in frozen["repositories"]):

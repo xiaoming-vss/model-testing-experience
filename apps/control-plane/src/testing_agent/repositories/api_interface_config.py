@@ -1,25 +1,30 @@
 """Scoped reads and local attempt allocation for interface configuration."""
 
+from dataclasses import dataclass
 from typing import cast
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from testing_agent.domain.api_interface_config import CONFIG_RUN
+from testing_agent.domain.api_interface_config import CONFIG_REF, CONFIG_RUN, CONFIG_VERSION
 from testing_agent.domain.api_interface_match import MATCH_STAGE, MATCH_TYPE
 from testing_agent.domain.generation_chain import API_INTERFACE_CONFIG
 from testing_agent.models.ai_generate_task import AiGenerateTask
 from testing_agent.models.ai_generation_attempt import AiGenerationAttempt
 from testing_agent.models.ai_generation_stage import AiGenerationStage
 from testing_agent.models.api_interface_match import ApiInterfaceMatchConfirmation
-from testing_agent.models.generation_candidates import AiGenerationCandidate
+from testing_agent.models.generation_candidates import (
+    AiGenerationCandidate,
+    AiGenerationReviewReceipt,
+)
 from testing_agent.models.worker_task import WorkerTask
 from testing_agent.repositories.ai_generate_task import AiGenerateTaskRepository
 from testing_agent.repositories.generation_candidate_storage import (
     candidate_stage_scope,
     current_source_candidate_id,
 )
+from testing_agent.repositories.generation_chain import GenerationChainRepository
 from testing_agent.repositories.requirement_design import requirement_scope
 from testing_agent.schemas.requirement_design import DesignKind
 
@@ -35,6 +40,71 @@ async def configuration_candidate(
     if lock:
         query = query.with_for_update().execution_options(populate_existing=True)
     return await session.scalar(query)
+
+
+async def configuration_adoption(
+    session: AsyncSession, *, chain_id: str, stage_id: str, candidate_id: str, content_token: str
+) -> tuple[AiGenerationReviewReceipt, AiGenerationCandidate] | None:
+    """Resolve one recorded adoption, including when it no longer owns the current slot."""
+    receipt = AiGenerationReviewReceipt
+    candidate = AiGenerationCandidate
+    return (
+        (
+            await session.execute(
+                select(receipt, candidate)
+                .join(candidate, candidate.candidate_id == receipt.candidate_id)
+                .where(
+                    receipt.stage_id == stage_id,
+                    receipt.decision == "adopted",
+                    receipt.candidate_id == candidate_id,
+                    receipt.result_content_token == content_token,
+                    candidate.chain_id == chain_id,
+                    candidate.stage_id == stage_id,
+                    candidate.current_attempt_id == receipt.attempt_id,
+                )
+            )
+        )
+        .tuples()
+        .one_or_none()
+    )
+
+
+async def latest_configuration_extraction(
+    session: AsyncSession,
+    *,
+    stage_id: str,
+    candidate: AiGenerationCandidate,
+    adoption: AiGenerationReviewReceipt,
+) -> tuple[str, str] | None:
+    attempt = AiGenerationAttempt
+    reference = attempt.input_snapshot_json["source"][CONFIG_REF]
+    token = reference["contentToken"].as_string()
+    identity = token == adoption.result_content_token
+    if adoption.continuation_request_id:
+        # Before adoption tokens were frozen, only the reserved first dispatch can be recovered.
+        identity = or_(
+            identity,
+            and_(token.is_(None), attempt.worker_task_id == adoption.continuation_request_id),
+        )
+    return (
+        (
+            await session.execute(
+                select(attempt.id, attempt.status)
+                .where(
+                    attempt.stage_id == stage_id,
+                    attempt.operation == "generate",
+                    reference["schemaVersion"].as_string() == CONFIG_VERSION,
+                    reference["candidateId"].as_string() == candidate.candidate_id,
+                    reference["snapshotId"].as_string() == candidate.snapshot_id,
+                    identity,
+                )
+                .order_by(attempt.attempt_no.desc())
+                .limit(1)
+            )
+        )
+        .tuples()
+        .one_or_none()
+    )
 
 
 async def has_adopted_configuration(session: AsyncSession, requirement_id: str) -> bool:
@@ -109,17 +179,55 @@ async def local_configuration_attempt(
 
 
 async def legacy_api_task(
-    session: AsyncSession, requirement_id: str, *, task_id: str | None, with_selection: bool = False
+    session: AsyncSession, requirement_id: str, *, task_id: str
 ) -> AiGenerateTask | None:
-    query = select(AiGenerateTask).where(
-        AiGenerateTask.task_type == "api_case_generate", *requirement_scope(requirement_id)
+    return await session.scalar(
+        select(AiGenerateTask).where(
+            AiGenerateTask.task_type == "api_case_generate",
+            AiGenerateTask.task_id == task_id,
+            *requirement_scope(requirement_id),
+        )
     )
-    if task_id:
-        query = query.where(AiGenerateTask.task_id == task_id)
-    if with_selection:
-        query = query.where(AiGenerateTask.interface_ids_json.is_not(None))
-    rows = list((await session.scalars(query.limit(2))).all())
-    return rows[0] if len(rows) == 1 else None
+
+
+@dataclass(frozen=True)
+class LegacyInterfaceSources:
+    manual: tuple[AiGenerateTask, ...]
+    confirmation: ApiInterfaceMatchConfirmation | None
+
+    @property
+    def ambiguous(self) -> bool:
+        return len(self.manual) + int(self.confirmation is not None) > 1
+
+
+async def legacy_interface_sources(
+    session: AsyncSession, requirement_id: str
+) -> LegacyInterfaceSources:
+    bound_id = await GenerationChainRepository(session).candidate_chain_task(requirement_id, "api")
+    bound = await legacy_api_task(session, requirement_id, task_id=bound_id) if bound_id else None
+    manual: tuple[AiGenerateTask, ...]
+    if bound and bound.interface_ids_json:
+        manual = (bound,)
+    else:
+        query = (
+            select(AiGenerateTask)
+            .where(
+                AiGenerateTask.task_type == "api_case_generate",
+                AiGenerateTask.interface_ids_json[0].as_string().is_not(None),
+                *requirement_scope(requirement_id),
+            )
+            .limit(2)
+        )
+        manual = tuple((await session.scalars(query)).all())
+    return LegacyInterfaceSources(
+        manual, await current_legacy_confirmation(session, requirement_id)
+    )
+
+
+async def blocks_initial_configuration(session: AsyncSession, requirement_id: str) -> bool:
+    if await has_adopted_configuration(session, requirement_id):
+        return False
+    return (await legacy_interface_sources(session, requirement_id)).ambiguous
 
 
 async def active_match_attempt(session: AsyncSession, stage_id: str) -> str | None:

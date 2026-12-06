@@ -66,6 +66,7 @@ from testing_agent.schemas.ai_generate_task import (
 )
 from testing_agent.schemas.api_interface_config import (
     ConfigAttemptRead,
+    ConfigContinuationRead,
     ConfigCurrent,
     ConfigDetail,
     ConfigList,
@@ -218,6 +219,9 @@ router.post(
 _config_path = "/requirements/{requirement_id}/generation/api/stages/interface_config"
 router.get(_config_path + "/current", response_model=ApiResponse[ConfigCurrent])(
     api_interface_config.current
+)
+router.get(_config_path + "/continuation", response_model=ApiResponse[ConfigContinuationRead])(
+    api_interface_config.continuation
 )
 router.get(_config_path + "/candidates", response_model=ApiResponse[ConfigList])(
     api_interface_config.candidates
