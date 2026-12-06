@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { CANDIDATE_ACTIVE_POLL_INTERVAL, CANDIDATE_IDLE_POLL_INTERVAL } from '@/domain/runs/polling'
 import { ApiError } from '@/shared/api/request'
 import { usePaneActive } from '@/shared/ui/paneActivity'
@@ -10,6 +10,14 @@ import { configErrorData, configExtractionTarget, interfaceConfigApi, type Confi
 const rootKey = (requirementId: string) => ['interfaceConfig', requirementId] as const
 export const configDetailKey = (requirementId: string, id: string) => [...rootKey(requirementId), 'candidate', id] as const
 const pageSize = 20
+
+export function refreshCurrentConfigExtraction(client: QueryClient, requirementId: string) {
+  return Promise.all([
+    client.invalidateQueries({ queryKey: [...rootKey(requirementId), 'current'] }),
+    client.invalidateQueries({ queryKey: [...rootKey(requirementId), 'continuation'] }),
+    client.invalidateQueries({ queryKey: ['apiMatchExtraction', requirementId] }),
+  ])
+}
 
 type Args<K extends keyof typeof interfaceConfigApi> = Parameters<(typeof interfaceConfigApi)[K]>
 type Command =
@@ -58,7 +66,7 @@ export function useInterfaceConfigCurrent(requirementId: string, enabled = true)
     queryKey: [...rootKey(requirementId), 'current'],
     queryFn: () => interfaceConfigApi.current(requirementId),
     enabled: enabled && active && Boolean(requirementId),
-    retry: false,
+    retry: false, refetchOnWindowFocus: true,
   })
 }
 
@@ -67,7 +75,7 @@ export function useConfigContinuation(requirementId: string, actorId?: string, i
   return useQuery({
     queryKey: [...rootKey(requirementId), 'continuation', actorId, identity],
     queryFn: ({ signal }) => interfaceConfigApi.continuation(requirementId, identity, signal),
-    enabled: enabled && active && Boolean(requirementId), retry: false,
+    enabled: enabled && active && Boolean(requirementId), retry: false, refetchOnWindowFocus: true,
   })
 }
 
