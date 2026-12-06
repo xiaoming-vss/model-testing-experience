@@ -8,6 +8,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from hashlib import sha256
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -4670,3 +4671,194 @@ def test_unified_current_recovers_only_actionable_legacy_match_run(config_ready)
     )
     assert current()["legacyMatchRunId"] is None
     assert read(ready, run_path)["run"]["status"] == "confirmed"
+
+
+@pytest.mark.parametrize(
+    "api", ["sqlite", pytest.param("mysql", marks=pytest.mark.mysql)], indirect=True
+)
+@pytest.mark.parametrize("arrival", ["queued", "completed", "competing"])
+def test_unified_adoption_replay_never_requeues_extraction(config_ready, monkeypatch, arrival):
+    ready = config_ready
+    config_data(
+        ready.api.post(
+            f"/v1/requirements/{ready.rid}/design/api/configuration",
+            headers=ready.headers,
+            json={"interfaceIds": ["orders-create"]},
+        ),
+        200,
+    )
+    _, occupied = launch(ready, "api", "interface_extract")
+    blocker = match_worker_claim(ready)
+    assert blocker["attemptId"] == occupied["attemptId"]
+    candidate = config_data(
+        config_command(
+            ready,
+            "post",
+            "/candidates",
+            requestId=str(uuid4()),
+            interfaceIds=["orders-create"],
+        ),
+        201,
+    )["candidate"]
+    adoption_body = config_review_body(ready, candidate, continueAfter=True, connectionId="llm")
+
+    def adopt_again():
+        return config_data(config_command(ready, "post", "/adoption", **adoption_body), 200)
+
+    adopted = adopt_again()
+    assert adopted["continuationAttemptId"] is None and adopted["continuationError"]
+    worker_event(ready, blocker, "started")
+    worker_event(ready, blocker, "completed", status="failed", errorMessage="fixture")
+    token = adopted["contentToken"]
+    retry_id = uuid4()
+    retry_body = {
+        "requestId": str(retry_id),
+        "connectionId": "llm",
+        "requiredCurrentSource": {
+            "chainKind": "api",
+            "stage": "interface_config",
+            "sourceKind": "current",
+            "expectedCurrentToken": token,
+        },
+    }
+    extraction_path = ready.bases["api"] + "/stages/interface_extract"
+
+    def retry():
+        return config_data(
+            ready.api.post(
+                extraction_path + "/candidate-run",
+                headers=ready.headers,
+                json=retry_body,
+            ),
+            200,
+        )
+
+    if arrival == "competing":
+        retry_arrived = Event()
+        let_retry_dispatch = Event()
+        original_run = CandidateDispatchApplication.run
+
+        async def pause_retry(self, **kwargs):
+            if kwargs["request"].request_id == retry_id:
+                retry_arrived.set()
+                assert await asyncio.to_thread(let_retry_dispatch.wait, 10)
+            return await original_run(self, **kwargs)
+
+        monkeypatch.setattr(CandidateDispatchApplication, "run", pause_retry)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(retry)
+            try:
+                assert retry_arrived.wait(10)
+                competing_replay = adopt_again()
+                assert competing_replay["replayed"]
+                assert competing_replay["continuationAttemptId"] is None
+            finally:
+                let_retry_dispatch.set()
+            retried = future.result(timeout=10)
+    else:
+        retried = retry()
+
+    attempt_id = retried["attemptId"]
+    if arrival != "queued":
+        claim = match_worker_claim(ready)
+        assert claim["attemptId"] == attempt_id
+        worker_event(ready, claim, "started")
+        worker_event(
+            ready,
+            claim,
+            "progress",
+            patch=True,
+            currentStage="interface_extract",
+            stageStatus="waiting_review",
+            configJson={"apiExtraction": {"orders": {"method": "POST", "path": "/orders"}}},
+        )
+    replayed = adopt_again()
+    assert replayed["replayed"] and replayed["contentToken"] == token
+    assert replayed["continuationAttemptId"] == attempt_id
+    assert (
+        read(ready, ready.config_path + "/continuation")["continuation"]["attemptId"] == attempt_id
+    )
+    explicit_replay = retry()
+    assert explicit_replay["replayed"] and explicit_replay["attemptId"] == attempt_id
+    if arrival == "queued":
+        assert match_worker_claim(ready)["attemptId"] == attempt_id
+    match_worker_claim(ready, status=204)
+
+
+@pytest.mark.parametrize(
+    "api", ["sqlite", pytest.param("mysql", marks=pytest.mark.mysql)], indirect=True
+)
+def test_unified_initial_continuation_reuses_concurrent_explicit_attempt(config_ready, monkeypatch):
+    ready = config_ready
+    candidate = config_data(
+        config_command(
+            ready,
+            "post",
+            "/candidates",
+            requestId=str(uuid4()),
+            interfaceIds=["orders-create"],
+        ),
+        201,
+    )["candidate"]
+    initial_arrived = Event()
+    let_initial_dispatch = Event()
+    original_run = CandidateDispatchApplication.run
+
+    async def pause_initial(self, **kwargs):
+        if kwargs.get("continuation_candidate_id"):
+            initial_arrived.set()
+            assert await asyncio.to_thread(let_initial_dispatch.wait, 10)
+        return await original_run(self, **kwargs)
+
+    monkeypatch.setattr(CandidateDispatchApplication, "run", pause_initial)
+    adoption_body = config_review_body(ready, candidate, continueAfter=True, connectionId="llm")
+
+    def adopt():
+        return config_data(config_command(ready, "post", "/adoption", **adoption_body), 200)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(adopt)
+        try:
+            assert initial_arrived.wait(10)
+            current = read(ready, ready.config_path + "/current")
+            token = current["currentToken"]
+            retry = config_data(
+                ready.api.post(
+                    ready.bases["api"] + "/stages/interface_extract/candidate-run",
+                    headers=ready.headers,
+                    json={
+                        "requestId": str(uuid4()),
+                        "connectionId": "llm",
+                        "requiredCurrentSource": {
+                            "chainKind": "api",
+                            "stage": "interface_config",
+                            "sourceKind": "current",
+                            "expectedCurrentToken": token,
+                        },
+                    },
+                ),
+                200,
+            )
+            claim = match_worker_claim(ready)
+            assert claim["attemptId"] == retry["attemptId"]
+            worker_event(ready, claim, "started")
+            worker_event(
+                ready,
+                claim,
+                "progress",
+                patch=True,
+                currentStage="interface_extract",
+                stageStatus="waiting_review",
+                configJson={"apiExtraction": {"orders": {"method": "POST", "path": "/orders"}}},
+            )
+        finally:
+            let_initial_dispatch.set()
+        adopted = future.result(timeout=10)
+    assert adopted["contentToken"] == token and not adopted["replayed"]
+    assert adopted["continuationAttemptId"] == retry["attemptId"]
+    assert (
+        read(ready, ready.config_path + "/continuation")["continuation"]["attemptId"]
+        == retry["attemptId"]
+    )
+    assert adopt()["continuationAttemptId"] == retry["attemptId"]
+    match_worker_claim(ready, status=204)

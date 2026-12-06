@@ -16,6 +16,7 @@ from testing_agent.repositories.generation_current_chain import ensure_empty_slo
 from testing_agent.repositories.generation_root_inputs import lock_api_generation_source
 from testing_agent.schemas.generation_candidates import CandidateRunRequest
 from testing_agent.schemas.requirement_design import DesignKind
+from testing_agent.services.api_interface_config import ApiInterfaceConfig
 from testing_agent.services.api_interface_config_source import (
     configured_source_roots,
     current_interface_configuration,
@@ -98,6 +99,7 @@ class CandidateDispatchApplication:
         stage: str,
         request: CandidateRunRequest,
         actor_id: str,
+        continuation_candidate_id: str | None = None,
     ) -> CandidateRunReceipt:
         """Dispatch using only locked current roots and explicit candidate selections."""
         try:
@@ -187,6 +189,25 @@ class CandidateDispatchApplication:
                         else None
                     )
                     if configuration is not None:
+                        if continuation_candidate_id is not None:
+                            guard = request.required_current_source
+                            if (
+                                guard is None
+                                or configuration["candidateId"] != continuation_candidate_id
+                                or configuration["contentToken"] != guard.expected_current_token
+                            ):
+                                raise SourceClosureError("concurrent_change")
+                            # A user may explicitly retry after the adoption transaction commits.
+                            config = ApiInterfaceConfig(self.chain, requirement_id, actor_id)
+                            recovery = await config.continuation(
+                                continuation_candidate_id, configuration["contentToken"]
+                            )
+                            if recovery.continuation and recovery.continuation.attempt_id:
+                                attempt_id = recovery.continuation.attempt_id
+                                await self.session.rollback()
+                                return CandidateRunReceipt(
+                                    str(request.request_id), attempt_id, True
+                                )
                         source[CONFIG_REF] = configuration
                         root, repositories, interfaces = await lock_configured_definitions(
                             self.session, task=task, interface_ids=configuration["interfaceIds"]

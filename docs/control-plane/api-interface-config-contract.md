@@ -25,7 +25,7 @@
 
 典型 409 原因包括 `concurrent_change`、`request_reused`、`candidate_frozen`、`stage_active`、`interface_unavailable`、`ambiguous_legacy_source`，以及开关状态 `api_interface_config_disabled/api_interface_match_disabled`。统一路径有在途匹配时 `stage_active` 带 `attemptId`；由旧运行阻塞时带 `legacyMatchRunId`。当前视图只投影仍在途或有可用未确认候选的最新旧运行。在旧版路径按该 ID 精确读取，已确认、失败或无可用候选时不提供恢复 ID。未采用或空配置不能推进。采用预检通过 `blockingSources[].reason` 表达 `empty_interface_selection/interface_unavailable`；冲突及下游根错误继续使用通用 `data.reason`。下游派发失败时，用户可在提取阶段按同一个配置当前令牌重试，已有采用不回滚。
 
-`GET /continuation` 默认恢复当前采用，传精确候选 ID 和采用令牌可读取同需求的历史采用。匹配的提取取该次采用最新的首次执行或重试；已请求续跑但尚未排队会从采用回执恢复 `attemptId:null,errorCode:"continuation_not_queued"`。已排队尝试可按 `attemptId` 查询详情。历史查询不改变当前，重试必须携带被采用版本的 `requiredCurrentSource.expectedCurrentToken`。旧快照没有采用令牌时，只通过原采用回执的确定续跑标识恢复首次提取。
+`GET /continuation` 默认恢复当前采用，传精确候选 ID 和采用令牌可读取同需求的历史采用。匹配的提取取该次采用最新的首次执行或重试；已请求续跑但尚未排队会从采用回执恢复 `attemptId:null,errorCode:"continuation_not_queued"`。已排队尝试可按 `attemptId` 查询详情。历史查询不改变当前，重试必须携带被采用版本的 `requiredCurrentSource.expectedCurrentToken`。旧快照没有采用令牌时，只通过原采用回执的确定续跑标识恢复首次提取。统一采用请求用原 UUID 重放时，只回读该次采用下的最新精确尝试和续跑状态。尚未排队时继续通过显式提取重试推进。每次采用的自动续跑在写锁内检查并复用已经排队或完成的同次采用提取。
 
 ## 版本与 Worker
 

@@ -15,7 +15,7 @@ from testing_agent.schemas.generation_candidates import (
     SourceSelection,
 )
 from testing_agent.schemas.requirement_design import DesignKind
-from testing_agent.services.api_interface_config import require_config_write
+from testing_agent.services.api_interface_config import ApiInterfaceConfig, require_config_write
 from testing_agent.services.api_interface_match import match_error
 from testing_agent.services.generation_adoption_roots import lock_adoption_roots
 from testing_agent.services.generation_application_scope import GenerationApplicationScope
@@ -163,8 +163,9 @@ class CandidateAdoptionApplication:
                 actor_id=actor_id,
             )
             if replay is not None:
-                await self.session.rollback()
-                return await self._continue(requirement_id, kind, stage, request, actor_id, replay)
+                return await self._resume_replay(
+                    requirement_id, kind, stage, request, actor_id, replay
+                )
             # Never hold business locks while reading the object store. After
             # preparation, reauthorize and recheck all parents and document IDs.
             prepared = await self._prepare_document(requirement_id, kind)
@@ -179,8 +180,9 @@ class CandidateAdoptionApplication:
                 actor_id=actor_id,
             )
             if replay is not None:
-                await self.session.rollback()
-                return await self._continue(requirement_id, kind, stage, request, actor_id, replay)
+                return await self._resume_replay(
+                    requirement_id, kind, stage, request, actor_id, replay
+                )
             if stage == API_INTERFACE_CONFIG:
                 await require_config_write(self.session, requirement_id)
             roots = await lock_adoption_roots(
@@ -216,6 +218,34 @@ class CandidateAdoptionApplication:
         except Exception:
             await self.session.rollback()
             raise
+
+    async def _resume_replay(
+        self,
+        requirement_id: str,
+        kind: DesignKind,
+        stage: str,
+        request: CandidateAdoptRequest,
+        actor_id: str,
+        receipt: CandidateAdoptionReceipt,
+    ) -> CandidateAdoptionReceipt:
+        """Read unified continuation state while holding the same parent locks as dispatch."""
+        if kind == "api" and stage == API_INTERFACE_CONFIG and request.continue_after:
+            try:
+                config = ApiInterfaceConfig(self.chain, requirement_id, actor_id)
+                result = await config.continuation(receipt.candidate_id, receipt.content_token)
+            except AppError as exc:
+                return replace(receipt, continuation_error=exc.message)
+            finally:
+                await self.session.rollback()
+            continuation = result.continuation
+            if continuation and continuation.attempt_id:
+                return replace(receipt, continuation_attempt_id=continuation.attempt_id)
+            return replace(
+                receipt,
+                continuation_error=continuation.error_message if continuation else "",
+            )
+        await self.session.rollback()
+        return await self._continue(requirement_id, kind, stage, request, actor_id, receipt)
 
     async def _continue(
         self,
@@ -263,6 +293,9 @@ class CandidateAdoptionApplication:
                     ),
                 ),
                 actor_id=actor_id,
+                continuation_candidate_id=receipt.candidate_id
+                if stage == API_INTERFACE_CONFIG
+                else None,
             )
         except AppError as exc:
             await self.session.rollback()
