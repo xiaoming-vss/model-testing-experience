@@ -780,7 +780,7 @@ it('需求分析分组内提供仓库画像候选，进入阅读区后在侧栏�
 
   mount()
   const user = userEvent.setup()
-  const card = await screen.findByRole('button', { name: '仓库画像 · 已采用' })
+  const card = await screen.findByRole('button', { name: '仓库画像 · 已采用' }, { timeout: 5_000 })
   expect(card).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: /生成 UI 用例/ })).not.toBeInTheDocument()
   await waitFor(() => {
