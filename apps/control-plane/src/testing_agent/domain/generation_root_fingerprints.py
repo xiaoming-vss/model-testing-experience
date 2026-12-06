@@ -9,7 +9,11 @@ from testing_agent.domain.generation_chain import stage_names
 from testing_agent.domain.generation_source_closure import RootSnapshot
 
 RootKind = Literal[
-    "requirement_document", "api_interfaces", "api_match_confirmation", "ui_repository_cases"
+    "requirement_document",
+    "api_interfaces",
+    "api_match_confirmation",
+    "ui_repository_cases",
+    "api_interface_config_scope",
 ]
 
 
@@ -74,6 +78,11 @@ def fingerprint_root_input(kind: RootKind, source: dict[str, Any]) -> RootSnapsh
                 ),
                 key=lambda item: item["fileId"],
             )
+    elif kind == "api_interface_config_scope":
+        resource_id = _text(source.get("taskId"))
+        if not all(_text(source.get(key)) for key in ("taskId", "requirementId", "projectId")):
+            raise IncompleteRootInput("interface configuration scope is unavailable")
+        payload = {key: source[key] for key in ("requirementId", "projectId")}
     elif kind == "api_interfaces":
         resource_id = _text(source.get("taskId"))
         interfaces = source.get("interfaces")

@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from testing_agent.core.sid import new_id
 from testing_agent.domain.ai_tasks import task_type_for
-from testing_agent.domain.generation_chain import stage_names
+from testing_agent.domain.generation_chain import initial_stage_names
 from testing_agent.models.ai_generate_task import AiGenerateTask
 from testing_agent.models.ai_generation_stage import AiGenerationStage
 from testing_agent.models.generation_candidates import (
@@ -63,7 +63,7 @@ async def add_default_generation_tasks(
                 task_id=task_id,
             )
         )
-        for name in stage_names(kind):
+        for name in initial_stage_names(kind):
             stage_id = new_id()
             session.add(AiGenerationStage(id=stage_id, task_id=task_id, stage=name))
             stages.append((stage_id, chain_id, name))

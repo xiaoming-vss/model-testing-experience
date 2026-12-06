@@ -75,6 +75,8 @@ class CandidateRevisionApplication:
                 "request": request.model_dump(mode="json", by_alias=True, exclude={"request_id"}),
             },
         )
+        if stage == "interface_config":
+            raise ErrBadRequest()
         try:
             self.chain.validate_stage(kind, stage)
             if kind != "ui" and request.gitlab_connection_id:

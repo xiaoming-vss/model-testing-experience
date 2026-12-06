@@ -2,10 +2,13 @@
 
 import asyncio
 import json
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from hashlib import sha256
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -23,6 +26,7 @@ from support.ui_generation_fixtures import read as ui_fixture
 
 from testing_agent.api.deps_common import get_file_service
 from testing_agent.core.errors import ErrBadRequest, dynamic_error
+from testing_agent.domain.api_interface import path_key
 from testing_agent.domain.historical_test_case_artifacts import (
     VERIFICATION_RUN_RESULT,
     verification_run_header,
@@ -30,6 +34,7 @@ from testing_agent.domain.historical_test_case_artifacts import (
 from testing_agent.models.ai_generate_task import AiGenerateTask
 from testing_agent.models.ai_generation_attempt import AiGenerationAttempt
 from testing_agent.models.ai_generation_stage import AiGenerationStage
+from testing_agent.models.api_interface import ApiInterface
 from testing_agent.models.function_test_case import FunctionTestCase
 from testing_agent.models.function_test_suite import FunctionTestSuite
 from testing_agent.models.generation_candidates import (
@@ -42,6 +47,7 @@ from testing_agent.models.software_repository import SoftwareRepository
 from testing_agent.models.stored_file import StoredFile
 from testing_agent.models.ui_test_suite import UiTestSuite
 from testing_agent.models.worker_task import WorkerTask
+from testing_agent.services import api_interface_config, api_interface_match_gate
 from testing_agent.services.generation_dispatch_application import CandidateDispatchApplication
 from testing_agent.services.repo_gitlab_access import RepoGitlabAccess
 from testing_agent.services.repository_profile import RepositoryProfileService
@@ -50,6 +56,7 @@ from testing_agent.services.requirement_material_source import (
     material_source,
 )
 from testing_agent.services.service_instance import instance_key
+from testing_agent.services.stage_storage import chain_view
 from testing_agent.services.stage_storage.authorization import DirectWorkerAuthority
 from testing_agent.services.stage_storage.payload import worker_payloads
 from testing_agent.services.stage_storage.worker import StageWorkerTransitions
@@ -1937,6 +1944,7 @@ def simulated_match(
     edit=None,
     start_path="/runs",
     start_data=None,
+    unified=False,
 ):
     params = start_data or {}
     run = browser_post(
@@ -2011,6 +2019,8 @@ def simulated_match(
                 "configJson": {"apiInterfaceMatch": output},
             },
         )
+    if unified:
+        return read(ready, ready.match_url + f"/attempts/{run['attemptId']}")["attempt"], snapshot
     return read(ready, ready.match_url + f"/runs/{run['runId']}")["run"], snapshot
 
 
@@ -3736,3 +3746,1119 @@ def test_match_preview_uses_cross_scenario_dependency_closure(api_match_ready):
         f"/runs/{run['runId']}/confirm",
         **confirmation_request(run, expectedDraftRevision=1, scenarioIds=["order", "prerequisite"]),
     )
+
+
+# ---- unified interface configuration ----
+
+
+@pytest.fixture
+def config_ready(api_match_ready, monkeypatch):
+    ready = api_match_ready
+    settings = api_interface_match_gate.get_settings()
+    enabled = replace(
+        settings,
+        api_interface_match=replace(settings.api_interface_match, unified_config_enabled=True),
+    )
+    monkeypatch.setattr(api_interface_config, "get_settings", lambda: enabled)
+    monkeypatch.setattr(chain_view, "get_settings", lambda: enabled)
+    ready.config_path = ready.bases["api"] + "/stages/interface_config"
+    return ready
+
+
+def config_command(ready, method, path, *, headers=None, **data):
+    return getattr(ready.api, method)(
+        ready.config_path + path, headers=headers or ready.headers, json=data
+    )
+
+
+def config_data(response, status):
+    assert response.status_code == status, response.text
+    return response.json()["data"]
+
+
+def config_edit_version(item):
+    return {
+        "expectedCandidateToken": item["candidateToken"],
+        "expectedAttemptId": item["currentAttemptId"],
+    }
+
+
+def config_review_body(ready, candidate, **options):
+    slot = read(ready, ready.config_path + "/current")
+    return {
+        "requestId": str(uuid4()),
+        "action": "adopt",
+        "candidateId": candidate["candidateId"],
+        "expectedCurrentToken": slot["currentToken"],
+        **config_edit_version(candidate),
+        **options,
+    }
+
+
+def test_unified_empty_manual_replay_and_access(config_ready):
+    ready = config_ready
+    current = read(ready, ready.config_path + "/current")
+    assert current["capabilities"] == {"unifiedEnabled": True, "matchEnabled": True}
+    assert current["interfaceConfig"] is None
+    assert current["legacySeed"] is None
+    command = {"requestId": str(uuid4())}
+    empty = config_data(config_command(ready, "post", "/candidates", **command), 201)["candidate"]
+    replay = config_data(config_command(ready, "post", "/candidates", **command), 201)
+    assert replay["replayed"] is True and replay["candidate"]["candidateId"] == empty["candidateId"]
+    assert (
+        config_command(
+            ready, "post", "/candidates", **command, interfaceIds=["orders-create"]
+        ).status_code
+        == 409
+    )
+    check = config_data(
+        config_command(ready, "post", "/adoption/check", **config_review_body(ready, empty)), 200
+    )
+    assert check["blockingSources"] == [
+        {"chainKind": "api", "stage": "interface_config", "reason": "empty_interface_selection"}
+    ]
+    assert (
+        config_command(ready, "post", "/adoption", **config_review_body(ready, empty)).status_code
+        == 400
+    )
+    path = "/candidates/" + empty["candidateId"]
+    command = {
+        "requestId": str(uuid4()),
+        **config_edit_version(empty),
+        "addInterfaceIds": ["orders-create", "orders-create"],
+    }
+    edited = config_data(config_command(ready, "patch", path, **command), 200)["candidate"]
+    assert edited["interfaceConfig"]["interfaceIds"] == ["orders-create"]
+    assert config_data(config_command(ready, "patch", path, **command), 200)["replayed"]
+    stale = config_command(ready, "patch", path, **{**command, "requestId": str(uuid4())})
+    assert config_data(stale, 409)["reason"] == "concurrent_change"
+    unavailable = config_command(
+        ready, "post", "/candidates", requestId=str(uuid4()), interfaceIds=["outside"]
+    )
+    assert config_data(unavailable, 409)["reason"] == "interface_unavailable"
+    _, outsider = account(ready.api, "config-outsider")
+    assert (
+        config_command(
+            ready, "post", "/candidates", headers=outsider, requestId=str(uuid4())
+        ).status_code
+        == 403
+    )
+    assert ready.api.get(ready.config_path + path, headers=outsider).status_code == 403
+    selected = config_data(
+        config_command(ready, "post", "/adoption", **config_review_body(ready, edited)), 200
+    )
+    assert selected["continuationAttemptId"] is None
+    match_worker_claim(ready, status=204)
+    assert (
+        config_data(
+            config_command(
+                ready,
+                "patch",
+                path,
+                requestId=str(uuid4()),
+                **config_edit_version(edited),
+                removeInterfaceIds=["orders-create"],
+            ),
+            409,
+        )["reason"]
+        == "candidate_frozen"
+    )
+    derived = config_data(
+        config_command(
+            ready,
+            "post",
+            path + "/derive",
+            requestId=str(uuid4()),
+            **config_edit_version(edited),
+            removeInterfaceIds=["orders-create"],
+        ),
+        200,
+    )
+    assert not read(ready, ready.config_path + "/candidates/" + derived["candidateId"])[
+        "interfaceConfig"
+    ]["items"]
+    assert read(ready, ready.config_path + "/current")["interfaceConfig"]["interfaceIds"] == [
+        "orders-create"
+    ]
+
+
+@pytest.mark.parametrize(
+    "api", ["sqlite", pytest.param("mysql", marks=pytest.mark.mysql)], indirect=True
+)
+def test_unified_real_worker_wire_and_matching_without_response_fields(config_ready):
+    ready = config_ready
+
+    async def prepare(session):
+        await session.execute(
+            sa.update(AiGenerationStageContent)
+            .where(
+                AiGenerationStageContent.stage == "generate",
+                AiGenerationStageContent.content.is_not(None),
+            )
+            .values(source_candidate_id=None)
+        )
+        session.add(
+            ApiInterface(
+                interface_id="orders-manual",
+                software_repository_id="frontend-binding",
+                name="手工接口",
+                method="GET",
+                path="/manual",
+                path_key=path_key("/manual"),
+            )
+        )
+        await session.commit()
+
+    run_in_app(ready, prepare)
+    v1_path, ready.match_url = ready.match_url, ready.config_path
+
+    def response_not_in_summary(output):
+        action = output["scenarios"][0]["actions"][0]
+        action["references"] = []
+        assessment = output["actionMatches"][0]["assessments"][0]
+        assessment["fit"] = "possible"
+        assessment["differences"] = [
+            {"dimension": "business_identity", "judgment": "supports", "note": "用于创建订单"},
+            {"dimension": "response_switch", "judgment": "unknown", "note": "摘要未标注开关字段"},
+        ]
+
+    first, snapshot = simulated_match(
+        ready, unified=True, start_path="/candidate-run", edit=response_not_in_summary
+    )
+    assert not snapshot["profileRef"]
+    assert first["status"] == "succeeded"
+    assert read(ready, v1_path + "/runs/latest")["run"] is None
+    candidate_path = "/candidates/" + first["candidateId"]
+    automatic = read(ready, ready.config_path + candidate_path)
+    assert automatic["interfaceConfig"]["interfaceIds"] == ["orders-create"]
+    assert automatic["interfaceConfig"]["items"][0]["source"] == "automatic"
+    assert read(ready, ready.config_path + "/current")["candidateId"] is None
+    mixed = config_data(
+        config_command(
+            ready,
+            "patch",
+            candidate_path,
+            requestId=str(uuid4()),
+            **config_edit_version(automatic),
+            addInterfaceIds=["orders-manual"],
+        ),
+        200,
+    )["candidate"]
+    assert [row["source"] for row in mixed["interfaceConfig"]["items"]] == ["automatic", "manual"]
+    adopt = config_review_body(ready, mixed, continueAfter=True, connectionId="llm")
+    adopted = config_data(config_command(ready, "post", "/adoption", **adopt), 200)
+    replay = config_data(config_command(ready, "post", "/adoption", **adopt), 200)
+    assert adopted["continuationAttemptId"] == replay["continuationAttemptId"]
+    assert adopted["continuationAttemptId"], adopted
+    claim = match_worker_claim(ready)
+    assert claim["attemptId"] == adopted["continuationAttemptId"]
+    assert claim["currentStage"] == "interface_extract"
+    response = ready.api.get(
+        f"/internal/ai-worker/tasks/{claim['taskId']}/snapshot", headers=ready.worker_headers
+    )
+    frozen = response.json()["run"]
+    assert [row["interfaceId"] for row in frozen["interfaces"]] == [
+        "orders-create",
+        "orders-manual",
+    ]
+    assert "apiMatchContext" not in frozen and "apiInterfaceConfigRef" not in frozen
+    scoped = read(
+        ready, ready.bases["api"] + "/stages/interface_extract/attempts/" + claim["attemptId"]
+    )
+    assert scoped["interfaceConfigRef"]["candidateId"] == mixed["candidateId"]
+    assert scoped["confirmationId"] is None
+    worker_event(ready, claim, "started")
+    worker_event(ready, claim, "completed", status="failed", errorMessage="fixture stop")
+
+    removed = config_data(
+        config_command(
+            ready,
+            "post",
+            candidate_path + "/derive",
+            requestId=str(uuid4()),
+            **config_edit_version(mixed),
+            removeInterfaceIds=["orders-create"],
+        ),
+        200,
+    )
+    removed_view = read(ready, ready.config_path + "/candidates/" + removed["candidateId"])
+    base = {
+        "kind": "candidate",
+        "candidateId": removed["candidateId"],
+        **config_edit_version(removed_view),
+    }
+    empty, _ = simulated_match(
+        ready,
+        unified=True,
+        start_path="/candidate-run",
+        start_data={"base": base},
+        edit=response_not_in_summary,
+    )
+    assert empty["status"] == "empty" and empty["candidateId"] is None
+    assert read(ready, ready.config_path + "/current")["candidateId"] == mixed["candidateId"]
+    restored = config_data(
+        config_command(
+            ready,
+            "patch",
+            "/candidates/" + removed["candidateId"],
+            requestId=str(uuid4()),
+            **config_edit_version(removed_view),
+            addInterfaceIds=["orders-create"],
+        ),
+        200,
+    )["candidate"]
+    assert restored["interfaceConfig"]["items"][-1]["source"] == "manual"
+
+
+def test_legacy_seed_preserves_frozen_attempt_and_all_sources_use_same_definitions(
+    config_ready, monkeypatch
+):
+    ready = config_ready
+    legacy = config_data(
+        ready.api.post(
+            f"/v1/requirements/{ready.rid}/design/api/configuration",
+            headers=ready.headers,
+            json={"interfaceIds": ["orders-create"]},
+        ),
+        200,
+    )
+    config_data(
+        ready.api.post(
+            ready.bases["api"] + "/candidate-chain",
+            headers=ready.headers,
+            json={"taskId": legacy["taskId"]},
+        ),
+        200,
+    )
+    _, original = launch(ready, "api", "interface_extract")
+    legacy_claim = match_worker_claim(ready)
+    assert original["attemptId"] == legacy_claim["attemptId"]
+
+    def snapshot(claim):
+        response = ready.api.get(
+            f"/internal/ai-worker/tasks/{claim['taskId']}/snapshot", headers=ready.worker_headers
+        )
+        assert response.status_code == 200, response.text
+        return response.json()["run"]
+
+    old_definitions = snapshot(legacy_claim)["interfaces"]
+    slot = read(ready, ready.config_path + "/current")
+    seed = slot["legacySeed"]
+    assert slot["candidateId"] is None and seed["taskId"] == legacy["taskId"]
+    manual = config_data(
+        config_command(
+            ready,
+            "post",
+            "/candidates",
+            requestId=str(uuid4()),
+            legacySource={
+                "kind": "manual_task",
+                "taskId": seed["taskId"],
+                "expectedSeedToken": seed["seedToken"],
+            },
+        ),
+        201,
+    )["candidate"]
+    assert manual["interfaceConfig"]["items"][0]["source"] == "manual"
+    # A pre-cutover extraction stays addressable and retains its own input after adoption.
+    adopted = config_data(
+        config_command(
+            ready,
+            "post",
+            "/adoption",
+            **config_review_body(ready, manual, continueAfter=True, connectionId="llm"),
+        ),
+        200,
+    )
+    assert adopted["continuationAttemptId"] is None and adopted["continuationError"]
+    assert snapshot(legacy_claim)["interfaces"] == old_definitions
+    extraction_output = {"orders": {"method": "POST", "path": "/orders"}}
+    worker_event(ready, legacy_claim, "started")
+    worker_event(
+        ready,
+        legacy_claim,
+        "progress",
+        patch=True,
+        currentStage="interface_extract",
+        stageStatus="waiting_review",
+        configJson={"apiExtraction": extraction_output},
+    )
+    extract_path = ready.bases["api"] + "/stages/interface_extract"
+    legacy_extracted = read(ready, extract_path + "/candidates")["items"][0]
+    _, extraction = launch(ready, "api", "interface_extract")
+    pure_manual = match_worker_claim(ready)
+    assert pure_manual["attemptId"] == extraction["attemptId"]
+    assert snapshot(pure_manual)["interfaces"] == old_definitions
+    worker_event(ready, pure_manual, "started")
+    worker_event(ready, pure_manual, "completed", status="failed", errorMessage="fixture stop")
+    ready.match_url = ready.config_path
+    attempt, _ = simulated_match(ready, unified=True, start_path="/candidate-run")
+    automatic = read(ready, ready.config_path + "/candidates/" + attempt["candidateId"])
+    config_data(
+        config_command(ready, "post", "/adoption", **config_review_body(ready, automatic)), 200
+    )
+    _, extraction = launch(ready, "api", "interface_extract")
+    pure_automatic = match_worker_claim(ready)
+    assert pure_automatic["attemptId"] == extraction["attemptId"]
+    assert snapshot(pure_automatic)["interfaces"] == old_definitions
+    worker_event(ready, pure_automatic, "started")
+    worker_event(
+        ready,
+        pure_automatic,
+        "progress",
+        patch=True,
+        currentStage="interface_extract",
+        stageStatus="waiting_review",
+        configJson={"apiExtraction": extraction_output},
+    )
+    extracted = read(ready, extract_path + "/candidates")["items"][0]
+    extract_slot = read(ready, extract_path + "/current")
+    config_data(
+        ready.api.post(
+            extract_path + "/adoption",
+            headers=ready.headers,
+            json={
+                "requestId": str(uuid4()),
+                "action": "adopt",
+                "candidateId": extracted["candidateId"],
+                "expectedCurrentToken": extract_slot["currentToken"],
+                **config_edit_version(extracted),
+            },
+        ),
+        200,
+    )
+    config_data(
+        config_command(ready, "post", "/adoption", **config_review_body(ready, manual)), 200
+    )
+    enabled = api_interface_config.get_settings()
+    disabled = replace(
+        enabled,
+        api_interface_match=replace(enabled.api_interface_match, unified_config_enabled=False),
+    )
+    monkeypatch.setattr(api_interface_config, "get_settings", lambda: disabled)
+    current = read(ready, ready.config_path + "/current")
+    assert not current["capabilities"]["unifiedEnabled"]
+    assert current["candidateId"] == manual["candidateId"]
+    _, design = launch(ready, "api", "api_design")
+    design_claim = match_worker_claim(ready)
+    assert design_claim["attemptId"] == design["attemptId"]
+    assert snapshot(design_claim)["interfaces"] == old_definitions
+    basis = read(ready, extract_path + "/current")["basisSources"]
+    assert any(item["candidateId"] == automatic["candidateId"] for item in basis)
+    worker_event(ready, design_claim, "started")
+    worker_event(
+        ready,
+        design_claim,
+        "progress",
+        patch=True,
+        currentStage="api_design",
+        stageStatus="waiting_review",
+        configJson={
+            "apiExtraction": extraction_output,
+            "apiDesign": {
+                "schemaVersion": "api_test_design/1.0",
+                "interfaces": {
+                    "orders": {
+                        **extraction_output["orders"],
+                        "cases": [
+                            {
+                                "id": "create",
+                                "title": "创建订单",
+                                "basis": {},
+                                "expected": {"statusClass": "2xx"},
+                            }
+                        ],
+                    }
+                },
+            },
+        },
+    )
+    designed = read(ready, ready.bases["api"] + "/stages/api_design/candidates")["items"][0]
+    design_source = source(designed, "api", "api_design")
+    conflict = ready.api.post(
+        ready.bases["api"] + "/stages/generate/candidate-run",
+        headers=ready.headers,
+        json={
+            "requestId": str(uuid4()),
+            "connectionId": "llm",
+            "generationMode": "trial",
+            "sourceSelections": [
+                source(legacy_extracted, "api", "interface_extract"),
+                design_source,
+            ],
+        },
+    )
+    assert config_data(conflict, 400)["reason"] == "source_conflict"
+    _, generation = launch(
+        ready, "api", "generate", [source(extracted, "api", "interface_extract"), design_source]
+    )
+    generation_claim = match_worker_claim(ready)
+    assert generation_claim["attemptId"] == generation["attemptId"]
+    assert snapshot(generation_claim)["interfaces"] == old_definitions
+
+
+@pytest.mark.mysql
+@pytest.mark.parametrize("api", ["mysql"], indirect=True)
+def test_unified_mysql_concurrent_adoption_and_replay(config_ready):
+    ready = config_ready
+    candidate = config_data(
+        config_command(
+            ready, "post", "/candidates", requestId=str(uuid4()), interfaceIds=["orders-create"]
+        ),
+        201,
+    )["candidate"]
+    body = config_review_body(ready, candidate)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(
+            pool.map(lambda _: config_command(ready, "post", "/adoption", **body), range(2))
+        )
+    values = [config_data(response, 200) for response in responses]
+    assert sorted(value["replayed"] for value in values) == [False, True]
+    assert len({value["contentToken"] for value in values}) == 1
+    fresh = read(ready, ready.config_path + "/current")
+    assert fresh["candidateId"] == candidate["candidateId"]
+    conflict = config_command(ready, "post", "/adoption", **{**body, "requestId": str(uuid4())})
+    assert config_data(conflict, 409)["reason"] == "concurrent_change"
+
+
+@pytest.mark.parametrize(
+    "api", ["sqlite", pytest.param("mysql", marks=pytest.mark.mysql)], indirect=True
+)
+@pytest.mark.parametrize("adopted_first", [False, True])
+def test_unified_ambiguous_history_blocks_first_write_and_adoption(config_ready, adopted_first):
+    ready = config_ready
+
+    async def seed(session):
+        for task_id in ("old-task-1", "old-task-2"):
+            session.add(
+                AiGenerateTask(
+                    task_id=task_id,
+                    task_type="api_case_generate",
+                    name=task_id,
+                    project_id=ready.pid,
+                    sprint_id="",
+                    requirement_id=ready.rid,
+                    creator_user_id=ready.user["userId"],
+                    source_type="interface_library",
+                    source_content="",
+                    interface_ids_json=["orders-create"],
+                )
+            )
+        await session.commit()
+
+    candidate = config_data(
+        config_command(
+            ready, "post", "/candidates", requestId=str(uuid4()), interfaceIds=["orders-create"]
+        ),
+        201,
+    )["candidate"]
+    if adopted_first:
+        config_data(
+            config_command(ready, "post", "/adoption", **config_review_body(ready, candidate)),
+            200,
+        )
+    run_in_app(ready, seed)
+    current = read(ready, ready.config_path + "/current")
+    assert current["legacySeed"] is None
+    if adopted_first:
+        assert current["capabilities"] == {"unifiedEnabled": True, "matchEnabled": True}
+        assert current["candidateId"] == candidate["candidateId"]
+        _, extraction = launch(ready, "api", "interface_extract")
+        claim = match_worker_claim(ready)
+        assert claim["attemptId"] == extraction["attemptId"]
+        return
+    assert current["capabilities"] == {"unifiedEnabled": False, "matchEnabled": False}
+    assert current["candidateId"] is None
+    denied = [
+        config_command(ready, "post", "/candidate-run", requestId=str(uuid4()), connectionId="llm"),
+        config_command(
+            ready, "post", "/candidates", requestId=str(uuid4()), interfaceIds=["orders-create"]
+        ),
+        config_command(ready, "post", "/adoption", **config_review_body(ready, candidate)),
+    ]
+    assert {config_data(response, 409)["reason"] for response in denied} == {
+        "ambiguous_legacy_source"
+    }
+    assert read(ready, ready.config_path + "/current")["candidateId"] is None
+
+
+def test_unified_leaves_ambiguous_manual_and_confirmed_history_in_legacy_workflow(config_ready):
+    ready = config_ready
+    old_config_path = f"/v1/requirements/{ready.rid}/design/api/configuration"
+    old_setup = {"interfaceIds": ["orders-create"]}
+    manual = config_data(
+        ready.api.post(old_config_path, headers=ready.headers, json=old_setup), 200
+    )
+    run, _ = simulated_match(ready)
+    old_run_path = ready.match_url + f"/runs/{run['runId']}"
+    confirmation = config_data(
+        ready.api.post(
+            old_run_path + "/confirm", headers=ready.headers, json=confirmation_request(run)
+        ),
+        202,
+    )
+    current = read(ready, ready.config_path + "/current")
+    assert current["legacySeed"] is None
+    assert current["capabilities"] == {"unifiedEnabled": False, "matchEnabled": False}
+    old = read(ready, old_run_path)["run"]
+    assert old["confirmation"]["confirmationId"] == confirmation["confirmationId"]
+    saved = config_data(ready.api.post(old_config_path, headers=ready.headers, json=old_setup), 200)
+    assert saved["taskId"] == manual["taskId"]
+
+
+@pytest.mark.parametrize(
+    "api", ["sqlite", pytest.param("mysql", marks=pytest.mark.mysql)], indirect=True
+)
+def test_unified_resolved_reference_excludes_semantic_substitute(config_ready):
+    ready = config_ready
+
+    async def seed(session):
+        session.add(
+            ApiInterface(
+                interface_id="orders-other",
+                software_repository_id="frontend-binding",
+                name="修改订单",
+                method="PATCH",
+                path="/orders/{id}",
+                path_key=path_key("/orders/{id}"),
+            )
+        )
+        await session.commit()
+
+    run_in_app(ready, seed)
+
+    def edit(output):
+        output["actionMatches"][0]["assessments"][0]["differences"] = [
+            {"dimension": "business_identity", "judgment": "supports", "note": "订单"}
+        ]
+
+    ready.match_url = ready.config_path
+    attempt, _ = simulated_match(
+        ready,
+        interface_id="orders-other",
+        fit="semantic",
+        edit=edit,
+        unified=True,
+        start_path="/candidate-run",
+    )
+    assert attempt["status"] == "empty" and attempt["candidateId"] is None
+
+
+@pytest.mark.parametrize(
+    "api", ["sqlite", pytest.param("mysql", marks=pytest.mark.mysql)], indirect=True
+)
+def test_unified_unresolved_reference_excludes_semantic_substitute(config_ready):
+    ready = config_ready
+
+    async def move(session):
+        await session.execute(
+            sa.update(ApiInterface)
+            .where(ApiInterface.interface_id == "orders-create")
+            .values(
+                name="修改订单",
+                method="PATCH",
+                path="/orders/update",
+                path_key=path_key("/orders/update"),
+            )
+        )
+        await session.commit()
+
+    run_in_app(ready, move)
+
+    def edit(output):
+        output["scenarios"][0]["actions"][0]["references"] = []
+        match = output["actionMatches"][0]
+        match["assessments"][0]["differences"] = [
+            {"dimension": "business_identity", "judgment": "supports", "note": "订单"}
+        ]
+        match["unresolved"] = [
+            {
+                "code": "direct_reference_unresolved",
+                "scenarioId": "order",
+                "actionId": "create",
+                "detail": "材料明确引用无可用匹配或指向不同记录",
+                "evidenceIds": ["ev"],
+            }
+        ]
+
+    ready.match_url = ready.config_path
+    attempt, frozen = simulated_match(
+        ready, fit="semantic", edit=edit, unified=True, start_path="/candidate-run"
+    )
+    assert [(row["method"], row["path"]) for row in frozen["catalog"]] == [
+        ("PATCH", "/orders/update")
+    ]
+    assert attempt["status"] == "empty" and attempt["candidateId"] is None
+    assert "direct_reference_unresolved" in attempt["warnings"]
+
+
+def test_unified_duplicate_manual_add_keeps_version_and_replays(config_ready):
+    ready = config_ready
+    candidate = config_data(
+        config_command(
+            ready, "post", "/candidates", requestId=str(uuid4()), interfaceIds=["orders-create"]
+        ),
+        201,
+    )["candidate"]
+    path = "/candidates/" + candidate["candidateId"]
+    command = {
+        "requestId": str(uuid4()),
+        **config_edit_version(candidate),
+        "addInterfaceIds": ["orders-create"],
+    }
+    receipt = config_data(config_command(ready, "patch", path, **command), 200)
+    assert receipt == {"candidate": candidate, "replayed": False}
+    assert config_data(config_command(ready, "patch", path, **command), 200) == {
+        "candidate": candidate,
+        "replayed": True,
+    }
+
+
+@pytest.mark.parametrize(
+    "api", ["sqlite", pytest.param("mysql", marks=pytest.mark.mysql)], indirect=True
+)
+@pytest.mark.parametrize("boundary", ["claim", "snapshot", "completed", "connection"])
+def test_unified_worker_rechecks_authority(config_ready, boundary):
+    ready = config_ready
+    user, member = account(ready.api, "review-downgraded")
+    assert (
+        ready.api.post(
+            f"/v1/projects/{ready.pid}/members",
+            headers=ready.headers,
+            json={"name": "review-downgraded", "role": "member"},
+        ).status_code
+        == 200
+    )
+
+    async def seed(session):
+        session.add(
+            IntegrationConnection(
+                connection_id="member-model",
+                user_id=user["userId"],
+                project_id=ready.pid,
+                provider="llm",
+                name="member-model",
+                status="active",
+                secret_json={"apiKey": "fixture"},
+            )
+        )
+        await session.commit()
+
+    run_in_app(ready, seed)
+    candidate = config_data(
+        config_command(
+            ready, "post", "/candidates", requestId=str(uuid4()), interfaceIds=["orders-create"]
+        ),
+        201,
+    )["candidate"]
+    adoption = config_data(
+        config_command(
+            ready,
+            "post",
+            "/adoption",
+            headers=member,
+            **config_review_body(ready, candidate, continueAfter=True, connectionId="member-model"),
+        ),
+        200,
+    )
+    assert adoption["continuationAttemptId"]
+    claim = None if boundary == "claim" else match_worker_claim(ready)
+    if boundary == "completed":
+        assert claim is not None
+        worker_event(ready, claim, "started")
+    if boundary == "connection":
+
+        async def deactivate(session):
+            connection = await session.scalar(
+                sa.select(IntegrationConnection).where(
+                    IntegrationConnection.connection_id == "member-model"
+                )
+            )
+            connection.status = "disabled"
+            await session.commit()
+
+        run_in_app(ready, deactivate)
+    else:
+        assert (
+            ready.api.patch(
+                f"/v1/projects/{ready.pid}/members/{user['userId']}",
+                headers=ready.headers,
+                json={"role": "viewer"},
+            ).status_code
+            == 200
+        )
+    if boundary == "claim":
+        match_worker_claim(ready, status=204)
+    else:
+        assert claim is not None
+        if boundary == "completed":
+            worker_event(
+                ready,
+                claim,
+                "completed",
+                expected_status=403,
+                status="failed",
+                errorMessage="fixture",
+            )
+            worker_event(ready, claim, "completed", status="failed", errorMessage="fixture")
+        else:
+            response = ready.api.get(
+                f"/internal/ai-worker/tasks/{claim['taskId']}/snapshot",
+                headers=ready.worker_headers,
+            )
+            assert response.status_code == 403
+    attempt_path = (
+        ready.bases["api"]
+        + "/stages/interface_extract/attempts/"
+        + adoption["continuationAttemptId"]
+    )
+    attempt = ready.api.get(attempt_path, headers=member)
+    assert config_data(attempt, 200)["status"] == "failed"
+    assert read(ready, ready.config_path + "/current")["candidateId"] == candidate["candidateId"]
+
+
+@pytest.mark.parametrize(
+    "api", ["sqlite", pytest.param("mysql", marks=pytest.mark.mysql)], indirect=True
+)
+def test_unified_continuation_recovers_exact_adoption_and_latest_retry(config_ready):
+    ready = config_ready
+    path = ready.config_path + "/continuation"
+
+    def continuation(candidate=None, token=None):
+        params = {"candidateId": candidate, "contentToken": token} if candidate else {}
+        return config_data(ready.api.get(path, headers=ready.headers, params=params), 200)[
+            "continuation"
+        ]
+
+    def retry(token):
+        return ready.api.post(
+            ready.bases["api"] + "/stages/interface_extract/candidate-run",
+            headers=ready.headers,
+            json={
+                "connectionId": "llm",
+                "requestId": str(uuid4()),
+                "requiredCurrentSource": {
+                    "chainKind": "api",
+                    "stage": "interface_config",
+                    "sourceKind": "current",
+                    "expectedCurrentToken": token,
+                },
+            },
+        )
+
+    assert continuation() is None
+    a, b = [
+        config_data(
+            config_command(
+                ready, "post", "/candidates", requestId=str(uuid4()), interfaceIds=["orders-create"]
+            ),
+            201,
+        )["candidate"]
+        for _ in range(2)
+    ]
+    adoption = config_data(
+        config_command(
+            ready, "post", "/adoption", **config_review_body(ready, a, continueAfter=True)
+        ),
+        200,
+    )
+    token = adoption["contentToken"]
+    assert adoption["continuationAttemptId"] is None and adoption["continuationError"]
+    missing = continuation()
+    assert missing == continuation(a["candidateId"], token)
+    assert missing["snapshotId"] == a["snapshotId"] and missing["contentToken"] == token
+    assert missing["attemptId"] is None and missing["errorCode"] == "continuation_not_queued"
+    assert missing["errorMessage"]
+
+    first = config_data(retry(token), 200)
+    claim = match_worker_claim(ready)
+    assert claim["attemptId"] == first["attemptId"]
+    worker_event(ready, claim, "started")
+    worker_event(ready, claim, "completed", status="failed", errorMessage="fixture")
+    failed = continuation()
+    assert failed["attemptId"] == claim["attemptId"] and failed["errorCode"] == "extraction_failed"
+
+    second = config_data(retry(token), 200)
+    latest = continuation()
+    assert latest["attemptId"] == second["attemptId"] and not latest["errorCode"]
+    assert latest == continuation(a["candidateId"], token)
+    replaced = config_data(
+        config_command(ready, "post", "/adoption", **config_review_body(ready, b)), 200
+    )
+    assert continuation() is None and latest == continuation(a["candidateId"], token)
+
+    wrong = ready.api.get(
+        path,
+        headers=ready.headers,
+        params={
+            "candidateId": b["candidateId"],
+            "contentToken": token,
+        },
+    )
+    assert wrong.status_code == 404
+    partial = ready.api.get(
+        path, headers=ready.headers, params={"contentToken": replaced["contentToken"]}
+    )
+    assert partial.status_code == 400
+    assert config_data(retry(token), 400)["reason"] == "concurrent_change"
+
+    readopt = config_data(
+        config_command(ready, "post", "/adoption", **config_review_body(ready, a)), 200
+    )
+    assert readopt["contentToken"] != token
+    assert continuation() is None and latest == continuation(a["candidateId"], token)
+
+
+def test_unified_continuation_recovers_old_reserved_attempt_without_frozen_token(config_ready):
+    ready = config_ready
+    candidate = config_data(
+        config_command(
+            ready, "post", "/candidates", requestId=str(uuid4()), interfaceIds=["orders-create"]
+        ),
+        201,
+    )["candidate"]
+    adopted = config_data(
+        config_command(
+            ready,
+            "post",
+            "/adoption",
+            **config_review_body(ready, candidate, continueAfter=True, connectionId="llm"),
+        ),
+        200,
+    )
+    attempt_id = adopted["continuationAttemptId"]
+
+    async def use_old_snapshot(session):
+        attempt = await session.get(AiGenerationAttempt, attempt_id)
+        snapshot = deepcopy(attempt.input_snapshot_json)
+        snapshot["source"]["apiInterfaceConfigRef"].pop("contentToken")
+        attempt.input_snapshot_json = snapshot
+        await session.commit()
+
+    run_in_app(ready, use_old_snapshot)
+    result = read(ready, ready.config_path + "/continuation")["continuation"]
+    assert result["attemptId"] == attempt_id
+    assert result["contentToken"] == adopted["contentToken"]
+
+
+def test_unified_current_recovers_only_actionable_legacy_match_run(config_ready):
+    ready = config_ready
+
+    def current():
+        return read(ready, ready.config_path + "/current")
+
+    assert current()["legacyMatchRunId"] is None
+
+    def check_active(_output):
+        old_id = current()["legacyMatchRunId"]
+        assert old_id
+        error = config_data(
+            config_command(
+                ready, "post", "/candidate-run", requestId=str(uuid4()), connectionId="llm"
+            ),
+            409,
+        )
+        assert error["reason"] == "stage_active" and error["legacyMatchRunId"] == old_id
+
+    run, _ = simulated_match(ready, edit=check_active)
+    assert current()["legacyMatchRunId"] == run["runId"]
+    run_path = ready.match_url + f"/runs/{run['runId']}"
+    config_data(
+        ready.api.post(
+            run_path + "/confirm", headers=ready.headers, json=confirmation_request(run)
+        ),
+        202,
+    )
+    assert current()["legacyMatchRunId"] is None
+    assert read(ready, run_path)["run"]["status"] == "confirmed"
+
+
+@pytest.mark.parametrize(
+    "api", ["sqlite", pytest.param("mysql", marks=pytest.mark.mysql)], indirect=True
+)
+@pytest.mark.parametrize("arrival", ["queued", "completed", "competing"])
+def test_unified_adoption_replay_never_requeues_extraction(config_ready, monkeypatch, arrival):
+    ready = config_ready
+    config_data(
+        ready.api.post(
+            f"/v1/requirements/{ready.rid}/design/api/configuration",
+            headers=ready.headers,
+            json={"interfaceIds": ["orders-create"]},
+        ),
+        200,
+    )
+    _, occupied = launch(ready, "api", "interface_extract")
+    blocker = match_worker_claim(ready)
+    assert blocker["attemptId"] == occupied["attemptId"]
+    candidate = config_data(
+        config_command(
+            ready,
+            "post",
+            "/candidates",
+            requestId=str(uuid4()),
+            interfaceIds=["orders-create"],
+        ),
+        201,
+    )["candidate"]
+    adoption_body = config_review_body(ready, candidate, continueAfter=True, connectionId="llm")
+
+    def adopt_again():
+        return config_data(config_command(ready, "post", "/adoption", **adoption_body), 200)
+
+    adopted = adopt_again()
+    assert adopted["continuationAttemptId"] is None and adopted["continuationError"]
+    worker_event(ready, blocker, "started")
+    worker_event(ready, blocker, "completed", status="failed", errorMessage="fixture")
+    token = adopted["contentToken"]
+    retry_id = uuid4()
+    retry_body = {
+        "requestId": str(retry_id),
+        "connectionId": "llm",
+        "requiredCurrentSource": {
+            "chainKind": "api",
+            "stage": "interface_config",
+            "sourceKind": "current",
+            "expectedCurrentToken": token,
+        },
+    }
+    extraction_path = ready.bases["api"] + "/stages/interface_extract"
+
+    def retry():
+        return config_data(
+            ready.api.post(
+                extraction_path + "/candidate-run",
+                headers=ready.headers,
+                json=retry_body,
+            ),
+            200,
+        )
+
+    if arrival == "competing":
+        retry_arrived = Event()
+        let_retry_dispatch = Event()
+        original_run = CandidateDispatchApplication.run
+
+        async def pause_retry(self, **kwargs):
+            if kwargs["request"].request_id == retry_id:
+                retry_arrived.set()
+                assert await asyncio.to_thread(let_retry_dispatch.wait, 10)
+            return await original_run(self, **kwargs)
+
+        monkeypatch.setattr(CandidateDispatchApplication, "run", pause_retry)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(retry)
+            try:
+                assert retry_arrived.wait(10)
+                competing_replay = adopt_again()
+                assert competing_replay["replayed"]
+                assert competing_replay["continuationAttemptId"] is None
+            finally:
+                let_retry_dispatch.set()
+            retried = future.result(timeout=10)
+    else:
+        retried = retry()
+
+    attempt_id = retried["attemptId"]
+    if arrival != "queued":
+        claim = match_worker_claim(ready)
+        assert claim["attemptId"] == attempt_id
+        worker_event(ready, claim, "started")
+        worker_event(
+            ready,
+            claim,
+            "progress",
+            patch=True,
+            currentStage="interface_extract",
+            stageStatus="waiting_review",
+            configJson={"apiExtraction": {"orders": {"method": "POST", "path": "/orders"}}},
+        )
+    replayed = adopt_again()
+    assert replayed["replayed"] and replayed["contentToken"] == token
+    assert replayed["continuationAttemptId"] == attempt_id
+    assert (
+        read(ready, ready.config_path + "/continuation")["continuation"]["attemptId"] == attempt_id
+    )
+    explicit_replay = retry()
+    assert explicit_replay["replayed"] and explicit_replay["attemptId"] == attempt_id
+    if arrival == "queued":
+        assert match_worker_claim(ready)["attemptId"] == attempt_id
+    match_worker_claim(ready, status=204)
+
+
+@pytest.mark.parametrize(
+    "api", ["sqlite", pytest.param("mysql", marks=pytest.mark.mysql)], indirect=True
+)
+def test_unified_initial_continuation_reuses_concurrent_explicit_attempt(config_ready, monkeypatch):
+    ready = config_ready
+    candidate = config_data(
+        config_command(
+            ready,
+            "post",
+            "/candidates",
+            requestId=str(uuid4()),
+            interfaceIds=["orders-create"],
+        ),
+        201,
+    )["candidate"]
+    initial_arrived = Event()
+    let_initial_dispatch = Event()
+    original_run = CandidateDispatchApplication.run
+
+    async def pause_initial(self, **kwargs):
+        if kwargs.get("continuation_candidate_id"):
+            initial_arrived.set()
+            assert await asyncio.to_thread(let_initial_dispatch.wait, 10)
+        return await original_run(self, **kwargs)
+
+    monkeypatch.setattr(CandidateDispatchApplication, "run", pause_initial)
+    adoption_body = config_review_body(ready, candidate, continueAfter=True, connectionId="llm")
+
+    def adopt():
+        return config_data(config_command(ready, "post", "/adoption", **adoption_body), 200)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(adopt)
+        try:
+            assert initial_arrived.wait(10)
+            current = read(ready, ready.config_path + "/current")
+            token = current["currentToken"]
+            retry = config_data(
+                ready.api.post(
+                    ready.bases["api"] + "/stages/interface_extract/candidate-run",
+                    headers=ready.headers,
+                    json={
+                        "requestId": str(uuid4()),
+                        "connectionId": "llm",
+                        "requiredCurrentSource": {
+                            "chainKind": "api",
+                            "stage": "interface_config",
+                            "sourceKind": "current",
+                            "expectedCurrentToken": token,
+                        },
+                    },
+                ),
+                200,
+            )
+            claim = match_worker_claim(ready)
+            assert claim["attemptId"] == retry["attemptId"]
+            worker_event(ready, claim, "started")
+            worker_event(
+                ready,
+                claim,
+                "progress",
+                patch=True,
+                currentStage="interface_extract",
+                stageStatus="waiting_review",
+                configJson={"apiExtraction": {"orders": {"method": "POST", "path": "/orders"}}},
+            )
+        finally:
+            let_initial_dispatch.set()
+        adopted = future.result(timeout=10)
+    assert adopted["contentToken"] == token and not adopted["replayed"]
+    assert adopted["continuationAttemptId"] == retry["attemptId"]
+    assert (
+        read(ready, ready.config_path + "/continuation")["continuation"]["attemptId"]
+        == retry["attemptId"]
+    )
+    assert adopt()["continuationAttemptId"] == retry["attemptId"]
+    match_worker_claim(ready, status=204)

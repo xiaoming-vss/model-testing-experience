@@ -15,6 +15,7 @@ from testing_agent.core.errors import (
     dynamic_error,
 )
 from testing_agent.core.sid import new_id
+from testing_agent.domain.api_interface_match import MATCH_TYPE
 from testing_agent.domain.generation_chain import HISTORICAL_STAGES
 from testing_agent.domain.worker_context import ApiWorkerContext
 from testing_agent.models.api_case_run import ApiCaseRun
@@ -330,6 +331,13 @@ class WorkerTaskService:
 
     async def complete(self, domain: str, task_id: str, body: WorkerTaskEventRequest) -> dict:
         task = await find_task(self.repository.session, domain, task_id)
+        if domain == "ai" and task.task_type == MATCH_TYPE:
+            from testing_agent.repositories.api_interface_config import (
+                lock_configuration_completion_scope,
+            )
+
+            if await lock_configuration_completion_scope(self.repository.session, task_id):
+                task = await find_task(self.repository.session, domain, task_id)
         if domain == "ai":
             direct = DirectStageWorkerService(self.repository.session)
             if await direct.is_direct(task):

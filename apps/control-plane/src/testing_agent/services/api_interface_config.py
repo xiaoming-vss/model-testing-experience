@@ -1,0 +1,526 @@
+"""Candidate reads and transactional interface configuration edits."""
+
+# transaction-bound: configuration attempts, candidate versions and receipts share one commit.
+
+from datetime import UTC, datetime
+from typing import Any, Literal
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from testing_agent.core.config import get_settings
+from testing_agent.core.errors import ErrBadRequest, ErrNotFound
+from testing_agent.domain.api_interface_config import InterfaceConfigSelection, configuration_scope
+from testing_agent.domain.api_interface_match import digest
+from testing_agent.domain.generation_chain import API_INTERFACE_CONFIG as STAGE
+from testing_agent.domain.generation_content_hash import generation_content_hash
+from testing_agent.domain.generation_root_fingerprints import fingerprint_generation_basis
+from testing_agent.domain.generation_source_closure import resolve_source_closure
+from testing_agent.models.ai_generate_task import AiGenerateTask
+from testing_agent.models.generation_candidates import AiGenerationCandidate
+from testing_agent.repositories.api_interface_config import (
+    LegacyInterfaceSources,
+    blocks_initial_configuration,
+    configuration_adoption,
+    configuration_attempt,
+    configuration_candidate,
+    configuration_contents,
+    latest_configuration_extraction,
+    legacy_api_task,
+    legacy_interface_sources,
+    local_configuration_attempt,
+)
+from testing_agent.repositories.api_interface_match import (
+    find_confirmation,
+    read_interface_summaries,
+)
+from testing_agent.repositories.auxiliary_execution import lock_or_create_stage
+from testing_agent.repositories.generation_candidate_creation import (
+    CandidateProvenance,
+    create_candidate_from_successful_attempt,
+)
+from testing_agent.repositories.generation_candidate_storage import (
+    CandidateEditSnapshot,
+    candidate_stage_scope,
+    edit_unfrozen_candidate_if_unchanged,
+    read_current_stage,
+)
+from testing_agent.repositories.generation_current_chain import ensure_empty_slot
+from testing_agent.schemas.api_interface_config import (
+    ConfigCapabilities,
+    ConfigContinuation,
+    ConfigContinuationRead,
+    ConfigCreate,
+    ConfigCurrent,
+    ConfigDetail,
+    ConfigEdit,
+    InterfaceConfigItem,
+    InterfaceConfigView,
+    LegacySeed,
+    LegacySource,
+)
+from testing_agent.schemas.generation_candidates import (
+    CurrentStageView,
+    FrozenCandidateInput,
+    FrozenRootSource,
+)
+from testing_agent.services.api_interface_match import ACTIVE, ApiInterfaceMatch, match_error
+from testing_agent.services.generation_application_scope import GenerationParentIdentity
+from testing_agent.services.generation_candidate_queries import CandidateQueries
+from testing_agent.services.generation_chain import GenerationChainService
+
+
+async def require_config_write(session: AsyncSession, requirement_id: str) -> None:
+    """Check cutover while the caller holds the requirement's write scope."""
+    if not get_settings().api_interface_match.unified_config_enabled:
+        raise match_error("api_interface_config_disabled", conflict=True)
+    if await blocks_initial_configuration(session, requirement_id):
+        raise match_error("ambiguous_legacy_source", conflict=True)
+
+
+async def display_configuration(
+    session: AsyncSession, project_id: str, selection: InterfaceConfigSelection
+) -> InterfaceConfigView:
+    summaries = await read_interface_summaries(session, project_id, set(selection.interface_ids))
+    return InterfaceConfigView(
+        interface_ids=selection.interface_ids,
+        items=[
+            InterfaceConfigItem(
+                interface_id=identifier,
+                source=selection.sources[identifier],
+                availability="available" if row else "unavailable",
+                name=row.get("name", ""),
+                method=row.get("method", ""),
+                path=row.get("path", ""),
+                full_path=row.get("fullPath", ""),
+                software_repository_id=row.get("softwareRepositoryId", ""),
+                software_repository_name=row.get("softwareRepositoryName", ""),
+            )
+            for identifier in selection.interface_ids
+            for row in [summaries.get(identifier, {})]
+        ],
+    )
+
+
+async def local_candidate(
+    session: AsyncSession,
+    *,
+    task: AiGenerateTask,
+    chain_id: str,
+    stage_id: str,
+    actor_id: str,
+    selection: InterfaceConfigSelection,
+    parent: AiGenerationCandidate | None = None,
+    edit: bool = False,
+    match_attempt_id: str | None = None,
+) -> str:
+    """Record the local result and candidate version in the caller's transaction."""
+    if parent is not None:
+        snapshot = parent.source_snapshot_json
+        manifest = FrozenCandidateInput.model_validate(parent.source_manifest_json)
+        basis = parent.basis_hash
+    else:
+        root = configuration_scope(task.task_id, task.requirement_id, task.project_id)
+        closure = resolve_source_closure(
+            requirement_id=task.requirement_id,
+            selected_snapshot_ids=(),
+            required_stages=frozenset(),
+            stage_snapshots=(),
+            root_snapshots=(root,),
+            current_root_hashes={root.key: root.content_hash},
+            selected_root_ids=(root.snapshot_id,),
+        )
+        manifest = FrozenCandidateInput(
+            generation_mode="current",
+            lineage_hash=closure.lineage_hash,
+            root_sources=[
+                FrozenRootSource(
+                    snapshot_id=root.snapshot_id,
+                    resource_kind=root.resource_kind,
+                    resource_id=root.resource_id,
+                    content_hash=root.content_hash,
+                )
+            ],
+        )
+        source = {
+            "taskId": task.task_id,
+            "projectId": task.project_id,
+            "requirementId": task.requirement_id,
+        }
+        if match_attempt_id:
+            source["matchAttemptId"] = match_attempt_id
+        snapshot = {"source": source, "config": {}}
+        basis = fingerprint_generation_basis(
+            kind="api",
+            stage=STAGE,
+            input_snapshot=snapshot,
+            roots=(root,),
+            lineage_hash=manifest.lineage_hash,
+            attachment_hashes={},
+        )
+    content = selection.model_dump_json(by_alias=True)
+    attempt = await local_configuration_attempt(
+        session,
+        stage_id=stage_id,
+        actor_id=actor_id,
+        operation="generate" if match_attempt_id else "edit",
+        input_snapshot_json=snapshot,
+        output_content=content,
+        finished_at=datetime.now(UTC),
+    )
+    if edit and parent is not None:
+        updated = await edit_unfrozen_candidate_if_unchanged(
+            session,
+            chain_id=chain_id,
+            stage_id=stage_id,
+            candidate_id=parent.candidate_id,
+            expected_candidate_token=parent.candidate_token,
+            expected_attempt_id=parent.current_attempt_id or "",
+            replacement=CandidateEditSnapshot(
+                attempt.id, content, "json", None, generation_content_hash(content, "json")
+            ),
+        )
+        if updated is None:
+            raise match_error("concurrent_change", conflict=True)
+        return parent.candidate_id
+    candidate = await create_candidate_from_successful_attempt(
+        session,
+        chain_id=chain_id,
+        stage_id=stage_id,
+        attempt_id=attempt.id,
+        provenance=CandidateProvenance(
+            manifest.generation_mode,
+            manifest.model_dump(mode="json", by_alias=True),
+            manifest.lineage_hash,
+            basis,
+            parent.candidate_id if parent else None,
+        ),
+    )
+    return candidate.candidate_id
+
+
+class ApiInterfaceConfig:
+    def __init__(self, chain: GenerationChainService, requirement_id: str, actor_id: str) -> None:
+        self.chain = chain
+        self.session = chain.tasks.session
+        self.requirement_id = requirement_id
+        self.actor_id = actor_id
+        self.queries = CandidateQueries(chain)
+        self.match = ApiInterfaceMatch(chain, requirement_id, actor_id)
+
+    async def scope(self):
+        return await candidate_stage_scope(
+            self.session, requirement_id=self.requirement_id, kind="api", stage=STAGE
+        )
+
+    async def ensure_scope(
+        self, parent: GenerationParentIdentity
+    ) -> tuple[str, str, AiGenerateTask]:
+        task = await self.match.ensure_task("api", parent)
+        stage, _ = await lock_or_create_stage(self.session, task.task_id, STAGE)
+        scoped = await self.scope()
+        if not scoped or scoped[2].task_id != task.task_id:
+            raise ErrNotFound()
+        await ensure_empty_slot(self.session, chain_id=scoped[0], stage_id=stage.id)
+        return scoped
+
+    async def project_id(self) -> str:
+        req = await self.chain.scope(self.requirement_id, self.actor_id)
+        sprint = await self.chain.tasks.get_sprint(req.sprint_id)
+        if sprint is None:
+            raise ErrNotFound()
+        return sprint.project_id
+
+    async def legacy(
+        self,
+        project_id: str,
+        source: LegacySource | None = None,
+        *,
+        inputs: LegacyInterfaceSources | None = None,
+    ) -> tuple[LegacySeed, InterfaceConfigSelection] | None:
+        confirmation = None
+        task = None
+        if source is None:
+            inputs = inputs or await legacy_interface_sources(self.session, self.requirement_id)
+            if inputs.ambiguous:
+                return None
+            confirmation = inputs.confirmation
+            task = inputs.manual[0] if inputs.manual else None
+        elif source.kind == "confirmed_match":
+            confirmation = await find_confirmation(
+                self.session, self.requirement_id, source.confirmation_id or ""
+            )
+            if confirmation is None:
+                raise ErrNotFound()
+        elif source.task_id:
+            task = await legacy_api_task(self.session, self.requirement_id, task_id=source.task_id)
+        if task is not None and task.project_id != project_id:
+            raise ErrNotFound()
+        manual = list(dict.fromkeys(task.interface_ids_json or [])) if task else []
+        kind: Literal["manual_task", "confirmed_match"]
+        if confirmation is not None:
+            frozen = confirmation.snapshot_json["source"]
+            task_id = frozen["taskId"]
+            if not await legacy_api_task(self.session, self.requirement_id, task_id=task_id):
+                return None
+            context = frozen["apiMatchContext"]
+            ids = list(dict.fromkeys(row["interfaceId"] for row in frozen["interfaces"]))
+            automatic = {
+                item["interfaceId"] for item in context["interfaces"].values() if item["automatic"]
+            }
+            explicit = {
+                item["interfaceId"]
+                for item in context.get("selections", {}).values()
+                if item["origin"] != "preselected"
+            }
+            sources = {
+                item: "automatic" if item in automatic - explicit else "manual" for item in ids
+            }
+            kind = "confirmed_match"
+        elif task and manual:
+            task_id = task.task_id
+            ids, sources = manual, dict.fromkeys(manual, "manual")
+            kind = "manual_task"
+        else:
+            return None
+        selection = InterfaceConfigSelection.model_validate(
+            {"interfaceIds": ids, "sources": sources}
+        )
+        token = digest(
+            {
+                "taskId": task_id,
+                "confirmationId": confirmation.confirmation_id if confirmation else None,
+                "selection": selection.model_dump(mode="json", by_alias=True),
+            }
+        )
+        if source and source.expected_seed_token != token:
+            raise match_error("concurrent_change", conflict=True)
+        return LegacySeed(
+            kind=kind,
+            task_id=task_id,
+            confirmation_id=confirmation.confirmation_id if confirmation else None,
+            seed_token=token,
+            interface_count=len(ids),
+            interface_config=await display_configuration(self.session, project_id, selection),
+        ), selection
+
+    async def current(self) -> ConfigCurrent:
+        project_id = await self.project_id()
+        scoped = await self.scope()
+        current = (
+            await self.queries.current(self.requirement_id, "api", STAGE, self.actor_id)
+            if scoped
+            else CurrentStageView(stage=STAGE, current_token="uninitialized")
+        )
+        settings = get_settings().api_interface_match
+        if scoped and (
+            latest := await configuration_attempt(self.session, self.requirement_id, None)
+        ):
+            current.active = latest.status in ACTIVE
+        view = None
+        legacy = None
+        unified_enabled = settings.unified_config_enabled
+        if current.content:
+            view = await display_configuration(
+                self.session,
+                project_id,
+                InterfaceConfigSelection.model_validate_json(current.content),
+            )
+        elif unified_enabled:
+            inputs = await legacy_interface_sources(self.session, self.requirement_id)
+            unified_enabled = not inputs.ambiguous
+            if unified_enabled:
+                legacy = await self.legacy(project_id, inputs=inputs)
+        return ConfigCurrent(
+            **current.model_dump(),
+            interface_config=view,
+            legacy_seed=legacy[0] if legacy else None,
+            legacy_match_run_id=await self.match.recoverable_run_id(),
+            capabilities=ConfigCapabilities(
+                unified_enabled=unified_enabled,
+                match_enabled=unified_enabled and settings.enabled,
+            ),
+        )
+
+    async def continuation(
+        self, candidate_id: str | None, content_token: str | None
+    ) -> ConfigContinuationRead:
+        await self.project_id()
+        if (candidate_id is None) != (content_token is None):
+            raise ErrBadRequest()
+        scoped = await self.scope()
+        if scoped is None:
+            if candidate_id is not None:
+                raise ErrNotFound()
+            return ConfigContinuationRead(continuation=None)
+        exact = candidate_id is not None
+        if not exact:
+            current = await read_current_stage(self.session, chain_id=scoped[0], stage_id=scoped[1])
+            if current is not None:
+                candidate_id = current[0].source_candidate_id
+                content_token = current[0].content_token
+        if not candidate_id or not content_token:
+            return ConfigContinuationRead(continuation=None)
+        identity = await configuration_adoption(
+            self.session,
+            chain_id=scoped[0],
+            stage_id=scoped[1],
+            candidate_id=candidate_id,
+            content_token=content_token,
+        )
+        if identity is None:
+            if exact:
+                raise ErrNotFound()
+            return ConfigContinuationRead(continuation=None)
+        adoption, candidate = identity
+        extraction = await candidate_stage_scope(
+            self.session, requirement_id=self.requirement_id, kind="api", stage="interface_extract"
+        )
+        attempt = (
+            await latest_configuration_extraction(
+                self.session, stage_id=extraction[1], candidate=candidate, adoption=adoption
+            )
+            if extraction and extraction[0] == scoped[0]
+            else None
+        )
+        if attempt is None and not adoption.continuation_request_id:
+            return ConfigContinuationRead(continuation=None)
+        status = attempt[1] if attempt else "not_queued"
+        code, message = {
+            "not_queued": ("continuation_not_queued", "已采用，接口配置提取尚未排队，请重试"),
+            "failed": ("extraction_failed", "接口配置提取失败，请重试"),
+            "error": ("extraction_failed", "接口配置提取失败，请重试"),
+            "canceled": ("extraction_canceled", "接口配置提取已取消，请重试"),
+        }.get(status, ("", ""))
+        return ConfigContinuationRead(
+            continuation=ConfigContinuation(
+                candidate_id=candidate_id,
+                snapshot_id=candidate.snapshot_id,
+                content_token=content_token,
+                attempt_id=attempt[0] if attempt else None,
+                error_code=code,
+                error_message=message,
+            )
+        )
+
+    async def detail(self, candidate_id: str) -> ConfigDetail:
+        project_id = await self.project_id()
+        item = await self.queries.detail(
+            self.requirement_id, "api", STAGE, candidate_id, self.actor_id
+        )
+        selection = InterfaceConfigSelection.model_validate_json(item.content)
+        return ConfigDetail(
+            **item.model_dump(),
+            interface_config=await display_configuration(self.session, project_id, selection),
+            interface_count=len(selection.interface_ids),
+            editable=item.disposition == "available" and not (item.frozen_at or item.is_current),
+        )
+
+    async def list(self, page: int, page_size: int) -> dict[str, Any]:
+        view = await self.queries.list(
+            self.requirement_id, "api", STAGE, self.actor_id, page, page_size
+        )
+        content = await configuration_contents(
+            self.session, [item.candidate_id for item in view.items]
+        )
+        items = []
+        for item in view.items:
+            raw = content.get(item.candidate_id)
+            count = (
+                len(InterfaceConfigSelection.model_validate_json(raw).interface_ids) if raw else 0
+            )
+            items.append({**item.model_dump(by_alias=True), "interfaceCount": count})
+        return {**view.model_dump(by_alias=True), "items": items}
+
+    async def checked_candidate(
+        self,
+        scoped: tuple[str, str, AiGenerateTask],
+        candidate_id: str,
+        token: str,
+        attempt_id: str,
+    ) -> AiGenerationCandidate:
+        row = await configuration_candidate(self.session, *scoped[:2], candidate_id, lock=True)
+        if row is None:
+            raise ErrNotFound()
+        if (
+            row.candidate_token != token
+            or row.current_attempt_id != attempt_id
+            or row.disposition != "available"
+        ):
+            raise match_error("concurrent_change", conflict=True)
+        return row
+
+    async def mutate(
+        self, request: ConfigCreate | ConfigEdit, *, candidate_id: str = "", derive: bool = False
+    ) -> dict[str, Any]:
+        operation = "derive" if derive else "patch" if candidate_id else "create"
+        async with self.match.transaction("write") as parent:
+            signature, replay = await self.match.get_receipt(
+                request,
+                f"interface-config-{operation}",
+                candidate_id,
+                conflict_reason="request_reused",
+            )
+            if replay is not None:
+                return replay
+            await require_config_write(self.session, self.requirement_id)
+            legacy = None
+            if isinstance(request, ConfigCreate) and request.legacy_source:
+                legacy = await self.legacy(parent.project_id, request.legacy_source)
+                if legacy is None:
+                    raise match_error("source_stale", conflict=True)
+            scoped = await self.ensure_scope(parent)
+            original = None
+            if isinstance(request, ConfigEdit):
+                original = await self.checked_candidate(
+                    scoped,
+                    candidate_id,
+                    request.expected_candidate_token,
+                    request.expected_attempt_id,
+                )
+                if original.frozen_at and not derive:
+                    raise match_error("candidate_frozen", conflict=True)
+                selection = InterfaceConfigSelection.model_validate_json(original.content)
+                initial = []
+            else:
+                selection = legacy[1] if legacy else InterfaceConfigSelection()
+                initial = request.interface_ids or []
+            add = list(dict.fromkeys([*initial, *request.add_interface_ids]))
+            remove = request.remove_interface_ids
+            if set(add) & set(remove):
+                raise match_error("invalid_selection")
+            if set(remove) - set(selection.interface_ids) - set(selection.excluded_interface_ids):
+                raise match_error("invalid_selection")
+            asked = {
+                identifier for identifier in add if selection.sources.get(identifier) != "manual"
+            }
+            rows = await read_interface_summaries(self.session, parent.project_id, asked)
+            if asked - rows.keys():
+                raise match_error(
+                    "interface_unavailable", conflict=True, interfaceIds=sorted(asked - rows.keys())
+                )
+            updated = selection.apply(add, remove)
+            if operation == "patch" and updated == selection:
+                identifier = candidate_id
+            else:
+                if len(updated.interface_ids) > 1000 or len(updated.excluded_interface_ids) > 5000:
+                    raise match_error("interface_config_limit")
+                identifier = await local_candidate(
+                    self.session,
+                    task=scoped[2],
+                    chain_id=scoped[0],
+                    stage_id=scoped[1],
+                    actor_id=self.actor_id,
+                    selection=updated,
+                    parent=original,
+                    edit=operation == "patch",
+                )
+            detail = await self.detail(identifier)
+            result = detail.model_dump(mode="json", by_alias=True)
+            if derive:
+                response = {
+                    key: result[key] for key in ("candidateId", "candidateToken", "snapshotId")
+                }
+                response["requestId"] = str(request.request_id)
+            else:
+                response = {"candidate": result, "replayed": False}
+            return self.match.record_receipt(request, signature, response)

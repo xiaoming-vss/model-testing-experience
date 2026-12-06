@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from testing_agent.domain.generation_chain import (
+    API_INTERFACE_CONFIG,
     HISTORICAL_TEST_STAGE,
     kind_for_stage,
     optional_upstream_stages,
@@ -78,6 +79,7 @@ async def resolve_run_sources(
     request: CandidateRunRequest,
     current_root_hashes: dict[RootKey, str],
     direct_roots: tuple[RootSnapshot, ...] = (),
+    configured_api: bool = False,
 ) -> ResolvedRunSources:
     """Resolve exactly the stage dependencies, including all current ancestors."""
     try:
@@ -88,12 +90,19 @@ async def resolve_run_sources(
     required: frozenset[StageKey] = frozenset(
         (kind_for_stage(name), name) for name in upstream_stages(kind, stage)
     )
+    configuration = ("api", API_INTERFACE_CONFIG)
+    implicit = frozenset({configuration}) if configured_api else frozenset()
+    required |= implicit
     optional: frozenset[StageKey] = frozenset(
-        (kind_for_stage(name), name) for name in optional_upstream_stages(kind, stage)
+        (kind_for_stage(name), name)
+        for name in optional_upstream_stages(kind, stage)
+        if name != API_INTERFACE_CONFIG
     )
     requested: dict[StageKey, SourceSelection] = {
         (item.chain_kind, item.stage): item for item in request.source_selections
     }
+    if configuration in requested and requested[configuration].source_kind != "current":
+        raise SourceClosureError("source_conflict")
     required_current = request.required_current_source
     if required_current is not None:
         required_key: StageKey = (required_current.chain_kind, required_current.stage)
@@ -163,7 +172,10 @@ async def resolve_run_sources(
         else:
             requested[required_key] = required_current
     allowed = required | optional
-    if request.generation_mode == "trial" and not required <= requested.keys() <= allowed:
+    if (
+        request.generation_mode == "trial"
+        and not (required - implicit) <= requested.keys() <= allowed
+    ):
         raise SourceClosureError("source_unknown")
     selected: list[ResolvedCandidateSelection] = []
     modes: dict[StageKey, Literal["current", "candidate"]] = {}

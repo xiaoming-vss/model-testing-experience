@@ -14,6 +14,7 @@ HISTORICAL_REQUIREMENT_STAGE = "historical_requirement_relations"
 HISTORICAL_TEST_STAGE = "historical_test_case_verification"
 HISTORICAL_STAGES = {HISTORICAL_REQUIREMENT_STAGE, HISTORICAL_TEST_STAGE}
 CANDIDATE_DELETED_REASON = "审核未通过，候选产物已删除"
+API_INTERFACE_CONFIG = "interface_config"
 
 CHAIN_LABELS = {
     "requirement_analysis": "需求分析",
@@ -35,6 +36,7 @@ STAGE_DEFINITIONS: dict[str, tuple[tuple[str, str], ...]] = {
         ("detailed_cases", "完整用例"),
     ),
     "api": (
+        (API_INTERFACE_CONFIG, "接口配置"),
         ("interface_extract", "接口配置提取"),
         ("api_design", "接口用例设计"),
         ("generate", "API 用例生成"),
@@ -66,6 +68,7 @@ STAGE_UPSTREAMS: dict[str, tuple[str, ...]] = {
     "ui_design": ("ui_surface",),
     "ui_yaml": ("ui_surface", "ui_design"),
     "interface_extract": (),
+    API_INTERFACE_CONFIG: (),
     "api_design": ("interface_extract",),
     "generate": ("interface_extract", "api_design"),
 }
@@ -83,6 +86,7 @@ STAGE_CONFIG_FIELDS = {
     "detailed_cases": "resultYaml",
     "ui_yaml": "resultYaml",
     "interface_extract": "apiExtraction",
+    API_INTERFACE_CONFIG: "apiInterfaceConfig",
     "api_design": "apiDesign",
     "generate": "resultYaml",
 }
@@ -93,6 +97,7 @@ JSON_ARTIFACT_STAGES = {
     HISTORICAL_REQUIREMENT_STAGE,
     HISTORICAL_TEST_STAGE,
     "interface_extract",
+    API_INTERFACE_CONFIG,
     "api_design",
     "requirement_analysis",
     "case_names",
@@ -104,6 +109,10 @@ JSON_ARTIFACT_STAGES = {
 def stage_names(kind: str) -> tuple[str, ...]:
     definitions = STAGE_DEFINITIONS if kind in STAGE_DEFINITIONS else AUXILIARY_STAGE_DEFINITIONS
     return tuple(stage for stage, _ in definitions[kind])
+
+
+def initial_stage_names(kind: str) -> tuple[str, ...]:
+    return tuple(stage for stage in stage_names(kind) if stage != API_INTERFACE_CONFIG)
 
 
 def stage_label(kind: str, stage: str) -> str:
@@ -132,6 +141,8 @@ def upstream_stages(kind: str, stage: str) -> tuple[str, ...]:
 
 
 def optional_upstream_stages(kind: str, stage: str) -> tuple[str, ...]:
+    if (kind, stage) == ("api", "interface_extract"):
+        return (API_INTERFACE_CONFIG,)
     return (HISTORICAL_TEST_STAGE,) if (kind, stage) == ("function", "detailed_cases") else ()
 
 

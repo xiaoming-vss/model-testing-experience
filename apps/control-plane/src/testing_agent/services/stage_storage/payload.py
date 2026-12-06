@@ -46,6 +46,8 @@ def worker_payloads(
     )
     run = deepcopy(source)
     run.pop("runId", None)
+    run.pop("apiInterfaceConfigRun", None)
+    run.pop("apiInterfaceConfigRef", None)
     run.setdefault("name", task.name)
     run.update(
         {

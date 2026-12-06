@@ -4,7 +4,9 @@ import json
 from copy import deepcopy
 from typing import Any
 
+from testing_agent.domain.api_interface_config import CONFIG_REF
 from testing_agent.domain.generation_chain import (
+    API_INTERFACE_CONFIG,
     HISTORICAL_STAGES,
     HISTORICAL_TEST_STAGE,
     STAGE_CONFIG_FIELDS,
@@ -123,6 +125,7 @@ def build_candidate_input_snapshot(
             "apiMatchInput",
             "apiMatchDesignCoverage",
             "apiMatchCaseSources",
+            CONFIG_REF,
         }
     ):
         raise SourceClosureError("source_conflict")
@@ -172,6 +175,7 @@ def build_candidate_input_snapshot(
             stage not in HISTORICAL_STAGES
             and item.chain_kind == kind
             and item.stage in STAGE_CONFIG_FIELDS
+            and item.stage != API_INTERFACE_CONFIG
         ):
             config[STAGE_CONFIG_FIELDS[item.stage]] = artifact_value(
                 item.stage, item.content, item.format

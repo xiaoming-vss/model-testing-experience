@@ -8,7 +8,7 @@ from sqlalchemy import or_, select
 
 from testing_agent.core.errors import ErrBadRequest, dynamic_error
 from testing_agent.domain.ai_tasks import task_type_for
-from testing_agent.domain.generation_chain import stage_names
+from testing_agent.domain.generation_chain import initial_stage_names
 from testing_agent.models.ai_generate_task import AiGenerateTask
 from testing_agent.models.ai_generation_attempt import AiGenerationAttempt
 from testing_agent.models.ai_generation_stage import AiGenerationStage
@@ -49,7 +49,7 @@ class CandidateChainInitialization:
         try:
             if not task_id:
                 raise ErrBadRequest()
-            names = stage_names(kind)
+            names = initial_stage_names(kind)
             parent = await self.scope.authorize(requirement_id, actor_id)
             await self.session.rollback()
             await self.scope.lock_scope(requirement_id, actor_id, parent)

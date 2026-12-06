@@ -146,6 +146,8 @@ class CandidateCommands:
         user_id: str,
     ) -> tuple[AiGenerationAttempt, str]:
         """Validate and record an edit while the caller holds the stage lock."""
+        if stage == "interface_config":
+            raise ErrBadRequest()
         source = (candidate.source_snapshot_json or {}).get("source") or {}
         if kind == "api" and source.get("apiMatchContext") is not None:
             raise dynamic_error(ErrBadRequest, "已确认的接口匹配候选须通过生成修订更新")

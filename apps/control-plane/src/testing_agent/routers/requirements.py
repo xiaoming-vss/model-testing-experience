@@ -3,7 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter
 from fastapi.responses import Response
 
-from testing_agent.handlers import api_interface_match
+from testing_agent.handlers import api_interface_config, api_interface_match
 from testing_agent.handlers.generation_candidate_workflow import (
     adopt_candidate,
     get_current_stage,
@@ -63,6 +63,15 @@ from testing_agent.schemas.ai_generate_task import (
     AiGenerateRunHistoryResponse,
     AiGenerateTaskResponse,
     AiGenerateTaskRunResponse,
+)
+from testing_agent.schemas.api_interface_config import (
+    ConfigAttemptRead,
+    ConfigContinuationRead,
+    ConfigCurrent,
+    ConfigDetail,
+    ConfigList,
+    ConfigMutationResult,
+    ConfigRunReceipt,
 )
 from testing_agent.schemas.api_interface_match import (
     MatchConfirmationReceipt,
@@ -207,6 +216,38 @@ router.post(
     "/requirements/{requirement_id}/generation/{kind}/candidate-chain",
     response_model=ApiResponse[CandidateChainInitializeResult],
 )(initialize_candidate_chain)
+_config_path = "/requirements/{requirement_id}/generation/api/stages/interface_config"
+router.get(_config_path + "/current", response_model=ApiResponse[ConfigCurrent])(
+    api_interface_config.current
+)
+router.get(_config_path + "/continuation", response_model=ApiResponse[ConfigContinuationRead])(
+    api_interface_config.continuation
+)
+router.get(_config_path + "/candidates", response_model=ApiResponse[ConfigList])(
+    api_interface_config.candidates
+)
+router.get(_config_path + "/candidates/{candidate_id}", response_model=ApiResponse[ConfigDetail])(
+    api_interface_config.detail
+)
+router.post(
+    _config_path + "/candidates", status_code=201, response_model=ApiResponse[ConfigMutationResult]
+)(api_interface_config.create)
+router.patch(
+    _config_path + "/candidates/{candidate_id}", response_model=ApiResponse[ConfigMutationResult]
+)(api_interface_config.patch)
+router.post(
+    _config_path + "/candidates/{candidate_id}/derive",
+    response_model=ApiResponse[CandidateDeriveResult],
+)(api_interface_config.derive)
+router.post(
+    _config_path + "/candidate-run", status_code=202, response_model=ApiResponse[ConfigRunReceipt]
+)(api_interface_config.run)
+router.get(_config_path + "/attempts/latest", response_model=ApiResponse[ConfigAttemptRead])(
+    api_interface_config.latest_attempt
+)
+router.get(_config_path + "/attempts/{attempt_id}", response_model=ApiResponse[ConfigAttemptRead])(
+    api_interface_config.attempt
+)
 router.get(
     "/requirements/{requirement_id}/generation/{kind}/stages/{stage}/current",
     response_model=ApiResponse[CurrentStageView],
