@@ -96,7 +96,7 @@ export function useInterfaceConfig(requirementId: string, actorId: string | unde
   const [candidateId, setCandidateId] = useState<string>()
   const [targetAttempt, setTargetAttempt] = useState<string>()
   const [page, setPage] = useState(1)
-  const [error, setError] = useState<{ message: string; command: Command; legacyMatchRunId?: string }>()
+  const [error, setError] = useState<{ message: string; command: Command }>()
   const pendingKey = [...rootKey(requirementId), 'command', actorId]
   const pending = useQuery<Pending | null>({
     queryKey: pendingKey, queryFn: () => null, enabled: false, gcTime: Infinity,
@@ -224,7 +224,7 @@ export function useInterfaceConfig(requirementId: string, actorId: string | unde
           return { kind: command.kind, target }
         }
       }
-      setError({ message: configErrorLabel(failure), command, legacyMatchRunId: data?.reason === 'stage_active' ? data.legacyMatchRunId : undefined })
+      setError({ message: configErrorLabel(failure), command })
     } finally {
       if (ownsCommand()) {
         await refresh(command)

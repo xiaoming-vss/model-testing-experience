@@ -1,6 +1,6 @@
 import { Alert, Button, Skeleton, Tag } from 'antd'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { lazy, Suspense, useMemo, useRef, useState, type ComponentProps } from 'react'
+import { lazy, Suspense, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
 import { ApiError } from '@/shared/api/request'
 import { getErrorMessage } from '@/utils/format'
 import type { ExtractionTarget } from '../api/apiInterfaceMatch.api'
@@ -10,7 +10,6 @@ import type { RepositoryProfileCandidateView } from '../types'
 import { formatProfileConfidence, repositoryRoleMeta } from '../utils/repositoryProfileDisplay'
 import { RequirementDesignConfigurationModal } from './RequirementDesignConfigurationModal'
 import type { ApiSuggestedRepository } from './ApiInterfaceSelector'
-import { INTERFACE_CONFIG_LABEL, INTERFACE_CONFIG_STAGE } from '../api/interfaceConfig.api'
 import { useInterfaceConfigCurrent } from '../hooks/useInterfaceConfig'
 
 const ApiInterfaceMatchModal = lazy(() => import('./ApiInterfaceMatchModal').then(module => ({ default: module.ApiInterfaceMatchModal })))
@@ -18,19 +17,19 @@ const ApiInterfaceMatchModal = lazy(() => import('./ApiInterfaceMatchModal').the
 const backendRoles = new Set(['backend', 'fullstack'])
 
 /** 旧服务端或未切换的需求继续使用原入口；已采用的统一版本可在停用后读取。 */
-export function ApiConfigurationSource(props: ComponentProps<typeof ApiGenerationSourcePanel>) {
-  const config = useInterfaceConfigCurrent(props.requirementId)
-  if (config.data?.capabilities?.unifiedEnabled || config.data?.candidateId) {
-    const count = config.data.candidateId || !config.data.legacySeed
-      ? `已选 ${config.data.interfaceConfig?.interfaceIds.length ?? 0} 个`
-      : `历史已选 ${config.data.legacySeed.interfaceCount} 个`
-    return <section className="gc-inspector-section" aria-label="API 测试接口">
-      <Button onClick={event => props.onOpenStage?.('api', {
-        stage: INTERFACE_CONFIG_STAGE, label: INTERFACE_CONFIG_LABEL, state: 'not_started', order: 0, upstreamStages: [],
-      }, event.currentTarget)}>{INTERFACE_CONFIG_LABEL}（{count}）</Button>
-    </section>
-  }
-  if (config.isSuccess || config.error instanceof ApiError && config.error.status === 404) return <ApiGenerationSourcePanel {...props} />
+export function ApiConfigurationSource({ onOpenConfig, ...props }: ComponentProps<typeof ApiGenerationSourcePanel> & { onOpenConfig: () => void }) {
+  const [legacy, setLegacy] = useState(false)
+  const config = useInterfaceConfigCurrent(props.requirementId, !legacy)
+  const useUnifiedConfig = Boolean(config.data?.capabilities?.unifiedEnabled || config.data?.candidateId)
+  const useLegacySource = config.isSuccess || config.error instanceof ApiError && config.error.status === 404
+  const openConfig = useEffectEvent(onOpenConfig)
+  useLayoutEffect(() => {
+    if (legacy) return
+    if (useUnifiedConfig) openConfig()
+    else if (useLegacySource) setLegacy(true)
+  }, [legacy, useUnifiedConfig, useLegacySource])
+  if (legacy) return <ApiGenerationSourcePanel {...props} />
+  if (useUnifiedConfig) return null
   if (config.isError) return <Alert type="error" showIcon title="接口配置读取失败"
     action={<Button onClick={() => void config.refetch()}>重试读取</Button>} />
   return <Skeleton paragraph={false} />

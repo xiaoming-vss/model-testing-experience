@@ -50,7 +50,6 @@ export type InterfaceConfigCurrent = CurrentStage & {
   interfaceConfig?: InterfaceConfig | null
   capabilities?: { unifiedEnabled: boolean; matchEnabled: boolean }
   legacySeed?: LegacySeed | null
-  legacyMatchRunId?: string | null
 }
 
 export type InterfaceConfigCandidate = CandidateDetail & { editable: boolean; interfaceConfig: InterfaceConfig }
@@ -149,5 +148,5 @@ export const interfaceConfigApi = {
 }
 
 export function configErrorData(error: unknown) {
-  return error instanceof ApiError ? error.data as { reason?: string; attemptId?: string; legacyMatchRunId?: string } | null : null
+  return error instanceof ApiError ? error.data as { reason?: string; attemptId?: string } | null : null
 }

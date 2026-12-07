@@ -47,7 +47,7 @@ export function GenerationChainModal({ workspace, requirementId, requirementName
       requirementId={requirementId} projectId={projectId} actorId={actorId} open={open} onClose={onClose}
       inspectorContainer={inspectorContainer} inspectorActionContainer={inspectorActionContainer}
       chooseConnection={workspace.personalLlm.choose} onOpenExtraction={openConfigExtraction}
-      onRecordExtraction={selection.remember} onOpenLegacyExtraction={onOpenExtraction} /></Suspense>
+      onRecordExtraction={selection.remember} /></Suspense>
   }
   const generic = (runSourceGuard?: CandidateRunSourceGuard) => stage && chain?.candidateMode
     ? <Suspense fallback={open ? <Spin /> : null}><CandidateStageWorkspace key={`${selected.kind}:${selected.stage}`} requirementId={requirementId} requirementName={requirementName}

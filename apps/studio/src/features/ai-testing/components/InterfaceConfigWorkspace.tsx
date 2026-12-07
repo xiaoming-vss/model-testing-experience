@@ -1,6 +1,6 @@
 import { ThunderboltOutlined } from '@ant-design/icons'
 import { Alert, Button, Empty, Pagination, Spin, Table, Tag, type TableColumnsType } from 'antd'
-import { lazy, Suspense, useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { ApiError } from '@/shared/api/request'
 import { INTERFACE_CONFIG_LABEL, type InterfaceConfigItem } from '../api/interfaceConfig.api'
@@ -16,16 +16,12 @@ import canvasStyles from '../styles/generation-canvas.module.css'
 import candidateStyles from '../styles/candidate-workspace.module.css'
 import configStyles from '../styles/interface-config-workspace.module.css'
 
-const ApiInterfaceMatchModal = lazy(() => import('./ApiInterfaceMatchModal').then(module => ({ default: module.ApiInterfaceMatchModal })))
-
 export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
-  const { actorId, projectId, requirementId, open, onClose, inspectorContainer, inspectorActionContainer, onOpenLegacyExtraction } = props
+  const { projectId, requirementId, open, onClose, inspectorContainer, inspectorActionContainer } = props
   const { state, slot, isCurrentView, seed, list, shownId, selected, can, canChange, canGenerate, canReview, canAdopt,
     editable, busy, continuation, recovery, picking, setPicking, additions, setAdditions, localError, setLocalError, base, readError,
     openExtraction, cancelPicking, selectVersion, withConnection, generate, save, adopt, retryExtraction, replay } = useConfigWorkspace(props)
   const { current, candidate, candidates, candidateId, latest, exact, attempt, result, pending, error, running } = state
-  const [legacyRun, setLegacyRun] = useState<string>()
-  const legacyRunId = slot?.legacyMatchRunId === undefined ? error?.legacyMatchRunId : slot.legacyMatchRunId
   const pickerTrigger = useRef<HTMLButtonElement | HTMLAnchorElement>(null)
   const restorePickerFocus = useRef(false)
   useInterfaceSelectionGuard(open && picking && additions.length > 0)
@@ -66,7 +62,6 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
         {canChange && !readError ? <Button ref={pickerTrigger} disabled={busy} onClick={() => {
           restorePickerFocus.current = true; setLocalError(undefined); setPicking(true)
         }}>从接口库添加</Button> : null}
-        {canChange && !editable && list?.items.length ? <Button disabled={busy} onClick={() => void save({})}>编辑为新候选</Button> : null}
         {selected && !isCurrentView && canReview && selected.disposition === 'available' ? <>
           {canAdopt ? <CandidateStageActions candidate={selected} continueLabel="采用并生成下一阶段"
             canAdopt canContinue={can('execute')} canEdit={false} canRevise={false} canDispose={false}
@@ -75,7 +70,6 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
             onRevise={() => undefined} onDispose={() => undefined} />
             : <Button type="primary" disabled>采用</Button>}
         </> : null}
-        {isCurrentView && legacyRunId ? <Button disabled={busy} onClick={() => setLegacyRun(legacyRunId)}>查看旧版匹配</Button> : null}
         {continuation && !continuation.attemptId && (continuation.errorCode || continuation.errorMessage) && can('execute') && !readError
           ? <Button disabled={busy} onClick={() => void withConnection(retryExtraction)}>重试提取</Button> : null}
         {continuation?.attemptId ? <Button onClick={() => openExtraction(continuation)}>查看本次提取</Button> : null}
@@ -135,9 +129,6 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
       </section>
     </div>, inspectorContainer)}
     {open && inspectorActionContainer && createPortal(footer, inspectorActionContainer)}
-    {open && legacyRun && <Suspense fallback={<Spin />}><ApiInterfaceMatchModal key={legacyRun} recoveryRunId={legacyRun}
-      projectId={projectId} requirementId={requirementId} actorId={actorId} canWrite={can('write') && Boolean(slot?.capabilities?.unifiedEnabled)} busy={busy}
-      onClose={() => { setLegacyRun(undefined); void current.refetch() }} onOpenExtraction={onOpenLegacyExtraction} /></Suspense>}
   </>
 }
 

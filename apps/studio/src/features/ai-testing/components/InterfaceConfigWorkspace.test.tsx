@@ -5,7 +5,6 @@ import { MemoryRouter } from 'react-router-dom'
 import { canNavigateAway } from '@/shared/utils/unsavedChanges'
 import { TestThemeProvider } from '@/test/TestThemeProvider'
 import type { ConfigContinuation, InterfaceConfigCandidate, InterfaceConfigCurrent, InterfaceConfigItem } from '../api/interfaceConfig.api'
-import { matchBase } from './apiInterfaceMatch.fixture'
 import { InterfaceConfigWorkspace } from './InterfaceConfigWorkspace'
 
 vi.mock('@/domain/projects/hooks/useProjectAccess', () => ({ useProjectAccess: () => ({ can: () => true }) }))
@@ -39,6 +38,7 @@ let continuation: ConfigContinuation | null
 let latestAttempt: object | null | undefined
 let failEdit: boolean
 let failTransport: boolean
+let legacyRunning: boolean
 let calls: { path: string; method: string; body: Record<string, unknown> }[]
 const onOpenExtraction = vi.fn()
 const prefix = '/v1/requirements/req/generation/api/stages/interface_config'
@@ -50,7 +50,7 @@ const ok = (data: unknown, status = 200) => new Response(JSON.stringify({ code: 
 beforeEach(() => {
   slot = { stage: 'interface_config', currentToken: 'slot-token', candidateId: null, content: null, format: null, invalidatedAt: null,
     invalidatedReason: null, active: false, capabilities: { unifiedEnabled: true, matchEnabled: true } }
-  candidate = null; attempt = null; continuation = null; latestAttempt = undefined; extractReply = undefined; failEdit = false; failTransport = false; calls = []
+  candidate = null; attempt = null; continuation = null; latestAttempt = undefined; extractReply = undefined; failEdit = false; failTransport = false; legacyRunning = false; calls = []
   vi.stubGlobal('fetch', vi.fn(async (input: string, init: RequestInit = {}) => {
     const method = init.method ?? 'GET'
     const path = input.replace(prefix, '')
@@ -62,10 +62,9 @@ beforeEach(() => {
     if (path.startsWith('/candidates?')) return ok({ items: candidate ? [{ ...candidate, interfaceCount: candidate.interfaceConfig.items.length }] : [], total: candidate ? 1 : 0 })
     if (path === '/attempts/latest') return ok({ attempt: latestAttempt === undefined ? attempt : latestAttempt })
     if (path.startsWith('/attempts/')) return ok({ attempt })
-    if (path === `${matchBase}/runs/legacy-run`) return ok({ run: { runId: 'legacy-run', attemptId: 'legacy-attempt', previousRunId: null,
-      status: 'running', freshness: 'current', repositories: [], invalidations: [] } })
     if (path === '/candidate-run') {
       if (failTransport) { failTransport = false; throw new TypeError('fetch failed') }
+      if (legacyRunning) return ok({ reason: 'stage_active', legacyMatchRunId: 'legacy-run' }, 409)
       candidate = makeCandidate()
       attempt = { attemptId: 'run-2', status: 'succeeded', candidateId: candidate.candidateId }
       return ok({ requestId: body.requestId, attemptId: 'run-2', status: 'queued', replayed: false }, 202)
@@ -80,6 +79,13 @@ beforeEach(() => {
       return ok({ candidate, replayed: false })
     }
     if (path === '/candidates/version-2') return ok(candidate)
+    if (path === '/candidates/adopted-v1' && method === 'GET') return ok({
+      ...makeCandidate(), candidateId: 'adopted-v1', editable: false, frozenAt: '2026-12-06T00:00:00Z',
+    })
+    if (path === '/candidates/adopted-v1/derive' && method === 'POST') {
+      candidate = makeCandidate([row, manual])
+      return ok({ candidateId: candidate.candidateId })
+    }
     if (path === '/candidates' && method === 'POST') {
       candidate = makeCandidate([row, manual])
       return ok({ candidate, replayed: false }, 201)
@@ -200,15 +206,41 @@ it('shows empty-result warnings and resumes latest after an exact run finishes',
   close()
 })
 
-it('opens only the server-confirmed legacy run inside the unified workspace', async () => {
-  slot.legacyMatchRunId = 'legacy-run'
+it('shows the wait message for an active legacy match and can generate once it finishes', async () => {
+  legacyRunning = true
   const { close } = mount()
-  fireEvent.click(await screen.findByRole('button', { name: '查看旧版匹配' }))
-  expect(await screen.findByText('正在匹配接口')).toBeInTheDocument()
-  expect(screen.getByRole('dialog', { name: '旧版接口匹配' })).toBeInTheDocument()
-  expect(calls.some(call => call.path === `${matchBase}/runs/legacy-run`)).toBe(true)
-  expect(calls.some(call => call.path === `${matchBase}/runs/latest`)).toBe(false)
-  expect(screen.queryByRole('button', { name: '开始匹配' })).not.toBeInTheDocument()
+  await screen.findByRole('button', { name: '开始生成' })
+  click('开始生成')
+  expect(await screen.findByText('已有匹配在运行，等待本次运行完成即可。')).toBeVisible()
+  expect(screen.queryByRole('button', { name: '查看旧版匹配' })).not.toBeInTheDocument()
+  await waitFor(() => expect(screen.getByRole('button', { name: '开始生成' })).toBeEnabled())
+  legacyRunning = false
+  click('开始生成')
+  expect(await screen.findByRole('button', { name: /候选 version-/ })).toBeVisible()
+  close()
+})
+
+it('derives from the adopted snapshot only when adding a new interface', async () => {
+  slot = { ...slot, candidateId: 'adopted-v1', interfaceConfig: listing([row]) }
+  const { close } = mount()
+  expect(await screen.findByText('退货申请')).toBeVisible()
+  expect(screen.queryByRole('button', { name: '编辑为新候选' })).not.toBeInTheDocument()
+  click('从接口库添加')
+  click('选择订单明细')
+  click('取 消')
+  expect(writes('/candidates/adopted-v1/derive')).toHaveLength(0)
+  click('从接口库添加')
+  click('选择订单明细')
+  click('加入清单')
+  expect(await screen.findByText('订单明细')).toBeVisible()
+  expect(writes('/candidates/adopted-v1/derive')[0].body).toMatchObject({ addInterfaceIds: ['b'] })
+  expect(slot.interfaceConfig?.interfaceIds).toEqual(['a'])
+  click('移除 退货申请')
+  await waitFor(() => expect(screen.queryByText('退货申请')).not.toBeInTheDocument())
+  expect(writes('/candidates/version-2')[0].body).toMatchObject({ removeInterfaceIds: ['a'] })
+  click('采用')
+  await waitFor(() => expect(slot.candidateId).toBe('version-2'))
+  expect(slot.interfaceConfig?.interfaceIds).toEqual(['b'])
   close()
 })
 

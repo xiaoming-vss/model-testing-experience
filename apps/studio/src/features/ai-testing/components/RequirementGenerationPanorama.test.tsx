@@ -7,6 +7,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vite
 import { TestThemeProvider } from '@/test/TestThemeProvider'
 import { api } from '@/services/api'
 import { canNavigateAway } from '@/shared/utils/unsavedChanges'
+import { ApiError } from '@/shared/api/request'
 import { requirementDesignApi } from '../api/requirementDesign.api'
 import { apiInterfaceMatch } from '../api/apiInterfaceMatch.api'
 import { matchRun } from './apiInterfaceMatch.fixture'
@@ -554,14 +555,13 @@ it('API 分组使用统一接口配置入口，未初始化链也可读取历史
   mount()
   const user = userEvent.setup()
   await user.click(await screen.findByRole('button', { name: /开始API 测试/ }))
-  await user.click(await screen.findByRole('button', { name: '接口配置（历史已选 1 个）' }))
   expect(await screen.findByText('历史订单查询')).toBeVisible()
   expect(screen.queryByRole('button', { name: '接口匹配' })).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '开始生成' })).not.toBeInTheDocument()
   expect(requirementDesignApi.configure).not.toHaveBeenCalledWith('req', 'api', expect.anything())
 })
 
-it.each([true, false])('已配置 API 链仅保留原三阶段，统一采用在能力=%s 时仍由侧栏进入', async unifiedEnabled => {
+it.each([true, false])('API 分组在统一能力=%s 且已有采用时直接打开配置阅读态', async unifiedEnabled => {
   const stages = [
     { stage: 'interface_config', label: '接口配置', order: 0, state: 'approved', upstreamStages: [] },
     { stage: 'interface_extract', label: '接口配置提取', order: 1, state: 'draft', upstreamStages: ['interface_config'] },
@@ -582,20 +582,53 @@ it.each([true, false])('已配置 API 链仅保留原三阶段，统一采用在
   vi.spyOn(interfaceConfigApi, 'continuation').mockResolvedValue(null)
   vi.spyOn(interfaceConfigApi, 'list').mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 })
   vi.spyOn(interfaceConfigApi, 'attempt').mockResolvedValue({ attempt: null })
-  mount()
+  const leave = mount()
   const user = userEvent.setup()
   expect(await screen.findByRole('button', { name: /^接口配置提取 ·/ })).toHaveTextContent('01')
   expect(screen.getByRole('button', { name: /^接口用例设计 ·/ })).toHaveTextContent('02')
   expect(screen.getByRole('button', { name: /^API 用例生成 ·/ })).toHaveTextContent('03')
   expect(screen.queryByRole('button', { name: /^接口配置 ·/ })).not.toBeInTheDocument()
-  await user.click(screen.getByRole('button', { name: '选择API 测试分组' }))
-  await user.click(await screen.findByRole('button', { name: '接口配置（已选 1 个）' }))
+  const group = screen.getByRole('region', { name: 'API 测试' })
+  const trigger = within(group).getByRole('button', { name: '选择API 测试分组' })
+  if (unifiedEnabled) await user.click(group)
+  else {
+    trigger.focus()
+    await user.keyboard('{Enter}')
+  }
+  expect(await screen.findByRole('dialog', { name: '接口配置' })).toBeVisible()
   expect(await screen.findByText('已采用订单接口')).toBeVisible()
+  expect(screen.queryByRole('button', { name: /^接口配置（/ })).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '接口匹配' })).not.toBeInTheDocument()
   expect(Boolean(screen.queryByRole('button', { name: '开始生成' }))).toBe(unifiedEnabled)
+  leave()
+  expect(screen.queryByRole('dialog', { name: '接口配置' })).not.toBeInTheDocument()
+  expect(trigger).toHaveFocus()
   profiles.mockRestore()
 })
 
+it.each([404, 500])('API 分组读取收到 %s 时回落旧入口或在重查后直接打开空配置', async status => {
+  const apiChain = emptyChain('api', 'API 测试')
+  vi.mocked(generationChainApi.overview).mockResolvedValue({ chains: [apiChain] })
+  vi.mocked(generationChainApi.chain).mockResolvedValue(apiChain)
+  vi.mocked(interfaceConfigApi.current).mockRejectedValueOnce(new ApiError('读取失败', status, status))
+    .mockResolvedValue({
+      stage: 'interface_config', currentToken: 'virtual', candidateId: null, active: false, format: null, content: null,
+      invalidatedAt: null, invalidatedReason: null, capabilities: { unifiedEnabled: true, matchEnabled: false },
+    })
+  vi.spyOn(interfaceConfigApi, 'list').mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 })
+  vi.spyOn(interfaceConfigApi, 'attempt').mockResolvedValue({ attempt: null })
+  mount()
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: '选择API 测试分组' }))
+  if (status === 404) {
+    expect(await screen.findByRole('button', { name: '接口匹配' })).toBeVisible()
+    expect(screen.queryByRole('dialog', { name: '接口配置' })).not.toBeInTheDocument()
+  } else {
+    await user.click(await screen.findByRole('button', { name: '重试读取' }))
+    expect(await screen.findByText('尚未采用')).toBeVisible()
+    expect(await screen.findByText('尚无接口，可自动匹配或从接口库添加。')).toBeVisible()
+  }
+})
 
 
 

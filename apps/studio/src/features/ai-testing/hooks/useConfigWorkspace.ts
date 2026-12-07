@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useProjectAccess } from '@/domain/projects/hooks/useProjectAccess'
-import type { ExtractionTarget } from '../api/apiInterfaceMatch.api'
 import { configExtractionTarget, configLegacySource, interfaceConfigApi, type ConfigChanges, type ConfigContinuation, type ConfigContinuationIdentity, type ConfigExtractionTarget, type ConfigRunBase } from '../api/interfaceConfig.api'
 import type { CandidateAdoptResult } from '../api/generationCandidates.contract'
 import { configDetailKey, configErrorLabel, useConfigContinuation, useInterfaceConfig } from './useInterfaceConfig'
@@ -15,7 +14,6 @@ export type InterfaceConfigWorkspaceProps = {
   chooseConnection: () => Promise<string>
   onOpenExtraction: (target: ConfigExtractionTarget) => void
   onRecordExtraction?: (identity: ConfigContinuationIdentity) => void
-  onOpenLegacyExtraction?: (target: ExtractionTarget) => void
   inspectorContainer?: HTMLElement | null
   inspectorActionContainer?: HTMLElement | null
 }
@@ -98,8 +96,12 @@ export function useConfigWorkspace({ actorId, projectId, requirementId, open, ch
     })
   }
 
-  async function save(changes: ConfigChanges) {
+  async function save({ addInterfaceIds, removeInterfaceIds }: ConfigChanges) {
     if (!canChange || busy) return
+    const added = addInterfaceIds?.filter(id => !list?.interfaceIds.includes(id))
+    const removed = removeInterfaceIds?.filter(id => list?.interfaceIds.includes(id))
+    if (!added?.length && !removed?.length) return
+    const changes = { addInterfaceIds: added, removeInterfaceIds: removed }
     setLocalError(undefined)
     if (!shownId) {
       if (await submit({ kind: 'create', body: { ...changes, legacySource: seed ? configLegacySource(seed) : undefined } })) cancelPicking()
