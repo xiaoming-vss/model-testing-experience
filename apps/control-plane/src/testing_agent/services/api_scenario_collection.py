@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 
 from testing_agent.core.errors import ErrApiCollectionNameAlreadyUse, ErrNotFound
 from testing_agent.core.sid import new_id
-from testing_agent.domain.api_dependency_graph import CAPABILITY
+from testing_agent.domain.api_dependency_graph import CAPABILITY, STATE_GAP_CODES
 from testing_agent.domain.api_interface_config import InterfaceConfigSelection
 from testing_agent.models.api_case import ApiCase
 from testing_agent.models.api_collection import ApiCollection
@@ -17,12 +17,14 @@ from testing_agent.models.generation_candidates import AiGenerationCandidate
 from testing_agent.repositories.api_collection import ApiCollectionRepository
 from testing_agent.repositories.api_interface_config import configuration_adoption
 from testing_agent.schemas.api_dependency_graph import (
+    GraphValidation,
     ScenarioCollectionImport,
     ScenarioCollectionItem,
     ScenarioCollectionPreview,
     ScenarioCollectionReceipt,
     ScenarioCollectionSource,
     ScenarioRequest,
+    ScenarioValidation,
 )
 from testing_agent.services.api_collection import is_api_collection_name_conflict
 from testing_agent.services.api_import_entities import (
@@ -75,6 +77,30 @@ def build_preview(
     if scenario is None:
         raise ErrNotFound()
     items = selection.plans.get(scenario.scenario_id)
+    if items:
+        # A previously frozen plan could have omitted unlinked state gaps from its validation.
+        unlinked = [
+            issue
+            for issue in selection.unresolved.get(scenario.scenario_id, [])
+            if issue.code in STATE_GAP_CODES
+            and (issue.step_id is None or issue.constraint_id is None)
+        ]
+        if unlinked:
+            checked = ScenarioValidation(
+                scenario_id=scenario.scenario_id, status="incomplete", gaps=unlinked
+            )
+            others = selection.validation.scenarios if selection.validation else []
+            validation = GraphValidation(
+                scenarios=[
+                    checked,
+                    *(row for row in others if row.scenario_id != scenario.scenario_id),
+                ]
+            )
+            raise match_error(
+                "scenario_incomplete",
+                conflict=True,
+                validation=validation.model_dump(by_alias=True),
+            )
     if not items:
         raise match_error(
             "scenario_incomplete",

@@ -5,6 +5,7 @@ from typing import Any
 
 from testing_agent.domain.api_dependency_graph import (
     BUSINESS_PRECONDITION,
+    STATE_GAP_CODES,
     compatible_binding_type,
     request_fields,
     response_type,
@@ -240,6 +241,16 @@ def project_match_graph(
             )
         )
         unresolved[scenario_id] = list(
-            {(gap.code, gap.step_id, gap.constraint_id): gap for gap in gaps}.values()
+            {
+                (
+                    gap.code,
+                    gap.step_id,
+                    gap.constraint_id,
+                    gap.detail
+                    if gap.code in STATE_GAP_CODES and gap.constraint_id is None
+                    else None,
+                ): gap
+                for gap in gaps
+            }.values()
         )
     return DependencyGraph(scenarios=[*scenarios, *previous.values()]), unresolved

@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from testing_agent.domain.api_dependency_graph import compile_graph
+from testing_agent.domain.api_dependency_graph import STATE_GAP_CODES, compile_graph
 from testing_agent.domain.api_interface_config import InterfaceConfigSelection
 from testing_agent.schemas.api_dependency_graph import (
     DependencyGraph,
@@ -109,7 +109,11 @@ def freeze_graph_edit(
         removed_edges.setdefault(key, set()).update(
             edge.dependency_id for edge in prior[key].dependencies
         )
-        unresolved.pop(key, None)
+        state_gaps = [issue for issue in unresolved.get(key, []) if issue.code in STATE_GAP_CODES]
+        if state_gaps:
+            unresolved[key] = state_gaps
+        else:
+            unresolved.pop(key, None)
     graph = DependencyGraph(scenarios=scenarios)
     validation, plans = compile_graph(graph, definitions, unresolved)
     if any(item.status == "invalid" for item in validation.scenarios):

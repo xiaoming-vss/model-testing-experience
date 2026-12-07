@@ -229,7 +229,6 @@ def compile_scenario(
     definitions_by_step = {}
     extracts: dict[str, list[ScenarioExtractRule]] = defaultdict(list)
     asserts: dict[str, list[ScenarioAssertRule]] = defaultdict(list)
-    verified_states: set[str] = set()
     verified_preconditions: set[tuple[str, str]] = set()
     for step in scenario.steps:
         definition = definitions.get(step.interface_id)
@@ -307,7 +306,6 @@ def compile_scenario(
                         reject=True,
                     )
                 else:
-                    verified_states.add(end)
                     if condition.constraint_id:
                         verified_preconditions.add((end, condition.constraint_id))
                     asserts[start].append(
@@ -386,10 +384,9 @@ def compile_scenario(
             )
             or (
                 issue.code in STATE_GAP_CODES
-                and (
-                    (issue.step_id, issue.constraint_id) in verified_preconditions
-                    or (issue.constraint_id is None and issue.step_id in verified_states)
-                )
+                and issue.step_id is not None
+                and issue.constraint_id is not None
+                and (issue.step_id, issue.constraint_id) in verified_preconditions
             )
         )
     )

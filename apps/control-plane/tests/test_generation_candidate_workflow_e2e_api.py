@@ -3805,7 +3805,7 @@ def dfmr_candidate(config_ready):
     ready = config_ready
     integer = {"type": "integer"}
     state = {"type": "string"}
-    response_properties = {"id": integer, "status": state}
+    response_properties = {"id": integer, "status": state, "uploaded": {"type": "boolean"}}
     task = {"type": "object", "properties": response_properties}
 
     def response(shape):
@@ -4402,6 +4402,214 @@ def test_unified_matched_readiness_requires_scoped_proof(dfmr_candidate, proof):
         200,
     )["candidate"]
     check_status(candidate, "incomplete")
+
+
+@pytest.mark.parametrize("scope", ["constraint", "step", "scenario"])
+def test_unified_state_proof_only_resolves_its_exact_match_gap(dfmr_candidate, scope):
+    ready, _ = dfmr_candidate
+    ready.match_url = ready.config_path
+    step_id = None if scope == "scenario" else "target"
+    ready_gap = ("target", "ready-required", "采集记录必须达到 READY 才能切片")
+    upload_gap = (step_id, "upload-required" if scope == "constraint" else None, "作业须上传样本")
+    independent_gaps = {upload_gap}
+    if scope == "step":
+        independent_gaps.add((step_id, None, "样本须完成同步"))
+
+    def report_gaps(output):
+        matched_two_step_data(
+            output, "slice", "/metadata/id", "/path/dataId", verification_mode="runtime_state"
+        )
+        scenario = output["scenarios"][0]
+        if scope == "constraint":
+            scenario["actions"][-1]["preconditions"].append(
+                {
+                    "constraintId": upload_gap[1],
+                    "text": upload_gap[2],
+                    "basisStatus": "explicit",
+                    "sourceBlockIds": ["B1"],
+                }
+            )
+        else:
+            scenario["unresolved"] = [
+                {
+                    "scenarioId": "order",
+                    "code": "missing_state_condition",
+                    "detail": detail,
+                    **({"actionId": owner} if owner else {}),
+                }
+                for owner, _, detail in sorted(independent_gaps)
+            ]
+
+    attempt, _ = simulated_match(
+        ready, interface_id="create", unified=True, start_path="/candidate-run", edit=report_gaps
+    )
+    path = "/candidates/" + attempt["candidateId"]
+    candidate = read(ready, ready.config_path + path)
+    graph = candidate["interfaceConfig"]["graph"]
+    scenario = graph["scenarios"][0]
+
+    def assert_validation(item, expected):
+        validation = item["interfaceConfig"]["validation"]["scenarios"][0]
+        assert validation["status"] == ("incomplete" if expected else "ready")
+        assert validation["executionOrder"] == ([] if expected else ["create", "target"])
+        assert {
+            (gap["stepId"], gap.get("constraintId"), gap["detail"]) for gap in validation["gaps"]
+        } == expected
+
+    def patch(item):
+        return config_data(
+            config_command(
+                ready,
+                "patch",
+                path,
+                requestId=str(uuid4()),
+                graph=graph,
+                **config_edit_version(item),
+            ),
+            200,
+        )["candidate"]
+
+    def state_edge(name, pointer, value, constraint):
+        return {
+            "dependencyId": name,
+            "fromStepId": "create",
+            "toStepId": "target",
+            "kind": "state",
+            "condition": {
+                "pointer": pointer,
+                "equals": value,
+                **({"constraintId": constraint} if constraint else {}),
+            },
+        }
+
+    def adopt_and_build(item, status):
+        adopted = config_data(
+            config_command(ready, "post", "/adoption", **config_review_body(ready, item)), 200
+        )
+        source = {
+            "candidateId": adopted["candidateId"],
+            "contentToken": adopted["contentToken"],
+            "scenarioId": "order",
+        }
+        preview = config_data(
+            config_command(ready, "post", "/scenario-collection/preview", **source), status
+        )
+        imported = config_data(
+            config_command(
+                ready,
+                "post",
+                "/scenario-collection/import",
+                name="exact state proof",
+                requestId=str(uuid4()),
+                **source,
+            ),
+            status,
+        )
+        if status == 409:
+            assert preview["reason"] == imported["reason"] == "scenario_incomplete"
+        return preview, imported
+
+    assert_validation(candidate, independent_gaps | {ready_gap})
+    scenario["dependencies"].append(
+        state_edge("prove-ready", "/metadata/status", "READY", "ready-required")
+    )
+    candidate = patch(candidate)
+    assert_validation(candidate, independent_gaps)
+
+    assertion = scenario["dependencies"].pop()
+    candidate = patch(candidate)
+    assert_validation(candidate, independent_gaps | {ready_gap})
+    scenario["dependencies"].append(assertion)
+    if scope != "constraint":
+        scenario["dependencies"].append(
+            state_edge("unlinked-upload", "/metadata/uploaded", True, None)
+        )
+    candidate = patch(candidate)
+    assert_validation(candidate, independent_gaps)
+    if scope == "scenario":
+        graph["scenarios"].clear()
+        candidate = patch(candidate)
+        for entry in [*scenario["steps"], *scenario["dependencies"]]:
+            entry.update(source="manual", evidenceRefs=[])
+        graph["scenarios"].append(scenario)
+        candidate = patch(candidate)
+        assert_validation(candidate, independent_gaps)
+    adopt_and_build(candidate, 409)
+
+    if scope == "constraint":
+        scenario["dependencies"].append(
+            state_edge("prove-upload", "/metadata/uploaded", True, "upload-required")
+        )
+        derived = config_data(
+            config_command(
+                ready,
+                "post",
+                path + "/derive",
+                requestId=str(uuid4()),
+                graph=graph,
+                **config_edit_version(candidate),
+            ),
+            200,
+        )
+        updated = read(ready, ready.config_path + "/candidates/" + derived["candidateId"])
+        assert_validation(updated, set())
+        preview, imported = adopt_and_build(updated, 200)
+        assert [
+            (rule["targetExpr"], rule["expectedValue"])
+            for rule in preview["items"][0]["assertRules"]
+            if rule["comparator"] == "json_eq"
+        ] == [("/metadata/status", "READY"), ("/metadata/uploaded", True)]
+        assert imported["importedCaseCount"] == 2
+
+
+def test_unified_previously_frozen_plan_cannot_skip_unlinked_state_gap(dfmr_candidate):
+    ready, ids = dfmr_candidate
+    graph = {
+        "schemaVersion": "api_dependency_graph/1.0",
+        "scenarios": [
+            scenario_payload(
+                "detail", ["create", "detail"], [("create", "detail", "/metadata/id", "/path/id")]
+            ),
+        ],
+    }
+    candidate = config_data(
+        config_command(
+            ready, "post", "/candidates", requestId=str(uuid4()), interfaceIds=ids, graph=graph
+        ),
+        201,
+    )["candidate"]
+    adopted = config_data(
+        config_command(ready, "post", "/adoption", **config_review_body(ready, candidate)), 200
+    )
+    gap = {"code": "missing_state_condition", "stepId": "detail", "detail": "作业须上传样本"}
+
+    async def seed_previous_plan(session):
+        row = await session.get(AiGenerationCandidate, candidate["candidateId"])
+        selection = json.loads(row.content)
+        assert selection["plans"]["detail"]
+        selection["unresolved"] = {"detail": [gap]}
+        row.content = json.dumps(selection, ensure_ascii=False)
+        await session.commit()
+
+    in_session(ready.api.app, seed_previous_plan)
+    source = {
+        "candidateId": adopted["candidateId"],
+        "contentToken": adopted["contentToken"],
+        "scenarioId": "detail",
+    }
+    for operation, extra in (
+        ("preview", {}),
+        ("import", {"name": "previous frozen plan", "requestId": str(uuid4())}),
+    ):
+        result = config_data(
+            config_command(ready, "post", "/scenario-collection/" + operation, **source, **extra),
+            409,
+        )
+        assert result["reason"] == "scenario_incomplete"
+        [validation] = result["validation"]["scenarios"]
+        assert validation["status"] == "incomplete"
+        assert validation["executionOrder"] == []
+        assert validation["gaps"] == [{**gap, "dependencyId": None, "field": None}]
 
 
 @pytest.mark.parametrize(
