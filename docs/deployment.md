@@ -62,13 +62,23 @@ python3 scripts/manage.py compose logs -f
 
 默认前端地址：http://127.0.0.1:8081 。控制面对外 19000（容器内 9000），MySQL 映射到 13306。
 
-内置数据库模式的启动顺序：MySQL 就绪 → migrate 执行 `alembic upgrade head` → 控制面就绪 → 前端与 Worker。数据库使用独立持久卷，业务文件使用私有 S3；AI 会话、日志及 Worker 临时产物仍使用运行目录或卷。控制面旧 storage 卷仅保留历史文件供恢复，不参与业务文件读取。第一次部署初始化空数据库，原备份目录中的数据库及运行数据不会自动导入。
+内置数据库模式先等待 MySQL，再由 migrate 初始化基线并检查测试数据结构。通过后依次启动控制面、前端和 Worker。数据库使用独立持久卷，业务文件使用私有 S3；AI 会话、日志及 Worker 临时产物仍使用运行目录或卷。控制面旧 storage 卷仅保留历史文件供恢复，不参与业务文件读取。第一次部署初始化空数据库，原备份目录中的数据库及运行数据不会自动导入。
 
 ### v1 数据库初始化
 
-v1 只支持空数据库初始化。控制面只有一个基线迁移 `20261103_0001_v1_baseline`，在空库执行 `alembic upgrade head` 创建全部业务表和 `alembic_version`；不提供从旧 revision 升级或迁移历史数据的路径。第一版正式发布前，baseline 随模型变更直接更新，迁移链保持单一 revision；发布后冻结 baseline，之后的变更改为新增迁移。外部 MySQL 同样必须是空库，或只包含可丢弃的测试表。
+控制面只有一个基线迁移 `20261103_0001_v1_baseline`。在空库执行 `python3 scripts/manage.py migrate` 会应用基线，创建全部业务表和 `alembic_version`，并检查测试数据结构。第一版正式发布前，baseline 随模型变更直接更新，迁移链保持单一 revision；发布后冻结 baseline，之后的变更改为新增迁移。从旧 revision 升级仍按下文的一次性 stamp 条件处理。
 
 数据库结构与模型的一致性由控制面测试验证；部署后如启动失败，先检查 `alembic_version` 是否为 `20261103_0001`，不要把已有旧库直接接到 v1 控制面。
+
+### 已盖戳 MySQL 的测试数据结构同步
+
+适用于已盖戳为 `20261103_0001` 的预发布库。`migrate --check` 只读检查新增版本表及主键、唯一约束和外键、集合条目的可空文件快照列和存储用途注释。旧库或部分同步时退出非零。`--sync-test-data` 在 MySQL 命名锁内只补齐这些结构，保留集合条目、文件记录、已有快照与 revision。异常列定义或冲突数据需停止并核查，修正后可重跑。其他历史版本的结构差异仍按原有运维流程处理。
+
+1. 在维护窗口阻止新任务，等待 API 集合与 UI 调试、测试集等在途任务与回传结束。停止应用写入和 Worker 领取，并保存可恢复的数据库和对象存储备份。保留当前集成加密密钥以读取运行快照。先用目标库的隔离备份副本演练并比对结构、行数及代表性存量值。
+2. 使用新控制面代码和指向目标 MySQL 的明确配置执行 `python3 scripts/manage.py migrate --check`、`python3 scripts/manage.py migrate --sync-test-data`、再执行 `python3 scripts/manage.py migrate --check`。执行账号需有相关 schema 的 `CREATE`、`ALTER`、`INDEX`、`REFERENCES` 及读取权限。MySQL DDL 分步提交，中断时保持应用停写并重跑同步。已有库禁止用基线 downgrade。
+3. 确认新版 API/UI Worker 已覆盖所有 UI 队列领取者，再恢复控制面和 Studio。以合成项目验证 S3 封存对象读取及三类运行，包括浏览器上传、下载和 UI 实时调试。已有数据库上的 Compose 外部库启动不会自动迁移，应先执行这组显式检查。
+
+在应用容器内使用其控制面配置执行 `python -m testing_agent.db.schema --check` 和 `python -m testing_agent.db.schema --sync-test-data`。Compose 可用 `python3 scripts/manage.py compose run --rm migrate python -m testing_agent.db.schema --sync-test-data`。Helm 使用新控制面镜像的隔离维护 Job 执行同一命令，然后执行常规升级，迁移 hook 会复查结构。
 
 ### 本地已有库的一次性 stamp
 
@@ -192,7 +202,7 @@ python3 scripts/manage.py migrate
 python3 scripts/manage.py compose run --rm migrate
 ```
 
-迁移基线面向空数据库；历史数据库不能直接视为兼容。将 URL 留空可恢复内置数据库模式。
+已有同 revision 的数据库按[测试数据结构同步](#已盖戳-mysql-的测试数据结构同步)准备，并核对其他历史结构差异。将 URL 留空可恢复内置数据库模式。
 
 ## 检查
 

@@ -95,6 +95,7 @@ class UiStepDefinition:
     comparator: ComparatorType | None = None
     missing_fields: list[dict[str, Any]] | None = None
     save_to: list[dict[str, Any]] | None = None
+    test_data_file: dict[str, Any] | None = None
 
 
 @dataclass

@@ -182,7 +182,6 @@ async def complete_item(
     if suite_run is not None and getattr(suite_run, "status", "") in RUN_TERMINAL_STATUSES:
         return item.status
     item.status = final_run_status(body.status)
-    item.snapshot_json = body.snapshot_json or item.snapshot_json
     item.error_message = body.error_message or ""
     item.finished_at = parse_event_time(body.finished_at) or datetime.now(UTC)
     if body.duration_ms is not None:

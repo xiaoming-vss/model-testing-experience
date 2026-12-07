@@ -4,7 +4,7 @@
 
 ## 配置和部署
 
-在本地忽略的 `config/platform.toml` 中配置 `[control_plane.storage.s3]`，字段见 `config/platform.example.toml`。默认 `enabled = false`，未启用时需求文件、项目技能和 UI 产物上传不可用，前端提示管理员配置 S3。启用后需要支持 Signature V4、POST policy、CopyObject、GetObject、HeadObject 和 DeleteObject 的服务；后端账号只授权指定桶的应用前缀。
+在本地忽略的 `config/platform.toml` 中配置 `[control_plane.storage.s3]`，字段见 `config/platform.example.toml`。默认 `enabled = false`，未启用时需求文件、项目技能和 UI 产物上传不可用，前端提示管理员配置 S3。启用后需要支持 Signature V4、POST policy、CopyObject、GetObject、HeadObject 和 DeleteObject 的服务。测试数据发布时用带 Range 的 GetObject 读取封存对象首字节并核对总大小，后端账号需具备指定桶应用前缀的读取权限。
 
 - `endpoint`：浏览器、控制面和 Worker 都可达的地址。签名生成后不能替换域名。
 - `region`、`bucket`、`access_key`、`secret_key`：目标存储配置，不把密钥复制到前端或 Worker。
@@ -61,6 +61,10 @@ apps/control-plane/.venv/bin/python .scratch/debug/s3_upload_cors.py http://loca
 
 ## 用户下载和 Worker 下载
 
+资产库测试数据使用 `test_data` 用途，单文件上限为 50 MiB 与平台存储上限中的较小值。上传沿用签名 POST 和完成核验。完成后调用 `POST /v1/projects/{projectId}/test-data` 发布，提交 `fileId`，上传新版时另传 `assetId`。同一文件 ID 重试发布返回原版本，正式发布后可使用现有文件下载接口。授权校验读取当前项目角色并验证关联的已发布版本。
+
+UI 上传步骤的 Worker 下载路径为 `GET /internal/ui-worker/tasks/{taskId}/files/{fileId}?workerId=...`。仅当前租约持有者可读取运行快照中的本项目上传文件。API 和性能沿用各自任务下载路径。版本正文保留用于已排队运行，运行历史保存版本标识及文件元数据。
+
 原需求下载地址保持稳定。用户请求添加 `Accept: application/json` 时返回 S3 JSON 下载票据，否则重定向至短期签名链接。Worker 入口固定返回 JSON 票据。需求文件不再接受本地二进制回退；没有 `documentFileId` 的历史需求返回 409 并提示重新上传。
 
 
@@ -68,7 +72,7 @@ Worker 使用原任务需求下载入口，通过原有任务执行者授权后�
 
 性能数据文件使用 `/internal/perf-worker/tasks/{taskId}/data-files/{fileId}`：先校验性能 Worker 专用令牌、任务租约、Worker ID 和运行归属，再核对文件 ID、文件名、大小和 SHA-256 必须与 `perf_runs.data_files_json` 冻结值一致。控制面直接从 S3 流式返回对象，Worker 不持有 S3 凭据，也不把控制面令牌发送给对象存储。用例更新或删除不会使历史运行失效：旧文件保留原 `stored_files` 关联；删除用例时当前及历史数据文件标记 `deleting` 并由统一清理器回收。
 
-API 用例的 multipart 文件使用 `/internal/api-worker/tasks/{taskId}/files/{fileId}?workerId=`：校验 API Worker 令牌、任务租约、Worker ID 和运行归属后，单用例运行核对运行快照中的文件元数据，集合运行核对用例属于该运行条目且 `api_cases.files_json` 仍引用该文件；再核对 `stored_files` 的 `attached` 状态、`api_case_file` 用途、用例/项目归属、文件名、大小和 SHA-256。控制面流式返回字节并带 `X-Content-SHA256`，Worker 自建 multipart 请求体发送，不接触 S3 凭据或签名 URL。替换、删除用例或离开 multipart 时，不再被引用的文件标记 `deleting` 并设过期时间，由统一清理器回收；历史运行报告只保留文件元数据。
+API multipart 沿用 `/internal/api-worker/tasks/{taskId}/files/{fileId}?workerId=`。单用例和新集合在排队时冻结文件部件。旧集合缺少完整快照时，在首次向 Worker 交付输入时冻结当时保存的用例请求。控制面校验任务租约、项目归属、文件状态及文件元数据后流式下发。解绑私有附件后清理器检查当前绑定与可执行任务，存在依赖时保留封存对象并在随后周期复查。失败、取消或成功终态释放该任务的依赖，重新发起的新运行使用当前用例配置。项目共享版本按资产库生命周期保留。
 
 前端上传/下载遇到签名过期、网络中断或临时服务故障时最多三次尝试，重新申请票据；上传完成通知的响应丢失也可恢复。平台 401/403、永久存储 AccessDenied、404 不自动重试。富文本图片与截图先鉴权下载，再以 Blob URL 展示，页面停留不依赖签名有效期；失败可手动重新加载，卸载时释放 Blob URL。旧临时对象由清理器回收。签名 URL 不记录日志，后端签名响应使用 no-store。已签发 URL 在有效期内仍可访问，权限撤销不能立即撤销旧签名。
 

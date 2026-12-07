@@ -103,10 +103,21 @@ def case_files(api_case: Any) -> list[dict[str, Any]]:
             "contentType": str(item.get("contentType") or item.get("content_type") or ""),
             "size": int(item.get("size") or 0),
             "sha256": str(item.get("sha256") or ""),
+            **({"testDataVersion": item["testDataVersion"]} if item.get("testDataVersion") else {}),
         }
         for item in files
         if isinstance(item, dict)
     ]
+
+
+def bound_file_ids(parts: object) -> set[str]:
+    if not isinstance(parts, list):
+        return set()
+    return {
+        str(item.get("fileId") or item.get("file_id"))
+        for item in parts
+        if isinstance(item, dict) and (item.get("fileId") or item.get("file_id"))
+    }
 
 
 def without_content_type(headers: dict[str, Any]) -> dict[str, Any]:

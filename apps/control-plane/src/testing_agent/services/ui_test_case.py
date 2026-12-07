@@ -24,6 +24,7 @@ from testing_agent.services.common import apply_patch, dump, list_payload
 from testing_agent.services.import_payload import read_import_payload
 from testing_agent.services.project_access import ProjectAction, require_project_id
 from testing_agent.services.resource_deletion import ResourceDeletion, SqlResourceDeletion
+from testing_agent.services.ui_test_data import bind_ui_uploads
 
 UI_IMPORT_CASE_FIELDS = {"name", "enabled", "stepsJson", "orderNo"}
 UI_IMPORT_STEP_FIELDS = {
@@ -285,11 +286,15 @@ class UiTestCaseService:
         return case
 
     async def create(self, user_id: str, suite_id: str, body: UiCaseRequest) -> dict:
-        await self.get_accessible_suite(user_id, suite_id, action="write")
+        suite = await self.get_accessible_suite(user_id, suite_id, action="write")
+        fields = body.model_dump(by_alias=False)
+        fields["steps_json"] = await bind_ui_uploads(
+            self.repository, suite.project_id, body.steps_json
+        )
         case = UiTestCase(
             case_id=new_id(),
             suite_id=suite_id,
-            **body.model_dump(by_alias=False),
+            **fields,
         )
         self.repository.add(case)
         await self.repository.commit()
@@ -346,6 +351,14 @@ class UiTestCaseService:
 
     async def update(self, user_id: str, case_id: str, body: dict[str, Any]) -> dict:
         case = await self.get_accessible_entity(user_id, case_id, action="write")
+        if isinstance(body.get("stepsJson"), list):
+            suite = await self.get_accessible_suite(user_id, case.suite_id, action="write")
+            body = {
+                **body,
+                "stepsJson": await bind_ui_uploads(
+                    self.repository, suite.project_id, body["stepsJson"]
+                ),
+            }
         apply_patch(case, body, {"name", "enabled", "order_no", "steps_json"})
         await self.repository.commit()
         await self.repository.refresh(case)

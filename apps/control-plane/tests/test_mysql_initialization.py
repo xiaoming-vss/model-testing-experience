@@ -1,5 +1,6 @@
 """Run against an explicitly supplied empty, disposable MySQL database."""
 
+import asyncio
 from uuid import uuid4
 
 import pytest
@@ -13,7 +14,10 @@ from support.mysql_initialization import async_sessions, seed_row
 from support.mysql_initialization import mysql as mysql
 
 from alembic import command
+from testing_agent.db.schema import prepare_test_data
 from testing_agent.models import Base
+from testing_agent.repositories.api_case import ApiCaseRepository
+from testing_agent.repositories.api_collection_run import ApiCollectionRunRepository
 
 
 def test_mysql_baseline_and_roundtrip(mysql):
@@ -25,6 +29,78 @@ def test_mysql_baseline_and_roundtrip(mysql):
         assert sa.inspect(connection).get_table_names() == ["alembic_version"]
         command.upgrade(config, "head")
         assert_current_schema(connection)
+        connection.commit()
+
+
+@pytest.mark.asyncio
+async def test_collection_snapshot_waits_for_same_case_lock_as_delete(mysql):
+    with mysql.begin() as connection:
+        case = seed_row(connection, Base.metadata.tables["api_cases"])
+    engine, sessions = async_sessions(mysql)
+    try:
+        async with sessions() as editor, sessions() as runner:
+            locked = await ApiCaseRepository(editor).get_case(case["case_id"], for_update=True)
+            assert locked is not None
+            snapshot = asyncio.create_task(
+                ApiCollectionRunRepository(runner).list_cases(case["collection_id"])
+            )
+            try:
+                await asyncio.sleep(0.1)
+                assert not snapshot.done()
+                await editor.delete(locked)
+                await editor.commit()
+                assert await asyncio.wait_for(snapshot, timeout=5) == []
+            finally:
+                if not snapshot.done():
+                    snapshot.cancel()
+                    await asyncio.gather(snapshot, return_exceptions=True)
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_stamped_mysql_test_data_sync_preserves_existing_rows(mysql, partial):
+    with mysql.connect() as connection:
+        config = migration_config(connection)
+        table = Base.metadata.tables["api_collection_run_items"]
+        item_id = uuid4().hex
+        seed_row(connection, table, {"item_id": item_id, "error_message": "keep"})
+        row = sa.select(table).where(table.c.item_id == item_id)
+        before = dict(connection.execute(row).mappings().one())
+        connection.commit()
+        if partial:
+            connection.exec_driver_sql(
+                "ALTER TABLE test_data_versions DROP FOREIGN KEY "
+                "fk_test_data_versions_file_id_stored_files"
+            )
+            connection.exec_driver_sql(
+                "ALTER TABLE test_data_versions DROP INDEX uq_test_data_versions_asset_id"
+            )
+            files = Base.metadata.tables["stored_files"]
+            stored = seed_row(connection, files, {"purpose": "test_data", "filename": "sample.csv"})
+            versions = Base.metadata.tables["test_data_versions"]
+            connection.execute(
+                versions.insert().values(asset_id="asset", file_id=stored["file_id"], number=1)
+            )
+            connection.execute(
+                table.update()
+                .where(table.c.item_id == item_id)
+                .values(files_snapshot=[{"fileId": stored["file_id"]}])
+            )
+            before = dict(connection.execute(row).mappings().one())
+            connection.commit()
+        else:
+            connection.exec_driver_sql("DROP TABLE test_data_versions")
+            connection.exec_driver_sql(
+                "ALTER TABLE api_collection_run_items DROP COLUMN files_snapshot"
+            )
+        assert not prepare_test_data(connection, config)
+        assert prepare_test_data(connection, config, sync=True)
+        assert prepare_test_data(connection, config, sync=True)
+        assert_current_schema(connection)
+        assert dict(connection.execute(row).mappings().one()) == before
+        if partial:
+            assert connection.scalar(sa.select(versions.c.file_id)) == stored["file_id"]
         connection.commit()
 
 

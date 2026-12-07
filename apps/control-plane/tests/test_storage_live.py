@@ -13,15 +13,23 @@ from unittest.mock import patch
 import httpx
 import pytest
 import pytest_asyncio
-from sqlalchemy import select
+from fastapi import Request
+from sqlalchemy import select, text
 from sqlalchemy.engine import make_url
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from support.api_case_files import case_body, collection_task, file_ref, start_task
 
-from testing_agent.core.config import IntegrationExecutionSettings, load_settings
+from testing_agent.app import create_app
+from testing_agent.core.config import IntegrationExecutionSettings, get_settings, load_settings
 from testing_agent.core.errors import AppError
 from testing_agent.core.object_storage import ObjectStorage
+from testing_agent.core.security import create_access_token
 from testing_agent.core.utc import naive_utcnow
+from testing_agent.db.session import get_session
 from testing_agent.models import Base
+from testing_agent.models.api_collection import ApiCollection
+from testing_agent.models.api_collection_run import ApiCollectionRun, ApiCollectionRunItem
+from testing_agent.models.api_environment import ApiEnvironment
 from testing_agent.models.bug import Bug
 from testing_agent.models.bug_activity import BugActivity
 from testing_agent.models.file_verification import FileVerification
@@ -31,10 +39,17 @@ from testing_agent.models.requirement import Requirement
 from testing_agent.models.sprint import Sprint
 from testing_agent.models.stored_file import StoredFile
 from testing_agent.models.user import User
+from testing_agent.repositories.api_case import ApiCaseRepository
+from testing_agent.repositories.api_collection_run import ApiCollectionRunRepository
+from testing_agent.schemas.api_run import RunApiCollectionRequest
 from testing_agent.schemas.stored_file import FileUploadRequest
+from testing_agent.schemas.test_data import TestDataPublication as Publication
+from testing_agent.services.api_case import ApiCaseService
+from testing_agent.services.api_collection_run import ApiCollectionRunService
 from testing_agent.services.database_snapshot import connect, identifier
 from testing_agent.services.storage_backup import create_backup, restore_backup, verify_bundle
 from testing_agent.services.stored_file import StoredFileService
+from testing_agent.services.test_data import TestDataService as DataLibrary
 
 pytestmark = pytest.mark.skipif(
     os.getenv("CONTROL_PLANE_STORAGE_LIVE") != "1", reason="Requires explicit local storage opt-in"
@@ -158,6 +173,206 @@ async def downloaded(files, user, file_id):
     return response.content
 
 
+async def test_live_overlapping_legacy_collection_reuses_first_delivered_snapshot(live):
+    settings, sessions = live
+    original = b"private-file-before-rebind"
+    payload = select(ApiCollectionRun.private_payload)
+    async with sessions() as session:
+        assert await session.scalar(text("SELECT @@transaction_isolation")) == "REPEATABLE-READ"
+        session.add_all(
+            [
+                ApiCollection(collection_id="c", project_id="p", name="c"),
+                ApiEnvironment(environment_id="env", project_id="p", kind="api", name="env"),
+            ]
+        )
+        await session.commit()
+        files = StoredFileService(session, settings[0].s3)
+        old = await upload(files, original, "api_case_file")
+        new = await upload(files, b"replacement", "test_data")
+        for file_id in (old, new):
+            await files.complete("owner", file_id)
+        await DataLibrary(files).publish("owner", "p", Publication(file_id=new))
+        cases = ApiCaseService(ApiCaseRepository(session), files=files)
+        case_id = (await cases.create("owner", "c", case_body(files=[file_ref("file", old)])))[
+            "caseId"
+        ]
+        collections = ApiCollectionRunService(ApiCollectionRunRepository(session))
+        run_id = (
+            await collections.run("owner", "c", RunApiCollectionRequest(environment_id="env"))
+        )["collectionRunId"]
+        scope = ApiCollectionRun.collection_run_id == run_id
+        payload = payload.where(scope)
+        run = await session.scalar(select(ApiCollectionRun).where(scope))
+        item = await session.scalar(
+            select(ApiCollectionRunItem).where(ApiCollectionRunItem.collection_run_id == run_id)
+        )
+        run.private_payload = item.files_snapshot = None
+        task = await collection_task(files, run_id)
+        await start_task(files, task)
+        endpoint = f"/internal/api-worker/tasks/{task.task_id}"
+
+    discovered, resume = asyncio.Event(), asyncio.Event()
+
+    class PausedDiscovery(AsyncSession):
+        async def scalars(self, statement, *args, **kwargs):
+            rows = await super().scalars(statement, *args, **kwargs)
+            if "SELECT api_collection_run_items.case_id" in str(statement):
+                discovered.set()
+                await asyncio.wait_for(resume.wait(), 10)
+            return rows
+
+    paused_sessions = async_sessionmaker(
+        sessions.kw["bind"], class_=PausedDiscovery, expire_on_commit=False
+    )
+    app = create_app(settings[0])
+    app.dependency_overrides[get_settings] = lambda: settings[0]
+
+    async def request_session(request: Request):
+        factory = paused_sessions if request.headers.get("X-Replay-Probe") else sessions
+        async with factory() as session:
+            yield session
+
+    app.dependency_overrides[get_session] = request_session
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://local.test",
+        headers={"X-Worker-Token": settings[0].worker_key},
+    ) as client:
+        async with asyncio.TaskGroup() as group:
+            overlapping = group.create_task(
+                client.get(f"{endpoint}/snapshot", headers={"X-Replay-Probe": "pause"})
+            )
+            await asyncio.wait_for(discovered.wait(), 10)
+            first = await client.get(f"{endpoint}/snapshot")
+            assert first.status_code == 200
+            async with sessions() as session:
+                frozen = await session.scalar(payload)
+                cases = ApiCaseService(
+                    ApiCaseRepository(session), files=StoredFileService(session, settings[0].s3)
+                )
+                await cases.update("owner", case_id, {"files": [file_ref("file", new)]})
+            resume.set()
+        second = overlapping.result()
+        assert second.status_code == 200 and second.json()["data"] == first.json()["data"]
+        params = {"workerId": "worker-1"}
+        response = await client.get(f"{endpoint}/files/{old}", params=params)
+        assert response.status_code == 200 and response.content == original
+        assert (await client.get(f"{endpoint}/files/{new}", params=params)).status_code == 404
+    async with sessions() as session:
+        assert frozen and await session.scalar(payload) == frozen
+
+
+async def test_live_environment_deletion_waits_for_snapshot_task_before_run(live):
+    settings, sessions = live
+    async with sessions() as session:
+        assert await session.scalar(text("SELECT @@transaction_isolation")) == "REPEATABLE-READ"
+        session.add_all(
+            [
+                ApiCollection(collection_id="c", project_id="p", name="c"),
+                ApiEnvironment(environment_id="env", project_id="p", kind="api", name="env"),
+            ]
+        )
+        await session.commit()
+        await ApiCaseService(ApiCaseRepository(session)).create("owner", "c", case_body())
+
+    before_parent, lock_parent = asyncio.Event(), asyncio.Event()
+    snapshot_owns_task, resume_snapshot = asyncio.Event(), asyncio.Event()
+    delete_owns_run, resume_delete = asyncio.Event(), asyncio.Event()
+
+    class PausedLocks(AsyncSession):
+        async def scalar(self, statement, *args, **kwargs):
+            sql = str(statement)
+            if self.info["probe"] == "delete" and "FROM api_environments" in sql:
+                if "FOR UPDATE" in sql and not before_parent.is_set():
+                    before_parent.set()
+                    await lock_parent.wait()
+            row = await super().scalar(statement, *args, **kwargs)
+            if self.info["probe"] == "snapshot" and "FROM worker_tasks" in sql:
+                assert "FOR UPDATE" in sql
+                snapshot_owns_task.set()
+                await resume_snapshot.wait()
+            return row
+
+        async def scalars(self, statement, *args, **kwargs):
+            rows = await super().scalars(statement, *args, **kwargs)
+            sql = str(statement)
+            if (
+                self.info["probe"] == "delete"
+                and sql.startswith("SELECT api_collection_runs.collection_run_id")
+                and "FOR UPDATE" in sql
+            ):
+                delete_owns_run.set()
+                await resume_delete.wait()
+            return rows
+
+    paused_sessions = async_sessionmaker(
+        sessions.kw["bind"], class_=PausedLocks, expire_on_commit=False
+    )
+    app = create_app(settings[0])
+    app.dependency_overrides[get_settings] = lambda: settings[0]
+
+    async def request_session(request: Request):
+        label = request.headers.get("X-Lock-Probe")
+        factory = paused_sessions if label else sessions
+        async with factory(info={"probe": label}) as session:
+            yield session
+
+    app.dependency_overrides[get_session] = request_session
+    wait_query = text(
+        "SELECT COUNT(*) FROM performance_schema.data_lock_waits w "
+        "JOIN performance_schema.data_locks l ON l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID "
+        "WHERE l.OBJECT_SCHEMA = DATABASE() AND l.OBJECT_NAME = :table"
+    )
+    delete_url = "/v1/api-environments/env"
+    auth = {"Authorization": f"Bearer {create_access_token('owner', settings[0])}"}
+    worker = {"X-Worker-Token": settings[0].worker_key}
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://local.test") as client:
+        async with asyncio.TaskGroup() as group:
+            deleting = group.create_task(
+                client.delete(delete_url, headers={**auth, "X-Lock-Probe": "delete"})
+            )
+            try:
+                async with asyncio.timeout(10):
+                    await before_parent.wait()
+                    # The delete request has already authenticated. Its write transaction
+                    # must still see this newly committed run and the run's task.
+                    created = await client.post(
+                        "/v1/api-collections/c/run", json={"environmentId": "env"}, headers=auth
+                    )
+                    assert created.status_code == 200, created.text
+                    run_id = created.json()["data"]["collectionRunId"]
+                    async with sessions() as session:
+                        files = StoredFileService(session, settings[0].s3)
+                        task = await collection_task(files, run_id)
+                        await start_task(files, task)
+                        endpoint = f"/internal/api-worker/tasks/{task.task_id}/snapshot"
+                    snapshot = group.create_task(
+                        client.get(endpoint, headers={**worker, "X-Lock-Probe": "snapshot"})
+                    )
+                    await snapshot_owns_task.wait()
+                    lock_parent.set()
+                    async with sessions() as observer:
+                        while not await observer.scalar(wait_query, {"table": "worker_tasks"}):
+                            if delete_owns_run.is_set():
+                                # Before the fix, let the original lock cycle form so that
+                                # MySQL decides a victim and the HTTP status fails below.
+                                resume_snapshot.set()
+                                while not await observer.scalar(
+                                    wait_query, {"table": "api_collection_runs"}
+                                ):
+                                    await asyncio.sleep(0.01)
+                                break
+                            await asyncio.sleep(0.01)
+            finally:
+                lock_parent.set()
+                resume_snapshot.set()
+                resume_delete.set()
+        assert (snapshot.result().status_code, deleting.result().status_code) == (200, 200)
+        assert (await client.get(endpoint, headers=worker)).status_code == 404
+        assert (await client.get(delete_url, headers=auth)).status_code == 404
+
+
 async def create_evidence_bug(session):
     session.add(
         Bug(
@@ -212,7 +427,7 @@ async def test_live_deleted_business_denies_fresh_file_authorization(live, kind)
         # A separate connection sees the committed deletion immediately.
         async with sessions() as reader:
             gateway = StoredFileService(reader, settings[0].s3)
-            for operation in (gateway.metadata, gateway.download):
+            for operation in (gateway.accessible, gateway.download):
                 with pytest.raises(AppError) as rejected:
                     await operation("viewer", file_id)
                 assert rejected.value.http_code == 404

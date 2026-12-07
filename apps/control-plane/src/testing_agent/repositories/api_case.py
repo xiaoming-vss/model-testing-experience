@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from testing_agent.models.api_case import ApiCase
 from testing_agent.models.api_case_run import ApiCaseRun
@@ -11,6 +12,22 @@ from testing_agent.models.requirement import Requirement
 from testing_agent.models.sprint import Sprint
 from testing_agent.models.worker_task import WorkerTask
 from testing_agent.repositories.base import ResourceRepository
+
+
+async def lock_api_cases_for_read(session: AsyncSession, case_ids: list[str]) -> list[ApiCase]:
+    if not case_ids:
+        return []
+    # Use the same unique-key-first order as get_case(for_update=True) and the FK checks.
+    return list(
+        await session.scalars(
+            select(ApiCase)
+            .where(ApiCase.case_id.in_(case_ids))
+            .order_by(ApiCase.case_id)
+            .with_hint(ApiCase, "FORCE INDEX (uq_api_cases_case_id)", dialect_name="mysql")
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
+    )
 
 
 class ApiCaseRepository(ResourceRepository):
@@ -42,6 +59,9 @@ class ApiCaseRepository(ResourceRepository):
                 .outerjoin(Sprint, Sprint.sprint_id == Requirement.sprint_id)
                 .join(Project, Project.project_id == ApiCollection.project_id)
                 .where(ApiCase.case_id == case_id)
+                .with_hint(ApiCase, "FORCE INDEX (uq_api_cases_case_id)", dialect_name="mysql")
+                .with_for_update(read=True, of=ApiCase)
+                .execution_options(populate_existing=True)
             )
         ).one_or_none()
         return tuple(row) if row is not None else None

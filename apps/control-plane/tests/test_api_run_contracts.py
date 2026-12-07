@@ -221,7 +221,7 @@ async def test_api_case_run_persists_rendered_request_snapshot():
                 base_url="https://api.example.test",
             )
 
-        async def get_case(self, case_id):
+        async def get_case(self, case_id, *, for_update=False):
             return self.api_case
 
         async def get_collection(self, collection_id):
@@ -309,7 +309,7 @@ async def test_api_case_run_response_uses_go_pending_worker_contract():
                 base_url="https://api.example.test",
             )
 
-        async def get_case(self, case_id):
+        async def get_case(self, case_id, *, for_update=False):
             return self.api_case
 
         async def get_collection(self, collection_id):
@@ -381,10 +381,11 @@ async def test_api_collection_run_response_uses_go_pending_worker_contract():
                     order_no=1,
                     continue_on_failure=False,
                     invalidated_at=None,
+                    body_type="none",
                 )
             ]
 
-        async def get_collection(self, collection_id):
+        async def get_collection(self, collection_id, *, lock_for_run=False):
             return self.collection
 
         async def get_requirement(self, requirement_id):

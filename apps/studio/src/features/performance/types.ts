@@ -3,6 +3,8 @@ export type PerfDataFile = {
   filename: string
   size: number
   sha256: string
+  testDataVersion?: number
+  sourceFilename?: string
 }
 
 export type PerfCaseSummary = {
@@ -39,6 +41,8 @@ export type UpdatePerfCasePayload = {
   name?: string
   yaml?: string
   dataFileIds?: string[]
+  testDataFileId?: string
+  replaceDataFileId?: string
 }
 
 export type PerfRunStatus =

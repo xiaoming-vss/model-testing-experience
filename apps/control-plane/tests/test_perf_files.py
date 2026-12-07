@@ -1,4 +1,5 @@
 import pytest
+from support.perf_data_cases import YAML_WITH_FILE
 from support.stored_files import (
     files as files,
 )
@@ -17,29 +18,6 @@ from testing_agent.schemas.perf_case import PerfCaseCreate, PerfCaseUpdate
 from testing_agent.services.integration_credentials import IntegrationCredentialCipher
 from testing_agent.services.perf_case import PerfCaseService
 from testing_agent.services.perf_worker import PerfWorkerService
-
-_YAML_WITH_FILE = """
-specVersion: "1.0"
-case:
-  name: csv
-  data:
-    - name: users
-      source: users.csv
-      strategy: cycle
-  steps:
-    - name: login
-      method: POST
-      path: /login
-  load:
-    model: vus
-    vus: 1
-    duration: "1s"
-  acceptance:
-    source: user_confirmed
-    confirmed: true
-    criteria:
-      http_req_failed: ["rate<0.01"]
-"""
 
 _YAML_INLINE = """
 specVersion: "1.0"
@@ -82,7 +60,7 @@ async def test_perf_case_attaches_s3_data_file_and_keeps_it_for_history(files):
         "p",
         PerfCaseCreate(
             name="csv-case",
-            yaml=_YAML_WITH_FILE,
+            yaml=YAML_WITH_FILE,
             data_file_ids=[row.file_id],
         ),
     )

@@ -13,12 +13,14 @@ const CaseLibraryPage = lazy(() => import('@/features/test-cases/pages/CaseLibra
 const SoftwareRepositoriesPage = lazy(() => import('@/features/interface-library/pages/SoftwareRepositoriesPage').then(({ SoftwareRepositoriesPage }) => ({ default: SoftwareRepositoriesPage })))
 const InterfaceLibraryPage = lazy(() => import('@/features/interface-library/pages/InterfaceLibraryPage').then(({ InterfaceLibraryPage }) => ({ default: InterfaceLibraryPage })))
 const ElementLibraryPage = lazy(() => import('@/features/element-library/pages/ElementLibraryPage').then(({ ElementLibraryPage }) => ({ default: ElementLibraryPage })))
+const TestDataLibraryPage = lazy(() => import('@/features/test-data/pages/TestDataLibraryPage').then(({ TestDataLibraryPage }) => ({ default: TestDataLibraryPage })))
 
 const ASSET_TAB_PAGES = [
   { key: 'cases', Page: CaseLibraryPage },
   { key: 'interfaces', Page: InterfaceLibraryPage },
   { key: 'elements', Page: ElementLibraryPage },
   { key: 'repositories', Page: SoftwareRepositoriesPage },
+  { key: 'test-data', Page: TestDataLibraryPage },
 ] as const
 
 export function AssetLibraryPage() {

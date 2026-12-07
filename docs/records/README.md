@@ -29,6 +29,8 @@
 
 ### 跨项目
 
+- [2026-12-07 项目测试数据版本化验收](2026-12-07-project-test-data-verification.md)
+
 - [2026-11-20 生成链多候选与唯一当前内容实施规格](2026-11-20-generation-candidates-spec.md)
 - [2026-11-20 整改复核及本地验收](2026-11-20-remediation-recheck.md)
 - [2026-11-21 生成候选改造验证](2026-11-21-generation-candidates-verification.md)

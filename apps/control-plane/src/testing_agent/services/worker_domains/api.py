@@ -24,10 +24,12 @@ from testing_agent.repositories.worker_task import WorkerTaskRepository
 from testing_agent.schemas.workers import (
     WorkerTaskEventRequest,
 )
+from testing_agent.services.api_case_files import ensure_case_files_bound
 from testing_agent.services.api_request_render import (
     api_case_request_template,
     render_api_case_request,
 )
+from testing_agent.services.environment_access import authorized_environment_vars
 from testing_agent.services.execution_secrets import private_payload, protect_run, redact
 from testing_agent.services.worker_domains.events import (
     ensure_final_status,
@@ -96,8 +98,13 @@ async def api_case_worker_snapshot(
     task: WorkerTask,
     run: ApiCaseRun | Any,
     context: ApiWorkerContext,
+    *,
+    request_template: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     private = private_payload(run) if run else {}
+    request_template = (
+        request_template if request_template is not None else private.get("request_template")
+    )
     case_id = run.case_id if run else context.case_id
     collection_id = run.collection_id if run else context.collection_id
     environment_id = run.environment_id if run else ""
@@ -106,7 +113,7 @@ async def api_case_worker_snapshot(
     )
     runtime_vars = (private.get("runtime_vars_json") or run.runtime_vars_json) if run else {}
 
-    if not request_snapshot and environment_id:
+    if not request_snapshot and request_template is None and environment_id:
         api_case = await session.scalar(select(ApiCase).where(ApiCase.case_id == case_id))
         environment = await session.scalar(
             select(ApiEnvironment).where(ApiEnvironment.environment_id == environment_id)
@@ -123,12 +130,16 @@ async def api_case_worker_snapshot(
             request_snapshot = rendered.snapshot
             runtime_vars = rendered.runtime_vars
 
-    api_case = await session.scalar(select(ApiCase).where(ApiCase.case_id == case_id))
+    api_case = (
+        await session.scalar(select(ApiCase).where(ApiCase.case_id == case_id))
+        if request_template is None
+        else None
+    )
     environment = (
         await session.scalar(
             select(ApiEnvironment).where(ApiEnvironment.environment_id == environment_id)
         )
-        if environment_id
+        if environment_id and request_template is None
         else None
     )
 
@@ -182,7 +193,9 @@ async def api_case_worker_snapshot(
             for rule in assert_rules
         ],
     }
-    if (
+    if request_template is not None:
+        payload["requestTemplate"] = request_template
+    elif (
         api_case
         and environment
         and hasattr(api_case, "url_template")
@@ -192,6 +205,11 @@ async def api_case_worker_snapshot(
     collection_run_id = getattr(run, "collection_run_id", "") or context.collection_run_id
     if collection_run_id:
         payload["collectionRunId"] = collection_run_id
+    elif request_snapshot and (frozen_files := request_snapshot.get("files")) is not None:
+        for key in ("request", "requestTemplate"):
+            request = payload.get(key)
+            if isinstance(request, dict):
+                payload[key] = {**request, "bodyType": "multipart", "files": frozen_files}
     return payload
 
 
@@ -214,19 +232,27 @@ async def update_item_counts(session: AsyncSession, collection_run_id: str) -> N
 
 
 async def build_snapshot(
-    session: AsyncSession, task: WorkerTask, context: ApiWorkerContext
+    session: AsyncSession,
+    task: WorkerTask,
+    context: ApiWorkerContext,
+    *,
+    cases: dict[str, ApiCase] | None = None,
 ) -> dict[str, Any]:
     if context.collection_run_id:
+        # Discovery can establish a stale view before the case and task locks are held.
         run = await session.scalar(
-            select(ApiCollectionRun).where(
-                ApiCollectionRun.collection_run_id == context.collection_run_id
-            )
+            select(ApiCollectionRun)
+            .where(ApiCollectionRun.collection_run_id == context.collection_run_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
         items = (
             await session.scalars(
                 select(ApiCollectionRunItem)
                 .where(ApiCollectionRunItem.collection_run_id == context.collection_run_id)
                 .order_by(ApiCollectionRunItem.order_no)
+                .with_for_update()
+                .execution_options(populate_existing=True)
             )
         ).all()
         environment = (
@@ -236,19 +262,14 @@ async def build_snapshot(
             if run
             else None
         )
-        env_vars = (
-            (
-                await session.scalars(
-                    select(ApiEnvironmentVar)
-                    .where(ApiEnvironmentVar.environment_id == run.environment_id)
-                    .order_by(ApiEnvironmentVar.created_at.asc())
-                )
-            ).all()
-            if run
-            else []
-        )
-        if run:
-            protect_run(run, [row.value for row in env_vars if row.is_secret])
+        private = private_payload(run)
+        requests = private.get("collection_requests") or {}
+        env_vars = []
+        added_requests = False
+        if run and any(item.item_id not in requests for item in items):
+            env_vars = await authorized_environment_vars(
+                session, run.trigger_user_id, run.environment_id
+            )
         collection_run: dict[str, Any] = {
             "taskId": task.task_id,
             "runId": task.run_id,
@@ -258,13 +279,29 @@ async def build_snapshot(
             "items": [],
         }
         for item in items:
-            api_case = await session.scalar(select(ApiCase).where(ApiCase.case_id == item.case_id))
+            api_case = (
+                cases.get(item.case_id)
+                if cases is not None
+                else await session.scalar(select(ApiCase).where(ApiCase.case_id == item.case_id))
+            )
+            frozen = requests.get(item.item_id)
             request_snapshot: dict[str, Any] = {}
             runtime_vars: dict[str, Any] = {}
-            if api_case and environment:
+            if frozen:
+                request_snapshot = frozen["request"]
+                runtime_vars = frozen.get("runtime_vars", private.get("runtime_vars_json")) or {}
+            elif api_case and environment and run:
+                await ensure_case_files_bound(session, [api_case], run.project_id)
                 rendered = render_api_case_request(api_case, environment, list(env_vars))
                 request_snapshot = rendered.snapshot
                 runtime_vars = rendered.runtime_vars
+                frozen = requests[item.item_id] = {
+                    "template": api_case_request_template(api_case, environment),
+                    "request": request_snapshot,
+                    "runtime_vars": runtime_vars,
+                }
+                item.files_snapshot = frozen["template"].get("files")
+                added_requests = True
             case_run = SimpleNamespace(
                 run_id="",
                 collection_run_id=context.collection_run_id,
@@ -281,8 +318,20 @@ async def build_snapshot(
                     "enabled": api_case.enabled if api_case else True,
                     "caseName": api_case.name if api_case else "",
                     "orderNo": item.order_no,
-                    "caseRun": await api_case_worker_snapshot(session, task, case_run, context),
+                    "caseRun": await api_case_worker_snapshot(
+                        session,
+                        task,
+                        case_run,
+                        context,
+                        request_template=frozen["template"] if frozen else None,
+                    ),
                 }
+            )
+        if added_requests:
+            protect_run(
+                run,
+                [row.value for row in env_vars if row.is_secret],
+                executor_inputs={"collection_requests": requests},
             )
         return {"taskType": task.task_type, "collectionRun": collection_run}
     else:

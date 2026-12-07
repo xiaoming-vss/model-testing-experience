@@ -5,7 +5,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
 from pydantic.alias_generators import to_camel
 
-from testing_agent.schemas.perf_case import PerfDataFile
+from testing_agent.schemas.perf_case import PerfWorkerDataFile
 
 PerfWorkerRunStatus = Literal["completed", "failed", "stopped", "canceled"]
 PerfWorkerOutcome = Literal[
@@ -28,7 +28,7 @@ class PerfSnapshotResponse(BaseModel):
     run_id: str
     case_name: str
     run_spec: dict[str, JsonValue]
-    data_files: list[PerfDataFile] = Field(default_factory=list)
+    data_files: list[PerfWorkerDataFile] = Field(default_factory=list)
     lease_seconds: int
 
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)

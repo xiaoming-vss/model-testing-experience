@@ -11,6 +11,7 @@ import { useMemo, useState } from 'react'
 import { buildUiRunLogLines, buildUiRunMetrics, type UiRunLogLevel } from '../utils/detailRunView'
 import { getExecutionStatusMeta } from '../utils/runHelpers'
 import { prettyPrintValue } from '../utils/uiTestCaseEditor'
+import { UiRunTestDataFiles } from './UiRunTestDataFiles'
 
 /*
  * 执行控制台：设计稿的 Live Log 是 Playwright 的实时日志通道，前端没有这条通道，
@@ -132,6 +133,8 @@ export function UiRunConsoleCard({ run, refreshing, onRefresh, canStop }: Props)
           </div>
         ))}
       </div>
+
+      <UiRunTestDataFiles files={run?.testDataFiles} />
 
       {snapshotSections.length > 0 ? (
         <div className="ui-wb-console-snapshot">

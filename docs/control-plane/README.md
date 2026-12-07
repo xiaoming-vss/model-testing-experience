@@ -21,7 +21,7 @@
 
 [UI 生成仓库画像源码 ADR](adr/0011-ui-generation-repository-source.md)
 
-[项目级接口库 ADR](adr/0012-project-interface-library.md)
+[项目级接口库 ADR](adr/0012-project-interface-library.md) · [项目测试数据版本 ADR](adr/0050-project-test-data-versions.md) · [隔离验收记录](../records/2026-12-07-project-test-data-verification.md)
 ｜[需求接口自动匹配契约](api-interface-match-contract.md)
 
 [元素库接口](ui-element-library.md)

@@ -362,6 +362,8 @@ class UiSuiteRunner:
             artifact_dir=case_artifact_dir,
             default_step_timeout_ms=execution_context.default_step_timeout_ms,
             variables=resolver,
+            file_client=self._control_plane_client,
+            task_id=snapshot.task_id,
         )
         screenshot_policy = screenshot_policy_from_suite(snapshot.suite)
 

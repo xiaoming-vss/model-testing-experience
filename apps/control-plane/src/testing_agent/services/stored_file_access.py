@@ -18,6 +18,7 @@ from testing_agent.models.project_skill_space import ProjectSkillSpace
 from testing_agent.models.requirement import Requirement
 from testing_agent.models.sprint import Sprint
 from testing_agent.models.stored_file import StoredFile
+from testing_agent.models.test_data_version import TestDataVersion
 from testing_agent.models.ui_test_case import UiTestCase
 from testing_agent.models.ui_test_case_run import UiTestCaseRun
 from testing_agent.models.ui_test_suite import UiTestSuite
@@ -89,6 +90,10 @@ async def require_file_resource(session: AsyncSession, row: StoredFile) -> None:
             ):
                 return
         raise ErrNotFound()
+    elif row.resource_type == row.purpose == "test_data":
+        query = select(TestDataVersion.file_id).where(
+            TestDataVersion.file_id == row.file_id, TestDataVersion.asset_id == row.resource_id
+        )
     elif row.resource_type == "perf_case" and row.purpose == "perf_case_data":
         query = select(PerfCase.case_id).where(
             PerfCase.case_id == row.resource_id,

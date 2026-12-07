@@ -164,6 +164,7 @@ def parse_step_definition(raw: Mapping[str, Any], index: int) -> UiStepDefinitio
         description=raw.get("description"),
         comparator=raw.get("comparator"),
         save_to=save_to,
+        test_data_file=raw.get("testDataFile"),
     )
 
 

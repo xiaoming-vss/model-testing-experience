@@ -12,6 +12,7 @@ from testing_agent.models.project import Project
 from testing_agent.models.requirement import Requirement
 from testing_agent.models.sprint import Sprint
 from testing_agent.models.worker_task import WorkerTask
+from testing_agent.repositories.api_case import lock_api_cases_for_read
 from testing_agent.repositories.base import BaseRepository
 
 API_COLLECTION_RUN_SUMMARY_COLUMNS = (
@@ -42,12 +43,13 @@ API_COLLECTION_RUN_SUMMARY_COLUMNS = (
 
 
 class ApiCollectionRunRepository(BaseRepository):
-    async def get_collection(self, collection_id: str) -> ApiCollection | None:
-        return await self.session.scalar(
-            select(ApiCollection).where(
-                ApiCollection.collection_id == collection_id,
-            )
-        )
+    async def get_collection(
+        self, collection_id: str, *, lock_for_run: bool = False
+    ) -> ApiCollection | None:
+        query = select(ApiCollection).where(ApiCollection.collection_id == collection_id)
+        if lock_for_run:
+            query = query.with_for_update(read=True).execution_options(populate_existing=True)
+        return await self.session.scalar(query)
 
     async def get_requirement(self, requirement_id: str) -> Requirement | None:
         return await self.session.scalar(
@@ -73,14 +75,14 @@ class ApiCollectionRunRepository(BaseRepository):
         )
 
     async def list_cases(self, collection_id: str) -> list[ApiCase]:
-        return list(
-            (
-                await self.session.scalars(
-                    select(ApiCase)
-                    .where(ApiCase.collection_id == collection_id)
-                    .order_by(ApiCase.order_no)
-                )
-            ).all()
+        ids = list(
+            await self.session.scalars(
+                select(ApiCase.case_id).where(ApiCase.collection_id == collection_id)
+            )
+        )
+        return sorted(
+            await lock_api_cases_for_read(self.session, ids),
+            key=lambda case: (case.order_no, case.id),
         )
 
     async def page_runs(

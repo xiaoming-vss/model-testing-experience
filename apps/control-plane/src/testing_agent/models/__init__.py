@@ -72,6 +72,7 @@ from testing_agent.models.software_repository import SoftwareRepository
 from testing_agent.models.sprint import Sprint
 from testing_agent.models.sprint_daily_metrics import SprintDailyMetrics
 from testing_agent.models.stored_file import StoredFile
+from testing_agent.models.test_data_version import TestDataVersion
 from testing_agent.models.test_order import TestOrder
 from testing_agent.models.test_order_entry import TestOrderEntry
 from testing_agent.models.ui_element import UiElement, UiElementGroup
@@ -151,6 +152,7 @@ __all__ = [
     "Sprint",
     "SprintDailyMetrics",
     "TestOrder",
+    "TestDataVersion",
     "TestOrderEntry",
     "UiTestCase",
     "UiTestCaseRun",

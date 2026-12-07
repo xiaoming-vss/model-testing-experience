@@ -3,6 +3,7 @@ from __future__ import annotations
 from fastapi import Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from testing_agent.api.deps_auth import get_current_user_id
 from testing_agent.api.deps_common import get_file_service
 from testing_agent.core.config import Settings, get_settings
 from testing_agent.db.session import get_session
@@ -56,6 +57,16 @@ from testing_agent.services.ui_test_case import UiTestCaseService
 from testing_agent.services.ui_test_case_run import UiTestCaseRunService
 from testing_agent.services.ui_test_suite import UiTestSuiteService
 from testing_agent.services.zentao_mcp_cases import ZentaoMcpCases
+
+
+async def get_api_deletion_actor(
+    user_id: str = Depends(get_current_user_id),
+    session: AsyncSession = Depends(get_session),
+) -> str:
+    # Authentication is read-only. End its read view so deletion can lock the parent
+    # before establishing the view used to discover its runs under MySQL RR.
+    await session.rollback()
+    return user_id
 
 
 def get_api_case_service(

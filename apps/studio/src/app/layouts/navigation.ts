@@ -10,13 +10,14 @@ export function testingTabForLocation(pathname: string, search: string) {
             ? resolveTestingTab(new URLSearchParams(search).get('tab')) : null
 }
 
-export type AssetLibraryTab = 'cases' | 'interfaces' | 'elements' | 'repositories'
+export type AssetLibraryTab = 'cases' | 'interfaces' | 'elements' | 'repositories' | 'test-data'
 
 export const ASSET_LIBRARY_TABS = [
   { key: 'cases', label: '用例库' },
   { key: 'interfaces', label: '接口库' },
   { key: 'elements', label: '元素库' },
   { key: 'repositories', label: '软件仓库' },
+  { key: 'test-data', label: '测试数据' },
 ] as const satisfies readonly { key: AssetLibraryTab; label: string }[]
 
 export function resolveAssetLibraryTab(value: string | null): AssetLibraryTab {

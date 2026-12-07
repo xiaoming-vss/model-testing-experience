@@ -40,7 +40,7 @@ class StoredFile(Base):
         String(32),
         comment=(
             "文件业务用途：requirement/attachment/project_skill/ui_artifact/"
-            "perf_case_data/api_case_file"
+            "perf_case_data/api_case_file/test_data"
         ),
     )
     resource_type: Mapped[str] = mapped_column(
@@ -48,7 +48,7 @@ class StoredFile(Base):
         default="",
         comment=(
             "已关联的业务资源类型：requirement/bug/ai_generate_run/perf_case/project"
-            "_skill/ui_worker_task/api_case；空字符串表示未关联"
+            "_skill/ui_worker_task/api_case/test_data；空字符串表示未关联"
         ),
     )
     resource_id: Mapped[str] = mapped_column(String(64), default="", comment="已关联的业务资源标识")

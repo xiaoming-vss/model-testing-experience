@@ -19,6 +19,7 @@ class FileUploadRequest(StrictRequest):
         "ui_artifact",
         "perf_case_data",
         "api_case_file",
+        "test_data",
     ] = "attachment"
 
 

@@ -29,9 +29,9 @@ spec:
           image: {{ include "control-plane.image" . | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           command:
-            - alembic
-            - upgrade
-            - head
+            - python
+            - -m
+            - testing_agent.db.schema
           env:
             - name: APP_CONF
               value: /app/config/local.toml

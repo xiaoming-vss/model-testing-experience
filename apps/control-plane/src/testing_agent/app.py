@@ -53,6 +53,7 @@ from testing_agent.routers.resource_bindings import router as resource_bindings_
 from testing_agent.routers.shared_services import router as shared_services_router
 from testing_agent.routers.sprint_metrics import router as sprint_metrics_router
 from testing_agent.routers.sprints import router as sprints_router
+from testing_agent.routers.test_data import router as test_data_router
 from testing_agent.routers.test_debug_stream import router as test_debug_stream_router
 from testing_agent.routers.test_orders import router as test_orders_router
 from testing_agent.routers.test_report_ai_tasks import router as test_report_ai_tasks_router
@@ -152,6 +153,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return success_payload({"status": "ok"})
 
     v1.include_router(files_router)
+    v1.include_router(test_data_router)
     v1.include_router(auth_router, tags=["Auth"])
     v1.include_router(admin_users_router, tags=["Admin Users"])
     v1.include_router(ldap_settings_router, tags=["LDAP Settings"])

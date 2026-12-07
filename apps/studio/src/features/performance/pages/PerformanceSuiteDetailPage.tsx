@@ -26,7 +26,6 @@ import {
   Tooltip,
   Typography,
 } from 'antd'
-import type { UploadProps } from 'antd'
 import { CaseInvalidatedTag } from '@/shared/components/CaseInvalidatedTag'
 import { CaseInvalidationModal } from '@/shared/components/CaseInvalidationModal'
 import { TextCodeEditor } from '@/shared/components/TextCodeEditor/TextCodeEditor'
@@ -39,7 +38,7 @@ import { ProjectActionButton } from '@/domain/projects/components/ProjectActionB
 import { useProjectAccess } from '@/domain/projects/hooks/useProjectAccess'
 import { EnvironmentDrawer } from '@/domain/projects/components/EnvironmentDrawer'
 import { api, listItems } from '@/services/api'
-import { downloadStoredFile, uploadStoredFile } from '@/shared/api/files'
+import { downloadStoredFile } from '@/shared/api/files'
 import { saveBlob } from '@/shared/utils/download'
 import { message } from '@/shared/utils/feedback'
 import { formatTime, getErrorMessage, normalizeEnvironmentId } from '@/utils/format'
@@ -65,6 +64,7 @@ import { PerfContractToggle, type PerfContractView } from '../components/PerfCon
 import { PerfLoadModelForm } from '../components/PerfLoadModelForm'
 import { PerfStepEditor } from '../components/PerfStepsEditor'
 import { StartPerfRunModal } from '../components/StartPerfRunModal'
+import { usePerfDataFileAttachment } from '../hooks/usePerfDataFileAttachment'
 
 const { Text } = Typography
 
@@ -115,7 +115,6 @@ export function PerformanceSuiteDetailPage() {
   const [caseRunOpen, setCaseRunOpen] = useState(false)
   const [environmentDrawerOpen, setEnvironmentDrawerOpen] = useState(false)
   const [selectedEnvironmentId, setSelectedEnvironmentId] = useState<string | undefined>(undefined)
-  const [uploading, setUploading] = useState(false)
   const [createCaseOpen, setCreateCaseOpen] = useState(false)
   const [createCaseForm] = Form.useForm<{ name: string }>()
 
@@ -399,38 +398,9 @@ export function PerformanceSuiteDetailPage() {
     onError: (error) => message.error(getErrorMessage(error)),
   })
 
-  async function uploadDataFile(file: File) {
-    if (!projectId || !activeCase) return
-    if (!/\.(csv|json)$/i.test(file.name)) {
-      message.warning('数据文件仅支持 CSV / JSON')
-      return
-    }
-    setUploading(true)
-    try {
-      const fileId = await uploadStoredFile(projectId, file, 'perf_case_data')
-      const updated = await api.updatePerfCase(activeCase.caseId, {
-        yaml,
-        dataFileIds: [...dataFiles.map((item) => item.fileId), fileId],
-      })
-      applySavedCase(updated)
-      message.success('数据文件已上传并关联')
-    } catch (error) {
-      message.error(getErrorMessage(error))
-    } finally {
-      setUploading(false)
-    }
-  }
-
-  const uploadProps: UploadProps = {
-    accept: '.csv,.json',
-    showUploadList: false,
-    multiple: false,
-    disabled: uploading || !canWrite || !caseHydrated,
-    beforeUpload: (file) => {
-      void uploadDataFile(file)
-      return false
-    },
-  }
+  const { uploading, uploadProps, selectDataVersion } = usePerfDataFileAttachment({
+    projectId, caseId: activeCaseId, dataFiles, yaml, enabled: canWrite && caseHydrated, onSaved: applySavedCase,
+  })
 
   async function downloadFile(file: PerfDataFile) {
     try {
@@ -798,6 +768,7 @@ export function PerformanceSuiteDetailPage() {
                     />
                     <div className="border-t border-[var(--app-surface-divider)]" />
                     <PerfCaseDataSection
+                      projectId={projectId ?? ''}
                       value={activeForm}
                       dataFiles={activeDataFiles}
                       disabled={!canWrite}
@@ -807,6 +778,7 @@ export function PerformanceSuiteDetailPage() {
                       onChange={applyForm}
                       onDownload={file => void downloadFile(file)}
                       onRemoveFile={file => removeDataFileMutation.mutate(file.fileId)}
+                      onSelectVersion={(file, replaceFileId) => void selectDataVersion(file, replaceFileId)}
                     />
                   </div>
                 </div> : <Card size="small" title="无法进入表单编辑">

@@ -762,6 +762,17 @@ async def test_api_collection_item_complete_creates_case_run_and_binds_item(monk
             super().__init__(task)
             self.added = []
 
+        async def api_collection_result_parents(self, task_id: str, item_id: str):
+            assert (task_id, item_id) == ("task-1", "item-1")
+            return item.case_id, collection_run.environment_id
+
+        async def rollback(self):
+            pass
+
+        async def lock_api_result_parents(self, case_ids, environment_id):
+            assert case_ids == [item.case_id]
+            assert environment_id == collection_run.environment_id
+
         async def get_api_item(self, item_id: str):
             assert item_id == "item-1"
             return item

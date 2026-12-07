@@ -21,6 +21,7 @@ export type UiTestStepFormValue = {
   enabled?: boolean
   description?: string
   saveTo?: UiStepSaveRule[]
+  testDataFile?: { fileId: string; filename?: string; testDataVersion?: number }
 }
 
 /** 后置提取的白名单规范化：空规则保留在表单里，序列化时丢弃。 */
@@ -89,6 +90,7 @@ function normalizeStepValue(step: Partial<UiTestStepFormValue>, index: number): 
     enabled: step.enabled ?? true,
     description: step.description ?? '',
     saveTo: Array.isArray(step.saveTo) ? step.saveTo.map(normalizeSaveRule) : undefined,
+    ...(step.testDataFile ? { testDataFile: step.testDataFile } : {}),
   }
 }
 
@@ -132,6 +134,7 @@ export function serializeSteps(steps?: UiTestStepFormValue[]) {
       ...(requiresUiStepLocator(step.keyword?.trim()) && step.locatorValue?.trim() ? { locatorValue: step.locatorValue.trim() } : {}),
       ...(usesUiStepOperation(step.keyword?.trim()) && step.operationValue?.trim() ? { operationValue: step.operationValue.trim() } : {}),
       ...(usesUiStepComparator(step.keyword?.trim()) && step.comparator?.trim() ? { comparator: step.comparator.trim() } : {}),
+      ...(step.keyword === 'upload_file' && step.testDataFile?.fileId ? { testDataFile: { fileId: step.testDataFile.fileId } } : {}),
       ...buildSaveToPayload(step.saveTo),
       continueOnFailure: Boolean(step.continueOnFailure),
       enabled: step.enabled ?? true,

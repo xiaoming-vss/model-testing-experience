@@ -1,5 +1,7 @@
 import { FormBodyEditor } from './FormBodyEditor'
 import { uploadStoredFile } from '@/shared/api/files'
+import { TestDataPickerButton } from '@/shared/components/files/TestDataPicker'
+import type { TestDataVersion } from '@/shared/api/testData'
 import { message } from '@/shared/utils/feedback'
 import {
   KV_BODY_CELL_CLASS,
@@ -29,6 +31,7 @@ type Props = {
 }
 
 type FilePartRowProps = {
+  projectId?: string
   item: ApiCaseFile
   index: number
   disabled: boolean
@@ -36,12 +39,14 @@ type FilePartRowProps = {
   uploadDisabled: boolean
   onFieldChange: (index: number, field: string) => void
   onUpload: (index: number, file: File) => void
+  onSelect: (index: number, file: TestDataVersion) => void
   onRemove: (index: number) => void
 }
 
 const MAX_FILE_PARTS = 10
 
 function FilePartRow({
+  projectId,
   item,
   index,
   disabled,
@@ -49,6 +54,7 @@ function FilePartRow({
   uploadDisabled,
   onFieldChange,
   onUpload,
+  onSelect,
   onRemove,
 }: FilePartRowProps) {
   return (
@@ -66,13 +72,16 @@ function FilePartRow({
         {item.fileId ? (
           <span className="api-multipart-file-name block min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-[12px]">
             {item.filename || item.fileId}
+            {item.testDataVersion ? ` · v${item.testDataVersion}` : ''}
           </span>
         ) : (
           <span className="text-[12px] text-[var(--app-status-warning-text)]">待绑定测试文件</span>
         )}
       </td>
       <td className={KV_BODY_CELL_CLASS}>
-        <div className="flex items-center justify-end gap-1">
+        <div className="flex flex-wrap items-center justify-end gap-1">
+          <TestDataPickerButton projectId={projectId ?? ''} currentFileId={item.fileId}
+            disabled={uploadDisabled} onSelect={file => onSelect(index, file)} />
           <Upload
             showUploadList={false}
             beforeUpload={(file) => {
@@ -134,6 +143,7 @@ export function MultipartBodyEditor({
             filename: file.name,
             contentType: file.type || 'application/octet-stream',
             size: file.size,
+            testDataVersion: undefined,
           }
         : item))
       message.success('测试文件已上传，保存用例后生效')
@@ -185,7 +195,7 @@ export function MultipartBodyEditor({
                 <tr>
                   <th className={KV_HEAD_CELL_CLASS}>字段名</th>
                   <th className={KV_HEAD_CELL_CLASS}>测试文件</th>
-                  <th className={`${KV_HEAD_CELL_ACTION_CLASS} w-[112px]`} />
+                  <th className={KV_HEAD_CELL_ACTION_CLASS} />
                 </tr>
               </thead>
               <tbody>
@@ -193,6 +203,7 @@ export function MultipartBodyEditor({
                   <FilePartRow
                     key={`${item.fileId || 'draft'}-${index}`}
                     item={item}
+                    projectId={projectId}
                     index={index}
                     disabled={disabled || uploadingIndex !== null}
                     uploading={uploadingIndex === index}
@@ -201,6 +212,12 @@ export function MultipartBodyEditor({
                       itemIndex === rowIndex ? { ...row, field } : row
                     )))}
                     onUpload={upload}
+                    onSelect={(rowIndex, file) => onChange?.(files.map((row, itemIndex) => (
+                      itemIndex === rowIndex ? {
+                        ...row, fileId: file.fileId, filename: file.filename, contentType: file.contentType,
+                        size: file.size, testDataVersion: file.number,
+                      } : row
+                    )))}
                     onRemove={(rowIndex) => onChange?.(files.filter((_, itemIndex) => itemIndex !== rowIndex))}
                   />
                 ))}

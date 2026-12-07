@@ -27,12 +27,13 @@ class ApiCollectionRepository(ResourceRepository):
     async def get_project(self, project_id: str) -> Project | None:
         return await self.session.scalar(select(Project).where(Project.project_id == project_id))
 
-    async def get_collection(self, collection_id: str) -> ApiCollection | None:
-        return await self.session.scalar(
-            select(ApiCollection).where(
-                ApiCollection.collection_id == collection_id,
-            )
-        )
+    async def get_collection(
+        self, collection_id: str, *, for_update: bool = False
+    ) -> ApiCollection | None:
+        query = select(ApiCollection).where(ApiCollection.collection_id == collection_id)
+        if for_update:
+            query = query.with_for_update()
+        return await self.session.scalar(query)
 
     async def list_by_requirement(self, requirement_id: str) -> list[ApiCollection]:
         return list(

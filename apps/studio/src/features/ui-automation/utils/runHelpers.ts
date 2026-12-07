@@ -1,4 +1,4 @@
-import type { RunUiTestSuitePayload, UiScreenshotPolicy, UiTestCaseDebugRunPayload, UiTestCaseRun, UiTestSuiteRunItem, UiTestSuiteRunReport, UiTestSuiteRunSummary } from '@/services/api'
+import type { RunUiTestSuitePayload, UiTestCaseDebugRunPayload, UiTestCaseRun, UiTestSuiteRunItem, UiTestSuiteRunReport, UiTestSuiteRunSummary } from '@/services/api'
 
 export function buildUiSuiteRunPayload(
   environmentId: string,
@@ -29,7 +29,6 @@ export function buildUiSuiteDebugRunPayload(
     viewportWidth?: number
     viewportHeight?: number
     defaultStepTimeoutMs?: number
-    screenshotPolicy?: UiScreenshotPolicy
   } | null,
 ): UiTestCaseDebugRunPayload {
   const payload: UiTestCaseDebugRunPayload = { environmentId }
@@ -39,7 +38,6 @@ export function buildUiSuiteDebugRunPayload(
   if (uiTestSuite?.viewportWidth !== undefined) payload.viewportWidth = uiTestSuite.viewportWidth
   if (uiTestSuite?.viewportHeight !== undefined) payload.viewportHeight = uiTestSuite.viewportHeight
   if (uiTestSuite?.defaultStepTimeoutMs !== undefined) payload.defaultStepTimeoutMs = uiTestSuite.defaultStepTimeoutMs
-  if (uiTestSuite?.screenshotPolicy !== undefined) payload.screenshotPolicy = uiTestSuite.screenshotPolicy
 
   return payload
 }

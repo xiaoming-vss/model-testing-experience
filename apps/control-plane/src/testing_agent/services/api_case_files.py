@@ -13,6 +13,7 @@ from testing_agent.core.utc import naive_utcnow
 from testing_agent.models.api_case import ApiCase
 from testing_agent.models.stored_file import StoredFile
 from testing_agent.services.stored_file import StoredFileService
+from testing_agent.services.test_data import is_shared_file, metadata_matches, shared_version
 
 MAX_CASE_FILE_PARTS = 10
 MAX_CASE_FILES_BYTES = 100 * 1024 * 1024
@@ -51,6 +52,8 @@ async def bind_case_files(
     project_id: str,
     case_id: str,
     refs: Sequence[Any],
+    *,
+    current_file_ids: set[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Attach uploaded files to a multipart case and return frozen metadata."""
 
@@ -74,14 +77,26 @@ async def bind_case_files(
         if file_id in seen:
             raise dynamic_error(ErrBadRequest, f"文件部件重复引用同一文件: {file_id}")
         seen.add(file_id)
-        row = await files.attach(
-            user_id,
-            file_id,
-            project_id,
-            "api_case",
-            case_id,
-            purpose="api_case_file",
-        )
+        row = await files.get(file_id)
+        version = None
+        if row.purpose == "test_data":
+            version = await shared_version(files.session, row, project_id)
+        else:
+            if (
+                row.project_id == project_id
+                and row.resource_id == case_id
+                and row.status in {"attached", "archived"}
+                and file_id not in (current_file_ids or set())
+            ):
+                raise dynamic_error(ErrBadRequest, "测试文件已从用例移除，请重新上传")
+            row = await files.attach(
+                user_id,
+                file_id,
+                project_id,
+                "api_case",
+                case_id,
+                purpose="api_case_file",
+            )
         total += row.size
         bound.append(
             _metadata(
@@ -93,43 +108,40 @@ async def bind_case_files(
                 sha256=row.sha256,
             )
         )
+        if version is not None:
+            bound[-1]["testDataVersion"] = version
     if total > MAX_CASE_FILES_BYTES:
         raise dynamic_error(ErrBadRequest, "API 用例文件部件总大小超过 100MB 限制")
     return bound
 
 
-def bound_file_ids(metadata: Sequence[Any]) -> set[str]:
-    return {
-        str(item.get("fileId") or "")
-        for item in metadata
-        if isinstance(item, dict) and item.get("fileId")
-    }
-
-
 async def release_case_files(
     session: AsyncSession, case_id: str, keep_file_ids: set[str] | None = None
 ) -> None:
-    """Mark no-longer-referenced case files for lifecycle cleanup."""
+    """Make removed private files due; the collector checks frozen run dependencies."""
 
     keep = keep_file_ids or set()
     rows = (
         await session.scalars(
-            select(StoredFile).where(
+            select(StoredFile)
+            .where(
                 StoredFile.resource_type == "api_case",
                 StoredFile.resource_id == case_id,
+                StoredFile.purpose == "api_case_file",
             )
+            .order_by(StoredFile.file_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
     ).all()
     now = naive_utcnow()
     for row in rows:
         if row.file_id in keep:
             continue
-        row.status = "deleting"
-        row.expires_at = now
-
-
-async def delete_case_files(session: AsyncSession, case_id: str) -> None:
-    await release_case_files(session, case_id)
+        if row.status != "attached":
+            row.status = "deleting"
+        if row.expires_at > now:
+            row.expires_at = now
 
 
 async def ensure_case_files_bound(
@@ -140,7 +152,7 @@ async def ensure_case_files_bound(
     """Reject a run while any multipart part is unbound or its file is unusable."""
 
     missing: list[str] = []
-    referenced: dict[str, tuple[ApiCase, dict[str, Any]]] = {}
+    referenced: list[tuple[str, ApiCase, dict[str, Any]]] = []
     for case in cases:
         for item in getattr(case, "files_json", None) or []:
             if not isinstance(item, dict):
@@ -150,7 +162,7 @@ async def ensure_case_files_bound(
             if not file_id:
                 missing.append(f"{case.name}:{field}")
                 continue
-            referenced[file_id] = (case, item)
+            referenced.append((file_id, case, item))
     if missing:
         raise dynamic_error(
             ErrBadRequest,
@@ -159,21 +171,28 @@ async def ensure_case_files_bound(
     if not referenced:
         return
     rows = (
-        await session.scalars(select(StoredFile).where(StoredFile.file_id.in_(list(referenced))))
+        await session.scalars(
+            select(StoredFile)
+            .where(StoredFile.file_id.in_({item[0] for item in referenced}))
+            .order_by(StoredFile.file_id)
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
     ).all()
     by_id = {row.file_id: row for row in rows}
-    for file_id, (case, item) in referenced.items():
+    for file_id, case, item in referenced:
         row = by_id.get(file_id)
+        owned = row is not None and (
+            is_shared_file(row, project_id)
+            or (row.purpose, row.resource_type, row.resource_id)
+            == ("api_case_file", "api_case", case.case_id)
+        )
         if (
             row is None
             or row.status != "attached"
-            or row.purpose != "api_case_file"
-            or row.resource_type != "api_case"
-            or row.resource_id != case.case_id
+            or not owned
             or row.project_id != project_id
-            or row.filename != str(item.get("filename") or "")
-            or row.size != int(item.get("size") or 0)
-            or row.sha256 != str(item.get("sha256") or "")
+            or not metadata_matches(row, item)
         ):
             raise dynamic_error(
                 ErrBadRequest,

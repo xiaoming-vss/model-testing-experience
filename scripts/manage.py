@@ -526,9 +526,12 @@ def main():
         "run", help="Run one service locally; install its dependencies first"
     )
     run.add_argument("service", choices=PROJECTS)
-    sub.add_parser(
+    migrate = sub.add_parser(
         "migrate", help="Apply database migrations using local configuration"
     )
+    migrate_mode = migrate.add_mutually_exclusive_group()
+    migrate_mode.add_argument("--check", action="store_true", help="Check test-data schema on a stamped MySQL database")
+    migrate_mode.add_argument("--sync-test-data", action="store_true", help="Add missing test-data structures to a stamped MySQL database")
     compose = sub.add_parser(
         "compose",
         help="Generate Docker config and forward remaining args to Docker Compose",
@@ -561,7 +564,7 @@ def main():
         "studio": ["npm", "run", "dev"],
     }
     command = (
-        ["uv", "run", "--locked", "alembic", "upgrade", "head"]
+        ["uv", "run", "--locked", "python", "-m", "testing_agent.db.schema", *argv[1:]]
         if args.action == "migrate"
         else commands[name]
     )

@@ -66,7 +66,8 @@ export function PerformanceCaseRunDetailPage() {
   ]
 
   const fileColumns: TableProps<PerfDataFile>['columns'] = [
-    { title: '文件名', dataIndex: 'filename', ellipsis: true },
+    { title: '文件名', dataIndex: 'filename', ellipsis: true, render: (name, file) =>
+      file.testDataVersion ? `${name} · v${file.testDataVersion}` : name },
     { title: '大小', dataIndex: 'size', width: 100, render: (size: number) => formatPerfFileSize(size) },
     {
       title: 'SHA-256',

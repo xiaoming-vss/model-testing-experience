@@ -11,11 +11,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from testing_agent.core.errors import ErrNotFound
 from testing_agent.models.api_case import ApiCase
 from testing_agent.models.api_case_run import ApiCaseRun
-from testing_agent.models.api_collection import ApiCollection
 from testing_agent.models.api_collection_run import ApiCollectionRun, ApiCollectionRunItem
 from testing_agent.models.stored_file import StoredFile
 from testing_agent.services.execution_secrets import private_payload
 from testing_agent.services.stored_file import StoredFileService
+from testing_agent.services.test_data import is_shared_file
 from testing_agent.services.worker import find_task
 from testing_agent.services.worker_authorization import authorize_execution
 from testing_agent.services.worker_domains.guard import ensure_worker_match
@@ -44,7 +44,9 @@ def _find_file(metadata: Any, file_id: str) -> dict[str, Any] | None:
 async def _single_run_metadata(
     session: AsyncSession, run: ApiCaseRun, row: StoredFile
 ) -> dict[str, Any]:
-    if run.case_id != row.resource_id or run.project_id != row.project_id:
+    if run.project_id != row.project_id or (
+        not is_shared_file(row, run.project_id) and run.case_id != row.resource_id
+    ):
         raise ErrNotFound()
     snapshot = private_payload(run).get("request_snapshot_json")
     if not isinstance(snapshot, dict):
@@ -60,28 +62,34 @@ async def _collection_run_metadata(
 ) -> dict[str, Any]:
     if run.project_id != row.project_id:
         raise ErrNotFound()
-    item = await session.scalar(
-        select(ApiCollectionRunItem).where(
-            ApiCollectionRunItem.collection_run_id == run.collection_run_id,
-            ApiCollectionRunItem.case_id == row.resource_id,
+    query = (
+        select(
+            ApiCollectionRunItem.item_id,
+            ApiCollectionRunItem.files_snapshot,
+            ApiCase.body_type,
+            ApiCase.files_json,
         )
-    )
-    if item is None:
-        raise ErrNotFound()
-    case = await session.scalar(
-        select(ApiCase)
-        .join(ApiCollection, ApiCollection.collection_id == ApiCase.collection_id)
+        .join(ApiCase, ApiCase.case_id == ApiCollectionRunItem.case_id)
         .where(
-            ApiCase.case_id == row.resource_id,
-            ApiCollection.project_id == row.project_id,
+            ApiCollectionRunItem.collection_run_id == run.collection_run_id,
+            ApiCase.collection_id == run.collection_id,
         )
     )
-    if case is None:
-        raise ErrNotFound()
-    metadata = _find_file(case.files_json, row.file_id)
-    if metadata is None:
-        raise ErrNotFound()
-    return metadata
+    if not is_shared_file(row, run.project_id):
+        query = query.where(ApiCollectionRunItem.case_id == row.resource_id)
+    requests = private_payload(run).get("collection_requests") or {}
+    for item_id, frozen_files, body_type, live_files in await session.execute(query):
+        files = (
+            frozen_files
+            if item_id in requests
+            else live_files
+            if body_type == "multipart"
+            else None
+        )
+        metadata = _find_file(files, row.file_id)
+        if metadata is not None and _metadata_matches(row, metadata):
+            return metadata
+    raise ErrNotFound()
 
 
 async def _api_task_file(
@@ -97,8 +105,10 @@ async def _api_task_file(
     row = await files.get(file_id)
     if (
         row.status != "attached"
-        or row.purpose != "api_case_file"
-        or row.resource_type != "api_case"
+        or not (
+            is_shared_file(row, row.project_id)
+            or (row.purpose == "api_case_file" and row.resource_type == "api_case")
+        )
         or not row.resource_id
     ):
         raise ErrNotFound()

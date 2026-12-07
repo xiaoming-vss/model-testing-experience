@@ -53,6 +53,7 @@ export function UiStepConfigPanel({ page }: { page: UiTestSuiteCasePageModel }) 
     </div>
     <div id="ui-step-config-body" className="ui-step-details-body flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
       <UiStepEditor
+        projectId={page.projectId}
         watchedSteps={watchedSteps}
         selectedStepIndex={selectedStepIndex}
         activeTab={stepConfigTab}

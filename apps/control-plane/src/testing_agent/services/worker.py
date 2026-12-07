@@ -13,6 +13,7 @@ from testing_agent.domain.worker_context import (
     UiWorkerContext,
     WorkerExecutionContext,
 )
+from testing_agent.models.api_case import ApiCase
 from testing_agent.models.integration_connection import IntegrationConnection
 from testing_agent.models.project_skill_space import ProjectSkillSpace
 from testing_agent.models.worker_task import WorkerTask
@@ -87,6 +88,7 @@ async def build_snapshot(
     task: WorkerTask,
     *,
     context: WorkerExecutionContext | None = None,
+    api_cases: dict[str, ApiCase] | None = None,
 ) -> dict[str, Any]:
     if domain == "ai":
         raise ErrNotFound()
@@ -95,7 +97,7 @@ async def build_snapshot(
     if domain == "api":
         if not isinstance(context, ApiWorkerContext):
             raise ErrBadRequest()
-        return await api.build_snapshot(session, task, context)
+        return await api.build_snapshot(session, task, context, cases=api_cases)
     if domain == "ui":
         if not isinstance(context, UiWorkerContext):
             raise ErrBadRequest()
