@@ -24,6 +24,7 @@ from testing_agent.repositories.worker_task import WorkerTaskRepository
 from testing_agent.schemas.workers import (
     WorkerTaskEventRequest,
 )
+from testing_agent.services.api_case_files import ensure_case_files_bound
 from testing_agent.services.api_request_render import (
     api_case_request_template,
     render_api_case_request,
@@ -101,6 +102,9 @@ async def api_case_worker_snapshot(
     request_template: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     private = private_payload(run) if run else {}
+    request_template = (
+        request_template if request_template is not None else private.get("request_template")
+    )
     case_id = run.case_id if run else context.case_id
     collection_id = run.collection_id if run else context.collection_id
     environment_id = run.environment_id if run else ""
@@ -126,12 +130,16 @@ async def api_case_worker_snapshot(
             request_snapshot = rendered.snapshot
             runtime_vars = rendered.runtime_vars
 
-    api_case = await session.scalar(select(ApiCase).where(ApiCase.case_id == case_id))
+    api_case = (
+        await session.scalar(select(ApiCase).where(ApiCase.case_id == case_id))
+        if request_template is None
+        else None
+    )
     environment = (
         await session.scalar(
             select(ApiEnvironment).where(ApiEnvironment.environment_id == environment_id)
         )
-        if environment_id
+        if environment_id and request_template is None
         else None
     )
 
@@ -224,7 +232,11 @@ async def update_item_counts(session: AsyncSession, collection_run_id: str) -> N
 
 
 async def build_snapshot(
-    session: AsyncSession, task: WorkerTask, context: ApiWorkerContext
+    session: AsyncSession,
+    task: WorkerTask,
+    context: ApiWorkerContext,
+    *,
+    cases: dict[str, ApiCase] | None = None,
 ) -> dict[str, Any]:
     if context.collection_run_id:
         run = await session.scalar(
@@ -249,11 +261,11 @@ async def build_snapshot(
         private = private_payload(run)
         requests = private.get("collection_requests") or {}
         env_vars = []
+        added_requests = False
         if run and any(item.item_id not in requests for item in items):
             env_vars = await authorized_environment_vars(
                 session, run.trigger_user_id, run.environment_id
             )
-            protect_run(run, [row.value for row in env_vars if row.is_secret])
         collection_run: dict[str, Any] = {
             "taskId": task.task_id,
             "runId": task.run_id,
@@ -263,17 +275,29 @@ async def build_snapshot(
             "items": [],
         }
         for item in items:
-            api_case = await session.scalar(select(ApiCase).where(ApiCase.case_id == item.case_id))
+            api_case = (
+                cases.get(item.case_id)
+                if cases is not None
+                else await session.scalar(select(ApiCase).where(ApiCase.case_id == item.case_id))
+            )
             frozen = requests.get(item.item_id)
             request_snapshot: dict[str, Any] = {}
             runtime_vars: dict[str, Any] = {}
             if frozen:
                 request_snapshot = frozen["request"]
-                runtime_vars = private.get("runtime_vars_json") or {}
-            elif api_case and environment:
+                runtime_vars = frozen.get("runtime_vars", private.get("runtime_vars_json")) or {}
+            elif api_case and environment and run:
+                await ensure_case_files_bound(session, [api_case], run.project_id)
                 rendered = render_api_case_request(api_case, environment, list(env_vars))
                 request_snapshot = rendered.snapshot
                 runtime_vars = rendered.runtime_vars
+                frozen = requests[item.item_id] = {
+                    "template": api_case_request_template(api_case, environment),
+                    "request": request_snapshot,
+                    "runtime_vars": runtime_vars,
+                }
+                item.files_snapshot = frozen["template"].get("files")
+                added_requests = True
             case_run = SimpleNamespace(
                 run_id="",
                 collection_run_id=context.collection_run_id,
@@ -298,6 +322,12 @@ async def build_snapshot(
                         request_template=frozen["template"] if frozen else None,
                     ),
                 }
+            )
+        if added_requests:
+            protect_run(
+                run,
+                [row.value for row in env_vars if row.is_secret],
+                executor_inputs={"collection_requests": requests},
             )
         return {"taskType": task.task_type, "collectionRun": collection_run}
     else:

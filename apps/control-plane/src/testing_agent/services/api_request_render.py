@@ -110,6 +110,16 @@ def case_files(api_case: Any) -> list[dict[str, Any]]:
     ]
 
 
+def bound_file_ids(parts: object) -> set[str]:
+    if not isinstance(parts, list):
+        return set()
+    return {
+        str(item.get("fileId") or item.get("file_id"))
+        for item in parts
+        if isinstance(item, dict) and (item.get("fileId") or item.get("file_id"))
+    }
+
+
 def without_content_type(headers: dict[str, Any]) -> dict[str, Any]:
     return {
         key: value for key, value in headers.items() if str(key).strip().lower() != "content-type"

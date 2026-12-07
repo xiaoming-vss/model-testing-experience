@@ -9,8 +9,20 @@ from testing_agent.models.ui_test_case_run import UiTestCaseRun
 from testing_agent.models.ui_test_suite_run import UiTestSuiteRun, UiTestSuiteRunItem
 from testing_agent.schemas.ui_run import DebugRunUiCaseRequest, RunUiSuiteRequest
 from testing_agent.schemas.workers import WorkerTaskEventRequest
-from testing_agent.services.ui_test_case_run import UiTestCaseRunService
+from testing_agent.services.ui_test_case_run import UiTestCaseRunService, snapshot_test_data_files
 from testing_agent.services.worker import build_snapshot, complete_domain_run
+
+
+def test_history_projection_omits_disabled_and_missing_inputs_without_reordering_steps():
+    file = {"filename": "sample.csv", "testDataVersion": 2, "fileId": "internal-file-id"}
+    upload = {"keyword": "upload_file", "testDataFile": file}
+    case = {"stepsJson": [{**upload, "enabled": False}, {"keyword": "upload_file"}, upload]}
+    assert snapshot_test_data_files({"case": case}) == [
+        {"stepNumber": 3, "filename": "sample.csv", "version": 2}
+    ]
+    assert snapshot_test_data_files({"case": {"stepsJson": [{**upload, "enabled": False}]}}) == []
+    assert snapshot_test_data_files({"case": {}}) == []
+    assert snapshot_test_data_files(None) == []
 
 
 class FakeUiRunRepository:

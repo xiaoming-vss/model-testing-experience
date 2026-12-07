@@ -2,9 +2,11 @@
 
 from datetime import datetime
 
-from sqlalchemy import exists, or_, select, tuple_
+from sqlalchemy import and_, exists, func, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
 
+from testing_agent.models.api_case import ApiCase
 from testing_agent.models.bug import Bug
 from testing_agent.models.file_verification import FileVerification
 from testing_agent.models.stored_file import StoredFile
@@ -28,8 +30,51 @@ class FileCleanupRepository:
                 StoredFile.staging_key != "",
             ]
         else:
+            bound: ColumnElement[bool]
+            if self.session.get_bind().dialect.name == "sqlite":
+                parts = func.json_each(ApiCase.files_json).table_valued("value", "type")
+                bound = exists(
+                    select(1)
+                    .select_from(parts)
+                    .where(
+                        parts.c.type == "object",
+                        or_(
+                            func.json_extract(parts.c.value, "$.fileId") == StoredFile.file_id,
+                            func.json_extract(parts.c.value, "$.file_id") == StoredFile.file_id,
+                        ),
+                    )
+                    .correlate(ApiCase, StoredFile)
+                )
+            else:
+                bound = or_(
+                    func.json_contains(
+                        ApiCase.files_json, func.json_object("fileId", StoredFile.file_id)
+                    )
+                    == 1,
+                    func.json_contains(
+                        ApiCase.files_json, func.json_object("file_id", StoredFile.file_id)
+                    )
+                    == 1,
+                )
+            current_api_binding = exists(
+                select(1)
+                .where(
+                    ApiCase.case_id == StoredFile.resource_id,
+                    ApiCase.body_type == "multipart",
+                    bound,
+                )
+                .correlate(StoredFile)
+            )
             conditions += [
-                StoredFile.status.in_(["pending", "ready", "deleting"]),
+                or_(
+                    StoredFile.status.in_(["pending", "ready", "deleting"]),
+                    and_(
+                        StoredFile.status == "attached",
+                        StoredFile.purpose == "api_case_file",
+                        StoredFile.resource_type == "api_case",
+                        ~current_api_binding,
+                    ),
+                ),
                 ~exists().where(
                     FileVerification.operation_id == StoredFile.verification_id,
                     FileVerification.state == "running",

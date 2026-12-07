@@ -30,13 +30,15 @@ from testing_agent.schemas.api_case import ApiCaseRequest, ApiCaseResponse
 from testing_agent.schemas.api_run import ApiCaseRunResponse, RunApiCaseRequest
 from testing_agent.services.api_case_files import (
     bind_case_files,
-    bound_file_ids,
-    delete_case_files,
     ensure_case_files_bound,
     release_case_files,
 )
 from testing_agent.services.api_import_payload import normalize_json_value as normalize_json_value
-from testing_agent.services.api_request_render import render_api_case_request
+from testing_agent.services.api_request_render import (
+    api_case_request_template,
+    bound_file_ids,
+    render_api_case_request,
+)
 from testing_agent.services.case_lifecycle import (
     batch_set_invalidated,
 )
@@ -248,6 +250,7 @@ class ApiCaseService:
                 context.project.project_id,
                 case_id,
                 refs or [],
+                current_file_ids=bound_file_ids(old_files),
             )
             context.api_case.files_json = metadata
             await release_case_files(self.repository.session, case_id, bound_file_ids(metadata))
@@ -271,8 +274,8 @@ class ApiCaseService:
         context = await self.get_accessible_context(
             user_id, case_id, action="write", for_update=True
         )
-        await delete_case_files(self.repository.session, context.api_case.case_id)
         await self.deletion.delete(self.repository.session, context.api_case)
+        await release_case_files(self.repository.session, case_id)
         await self.repository.commit()
         return {}
 
@@ -297,7 +300,9 @@ class ApiCaseService:
                 action="execute",
             )
         else:
-            context = await self.get_accessible_context(user_id, case_id, action="execute")
+            context = await self.get_accessible_context(
+                user_id, case_id, action="execute", for_update=True
+            )
         if context.api_case.invalidated_at is not None:
             raise ErrApiCaseInvalidated()
         environment = await self.repository.get_environment(body.environment_id)
@@ -346,7 +351,15 @@ class ApiCaseService:
             error_message="",
             duration_ms=0,
         )
-        protect_run(run, [row.value for row in env_vars if row.is_secret])
+        protect_run(
+            run,
+            [row.value for row in env_vars if row.is_secret],
+            executor_inputs={
+                "request_template": api_case_request_template(context.api_case, environment)
+            }
+            if rendered.snapshot.get("files")
+            else None,
+        )
         task = WorkerTask(
             domain="api",
             task_id=new_id(),

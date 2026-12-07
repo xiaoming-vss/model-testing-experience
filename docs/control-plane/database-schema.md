@@ -55,13 +55,13 @@ ORDER BY TABLE_NAME, ORDINAL_POSITION;
 
 - `api_cases.body_type` 允许 `none/json/form/multipart/raw`。`multipart` 的文本部件保存在 `body_json`，文件部件保存在 `files_json`；其他请求体类型要求 `files_json` 为空。
 - `api_cases.files_json` 只保存文件部件元数据数组 `{field, fileId, filename, contentType, size, sha256}`，不保存字节；`fileId` 为空表示待绑定占位，单用例最多 10 个部件、总大小 100 MiB。
-- `stored_files` 新增代码级用途 `api_case_file`，对象目录 `api-case-files`，允许任意扩展名，单文件上限 50 MiB；文件与用例的关联为 `resource_type="api_case"`、`resource_id=case_id`。替换、删除用例或离开 multipart 时，不再被引用的文件标记 `deleting` 并设过期时间。
+- `stored_files` 新增代码级用途 `api_case_file`，对象目录 `api-case-files`，允许任意扩展名，单文件上限 50 MiB；文件与用例的关联为 `resource_type="api_case"`、`resource_id=case_id`。替换、删除用例或离开 multipart 时，将解绑的私有文件加入到期清理。清理器按当前绑定与运行快照核对依赖，在最后一个仍可执行的相关任务结束后转为 `deleting`。
 
 ### 项目测试数据版本
 
 - `test_data_versions` 的 `asset_id` 是资产标识，`number` 自 1 递增。该组合唯一，`file_id` 一对一关联已经核验的 `stored_files.file_id`。文件归属项目从 `stored_files.project_id` 检查。
 - `stored_files` 中的资产库版本用途与资源类型为 `test_data`，资源 ID 指向资产 ID。当前用例引用继续从 API 的 `files_json`、UI 的 `steps_json.testDataFile` 和性能的 `data_files_json` 读取；历史记录中的版本不计入当前引用来源。
-- `api_collection_run_items.files_snapshot` 冻结排队时的 multipart 文件部件。空数组表示 multipart 没有文件部件，空值表示旧记录或无需保存 multipart 文件部件。`api_collection_runs.private_payload` 加密保存同一时点的请求模板、初始请求和变量，历史展示 Worker 回传并脱敏的实际请求。
+- `api_collection_run_items.files_snapshot` 冻结排队时的 multipart 文件部件。空数组表示 multipart 没有文件部件，空值表示旧记录或无需保存 multipart 文件部件。旧条目缺少完整材料时，在首次向 Worker 交付快照时从当时保存的用例补齐，后续取文件与重试使用该快照。`api_collection_runs.private_payload` 加密保存请求模板、初始请求和变量，历史展示 Worker 回传并脱敏的实际请求。
 - 性能文件快照中的 `filename` 是脚本工作目录的文件名。选定异名版本时另存 `sourceFilename` 表示对象原文件名，`fileId` 始终标识实际准备的版本。
 - 运行创建时把文件元数据冻结到 `api_case_runs.request_snapshot_json.files`（集合运行使用创建时的条目和用例快照）；运行前若仍有空 `fileId` 或文件不可用则拒绝。Worker 通过内部流式端点取文件并校验冻结的 `size/sha256`。
 - 结构决策、存储与部署顺序见 [ADR 0042](adr/0042-api-case-file-upload.md)。已存在的本地开发库不会因重新执行 `alembic upgrade head` 获得基线内的新列；需手动补 `api_cases.files_json`（或重建空库后重新初始化）。

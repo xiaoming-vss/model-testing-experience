@@ -212,7 +212,7 @@ async def test_live_deleted_business_denies_fresh_file_authorization(live, kind)
         # A separate connection sees the committed deletion immediately.
         async with sessions() as reader:
             gateway = StoredFileService(reader, settings[0].s3)
-            for operation in (gateway.metadata, gateway.download):
+            for operation in (gateway.accessible, gateway.download):
                 with pytest.raises(AppError) as rejected:
                     await operation("viewer", file_id)
                 assert rejected.value.http_code == 404

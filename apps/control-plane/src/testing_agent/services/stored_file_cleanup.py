@@ -14,6 +14,7 @@ from testing_agent.core.object_storage import ObjectStorage, ObjectStorageSettin
 from testing_agent.core.sid import new_id
 from testing_agent.core.utc import naive_utcnow
 from testing_agent.repositories.file_cleanup import FileCleanupRepository
+from testing_agent.services.api_file_retention import active_api_file_ids
 from testing_agent.services.file_verification import FileVerificationWorkflow
 
 logger = logging.getLogger(__name__)
@@ -44,8 +45,13 @@ class StoredFileCleanup:
             self.settings.bucket, now, staging=staging, limit=limit
         )
         preserved = await self.repository.existing_bugs(rows) if not staging else set()
+        api_in_use = await active_api_file_ids(self.session, rows) if not staging else set()
         selected = []
         for row in rows:
+            if row.file_id in api_in_use:
+                # Check these again on the next sweep without blocking other expired files.
+                row.expires_at = now + CLEANUP_LEASE
+                continue
             if (
                 not staging
                 and row.resource_type == "bug"

@@ -61,3 +61,18 @@ UI Worker 实际浏览器成功执行后，原完成回报会把 `currentUrl`、
 | 权限、旧用例和窄屏 | 真实 API multipart、Chromium、k6 均读到 v1，改绑 API 后只该入口读到 v2。跨项目和无下载权被拒绝，旧无文件的 API/UI/性能执行通过。390px 搜索空态、键盘取消、上传 v1/v2 后下载原 v1 字节均通过 |
 
 隔离复现使用 MySQL 8.4、RustFS 1.0.3、Google Chrome、k6 和回环接收端。脚本、浏览器截图和逐项日志存于 `/tmp/mtx-test-data-fix.OSaWhOf2/`。其中 `prepare_stamped.py` 校验旧库、部分库及空库，`live.py seed` 和 `live.py main` 建立并执行合成项目，`fix_probes.py mixed-api <隔离 API/UI Worker PID>`、`rename-run`、`orphan` 和 `ui-suite` 复跑独立问题，`browser.py 1280` 和 `browser.py 390` 验证编辑入口，`ui-history`、`ui-rebind`、`rename`、`version` 选择对应浏览器场景。脚本只适用于本次一次性实例，重新运行前需重建隔离服务并替换回环地址。目标环境的库备份副本、对象存储权限及网络中断恢复、滚动部署中的混合版本 Worker 仍待独立验收。
+
+## 第二次复评后的验证
+
+私有 multipart 文件解绑后转为到期清理候选。清理器先排除当前用例绑定，再检查单次运行的请求和集合条目的文件快照，持有文件行锁才决定是否领取清理。存在排队、持有租约或正在停止的依赖时，继续保留对象。每个任务到达终态后不再保留该任务的依赖，新发起的重试使用当前配置。API Worker 下载仍须匹配项目、租约、Worker、冻结文件元数据和原有 `attached` 状态。旧集合的空快照在首次交付时用锁定的已保存请求补齐。未新增数据库结构或修改 Worker 线协议。
+
+| 场景 | 验证结果 |
+| --- | --- |
+| 私有文件保留 | 在隔离 MySQL/RustFS 暂停 API/UI Worker，排队集合、单次运行和实时发送，再换绑共享版本。恢复后实际接收端读到原私有文件字节，新集合读到共享文件字节。旧 NULL 集合读取当时绑定的私有文件并持久化交付快照 |
+| 任务与清理 | 仍绑定的到期私有文件未被清理。解绑后，只要有一个可执行依赖，真实清理命令保留旧对象。取消的任务未执行，失败、停止、重复取件及最后依赖结束后的回收由定向用例覆盖。最后一次真实清理后读不到旧封存对象，元数据行也已移除 |
+| 并发 | MySQL 初次同时删除用例和排队时发现二级索引与主记录锁顺序冲突。排队与旧 Worker 快照统一按用例业务唯一键加锁后，实际并发删除/排队连续五次通过，并有 MySQL 回归锁定该顺序。实际并发换绑/排队冻结了同一保存时点的输入 |
+| UI 历史 | Chromium 实际执行单用例及测试集。禁用上传步骤不出现在历史投影，启用但因前置失败未执行的步骤可出现在“运行快照中的测试数据”，两个场景接收端均未收到文件。1280px 与 390px 的正式调试日志及测试集报告均通过浏览器检查 |
+
+在控制面目录运行 `uv run --locked --extra dev python scripts/check.py --tests tests/test_api_case_files.py tests/test_test_data_versions.py tests/test_api_run_contracts.py tests/test_ui_run_snapshot.py tests/test_worker_contract.py tests/test_architecture_layers.py tests/test_stored_file_access.py tests/test_stored_files.py` 通过 Ruff、格式、mypy 与 149 项测试。`CONTROL_PLANE_STORAGE_LIVE=1` 和 `CONTROL_PLANE_TEST_DATABASE_URL` 指向一次性实例时，`pytest -q tests/test_storage_live.py tests/test_mysql_initialization.py` 通过 61 项。实测存储用例原先引用已删除的 `StoredFileService.metadata`，改用现行授权入口后，需求与 Bug 的下载权限断言均通过。Studio 在 Node 22.23.1 下执行 `VITEST_MAX_WORKERS=2 npm run verify`，227 个文件、1278 项通过，有既有 CSS 解析告警。文档和 Git 差异检查通过。
+
+证据在 `/tmp/mtx-retention.kcRA2wce/`。`queue_retention.py <隔离 Worker PID>` 和 `delete_race.py <隔离 Worker PID>` 使用回环地址、合成记录及一次性桶，`ui_projection.py` 与 `projection_browser.py 1280` / `390` 验证两类历史投影。部署仍需按前述顺序排空旧任务、备份并校验前一版本要求的共享资产库结构及对象存储。此次验证仅用隔离实例，目标库备份、同步和目标桶复验由主话题负责。

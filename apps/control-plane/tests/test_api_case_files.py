@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from datetime import timedelta
 
 import pytest
 from sqlalchemy import select
@@ -19,12 +20,18 @@ from support.stored_files import longtext_sqlite as longtext_sqlite
 from support.stored_files import upload
 
 from testing_agent.core.errors import AppError
+from testing_agent.core.utc import naive_utcnow
 from testing_agent.models.api_case import ApiCase
+from testing_agent.models.api_collection_run import ApiCollectionRun, ApiCollectionRunItem
 from testing_agent.repositories.api_case import ApiCaseRepository
 from testing_agent.repositories.api_collection_run import ApiCollectionRunRepository
+from testing_agent.repositories.worker_task import WorkerTaskRepository
 from testing_agent.schemas.api_run import RunApiCaseRequest, RunApiCollectionRequest
+from testing_agent.schemas.workers import WorkerTaskEventRequest
 from testing_agent.services.api_case import ApiCaseService
 from testing_agent.services.api_collection_run import ApiCollectionRunService
+from testing_agent.services.test_run_stop import stop_run
+from testing_agent.services.worker_task import WorkerTaskService
 
 
 async def completed_upload(files, content: bytes, filename: str, purpose="api_case_file"):
@@ -67,14 +74,20 @@ async def test_multipart_case_binds_files_and_replaces_stale_ones(files):
     assert updated["files"][0]["field"] == "attachment"
     assert updated["files"][0]["fileId"] == second.file_id
     assert updated["files"][0]["filename"] == "second.bin"
-    stale = await files.get(first.file_id)
-    assert stale.status == "deleting"
-    assert stale.expires_at is not None
-    assert (await files.get(second.file_id)).status == "attached"
+    first_id = first.file_id
+    second_id = second.file_id
+    (await files.get(second_id)).expires_at = naive_utcnow() - timedelta(seconds=1)
+    await files.session.commit()
+    await files.cleanup()
+    with pytest.raises(AppError):
+        await files.get(first_id)
+    assert (await files.get(second_id)).status == "attached"
 
     updated = await service.update("owner", created["caseId"], {"bodyType": "json"})
     assert updated["files"] == []
-    assert (await files.get(second.file_id)).status == "deleting"
+    await files.cleanup()
+    with pytest.raises(AppError):
+        await files.get(second_id)
 
 
 @pytest.mark.asyncio
@@ -206,7 +219,7 @@ async def test_worker_downloads_bound_file_for_single_run(files):
         await fetch_worker_file(files, task.task_id, unfrozen.file_id, "worker-1")
     assert rejected.value.http_code == 404
 
-    # A replaced or deleted file becomes unusable even though the run snapshot froze its metadata.
+    # Delivery does not accept objects already transferred to the collector.
     bound_row = await files.get(bound.file_id)
     bound_row.status = "deleting"
     await files.session.commit()
@@ -258,12 +271,83 @@ async def test_delete_case_releases_its_files(files):
     bound = await completed_upload(files, b"to-delete", "delete.bin")
     created = await service.create("owner", "c", case_body(files=[file_ref("file", bound.file_id)]))
 
+    file_id = bound.file_id
+    await service.run("owner", created["caseId"], RunApiCaseRequest(environment_id="env"))
     await service.delete("owner", created["caseId"])
-
-    stale = await files.get(bound.file_id)
-    assert stale.status == "deleting"
-    assert stale.expires_at is not None
+    await files.cleanup()
+    with pytest.raises(AppError):
+        await files.get(file_id)
     assert (
         await files.session.scalar(select(ApiCase).where(ApiCase.case_id == created["caseId"]))
         is None
     )
+
+
+@pytest.mark.asyncio
+async def test_removed_file_survives_each_executable_task_and_is_then_collected(files):
+    session = files.session
+    await api_scope(session)
+    cases = ApiCaseService(ApiCaseRepository(session), files=files)
+    runs = ApiCollectionRunService(ApiCollectionRunRepository(session))
+    worker = WorkerTaskService(WorkerTaskRepository(session))
+    old = await completed_upload(files, b"private-original", "private.csv")
+    file_id = old.file_id
+    case = await cases.create("owner", "c", case_body(files=[file_ref("file", file_id)]))
+    case_id = case["caseId"]
+    previous = RunApiCollectionRequest(environment_id="env")
+    canceled_id = (await runs.run("owner", "c", previous))["collectionRunId"]
+    legacy_id = (await runs.run("owner", "c", previous))["collectionRunId"]
+    legacy_run = await session.scalar(
+        select(ApiCollectionRun).where(ApiCollectionRun.collection_run_id == legacy_id)
+    )
+    legacy_item = await session.scalar(
+        select(ApiCollectionRunItem).where(ApiCollectionRunItem.collection_run_id == legacy_id)
+    )
+    legacy_run.private_payload = legacy_item.files_snapshot = None
+    single_id = (await cases.run("owner", case_id, RunApiCaseRequest(environment_id="env")))[
+        "runId"
+    ]
+    single = await single_task(files, single_id)
+    legacy = await collection_task(files, legacy_id)
+    await start_task(files, legacy)
+    await start_task(files, single)
+    snapshot = await worker.snapshot("api", legacy.task_id)
+    saved = snapshot["collectionRun"]["items"][0]["caseRun"]["requestTemplate"]
+    assert saved["files"][0]["fileId"] == file_id
+    ids = (legacy.task_id, single.task_id)
+
+    await cases.update("owner", case_id, {"bodyType": "json", "bodyJson": {"changed": True}})
+    with pytest.raises(AppError, match="已从用例移除"):
+        await cases.update(
+            "owner", case_id, {"bodyType": "multipart", "files": [file_ref("file", file_id)]}
+        )
+    await session.rollback()
+
+    async def sweep():
+        row = await files.get(file_id)
+        row.expires_at = naive_utcnow() - timedelta(seconds=1)
+        await session.commit()
+        await files.cleanup()
+
+    await sweep()
+    for identity in ids:
+        for _ in range(2):
+            _, stream = await fetch_worker_file(files, identity, file_id, "worker-1")
+            assert stream.read() == b"private-original"
+    assert (await worker.snapshot("api", ids[1]))["caseRun"]["requestTemplate"][
+        "bodyType"
+    ] == "multipart"
+    await stop_run("api-collection", canceled_id, "owner", session, cases, runs, None)
+    await worker.complete(
+        "api", ids[0], WorkerTaskEventRequest(workerId="worker-1", status="error")
+    )
+    stopped = await stop_run("api-case", single_id, "owner", session, cases, runs, None)
+    assert stopped["status"] == "stopping"
+    await sweep()
+    assert (await files.get(file_id)).status == "attached"
+    await worker.complete(
+        "api", ids[1], WorkerTaskEventRequest(workerId="worker-1", status="failed")
+    )
+    await sweep()
+    with pytest.raises(AppError):
+        await files.get(file_id)

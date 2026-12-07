@@ -246,6 +246,8 @@ class WorkerTaskService:
         return payload
 
     async def snapshot(self, domain: str, task_id: str) -> dict:
+        # Legacy collection inputs must use the same case-before-task lock order as deletion.
+        cases = await self.repository.lock_api_collection_cases(task_id) if domain == "api" else {}
         task = await find_task(self.repository.session, domain, task_id)
         if domain == "ai":
             direct = DirectStageWorkerService(self.repository.session)
@@ -255,7 +257,10 @@ class WorkerTaskService:
                 return payload
             raise ErrNotFound()
         await authorize_execution(self.repository.session, task)
-        payload = await build_snapshot(self.repository.session, domain, task)
+        if cases:
+            payload = await build_snapshot(self.repository.session, domain, task, api_cases=cases)
+        else:
+            payload = await build_snapshot(self.repository.session, domain, task)
         await self.repository.commit()
         return payload
 

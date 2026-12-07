@@ -105,7 +105,11 @@ def snapshot_test_data_files(snapshot: Any) -> list[dict[str, Any]]:
         return []
     files = []
     for step_number, step in enumerate(steps, 1):
-        if not isinstance(step, dict) or step.get("keyword") != "upload_file":
+        if (
+            not isinstance(step, dict)
+            or step.get("enabled") is False
+            or step.get("keyword") != "upload_file"
+        ):
             continue
         file = step.get("testDataFile")
         if not isinstance(file, dict):

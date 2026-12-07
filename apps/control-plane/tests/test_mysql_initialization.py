@@ -1,5 +1,6 @@
 """Run against an explicitly supplied empty, disposable MySQL database."""
 
+import asyncio
 from uuid import uuid4
 
 import pytest
@@ -15,6 +16,8 @@ from support.mysql_initialization import mysql as mysql
 from alembic import command
 from testing_agent.db.schema import prepare_test_data
 from testing_agent.models import Base
+from testing_agent.repositories.api_case import ApiCaseRepository
+from testing_agent.repositories.api_collection_run import ApiCollectionRunRepository
 
 
 def test_mysql_baseline_and_roundtrip(mysql):
@@ -27,6 +30,32 @@ def test_mysql_baseline_and_roundtrip(mysql):
         command.upgrade(config, "head")
         assert_current_schema(connection)
         connection.commit()
+
+
+@pytest.mark.asyncio
+async def test_collection_snapshot_waits_for_same_case_lock_as_delete(mysql):
+    with mysql.begin() as connection:
+        case = seed_row(connection, Base.metadata.tables["api_cases"])
+    engine, sessions = async_sessions(mysql)
+    try:
+        async with sessions() as editor, sessions() as runner:
+            locked = await ApiCaseRepository(editor).get_case(case["case_id"], for_update=True)
+            assert locked is not None
+            snapshot = asyncio.create_task(
+                ApiCollectionRunRepository(runner).list_cases(case["collection_id"])
+            )
+            try:
+                await asyncio.sleep(0.1)
+                assert not snapshot.done()
+                await editor.delete(locked)
+                await editor.commit()
+                assert await asyncio.wait_for(snapshot, timeout=5) == []
+            finally:
+                if not snapshot.done():
+                    snapshot.cancel()
+                    await asyncio.gather(snapshot, return_exceptions=True)
+    finally:
+        await engine.dispose()
 
 
 @pytest.mark.parametrize("partial", [False, True])

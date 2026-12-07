@@ -52,6 +52,8 @@ async def bind_case_files(
     project_id: str,
     case_id: str,
     refs: Sequence[Any],
+    *,
+    current_file_ids: set[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Attach uploaded files to a multipart case and return frozen metadata."""
 
@@ -80,6 +82,13 @@ async def bind_case_files(
         if row.purpose == "test_data":
             version = await shared_version(files.session, row, project_id)
         else:
+            if (
+                row.project_id == project_id
+                and row.resource_id == case_id
+                and row.status in {"attached", "archived"}
+                and file_id not in (current_file_ids or set())
+            ):
+                raise dynamic_error(ErrBadRequest, "测试文件已从用例移除，请重新上传")
             row = await files.attach(
                 user_id,
                 file_id,
@@ -106,38 +115,33 @@ async def bind_case_files(
     return bound
 
 
-def bound_file_ids(metadata: Sequence[Any]) -> set[str]:
-    return {
-        str(item.get("fileId") or "")
-        for item in metadata
-        if isinstance(item, dict) and item.get("fileId")
-    }
-
-
 async def release_case_files(
     session: AsyncSession, case_id: str, keep_file_ids: set[str] | None = None
 ) -> None:
-    """Mark no-longer-referenced case files for lifecycle cleanup."""
+    """Make removed private files due; the collector checks frozen run dependencies."""
 
     keep = keep_file_ids or set()
     rows = (
         await session.scalars(
-            select(StoredFile).where(
+            select(StoredFile)
+            .where(
                 StoredFile.resource_type == "api_case",
                 StoredFile.resource_id == case_id,
+                StoredFile.purpose == "api_case_file",
             )
+            .order_by(StoredFile.file_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
     ).all()
     now = naive_utcnow()
     for row in rows:
         if row.file_id in keep:
             continue
-        row.status = "deleting"
-        row.expires_at = now
-
-
-async def delete_case_files(session: AsyncSession, case_id: str) -> None:
-    await release_case_files(session, case_id)
+        if row.status != "attached":
+            row.status = "deleting"
+        if row.expires_at > now:
+            row.expires_at = now
 
 
 async def ensure_case_files_bound(
@@ -168,7 +172,11 @@ async def ensure_case_files_bound(
         return
     rows = (
         await session.scalars(
-            select(StoredFile).where(StoredFile.file_id.in_({item[0] for item in referenced}))
+            select(StoredFile)
+            .where(StoredFile.file_id.in_({item[0] for item in referenced}))
+            .order_by(StoredFile.file_id)
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
         )
     ).all()
     by_id = {row.file_id: row for row in rows}
