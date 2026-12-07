@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { parse } from 'yaml'
 import { api } from '@/services/api'
 import { canNavigateAway } from '@/shared/utils/unsavedChanges'
 import { notify } from '@/shared/utils/toast'
@@ -234,9 +235,53 @@ it.each([
   render(<QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind={kind} stage={visualStage} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} chooseConnection={async () => ({ connectionId: 'llm', instruction: '' })} /></QueryClientProvider>)
   expect((await screen.findAllByText(expected)).length).toBeGreaterThan(0)
   fireEvent.click(screen.getByRole('radio', { name: format === 'yaml' ? 'YAML' : 'JSON' }))
+  if (stageName === 'generate') {
+    expect(screen.queryByLabelText('当前内容')).not.toBeInTheDocument()
+    expect(parse((screen.getByLabelText('当前用例 YAML') as HTMLTextAreaElement).value)).toEqual({ cases: parse(body) })
+    return
+  }
   const raw = (screen.getByLabelText('当前内容') as HTMLTextAreaElement).value
   if (body.startsWith('{')) expect(JSON.parse(raw)).toEqual(JSON.parse(body))
   else expect(raw.trim()).toBe(body.trim())
+})
+
+it('最终 API 候选只读时使用唯一切换，在 YAML 改选时按源用例更新，编辑仍读取整份产物', async () => {
+  const apiStage: GenerationChainStage = { ...stage, stage: 'generate', label: 'API 用例生成' }
+  const body = [
+    'cases:',
+    '  - { name: 任务-反向-缺少认证头, orderNo: 2, method: GET, urlTemplate: "/tasks/{id}", response: {} }',
+    '  - name: 任务-正向-全参数',
+    '    orderNo: 1',
+    '    method: GET',
+    '    urlTemplate: "/tasks/{id}"',
+    '    headers: { Authorization: "Bearer {{token}}" }',
+    '    query: { enabled: false, page: 0, unknown: null, empty: "" }',
+    '    legacy: [{ threshold: 4, extra: [false, null] }]',
+  ].join('\n')
+  setup({}, apiStage, 'api', { ...candidate, content: body, format: 'yaml' })
+  const rail = await screen.findByRole('complementary', { name: '接口与用例' })
+  expect(rail).toHaveTextContent('1 个接口 · 2 条用例')
+  expect(screen.getAllByRole('radio', { name: '可视化' })).toHaveLength(1)
+  fireEvent.keyDown(screen.getByRole('radiogroup', { name: '用例详情视图' }), { key: 'ArrowRight' })
+  const editor = screen.getByRole('textbox', { name: '当前用例 YAML' }) as HTMLTextAreaElement
+  expect(editor).toHaveAttribute('readonly')
+  expect(parse(editor.value)).toEqual({ cases: [parse(body).cases[1]] })
+  fireEvent.click(within(rail).getByRole('button', { name: '任务-反向-缺少认证头' }))
+  expect(screen.getByRole('radio', { name: 'YAML' })).toBeChecked()
+  expect(parse(editor.value)).toEqual({ cases: [parse(body).cases[0]] })
+  fireEvent.click(await screen.findByRole('button', { name: '编辑' }))
+  expect(screen.queryByRole('textbox', { name: '当前用例 YAML' })).not.toBeInTheDocument()
+  expect(screen.getByRole('textbox', { name: '候选内容' })).toHaveValue(body)
+  expect(screen.getByRole('textbox', { name: '候选内容' })).not.toHaveAttribute('readonly')
+})
+
+it('无法解析的最终 API 候选回退到整份只读原文', async () => {
+  const apiStage: GenerationChainStage = { ...stage, stage: 'generate', label: 'API 用例生成' }
+  const body = 'cases: [unclosed'
+  setup({}, apiStage, 'api', { ...candidate, content: body, format: 'yaml' })
+  expect(await screen.findByRole('textbox', { name: '候选内容' })).toHaveValue(body)
+  expect(screen.getByRole('textbox', { name: '候选内容' })).toHaveAttribute('readonly')
+  expect(screen.queryByRole('radiogroup', { name: '用例详情视图' })).not.toBeInTheDocument()
 })
 
 it.each([

@@ -20,7 +20,7 @@
       "maxLinesPerFunction": 301
     },
     "src/features/ai-testing/components/CandidateStageWorkspace.tsx": {
-      "maxLinesPerFunction": 585,
+      "maxLinesPerFunction": 584,
       "maxLines": 656
     },
     "src/features/ai-testing/components/GeneratedCasesReviewView.tsx": {

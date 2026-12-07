@@ -5,6 +5,7 @@ import { json } from '@codemirror/lang-json'
 import { yaml } from '@codemirror/lang-yaml'
 import { syntaxHighlighting } from '@codemirror/language'
 import { EditorView, keymap } from '@codemirror/view'
+import { Prec } from '@codemirror/state'
 import { cx } from '@/shared/utils/cx'
 import '@/shared/components/RichTextEditor/rich-text-editor.css'
 import {
@@ -15,6 +16,13 @@ import {
 } from '../codeEditorTheme'
 
 type TextCodeLanguage = 'plain' | 'json' | 'yaml' | 'auto'
+
+const flatTheme = Prec.highest(EditorView.theme({
+  '&': { backgroundColor: 'transparent' },
+  '.cm-scroller': { overflow: 'visible' },
+  '.cm-content, .cm-line': { padding: '0' },
+  '&.cm-focused': { outline: '2px solid var(--app-review-focus-ring)', outlineOffset: '-2px' },
+}))
 
 function resolveLanguage(language: TextCodeLanguage, value?: string): Exclude<TextCodeLanguage, 'auto'> {
   if (language !== 'auto') return language
@@ -31,6 +39,7 @@ type TextCodeEditorProps = {
   ariaLabel?: string
   language?: TextCodeLanguage
   foldable?: boolean
+  flat?: boolean
 }
 
 export function TextCodeEditor({
@@ -42,40 +51,46 @@ export function TextCodeEditor({
   ariaLabel,
   language = 'plain',
   foldable,
+  flat = false,
 }: TextCodeEditorProps) {
   const resolvedTheme = useThemeStore((state) => state.resolvedTheme)
   const resolvedLanguage = resolveLanguage(language, value)
-  const showFoldGutter = foldable ?? resolvedLanguage !== 'plain'
+  const showFoldGutter = !flat && (foldable ?? (resolvedLanguage !== 'plain'))
+
+  const editor = <CodeMirror
+    value={value ?? ''}
+    theme="none"
+    height={flat ? undefined : typeof height === 'number' ? `${height}px` : height}
+    minHeight={flat ? undefined : `${minHeight}px`}
+    basicSetup={{
+      foldGutter: showFoldGutter,
+      lineNumbers: !flat,
+      highlightActiveLine: false,
+      highlightActiveLineGutter: false,
+    }}
+    extensions={[
+      ...(resolvedLanguage === 'json' ? [json(), syntaxHighlighting(jsonEditorHighlightStyle)] : []),
+      ...(resolvedLanguage === 'yaml' ? [yaml(), syntaxHighlighting(yamlEditorHighlightStyle)] : []),
+      ...(flat ? [flatTheme] : [keymap.of([indentWithTab])]),
+      EditorView.lineWrapping,
+      resolvedTheme === 'dark' ? darkCodeEditorTheme : codeEditorTheme,
+      EditorView.contentAttributes.of({
+        ...(ariaLabel ? { 'aria-label': ariaLabel } : {}),
+        ...(flat && readOnly ? { tabindex: '0' } : {}),
+        'aria-readonly': String(readOnly),
+      }),
+    ]}
+    className={flat ? 'min-w-0' : 'json-editor-codemirror'}
+    editable={!readOnly}
+    readOnly={readOnly}
+    onChange={(nextValue) => onChange?.(nextValue)}
+  />
+  if (flat) return editor
 
   return (
     <div className={cx('json-editor-wrap flex w-full min-w-0 max-w-full flex-col gap-2', showFoldGutter && 'foldable', readOnly && 'readonly')}>
       <div className={cx('json-editor-shell w-full min-w-0 max-w-full overflow-hidden rounded-[12px] border border-[var(--app-editor-border)] bg-[var(--app-surface)] transition-[border-color,box-shadow] duration-200 ease-[ease] focus-within:border-[var(--app-editor-border-focus)] focus-within:shadow-[0_0_0_3px_var(--app-editor-focus-ring)]')}>
-        <CodeMirror
-          value={value ?? ''}
-          theme="none"
-          height={typeof height === 'number' ? `${height}px` : height}
-          minHeight={`${minHeight}px`}
-          basicSetup={{
-            foldGutter: showFoldGutter,
-            highlightActiveLine: false,
-            highlightActiveLineGutter: false,
-          }}
-          extensions={[
-            ...(resolvedLanguage === 'json' ? [json(), syntaxHighlighting(jsonEditorHighlightStyle)] : []),
-            ...(resolvedLanguage === 'yaml' ? [yaml(), syntaxHighlighting(yamlEditorHighlightStyle)] : []),
-            keymap.of([indentWithTab]),
-            EditorView.lineWrapping,
-            resolvedTheme === 'dark' ? darkCodeEditorTheme : codeEditorTheme,
-            EditorView.contentAttributes.of({
-              ...(ariaLabel ? { 'aria-label': ariaLabel } : {}),
-              'aria-readonly': String(readOnly),
-            }),
-          ]}
-          className="json-editor-codemirror"
-          editable={!readOnly}
-          readOnly={readOnly}
-          onChange={(nextValue) => onChange?.(nextValue)}
-        />
+        {editor}
       </div>
     </div>
   )

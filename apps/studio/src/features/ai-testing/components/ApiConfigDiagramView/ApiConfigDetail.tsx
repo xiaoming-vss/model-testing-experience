@@ -1,11 +1,11 @@
-import { CopyOutlined, KeyOutlined, LockOutlined, RightOutlined, SafetyCertificateOutlined } from '@ant-design/icons'
-import { useId } from 'react'
-import type { ApiConfigCaseView } from '../../utils/apiConfigDiagram'
+import { CopyOutlined, KeyOutlined, LockOutlined, SafetyCertificateOutlined } from '@ant-design/icons'
+import { useId, type ReactNode } from 'react'
+import { TextCodeEditor } from '@/shared/components/TextCodeEditor/TextCodeEditor'
+import { stringifyCompact, type ApiConfigCaseView } from '../../utils/apiConfigDiagram'
 import type { ApiConfigContractView } from '../../utils/apiConfigContract'
 import { ApiConfigFieldTable } from './ApiConfigFieldTable'
 import { ApiConfigRequestSection, type ApiConfigRequestGroup } from './ApiConfigRequestSection'
 import { ApiConfigRuleSection } from './ApiConfigRuleSection'
-import styles from '../../styles/api-config.module.css'
 import {
   AUTH_CHIP,
   COPY_BUTTON,
@@ -39,20 +39,17 @@ import {
   methodTone,
 } from './apiConfigClasses'
 
-function PathText({ path }: { path: string }) {
+export function PathText({ path }: { path: string }) {
   return <>{path.split(/(\{\{[^}]+\}\}|\{[^}]+\})/g).map((part, index) => {
     const isVariable = /^\{\{[^}]+\}\}$|^\{[^}]+\}$/.test(part)
     return isVariable ? <span key={`${part}-${index}`} className={PATH_VARIABLE}>{part}</span> : <span key={`${part}-${index}`}>{part}</span>
   })}</>
 }
 
-export function ApiConfigDetail({ apiCase, contract, showRules, collapsible, collapsed, onToggleCollapsed, onCopyPath, onJumpToKey, collapsedPaths, onTogglePath, idPrefix }: {
+export function ApiConfigDetail({ apiCase, contract, review, onCopyPath, onJumpToKey, collapsedPaths, onTogglePath, idPrefix }: {
   apiCase: ApiConfigCaseView
   contract: ApiConfigContractView
-  showRules: boolean
-  collapsible: boolean
-  collapsed: boolean
-  onToggleCollapsed: () => void
+  review?: { header: ReactNode; yaml: string | null }
   onCopyPath: () => void
   onJumpToKey: (path: string) => void
   collapsedPaths: Set<string>
@@ -73,25 +70,18 @@ export function ApiConfigDetail({ apiCase, contract, showRules, collapsible, col
     }] : []),
   ]
   const markedKeyCount = contract.keyExtractions.length
-  const hasRuleKeys = showRules && apiCase.extractRules.length > 0
-  const keyCount = showRules ? apiCase.extractRules.length || markedKeyCount : markedKeyCount
-  const keyNote = !showRules && contract.keyExtractions.length === 1 ? contract.keyExtractions[0].description : ''
-  const toggleLabel = `${collapsed ? '展开' : '收起'} ${apiCase.method} ${apiCase.name}`
+  const keyCount = review ? apiCase.extractRules.length || markedKeyCount : markedKeyCount
+  const keyNote = !review && contract.keyExtractions.length === 1 ? contract.keyExtractions[0].description : ''
 
-  return <section aria-label="接口详情" className={DETAIL_PANEL}>
-    <header className={DETAIL_HEAD}>
+  const header = review?.header ?? <header className={DETAIL_HEAD}>
       <div className={TITLE_ROW}>
-        {collapsible ? <button type="button" className={COPY_BUTTON} aria-expanded={!collapsed} aria-label={toggleLabel} onClick={onToggleCollapsed}>
-          <RightOutlined className={`${styles.chevron}${collapsed ? '' : ` ${styles.chevronOpen}`} text-[11px]`} aria-hidden />
-        </button> : null}
         <span className={`${METHOD_BASE} ${methodTone(apiCase.method)}`}>{apiCase.method}</span>
         <h2 className={DETAIL_TITLE}>{apiCase.name}</h2>
         {apiCase.orderNo ? <span className={ORDER_TEXT}>#{apiCase.orderNo}</span> : null}
-        {!collapsed ? <button type="button" className={COPY_BUTTON} aria-label="复制接口路径" title="复制接口路径" onClick={onCopyPath}>
+        <button type="button" className={COPY_BUTTON} aria-label="复制接口路径" title="复制接口路径" onClick={onCopyPath}>
           <CopyOutlined aria-hidden />
-        </button> : null}
+        </button>
       </div>
-      {!collapsed ? <>
         <div className="mt-2">
           <code className={PATH_CODE}><PathText path={apiCase.path} /></code>
         </div>
@@ -102,10 +92,9 @@ export function ApiConfigDetail({ apiCase, contract, showRules, collapsible, col
           <span className={META_SEP} aria-hidden />
           <span>认证头 <b className={STRONG_TEXT}>{contract.authHeader ? 1 : 0}</b></span>
         </div>
-      </> : null}
-    </header>
+  </header>
 
-    {!collapsed ? <>
+  const fields = <>
       <div className={SIGNAL_GRID} aria-label="契约摘要">
         <div className={SIGNAL_ITEM}>
           <span className={SIGNAL_LABEL}>变量依赖</span>
@@ -116,9 +105,10 @@ export function ApiConfigDetail({ apiCase, contract, showRules, collapsible, col
         <div className={SIGNAL_ITEM}>
           <span className={SIGNAL_LABEL}>关键提取</span>
           <div className={SIGNAL_VALUE}>
-            {hasRuleKeys ? apiCase.extractRules.map((rule, index) => <span key={`${rule.name}-${index}`} className={KEY_CHIP} title={rule.detail}>{rule.name}</span>)
-              : contract.keyExtractions.map((row) => <button key={row.path} type="button" className={KEY_CHIP_BUTTON} title={row.description || row.path}
-                onClick={() => onJumpToKey(row.path)}>{row.path}</button>)}
+            {contract.keyExtractions.map((row) => <button key={row.path} type="button" className={KEY_CHIP_BUTTON} title={row.description || row.path}
+              onClick={() => onJumpToKey(row.path)}>{row.path}</button>)}
+            {review && !markedKeyCount ? apiCase.extractRules.map((rule, index) =>
+              <span key={`${rule.name}-${index}`} className={KEY_CHIP} title={rule.detail}>{rule.name}</span>) : null}
             {!keyCount ? <span className={SIGNAL_EMPTY}>无</span> : null}
             {keyNote ? <span className={KEY_NOTE}>{keyNote}</span> : null}
           </div>
@@ -131,23 +121,39 @@ export function ApiConfigDetail({ apiCase, contract, showRules, collapsible, col
         </div>
       </div>
 
-      {groups.length ? <ApiConfigRequestSection groups={groups} caseKey={apiCase.key} idPrefix={idPrefix}
-        collapsedPaths={collapsedPaths} onTogglePath={onTogglePath} /> : null}
+      {groups.length || review ? <ApiConfigRequestSection groups={groups} caseKey={apiCase.key} idPrefix={idPrefix}
+        collapsedPaths={collapsedPaths} onTogglePath={onTogglePath} review={Boolean(review)} /> : null}
 
-      {contract.response.length ? <section className={SECTION} aria-labelledby={responseTitleId}>
+      {contract.response.length || review ? <section className={SECTION} aria-labelledby={responseTitleId}>
         <header className={SECTION_HEAD}>
           <h2 id={responseTitleId} className={SECTION_TITLE}>响应</h2>
           <span className={SECTION_COUNT}>{contract.responseFieldCount} 个字段</span>
           <span className={SECTION_DESC}>{keyCount ? `${keyCount} 个关键提取` : '无关键提取'}</span>
           {markedKeyCount ? <span className={SECTION_KEY}><KeyOutlined aria-hidden />关键字段已标记</span> : null}
         </header>
-        <ApiConfigFieldTable rows={contract.response} variant="field" label="响应字段" caseKey={apiCase.key} section="response"
-          idPrefix={idPrefix} collapsedPaths={collapsedPaths} onTogglePath={onTogglePath} />
+        {contract.response.length ? <ApiConfigFieldTable rows={contract.response} variant="field" label="响应字段" caseKey={apiCase.key} section="response"
+          idPrefix={idPrefix} collapsedPaths={collapsedPaths} onTogglePath={onTogglePath} review={Boolean(review)} />
+          : <p className="m-0 text-[12px] text-[var(--ai-text-secondary)] whitespace-pre-wrap [overflow-wrap:anywhere]">
+            {apiCase.response === undefined ? '产物未提供响应结构。仍可查看断言规则。'
+              : stringifyCompact(apiCase.response) === '{}' ? '产物提供了空响应对象 {}。' : stringifyCompact(apiCase.response)}
+          </p>}
       </section> : null}
+  </>
 
-      {showRules ? <ApiConfigRuleSection extractRules={apiCase.extractRules} assertRules={apiCase.assertRules} /> : null}
-
+  return <section aria-label="接口详情" className={review ? 'flex min-h-0 min-w-0 flex-col bg-[var(--app-surface)]' : DETAIL_PANEL}>
+    {header}
+    {review ? <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-4 pb-4" data-api-review-body>
+      {review.yaml !== null ? <TextCodeEditor value={review.yaml} language="yaml" ariaLabel="当前用例 YAML" readOnly flat />
+        : <>
+          <div className="grid min-w-0 gap-5 @[65rem]:grid-cols-[minmax(0,1.8fr)_minmax(0,1fr)]">
+            <div className="min-w-0">{fields}</div>
+            <ApiConfigRuleSection extractRules={apiCase.extractRules} assertRules={apiCase.assertRules} />
+          </div>
+          <div className={DETAIL_FOOT}><LockOutlined aria-hidden />候选用例只读预览</div>
+        </>}
+    </div> : <>
+      {fields}
       <div className={DETAIL_FOOT}><LockOutlined aria-hidden />提取结果为只读契约，生成用例时按此字段结构执行。</div>
-    </> : null}
+    </>}
   </section>
 }

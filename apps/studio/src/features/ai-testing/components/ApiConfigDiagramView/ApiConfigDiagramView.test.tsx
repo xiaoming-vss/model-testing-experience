@@ -2,6 +2,7 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { notify } from '@/shared/utils/toast'
+import { normalizeApiConfigCases } from '../../utils/apiConfigDiagram'
 import { ApiCandidateResultView, ApiConfigDiagramView } from '.'
 
 vi.mock('@/shared/utils/toast', () => ({ notify: { success: vi.fn(), error: vi.fn() } }))
@@ -157,28 +158,54 @@ describe('ApiConfigDiagramView', () => {
     expect(notify.success).toHaveBeenCalledWith('接口路径已复制')
   })
 
-  it('候选内容默认收起，展开后展示变量与提取/断言规则', async () => {
-    render(<ApiCandidateResultView content={candidate} />)
-    const user = userEvent.setup()
+  it('候选默认可视化当前用例的变量与提取/断言规则', () => {
+    render(<ApiCandidateResultView data={normalizeApiConfigCases(candidate, true)!} />)
     const detail = screen.getByRole('region', { name: '接口详情' })
-    const trigger = screen.getByRole('button', { name: '展开 POST 登录' })
-
-    expect(trigger).toHaveAttribute('aria-expanded', 'false')
-    expect(within(detail).queryByText('/v1/login')).not.toBeInTheDocument()
-
-    await user.click(trigger)
-    expect(screen.getByRole('button', { name: '收起 POST 登录' })).toHaveAttribute('aria-expanded', 'true')
+    expect(within(detail).getByRole('radio', { name: '可视化' })).toBeChecked()
     expect(within(detail).getByText('/v1/login')).toBeInTheDocument()
     expect(within(detail).getAllByText('token').length).toBeGreaterThan(0)
     expect(within(detail).getByText('提取规则')).toBeInTheDocument()
     expect(within(detail).getByText('断言规则')).toBeInTheDocument()
     expect(within(detail).getByText('$.data.token')).toBeInTheDocument()
     expect(within(detail).getByText('状态码')).toBeInTheDocument()
+    expect(within(detail).getByText(/产物未提供响应结构/)).toBeInTheDocument()
   })
 
-  it('无法解析的候选内容显示明确空态', () => {
-    render(<ApiCandidateResultView content="not-json" />)
-    expect(screen.getByText('当前候选结果无法解析为 API 用例')).toBeInTheDocument()
+  it('定位关键字段后改选同接口用例时不把焦点带到新用例的同名字段', async () => {
+    const names = ['登录-正向-全参数', '登录-正向-最小参数']
+    const content = JSON.stringify({ cases: names.map((name, index) => ({ ...loginCase, name, orderNo: index + 1 })) })
+    render(<ApiCandidateResultView data={normalizeApiConfigCases(content, true)!} />)
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'data.accessToken' }))
+    expect(document.activeElement).toHaveAttribute('data-field-path', 'data.accessToken')
+    const next = screen.getByRole('button', { name: names[1] })
+    await user.click(next)
+    expect(next).toHaveFocus()
+  })
+
+  it('区分空产物与筛选无结果，保留筛选外的当前用例', async () => {
+    const user = userEvent.setup()
+    const data = normalizeApiConfigCases(`cases:
+      - { name: 任务-正向-全参数, method: GET, urlTemplate: /tasks/{id}, orderNo: 1 }
+      - { name: 任务-反向-缺少认证头, method: GET, urlTemplate: /tasks/{id}, orderNo: 2, response: {} }
+      - { name: 历史用例, method: POST, urlTemplate: /tasks/{id}, orderNo: 3 }
+    `.replaceAll('/tasks/{id}', '"/tasks/{id}"'), true)!
+    const rendered = render(<ApiCandidateResultView data={data} />)
+    const rail = screen.getByRole('complementary', { name: '接口与用例' })
+    expect(rail).toHaveTextContent('2 个接口 · 3 条用例')
+    await user.selectOptions(within(rail).getByRole('combobox', { name: '场景类型' }), '反向')
+    expect(within(rail).getByRole('status')).toHaveTextContent('匹配 1 个接口 · 1 条用例 · 保留当前用例 #1')
+    await user.click(within(rail).getByRole('button', { name: '任务-反向-缺少认证头' }))
+    expect(screen.getByText('产物提供了空响应对象 {}。')).toBeInTheDocument()
+    const search = within(rail).getByRole('textbox', { name: '搜索用例名称、路径或方法' })
+    await user.type(search, '没有此用例')
+    expect(within(rail).getByText('没有匹配的用例')).toBeInTheDocument()
+    await user.click(within(rail).getByRole('button', { name: '清除筛选' }))
+    expect(search).toHaveFocus()
+    expect(within(rail).getByRole('button', { name: '任务-反向-缺少认证头' })).toHaveAttribute('aria-current', 'true')
+    rendered.unmount()
+    render(<ApiCandidateResultView data={normalizeApiConfigCases('cases: []', true)!} />)
+    expect(screen.getByText('暂无候选用例')).toBeInTheDocument()
   })
 
   it('无法解析的接口配置也显示空态', () => {

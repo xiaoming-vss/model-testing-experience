@@ -37,6 +37,7 @@ import { rememberApiMatchImportRefs } from '../hooks/apiMatchImportHistory'
 import { ApiMatchImportHistory } from './ApiMatchImportHistory'
 import { ApiMatchArtifactSource } from './ApiMatchArtifactSource'
 import { ApiCandidateResultView, ApiConfigDiagramView } from './ApiConfigDiagramView'
+import { normalizeApiConfigCases } from '../utils/apiConfigDiagram'
 import { ApiDesignDiagramView } from './ApiDesignDiagramView'
 import { UiStageVisual } from './uiStageVisual/UiStageVisual'
 import type { UiGenerationStage } from '../utils/uiGenerationStage'
@@ -184,14 +185,10 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
     enabled: open && finalStage && kind !== 'function',
   })
   const candidate = selectedId === 'current' ? undefined : detail.data
-  const content = selectedId === 'current' ? current.data?.content : candidate?.content
-  const contentFormat = selectedId === 'current' ? current.data?.format : candidate?.format
+  const { content, format, materialContent, sourceTrace } = (selectedId === 'current' ? current.data : candidate) ?? {}
   const uiChecklist = kind === 'ui' && stage.stage === 'ui_surface' ? parseUiElementChecklist(content) : null
   const isUiCollection = Boolean(uiChecklist)
-  const normalizedFormat = contentFormat?.toLowerCase()
-  const rawModeLabel = normalizedFormat === 'yaml' ? 'YAML' : normalizedFormat === 'json' ? 'JSON' : '原文'
-  const materialContent = selectedId === 'current' ? current.data?.materialContent : candidate?.materialContent
-  const sourceTrace = selectedId === 'current' ? current.data?.sourceTrace : candidate?.sourceTrace
+  const rawModeLabel = format?.match(/^(yaml|json)$/i)?.[0].toUpperCase() ?? '原文'
   const visualEditable = kind === 'requirement_analysis' && stage.stage === 'extracting_text'
     || kind === 'function' && (stage.stage === 'case_names' || stage.stage === 'detailed_cases')
   const editingDirty = edit !== null && edit !== editBaseline
@@ -478,7 +475,9 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
   const selectedMeta = selectedMetaText({ selectedIsCurrent: selectedIsAdopted, currentCandidateId: current.data?.candidateId, summary: currentSummary, candidate })
   const contentStats = useMemo(() => stageContentStats(stage.stage, content, materialContent), [content, materialContent, stage.stage])
   const hasVisualView = kind !== 'requirement_analysis' || stage.stage === 'requirement_review' || stage.stage === 'extracting_text' || stage.stage === 'historical_requirement_relations' || stage.stage === 'historical_test_case_verification'
-  const rawView = Boolean(content) && (!hasVisualView || (edit !== null && !visualEditable) || viewMode === 'raw' || !canRenderVisual(kind, edit ?? content ?? ''))
+  const finalApiReading = kind === 'api' && stage.stage === 'generate' && edit === null
+  const apiReview = useMemo(() => finalApiReading ? normalizeApiConfigCases(content ?? undefined, true) : null, [content, finalApiReading])
+  const rawView = Boolean(content) && !apiReview && (finalApiReading || !hasVisualView || (edit !== null && !visualEditable) || viewMode === 'raw' || !canRenderVisual(kind, edit ?? content ?? ''))
   const readingRaw = rawView && edit === null
   const edgeToEdgeRaw = readingRaw && sidebarMode
   // 范围分析、历史需求关联和历史用例核验阅读态自带左右分栏和滚动；测试点与完整用例图谱使用全宽画布工作台。以上阅读态不再叠加外层 16px 内距。
@@ -496,9 +495,9 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
       {!selectedIsCurrent && candidate?.disposition === 'rejected' ? <span className="gc-candidate-pill is-danger">已拒绝</span> : null}
     </div>
     <div className="gc-candidate-focus-meta">{selectedMeta}</div>
-    <div className="gc-candidate-focus-tools">
-      {content && hasVisualView && (edit === null || visualEditable) ? <Radio.Group className="gc-candidate-view-switch" size="small" value={viewMode} onChange={event => setViewMode(event.target.value)} options={[{ label: '可视化', value: 'visual' }, { label: rawModeLabel, value: 'raw' }]} optionType="button" /> : <span />}
-    </div>
+    {!apiReview ? <div className="gc-candidate-focus-tools">
+      {content && hasVisualView && (edit === null || visualEditable) ? <Radio.Group className="gc-candidate-view-switch" size="small" value={finalApiReading ? 'raw' : viewMode} onChange={event => setViewMode(event.target.value)} options={[{ label: '可视化', value: 'visual', disabled: finalApiReading }, { label: rawModeLabel, value: 'raw' }]} optionType="button" /> : <span />}
+    </div> : null}
     {sourceTraceView}
     {detail.data?.apiMatchContext ? <ApiMatchArtifactSource context={detail.data.apiMatchContext}
       generated={detail.data.apiMatchCaseSources} designGaps={detail.data.apiMatchDesignCoverage?.coverageGaps} /> : null}
@@ -576,7 +575,7 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
   // 阅读态把优化面板放进右侧阶段栏；弹窗态仍放在正文下方。
   const revisionProps = { projectId, value: revisionInstruction, onChange: setRevisionInstruction, loading, onSubmit: revise, onCancel: () => setRevisionOpen(false), ...(kind === 'ui' ? {} : { attachments: revisionAttachments.attachments, onAddAttachment: revisionAttachments.addAttachment, onRemoveAttachment: revisionAttachments.removeAttachment }) }
   return <><GenerationArtifactFrame hideHeader={sidebarMode} open={open} onCancel={close} title={`${stage.label} · 候选与当前内容`} className={`${chainStyles.scope} ${canvasStyles.scope} ${candidateStyles.scope} ${caseArtifactStyles.scope} ${uiStageStyles.scope} generation-chain-modal`} footer={null}>
-    <div className={`flex min-h-0 flex-1 flex-col gap-3 overflow-auto ${edgeToEdgeRaw || edgeToEdgeRail || edgeToEdgeGraph ? 'p-0' : 'p-4'}`}>
+    <div className={`flex min-h-0 flex-1 flex-col gap-3 ${apiReview ? 'overflow-hidden' : 'overflow-auto'} ${edgeToEdgeRaw || edgeToEdgeRail || edgeToEdgeGraph ? 'p-0' : 'p-4'}`}>
       {stage.state === 'failed' ? <Alert showIcon type="error" title={stage.errorMessage || '阶段执行失败，Worker 未返回具体原因'} /> : null}
       <section className="flex min-h-0 min-w-0 flex-1 flex-col">
           {stage.moduleGeneration && (stage.state === 'running' || stage.state === 'failed') ? <ModuleGenerationProgressPanel key={stage.moduleGeneration.attemptId} progress={stage.moduleGeneration} /> : null}
@@ -584,7 +583,9 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
           {detail.error && selectedId !== 'current' ? <Alert showIcon type="error" title="候选读取失败" description={getErrorMessage(detail.error)} action={<Button onClick={() => void detail.refetch()}>重试</Button>} /> : null}
           {content ? <div className="min-h-0 flex-1 flex flex-col">
             <div className={readingRaw ? 'gc-reading-body min-h-0 flex-1 flex flex-col' : 'flex min-h-0 min-w-0 w-full flex-1 flex-col'}>
-              {rawView ? (edit === null
+              {apiReview ? <ApiCandidateResultView key={selectedCandidateId} data={apiReview}
+                sources={detail.data?.candidateId === selectedCandidateId && detail.data?.content === content ? detail.data?.apiMatchCaseSources : undefined} />
+                : rawView ? (edit === null
                 ? <div className="gc-artifact-scroll is-raw"><TextCodeEditor value={formatJsonArtifact(content)} readOnly ariaLabel={selectedId === 'current' ? '当前内容' : '候选内容'} language="auto" /></div>
                 : <TextCodeEditor value={edit} onChange={setEdit} readOnly={false} ariaLabel={selectedId === 'current' ? '当前内容' : '候选内容'} language="auto" />)
                 : kind === 'requirement_analysis'
@@ -595,8 +596,7 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
                         : <GeneratedCasesReviewView content={edit ?? content} rootTitle={stage.label} onChange={edit !== null ? setEdit : undefined} allowDelete />
                     : kind === 'api'
                       ? stage.stage === 'interface_extract' ? <ApiConfigDiagramView content={content} />
-                        : stage.stage === 'api_design' ? <ApiDesignDiagramView content={content} onShowRaw={() => setViewMode('raw')} />
-                          : <ApiCandidateResultView content={content} />
+                        : <ApiDesignDiagramView content={content} onShowRaw={() => setViewMode('raw')} />
                       : <UiStageVisual stage={stage.stage as UiGenerationStage} content={content} onShowRaw={() => setViewMode('raw')} />}</div>
           </div> : !detail.isPending && !current.isPending ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="此阶段还没有可查看的内容" /> : null}
           {open && revisionOpen && candidate ? <RevisionPanel host={sidebarMode ? revisionHost : undefined} {...revisionProps} /> : null}

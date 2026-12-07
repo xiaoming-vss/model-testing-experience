@@ -1,1 +1,2 @@
-export { ApiCandidateResultView, ApiConfigDiagramView } from './ApiConfigDiagramView'
+export { ApiCandidateResultView } from './ApiCandidateResultView'
+export { ApiConfigDiagramView } from './ApiConfigDiagramView'

@@ -75,10 +75,10 @@ export function requestGroupLayout(index: number, count: number) {
   return ''
 }
 
-export const FIELD_HEAD_BASE = 'grid items-start gap-x-3 border-b border-[var(--app-frame-divider-soft)] px-1 pb-1.5 text-[9.5px] font-semibold tracking-[0.05em] text-[var(--ai-text-muted)] max-[640px]:hidden'
+export const FIELD_HEAD_BASE = 'grid items-start gap-x-3 border-b px-1 pb-1.5 text-[9.5px] font-semibold tracking-[0.05em] text-[var(--ai-text-muted)] max-[640px]:hidden'
 export const FIELD_COLUMNS = 'grid-cols-[minmax(150px,1.1fr)_86px_minmax(0,1.9fr)]'
 export const HEADER_COLUMNS = 'grid-cols-[minmax(130px,0.9fr)_minmax(0,1.25fr)_minmax(0,0.85fr)]'
-export const FIELD_ROW_BASE = 'grid items-start gap-x-3 border-t border-[var(--app-frame-divider-soft)] px-1 py-2 transition-colors hover:bg-[var(--app-surface-hover)] first:border-t-0 max-[640px]:grid-cols-[minmax(0,max-content)_minmax(0,1fr)] max-[640px]:gap-x-2 max-[640px]:gap-y-1 max-[640px]:py-2.5'
+export const FIELD_ROW_BASE = 'grid items-start gap-x-3 border-t px-1 py-2 transition-colors hover:bg-[var(--app-surface-hover)] first:border-t-0 max-[640px]:grid-cols-[minmax(0,max-content)_minmax(0,1fr)] max-[640px]:gap-x-2 max-[640px]:gap-y-1 max-[640px]:py-2.5'
 export const FIELD_ROW_KEY = 'bg-[var(--app-status-approved-bg)]'
 export const FIELD_NAME = 'flex min-w-0 items-center gap-1.5 max-[640px]:col-span-2'
 export const OBJECT_TOGGLE = 'inline-flex min-h-5 min-w-0 items-center gap-1 rounded-[4px] border border-transparent bg-transparent px-0.5 text-left text-[var(--ai-text-muted)] hover:border-[var(--app-surface-border)] hover:bg-[var(--app-surface-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--app-review-focus-ring)]'
@@ -98,7 +98,6 @@ export const CODE_CHIP_CODE = 'min-w-0 text-[9.5px] text-[var(--ai-text-secondar
 export const FIELD_DESCRIPTION = 'text-[10.5px] leading-[1.55] text-[var(--ai-text-secondary)] [overflow-wrap:anywhere]'
 export const FIELD_EMPTY = 'text-[11.5px] text-[var(--ai-text-secondary)]'
 
-export const RULE_GRID = 'mt-6 grid grid-cols-2 gap-x-6 gap-y-5 border-t border-[var(--app-frame-divider-soft)] pt-5 max-narrow:grid-cols-1'
 export const RULE_HEAD = 'flex items-center justify-between gap-2 border-b border-[var(--app-frame-divider-soft)] pb-1.5'
 export const RULE_ROW = 'flex min-w-0 flex-col gap-0.5 border-t border-[var(--app-frame-divider-soft)] py-2 first:border-t-0'
 

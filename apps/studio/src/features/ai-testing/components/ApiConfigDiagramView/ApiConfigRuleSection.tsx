@@ -1,5 +1,5 @@
 import type { ApiConfigRule } from '../../utils/apiConfigDiagram'
-import { GROUP_COUNT, RULE_GRID, RULE_HEAD, RULE_ROW, SMALL_SECONDARY_TEXT, STRONG_TEXT } from './apiConfigClasses'
+import { GROUP_COUNT, RULE_HEAD, RULE_ROW, SMALL_SECONDARY_TEXT, STRONG_TEXT } from './apiConfigClasses'
 
 function RuleColumn({ title, rules, emptyText }: { title: string; rules: ApiConfigRule[]; emptyText: string }) {
   return <section className="min-w-0" aria-label={title}>
@@ -15,8 +15,8 @@ function RuleColumn({ title, rules, emptyText }: { title: string; rules: ApiConf
 }
 
 export function ApiConfigRuleSection({ extractRules, assertRules }: { extractRules: ApiConfigRule[]; assertRules: ApiConfigRule[] }) {
-  return <div className={RULE_GRID}>
-    <RuleColumn title="提取规则" rules={extractRules} emptyText="暂无提取规则" />
+  return <div className="grid min-w-0 content-start gap-5 @[65rem]:border-l @[65rem]:border-[var(--app-list-row-border)] @[65rem]:pl-4">
     <RuleColumn title="断言规则" rules={assertRules} emptyText="暂无断言规则" />
+    <RuleColumn title="提取规则" rules={extractRules} emptyText="暂无提取规则" />
   </div>
 }

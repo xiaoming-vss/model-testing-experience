@@ -9,6 +9,7 @@ export type ApiConfigRule = {
 
 export type ApiConfigCaseView = {
   key: string
+  source: Record<string, unknown>
   name: string
   orderNo?: number
   method: string
@@ -111,12 +112,13 @@ function formatRule(rule: Record<string, unknown>, fallback: string): ApiConfigR
   }
 }
 
-export function normalizeApiConfigCases(content?: string): ApiConfigDiagramData | null {
+export function normalizeApiConfigCases(content?: string, candidate = false): ApiConfigDiagramData | null {
   if (!content?.trim()) return null
 
   try {
     const parsed = parse(content)
     const entries: Array<{ key: string; value: unknown; index: number }> = []
+    let hasCaseSequence = Array.isArray(parsed)
 
     if (Array.isArray(parsed)) {
       parsed.forEach((value, index) => entries.push({ key: `case-${index + 1}`, value, index }))
@@ -124,8 +126,10 @@ export function normalizeApiConfigCases(content?: string): ApiConfigDiagramData 
       const record = parsed as Record<string, unknown>
       const cases = Array.isArray(record.cases) ? record.cases : Array.isArray(record.apiCases) ? record.apiCases : null
       if (cases) {
+        hasCaseSequence = true
         cases.forEach((value, index) => entries.push({ key: `case-${index + 1}`, value, index }))
       } else {
+        if (candidate && ('cases' in record || 'apiCases' in record)) return null
         Object.entries(record).forEach(([key, value], index) => entries.push({ key, value, index }))
       }
     }
@@ -134,6 +138,8 @@ export function normalizeApiConfigCases(content?: string): ApiConfigDiagramData 
       .map((entry): ApiConfigCaseView | null => {
         const record = toRecord(entry.value)
         if (!record) return null
+        if (candidate && !['name', 'caseName', 'title', 'method', 'httpMethod', 'path', 'urlTemplate', 'url', 'endpoint']
+          .some((key) => typeof record[key] === 'string' && record[key].trim())) return null
 
         const method = pickText(record, ['method', 'httpMethod']).toUpperCase() || 'API'
         const path = pickText(record, ['path', 'urlTemplate', 'url', 'endpoint']) || '-'
@@ -143,7 +149,8 @@ export function normalizeApiConfigCases(content?: string): ApiConfigDiagramData 
         const jsonBody = pickValue(record, ['json', 'bodyJson', 'body', 'bodyText', 'requestBody'])
         const formBody = pickValue(record, ['data'])
         const body = parseJsonLikeValue(jsonBody !== undefined ? jsonBody : formBody)
-        const bodyLabel = jsonBody !== undefined ? 'Body' : formBody !== undefined ? 'Form' : undefined
+        const bodyLabel = jsonBody !== undefined ? (candidate && record.bodyType === 'form' ? 'Form' : 'Body')
+          : formBody !== undefined ? 'Form' : undefined
         const response = parseJsonLikeValue(pickValue(record, ['response', 'responseJson', 'responseBody']))
         const extractRules = toRecordArray(pickValue(record, ['extractRules', 'extract_rules', 'extractors', 'extractions']))
           .map((rule, index) => formatRule(rule, `提取规则 ${index + 1}`))
@@ -164,6 +171,7 @@ export function normalizeApiConfigCases(content?: string): ApiConfigDiagramData 
 
         return {
           key: `${entry.key}-${entry.index}`,
+          source: record,
           name: pickText(record, ['name', 'caseName', 'title']) || entry.key,
           ...(Number.isFinite(orderNo) ? { orderNo } : {}),
           method,
@@ -183,7 +191,8 @@ export function normalizeApiConfigCases(content?: string): ApiConfigDiagramData 
       .filter((item): item is ApiConfigCaseView => Boolean(item))
       .sort(compareByOrderNo)
 
-    if (cases.length === 0) return null
+    if (!cases.length && !(candidate && hasCaseSequence)) return null
+    if (candidate && cases.length !== entries.length) return null
 
     return {
       cases,

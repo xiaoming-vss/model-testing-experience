@@ -27,12 +27,13 @@ function groupFieldCount(group: ApiConfigRequestGroup) {
   return group.rows.filter((row) => row.kind === 'field').length || (group.rawBody ? 1 : 0)
 }
 
-export function ApiConfigRequestSection({ groups, caseKey, idPrefix, collapsedPaths, onTogglePath }: {
+export function ApiConfigRequestSection({ groups, caseKey, idPrefix, collapsedPaths, onTogglePath, review }: {
   groups: ApiConfigRequestGroup[]
   caseKey: string
   idPrefix: string
   collapsedPaths: Set<string>
   onTogglePath: (path: string) => void
+  review: boolean
 }) {
   const titleId = useId()
   const total = groups.reduce((sum, group) => sum + groupFieldCount(group), 0)
@@ -45,10 +46,11 @@ export function ApiConfigRequestSection({ groups, caseKey, idPrefix, collapsedPa
     <header className={SECTION_HEAD}>
       <h2 id={titleId} className={SECTION_TITLE}>请求</h2>
       <span className={SECTION_COUNT}>{total} 个字段</span>
-      <span className={SECTION_DESC}>{hint}</span>
+      {!review ? <span className={SECTION_DESC}>{hint}</span> : null}
     </header>
-    <div className={REQUEST_GRID[groups.length] ?? REQUEST_GRID[1]}>
-      {groups.map((group, index) => <section key={group.key} className={`min-w-0 ${requestGroupLayout(index, groups.length)}`} aria-label={group.title}>
+    {!groups.length ? <p className="m-0 text-[12px] text-[var(--ai-text-secondary)]">此用例无请求字段。</p> : null}
+    <div className={review ? 'grid gap-4' : REQUEST_GRID[groups.length] ?? REQUEST_GRID[1]}>
+      {groups.map((group, index) => <section key={group.key} className={`min-w-0 ${review ? '' : requestGroupLayout(index, groups.length)}`} aria-label={group.title}>
         <header className={GROUP_HEAD}>
           <h3 className={GROUP_TITLE}>{group.title}</h3>
           <span className={GROUP_COUNT}>{groupFieldCount(group)}</span>
@@ -57,7 +59,7 @@ export function ApiConfigRequestSection({ groups, caseKey, idPrefix, collapsedPa
           ? <pre className={RAW_BODY}>{group.rawBody}</pre>
           : <ApiConfigFieldTable rows={group.rows} variant={group.variant}
             label={group.title === '请求头' ? '请求头字段' : `${group.title} 字段`} caseKey={caseKey} section={group.key}
-            idPrefix={idPrefix} collapsedPaths={collapsedPaths} onTogglePath={onTogglePath} />}
+            idPrefix={idPrefix} collapsedPaths={collapsedPaths} onTogglePath={onTogglePath} review={review} />}
       </section>)}
     </div>
   </section>

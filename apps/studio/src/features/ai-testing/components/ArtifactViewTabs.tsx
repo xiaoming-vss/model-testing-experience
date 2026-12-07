@@ -1,6 +1,6 @@
 import { CopyOutlined } from '@ant-design/icons'
 import { message } from '@/shared/utils/feedback'
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type KeyboardEventHandler, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Button, Segmented } from 'antd'
 
@@ -32,15 +32,22 @@ function CopyButton({ copyText, copyLabel = '复制 JSON' }: { copyText?: string
 }
 
 /** 视图切换与复制本体，供标题栏或正文内工具条直接摆放。 */
-function ArtifactModeControls({ value, onChange, options, extra, copyText, copyLabel = '复制 JSON' }: {
+export function ArtifactModeControls({ value, onChange, options, extra, copyText, copyLabel = '复制 JSON', ariaLabel = '内容展示方式', onKeyDown }: {
   copyText?: string
   copyLabel?: string
+  ariaLabel?: string
+  onKeyDown?: KeyboardEventHandler<HTMLDivElement>
   extra?: ReactNode
   value: string
   onChange: (value: string) => void
   options: { label: string; value: string }[]
 }) {
-  return <div className="ai-artifact-mode-controls flex items-center gap-2">{extra}{copyText !== undefined && <CopyButton copyText={copyText} copyLabel={copyLabel} />}<Segmented aria-label="内容展示方式" size="small" value={value} onChange={onChange} options={options} /></div>
+  return <div className="ai-artifact-mode-controls flex items-center gap-2">
+    {extra}
+    {copyText !== undefined && <CopyButton copyText={copyText} copyLabel={copyLabel} />}
+    <Segmented aria-label={ariaLabel} size="small" value={value} onChange={onChange} options={options} onKeyDown={onKeyDown}
+      className={onKeyDown ? 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--app-review-focus-ring)]' : undefined} />
+  </div>
 }
 
 export function ArtifactModeSwitch({ value, onChange, options, extra, copyText, copyLabel = '复制 JSON' }: {

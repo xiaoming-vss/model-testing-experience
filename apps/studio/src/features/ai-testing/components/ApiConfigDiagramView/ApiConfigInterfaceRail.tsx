@@ -20,7 +20,7 @@ import {
   methodTone,
 } from './apiConfigClasses'
 
-export function ApiConfigInterfaceRail({ data, contracts, filteredCases, selectedKey, query, onQueryChange, onSelect, showRules }: {
+export function ApiConfigInterfaceRail({ data, contracts, filteredCases, selectedKey, query, onQueryChange, onSelect }: {
   data: ApiConfigDiagramData
   contracts: Map<string, ApiConfigContractView>
   filteredCases: ApiConfigCaseView[]
@@ -28,15 +28,12 @@ export function ApiConfigInterfaceRail({ data, contracts, filteredCases, selecte
   query: string
   onQueryChange: (value: string) => void
   onSelect: (key: string) => void
-  showRules: boolean
 }) {
   const summary = data.cases.reduce((result, apiCase) => {
     const contract = contracts.get(apiCase.key)
     result.requestFields += contract?.requestFieldCount ?? 0
     result.responseFields += contract?.responseFieldCount ?? 0
-    result.keyExtractions += showRules && apiCase.extractRules.length
-      ? apiCase.extractRules.length
-      : contract?.keyExtractions.length ?? 0
+    result.keyExtractions += contract?.keyExtractions.length ?? 0
     return result
   }, { requestFields: 0, responseFields: 0, keyExtractions: 0 })
   const variables = [...new Set(data.cases.flatMap((apiCase) => apiCase.usedVariables))]
@@ -76,10 +73,7 @@ export function ApiConfigInterfaceRail({ data, contracts, filteredCases, selecte
         <span>变量依赖</span>
         {variables.length ? variables.map((variable) => <span key={variable} className={VAR_CHIP}>{variable}</span>) : <span>无</span>}
       </div>
-      {showRules ? <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] text-[var(--ai-text-secondary)]">
-        <span>提取规则 <b className={STRONG_TEXT}>{data.totalExtractRules}</b></span>
-        <span>断言规则 <b className={STRONG_TEXT}>{data.totalAssertRules}</b></span>
-      </div> : null}
+
     </section>
 
     <Input className="mt-3 text-[12px]" allowClear prefix={<SearchOutlined aria-hidden />} placeholder="搜索名称、路径或方法"
@@ -88,12 +82,11 @@ export function ApiConfigInterfaceRail({ data, contracts, filteredCases, selecte
     {filteredCases.length ? <nav aria-label="接口列表" className="mt-3 flex flex-col gap-0.5 max-[1200px]:flex-row max-[1200px]:gap-1.5 max-[1200px]:overflow-x-auto max-[1200px]:pb-1">
       {filteredCases.map((apiCase) => {
         const contract = contracts.get(apiCase.key)
-        const hasRuleKeys = showRules && apiCase.extractRules.length > 0
-        const keyCount = hasRuleKeys ? apiCase.extractRules.length : contract?.keyExtractions.length ?? 0
+        const keyCount = contract?.keyExtractions.length ?? 0
         const selected = apiCase.key === selectedKey
         const extra = [
           contract?.authHeader ? '包含认证头' : '',
-          keyCount ? hasRuleKeys ? `${keyCount} 条提取规则` : `${keyCount} 个关键提取` : '',
+          keyCount ? `${keyCount} 个关键提取` : '',
         ].filter(Boolean).join('，')
         return <button type="button" key={apiCase.key} title={`${apiCase.method} ${apiCase.path}`}
           aria-current={selected ? 'true' : 'false'}
@@ -109,7 +102,7 @@ export function ApiConfigInterfaceRail({ data, contracts, filteredCases, selecte
             <span className="whitespace-nowrap text-[10.5px] text-[var(--ai-text-secondary)]"><b className={STRONG_TEXT}>{contract?.totalFieldCount ?? 0}</b> 字段</span>
             <span className="flex items-center gap-0.5">
               {contract?.authHeader ? <span className={`${RAIL_BADGE} ${RAIL_BADGE_AUTH}`} title="包含认证头" aria-hidden><SafetyCertificateOutlined /></span> : null}
-              {keyCount ? <span className={`${RAIL_BADGE} ${RAIL_BADGE_KEY}`} title={hasRuleKeys ? '包含提取规则' : '包含关键提取'} aria-hidden><KeyOutlined /></span> : null}
+              {keyCount ? <span className={`${RAIL_BADGE} ${RAIL_BADGE_KEY}`} title="包含关键提取" aria-hidden><KeyOutlined /></span> : null}
             </span>
           </span>
         </button>

@@ -27,7 +27,7 @@ import {
 
 const NAME_CELL = 'min-w-0 max-[640px]:col-span-2'
 
-export function ApiConfigFieldTable({ rows, variant, label, caseKey, section, idPrefix, collapsedPaths, onTogglePath }: {
+export function ApiConfigFieldTable({ rows, variant, label, caseKey, section, idPrefix, collapsedPaths, onTogglePath, review = false }: {
   rows: ApiConfigFieldView[]
   variant: 'header' | 'field'
   label: string
@@ -36,8 +36,10 @@ export function ApiConfigFieldTable({ rows, variant, label, caseKey, section, id
   idPrefix: string
   collapsedPaths: Set<string>
   onTogglePath: (path: string) => void
+  review?: boolean
 }) {
   const columns = variant === 'header' ? HEADER_COLUMNS : FIELD_COLUMNS
+  const divider = review ? 'border-[var(--app-list-row-border)]' : 'border-[var(--app-frame-divider-soft)]'
   const visibleRows = rows.filter((row) => !row.ancestorPaths.some((path) => collapsedPaths.has(path)))
 
   if (!visibleRows.length) {
@@ -45,7 +47,7 @@ export function ApiConfigFieldTable({ rows, variant, label, caseKey, section, id
   }
 
   return <div className="min-w-0" role="table" aria-label={label}>
-    <div className={`${FIELD_HEAD_BASE} ${columns}`} role="row">
+    <div className={`${FIELD_HEAD_BASE} ${columns} ${divider}${review ? ' bg-[var(--srf-list-header-bg)] pt-2' : ''}`} role="row">
       <span role="columnheader">{variant === 'header' ? '请求头' : '字段'}</span>
       <span role="columnheader">{variant === 'header' ? '值' : '类型'}</span>
       <span role="columnheader">{variant === 'header' ? '说明' : '约束与说明'}</span>
@@ -55,10 +57,12 @@ export function ApiConfigFieldTable({ rows, variant, label, caseKey, section, id
         const isContainer = row.kind !== 'field'
         const collapsed = collapsedPaths.has(row.path)
         const hasMeta = Boolean(row.required || row.optional || row.defaultValue || row.enumValue || row.constraints.length || row.keyExtraction || row.description)
+        const showValue = variant === 'field' && (review || row.type === 'value') && Boolean(row.value)
         return <div key={row.key} id={apiConfigFieldId(idPrefix, caseKey, section, row.path)} role="row" data-field-path={row.path}
-          className={`${FIELD_ROW_BASE} ${columns}${row.keyExtraction ? ` ${FIELD_ROW_KEY}` : ''}`}>
+          tabIndex={review && row.keyExtraction ? -1 : undefined}
+          className={`${FIELD_ROW_BASE} ${columns} ${divider}${row.keyExtraction ? ` ${FIELD_ROW_KEY}` : ''}${review ? ' focus:outline-2 focus:-outline-offset-2 focus:outline-[var(--app-review-focus-ring)]' : ''}`}>
           <div role="cell" className={NAME_CELL}>
-            <div className={FIELD_NAME} style={{ paddingLeft: row.depth * 16 }}>
+            <div className={FIELD_NAME} style={{ paddingLeft: review ? Math.min(row.depth * 12, 48) : row.depth * 16 }}>
               {isContainer ? <button type="button" className={OBJECT_TOGGLE} aria-expanded={!collapsed}
                 aria-label={`${collapsed ? '展开' : '收起'} ${row.path}`} onClick={() => onTogglePath(row.path)}>
                 <RightOutlined className={`${styles.chevron}${collapsed ? '' : ` ${styles.chevronOpen}`} text-[10px]`} aria-hidden />
@@ -79,12 +83,12 @@ export function ApiConfigFieldTable({ rows, variant, label, caseKey, section, id
               {row.required ? <span className={REQUIRED_FLAG}>必传</span> : row.optional ? <span className={OPTIONAL_FLAG}>可选</span> : null}
               {row.defaultValue ? <span className={CODE_CHIP}><span>默认</span><code className={CODE_CHIP_CODE}>{row.defaultValue}</code></span> : null}
               {row.enumValue ? <span className={CODE_CHIP}><span>枚举</span><code className={CODE_CHIP_CODE}>{row.enumValue}</code></span> : null}
-              {variant === 'field' && row.type === 'value' && row.value
+              {showValue
                 ? <span className={CODE_CHIP}><code className={CODE_CHIP_CODE}>{row.value}</code></span> : null}
               {row.constraints.map((constraint) => <span key={constraint} className={CODE_CHIP}><code className={CODE_CHIP_CODE}>{constraint}</code></span>)}
               {row.keyExtraction ? <span className={KEY_FLAG}><KeyOutlined aria-hidden />关键提取</span> : null}
               {row.description ? <span className={FIELD_DESCRIPTION}>{row.description}</span> : null}
-              {!hasMeta && !(variant === 'field' && row.type === 'value' && row.value)
+              {!hasMeta && !showValue
                 ? <span className={FIELD_EMPTY}>{variant === 'header' ? '—' : '无约束'}</span> : null}
             </div>}
           </div>
