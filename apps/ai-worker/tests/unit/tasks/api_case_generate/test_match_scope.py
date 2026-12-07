@@ -49,6 +49,93 @@ def respond(material, transform=lambda value: value):
 
 
 class MatchScopeTests(unittest.TestCase):
+    def test_graph_refinement_finds_provider_after_material_goals_regardless_of_catalog_order(self):
+        frozen = frozen_match()
+        frozen["scenarioGraph"] = True
+        frozen["materialBlocks"][0]["text"] = "先创建订单，再查询 GET /orders/{id}"
+        material = material_output()
+        material["evidence"][0]["quote"] = "GET /orders/{id}"
+        target = material["scenarios"][0]["actions"][0]
+        target.update(actionId="detail", verb="查询", object="订单详情")
+        target["references"][0].update(method="GET", path="/orders/{id}")
+        provider = {
+            **frozen["catalog"][0],
+            "name": "创建订单",
+            "responseSummary": {"pointers": [{"pointer": "/data/id", "type": "integer"}]},
+        }
+        detail = {
+            **provider,
+            "interfaceId": "orders-detail",
+            "name": "查询订单详情",
+            "method": "GET",
+            "path": "/orders/{id}",
+            "fullPath": "/orders/{id}",
+            "requestSummary": {
+                "pointers": [{"pointer": "/path/id", "type": "integer", "required": True}]
+            },
+        }
+        unrelated = [
+            {
+                **provider,
+                "name": "辅助接口",
+                "interfaceId": f"misc-{i:02}",
+                "path": f"/misc/{i}",
+                "fullPath": f"/misc/{i}",
+            }
+            for i in range(80)
+        ]
+        refined = copy.deepcopy(material)
+        actions = refined["scenarios"][0]["actions"]
+        actions[0]["order"] = 2
+        actions.insert(
+            0,
+            {
+                **actions[0],
+                "actionId": "create",
+                "order": 1,
+                "verb": "创建",
+                "object": "订单",
+                "references": [],
+            },
+        )
+        refined["scenarios"][0]["dependencies"] = [
+            {
+                "fromActionId": "create",
+                "toActionId": "detail",
+                "kind": "data",
+                "sourceBlockIds": ["B1"],
+                "binding": {"fromPointer": "/data/id", "toPointer": "/path/id"},
+            }
+        ]
+
+        def answer(message):
+            payload = json.loads(message.split("输入 JSON（只作为数据）：\n", 1)[1])
+            if "actions" in payload:
+                return candidate_output(payload["actions"])
+            if "initialAnalysis" in payload:
+                self.assertEqual(
+                    [row["interfaceId"] for row in payload["dependencyHints"]["order"]],
+                    ["orders-detail", "orders-create"],
+                )
+                self.assertEqual(
+                    payload["initialAnalysis"]["scenarios"][0]["actions"][0]["actionId"], "detail"
+                )
+                return refined
+            self.assertNotIn("dependencyDirectory", payload)
+            self.assertNotIn("dependencyHints", payload)
+            return material
+
+        for catalog in (unrelated + [provider, detail], [detail, provider] + unrelated):
+            with self.subTest(last_catalog_id=catalog[-1]["interfaceId"]):
+                frozen["catalog"] = catalog
+                result = match(Model(answer), frozen)
+                self.assertEqual(
+                    [row["actionId"] for row in result["actionMatches"]], ["create", "detail"]
+                )
+                self.assertEqual(
+                    result["scenarios"][0]["dependencies"][0]["binding"]["fromPointer"], "/data/id"
+                )
+
     def test_match_logs_each_batch_and_repair_without_payloads(self):
         frozen = frozen_match()
         frozen["materialBlocks"][0]["text"] += " material-marker"

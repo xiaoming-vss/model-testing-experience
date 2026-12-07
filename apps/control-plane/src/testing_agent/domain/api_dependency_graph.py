@@ -23,6 +23,17 @@ from testing_agent.schemas.api_dependency_graph import (
 
 CAPABILITY = "api_dependency_graph/1.0"
 SCALAR_TYPES = {"string", "integer", "number", "boolean"}
+BUSINESS_PRECONDITION = "unverified_business_precondition"
+RUNTIME_STATE_GAPS = {"missing_state_condition", "cross_request_state", "runtime_state_unverified"}
+STATE_GAP_CODES = RUNTIME_STATE_GAPS | {BUSINESS_PRECONDITION}
+INTERFACE_CHOICE_GAPS = {
+    "missing_interface",
+    "ambiguous_interface",
+    "match_conflict",
+    "direct_reference_unresolved",
+    "repository_search_incomplete",
+    "limit_reached",
+}
 PATH_PARAM = re.compile(r"\{([^{}]+)\}")
 BAD_POINTER_ESCAPE = re.compile(r"~(?![01])")
 
@@ -60,6 +71,14 @@ def scalar_type(value: Any) -> str:
 def compatible_type(source: str, target: str) -> bool:
     return source in SCALAR_TYPES and (
         source == target or (source == "integer" and target == "number")
+    )
+
+
+def compatible_binding_type(source: str, target: str, path: tuple[str, ...]) -> bool:
+    return compatible_type(source, target) or (
+        source in SCALAR_TYPES
+        and target == "string"
+        and path[:1] in {("path",), ("query",), ("header",)}
     )
 
 
@@ -181,7 +200,7 @@ def compile_scenario(
     unresolved: list[ScenarioGap],
 ) -> tuple[ScenarioValidation, list[ScenarioCollectionItem]]:
     steps = {step.step_id: step for step in scenario.steps}
-    gaps = list(unresolved)
+    gaps: list[ScenarioGap] = []
     invalid = False
 
     def gap(
@@ -210,6 +229,8 @@ def compile_scenario(
     definitions_by_step = {}
     extracts: dict[str, list[ScenarioExtractRule]] = defaultdict(list)
     asserts: dict[str, list[ScenarioAssertRule]] = defaultdict(list)
+    verified_states: set[str] = set()
+    verified_preconditions: set[tuple[str, str]] = set()
     for step in scenario.steps:
         definition = definitions.get(step.interface_id)
         if definition is None:
@@ -286,6 +307,9 @@ def compile_scenario(
                         reject=True,
                     )
                 else:
+                    verified_states.add(end)
+                    if condition.constraint_id:
+                        verified_preconditions.add((end, condition.constraint_id))
                     asserts[start].append(
                         ScenarioAssertRule(
                             name=edge.dependency_id[:120],
@@ -322,6 +346,53 @@ def compile_scenario(
                 )
             )
             add_source(end, edge.binding.to_pointer, (variable, edge.dependency_id, kind))
+    external_facts = {
+        (issue.step_id, issue.constraint_id)
+        for issue in unresolved
+        if issue.code == BUSINESS_PRECONDITION and issue.verification_mode == "external_fact"
+    }
+    runtime_gaps = [issue for issue in unresolved if issue.code in RUNTIME_STATE_GAPS]
+    reviewed_facts: set[tuple[str, str]] = set()
+    for review in scenario.business_reviews:
+        scope = (review.step_id, review.constraint_id)
+        reviewed_step = steps.get(review.step_id)
+        if (
+            scope not in external_facts
+            or reviewed_step is None
+            or reviewed_step.definition_digest != review.definition_digest
+            or any(
+                issue.step_id == review.step_id
+                and issue.constraint_id in {None, review.constraint_id}
+                for issue in runtime_gaps
+            )
+        ):
+            gap(
+                "invalid_business_review",
+                "复核须对应本场景、步骤定义及可人工核验的外部事实",
+                step=review.step_id,
+                reject=True,
+            )
+        elif review.step_id in definitions_by_step:
+            reviewed_facts.add(scope)
+    manual_steps = {step_id for step_id in definitions_by_step if steps[step_id].source == "manual"}
+    gaps.extend(
+        issue
+        for issue in unresolved
+        if not (
+            (issue.code in INTERFACE_CHOICE_GAPS and issue.step_id in manual_steps)
+            or (
+                issue.code == BUSINESS_PRECONDITION
+                and (issue.step_id, issue.constraint_id) in reviewed_facts
+            )
+            or (
+                issue.code in STATE_GAP_CODES
+                and (
+                    (issue.step_id, issue.constraint_id) in verified_preconditions
+                    or (issue.constraint_id is None and issue.step_id in verified_states)
+                )
+            )
+        )
+    )
     for value in scenario.inputs:
         if value.step_id not in steps:
             gap("invalid_input", "输入指向不存在的步骤", step=value.step_id, reject=True)
@@ -382,13 +453,7 @@ def compile_scenario(
                     field=pointer_text(target),
                     reject=True,
                 )
-            elif (
-                edge_id
-                and kind
-                and not (
-                    compatible_type(kind, target_type) or (not is_body and target_type == "string")
-                )
-            ):
+            elif edge_id and kind and not compatible_binding_type(kind, target_type, target):
                 gap(
                     "incompatible_binding",
                     "响应字段与请求字段类型不兼容",

@@ -48,6 +48,7 @@ class GraphBinding(CandidateContract):
 class GraphCondition(CandidateContract):
     pointer: Pointer
     equals: Scalar
+    constraint_id: Id | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class GraphDependency(GraphProvenance):
@@ -65,6 +66,13 @@ class ScenarioInput(CandidateContract):
     to_pointer: Pointer
 
 
+class BusinessPreconditionReview(CandidateContract):
+    step_id: Id
+    constraint_id: Id
+    definition_digest: Id
+    note: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
+
+
 class GraphScenario(CandidateContract):
     scenario_id: Id
     title: Text
@@ -72,6 +80,9 @@ class GraphScenario(CandidateContract):
     steps: list[GraphStep] = Field(default_factory=list, max_length=150)
     dependencies: list[GraphDependency] = Field(default_factory=list, max_length=300)
     inputs: list[ScenarioInput] = Field(default_factory=list, max_length=300)
+    business_reviews: list[BusinessPreconditionReview] = Field(
+        default_factory=list, max_length=300, exclude_if=lambda value: not value
+    )
 
 
 class DependencyGraph(CandidateContract):
@@ -85,6 +96,10 @@ class ScenarioGap(CandidateContract):
     step_id: str | None = None
     dependency_id: str | None = None
     field: str | None = None
+    constraint_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    verification_mode: Literal["runtime_state", "external_fact"] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class ScenarioValidation(CandidateContract):

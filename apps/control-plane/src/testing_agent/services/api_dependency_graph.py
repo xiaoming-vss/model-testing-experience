@@ -7,13 +7,8 @@ from testing_agent.domain.api_interface_config import InterfaceConfigSelection
 from testing_agent.schemas.api_dependency_graph import (
     DependencyGraph,
     GraphProvenance,
-    GraphScenario,
 )
 from testing_agent.services.api_interface_match import match_error
-
-
-def execution_shape(scenario: GraphScenario) -> dict[str, Any]:
-    return scenario.model_dump(exclude={"title": True, "steps": {"__all__": {"position"}}})
 
 
 def freeze_graph_edit(
@@ -95,6 +90,9 @@ def freeze_graph_edit(
                 "dependencies": dependencies,
                 "inputs": [value for value in row.inputs if value.step_id not in removed],
                 "target_step_id": None if row.target_step_id in removed else row.target_step_id,
+                "business_reviews": [
+                    review for review in row.business_reviews if review.step_id not in removed
+                ],
             }
         )
         removed_steps.setdefault(row.scenario_id, set()).update(removed)
@@ -105,8 +103,6 @@ def freeze_graph_edit(
         removed_edges[row.scenario_id].difference_update(
             edge.dependency_id for edge in dependencies
         )
-        if submitted is not None and old and execution_shape(old) != execution_shape(scenario):
-            unresolved.pop(row.scenario_id, None)
         scenarios.append(scenario)
     for key in prior.keys() - {row.scenario_id for row in scenarios}:
         removed_steps.setdefault(key, set()).update(step.step_id for step in prior[key].steps)

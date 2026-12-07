@@ -87,6 +87,7 @@ class Constraint(MatchModel):
     text: Text
     basis_status: Literal["explicit", "inferred", "needs_confirmation"]
     source_block_ids: list[Id] = Field(min_length=1, max_length=30)
+    verification_mode: Literal["runtime_state", "external_fact"] | None = None
 
 
 class StateTransition(MatchModel):
@@ -119,6 +120,7 @@ class Dependency(MatchModel):
     kind: Literal["sequence", "state", "data"]
     source_block_ids: list[Id] = Field(min_length=1, max_length=30)
     binding: Binding | None = None
+    constraint_id: Id | None = None
 
 
 class Gap(MatchModel):

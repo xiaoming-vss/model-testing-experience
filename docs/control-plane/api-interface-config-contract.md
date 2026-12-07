@@ -9,7 +9,7 @@
 | GET /current | 无 | 常规当前槽位，加 `interfaceConfig`、可空 `legacySeed` 与 `legacyMatchRunId`、`capabilities:{unifiedEnabled,matchEnabled}`。槽位尚未分配时返回 `currentToken:"uninitialized"` |
 | GET /continuation | 可选 `candidateId,contentToken`，两者同时传入或省略 | `{continuation:null\|{candidateId,snapshotId,contentToken,attemptId,errorCode,errorMessage}}` |
 | GET /candidates | `page,pageSize` | 通用分页，摘要追加 `interfaceCount` |
-| GET /candidates/{candidateId} | 无 | 通用详情追加 `interfaceConfig,interfaceCount,editable` |
+| GET /candidates/{candidateId} | 无 | 通用详情追加 `interfaceConfig,interfaceCount,editable`，有可用采用回执时追加 `adoptedSource` |
 | POST /candidates | `requestId`，可选 `interfaceIds` 或 `legacySource`，可附 `addInterfaceIds,removeInterfaceIds` | 201，`{candidate,replayed}` |
 | PATCH /candidates/{candidateId} | `requestId,expectedCandidateToken,expectedAttemptId` 及非空增删差量 | `{candidate,replayed}` |
 | POST /candidates/{candidateId}/derive | 同 PATCH，差量可省略 | `{requestId,candidateId,snapshotId,candidateToken}` |
@@ -68,6 +68,7 @@
 - `kind` 为 `sequence/data/state`。数据边的响应指针始于 JSON 正文根，支持 `/metadata/0/id`。请求目标可指向 `/path/name`、`/query/name`、`/header/name` 或 `/body/…`。状态边用 `condition:{pointer,equals}` 核对前置响应的标量值。缺少映射或可核验状态时保留缺口。
 - 匹配由控制面写入 `source:"automatic"` 和 `evidenceRefs`。例如 `material:adopted-snapshot-id:B1` 指向冻结材料块，`interface:task-create:sha256-digest` 指向冻结库定义。原样提交可以保留自动出处。改写自动内容时提交人工来源、空证据列表和可选 `note`。模型给出的字段须通过库定义核验。
 - `validation.scenarios[]` 包含 `scenarioId,status,executionOrder,gaps`。合法图中的实例可为 `ready` 或 `incomplete`，后者无可执行顺序。缺口提供 `code,detail,stepId,dependencyId,field`，位置字段可空。悬空、自连、成环、重复和绑定冲突以 `invalid_dependency_graph` 拒绝。有定位信息时通过错误中 `validation` 返回 `invalid`。结构合法的草稿可采用；就绪计划从采用时所校验的定义冻结。
+- 明示或待确认业务前置保留 `unverified_business_precondition`，返回 `stepId,constraintId,verificationMode`。缺省模式为 `runtime_state`。运行时前置需由目标步骤的入边用可执行 `condition:{pointer,equals,constraintId}` 核验。外部事实可提交场景的 `businessReviews:[{stepId,constraintId,definitionDigest,note}]`，范围须匹配当前步骤和冻结定义，并经过既有采用审核。人工复核无法解除运行时前置。同场景其他关系和布局编辑保留未解决的缺口。
 - `inputs[]` 的 `{name,stepId,toPointer}` 声明所选 API 环境变量。显式的 JSON 数组或对象输入以 JSON 文本保存，排队前校验基本类型。数据边仅提取响应标量。请求文件、原始请求体和无法核验的复合结构发出缺口。
 
 | 路由（相对基址） | 权限和请求 | 成功响应 data |
@@ -76,6 +77,8 @@
 | POST /scenario-collection/import | 项目 `write`，同预览身份，加 `requestId,name` | `collectionId,importedCaseCount,replayed` |
 
 使用采用回执的 `contentToken`，可精确指向同需求中的历史采用。未就绪场景返回 `scenario_incomplete`，其他场景与普通三阶段生成仍可继续。导入创建独立集合，使用同一事务冻结顺序与规则、创建用例并记录请求 UUID。运行沿用 `POST /v1/api-collections/{collectionId}/run` 和 `environmentId`。缺少输入返回 `scenario_inputs_missing_or_invalid`，提示对应步骤、字段和变量名。场景集合按原计划整体运行。单步调试和普通 YAML 导入需使用普通集合。
+
+在有读取权限的候选详情中，`adoptedSource:{"candidateId":"frozen-candidate-a","contentToken":"adoption-token-a"}` 直接用作历史场景预览或导入的来源。按同一冻结尝试的有效采用回执 `createdAt` 降序选择，同一时间以回执 ID 降序确定。草稿、从未采用及仅有旧无令牌回执的候选省略此字段。候选编辑继续使用独立的 `candidateToken`。
 
 失败短路和 DFMR 定义形状的隔离运行见[验收记录](records/dfmr-api-dependency-isolated-acceptance.md)。
 

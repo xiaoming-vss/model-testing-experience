@@ -87,10 +87,18 @@ class ConfigContinuationRead(CandidateContract):
     continuation: ConfigContinuation | None
 
 
+class ConfigAdoptedSource(CandidateContract):
+    candidate_id: Identifier
+    content_token: Identifier
+
+
 class ConfigDetail(CandidateDetailView):
     interface_config: InterfaceConfigView
     interface_count: int
     editable: bool
+    adopted_source: ConfigAdoptedSource | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class ConfigSummary(CandidateSummaryView):

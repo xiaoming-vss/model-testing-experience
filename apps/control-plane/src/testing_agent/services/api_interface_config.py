@@ -24,6 +24,7 @@ from testing_agent.repositories.api_interface_config import (
     configuration_attempt,
     configuration_candidate,
     configuration_contents,
+    latest_configuration_adopted_token,
     latest_configuration_extraction,
     legacy_api_task,
     legacy_interface_sources,
@@ -47,6 +48,7 @@ from testing_agent.repositories.generation_candidate_storage import (
 )
 from testing_agent.repositories.generation_current_chain import ensure_empty_slot
 from testing_agent.schemas.api_interface_config import (
+    ConfigAdoptedSource,
     ConfigCapabilities,
     ConfigContinuation,
     ConfigContinuationRead,
@@ -415,11 +417,23 @@ class ApiInterfaceConfig:
             self.requirement_id, "api", STAGE, candidate_id, self.actor_id
         )
         selection = InterfaceConfigSelection.model_validate_json(item.content)
+        adopted_token = (
+            await latest_configuration_adopted_token(
+                self.session, candidate_id, item.current_attempt_id
+            )
+            if item.frozen_at and item.disposition == "available" and item.current_attempt_id
+            else None
+        )
         return ConfigDetail(
             **item.model_dump(),
             interface_config=await display_configuration(self.session, project_id, selection),
             interface_count=len(selection.interface_ids),
             editable=item.disposition == "available" and not (item.frozen_at or item.is_current),
+            adopted_source=ConfigAdoptedSource(
+                candidate_id=candidate_id, content_token=adopted_token
+            )
+            if adopted_token
+            else None,
         )
 
     async def list(self, page: int, page_size: int) -> dict[str, Any]:

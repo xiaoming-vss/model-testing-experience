@@ -1,9 +1,11 @@
 """Project verified match evidence into editable scenario steps and dependencies."""
 
+import re
 from typing import Any
 
 from testing_agent.domain.api_dependency_graph import (
-    compatible_type,
+    BUSINESS_PRECONDITION,
+    compatible_binding_type,
     request_fields,
     response_type,
     target_parts,
@@ -46,17 +48,38 @@ def project_match_graph(
         steps = {step.step_id: step for step in prior.steps} if prior else {}
         edges = {edge.dependency_id: edge for edge in prior.dependencies} if prior else {}
         actions = sorted(row["actions"], key=lambda action: action["order"])
+        precondition_owners = {
+            rule["constraintId"]: action["actionId"]
+            for action in actions
+            for rule in action["preconditions"]
+        }
+        runtime_constraints = {
+            edge["constraintId"]
+            for edge in row["dependencies"]
+            if edge["kind"] == "state" and edge.get("constraintId")
+        }
         gaps: list[ScenarioGap] = []
         reported = [
             *row["unresolved"],
             *(gap for gap in result.get("coverageGaps", []) if gap["scenarioId"] == scenario_id),
-            *(gap for action in actions for gap in by_action[action["actionId"]]),
+            *(
+                {**gap, "actionId": action["actionId"]}
+                for action in actions
+                for gap in by_action[action["actionId"]]
+            ),
         ]
-        gaps.extend(
-            ScenarioGap(code=gap["code"], detail=gap["detail"], step_id=gap.get("actionId"))
-            for gap in reported
-            if gap.get("actionId") not in skipped_steps
-        )
+        for issue in reported:
+            constraint_id = issue.get("constraintId")
+            step_id = issue.get("actionId") or precondition_owners.get(constraint_id)
+            if step_id not in skipped_steps:
+                gaps.append(
+                    ScenarioGap(
+                        code=issue["code"],
+                        detail=issue["detail"],
+                        step_id=step_id,
+                        constraint_id=constraint_id,
+                    )
+                )
         if prior is not None:
             # Preserve the selected candidate's review choices on matching over the same graph.
             gaps.extend(base.unresolved.get(scenario_id, []))
@@ -64,6 +87,21 @@ def project_match_graph(
             step_id = action["actionId"]
             if step_id in skipped_steps:
                 continue
+            gaps.extend(
+                ScenarioGap(
+                    code=BUSINESS_PRECONDITION,
+                    detail=rule["text"],
+                    step_id=step_id,
+                    constraint_id=rule["constraintId"],
+                    verification_mode=(
+                        "runtime_state"
+                        if rule["constraintId"] in runtime_constraints
+                        else rule.get("verificationMode", "runtime_state")
+                    ),
+                )
+                for rule in action["preconditions"]
+                if rule["basisStatus"] in {"explicit", "needs_confirmation"}
+            )
             candidates = matches[step_id] & valid
             if step_id in steps:
                 if candidates and steps[step_id].interface_id not in candidates:
@@ -130,7 +168,10 @@ def project_match_graph(
                 definitions.get(steps[end].interface_id),
             )
             proposed = relation.get("binding") or {}
-            edge_id = "match-" + digest([start, end, relation["kind"], proposed])[:32]
+            edge_key = [start, end, relation["kind"], proposed]
+            if relation.get("constraintId"):
+                edge_key.append(relation["constraintId"])
+            edge_id = "match-" + digest(edge_key)[:32]
             if edge_id in edges or edge_id in skipped_edges:
                 continue
             binding = None
@@ -143,7 +184,7 @@ def project_match_graph(
                     kind = request_fields(target, {parts}).get(parts, ("", False))[0]
                     key = (end, parts)
                     if (
-                        compatible_type(response_type(source, origin), kind)
+                        compatible_binding_type(response_type(source, origin), kind, parts)
                         and key not in used_targets
                     ):
                         binding = GraphBinding(from_pointer=origin, to_pointer=destination)
@@ -160,11 +201,16 @@ def project_match_graph(
                     and any(
                         item["evidenceId"] in transition.get("evidenceIds", [])
                         and item["sourceBlockId"] in relation["sourceBlockIds"]
-                        and value in item["quote"]
+                        and re.search(
+                            rf"(?<![A-Za-z0-9_]){re.escape(value)}(?![A-Za-z0-9_])",
+                            item["quote"],
+                        )
                         for item in result["evidence"]
                     )
                 ):
-                    condition = GraphCondition(pointer=pointer, equals=value)
+                    condition = GraphCondition(
+                        pointer=pointer, equals=value, constraint_id=relation.get("constraintId")
+                    )
             edges[edge_id] = GraphDependency(
                 dependency_id=edge_id,
                 from_step_id=start,
@@ -190,7 +236,10 @@ def project_match_graph(
                 steps=list(steps.values()),
                 dependencies=list(edges.values()),
                 inputs=prior.inputs if prior else [],
+                business_reviews=prior.business_reviews if prior else [],
             )
         )
-        unresolved[scenario_id] = list({(gap.code, gap.step_id): gap for gap in gaps}.values())
+        unresolved[scenario_id] = list(
+            {(gap.code, gap.step_id, gap.constraint_id): gap for gap in gaps}.values()
+        )
     return DependencyGraph(scenarios=[*scenarios, *previous.values()]), unresolved
