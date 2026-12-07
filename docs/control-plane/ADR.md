@@ -58,3 +58,4 @@
 - [0045 功能测试澄清由材料整理和范围分析负责](adr/0045-clarify-before-functional-test-points.md)
 - [0048 需求接口匹配与确认来源](adr/0048-api-interface-match-confirmation.md)
 - [0049 统一 API 接口配置采用](adr/0049-unified-api-interface-configuration.md)
+- [0051 API 依赖场景集合](adr/0051-api-scenario-collections.md)
