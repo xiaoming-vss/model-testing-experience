@@ -126,26 +126,65 @@ def _validated_rows[T](
     return accepted, rejected
 
 
-def _possibly_kind(rejected: list[Any] | None, kind: str, *, cases: bool) -> bool:
+def _possible_field_refs(
+    bases: list[Any], baseline: dict[str, Any], refs: set[tuple[str, str]]
+) -> set[tuple[str, str]]:
+    if not refs:
+        return set()
+    possible = set()
+    for basis in bases:
+        if not isinstance(basis, dict):
+            return refs
+        section, field = basis.get("section"), basis.get("field")
+        if not isinstance(section, str) or not isinstance(field, str):
+            return refs
+        try:
+            _resolve_field(baseline, section, field, "basis")
+        except DesignValidationError:
+            return refs
+        if (section, field) in refs:
+            possible.add((section, field))
+    return possible
+
+
+def _possible_required_refs(
+    rejected: list[Any] | None,
+    baseline: dict[str, Any],
+    refs: set[tuple[str, str]],
+    *,
+    cases: bool,
+) -> set[tuple[str, str]]:
     if rejected is None:
-        return True
+        return refs
     known = BASIS_KINDS if cases else UNCOVERED_KINDS
+    bases = []
     for row in rejected:
         basis = row.get("basis") if cases and isinstance(row, dict) else row
         candidate = basis.get("kind") if isinstance(basis, dict) else None
-        if not isinstance(candidate, str) or candidate not in known or candidate == kind:
+        if not isinstance(candidate, str) or candidate not in known or candidate == "required":
+            bases.append(basis)
+    return _possible_field_refs(bases, baseline, refs)
+
+
+def _possibly_category(row: Any, category: str) -> bool:
+    value = row.get("category") if isinstance(row, dict) else None
+    return not isinstance(value, str) or value not in CATEGORIES or value == category
+
+
+def _possibly_positive(rejected: list[Any] | None, *, has_patch: bool) -> bool:
+    if rejected is None:
+        return True
+    for row in rejected:
+        if not _possibly_category(row, "positive"):
+            continue
+        if not isinstance(row, dict):
+            return True
+        patch = row.get("patch")
+        if patch is not None and not isinstance(patch, dict):
+            return True
+        if bool(patch) == has_patch:
             return True
     return False
-
-
-def _possibly_category(rejected: list[Any] | None, category: str) -> bool:
-    return rejected is None or any(
-        not isinstance(row, dict)
-        or not isinstance(row.get("category"), str)
-        or row["category"] not in CATEGORIES
-        or row["category"] == category
-        for row in rejected
-    )
 
 
 def _text(value: Any, path: str, *, minimum: int = 1, maximum: int) -> str:
@@ -168,6 +207,16 @@ def _pointer_tokens(pointer: Any, path: str) -> list[str]:
     return [token.replace("~1", "/").replace("~0", "~") for token in tokens]
 
 
+def _array_index(token: str) -> int | None:
+    if not token.isdecimal():
+        return None
+    try:
+        return int(token)
+    except ValueError:
+        # Python 拒绝超过十进制转换长度限制的索引。
+        return None
+
+
 def _resolve(root: Any, tokens: list[str]) -> tuple[bool, Any]:
     current = root
     for token in tokens:
@@ -176,10 +225,8 @@ def _resolve(root: Any, tokens: list[str]) -> tuple[bool, Any]:
                 return False, None
             current = current[token]
         elif isinstance(current, list):
-            if not token.isdigit():
-                return False, None
-            index = int(token)
-            if index >= len(current):
+            index = _array_index(token)
+            if index is None or index >= len(current):
                 return False, None
             current = current[index]
         else:
@@ -320,7 +367,7 @@ def apply_patch_ops(
             _fail(op_path, "path_params 补丁路径必须指向单个参数")
         parent_found, parent = _resolve(current, tokens[:-1])
         if not parent_found:
-            _fail(op_path, "补丁父容器不存在")
+            _fail(f"{op_path}.path", "补丁父容器不存在")
         last = tokens[-1]
         if name == "remove":
             if "value" in op:
@@ -334,9 +381,10 @@ def apply_patch_ops(
                     _fail(op_path, "remove 目标不存在")
                 del parent[last]
             elif isinstance(parent, list):
-                if not last.isdigit() or int(last) >= len(parent):
-                    _fail(op_path, "remove 数组索引越界")
-                parent.pop(int(last))
+                position = _array_index(last)
+                if position is None or position >= len(parent):
+                    _fail(f"{op_path}.path", "remove 数组索引无效或越界")
+                parent.pop(position)
             else:
                 _fail(op_path, "补丁目标不是对象或数组")
             continue
@@ -354,18 +402,18 @@ def apply_patch_ops(
                 if name != "add":
                     _fail(op_path, "只有 add 支持 - 索引")
                 parent.append(value)
-            elif (
-                not last.isdigit()
-                or int(last) > len(parent)
-                or (name == "replace" and int(last) >= len(parent))
-            ):
-                _fail(op_path, "数组索引越界")
             else:
-                index_value = int(last)
+                position = _array_index(last)
+                if (
+                    position is None
+                    or position > len(parent)
+                    or (name == "replace" and position == len(parent))
+                ):
+                    _fail(f"{op_path}.path", "数组索引无效或越界")
                 if name == "add":
-                    parent.insert(index_value, value)
+                    parent.insert(position, value)
                 else:
-                    parent[index_value] = value
+                    parent[position] = value
         else:
             _fail(op_path, "补丁目标不是对象或数组")
     return current, True
@@ -914,12 +962,12 @@ def _validate_interface(
     )
 
     positives = [case for case in normalized_cases if case["category"] == "positive"]
-    positive_coverage_known = not _possibly_category(rejected_cases, "positive")
-    if positive_coverage_known:
-        if not positives:
-            _issue(path, "每个接口至少需要一条正向用例", issues)
-        elif not any(not case["patch"] for case in positives):
-            _issue(path, "每个接口至少需要一条全参数正向用例", issues)
+    possibly_full = _possibly_positive(rejected_cases, has_patch=False)
+    possibly_minimum = _possibly_positive(rejected_cases, has_patch=True)
+    if not positives and not possibly_full and not possibly_minimum:
+        _issue(path, "每个接口至少需要一条正向用例", issues)
+    elif not possibly_full and not any(not case["patch"] for case in positives):
+        _issue(path, "每个接口至少需要一条全参数正向用例", issues)
     if schemas is None:
         optional = bool(_collect_optional(baseline))
         has_minimum = any(removes_optional for _, removes_optional in case_rows)
@@ -929,7 +977,7 @@ def _validate_interface(
         has_minimum = optional and any(
             case["patch"] and _matched_minimum(case, baseline, schemas, path) for case in positives
         )
-    if positive_coverage_known and optional and not has_minimum:
+    if optional and not has_minimum and not possibly_minimum:
         _issue(path, "存在可选字段时需要一条仅必填最小参数正向用例", issues)
 
     required_cases = [case for case in normalized_cases if case["basis"]["kind"] == "required"]
@@ -961,18 +1009,21 @@ def _validate_interface(
             and old_path_refs <= uncovered_required
             and (has_minimum or not _collect_optional(baseline, ("path_params",)))
         )
-    # 无效条目可能原本承载对应覆盖，只在相关条目可判定时提示补齐。
-    required_coverage_known = not _possibly_kind(rejected_cases, "required", cases=True)
-    uncovered_coverage_known = not _possibly_kind(rejected_uncovered, "required", cases=False)
+    # 可定位的无效条目只影响自身引用的覆盖。
+    pending_cases = _possible_required_refs(rejected_cases, baseline, missing_required, cases=True)
+    untested = missing_required - pending_cases
+    pending_uncovered = _possible_required_refs(
+        rejected_uncovered, baseline, required_refs, cases=False
+    )
+    needs_case_selection = len(required_refs) > 3 and not required_cases and not pending_cases
     missing_cases = (
-        required_coverage_known
-        and missing_required
-        and (len(required_refs) <= 3 or not required_cases)
-        and (not frozen_ordinary or uncovered_coverage_known)
+        untested
+        and (len(required_refs) <= 3 or needs_case_selection)
+        and (not frozen_ordinary or not pending_uncovered)
         and not legacy_path_coverage
     )
     if missing_cases:
-        fields = ", ".join(f"{section}{field}" for section, field in sorted(missing_required))
+        fields = ", ".join(f"{section}{field}" for section, field in sorted(untested))
         if schemas is None and len(required_refs) > 3:
             _issue(
                 path, f"从 {fields} 中选择 1 至 3 项设计必填缺失用例，其余写入 uncovered", issues
@@ -981,18 +1032,17 @@ def _validate_interface(
             _issue(path, f"缺少必填缺失用例：{fields}", issues)
     if not missing_required and len(required_refs) > 3 and len(required_cases) != 3:
         _issue(path, "必传字段超过 3 个时必须取前 3 个字段设计缺失用例", issues)
-    unreported = missing_required - uncovered_required
-    if (
-        required_coverage_known
-        and uncovered_coverage_known
-        and not missing_cases
-        and 1 <= len(required_cases) <= 3 < len(required_refs)
-        and unreported
-    ):
+    unreported = untested - uncovered_required - pending_uncovered
+    if not missing_cases and len(required_cases) <= 3 < len(required_refs) and unreported:
         refs = sorted(unreported)
         fields = ", ".join(f"{section}{field}" for section, field in refs)
-        message = f"超出上限的必填约束必须写入 uncovered，缺少：{fields}"
-        if issues is not None:
+        if not required_cases:
+            message = (
+                f"下列必填字段没有缺失用例或 uncovered：{fields}。缺失用例补齐后按上限记录余项"
+            )
+        else:
+            message = f"超出上限的必填约束必须写入 uncovered，缺少：{fields}"
+        if issues is not None and required_cases:
             rows = [
                 {
                     "kind": "required",
@@ -1049,10 +1099,31 @@ def _validate_interface(
         boundary_groups.setdefault(key, set()).add(case["expected"]["statusClass"])
     if len(boundary_groups) > 2:
         _issue(path, "每个接口最多选择 2 个约束做边界", issues)
-    if not _possibly_category(rejected_cases, "boundary") and any(
-        statuses != {"2xx", "4xx"} for statuses in boundary_groups.values()
-    ):
-        _issue(path, "每个边界约束必须同时包含边界内 2xx 和越界 4xx 用例", issues)
+    incomplete_boundaries = {
+        (section, field)
+        for (section, field, _), statuses in boundary_groups.items()
+        if statuses != {"2xx", "4xx"}
+    }
+    pending_boundaries = (
+        incomplete_boundaries
+        if rejected_cases is None
+        else _possible_field_refs(
+            [
+                row.get("basis") if isinstance(row, dict) else None
+                for row in rejected_cases
+                if _possibly_category(row, "boundary")
+            ],
+            baseline,
+            incomplete_boundaries,
+        )
+    )
+    missing_boundaries = incomplete_boundaries - pending_boundaries
+    if missing_boundaries:
+        message = "每个边界约束必须同时包含边界内 2xx 和越界 4xx 用例"
+        if issues is not None:
+            fields = ", ".join(f"{section}{field}" for section, field in sorted(missing_boundaries))
+            message += f"，缺少成对用例：{fields}"
+        _issue(path, message, issues)
 
     covered_refs = [
         {

@@ -183,6 +183,68 @@ class _Factory:
 
 
 class ApiStageBatchTests(unittest.IsolatedAsyncioTestCase):
+    async def test_design_repairs_invalid_and_missing_coverage_in_one_round(self) -> None:
+        name, capped = "probe", "capped"
+        baseline = extraction([name, capped])
+        baseline[name]["json"] = {"deviceCode": "string (必传)", "note": "string (可选)"}
+        baseline[capped]["json"] = {
+            field: "integer (必传)" for field in ("dataId", "progress", "deviceCode")
+        }
+        good = design_for([name, capped])
+        cases = good["interfaces"][name]["cases"]
+        cases.append(missing_case(name, "json", "deviceCode"))
+        cases.append(
+            positive_case(
+                "minimum", "最小参数正向", patch={"json": [{"op": "remove", "path": "/note"}]}
+            )
+        )
+        good["interfaces"][capped]["uncovered"] = [
+            {
+                "kind": "required",
+                "section": "json",
+                "field": f"/{field}",
+                "constraint": "required",
+                "reason": "soft_cap",
+            }
+            for field in ("dataId", "progress", "deviceCode")
+        ]
+        bad = deepcopy(good)
+        bad_cases = bad["interfaces"][name]["cases"]
+        bad_cases[0]["intent"] = 7
+        bad_cases[1]["intent"] = 7
+        del bad_cases[2:]
+        uncovered = bad["interfaces"][capped]["uncovered"]
+        uncovered[1]["reason"] = []
+        uncovered.pop()
+
+        def respond(message: str) -> str:
+            if "【校验问题】" not in message:
+                return json.dumps(bad)
+            feedback = message.rsplit("【校验问题】\n", 1)[1]
+            for issue in (
+                "interfaces.probe.cases[0].intent",
+                "interfaces.probe.cases[1].intent",
+                "interfaces.probe: 存在可选字段",
+                "interfaces.probe: 缺少必填缺失用例：json/deviceCode",
+                "interfaces.capped.uncovered[1].reason",
+                "interfaces.capped: 超出上限的必填约束必须写入 uncovered，缺少：json/deviceCode",
+            ):
+                self.assertIn(issue, feedback)
+            self.assertNotIn("缺少必填缺失用例：query/q", feedback)
+            self.assertNotIn('"field":"/progress"', feedback)
+            self.assertNotIn("至少需要一条全参数正向用例", feedback)
+            return json.dumps(good)
+
+        factory = _Factory(respond)
+        output = await run_api_stage(
+            stage="api_design",
+            input_text=json.dumps({"apiExtraction": baseline}),
+            session_key="run-1",
+            from_config=factory,
+        )
+        self.assertEqual(len(factory.bot.calls), 2)
+        self.assertEqual(json.loads(output), validate_design_object(good, baseline))
+
     async def test_design_repairs_shape_conflicts_and_coverage_together(self) -> None:
         names = ["first", "repeated", "later", "missing"]
         baseline = extraction(names)

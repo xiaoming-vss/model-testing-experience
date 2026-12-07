@@ -380,6 +380,61 @@ def generated_cases() -> dict:
 
 
 class DesignContractTests(unittest.TestCase):
+    def test_bad_array_indices_are_path_aware_design_errors(self) -> None:
+        baseline = {"json": {"items": [{"value": "string (可选)"}]}}
+        for token in ("²", "9" * 5_000):
+            for op in ("add", "replace", "remove"):
+                with self.subTest(op=op, token_length=len(token)):
+                    patch = {"op": op, "path": f"/items/{token}"}
+                    if op != "remove":
+                        patch["value"] = {}
+                    with self.assertRaisesRegex(
+                        DesignValidationError, r"probe\[0\]\.path: .*数组索引"
+                    ):
+                        apply_patch_ops(baseline, "json", [patch], "probe")
+        with self.assertRaisesRegex(DesignValidationError, r"probe\[0\]\.path: 补丁父容器不存在"):
+            apply_patch_ops(baseline, "json", [{"op": "remove", "path": "/items/²/value"}], "probe")
+        for token in ("00", "٠"):
+            patched, _ = apply_patch_ops(
+                baseline, "json", [{"op": "remove", "path": f"/items/{token}"}], "probe"
+            )
+            self.assertEqual(patched, {"items": []})
+
+        original = extraction()
+        original["create_user"]["json"]["items"] = ["string (可选)"]
+        payload = design()
+        payload["interfaces"]["create_user"]["uncovered"] = [
+            {
+                "kind": "type",
+                "section": "json",
+                "field": "/items/²",
+                "constraint": "string",
+                "reason": "soft_cap",
+            }
+        ]
+        for collect in (False, True):
+            with self.assertRaisesRegex(
+                DesignValidationError, r"uncovered\[0\].*在提取产物中不存在"
+            ):
+                validate_design_object(payload, original, collect_issues=collect)
+
+    def test_invalid_boundary_does_not_hide_unpaired_boundary_for_another_field(self) -> None:
+        baseline = extraction()
+        baseline["create_user"]["json"]["score"] = "integer (可选, minimum:18)"
+        payload = design()
+        cases = payload["interfaces"]["create_user"]["cases"]
+        invalid_age = next(case for case in cases if case["id"] == "create_user_age_below_minimum")
+        invalid_age["intent"] = []
+        score = boundary_case("score_minimum", "分数边界", value=18, status_class="2xx")
+        score["basis"]["field"] = "/score"
+        score["patch"]["json"][0]["path"] = "/score"
+        cases.append(score)
+        with self.assertRaises(DesignValidationError) as caught:
+            validate_design_object(payload, baseline, collect_issues=True)
+        self.assertIn(".intent", str(caught.exception))
+        self.assertIn("缺少成对用例：json/score", str(caught.exception))
+        self.assertNotIn("json/age", str(caught.exception))
+
     def test_request_coverage_lists_only_resolvable_removals(self) -> None:
         nested = {
             "path_params": {"id": "string (必传)"},
