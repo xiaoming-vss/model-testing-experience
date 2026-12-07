@@ -54,8 +54,8 @@ def project_match_graph(
             for action in actions
             for rule in action["preconditions"]
         }
-        runtime_constraints = {
-            edge["constraintId"]
+        runtime_scopes = {
+            (edge["toActionId"], edge["constraintId"])
             for edge in row["dependencies"]
             if edge["kind"] == "state" and edge.get("constraintId")
         }
@@ -89,29 +89,36 @@ def project_match_graph(
                         constraint_id=constraint_id,
                     )
                 )
+        runtime_scopes.update(
+            (gap.step_id, gap.constraint_id)
+            for gap in gaps
+            if gap.code in STATE_GAP_CODES and gap.constraint_id is not None
+        )
+        known_state_scopes = frozen_state_scopes | runtime_scopes
         # A removed scenario can still carry state obligations in the frozen matching base.
         gaps.extend(frozen_gaps)
         for action in actions:
             step_id = action["actionId"]
-            gaps.extend(
-                ScenarioGap(
-                    code=BUSINESS_PRECONDITION,
-                    detail=rule["text"],
-                    step_id=step_id,
-                    constraint_id=rule["constraintId"],
-                    verification_mode=(
-                        "runtime_state"
-                        if rule["constraintId"] in runtime_constraints
-                        else rule.get("verificationMode", "runtime_state")
-                    ),
+            for rule in action["preconditions"]:
+                scope = (step_id, rule["constraintId"])
+                if step_id in skipped_steps and scope not in frozen_state_scopes:
+                    continue
+                requires_runtime = (
+                    scope in runtime_scopes or rule.get("verificationMode") != "external_fact"
                 )
-                for rule in action["preconditions"]
-                if rule["basisStatus"] in {"explicit", "needs_confirmation"}
-                and (
-                    step_id not in skipped_steps
-                    or (step_id, rule["constraintId"]) in frozen_state_scopes
+                if rule["basisStatus"] == "inferred" and (
+                    not requires_runtime or scope not in known_state_scopes
+                ):
+                    continue
+                gaps.append(
+                    ScenarioGap(
+                        code=BUSINESS_PRECONDITION,
+                        detail=rule["text"],
+                        step_id=step_id,
+                        constraint_id=rule["constraintId"],
+                        verification_mode="runtime_state" if requires_runtime else "external_fact",
+                    )
                 )
-            )
             if step_id in skipped_steps:
                 continue
             candidates = matches[step_id] & valid

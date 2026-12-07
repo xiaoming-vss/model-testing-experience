@@ -4974,6 +4974,232 @@ def test_unified_same_match_cannot_relax_state_proof(dfmr_candidate, duplicate):
     assert gap["verificationMode"] == "runtime_state"
 
 
+@pytest.mark.parametrize(
+    ("linked", "hidden", "api"),
+    [
+        (False, False, "sqlite"),
+        (True, False, "sqlite"),
+        (False, True, "sqlite"),
+        pytest.param(True, False, "mysql", marks=pytest.mark.mysql),
+    ],
+    indirect=["api"],
+)
+def test_unified_runtime_inference_preserves_required_proof(dfmr_candidate, linked, hidden):
+    ready, _ = dfmr_candidate
+    ready.match_url = ready.config_path
+
+    def match(mode, parent=None):
+        def result(output):
+            matched_two_step_data(
+                output, "slice", "/metadata/id", "/path/dataId", verification_mode=mode
+            )
+            if mode != "runtime_state":
+                return
+            scenario = output["scenarios"][0]
+            scenario["actions"][-1]["preconditions"][0].update(basisStatus="inferred")
+            if linked:
+                scenario["dependencies"].append(
+                    {
+                        "fromActionId": "create",
+                        "toActionId": "target",
+                        "kind": "state",
+                        "constraintId": "ready-required",
+                        "sourceBlockIds": ["B1"],
+                    }
+                )
+
+        base = (
+            None
+            if parent is None
+            else {
+                "base": {
+                    "kind": "candidate",
+                    "candidateId": parent["candidateId"],
+                    **config_edit_version(parent),
+                }
+            }
+        )
+        attempt, _ = simulated_match(
+            ready,
+            interface_id="create",
+            unified=True,
+            start_path="/candidate-run",
+            edit=result,
+            start_data=base,
+        )
+        assert attempt["status"] == "succeeded"
+        return read(ready, ready.config_path + "/candidates/" + attempt["candidateId"])
+
+    def request(candidate, method, suffix, graph, status):
+        return config_data(
+            config_command(
+                ready,
+                method,
+                "/candidates/" + candidate["candidateId"] + suffix,
+                requestId=str(uuid4()),
+                graph=graph,
+                **config_edit_version(candidate),
+            ),
+            status,
+        )
+
+    def validate_gap(candidate, has_unfilled_edge):
+        [validation] = candidate["interfaceConfig"]["validation"]["scenarios"]
+        assert validation["status"] == "incomplete"
+        assert {gap["code"] for gap in validation["gaps"]} == {
+            "unverified_business_precondition",
+            *(["missing_state_condition"] if has_unfilled_edge else []),
+        }
+        [precondition] = [
+            gap for gap in validation["gaps"] if gap.get("constraintId") == "ready-required"
+        ]
+        assert (
+            precondition["verificationMode"] == "runtime_state"
+            and precondition["stepId"] == "target"
+        )
+
+    first = match("external_fact")
+    if hidden:
+        original = first["interfaceConfig"]["graph"]
+        first = request(first, "patch", "", {**original, "scenarios": []}, 200)["candidate"]
+    inferred = match("runtime_state", first)
+    if hidden:
+        [restored] = original["scenarios"]
+        for item in [*restored["steps"], *restored["dependencies"]]:
+            item.update(source="manual", evidenceRefs=[])
+        inferred = request(inferred, "patch", "", original, 200)["candidate"]
+    validate_gap(inferred, linked)
+    graph = inferred["interfaceConfig"]["graph"]
+    [order] = graph["scenarios"]
+    if linked:
+        order["dependencies"] = [edge for edge in order["dependencies"] if edge["kind"] != "state"]
+        inferred = request(inferred, "patch", "", graph, 200)["candidate"]
+        validate_gap(inferred, False)
+    current = match(None, inferred)
+    validate_gap(current, False)
+    graph = current["interfaceConfig"]["graph"]
+    [order] = graph["scenarios"]
+    order["businessReviews"] = [
+        {
+            "stepId": "target",
+            "constraintId": "ready-required",
+            "definitionDigest": order["steps"][-1]["definitionDigest"],
+            "note": "已人工复核",
+        }
+    ]
+    rejected = request(current, "patch", "", graph, 400)
+    assert "invalid_business_review" in {
+        gap["code"] for gap in rejected["validation"]["scenarios"][0]["gaps"]
+    }
+    order["businessReviews"].clear()
+
+    def build(candidate, expected):
+        adopted = config_data(
+            config_command(ready, "post", "/adoption", **config_review_body(ready, candidate)), 200
+        )
+        payload = {
+            "candidateId": adopted["candidateId"],
+            "contentToken": adopted["contentToken"],
+            "scenarioId": "order",
+        }
+        preview = config_data(
+            config_command(ready, "post", "/scenario-collection/preview", **payload), expected
+        )
+        imported = config_data(
+            config_command(
+                ready,
+                "post",
+                "/scenario-collection/import",
+                **payload,
+                requestId=str(uuid4()),
+                name="Inferred runtime proof",
+            ),
+            expected,
+        )
+        if expected == 409:
+            assert preview["reason"] == imported["reason"] == "scenario_incomplete"
+        return preview, imported
+
+    build(current, 409)
+    order["dependencies"].append(
+        {
+            "dependencyId": "verify-ready",
+            "fromStepId": "create",
+            "toStepId": "target",
+            "kind": "state",
+            "condition": {
+                "pointer": "/metadata/status",
+                "equals": "READY",
+                "constraintId": "ready-required",
+            },
+        }
+    )
+    derived = request(current, "post", "/derive", graph, 200)
+    complete = read(ready, ready.config_path + "/candidates/" + derived["candidateId"])
+    preview, imported = build(complete, 200)
+    assert imported["importedCaseCount"] == 2
+    assert [
+        (rule["targetExpr"], rule["expectedValue"])
+        for rule in preview["items"][0]["assertRules"]
+        if rule["comparator"] == "json_eq"
+    ] == [("/metadata/status", "READY")]
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_unified_match_collects_inferred_state_only_for_related_scopes(dfmr_candidate, reverse):
+    ready, _ = dfmr_candidate
+    ready.match_url = ready.config_path
+
+    def result(output):
+        matched_two_step_data(output, "slice", "/metadata/id", "/path/dataId")
+        [order] = output["scenarios"]
+        rule_ids = ["edge-scope", "reported-scope", "unrelated"]
+        order["actions"][-1]["preconditions"] = [
+            {
+                "constraintId": key,
+                "text": key,
+                "basisStatus": "inferred",
+                "verificationMode": "external_fact" if key == "edge-scope" else "runtime_state",
+                "sourceBlockIds": ["B1"],
+            }
+            for key in (reversed(rule_ids) if reverse else rule_ids)
+        ]
+        order["dependencies"].append(
+            {
+                "fromActionId": "create",
+                "toActionId": "target",
+                "kind": "state",
+                "constraintId": "edge-scope",
+                "sourceBlockIds": ["B1"],
+            }
+        )
+        if reverse:
+            order["dependencies"].reverse()
+        output["coverageGaps"] = [
+            {
+                "scenarioId": "order",
+                "constraintId": "reported-scope",
+                "code": "missing_state_condition",
+                "detail": "等待采集就绪",
+            }
+        ]
+
+    attempt, _ = simulated_match(
+        ready, interface_id="create", unified=True, start_path="/candidate-run", edit=result
+    )
+    candidate = read(ready, ready.config_path + "/candidates/" + attempt["candidateId"])
+    [validation] = candidate["interfaceConfig"]["validation"]["scenarios"]
+    assert {
+        gap["constraintId"]
+        for gap in validation["gaps"]
+        if gap.get("verificationMode") == "runtime_state"
+    } == {
+        "edge-scope",
+        "reported-scope",
+    }
+    assert not any(gap.get("constraintId") == "unrelated" for gap in validation["gaps"])
+
+
 def test_unified_previously_frozen_plan_cannot_skip_unlinked_state_gap(dfmr_candidate):
     ready, ids = dfmr_candidate
     graph = {
