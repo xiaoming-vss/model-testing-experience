@@ -55,10 +55,10 @@ class FakeEnvironmentRepository:
         self.sprint = SimpleNamespace(sprint_id="sprint-1", project_id="project-1")
         self.project = SimpleNamespace(project_id="project-1", user_id="user-1")
 
-    async def get_case(self, case_id):
+    async def get_case(self, case_id, *, for_update=False):
         return self.api_case
 
-    async def get_collection(self, collection_id):
+    async def get_collection(self, collection_id, *, lock_for_run=False):
         return self.collection
 
     async def get_requirement(self, requirement_id):

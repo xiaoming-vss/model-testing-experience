@@ -11,6 +11,7 @@ _MESSAGES = {
     "concurrent_change": "内容、来源或目标已变化，请刷新后重试",
     "empty_interface_selection": "请至少选择一个接口",
     "interface_unavailable": "选中的接口不可用，请更新清单",
+    "dependency_definition_changed": "场景接口定义已变化，请复核候选中的依赖步骤",
 }
 
 

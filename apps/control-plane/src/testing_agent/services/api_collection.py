@@ -167,7 +167,7 @@ class ApiCollectionService:
             await self.repository.commit()
         except IntegrityError as exc:
             await self.repository.rollback()
-            if _is_project_name_conflict(exc):
+            if is_api_collection_name_conflict(exc):
                 raise ErrApiCollectionNameAlreadyUse() from exc
             raise
         await self.repository.refresh(collection)
@@ -202,7 +202,7 @@ class ApiCollectionService:
                     action="write",
                 )
             if target_id != collection.requirement_id:
-                if collection.effective_import_id:
+                if collection.effective_import_id or collection.scenario_plan_json is not None:
                     raise dynamic_error(
                         ErrBadRequest,
                         "已接收生成导入的测试集不能更换或解除需求关联",
@@ -213,7 +213,7 @@ class ApiCollectionService:
             await self.repository.commit()
         except IntegrityError as exc:
             await self.repository.rollback()
-            if _is_project_name_conflict(exc):
+            if is_api_collection_name_conflict(exc):
                 raise ErrApiCollectionNameAlreadyUse() from exc
             raise
         await self.repository.refresh(collection)
@@ -229,6 +229,8 @@ class ApiCollectionService:
 
     async def import_cases(self, user_id: str, collection_id: str, payload: Any, file: Any) -> dict:
         collection = await self.get_accessible_entity(user_id, collection_id, action="write")
+        if collection.scenario_plan_json is not None:
+            raise dynamic_error(ErrBadRequest, "依赖场景集合须由采用的配置单独导入")
         if file is not None:
             filename = str(getattr(file, "filename", "") or "")
             if not filename:
@@ -238,6 +240,8 @@ class ApiCollectionService:
         await self.repository.session.rollback()
         parsed = await read_import_payload(payload, file)
         collection = await self.get_accessible_entity(user_id, collection_id, action="write")
+        if collection.scenario_plan_json is not None:
+            raise dynamic_error(ErrBadRequest, "依赖场景集合须由采用的配置单独导入")
         cases = await validate_api_collection_import_payload(
             self.repository, collection.collection_id, parsed
         )
@@ -263,7 +267,7 @@ class ApiCollectionService:
         }
 
 
-def _is_project_name_conflict(exc: IntegrityError) -> bool:
+def is_api_collection_name_conflict(exc: IntegrityError) -> bool:
     detail = str(exc.orig)
     return "uk_api_collection_project_name" in detail or (
         "UNIQUE constraint failed: api_collections.project_id, api_collections.name" in detail

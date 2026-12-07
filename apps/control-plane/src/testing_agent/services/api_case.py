@@ -303,6 +303,8 @@ class ApiCaseService:
             context = await self.get_accessible_context(
                 user_id, case_id, action="execute", for_update=True
             )
+        if getattr(context.collection, "scenario_plan_json", None) is not None:
+            raise dynamic_error(ErrBadRequest, "依赖场景步骤须通过原 API 集合运行")
         if context.api_case.invalidated_at is not None:
             raise ErrApiCaseInvalidated()
         environment = await self.repository.get_environment(body.environment_id)

@@ -36,6 +36,7 @@ async def test_api_collection_import_accepts_go_generated_yaml_sample(monkeypatc
                 collection_id="collection-1",
                 project_id="project-1",
                 requirement_id="requirement-1",
+                scenario_plan_json=None,
             )
 
         async def get_requirement(self, requirement_id):
@@ -138,6 +139,7 @@ async def test_api_collection_import_rejects_body_json_for_none_like_go():
                 collection_id="collection-1",
                 project_id="project-1",
                 requirement_id="requirement-1",
+                scenario_plan_json=None,
             )
 
         async def get_requirement(self, requirement_id):

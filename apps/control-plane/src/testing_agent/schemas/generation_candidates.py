@@ -15,7 +15,10 @@ from testing_agent.schemas.generation_chain import ChainSourceInputsView
 ChainKind = Literal["requirement_analysis", "function", "api", "ui"]
 CandidateDisposition = Literal["available", "rejected"]
 AdoptionBlockReason = Literal[
-    "concurrent_change", "empty_interface_selection", "interface_unavailable"
+    "concurrent_change",
+    "empty_interface_selection",
+    "interface_unavailable",
+    "dependency_definition_changed",
 ]
 Identifier = Annotated[str, Field(min_length=1, max_length=64)]
 

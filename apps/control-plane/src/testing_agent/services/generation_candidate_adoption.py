@@ -9,9 +9,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from testing_agent.domain.api_interface_config import InterfaceConfigSelection
+from testing_agent.domain.api_interface_match import digest
 from testing_agent.domain.generation_chain import API_INTERFACE_CONFIG
 from testing_agent.domain.generation_source_closure import RootKey, SourceClosureError
 from testing_agent.models.generation_candidates import AiGenerationCandidate
+from testing_agent.repositories.api_interface_match import read_locked_definition_versions
 from testing_agent.repositories.generation_candidate_storage import (
     candidate_stage_scope,
     lock_stage_content,
@@ -120,9 +122,35 @@ async def inspect_candidate_adoption(
             blocks[(kind, stage)] = "empty_interface_selection"
         else:
             try:
-                await lock_configured_definitions(
+                _, repos, definitions = await lock_configured_definitions(
                     session, task=scope[2], interface_ids=selection.interface_ids
                 )
+                if selection.graph:
+                    versions = await read_locked_definition_versions(
+                        session, selection.interface_ids
+                    )
+                    repositories = {item["softwareRepositoryId"]: item for item in repos}
+                    digests = {
+                        item["interfaceId"]: digest(
+                            {
+                                "interface": item,
+                                "repository": repositories[item["softwareRepositoryId"]],
+                            }
+                        )
+                        for item in definitions
+                    }
+                    if any(
+                        selection.plans.get(scenario.scenario_id)
+                        and any(
+                            (
+                                digests.get(step.interface_id) != step.definition_digest
+                                or versions.get(step.interface_id) != step.record_version
+                            )
+                            for step in scenario.steps
+                        )
+                        for scenario in selection.graph.scenarios
+                    ):
+                        blocks[(kind, stage)] = "dependency_definition_changed"
             except SourceClosureError:
                 blocks[(kind, stage)] = "interface_unavailable"
     if kind == "api" and target is not None:

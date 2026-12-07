@@ -4,6 +4,8 @@
 
 在单进程内执行 API 与 UI 两类自动化任务：领取控制面派发的任务，用 Playwright 或 HTTP 执行用例，将截图与 Trace ZIP 通过短期签名直传私有 S3，向平台回传稳定文件引用。
 
+依赖场景集合通过 [API 场景执行协议](api-dependency-scenarios.md) 领取和运行。
+
 ## 运行时与依赖
 
 - Python 3.12（`.python-version`），包管理使用 uv（`pyproject.toml` + `uv.lock`）；`requirements.txt` 是兼容导出，不作为第二来源，根目录一致性测试会比较两者

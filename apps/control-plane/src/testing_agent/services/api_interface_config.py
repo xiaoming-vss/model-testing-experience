@@ -31,6 +31,7 @@ from testing_agent.repositories.api_interface_config import (
 )
 from testing_agent.repositories.api_interface_match import (
     find_confirmation,
+    read_dependency_definitions,
     read_interface_summaries,
 )
 from testing_agent.repositories.auxiliary_execution import lock_or_create_stage
@@ -63,6 +64,7 @@ from testing_agent.schemas.generation_candidates import (
     FrozenCandidateInput,
     FrozenRootSource,
 )
+from testing_agent.services.api_dependency_graph import freeze_graph_edit
 from testing_agent.services.api_interface_match import ACTIVE, ApiInterfaceMatch, match_error
 from testing_agent.services.generation_application_scope import GenerationParentIdentity
 from testing_agent.services.generation_candidate_queries import CandidateQueries
@@ -83,6 +85,8 @@ async def display_configuration(
     summaries = await read_interface_summaries(session, project_id, set(selection.interface_ids))
     return InterfaceConfigView(
         interface_ids=selection.interface_ids,
+        graph=selection.graph,
+        validation=selection.validation,
         items=[
             InterfaceConfigItem(
                 interface_id=identifier,
@@ -94,6 +98,8 @@ async def display_configuration(
                 full_path=row.get("fullPath", ""),
                 software_repository_id=row.get("softwareRepositoryId", ""),
                 software_repository_name=row.get("softwareRepositoryName", ""),
+                record_version=row.get("recordVersion"),
+                definition_digest=row.get("definitionDigest"),
             )
             for identifier in selection.interface_ids
             for row in [summaries.get(identifier, {})]
@@ -338,6 +344,7 @@ class ApiInterfaceConfig:
             capabilities=ConfigCapabilities(
                 unified_enabled=unified_enabled,
                 match_enabled=unified_enabled and settings.enabled,
+                dependency_graph_enabled=unified_enabled,
             ),
         )
 
@@ -499,6 +506,21 @@ class ApiInterfaceConfig:
                     "interface_unavailable", conflict=True, interfaceIds=sorted(asked - rows.keys())
                 )
             updated = selection.apply(add, remove)
+            graph = request.graph if request.graph is not None else updated.graph
+            if graph is not None:
+                definitions = await read_dependency_definitions(
+                    self.session,
+                    parent.project_id,
+                    {
+                        step.interface_id
+                        for scenario in graph.scenarios
+                        for step in scenario.steps
+                        if step.interface_id in updated.interface_ids
+                    },
+                )
+                updated = freeze_graph_edit(updated, request.graph, definitions)
+                if len(updated.model_dump_json(by_alias=True).encode()) > 2_000_000:
+                    raise match_error("interface_config_limit")
             if operation == "patch" and updated == selection:
                 identifier = candidate_id
             else:

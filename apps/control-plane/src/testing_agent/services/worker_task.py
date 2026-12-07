@@ -15,6 +15,7 @@ from testing_agent.core.errors import (
     dynamic_error,
 )
 from testing_agent.core.sid import new_id
+from testing_agent.domain.api_dependency_graph import CAPABILITY as API_SCENARIO_CAPABILITY
 from testing_agent.domain.api_interface_match import MATCH_TYPE
 from testing_agent.domain.generation_chain import HISTORICAL_STAGES
 from testing_agent.domain.worker_context import ApiWorkerContext
@@ -173,6 +174,8 @@ class WorkerTaskService:
         capabilities = (
             tuple(sorted(set(body.capabilities) - disabled_match_capabilities()))
             if domain == "ai"
+            else (API_SCENARIO_CAPABILITY,)
+            if domain == "api" and API_SCENARIO_CAPABILITY in body.capabilities
             else ()
         )
         task = (
@@ -189,7 +192,11 @@ class WorkerTaskService:
         # Authorization may retire a queued task; keep looking so a rejected
         # task does not make this worker sleep while later work is available.
         for _ in range(100):
-            task = await self.repository.claim_oldest_api_ui()
+            task = (
+                await self.repository.claim_oldest_api_ui((API_SCENARIO_CAPABILITY,))
+                if API_SCENARIO_CAPABILITY in body.capabilities
+                else await self.repository.claim_oldest_api_ui()
+            )
             if task is None:
                 return None
             payload = await self._claim_task(task.domain, task, body)

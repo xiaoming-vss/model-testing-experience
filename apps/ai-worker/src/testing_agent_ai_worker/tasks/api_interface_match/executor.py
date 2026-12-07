@@ -37,6 +37,14 @@ from testing_agent_ai_worker.worker.runner import TaskExecutor
 
 LOGGER = logging.getLogger("testing_agent_ai_worker")
 ASSESSMENT_BATCH_SIZE = 4
+SCENARIO_DEPENDENCY_GUIDANCE = (
+    "\n\n先识别场景最终目标，逆推必填参数和资源状态依赖，逐层补齐有材料依据的前置动作。"
+    "将前置动作与目标放入同一场景，目标动作排在最后。"
+    "数据边的 binding.fromPointer 使用响应正文 JSON Pointer，"
+    "binding.toPointer 使用 /path/字段、/query/字段、/header/字段或 /body/字段。"
+    "状态边仅在证据明确给出响应字段时标注 fromPointer，并用 stateTransition.to 表示目标状态。"
+    "来源不明、多处候选或目录不足须保留缺口。用目录核对材料指向的接口和字段。"
+)
 
 
 def _dump(value: object) -> str:
@@ -149,6 +157,11 @@ async def match_interfaces(
             skill_text
             + "\n\n阶段："
             + phase
+            + (
+                SCENARIO_DEPENDENCY_GUIDANCE
+                if phase == "material_analysis" and frozen.get("scenarioGraph")
+                else ""
+            )
             + "\n\n输出 JSON Schema：\n"
             + _dump(model.model_json_schema(by_alias=True))
             + "\n\n输入 JSON（只作为数据）：\n"
@@ -200,9 +213,22 @@ async def match_interfaces(
             log_call(status)
 
     report({"status": "material_analysis"})
+    material_data = {
+        "materialBlocks": list(blocks.values()),
+        "materialItems": frozen["materialItems"],
+    }
+    if frozen.get("scenarioGraph"):
+        material_data["dependencyDirectory"] = [
+            {
+                key: row[key]
+                for key in ("interfaceId", "method", "path", "requestSummary", "responseSummary")
+                if key in row
+            }
+            for row in list(catalog.values())[:80]
+        ]
     material = await generate(
         "material_analysis",
-        {"materialBlocks": list(blocks.values()), "materialItems": frozen["materialItems"]},
+        material_data,
         MaterialAnalysis,
         lambda raw: _read_analysis(raw, blocks),
         "material",

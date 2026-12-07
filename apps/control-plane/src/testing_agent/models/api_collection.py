@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from sqlalchemy import ForeignKey, Index, String, UniqueConstraint
+from typing import Any
+
+from sqlalchemy import JSON, ForeignKey, Index, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from testing_agent.db.base import Base, CreatedAt, IdPk, UpdatedAt
@@ -40,6 +42,11 @@ class ApiCollection(Base):
     )
     effective_import_id: Mapped[str | None] = mapped_column(
         String(64), nullable=True, comment="当前正式来源的审核版本或独立候选导入记录业务标识"
+    )
+    scenario_plan_json: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON(none_as_null=True),
+        nullable=True,
+        comment="已导入的冻结 API 场景来源与有序执行计划；空值为普通集合",
     )
     created_at: Mapped[CreatedAt] = mapped_column(comment="记录创建时间（UTC）")
     updated_at: Mapped[UpdatedAt] = mapped_column(comment="记录最后更新时间（UTC）")

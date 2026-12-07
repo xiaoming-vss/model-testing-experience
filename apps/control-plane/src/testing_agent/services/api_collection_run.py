@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from datetime import datetime
 from typing import Any
+from urllib.parse import urlsplit
 
 from testing_agent.core.enums import RunStatus
 from testing_agent.core.errors import (
@@ -13,6 +14,7 @@ from testing_agent.core.errors import (
     dynamic_error,
 )
 from testing_agent.core.sid import new_id
+from testing_agent.domain.api_dependency_graph import CAPABILITY, parse_input
 from testing_agent.models.api_collection import ApiCollection
 from testing_agent.models.api_collection_run import ApiCollectionRun, ApiCollectionRunItem
 from testing_agent.models.project import Project
@@ -22,9 +24,11 @@ from testing_agent.models.worker_task import WorkerTask
 from testing_agent.repositories.api_collection_run import ApiCollectionRunRepository
 from testing_agent.schemas.api_run import ApiCollectionRunResponse, RunApiCollectionRequest
 from testing_agent.services.api_case_files import ensure_case_files_bound
+from testing_agent.services.api_interface_match import match_error
 from testing_agent.services.api_request_render import (
     api_case_request_template,
     render_api_case_request,
+    render_template_string,
 )
 from testing_agent.services.common import dump, paged_payload
 from testing_agent.services.environment_access import authorized_environment_vars
@@ -68,6 +72,67 @@ def format_time(value: datetime | str | None) -> str:
     return value.isoformat()
 
 
+def prepare_scenario_requests(
+    entries: list[dict[str, Any]], base_url: str, runtime_vars: dict[str, str]
+) -> dict[str, dict[str, Any]]:
+    try:
+        base = render_template_string(base_url, runtime_vars)
+        endpoint = urlsplit(base)
+    except ValueError as exc:
+        raise match_error("scenario_environment_url_invalid") from exc
+    if (
+        endpoint.scheme not in {"http", "https"}
+        or not endpoint.hostname
+        or endpoint.query
+        or endpoint.fragment
+        or endpoint.username
+        or "{{" in base
+    ):
+        raise match_error("scenario_environment_url_invalid")
+    requests = {}
+    gaps = []
+    for entry in entries:
+        for binding in entry["bindings"]:
+            if not binding["external"]:
+                continue
+            name = binding["name"]
+            try:
+                parse_input(runtime_vars.get(name, ""), binding["valueType"])
+            except (TypeError, ValueError, OverflowError):
+                gaps.append(
+                    {
+                        "stepId": entry["stepId"],
+                        "field": "/" + "/".join(binding["target"]),
+                        "name": name,
+                        "valueType": binding["valueType"],
+                    }
+                )
+        request = entry["request"]
+        requests[entry["caseId"]] = {
+            "template": {
+                "baseUrl": base,
+                "method": request["method"],
+                "urlTemplate": request["url"],
+                "bodyType": request["bodyType"],
+                "timeoutMs": 5000,
+                "scenarioStepId": entry["stepId"],
+                "scenarioBindings": entry["bindings"],
+            },
+            "request": {
+                "method": request["method"],
+                "url": request["url"],
+                "bodyType": request["bodyType"],
+            },
+            "scenario": {
+                "extractRules": entry["extractRules"],
+                "assertRules": entry["assertRules"],
+            },
+        }
+    if gaps:
+        raise match_error("scenario_inputs_missing_or_invalid", inputs=gaps)
+    return requests
+
+
 class ApiCollectionRunService:
     def __init__(self, repository: ApiCollectionRunRepository):
         self.repository = repository
@@ -106,7 +171,8 @@ class ApiCollectionRunService:
 
     async def run(self, user_id: str, collection_id: str, body: RunApiCollectionRequest) -> dict:
         context = await self.get_accessible_context(user_id, collection_id, action="execute")
-        if await self.repository.get_collection(collection_id, lock_for_run=True) is None:
+        collection = await self.repository.get_collection(collection_id, lock_for_run=True)
+        if collection is None:
             raise ErrNotFound()
         all_cases = await self.repository.list_cases(collection_id)
         environment = await self.repository.get_environment(body.environment_id)
@@ -132,6 +198,28 @@ class ApiCollectionRunService:
         env_vars = await authorized_environment_vars(
             self.repository.session, user_id, environment.environment_id
         )
+        runtime_vars = {row.var_key: row.value for row in env_vars}
+        plan = getattr(collection, "scenario_plan_json", None)
+        scenario_requests = {}
+        if plan is not None:
+            if plan.get("schemaVersion") != CAPABILITY:
+                raise match_error("scenario_plan_unavailable", conflict=True)
+            entries = plan["items"]
+            case_by_id = {case.case_id: case for case in cases if case.enabled}
+            if set(case_by_id) != {entry["caseId"] for entry in entries} or len(cases) != len(
+                entries
+            ):
+                raise match_error("scenario_collection_changed", conflict=True)
+            cases = [case_by_id[entry["caseId"]] for entry in entries]
+            scenario_requests = prepare_scenario_requests(
+                entries, environment.base_url, runtime_vars
+            )
+            runtime_vars = {
+                binding["name"]: runtime_vars[binding["name"]]
+                for entry in entries
+                for binding in entry["bindings"]
+                if binding["external"]
+            }
         run = ApiCollectionRun(
             collection_run_id=new_id(),
             collection_id=collection_id,
@@ -161,26 +249,29 @@ class ApiCollectionRunService:
             task_type="api_collection_run",
             run_id=run.collection_run_id,
             status=RunStatus.PENDING.value,
+            required_capability=CAPABILITY if plan is not None else None,
         )
         self.repository.add_all([run, task])
         await self.repository.flush()
         requests = {}
-        for case in cases:
+        for order, case in enumerate(cases):
             item_id = new_id()
-            template = api_case_request_template(case, environment)
-            requests[item_id] = {
-                "template": template,
-                "request": render_api_case_request(case, environment, env_vars).snapshot,
-            }
+            frozen = scenario_requests.get(case.case_id)
+            if frozen is None:
+                frozen = {
+                    "template": api_case_request_template(case, environment),
+                    "request": render_api_case_request(case, environment, env_vars).snapshot,
+                }
+            requests[item_id] = frozen
             self.repository.add(
                 ApiCollectionRunItem(
                     item_id=item_id,
                     collection_run_id=run.collection_run_id,
                     case_id=case.case_id,
-                    order_no=case.order_no,
+                    order_no=order if plan is not None else case.order_no,
                     status=RunStatus.PENDING.value,
-                    continue_on_failure=case.continue_on_failure,
-                    files_snapshot=template.get("files"),
+                    continue_on_failure=False if plan is not None else case.continue_on_failure,
+                    files_snapshot=frozen["template"].get("files"),
                 )
             )
         protect_run(
@@ -188,7 +279,7 @@ class ApiCollectionRunService:
             [row.value for row in env_vars if row.is_secret],
             executor_inputs={
                 "collection_requests": requests,
-                "runtime_vars_json": {row.var_key: row.value for row in env_vars},
+                "runtime_vars_json": runtime_vars,
             }
             if requests
             else None,

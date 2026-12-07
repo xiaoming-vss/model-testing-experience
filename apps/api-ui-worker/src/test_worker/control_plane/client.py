@@ -5,13 +5,12 @@ from __future__ import annotations
 import re
 import time
 from dataclasses import asdict
-from typing import Any
 from types import NotImplementedType
+from typing import Any
 from urllib.parse import urlencode
 
 import httpx
 
-from .artifacts import ArtifactUploader
 from ..contracts.parsing import parse_snapshot_response, parse_ui_task
 from ..contracts.types import (
     UiCaseRunResult,
@@ -24,7 +23,7 @@ from ..contracts.types import (
     UiWorkerTaskSnapshotResponse,
     WorkerConfig,
 )
-
+from .artifacts import ArtifactUploader
 
 CONTROL_PLANE_ROUTE_LIMIT = 200
 _SAFE_ERROR_CODE = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
@@ -153,7 +152,14 @@ class ControlPlaneClient:
         """Claim the globally oldest task; ``NotImplemented`` means an older server."""
         pathname = "/internal/api-worker/tasks/claim-next"
         try:
-            return self._request("POST", pathname, {"workerId": self._config.worker_id})
+            return self._request(
+                "POST",
+                pathname,
+                {
+                    "workerId": self._config.worker_id,
+                    "capabilities": ["api_dependency_graph/1.0"],
+                },
+            )
         except ControlPlaneRequestError as error:
             if error.status_code == 404:
                 return NotImplemented
@@ -184,6 +190,7 @@ class ControlPlaneClient:
             "/internal/api-worker/tasks/claim",
             {
                 "workerId": self._config.worker_id,
+                "capabilities": ["api_dependency_graph/1.0"],
             },
         )
         return data

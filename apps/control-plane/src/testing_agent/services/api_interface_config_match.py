@@ -10,6 +10,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from testing_agent.core.errors import ErrNotFound
+from testing_agent.domain.api_dependency_graph import compile_graph
+from testing_agent.domain.api_dependency_projection import project_match_graph
 from testing_agent.domain.api_interface_config import (
     CONFIG_RUN,
     CONFIG_VERSION,
@@ -38,12 +40,14 @@ from testing_agent.repositories.api_interface_config import (
 from testing_agent.repositories.api_interface_match import (
     lock_repository_bindings,
     read_catalog,
+    read_dependency_definitions,
     read_interface_summaries,
 )
 from testing_agent.repositories.generation_candidate_storage import (
     candidate_stage_scope,
     lock_stage_content,
 )
+from testing_agent.schemas.api_dependency_graph import GraphScenario, ScenarioGap
 from testing_agent.schemas.api_interface_config import (
     CandidateBase,
     ConfigAttempt,
@@ -281,9 +285,12 @@ class InterfaceConfigMatch:
             blocks, items = material_projection(material)
             if len(json.dumps([blocks, items], ensure_ascii=False).encode()) > 1_000_000:
                 raise match_error("material_limit_reached")
-            catalog = await read_catalog(self.session, repositories, statuses)
+            catalog = await read_catalog(
+                self.session, repositories, statuses, dependency_fields=True
+            )
             frozen = {
                 "schemaVersion": INPUT_VERSION,
+                "scenarioGraph": True,
                 "skillName": "mtx-match-api-interfaces",
                 "policyVersion": POLICY_VERSION,
                 "materialRef": material_ref(material),
@@ -396,7 +403,47 @@ async def publish_interface_configuration(
         warnings.append("base_interface_unavailable")
     candidate_id = None
     if valid:
-        merged = base.merge(valid, set(current))
+        retained_graph_ids = (
+            {step.interface_id for scenario in base.graph.scenarios for step in scenario.steps}
+            if base.graph
+            else set()
+        )
+        merged = base.merge(valid, set(current) | retained_graph_ids)
+        definitions = await read_dependency_definitions(
+            session, task.project_id, set(merged.interface_ids)
+        )
+        graph, unresolved = project_match_graph(
+            base, result, frozen, valid & definitions.keys(), definitions
+        )
+        validation, plans = compile_graph(graph, definitions, unresolved)
+        structurally_invalid = {
+            item.scenario_id for item in validation.scenarios if item.status == "invalid"
+        }
+        if structurally_invalid:
+            prior = {row.scenario_id: row for row in base.graph.scenarios} if base.graph else {}
+            for key in structurally_invalid:
+                unresolved.setdefault(key, []).append(
+                    ScenarioGap(
+                        code="match_conflict", detail="新增自动关系与已保存图冲突，请人工确认"
+                    )
+                )
+            graph.scenarios = [
+                prior.get(
+                    row.scenario_id, GraphScenario(scenario_id=row.scenario_id, title=row.title)
+                )
+                if row.scenario_id in structurally_invalid
+                else row
+                for row in graph.scenarios
+            ]
+            validation, plans = compile_graph(graph, definitions, unresolved)
+        merged = merged.model_copy(
+            update={
+                "graph": graph,
+                "validation": validation,
+                "plans": plans,
+                "unresolved": unresolved,
+            }
+        )
         candidate_id = await local_candidate(
             session,
             task=task,

@@ -3795,10 +3795,276 @@ def config_review_body(ready, candidate, **options):
     }
 
 
+@pytest.fixture
+def dfmr_candidate(config_ready):
+    ready = config_ready
+    integer = {"type": "integer"}
+    state = {"type": "string"}
+    response_properties = {"id": integer, "status": state}
+    task = {"type": "object", "properties": response_properties}
+
+    def response(shape):
+        return {"allOf": [{"type": "object"}, {"properties": {"metadata": shape}}]}
+
+    ids = {
+        "create": ("POST", "/tasks", "none", None, response(task)),
+        "detail": ("GET", "/tasks/{id}", "none", None, response(task)),
+        "jobs": (
+            "POST",
+            "/tasks/{id}/jobs",
+            "none",
+            None,
+            response({"type": "array", "items": task}),
+        ),
+        "collect": (
+            "POST",
+            "/tasks/{id}/video-data",
+            "json",
+            {
+                "allOf": [
+                    {"type": "object"},
+                    {"properties": {"jobId": integer}, "required": ["jobId"]},
+                ]
+            },
+            response(task),
+        ),
+        "check": ("GET", "/video-data/{dataId}", "none", None, response(task)),
+        "slice": ("POST", "/video-data/slice/{dataId}", "none", None, response(task)),
+    }
+
+    async def seed(session):
+        for name, (method, path, kind, body, schema) in ids.items():
+            session.add(
+                ApiInterface(
+                    interface_id=name,
+                    software_repository_id="frontend-binding",
+                    name=name,
+                    method=method,
+                    path=path,
+                    path_key=path_key(path),
+                    body_type=kind,
+                    body_schema_json=body,
+                    response_schema_json=schema,
+                )
+            )
+        await session.commit()
+
+    run_in_app(ready, seed)
+    return ready, list(ids)
+
+
+def scenario_payload(name, steps, edges, *, conditions=(), inputs=()):
+    return {
+        "scenarioId": name,
+        "title": name,
+        "targetStepId": steps[-1],
+        "steps": [{"stepId": step, "interfaceId": step, "source": "manual"} for step in steps],
+        "dependencies": [
+            {
+                "dependencyId": f"data-{index}",
+                "fromStepId": start,
+                "toStepId": end,
+                "kind": "data",
+                "binding": {"fromPointer": origin, "toPointer": target},
+            }
+            for index, (start, end, origin, target) in enumerate(edges)
+        ]
+        + [
+            {
+                "dependencyId": f"state-{index}",
+                "fromStepId": start,
+                "toStepId": end,
+                "kind": "state",
+                "condition": {"pointer": pointer, "equals": value},
+            }
+            for index, (start, end, pointer, value) in enumerate(conditions)
+        ],
+        "inputs": list(inputs),
+    }
+
+
+def test_dependency_graph_adopt_import_freezes_dfmr_shapes_and_worker_capability(
+    dfmr_candidate, tmp_path
+):
+    ready, identifiers = dfmr_candidate
+    version = "api_dependency_graph/1.0"
+    detail = scenario_payload(
+        "task-detail", ["create", "detail"], [("create", "detail", "/metadata/id", "/path/id")]
+    )
+    slicing = scenario_payload(
+        "collect-slice",
+        ["create", "jobs", "collect", "check", "slice"],
+        [
+            ("create", "jobs", "/metadata/id", "/path/id"),
+            ("create", "collect", "/metadata/id", "/path/id"),
+            ("jobs", "collect", "/metadata/0/id", "/body/jobId"),
+            ("collect", "check", "/metadata/id", "/path/dataId"),
+            ("collect", "slice", "/metadata/id", "/path/dataId"),
+        ],
+        conditions=[("check", "slice", "/metadata/status", "READY")],
+    )
+    draft = scenario_payload(
+        "missing",
+        ["detail"],
+        [],
+        inputs=[
+            {"name": "externalTaskId", "stepId": "detail", "toPointer": "/path/id"},
+        ],
+    )
+    incomplete = scenario_payload("needs-input", ["detail"], [])
+    graph = {"schemaVersion": version, "scenarios": [detail, slicing, draft, incomplete]}
+    create = {"requestId": str(uuid4()), "interfaceIds": identifiers, "graph": graph}
+    candidate = config_data(config_command(ready, "post", "/candidates", **create), 201)[
+        "candidate"
+    ]
+    checked = candidate["interfaceConfig"]["validation"]["scenarios"]
+    assert [(entry["scenarioId"], entry["status"]) for entry in checked] == [
+        ("task-detail", "ready"),
+        ("collect-slice", "ready"),
+        ("missing", "ready"),
+        ("needs-input", "incomplete"),
+    ]
+    assert checked[1]["executionOrder"] == ["create", "jobs", "collect", "check", "slice"]
+    assert checked[3]["gaps"][0]["field"] == "/path/id"
+    path = "/candidates/" + candidate["candidateId"]
+    saved = candidate["interfaceConfig"]["graph"]
+    saved["scenarios"][0]["steps"][0]["position"] = {"x": 45, "y": 60}
+    command = {"requestId": str(uuid4()), **config_edit_version(candidate), "graph": saved}
+    candidate = config_data(config_command(ready, "patch", path, **command), 200)["candidate"]
+    assert read(ready, ready.config_path + path)["interfaceConfig"]["graph"] == saved
+    assert config_data(config_command(ready, "patch", path, **command), 200)["replayed"]
+    assert (
+        config_data(
+            config_command(ready, "patch", path, **{**command, "requestId": str(uuid4())}), 409
+        )["reason"]
+        == "concurrent_change"
+    )
+    cycle = deepcopy(saved)
+    cycle["scenarios"][0]["dependencies"].append(
+        {"dependencyId": "back", "fromStepId": "detail", "toStepId": "create", "kind": "sequence"}
+    )
+    rejected = config_data(
+        config_command(
+            ready,
+            "patch",
+            path,
+            requestId=str(uuid4()),
+            graph=cycle,
+            **config_edit_version(candidate),
+        ),
+        400,
+    )
+    assert rejected["reason"] == "invalid_dependency_graph"
+    assert rejected["validation"]["scenarios"][0]["gaps"][0]["code"] == "dependency_cycle"
+    adopted = config_data(
+        config_command(ready, "post", "/adoption", **config_review_body(ready, candidate)), 200
+    )
+    source = {"candidateId": candidate["candidateId"], "contentToken": adopted["contentToken"]}
+
+    # Editing the interface library after adoption does not mutate the scenario plan.
+    async def edit_library(session):
+        await session.execute(
+            sa.update(ApiInterface)
+            .where(ApiInterface.interface_id == "jobs")
+            .values(response_schema_json={"type": "object"}, version=2)
+        )
+        await session.commit()
+
+    run_in_app(ready, edit_library)
+    env = config_data(
+        ready.api.post(
+            f"/v1/projects/{ready.pid}/api-environments",
+            headers=ready.headers,
+            json={"name": "fixture", "baseUrl": "http://127.0.0.1:18080"},
+        ),
+        200,
+    )["environmentId"]
+    _, outsider = account(ready.api, "scenario-outsider")
+    assert (
+        config_command(
+            ready,
+            "post",
+            "/scenario-collection/import",
+            headers=outsider,
+            **source,
+            scenarioId="collect-slice",
+            requestId=str(uuid4()),
+            name="denied",
+        ).status_code
+        == 403
+    )
+    assert (
+        config_data(
+            config_command(
+                ready, "post", "/scenario-collection/preview", **source, scenarioId="needs-input"
+            ),
+            409,
+        )["reason"]
+        == "scenario_incomplete"
+    )
+    for scenario in ("task-detail", "collect-slice", "missing"):
+        values = {**source, "scenarioId": scenario}
+        preview = config_data(
+            config_command(ready, "post", "/scenario-collection/preview", **values), 200
+        )
+        if scenario == "collect-slice":
+            assert preview["items"][2]["bindings"][-1]["valueType"] == "integer"
+            assert preview["items"][1]["extractRules"][0]["sourceExpr"] == "/metadata/0/id"
+        body = {**values, "requestId": str(uuid4()), "name": scenario}
+        imported = config_data(
+            config_command(ready, "post", "/scenario-collection/import", **body), 200
+        )
+        replay = config_data(
+            config_command(ready, "post", "/scenario-collection/import", **body), 200
+        )
+        assert replay == {**imported, "replayed": True}
+        run_url = f"/v1/api-collections/{imported['collectionId']}/run"
+        kicked = ready.api.post(run_url, headers=ready.headers, json={"environmentId": env})
+        if scenario == "missing":
+            assert config_data(kicked, 400)["reason"] == "scenario_inputs_missing_or_invalid"
+            continue
+        config_data(kicked, 200)
+        for path in ("claim", "claim-next"):
+            assert (
+                ready.api.post(
+                    f"/internal/api-worker/tasks/{path}",
+                    headers=ready.worker_headers,
+                    json={"workerId": "old-worker"},
+                ).status_code
+                == 204
+            )
+        claim = config_data(
+            ready.api.post(
+                "/internal/api-worker/tasks/claim-next",
+                headers=ready.worker_headers,
+                json={"workerId": "scenario-worker", "capabilities": [version]},
+            ),
+            200,
+        )
+        snapshot = config_data(
+            ready.api.get(
+                f"/internal/api-worker/tasks/{claim['taskId']}/snapshot",
+                headers=ready.worker_headers,
+            ),
+            200,
+        )["collectionRun"]
+        assert len(snapshot["items"]) == len(preview["items"])
+        assert all(not item["continueOnFailure"] for item in snapshot["items"])
+        assert snapshot["items"][-1]["caseRun"]["requestTemplate"]["scenarioStepId"] in {
+            "detail",
+            "slice",
+        }
+        (tmp_path / f"{scenario}.json").write_text(json.dumps(snapshot))
+
+
 def test_unified_empty_manual_replay_and_access(config_ready):
     ready = config_ready
     current = read(ready, ready.config_path + "/current")
-    assert current["capabilities"] == {"unifiedEnabled": True, "matchEnabled": True}
+    assert current["capabilities"] == {
+        "unifiedEnabled": True,
+        "matchEnabled": True,
+        "dependencyGraphEnabled": True,
+    }
     assert current["interfaceConfig"] is None
     assert current["legacySeed"] is None
     command = {"requestId": str(uuid4())}
@@ -3932,6 +4198,27 @@ def test_unified_real_worker_wire_and_matching_without_response_fields(config_re
     automatic = read(ready, ready.config_path + candidate_path)
     assert automatic["interfaceConfig"]["interfaceIds"] == ["orders-create"]
     assert automatic["interfaceConfig"]["items"][0]["source"] == "automatic"
+    graph = automatic["interfaceConfig"]["graph"]
+    inferred = graph["scenarios"][0]["steps"][0]
+    assert inferred["source"] == "automatic"
+    assert inferred["evidenceRefs"][-1].startswith("interface:orders-create:")
+    assert any(reference.startswith("material:") for reference in inferred["evidenceRefs"])
+    tampered = deepcopy(graph)
+    tampered["scenarios"][0]["steps"][0]["evidenceRefs"].append("material:other:forged")
+    assert (
+        config_data(
+            config_command(
+                ready,
+                "patch",
+                candidate_path,
+                requestId=str(uuid4()),
+                **config_edit_version(automatic),
+                graph=tampered,
+            ),
+            400,
+        )["reason"]
+        == "invalid_graph_provenance"
+    )
     assert read(ready, ready.config_path + "/current")["candidateId"] is None
     mixed = config_data(
         config_command(
@@ -3945,6 +4232,7 @@ def test_unified_real_worker_wire_and_matching_without_response_fields(config_re
         200,
     )["candidate"]
     assert [row["source"] for row in mixed["interfaceConfig"]["items"]] == ["automatic", "manual"]
+    assert mixed["interfaceConfig"]["graph"] == graph
     adopt = config_review_body(ready, mixed, continueAfter=True, connectionId="llm")
     adopted = config_data(config_command(ready, "post", "/adoption", **adopt), 200)
     replay = config_data(config_command(ready, "post", "/adoption", **adopt), 200)
@@ -4261,13 +4549,21 @@ def test_unified_ambiguous_history_blocks_first_write_and_adoption(config_ready,
     current = read(ready, ready.config_path + "/current")
     assert current["legacySeed"] is None
     if adopted_first:
-        assert current["capabilities"] == {"unifiedEnabled": True, "matchEnabled": True}
+        assert current["capabilities"] == {
+            "unifiedEnabled": True,
+            "matchEnabled": True,
+            "dependencyGraphEnabled": True,
+        }
         assert current["candidateId"] == candidate["candidateId"]
         _, extraction = launch(ready, "api", "interface_extract")
         claim = match_worker_claim(ready)
         assert claim["attemptId"] == extraction["attemptId"]
         return
-    assert current["capabilities"] == {"unifiedEnabled": False, "matchEnabled": False}
+    assert current["capabilities"] == {
+        "unifiedEnabled": False,
+        "matchEnabled": False,
+        "dependencyGraphEnabled": False,
+    }
     assert current["candidateId"] is None
     denied = [
         config_command(ready, "post", "/candidate-run", requestId=str(uuid4()), connectionId="llm"),
@@ -4299,7 +4595,11 @@ def test_unified_leaves_ambiguous_manual_and_confirmed_history_in_legacy_workflo
     )
     current = read(ready, ready.config_path + "/current")
     assert current["legacySeed"] is None
-    assert current["capabilities"] == {"unifiedEnabled": False, "matchEnabled": False}
+    assert current["capabilities"] == {
+        "unifiedEnabled": False,
+        "matchEnabled": False,
+        "dependencyGraphEnabled": False,
+    }
     old = read(ready, old_run_path)["run"]
     assert old["confirmation"]["confirmationId"] == confirmation["confirmationId"]
     saved = config_data(ready.api.post(old_config_path, headers=ready.headers, json=old_setup), 200)

@@ -31,12 +31,56 @@
 
 ## 版本与 Worker
 
-匹配仍以 `api_interface_match/1.0` 领取和回传原协议。控制面验证目录版本、绑定、出处与冲突后投影 ID。显式引用只纳入唯一对应的接口，引用失效或冲突时该动作返回 `direct_reference_unresolved` 警告并略过替代项。无显式引用的动作可依据独立业务证据匹配，请求和响应摘要的未知字段及未覆盖动作不参与采用门槛。无画像可用时只查有效关联仓。配置采用后显式续跑使用被冻结的候选/快照引用及 `requiredCurrentSource`。对应提取尝试在 `/v1/requirements/{requirementId}/generation/api/stages/interface_extract/attempts/{attemptId}` 返回 `interfaceConfigRef`。Worker 保持 `api_three_stage/1.0` 普通接口库定义形状，配置引用、标签和排除列表留在控制面。统一来源异步任务在领取、快照、凭据读取和活动事件应用时重验发起人的项目执行权限及个人连接。设计、生成、采用、修订和导入按其实际冻结来源解析。
+匹配仍以 `api_interface_match/1.0` 领取和回传原协议。控制面验证目录版本、绑定、出处与冲突后投影接口清单和依赖图。显式引用只纳入唯一对应的接口，引用失效或冲突时该动作返回 `direct_reference_unresolved` 警告并略过替代项。无显式引用的动作可依据独立业务证据匹配。无画像可用时只查有效关联仓。配置采用后显式续跑使用被冻结的候选/快照引用及 `requiredCurrentSource`。对应提取尝试在 `/v1/requirements/{requirementId}/generation/api/stages/interface_extract/attempts/{attemptId}` 返回 `interfaceConfigRef`。Worker 保持 `api_three_stage/1.0` 普通接口库定义形状，配置引用、标签和排除列表留在控制面。统一来源异步任务在领取、快照、凭据读取和活动事件应用时重验发起人的项目执行权限及个人连接。设计、生成、采用、修订和导入按其实际冻结来源解析。
 
 旧 `apiMatchContext` 及旧任务 `interfaceIds` 保留原分支。旧记录和导入结果继续读取。首次统一采用后，旧配置写入口及从零开始的旧匹配入口返回 `interface_config_adopted`。旧确认来源的精确重试保留。
+
+## 接口依赖图与场景集合
+
+当前和候选详情的 `interfaceConfig` 增加可空 `graph` 和 `validation`。清单行追加 `recordVersion` 和 `definitionDigest`，不可用时为空。当前视图的 `capabilities.dependencyGraphEnabled` 与统一配置有效范围一致。调用方仍按动作检查项目权限。
+
+创建、编辑、派生可随清单变更提交完整 `graph`，省略或传 `null` 时保留图，空 `scenarios` 清除图。场景稳定标识为 `scenarioId`，目标为 `targetStepId`。步骤以 `stepId` 引用 `interfaceId`，同一接口可在不同步骤重复使用。新增人工步骤可省略接口版本和摘要，由服务端按需求所属项目确认。移动 `position` 不改变执行内容。删除节点会清理依赖和输入。重新匹配继承所选候选或采用图、人工节点和连线以及已移除步骤/关系标识。接口版本漂移和匹配冲突形成复核缺口。
+
+```json
+{
+  "schemaVersion": "api_dependency_graph/1.0",
+  "scenarios": [{
+    "scenarioId": "task-detail",
+    "title": "任务详情",
+    "targetStepId": "detail",
+    "steps": [
+      {"stepId": "create", "interfaceId": "task-create", "source": "manual"},
+      {"stepId": "detail", "interfaceId": "task-detail", "source": "manual"}
+    ],
+    "dependencies": [{
+      "dependencyId": "task-id",
+      "fromStepId": "create",
+      "toStepId": "detail",
+      "kind": "data",
+      "source": "manual",
+      "binding": {"fromPointer": "/metadata/id", "toPointer": "/path/id"}
+    }],
+    "inputs": []
+  }]
+}
+```
+
+- `kind` 为 `sequence/data/state`。数据边的响应指针始于 JSON 正文根，支持 `/metadata/0/id`。请求目标可指向 `/path/name`、`/query/name`、`/header/name` 或 `/body/…`。状态边用 `condition:{pointer,equals}` 核对前置响应的标量值。缺少映射或可核验状态时保留缺口。
+- 匹配由控制面写入 `source:"automatic"` 和 `evidenceRefs`。例如 `material:adopted-snapshot-id:B1` 指向冻结材料块，`interface:task-create:sha256-digest` 指向冻结库定义。原样提交可以保留自动出处。改写自动内容时提交人工来源、空证据列表和可选 `note`。模型给出的字段须通过库定义核验。
+- `validation.scenarios[]` 包含 `scenarioId,status,executionOrder,gaps`。合法图中的实例可为 `ready` 或 `incomplete`，后者无可执行顺序。缺口提供 `code,detail,stepId,dependencyId,field`，位置字段可空。悬空、自连、成环、重复和绑定冲突以 `invalid_dependency_graph` 拒绝。有定位信息时通过错误中 `validation` 返回 `invalid`。结构合法的草稿可采用；就绪计划从采用时所校验的定义冻结。
+- `inputs[]` 的 `{name,stepId,toPointer}` 声明所选 API 环境变量。显式的 JSON 数组或对象输入以 JSON 文本保存，排队前校验基本类型。数据边仅提取响应标量。请求文件、原始请求体和无法核验的复合结构发出缺口。
+
+| 路由（相对基址） | 权限和请求 | 成功响应 data |
+| --- | --- | --- |
+| POST /scenario-collection/preview | 项目 `read`，`candidateId,contentToken,scenarioId` | 请求原身份、`title,inputs,items`。逐步提供 `stepId,interfaceId,step,name,request,bindings,extractRules,assertRules` |
+| POST /scenario-collection/import | 项目 `write`，同预览身份，加 `requestId,name` | `collectionId,importedCaseCount,replayed` |
+
+使用采用回执的 `contentToken`，可精确指向同需求中的历史采用。未就绪场景返回 `scenario_incomplete`，其他场景与普通三阶段生成仍可继续。导入创建独立集合，使用同一事务冻结顺序与规则、创建用例并记录请求 UUID。运行沿用 `POST /v1/api-collections/{collectionId}/run` 和 `environmentId`。缺少输入返回 `scenario_inputs_missing_or_invalid`，提示对应步骤、字段和变量名。场景集合按原计划整体运行。单步调试和普通 YAML 导入需使用普通集合。
+
+失败短路和 DFMR 定义形状的隔离运行见[验收记录](records/dfmr-api-dependency-isolated-acceptance.md)。
 
 ## 启用与迁移
 
 - 新开关 `control_plane.api_interface_match.unified_config_enabled = true` 打开新工作区写入。自动还需要 `enabled = true` 与 AI Worker 配置 `TESTING_AGENT_API_MATCH_CAPABILITIES=1`。旧 `generation_enabled` 仍只用于确认来源。配置变更通过 `config/platform.toml` 和 `python3 scripts/manage.py configure --mode local` 生成，先升级控制面再打开 Worker 能力。关闭统一开关仍可读、可消费已采用状态。
-- 使用现有数据库表及 JSON 字段，无需回填或增加 Alembic revision。缺 ADR 0048 表或队列能力列的已初始化同基线库，先使用[接口匹配契约](api-interface-match-contract.md)的 schema 准备流程。通过隔离需求读 `GET /current` 核对能力，再用隔离 Worker 核对领取、回传及普通提取的定义快照。
+- 图保存在现有候选 JSON。集合使用单基线新增的可空列 `api_collections.scenario_plan_json`。早于本变更的已初始化同基线库按[场景集合 schema 准备](api-scenario-collection-schema.md)补列。缺 ADR 0048 表或队列能力列时还需执行[接口匹配契约](api-interface-match-contract.md)的 schema 准备流程。通过隔离需求读 `GET /current` 核对能力，再用隔离 Worker 核对领取、回传及普通提取的定义快照。
 - 默认 `mtx-match-api-interfaces` Skill 和能力版本沿用现行协议及文件。Skill 能用 `possible`、有效原文证据和正面业务差异同时表达相关性、缺字段；控制面的新归一仅使用这些既有信号。验收时应从 Worker 实际配置的技能存储读取文件路径及 SHA-256，并和仓库 Skill 一致后执行隔离需求。若 Skill 源文件另有更新，按[默认技能发布与回读](skills.md#初始化与覆盖更新)同步到 Worker 所用 Skill store，再回读比对。真实本机组件和真实模型验收使用专用隔离需求。
