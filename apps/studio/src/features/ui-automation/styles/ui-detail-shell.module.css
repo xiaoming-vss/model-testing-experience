@@ -194,13 +194,6 @@
   box-shadow: 0 0 0 2px var(--srf-accent-border);
 }
 
-.scope :global(.ui-flow .react-flow__handle) {
-  width: 12px;
-  height: 12px;
-  border: 2px solid var(--srf-card);
-  background: var(--srf-accent);
-}
-
 .scope :global(.ui-flow .react-flow__edge-path) {
   stroke: var(--app-accent);
   stroke-width: 1.5;

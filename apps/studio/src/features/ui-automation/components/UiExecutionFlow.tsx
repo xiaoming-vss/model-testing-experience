@@ -3,6 +3,8 @@ import { Alert, Button, Dropdown, Space } from 'antd'
 import { MoreOutlined } from '@ant-design/icons'
 import { Background, BaseEdge, Controls, EdgeLabelRenderer, getBezierPath, Handle, MarkerType, Position, ReactFlow, addEdge, reconnectEdge, useEdgesState, useNodesState, type Connection, type Edge, type EdgeProps, type Node, type NodeProps, type OnReconnect, type XYPosition } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
+import { FlowCanvasCard } from '@/shared/components/FlowCanvasCard'
+import flowCanvasStyles from '@/shared/styles/flow-canvas-card.module.css'
 import type { UiTestCaseRunStepResult } from '@/services/api'
 import { getFlowOrder } from '../utils/flowOrder'
 import { computeFlowLayout, oppositeFlowSide, FLOW_NODE_WIDTH, FLOW_NODE_HEIGHT, FLOW_COLUMN_PITCH, FLOW_ROW_PITCH, LEGACY_COLUMN_PITCH, LEGACY_ROW_OFFSETS, type FlowHandleSide } from '../utils/flowLayout'
@@ -27,7 +29,7 @@ const HIDDEN_HANDLE_STYLE: CSSProperties = { opacity: 0, pointerEvents: 'none' }
 
 function ExecutionNode({ data }: NodeProps<FlowNode>) {
   const actions = data.actions ?? []
-  return <div className={`ui-flow-node group relative w-[180px] min-h-[86px] rounded-[8px] border border-[var(--srf-card-border)] bg-[var(--srf-card)] p-2.5 px-3 text-[var(--srf-text)]${actions.length ? ' has-actions' : ''}`} style={{ animationDelay: `${data.revealDelay}ms` }}>
+  return <FlowCanvasCard className={`ui-flow-node group${actions.length ? ' has-actions' : ''}`} style={{ animationDelay: `${data.revealDelay}ms` }}>
     <Handle type="target" position={HANDLE_POSITION[data.targetSide]} />
     <div className={`ui-flow-node-head flex items-center justify-between gap-2${actions.length ? ' pr-5' : ''}`}><span className="ui-flow-node-serial rounded-[4px] bg-[var(--srf-accent-soft)] px-1.5 py-0.5 text-[11px] text-[var(--srf-accent)]">{data.serial}</span><span className={`ui-flow-node-status text-[12px]${data.invalidated ? ' tone-orange text-[var(--srf-tone-text)]' : data.enabled ? ' tone-green text-[var(--srf-tone-text)]' : ' text-[var(--srf-text-secondary)]'}`}>{data.invalidated ? '● 已失效' : data.enabled ? '● 已启用' : '已禁用'}</span></div>
     <strong className="mt-1.5 block overflow-hidden text-ellipsis whitespace-nowrap" title={data.title}>{data.title}</strong><span className="ui-flow-node-caption mt-1.5 block text-[12px] text-[var(--srf-text-secondary)] [overflow-wrap:anywhere]">{data.caption}</span>{data.result ? <UiStepResultBadge stepResult={data.result} /> : null}
@@ -46,11 +48,11 @@ function ExecutionNode({ data }: NodeProps<FlowNode>) {
       </Dropdown>
     </div> : null}
     <Handle type="source" position={HANDLE_POSITION[data.sourceSide]} />
-  </div>
+  </FlowCanvasCard>
 }
 
 function AddNode({ data }: NodeProps<AddFlowNode>) {
-  return <div className="ui-flow-node ui-flow-node-add flex cursor-pointer flex-col items-center justify-center gap-1 border-dashed bg-transparent text-[var(--srf-text-secondary)] hover:border-[var(--srf-accent)] hover:text-[var(--srf-accent)] focus-within:border-[var(--srf-accent)] focus-within:text-[var(--srf-accent)]" style={{ animationDelay: `${data.revealDelay}ms` }}>
+  return <div className={`ui-flow-node ui-flow-node-add flex cursor-pointer flex-col items-center justify-center gap-1 border-dashed bg-transparent text-[var(--srf-text-secondary)] hover:border-[var(--srf-accent)] hover:text-[var(--srf-accent)] focus-within:border-[var(--srf-accent)] focus-within:text-[var(--srf-accent)] ${flowCanvasStyles.card}`} style={{ animationDelay: `${data.revealDelay}ms` }}>
     {/* 三个方向的入线口常驻，按终点方向选择其中一个，避免连接点位置变化后需要重新测量。 */}
     {ADD_TARGET_SIDES.map((side) => <Handle key={side} id={`add-${side}`} type="target" position={HANDLE_POSITION[side]} style={side === data.targetSide ? undefined : HIDDEN_HANDLE_STYLE} />)}
     <span className="ui-flow-node-add-icon text-[20px] font-normal leading-[20px]" aria-hidden="true">+</span>

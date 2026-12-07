@@ -16,6 +16,7 @@ type Props = {
   value?: string[]
   excludedInterfaceIds?: readonly string[]
   onChange?: (interfaceIds: string[]) => void
+  onSelectionRows?: (rows: ApiInterfaceListItem[]) => void
   disabled?: boolean
   autoFocus?: boolean
   single?: boolean
@@ -34,6 +35,13 @@ type SelectorScope = 'suggested' | 'requirement' | 'project'
 
 const PAGE_SIZE = 100
 
+function updateSelection(value: string | string[] | undefined, interfaces: ApiInterfaceListItem[],
+  onChange: NonNullable<Props['onChange']>, onSelectionRows: Props['onSelectionRows']) {
+  const ids = Array.isArray(value) ? value : value ? [value] : []
+  onChange(ids)
+  onSelectionRows?.(interfaces.filter(row => ids.includes(row.interfaceId)))
+}
+
 /** 接口可能超过单页上限：读完第 1 页的 total 再取剩余页，「全选」才覆盖全部结果。 */
 async function fetchAllInterfaces(
   fetchPage: (page: number) => Promise<ListResponse<ApiInterfaceListItem>>,
@@ -49,7 +57,7 @@ async function fetchAllInterfaces(
 /** API 用例生成的接口选择器：默认使用画像建议或需求关联的软件仓库，可切换到项目全部接口。 */
 export function ApiInterfaceSelector({
   projectId,
-  requirementId,
+  requirementId, onSelectionRows,
   value = [], excludedInterfaceIds,
   onChange = () => {},
   disabled = false, single = false, autoFocus,
@@ -342,7 +350,7 @@ export function ApiInterfaceSelector({
         value={single ? value[0] : value}
         options={options}
         onSearch={setKeyword}
-        onChange={nextValue => onChange(Array.isArray(nextValue) ? nextValue : nextValue ? [nextValue] : [])}
+        onChange={nextValue => updateSelection(nextValue, interfaces, onChange, onSelectionRows)}
         optionFilterProp="label"
       />
       {!loading && !bindingsLoading && !visibleInterfaces.length ? (

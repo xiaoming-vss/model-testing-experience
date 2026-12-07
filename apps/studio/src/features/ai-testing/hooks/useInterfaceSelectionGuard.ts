@@ -1,10 +1,10 @@
 import { useEffect } from 'react'
 import { UNSAVED_NAVIGATION_EVENT } from '@/shared/utils/unsavedChanges'
 
-export function useInterfaceSelectionGuard(dirty: boolean) {
+export function useInterfaceSelectionGuard(dirty: boolean, message = '有未提交的接口选择，确定放弃并离开吗？') {
   useEffect(() => {
     if (!dirty) return
-    const discard = () => window.confirm('有未提交的接口选择，确定放弃并离开吗？')
+    const discard = () => window.confirm(message)
     const unload = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = '' }
     const navigation = (event: Event) => { if (!discard()) event.preventDefault() }
     const historyIndex = window.history.state?.idx
@@ -25,5 +25,5 @@ export function useInterfaceSelectionGuard(dirty: boolean) {
       window.removeEventListener(UNSAVED_NAVIGATION_EVENT, navigation)
       window.removeEventListener('popstate', popState, true)
     }
-  }, [dirty])
+  }, [dirty, message])
 }

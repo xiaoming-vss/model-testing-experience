@@ -96,16 +96,17 @@ export function useConfigWorkspace({ actorId, projectId, requirementId, open, ch
     })
   }
 
-  async function save({ addInterfaceIds, removeInterfaceIds }: ConfigChanges) {
+  async function save({ addInterfaceIds, removeInterfaceIds, graph }: ConfigChanges) {
     if (!canChange || busy) return
     const added = addInterfaceIds?.filter(id => !list?.interfaceIds.includes(id))
     const removed = removeInterfaceIds?.filter(id => list?.interfaceIds.includes(id))
-    if (!added?.length && !removed?.length) return
-    const changes = { addInterfaceIds: added, removeInterfaceIds: removed }
+    if (!added?.length && !removed?.length && !graph) return
+    const changes = { addInterfaceIds: added, removeInterfaceIds: removed, graph }
     setLocalError(undefined)
     if (!shownId) {
-      if (await submit({ kind: 'create', body: { ...changes, legacySource: seed ? configLegacySource(seed) : undefined } })) cancelPicking()
-      return
+      const receipt = await submit({ kind: 'create', body: { ...changes, legacySource: seed ? configLegacySource(seed) : undefined } })
+      if (receipt) cancelPicking()
+      return receipt
     }
     try {
       const source = isCurrentView
@@ -120,6 +121,7 @@ export function useConfigWorkspace({ actorId, projectId, requirementId, open, ch
         body: { ...changes, expectedAttemptId: source.currentAttemptId, expectedCandidateToken: source.candidateToken },
       })
       if (receipt) cancelPicking()
+      return receipt
     } catch (reason) { setLocalError(configErrorLabel(reason)) }
   }
 
@@ -163,11 +165,13 @@ export function useConfigWorkspace({ actorId, projectId, requirementId, open, ch
   }
 
   async function replay() {
-    if (pending?.command.kind === 'continueExtraction' && !can('execute')) return
+    const kind = pending?.command.kind
+    if (!(kind === 'run' || kind === 'continueExtraction' ? can('execute') : kind === 'adopt' ? canReview : canWrite)) return
     const receipt = await state.replay()
     if (receipt?.kind === 'adopt') await acceptAdoption(receipt)
     if (receipt?.kind === 'continueExtraction' && mounted.current) onOpenExtraction(receipt.target)
     if (receipt?.kind === 'create' || receipt?.kind === 'edit' || receipt?.kind === 'derive') cancelPicking()
+    return receipt
   }
 
   const readError = current.error ?? (!isCurrentView ? candidate.error : null)

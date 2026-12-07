@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 import { canNavigateAway } from '@/shared/utils/unsavedChanges'
 import { TestThemeProvider } from '@/test/TestThemeProvider'
+import type { DependencyGraph } from '../api/apiDependency.contract'
 import type { ConfigContinuation, InterfaceConfigCandidate, InterfaceConfigCurrent, InterfaceConfigItem } from '../api/interfaceConfig.api'
 import { InterfaceConfigWorkspace } from './InterfaceConfigWorkspace'
 
@@ -75,7 +76,9 @@ beforeEach(() => {
         candidate = { ...makeCandidate(), candidateToken: 'new-token' }
         return ok({ reason: 'concurrent_change' }, 409)
       }
-      candidate = makeCandidate(body.removeInterfaceIds ? [manual] : [row, manual])
+      if (candidate && body.graph) {
+        candidate = { ...candidate, candidateToken: 'saved-token', interfaceConfig: { ...candidate.interfaceConfig, graph: body.graph as DependencyGraph } }
+      } else candidate = makeCandidate(body.removeInterfaceIds ? [manual] : [row, manual])
       return ok({ candidate, replayed: false })
     }
     if (path === '/candidates/version-2') return ok(candidate)
@@ -97,6 +100,9 @@ beforeEach(() => {
       return ok({ requestId: body.requestId, candidateId: 'version-2', contentToken: 'adopted', replayed: false,
         continuationAttemptId: body.continueAfter ? 'extract-attempt' : null })
     }
+    if (path === '/scenario-collection/preview') return ok({ ...body, title: '场景示例', inputs: [],
+      items: [{ stepId: 'detail', interfaceId: 'a', name: '查询详情', request: { method: 'GET', url: '/demo' }, extractRules: [], assertRules: [] }] })
+    if (path === '/scenario-collection/import') return ok({ collectionId: 'api-collection', importedCaseCount: 1, replayed: false })
     throw new Error(`Unexpected request ${method} ${input}`)
   }))
 })
@@ -115,6 +121,32 @@ function mount(client = new QueryClient({ defaultOptions: { queries: { retry: fa
 
 const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
 const writes = (path: string) => calls.filter(call => call.path === path && call.method !== 'GET')
+
+it('saves a scenario draft with candidate guards and uses the adopted identity for preview and import', async () => {
+  slot.capabilities!.dependencyGraphEnabled = true
+  candidate = makeCandidate()
+  const { close } = mount()
+  fireEvent.click(await screen.findByRole('button', { name: /候选 version-/ }))
+  fireEvent.click(await screen.findByRole('button', { name: '配置场景依赖' }))
+  click('添加场景')
+  fireEvent.change(screen.getByLabelText('场景名称'), { target: { value: '场景示例' } })
+  fireEvent.click(within(screen.getByRole('dialog', { name: '添加场景' })).getByRole('button', { name: '添加场景' }))
+  expect(screen.getByRole('button', { name: '采用' })).toBeDisabled()
+  click('保存草稿')
+  await waitFor(() => expect(screen.queryByRole('button', { name: '放弃草稿' })).not.toBeInTheDocument())
+  expect(writes('/candidates/version-2')[0].body).toMatchObject({ expectedCandidateToken: 'candidate-token',
+    expectedAttemptId: 'candidate-attempt', graph: { scenarios: [{ title: '场景示例', targetStepId: null }] } })
+  const scenarioId = candidate?.interfaceConfig.graph?.scenarios[0].scenarioId
+  candidate!.interfaceConfig.validation = { scenarios: [{ scenarioId: scenarioId!, status: 'ready', executionOrder: ['detail'], gaps: [] }] }
+  click('采用')
+  fireEvent.click(await screen.findByRole('button', { name: '生成场景预览' }))
+  await screen.findByText('查询详情')
+  click('导入为 API 集合')
+  expect(await screen.findByRole('link', { name: '查看 API 集合' })).toHaveAttribute('href', '/api-automation/collections/api-collection')
+  expect(writes('/scenario-collection/preview')[0].body).toEqual({ candidateId: 'version-2', contentToken: 'adopted', scenarioId })
+  expect(writes('/scenario-collection/import')[0].body).toMatchObject({ candidateId: 'version-2', contentToken: 'adopted', scenarioId, name: '场景示例' })
+  close()
+})
 
 it('generates one candidate, preserves the current list, and only runs extraction after explicit adoption and continuation', async () => {
   slot.legacySeed = { kind: 'manual_task', taskId: 'legacy-task', seedToken: 'legacy-token', interfaceCount: 1, interfaceConfig: listing([manual]) }

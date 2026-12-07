@@ -3,6 +3,7 @@ import { generationCandidatesApi } from './generationCandidates.api'
 import type { AdoptionCheck, CandidateAdoptBody, CandidateDetail, CandidateList, CandidateRunResult, CandidateSummary, CurrentSourceSelection, CurrentStage } from './generationCandidates.contract'
 import { checked, isExtractionAttempt, record } from './apiInterfaceMatch.validation'
 import type { ExtractionAttempt } from './apiInterfaceMatch.api'
+import type { DependencyGraph, DependencyValidation, ScenarioCollectionPreview, ScenarioCollectionSource, ScenarioImportReceipt } from './apiDependency.contract'
 
 export const INTERFACE_CONFIG_STAGE = 'interface_config'
 export const INTERFACE_CONFIG_LABEL = '接口配置'
@@ -27,6 +28,8 @@ export type InterfaceConfig = {
   schemaVersion: 'api_interface_config/1.0'
   interfaceIds: string[]
   items: InterfaceConfigItem[]
+  graph?: DependencyGraph | null
+  validation?: DependencyValidation | null
 }
 
 export type LegacySeed = {
@@ -48,7 +51,7 @@ export function configLegacySource(seed: LegacySeed): LegacySource {
 
 export type InterfaceConfigCurrent = CurrentStage & {
   interfaceConfig?: InterfaceConfig | null
-  capabilities?: { unifiedEnabled: boolean; matchEnabled: boolean }
+  capabilities?: { unifiedEnabled: boolean; matchEnabled: boolean; dependencyGraphEnabled?: boolean }
   legacySeed?: LegacySeed | null
 }
 
@@ -84,7 +87,7 @@ export type ConfigRunBase =
   | ({ kind: 'candidate'; candidateId: string } & CandidateGuard)
   | { kind: 'legacy'; legacySource: LegacySource }
 
-export type ConfigChanges = { addInterfaceIds?: string[]; removeInterfaceIds?: string[] }
+export type ConfigChanges = { addInterfaceIds?: string[]; removeInterfaceIds?: string[]; graph?: DependencyGraph }
 type ConfigRun = { requestId: string; connectionId: string } & (
   { base?: ConfigRunBase; retryAttemptId?: never } | { retryAttemptId: string; base?: never }
 )
@@ -132,6 +135,14 @@ export const interfaceConfigApi = {
     send<AdoptionCheck>(`${path(requirementId)}/adoption/check`, body),
   adopt: (requirementId: string, body: CandidateAdoptBody) =>
     generationCandidatesApi.adopt(requirementId, 'api', INTERFACE_CONFIG_STAGE, body),
+  previewScenario: async (requirementId: string, body: ScenarioCollectionSource) =>
+    checked<ScenarioCollectionPreview>(await request<unknown>(`${path(requirementId)}/scenario-collection/preview`, {
+      method: 'POST', body: JSON.stringify(body),
+    }, { normalizeListResponse: false }), value =>
+      record(value) && value.candidateId === body.candidateId && value.contentToken === body.contentToken &&
+      value.scenarioId === body.scenarioId && typeof value.title === 'string' && Array.isArray(value.inputs) && Array.isArray(value.items)),
+  importScenario: (requirementId: string, body: ScenarioCollectionSource & { requestId: string; name: string }) =>
+    send<ScenarioImportReceipt>(`${path(requirementId)}/scenario-collection/import`, body),
   continueExtraction: (requirementId: string, body: { requestId: string; connectionId: string; observed: ConfigRetryObservation }) =>
     generationCandidatesApi.run(requirementId, 'api', 'interface_extract', {
       requestId: body.requestId, connectionId: body.connectionId,
@@ -148,5 +159,5 @@ export const interfaceConfigApi = {
 }
 
 export function configErrorData(error: unknown) {
-  return error instanceof ApiError ? error.data as { reason?: string; attemptId?: string } | null : null
+  return error instanceof ApiError ? error.data as { reason?: string; attemptId?: string; validation?: DependencyValidation } | null : null
 }

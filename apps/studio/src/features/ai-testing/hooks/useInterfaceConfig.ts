@@ -51,6 +51,9 @@ const errorLabels: Record<string, string> = {
   api_interface_match_disabled: '自动匹配暂未启用，仍可从接口库添加。',
   api_interface_config_disabled: '接口配置修改暂未启用，可查看已采用的版本。',
   interface_unavailable: '清单包含不可用接口，请移除或从库重新添加。',
+  invalid_dependency_graph: '关系图有无法保存的步骤、连线或字段，请查看具体问题。',
+  dependency_definition_changed: '场景引用的接口定义已更新。请重新匹配并复核关系后再采用。',
+  scenario_incomplete: '场景仍有依赖缺口，请核对采用版本。',
   empty_interface_selection: '请至少保留一个可用接口。',
   ambiguous_legacy_source: '存在多份历史接口配置，请返回 API 测试分组查看原有配置。',
 }
@@ -83,6 +86,15 @@ function refreshing(attempt?: InterfaceConfigAttempt | null) {
   return attempt?.status === 'queued' || attempt?.status === 'running'
 }
 
+function useConfigCandidate(requirementId: string, candidateId: string | undefined, enabled: boolean) {
+  return useQuery({
+    queryKey: configDetailKey(requirementId, candidateId ?? ''),
+    queryFn: () => interfaceConfigApi.detail(requirementId, candidateId!),
+    enabled: enabled && Boolean(candidateId),
+    retry: false,
+  })
+}
+
 async function readReplacementExtraction(requirementId: string, observed: ConfigRetryObservation) {
   const { candidateId, contentToken } = observed
   const latest = await interfaceConfigApi.continuation(requirementId, { candidateId, contentToken }).catch(() => null)
@@ -93,10 +105,10 @@ export function useInterfaceConfig(requirementId: string, actorId: string | unde
   const client = useQueryClient()
   const paneActive = usePaneActive()
   const current = useInterfaceConfigCurrent(requirementId, enabled)
-  const [candidateId, setCandidateId] = useState<string>()
+  const [selection, setSelection] = useState<{ candidateId?: string; observedAttemptId?: string }>({})
   const [targetAttempt, setTargetAttempt] = useState<string>()
   const [page, setPage] = useState(1)
-  const [error, setError] = useState<{ message: string; command: Command }>()
+  const [error, setError] = useState<{ message: string; command: Command; validation?: NonNullable<ReturnType<typeof configErrorData>>['validation'] }>()
   const pendingKey = [...rootKey(requirementId), 'command', actorId]
   const pending = useQuery<Pending | null>({
     queryKey: pendingKey, queryFn: () => null, enabled: false, gcTime: Infinity,
@@ -105,12 +117,6 @@ export function useInterfaceConfig(requirementId: string, actorId: string | unde
     queryKey: [...rootKey(requirementId), 'candidates', page],
     queryFn: () => interfaceConfigApi.list(requirementId, page, pageSize),
     enabled: enabled && paneActive, retry: false,
-  })
-  const candidate = useQuery({
-    queryKey: configDetailKey(requirementId, candidateId ?? ''),
-    queryFn: () => interfaceConfigApi.detail(requirementId, candidateId!),
-    enabled: enabled && paneActive && Boolean(candidateId),
-    retry: false,
   })
   const latest = useQuery({
     queryKey: [...rootKey(requirementId), 'attempt', 'latest'],
@@ -128,6 +134,13 @@ export function useInterfaceConfig(requirementId: string, actorId: string | unde
       : !query.state.data?.attempt || refreshing(query.state.data.attempt) ? CANDIDATE_ACTIVE_POLL_INTERVAL : false,
   })
   const ownAttempt = exact.data?.attempt
+  const matchedGraph = current.data?.capabilities?.dependencyGraphEnabled && ownAttempt?.status === 'succeeded' &&
+    ownAttempt.attemptId !== selection.observedAttemptId ? ownAttempt.candidateId : undefined
+  const candidateId = matchedGraph ?? selection.candidateId
+  const candidate = useConfigCandidate(requirementId, candidateId, enabled && paneActive)
+  function setCandidateId(id?: string) {
+    setSelection({ candidateId: id, observedAttemptId: targetAttempt })
+  }
   const latestAttempt = latest.data?.attempt
   const waitingForOwn = Boolean(targetAttempt && !exact.isError && (!ownAttempt || refreshing(ownAttempt)))
   const attempt = waitingForOwn ? ownAttempt : latestAttempt ?? ownAttempt
@@ -224,7 +237,7 @@ export function useInterfaceConfig(requirementId: string, actorId: string | unde
           return { kind: command.kind, target }
         }
       }
-      setError({ message: configErrorLabel(failure), command })
+      setError({ message: configErrorLabel(failure), command, validation: data?.validation })
     } finally {
       if (ownsCommand()) {
         await refresh(command)

@@ -1,0 +1,34 @@
+.canvas {
+  background-color: var(--srf-card);
+  --xy-controls-button-background-color: var(--srf-card);
+  --xy-controls-button-background-color-hover: var(--srf-hover);
+  --xy-controls-button-border-color: var(--srf-card-border);
+  --xy-controls-button-color: var(--srf-text);
+  --xy-edge-label-background-color: var(--srf-card);
+  --xy-edge-label-color: var(--srf-accent);
+}
+
+.selected {
+  border-color: var(--srf-accent);
+  box-shadow: 0 0 0 2px var(--srf-accent-border);
+}
+
+.canvas .activePort {
+  box-shadow: 0 0 0 4px var(--srf-accent-border);
+}
+
+.canvas :global(.react-flow__edge-path) {
+  stroke: var(--srf-accent);
+  stroke-width: 1.5;
+}
+
+.canvas :global(.react-flow__edge.selected .react-flow__edge-path) {
+  stroke-width: 2.5;
+}
+
+@media (pointer: coarse) {
+  .canvas :global(.react-flow__handle) {
+    width: 22px;
+    height: 22px;
+  }
+}
