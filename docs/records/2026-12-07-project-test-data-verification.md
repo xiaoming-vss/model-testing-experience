@@ -76,3 +76,11 @@ UI Worker 实际浏览器成功执行后，原完成回报会把 `currentUrl`、
 在控制面目录运行 `uv run --locked --extra dev python scripts/check.py --tests tests/test_api_case_files.py tests/test_test_data_versions.py tests/test_api_run_contracts.py tests/test_ui_run_snapshot.py tests/test_worker_contract.py tests/test_architecture_layers.py tests/test_stored_file_access.py tests/test_stored_files.py` 通过 Ruff、格式、mypy 与 149 项测试。`CONTROL_PLANE_STORAGE_LIVE=1` 和 `CONTROL_PLANE_TEST_DATABASE_URL` 指向一次性实例时，`pytest -q tests/test_storage_live.py tests/test_mysql_initialization.py` 通过 61 项。实测存储用例原先引用已删除的 `StoredFileService.metadata`，改用现行授权入口后，需求与 Bug 的下载权限断言均通过。Studio 在 Node 22.23.1 下执行 `VITEST_MAX_WORKERS=2 npm run verify`，227 个文件、1278 项通过，有既有 CSS 解析告警。文档和 Git 差异检查通过。
 
 证据在 `/tmp/mtx-retention.kcRA2wce/`。`queue_retention.py <隔离 Worker PID>` 和 `delete_race.py <隔离 Worker PID>` 使用回环地址、合成记录及一次性桶，`ui_projection.py` 与 `projection_browser.py 1280` / `390` 验证两类历史投影。部署仍需按前述顺序排空旧任务、备份并校验前一版本要求的共享资产库结构及对象存储。此次验证仅用隔离实例，目标库备份、同步和目标桶复验由主话题负责。
+
+## 旧集合重叠交付复验
+
+在默认 MySQL `REPEATABLE READ` 中，一个真实 HTTP 快照请求完成条目发现后暂停。另一个请求先冻结并交付，编辑器随后换绑为共享文件。`bb0f9795` 的暂停请求恢复后读到旧的一致性视图，覆盖首个加密快照，随后原文件下载 404、替代文件下载 200。修复后仍按用例、任务的原锁顺序执行，加锁后对集合运行和条目做当前读并刷新会话中的对象，复用首个已冻结请求。
+
+修复后两个 HTTP 请求同为 200，完整请求模板相同，已保存的加密材料逐字节相同。原私有文件下载 200 并返回原始字节，替代文件下载 404，其他 Worker 仍被拒绝。隔离执行再次覆盖新集合、单次和实时发送在换绑后读取原私有文件，新运行读取当前共享版本，以及清理在最后一个任务终态后回收旧文件。
+
+可在隔离环境从控制面目录运行 `CONTROL_PLANE_STORAGE_LIVE=1 uv run --locked --extra dev pytest -q tests/test_storage_live.py -k overlapping_legacy`。该回归用真实 MySQL、RustFS 及两次 HTTP 调用固定交错。独立网络复现脚本 `legacy_replay_http.py`、测试应用 `probe_app.py`、修复前后日志和实际 Worker 回归位于 `/tmp/mtx-legacy-replay.lXHD7FPN/`。控制面静态及定向 119 项通过，真实存储与 MySQL 验证 62 项通过。无新增结构或隔离级别变更，目标数据库和服务保持原状。

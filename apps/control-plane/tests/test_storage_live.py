@@ -13,15 +13,22 @@ from unittest.mock import patch
 import httpx
 import pytest
 import pytest_asyncio
-from sqlalchemy import select
+from fastapi import Request
+from sqlalchemy import select, text
 from sqlalchemy.engine import make_url
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from support.api_case_files import case_body, collection_task, file_ref, start_task
 
-from testing_agent.core.config import IntegrationExecutionSettings, load_settings
+from testing_agent.app import create_app
+from testing_agent.core.config import IntegrationExecutionSettings, get_settings, load_settings
 from testing_agent.core.errors import AppError
 from testing_agent.core.object_storage import ObjectStorage
 from testing_agent.core.utc import naive_utcnow
+from testing_agent.db.session import get_session
 from testing_agent.models import Base
+from testing_agent.models.api_collection import ApiCollection
+from testing_agent.models.api_collection_run import ApiCollectionRun, ApiCollectionRunItem
+from testing_agent.models.api_environment import ApiEnvironment
 from testing_agent.models.bug import Bug
 from testing_agent.models.bug_activity import BugActivity
 from testing_agent.models.file_verification import FileVerification
@@ -31,10 +38,17 @@ from testing_agent.models.requirement import Requirement
 from testing_agent.models.sprint import Sprint
 from testing_agent.models.stored_file import StoredFile
 from testing_agent.models.user import User
+from testing_agent.repositories.api_case import ApiCaseRepository
+from testing_agent.repositories.api_collection_run import ApiCollectionRunRepository
+from testing_agent.schemas.api_run import RunApiCollectionRequest
 from testing_agent.schemas.stored_file import FileUploadRequest
+from testing_agent.schemas.test_data import TestDataPublication as Publication
+from testing_agent.services.api_case import ApiCaseService
+from testing_agent.services.api_collection_run import ApiCollectionRunService
 from testing_agent.services.database_snapshot import connect, identifier
 from testing_agent.services.storage_backup import create_backup, restore_backup, verify_bundle
 from testing_agent.services.stored_file import StoredFileService
+from testing_agent.services.test_data import TestDataService as DataLibrary
 
 pytestmark = pytest.mark.skipif(
     os.getenv("CONTROL_PLANE_STORAGE_LIVE") != "1", reason="Requires explicit local storage opt-in"
@@ -156,6 +170,95 @@ async def downloaded(files, user, file_id):
     assert hashlib.sha256(response.content).hexdigest() == ticket["sha256"]
     assert len(response.content) == ticket["size"]
     return response.content
+
+
+async def test_live_overlapping_legacy_collection_reuses_first_delivered_snapshot(live):
+    settings, sessions = live
+    original = b"private-file-before-rebind"
+    payload = select(ApiCollectionRun.private_payload)
+    async with sessions() as session:
+        assert await session.scalar(text("SELECT @@transaction_isolation")) == "REPEATABLE-READ"
+        session.add_all(
+            [
+                ApiCollection(collection_id="c", project_id="p", name="c"),
+                ApiEnvironment(environment_id="env", project_id="p", kind="api", name="env"),
+            ]
+        )
+        await session.commit()
+        files = StoredFileService(session, settings[0].s3)
+        old = await upload(files, original, "api_case_file")
+        new = await upload(files, b"replacement", "test_data")
+        for file_id in (old, new):
+            await files.complete("owner", file_id)
+        await DataLibrary(files).publish("owner", "p", Publication(file_id=new))
+        cases = ApiCaseService(ApiCaseRepository(session), files=files)
+        case_id = (await cases.create("owner", "c", case_body(files=[file_ref("file", old)])))[
+            "caseId"
+        ]
+        collections = ApiCollectionRunService(ApiCollectionRunRepository(session))
+        run_id = (
+            await collections.run("owner", "c", RunApiCollectionRequest(environment_id="env"))
+        )["collectionRunId"]
+        scope = ApiCollectionRun.collection_run_id == run_id
+        payload = payload.where(scope)
+        run = await session.scalar(select(ApiCollectionRun).where(scope))
+        item = await session.scalar(
+            select(ApiCollectionRunItem).where(ApiCollectionRunItem.collection_run_id == run_id)
+        )
+        run.private_payload = item.files_snapshot = None
+        task = await collection_task(files, run_id)
+        await start_task(files, task)
+        endpoint = f"/internal/api-worker/tasks/{task.task_id}"
+
+    discovered, resume = asyncio.Event(), asyncio.Event()
+
+    class PausedDiscovery(AsyncSession):
+        async def scalars(self, statement, *args, **kwargs):
+            rows = await super().scalars(statement, *args, **kwargs)
+            if "SELECT api_collection_run_items.case_id" in str(statement):
+                discovered.set()
+                await asyncio.wait_for(resume.wait(), 10)
+            return rows
+
+    paused_sessions = async_sessionmaker(
+        sessions.kw["bind"], class_=PausedDiscovery, expire_on_commit=False
+    )
+    app = create_app(settings[0])
+    app.dependency_overrides[get_settings] = lambda: settings[0]
+
+    async def request_session(request: Request):
+        factory = paused_sessions if request.headers.get("X-Replay-Probe") else sessions
+        async with factory() as session:
+            yield session
+
+    app.dependency_overrides[get_session] = request_session
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://local.test",
+        headers={"X-Worker-Token": settings[0].worker_key},
+    ) as client:
+        async with asyncio.TaskGroup() as group:
+            overlapping = group.create_task(
+                client.get(f"{endpoint}/snapshot", headers={"X-Replay-Probe": "pause"})
+            )
+            await asyncio.wait_for(discovered.wait(), 10)
+            first = await client.get(f"{endpoint}/snapshot")
+            assert first.status_code == 200
+            async with sessions() as session:
+                frozen = await session.scalar(payload)
+                cases = ApiCaseService(
+                    ApiCaseRepository(session), files=StoredFileService(session, settings[0].s3)
+                )
+                await cases.update("owner", case_id, {"files": [file_ref("file", new)]})
+            resume.set()
+        second = overlapping.result()
+        assert second.status_code == 200 and second.json()["data"] == first.json()["data"]
+        params = {"workerId": "worker-1"}
+        response = await client.get(f"{endpoint}/files/{old}", params=params)
+        assert response.status_code == 200 and response.content == original
+        assert (await client.get(f"{endpoint}/files/{new}", params=params)).status_code == 404
+    async with sessions() as session:
+        assert frozen and await session.scalar(payload) == frozen
 
 
 async def create_evidence_bug(session):

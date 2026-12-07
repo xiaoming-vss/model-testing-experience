@@ -239,16 +239,20 @@ async def build_snapshot(
     cases: dict[str, ApiCase] | None = None,
 ) -> dict[str, Any]:
     if context.collection_run_id:
+        # Discovery can establish a stale view before the case and task locks are held.
         run = await session.scalar(
-            select(ApiCollectionRun).where(
-                ApiCollectionRun.collection_run_id == context.collection_run_id
-            )
+            select(ApiCollectionRun)
+            .where(ApiCollectionRun.collection_run_id == context.collection_run_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
         items = (
             await session.scalars(
                 select(ApiCollectionRunItem)
                 .where(ApiCollectionRunItem.collection_run_id == context.collection_run_id)
                 .order_by(ApiCollectionRunItem.order_no)
+                .with_for_update()
+                .execution_options(populate_existing=True)
             )
         ).all()
         environment = (
