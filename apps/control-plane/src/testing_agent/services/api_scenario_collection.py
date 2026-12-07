@@ -16,6 +16,7 @@ from testing_agent.models.api_collection import ApiCollection
 from testing_agent.models.generation_candidates import AiGenerationCandidate
 from testing_agent.repositories.api_collection import ApiCollectionRepository
 from testing_agent.repositories.api_interface_config import configuration_adoption
+from testing_agent.repositories.generation_candidate_storage import lock_stage_content
 from testing_agent.schemas.api_dependency_graph import (
     GraphValidation,
     ScenarioCollectionImport,
@@ -41,6 +42,18 @@ async def adopted_configuration(
 ) -> AiGenerationCandidate:
     await config.project_id()
     scoped = await config.scope()
+    if source.require_current:
+        slot = (
+            await lock_stage_content(config.session, chain_id=scoped[0], stage_id=scoped[1])
+            if scoped
+            else None
+        )
+        if (
+            slot is None
+            or slot.source_candidate_id != source.candidate_id
+            or slot.content_token != source.content_token
+        ):
+            raise match_error("concurrent_change", conflict=True)
     if scoped is None:
         raise ErrNotFound()
     adopted = await configuration_adoption(

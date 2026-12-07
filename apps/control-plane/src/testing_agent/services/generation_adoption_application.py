@@ -4,6 +4,7 @@ from dataclasses import replace
 from uuid import uuid5
 
 from testing_agent.core.errors import AppError, ErrBadRequest, dynamic_error
+from testing_agent.db.savepoint import ensure_outer_transaction
 from testing_agent.domain.generation_chain import API_INTERFACE_CONFIG, stage_names, upstream_stages
 from testing_agent.domain.generation_root_fingerprints import IncompleteRootInput
 from testing_agent.domain.generation_source_closure import SourceClosureError
@@ -169,6 +170,9 @@ class CandidateAdoptionApplication:
             # Never hold business locks while reading the object store. After
             # preparation, reauthorize and recheck all parents and document IDs.
             prepared = await self._prepare_document(requirement_id, kind)
+            if stage == API_INTERFACE_CONFIG:
+                # SQLite scenario imports reserve the writer before checking this slot.
+                await self.session.run_sync(ensure_outer_transaction, write=True)
             await self.scope.lock_parents(requirement_id, actor_id, parent)
             # A concurrent retry may have committed while the document was read.
             replay = await replay_candidate_adoption(

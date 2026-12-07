@@ -34,6 +34,7 @@ from testing_agent.domain.historical_test_case_artifacts import (
 from testing_agent.models.ai_generate_task import AiGenerateTask
 from testing_agent.models.ai_generation_attempt import AiGenerationAttempt
 from testing_agent.models.ai_generation_stage import AiGenerationStage
+from testing_agent.models.api_collection import ApiCollection
 from testing_agent.models.api_interface import ApiInterface
 from testing_agent.models.function_test_case import FunctionTestCase
 from testing_agent.models.function_test_suite import FunctionTestSuite
@@ -48,7 +49,12 @@ from testing_agent.models.software_repository import SoftwareRepository
 from testing_agent.models.stored_file import StoredFile
 from testing_agent.models.ui_test_suite import UiTestSuite
 from testing_agent.models.worker_task import WorkerTask
-from testing_agent.services import api_interface_config, api_interface_match_gate
+from testing_agent.services import (
+    api_interface_config,
+    api_interface_match_gate,
+    api_scenario_collection,
+)
+from testing_agent.services.generation_application_scope import GenerationApplicationScope
 from testing_agent.services.generation_dispatch_application import CandidateDispatchApplication
 from testing_agent.services.repo_gitlab_access import RepoGitlabAccess
 from testing_agent.services.repository_profile import RepositoryProfileService
@@ -5549,6 +5555,181 @@ def test_unified_unrelated_http_step_preserves_match_state_gap(dfmr_candidate):
         )["reason"]
         == "scenario_incomplete"
     )
+
+
+@pytest.mark.parametrize(
+    "api", ["sqlite", pytest.param("mysql", marks=pytest.mark.mysql)], indirect=True
+)
+def test_unified_scenario_current_guard_and_exact_adoption_history(dfmr_candidate, monkeypatch):
+    ready, _ = dfmr_candidate
+    _, member = account(ready.api, "scenario-review-member")
+    config_data(
+        ready.api.post(
+            f"/v1/projects/{ready.pid}/members",
+            headers=ready.headers,
+            json={"name": "scenario-review-member", "role": "member"},
+        ),
+        200,
+    )
+    viewer = add_viewer(ready)
+    graph = {
+        "schemaVersion": "api_dependency_graph/1.0",
+        "scenarios": [
+            scenario_payload(
+                "detail", ["create", "detail"], [("create", "detail", "/metadata/id", "/path/id")]
+            )
+        ],
+    }
+
+    def create():
+        return config_data(
+            config_command(
+                ready,
+                "post",
+                "/candidates",
+                requestId=str(uuid4()),
+                graph=graph,
+                interfaceIds=["create", "detail"],
+            ),
+            201,
+        )["candidate"]
+
+    def adopt(candidate, headers):
+        receipt = config_data(
+            config_command(
+                ready, "post", "/adoption", headers=headers, **config_review_body(ready, candidate)
+            ),
+            200,
+        )
+        return {
+            "candidateId": receipt["candidateId"],
+            "contentToken": receipt["contentToken"],
+            "scenarioId": "detail",
+        }
+
+    def preview(source, *, headers=None):
+        return config_command(
+            ready, "post", "/scenario-collection/preview", headers=headers, **source
+        )
+
+    def import_scene(body, *, headers=None):
+        return config_command(ready, "post", "/scenario-collection/import", headers=headers, **body)
+
+    def command(source, name):
+        return {**source, "requestId": str(uuid4()), "name": name}
+
+    def check_stale(source, attempted_name):
+        assert config_data(preview(source), 409)["reason"] == "concurrent_change"
+        assert (
+            config_data(import_scene(command(source, attempted_name)), 409)["reason"]
+            == "concurrent_change"
+        )
+
+    first, second = create(), create()
+    history = adopt(first, ready.headers)
+    current_a = {**history, "requireCurrent": True}
+    assert (
+        config_data(preview(current_a, headers=viewer), 200)["contentToken"]
+        == history["contentToken"]
+    )
+    first_request = command(current_a, "Current A")
+    initial = config_data(import_scene(first_request), 200)
+    assert not initial["replayed"]
+
+    # The owner still holds A while a second authenticated client changes the current adoption.
+    source_b = adopt(second, member)
+    check_stale(current_a, "Stale after B")
+    check_stale({**current_a, "contentToken": source_b["contentToken"]}, "Wrong candidate for B")
+    replay = config_data(import_scene(first_request), 200)
+    assert replay == {**initial, "replayed": True}
+    assert (
+        config_data(import_scene({**first_request, "requireCurrent": False}), 409)["reason"]
+        == "request_reused"
+    )
+    assert import_scene(command(current_a, "Viewer denied"), headers=viewer).status_code == 403
+
+    assert (
+        config_data(preview(history, headers=viewer), 200)["contentToken"]
+        == history["contentToken"]
+    )
+    historical_request = command(history, "Historical A")
+    imported_history = config_data(import_scene(historical_request), 200)
+    assert config_data(import_scene({**historical_request, "requireCurrent": False}), 200) == {
+        **imported_history,
+        "replayed": True,
+    }
+    assert (
+        import_scene(command(history, "Historical viewer denied"), headers=viewer).status_code
+        == 403
+    )
+
+    checked = Event()
+    adopting = Event()
+    release_import = Event()
+    original_source_read = api_scenario_collection.adopted_configuration
+    original_lock = GenerationApplicationScope.lock_parents
+
+    async def pause_after_check(config, source):
+        result = await original_source_read(config, source)
+        checked.set()
+        assert await asyncio.to_thread(release_import.wait, 15)
+        return result
+
+    async def observe_adoption_lock(scope, requirement_id, actor_id, parent):
+        if scope.action == "review":
+            adopting.set()
+        await original_lock(scope, requirement_id, actor_id, parent)
+
+    adoption_body = config_review_body(ready, second)
+    inflight = command({**source_b, "requireCurrent": True}, "B in flight")
+    with monkeypatch.context() as patch, ThreadPoolExecutor(max_workers=2) as executor:
+        patch.setattr(api_scenario_collection, "adopted_configuration", pause_after_check)
+        patch.setattr(GenerationApplicationScope, "lock_parents", observe_adoption_lock)
+        creation = executor.submit(import_scene, inflight)
+        try:
+            assert checked.wait(timeout=10)
+            adoption = executor.submit(
+                config_command, ready, "post", "/adoption", headers=member, **adoption_body
+            )
+            assert adopting.wait(timeout=10)
+            try:
+                early = adoption.result(timeout=0.2)
+            except TimeoutError:
+                pass
+            else:
+                pytest.fail(f"Adoption finished during the held import: {early.status_code}")
+        finally:
+            release_import.set()
+        assert config_data(creation.result(timeout=15), 200)["importedCaseCount"] == 2
+        receipt = config_data(adoption.result(timeout=15), 200)
+    newer_b = {**source_b, "contentToken": receipt["contentToken"]}
+    assert receipt["candidateId"] == source_b["candidateId"]
+    assert newer_b["candidateId"] == source_b["candidateId"]
+    assert newer_b["contentToken"] != source_b["contentToken"]
+    check_stale({**source_b, "requireCurrent": True}, "Stale after readoption")
+    config_data(preview(source_b), 200)
+    guarded_newer_b = {**newer_b, "requireCurrent": True}
+    assert config_data(preview(guarded_newer_b), 200)["contentToken"] == newer_b["contentToken"]
+    assert (
+        config_data(import_scene(command(guarded_newer_b, "Current B")), 200)["importedCaseCount"]
+        == 2
+    )
+
+    async def collection_names(session):
+        return (
+            await session.scalars(
+                sa.select(ApiCollection.name)
+                .where(ApiCollection.requirement_id == ready.rid)
+                .order_by(ApiCollection.name)
+            )
+        ).all()
+
+    assert run_in_app(ready, collection_names) == [
+        "B in flight",
+        "Current A",
+        "Current B",
+        "Historical A",
+    ]
 
 
 @pytest.mark.parametrize(

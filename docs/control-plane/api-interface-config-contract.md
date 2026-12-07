@@ -77,10 +77,12 @@
 
 | 路由（相对基址） | 权限和请求 | 成功响应 data |
 | --- | --- | --- |
-| POST /scenario-collection/preview | 项目 `read`，`candidateId,contentToken,scenarioId` | 请求原身份、`title,inputs,items`。逐步提供 `stepId,interfaceId,step,name,request,bindings,extractRules,assertRules` |
-| POST /scenario-collection/import | 项目 `write`，同预览身份，加 `requestId,name` | `collectionId,importedCaseCount,replayed` |
+| POST /scenario-collection/preview | 项目 `read`，`candidateId,contentToken,scenarioId` 和可选 `requireCurrent` | 请求原身份、`title,inputs,items`。逐步提供 `stepId,interfaceId,step,name,request,bindings,extractRules,assertRules` |
+| POST /scenario-collection/import | 项目 `write`，同预览请求字段，加 `requestId,name` | `collectionId,importedCaseCount,replayed` |
 
 使用采用回执的 `contentToken`，可精确指向同需求中的历史采用。未就绪场景返回 `scenario_incomplete`，其他场景与普通三阶段生成仍可继续。导入创建独立集合，使用同一事务冻结顺序与规则、创建用例并记录请求 UUID。运行沿用 `POST /v1/api-collections/{collectionId}/run` 和 `environmentId`。缺少输入返回 `scenario_inputs_missing_or_invalid`，提示对应步骤、字段和变量名。场景集合按原计划整体运行。单步调试和普通 YAML 导入需使用普通集合。
+
+从当前采用打开的预览和导入传 `requireCurrent: true`。服务端锁定当前槽，同时核对 `candidateId` 和采用回执的 `contentToken`。身份不一致返回 HTTP `409`，`data.reason` 为 `concurrent_change`。新导入在生成、写入集合和记录回执的同一个事务内核对当前槽。已提交的相同请求在检查当前槽前返回原回执，即使当前采用后来变化。省略或传 `false` 都按明确指定的历史采用身份访问，并使用相同的请求签名。
 
 在有读取权限的候选详情中，`adoptedSource:{"candidateId":"frozen-candidate-a","contentToken":"adoption-token-a"}` 直接用作历史场景预览或导入的来源。按同一冻结尝试的有效采用回执 `createdAt` 降序选择，同一时间以回执 ID 降序确定。草稿、从未采用及仅有旧无令牌回执的候选省略此字段。候选编辑继续使用独立的 `candidateToken`。
 

@@ -117,6 +117,8 @@ class ScenarioCollectionSource(CandidateContract):
     candidate_id: Identifier
     content_token: Identifier
     scenario_id: Id
+    # Omission and false keep the pre-guard import receipt signature.
+    require_current: StrictBool = Field(default=False, exclude_if=lambda value: not value)
 
 
 class ScenarioCollectionImport(ScenarioCollectionSource, MatchCommand):
