@@ -5,8 +5,8 @@ import { createPortal } from 'react-dom'
 import { ApiError } from '@/shared/api/request'
 import { INTERFACE_CONFIG_LABEL, type InterfaceConfigCandidate, type InterfaceConfigCurrent, type InterfaceConfigItem } from '../api/interfaceConfig.api'
 import type { DependencyGraph } from '../api/apiDependency.contract'
-import { configErrorLabel } from '../hooks/useInterfaceConfig'
-import { useConfigWorkspace, type InterfaceConfigWorkspaceProps } from '../hooks/useConfigWorkspace'
+import { configErrorLabel, useConfigCandidate } from '../hooks/useInterfaceConfig'
+import { configSaveSource, useConfigWorkspace, type ConfigSaveSource, type InterfaceConfigWorkspaceProps } from '../hooks/useConfigWorkspace'
 import { useInterfaceSelectionGuard } from '../hooks/useInterfaceSelectionGuard'
 import { fieldDraftWarning, useDependencyFieldDraft } from '../hooks/useDependencyFieldDraft'
 import { ApiInterfaceSelector } from './ApiInterfaceSelector'
@@ -40,31 +40,53 @@ function usePickerFocus(picking: boolean) {
   return { pickerTrigger, rememberPickerFocus: () => { restorePickerFocus.current = true } }
 }
 
-export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
-  const { projectId, requirementId, open, onClose, inspectorContainer, inspectorActionContainer } = props
-  const { state, slot, isCurrentView, seed, list, shownId, selected, can, canChange, canGenerate, canReview, canAdopt,
-    editable, busy, continuation, recovery, picking, setPicking, additions, setAdditions, localError, setLocalError, base, readError,
-    openExtraction, cancelPicking, selectVersion, withConnection, generate, save, adopt, retryExtraction, replay } = useConfigWorkspace(props)
-  const { current, candidate, candidates, candidateId, latest, exact, attempt, result, pending, error, running } = state
-  const [draft, setDraft] = useState<{ version: string; graph: DependencyGraph }>()
+type GraphView = Pick<ReturnType<typeof useConfigWorkspace>,
+  'slot' | 'isCurrentView' | 'list' | 'shownId' | 'selected' | 'canChange'>
+
+function useDependencyGraphView(requirementId: string, open: boolean, { slot, isCurrentView, list, shownId, selected, canChange }: GraphView) {
+  const [draft, setDraft] = useState<{ version: string; graph: DependencyGraph; source?: ConfigSaveSource }>()
   const [view, setView] = useState<{ version: string; graph: boolean }>()
-  const fields = useDependencyFieldDraft()
-  const editing = Boolean(draft) || fields.dirty
-  const version = JSON.stringify([requirementId, shownId, isCurrentView ? slot?.currentToken : selected?.candidateToken])
-  const stale = Boolean(draft && draft.version !== version)
+  const adopted = adoptionSource(isCurrentView, shownId, slot, selected)
+  const viewVersion = JSON.stringify([requirementId, shownId, adopted?.contentToken, isCurrentView, isCurrentView ? null : selected?.candidateToken])
   const hasGraph = Boolean(list?.graph)
   const graphEnabled = slot?.capabilities?.dependencyGraphEnabled === true
   const graph = draft?.graph ?? list?.graph ?? emptyGraph
-  const graphShown = Boolean(draft || (view?.version === version ? view.graph && (hasGraph || graphEnabled) : hasGraph))
+  const graphShown = Boolean(draft || (view?.version === viewVersion ? view.graph && (hasGraph || graphEnabled) : hasGraph))
+  const currentDetail = useConfigCandidate(requirementId, isCurrentView ? shownId ?? undefined : undefined, open && graphShown && canChange && graphEnabled)
+  const sourceDetail = isCurrentView ? currentDetail.data : selected
+  const source = sourceDetail?.candidateId === shownId ? configSaveSource(sourceDetail) : undefined
+  const version = JSON.stringify([viewVersion, source?.expectedCandidateToken, source?.expectedAttemptId])
+  const stale = Boolean(draft && draft.version !== version)
+  const fields = useDependencyFieldDraft({ version, graph, items: list?.items ?? [], validation: list?.validation })
+  const showDependencyGraph = graphShown || fields.conflict
+  const canEditGraph = canChange && graphEnabled && (!shownId || Boolean(source) && !currentDetail.isError)
+  function changeGraph(nextGraph: DependencyGraph) {
+    if (fields.conflict || stale || !canEditGraph) return
+    setDraft(previous => ({ version, source: previous?.source ?? source, graph: nextGraph }))
+  }
+  return { draft, setDraft, fields, hasGraph, graphEnabled, showDependencyGraph, currentDetail, canEditGraph, stale, adopted,
+    toggleGraph: () => setView({ version: viewVersion, graph: !showDependencyGraph }), changeGraph }
+}
+
+export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
+  const { projectId, requirementId, open, onClose, inspectorContainer, inspectorActionContainer } = props
+  const workspace = useConfigWorkspace(props)
+  const { state, slot, isCurrentView, seed, list, shownId, selected, can, canChange, canGenerate, canReview, canAdopt,
+    editable, busy, continuation, recovery, picking, setPicking, additions, setAdditions, localError, setLocalError, base, readError,
+    openExtraction, cancelPicking, selectVersion, withConnection, generate, save, adopt, retryExtraction, replay } = workspace
+  const { current, candidate, candidates, candidateId, latest, exact, attempt, result, pending, error, running } = state
+  const { draft, setDraft, fields, hasGraph, graphEnabled, showDependencyGraph, currentDetail, canEditGraph, stale, adopted,
+    toggleGraph, changeGraph } = useDependencyGraphView(requirementId, open, workspace)
+  const editing = Boolean(draft) || fields.dirty || fields.conflict
   const validation = error && (error.command.kind === 'edit' || error.command.kind === 'derive' || error.command.kind === 'create') &&
     error.command.body.graph === draft?.graph ? error.validation : undefined
   const { pickerTrigger, rememberPickerFocus } = usePickerFocus(picking)
   useInterfaceSelectionGuard(open && (editing || picking && additions.length > 0),
     draft ? '接口配置有未保存的修改，确定放弃并离开吗？' : fields.dirty ? fieldDraftWarning : undefined)
   async function saveGraph() {
-    if (!draft || fields.dirty || stale || busy || running || !canChange || !graphEnabled) return
+    if (!draft || fields.dirty || fields.conflict || stale || busy || running || !canEditGraph) return
     const addInterfaceIds = [...new Set(draft.graph.scenarios.flatMap(item => item.steps.map(step => step.interfaceId)))]
-    if (await save({ graph: draft.graph, addInterfaceIds })) setDraft(undefined)
+    if (await save({ graph: draft.graph, addInterfaceIds }, draft.source)) setDraft(undefined)
   }
   function close() {
     if (draft ? !window.confirm('接口配置有未保存的修改，确定放弃并离开吗？') : !fields.leave()) return
@@ -102,7 +124,7 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
           <Button type={isCurrentView ? 'primary' : 'default'} loading={running}
             disabled={busy || editing || Boolean(readError) || (!isCurrentView && !base)} onClick={() => generate()}>开始生成</Button>
         </div> : null}
-        {canChange && !readError && !graphShown ? <Button ref={pickerTrigger} disabled={busy} onClick={() => {
+        {canChange && !readError && !showDependencyGraph ? <Button ref={pickerTrigger} disabled={busy} onClick={() => {
           rememberPickerFocus(); setLocalError(undefined); setPicking(true)
         }}>从接口库添加</Button> : null}
         {selected && !isCurrentView && canReview && selected.disposition === 'available' ? <>
@@ -129,26 +151,31 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
           description={continuation.errorMessage} /> : null}
         {isCurrentView && recovery.isError && !continuation && !(recovery.error instanceof ApiError && recovery.error.status === 404) ?
           <Alert showIcon type="warning" title="配置提取记录读取失败" action={<Button onClick={() => void recovery.refetch()}>重试读取</Button>} /> : null}
-        {readError ? <Alert type="error" showIcon title={configErrorLabel(readError)}
-          action={<Button onClick={() => void (current.error ? current.refetch() : candidate.refetch())}>重试读取</Button>} />
-          : current.isPending || (!isCurrentView && candidate.isPending) ? <Spin />
+        {readError && <Alert type="error" showIcon title={configErrorLabel(readError)}
+          action={<Button onClick={() => void (current.error ? current.refetch() : candidate.refetch())}>重试读取</Button>} />}
+        {readError && !fields.active ? null : !fields.active && (current.isPending || (!isCurrentView && candidate.isPending)) ? <Spin />
             : picking ? <section aria-label="从接口库添加" className="space-y-2">
               <h3 className="text-sm font-semibold">从接口库添加</h3>
               <ApiInterfaceSelector autoFocus projectId={projectId} requirementId={requirementId} disabled={busy}
                 excludedInterfaceIds={list?.interfaceIds} value={additions} onChange={setAdditions} />
             </section> : <>
-              {(hasGraph || graphEnabled && canChange || draft) &&
-                <Button size="small" disabled={Boolean(draft) || busy} onClick={() => {
-                  if (fields.leave()) setView({ version, graph: !graphShown })
+              {(hasGraph || graphEnabled && canChange || draft || fields.conflict) &&
+                <Button size="small" disabled={Boolean(draft) || busy || fields.conflict} onClick={() => {
+                  if (fields.leave()) toggleGraph()
                 }}>
-                  {graphShown ? '查看接口清单' : hasGraph ? '查看依赖图' : '配置场景依赖'}
+                  {showDependencyGraph ? '查看接口清单' : hasGraph ? '查看依赖图' : '配置场景依赖'}
                 </Button>}
-              {graphShown ? <ApiDependencyWorkspace projectId={projectId} requirementId={requirementId} items={list?.items ?? []}
-                graph={graph} validation={list?.validation} unsavedValidation={validation}
-                adopted={adoptionSource(isCurrentView, shownId, slot, selected)} fieldDirty={fields.dirty} trackFieldDraft={fields.track} leaveFields={fields.leave}
-                canImport={can('write')} editable={canChange && graphEnabled} dirty={Boolean(draft)} stale={stale} busy={busy || running}
-                onChange={nextGraph => setDraft(previous => ({ version: previous?.version ?? version, graph: nextGraph }))}
-                onSave={() => void saveGraph()} onDiscard={() => setDraft(undefined)} />
+              {showDependencyGraph ? <>
+                {currentDetail.isError && !fields.conflict && canChange && graphEnabled && <Alert type="warning" showIcon
+                  title="读取依赖图编辑版本失败" action={<Button onClick={() => void currentDetail.refetch()}>重试读取</Button>} />}
+                <ApiDependencyWorkspace projectId={projectId} requirementId={requirementId} items={fields.scope.items}
+                  graph={fields.scope.graph} validation={fields.scope.validation} unsavedValidation={validation}
+                  adopted={adopted} fieldDirty={fields.dirty} editor={fields.editor} leaveFields={fields.leave} onDiscardFields={fields.discard}
+                  canImport={can('write')} editable={canChange && graphEnabled} dirty={Boolean(draft)} stale={stale}
+                  busy={busy || running} blocked={Boolean(readError) || !canEditGraph}
+                  onChange={changeGraph}
+                  onSave={() => void saveGraph()} onDiscard={() => setDraft(undefined)} />
+              </>
                 : <InterfaceConfigList items={list?.items ?? []} edit={canChange && Boolean(editable)} busy={busy}
                   onRemove={id => void save({ removeInterfaceIds: [id] })} />}
             </>}

@@ -4,7 +4,7 @@ import { randomId } from '@/shared/utils/crypto'
 import type { ApiInterfaceListItem } from '@/features/interface-library/types'
 import type { DependencyGap, DependencyGraph, DependencyScenario, DependencyValidation, ScenarioCollectionSource } from '../api/apiDependency.contract'
 import type { InterfaceConfigItem } from '../api/interfaceConfig.api'
-import type { TrackFieldDraft } from '../hooks/useDependencyFieldDraft'
+import type { DependencyFieldEditor } from '../hooks/useDependencyFieldDraft'
 import { changeConnection, groupedRelations, relationKey, removeDependencyStep } from '../utils/dependencyGraph'
 import { ApiDependencyCanvas, type ConnectionPick, type GraphSelection } from './ApiDependencyCanvas'
 import { ApiDependencyEdgeInspector, ApiDependencyStepInspector } from './ApiDependencyInspector'
@@ -25,9 +25,11 @@ type Props = {
   dirty: boolean
   stale: boolean
   busy: boolean
+  blocked: boolean
   fieldDirty: boolean
-  trackFieldDraft: TrackFieldDraft
+  editor: DependencyFieldEditor
   leaveFields: () => boolean
+  onDiscardFields: () => void
   onChange: (graph: DependencyGraph) => void
   onSave: () => void
   onDiscard: () => void
@@ -107,8 +109,8 @@ function useGraphSelection(scenarioId: string | undefined, leaveFields: () => bo
 }
 
 export function ApiDependencyWorkspace({
-  requirementId, projectId, items, graph, validation, unsavedValidation, adopted, canImport, editable, dirty, stale, busy,
-  fieldDirty, trackFieldDraft, leaveFields, onChange, onSave, onDiscard,
+  requirementId, projectId, items, graph, validation, unsavedValidation, adopted, canImport, editable, dirty, stale, busy, blocked,
+  fieldDirty, editor, leaveFields, onDiscardFields, onChange, onSave, onDiscard,
 }: Props) {
   const [activeId, setActiveId] = useState<string>()
   const [pick, setPick] = useState<ConnectionPick | null>(null)
@@ -118,13 +120,13 @@ export function ApiDependencyWorkspace({
   const [added, setAdded] = useState<Record<string, ApiInterfaceListItem>>({})
   const scene = graph.scenarios.find(item => item.scenarioId === activeId) ?? graph.scenarios[0]
   const scenarioId = scene?.scenarioId
-  const { selection, select } = useGraphSelection(scenarioId, leaveFields)
+  const { selection, select } = useGraphSelection(scenarioId, () => !editor.conflict && leaveFields())
   const members = selection?.type === 'edge' && scene ? groupedRelations(scene.dependencies).get(selection.id) : undefined
   const chosenStep = selection?.type === 'step' ? scene?.steps.find(step => step.stepId === selection.id) : undefined
   const status = (unsavedValidation ?? validation)?.scenarios.find(item => item.scenarioId === scenarioId)
   const gaps = status?.gaps ?? []
-  const ready = !dirty && !fieldDirty && status?.status === 'ready'
-  const canEdit = editable && !busy && !stale
+  const ready = !dirty && !fieldDirty && !editor.conflict && status?.status === 'ready'
+  const canEdit = editable && !busy && !blocked && !stale && !editor.conflict
   const identity = adopted && ready && scenarioId ? { ...adopted, scenarioId } : undefined
   const byInterfaceId = useMemo(() => new Map(items.map(item => [item.interfaceId, item])), [items])
   const label = (id: string) => interfaceLabel(byInterfaceId.get(id) ?? added[id], id)
@@ -191,11 +193,11 @@ export function ApiDependencyWorkspace({
     <div className={matchToolbarClass}>
       <h2 className={`${matchHeadingClass} text-sm`}>接口依赖图</h2>
       <div className={`${matchActionsClass} items-center`}>
-        {graph.scenarios.length > 0 && <Select aria-label="业务场景" value={scenarioId}
+        {graph.scenarios.length > 0 && <Select aria-label="业务场景" value={scenarioId} disabled={editor.conflict}
           className="w-52 max-w-full" options={graph.scenarios.map(item => ({ value: item.scenarioId, label: item.title }))}
           onChange={id => { if (leaveFields()) { setActiveId(id); setPick(null); setFeedback('') } }} />}
         {canEdit && <Button size="small" onClick={() => { if (leaveFields()) setOverlay({ kind: 'scenario' }) }}>添加场景</Button>}
-        {dirty && <Button size="small" disabled={busy} onClick={() => {
+        {dirty && <Button size="small" disabled={busy || editor.conflict} onClick={() => {
           if (leaveFields()) { setPick(null); setFeedback(''); onDiscard() }
         }}>放弃草稿</Button>}
         {editable && <Button size="small" type="primary" disabled={!dirty || !canEdit || fieldDirty} loading={busy} onClick={onSave}>保存草稿</Button>}
@@ -232,15 +234,20 @@ export function ApiDependencyWorkspace({
           </div>
         </section>
         <aside className="min-w-0 rounded-xl border border-(--srf-card-border) p-3 [overflow-wrap:anywhere]" aria-label="关系配置">
+          {editor.conflict && <Alert type="warning" showIcon className="mb-3" title="依赖图版本或所选关系已更新"
+            description={<div className="space-y-2">
+              <p>原版本的字段文本已保留。{stale ? '已应用的图草稿可单独放弃。' : '放弃字段修改后可查看最新版本。'}</p>
+              <Button size="small" onClick={onDiscardFields}>放弃字段修改</Button>
+            </div>} />}
           {members ? <ApiDependencyEdgeInspector key={`${scenarioId}:${selection!.id}`} scenario={scene} members={members} gaps={gaps} label={label}
-            trackFieldDraft={trackFieldDraft} leaveFields={leaveFields}
+            editor={editor} leaveFields={leaveFields}
             editable={canEdit} onChange={update} onReconnect={end => {
               if (!leaveFields()) return
               setFeedback('')
               setPick({ end, edgeId: selection!.id, fixedId: end === 'source' ? members[0].toStepId : members[0].fromStepId })
             }} />
             : chosenStep ? <ApiDependencyStepInspector key={`${scenarioId}:${chosenStep.stepId}`} scenario={scene} stepId={chosenStep.stepId}
-              trackFieldDraft={trackFieldDraft} leaveFields={leaveFields}
+              editor={editor} leaveFields={leaveFields}
               label={label} editable={canEdit} onChange={update} onDelete={() => remove({ type: 'step', id: chosenStep.stepId })} />
               : <p className="text-xs text-(--srf-text-secondary)">选择步骤或连线查看配置。</p>}
         </aside>

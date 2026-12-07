@@ -34,6 +34,7 @@ function makeCandidate(items = [row]): InterfaceConfigCandidate {
 
 let slot: InterfaceConfigCurrent
 let candidate: InterfaceConfigCandidate | null
+let adoptedCandidates: Map<string, InterfaceConfigCandidate>
 let attempt: object | null
 let continuation: ConfigContinuation | null
 let latestAttempt: object | null | undefined
@@ -51,6 +52,7 @@ const ok = (data: unknown, status = 200) => new Response(JSON.stringify({ code: 
 beforeEach(() => {
   slot = { stage: 'interface_config', currentToken: 'slot-token', candidateId: null, content: null, format: null, invalidatedAt: null,
     invalidatedReason: null, active: false, capabilities: { unifiedEnabled: true, matchEnabled: true } }
+  adoptedCandidates = new Map()
   candidate = null; attempt = null; continuation = null; latestAttempt = undefined; extractReply = undefined; failEdit = false; failTransport = false; legacyRunning = false; calls = []
   vi.stubGlobal('fetch', vi.fn(async (input: string, init: RequestInit = {}) => {
     const method = init.method ?? 'GET'
@@ -82,6 +84,14 @@ beforeEach(() => {
       return ok({ candidate, replayed: false })
     }
     if (path === '/candidates/version-2') return ok(candidate)
+    const adoptedId = path.split('/')[2]
+    const adoptedCandidate = adoptedCandidates.get(adoptedId)
+    if (adoptedCandidate && method === 'GET') return ok(adoptedCandidate)
+    if (adoptedCandidate && path.endsWith('/derive') && method === 'POST') {
+      candidate = makeCandidate()
+      candidate.interfaceConfig.graph = body.graph as DependencyGraph
+      return ok({ candidate, replayed: false })
+    }
     if (path === '/candidates/adopted-v1' && method === 'GET') return ok({
       ...makeCandidate(), candidateId: 'adopted-v1', editable: false, frozenAt: '2026-12-06T00:00:00Z',
     })
@@ -219,6 +229,67 @@ it('uses only the selected candidate’s confirmed historical adoption identity 
   expect(writes('/scenario-collection/preview')[0].body).toEqual({
     candidateId: 'version-2', contentToken: 'historical-token', scenarioId: 'historical',
   })
+  close()
+})
+
+function fixtureAdoption(id: string, pointer?: string, token = `edit-${id}`) {
+  const config = { ...makeCandidate(), candidateId: id, currentAttemptId: `attempt-${id}`, candidateToken: token, editable: false }
+  config.interfaceConfig.graph = { schemaVersion: 'api_dependency_graph/1.0', scenarios: [{
+    scenarioId: 'same-scene', title: '同一场景', targetStepId: 'detail', inputs: [],
+    steps: ['create', 'detail'].map(stepId => ({ stepId, interfaceId: 'a', source: 'manual', evidenceRefs: [] })),
+    dependencies: pointer ? [{ dependencyId: 'same-edge', fromStepId: 'create', toStepId: 'detail', kind: 'data', source: 'manual',
+      evidenceRefs: [], binding: { fromPointer: pointer, toPointer: '/path/id' } }] : [],
+  }] }
+  config.interfaceConfig.validation = { scenarios: [{ scenarioId: 'same-scene', status: 'incomplete', executionOrder: [], gaps: [
+    pointer ? { code: 'fixture', detail: '定位测试', dependencyId: 'same-edge' } : { code: 'missing_input', detail: '缺少输入', stepId: 'detail' },
+  ] }] }
+  adoptedCandidates.set(id, config)
+  slot = { ...slot, candidateId: id, currentToken: `adopted-${id}`, interfaceConfig: config.interfaceConfig }
+}
+
+it.each(['same-edge', 'missing-edge', 'same-id-new-token', 'same-id-missing-edge'])('preserves an open field form across a %s current refresh and writes only the reviewed version', async mode => {
+  slot.capabilities!.dependencyGraphEnabled = true
+  fixtureAdoption('first', '/metadata/id')
+  const { client, close } = mount()
+  fireEvent.click(await screen.findByRole('button', { name: '定位连线' }))
+  fireEvent.click(await screen.findByRole('button', { name: '编辑字段绑定' }))
+  const field = screen.getByLabelText('响应字段指针')
+  const id = mode.startsWith('same-id-') ? 'first' : 'second'
+  const pointer = mode.endsWith('missing-edge') ? undefined : '/metadata/status'
+  const token = mode === 'same-id-missing-edge' ? 'edit-first' : 'fresh-edit-token'
+  if (pointer === undefined) fireEvent.change(field, { target: { value: '/metadata/unsaved-before-refresh' } })
+  fixtureAdoption(id, pointer, token)
+  await act(() => client.invalidateQueries({ queryKey: ['interfaceConfig', 'req'] }))
+  await screen.findByText('依赖图版本或所选关系已更新')
+  expect(field).toHaveValue(pointer === undefined ? '/metadata/unsaved-before-refresh' : '/metadata/id')
+  fireEvent.change(field, { target: { value: '/metadata/local-text' } })
+  expect(field).toHaveValue('/metadata/local-text')
+  expect(screen.getByRole('button', { name: '应用关系' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: '保存草稿' })).toBeDisabled()
+  click('应用关系')
+  click('保存草稿')
+  expect(writes('/candidates/first/derive')).toHaveLength(0)
+  expect(writes('/candidates/second/derive')).toHaveLength(0)
+  click('放弃字段修改')
+  expect(field).not.toBeInTheDocument()
+  if (pointer) {
+    fireEvent.click(await screen.findByRole('button', { name: '编辑字段绑定' }))
+    expect(screen.getByLabelText('响应字段指针')).toHaveValue(pointer)
+    fireEvent.change(screen.getByLabelText('响应字段指针'), { target: { value: '/metadata/reviewed' } })
+    click('应用关系')
+  } else {
+    click('定位退货申请')
+    fireEvent.click(await screen.findByRole('button', { name: '添加场景输入' }))
+    fireEvent.change(screen.getByLabelText('输入变量名'), { target: { value: 'existing_id' } })
+    fireEvent.change(screen.getByLabelText('目标请求字段'), { target: { value: '/path/id' } })
+    click('应用输入')
+  }
+  await waitFor(() => expect(screen.getByRole('button', { name: '保存草稿' })).toBeEnabled())
+  click('保存草稿')
+  await waitFor(() => expect(writes(`/candidates/${id}/derive`)).toHaveLength(1))
+  const [write] = writes(`/candidates/${id}/derive`)
+  expect(write.body).toMatchObject({ expectedCandidateToken: token, expectedAttemptId: `attempt-${id}` })
+  expect(JSON.stringify(write.body.graph)).not.toContain('local-text')
   close()
 })
 

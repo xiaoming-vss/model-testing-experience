@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useProjectAccess } from '@/domain/projects/hooks/useProjectAccess'
-import { configExtractionTarget, configLegacySource, interfaceConfigApi, type ConfigChanges, type ConfigContinuation, type ConfigContinuationIdentity, type ConfigExtractionTarget, type ConfigRunBase } from '../api/interfaceConfig.api'
+import { configExtractionTarget, configLegacySource, interfaceConfigApi, type ConfigChanges, type ConfigContinuation, type ConfigContinuationIdentity, type ConfigExtractionTarget, type ConfigRunBase, type InterfaceConfigCandidate } from '../api/interfaceConfig.api'
 import type { CandidateAdoptResult } from '../api/generationCandidates.contract'
 import { configDetailKey, configErrorLabel, useConfigContinuation, useInterfaceConfig } from './useInterfaceConfig'
 
@@ -16,6 +16,14 @@ export type InterfaceConfigWorkspaceProps = {
   onRecordExtraction?: (identity: ConfigContinuationIdentity) => void
   inspectorContainer?: HTMLElement | null
   inspectorActionContainer?: HTMLElement | null
+}
+
+export type ConfigSaveSource = Extract<ConfigRunBase, { kind: 'candidate' }>
+
+export function configSaveSource(detail?: InterfaceConfigCandidate): ConfigSaveSource | undefined {
+  if (!detail?.currentAttemptId || !detail.candidateToken) return
+  return { kind: 'candidate', candidateId: detail.candidateId, expectedAttemptId: detail.currentAttemptId,
+    expectedCandidateToken: detail.candidateToken }
 }
 
 export function useConfigWorkspace({ actorId, projectId, requirementId, open, chooseConnection, onOpenExtraction, onRecordExtraction }: InterfaceConfigWorkspaceProps) {
@@ -96,8 +104,9 @@ export function useConfigWorkspace({ actorId, projectId, requirementId, open, ch
     })
   }
 
-  async function save({ addInterfaceIds, removeInterfaceIds, graph }: ConfigChanges) {
+  async function save({ addInterfaceIds, removeInterfaceIds, graph }: ConfigChanges, pinned?: ConfigSaveSource) {
     if (!canChange || busy) return
+    if (pinned && pinned.candidateId !== shownId) return
     const added = addInterfaceIds?.filter(id => !list?.interfaceIds.includes(id))
     const removed = removeInterfaceIds?.filter(id => list?.interfaceIds.includes(id))
     if (!added?.length && !removed?.length && !graph) return
@@ -109,17 +118,15 @@ export function useConfigWorkspace({ actorId, projectId, requirementId, open, ch
       return receipt
     }
     try {
-      const source = isCurrentView
+      const source = pinned ?? configSaveSource(isCurrentView
         ? await client.fetchQuery({
             queryKey: configDetailKey(requirementId, shownId),
             queryFn: () => interfaceConfigApi.detail(requirementId, shownId),
           })
-        : selected
-      if (!source?.currentAttemptId) { setLocalError('无法读取版本，请刷新后重试。'); return }
-      const receipt = await submit({
-        kind: editable ? 'edit' : 'derive', id: source.candidateId,
-        body: { ...changes, expectedAttemptId: source.currentAttemptId, expectedCandidateToken: source.candidateToken },
-      })
+        : selected)
+      if (!source) { setLocalError('无法读取版本，请刷新后重试。'); return }
+      const { candidateId: id, expectedAttemptId, expectedCandidateToken } = source
+      const receipt = await submit({ kind: editable ? 'edit' : 'derive', id, body: { ...changes, expectedAttemptId, expectedCandidateToken } })
       if (receipt) cancelPicking()
       return receipt
     } catch (reason) { setLocalError(configErrorLabel(reason)) }

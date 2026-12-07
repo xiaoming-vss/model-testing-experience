@@ -127,8 +127,6 @@ function Flow({ scenario, editable, selection, locate, picking, label, onSelect,
       ariaLabel: kindLabels.join('、'), markerEnd, selected: selection?.type === 'edge' && selection.id === id, reconnectable: editable }
   })
   function onNodesChange(changes: NodeChange<CanvasNode>[]) {
-    const selected = changes.find(change => change.type === 'select' && change.selected)
-    if (selected?.type === 'select' && selected.id !== addId) onSelect({ type: 'step', id: selected.id })
     if (!editable) return
     const moved = Object.fromEntries(changes.flatMap(change => change.type === 'position' && change.position
       ? [[change.id, change.position]] : []))
@@ -142,6 +140,15 @@ function Flow({ scenario, editable, selection, locate, picking, label, onSelect,
   const mobileHeight = vertical ? Math.max(320, Math.min(920, (nodes.length || 1) * 138)) : undefined
   return <div ref={host} style={{ height: mobileHeight }} className={`relative h-[min(60vh,34rem)] min-h-80 overflow-hidden ${styles.canvas}`} aria-label="依赖画布"
     onKeyDown={event => {
+      const target = event.target
+      if (target instanceof Element && ['Enter', ' '].includes(event.key)) {
+        const id = target.getAttribute('data-id')
+        const type = target.matches('.react-flow__node') ? 'step' : target.matches('.react-flow__edge') ? 'edge' : undefined
+        if (!id || !type || id === addId) return
+        event.preventDefault()
+        onSelect({ type, id })
+        return
+      }
       if (!editable || !selection || !['Delete', 'Backspace'].includes(event.key)) return
       event.preventDefault()
       onDelete(selection)
@@ -149,11 +156,9 @@ function Flow({ scenario, editable, selection, locate, picking, label, onSelect,
     {columns > 0 && <ReactFlow<CanvasNode, Edge> nodes={nodes} edges={edges} nodeTypes={nodeTypes} fitView fitViewOptions={{ padding: 0.13, maxZoom: 1 }}
       nodesConnectable={editable} nodesDraggable={editable} edgesReconnectable={editable} connectOnClick={false} deleteKeyCode={null}
       onNodesChange={onNodesChange} onConnect={connect} onReconnect={(old, next) => connect(next, old.id)}
-      selectNodesOnDrag={false} onPaneClick={() => onSelect()}
-      onEdgesChange={changes => {
-        const selected = changes.find(change => change.type === 'select' && change.selected)
-        if (selected?.type === 'select') onSelect({ type: 'edge', id: selected.id })
-      }}
+      elementsSelectable={false} selectNodesOnDrag={false} onPaneClick={() => onSelect()}
+      onNodeClick={(_, node) => { if (node.id !== addId) onSelect({ type: 'step', id: node.id }) }}
+      onEdgeClick={(_, edge) => onSelect({ type: 'edge', id: edge.id })}
       minZoom={0.25} maxZoom={2} zoomOnScroll={false}>
       <Background gap={20} color="var(--srf-card-border)" />
       <Controls showInteractive={false} aria-label="画布缩放" />

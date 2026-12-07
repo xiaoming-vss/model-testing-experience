@@ -1,8 +1,8 @@
 import { Button, Form, Input, Select, Tag } from 'antd'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { randomId } from '@/shared/utils/crypto'
 import type { DependencyGap, DependencyRelation, DependencyScenario, ScenarioInput } from '../api/apiDependency.contract'
-import type { TrackFieldDraft } from '../hooks/useDependencyFieldDraft'
+import type { DependencyFieldEditor } from '../hooks/useDependencyFieldDraft'
 import { relationKindLabel } from '../utils/dependencyGraph'
 import { matchActionsClass, matchHeadingClass } from './apiMatchLayout'
 
@@ -28,17 +28,17 @@ export function DependencyEvidence({ value }: { value: { source: string; evidenc
 type Fields = { kind: 'data' | 'state'; fromPointer: string; toPointer?: string; equals?: string; constraintId?: string }
 type ConstraintOption = { label: string; value: string }
 
-function RelationFields({ relation, fromStepId, toStepId, constraints, trackFieldDraft, onApply, onCancel }: {
+function RelationFields({ relation, fromStepId, toStepId, constraints, editor, editable, onApply, onCancel }: {
   relation?: DependencyRelation
   fromStepId: string
   toStepId: string
   constraints: ConstraintOption[]
-  trackFieldDraft: TrackFieldDraft
+  editor: DependencyFieldEditor
+  editable: boolean
   onApply: (relation: DependencyRelation) => void
   onCancel: () => void
 }) {
   const [form] = Form.useForm<Fields>()
-  useEffect(() => () => trackFieldDraft(), [trackFieldDraft])
   const kind = Form.useWatch('kind', form) ?? (relation?.kind === 'state' ? 'state' : 'data')
   const initialValues: Partial<Fields> = relation?.kind === 'data' ? { kind, ...relation.binding }
     : relation?.kind === 'state' ? { kind, fromPointer: relation.condition?.pointer, equals: JSON.stringify(relation.condition?.equals),
@@ -48,6 +48,7 @@ function RelationFields({ relation, fromStepId, toStepId, constraints, trackFiel
   const options = existingConstraint && !constraints.some(option => option.value === existingConstraint)
     ? [...constraints, { label: existingConstraint, value: existingConstraint }] : constraints
   function apply(values: Fields) {
+    if (!editable) return
     const base = { dependencyId: relation?.dependencyId ?? randomId(), fromStepId, toStepId, source: 'manual' as const, evidenceRefs: [] }
     if ((values.kind ?? kind) === 'data') {
       onApply({ ...base, kind: 'data', binding: { fromPointer: values.fromPointer.trim(), toPointer: values.toPointer!.trim() } })
@@ -64,7 +65,7 @@ function RelationFields({ relation, fromStepId, toStepId, constraints, trackFiel
     }
   }
   return <Form form={form} layout="vertical" size="small" initialValues={initialValues} onFinish={apply}
-    onValuesChange={() => trackFieldDraft(onCancel)}>
+    onValuesChange={editor.markDirty}>
     {!relation && <Form.Item label="关系类型" name="kind"><Select options={kinds} /></Form.Item>}
     <Form.Item label={kind === 'state' ? '响应状态指针' : '响应字段指针'} name="fromPointer"
       rules={[...required, { pattern: responsePointer, message: '输入以 / 开头的响应 JSON 指针。' }]}>
@@ -78,17 +79,20 @@ function RelationFields({ relation, fromStepId, toStepId, constraints, trackFiel
     {kind === 'state' && options.length > 0 && <Form.Item label="关联前置缺口" name="constraintId">
       <Select allowClear options={options} />
     </Form.Item>}
-    <div className={matchActionsClass}><Button type="primary" htmlType="submit">应用关系</Button><Button onClick={onCancel}>取消</Button></div>
+    <div className={matchActionsClass}>
+      <Button type="primary" htmlType="submit" disabled={!editable}>应用关系</Button>
+      <Button disabled={editor.conflict} onClick={onCancel}>取消</Button>
+    </div>
   </Form>
 }
 
-export function ApiDependencyEdgeInspector({ scenario, members, gaps, label, editable, trackFieldDraft, leaveFields, onChange, onReconnect }: {
+export function ApiDependencyEdgeInspector({ scenario, members, gaps, label, editable, editor, leaveFields, onChange, onReconnect }: {
   scenario: DependencyScenario
   members: DependencyRelation[]
   gaps: DependencyGap[]
   label: Label
   editable: boolean
-  trackFieldDraft: TrackFieldDraft
+  editor: DependencyFieldEditor
   leaveFields: () => boolean
   onChange: (scenario: DependencyScenario) => void
   onReconnect: (end: 'source' | 'target') => void
@@ -105,8 +109,10 @@ export function ApiDependencyEdgeInspector({ scenario, members, gaps, label, edi
     if (!leaveFields()) return
     onChange({ ...scenario, dependencies: scenario.dependencies.filter(edge => !ids.includes(edge.dependencyId)) })
   }
-  function startEditing(id: string) {
-    if (editing !== id && leaveFields()) setEditing(id)
+  function startEditing(id: string, anchorId = id) {
+    if (editing === id || !leaveFields()) return
+    editor.start({ scenarioId: scenario.scenarioId, type: 'relation', id: anchorId }, () => setEditing(undefined))
+    setEditing(id)
   }
   return <div className="space-y-3">
     <h3 className={`${matchHeadingClass} text-sm`}>连线配置</h3>
@@ -126,15 +132,16 @@ export function ApiDependencyEdgeInspector({ scenario, members, gaps, label, edi
         </div>}
       </section>)}
     </div>
+    {editing && <RelationFields key={editing} relation={members.find(edge => edge.dependencyId === editing)}
+      fromStepId={first.fromStepId} toStepId={first.toStepId} constraints={constraints}
+      editor={editor} editable={editable} onCancel={() => { editor.clear(); setEditing(undefined) }}
+      onApply={edge => {
+        onChange({ ...scenario, dependencies: [...scenario.dependencies.filter(item => item.dependencyId !== edge.dependencyId), edge] })
+        editor.clear()
+        setEditing(undefined)
+      }} />}
     {editable && <>
-      {editing ? <RelationFields key={editing} relation={members.find(edge => edge.dependencyId === editing)}
-        fromStepId={first.fromStepId} toStepId={first.toStepId} constraints={constraints}
-        trackFieldDraft={trackFieldDraft} onCancel={() => { trackFieldDraft(); setEditing(undefined) }}
-        onApply={edge => {
-          onChange({ ...scenario, dependencies: [...scenario.dependencies.filter(item => item.dependencyId !== edge.dependencyId), edge] })
-          trackFieldDraft()
-          setEditing(undefined)
-        }} /> : <Button size="small" onClick={() => setEditing('new')}>添加字段或状态关系</Button>}
+      {!editing && <Button size="small" onClick={() => startEditing('new', first.dependencyId)}>添加字段或状态关系</Button>}
       <div className={matchActionsClass}>
         <Button size="small" onClick={() => onReconnect('source')}>重连起点</Button>
         <Button size="small" onClick={() => onReconnect('target')}>重连终点</Button>
@@ -144,12 +151,12 @@ export function ApiDependencyEdgeInspector({ scenario, members, gaps, label, edi
   </div>
 }
 
-export function ApiDependencyStepInspector({ scenario, stepId, label, editable, trackFieldDraft, leaveFields, onChange, onDelete }: {
+export function ApiDependencyStepInspector({ scenario, stepId, label, editable, editor, leaveFields, onChange, onDelete }: {
   scenario: DependencyScenario
   stepId: string
   label: Label
   editable: boolean
-  trackFieldDraft: TrackFieldDraft
+  editor: DependencyFieldEditor
   leaveFields: () => boolean
   onChange: (scenario: DependencyScenario) => void
   onDelete: () => void
@@ -159,8 +166,7 @@ export function ApiDependencyStepInspector({ scenario, stepId, label, editable, 
   const target = scenario.targetStepId === stepId
   const inputs = scenario.inputs.filter(input => input.stepId === stepId)
   const [adding, setAdding] = useState(false)
-  function closeInput() { trackFieldDraft(); setAdding(false) }
-  useEffect(() => () => trackFieldDraft(), [trackFieldDraft])
+  function closeInput() { editor.clear(); setAdding(false) }
   return <div className="space-y-3">
     <h3 className={`${matchHeadingClass} text-sm`}>接口配置</h3>
     <div className="space-y-1">
@@ -177,14 +183,23 @@ export function ApiDependencyStepInspector({ scenario, stepId, label, editable, 
           if (leaveFields()) onChange({ ...scenario, inputs: scenario.inputs.filter(item => item !== input) })
         }}>移除输入</Button>}
       </div>)}
-      {editable && (adding ? <Form layout="vertical" size="small" onValuesChange={() => trackFieldDraft(closeInput)} onFinish={(value: Omit<ScenarioInput, 'stepId'>) => {
+      {adding && <Form layout="vertical" size="small" onValuesChange={editor.markDirty} onFinish={(value: Omit<ScenarioInput, 'stepId'>) => {
+        if (!editable) return
         onChange({ ...scenario, inputs: [...scenario.inputs, { ...value, stepId }] })
         closeInput()
       }}>
         <Form.Item label="输入变量名" name="name" rules={required}><Input /></Form.Item>
         <Form.Item label="目标请求字段" name="toPointer" rules={[...required, { pattern: requestPointer }]}><Input placeholder="/body/name" /></Form.Item>
-        <div className={matchActionsClass}><Button type="primary" htmlType="submit">应用输入</Button><Button onClick={closeInput}>取消</Button></div>
-      </Form> : <Button size="small" onClick={() => setAdding(true)}>添加场景输入</Button>)}
+        <div className={matchActionsClass}>
+          <Button type="primary" htmlType="submit" disabled={!editable}>应用输入</Button>
+          <Button disabled={editor.conflict} onClick={closeInput}>取消</Button>
+        </div>
+      </Form>}
+      {editable && !adding && <Button size="small" onClick={() => {
+        if (!leaveFields()) return
+        editor.start({ scenarioId: scenario.scenarioId, type: 'step', id: stepId }, () => setAdding(false))
+        setAdding(true)
+      }}>添加场景输入</Button>}
     </section>
     {editable && <div className={matchActionsClass}>
       {!target && <Button size="small" onClick={() => { if (leaveFields()) onChange({ ...scenario, targetStepId: stepId }) }}>设为场景目标</Button>}

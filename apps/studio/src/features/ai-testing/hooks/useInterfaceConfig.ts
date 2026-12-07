@@ -86,11 +86,12 @@ function refreshing(attempt?: InterfaceConfigAttempt | null) {
   return attempt?.status === 'queued' || attempt?.status === 'running'
 }
 
-function useConfigCandidate(requirementId: string, candidateId: string | undefined, enabled: boolean) {
+export function useConfigCandidate(requirementId: string, candidateId: string | undefined, enabled: boolean) {
+  const active = usePaneActive()
   return useQuery({
     queryKey: configDetailKey(requirementId, candidateId ?? ''),
     queryFn: () => interfaceConfigApi.detail(requirementId, candidateId!),
-    enabled: enabled && Boolean(candidateId),
+    enabled: enabled && active && Boolean(candidateId),
     retry: false,
   })
 }
@@ -137,7 +138,7 @@ export function useInterfaceConfig(requirementId: string, actorId: string | unde
   const matchedGraph = current.data?.capabilities?.dependencyGraphEnabled && ownAttempt?.status === 'succeeded' &&
     ownAttempt.attemptId !== selection.observedAttemptId ? ownAttempt.candidateId : undefined
   const candidateId = matchedGraph ?? selection.candidateId
-  const candidate = useConfigCandidate(requirementId, candidateId, enabled && paneActive)
+  const candidate = useConfigCandidate(requirementId, candidateId, enabled)
   function setCandidateId(id?: string) {
     setSelection({ candidateId: id, observedAttemptId: targetAttempt })
   }
