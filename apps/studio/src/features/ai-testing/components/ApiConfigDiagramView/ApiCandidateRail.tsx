@@ -95,7 +95,7 @@ export function ApiCandidateRail({ data, groups, selected, needsSelection, readi
             {group.path === '-' ? null : <code className="col-span-2 ml-4 text-[11px] text-[var(--ai-text-secondary)] [overflow-wrap:anywhere]">{group.path}</code>}
           </button>
           <div id={groupId} hidden={!open} className="ml-2 border-l border-[var(--app-list-row-border)] pl-2">
-            {cases.map((apiCase) => <button type="button" key={apiCase.key} aria-current={selected?.key === apiCase.key}
+            {cases.map((apiCase) => <button type="button" key={apiCase.key} data-api-case-key={apiCase.key} aria-current={selected?.key === apiCase.key}
               title={apiCase.name} onClick={() => {
                 if (filtered) setExpanded((current) => new Map(current).set(group.key, true))
                 onSelect(apiCase.key)

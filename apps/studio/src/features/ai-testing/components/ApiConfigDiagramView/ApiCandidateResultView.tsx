@@ -8,6 +8,7 @@ import { buildApiConfigContract } from '../../utils/apiConfigContract'
 import type { ApiConfigCaseView, ApiConfigDiagramData } from '../../utils/apiConfigDiagram'
 import { ArtifactModeControls } from '../ArtifactViewTabs'
 import { ApiCandidateRail } from './ApiCandidateRail'
+import { ApiCandidateRefreshFocus } from './ApiCandidateRefreshFocus'
 import { ApiConfigDetail, PathText } from './ApiConfigDetail'
 import { DETAIL_TITLE, METHOD_BASE, ORDER_TEXT, methodTone } from './apiConfigClasses'
 import { useApiConfigDetail } from './useApiConfigDetail'
@@ -40,10 +41,7 @@ export function ApiCandidateResultView({ data, sources }: { data: ApiConfigDiagr
     if (selection.cases !== data.cases) {
       setSelection({ cases: data.cases, row: needsSelection ? null : apiCase })
     }
-    if ((!apiCase && reading) || (needsSelection && selection.row !== null)) {
-      pendingFocus.current = 'list'
-      setReading(false)
-    }
+    if (!apiCase && reading) setReading(false)
   }, [apiCase, data.cases, needsSelection, reading, selection])
 
   useLayoutEffect(() => {
@@ -107,20 +105,22 @@ export function ApiCandidateResultView({ data, sources }: { data: ApiConfigDiagr
     </div>
   </header> : null
 
-  return <section className="tp-surface @container flex min-h-0 min-w-0 flex-1 flex-col text-[var(--ai-text)]" aria-label="API 候选用例审阅">
-    <div className="grid min-h-0 flex-1 grid-cols-[var(--app-sidebar-width)_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] overflow-hidden rounded-[var(--srf-radius-card)] border border-[var(--app-surface-border)] @max-[48rem]:grid-cols-1">
-      <ApiCandidateRail data={data} groups={groups} selected={apiCase} needsSelection={needsSelection}
-        reading={reading && Boolean(apiCase)} listRef={list} onSelect={selectCase} />
-      <div ref={panel} className={`min-h-0 min-w-0 flex-col bg-[var(--app-surface)] ${reading && apiCase ? 'flex' : 'flex @max-[48rem]:hidden'}`}
-        onKeyDown={(event) => {
-          if (event.key !== 'Escape' || !openOnMobile.current?.getClientRects().length) return
-          event.stopPropagation()
-          returnToList()
-        }}>
-        {apiCase && contract ? <ApiConfigDetail apiCase={apiCase} contract={contract}
-          review={{ header, yaml: wholeYaml ? data.originalContent ?? '' : yaml, wholeYaml }} {...detail} />
-          : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无用例详情" />}
+  return <ApiCandidateRefreshFocus cases={data.cases} groups={groups} hasDetail={Boolean(apiCase)} listRef={list} panelRef={panel}>
+    <section className="tp-surface @container flex min-h-0 min-w-0 flex-1 flex-col text-[var(--ai-text)]" aria-label="API 候选用例审阅">
+      <div className="grid min-h-0 flex-1 grid-cols-[var(--app-sidebar-width)_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] overflow-hidden rounded-[var(--srf-radius-card)] border border-[var(--app-surface-border)] @max-[48rem]:grid-cols-1">
+        <ApiCandidateRail data={data} groups={groups} selected={apiCase} needsSelection={needsSelection}
+          reading={reading && Boolean(apiCase)} listRef={list} onSelect={selectCase} />
+        <div ref={panel} className={`min-h-0 min-w-0 flex-col bg-[var(--app-surface)] ${reading && apiCase ? 'flex' : 'flex @max-[48rem]:hidden'}`}
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape' || !openOnMobile.current?.getClientRects().length) return
+            event.stopPropagation()
+            returnToList()
+          }}>
+          {apiCase && contract ? <ApiConfigDetail apiCase={apiCase} contract={contract}
+            review={{ header, yaml: wholeYaml ? data.originalContent ?? '' : yaml, wholeYaml }} {...detail} />
+            : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无用例详情" />}
+        </div>
       </div>
-    </div>
-  </section>
+    </section>
+  </ApiCandidateRefreshFocus>
 }

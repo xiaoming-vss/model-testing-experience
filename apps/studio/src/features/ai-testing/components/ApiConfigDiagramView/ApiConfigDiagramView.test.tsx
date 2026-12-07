@@ -227,6 +227,54 @@ describe('ApiConfigDiagramView', () => {
     expect(await navigator.clipboard.readText()).toContain('"which":"B"')
   })
 
+  it('列表有焦点时插入用例，按 Enter 仍打开并复制原焦点条目', async () => {
+    const rows = ['A', 'B'].map((which) => ({ name: '重复历史', method: 'GET', urlTemplate: '/old', bodyJson: { which } }))
+    const show = (cases: object[]) => <ApiCandidateResultView data={normalizeApiConfigCases(JSON.stringify({ cases }), true)!} />
+    const { rerender } = render(show(rows))
+    const user = userEvent.setup()
+    await user.click(screen.getAllByRole('button', { name: '重复历史' })[1])
+    screen.getByRole('radiogroup', { name: '用例详情视图' }).focus()
+    await user.keyboard('{ArrowRight}')
+    screen.getAllByRole('button', { name: '重复历史' })[1].focus()
+
+    rerender(show([{ name: '额外条目', method: 'GET', urlTemplate: '/other' }, ...rows]))
+    await user.keyboard('{Enter}')
+    await user.click(screen.getByRole('button', { name: '复制 YAML' }))
+    expect(await navigator.clipboard.readText()).toContain('"which":"B"')
+  })
+
+  it('非选中用例的焦点随调序保留，被筛选后返回搜索', async () => {
+    const a = { name: '甲', method: 'GET', urlTemplate: '/old' }
+    const b = { ...a, name: '乙' }
+    const show = (cases: object) => <ApiCandidateResultView data={normalizeApiConfigCases(JSON.stringify(cases), true)!} />
+    const { rerender } = render(show({ a, b }))
+    const search = screen.getByRole('textbox', { name: '搜索用例名称、路径或方法' })
+    await userEvent.setup().type(search, '/old')
+    screen.getByRole('button', { name: '乙' }).focus()
+
+    rerender(show({ b, a }))
+    expect(screen.getByRole('button', { name: '乙' })).toHaveFocus()
+    expect(screen.getByRole('button', { name: '甲' })).toHaveAttribute('aria-current', 'true')
+    rerender(show({ b: { ...b, urlTemplate: '/other' }, a }))
+    expect(search).toHaveFocus()
+    expect(screen.getByRole('heading', { name: '甲' })).toBeInTheDocument()
+  })
+
+  it('必须重选时保留筛选控件的焦点', async () => {
+    const make = (which: string) => ({ name: '重复历史', method: 'GET', urlTemplate: '/old', bodyJson: { which } })
+    const [a, b, c] = ['A', 'B', 'C'].map(make)
+    const show = (cases: object[]) => <ApiCandidateResultView data={normalizeApiConfigCases(JSON.stringify({ cases }), true)!} />
+    const { rerender } = render(show([a, b]))
+    await userEvent.setup().click(screen.getAllByRole('button', { name: '重复历史' })[1])
+    const filter = screen.getByRole('combobox', { name: '场景类型' })
+    filter.focus()
+
+    rerender(show([a, c]))
+    expect(filter).toHaveFocus()
+    expect(screen.getByRole('status')).toHaveTextContent('请重新选择')
+    expect(screen.queryByRole('button', { name: '复制 YAML' })).not.toBeInTheDocument()
+  })
+
   it('同名用例无法唯一重绑时停用旧详情，恢复列表焦点并等待主动选择', async () => {
     const make = (which: string) => ({ name: '重复历史', method: 'GET', urlTemplate: '/old', orderNo: 1, bodyJson: { which } })
     const [a, b, c] = ['A', 'B', 'C'].map(make)
