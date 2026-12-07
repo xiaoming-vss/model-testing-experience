@@ -5200,6 +5200,187 @@ def test_unified_match_collects_inferred_state_only_for_related_scopes(dfmr_cand
     assert not any(gap.get("constraintId") == "unrelated" for gap in validation["gaps"])
 
 
+@pytest.mark.parametrize(
+    ("cyclic", "api"),
+    [(False, "sqlite"), (True, "sqlite"), pytest.param(False, "mysql", marks=pytest.mark.mysql)],
+    ids=["recover", "real-cycle", "recover-mysql"],
+    indirect=["api"],
+)
+def test_unified_rematch_reviewed_current_can_replace_stale_review(dfmr_candidate, cyclic):
+    ready, _ = dfmr_candidate
+    ready.match_url = ready.config_path
+
+    def match(current_token=None):
+        def result(output):
+            matched_two_step_data(
+                output,
+                "slice",
+                "/metadata/id",
+                "/path/dataId",
+                verification_mode="external_fact" if current_token is None else "runtime_state",
+            )
+            [scenario] = output["scenarios"]
+            if current_token is not None:
+                scenario["actions"][-1]["preconditions"][0].update(basisStatus="inferred")
+                if cyclic:
+                    # This relation only forms a cycle with the saved data edge.
+                    scenario["dependencies"] = [
+                        {
+                            "fromActionId": "target",
+                            "toActionId": "create",
+                            "kind": "sequence",
+                            "sourceBlockIds": ["B1"],
+                        }
+                    ]
+                return
+            output["scenarios"].append(
+                {
+                    "scenarioId": "audit",
+                    "title": "外部审批",
+                    "sourceBlockIds": ["B1"],
+                    "actions": [
+                        {
+                            **scenario["actions"][0],
+                            "actionId": "audit-create",
+                            "preconditions": [
+                                {
+                                    "constraintId": "approved",
+                                    "text": "样本已经外部批准",
+                                    "basisStatus": "explicit",
+                                    "verificationMode": "external_fact",
+                                    "sourceBlockIds": ["B1"],
+                                }
+                            ],
+                        }
+                    ],
+                }
+            )
+            output["actionMatches"].append(
+                {**output["actionMatches"][0], "actionId": "audit-create"}
+            )
+
+        base = (
+            None
+            if current_token is None
+            else {"base": {"kind": "current", "expectedCurrentToken": current_token}}
+        )
+        attempt, _ = simulated_match(
+            ready,
+            interface_id="create",
+            unified=True,
+            start_path="/candidate-run",
+            edit=result,
+            start_data=base,
+        )
+        assert attempt["status"] == "succeeded"
+        return read(ready, ready.config_path + "/candidates/" + attempt["candidateId"])
+
+    def save(candidate, graph, status=200):
+        return config_data(
+            config_command(
+                ready,
+                "patch",
+                "/candidates/" + candidate["candidateId"],
+                requestId=str(uuid4()),
+                graph=graph,
+                **config_edit_version(candidate),
+            ),
+            status,
+        )
+
+    def adopt(candidate):
+        adoption = config_data(
+            config_command(ready, "post", "/adoption", **config_review_body(ready, candidate)), 200
+        )
+        return {"candidateId": adoption["candidateId"], "contentToken": adoption["contentToken"]}
+
+    def build(source, expected, scenario_id="order"):
+        payload = {**source, "scenarioId": scenario_id}
+        preview = config_data(
+            config_command(ready, "post", "/scenario-collection/preview", **payload), expected
+        )
+        imported = config_data(
+            config_command(
+                ready,
+                "post",
+                "/scenario-collection/import",
+                **payload,
+                requestId=str(uuid4()),
+                name=f"Reviewed current {uuid4()}",
+            ),
+            expected,
+        )
+        if expected == 409:
+            assert preview["reason"] == imported["reason"] == "scenario_incomplete"
+        return preview
+
+    initial = match()
+    graph = initial["interfaceConfig"]["graph"]
+    for scenario, constraint in zip(
+        graph["scenarios"], ["ready-required", "approved"], strict=True
+    ):
+        step = scenario["steps"][-1]
+        scenario["businessReviews"] = [
+            {
+                "stepId": step["stepId"],
+                "constraintId": constraint,
+                "definitionDigest": step["definitionDigest"],
+                "note": "已人工核验",
+            }
+        ]
+    reviewed = save(initial, graph)["candidate"]
+    historical = adopt(reviewed)
+    build(historical, 200)
+    # Adopt one rematch to probe its plans and keep the identical sibling draft editable.
+    blocked = match(historical["contentToken"])
+    editable = match(historical["contentToken"])
+    [order_validation, audit_validation] = editable["interfaceConfig"]["validation"]["scenarios"]
+    assert order_validation["status"] == "incomplete"
+    assert audit_validation["status"] == "ready"
+    assert {gap["code"] for gap in order_validation["gaps"]} == {
+        "invalid_business_review",
+        "unverified_business_precondition",
+        *(["match_conflict"] if cyclic else []),
+    }
+    [review_gap] = [
+        gap for gap in order_validation["gaps"] if gap["code"] == "invalid_business_review"
+    ]
+    assert (review_gap["stepId"], review_gap["constraintId"]) == ("target", "ready-required")
+    still_incomplete = adopt(blocked)
+    build(still_incomplete, 409)
+    build(still_incomplete, 200, "audit")
+
+    repair = editable["interfaceConfig"]["graph"]
+    order, audit = repair["scenarios"]
+    assert [edge["kind"] for edge in order["dependencies"]] == ["data"]
+    assert audit == graph["scenarios"][1]
+    order["dependencies"].append(
+        {
+            "dependencyId": "ready-proof",
+            "fromStepId": "create",
+            "toStepId": "target",
+            "kind": "state",
+            "condition": {
+                "pointer": "/metadata/status",
+                "equals": "READY",
+                "constraintId": "ready-required",
+            },
+        }
+    )
+    assert save(editable, repair, 400)["reason"] == "invalid_dependency_graph"
+    order["businessReviews"].clear()
+    repaired = save(editable, repair)["candidate"]
+    assert repaired["candidateId"] == editable["candidateId"]
+    latest = adopt(repaired)
+    preview = build(latest, 409 if cyclic else 200)
+    if not cyclic:
+        assert any(
+            rule["targetExpr"] == "/metadata/status" for rule in preview["items"][0]["assertRules"]
+        )
+    build(latest, 200, "audit")
+    build(historical, 200)
+
+
 def test_unified_previously_frozen_plan_cannot_skip_unlinked_state_gap(dfmr_candidate):
     ready, ids = dfmr_candidate
     graph = {

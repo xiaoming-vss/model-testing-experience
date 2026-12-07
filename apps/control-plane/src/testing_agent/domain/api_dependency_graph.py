@@ -198,6 +198,8 @@ def compile_scenario(
     scenario: GraphScenario,
     definitions: dict[str, dict[str, Any]],
     unresolved: list[ScenarioGap],
+    *,
+    allow_stale_reviews: bool,
 ) -> tuple[ScenarioValidation, list[ScenarioCollectionItem]]:
     steps = {step.step_id: step for step in scenario.steps}
     gaps: list[ScenarioGap] = []
@@ -210,12 +212,20 @@ def compile_scenario(
         step: str | None = None,
         edge: str | None = None,
         field: str | None = None,
+        constraint_id: str | None = None,
         reject: bool = False,
     ) -> None:
         nonlocal invalid
         invalid |= reject
         gaps.append(
-            ScenarioGap(code=code, detail=detail, step_id=step, dependency_id=edge, field=field)
+            ScenarioGap(
+                code=code,
+                detail=detail,
+                step_id=step,
+                dependency_id=edge,
+                field=field,
+                constraint_id=constraint_id,
+            )
         )
 
     if len(steps) != len(scenario.steps):
@@ -373,7 +383,8 @@ def compile_scenario(
                 "invalid_business_review",
                 "复核须对应本场景、步骤定义及可人工核验的外部事实",
                 step=review.step_id,
-                reject=True,
+                constraint_id=review.constraint_id,
+                reject=not allow_stale_reviews,
             )
         elif review.step_id in definitions_by_step:
             reviewed_facts.add(scope)
@@ -519,11 +530,16 @@ def compile_graph(
     graph: DependencyGraph,
     definitions: dict[str, dict[str, Any]],
     unresolved: dict[str, list[ScenarioGap]],
+    *,
+    allow_stale_reviews: bool = False,
 ) -> tuple[GraphValidation, dict[str, list[ScenarioCollectionItem]]]:
     validation, plans = [], {}
     for scenario in graph.scenarios:
         checked, items = compile_scenario(
-            scenario, definitions, unresolved.get(scenario.scenario_id, [])
+            scenario,
+            definitions,
+            unresolved.get(scenario.scenario_id, []),
+            allow_stale_reviews=allow_stale_reviews,
         )
         validation.append(checked)
         plans[scenario.scenario_id] = items

@@ -415,7 +415,8 @@ async def publish_interface_configuration(
         graph, unresolved = project_match_graph(
             base, result, frozen, valid & definitions.keys(), definitions
         )
-        validation, plans = compile_graph(graph, definitions, unresolved)
+        # Matching can invalidate an inherited review without making the graph malformed.
+        validation, plans = compile_graph(graph, definitions, unresolved, allow_stale_reviews=True)
         structurally_invalid = {
             item.scenario_id for item in validation.scenarios if item.status == "invalid"
         }
@@ -435,7 +436,9 @@ async def publish_interface_configuration(
                 else row
                 for row in graph.scenarios
             ]
-            validation, plans = compile_graph(graph, definitions, unresolved)
+            validation, plans = compile_graph(
+                graph, definitions, unresolved, allow_stale_reviews=True
+            )
         merged = merged.model_copy(
             update={
                 "graph": graph,
