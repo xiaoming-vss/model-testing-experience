@@ -122,3 +122,16 @@
 和 `test_unified_previously_frozen_plan_cannot_skip_unlinked_state_gap`。
 独立评审夹具 3 项通过。控制面候选和依赖图的定向回归 35 项通过、18 项因 MySQL 测试配置缺省跳过。
 控制面全项目 Ruff、格式和 mypy 检查通过。
+
+## 删除场景后重匹配的继承复验
+
+在 `83fa8e68` 上复跑独立评审的 FastAPI HTTP 夹具。第一次匹配留下目标步骤的上传缺口；删除场景后，第二次匹配使用所编辑的候选且省略缺口；恢复原场景与步骤 ID 后，预览与导入都是 HTTP 200。修复将已冻结的缺口按候选的 `scenarioId` 继承，保留原步骤与约束的归属。恢复后的场景保留上传与 READY 缺口，两项接口都返回 HTTP 409 / `scenario_incomplete`。
+
+仓库回归 `test_unified_rematch_after_removal_preserves_scoped_state_gap` 覆盖带约束和不带约束的上传缺口。只补 READY 后仍是 HTTP 409；带约束的分支补充对应上传断言后，预览与导入返回 HTTP 200，计划含两条 JSON 断言且导入两个步骤。同一轮重匹配新增的场景保持就绪。原样例和新增回归均使用隔离 SQLite、实际 HTTP 路由和受控模型回传。
+最终版本中独立夹具 1 项通过，状态证明与重匹配专项 8 项通过，统一配置定向回归 37 项通过，18 项 MySQL 用例因未配置隔离测试库跳过。项目 Ruff、格式和 mypy 检查通过。
+
+### 本地开发库只读核对
+
+- 从本地 `127.0.0.1:9000` 控制面监听进程的配置核对实际目标库为 `mtx_candidate_20261121`，进程源目录的 `dev` HEAD 是 `11cde8c8`，不包含 `80cecc86`、`552433d9`、`262b0817`、`83fa8e68`。HTTP `GET /openapi.json` 返回 200，场景预览和导入路由计数为 0。此次核对覆盖当前进程与该库现存数据。
+- MySQL 8.4.11 中用 `START TRANSACTION READ ONLY` 查询元数据与行数。Alembic 版本为 `20261103_0001`，共有 5 条集合记录，`api_collections.scenario_plan_json` 列不存在，没有场景集合冻结计划，带 `graph` 的接口配置候选计数为 0。
+- 发布前对目标库重复列和存量计数查询。若列存在且有非空计划，先按冻结候选核对原始状态缺口与断言，再放行旧集合运行。[场景集合 schema 准备](../api-scenario-collection-schema.md)

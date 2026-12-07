@@ -7,6 +7,17 @@ SELECT version_num FROM alembic_version;
 SHOW FULL COLUMNS FROM api_collections LIKE 'scenario_plan_json';
 ```
 
+如果目标库已有该列，发布前在只读事务中核对旧开发版是否已导入过场景集合。
+
+```sql
+START TRANSACTION READ ONLY;
+SELECT COUNT(*) AS frozen_scenario_collections
+FROM api_collections WHERE scenario_plan_json IS NOT NULL;
+ROLLBACK;
+```
+
+计数非零时，按集合计划记录的候选与采用令牌核对每个场景的原始运行时缺口及执行断言，再放行旧集合运行。缺少对应证明的场景须在修复版中补齐并重新导入。
+
 仅当目标库已应用 `20261103_0001` 且列尚不存在时，由该开发库的维护者执行。
 
 ```sql

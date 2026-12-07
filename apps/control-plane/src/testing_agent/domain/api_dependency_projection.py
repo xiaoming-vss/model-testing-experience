@@ -81,9 +81,8 @@ def project_match_graph(
                         constraint_id=constraint_id,
                     )
                 )
-        if prior is not None:
-            # Preserve the selected candidate's review choices on matching over the same graph.
-            gaps.extend(base.unresolved.get(scenario_id, []))
+        # A removed scenario can still carry state obligations in the frozen matching base.
+        gaps.extend(base.unresolved.get(scenario_id, []))
         for action in actions:
             step_id = action["actionId"]
             if step_id in skipped_steps:
