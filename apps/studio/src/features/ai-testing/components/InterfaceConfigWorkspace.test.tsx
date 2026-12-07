@@ -8,7 +8,7 @@ import type { DependencyGraph } from '../api/apiDependency.contract'
 import type { ConfigContinuation, InterfaceConfigCandidate, InterfaceConfigCurrent, InterfaceConfigItem } from '../api/interfaceConfig.api'
 import { InterfaceConfigWorkspace } from './InterfaceConfigWorkspace'
 
-vi.mock('@/domain/projects/hooks/useProjectAccess', () => ({ useProjectAccess: () => ({ can: () => true }) }))
+vi.mock('@/domain/projects/hooks/useProjectAccess', () => ({ useProjectAccess: () => ({ can: (action: string) => action !== 'write' || allowWrite }) }))
 vi.mock('./ApiInterfaceSelector', () => ({
   ApiInterfaceSelector: ({ onChange, autoFocus }: { onChange: (ids: string[]) => void; autoFocus: boolean }) =>
     <button autoFocus={autoFocus} onClick={() => onChange(['b'])}>选择订单明细</button>,
@@ -33,6 +33,7 @@ function makeCandidate(items = [row]): InterfaceConfigCandidate {
 }
 
 let slot: InterfaceConfigCurrent
+let allowWrite: boolean
 let candidate: InterfaceConfigCandidate | null
 let adoptedCandidates: Map<string, InterfaceConfigCandidate>
 let attempt: object | null
@@ -50,6 +51,7 @@ const chooseConnection = vi.fn(async () => 'model')
 const ok = (data: unknown, status = 200) => new Response(JSON.stringify({ code: status >= 400 ? status : 0, message: 'test', data }), { status })
 
 beforeEach(() => {
+  allowWrite = true
   slot = { stage: 'interface_config', currentToken: 'slot-token', candidateId: null, content: null, format: null, invalidatedAt: null,
     invalidatedReason: null, active: false, capabilities: { unifiedEnabled: true, matchEnabled: true } }
   adoptedCandidates = new Map()
@@ -229,6 +231,66 @@ it('uses only the selected candidate’s confirmed historical adoption identity 
   expect(writes('/scenario-collection/preview')[0].body).toEqual({
     candidateId: 'version-2', contentToken: 'historical-token', scenarioId: 'historical',
   })
+  close()
+})
+
+it.each(['editable', 'read-only', 'stale'])('limits revoking stale business evidence to the reported scenario, step and constraint (%s)', async mode => {
+  slot.capabilities!.dependencyGraphEnabled = true
+  allowWrite = mode !== 'read-only'
+  candidate = makeCandidate()
+  const note = { stepId: 'detail', constraintId: 'requires-ready', definitionDigest: 'digest', note: '旧就绪说明' }
+  const otherNotes = [{ ...note, stepId: 'create', note: '另一接口的说明' }, { ...note, constraintId: 'approved', note: '同接口的审批说明' }]
+  const baseScenario: DependencyGraph['scenarios'][number] = {
+    scenarioId: 'current-scene', title: '切片', targetStepId: 'detail', inputs: [], businessReviews: [note, ...otherNotes],
+    steps: ['create', 'detail'].map(stepId => ({ stepId, interfaceId: 'a', source: 'manual', evidenceRefs: [] })),
+    dependencies: [{ dependencyId: 'state', fromStepId: 'create', toStepId: 'detail', kind: 'state', source: 'manual', evidenceRefs: [], condition: null }],
+  }
+  const another = { ...baseScenario, scenarioId: 'another-scene', title: '审批', businessReviews: [note] }
+  candidate.interfaceConfig.graph = { schemaVersion: 'api_dependency_graph/1.0', scenarios: [baseScenario, another] }
+  const gap = { stepId: 'detail', constraintId: note.constraintId }
+  candidate.interfaceConfig.validation = { scenarios: [{ scenarioId: baseScenario.scenarioId, status: 'incomplete', executionOrder: [], gaps: [
+    { ...gap, code: 'invalid_business_review', detail: '人工说明已失效' },
+    { ...gap, code: 'missing_state_condition', dependencyId: 'state', detail: '请填写状态条件' },
+    { ...gap, code: 'unverified_business_precondition', detail: '任务须达到 READY', verificationMode: 'runtime_state' },
+  ] }] }
+  const { client, close } = mount()
+  fireEvent.click(await screen.findByRole('button', { name: /候选 version-/ }))
+  await screen.findByText(/原人工说明 · 旧就绪说明/)
+  expect(screen.queryByRole('button', { name: '生成场景预览' })).not.toBeInTheDocument()
+  if (!allowWrite) {
+    expect(screen.queryByRole('button', { name: '撤销失效说明' })).not.toBeInTheDocument()
+    close()
+    return
+  }
+  click('撤销失效说明')
+  expect(screen.queryByText(/原人工说明 · 旧就绪说明/)).not.toBeInTheDocument()
+  expect(writes('/candidates/version-2')).toHaveLength(0)
+  if (mode === 'stale') {
+    candidate = { ...candidate, candidateToken: 'newer-token' }
+    await act(() => client.invalidateQueries({ queryKey: ['interfaceConfig', 'req'] }))
+    await screen.findByText('候选版本已更新，请放弃旧草稿并在最新版本复核。')
+    expect(screen.getByRole('button', { name: '保存草稿' })).toBeDisabled()
+    click('放弃草稿')
+    expect(screen.getByRole('button', { name: '撤销失效说明' })).toBeEnabled()
+  } else {
+    click('定位连线')
+    click('编辑状态前置')
+    fireEvent.change(screen.getByLabelText('响应状态指针'), { target: { value: '/metadata/status' } })
+    fireEvent.change(screen.getByLabelText('期望值（JSON）'), { target: { value: '"READY"' } })
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: '关联前置缺口' }))
+    const condition = await screen.findByText('任务须达到 READY · requires-ready')
+    expect(screen.queryByText('请填写状态条件 · requires-ready')).not.toBeInTheDocument()
+    expect(screen.queryByText('人工说明已失效 · requires-ready')).not.toBeInTheDocument()
+    fireEvent.click(condition)
+    click('应用关系')
+    await screen.findByText('/metadata/status = "READY"')
+    click('保存草稿')
+    await waitFor(() => expect(writes('/candidates/version-2')).toHaveLength(1))
+    expect(writes('/candidates/version-2')[0].body).toMatchObject({ expectedCandidateToken: 'candidate-token', graph: { scenarios: [
+      { businessReviews: otherNotes, dependencies: [{ condition: { constraintId: note.constraintId, pointer: '/metadata/status', equals: 'READY' } }] },
+      another,
+    ] } })
+  }
   close()
 })
 

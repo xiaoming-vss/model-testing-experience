@@ -65,30 +65,40 @@ function GraphOverlays({ overlay, canEdit, projectId, requirementId, onClose, on
   </>
 }
 
-function ScenarioGaps({ gaps, scene, dirty, label, onLocate }: {
+function ScenarioGaps({ gaps, scene, dirty, label, onLocate, onRevoke }: {
   gaps: DependencyGap[]
   scene: DependencyScenario
   dirty: boolean
   label: (id: string) => { title: string }
   onLocate: (item: GraphSelection) => void
+  onRevoke?: (scene: DependencyScenario) => void
 }) {
   if (!gaps.length) return null
   return <div className="rounded-lg border border-(--srf-card-border) p-2">
     <strong className="text-xs">{dirty ? '上次校验缺口' : '场景缺口'}</strong>
     <ul className="my-1 list-inside list-disc text-xs [overflow-wrap:anywhere]">
       {gaps.map((gap, index) => {
-        const edge = scene.dependencies.find(item => item.dependencyId === gap.dependencyId ||
+        const invalidReview = gap.code === 'invalid_business_review'
+        const review = invalidReview && scene.businessReviews?.find(item => item.stepId === gap.stepId && item.constraintId === gap.constraintId)
+        const edge = !invalidReview && scene.dependencies.find(item => item.dependencyId === gap.dependencyId ||
           gap.constraintId && item.kind === 'state' && item.toStepId === gap.stepId && item.condition?.constraintId === gap.constraintId)
         const step = scene.steps.find(item => item.stepId === gap.stepId)
         const selected = edge ? { type: 'edge' as const, id: relationKey(edge.fromStepId, edge.toStepId) }
           : step ? { type: 'step' as const, id: step.stepId } : undefined
         return <li key={index}>{gap.detail}{gap.field && <> · <code>{gap.field}</code></>}
-          {gap.constraintId && <span className="ms-2 text-(--srf-text-secondary)">
+          {gap.constraintId && !invalidReview && <span className="ms-2 text-(--srf-text-secondary)">
             {gap.verificationMode === 'external_fact' ? '需核对外部事实' : '需在入线配置可执行的状态检查'}
           </span>}
           {selected && <Button type="link" size="small" onClick={() => onLocate(selected)}>
             定位{edge ? '连线' : label(step!.interfaceId).title}
           </Button>}
+          {review && <div className="mt-1">
+            <span>原人工说明 · {review.note} · <code>{review.constraintId}</code></span>
+            {onRevoke && <Button size="small" type="link" danger onClick={() =>
+              onRevoke({ ...scene, businessReviews: scene.businessReviews?.filter(item => item !== review) })}>
+              撤销失效说明
+            </Button>}
+          </div>}
         </li>
       })}
     </ul>
@@ -213,7 +223,8 @@ export function ApiDependencyWorkspace({
           <Button size="small" type="text" danger>移除场景</Button>
         </Popconfirm>}
       </div>
-      <ScenarioGaps gaps={gaps} scene={scene} dirty={dirty} label={label} onLocate={item => {
+      <ScenarioGaps gaps={gaps} scene={scene} dirty={dirty} label={label}
+        onRevoke={canEdit ? next => { if (leaveFields()) update(next) } : undefined} onLocate={item => {
         if (select(item)) setLocate({ ...item, scenarioId: scene.scenarioId, nonce: randomId() })
       }} />
       <div className="grid min-w-0 gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(15rem,27%)]">
