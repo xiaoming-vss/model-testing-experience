@@ -3,7 +3,7 @@ import { Button, Empty } from 'antd'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import '@/shared/styles/surface-tokens.css'
 import type { ApiMatchOutputSources } from '../../api/apiInterfaceMatch.api'
-import { apiCandidateCaseYaml, apiCaseScenario, groupApiCandidateCases } from '../../utils/apiCandidateReview'
+import { apiCandidateCaseYaml, apiCaseScenario, groupApiCandidateCases, rebindApiCandidateCase } from '../../utils/apiCandidateReview'
 import { buildApiConfigContract } from '../../utils/apiConfigContract'
 import type { ApiConfigCaseView, ApiConfigDiagramData } from '../../utils/apiConfigDiagram'
 import { ArtifactModeControls } from '../ArtifactViewTabs'
@@ -13,12 +13,12 @@ import { DETAIL_TITLE, METHOD_BASE, ORDER_TEXT, methodTone } from './apiConfigCl
 import { useApiConfigDetail } from './useApiConfigDetail'
 import { useVerifiedApiCandidateSources } from './useVerifiedApiCandidateSources'
 
-const caseIdentity = (row?: ApiConfigCaseView) => row?.reviewIdentity ?? row?.key
-
 export function ApiCandidateResultView({ data, sources }: { data: ApiConfigDiagramData; sources?: ApiMatchOutputSources }) {
   const verifiedSources = useVerifiedApiCandidateSources(data.originalContent, sources)
   const groups = useMemo(() => groupApiCandidateCases(data.cases, verifiedSources), [data, verifiedSources])
-  const [selection, setSelection] = useState(() => ({ key: data.cases[0]?.key, identity: caseIdentity(data.cases[0]) }))
+  const [selection, setSelection] = useState<{ cases: ApiConfigCaseView[]; row: ApiConfigCaseView | null | undefined }>(
+    () => ({ cases: data.cases, row: data.cases[0] }),
+  )
   const [mode, setMode] = useState<'visual' | 'yaml'>('visual')
   const [reading, setReading] = useState(false)
   const panel = useRef<HTMLDivElement>(null)
@@ -27,22 +27,24 @@ export function ApiCandidateResultView({ data, sources }: { data: ApiConfigDiagr
   const title = useRef<HTMLHeadingElement>(null)
   const savedScroll = useRef(0)
   const pendingFocus = useRef<'detail' | 'list' | null>(null)
-  const matches = data.cases.filter((item) => caseIdentity(item) === selection.identity)
-  const apiCase = (matches.length === 1 ? matches[0] : matches.find((item) => item.key === selection.key)) ?? data.cases[0]
+  const row = selection.cases === data.cases || selection.row === null ? selection.row
+    : selection.row && rebindApiCandidateCase(selection.cases, data.cases, selection.row)
+  const needsSelection = row === null
+  const apiCase = needsSelection ? undefined : row ?? data.cases[0]
   const contract = useMemo(() => apiCase && buildApiConfigContract(apiCase), [apiCase])
   const detail = useApiConfigDetail(apiCase, contract, true)
   const yaml = mode === 'yaml' && apiCase ? apiCandidateCaseYaml(apiCase) : null
   const wholeYaml = mode === 'yaml' && yaml === null
 
   useLayoutEffect(() => {
-    if (apiCase?.key !== selection.key || caseIdentity(apiCase) !== selection.identity) {
-      setSelection({ key: apiCase?.key, identity: caseIdentity(apiCase) })
+    if (selection.cases !== data.cases) {
+      setSelection({ cases: data.cases, row: needsSelection ? null : apiCase })
     }
-    if (!apiCase && reading) {
+    if ((!apiCase && reading) || (needsSelection && selection.row !== null)) {
       pendingFocus.current = 'list'
       setReading(false)
     }
-  }, [apiCase, reading, selection])
+  }, [apiCase, data.cases, needsSelection, reading, selection])
 
   useLayoutEffect(() => {
     const body = panel.current?.querySelector('[data-api-review-body]')
@@ -68,7 +70,7 @@ export function ApiCandidateResultView({ data, sources }: { data: ApiConfigDiagr
     if (!item) return
     savedScroll.current = list.current?.scrollTop ?? 0
     pendingFocus.current = 'detail'
-    setSelection({ key, identity: caseIdentity(item) })
+    setSelection({ cases: data.cases, row: item })
     setReading(true)
   }
 
@@ -107,7 +109,8 @@ export function ApiCandidateResultView({ data, sources }: { data: ApiConfigDiagr
 
   return <section className="tp-surface @container flex min-h-0 min-w-0 flex-1 flex-col text-[var(--ai-text)]" aria-label="API 候选用例审阅">
     <div className="grid min-h-0 flex-1 grid-cols-[var(--app-sidebar-width)_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] overflow-hidden rounded-[var(--srf-radius-card)] border border-[var(--app-surface-border)] @max-[48rem]:grid-cols-1">
-      <ApiCandidateRail data={data} groups={groups} selected={apiCase} reading={reading && Boolean(apiCase)} listRef={list} onSelect={selectCase} />
+      <ApiCandidateRail data={data} groups={groups} selected={apiCase} needsSelection={needsSelection}
+        reading={reading && Boolean(apiCase)} listRef={list} onSelect={selectCase} />
       <div ref={panel} className={`min-h-0 min-w-0 flex-col bg-[var(--app-surface)] ${reading && apiCase ? 'flex' : 'flex @max-[48rem]:hidden'}`}
         onKeyDown={(event) => {
           if (event.key !== 'Escape' || !openOnMobile.current?.getClientRects().length) return

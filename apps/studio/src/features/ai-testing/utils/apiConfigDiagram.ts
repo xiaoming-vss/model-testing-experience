@@ -13,6 +13,7 @@ export type ApiConfigCaseView = {
   source: Record<string, unknown>
   yaml?: string | null
   reviewIdentity?: string
+  reviewSourceKey?: string
   name: string
   orderNo?: number
   method: string
@@ -177,16 +178,16 @@ export function normalizeApiConfigCases(content?: string, candidate = false): Ap
         ]
         const orderText = pickText(record, ['orderNo', 'order', 'sort'])
         const orderNo = Number(orderText)
-        const name = pickText(record, ['name', 'caseName', 'title']) || entry.key
+        const sourceName = pickText(record, ['name', 'caseName', 'title'])
 
         return {
           key: `${entry.key}-${entry.index}`,
           source: record,
           ...(document ? { yaml: extractApiCandidateYaml(yaml, document,
             document.getIn(sequenceKey ? [sequenceKey, entry.index] : [hasCaseSequence ? entry.index : entry.key], true)) } : {}),
-          ...(candidate ? { reviewIdentity: JSON.stringify(!hasCaseSequence ? ['key', entry.key]
-            : orderText ? ['order', orderText, name] : ['route', name, method, path]) } : {}),
-          name,
+          ...(candidate ? { reviewIdentity: JSON.stringify([sourceName, method, path]),
+            ...(!hasCaseSequence ? { reviewSourceKey: entry.key } : {}) } : {}),
+          name: sourceName || entry.key,
           ...(Number.isFinite(orderNo) ? { orderNo } : {}),
           method,
           path,

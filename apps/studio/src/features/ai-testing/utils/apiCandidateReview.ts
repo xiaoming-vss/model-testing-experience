@@ -19,6 +19,31 @@ export type ApiCandidateGroup = {
   cases: ApiConfigCaseView[]
 }
 
+export function rebindApiCandidateCase(
+  previous: ApiConfigCaseView[], next: ApiConfigCaseView[], selected: ApiConfigCaseView,
+): ApiConfigCaseView | null | undefined {
+  if (selected.reviewSourceKey !== undefined) {
+    return next.find((row) => row.reviewSourceKey === selected.reviewSourceKey)
+  }
+
+  // Only the lossless snippet can distinguish rows sharing the same display identity.
+  if (selected.yaml && previous.filter((row) => row.yaml === selected.yaml).length === 1) {
+    const exact = next.filter((row) => row.yaml === selected.yaml)
+    if (exact.length === 1) return exact[0]
+  }
+
+  const possible = next.filter((row) => row.reviewIdentity === selected.reviewIdentity)
+  if (!possible.length) return undefined
+  // An explicit ordinal corroborates an otherwise unique named route, but never breaks a tie.
+  const order = selected.orderNo
+  if (possible.length === 1 && order && Number.isSafeInteger(order) && order > 0 && possible[0].orderNo === order &&
+    previous.filter((row) => row.reviewIdentity === selected.reviewIdentity).length === 1 &&
+    previous.filter((row) => row.orderNo === order).length === 1 && next.filter((row) => row.orderNo === order).length === 1) {
+    return possible[0]
+  }
+  return null
+}
+
 export async function apiCandidateYamlHash(content: string) {
   const normalized = content.replace(/\r\n?/g, '\n')
   return `sha256:${await sha256Hex(new TextEncoder().encode(`yaml\0${normalized}`).buffer)}`
@@ -55,7 +80,7 @@ export function groupApiCandidateCases(cases: ApiConfigCaseView[], sources?: Api
       : hasRoute ? JSON.stringify(['route', method, path]) : apiCase.key
     const existing = groups.get(key)
     if (existing) existing.cases.push(apiCase)
-    else groups.set(key, { key: apiCase.key, method, path, linked: hasRoute, cases: [apiCase] })
+    else groups.set(key, { key, method, path, linked: hasRoute, cases: [apiCase] })
   }
   return [...groups.values()]
 }

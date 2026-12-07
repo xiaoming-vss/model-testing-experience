@@ -7,11 +7,13 @@ import { METHOD_BASE, methodTone } from './apiConfigClasses'
 import styles from '../../styles/api-config.module.css'
 
 const FOCUS_RING = 'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--app-review-focus-ring)]'
+const RAIL_STATUS_TEXT = 'm-0 text-[12px] text-[var(--ai-text-secondary)]'
 
-export function ApiCandidateRail({ data, groups, selected, reading, listRef, onSelect }: {
+export function ApiCandidateRail({ data, groups, selected, needsSelection, reading, listRef, onSelect }: {
   data: ApiConfigDiagramData
   groups: ApiCandidateGroup[]
   selected?: ApiConfigCaseView
+  needsSelection: boolean
   reading: boolean
   listRef: Ref<HTMLElement>
   onSelect: (key: string) => void
@@ -19,7 +21,7 @@ export function ApiCandidateRail({ data, groups, selected, reading, listRef, onS
   const id = useId()
   const [query, setQuery] = useState('')
   const [scenario, setScenario] = useState('')
-  const [expanded, setExpanded] = useState(() => new Set(groups[0] ? [groups[0].key] : []))
+  const [expanded, setExpanded] = useState<Map<string, boolean>>(() => new Map())
   const [closedMatches, setClosedMatches] = useState<Set<string>>(new Set())
   const term = query.trim().toLowerCase()
   const filtered = Boolean(term || scenario)
@@ -31,9 +33,12 @@ export function ApiCandidateRail({ data, groups, selected, reading, listRef, onS
   const selectionFiltered = selected && !results.some((entry) => entry.cases.includes(selected))
   const interfaceCount = groups.filter((group) => group.linked).length
 
-  function toggle(key: string) {
-    const set = filtered ? setClosedMatches : setExpanded
-    set((current) => {
+  function toggle(key: string, open: boolean) {
+    if (!filtered) {
+      setExpanded((current) => new Map(current).set(key, !open))
+      return
+    }
+    setClosedMatches((current) => {
       const next = new Set(current)
       if (next.has(key)) next.delete(key)
       else next.add(key)
@@ -52,7 +57,7 @@ export function ApiCandidateRail({ data, groups, selected, reading, listRef, onS
     <div className="grid shrink-0 gap-2 border-b border-[var(--app-list-row-border)] p-4">
       <div>
         <h2 className="tp-list-title">接口与用例</h2>
-        <p className="m-0 text-[12px] text-[var(--ai-text-secondary)]"><b>{interfaceCount}</b> 个接口 · <b>{data.cases.length}</b> 条用例</p>
+        <p className={RAIL_STATUS_TEXT}><b>{interfaceCount}</b> 个接口 · <b>{data.cases.length}</b> 条用例</p>
       </div>
       <Input id={`${id}-search`} aria-label="搜索用例名称、路径或方法" className="min-w-0" allowClear
         prefix={<SearchOutlined aria-hidden />} placeholder="搜索名称、路径或方法" value={query}
@@ -65,6 +70,9 @@ export function ApiCandidateRail({ data, groups, selected, reading, listRef, onS
           {apiCaseScenarios.map((type) => <option key={type}>{type}</option>)}
         </select>
       </label>
+      {needsSelection ? <p role="status" className={RAIL_STATUS_TEXT}>
+        产物已更新，无法确认原用例，请重新选择。
+      </p> : null}
     </div>
 
     <nav ref={listRef} aria-label="接口分组及用例" className="min-h-0 flex-1 overflow-y-auto px-3 py-1">
@@ -72,10 +80,11 @@ export function ApiCandidateRail({ data, groups, selected, reading, listRef, onS
         <strong>{filtered ? '没有匹配的用例' : '暂无候选用例'}</strong>
         {filtered ? <Button size="small" onClick={clearFilters}>清除筛选</Button> : null}
       </div> : results.map(({ group, index, cases }) => {
-        const open = filtered ? !closedMatches.has(group.key) : expanded.has(group.key)
+        const open = filtered ? !closedMatches.has(group.key)
+          : expanded.get(group.key) ?? (index === 0 || group.cases.some((apiCase) => apiCase === selected))
         const groupId = `${id}-group-${index}`
         return <div key={group.key} className="border-b border-[var(--app-list-row-border)] py-1">
-          <button type="button" aria-expanded={open} aria-controls={groupId} onClick={() => toggle(group.key)}
+          <button type="button" aria-expanded={open} aria-controls={groupId} onClick={() => toggle(group.key, open)}
             className={`grid w-full cursor-pointer grid-cols-[minmax(0,1fr)_auto] gap-x-2 rounded-[var(--srf-radius-control)] border-0 bg-transparent px-2 py-2 text-left hover:bg-[var(--srf-hover)] ${FOCUS_RING}`}>
             <span className="inline-flex min-w-0 items-center gap-2">
               <RightOutlined aria-hidden className={`${styles.chevron}${open ? ` ${styles.chevronOpen}` : ''} text-[10px] text-[var(--ai-text-secondary)]`} />
@@ -88,7 +97,7 @@ export function ApiCandidateRail({ data, groups, selected, reading, listRef, onS
           <div id={groupId} hidden={!open} className="ml-2 border-l border-[var(--app-list-row-border)] pl-2">
             {cases.map((apiCase) => <button type="button" key={apiCase.key} aria-current={selected?.key === apiCase.key}
               title={apiCase.name} onClick={() => {
-                if (filtered && !expanded.has(group.key)) setExpanded((current) => new Set([...current, group.key]))
+                if (filtered) setExpanded((current) => new Map(current).set(group.key, true))
                 onSelect(apiCase.key)
               }}
               className={`block w-full cursor-pointer rounded-[var(--srf-radius-control)] border-0 bg-transparent px-2 py-2 text-left text-[12px] leading-5 [overflow-wrap:anywhere] hover:bg-[var(--srf-hover)] aria-[current=true]:bg-[var(--srf-accent-soft)] aria-[current=true]:font-semibold aria-[current=true]:text-[var(--srf-accent-strong)] ${FOCUS_RING}`}>
