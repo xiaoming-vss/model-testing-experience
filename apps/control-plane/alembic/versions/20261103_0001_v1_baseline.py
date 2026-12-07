@@ -3015,6 +3015,12 @@ def upgrade() -> None:
         sa.Column("name", sa.String(length=100), nullable=False, comment="API 测试集名称"),
         sa.Column("description", sa.String(length=512), nullable=False, comment="业务描述"),
         sa.Column(
+            "scenario_plan_json",
+            sa.JSON(none_as_null=True),
+            nullable=True,
+            comment="已导入的冻结 API 场景来源与有序执行计划；空值为普通集合",
+        ),
+        sa.Column(
             "effective_import_id",
             sa.String(length=64),
             nullable=True,

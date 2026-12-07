@@ -4,6 +4,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, model_validator
 
+from testing_agent.schemas.api_dependency_graph import DependencyGraph, GraphValidation
 from testing_agent.schemas.api_interface_match import MatchCommand, StartMatch
 from testing_agent.schemas.generation_candidates import (
     CandidateContract,
@@ -24,12 +25,16 @@ class InterfaceConfigItem(CandidateContract):
     full_path: str = ""
     software_repository_id: str = ""
     software_repository_name: str = ""
+    record_version: int | None = None
+    definition_digest: str | None = None
 
 
 class InterfaceConfigView(CandidateContract):
     schema_version: Literal["api_interface_config/1.0"] = "api_interface_config/1.0"
     interface_ids: list[Identifier]
     items: list[InterfaceConfigItem]
+    graph: DependencyGraph | None = None
+    validation: GraphValidation | None = None
 
 
 class LegacySource(CandidateContract):
@@ -59,6 +64,7 @@ class LegacySeed(CandidateContract):
 class ConfigCapabilities(CandidateContract):
     unified_enabled: bool
     match_enabled: bool
+    dependency_graph_enabled: bool = False
 
 
 class ConfigCurrent(CurrentStageView):
@@ -81,10 +87,18 @@ class ConfigContinuationRead(CandidateContract):
     continuation: ConfigContinuation | None
 
 
+class ConfigAdoptedSource(CandidateContract):
+    candidate_id: Identifier
+    content_token: Identifier
+
+
 class ConfigDetail(CandidateDetailView):
     interface_config: InterfaceConfigView
     interface_count: int
     editable: bool
+    adopted_source: ConfigAdoptedSource | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class ConfigSummary(CandidateSummaryView):
@@ -156,6 +170,7 @@ class ConfigAttemptRead(CandidateContract):
 class ConfigDelta(MatchCommand):
     add_interface_ids: list[Identifier] = Field(default_factory=list, max_length=1000)
     remove_interface_ids: list[Identifier] = Field(default_factory=list, max_length=1000)
+    graph: DependencyGraph | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def validate_delta(self):
@@ -183,6 +198,6 @@ class ConfigEdit(ConfigDelta):
 class ConfigPatch(ConfigEdit):
     @model_validator(mode="after")
     def validate_operation(self):
-        if not self.add_interface_ids and not self.remove_interface_ids:
+        if not self.add_interface_ids and not self.remove_interface_ids and self.graph is None:
             raise ValueError("请提交至少一个接口变更")
         return self

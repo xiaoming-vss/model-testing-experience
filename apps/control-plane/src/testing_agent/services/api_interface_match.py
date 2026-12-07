@@ -12,6 +12,7 @@ from sqlalchemy import select
 
 from testing_agent.core.errors import AppError, ErrBadRequest, ErrNotFound
 from testing_agent.core.sid import new_id
+from testing_agent.db.savepoint import ensure_outer_transaction
 from testing_agent.domain.ai_tasks import task_type_for
 from testing_agent.domain.api_interface_match import (
     COMPLETE,
@@ -231,6 +232,8 @@ class ApiInterfaceMatch:
         try:
             parent = await scope.authorize(self.requirement_id, self.actor_id)
             await self.session.rollback()
+            if action != "read":
+                await self.session.run_sync(ensure_outer_transaction, write=True)
             await scope.lock_parents(self.requirement_id, self.actor_id, parent)
             yield parent
             await self.session.commit()

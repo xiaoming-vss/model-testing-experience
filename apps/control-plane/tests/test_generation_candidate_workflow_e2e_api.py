@@ -8,7 +8,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from hashlib import sha256
-from threading import Event
+from threading import Barrier, Event
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -39,6 +39,7 @@ from testing_agent.models.function_test_case import FunctionTestCase
 from testing_agent.models.function_test_suite import FunctionTestSuite
 from testing_agent.models.generation_candidates import (
     AiGenerationCandidate,
+    AiGenerationReviewReceipt,
     AiGenerationStageContent,
 )
 from testing_agent.models.integration_connection import IntegrationConnection
@@ -1800,6 +1801,10 @@ def api_match_ready(workflow, monkeypatch, request):
     body, receipt = launch(workflow, "requirement_analysis", "extracting_text")
     artifact = material_artifact()
     artifact["materialBlocks"][0]["content"]["text"] = "通过 POST /orders 创建订单"
+    if getattr(request, "param", None) == "state_relation":
+        artifact["materialBlocks"][0]["content"]["text"] = (
+            "查询采集数据的状态和 ID，仅在 READY 状态时使用 ID 启动切片"
+        )
     if getattr(request, "param", None) == "scoped_gaps":
         other = deepcopy(artifact["materialBlocks"][0])
         other["id"] = "B2"
@@ -3795,10 +3800,1851 @@ def config_review_body(ready, candidate, **options):
     }
 
 
+@pytest.fixture
+def dfmr_candidate(config_ready):
+    ready = config_ready
+    integer = {"type": "integer"}
+    state = {"type": "string"}
+    response_properties = {"id": integer, "status": state, "uploaded": {"type": "boolean"}}
+    task = {"type": "object", "properties": response_properties}
+
+    def response(shape):
+        return {"allOf": [{"type": "object"}, {"properties": {"metadata": shape}}]}
+
+    ids = {
+        "create": ("POST", "/tasks", "none", None, response(task)),
+        "detail": ("GET", "/tasks/{id}", "none", None, response(task)),
+        "jobs": (
+            "POST",
+            "/tasks/{id}/jobs",
+            "none",
+            None,
+            response({"type": "array", "items": task}),
+        ),
+        "collect": (
+            "POST",
+            "/tasks/{id}/video-data",
+            "json",
+            {
+                "allOf": [
+                    {"type": "object"},
+                    {"properties": {"jobId": integer}, "required": ["jobId"]},
+                ]
+            },
+            response(task),
+        ),
+        "check": ("GET", "/video-data/{dataId}", "none", None, response(task)),
+        "slice": ("POST", "/video-data/slice/{dataId}", "none", None, response(task)),
+    }
+
+    async def seed(session):
+        for name, (method, path, kind, body, schema) in ids.items():
+            session.add(
+                ApiInterface(
+                    interface_id=name,
+                    software_repository_id="frontend-binding",
+                    name=name,
+                    method=method,
+                    path=path,
+                    path_key=path_key(path),
+                    path_params_json=[
+                        {"name": key, "type": "integer", "required": True}
+                        for key in ("id", "dataId")
+                        if name != "detail" and "{" + key + "}" in path
+                    ],
+                    body_type=kind,
+                    body_schema_json=body,
+                    response_schema_json=schema,
+                )
+            )
+        await session.commit()
+
+    run_in_app(ready, seed)
+    return ready, list(ids)
+
+
+def scenario_payload(name, steps, edges, *, conditions=(), inputs=()):
+    return {
+        "scenarioId": name,
+        "title": name,
+        "targetStepId": steps[-1],
+        "steps": [{"stepId": step, "interfaceId": step, "source": "manual"} for step in steps],
+        "dependencies": [
+            {
+                "dependencyId": f"data-{index}",
+                "fromStepId": start,
+                "toStepId": end,
+                "kind": "data",
+                "binding": {"fromPointer": origin, "toPointer": target},
+            }
+            for index, (start, end, origin, target) in enumerate(edges)
+        ]
+        + [
+            {
+                "dependencyId": f"state-{index}",
+                "fromStepId": start,
+                "toStepId": end,
+                "kind": "state",
+                "condition": {"pointer": pointer, "equals": value},
+            }
+            for index, (start, end, pointer, value) in enumerate(conditions)
+        ],
+        "inputs": list(inputs),
+    }
+
+
+def test_dependency_graph_adopt_import_freezes_dfmr_shapes_and_worker_capability(
+    dfmr_candidate, tmp_path
+):
+    ready, identifiers = dfmr_candidate
+    version = "api_dependency_graph/1.0"
+    detail = scenario_payload(
+        "task-detail", ["create", "detail"], [("create", "detail", "/metadata/id", "/path/id")]
+    )
+    slicing = scenario_payload(
+        "collect-slice",
+        ["create", "jobs", "collect", "check", "slice"],
+        [
+            ("create", "jobs", "/metadata/id", "/path/id"),
+            ("create", "collect", "/metadata/id", "/path/id"),
+            ("jobs", "collect", "/metadata/0/id", "/body/jobId"),
+            ("collect", "check", "/metadata/id", "/path/dataId"),
+            ("collect", "slice", "/metadata/id", "/path/dataId"),
+        ],
+        conditions=[("check", "slice", "/metadata/status", "READY")],
+    )
+    draft = scenario_payload(
+        "missing",
+        ["detail"],
+        [],
+        inputs=[
+            {"name": "externalTaskId", "stepId": "detail", "toPointer": "/path/id"},
+        ],
+    )
+    incomplete = scenario_payload("needs-input", ["detail"], [])
+    graph = {"schemaVersion": version, "scenarios": [detail, slicing, draft, incomplete]}
+    create = {"requestId": str(uuid4()), "interfaceIds": identifiers, "graph": graph}
+    candidate = config_data(config_command(ready, "post", "/candidates", **create), 201)[
+        "candidate"
+    ]
+    checked = candidate["interfaceConfig"]["validation"]["scenarios"]
+    assert [(entry["scenarioId"], entry["status"]) for entry in checked] == [
+        ("task-detail", "ready"),
+        ("collect-slice", "ready"),
+        ("missing", "ready"),
+        ("needs-input", "incomplete"),
+    ]
+    assert checked[1]["executionOrder"] == ["create", "jobs", "collect", "check", "slice"]
+    assert checked[3]["gaps"][0]["field"] == "/path/id"
+    path = "/candidates/" + candidate["candidateId"]
+    saved = candidate["interfaceConfig"]["graph"]
+    saved["scenarios"][0]["steps"][0]["position"] = {"x": 45, "y": 60}
+    command = {"requestId": str(uuid4()), **config_edit_version(candidate), "graph": saved}
+    candidate = config_data(config_command(ready, "patch", path, **command), 200)["candidate"]
+    assert read(ready, ready.config_path + path)["interfaceConfig"]["graph"] == saved
+    assert config_data(config_command(ready, "patch", path, **command), 200)["replayed"]
+    assert (
+        config_data(
+            config_command(ready, "patch", path, **{**command, "requestId": str(uuid4())}), 409
+        )["reason"]
+        == "concurrent_change"
+    )
+    cycle = deepcopy(saved)
+    cycle["scenarios"][0]["dependencies"].append(
+        {"dependencyId": "back", "fromStepId": "detail", "toStepId": "create", "kind": "sequence"}
+    )
+    rejected = config_data(
+        config_command(
+            ready,
+            "patch",
+            path,
+            requestId=str(uuid4()),
+            graph=cycle,
+            **config_edit_version(candidate),
+        ),
+        400,
+    )
+    assert rejected["reason"] == "invalid_dependency_graph"
+    assert rejected["validation"]["scenarios"][0]["gaps"][0]["code"] == "dependency_cycle"
+    adopted = config_data(
+        config_command(ready, "post", "/adoption", **config_review_body(ready, candidate)), 200
+    )
+    source = {"candidateId": candidate["candidateId"], "contentToken": adopted["contentToken"]}
+
+    # Editing the interface library after adoption does not mutate the scenario plan.
+    async def edit_library(session):
+        await session.execute(
+            sa.update(ApiInterface)
+            .where(ApiInterface.interface_id == "jobs")
+            .values(response_schema_json={"type": "object"}, version=2)
+        )
+        await session.commit()
+
+    run_in_app(ready, edit_library)
+    env = config_data(
+        ready.api.post(
+            f"/v1/projects/{ready.pid}/api-environments",
+            headers=ready.headers,
+            json={"name": "fixture", "baseUrl": "http://127.0.0.1:18080"},
+        ),
+        200,
+    )["environmentId"]
+    _, outsider = account(ready.api, "scenario-outsider")
+    assert (
+        config_command(
+            ready,
+            "post",
+            "/scenario-collection/import",
+            headers=outsider,
+            **source,
+            scenarioId="collect-slice",
+            requestId=str(uuid4()),
+            name="denied",
+        ).status_code
+        == 403
+    )
+    assert (
+        config_data(
+            config_command(
+                ready, "post", "/scenario-collection/preview", **source, scenarioId="needs-input"
+            ),
+            409,
+        )["reason"]
+        == "scenario_incomplete"
+    )
+    for scenario in ("task-detail", "collect-slice", "missing"):
+        values = {**source, "scenarioId": scenario}
+        preview = config_data(
+            config_command(ready, "post", "/scenario-collection/preview", **values), 200
+        )
+        if scenario == "collect-slice":
+            assert preview["items"][2]["bindings"][-1]["valueType"] == "integer"
+            assert preview["items"][1]["extractRules"][0]["sourceExpr"] == "/metadata/0/id"
+        body = {**values, "requestId": str(uuid4()), "name": scenario}
+        imported = config_data(
+            config_command(ready, "post", "/scenario-collection/import", **body), 200
+        )
+        replay = config_data(
+            config_command(ready, "post", "/scenario-collection/import", **body), 200
+        )
+        assert replay == {**imported, "replayed": True}
+        run_url = f"/v1/api-collections/{imported['collectionId']}/run"
+        kicked = ready.api.post(run_url, headers=ready.headers, json={"environmentId": env})
+        if scenario == "missing":
+            assert config_data(kicked, 400)["reason"] == "scenario_inputs_missing_or_invalid"
+            continue
+        config_data(kicked, 200)
+        for path in ("claim", "claim-next"):
+            assert (
+                ready.api.post(
+                    f"/internal/api-worker/tasks/{path}",
+                    headers=ready.worker_headers,
+                    json={"workerId": "old-worker"},
+                ).status_code
+                == 204
+            )
+        claim = config_data(
+            ready.api.post(
+                "/internal/api-worker/tasks/claim-next",
+                headers=ready.worker_headers,
+                json={"workerId": "scenario-worker", "capabilities": [version]},
+            ),
+            200,
+        )
+        snapshot = config_data(
+            ready.api.get(
+                f"/internal/api-worker/tasks/{claim['taskId']}/snapshot",
+                headers=ready.worker_headers,
+            ),
+            200,
+        )["collectionRun"]
+        assert len(snapshot["items"]) == len(preview["items"])
+        assert all(not item["continueOnFailure"] for item in snapshot["items"])
+        assert snapshot["items"][-1]["caseRun"]["requestTemplate"]["scenarioStepId"] in {
+            "detail",
+            "slice",
+        }
+        (tmp_path / f"{scenario}.json").write_text(json.dumps(snapshot))
+
+
+@pytest.mark.parametrize("api_match_ready", ["state_relation"], indirect=True)
+@pytest.mark.parametrize("long_data_first", [False, True], ids=["state-first", "long-data-first"])
+def test_unified_match_projects_state_independently_from_data(dfmr_candidate, long_data_first):
+    ready, _ = dfmr_candidate
+    ready.match_url = ready.config_path
+
+    def state_and_data(output):
+        output["evidence"][0]["quote"] = "仅在 READY 状态时使用 ID 启动切片"
+        scenario = output["scenarios"][0]
+        scenario["actions"] = [
+            {
+                "actionId": "check",
+                "order": 1,
+                "verb": "查询",
+                "object": "采集数据",
+                "required": True,
+                "sourceBlockIds": ["B1"],
+                "stateTransition": {"to": "READY", "evidenceIds": ["ev"]},
+            },
+            {
+                "actionId": "slice",
+                "order": 2,
+                "verb": "启动",
+                "object": "切片",
+                "required": True,
+                "sourceBlockIds": ["B1"],
+            },
+        ]
+        scenario["dependencies"] = [
+            {
+                "fromActionId": "check",
+                "toActionId": "slice",
+                "kind": kind,
+                "binding": binding,
+                "sourceBlockIds": ["B1"],
+            }
+            for kind, binding in (
+                ("state", {"fromPointer": "/metadata/status"}),
+                ("data", {"fromPointer": "/metadata/id", "toPointer": "/path/dataId"}),
+            )
+        ]
+        if long_data_first:
+            scenario["dependencies"].reverse()
+            scenario["dependencies"][0]["binding"]["fromPointer"] = "/metadata/" + "x" * 513
+        output["actionMatches"] = [
+            {
+                "actionId": step,
+                "assessments": [
+                    {
+                        "candidateRef": {"interfaceId": step, "recordVersion": 1},
+                        "fit": "semantic",
+                        "evidenceIds": ["ev"],
+                        "differences": [
+                            {"dimension": "business_identity", "judgment": "supports", "note": note}
+                        ],
+                    }
+                ],
+            }
+            for step, note in (("check", "查询采集数据"), ("slice", "启动切片"))
+        ]
+
+    attempt, _ = simulated_match(
+        ready, unified=True, start_path="/candidate-run", edit=state_and_data
+    )
+    assert attempt["status"] == "succeeded"
+    view = read(ready, ready.config_path + "/candidates/" + attempt["candidateId"])[
+        "interfaceConfig"
+    ]
+    dependencies = view["graph"]["scenarios"][0]["dependencies"]
+    state, data = reversed(dependencies) if long_data_first else dependencies
+    assert state["kind"] == "state"
+    assert state["condition"] == {"pointer": "/metadata/status", "equals": "READY"}
+    assert data["kind"] == "data"
+    if long_data_first:
+        assert data["binding"] is None
+        assert any(
+            gap["code"] == "missing_binding" for gap in view["validation"]["scenarios"][0]["gaps"]
+        )
+    else:
+        assert data["binding"] == {
+            "fromPointer": "/metadata/id",
+            "toPointer": "/path/dataId",
+        }
+        assert [
+            (gap["code"], gap["stepId"], gap["field"])
+            for gap in view["validation"]["scenarios"][0]["gaps"]
+        ] == [("missing_input", "check", "/path/dataId")]
+
+
+def matched_two_step_data(output, target, from_pointer, to_pointer, *, verification_mode=None):
+    scenario = output["scenarios"][0]
+    scenario["actions"][0]["references"] = []
+    action = {
+        "actionId": "target",
+        "order": 2,
+        "verb": "执行",
+        "object": target,
+        "required": True,
+        "sourceBlockIds": ["B1"],
+    }
+    if verification_mode:
+        action["preconditions"] = [
+            {
+                "constraintId": "ready-required",
+                "text": "采集记录必须达到 READY 才能切片"
+                if verification_mode == "runtime_state"
+                else "测试样本已获批准",
+                "basisStatus": "explicit",
+                "sourceBlockIds": ["B1"],
+                "verificationMode": verification_mode,
+            }
+        ]
+    scenario["actions"].append(action)
+    assessment = output["actionMatches"][0]["assessments"][0]
+    assessment.update(
+        fit="semantic",
+        differences=[
+            {"dimension": "business_identity", "judgment": "supports", "note": "匹配动作"}
+        ],
+    )
+    output["actionMatches"].append(
+        {
+            "actionId": "target",
+            "assessments": [
+                {
+                    **assessment,
+                    "candidateRef": {"interfaceId": target, "recordVersion": 1},
+                }
+            ],
+        }
+    )
+    scenario["dependencies"] = [
+        {
+            "fromActionId": "create",
+            "toActionId": "target",
+            "kind": "data",
+            "sourceBlockIds": ["B1"],
+            "binding": {"fromPointer": from_pointer, "toPointer": to_pointer},
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    ("target", "from_pointer", "to_pointer", "expected"),
+    [
+        ("detail", "/metadata/id", "/path/id", "string"),
+        ("collect", "/metadata/status", "/body/jobId", None),
+    ],
+)
+def test_unified_automatic_bindings_share_compiler_types(
+    dfmr_candidate, target, from_pointer, to_pointer, expected
+):
+    ready, _ = dfmr_candidate
+    ready.match_url = ready.config_path
+    attempt, _ = simulated_match(
+        ready,
+        interface_id="create",
+        unified=True,
+        start_path="/candidate-run",
+        edit=lambda output: matched_two_step_data(output, target, from_pointer, to_pointer),
+    )
+    path = "/candidates/" + attempt["candidateId"]
+    candidate = read(ready, ready.config_path + path)
+    graph = candidate["interfaceConfig"]["graph"]
+    if expected:
+        assert graph["scenarios"][0]["dependencies"][0]["binding"] == {
+            "fromPointer": from_pointer,
+            "toPointer": to_pointer,
+        }
+        assert candidate["interfaceConfig"]["validation"]["scenarios"][0]["status"] == "ready"
+        adopted = config_data(
+            config_command(ready, "post", "/adoption", **config_review_body(ready, candidate)), 200
+        )
+        preview = config_data(
+            config_command(
+                ready,
+                "post",
+                "/scenario-collection/preview",
+                candidateId=candidate["candidateId"],
+                contentToken=adopted["contentToken"],
+                scenarioId="order",
+            ),
+            200,
+        )
+        assert preview["items"][1]["bindings"][0]["valueType"] == expected
+    else:
+        edge = graph["scenarios"][0]["dependencies"][0]
+        assert edge["binding"] is None
+        edge.update(
+            source="manual",
+            evidenceRefs=[],
+            binding={
+                "fromPointer": from_pointer,
+                "toPointer": to_pointer,
+            },
+        )
+        rejected = config_data(
+            config_command(
+                ready,
+                "patch",
+                path,
+                requestId=str(uuid4()),
+                graph=graph,
+                **config_edit_version(candidate),
+            ),
+            400,
+        )
+        assert "incompatible_binding" in {
+            gap["code"] for gap in rejected["validation"]["scenarios"][0]["gaps"]
+        }
+
+
+@pytest.mark.parametrize("proof", ["condition", "review"])
+def test_unified_matched_readiness_requires_scoped_proof(dfmr_candidate, proof):
+    ready, _ = dfmr_candidate
+    ready.match_url = ready.config_path
+    attempt, _ = simulated_match(
+        ready,
+        interface_id="create",
+        unified=True,
+        start_path="/candidate-run",
+        edit=lambda output: matched_two_step_data(
+            output,
+            "slice",
+            "/metadata/id",
+            "/path/dataId",
+            verification_mode="external_fact" if proof == "review" else "runtime_state",
+        ),
+    )
+    path = "/candidates/" + attempt["candidateId"]
+    candidate = read(ready, ready.config_path + path)
+
+    def check_status(value, expected):
+        validation = value["interfaceConfig"]["validation"]["scenarios"][0]
+        assert validation["status"] == expected
+        if expected == "incomplete":
+            assert any(
+                gap.get("constraintId") == "ready-required" and gap["stepId"] == "target"
+                for gap in validation["gaps"]
+            )
+
+    check_status(candidate, "incomplete")
+    graph = candidate["interfaceConfig"]["graph"]
+    step = graph["scenarios"][0]["steps"][-1]
+    step["position"] = {"x": 20, "y": 40}
+    graph["scenarios"][0]["dependencies"].append(
+        {
+            "dependencyId": "order-only",
+            "fromStepId": "create",
+            "toStepId": "target",
+            "kind": "sequence",
+        }
+    )
+    candidate = config_data(
+        config_command(
+            ready,
+            "patch",
+            path,
+            requestId=str(uuid4()),
+            graph=graph,
+            **config_edit_version(candidate),
+        ),
+        200,
+    )["candidate"]
+    check_status(candidate, "incomplete")
+
+    graph["scenarios"][0]["businessReviews"] = [
+        {
+            "stepId": "create" if proof == "review" else "target",
+            "constraintId": "ready-required",
+            "definitionDigest": step["definitionDigest"],
+            "note": "已人工复核",
+        }
+    ]
+    rejected = config_data(
+        config_command(
+            ready,
+            "patch",
+            path,
+            requestId=str(uuid4()),
+            graph=graph,
+            **config_edit_version(candidate),
+        ),
+        400,
+    )
+    assert "invalid_business_review" in {
+        gap["code"] for gap in rejected["validation"]["scenarios"][0]["gaps"]
+    }
+    check_status(read(ready, ready.config_path + path), "incomplete")
+    if proof == "condition":
+        graph["scenarios"][0]["businessReviews"].clear()
+        graph["scenarios"][0]["dependencies"].append(
+            {
+                "dependencyId": "checked-state",
+                "fromStepId": "create",
+                "toStepId": "target",
+                "kind": "state",
+                "condition": {
+                    "pointer": "/metadata/status",
+                    "equals": "READY",
+                    "constraintId": "ready-required",
+                },
+            }
+        )
+    else:
+        graph["scenarios"][0]["businessReviews"][0]["stepId"] = "target"
+    candidate = config_data(
+        config_command(
+            ready,
+            "patch",
+            path,
+            requestId=str(uuid4()),
+            graph=graph,
+            **config_edit_version(candidate),
+        ),
+        200,
+    )["candidate"]
+    check_status(candidate, "ready")
+
+    if proof == "condition":
+        graph["scenarios"][0]["dependencies"].pop()
+    else:
+        graph["scenarios"][0]["businessReviews"].clear()
+    candidate = config_data(
+        config_command(
+            ready,
+            "patch",
+            path,
+            requestId=str(uuid4()),
+            graph=graph,
+            **config_edit_version(candidate),
+        ),
+        200,
+    )["candidate"]
+    check_status(candidate, "incomplete")
+
+
+@pytest.mark.parametrize("scope", ["constraint", "step", "scenario"])
+def test_unified_state_proof_only_resolves_its_exact_match_gap(dfmr_candidate, scope):
+    ready, _ = dfmr_candidate
+    ready.match_url = ready.config_path
+    step_id = None if scope == "scenario" else "target"
+    ready_gap = ("target", "ready-required", "采集记录必须达到 READY 才能切片")
+    upload_gap = (step_id, "upload-required" if scope == "constraint" else None, "作业须上传样本")
+    independent_gaps = {upload_gap}
+    if scope == "step":
+        independent_gaps.add((step_id, None, "样本须完成同步"))
+
+    def report_gaps(output):
+        matched_two_step_data(
+            output, "slice", "/metadata/id", "/path/dataId", verification_mode="runtime_state"
+        )
+        scenario = output["scenarios"][0]
+        if scope == "constraint":
+            scenario["actions"][-1]["preconditions"].append(
+                {
+                    "constraintId": upload_gap[1],
+                    "text": upload_gap[2],
+                    "basisStatus": "explicit",
+                    "sourceBlockIds": ["B1"],
+                }
+            )
+        else:
+            scenario["unresolved"] = [
+                {
+                    "scenarioId": "order",
+                    "code": "missing_state_condition",
+                    "detail": detail,
+                    **({"actionId": owner} if owner else {}),
+                }
+                for owner, _, detail in sorted(independent_gaps)
+            ]
+
+    attempt, _ = simulated_match(
+        ready, interface_id="create", unified=True, start_path="/candidate-run", edit=report_gaps
+    )
+    path = "/candidates/" + attempt["candidateId"]
+    candidate = read(ready, ready.config_path + path)
+    graph = candidate["interfaceConfig"]["graph"]
+    scenario = graph["scenarios"][0]
+
+    def assert_validation(item, expected):
+        validation = item["interfaceConfig"]["validation"]["scenarios"][0]
+        assert validation["status"] == ("incomplete" if expected else "ready")
+        assert validation["executionOrder"] == ([] if expected else ["create", "target"])
+        assert {
+            (gap["stepId"], gap.get("constraintId"), gap["detail"]) for gap in validation["gaps"]
+        } == expected
+
+    def patch(item):
+        return config_data(
+            config_command(
+                ready,
+                "patch",
+                path,
+                requestId=str(uuid4()),
+                graph=graph,
+                **config_edit_version(item),
+            ),
+            200,
+        )["candidate"]
+
+    def state_edge(name, pointer, value, constraint):
+        return {
+            "dependencyId": name,
+            "fromStepId": "create",
+            "toStepId": "target",
+            "kind": "state",
+            "condition": {
+                "pointer": pointer,
+                "equals": value,
+                **({"constraintId": constraint} if constraint else {}),
+            },
+        }
+
+    def adopt_and_build(item, status):
+        adopted = config_data(
+            config_command(ready, "post", "/adoption", **config_review_body(ready, item)), 200
+        )
+        source = {
+            "candidateId": adopted["candidateId"],
+            "contentToken": adopted["contentToken"],
+            "scenarioId": "order",
+        }
+        preview = config_data(
+            config_command(ready, "post", "/scenario-collection/preview", **source), status
+        )
+        imported = config_data(
+            config_command(
+                ready,
+                "post",
+                "/scenario-collection/import",
+                name="exact state proof",
+                requestId=str(uuid4()),
+                **source,
+            ),
+            status,
+        )
+        if status == 409:
+            assert preview["reason"] == imported["reason"] == "scenario_incomplete"
+        return preview, imported
+
+    assert_validation(candidate, independent_gaps | {ready_gap})
+    scenario["dependencies"].append(
+        state_edge("prove-ready", "/metadata/status", "READY", "ready-required")
+    )
+    candidate = patch(candidate)
+    assert_validation(candidate, independent_gaps)
+
+    assertion = scenario["dependencies"].pop()
+    candidate = patch(candidate)
+    assert_validation(candidate, independent_gaps | {ready_gap})
+    scenario["dependencies"].append(assertion)
+    if scope != "constraint":
+        scenario["dependencies"].append(
+            state_edge("unlinked-upload", "/metadata/uploaded", True, None)
+        )
+    candidate = patch(candidate)
+    assert_validation(candidate, independent_gaps)
+    if scope == "scenario":
+        graph["scenarios"].clear()
+        candidate = patch(candidate)
+        for entry in [*scenario["steps"], *scenario["dependencies"]]:
+            entry.update(source="manual", evidenceRefs=[])
+        graph["scenarios"].append(scenario)
+        candidate = patch(candidate)
+        assert_validation(candidate, independent_gaps)
+    adopt_and_build(candidate, 409)
+
+    if scope == "constraint":
+        scenario["dependencies"].append(
+            state_edge("prove-upload", "/metadata/uploaded", True, "upload-required")
+        )
+        derived = config_data(
+            config_command(
+                ready,
+                "post",
+                path + "/derive",
+                requestId=str(uuid4()),
+                graph=graph,
+                **config_edit_version(candidate),
+            ),
+            200,
+        )
+        updated = read(ready, ready.config_path + "/candidates/" + derived["candidateId"])
+        assert_validation(updated, set())
+        preview, imported = adopt_and_build(updated, 200)
+        assert [
+            (rule["targetExpr"], rule["expectedValue"])
+            for rule in preview["items"][0]["assertRules"]
+            if rule["comparator"] == "json_eq"
+        ] == [("/metadata/status", "READY"), ("/metadata/uploaded", True)]
+        assert imported["importedCaseCount"] == 2
+
+
+@pytest.mark.parametrize("linked", [False, True], ids=["anonymous", "scoped"])
+def test_unified_rematch_after_removal_preserves_scoped_state_gap(dfmr_candidate, linked):
+    ready, _ = dfmr_candidate
+    ready.match_url = ready.config_path
+    upload_gap = {
+        "scenarioId": "order",
+        "actionId": "target",
+        "code": "missing_state_condition",
+        "detail": "核对作业已上传采集样本",
+    }
+    if linked:
+        upload_gap["constraintId"] = "upload-required"
+
+    def match(base=None):
+        def result(output):
+            matched_two_step_data(
+                output,
+                "slice",
+                "/metadata/id",
+                "/path/dataId",
+                verification_mode="runtime_state" if base is None else None,
+            )
+            scenario = output["scenarios"][0]
+            if base is None:
+                scenario["unresolved"] = [upload_gap]
+                if linked:
+                    scenario["actions"][-1]["preconditions"].append(
+                        {
+                            "constraintId": "upload-required",
+                            "text": upload_gap["detail"],
+                            "basisStatus": "explicit",
+                            "sourceBlockIds": ["B1"],
+                        }
+                    )
+            else:
+                output["scenarios"].append(
+                    {
+                        "scenarioId": "new-order",
+                        "title": "新增场景",
+                        "sourceBlockIds": ["B1"],
+                        "actions": [{**scenario["actions"][0], "actionId": "new-create"}],
+                    }
+                )
+                output["actionMatches"].append(
+                    {**output["actionMatches"][0], "actionId": "new-create"}
+                )
+
+        attempt, _ = simulated_match(
+            ready,
+            interface_id="create",
+            unified=True,
+            start_path="/candidate-run",
+            edit=result,
+            start_data={"base": base} if base is not None else None,
+        )
+        assert attempt["status"] == "succeeded"
+        return read(ready, ready.config_path + "/candidates/" + attempt["candidateId"])
+
+    first = match()
+    graph = first["interfaceConfig"]["graph"]
+    [original] = graph["scenarios"]
+
+    def save(item, value):
+        return config_data(
+            config_command(
+                ready,
+                "patch",
+                "/candidates/" + item["candidateId"],
+                requestId=str(uuid4()),
+                graph=value,
+                **config_edit_version(item),
+            ),
+            200,
+        )["candidate"]
+
+    empty = save(first, {**graph, "scenarios": []})
+    rematched = match(
+        {"kind": "candidate", "candidateId": empty["candidateId"], **config_edit_version(empty)}
+    )
+    graph = rematched["interfaceConfig"]["graph"]
+    assert graph["scenarios"][0]["steps"] == []
+    for record in [*original["steps"], *original["dependencies"]]:
+        record.update(source="manual", evidenceRefs=[])
+    graph["scenarios"][0] = original
+    candidate = save(rematched, graph)
+
+    def validation(item, scenario_id):
+        return next(
+            row
+            for row in item["interfaceConfig"]["validation"]["scenarios"]
+            if row["scenarioId"] == scenario_id
+        )
+
+    assert validation(candidate, "new-order")["status"] == "ready"
+    assert validation(candidate, "order")["status"] == "incomplete"
+    original["dependencies"].append(
+        {
+            "dependencyId": "ready-proof",
+            "fromStepId": "create",
+            "toStepId": "target",
+            "kind": "state",
+            "condition": {
+                "pointer": "/metadata/status",
+                "equals": "READY",
+                "constraintId": "ready-required",
+            },
+        }
+    )
+    candidate = save(candidate, graph)
+    remaining = validation(candidate, "order")
+    assert remaining["status"] == "incomplete"
+    assert remaining["executionOrder"] == []
+    assert {
+        (gap["stepId"], gap.get("constraintId"), gap["detail"]) for gap in remaining["gaps"]
+    } == {
+        ("target", upload_gap.get("constraintId"), upload_gap["detail"]),
+    }
+
+    def adopt_and_build(item, expected):
+        adoption = config_data(
+            config_command(ready, "post", "/adoption", **config_review_body(ready, item)), 200
+        )
+        source = {
+            "candidateId": adoption["candidateId"],
+            "contentToken": adoption["contentToken"],
+            "scenarioId": "order",
+        }
+        preview = config_data(
+            config_command(ready, "post", "/scenario-collection/preview", **source), expected
+        )
+        imported = config_data(
+            config_command(
+                ready,
+                "post",
+                "/scenario-collection/import",
+                **source,
+                requestId=str(uuid4()),
+                name="restored original scope",
+            ),
+            expected,
+        )
+        return preview, imported
+
+    preview, imported = adopt_and_build(candidate, 409)
+    assert preview["reason"] == imported["reason"] == "scenario_incomplete"
+    if linked:
+        original["dependencies"].append(
+            {
+                "dependencyId": "upload-proof",
+                "fromStepId": "create",
+                "toStepId": "target",
+                "kind": "state",
+                "condition": {
+                    "pointer": "/metadata/uploaded",
+                    "equals": True,
+                    "constraintId": "upload-required",
+                },
+            }
+        )
+        derived = config_data(
+            config_command(
+                ready,
+                "post",
+                "/candidates/" + candidate["candidateId"] + "/derive",
+                requestId=str(uuid4()),
+                graph=graph,
+                **config_edit_version(candidate),
+            ),
+            200,
+        )
+        repaired = read(ready, ready.config_path + "/candidates/" + derived["candidateId"])
+        assert validation(repaired, "order")["status"] == "ready"
+        preview, imported = adopt_and_build(repaired, 200)
+        assert imported["importedCaseCount"] == 2
+        assert [
+            (rule["targetExpr"], rule["expectedValue"])
+            for rule in preview["items"][0]["assertRules"]
+            if rule["comparator"] == "json_eq"
+        ] == [("/metadata/status", "READY"), ("/metadata/uploaded", True)]
+
+
+@pytest.mark.parametrize(
+    ("first_mode", "next_mode", "other_scope", "api"),
+    [
+        ("runtime_state", "external_fact", "step", "sqlite"),
+        ("external_fact", "runtime_state", "scenario", "sqlite"),
+        (None, "external_fact", "scenario", "sqlite"),
+        pytest.param(
+            "external_fact", "runtime_state", "scenario", "mysql", marks=pytest.mark.mysql
+        ),
+    ],
+    indirect=["api"],
+)
+def test_unified_rematch_preserves_strict_state_proof(
+    dfmr_candidate, first_mode, next_mode, other_scope
+):
+    ready, _ = dfmr_candidate
+    ready.match_url = ready.config_path
+    constraint = "ready-required"
+
+    def rule(mode, detail):
+        return {
+            "constraintId": constraint,
+            "text": detail,
+            "basisStatus": "explicit",
+            "sourceBlockIds": ["B1"],
+            **({"verificationMode": mode} if mode is not None else {}),
+        }
+
+    def match(mode, parent=None, *, different_owner=False):
+        def result(output):
+            matched_two_step_data(output, "slice", "/metadata/id", "/path/dataId")
+            order = output["scenarios"][0]
+            if not different_owner:
+                order["actions"][-1]["preconditions"] = [rule(mode, "采集记录须达到 READY")]
+            else:
+                fact = rule("external_fact", "本次输入已获得外部批准")
+                if other_scope == "step":
+                    order["actions"][0]["preconditions"] = [fact]
+                else:
+                    output["scenarios"].append(
+                        {
+                            "scenarioId": "audit",
+                            "title": "外部审批",
+                            "sourceBlockIds": ["B1"],
+                            "actions": [
+                                {
+                                    **order["actions"][0],
+                                    "actionId": "audit-create",
+                                    "preconditions": [fact],
+                                }
+                            ],
+                        }
+                    )
+                    output["actionMatches"].append(
+                        {**output["actionMatches"][0], "actionId": "audit-create"}
+                    )
+
+        base = None
+        if parent is not None:
+            base = {
+                "base": {
+                    "kind": "candidate",
+                    "candidateId": parent["candidateId"],
+                    **config_edit_version(parent),
+                }
+            }
+        attempt, _ = simulated_match(
+            ready,
+            interface_id="create",
+            unified=True,
+            start_path="/candidate-run",
+            edit=result,
+            start_data=base,
+        )
+        assert attempt["status"] == "succeeded"
+        return read(ready, ready.config_path + "/candidates/" + attempt["candidateId"])
+
+    def save(item, graph, expected=200):
+        return config_data(
+            config_command(
+                ready,
+                "patch",
+                "/candidates/" + item["candidateId"],
+                requestId=str(uuid4()),
+                graph=graph,
+                **config_edit_version(item),
+            ),
+            expected,
+        )
+
+    first = match(first_mode)
+    graph = first["interfaceConfig"]["graph"]
+    [original] = graph["scenarios"]
+    removed = save(first, {**graph, "scenarios": []})["candidate"]
+    rematched = match(next_mode, removed)
+    for record in [*original["steps"], *original["dependencies"]]:
+        record.update(source="manual", evidenceRefs=[])
+    restored = save(rematched, graph)["candidate"]
+    current = match(None, restored, different_owner=True)
+    graph = current["interfaceConfig"]["graph"]
+    order = graph["scenarios"][0]
+    [requirement] = [
+        gap
+        for gap in current["interfaceConfig"]["validation"]["scenarios"][0]["gaps"]
+        if gap["stepId"] == "target" and gap.get("constraintId") == constraint
+    ]
+    assert requirement["verificationMode"] == "runtime_state"
+
+    def review(step):
+        return {
+            "stepId": step["stepId"],
+            "constraintId": constraint,
+            "definitionDigest": step["definitionDigest"],
+            "note": "已人工复核",
+        }
+
+    order["businessReviews"] = [review(order["steps"][-1])]
+    rejected = save(current, graph, 400)
+    assert "invalid_business_review" in {
+        gap["code"] for gap in rejected["validation"]["scenarios"][0]["gaps"]
+    }
+    order["businessReviews"].clear()
+    external = order if other_scope == "step" else graph["scenarios"][1]
+    external["businessReviews"] = [review(external["steps"][0])]
+    reviewed = save(current, graph)["candidate"]
+    assert [
+        (row["scenarioId"], [gap["stepId"] for gap in row["gaps"]])
+        for row in reviewed["interfaceConfig"]["validation"]["scenarios"]
+    ] == [("order", ["target"])] + ([("audit", [])] if other_scope == "scenario" else [])
+
+    def adopt(item):
+        adopted = config_data(
+            config_command(ready, "post", "/adoption", **config_review_body(ready, item)), 200
+        )
+        return {"candidateId": adopted["candidateId"], "contentToken": adopted["contentToken"]}
+
+    def build(source, expected, scenario="order"):
+        payload = {**source, "scenarioId": scenario}
+        preview = config_data(
+            config_command(ready, "post", "/scenario-collection/preview", **payload), expected
+        )
+        imported = config_data(
+            config_command(
+                ready,
+                "post",
+                "/scenario-collection/import",
+                **payload,
+                requestId=str(uuid4()),
+                name=f"Proof {uuid4()}",
+            ),
+            expected,
+        )
+        if expected == 409:
+            assert preview["reason"] == imported["reason"] == "scenario_incomplete"
+        return preview
+
+    historic = adopt(reviewed)
+    build(historic, 409)
+    if other_scope == "scenario":
+        build(historic, 200, "audit")
+    order["dependencies"].append(
+        {
+            "dependencyId": "ready-proof",
+            "fromStepId": "create",
+            "toStepId": "target",
+            "kind": "state",
+            "condition": {
+                "pointer": "/metadata/status",
+                "equals": "READY",
+                "constraintId": constraint,
+            },
+        }
+    )
+    derived = config_data(
+        config_command(
+            ready,
+            "post",
+            "/candidates/" + reviewed["candidateId"] + "/derive",
+            requestId=str(uuid4()),
+            graph=graph,
+            **config_edit_version(reviewed),
+        ),
+        200,
+    )
+    repaired = read(ready, ready.config_path + "/candidates/" + derived["candidateId"])
+    preview = build(adopt(repaired), 200)
+    assert [
+        (rule["targetExpr"], rule["expectedValue"])
+        for rule in preview["items"][0]["assertRules"]
+        if rule["comparator"] == "json_eq"
+    ] == [("/metadata/status", "READY")]
+    build(historic, 409)
+
+
+@pytest.mark.parametrize(
+    "duplicate", [False, True], ids=["unknown-gap-mode", "duplicate-declaration"]
+)
+def test_unified_same_match_cannot_relax_state_proof(dfmr_candidate, duplicate):
+    ready, _ = dfmr_candidate
+    ready.match_url = ready.config_path
+
+    def result(output):
+        matched_two_step_data(
+            output, "slice", "/metadata/id", "/path/dataId", verification_mode="external_fact"
+        )
+        scenario = output["scenarios"][0]
+        rules = scenario["actions"][-1]["preconditions"]
+        if duplicate:
+            rules.insert(0, {**rules[0], "verificationMode": "runtime_state"})
+        else:
+            scenario["unresolved"] = [
+                {
+                    "scenarioId": "order",
+                    "actionId": "target",
+                    "constraintId": "ready-required",
+                    "code": "unverified_business_precondition",
+                    "detail": "前置条件待核验",
+                }
+            ]
+
+    attempt, _ = simulated_match(
+        ready, interface_id="create", unified=True, start_path="/candidate-run", edit=result
+    )
+    if duplicate:
+        assert attempt["status"] == "failed" and attempt["candidateId"] is None
+        return
+    candidate = read(ready, ready.config_path + "/candidates/" + attempt["candidateId"])
+    [gap] = candidate["interfaceConfig"]["validation"]["scenarios"][0]["gaps"]
+    assert gap["verificationMode"] == "runtime_state"
+
+
+@pytest.mark.parametrize(
+    ("linked", "hidden", "api"),
+    [
+        (False, False, "sqlite"),
+        (True, False, "sqlite"),
+        (False, True, "sqlite"),
+        pytest.param(True, False, "mysql", marks=pytest.mark.mysql),
+    ],
+    indirect=["api"],
+)
+def test_unified_runtime_inference_preserves_required_proof(dfmr_candidate, linked, hidden):
+    ready, _ = dfmr_candidate
+    ready.match_url = ready.config_path
+
+    def match(mode, parent=None):
+        def result(output):
+            matched_two_step_data(
+                output, "slice", "/metadata/id", "/path/dataId", verification_mode=mode
+            )
+            if mode != "runtime_state":
+                return
+            scenario = output["scenarios"][0]
+            scenario["actions"][-1]["preconditions"][0].update(basisStatus="inferred")
+            if linked:
+                scenario["dependencies"].append(
+                    {
+                        "fromActionId": "create",
+                        "toActionId": "target",
+                        "kind": "state",
+                        "constraintId": "ready-required",
+                        "sourceBlockIds": ["B1"],
+                    }
+                )
+
+        base = (
+            None
+            if parent is None
+            else {
+                "base": {
+                    "kind": "candidate",
+                    "candidateId": parent["candidateId"],
+                    **config_edit_version(parent),
+                }
+            }
+        )
+        attempt, _ = simulated_match(
+            ready,
+            interface_id="create",
+            unified=True,
+            start_path="/candidate-run",
+            edit=result,
+            start_data=base,
+        )
+        assert attempt["status"] == "succeeded"
+        return read(ready, ready.config_path + "/candidates/" + attempt["candidateId"])
+
+    def request(candidate, method, suffix, graph, status):
+        return config_data(
+            config_command(
+                ready,
+                method,
+                "/candidates/" + candidate["candidateId"] + suffix,
+                requestId=str(uuid4()),
+                graph=graph,
+                **config_edit_version(candidate),
+            ),
+            status,
+        )
+
+    def validate_gap(candidate, has_unfilled_edge):
+        [validation] = candidate["interfaceConfig"]["validation"]["scenarios"]
+        assert validation["status"] == "incomplete"
+        assert {gap["code"] for gap in validation["gaps"]} == {
+            "unverified_business_precondition",
+            *(["missing_state_condition"] if has_unfilled_edge else []),
+        }
+        [precondition] = [
+            gap for gap in validation["gaps"] if gap.get("constraintId") == "ready-required"
+        ]
+        assert (
+            precondition["verificationMode"] == "runtime_state"
+            and precondition["stepId"] == "target"
+        )
+
+    first = match("external_fact")
+    if hidden:
+        original = first["interfaceConfig"]["graph"]
+        first = request(first, "patch", "", {**original, "scenarios": []}, 200)["candidate"]
+    inferred = match("runtime_state", first)
+    if hidden:
+        [restored] = original["scenarios"]
+        for item in [*restored["steps"], *restored["dependencies"]]:
+            item.update(source="manual", evidenceRefs=[])
+        inferred = request(inferred, "patch", "", original, 200)["candidate"]
+    validate_gap(inferred, linked)
+    graph = inferred["interfaceConfig"]["graph"]
+    [order] = graph["scenarios"]
+    if linked:
+        order["dependencies"] = [edge for edge in order["dependencies"] if edge["kind"] != "state"]
+        inferred = request(inferred, "patch", "", graph, 200)["candidate"]
+        validate_gap(inferred, False)
+    current = match(None, inferred)
+    validate_gap(current, False)
+    graph = current["interfaceConfig"]["graph"]
+    [order] = graph["scenarios"]
+    order["businessReviews"] = [
+        {
+            "stepId": "target",
+            "constraintId": "ready-required",
+            "definitionDigest": order["steps"][-1]["definitionDigest"],
+            "note": "已人工复核",
+        }
+    ]
+    rejected = request(current, "patch", "", graph, 400)
+    assert "invalid_business_review" in {
+        gap["code"] for gap in rejected["validation"]["scenarios"][0]["gaps"]
+    }
+    order["businessReviews"].clear()
+
+    def build(candidate, expected):
+        adopted = config_data(
+            config_command(ready, "post", "/adoption", **config_review_body(ready, candidate)), 200
+        )
+        payload = {
+            "candidateId": adopted["candidateId"],
+            "contentToken": adopted["contentToken"],
+            "scenarioId": "order",
+        }
+        preview = config_data(
+            config_command(ready, "post", "/scenario-collection/preview", **payload), expected
+        )
+        imported = config_data(
+            config_command(
+                ready,
+                "post",
+                "/scenario-collection/import",
+                **payload,
+                requestId=str(uuid4()),
+                name="Inferred runtime proof",
+            ),
+            expected,
+        )
+        if expected == 409:
+            assert preview["reason"] == imported["reason"] == "scenario_incomplete"
+        return preview, imported
+
+    build(current, 409)
+    order["dependencies"].append(
+        {
+            "dependencyId": "verify-ready",
+            "fromStepId": "create",
+            "toStepId": "target",
+            "kind": "state",
+            "condition": {
+                "pointer": "/metadata/status",
+                "equals": "READY",
+                "constraintId": "ready-required",
+            },
+        }
+    )
+    derived = request(current, "post", "/derive", graph, 200)
+    complete = read(ready, ready.config_path + "/candidates/" + derived["candidateId"])
+    preview, imported = build(complete, 200)
+    assert imported["importedCaseCount"] == 2
+    assert [
+        (rule["targetExpr"], rule["expectedValue"])
+        for rule in preview["items"][0]["assertRules"]
+        if rule["comparator"] == "json_eq"
+    ] == [("/metadata/status", "READY")]
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_unified_match_collects_inferred_state_only_for_related_scopes(dfmr_candidate, reverse):
+    ready, _ = dfmr_candidate
+    ready.match_url = ready.config_path
+
+    def result(output):
+        matched_two_step_data(output, "slice", "/metadata/id", "/path/dataId")
+        [order] = output["scenarios"]
+        rule_ids = ["edge-scope", "reported-scope", "unrelated"]
+        order["actions"][-1]["preconditions"] = [
+            {
+                "constraintId": key,
+                "text": key,
+                "basisStatus": "inferred",
+                "verificationMode": "external_fact" if key == "edge-scope" else "runtime_state",
+                "sourceBlockIds": ["B1"],
+            }
+            for key in (reversed(rule_ids) if reverse else rule_ids)
+        ]
+        order["dependencies"].append(
+            {
+                "fromActionId": "create",
+                "toActionId": "target",
+                "kind": "state",
+                "constraintId": "edge-scope",
+                "sourceBlockIds": ["B1"],
+            }
+        )
+        if reverse:
+            order["dependencies"].reverse()
+        output["coverageGaps"] = [
+            {
+                "scenarioId": "order",
+                "constraintId": "reported-scope",
+                "code": "missing_state_condition",
+                "detail": "等待采集就绪",
+            }
+        ]
+
+    attempt, _ = simulated_match(
+        ready, interface_id="create", unified=True, start_path="/candidate-run", edit=result
+    )
+    candidate = read(ready, ready.config_path + "/candidates/" + attempt["candidateId"])
+    [validation] = candidate["interfaceConfig"]["validation"]["scenarios"]
+    assert {
+        gap["constraintId"]
+        for gap in validation["gaps"]
+        if gap.get("verificationMode") == "runtime_state"
+    } == {
+        "edge-scope",
+        "reported-scope",
+    }
+    assert not any(gap.get("constraintId") == "unrelated" for gap in validation["gaps"])
+
+
+@pytest.mark.parametrize(
+    ("cyclic", "api"),
+    [(False, "sqlite"), (True, "sqlite"), pytest.param(False, "mysql", marks=pytest.mark.mysql)],
+    ids=["recover", "real-cycle", "recover-mysql"],
+    indirect=["api"],
+)
+def test_unified_rematch_reviewed_current_can_replace_stale_review(dfmr_candidate, cyclic):
+    ready, _ = dfmr_candidate
+    ready.match_url = ready.config_path
+
+    def match(current_token=None):
+        def result(output):
+            matched_two_step_data(
+                output,
+                "slice",
+                "/metadata/id",
+                "/path/dataId",
+                verification_mode="external_fact" if current_token is None else "runtime_state",
+            )
+            [scenario] = output["scenarios"]
+            if current_token is not None:
+                scenario["actions"][-1]["preconditions"][0].update(basisStatus="inferred")
+                if cyclic:
+                    # This relation only forms a cycle with the saved data edge.
+                    scenario["dependencies"] = [
+                        {
+                            "fromActionId": "target",
+                            "toActionId": "create",
+                            "kind": "sequence",
+                            "sourceBlockIds": ["B1"],
+                        }
+                    ]
+                return
+            output["scenarios"].append(
+                {
+                    "scenarioId": "audit",
+                    "title": "外部审批",
+                    "sourceBlockIds": ["B1"],
+                    "actions": [
+                        {
+                            **scenario["actions"][0],
+                            "actionId": "audit-create",
+                            "preconditions": [
+                                {
+                                    "constraintId": "approved",
+                                    "text": "样本已经外部批准",
+                                    "basisStatus": "explicit",
+                                    "verificationMode": "external_fact",
+                                    "sourceBlockIds": ["B1"],
+                                }
+                            ],
+                        }
+                    ],
+                }
+            )
+            output["actionMatches"].append(
+                {**output["actionMatches"][0], "actionId": "audit-create"}
+            )
+
+        base = (
+            None
+            if current_token is None
+            else {"base": {"kind": "current", "expectedCurrentToken": current_token}}
+        )
+        attempt, _ = simulated_match(
+            ready,
+            interface_id="create",
+            unified=True,
+            start_path="/candidate-run",
+            edit=result,
+            start_data=base,
+        )
+        assert attempt["status"] == "succeeded"
+        return read(ready, ready.config_path + "/candidates/" + attempt["candidateId"])
+
+    def save(candidate, graph, status=200):
+        return config_data(
+            config_command(
+                ready,
+                "patch",
+                "/candidates/" + candidate["candidateId"],
+                requestId=str(uuid4()),
+                graph=graph,
+                **config_edit_version(candidate),
+            ),
+            status,
+        )
+
+    def adopt(candidate):
+        adoption = config_data(
+            config_command(ready, "post", "/adoption", **config_review_body(ready, candidate)), 200
+        )
+        return {"candidateId": adoption["candidateId"], "contentToken": adoption["contentToken"]}
+
+    def build(source, expected, scenario_id="order"):
+        payload = {**source, "scenarioId": scenario_id}
+        preview = config_data(
+            config_command(ready, "post", "/scenario-collection/preview", **payload), expected
+        )
+        imported = config_data(
+            config_command(
+                ready,
+                "post",
+                "/scenario-collection/import",
+                **payload,
+                requestId=str(uuid4()),
+                name=f"Reviewed current {uuid4()}",
+            ),
+            expected,
+        )
+        if expected == 409:
+            assert preview["reason"] == imported["reason"] == "scenario_incomplete"
+        return preview
+
+    initial = match()
+    graph = initial["interfaceConfig"]["graph"]
+    for scenario, constraint in zip(
+        graph["scenarios"], ["ready-required", "approved"], strict=True
+    ):
+        step = scenario["steps"][-1]
+        scenario["businessReviews"] = [
+            {
+                "stepId": step["stepId"],
+                "constraintId": constraint,
+                "definitionDigest": step["definitionDigest"],
+                "note": "已人工核验",
+            }
+        ]
+    reviewed = save(initial, graph)["candidate"]
+    historical = adopt(reviewed)
+    build(historical, 200)
+    # Adopt one rematch to probe its plans and keep the identical sibling draft editable.
+    blocked = match(historical["contentToken"])
+    editable = match(historical["contentToken"])
+    [order_validation, audit_validation] = editable["interfaceConfig"]["validation"]["scenarios"]
+    assert order_validation["status"] == "incomplete"
+    assert audit_validation["status"] == "ready"
+    assert {gap["code"] for gap in order_validation["gaps"]} == {
+        "invalid_business_review",
+        "unverified_business_precondition",
+        *(["match_conflict"] if cyclic else []),
+    }
+    [review_gap] = [
+        gap for gap in order_validation["gaps"] if gap["code"] == "invalid_business_review"
+    ]
+    assert (review_gap["stepId"], review_gap["constraintId"]) == ("target", "ready-required")
+    still_incomplete = adopt(blocked)
+    build(still_incomplete, 409)
+    build(still_incomplete, 200, "audit")
+
+    repair = editable["interfaceConfig"]["graph"]
+    order, audit = repair["scenarios"]
+    assert [edge["kind"] for edge in order["dependencies"]] == ["data"]
+    assert audit == graph["scenarios"][1]
+    order["dependencies"].append(
+        {
+            "dependencyId": "ready-proof",
+            "fromStepId": "create",
+            "toStepId": "target",
+            "kind": "state",
+            "condition": {
+                "pointer": "/metadata/status",
+                "equals": "READY",
+                "constraintId": "ready-required",
+            },
+        }
+    )
+    assert save(editable, repair, 400)["reason"] == "invalid_dependency_graph"
+    order["businessReviews"].clear()
+    repaired = save(editable, repair)["candidate"]
+    assert repaired["candidateId"] == editable["candidateId"]
+    latest = adopt(repaired)
+    preview = build(latest, 409 if cyclic else 200)
+    if not cyclic:
+        assert any(
+            rule["targetExpr"] == "/metadata/status" for rule in preview["items"][0]["assertRules"]
+        )
+    build(latest, 200, "audit")
+    build(historical, 200)
+
+
+def test_unified_previously_frozen_plan_cannot_skip_unlinked_state_gap(dfmr_candidate):
+    ready, ids = dfmr_candidate
+    graph = {
+        "schemaVersion": "api_dependency_graph/1.0",
+        "scenarios": [
+            scenario_payload(
+                "detail", ["create", "detail"], [("create", "detail", "/metadata/id", "/path/id")]
+            ),
+        ],
+    }
+    candidate = config_data(
+        config_command(
+            ready, "post", "/candidates", requestId=str(uuid4()), interfaceIds=ids, graph=graph
+        ),
+        201,
+    )["candidate"]
+    adopted = config_data(
+        config_command(ready, "post", "/adoption", **config_review_body(ready, candidate)), 200
+    )
+    gap = {"code": "missing_state_condition", "stepId": "detail", "detail": "作业须上传样本"}
+
+    async def seed_previous_plan(session):
+        row = await session.get(AiGenerationCandidate, candidate["candidateId"])
+        selection = json.loads(row.content)
+        assert selection["plans"]["detail"]
+        selection["unresolved"] = {"detail": [gap]}
+        row.content = json.dumps(selection, ensure_ascii=False)
+        await session.commit()
+
+    in_session(ready.api.app, seed_previous_plan)
+    source = {
+        "candidateId": adopted["candidateId"],
+        "contentToken": adopted["contentToken"],
+        "scenarioId": "detail",
+    }
+    for operation, extra in (
+        ("preview", {}),
+        ("import", {"name": "previous frozen plan", "requestId": str(uuid4())}),
+    ):
+        result = config_data(
+            config_command(ready, "post", "/scenario-collection/" + operation, **source, **extra),
+            409,
+        )
+        assert result["reason"] == "scenario_incomplete"
+        [validation] = result["validation"]["scenarios"]
+        assert validation["status"] == "incomplete"
+        assert validation["executionOrder"] == []
+        assert validation["gaps"] == [{**gap, "dependencyId": None, "field": None}]
+
+
+@pytest.mark.parametrize(
+    "api", ["sqlite", pytest.param("mysql", marks=pytest.mark.mysql)], indirect=True
+)
+def test_unified_concurrent_scenario_import_replays_only_same_request(dfmr_candidate):
+    ready, identifiers = dfmr_candidate
+    graph = {
+        "schemaVersion": "api_dependency_graph/1.0",
+        "scenarios": [
+            scenario_payload(
+                "detail", ["create", "detail"], [("create", "detail", "/metadata/id", "/path/id")]
+            ),
+        ],
+    }
+    candidate = config_data(
+        config_command(
+            ready,
+            "post",
+            "/candidates",
+            requestId=str(uuid4()),
+            graph=graph,
+            interfaceIds=identifiers,
+        ),
+        201,
+    )["candidate"]
+    adopted = config_data(
+        config_command(
+            ready,
+            "post",
+            "/adoption",
+            **config_review_body(ready, candidate),
+        ),
+        200,
+    )
+    body = {
+        "requestId": str(uuid4()),
+        "candidateId": candidate["candidateId"],
+        "contentToken": adopted["contentToken"],
+        "scenarioId": "detail",
+        "name": "concurrent-detail",
+    }
+    barrier = Barrier(2, timeout=10)
+
+    def post(_):
+        barrier.wait()
+        return config_data(
+            config_command(ready, "post", "/scenario-collection/import", **body), 200
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, second = pool.map(post, range(2))
+    assert first["collectionId"] == second["collectionId"]
+    assert {first["replayed"], second["replayed"]} == {True, False}
+    conflict = config_command(
+        ready, "post", "/scenario-collection/import", **{**body, "requestId": str(uuid4())}
+    )
+    assert conflict.status_code == 409
+    assert conflict.json()["code"] == 2302
+
+
+def test_unified_unrelated_http_step_preserves_match_state_gap(dfmr_candidate):
+    ready, _ = dfmr_candidate
+    ready.match_url = ready.config_path
+
+    def report_gap(result):
+        result["coverageGaps"] = [
+            {
+                "scenarioId": "order",
+                "actionId": "create",
+                "code": "runtime_state_unverified",
+                "detail": "未核实创建订单前需通过的授权状态",
+            }
+        ]
+
+    attempt, _ = simulated_match(ready, unified=True, start_path="/candidate-run", edit=report_gap)
+    path = "/candidates/" + attempt["candidateId"]
+    candidate = read(ready, ready.config_path + path)
+    graph = candidate["interfaceConfig"]["graph"]
+    graph["scenarios"][0]["steps"].append({"stepId": "unrelated", "interfaceId": "create"})
+    graph["scenarios"][0]["dependencies"].append(
+        {
+            "dependencyId": "unrelated-sequence",
+            "fromStepId": "unrelated",
+            "toStepId": "create",
+            "kind": "sequence",
+        }
+    )
+    candidate = config_data(
+        config_command(
+            ready,
+            "patch",
+            path,
+            requestId=str(uuid4()),
+            graph=graph,
+            addInterfaceIds=["create"],
+            **config_edit_version(candidate),
+        ),
+        200,
+    )["candidate"]
+    check = candidate["interfaceConfig"]["validation"]["scenarios"][0]
+    assert check["status"] == "incomplete"
+    assert [gap["code"] for gap in check["gaps"]] == ["runtime_state_unverified"]
+    adopted = config_data(
+        config_command(ready, "post", "/adoption", **config_review_body(ready, candidate)), 200
+    )
+    assert (
+        config_data(
+            config_command(
+                ready,
+                "post",
+                "/scenario-collection/preview",
+                scenarioId="order",
+                candidateId=adopted["candidateId"],
+                contentToken=adopted["contentToken"],
+            ),
+            409,
+        )["reason"]
+        == "scenario_incomplete"
+    )
+
+
+@pytest.mark.parametrize(
+    "api", ["sqlite", pytest.param("mysql", marks=pytest.mark.mysql)], indirect=True
+)
+def test_unified_candidate_detail_exposes_latest_exact_adoption(dfmr_candidate):
+    ready, _ = dfmr_candidate
+    graph = {
+        "schemaVersion": "api_dependency_graph/1.0",
+        "scenarios": [
+            scenario_payload(
+                "detail", ["create", "detail"], [("create", "detail", "/metadata/id", "/path/id")]
+            )
+        ],
+    }
+    first = config_data(
+        config_command(
+            ready,
+            "post",
+            "/candidates",
+            requestId=str(uuid4()),
+            graph=graph,
+            interfaceIds=["create", "detail"],
+        ),
+        201,
+    )["candidate"]
+    route = "/candidates/" + first["candidateId"]
+    assert "adoptedSource" not in read(ready, ready.config_path + route)
+    source = config_data(
+        config_command(ready, "post", "/adoption", **config_review_body(ready, first)), 200
+    )
+    derived = config_data(
+        config_command(
+            ready, "post", route + "/derive", requestId=str(uuid4()), **config_edit_version(first)
+        ),
+        200,
+    )
+    second = read(ready, ready.config_path + "/candidates/" + derived["candidateId"])
+    assert "adoptedSource" not in second
+    config_data(
+        config_command(ready, "post", "/adoption", **config_review_body(ready, second)), 200
+    )
+    viewer = add_viewer(ready)
+    historical = config_data(ready.api.get(ready.config_path + route, headers=viewer), 200)
+    assert not historical["isCurrent"]
+    identity = historical["adoptedSource"]
+    assert identity == {"candidateId": first["candidateId"], "contentToken": source["contentToken"]}
+    assert identity["contentToken"] != historical["candidateToken"]
+    preview = {"scenarioId": "detail", **identity}
+    config_data(
+        config_command(ready, "post", "/scenario-collection/preview", headers=viewer, **preview),
+        200,
+    )
+    assert (
+        config_command(
+            ready,
+            "post",
+            "/scenario-collection/import",
+            headers=viewer,
+            **preview,
+            requestId=str(uuid4()),
+            name="viewer-denied",
+        ).status_code
+        == 403
+    )
+    _, outsider = account(ready.api, "scenario-history-outsider")
+    assert ready.api.get(ready.config_path + route, headers=outsider).status_code == 403
+
+    async def age_first_receipt(session):
+        await session.execute(
+            sa.update(AiGenerationReviewReceipt)
+            .where(AiGenerationReviewReceipt.result_content_token == identity["contentToken"])
+            .values(created_at=datetime.now(UTC) - timedelta(days=1))
+        )
+        await session.commit()
+
+    run_in_app(ready, age_first_receipt)
+    latest = config_data(
+        config_command(ready, "post", "/adoption", **config_review_body(ready, historical)), 200
+    )
+    assert latest["contentToken"] != identity["contentToken"]
+    assert (
+        read(ready, ready.config_path + route)["adoptedSource"]["contentToken"]
+        == latest["contentToken"]
+    )
+    config_data(config_command(ready, "post", "/scenario-collection/preview", **preview), 200)
+
+
 def test_unified_empty_manual_replay_and_access(config_ready):
     ready = config_ready
     current = read(ready, ready.config_path + "/current")
-    assert current["capabilities"] == {"unifiedEnabled": True, "matchEnabled": True}
+    assert current["capabilities"] == {
+        "unifiedEnabled": True,
+        "matchEnabled": True,
+        "dependencyGraphEnabled": True,
+    }
     assert current["interfaceConfig"] is None
     assert current["legacySeed"] is None
     command = {"requestId": str(uuid4())}
@@ -3932,6 +5778,27 @@ def test_unified_real_worker_wire_and_matching_without_response_fields(config_re
     automatic = read(ready, ready.config_path + candidate_path)
     assert automatic["interfaceConfig"]["interfaceIds"] == ["orders-create"]
     assert automatic["interfaceConfig"]["items"][0]["source"] == "automatic"
+    graph = automatic["interfaceConfig"]["graph"]
+    inferred = graph["scenarios"][0]["steps"][0]
+    assert inferred["source"] == "automatic"
+    assert inferred["evidenceRefs"][-1].startswith("interface:orders-create:")
+    assert any(reference.startswith("material:") for reference in inferred["evidenceRefs"])
+    tampered = deepcopy(graph)
+    tampered["scenarios"][0]["steps"][0]["evidenceRefs"].append("material:other:forged")
+    assert (
+        config_data(
+            config_command(
+                ready,
+                "patch",
+                candidate_path,
+                requestId=str(uuid4()),
+                **config_edit_version(automatic),
+                graph=tampered,
+            ),
+            400,
+        )["reason"]
+        == "invalid_graph_provenance"
+    )
     assert read(ready, ready.config_path + "/current")["candidateId"] is None
     mixed = config_data(
         config_command(
@@ -3945,6 +5812,7 @@ def test_unified_real_worker_wire_and_matching_without_response_fields(config_re
         200,
     )["candidate"]
     assert [row["source"] for row in mixed["interfaceConfig"]["items"]] == ["automatic", "manual"]
+    assert mixed["interfaceConfig"]["graph"] == graph
     adopt = config_review_body(ready, mixed, continueAfter=True, connectionId="llm")
     adopted = config_data(config_command(ready, "post", "/adoption", **adopt), 200)
     replay = config_data(config_command(ready, "post", "/adoption", **adopt), 200)
@@ -4261,13 +6129,21 @@ def test_unified_ambiguous_history_blocks_first_write_and_adoption(config_ready,
     current = read(ready, ready.config_path + "/current")
     assert current["legacySeed"] is None
     if adopted_first:
-        assert current["capabilities"] == {"unifiedEnabled": True, "matchEnabled": True}
+        assert current["capabilities"] == {
+            "unifiedEnabled": True,
+            "matchEnabled": True,
+            "dependencyGraphEnabled": True,
+        }
         assert current["candidateId"] == candidate["candidateId"]
         _, extraction = launch(ready, "api", "interface_extract")
         claim = match_worker_claim(ready)
         assert claim["attemptId"] == extraction["attemptId"]
         return
-    assert current["capabilities"] == {"unifiedEnabled": False, "matchEnabled": False}
+    assert current["capabilities"] == {
+        "unifiedEnabled": False,
+        "matchEnabled": False,
+        "dependencyGraphEnabled": False,
+    }
     assert current["candidateId"] is None
     denied = [
         config_command(ready, "post", "/candidate-run", requestId=str(uuid4()), connectionId="llm"),
@@ -4299,7 +6175,11 @@ def test_unified_leaves_ambiguous_manual_and_confirmed_history_in_legacy_workflo
     )
     current = read(ready, ready.config_path + "/current")
     assert current["legacySeed"] is None
-    assert current["capabilities"] == {"unifiedEnabled": False, "matchEnabled": False}
+    assert current["capabilities"] == {
+        "unifiedEnabled": False,
+        "matchEnabled": False,
+        "dependencyGraphEnabled": False,
+    }
     old = read(ready, old_run_path)["run"]
     assert old["confirmation"]["confirmationId"] == confirmation["confirmationId"]
     saved = config_data(ready.api.post(old_config_path, headers=ready.headers, json=old_setup), 200)

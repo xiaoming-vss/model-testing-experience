@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Select, and_, or_, select
+from sqlalchemy import Select, and_, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from testing_agent.domain.worker_context import WorkerExecutionContext
@@ -194,7 +194,9 @@ class WorkerTaskRepository(BaseRepository):
                 WorkerTask.required_capability.is_(None)
                 | and_(
                     WorkerTask.required_capability.in_(capabilities),
-                    WorkerTask.created_at > datetime.now(UTC) - MATCH_PENDING_TIMEOUT,
+                    WorkerTask.created_at > datetime.now(UTC) - MATCH_PENDING_TIMEOUT
+                    if domain == "ai"
+                    else true(),
                 ),
             )
             .order_by(WorkerTask.created_at.asc(), WorkerTask.id.asc())
@@ -208,7 +210,7 @@ class WorkerTaskRepository(BaseRepository):
 
         return row
 
-    async def claim_oldest_api_ui(self) -> WorkerTask | None:
+    async def claim_oldest_api_ui(self, capabilities: tuple[str, ...] = ()) -> WorkerTask | None:
         """Claim the oldest API/UI task without locking the remainder of the queue."""
         # READ COMMITTED avoids MySQL next-key/gap locks when moving a claimed
         # row out of the pending index. This is the first DB operation in the
@@ -220,7 +222,12 @@ class WorkerTaskRepository(BaseRepository):
             await self.session.connection(execution_options={"isolation_level": "READ COMMITTED"})
         return await self.session.scalar(
             select(WorkerTask)
-            .where(WorkerTask.domain.in_(["api", "ui"]), WorkerTask.status == "pending")
+            .where(
+                WorkerTask.domain.in_(["api", "ui"]),
+                WorkerTask.status == "pending",
+                WorkerTask.required_capability.is_(None)
+                | WorkerTask.required_capability.in_(capabilities),
+            )
             .order_by(WorkerTask.created_at.asc(), WorkerTask.id.asc())
             .with_hint(
                 WorkerTask, "FORCE INDEX (idx_worker_status_created_domain)", dialect_name="mysql"

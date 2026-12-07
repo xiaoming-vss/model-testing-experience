@@ -69,6 +69,34 @@ async def configuration_adoption(
     )
 
 
+async def latest_configuration_adopted_token(
+    session: AsyncSession, candidate_id: str, attempt_id: str
+) -> str | None:
+    """Select a token for the immutable attempt already authorized by the caller."""
+    receipt = AiGenerationReviewReceipt
+    candidate = AiGenerationCandidate
+    return await session.scalar(
+        select(receipt.result_content_token)
+        .join(
+            candidate,
+            and_(
+                candidate.candidate_id == receipt.candidate_id,
+                candidate.stage_id == receipt.stage_id,
+            ),
+        )
+        .where(
+            receipt.candidate_id == candidate_id,
+            receipt.attempt_id == attempt_id,
+            candidate.current_attempt_id == attempt_id,
+            receipt.decision == "adopted",
+            receipt.result_content_token.is_not(None),
+            receipt.result_content_token != "",
+        )
+        .order_by(receipt.created_at.desc(), receipt.receipt_id.desc())
+        .limit(1)
+    )
+
+
 async def latest_configuration_extraction(
     session: AsyncSession,
     *,

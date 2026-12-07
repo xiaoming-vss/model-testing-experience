@@ -38,6 +38,8 @@ Worker 领取请求可传 `capabilities: string[]`。匹配需 `api_interface_ma
 
 匹配 Worker 发送 `completed`，事件带 `attemptId` 和 `configJson.apiInterfaceMatch`。正文有 `schemaVersion,skillRevision,evidence,scenarios,actionMatches,coverageGaps`。候选只引用目录的 `{interfaceId,recordVersion}`，不回传目录副本。引用摘引必须来自冻结材料块。控制面拒绝未闭合的场景和证据引用、未知目录记录、错误版本及依赖环，负责派生 `clear/needs_choice/unmatched/search_incomplete` 与预选。现阶段技能发布由 Worker 集成负责，`skillRevision` 记录 Worker 实际使用的技能版本。
 
+启用 `scenarioGraph` 时，前置条件可声明 `verificationMode:runtime_state|external_fact`，省略时投影为运行时条件。状态关系可选 `constraintId`，必须属于后续动作的前置条件。控制面在图编译时根据已验证的断言或外部事实复核派生缺口。
+
 动作级 `limit_reached` 作为比较不完整的证据保留。有候选时发布 `needs_choice`，空评估发布 `search_incomplete`，两种情况均禁预选。覆盖完整且未截断的空评估为 `unmatched`。提供的 `fieldPath` 必须是对该候选送入比较的冻结摘要可解析的 JSON Pointer，例如 `/responseSummary/status`。纯文字说明可以省略 `fieldPath`。
 
 缺口按其所在容器校验后才参与状态、预选和确认冻结。`actionMatches[].unresolved` 必须属于该动作及其场景，证据来自该动作的材料。`scenarios[].unresolved` 必须属于所在场景，顶层 `coverageGaps` 按每条的 `scenarioId` 定位，两者的证据来自对应场景的材料。显式 `actionId` 必须属于该场景，动作容器内若省略则按所在动作核对归属。提供的 `constraintId` 必须属于该动作，场景或顶层缺口未指定动作时可引用该场景中任一动作的约束。`evidenceIds` 可省略，缺省为空。归属无效的回传使匹配运行失败，无候选可确认。

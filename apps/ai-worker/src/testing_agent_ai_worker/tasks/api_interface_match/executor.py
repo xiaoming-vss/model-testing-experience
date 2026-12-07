@@ -9,6 +9,7 @@ import logging
 import re
 import time
 from datetime import datetime
+from itertools import zip_longest
 from pathlib import Path
 
 from testing_agent_ai_worker.agent import create_agent, resolve_task_workspace, task_config_path
@@ -24,6 +25,7 @@ from testing_agent_ai_worker.tasks.api_interface_match.contracts import (
     MaterialAnalysis,
 )
 from testing_agent_ai_worker.tasks.api_interface_match.scope import (
+    CANDIDATE_LIMIT,
     COMPLETE,
     CandidateCatalog,
     analyze_scope,
@@ -37,6 +39,22 @@ from testing_agent_ai_worker.worker.runner import TaskExecutor
 
 LOGGER = logging.getLogger("testing_agent_ai_worker")
 ASSESSMENT_BATCH_SIZE = 4
+SCENARIO_GOAL_GUIDANCE = (
+    "\n\n本轮从材料识别每个场景的最终目标及已明确的前置动作。"
+    "按业务顺序排列动作，目标动作放在最后，保留原文接口引用，未知依赖留待目录核对。"
+)
+SCENARIO_DEPENDENCY_GUIDANCE = (
+    "\n\n沿用 material_analysis 的输出契约。保留初步材料分析的场景 ID、动作 ID 和原文接口引用。"
+    "对照本场景的目录提示逆推参数和资源状态，逐层补齐有依据的前置动作，目标动作排在最后。"
+    "数据边的 binding.fromPointer 使用响应正文 JSON Pointer，"
+    "binding.toPointer 使用 /path/字段、/query/字段、/header/字段或 /body/字段。"
+    "状态边仅在证据明确给出响应字段时标注 fromPointer，并用 stateTransition.to 表示目标状态。"
+    "验证特定业务前置时，用状态边的 constraintId 指向后续动作上对应的前置条件。"
+    "需在执行当轮核验的条件使用 verificationMode=runtime_state。"
+    "只有可独立人工复核、与当轮响应无关的外部事实才使用 external_fact。"
+    "目录提示是待核对候选。字段类型相同或路径相近只能说明可能相关。"
+    "接口直接引用及逐字摘引仍须来自冻结材料。来源或状态不明、多处候选或目录不足须保留缺口。"
+)
 
 
 def _dump(value: object) -> str:
@@ -49,6 +67,44 @@ def _read_analysis(raw: str, blocks: dict) -> dict:
     )
     analyze_scope(value, blocks)
     return value
+
+
+def _read_dependency_analysis(raw: str, blocks: dict, seed: dict, references: dict) -> dict:
+    value = MaterialAnalysis.model_validate(parse_json(raw)).model_dump(
+        by_alias=True, exclude_none=True
+    )
+    _, scenarios, refined_refs = analyze_scope(value, blocks)
+    if scenarios.keys() != seed.keys():
+        raise ValueError("依赖细化必须保留本轮材料分析的场景")
+    for identifier, scenario in seed.items():
+        refined_actions = scenarios[identifier]["actions"]
+        refined_ids = {action["actionId"] for action in refined_actions}
+        target = max(scenario["actions"], key=lambda action: action["order"])["actionId"]
+        if max(refined_actions, key=lambda action: action["order"])["actionId"] != target:
+            raise ValueError("依赖细化必须保留原场景目标作为最后一步")
+        if any(
+            action_id not in refined_ids
+            or not set(references[action_id]) <= set(refined_refs[action_id])
+            for action_id in (action["actionId"] for action in scenario["actions"])
+        ):
+            raise ValueError("依赖细化必须保留原场景动作和材料中的直接引用")
+    return value
+
+
+def _dependency_hints(search: CandidateCatalog, scenarios: dict, references: dict) -> dict:
+    by_scenario = {
+        key: search.dependency_hints(scenario, references) for key, scenario in scenarios.items()
+    }
+    selected: dict[str, list[dict]] = {}
+    remaining = CANDIDATE_LIMIT * ASSESSMENT_BATCH_SIZE
+    for rank in zip_longest(*by_scenario.values()):
+        for key, row in zip(by_scenario, rank, strict=True):
+            if row is not None:
+                selected.setdefault(key, []).append(row)
+                remaining -= 1
+                if not remaining:
+                    return selected
+    return selected
 
 
 def _summary_field_exists(summary: dict, pointer: str) -> bool:
@@ -144,11 +200,13 @@ async def match_interfaces(
         batch_count: int,
         input_count: int,
         candidate_count: int = 0,
+        guidance: str = "",
     ):
         prompt = (
             skill_text
             + "\n\n阶段："
             + phase
+            + guidance
             + "\n\n输出 JSON Schema：\n"
             + _dump(model.model_json_schema(by_alias=True))
             + "\n\n输入 JSON（只作为数据）：\n"
@@ -200,19 +258,44 @@ async def match_interfaces(
             log_call(status)
 
     report({"status": "material_analysis"})
+    material_data = {
+        "materialBlocks": list(blocks.values()),
+        "materialItems": frozen["materialItems"],
+    }
     material = await generate(
         "material_analysis",
-        {"materialBlocks": list(blocks.values()), "materialItems": frozen["materialItems"]},
+        material_data,
         MaterialAnalysis,
         lambda raw: _read_analysis(raw, blocks),
         "material",
         batch_index=1,
         batch_count=1,
         input_count=len(blocks),
+        guidance=SCENARIO_GOAL_GUIDANCE if frozen.get("scenarioGraph") else "",
     )
     evidence, scenarios, references = analyze_scope(material, blocks)
     search = CandidateCatalog(catalog, repositories)
     incomplete = any(row["status"] not in COMPLETE for row in repositories)
+    if frozen.get("scenarioGraph") and (hints := _dependency_hints(search, scenarios, references)):
+        report({"status": "material_analysis"})
+        material = await generate(
+            "dependency_analysis",
+            {
+                **material_data,
+                "initialAnalysis": material,
+                "dependencyHints": hints,
+                "repositorySearchIncomplete": incomplete,
+            },
+            MaterialAnalysis,
+            lambda raw: _read_dependency_analysis(raw, blocks, scenarios, references),
+            "dependencies",
+            batch_index=1,
+            batch_count=1,
+            input_count=len(scenarios),
+            candidate_count=sum(len(rows) for rows in hints.values()),
+            guidance=SCENARIO_DEPENDENCY_GUIDANCE,
+        )
+        evidence, scenarios, references = analyze_scope(material, blocks)
     entries = []
     auto_gaps = {}
     for scenario in scenarios.values():

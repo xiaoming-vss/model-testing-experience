@@ -5,13 +5,16 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import time
+import traceback
 from datetime import datetime, timezone
 from typing import Any
 
 from .http_client import execute_request
 from .multipart import encode_multipart
 from .rule_runtime import run_assert_rules, run_extract_rules
+from .scenario_runtime import ScenarioInputError, build_scenario_request
 from .template_runtime import (
     dump_runtime_vars,
     load_runtime_vars,
@@ -24,6 +27,7 @@ MAX_CASE_FILE_BYTES = 50 * 1024 * 1024
 MAX_CASE_FILES_TOTAL_BYTES = 100 * 1024 * 1024
 # One collection run keeps a file cache; cap it so repeated large cases cannot grow memory without bound.
 MAX_FILE_CACHE_BYTES = 200 * 1024 * 1024
+LOGGER = logging.getLogger(__name__)
 
 
 def now_iso() -> str:
@@ -57,6 +61,10 @@ class ApiCaseRunner:
         extract_results: list[dict[str, Any]] = []
         assert_results: list[dict[str, Any]] = []
         error_message = ""
+        template = snapshot.get("requestTemplate")
+        scenario_step = (
+            template.get("scenarioStepId") if isinstance(template, dict) else None
+        )
 
         try:
             request_snapshot, request = build_request(snapshot, vars_map)
@@ -81,11 +89,36 @@ class ApiCaseRunner:
                 else "success"
             )
             success = status == "success"
+            if status == "failed" and scenario_step:
+                failed = next(
+                    result
+                    for result in [*extract_results, *assert_results]
+                    if not result["success"]
+                )
+                field = (
+                    failed.get("targetExpr")
+                    or failed.get("sourceExpr")
+                    or failed.get("varKey")
+                    or failed.get("assertSource")
+                )
+                error_message = f"步骤 {scenario_step} 的检查 {field} 未通过"
         except Exception as exc:
             request_snapshot = snapshot.get("request", {}) or {}
             status = "error"
             success = False
-            error_message = str(exc)
+            if scenario_step and not isinstance(exc, ScenarioInputError):
+                LOGGER.error(
+                    "api_scenario_request_failed task_id=%s step_id=%s error_type=%s\n%s",
+                    snapshot.get("taskId"),
+                    scenario_step,
+                    type(exc).__name__,
+                    "".join(traceback.format_tb(exc.__traceback__)),
+                )
+                error_message = (
+                    f"步骤 {scenario_step} 请求执行异常（{type(exc).__name__}）"
+                )
+            else:
+                error_message = str(exc)
 
         finished_at = now_iso()
         duration_ms = int((time.monotonic() - started_monotonic) * 1000)
@@ -168,6 +201,8 @@ def build_request(
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     request_template = snapshot_request.get("requestTemplate")
     if isinstance(request_template, dict):
+        if "scenarioStepId" in request_template:
+            return build_scenario_request(request_template, runtime_vars)
         return build_request_from_template(request_template, runtime_vars)
 
     return build_request_from_rendered_snapshot(

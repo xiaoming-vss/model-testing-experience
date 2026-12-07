@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import re
+from collections import deque
 from graphlib import CycleError, TopologicalSorter
+from itertools import zip_longest
 from typing import Any
 
 from testing_agent_ai_worker.tasks.api_interface_match.contracts import INPUT_VERSION
@@ -163,6 +165,12 @@ def analyze_scope(material: dict, blocks: dict) -> tuple[dict, dict, dict]:
                 or not set(edge["sourceBlockIds"]) <= blocks.keys()
             ):
                 raise ValueError("动作依赖越出冻结场景或材料")
+            if edge.get("constraintId") and (
+                edge["kind"] != "state"
+                or edge["constraintId"]
+                not in {rule["constraintId"] for rule in actions[target]["preconditions"]}
+            ):
+                raise ValueError("状态依赖必须引用后续动作的前置条件")
             graph.add(target, origin)
         validate_gaps(
             scenario["unresolved"], evidence, scenarios, scenario_id=scenario["scenarioId"]
@@ -215,6 +223,22 @@ def _terms(value: str) -> set[str]:
     return set(latin) | {word[i : i + 2] for word in han for i in range(max(1, len(word) - 1))}
 
 
+def _action_terms(action: dict) -> set[str]:
+    return _terms(
+        " ".join(
+            [action["verb"], action["object"], *(rule["text"] for rule in action["preconditions"])]
+        )
+    )
+
+
+def _resource_terms(value: str) -> set[str]:
+    return {term.removesuffix("s") if len(term) > 3 else term for term in _terms(value)}
+
+
+def _identifier_stem(name: str) -> str | None:
+    return name[:-2].rstrip("_-") if name.lower().endswith("id") else None
+
+
 class CandidateCatalog:
     """Deterministic retrieval over the whole authorized summary, before model comparison."""
 
@@ -239,12 +263,25 @@ class CandidateCatalog:
             for key, row in catalog.items()
         }
         self.paths: dict[tuple[str, str], set[str]] = {}
+        self.providers: dict[str, tuple[set[str], list[dict]]] = {}
         for key, row in catalog.items():
             for path in {row["path"], row["fullPath"]}:
                 self.paths.setdefault((row["method"], path), set()).add(key)
+            leaf = row["path"].rstrip("/").rsplit("/", 1)[-1]
+            if row["method"] in {"POST", "PUT"} and not leaf.startswith("{"):
+                outputs = [
+                    item
+                    for item in row.get("responseSummary", {}).get("pointers", [])
+                    if _identifier_stem(item["pointer"].rsplit("/", 1)[-1]) is not None
+                ]
+                if outputs:
+                    self.providers[key] = (_resource_terms(leaf), outputs)
+
+    def _summary(self, key: str) -> dict:
+        return {field: self.rows[key][field] for field in CATALOG_FIELDS if field in self.rows[key]}
 
     def retrieve(
-        self, action: dict, references: list[tuple]
+        self, action: dict, references: list[tuple], *, prefer_names: bool = False
     ) -> tuple[list[dict], set[str], bool, bool]:
         matches = []
         for identifier, method, path, repo in references:
@@ -258,29 +295,110 @@ class CandidateCatalog:
             )
         direct = matches[0] if matches and all(found == matches[0] for found in matches) else set()
         explicit = set().union(*matches)
-        query = _terms(
-            " ".join(
-                [
-                    action["verb"],
-                    action["object"],
-                    *(item["text"] for item in action["preconditions"]),
-                ]
-            )
-        )
+        query = _action_terms(action)
         pool = explicit if direct else self.rows.keys()
         ranked = sorted(
             pool,
             key=lambda key: (
                 key not in explicit,
+                -len(query & _terms(self.rows[key].get("name", ""))) if prefer_names else 0,
                 -len(query & self.terms[key]),
                 key,
             ),
         )
-        rows = [
-            {field: self.rows[key][field] for field in CATALOG_FIELDS if field in self.rows[key]}
-            for key in ranked[:CANDIDATE_LIMIT]
-        ]
+        rows = [self._summary(key) for key in ranked[:CANDIDATE_LIMIT]]
         return rows, direct, len(ranked) > CANDIDATE_LIMIT, bool(references and not direct)
+
+    def dependency_hints(self, scenario: dict, references: dict) -> list[dict]:
+        """Suggest a bounded set of possible providers, without establishing dependencies."""
+        seeds = []
+        for action in sorted(scenario["actions"], key=lambda item: item["order"], reverse=True):
+            candidates, direct, _, conflicting = self.retrieve(
+                action, references[action["actionId"]], prefer_names=True
+            )
+            if conflicting:
+                continue
+            terms = _action_terms(action) | _terms(scenario["title"])
+            seeds.append(
+                [
+                    row["interfaceId"]
+                    for row in candidates
+                    if row["interfaceId"] in direct or terms & self.terms[row["interfaceId"]]
+                ]
+            )
+        hints: dict[str, dict] = {}
+        queue: deque[str] = deque()
+        for rank in zip_longest(*seeds):
+            for key in rank:
+                if key and key not in hints:
+                    hints[key] = self._summary(key)
+                    queue.append(key)
+                if len(hints) >= CANDIDATE_LIMIT // 2:
+                    break
+            if len(hints) >= CANDIDATE_LIMIT // 2:
+                break
+        while queue and len(hints) < CANDIDATE_LIMIT:
+            for key in self._related_providers(queue.popleft()):
+                if key not in hints:
+                    hints[key] = self._summary(key)
+                    queue.append(key)
+                if len(hints) == CANDIDATE_LIMIT:
+                    break
+        return list(hints.values())
+
+    def _related_providers(self, key: str) -> list[str]:
+        consumer = self.rows[key]
+        route = consumer["path"].strip("/").split("/")
+        found = []
+        for request in consumer.get("requestSummary", {}).get("pointers", []):
+            location, _, name = request["pointer"].lstrip("/").partition("/")
+            stem = _identifier_stem(name.rsplit("/", 1)[-1])
+            if not stem and location == "path" and f"{{{name}}}" in route:
+                position = route.index(f"{{{name}}}")
+                stem = route[position - 1] if position else None
+            if not stem or location not in {"path", "body", "query"}:
+                continue
+            resource = _resource_terms(stem)
+            candidates = [
+                provider
+                for provider, (terms, outputs) in self.providers.items()
+                if provider != key
+                and resource & terms
+                and any(
+                    field["type"] == request["type"]
+                    and (
+                        (output := _identifier_stem(field["pointer"].rsplit("/", 1)[-1])) == ""
+                        or (output and bool(resource & _resource_terms(output)))
+                    )
+                    for field in outputs
+                )
+            ]
+            found.extend(
+                sorted(
+                    candidates,
+                    key=lambda provider: self._provider_rank(
+                        provider, route, consumer["softwareRepositoryId"]
+                    ),
+                )[:2]
+            )
+        return list(dict.fromkeys(found))
+
+    def _provider_rank(
+        self, key: str, route: list[str], repository: str
+    ) -> tuple[bool, bool, int, str]:
+        row = self.rows[key]
+        provider_route = row["path"].strip("/").split("/")
+        common_prefix = 0
+        for expected, part in zip(route, provider_route):
+            if expected != part:
+                break
+            common_prefix += 1
+        return (
+            row["softwareRepositoryId"] != repository,
+            provider_route[-1] not in route,
+            -common_prefix,
+            key,
+        )
 
     def is_authorized_reference(self, ref: dict) -> bool:
         return (not ref.get("interfaceId") or ref["interfaceId"] in self.rows) and (

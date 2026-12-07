@@ -27,6 +27,7 @@ BlockReason = Literal[
     "concurrent_change",
     "empty_interface_selection",
     "interface_unavailable",
+    "dependency_definition_changed",
 ]
 
 

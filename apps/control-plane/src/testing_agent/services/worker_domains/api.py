@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from testing_agent.core.enums import RUN_CLOSED_STATUSES, RUN_TERMINAL_STATUSES, RunStatus
 from testing_agent.core.errors import ErrBadRequest, ErrForbidden, ErrNotFound
 from testing_agent.core.sid import new_id
+from testing_agent.domain.api_dependency_graph import CAPABILITY as API_SCENARIO_CAPABILITY
 from testing_agent.domain.worker_context import ApiWorkerContext
 from testing_agent.models.api_assert_rule import ApiAssertRule
 from testing_agent.models.api_case import ApiCase
@@ -100,6 +101,7 @@ async def api_case_worker_snapshot(
     context: ApiWorkerContext,
     *,
     request_template: dict[str, Any] | None = None,
+    scenario_rules: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     private = private_payload(run) if run else {}
     request_template = (
@@ -144,19 +146,27 @@ async def api_case_worker_snapshot(
     )
 
     extract_rules = (
-        await session.scalars(
-            select(ApiExtractRule)
-            .where(ApiExtractRule.case_id == case_id)
-            .order_by(ApiExtractRule.order_no)
-        )
-    ).all()
+        ()
+        if scenario_rules is not None
+        else (
+            await session.scalars(
+                select(ApiExtractRule)
+                .where(ApiExtractRule.case_id == case_id)
+                .order_by(ApiExtractRule.order_no)
+            )
+        ).all()
+    )
     assert_rules = (
-        await session.scalars(
-            select(ApiAssertRule)
-            .where(ApiAssertRule.case_id == case_id)
-            .order_by(ApiAssertRule.order_no)
-        )
-    ).all()
+        ()
+        if scenario_rules is not None
+        else (
+            await session.scalars(
+                select(ApiAssertRule)
+                .where(ApiAssertRule.case_id == case_id)
+                .order_by(ApiAssertRule.order_no)
+            )
+        ).all()
+    )
 
     payload = {
         "taskId": task.task_id,
@@ -195,6 +205,8 @@ async def api_case_worker_snapshot(
     }
     if request_template is not None:
         payload["requestTemplate"] = request_template
+        if scenario_rules is not None:
+            payload.update(scenario_rules)
     elif (
         api_case
         and environment
@@ -264,6 +276,10 @@ async def build_snapshot(
         )
         private = private_payload(run)
         requests = private.get("collection_requests") or {}
+        if getattr(task, "required_capability", None) == API_SCENARIO_CAPABILITY and (
+            not items or any(not requests.get(item.item_id, {}).get("scenario") for item in items)
+        ):
+            raise ErrBadRequest()
         env_vars = []
         added_requests = False
         if run and any(item.item_id not in requests for item in items):
@@ -315,7 +331,11 @@ async def build_snapshot(
                 {
                     "itemId": item.item_id,
                     "continueOnFailure": item.continue_on_failure,
-                    "enabled": api_case.enabled if api_case else True,
+                    "enabled": True
+                    if frozen and frozen.get("scenario")
+                    else api_case.enabled
+                    if api_case
+                    else True,
                     "caseName": api_case.name if api_case else "",
                     "orderNo": item.order_no,
                     "caseRun": await api_case_worker_snapshot(
@@ -324,6 +344,7 @@ async def build_snapshot(
                         case_run,
                         context,
                         request_template=frozen["template"] if frozen else None,
+                        scenario_rules=frozen.get("scenario") if frozen else None,
                     ),
                 }
             )

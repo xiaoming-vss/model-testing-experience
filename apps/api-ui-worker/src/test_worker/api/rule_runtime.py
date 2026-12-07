@@ -6,6 +6,7 @@ import json
 import re
 from typing import Any
 
+from .scenario_runtime import read_pointer, scalar_text, scalar_type
 from .template_runtime import render_template
 
 
@@ -26,6 +27,12 @@ def run_extract_rules(
             extracted = _read_source(
                 response, rule.get("source", ""), rule.get("sourceExpr", "")
             )
+            value_type = rule.get("valueType")
+            if value_type and not (
+                scalar_type(extracted) == value_type
+                or (value_type == "number" and type(extracted) is int)
+            ):
+                raise ValueError("extracted value type does not match definition")
             if extracted is None or extracted == "":
                 default_value = rule.get("defaultValue", "")
                 if default_value:
@@ -33,7 +40,7 @@ def run_extract_rules(
                     used_default = True
                 else:
                     raise ValueError("extracted value is empty")
-            value = _stringify(extracted)
+            value = scalar_text(extracted) if value_type else _stringify(extracted)
             runtime_vars[str(rule.get("varKey", ""))] = value
         except Exception as exc:
             success = False
@@ -44,6 +51,7 @@ def run_extract_rules(
                 "extractRuleId": rule.get("extractRuleId", ""),
                 "name": rule.get("name", ""),
                 "varKey": rule.get("varKey", ""),
+                **({"sourceExpr": rule["sourceExpr"]} if rule.get("valueType") else {}),
                 "success": success,
                 "usedDefault": used_default,
                 "value": value,
@@ -62,7 +70,13 @@ def run_assert_rules(
     for rule in sorted(
         (r for r in rules if r.get("enabled", True)), key=lambda r: r.get("orderNo", 0)
     ):
-        expected = render_template(rule.get("expectedValue", ""), runtime_vars)
+        compares_json = rule.get("comparator") == "json_eq"
+        expected_value = rule.get("expectedValue", "")
+        expected = (
+            _stringify(expected_value)
+            if compares_json
+            else render_template(expected_value, runtime_vars)
+        )
         actual = ""
         success = False
         error_message = ""
@@ -71,7 +85,16 @@ def run_assert_rules(
                 response, rule.get("assertSource", ""), rule.get("targetExpr", "")
             )
             actual = _stringify(actual_value)
-            success = _compare(actual, expected, rule.get("comparator", "eq"))
+            if compares_json:
+                compatible = scalar_type(actual_value) == scalar_type(
+                    expected_value
+                ) or (
+                    type(actual_value) in {int, float}
+                    and type(expected_value) in {int, float}
+                )
+                success = compatible and actual_value == expected_value
+            else:
+                success = _compare(actual, expected, rule.get("comparator", "eq"))
             if not success:
                 error_message = f"expected {expected}, got {actual}"
         except Exception as exc:
@@ -105,6 +128,8 @@ def _read_source(response: dict[str, Any], source: str, expr: str) -> Any:
         return body
     if normalized == "body_jsonpath":
         return _read_json_path(json.loads(body or "{}"), expr or "$")
+    if normalized == "body_jsonpointer":
+        return read_pointer(response, expr)
     raise ValueError(f"unsupported source: {source}")
 
 

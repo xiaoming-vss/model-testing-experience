@@ -173,6 +173,16 @@ def action_alignment(result: dict[str, Any], blocks: list[dict[str, Any]]) -> di
     def source_hashes(item: dict[str, Any]) -> list[str]:
         return sorted(by_block[block] for block in item["sourceBlockIds"])
 
+    constraints = {
+        item["constraintId"]: [
+            item["text"],
+            item["basisStatus"],
+            source_hashes(item),
+            *([item["verificationMode"]] if item.get("verificationMode") else []),
+        ]
+        for action in actions.values()
+        for item in action["preconditions"]
+    }
     identities = {
         action_id: digest(
             {
@@ -181,8 +191,7 @@ def action_alignment(result: dict[str, Any], blocks: list[dict[str, Any]]) -> di
                 "required": action["required"],
                 "evidence": source_hashes(action),
                 "constraints": [
-                    [item["text"], item["basisStatus"], source_hashes(item)]
-                    for item in action["preconditions"]
+                    constraints[item["constraintId"]] for item in action["preconditions"]
                 ],
                 "state": {
                     key: value
@@ -206,6 +215,11 @@ def action_alignment(result: dict[str, Any], blocks: list[dict[str, Any]]) -> di
                             "direction": edge["toActionId"] == action_id,
                             "kind": edge["kind"],
                             "binding": edge.get("binding"),
+                            **(
+                                {"constraint": constraints[edge["constraintId"]]}
+                                if edge.get("constraintId") in constraints
+                                else {}
+                            ),
                             "evidence": source_hashes(edge),
                         }
                     )
@@ -347,6 +361,12 @@ def validate_match_output(raw: Any, frozen: dict[str, Any]) -> dict[str, Any]:
                 or not set(edge["sourceBlockIds"]) <= blocks.keys()
             ):
                 raise ValueError("unresolved dependency")
+            if edge.get("constraintId") and (
+                edge["kind"] != "state"
+                or edge["constraintId"]
+                not in {rule["constraintId"] for rule in actions[target]["preconditions"]}
+            ):
+                raise ValueError("state dependency must reference a target action precondition")
             graph.add(target, origin)
         _validate_gaps(
             scenario["unresolved"], evidence, scenarios, scenario_id=scenario["scenarioId"]

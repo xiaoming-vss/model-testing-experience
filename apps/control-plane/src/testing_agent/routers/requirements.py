@@ -64,6 +64,10 @@ from testing_agent.schemas.ai_generate_task import (
     AiGenerateTaskResponse,
     AiGenerateTaskRunResponse,
 )
+from testing_agent.schemas.api_dependency_graph import (
+    ScenarioCollectionPreview,
+    ScenarioCollectionReceipt,
+)
 from testing_agent.schemas.api_interface_config import (
     ConfigAttemptRead,
     ConfigContinuationRead,
@@ -217,6 +221,14 @@ router.post(
     response_model=ApiResponse[CandidateChainInitializeResult],
 )(initialize_candidate_chain)
 _config_path = "/requirements/{requirement_id}/generation/api/stages/interface_config"
+router.post(
+    _config_path + "/scenario-collection/preview",
+    response_model=ApiResponse[ScenarioCollectionPreview],
+)(api_interface_config.scenario_preview)
+router.post(
+    _config_path + "/scenario-collection/import",
+    response_model=ApiResponse[ScenarioCollectionReceipt],
+)(api_interface_config.scenario_import)
 router.get(_config_path + "/current", response_model=ApiResponse[ConfigCurrent])(
     api_interface_config.current
 )
