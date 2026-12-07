@@ -26,11 +26,29 @@ export function configSaveSource(detail?: InterfaceConfigCandidate): ConfigSaveS
     expectedCandidateToken: detail.candidateToken }
 }
 
+function configVersionView({ current, adoption, candidate, candidateId }: ReturnType<typeof useInterfaceConfig>) {
+  const expected = adoption.awaitingAdoption
+  const slot = expected ? undefined : current.data
+  const currentId = expected?.candidateId ?? slot?.candidateId
+  const isCurrentView = !candidateId || currentId === candidateId
+  const seed = isCurrentView && !slot?.candidateId ? slot?.legacySeed : undefined
+  const selected = candidate.data
+  return {
+    slot, currentId, isCurrentView, seed, selected,
+    shownId: isCurrentView ? currentId : candidateId,
+    list: isCurrentView ? slot?.interfaceConfig ?? seed?.interfaceConfig : selected?.interfaceConfig,
+    awaitingCurrent: isCurrentView && Boolean(expected),
+    readError: isCurrentView ? current.error : candidate.error,
+  }
+}
+
 export function useConfigWorkspace({ actorId, projectId, requirementId, open, chooseConnection, onOpenExtraction, onRecordExtraction }: InterfaceConfigWorkspaceProps) {
   const client = useQueryClient()
   const { can } = useProjectAccess(projectId)
   const state = useInterfaceConfig(requirementId, actorId, open)
-  const { current, candidate, candidateId, pending, running, submit } = state
+  const { candidateId, pending, running, submit } = state
+  const version = configVersionView(state)
+  const { slot, isCurrentView, seed, list, shownId, selected } = version
   const [picking, setPicking] = useState(false)
   const [additions, setAdditions] = useState<string[]>([])
   const [choosing, setChoosing] = useState(false)
@@ -39,18 +57,13 @@ export function useConfigWorkspace({ actorId, projectId, requirementId, open, ch
   const choiceOpen = useRef(false)
   const mounted = useRef(false)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
-  const slot = current.data
   const recovery = useConfigContinuation(requirementId, actorId, undefined, open && Boolean(slot?.candidateId))
-  const isCurrentView = !candidateId || slot?.candidateId === candidateId
-  const seed = isCurrentView && !slot?.candidateId ? slot?.legacySeed : undefined
-  const list = isCurrentView ? slot?.interfaceConfig ?? seed?.interfaceConfig : candidate.data?.interfaceConfig
-  const shownId = isCurrentView ? slot?.candidateId : candidateId
-  const selected = candidate.data
   const canWrite = Boolean(slot?.capabilities?.unifiedEnabled) && can('write')
   const canGenerate = Boolean(slot?.capabilities?.unifiedEnabled && slot.capabilities.matchEnabled) && can('execute')
   const canReview = Boolean(slot?.capabilities?.unifiedEnabled) && can('review')
   const editable = !isCurrentView && selected?.editable && selected.disposition === 'available'
   const busy = Boolean(pending || choosing)
+  const selectionBusy = busy && !state.adoption.awaitingAdoption
   const canChange = canWrite && (isCurrentView || Boolean(selected?.disposition === 'available'))
   const canAdopt = canReview && !isCurrentView && selected?.disposition === 'available' &&
     Boolean(list?.items.length && list.items.every(item => item.availability === 'available'))
@@ -76,7 +89,7 @@ export function useConfigWorkspace({ actorId, projectId, requirementId, open, ch
   }
 
   function selectVersion(id?: string) {
-    if (busy || picking) return
+    if (selectionBusy || picking) return
     setLocalError(undefined)
     state.setCandidateId(id)
   }
@@ -181,8 +194,7 @@ export function useConfigWorkspace({ actorId, projectId, requirementId, open, ch
     return receipt
   }
 
-  const readError = current.error ?? (!isCurrentView ? candidate.error : null)
-  return { state, slot, isCurrentView, seed, list, shownId, selected, can, canChange, canGenerate, canReview, canAdopt,
-    editable, busy, continuation, recovery, picking, setPicking, additions, setAdditions, localError, setLocalError, base, readError,
+  return { state, ...version, can, canChange, canGenerate, canReview, canAdopt,
+    editable, busy, selectionBusy, continuation, recovery, picking, setPicking, additions, setAdditions, localError, setLocalError, base,
     openExtraction, cancelPicking, selectVersion, withConnection, generate, save, adopt, retryExtraction, replay }
 }

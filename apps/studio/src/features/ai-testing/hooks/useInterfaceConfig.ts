@@ -5,15 +5,17 @@ import { ApiError } from '@/shared/api/request'
 import { usePaneActive } from '@/shared/ui/paneActivity'
 import { randomId } from '@/shared/utils/crypto'
 import { getErrorMessage } from '@/utils/format'
-import { configErrorData, configExtractionTarget, interfaceConfigApi, type ConfigContinuationIdentity, type ConfigExtractionTarget, type ConfigRetryObservation, type InterfaceConfigAttempt } from '../api/interfaceConfig.api'
+import { configErrorData, configExtractionTarget, interfaceConfigApi, type ConfigContinuationIdentity, type ConfigExtractionTarget, type ConfigRetryObservation, type InterfaceConfigAttempt, type InterfaceConfigCurrent } from '../api/interfaceConfig.api'
 
 const rootKey = (requirementId: string) => ['interfaceConfig', requirementId] as const
+export const configCurrentKey = (requirementId: string) => [...rootKey(requirementId), 'current'] as const
+const adoptionKey = (requirementId: string) => [...rootKey(requirementId), 'acknowledgedAdoption'] as const
 export const configDetailKey = (requirementId: string, id: string) => [...rootKey(requirementId), 'candidate', id] as const
 const pageSize = 20
 
 export function refreshCurrentConfigExtraction(client: QueryClient, requirementId: string) {
   return Promise.all([
-    client.invalidateQueries({ queryKey: [...rootKey(requirementId), 'current'] }),
+    client.invalidateQueries({ queryKey: configCurrentKey(requirementId) }),
     client.invalidateQueries({ queryKey: [...rootKey(requirementId), 'continuation'] }),
     client.invalidateQueries({ queryKey: ['apiMatchExtraction', requirementId] }),
   ])
@@ -66,11 +68,56 @@ export function configErrorLabel(error: unknown) {
 export function useInterfaceConfigCurrent(requirementId: string, enabled = true) {
   const active = usePaneActive()
   return useQuery({
-    queryKey: [...rootKey(requirementId), 'current'],
-    queryFn: () => interfaceConfigApi.current(requirementId),
+    queryKey: configCurrentKey(requirementId),
+    queryFn: ({ signal }) => interfaceConfigApi.current(requirementId, signal),
     enabled: enabled && active && Boolean(requirementId),
     retry: false, refetchOnWindowFocus: true,
   })
+}
+
+type AcknowledgedAdoption = ConfigContinuationIdentity & { previousToken: string }
+
+function matchesCurrent(source: ConfigContinuationIdentity, current?: InterfaceConfigCurrent) {
+  return source.candidateId === current?.candidateId && source.contentToken === current.currentToken
+}
+
+export function isCurrentConfigSource(client: QueryClient, requirementId: string, source: ConfigContinuationIdentity) {
+  const reading = client.getQueryState<InterfaceConfigCurrent>(configCurrentKey(requirementId))
+  const expected = client.getQueryData<AcknowledgedAdoption | null>(adoptionKey(requirementId))
+  return typeof source.candidateId === 'string' && Boolean(source.candidateId.trim()) &&
+    typeof source.contentToken === 'string' && Boolean(source.contentToken.trim()) &&
+    reading?.status === 'success' && reading.fetchStatus === 'idle' && !reading.isInvalidated &&
+    matchesCurrent(source, reading.data) && (!expected || matchesCurrent(expected, reading.data))
+}
+
+function useAdoptionSync(requirementId: string, current: ReturnType<typeof useInterfaceConfigCurrent>) {
+  const client = useQueryClient()
+  const key = adoptionKey(requirementId)
+  const expected = useQuery<AcknowledgedAdoption | null>({
+    queryKey: key, queryFn: () => null, enabled: false, gcTime: Infinity,
+  }).data
+  const aligned = Boolean(expected && matchesCurrent(expected, current.data))
+  useEffect(() => {
+    if (!aligned) return
+    client.setQueryData<AcknowledgedAdoption | null>(adoptionKey(requirementId), value => value === expected ? null : value)
+  }, [aligned, client, expected, requirementId])
+
+  async function acknowledge(source: ConfigContinuationIdentity, previousToken: string) {
+    client.setQueryData<AcknowledgedAdoption>(key, { candidateId: source.candidateId, contentToken: source.contentToken, previousToken })
+    await client.cancelQueries({ queryKey: configCurrentKey(requirementId), exact: true })
+  }
+
+  async function retry() {
+    if (!expected) return
+    await client.cancelQueries({ queryKey: configCurrentKey(requirementId), exact: true })
+    const reading = await current.refetch()
+    // An explicit fresh read can follow a subsequent adoption by another client.
+    if (reading.isSuccess && reading.data === client.getQueryData(configCurrentKey(requirementId)) &&
+      reading.data.currentToken !== expected.previousToken) {
+      client.setQueryData<AcknowledgedAdoption | null>(key, value => value === expected ? null : value)
+    }
+  }
+  return { awaitingAdoption: aligned ? undefined : expected ?? undefined, acknowledge, retry }
 }
 
 export function useConfigContinuation(requirementId: string, actorId?: string, identity?: ConfigContinuationIdentity, enabled = true) {
@@ -102,10 +149,20 @@ async function readReplacementExtraction(requirementId: string, observed: Config
   if (latest?.snapshotId === observed.snapshotId && latest.attemptId !== observed.attemptId) return configExtractionTarget(latest)
 }
 
+function refreshConfigWorkflow(client: QueryClient, requirementId: string, command: Command) {
+  return Promise.all([
+    client.invalidateQueries({ queryKey: rootKey(requirementId) }),
+    client.invalidateQueries({ queryKey: ['generationChain', requirementId] }),
+    client.invalidateQueries({ queryKey: ['candidateWorkflow', requirementId, 'api'] }),
+    command.kind === 'continueExtraction' && client.invalidateQueries({ queryKey: ['apiMatchExtraction', requirementId] }),
+  ])
+}
+
 export function useInterfaceConfig(requirementId: string, actorId: string | undefined, enabled: boolean) {
   const client = useQueryClient()
   const paneActive = usePaneActive()
   const current = useInterfaceConfigCurrent(requirementId, enabled)
+  const adoption = useAdoptionSync(requirementId, current)
   const [selection, setSelection] = useState<{ candidateId?: string; observedAttemptId?: string }>({})
   const [targetAttempt, setTargetAttempt] = useState<string>()
   const [page, setPage] = useState(1)
@@ -160,15 +217,6 @@ export function useInterfaceConfig(requirementId: string, actorId: string | unde
     }
   }, [client, ownStatus, requirementId, targetAttempt])
 
-  async function refresh(command: Command) {
-    await Promise.all([
-      client.invalidateQueries({ queryKey: rootKey(requirementId) }),
-      client.invalidateQueries({ queryKey: ['generationChain', requirementId] }),
-      client.invalidateQueries({ queryKey: ['candidateWorkflow', requirementId, 'api'] }),
-      command.kind === 'continueExtraction' && client.invalidateQueries({ queryKey: ['apiMatchExtraction', requirementId] }),
-    ])
-  }
-
   async function perform(command: Command, replay = false): Promise<Receipt | undefined> {
     const saved = client.getQueryData<Pending | null>(pendingKey)
     if (saved && (!replay || !saved.uncertain || saved.command !== command)) return
@@ -211,7 +259,10 @@ export function useInterfaceConfig(requirementId: string, actorId: string | unde
           }
           // On replay, server adoption deduplicates by requestId before checking stale tokens.
           const result = await interfaceConfigApi.adopt(requirementId, command.body)
-          if (ownsCommand()) setCandidateId(undefined)
+          if (ownsCommand()) {
+            setCandidateId(undefined)
+            await adoption.acknowledge(result, command.body.expectedCurrentToken)
+          }
           receipt = { kind: command.kind, ...result }
           break
         }
@@ -241,7 +292,7 @@ export function useInterfaceConfig(requirementId: string, actorId: string | unde
       setError({ message: configErrorLabel(failure), command, validation: data?.validation })
     } finally {
       if (ownsCommand()) {
-        await refresh(command)
+        await refreshConfigWorkflow(client, requirementId, command)
         if (ownsCommand()) client.setQueryData<Pending | null>(pendingKey, uncertain ? { command, uncertain } : null)
       }
     }
@@ -252,7 +303,7 @@ export function useInterfaceConfig(requirementId: string, actorId: string | unde
   }
 
   return {
-    current, candidate, candidates, candidateId, setCandidateId, page, setPage, pageSize, latest, exact, attempt, result,
+    current, adoption, candidate, candidates, candidateId, setCandidateId, page, setPage, pageSize, latest, exact, attempt, result,
     running: refreshing(attempt) || waitingForOwn, pending, error, submit,
     replay: () => pending?.uncertain ? perform(pending.command, true) : Promise.resolve(undefined),
   }

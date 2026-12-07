@@ -28,6 +28,16 @@ export function DependencyEvidence({ value }: { value: { source: string; evidenc
 type Fields = { kind: 'data' | 'state'; fromPointer: string; toPointer?: string; equals?: string; constraintId?: string }
 type ConstraintOption = { label: string; value: string }
 
+function stateConstraintOptions(gaps: DependencyGap[], toStepId: string): ConstraintOption[] {
+  const options = new Map<string, string>()
+  for (const gap of gaps) {
+    const id = gap.constraintId
+    if (!id || gap.stepId !== toStepId || gap.verificationMode === 'external_fact' || gap.code === 'invalid_business_review') continue
+    if (!options.has(id) || gap.code === 'unverified_business_precondition') options.set(id, gap.detail)
+  }
+  return [...options].map(([value, label]) => ({ value, label }))
+}
+
 function RelationFields({ relation, fromStepId, toStepId, constraints, editor, editable, onApply, onCancel }: {
   relation?: DependencyRelation
   fromStepId: string
@@ -77,7 +87,7 @@ function RelationFields({ relation, fromStepId, toStepId, constraints, editor, e
         <Input placeholder="/path/taskId" />
       </Form.Item>}
     {kind === 'state' && options.length > 0 && <Form.Item label="关联前置缺口" name="constraintId">
-      <Select allowClear options={options} />
+      <Select allowClear options={options} optionRender={({ data }) => <>{data.label} · {data.value}</>} />
     </Form.Item>}
     <div className={matchActionsClass}>
       <Button type="primary" htmlType="submit" disabled={!editable}>应用关系</Button>
@@ -99,8 +109,7 @@ export function ApiDependencyEdgeInspector({ scenario, members, gaps, label, edi
 }) {
   const [editing, setEditing] = useState<string>()
   const [first] = members
-  const constraints = gaps.flatMap(gap => gap.stepId === first.toStepId && gap.constraintId && gap.verificationMode !== 'external_fact'
-    ? [{ value: gap.constraintId, label: gap.detail }] : [])
+  const constraints = stateConstraintOptions(gaps, first.toStepId)
   const name = (id: string) => {
     const step = scenario.steps.find(item => item.stepId === id)
     return step ? label(step.interfaceId).title : id

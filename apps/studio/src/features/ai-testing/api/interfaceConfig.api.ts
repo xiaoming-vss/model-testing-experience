@@ -92,6 +92,7 @@ type ConfigRun = { requestId: string; connectionId: string } & (
   { base?: ConfigRunBase; retryAttemptId?: never } | { retryAttemptId: string; base?: never }
 )
 type CandidateReceipt = { candidate: InterfaceConfigCandidate; replayed: boolean }
+type ScenarioCollectionRequest = ScenarioCollectionSource & { requireCurrent?: true }
 
 function path(requirementId: string) {
   return `/v1/requirements/${encodeURIComponent(requirementId)}/generation/api/stages/${INTERFACE_CONFIG_STAGE}`
@@ -102,7 +103,8 @@ function send<T>(url: string, body: object, method = 'POST') {
 }
 
 export const interfaceConfigApi = {
-  current: (requirementId: string) => request<InterfaceConfigCurrent>(`${path(requirementId)}/current`),
+  current: (requirementId: string, signal?: AbortSignal) =>
+    request<InterfaceConfigCurrent>(`${path(requirementId)}/current`, { signal, cache: 'no-store' }),
   continuation: async (requirementId: string, identity?: ConfigContinuationIdentity, signal?: AbortSignal) => {
     const query = identity ? `?${new URLSearchParams(identity)}` : ''
     const result = checked<{ continuation: ConfigContinuation | null }>(
@@ -135,13 +137,13 @@ export const interfaceConfigApi = {
     send<AdoptionCheck>(`${path(requirementId)}/adoption/check`, body),
   adopt: (requirementId: string, body: CandidateAdoptBody) =>
     generationCandidatesApi.adopt(requirementId, 'api', INTERFACE_CONFIG_STAGE, body),
-  previewScenario: async (requirementId: string, body: ScenarioCollectionSource) =>
+  previewScenario: async (requirementId: string, body: ScenarioCollectionRequest) =>
     checked<ScenarioCollectionPreview>(await request<unknown>(`${path(requirementId)}/scenario-collection/preview`, {
       method: 'POST', body: JSON.stringify(body),
     }, { normalizeListResponse: false }), value =>
       record(value) && value.candidateId === body.candidateId && value.contentToken === body.contentToken &&
       value.scenarioId === body.scenarioId && typeof value.title === 'string' && Array.isArray(value.inputs) && Array.isArray(value.items)),
-  importScenario: (requirementId: string, body: ScenarioCollectionSource & { requestId: string; name: string }) =>
+  importScenario: (requirementId: string, body: ScenarioCollectionRequest & { requestId: string; name: string }) =>
     send<ScenarioImportReceipt>(`${path(requirementId)}/scenario-collection/import`, body),
   continueExtraction: (requirementId: string, body: { requestId: string; connectionId: string; observed: ConfigRetryObservation }) =>
     generationCandidatesApi.run(requirementId, 'api', 'interface_extract', {

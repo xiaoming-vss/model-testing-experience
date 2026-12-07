@@ -8,7 +8,7 @@ import type { DependencyGraph } from '../api/apiDependency.contract'
 import type { ConfigContinuation, InterfaceConfigCandidate, InterfaceConfigCurrent, InterfaceConfigItem } from '../api/interfaceConfig.api'
 import { InterfaceConfigWorkspace } from './InterfaceConfigWorkspace'
 
-vi.mock('@/domain/projects/hooks/useProjectAccess', () => ({ useProjectAccess: () => ({ can: () => true }) }))
+vi.mock('@/domain/projects/hooks/useProjectAccess', () => ({ useProjectAccess: () => ({ can: (action: string) => action !== 'write' || allowWrite }) }))
 vi.mock('./ApiInterfaceSelector', () => ({
   ApiInterfaceSelector: ({ onChange, autoFocus }: { onChange: (ids: string[]) => void; autoFocus: boolean }) =>
     <button autoFocus={autoFocus} onClick={() => onChange(['b'])}>选择订单明细</button>,
@@ -33,6 +33,9 @@ function makeCandidate(items = [row]): InterfaceConfigCandidate {
 }
 
 let slot: InterfaceConfigCurrent
+let currentReply: (() => Response | Promise<Response>) | undefined
+let scenarioFailure: { action: 'preview' | 'import'; status: number; reason?: string } | undefined
+let allowWrite: boolean
 let candidate: InterfaceConfigCandidate | null
 let adoptedCandidates: Map<string, InterfaceConfigCandidate>
 let attempt: object | null
@@ -50,6 +53,9 @@ const chooseConnection = vi.fn(async () => 'model')
 const ok = (data: unknown, status = 200) => new Response(JSON.stringify({ code: status >= 400 ? status : 0, message: 'test', data }), { status })
 
 beforeEach(() => {
+  allowWrite = true
+  currentReply = undefined
+  scenarioFailure = undefined
   slot = { stage: 'interface_config', currentToken: 'slot-token', candidateId: null, content: null, format: null, invalidatedAt: null,
     invalidatedReason: null, active: false, capabilities: { unifiedEnabled: true, matchEnabled: true } }
   adoptedCandidates = new Map()
@@ -59,7 +65,7 @@ beforeEach(() => {
     const path = input.replace(prefix, '')
     const body = init.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {}
     calls.push({ path, body, method })
-    if (path === '/current') return ok(slot)
+    if (path === '/current') return currentReply?.() ?? ok(slot)
     if (path === extractRun && extractReply) return extractReply(body)
     if (path.startsWith('/continuation')) return ok({ continuation })
     if (path.startsWith('/candidates?')) return ok({ items: candidate ? [{ ...candidate, interfaceCount: candidate.interfaceConfig.items.length }] : [], total: candidate ? 1 : 0 })
@@ -110,6 +116,11 @@ beforeEach(() => {
       return ok({ requestId: body.requestId, candidateId: 'version-2', contentToken: 'adopted', replayed: false,
         continuationAttemptId: body.continueAfter ? 'extract-attempt' : null })
     }
+    if (scenarioFailure && path === `/scenario-collection/${scenarioFailure.action}`) {
+      const { status, reason } = scenarioFailure
+      scenarioFailure = undefined
+      return ok({ reason }, status)
+    }
     if (path === '/scenario-collection/preview') return ok({ ...body, title: '场景示例', inputs: [],
       items: [{ stepId: 'detail', interfaceId: 'a', name: '查询详情', request: { method: 'GET', url: '/demo' },
         step: { stepId: 'detail', interfaceId: 'a', recordVersion: 3, definitionDigest: 'captured-digest', source: 'automatic', evidenceRefs: ['fixture-source'] },
@@ -158,8 +169,8 @@ it('saves a scenario draft with candidate guards and uses the adopted identity f
   expect(screen.getByText(/integer · 上游响应/)).toBeInTheDocument()
   click('导入为 API 集合')
   expect(await screen.findByRole('link', { name: '查看 API 集合' })).toHaveAttribute('href', '/api-automation/collections/api-collection')
-  expect(writes('/scenario-collection/preview')[0].body).toEqual({ candidateId: 'version-2', contentToken: 'adopted', scenarioId })
-  expect(writes('/scenario-collection/import')[0].body).toMatchObject({ candidateId: 'version-2', contentToken: 'adopted', scenarioId, name: '场景示例' })
+  expect(writes('/scenario-collection/preview')[0].body).toEqual({ candidateId: 'version-2', contentToken: 'adopted', scenarioId, requireCurrent: true })
+  expect(writes('/scenario-collection/import')[0].body).toMatchObject({ candidateId: 'version-2', contentToken: 'adopted', scenarioId, requireCurrent: true, name: '场景示例' })
   close()
 })
 
@@ -232,6 +243,66 @@ it('uses only the selected candidate’s confirmed historical adoption identity 
   close()
 })
 
+it.each(['editable', 'read-only', 'stale'])('limits revoking stale business evidence to the reported scenario, step and constraint (%s)', async mode => {
+  slot.capabilities!.dependencyGraphEnabled = true
+  allowWrite = mode !== 'read-only'
+  candidate = makeCandidate()
+  const note = { stepId: 'detail', constraintId: 'requires-ready', definitionDigest: 'digest', note: '旧就绪说明' }
+  const otherNotes = [{ ...note, stepId: 'create', note: '另一接口的说明' }, { ...note, constraintId: 'approved', note: '同接口的审批说明' }]
+  const baseScenario: DependencyGraph['scenarios'][number] = {
+    scenarioId: 'current-scene', title: '切片', targetStepId: 'detail', inputs: [], businessReviews: [note, ...otherNotes],
+    steps: ['create', 'detail'].map(stepId => ({ stepId, interfaceId: 'a', source: 'manual', evidenceRefs: [] })),
+    dependencies: [{ dependencyId: 'state', fromStepId: 'create', toStepId: 'detail', kind: 'state', source: 'manual', evidenceRefs: [], condition: null }],
+  }
+  const another = { ...baseScenario, scenarioId: 'another-scene', title: '审批', businessReviews: [note] }
+  candidate.interfaceConfig.graph = { schemaVersion: 'api_dependency_graph/1.0', scenarios: [baseScenario, another] }
+  const gap = { stepId: 'detail', constraintId: note.constraintId }
+  candidate.interfaceConfig.validation = { scenarios: [{ scenarioId: baseScenario.scenarioId, status: 'incomplete', executionOrder: [], gaps: [
+    { ...gap, code: 'invalid_business_review', detail: '人工说明已失效' },
+    { ...gap, code: 'missing_state_condition', dependencyId: 'state', detail: '请填写状态条件' },
+    { ...gap, code: 'unverified_business_precondition', detail: '任务须达到 READY', verificationMode: 'runtime_state' },
+  ] }] }
+  const { client, close } = mount()
+  fireEvent.click(await screen.findByRole('button', { name: /候选 version-/ }))
+  await screen.findByText(/原人工说明 · 旧就绪说明/)
+  expect(screen.queryByRole('button', { name: '生成场景预览' })).not.toBeInTheDocument()
+  if (!allowWrite) {
+    expect(screen.queryByRole('button', { name: '撤销失效说明' })).not.toBeInTheDocument()
+    close()
+    return
+  }
+  click('撤销失效说明')
+  expect(screen.queryByText(/原人工说明 · 旧就绪说明/)).not.toBeInTheDocument()
+  expect(writes('/candidates/version-2')).toHaveLength(0)
+  if (mode === 'stale') {
+    candidate = { ...candidate, candidateToken: 'newer-token' }
+    await act(() => client.invalidateQueries({ queryKey: ['interfaceConfig', 'req'] }))
+    await screen.findByText('候选版本已更新，请放弃旧草稿并在最新版本复核。')
+    expect(screen.getByRole('button', { name: '保存草稿' })).toBeDisabled()
+    click('放弃草稿')
+    expect(screen.getByRole('button', { name: '撤销失效说明' })).toBeEnabled()
+  } else {
+    click('定位连线')
+    click('编辑状态前置')
+    fireEvent.change(screen.getByLabelText('响应状态指针'), { target: { value: '/metadata/status' } })
+    fireEvent.change(screen.getByLabelText('期望值（JSON）'), { target: { value: '"READY"' } })
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: '关联前置缺口' }))
+    const condition = await screen.findByText('任务须达到 READY · requires-ready')
+    expect(screen.queryByText('请填写状态条件 · requires-ready')).not.toBeInTheDocument()
+    expect(screen.queryByText('人工说明已失效 · requires-ready')).not.toBeInTheDocument()
+    fireEvent.click(condition)
+    click('应用关系')
+    await screen.findByText('/metadata/status = "READY"')
+    click('保存草稿')
+    await waitFor(() => expect(writes('/candidates/version-2')).toHaveLength(1))
+    expect(writes('/candidates/version-2')[0].body).toMatchObject({ expectedCandidateToken: 'candidate-token', graph: { scenarios: [
+      { businessReviews: otherNotes, dependencies: [{ condition: { constraintId: note.constraintId, pointer: '/metadata/status', equals: 'READY' } }] },
+      another,
+    ] } })
+  }
+  close()
+})
+
 function fixtureAdoption(id: string, pointer?: string, token = `edit-${id}`) {
   const config = { ...makeCandidate(), candidateId: id, currentAttemptId: `attempt-${id}`, candidateToken: token, editable: false }
   config.interfaceConfig.graph = { schemaVersion: 'api_dependency_graph/1.0', scenarios: [{
@@ -246,6 +317,145 @@ function fixtureAdoption(id: string, pointer?: string, token = `edit-${id}`) {
   adoptedCandidates.set(id, config)
   slot = { ...slot, candidateId: id, currentToken: `adopted-${id}`, interfaceConfig: config.interfaceConfig }
 }
+
+function readyAdoption(id: string) {
+  fixtureAdoption(id, '/metadata/id')
+  const config = adoptedCandidates.get(id)!
+  config.interfaceConfig.validation = { scenarios: [{ scenarioId: 'same-scene', status: 'ready', executionOrder: ['create', 'detail'], gaps: [] }] }
+  return config
+}
+
+it.each(['stale-current', 'same-candidate-old-token', 'failed-read', 'superseded'])(
+  'withholds current scenario operations until adoption is reconciled after %s', async mode => {
+    slot.capabilities!.dependencyGraphEnabled = true
+    const next = readyAdoption('version-2')
+    candidate = { ...next, editable: true }
+    readyAdoption('previous')
+    const previous = slot
+    const { close } = mount()
+    await screen.findByRole('button', { name: '生成场景预览' })
+    fireEvent.click(await screen.findByRole('button', { name: /候选 version-/ }))
+    await screen.findByRole('button', { name: '采用' })
+    let release!: (response: Response) => void
+    currentReply = () => new Promise(resolve => { release = resolve })
+    click('采用')
+    await screen.findByText('已采用，正在同步当前版本')
+    expect(within(screen.getByRole('region', { name: '当前查看' })).getByText('version-')).toBeVisible()
+    expect(screen.queryByRole('button', { name: '生成场景预览' })).not.toBeInTheDocument()
+    const old = mode === 'same-candidate-old-token' ? { ...slot, currentToken: 'other-adoption-token' } : previous
+    await act(() => release(mode === 'failed-read' ? ok(null, 503) : ok(old)))
+    await screen.findByText('当前采用版本尚未同步')
+    expect(screen.queryByRole('button', { name: '生成场景预览' })).not.toBeInTheDocument()
+    expect(writes('/scenario-collection/preview')).toHaveLength(0)
+    expect(writes('/scenario-collection/import')).toHaveLength(0)
+    if (mode === 'superseded') readyAdoption('external-version')
+    currentReply = undefined
+    click('重试读取当前版本')
+    fireEvent.click(await screen.findByRole('button', { name: '生成场景预览' }))
+    await screen.findByText('查询详情')
+    click('导入为 API 集合')
+    await screen.findByRole('link', { name: '查看 API 集合' })
+    const expected = { candidateId: slot.candidateId, contentToken: slot.currentToken, scenarioId: 'same-scene', requireCurrent: true }
+    expect(writes('/scenario-collection/preview').map(request => request.body)).toEqual([expected])
+    expect(writes('/scenario-collection/import')).toHaveLength(1)
+    expect(writes('/scenario-collection/import')[0].body).toMatchObject(expected)
+    close()
+  },
+)
+
+it('invalidates an open current preview on content-token change, even before React removes its import action', async () => {
+  slot.capabilities!.dependencyGraphEnabled = true
+  readyAdoption('same-id')
+  const { client, close } = mount()
+  const oldPreview = await screen.findByRole('button', { name: '生成场景预览' })
+  fireEvent.click(oldPreview)
+  await screen.findByText('查询详情')
+  const oldImport = screen.getByRole('button', { name: '导入为 API 集合' })
+  await act(async () => {
+    slot = { ...slot, currentToken: 'new-content-token' }
+    client.setQueryData(['interfaceConfig', 'req', 'current'], slot)
+    fireEvent.click(oldImport)
+  })
+  expect(writes('/scenario-collection/import')).toHaveLength(0)
+  await waitFor(() => expect(oldPreview).not.toBeInTheDocument())
+  expect(screen.queryByRole('dialog', { name: '场景集合预览' })).not.toBeInTheDocument()
+  click('生成场景预览')
+  await screen.findByText('查询详情')
+  expect(writes('/scenario-collection/preview')[1].body).toMatchObject({ candidateId: 'same-id', contentToken: 'new-content-token' })
+  close()
+})
+
+it.each(['import', 'import retry', 'preview retry'] as const)('blocks %s in an existing current dialog until the current read succeeds', async action => {
+  slot.capabilities!.dependencyGraphEnabled = true
+  readyAdoption('older')
+  const { client, close } = mount()
+  if (action === 'preview retry') scenarioFailure = { action: 'preview', status: 503 }
+  fireEvent.click(await screen.findByRole('button', { name: '生成场景预览' }))
+  if (action === 'import retry') {
+    scenarioFailure = { action: 'import', status: 503 }
+    fireEvent.click(await screen.findByRole('button', { name: '导入为 API 集合' }))
+  }
+  const button = await screen.findByRole('button', { name: action === 'import' ? '导入为 API 集合' : action === 'import retry' ? '重试导入' : '重试预览' })
+  const name = action === 'preview retry' ? undefined : screen.getByLabelText('集合名称')
+  const beforeImport = action === 'import retry' ? 1 : 0
+  const key = ['interfaceConfig', 'req', 'current']
+  let release!: (response: Response) => void
+  currentReply = () => new Promise(resolve => { release = resolve })
+  act(() => {
+    void client.refetchQueries({ queryKey: key, exact: true })
+    fireEvent.click(button)
+    if (name) fireEvent.keyDown(name, { key: 'Enter', code: 'Enter', keyCode: 13 })
+  })
+  await screen.findByText('正在确认当前采用版本，场景操作已暂停。')
+  expect(button).toBeDisabled()
+  fireEvent.click(button)
+  expect(writes('/scenario-collection/import')).toHaveLength(beforeImport)
+  expect(writes('/scenario-collection/preview')).toHaveLength(1)
+  await act(() => release(ok(null, 503)))
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '场景集合预览' })).not.toBeInTheDocument())
+  expect(writes('/scenario-collection/import')).toHaveLength(beforeImport)
+  readyAdoption('newer')
+  currentReply = undefined
+  click('重试读取')
+  fireEvent.click(await screen.findByRole('button', { name: '生成场景预览' }))
+  await screen.findByText('查询详情')
+  click('导入为 API 集合')
+  await screen.findByRole('link', { name: '查看 API 集合' })
+  const source = { candidateId: 'newer', contentToken: 'adopted-newer', requireCurrent: true }
+  expect(writes('/scenario-collection/preview')[1].body).toMatchObject(source)
+  expect(writes('/scenario-collection/import')[beforeImport].body).toMatchObject(source)
+  close()
+})
+
+it.each(['preview', 'import'] as const)('refreshes on guarded %s conflict and retires the old dialog', async action => {
+  slot.capabilities!.dependencyGraphEnabled = true
+  readyAdoption('older')
+  const { close } = mount()
+  const preview = await screen.findByRole('button', { name: '生成场景预览' })
+  if (action === 'import') {
+    fireEvent.click(preview)
+    await screen.findByText('查询详情')
+  }
+  const reads = () => calls.filter(request => request.path === '/current').length
+  const before = reads()
+  const previous = slot
+  scenarioFailure = { action, status: 409, reason: 'concurrent_change' }
+  readyAdoption('newer')
+  currentReply = () => ok(previous)
+  click(action === 'import' ? '导入为 API 集合' : '生成场景预览')
+  expect(await screen.findByText('当前采用版本已更新，请重新打开场景预览。')).toBeVisible()
+  await waitFor(() => expect(reads()).toBeGreaterThan(before))
+  expect(screen.queryByRole('dialog', { name: '场景集合预览' })).not.toBeInTheDocument()
+  expect(preview).toBeDisabled()
+  expect(writes(`/scenario-collection/${action}`)[0].body).toMatchObject({ candidateId: 'older', contentToken: 'adopted-older', requireCurrent: true })
+  currentReply = undefined
+  click('重试读取当前版本')
+  await waitFor(() => expect(preview).not.toBeInTheDocument())
+  fireEvent.click(await screen.findByRole('button', { name: '生成场景预览' }))
+  await screen.findByText('查询详情')
+  expect(writes('/scenario-collection/preview').at(-1)?.body).toMatchObject({ candidateId: 'newer', contentToken: 'adopted-newer', requireCurrent: true })
+  close()
+})
 
 it.each(['same-edge', 'missing-edge', 'same-id-new-token', 'same-id-missing-edge'])('preserves an open field form across a %s current refresh and writes only the reviewed version', async mode => {
   slot.capabilities!.dependencyGraphEnabled = true

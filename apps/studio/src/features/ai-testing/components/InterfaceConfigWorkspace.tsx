@@ -9,6 +9,7 @@ import { configErrorLabel, useConfigCandidate } from '../hooks/useInterfaceConfi
 import { configSaveSource, useConfigWorkspace, type ConfigSaveSource, type InterfaceConfigWorkspaceProps } from '../hooks/useConfigWorkspace'
 import { useInterfaceSelectionGuard } from '../hooks/useInterfaceSelectionGuard'
 import { fieldDraftWarning, useDependencyFieldDraft } from '../hooks/useDependencyFieldDraft'
+import { useScenarioCurrentConflict } from '../hooks/useScenarioCurrentGuard'
 import { ApiInterfaceSelector } from './ApiInterfaceSelector'
 import { ApiDependencyWorkspace } from './ApiDependencyWorkspace'
 import { AdoptedCard, RunningCandidateTile } from './CandidateProvenance'
@@ -68,11 +69,28 @@ function useDependencyGraphView(requirementId: string, open: boolean, { slot, is
     toggleGraph: () => setView({ version: viewVersion, graph: !showDependencyGraph }), changeGraph }
 }
 
+function ConfigReadNotice({ requirementId, queries: { current, candidate, adoption }, awaiting, error, isCurrent }: {
+  requirementId: string
+  queries: ReturnType<typeof useConfigWorkspace>['state']
+  awaiting: boolean; error: unknown; isCurrent: boolean
+}) {
+  const conflict = useScenarioCurrentConflict(requirementId)
+  if (awaiting) return <Alert type={current.error ? 'warning' : 'info'} showIcon
+    title={current.isFetching ? '已采用，正在同步当前版本' : '当前采用版本尚未同步'}
+    description={current.error ? configErrorLabel(current.error) : undefined}
+    action={<Button loading={current.isFetching} onClick={() => void adoption.retry()}>重试读取当前版本</Button>} />
+  if (isCurrent && conflict) return <Alert type="warning" showIcon title="当前采用版本已更新，请重新打开场景预览。"
+    description={current.error ? configErrorLabel(current.error) : undefined}
+    action={<Button loading={current.isFetching} onClick={() => void current.refetch()}>重试读取当前版本</Button>} />
+  return error ? <Alert type="error" showIcon title={configErrorLabel(error)}
+    action={<Button onClick={() => void (isCurrent ? current.refetch() : candidate.refetch())}>重试读取</Button>} /> : null
+}
+
 export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
   const { projectId, requirementId, open, onClose, inspectorContainer, inspectorActionContainer } = props
   const workspace = useConfigWorkspace(props)
-  const { state, slot, isCurrentView, seed, list, shownId, selected, can, canChange, canGenerate, canReview, canAdopt,
-    editable, busy, continuation, recovery, picking, setPicking, additions, setAdditions, localError, setLocalError, base, readError,
+  const { state, slot, currentId, awaitingCurrent, isCurrentView, seed, list, shownId, selected, can, canChange, canGenerate, canReview, canAdopt,
+    editable, busy, selectionBusy, continuation, recovery, picking, setPicking, additions, setAdditions, localError, setLocalError, base, readError,
     openExtraction, cancelPicking, selectVersion, withConnection, generate, save, adopt, retryExtraction, replay } = workspace
   const { current, candidate, candidates, candidateId, latest, exact, attempt, result, pending, error, running } = state
   const { draft, setDraft, fields, hasGraph, graphEnabled, showDependencyGraph, currentDetail, canEditGraph, stale, adopted,
@@ -94,10 +112,10 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
     setDraft(undefined)
     onClose()
   }
-  const others = candidates.data?.items.filter(item => item.candidateId !== slot?.candidateId && item.candidateId !== candidateId) ?? []
+  const others = candidates.data?.items.filter(item => item.candidateId !== currentId && item.candidateId !== candidateId) ?? []
   const latestCandidate = result?.status === 'succeeded' ? result.candidateId : undefined
   const hasLatestTile = latestCandidate && !others.some(item => item.candidateId === latestCandidate) &&
-    latestCandidate !== slot?.candidateId && latestCandidate !== candidateId
+    latestCandidate !== currentId && latestCandidate !== candidateId
   const footer = <section className={candidateStyles.scope} aria-label="阶段操作">
     <div className="gc-candidate-dock">
       {pending?.uncertain ? <Alert type="warning" showIcon title="上次请求的结果尚未确认"
@@ -151,9 +169,8 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
           description={continuation.errorMessage} /> : null}
         {isCurrentView && recovery.isError && !continuation && !(recovery.error instanceof ApiError && recovery.error.status === 404) ?
           <Alert showIcon type="warning" title="配置提取记录读取失败" action={<Button onClick={() => void recovery.refetch()}>重试读取</Button>} /> : null}
-        {readError && <Alert type="error" showIcon title={configErrorLabel(readError)}
-          action={<Button onClick={() => void (current.error ? current.refetch() : candidate.refetch())}>重试读取</Button>} />}
-        {readError && !fields.active ? null : !fields.active && (current.isPending || (!isCurrentView && candidate.isPending)) ? <Spin />
+        <ConfigReadNotice requirementId={requirementId} queries={state} awaiting={awaitingCurrent} error={readError} isCurrent={isCurrentView} />
+        {!fields.active && (awaitingCurrent || readError) ? null : !fields.active && (current.isPending || (!isCurrentView && candidate.isPending)) ? <Spin />
             : picking ? <section aria-label="从接口库添加" className="space-y-2">
               <h3 className="text-sm font-semibold">从接口库添加</h3>
               <ApiInterfaceSelector autoFocus projectId={projectId} requirementId={requirementId} disabled={busy}
@@ -170,7 +187,7 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
                   title="读取依赖图编辑版本失败" action={<Button onClick={() => void currentDetail.refetch()}>重试读取</Button>} />}
                 <ApiDependencyWorkspace projectId={projectId} requirementId={requirementId} items={fields.scope.items}
                   graph={fields.scope.graph} validation={fields.scope.validation} unsavedValidation={validation}
-                  adopted={adopted} fieldDirty={fields.dirty} editor={fields.editor} leaveFields={fields.leave} onDiscardFields={fields.discard}
+                  adopted={adopted} currentSource={isCurrentView} fieldDirty={fields.dirty} editor={fields.editor} leaveFields={fields.leave} onDiscardFields={fields.discard}
                   canImport={can('write')} editable={canChange && graphEnabled} dirty={Boolean(draft)} stale={stale}
                   busy={busy || running} blocked={Boolean(readError) || !canEditGraph}
                   onChange={changeGraph}
@@ -185,28 +202,29 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
     {open && inspectorContainer && createPortal(<div className={candidateStyles.scope}>
       <section className="gc-candidate-focus" aria-label="当前查看">
         <div className="gc-candidate-focus-head">
-          <span className={`gc-candidate-focus-kind${isCurrentView && slot?.candidateId ? ' is-current' : ''}`}>
+          <span className={`gc-candidate-focus-kind${isCurrentView && currentId ? ' is-current' : ''}`}>
             <span aria-hidden />{seed ? '历史选择' : isCurrentView ? '当前采用' : '候选'}
           </span>
           <strong className="gc-candidate-focus-id">{shownId?.slice(0, 8) ?? (seed ? '历史配置' : '尚未采用')}</strong>
         </div>
         {list && <div className="gc-candidate-stats"><span><b>{list.interfaceIds.length}</b> 个接口</span></div>}
       </section>
-      {!isCurrentView ? <AdoptedCard current={slot} selectedIsCurrent={false} disabled={busy || picking || Boolean(draft)}
+      {!isCurrentView ? <AdoptedCard current={slot ?? { candidateId: currentId ?? null, active: false, invalidatedAt: null }}
+        selectedIsCurrent={false} disabled={selectionBusy || picking || Boolean(draft)}
         onSelect={() => { if (fields.leave()) selectVersion() }} /> : null}
       <section className="gc-candidate-candidates" aria-label="候选版本">
         <div className="gc-candidate-section-head"><h3>其他候选</h3><span>{Math.max(0,
-          (candidates.data?.total ?? 0) - Number(Boolean(slot?.candidateId)) - Number(!isCurrentView)) + Number(running)} 个</span></div>
+          (candidates.data?.total ?? 0) - Number(Boolean(currentId)) - Number(!isCurrentView)) + Number(running)} 个</span></div>
         {latest.error || exact.error || candidates.error ? <Alert type="error" title="候选或运行记录读取失败"
           action={<Button onClick={() => { void latest.refetch(); if (exact.error) void exact.refetch(); void candidates.refetch() }}>重试读取</Button>} /> : null}
         <div className="gc-candidate-grid">
           {running && <RunningCandidateTile />}
-          {others.map(item => <button type="button" className="gc-candidate-tile" key={item.candidateId} disabled={busy || picking || Boolean(draft)}
+          {others.map(item => <button type="button" className="gc-candidate-tile" key={item.candidateId} disabled={selectionBusy || picking || Boolean(draft)}
             onClick={() => { if (fields.leave()) selectVersion(item.candidateId) }}>
             <span className="gc-candidate-tile-name">候选 {item.candidateId.slice(0, 8)}</span>
             <span className="gc-candidate-tile-meta">{item.interfaceCount} 个接口{item.disposition === 'rejected' ? ' · 已拒绝' : ''}</span>
           </button>)}
-          {hasLatestTile && <Button size="small" disabled={busy || picking || Boolean(draft)}
+          {hasLatestTile && <Button size="small" disabled={selectionBusy || picking || Boolean(draft)}
             onClick={() => { if (fields.leave()) selectVersion(latestCandidate) }}>查看本次候选</Button>}
         </div>
         {!running && !others.length && !hasLatestTile && !candidates.isPending ? <p className="gc-candidate-empty">暂无其他候选</p> : null}
