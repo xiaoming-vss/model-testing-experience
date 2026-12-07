@@ -4,7 +4,7 @@
 
 ## 配置和部署
 
-在本地忽略的 `config/platform.toml` 中配置 `[control_plane.storage.s3]`，字段见 `config/platform.example.toml`。默认 `enabled = false`，未启用时需求文件、项目技能和 UI 产物上传不可用，前端提示管理员配置 S3。启用后需要支持 Signature V4、POST policy、CopyObject、GetObject、HeadObject 和 DeleteObject 的服务；后端账号只授权指定桶的应用前缀。
+在本地忽略的 `config/platform.toml` 中配置 `[control_plane.storage.s3]`，字段见 `config/platform.example.toml`。默认 `enabled = false`，未启用时需求文件、项目技能和 UI 产物上传不可用，前端提示管理员配置 S3。启用后需要支持 Signature V4、POST policy、CopyObject、GetObject、HeadObject 和 DeleteObject 的服务。测试数据发布时用带 Range 的 GetObject 读取封存对象首字节并核对总大小，后端账号需具备指定桶应用前缀的读取权限。
 
 - `endpoint`：浏览器、控制面和 Worker 都可达的地址。签名生成后不能替换域名。
 - `region`、`bucket`、`access_key`、`secret_key`：目标存储配置，不把密钥复制到前端或 Worker。

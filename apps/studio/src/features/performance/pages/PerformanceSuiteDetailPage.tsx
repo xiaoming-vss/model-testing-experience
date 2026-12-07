@@ -778,7 +778,7 @@ export function PerformanceSuiteDetailPage() {
                       onChange={applyForm}
                       onDownload={file => void downloadFile(file)}
                       onRemoveFile={file => removeDataFileMutation.mutate(file.fileId)}
-                      onSelectVersion={file => void selectDataVersion(file)}
+                      onSelectVersion={(file, replaceFileId) => void selectDataVersion(file, replaceFileId)}
                     />
                   </div>
                 </div> : <Card size="small" title="无法进入表单编辑">

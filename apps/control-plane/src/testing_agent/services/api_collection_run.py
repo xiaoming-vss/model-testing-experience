@@ -22,6 +22,10 @@ from testing_agent.models.worker_task import WorkerTask
 from testing_agent.repositories.api_collection_run import ApiCollectionRunRepository
 from testing_agent.schemas.api_run import ApiCollectionRunResponse, RunApiCollectionRequest
 from testing_agent.services.api_case_files import ensure_case_files_bound
+from testing_agent.services.api_request_render import (
+    api_case_request_template,
+    render_api_case_request,
+)
 from testing_agent.services.common import dump, paged_payload
 from testing_agent.services.environment_access import authorized_environment_vars
 from testing_agent.services.execution_secrets import protect_run
@@ -149,7 +153,6 @@ class ApiCollectionRunService:
             error_message="",
             duration_ms=0,
         )
-        protect_run(run, [row.value for row in env_vars if row.is_secret])
         task = WorkerTask(
             domain="api",
             task_id=new_id(),
@@ -159,20 +162,35 @@ class ApiCollectionRunService:
         )
         self.repository.add_all([run, task])
         await self.repository.flush()
+        requests = {}
         for case in cases:
+            item_id = new_id()
+            template = api_case_request_template(case, environment)
+            requests[item_id] = {
+                "template": template,
+                "request": render_api_case_request(case, environment, env_vars).snapshot,
+            }
             self.repository.add(
                 ApiCollectionRunItem(
-                    item_id=new_id(),
+                    item_id=item_id,
                     collection_run_id=run.collection_run_id,
                     case_id=case.case_id,
                     order_no=case.order_no,
                     status=RunStatus.PENDING.value,
                     continue_on_failure=case.continue_on_failure,
-                    files_snapshot=list(case.files_json or [])
-                    if case.body_type == "multipart"
-                    else None,
+                    files_snapshot=template.get("files"),
                 )
             )
+        protect_run(
+            run,
+            [row.value for row in env_vars if row.is_secret],
+            executor_inputs={
+                "collection_requests": requests,
+                "runtime_vars_json": {row.var_key: row.value for row in env_vars},
+            }
+            if requests
+            else None,
+        )
         await self.repository.commit()
         from testing_agent.services.test_run_notifications import notify_task_available
 

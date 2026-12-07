@@ -41,7 +41,7 @@ services:
     image: mtx/control-plane:local
     build: ./apps/control-plane
     restart: "no"
-    command: [alembic, upgrade, head]
+    command: [python, -m, testing_agent.db.schema]
     volumes:
       - ./.runtime/docker/control-plane.toml:/app/config/local.toml:ro
     depends_on:

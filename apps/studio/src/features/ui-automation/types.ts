@@ -99,8 +99,9 @@ export type UiTestCaseDebugRunPayload = {
   viewportWidth?: number
   viewportHeight?: number
   defaultStepTimeoutMs?: number
-  screenshotPolicy?: UiScreenshotPolicy
 }
+
+export type UiRunTestDataFile = { stepNumber: number; filename: string; version: number }
 
 export type UiTestCaseRunStepResult = {
   orderNo?: number
@@ -131,6 +132,7 @@ export type UiTestCaseRun = {
   stepResults?: UiTestCaseRunStepResult[]
   usedVariables?: UiStepUsedVariable[]
   variableWrites?: UiRunVariableWrite[]
+  testDataFiles?: UiRunTestDataFile[]
   snapshot?: {
     browser?: unknown
     options?: unknown
@@ -153,6 +155,7 @@ export type UiTestSuiteRunItem = {
   finishedAt?: string
   durationMs?: number
   snapshot?: unknown
+  testDataFiles?: UiRunTestDataFile[]
   stepResults?: UiTestCaseRunStepResult[]
 }
 

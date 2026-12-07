@@ -1030,27 +1030,7 @@ def upgrade() -> None:
     op.create_index(
         op.f("ix_stored_files_project_id"), "stored_files", ["project_id"], unique=False
     )
-    op.create_table(
-        "test_data_versions",
-        sa.Column("id", sa.Integer(), autoincrement=True, nullable=False, comment="数据库内部主键"),
-        sa.Column("asset_id", sa.String(length=64), nullable=False, comment="测试数据资产业务标识"),
-        sa.Column("number", sa.Integer(), nullable=False, comment="同资产内从一开始递增的版本号"),
-        sa.Column(
-            "file_id",
-            sa.String(length=64),
-            nullable=False,
-            comment="已核验的统一文件业务标识及不可变版本标识",
-        ),
-        sa.ForeignKeyConstraint(
-            ["file_id"],
-            ["stored_files.file_id"],
-            name=op.f("fk_test_data_versions_file_id_stored_files"),
-        ),
-        sa.PrimaryKeyConstraint("id", name=op.f("pk_test_data_versions")),
-        sa.UniqueConstraint("file_id", name=op.f("uq_test_data_versions_file_id")),
-        sa.UniqueConstraint("asset_id", "number", name=op.f("uq_test_data_versions_asset_id")),
-        comment="项目测试数据资产与已发布的不可变文件版本",
-    )
+    create_test_data_versions(op)
     op.create_table(
         "users",
         sa.Column("id", sa.Integer(), autoincrement=True, nullable=False, comment="数据库内部主键"),
@@ -4969,12 +4949,6 @@ def upgrade() -> None:
         sa.Column(
             "case_run_id", sa.String(length=64), nullable=True, comment="关联 API 用例运行业务标识"
         ),
-        sa.Column(
-            "files_snapshot",
-            mysql.JSON(none_as_null=True),
-            nullable=True,
-            comment="排队时冻结的 multipart 文件部件；空值表示未冻结",
-        ),
         sa.Column("order_no", sa.Integer(), nullable=False, comment="执行或展示顺序"),
         sa.Column(
             "status",
@@ -5005,6 +4979,7 @@ def upgrade() -> None:
             nullable=False,
             comment="记录最后更新时间（UTC）",
         ),
+        api_collection_files_snapshot_column(),
         sa.ForeignKeyConstraint(
             ["case_id"],
             ["api_cases.case_id"],
@@ -5591,6 +5566,39 @@ def upgrade() -> None:
         )
     )
     # ### end Alembic commands ###
+
+
+def api_collection_files_snapshot_column():
+    return sa.Column(
+        "files_snapshot",
+        mysql.JSON(none_as_null=True),
+        nullable=True,
+        comment="排队时冻结的 multipart 文件部件；空值表示未冻结",
+    )
+
+
+def create_test_data_versions(op):
+    op.create_table(
+        "test_data_versions",
+        sa.Column("id", sa.Integer(), autoincrement=True, nullable=False, comment="数据库内部主键"),
+        sa.Column("asset_id", sa.String(length=64), nullable=False, comment="测试数据资产业务标识"),
+        sa.Column("number", sa.Integer(), nullable=False, comment="同资产内从一开始递增的版本号"),
+        sa.Column(
+            "file_id",
+            sa.String(length=64),
+            nullable=False,
+            comment="已核验的统一文件业务标识及不可变版本标识",
+        ),
+        sa.ForeignKeyConstraint(
+            ["file_id"],
+            ["stored_files.file_id"],
+            name=op.f("fk_test_data_versions_file_id_stored_files"),
+        ),
+        sa.PrimaryKeyConstraint("id", name=op.f("pk_test_data_versions")),
+        sa.UniqueConstraint("file_id", name=op.f("uq_test_data_versions_file_id")),
+        sa.UniqueConstraint("asset_id", "number", name=op.f("uq_test_data_versions_asset_id")),
+        comment="项目测试数据资产与已发布的不可变文件版本",
+    )
 
 
 def api_match_capability_column():

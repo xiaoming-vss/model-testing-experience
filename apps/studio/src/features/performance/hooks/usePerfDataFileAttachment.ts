@@ -19,7 +19,7 @@ export function usePerfDataFileAttachment({
 }) {
   const [uploading, setUploading] = useState(false)
 
-  async function attach(file: File | TestDataVersion) {
+  async function attach(file: File | TestDataVersion, replaceFileId?: string) {
     if (!projectId || !caseId || !enabled || uploading) return
     const local = 'name' in file
     if (local && !/\.(csv|json)$/i.test(file.name)) {
@@ -28,12 +28,11 @@ export function usePerfDataFileAttachment({
     }
     setUploading(true)
     try {
-      const fileId = local ? await uploadStoredFile(projectId, file, 'perf_case_data') : file.fileId
-      const remaining = local ? dataFiles : dataFiles.filter(item => item.filename !== file.filename)
-      onSaved(await api.updatePerfCase(caseId, {
-        yaml, dataFileIds: [...remaining.map(item => item.fileId), fileId],
-      }))
-      message.success(local ? '数据文件已上传并关联' : '测试文件版本已关联')
+      const files = local
+        ? { dataFileIds: [...dataFiles.map(item => item.fileId), await uploadStoredFile(projectId, file, 'perf_case_data')] }
+        : { testDataFileId: file.fileId, replaceDataFileId: replaceFileId }
+      onSaved(await api.updatePerfCase(caseId, { yaml, ...files }))
+      message.success(local ? '数据文件已上传并关联' : `已关联 ${file.filename} · v${file.number}`)
     } catch (error) {
       message.error(getErrorMessage(error))
     } finally {

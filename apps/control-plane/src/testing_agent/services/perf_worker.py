@@ -21,13 +21,14 @@ from testing_agent.schemas.perf_worker import (
 from testing_agent.schemas.workers import WorkerClaimRequest, WorkerTaskEventRequest
 from testing_agent.services.execution_secrets import redact
 from testing_agent.services.integration_credentials import IntegrationCredentialCipher
+from testing_agent.services.perf_case import perf_file_matches
 from testing_agent.services.perf_run import read_private_spec
 from testing_agent.services.perf_suite_run import (
     on_child_completed_after_commit,
     on_child_started_after_commit,
 )
 from testing_agent.services.stored_file import StoredFileService
-from testing_agent.services.test_data import is_shared_file, metadata_matches
+from testing_agent.services.test_data import is_shared_file
 from testing_agent.services.worker import find_task, parse_event_time
 from testing_agent.services.worker_authorization import authorize_execution
 from testing_agent.services.worker_domains.events import (
@@ -273,7 +274,7 @@ class PerfWorkerService:
             row.status != "attached"
             or not owned
             or row.project_id != run.project_id
-            or not metadata_matches(row, item)
+            or not perf_file_matches(row, item)
         ):
             raise ErrNotFound()
         obj = await asyncio.to_thread(self.files.storage.get_object, row.object_key)

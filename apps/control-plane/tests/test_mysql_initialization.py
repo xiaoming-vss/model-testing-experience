@@ -13,6 +13,7 @@ from support.mysql_initialization import async_sessions, seed_row
 from support.mysql_initialization import mysql as mysql
 
 from alembic import command
+from testing_agent.db.schema import prepare_test_data
 from testing_agent.models import Base
 
 
@@ -25,6 +26,52 @@ def test_mysql_baseline_and_roundtrip(mysql):
         assert sa.inspect(connection).get_table_names() == ["alembic_version"]
         command.upgrade(config, "head")
         assert_current_schema(connection)
+        connection.commit()
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_stamped_mysql_test_data_sync_preserves_existing_rows(mysql, partial):
+    with mysql.connect() as connection:
+        config = migration_config(connection)
+        table = Base.metadata.tables["api_collection_run_items"]
+        item_id = uuid4().hex
+        seed_row(connection, table, {"item_id": item_id, "error_message": "keep"})
+        row = sa.select(table).where(table.c.item_id == item_id)
+        before = dict(connection.execute(row).mappings().one())
+        connection.commit()
+        if partial:
+            connection.exec_driver_sql(
+                "ALTER TABLE test_data_versions DROP FOREIGN KEY "
+                "fk_test_data_versions_file_id_stored_files"
+            )
+            connection.exec_driver_sql(
+                "ALTER TABLE test_data_versions DROP INDEX uq_test_data_versions_asset_id"
+            )
+            files = Base.metadata.tables["stored_files"]
+            stored = seed_row(connection, files, {"purpose": "test_data", "filename": "sample.csv"})
+            versions = Base.metadata.tables["test_data_versions"]
+            connection.execute(
+                versions.insert().values(asset_id="asset", file_id=stored["file_id"], number=1)
+            )
+            connection.execute(
+                table.update()
+                .where(table.c.item_id == item_id)
+                .values(files_snapshot=[{"fileId": stored["file_id"]}])
+            )
+            before = dict(connection.execute(row).mappings().one())
+            connection.commit()
+        else:
+            connection.exec_driver_sql("DROP TABLE test_data_versions")
+            connection.exec_driver_sql(
+                "ALTER TABLE api_collection_run_items DROP COLUMN files_snapshot"
+            )
+        assert not prepare_test_data(connection, config)
+        assert prepare_test_data(connection, config, sync=True)
+        assert prepare_test_data(connection, config, sync=True)
+        assert_current_schema(connection)
+        assert dict(connection.execute(row).mappings().one()) == before
+        if partial:
+            assert connection.scalar(sa.select(versions.c.file_id)) == stored["file_id"]
         connection.commit()
 
 

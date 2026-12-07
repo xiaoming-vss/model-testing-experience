@@ -27,6 +27,14 @@ class RunUiSuiteRequest(DebugRunUiCaseRequest):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
 
+class UiRunTestDataFile(BaseModel):
+    step_number: int
+    filename: str
+    version: int
+
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+
 class UiCaseRunResponse(BaseModel):
     trace_path: str = ""
     run_id: str = Field()
@@ -52,6 +60,9 @@ class UiCaseRunResponse(BaseModel):
         default=None,
         validation_alias=AliasChoices("stepResults", "step_results_json"),
         serialization_alias="stepResults",
+    )
+    test_data_files: list[UiRunTestDataFile] | None = Field(
+        default=None, exclude_if=lambda value: value is None
     )
     used_variables: list[Any] | None = Field(
         default_factory=list,
@@ -117,6 +128,9 @@ class UiSuiteRunReportItem(BaseModel):
     status: RunStatus
     order_no: int = Field()
     step_results: list[Any] | None = Field(default_factory=list)
+    test_data_files: list[UiRunTestDataFile] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     error_message: str = Field(default="")
     duration_ms: int = Field(default=0)
     started_at: datetime | str | None = Field(default="")

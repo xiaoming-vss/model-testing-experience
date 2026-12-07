@@ -1,10 +1,13 @@
+import asyncio
 from typing import Any
 
 # transaction-bound: 发布需要在同一事务锁定资产首版并提交版本和对象关联。
+from botocore.exceptions import BotoCoreError, ClientError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from testing_agent.core.errors import ErrForbidden, ErrNotFound
+from testing_agent.core.errors import AppError, ErrForbidden, ErrNotFound
 from testing_agent.core.sid import new_id
+from testing_agent.core.utc import naive_utcnow
 from testing_agent.models.stored_file import StoredFile
 from testing_agent.models.test_data_version import TestDataVersion
 from testing_agent.repositories import test_data as repo
@@ -60,6 +63,26 @@ def version_payload(version: TestDataVersion, row: StoredFile) -> dict[str, Any]
         "number": version.number,
         "uploadedAt": row.completed_at or row.created_at,
     }
+
+
+async def require_readable(files: StoredFileService, row: StoredFile) -> None:
+    try:
+        readable = await asyncio.to_thread(
+            files.storage.sealed_object_readable, row.object_key, row.size
+        )
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") not in {
+            "404",
+            "NoSuchKey",
+            "NotFound",
+            "InvalidRange",
+        }:
+            raise AppError(503, "文件存储暂不可读取，请稍后重试", 503) from None
+        readable = False
+    except BotoCoreError:
+        raise AppError(503, "文件存储暂不可读取，请稍后重试", 503) from None
+    if not readable:
+        raise AppError(409, "已核验的文件不可读取，请重新上传", 409)
 
 
 class TestDataService:
@@ -146,10 +169,16 @@ class TestDataService:
                 body.asset_id is not None and existing.asset_id != body.asset_id
             ):
                 raise ErrNotFound()
-            return {"assetId": existing.asset_id, "version": version_payload(existing, row)}
+            await require_readable(self.files, row)
+            payload = {"assetId": existing.asset_id, "version": version_payload(existing, row)}
+            await self.session.commit()
+            return payload
+        if row.status != "ready" or row.purpose != "test_data" or row.expires_at <= naive_utcnow():
+            raise AppError(409, "文件未完成上传或不可关联", 409)
         asset_id = body.asset_id or new_id()
         if body.asset_id and not await repo.lock_asset(self.session, project_id, asset_id):
             raise ErrNotFound()
+        await require_readable(self.files, row)
         number = await repo.next_version_number(self.session, asset_id) if body.asset_id else 1
         await self.files.attach(
             user_id, row.file_id, project_id, "test_data", asset_id, purpose="test_data"

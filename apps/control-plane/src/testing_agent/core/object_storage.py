@@ -153,6 +153,13 @@ class ObjectStorage:
     def get_object(self, key: str):
         return self.client.get_object(Bucket=self.settings.bucket, Key=key)
 
+    def sealed_object_readable(self, key: str, size: int) -> bool:
+        obj = self.client.get_object(Bucket=self.settings.bucket, Key=key, Range="bytes=0-0")
+        try:
+            return obj.get("ContentRange") == f"bytes 0-0/{size}" and len(obj["Body"].read(1)) == 1
+        finally:
+            obj["Body"].close()
+
     def read_text(self, key: str) -> str:
         obj = self.client.get_object(Bucket=self.settings.bucket, Key=key)
         try:

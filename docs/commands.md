@@ -32,7 +32,8 @@
 | Compose 配置校验 | `python3 scripts/manage.py compose config --quiet` | 已执行 `init`；Docker Engine 与 Compose v2+ |
 | 六镜像构建验证 | `scripts/build_images.sh [app ...]` | Docker BuildKit、uv、npm 和可访问的镜像仓库；先校验锁文件再构建 |
 | 本地启动单个服务 | `python3 scripts/manage.py run <control-plane\|ai-worker\|api-ui-worker\|integration-worker\|perf-worker\|studio>` | 已安装对应项目依赖 |
-| 数据库迁移 | `python3 scripts/manage.py migrate` | 数据库可达；迁移基线只支持空库初始化 |
+| 数据库迁移 | `python3 scripts/manage.py migrate` | 空库初始化基线，已有库检查测试数据结构 |
+| 同 revision 测试数据结构检查与同步 | `python3 scripts/manage.py migrate --check` / `python3 scripts/manage.py migrate --sync-test-data` | 已盖戳 MySQL；写入结构前按[部署流程](deployment.md#已盖戳-mysql-的测试数据结构同步)备份并停写 |
 | K8s chart 静态检查 | `for chart in deploy/helm/charts/*; do helm lint "$chart"; done` | 已安装 Helm；K8s 不是本地默认部署方式 |
 | Helm chart 模板检查 | `python3 -m unittest tests.test_helm_charts -v` | 已安装 Helm；复制自检不依赖 Helm，渲染用例在未安装时跳过 |
 | K8s values 模板一致性检查 | `python3 scripts/check_k8s_config.py` | Python 3.11+；对比 `config/platform.example.toml` 与 chart 默认 values，不访问集群 |
@@ -78,7 +79,7 @@ scripts/build_images.sh control-plane studio
 | Ruff 检查 | `uv run --locked --extra dev ruff check <修改的源码及测试路径>` | — |
 | Ruff 格式检查 | `uv run --locked --extra dev ruff format --check <修改的源码及测试路径>` | — |
 | mypy | `uv run --locked --extra dev mypy --python-version 3.12 --check-untyped-defs <修改的业务模块路径>` | — |
-| 数据库迁移 | `uv run --locked --extra dev alembic upgrade head` | 数据库可达；空库或只含可丢弃测试表 |
+| 数据库迁移 | `uv run --locked python -m testing_agent.db.schema` | 明确 `APP_CONF`；应用基线并检查测试数据结构 |
 
 真实 MySQL、对象存储和并发锁行为需要单独验收：
 

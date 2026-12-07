@@ -18,6 +18,8 @@ import {
   type PerfExhaustedPolicy,
 } from '../utils/perfCaseForm'
 
+const isPerfDataVersion = (file: TestDataVersion) => /^[A-Za-z0-9][A-Za-z0-9._-]*\.(csv|json)$/.test(file.filename)
+
 function uniqueDataName(entries: PerfDataEntryFormValues[], filename: string) {
   const base = filename.replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9_-]/g, '_') || 'data'
   const names = new Set(entries.map(entry => entry.name))
@@ -137,7 +139,7 @@ export function PerfCaseDataSection({
   onChange: (next: PerfCaseFormValues) => void
   onDownload: (file: PerfDataFile) => void
   onRemoveFile: (file: PerfDataFile) => void
-  onSelectVersion: (file: TestDataVersion) => void
+  onSelectVersion: (file: TestDataVersion, replaceFileId?: string) => void
 }) {
   const referencedFiles = new Set(value.data.map(entry => entry.source).filter(Boolean))
 
@@ -160,7 +162,7 @@ export function PerfCaseDataSection({
       <span className="inline-flex items-center gap-2 text-xs font-semibold text-app-surface-text"><DatabaseOutlined />数据文件</span>
       <div className="flex flex-wrap gap-2">
         <TestDataPickerButton projectId={projectId} disabled={disabled || uploading}
-          accepts={file => /^[A-Za-z0-9][A-Za-z0-9._-]*\.(csv|json)$/.test(file.filename)}
+          accepts={isPerfDataVersion}
           onSelect={onSelectVersion} />
         <Upload {...uploadProps}><Button size="small" icon={<UploadOutlined />} loading={uploading} disabled={disabled}>上传文件</Button></Upload>
       </div>
@@ -196,9 +198,14 @@ export function PerfCaseDataSection({
               {file.testDataVersion ? <Tag>v{file.testDataVersion}</Tag> : null}
               <div className="min-w-0 flex-1">
                 <div className="truncate text-xs text-app-surface-text" title={file.filename}>{file.filename}</div>
+                {file.sourceFilename ? <div className="truncate text-[11px] text-app-surface-text-muted" title={file.sourceFilename}>资产原文件名 {file.sourceFilename}</div> : null}
                 <div className="text-[11px] text-app-surface-text-muted">{formatPerfFileSize(file.size)}</div>
               </div>
               {referenced ? <Tag color="green">已引用</Tag> : <Button size="small" disabled={disabled} onClick={() => addReference(file)}>添加引用</Button>}
+              {file.testDataVersion ? <TestDataPickerButton projectId={projectId} currentFileId={file.fileId}
+                label="切换版本" disabled={disabled || uploading}
+                accepts={version => isPerfDataVersion(version) && version.filename.split('.').at(-1) === file.filename.split('.').at(-1)}
+                onSelect={version => onSelectVersion(version, file.fileId)} /> : null}
               <Tooltip title="下载">
                 <Button type="text" size="small" icon={<DownloadOutlined />} aria-label={`下载 ${file.filename}`} onClick={() => onDownload(file)} />
               </Tooltip>
@@ -224,7 +231,7 @@ export function PerfCaseDataSection({
               </Popconfirm>
             </div>
           })}
-        <div className="text-[11px] text-app-surface-text-muted">仅支持 CSV / JSON；上传或移除会同时保存当前用例。单个用例最多 20 个文件、总计 100 MB。</div>
+        <div className="text-[11px] text-app-surface-text-muted">仅支持 CSV / JSON，每个用例最多 20 个文件及 100 MB。选定同一资产的新版会保留脚本使用的文件名。</div>
       </div>
     </div>
   </section>

@@ -97,10 +97,10 @@ function TestDataPicker({ projectId, currentFileId, accepts, onSelect, onCancel 
   </Modal>
 }
 
-export function TestDataPickerButton({ disabled, ...props }: PickerProps & { disabled?: boolean }) {
+export function TestDataPickerButton({ disabled, label = '从测试数据选择', ...props }: PickerProps & { disabled?: boolean; label?: string }) {
   const [open, setOpen] = useState(false)
   return <>
-    <Button size="small" disabled={disabled || !props.projectId} onClick={() => setOpen(true)}>从测试数据选择</Button>
+    <Button size="small" disabled={disabled || !props.projectId} onClick={() => setOpen(true)}>{label}</Button>
     {open ? <TestDataPicker key={props.projectId} {...props} onCancel={() => setOpen(false)}
       onSelect={file => { setOpen(false); props.onSelect(file) }} /> : null}
   </>

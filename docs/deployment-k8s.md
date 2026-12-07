@@ -341,7 +341,7 @@ helm upgrade --install integration-worker deploy/helm/charts/integration-worker 
 control-plane chart 内部的安装顺序由 Helm hook 保证：
 
 1. `control-plane-migrate-config` ConfigMap（pre-install/pre-upgrade）
-2. `control-plane-migrate` Job 执行 `alembic upgrade head`
+2. `control-plane-migrate` Job 应用 Alembic 基线并检查测试数据结构。已有库先按[结构同步流程](deployment.md#已盖戳-mysql-的测试数据结构同步)准备。
 3. 控制面 Deployment/Service
 4. `control-plane-skills-sync` Job（post-install/post-upgrade；`skillsSync.enabled=true` 且启用 S3 时发布默认技能）
 

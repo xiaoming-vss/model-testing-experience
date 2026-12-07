@@ -43,11 +43,12 @@ from testing_agent.services.environment_access import authorized_environment_var
 from testing_agent.services.execution_secrets import redact
 from testing_agent.services.integration_credentials import IntegrationCredentialCipher
 from testing_agent.services.monitoring_connection import MonitoringConnectionService
+from testing_agent.services.perf_case import perf_file_matches
 from testing_agent.services.perf_case_spec import parse_case_yaml
 from testing_agent.services.perf_run_halt import halt_perf_run
 from testing_agent.services.project_access import require_project_id
 from testing_agent.services.stored_file import StoredFileService
-from testing_agent.services.test_data import is_shared_file, metadata_matches
+from testing_agent.services.test_data import is_shared_file
 
 PERF_MAX_DURATION_SECONDS = 3600
 PERF_STOP_GRACE_SECONDS = 30
@@ -167,7 +168,7 @@ class PerfRunService:
                 row.status != "attached"
                 or not owned
                 or row.project_id != case.project_id
-                or not metadata_matches(row, item)
+                or not perf_file_matches(row, item)
             ):
                 raise ErrPerfDataFileMissing()
             rows.append(item)

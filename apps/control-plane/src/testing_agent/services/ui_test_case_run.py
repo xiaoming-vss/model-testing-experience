@@ -77,6 +77,8 @@ class UiSuiteRunContext:
 def dump_case_run(run: UiTestCaseRun) -> dict:
     data = dump(UiCaseRunResponse, run)
     data["success"] = run.status in {"success", "passed", "completed"}
+    if files := snapshot_test_data_files(run.snapshot_json):
+        data["testDataFiles"] = files
     return data
 
 
@@ -94,6 +96,24 @@ def suite_run_item_case_name(item: UiTestSuiteRunItem) -> str:
     if not isinstance(case_snapshot, dict):
         return ""
     return str(case_snapshot.get("name") or "")
+
+
+def snapshot_test_data_files(snapshot: Any) -> list[dict[str, Any]]:
+    case = snapshot.get("case") if isinstance(snapshot, dict) else None
+    steps = case.get("stepsJson") if isinstance(case, dict) else None
+    if not isinstance(steps, list):
+        return []
+    files = []
+    for step_number, step in enumerate(steps, 1):
+        if not isinstance(step, dict) or step.get("keyword") != "upload_file":
+            continue
+        file = step.get("testDataFile")
+        if not isinstance(file, dict):
+            continue
+        version, filename = file.get("testDataVersion"), file.get("filename")
+        if type(version) is int and version > 0 and isinstance(filename, str) and filename:
+            files.append({"stepNumber": step_number, "version": version, "filename": filename})
+    return files
 
 
 class UiTestCaseRunService:
@@ -373,6 +393,11 @@ class UiTestCaseRunService:
                 "durationMs": item.duration_ms,
                 "startedAt": item.started_at,
                 "finishedAt": item.finished_at,
+                **(
+                    {"testDataFiles": files}
+                    if (files := snapshot_test_data_files(item.snapshot_json))
+                    else {}
+                ),
             }
             for item in items
         ]

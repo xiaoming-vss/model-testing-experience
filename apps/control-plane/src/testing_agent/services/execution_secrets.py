@@ -50,19 +50,21 @@ def private_payload(run):
         raise ErrForbidden() from exc
 
 
-def protect_run(run, secrets):
+def protect_run(run, secrets, *, executor_inputs=None):
     previous = private_payload(run)
     secrets = list(set([*previous.get("secrets", []), *secrets]))
-    if not secrets:
+    if not secrets and not executor_inputs:
         return
     fields = {field: getattr(run, field) for field in FIELDS if hasattr(run, field)}
     # Only executor request inputs are retained; response and diagnostic secrets are scrubbed.
     payload = {
+        **previous,
         "secrets": secrets,
         "request_snapshot_json": previous.get(
             "request_snapshot_json", fields.get("request_snapshot_json")
         ),
         "runtime_vars_json": previous.get("runtime_vars_json", fields.get("runtime_vars_json")),
+        **(executor_inputs or {}),
     }
     run.private_payload = IntegrationCredentialCipher(get_settings().integration_key).encrypt(
         json.dumps(payload)

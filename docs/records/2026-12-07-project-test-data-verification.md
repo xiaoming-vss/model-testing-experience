@@ -34,7 +34,7 @@ UI Worker 实际浏览器成功执行后，原完成回报会把 `currentUrl`、
 
 ## 上线边界
 
-先替换消费 UI 队列的 API/UI Worker，再部署控制面和 Studio。性能 Worker 文件线协议沿用原结构。预发布基线新增版本表及测试集条目快照列。空库可直接执行 `alembic upgrade head`。同版本号的已有库需要审定结构差异并同步，或按既有预发布流程重建可丢弃库。隔离验收未触及已有业务库、现行服务或远端分支。
+暂停提交并排空 API 集合、UI 调试和 UI 测试集，备份及停写后执行[数据库检查与同步](../deployment.md#已盖戳-mysql-的测试数据结构同步)，确认所有领取者均支持新版 UI 步骤，再恢复服务。已有库需要目标 MySQL 的 DDL 权限、可读的原运行加密材料，以及支持带 Range 的 GetObject 的对象存储。性能 Worker 文件线协议沿用原结构。隔离验收未触及已有业务库、现行服务或远端分支。
 
 隔离空 MySQL 库通过升级、降到 base、再升级，并读回新表、唯一约束和快照列。实际部署存储与已有数据库结构同步仍需在目标环境验收。
 
@@ -42,8 +42,22 @@ UI Worker 实际浏览器成功执行后，原完成回报会把 `currentUrl`、
 
 | 入口 | 命令与结果 |
 | --- | --- |
-| 控制面 | `uv run --locked --extra dev python scripts/check.py` 通过 Ruff、mypy 和全量测试。1929 项通过、218 项跳过、3 项子测试通过。跳过项包含未启用的外部测试层 |
+| 控制面 | `uv run --locked --extra dev python scripts/check.py` 通过 Ruff、mypy 和 1931 项全量测试，220 项跳过、3 项子测试通过。受影响的六个测试文件重跑通过 60 项。另用 `CONTROL_PLANE_TEST_DATABASE_URL` 指向一次性空 `_test` 库运行 `pytest -q tests/test_mysql_initialization.py`，50 项通过 |
 | API/UI Worker | `uv run --locked --extra dev pytest -q` 通过 185 项。Ruff 与 mypy 通过 |
 | 性能 Worker | `uv run --locked --extra dev pytest -q` 通过 126 项。实际 k6 写入隔离 Prometheus，按 `run_id` 可查 |
-| Studio | Node 22.23.1 下 `npm run verify` 通过全部检查和构建，227 个测试文件、1278 项测试通过。分页调整后重跑类型、lint、Tailwind、构建与包体积检查，均通过。Vitest 输出一条 CSS 解析告警 |
-| 仓库 | `python3 scripts/check_docs.py` 与 `git diff --check` 通过 |
+| Studio | Node 22.23.1 下 `VITEST_MAX_WORKERS=2 npm run verify` 通过全部检查和构建，227 个测试文件、1278 项测试通过。并行执行其他检查时的首次运行在三个未改动测试文件出现六处等待超时或找不到控件，限并发完整复跑通过。Vitest 输出一条 CSS 解析告警 |
+| 仓库 | `python3 -m unittest discover -s tests -v` 通过，87 项中 4 项按条件跳过。`python3 scripts/manage.py compose config --quiet`、`helm lint deploy/helm/charts/control-plane`、`python3 scripts/check_docs.py` 和 `git diff --check` 通过 |
+
+## 独立评审后的复验
+
+以本机 `dev` 的 `d1ba26619b9c57c9e798371f77ba21bd12f06409` 基线 DDL 建立另一份 MySQL，基线盖戳后写入合成集合条目。新空库运行 `APP_CONF=<隔离配置> python -m testing_agent.db.schema`。旧库及部分同步库依次运行 `python -m testing_agent.db.schema --check`、`--sync-test-data` 两次、`--check`。初次检查和默认部署命令拒绝缺结构的同 revision 库，补齐之后 78 张表的规范化 `SHOW CREATE TABLE` 与空库一致。旧条目所有原字段不变，新增列为 SQL NULL。部分同步库的已有版本行和非空文件快照原值保留，缺失的唯一约束和外键补齐。整个流程保持原 revision。
+
+| 评审项 | 隔离结果 |
+| --- | --- |
+| API 集合请求 | 暂停隔离 API/UI Worker，排队 multipart v1，再修改文本和文件排队 v2，随后把保存用例改成另一方法、路径和 JSON。恢复后两个实际请求各自发送排队时的 URL、方法、请求头、查询、文本和文件，报告与子运行历史一致。缺完整快照的旧条目整体读取现用例请求。新模板和初始变量保存在加密执行材料，模板函数及提取变量沿用 Worker 求值规则，项目报告按现有秘密遮蔽边界展示实际回传 |
+| 性能异名版本 | 从真实编辑器选定 `orders-renamed.csv` v3，之前异名版本附加但未成为脚本引用的布局被修正。原 YAML 保留 `orders.csv`，k6 实际读取 v3 行。独立同名资产选择返回冲突提示，原关联和脚本不变 |
+| 发布一致性 | RustFS 封存对象删除后发布返回 409，资产列表无新增。恢复合成对象后并发同文件发布获得相同版本。不同文件并发仍为连续版本。存储无法查询的回归注入连接异常，返回 503，上传仍处于可重试态且版本号未消耗 |
+| UI 调试和历史 | 1280px 与 390px 通过原编辑器直接发起实时调试，严格控制面响应 200，Chromium 读取文件后完成。在真实编辑器把用例改绑 v2 并保存，原单用例执行日志与测试集历史明细仍显示 v1。新增的可选历史字段仅含步骤序号、文件名和版本号 |
+| 权限、旧用例和窄屏 | 真实 API multipart、Chromium、k6 均读到 v1，改绑 API 后只该入口读到 v2。跨项目和无下载权被拒绝，旧无文件的 API/UI/性能执行通过。390px 搜索空态、键盘取消、上传 v1/v2 后下载原 v1 字节均通过 |
+
+隔离复现使用 MySQL 8.4、RustFS 1.0.3、Google Chrome、k6 和回环接收端。脚本、浏览器截图和逐项日志存于 `/tmp/mtx-test-data-fix.OSaWhOf2/`。其中 `prepare_stamped.py` 校验旧库、部分库及空库，`live.py seed` 和 `live.py main` 建立并执行合成项目，`fix_probes.py mixed-api <隔离 API/UI Worker PID>`、`rename-run`、`orphan` 和 `ui-suite` 复跑独立问题，`browser.py 1280` 和 `browser.py 390` 验证编辑入口，`ui-history`、`ui-rebind`、`rename`、`version` 选择对应浏览器场景。脚本只适用于本次一次性实例，重新运行前需重建隔离服务并替换回环地址。目标环境的库备份副本、对象存储权限及网络中断恢复、滚动部署中的混合版本 Worker 仍待独立验收。

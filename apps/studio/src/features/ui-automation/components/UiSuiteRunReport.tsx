@@ -60,6 +60,7 @@ import {
 import { DownOutlined } from '@ant-design/icons'
 import { Alert, Empty, Modal, Segmented, Tag } from 'antd'
 import { renderUiRunStepResultList } from '../utils/renderUiRunSteps'
+import { UiRunTestDataFiles } from './UiRunTestDataFiles'
 
 import type { UiTestSuiteRunItem } from '@/features/ui-automation/types'
 import type { UseQueryResult } from '@tanstack/react-query'
@@ -210,6 +211,7 @@ export function UiSuiteRunReport({ canStop, suiteRunReportOpen, closeSuiteRunRep
                             </div>
                             {item.errorMessage ? <Alert showIcon type="error" title={item.errorMessage} className={runResultAlertClass} /> : null}
                             <div className={runResultBlockClass}>
+                              <UiRunTestDataFiles files={item.testDataFiles} />
                               {renderUiRunStepResultList(item.stepResults ?? [], '该用例暂无步骤结果')}
                               {item.snapshot ? <pre className={`${runResultPreClass} ${runResultPreCompactClass}`}>{prettyPrintValue(item.snapshot)}</pre> : null}
                             </div>

@@ -28,6 +28,7 @@ from testing_agent.services.api_request_render import (
     api_case_request_template,
     render_api_case_request,
 )
+from testing_agent.services.environment_access import authorized_environment_vars
 from testing_agent.services.execution_secrets import private_payload, protect_run, redact
 from testing_agent.services.worker_domains.events import (
     ensure_final_status,
@@ -97,7 +98,7 @@ async def api_case_worker_snapshot(
     run: ApiCaseRun | Any,
     context: ApiWorkerContext,
     *,
-    frozen_files: list[dict[str, Any]] | None = None,
+    request_template: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     private = private_payload(run) if run else {}
     case_id = run.case_id if run else context.case_id
@@ -108,7 +109,7 @@ async def api_case_worker_snapshot(
     )
     runtime_vars = (private.get("runtime_vars_json") or run.runtime_vars_json) if run else {}
 
-    if not request_snapshot and environment_id:
+    if not request_snapshot and request_template is None and environment_id:
         api_case = await session.scalar(select(ApiCase).where(ApiCase.case_id == case_id))
         environment = await session.scalar(
             select(ApiEnvironment).where(ApiEnvironment.environment_id == environment_id)
@@ -184,7 +185,9 @@ async def api_case_worker_snapshot(
             for rule in assert_rules
         ],
     }
-    if (
+    if request_template is not None:
+        payload["requestTemplate"] = request_template
+    elif (
         api_case
         and environment
         and hasattr(api_case, "url_template")
@@ -194,9 +197,7 @@ async def api_case_worker_snapshot(
     collection_run_id = getattr(run, "collection_run_id", "") or context.collection_run_id
     if collection_run_id:
         payload["collectionRunId"] = collection_run_id
-    else:
-        frozen_files = request_snapshot.get("files") if request_snapshot else None
-    if frozen_files is not None:
+    elif request_snapshot and (frozen_files := request_snapshot.get("files")) is not None:
         for key in ("request", "requestTemplate"):
             request = payload.get(key)
             if isinstance(request, dict):
@@ -245,18 +246,13 @@ async def build_snapshot(
             if run
             else None
         )
-        env_vars = (
-            (
-                await session.scalars(
-                    select(ApiEnvironmentVar)
-                    .where(ApiEnvironmentVar.environment_id == run.environment_id)
-                    .order_by(ApiEnvironmentVar.created_at.asc())
-                )
-            ).all()
-            if run
-            else []
-        )
-        if run:
+        private = private_payload(run)
+        requests = private.get("collection_requests") or {}
+        env_vars = []
+        if run and any(item.item_id not in requests for item in items):
+            env_vars = await authorized_environment_vars(
+                session, run.trigger_user_id, run.environment_id
+            )
             protect_run(run, [row.value for row in env_vars if row.is_secret])
         collection_run: dict[str, Any] = {
             "taskId": task.task_id,
@@ -268,9 +264,13 @@ async def build_snapshot(
         }
         for item in items:
             api_case = await session.scalar(select(ApiCase).where(ApiCase.case_id == item.case_id))
+            frozen = requests.get(item.item_id)
             request_snapshot: dict[str, Any] = {}
             runtime_vars: dict[str, Any] = {}
-            if api_case and environment:
+            if frozen:
+                request_snapshot = frozen["request"]
+                runtime_vars = private.get("runtime_vars_json") or {}
+            elif api_case and environment:
                 rendered = render_api_case_request(api_case, environment, list(env_vars))
                 request_snapshot = rendered.snapshot
                 runtime_vars = rendered.runtime_vars
@@ -291,7 +291,11 @@ async def build_snapshot(
                     "caseName": api_case.name if api_case else "",
                     "orderNo": item.order_no,
                     "caseRun": await api_case_worker_snapshot(
-                        session, task, case_run, context, frozen_files=item.files_snapshot
+                        session,
+                        task,
+                        case_run,
+                        context,
+                        request_template=frozen["template"] if frozen else None,
                     ),
                 }
             )

@@ -20,13 +20,13 @@ ORDER BY TABLE_NAME, ORDINAL_POSITION;
 
 ## 预发布阶段单一基线
 
-`Base.metadata` 是唯一结构来源，`alembic/versions/20261103_0001_v1_baseline.py` 是当前唯一迁移，创建全部业务表和 `alembic_version`。第一版正式发布前，表、字段、约束、索引、默认值和注释变更直接修改该 baseline 并同步模型，不新增 update 迁移；迁移链始终保持单一 revision。v1 只支持空库初始化：`alembic upgrade head` 建立完整结构，downgrade 仅用于空库测试往返，按依赖逆序删除全部表。
+`Base.metadata` 是唯一结构来源，`alembic/versions/20261103_0001_v1_baseline.py` 是当前唯一迁移，创建全部业务表和 `alembic_version`。第一版正式发布前，表、字段、约束、索引、默认值和注释变更直接修改该 baseline 并同步模型，不新增 update 迁移；迁移链始终保持单一 revision。空库初始化应用完整基线。已有同 revision 的 MySQL 可按[部署流程](../deployment.md#已盖戳-mysql-的测试数据结构同步)补齐测试数据结构。downgrade 仅用于空库测试往返，按依赖逆序删除全部表。
 
 第一版正式发布时冻结 baseline；发布之后的结构变更才改为新增迁移，不能改写已发布的基线。新增表或字段时，在模型定义旁填写业务含义，并随结构变更一起落库；说明应包含必要的单位、状态值、标识归属、快照用途和历史兼容约定，个人凭据的说明必须与实际存储方式一致。`description` 等业务列保存业务内容，其列注释解释该列本身的用途。
 
 `tests/test_initial_schema_migration.py` 验证预发布阶段只有唯一 baseline，以及空库升级、降级与再次升级；`tests/test_schema_comments.py` 验证模型注释完整性及真实 MySQL 注释与模型一致；`tests/test_mysql_initialization.py` 在明确指定的空、可丢弃测试库（库名必须以 `_test` 结尾）验证 MySQL 初始化和结构与模型一致。SQLite 不支持持久化表和字段注释，结构断言只覆盖表和字段。
 
-本地开发库 `testing-agent-control-plane-b` 是唯一保留数据的例外：确认结构与当前 baseline 零差异且行数不变后，使用一次性 `alembic stamp --purge 20261103_0001` 写入版本号，不执行 DDL。旧 revision 已从代码库移除，原版本号无法直接 `alembic upgrade head`；也可以重建空库后重新初始化。详见[部署说明](../deployment.md#本地已有库的一次性-stamp)。
+本地开发库 `testing-agent-control-plane-b` 若仍指向已移除的旧 revision，须先确认结构与当前 baseline 零差异且行数不变，再使用一次性 `alembic stamp --purge 20261103_0001` 写入版本号。旧 revision 无法直接执行 `alembic upgrade head`，可丢弃开发库也可重新初始化。详见[部署说明](../deployment.md#本地已有库的一次性-stamp)。
 
 ## LDAP 身份与认证切换
 
@@ -61,7 +61,8 @@ ORDER BY TABLE_NAME, ORDINAL_POSITION;
 
 - `test_data_versions` 的 `asset_id` 是资产标识，`number` 自 1 递增。该组合唯一，`file_id` 一对一关联已经核验的 `stored_files.file_id`。文件归属项目从 `stored_files.project_id` 检查。
 - `stored_files` 中的资产库版本用途与资源类型为 `test_data`，资源 ID 指向资产 ID。当前用例引用继续从 API 的 `files_json`、UI 的 `steps_json.testDataFile` 和性能的 `data_files_json` 读取；历史记录中的版本不计入当前引用来源。
-- `api_collection_run_items.files_snapshot` 冻结排队时的 multipart 文件部件。空数组表示 multipart 没有文件部件；空值表示旧记录或无需保存 multipart 文件部件。用例与历史共享版本元数据可含 `testDataVersion`。
+- `api_collection_run_items.files_snapshot` 冻结排队时的 multipart 文件部件。空数组表示 multipart 没有文件部件，空值表示旧记录或无需保存 multipart 文件部件。`api_collection_runs.private_payload` 加密保存同一时点的请求模板、初始请求和变量，历史展示 Worker 回传并脱敏的实际请求。
+- 性能文件快照中的 `filename` 是脚本工作目录的文件名。选定异名版本时另存 `sourceFilename` 表示对象原文件名，`fileId` 始终标识实际准备的版本。
 - 运行创建时把文件元数据冻结到 `api_case_runs.request_snapshot_json.files`（集合运行使用创建时的条目和用例快照）；运行前若仍有空 `fileId` 或文件不可用则拒绝。Worker 通过内部流式端点取文件并校验冻结的 `size/sha256`。
 - 结构决策、存储与部署顺序见 [ADR 0042](adr/0042-api-case-file-upload.md)。已存在的本地开发库不会因重新执行 `alembic upgrade head` 获得基线内的新列；需手动补 `api_cases.files_json`（或重建空库后重新初始化）。
 
