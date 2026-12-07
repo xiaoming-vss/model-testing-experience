@@ -87,6 +87,46 @@ def negative_case(
     }
 
 
+def missing_case(name: str, section: str, field: str) -> dict:
+    return negative_case(
+        f"{name}_{section}_missing_{field}",
+        f"{name}-缺少{section}/{field}",
+        kind="required",
+        section=section,
+        field=f"/{field}",
+        constraint="required",
+        patch={section: [{"op": "remove", "path": f"/{field}"}]},
+    )
+
+
+def tasks_detail() -> tuple[dict, dict]:
+    baseline = {
+        "method": "GET",
+        "path": "/tasks/{id}",
+        "path_params": {"id": "integer (必传) # 任务 ID"},
+        "headers": {"Authorization": "Bearer {{access_token}} # [必传]"},
+    }
+    cases = [
+        positive_case("tasks_detail_full", "查询任务-正向-全参数"),
+        missing_case("tasks_detail", "headers", "Authorization"),
+        negative_case(
+            "tasks_detail_invalid_id",
+            "查询任务-反向-ID类型非法",
+            kind="type",
+            section="path_params",
+            field="/id",
+            constraint="integer",
+            patch={"path_params": [{"op": "replace", "path": "/id", "value": "invalid"}]},
+        ),
+    ]
+    return baseline, {
+        "method": baseline["method"],
+        "path": baseline["path"],
+        "cases": cases,
+        "uncovered": [],
+    }
+
+
 def boundary_case(
     case_id: str,
     title: str,
@@ -338,6 +378,64 @@ def generated_cases() -> dict:
 
 
 class DesignContractTests(unittest.TestCase):
+    def test_path_is_excluded_from_required_and_optional_removal_coverage(self) -> None:
+        for marker in ("必传", "可选"):
+            with self.subTest(marker=marker):
+                baseline, item = tasks_detail()
+                baseline["path_params"]["id"] = f"integer ({marker}) # 任务 ID"
+                result = {
+                    "schemaVersion": DESIGN_SCHEMA_VERSION,
+                    "interfaces": {"tasks_detail": item},
+                }
+                self.assertEqual(validate_design_object(result, {"tasks_detail": baseline}), result)
+
+                del baseline["headers"]
+                del item["cases"][1]
+                self.assertEqual(validate_design_object(result, {"tasks_detail": baseline}), result)
+
+    def test_required_coverage_counts_only_removable_fields(self) -> None:
+        baseline, item = tasks_detail()
+        baseline["query"] = {"tenant": "string (必传)", "verbose": "boolean (可选)"}
+        baseline["json"] = {"name": "string (必传)"}
+        item["cases"].append(missing_case("tasks_detail", "json", "name"))
+        minimal = positive_case(
+            "tasks_detail_min",
+            "查询任务-正向-最小参数",
+            patch={"query": [{"op": "remove", "path": "/verbose"}]},
+        )
+        item["cases"].append(minimal)
+        payload = {"schemaVersion": DESIGN_SCHEMA_VERSION, "interfaces": {"tasks_detail": item}}
+        extracted = {"tasks_detail": baseline}
+
+        with self.assertRaisesRegex(DesignValidationError, "缺少必填缺失用例：query/tenant"):
+            validate_design_object(payload, extracted)
+        item["cases"].append(missing_case("tasks_detail", "query", "tenant"))
+        self.assertEqual(validate_design_object(payload, extracted), payload)
+
+        minimal["patch"]["query"].append({"op": "remove", "path": "/tenant"})
+        with self.assertRaisesRegex(DesignValidationError, "正向用例不能删除必传字段"):
+            validate_design_object(payload, extracted)
+        minimal["patch"]["query"].pop()
+
+        baseline["json"]["source"] = "string (必传)"
+        with self.assertRaisesRegex(DesignValidationError, "uncovered，缺少：json/source"):
+            validate_design_object(payload, extracted)
+        item["uncovered"].append(
+            {
+                "kind": "required",
+                "section": "json",
+                "field": "/source",
+                "constraint": "required",
+                "reason": "soft_cap",
+            }
+        )
+        self.assertEqual(validate_design_object(payload, extracted), payload)
+
+        item["uncovered"].clear()
+        item["cases"].append(missing_case("tasks_detail", "json", "source"))
+        with self.assertRaisesRegex(DesignValidationError, "最多 3 条必填缺失用例"):
+            validate_design_object(payload, extracted)
+
     def test_accepts_valid_design(self) -> None:
         result = validate_design_object(design(), extraction())
         self.assertEqual(len(result["interfaces"]["create_user"]["cases"]), 10)

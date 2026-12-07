@@ -4,10 +4,11 @@
 
 - 输出是单个 JSON 对象，`schemaVersion` 为 `api_test_design/1.0`。
 - `interfaces` 只包含 `batch.interfaceNames`，method/path 与提取产物一致。
-- 每个接口至少有一条全参数正向用例；存在可选字段时有一条仅必填正向用例。
+- 每个接口至少有一条全参数正向用例。有可删除的可选字段时，最小参数正向用例保留所有必填字段和路径参数。
 - 每条用例都有唯一的 `id` 和 `title`，`intent` 非空。
 - 每个非正向依据的 `section/field/constraint` 都能在提取产物中找到。
-- 必填缺失用例在对应字段执行 `remove`，一次只缺一个字段。
+- 必填缺失只覆盖 `headers/query/json/data` 中标记必传的字段，每条补丁只有与 `basis` 对应的一个 `remove`。
+- 路径参数保留在请求中，非法值通过有类型或约束依据的 `replace` 表达。
 - 边界用例只使用 `minimum/maximum/minLength/maxLength`，并成对覆盖边界内和越界。
 - 正向/边界内为 `2xx`，反向/越界为 `4xx`。
 - `4xx` 的 `assertions` 为空；`2xx` 最多 2 条且不含 `status_code`。

@@ -69,6 +69,7 @@
 - `intent`：1–512 字符；生成 YAML 时写入 `description`。
 - `basis`：`kind` 为 `positive | required | constraint | type`；`section` 为 `headers | path_params | query | json | data`，`positive` 时 `section/field/constraint` 为空字符串。
 - `patch`：可选；键为分区名，值为 JSON Patch 操作数组，只支持 `add/remove/replace`。`remove` 不带 `value`；`json` 和 `data` 不能同时出现。
+- `basis.kind: required` 的补丁只含一个 `remove`，分区和指针都与 `basis` 一致。路径参数保留在请求中，有依据的非法值用例在 `path_params` 中对目标执行 `replace`。
 - `expected.statusClass`：`2xx | 4xx`。
 - `expected.assertions`：`status_code` 不允许作为断言来源；`2xx` 最多 2 条，`4xx` 必须为空；`expectedValue` 必须是字符串。
 

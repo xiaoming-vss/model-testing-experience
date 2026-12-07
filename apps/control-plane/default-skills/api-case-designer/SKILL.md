@@ -18,7 +18,7 @@ description: 基于已审核的接口配置提取 JSON 设计 API 接口用例�
 
 ## 执行
 
-- 为每个接口设计 1 条全参数正向用例；存在可选字段时再设计 1 条仅必填最小参数正向用例。
+- 按[设计步骤](prompts/design-cases.md)为每个接口设计全参数正向用例，存在可删除的可选字段时再设计最小参数正向用例。
 - 按 [覆盖规则](references/coverage-rules.md) 设计必填缺失、类型非法、枚举/格式非法和边界用例。
 - 每条用例写明 `basis`：引用提取产物中实际存在的字段、必传标记、类型或约束原文。
 - 参数变异用 `patch` 表达：按 `headers/path_params/query/json/data` 分区，路径是相对该分区的 JSON Pointer。
@@ -30,6 +30,12 @@ description: 基于已审核的接口配置提取 JSON 设计 API 接口用例�
 
 只返回一个可由 JSON.parse 直接解析的 JSON 对象，`schemaVersion` 固定为 `api_test_design/1.0`。不返回 YAML、Markdown 代码块、解释文字或第二个 JSON 对象。
 
-收到 Worker 的校验问题时，以本批 `batch.interfaceNames` 和提取基线修复上一版设计，保留未受影响的用例，返回本批完整设计 JSON。`interfaces` 的接口集合须与本批一致。
+返回前执行[输出自查](prompts/design-self-review.md)。
+
+### 本批校验重试
+
+收到 Worker 的校验问题时，以本批 `batch.interfaceNames` 和提取基线修复上一版设计。缺少必填覆盖时按报错的分区和字段补齐单字段删除用例。缺失用例含多余操作时只保留目标字段的 `remove`。涉及路径参数时保留参数，按[覆盖规则](references/coverage-rules.md#参数变异)使用有依据的非法值。
+
+保留未受影响的用例，返回本批完整设计 JSON。`interfaces` 的接口集合须与本批一致。
 
 平台会校验接口集合、method/path、id/title 唯一性、basis 引用、patch 可应用性、预期状态、断言上限和覆盖规则；校验失败时按错误修正，不编造提取产物中不存在的字段或约束。

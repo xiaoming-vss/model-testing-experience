@@ -22,6 +22,7 @@ from testing_agent_ai_worker.tasks.runtime_json import strict_json as loads_stri
 DESIGN_SCHEMA_VERSION = "api_test_design/1.0"
 
 SECTIONS = ("headers", "path_params", "query", "json", "data")
+REMOVABLE_SECTIONS = ("headers", "query", "json", "data")
 BODY_SECTIONS = ("json", "data")
 CATEGORIES = {"positive", "negative", "boundary"}
 PRIORITIES = {"P0", "P1", "P2"}
@@ -273,7 +274,9 @@ def apply_patch_ops(
             if "value" in op:
                 _fail(op_path, "remove 操作不能携带 value")
             if section == "path_params":
-                _fail(op_path, "路径参数不能删除；请用 replace 设计非法参数值")
+                _fail(
+                    op_path, f"路径参数不能删除（{section}{op['path']}），请用 replace 设计非法值"
+                )
             if isinstance(parent, dict):
                 if last not in parent:
                     _fail(op_path, "remove 目标不存在")
@@ -319,7 +322,7 @@ def apply_patch_ops(
 def _collect_required(
     interface: dict[str, Any],
 ) -> list[tuple[str, str, str]]:
-    """按提取分区顺序收集必传字段：(section, field, description)。"""
+    """按提取分区顺序收集可删除的必传字段：(section, field, description)。"""
 
     rows: list[tuple[str, str, str]] = []
 
@@ -336,7 +339,7 @@ def _collect_required(
             field = "/" + "/".join(token.replace("~", "~0").replace("/", "~1") for token in tokens)
             rows.append((section, field, _description(value)))
 
-    for section in ("headers", "path_params", "query", "json", "data"):
+    for section in REMOVABLE_SECTIONS:
         if section in interface:
             walk(section, interface[section], [])
     return rows
@@ -358,7 +361,7 @@ def _collect_optional(interface: dict[str, Any]) -> list[tuple[str, str]]:
             field = "/" + "/".join(token.replace("~", "~0").replace("/", "~1") for token in tokens)
             rows.append((section, field))
 
-    for section in ("headers", "path_params", "query", "json", "data"):
+    for section in REMOVABLE_SECTIONS:
         if section in interface:
             walk(section, interface[section], [])
     return rows
@@ -546,12 +549,6 @@ def _single_value_op(
     return matches[0].get("value")
 
 
-def _remove_op(patch: dict[str, list[dict[str, Any]]], section: str, field: str) -> bool:
-    return any(
-        op.get("path") == field and op.get("op") == "remove" for op in _patch_ops(patch, section)
-    )
-
-
 def _validate_boundary_value(
     path: str,
     constraint: str,
@@ -641,13 +638,25 @@ def _validate_case(
     elif basis["kind"] == "required":
         if category != "negative" or status_class != "4xx":
             _fail(path, "必填缺失必须是反向 4xx 用例")
-        if not _remove_op(patch, basis["section"], basis["field"]):
-            _fail(path, "必填缺失用例必须在对应字段上执行 remove")
-        removed = [op for ops in patch.values() for op in ops if op["op"] == "remove"]
-        if len(removed) != 1:
-            _fail(path, "一次只能缺少一个必填字段")
-        if len(_all_patch_ops(patch)) != 1:
-            _fail(path, "必填缺失用例只能删除目标字段，不能同时修改其他字段")
+        section, field = basis["section"], basis["field"]
+        if section == "path_params":
+            _fail(
+                path, f"路径参数不能删除（{section}{field}），非法值用例请按类型或约束执行 replace"
+            )
+        operations = [
+            (patch_section, op["path"], op["op"])
+            for patch_section, ops in patch.items()
+            for op in ops
+        ]
+        target = (section, field, "remove")
+        if target not in operations:
+            _fail(path, f"必填缺失用例必须对 {section}{field} 执行 remove")
+        operations.remove(target)
+        if operations:
+            extra = ", ".join(
+                f"{patch_section}{pointer} ({op})" for patch_section, pointer, op in operations
+            )
+            _fail(path, f"必填缺失用例只能删除 {section}{field}，多余操作：{extra}")
     elif basis["kind"] == "type":
         if category != "negative" or status_class != "4xx":
             _fail(path, "类型非法必须是反向 4xx 用例")
@@ -839,21 +848,22 @@ def _validate_interface(
         _fail(path, "每个接口最多 3 条必填缺失用例")
     if not required_refs and required_cases:
         _fail(path, "没有必传字段时不能设计必填缺失用例")
-    if required_refs and not required_cases:
-        _fail(path, "存在必传字段时至少需要一条必填缺失用例")
     covered_required = {
         (case["basis"]["section"], case["basis"]["field"]) for case in required_cases
     }
     missing_required = required_refs - covered_required
-    if missing_required and len(required_refs) <= 3:
-        _fail(path, "每个必传字段都需要一条必填缺失用例")
+    if missing_required and (len(required_refs) <= 3 or not required_cases):
+        fields = ", ".join(f"{section}{field}" for section, field in sorted(missing_required))
+        _fail(path, f"缺少必填缺失用例：{fields}")
     if not missing_required and len(required_refs) > 3 and len(required_cases) != 3:
         _fail(path, "必传字段超过 3 个时必须取前 3 个字段设计缺失用例")
     uncovered_required = {
         (row["section"], row["field"]) for row in uncovered if row["kind"] == "required"
     }
-    if len(required_refs) > 3 and missing_required - uncovered_required:
-        _fail(path, "超出上限的必填约束必须写入 uncovered")
+    unreported = missing_required - uncovered_required
+    if len(required_refs) > 3 and unreported:
+        fields = ", ".join(f"{section}{field}" for section, field in sorted(unreported))
+        _fail(path, f"超出上限的必填约束必须写入 uncovered，缺少：{fields}")
 
     type_cases = [case for case in normalized_cases if case["basis"]["kind"] == "type"]
     if len(type_cases) > 1:

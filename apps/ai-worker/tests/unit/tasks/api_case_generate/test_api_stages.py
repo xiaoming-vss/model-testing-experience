@@ -1,12 +1,19 @@
 import json
 import tempfile
 import unittest
+from copy import deepcopy
 
 import yaml
 
 from testing_agent_ai_worker.tasks.api_case_generate.chain import run_api_stage
 from testing_agent_ai_worker.tasks.api_case_generate.design_contract import (
     DESIGN_SCHEMA_VERSION,
+)
+from tests.unit.tasks.api_case_generate.test_design_contract import (
+    missing_case,
+    positive_case,
+    tasks_detail,
+    yaml_case,
 )
 
 NAMES = ["read_alpha", "read_beta", "read_gamma", "read_delta", "read_epsilon", "read_zeta"]
@@ -173,6 +180,145 @@ class _Factory:
 
 
 class ApiStageBatchTests(unittest.IsolatedAsyncioTestCase):
+    async def test_design_batch_repairs_mixed_missing_case_and_generates_from_frozen_inputs(self):
+        detail_base, detail_design = tasks_detail()
+        auth = {"Authorization": "Bearer {{access_token}}"}
+        presign_base = {
+            "method": "POST",
+            "path": "/files/presign",
+            "headers": detail_base["headers"],
+            "json": {"filename": "string (必传)", "contentType": "string (可选)"},
+        }
+        names = ["tasks_detail", "files_presign", *NAMES[:3]]
+        extracted = {
+            "tasks_detail": detail_base,
+            "files_presign": presign_base,
+            **extraction(NAMES[:3]),
+        }
+        designed = {
+            "schemaVersion": DESIGN_SCHEMA_VERSION,
+            "interfaces": {
+                "tasks_detail": detail_design,
+                "files_presign": {
+                    "method": presign_base["method"],
+                    "path": presign_base["path"],
+                    "cases": [
+                        positive_case("presign_full", "预签名-全参数"),
+                        positive_case(
+                            "presign_minimal",
+                            "预签名-最小参数",
+                            patch={"json": [{"op": "remove", "path": "/contentType"}]},
+                        ),
+                        missing_case("files_presign", "headers", "Authorization"),
+                        missing_case("files_presign", "json", "filename"),
+                    ],
+                    "uncovered": [],
+                },
+                **design_for(NAMES[:3])["interfaces"],
+            },
+        }
+        invalid = deepcopy(designed)
+        invalid["interfaces"]["files_presign"]["cases"][3]["patch"]["json"].append(
+            {"op": "replace", "path": "/contentType", "value": "text/plain"}
+        )
+        workspace = self.enterContext(tempfile.TemporaryDirectory())
+        extraction_runner = _Factory(lambda _: json.dumps(extracted))
+        frozen = await run_api_stage(
+            stage="interface_extract",
+            input_text=json.dumps(
+                {
+                    "interfaces": [
+                        {"path": item["path"], "method": item["method"]}
+                        for item in extracted.values()
+                    ]
+                }
+            ),
+            session_key="first-batch",
+            workspace=workspace,
+            from_config=extraction_runner,
+        )
+
+        def design_response(message: str) -> str:
+            payload = prompt_payload(message)
+            self.assertEqual(payload["batch"]["interfaceNames"], names)
+            self.assertEqual(payload["apiExtraction"], extracted)
+            if "【校验问题】" in message:
+                self.assertIn("interfaces.files_presign.cases[3]", message)
+                self.assertIn("多余操作：json/contentType (replace)", message)
+                return json.dumps(designed)
+            return json.dumps(invalid)
+
+        design_runner = _Factory(design_response)
+        approved = await run_api_stage(
+            stage="api_design",
+            input_text=json.dumps({"apiExtraction": json.loads(frozen)}),
+            session_key="first-batch",
+            workspace=workspace,
+            from_config=design_runner,
+        )
+        self.assertEqual(json.loads(approved), designed)
+        self.assertEqual(len(extraction_runner.bot.calls), 1)
+        self.assertEqual(len(design_runner.bot.calls), 2)
+
+        rows = []
+        for index, case in enumerate(detail_design["cases"], start=1):
+            row = yaml_case(index, case, body={}, headers={} if index == 2 else auth)
+            row.pop("bodyJson")
+            row.update(
+                method="GET",
+                bodyType="none",
+                urlTemplate="/tasks/invalid" if index == 3 else "/tasks/{id}",
+            )
+            rows.append(row)
+        for index, (case, body) in enumerate(
+            zip(
+                designed["interfaces"]["files_presign"]["cases"],
+                [
+                    {"filename": "example.txt", "contentType": "text/plain"},
+                    {"filename": "example.txt"},
+                    {"filename": "example.txt", "contentType": "text/plain"},
+                    {"contentType": "text/plain"},
+                ],
+                strict=True,
+            ),
+            start=4,
+        ):
+            row = yaml_case(index, case, body=body, headers={} if index == 6 else auth)
+            row.update(urlTemplate="/files/presign")
+            rows.append(row)
+        rows.extend(
+            yaml.safe_load(
+                yaml_for(
+                    {
+                        "apiDesign": design_for(NAMES[:3]),
+                        "batch": {"startOrderNo": len(rows) + 1},
+                    }
+                )
+            )["cases"]
+        )
+
+        def generate_response(message: str) -> str:
+            payload = prompt_payload(message)
+            start = payload["batch"]["startOrderNo"] - 1
+            count = sum(len(item["cases"]) for item in payload["apiDesign"]["interfaces"].values())
+            return yaml.safe_dump({"cases": rows[start : start + count]}, allow_unicode=True)
+
+        generation_runner = _Factory(generate_response)
+        generated = await run_api_stage(
+            stage="generate",
+            input_text=json.dumps(
+                {"apiExtraction": json.loads(frozen), "apiDesign": json.loads(approved)}
+            ),
+            session_key="first-batch",
+            workspace=workspace,
+            from_config=generation_runner,
+        )
+        self.assertEqual(len(generation_runner.bot.calls), 2)
+        self.assertEqual(
+            [case["name"] for case in yaml.safe_load(generated)["cases"]],
+            [case["name"] for case in rows],
+        )
+
     async def test_checkpoint_extraction_passes_input_and_validation_feedback_to_skill(
         self,
     ) -> None:
