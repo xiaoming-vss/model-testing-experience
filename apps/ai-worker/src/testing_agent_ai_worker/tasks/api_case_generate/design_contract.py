@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from copy import deepcopy
-from typing import Any
+from typing import Any, Never
 
 from testing_agent_ai_worker.tasks.api_case_generate.request_schema import (
     request_fields,
@@ -80,15 +81,14 @@ def parse_design_json(raw: str) -> dict[str, Any]:
     return data
 
 
-def _fail(path: str, message: str) -> None:
+def _fail(path: str, message: str) -> Never:
     raise DesignValidationError(f"{path}: {message}")
 
 
-def _coverage_error(path: str, message: str, issues: list[str] | None) -> None:
+def _issue(path: str, message: str, issues: list[str] | None) -> None:
     if issues is None:
         _fail(path, message)
-    else:
-        issues.append(f"{path}: {message}")
+    issues.append(f"{path}: {message}")
 
 
 def _object(value: Any, path: str) -> dict[str, Any]:
@@ -101,6 +101,51 @@ def _array(value: Any, path: str) -> list[Any]:
     if not isinstance(value, list):
         _fail(path, "必须是数组")
     return value
+
+
+def _validated_rows[T](
+    value: Any, path: str, validate: Callable[[Any, str], T], issues: list[str] | None
+) -> tuple[list[T], list[Any] | None]:
+    try:
+        rows = _array(value, path)
+    except DesignValidationError as exc:
+        if issues is None:
+            raise
+        issues.append(str(exc))
+        return [], None
+    accepted = []
+    rejected = []
+    for index, row in enumerate(rows):
+        try:
+            accepted.append(validate(row, f"{path}[{index}]"))
+        except DesignValidationError as exc:
+            if issues is None:
+                raise
+            issues.append(str(exc))
+            rejected.append(row)
+    return accepted, rejected
+
+
+def _possibly_kind(rejected: list[Any] | None, kind: str, *, cases: bool) -> bool:
+    if rejected is None:
+        return True
+    known = BASIS_KINDS if cases else UNCOVERED_KINDS
+    for row in rejected:
+        basis = row.get("basis") if cases and isinstance(row, dict) else row
+        candidate = basis.get("kind") if isinstance(basis, dict) else None
+        if not isinstance(candidate, str) or candidate not in known or candidate == kind:
+            return True
+    return False
+
+
+def _possibly_category(rejected: list[Any] | None, category: str) -> bool:
+    return rejected is None or any(
+        not isinstance(row, dict)
+        or not isinstance(row.get("category"), str)
+        or row["category"] not in CATEGORIES
+        or row["category"] == category
+        for row in rejected
+    )
 
 
 def _text(value: Any, path: str, *, minimum: int = 1, maximum: int) -> str:
@@ -268,8 +313,8 @@ def apply_patch_ops(
         if set(op) - {"op", "path", "value"}:
             _fail(op_path, "只支持 op/path/value")
         name = op.get("op")
-        if name not in {"add", "remove", "replace"}:
-            _fail(op_path, "op 必须是 add/remove/replace")
+        if not isinstance(name, str) or name not in {"add", "remove", "replace"}:
+            _fail(f"{op_path}.op", "op 必须是 add/remove/replace")
         tokens = _pointer_tokens(op.get("path"), f"{op_path}.path")
         if section == "path_params" and len(tokens) != 1:
             _fail(op_path, "path_params 补丁路径必须指向单个参数")
@@ -379,19 +424,19 @@ def _collect_optional(
 
 def request_coverage(interface: dict[str, Any]) -> dict[str, list[dict[str, str]]]:
     """给普通来源的设计提示提供与校验器一致的可删除字段引用。"""
-    return {
-        "required": [
-            {"section": section, "field": field}
-            for section, field, _ in _collect_required(interface)
-        ],
-        "optional": [
-            {"section": section, "field": field} for section, field in _collect_optional(interface)
-        ],
+    coverage: dict[str, list[dict[str, str]]] = {"required": [], "optional": []}
+    candidates = {
+        "required": [(section, field) for section, field, _ in _collect_required(interface)],
+        "optional": _collect_optional(interface),
     }
-
-
-def _case_path(interface_name: str, index: int) -> str:
-    return f"interfaces.{interface_name}.cases[{index}]"
+    for kind, refs in candidates.items():
+        for section, field in refs:
+            try:
+                _resolve_field(interface, section, field, "requestCoverage")
+            except DesignValidationError:
+                continue
+            coverage[kind].append({"section": section, "field": field})
+    return coverage
 
 
 def _validate_assertion(raw: Any, path: str) -> dict[str, Any]:
@@ -399,12 +444,12 @@ def _validate_assertion(raw: Any, path: str) -> dict[str, Any]:
     if set(item) - {"assertSource", "targetExpr", "comparator", "expectedValue"}:
         _fail(path, "断言只支持 assertSource/targetExpr/comparator/expectedValue")
     source = item.get("assertSource")
-    if source not in ASSERT_SOURCES:
-        _fail(path, "assertSource 不允许为 status_code，且必须是受支持的来源")
+    if not isinstance(source, str) or source not in ASSERT_SOURCES:
+        _fail(f"{path}.assertSource", "assertSource 不允许为 status_code，且必须是受支持的来源")
     target = _text(item.get("targetExpr", ""), f"{path}.targetExpr", minimum=0, maximum=512)
     comparator = item.get("comparator")
-    if comparator not in COMPARATORS:
-        _fail(path, "comparator 不受支持")
+    if not isinstance(comparator, str) or comparator not in COMPARATORS:
+        _fail(f"{path}.comparator", "comparator 不受支持")
     expected = item.get("expectedValue")
     if not isinstance(expected, str):
         _fail(path, "expectedValue 必须是字符串")
@@ -437,8 +482,8 @@ def _validate_expected(
     if set(expected) - {"statusClass", "assertions"}:
         _fail(path, "expected 只支持 statusClass/assertions")
     status_class = expected.get("statusClass")
-    if status_class not in STATUS_CLASSES:
-        _fail(path, "statusClass 必须是 2xx 或 4xx")
+    if not isinstance(status_class, str) or status_class not in STATUS_CLASSES:
+        _fail(f"{path}.statusClass", "statusClass 必须是 2xx 或 4xx")
     assertions = _array(expected.get("assertions"), f"{path}.assertions")
     normalized = [
         _validate_assertion(item, f"{path}.assertions[{index}]")
@@ -471,8 +516,8 @@ def _validate_basis(
     if set(basis) - {"kind", "section", "field", "constraint"}:
         _fail(path, "basis 只支持 kind/section/field/constraint")
     kind = basis.get("kind")
-    if kind not in BASIS_KINDS:
-        _fail(path, "kind 必须是 positive/required/constraint/type")
+    if not isinstance(kind, str) or kind not in BASIS_KINDS:
+        _fail(f"{path}.kind", "kind 必须是 positive/required/constraint/type")
     section = basis.get("section")
     field = basis.get("field")
     constraint = basis.get("constraint")
@@ -619,22 +664,22 @@ def _validate_case(
     schemas: dict | None,
     required_refs: set[tuple[str, str]] | None,
     issues: list[str] | None,
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], bool]:
     case = _object(raw, path)
     allowed = {"id", "title", "category", "priority", "intent", "basis", "patch", "expected"}
     if set(case) - allowed:
         _fail(path, "用例包含不支持的字段")
-    for key in allowed - {"patch"}:
+    for key in sorted(allowed - {"patch"}):
         if key not in case:
             _fail(path, f"缺少字段 {key}")
     case_id = _text(case["id"], f"{path}.id", maximum=100)
     title = _text(case["title"], f"{path}.title", maximum=120)
     category = case["category"]
-    if category not in CATEGORIES:
-        _fail(path, "category 必须是 positive/negative/boundary")
+    if not isinstance(category, str) or category not in CATEGORIES:
+        _fail(f"{path}.category", "category 必须是 positive/negative/boundary")
     priority = case["priority"]
-    if priority not in PRIORITIES:
-        _fail(path, "priority 必须是 P0/P1/P2")
+    if not isinstance(priority, str) or priority not in PRIORITIES:
+        _fail(f"{path}.priority", "priority 必须是 P0/P1/P2")
     intent = _text(case["intent"], f"{path}.intent", maximum=512)
     basis, field_value = _validate_basis(case["basis"], f"{path}.basis", interface, required_refs)
     patch, patched = _validate_patch(case.get("patch"), f"{path}.patch", interface)
@@ -648,6 +693,7 @@ def _validate_case(
     if schemas is not None and status_class == "2xx":
         for section, value in patched.items():
             validate_extracted_structure(value, schemas.get(section), headers=section == "headers")
+    removes_optional = False
     if basis["kind"] == "positive":
         if category != "positive":
             _fail(path, "positive 依据只能用于正向用例")
@@ -662,9 +708,11 @@ def _validate_case(
                         if issues is None:
                             _fail(path, "正向用例不能删除必传字段")
                         removed_required.append(f"{section}{op['path']}")
+                    else:
+                        removes_optional = True
         if removed_required:
             fields = ", ".join(removed_required)
-            _coverage_error(path, f"正向用例不能删除必传字段：{fields}", issues)
+            _issue(path, f"正向用例不能删除必传字段：{fields}", issues)
     elif basis["kind"] == "required":
         if category != "negative" or status_class != "4xx":
             _fail(path, "必填缺失必须是反向 4xx 用例")
@@ -738,7 +786,7 @@ def _validate_case(
                 _fail(path, "约束非法只支持 enum 或 format 约束")
         else:
             _fail(path, "constraint 依据只能用于反向或边界用例")
-    return {
+    normalized = {
         "id": case_id,
         "title": title,
         "category": category,
@@ -748,6 +796,7 @@ def _validate_case(
         "patch": patch,
         "expected": expected,
     }
+    return normalized, removes_optional
 
 
 def _validate_uncovered(
@@ -763,16 +812,16 @@ def _validate_uncovered(
         if key not in item:
             _fail(path, f"缺少字段 {key}")
     kind = item["kind"]
-    if kind not in UNCOVERED_KINDS:
-        _fail(path, "kind 必须是 required/constraint/type")
+    if not isinstance(kind, str) or kind not in UNCOVERED_KINDS:
+        _fail(f"{path}.kind", "kind 必须是 required/constraint/type")
     section = item["section"]
     field = item["field"]
     constraint = item["constraint"]
     if not all(isinstance(value, str) for value in (section, field, constraint)):
         _fail(path, "section/field/constraint 必须是字符串")
     reason = item["reason"]
-    if reason not in UNCOVERED_REASONS:
-        _fail(path, "reason 不受支持")
+    if not isinstance(reason, str) or reason not in UNCOVERED_REASONS:
+        _fail(f"{path}.reason", "reason 不受支持")
     _, value = _resolve_field(interface, section, field, path)
     if kind == "required":
         required = _required(value) if required_refs is None else (section, field) in required_refs
@@ -836,51 +885,58 @@ def _validate_interface(
     path = f"interfaces.{name}"
     item = _object(raw, path)
     if set(item) - {"method", "path", "cases", "uncovered"}:
-        _fail(path, "接口设计包含不支持的字段")
+        _issue(path, "接口设计包含不支持的字段", issues)
     method = item.get("method")
     if not isinstance(method, str) or method != baseline.get("method"):
-        _fail(path, "method 必须与提取产物一致")
+        _issue(path, "method 必须与提取产物一致", issues)
     route = item.get("path")
     if not isinstance(route, str) or route != baseline.get("path"):
-        _fail(path, "path 必须与提取产物一致")
-    cases = _array(item.get("cases"), f"{path}.cases")
-    if not cases:
-        _fail(f"{path}.cases", "接口用例不能为空")
+        _issue(path, "path 必须与提取产物一致", issues)
     frozen_fields = _matched_fields(baseline, schemas) if schemas is not None else {}
     frozen_required = {ref for ref, required in frozen_fields.items() if required}
     required_refs = frozen_required if schemas is not None else None
-    normalized_cases = [
-        _validate_case(case, _case_path(name, index), baseline, schemas, required_refs, issues)
-        for index, case in enumerate(cases)
-    ]
-    uncovered_raw = item.get("uncovered", [])
-    uncovered = [
-        _validate_uncovered(row, f"{path}.uncovered[{index}]", baseline, required_refs)
-        for index, row in enumerate(_array(uncovered_raw, f"{path}.uncovered"))
-    ]
+    case_rows, rejected_cases = _validated_rows(
+        item.get("cases"),
+        f"{path}.cases",
+        lambda row, row_path: _validate_case(
+            row, row_path, baseline, schemas, required_refs, issues
+        ),
+        issues,
+    )
+    if item.get("cases") == []:
+        _issue(f"{path}.cases", "接口用例不能为空", issues)
+    normalized_cases = [case for case, _ in case_rows]
+    uncovered, rejected_uncovered = _validated_rows(
+        item.get("uncovered", []),
+        f"{path}.uncovered",
+        lambda row, row_path: _validate_uncovered(row, row_path, baseline, required_refs),
+        issues,
+    )
 
     positives = [case for case in normalized_cases if case["category"] == "positive"]
-    if not positives:
-        _fail(path, "每个接口至少需要一条正向用例")
-    if not any(not case["patch"] for case in positives):
-        _fail(path, "每个接口至少需要一条全参数正向用例")
+    positive_coverage_known = not _possibly_category(rejected_cases, "positive")
+    if positive_coverage_known:
+        if not positives:
+            _issue(path, "每个接口至少需要一条正向用例", issues)
+        elif not any(not case["patch"] for case in positives):
+            _issue(path, "每个接口至少需要一条全参数正向用例", issues)
     if schemas is None:
         optional = bool(_collect_optional(baseline))
-        has_minimum = any(case["patch"] for case in positives)
+        has_minimum = any(removes_optional for _, removes_optional in case_rows)
         required_refs = {(section, field) for section, field, _ in _collect_required(baseline)}
     else:
         optional = len(frozen_required) < len(frozen_fields)
         has_minimum = optional and any(
             case["patch"] and _matched_minimum(case, baseline, schemas, path) for case in positives
         )
-    if optional and not has_minimum:
-        _coverage_error(path, "存在可选字段时需要一条仅必填最小参数正向用例", issues)
+    if positive_coverage_known and optional and not has_minimum:
+        _issue(path, "存在可选字段时需要一条仅必填最小参数正向用例", issues)
 
     required_cases = [case for case in normalized_cases if case["basis"]["kind"] == "required"]
     if len(required_cases) > 3:
-        _fail(path, "每个接口最多 3 条必填缺失用例")
+        _issue(path, "每个接口最多 3 条必填缺失用例", issues)
     if not required_refs and required_cases:
-        _fail(path, "没有必传字段时不能设计必填缺失用例")
+        _issue(path, "没有必传字段时不能设计必填缺失用例", issues)
     covered_required = {
         (case["basis"]["section"], case["basis"]["field"]) for case in required_cases
     }
@@ -905,23 +961,34 @@ def _validate_interface(
             and old_path_refs <= uncovered_required
             and (has_minimum or not _collect_optional(baseline, ("path_params",)))
         )
+    # 无效条目可能原本承载对应覆盖，只在相关条目可判定时提示补齐。
+    required_coverage_known = not _possibly_kind(rejected_cases, "required", cases=True)
+    uncovered_coverage_known = not _possibly_kind(rejected_uncovered, "required", cases=False)
     missing_cases = (
-        missing_required
+        required_coverage_known
+        and missing_required
         and (len(required_refs) <= 3 or not required_cases)
+        and (not frozen_ordinary or uncovered_coverage_known)
         and not legacy_path_coverage
     )
     if missing_cases:
         fields = ", ".join(f"{section}{field}" for section, field in sorted(missing_required))
         if schemas is None and len(required_refs) > 3:
-            _coverage_error(
+            _issue(
                 path, f"从 {fields} 中选择 1 至 3 项设计必填缺失用例，其余写入 uncovered", issues
             )
         else:
-            _coverage_error(path, f"缺少必填缺失用例：{fields}", issues)
+            _issue(path, f"缺少必填缺失用例：{fields}", issues)
     if not missing_required and len(required_refs) > 3 and len(required_cases) != 3:
-        _fail(path, "必传字段超过 3 个时必须取前 3 个字段设计缺失用例")
+        _issue(path, "必传字段超过 3 个时必须取前 3 个字段设计缺失用例", issues)
     unreported = missing_required - uncovered_required
-    if not missing_cases and len(required_refs) > 3 and unreported:
+    if (
+        required_coverage_known
+        and uncovered_coverage_known
+        and not missing_cases
+        and 1 <= len(required_cases) <= 3 < len(required_refs)
+        and unreported
+    ):
         refs = sorted(unreported)
         fields = ", ".join(f"{section}{field}" for section, field in refs)
         message = f"超出上限的必填约束必须写入 uncovered，缺少：{fields}"
@@ -939,11 +1006,11 @@ def _validate_interface(
             message += "。保留已覆盖的缺失用例，向 uncovered 补入 " + json.dumps(
                 rows, ensure_ascii=False, separators=(",", ":")
             )
-        _coverage_error(path, message, issues)
+        _issue(path, message, issues)
 
     type_cases = [case for case in normalized_cases if case["basis"]["kind"] == "type"]
     if len(type_cases) > 1:
-        _fail(path, "每个接口最多 1 条类型非法用例")
+        _issue(path, "每个接口最多 1 条类型非法用例", issues)
     enum_format_cases = [
         case
         for case in normalized_cases
@@ -969,7 +1036,7 @@ def _validate_interface(
         )
     ]
     if len(enum_format_cases) > 2:
-        _fail(path, "枚举与格式非法合计最多 2 条")
+        _issue(path, "枚举与格式非法合计最多 2 条", issues)
 
     boundary_groups: dict[tuple[str, str, str], set[str]] = {}
     for case in normalized_cases:
@@ -981,10 +1048,11 @@ def _validate_interface(
         key = (case["basis"]["section"], case["basis"]["field"], _normalized(constraint))
         boundary_groups.setdefault(key, set()).add(case["expected"]["statusClass"])
     if len(boundary_groups) > 2:
-        _fail(path, "每个接口最多选择 2 个约束做边界")
-    for statuses in boundary_groups.values():
-        if statuses != {"2xx", "4xx"}:
-            _fail(path, "每个边界约束必须同时包含边界内 2xx 和越界 4xx 用例")
+        _issue(path, "每个接口最多选择 2 个约束做边界", issues)
+    if not _possibly_category(rejected_cases, "boundary") and any(
+        statuses != {"2xx", "4xx"} for statuses in boundary_groups.values()
+    ):
+        _issue(path, "每个边界约束必须同时包含边界内 2xx 和越界 4xx 用例", issues)
 
     covered_refs = [
         {
@@ -998,7 +1066,7 @@ def _validate_interface(
     ]
     for row in uncovered:
         if any(_same_reference(row, covered) for covered in covered_refs):
-            _fail(path, f"uncovered 引用已被用例覆盖：{row['field']}")
+            _issue(path, f"uncovered 引用已被用例覆盖：{row['field']}", issues)
 
     return {
         "method": method,
@@ -1025,25 +1093,29 @@ def validate_design_object(
     if design.get("schemaVersion") != DESIGN_SCHEMA_VERSION:
         _fail("schemaVersion", f"必须是 {DESIGN_SCHEMA_VERSION}")
     interfaces = _object(design.get("interfaces"), "interfaces")
+    issues = [] if collect_issues else None
     if not interfaces:
-        _fail("interfaces", "不能为空")
+        _issue("interfaces", "不能为空", issues)
     expected = set(extraction)
     actual = set(interfaces)
     if actual != expected:
         missing = sorted(expected - actual)
         extra = sorted(actual - expected)
-        _fail(
+        _issue(
             "interfaces",
             f"接口集合必须与提取产物一致（缺少 {missing or '无'}，多出 {extra or '无'}）",
+            issues,
         )
     ids: dict[str, str] = {}
     titles: dict[str, str] = {}
     normalized: dict[str, Any] = {}
-    issues = [] if collect_issues else None
     for name, raw in interfaces.items():
+        if name not in expected:
+            continue
         baseline = extraction[name]
         if not isinstance(baseline, dict):
-            _fail(f"interfaces.{name}", "提取产物接口配置必须是对象")
+            _issue(f"interfaces.{name}", "提取产物接口配置必须是对象", issues)
+            continue
         definition = definitions[name] if definitions is not None else None
         if definition is not None and definition["bodyType"] == "raw":
             baseline = {section: value for section, value in baseline.items() if section != "data"}
@@ -1063,18 +1135,20 @@ def validate_design_object(
             continue
         for case in item["cases"]:
             if case["id"] in ids:
-                _fail(
+                _issue(
                     f"interfaces.{name}",
                     f"用例 id 重复：{case['id']}（已用于 {ids[case['id']]}）",
+                    issues,
                 )
-            ids[case["id"]] = name
+            ids.setdefault(case["id"], name)
             folded = case["title"].strip().casefold()
             if folded in titles:
-                _fail(
+                _issue(
                     f"interfaces.{name}",
                     f"用例 title 重复：{case['title']}（已用于 {titles[folded]}）",
+                    issues,
                 )
-            titles[folded] = name
+            titles.setdefault(folded, name)
         normalized[name] = item
     if issues:
         raise DesignValidationError("\n".join(issues))

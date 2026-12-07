@@ -14,7 +14,7 @@ description: 基于已审核的接口配置提取 JSON 设计 API 接口用例�
 - `apiExtraction`：本批接口的提取子集，键为 snake_case 接口名。
 - `requirement`：需求 ID、名称和生成要求。
 - `batch`：本批序号、总批数和接口名列表；只设计 `batch.interfaceNames` 中的接口。
-- 普通接口输入可能附带 `requestCoverage`。按接口查看其中的 `required` 和 `optional`，每项给出 `section`、相对该分区的 JSON Pointer `field`。正向保留全部 `required`，最小参数用例只移除 `optional`。逐项核对 `required` 是否有缺失用例或按上限写入 `uncovered`。
+- 普通接口输入可能附带 [`requestCoverage`](references/input-format.md#字段说明)，列出可定位和可删除的必填、可选字段。正向保留全部 `required`，最小参数用例只移除 `optional`。逐项核对 `required` 是否有缺失用例或按上限写入 `uncovered`。
 - 继续优化时额外包含 `currentDesign`（本批当前设计）和 `revisionInstruction`。
 
 ## 执行

@@ -2,12 +2,15 @@ import json
 import tempfile
 import unittest
 from copy import deepcopy
+from unittest.mock import patch
 
 import yaml
 
 from testing_agent_ai_worker.tasks.api_case_generate.chain import run_api_stage
 from testing_agent_ai_worker.tasks.api_case_generate.design_contract import (
     DESIGN_SCHEMA_VERSION,
+    DesignValidationError,
+    validate_design_object,
 )
 from tests.unit.tasks.api_case_generate.test_design_contract import (
     missing_case,
@@ -180,6 +183,88 @@ class _Factory:
 
 
 class ApiStageBatchTests(unittest.IsolatedAsyncioTestCase):
+    async def test_design_repairs_shape_conflicts_and_coverage_together(self) -> None:
+        names = ["first", "repeated", "later", "missing"]
+        baseline = extraction(names)
+        baseline["first"]["headers"] = {"trace": "string (可选)"}
+        baseline["later"]["json"] = {"note": "string (可选)", "other": "string (可选)"}
+        good = design_for(names)
+        first = good["interfaces"]["first"]
+        first["cases"].append(
+            positive_case(
+                "first_min",
+                "first min",
+                patch={"headers": [{"op": "remove", "path": "/trace"}]},
+            )
+        )
+        good["interfaces"]["later"]["cases"].append(
+            positive_case(
+                "later_min", "later min", patch={"json": [{"op": "remove", "path": "/note"}]}
+            )
+        )
+        bad = deepcopy(good)
+        del bad["interfaces"]["missing"]
+        bad["interfaces"]["extra"] = None
+        bad_first = bad["interfaces"]["first"]
+        bad_first["cases"][1]["intent"] = 7
+        bad_first["cases"][2]["patch"] = {"query": [{"op": "remove", "path": "/q"}]}
+        bad_first["uncovered"] = [None]
+        first_full = bad_first["cases"][0]
+        repeated_full = bad["interfaces"]["repeated"]["cases"][0]
+        repeated_full.update(id=first_full["id"], title=f" {first_full['title'].upper()} ")
+        bad["interfaces"]["repeated"]["cases"][1]["category"] = []
+        bad["interfaces"]["later"]["cases"].pop()
+
+        def respond(message: str) -> str:
+            if "【校验问题】" not in message:
+                return json.dumps(bad)
+            feedback = message.rsplit("【校验问题】\n", 1)[1]
+            for issue in (
+                "接口集合必须与提取产物一致（缺少 ['missing']，多出 ['extra']）",
+                "interfaces.first.cases[1].intent",
+                "interfaces.first.cases[2]: 正向用例不能删除必传字段：query/q",
+                "interfaces.first.uncovered[0]",
+                "interfaces.first: 存在可选字段",
+                "interfaces.repeated: 用例 id 重复",
+                "interfaces.repeated: 用例 title 重复",
+                "interfaces.repeated.cases[1].category",
+                "interfaces.later: 存在可选字段",
+            ):
+                self.assertIn(issue, feedback)
+            self.assertNotIn("缺少必填缺失用例：query/q", feedback)
+            return json.dumps(good)
+
+        factory = _Factory(respond)
+        output = await run_api_stage(
+            stage="api_design",
+            input_text=json.dumps({"apiExtraction": baseline}),
+            session_key="run-1",
+            from_config=factory,
+        )
+        self.assertEqual(len(factory.bot.calls), 2)
+        self.assertEqual(json.loads(output), validate_design_object(good, baseline))
+        for collect in (False, True):
+            with self.assertRaises(DesignValidationError):
+                validate_design_object(bad, baseline, collect_issues=collect)
+
+    async def test_design_does_not_retry_unexpected_validator_failure(self) -> None:
+        name = "read_alpha"
+        factory = _Factory(lambda _: json.dumps(design_for([name])))
+        with (
+            patch(
+                "testing_agent_ai_worker.tasks.api_case_generate.design_contract._validate_case",
+                side_effect=RuntimeError("validator failed unexpectedly"),
+            ),
+            self.assertRaisesRegex(RuntimeError, "unexpectedly"),
+        ):
+            await run_api_stage(
+                stage="api_design",
+                input_text=json.dumps({"apiExtraction": extraction([name])}),
+                session_key="run-1",
+                from_config=factory,
+            )
+        self.assertEqual(len(factory.bot.calls), 1)
+
     async def test_design_batch_repairs_mixed_missing_case_and_generates_from_frozen_inputs(self):
         detail_base, detail_design = tasks_detail()
         auth = {"Authorization": "Bearer {{access_token}}"}
