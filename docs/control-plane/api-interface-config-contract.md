@@ -84,6 +84,8 @@
 
 从当前采用打开的预览和导入传 `requireCurrent: true`。服务端锁定当前槽，同时核对 `candidateId` 和采用回执的 `contentToken`。身份不一致返回 HTTP `409`，`data.reason` 为 `concurrent_change`。新导入在生成、写入集合和记录回执的同一个事务内核对当前槽。已提交的相同请求在检查当前槽前返回原回执，即使当前采用后来变化。省略或传 `false` 都按明确指定的历史采用身份访问，并使用相同的请求签名。
 
+MySQL 报告确认可回滚的死锁 `1213` 时，场景导入会在整个事务回滚后最多再尝试两次。每次都重新鉴权、以锁定读检查原请求回执，并按原请求核对采用身份。
+
 在有读取权限的候选详情中，`adoptedSource:{"candidateId":"frozen-candidate-a","contentToken":"adoption-token-a"}` 直接用作历史场景预览或导入的来源。按同一冻结尝试的有效采用回执 `createdAt` 降序选择，同一时间以回执 ID 降序确定。草稿、从未采用及仅有旧无令牌回执的候选省略此字段。候选编辑继续使用独立的 `candidateToken`。
 
 失败短路和 DFMR 定义形状的隔离运行见[验收记录](records/dfmr-api-dependency-isolated-acceptance.md)。

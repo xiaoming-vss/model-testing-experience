@@ -16,6 +16,7 @@ from uuid import uuid4
 import pytest
 import sqlalchemy as sa
 import yaml as yaml_module
+from sqlalchemy.exc import OperationalError
 from support.memory_storage import Storage
 from support.mysql_initialization import mysql  # noqa: F401
 from support.order_api import make_order
@@ -54,6 +55,7 @@ from testing_agent.services import (
     api_interface_match_gate,
     api_scenario_collection,
 )
+from testing_agent.services.api_interface_match import ApiInterfaceMatch
 from testing_agent.services.generation_application_scope import GenerationApplicationScope
 from testing_agent.services.generation_dispatch_application import CandidateDispatchApplication
 from testing_agent.services.repo_gitlab_access import RepoGitlabAccess
@@ -5494,6 +5496,255 @@ def test_unified_concurrent_scenario_import_replays_only_same_request(dfmr_candi
     )
     assert conflict.status_code == 409
     assert conflict.json()["code"] == 2302
+
+
+def scenario_import_source(ready, interface_ids, scenario):
+    candidate = config_data(
+        config_command(
+            ready,
+            "post",
+            "/candidates",
+            requestId=str(uuid4()),
+            interfaceIds=interface_ids,
+            graph={"schemaVersion": "api_dependency_graph/1.0", "scenarios": [scenario]},
+        ),
+        201,
+    )["candidate"]
+    adopted = config_data(
+        config_command(ready, "post", "/adoption", **config_review_body(ready, candidate)), 200
+    )
+    return candidate, {
+        "candidateId": adopted["candidateId"],
+        "contentToken": adopted["contentToken"],
+        "scenarioId": scenario["scenarioId"],
+        "requireCurrent": True,
+    }
+
+
+@pytest.mark.parametrize("api", [pytest.param("mysql", marks=pytest.mark.mysql)], indirect=True)
+def test_unified_scenario_import_retries_mysql_receipt_gap_deadlock(dfmr_candidate, monkeypatch):
+    ready, _ = dfmr_candidate
+    _, primary = scenario_import_source(
+        ready,
+        ["create", "detail"],
+        scenario_payload(
+            "detail", ["create", "detail"], [("create", "detail", "/metadata/id", "/path/id")]
+        ),
+    )
+    pid = project(ready.api, ready.headers, name="Other scenario import project")
+    rid = requirement(ready.api, ready.headers, pid)
+    other = SimpleNamespace(
+        api=ready.api,
+        headers=ready.headers,
+        pid=pid,
+        rid=rid,
+        config_path=f"/v1/requirements/{rid}/generation/api/stages/interface_config",
+    )
+
+    async def seed_other_interface(session):
+        session.add(
+            SoftwareRepository(
+                software_repository_id="other-import-repo",
+                project_id=pid,
+                name="Other import repository",
+                created_by_user_id=ready.user["userId"],
+            )
+        )
+        await session.flush()
+        session.add(
+            ApiInterface(
+                interface_id="other-health",
+                software_repository_id="other-import-repo",
+                name="Health",
+                method="GET",
+                path="/health",
+                path_key=path_key("/health"),
+                response_status=200,
+            )
+        )
+        await session.commit()
+        return (await session.execute(sa.text("SELECT @@transaction_isolation"))).scalar_one()
+
+    assert run_in_app(ready, seed_other_interface) == "REPEATABLE-READ"
+    _, secondary = scenario_import_source(
+        other, ["other-health"], scenario_payload("health", ["other-health"], [])
+    )
+    left, right = sorted(((ready, primary), (other, secondary)), key=lambda item: item[0].rid)
+    # Fresh keys at the adjacent requirements' boundary share an InnoDB index gap.
+    left_body = {
+        **left[1],
+        "requestId": "ffffffff-ffff-4fff-bfff-ffffffffffff",
+        "name": "Independent",
+    }
+    right_body = {
+        **right[1],
+        "requestId": "00000000-0000-4000-8000-000000000000",
+        "name": "Independent",
+    }
+    left_read, right_read, release_left = Event(), Event(), Event()
+    resolve = api_scenario_collection.adopted_configuration
+    errors = []
+
+    async def pause_left(config, source):
+        result = await resolve(config, source)
+        if str(source.request_id) == left_body["requestId"]:
+            left_read.set()
+            assert await asyncio.to_thread(release_left.wait, 10)
+        elif str(source.request_id) == right_body["requestId"]:
+            right_read.set()
+        return result
+
+    def capture(error):
+        errors.append(
+            (
+                error.original_exception.args[0],
+                "api_interface_match_receipts" in (error.statement or ""),
+            )
+        )
+
+    def post(target, body):
+        return config_command(target, "post", "/scenario-collection/import", **body)
+
+    engine = ready.api.app.state.test_sessions.kw["bind"].sync_engine
+    monkeypatch.setattr(api_scenario_collection, "adopted_configuration", pause_left)
+    sa.event.listen(engine, "handle_error", capture)
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(post, left[0], left_body)
+            try:
+                assert left_read.wait(timeout=10)
+                second = pool.submit(post, right[0], right_body)
+                assert right_read.wait(timeout=10)
+                with pytest.raises(TimeoutError):
+                    second.result(timeout=0.5)
+            finally:
+                release_left.set()
+            responses = [first.result(timeout=15), second.result(timeout=15)]
+    finally:
+        sa.event.remove(engine, "handle_error", capture)
+    assert errors == [(1213, True)]
+    receipts = [config_data(response, 200) for response in responses]
+    assert all(not item["replayed"] for item in receipts)
+    for (target, _), body, receipt in zip(
+        (left, right), (left_body, right_body), receipts, strict=True
+    ):
+        assert config_data(post(target, body), 200) == {**receipt, "replayed": True}
+
+    async def collections(session):
+        return (
+            await session.execute(sa.select(ApiCollection.project_id, ApiCollection.collection_id))
+        ).all()
+
+    persisted = run_in_app(ready, collections)
+    assert len(persisted) == 2
+    assert dict(persisted) == {
+        left[0].pid: receipts[0]["collectionId"],
+        right[0].pid: receipts[1]["collectionId"],
+    }
+
+
+@pytest.mark.parametrize("change", ["revoked", "readopted", "replayed"])
+def test_unified_scenario_import_retry_rechecks_source_and_receipt(
+    dfmr_candidate, monkeypatch, change
+):
+    ready, _ = dfmr_candidate
+    member_user, member = account(ready.api, "scenario-retry-member")
+    config_data(
+        ready.api.post(
+            f"/v1/projects/{ready.pid}/members",
+            headers=ready.headers,
+            json={"name": "scenario-retry-member", "role": "member"},
+        ),
+        200,
+    )
+    candidate, source = scenario_import_source(
+        ready,
+        ["create", "detail"],
+        scenario_payload(
+            "detail", ["create", "detail"], [("create", "detail", "/metadata/id", "/path/id")]
+        ),
+    )
+    body = {**source, "requestId": str(uuid4()), "name": "Retry boundary"}
+    authorizations = 0
+    rolled_back = []
+    retrying, resume = Event(), Event()
+    authorize = GenerationApplicationScope.authorize
+    record = ApiInterfaceMatch.record_receipt
+
+    async def pause_retry(scope, requirement_id, actor_id):
+        nonlocal authorizations
+        if scope.action == "write" and actor_id == member_user["userId"]:
+            authorizations += 1
+            if authorizations == 2:
+                retrying.set()
+                assert await asyncio.to_thread(resume.wait, 10)
+        return await authorize(scope, requirement_id, actor_id)
+
+    def abort_once(match, request, signature, response):
+        saved = record(match, request, signature, response)
+        if str(request.request_id) == body["requestId"] and not rolled_back:
+            rolled_back.append(saved["collectionId"])
+            raise OperationalError("receipt INSERT", None, Exception(1213, "deadlock"))
+        return saved
+
+    def post():
+        return config_command(ready, "post", "/scenario-collection/import", headers=member, **body)
+
+    monkeypatch.setattr(GenerationApplicationScope, "authorize", pause_retry)
+    monkeypatch.setattr(ApiInterfaceMatch, "record_receipt", abort_once)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(post)
+        try:
+            assert retrying.wait(timeout=10)
+            if change == "revoked":
+                response = ready.api.delete(
+                    f"/v1/projects/{ready.pid}/members/{member_user['userId']}",
+                    headers=ready.headers,
+                )
+                assert response.status_code == 200
+            elif change == "readopted":
+                config_data(
+                    config_command(
+                        ready, "post", "/adoption", **config_review_body(ready, candidate)
+                    ),
+                    200,
+                )
+            else:
+                concurrent_receipt = config_data(post(), 200)
+                assert not concurrent_receipt["replayed"]
+        finally:
+            resume.set()
+        result = pending.result(timeout=15)
+
+    async def collections(session):
+        return (await session.scalars(sa.select(ApiCollection.collection_id))).all()
+
+    persisted = run_in_app(ready, collections)
+    assert not set(persisted).intersection(rolled_back)
+    if change == "revoked":
+        assert result.status_code == 403 and persisted == []
+    elif change == "readopted":
+        assert config_data(result, 409)["reason"] == "concurrent_change" and persisted == []
+    else:
+        assert config_data(result, 200) == {**concurrent_receipt, "replayed": True}
+        assert persisted == [concurrent_receipt["collectionId"]]
+
+
+@pytest.mark.parametrize(
+    ("code", "disconnected", "attempts"), [(1213, False, 3), (1205, False, 1), (1213, True, 1)]
+)
+async def test_unified_scenario_import_limits_deadlock_retries(
+    monkeypatch, code, disconnected, attempts
+):
+    failed = AsyncMock(
+        side_effect=OperationalError(
+            None, None, Exception(code), connection_invalidated=disconnected
+        )
+    )
+    monkeypatch.setattr(api_scenario_collection, "_import_scenario_collection_once", failed)
+    with pytest.raises(OperationalError):
+        await api_scenario_collection.import_scenario_collection(None, None)
+    assert failed.await_count == attempts
 
 
 def test_unified_unrelated_http_step_preserves_match_state_gap(dfmr_candidate):

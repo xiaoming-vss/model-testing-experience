@@ -3,9 +3,10 @@
 # transaction-bound: receipt, collection and ordered cases commit together.
 
 import json
+from asyncio import sleep
 from typing import Any
 
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 
 from testing_agent.core.errors import ErrApiCollectionNameAlreadyUse, ErrNotFound
 from testing_agent.core.sid import new_id
@@ -152,6 +153,21 @@ def preview_request(item: ScenarioCollectionItem) -> ScenarioRequest:
 
 
 async def import_scenario_collection(
+    config: ApiInterfaceConfig, source: ScenarioCollectionImport
+) -> ScenarioCollectionReceipt:
+    for delay in (0.025, 0.05):
+        try:
+            return await _import_scenario_collection_once(config, source)
+        except OperationalError as exc:
+            code = (getattr(exc.orig, "args", ()) or (None,))[0]
+            if exc.connection_invalidated or code != 1213:
+                raise
+        # The write transaction has rolled back. Reauthorize and reread the locked receipt.
+        await sleep(delay)
+    return await _import_scenario_collection_once(config, source)
+
+
+async def _import_scenario_collection_once(
     config: ApiInterfaceConfig, source: ScenarioCollectionImport
 ) -> ScenarioCollectionReceipt:
     async with config.match.transaction("write") as parent:
