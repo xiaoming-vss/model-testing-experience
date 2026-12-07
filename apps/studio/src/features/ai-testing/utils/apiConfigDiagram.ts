@@ -1,6 +1,7 @@
-import { parse } from 'yaml'
+import { parse, parseDocument } from 'yaml'
 import { compareByOrderNo } from '@/shared/utils/order'
 import { toRecord, toRecordArray } from '@/shared/utils/value'
+import { extractApiCandidateYaml, hasRecursiveCandidateAliases } from './apiCandidateYaml'
 
 export type ApiConfigRule = {
   name: string
@@ -10,6 +11,8 @@ export type ApiConfigRule = {
 export type ApiConfigCaseView = {
   key: string
   source: Record<string, unknown>
+  yaml?: string | null
+  reviewIdentity?: string
   name: string
   orderNo?: number
   method: string
@@ -31,6 +34,7 @@ export type ApiConfigDiagramData = {
   totalExtractRules: number
   totalAssertRules: number
   authHeaderCount: number
+  originalContent?: string
 }
 
 function toDisplayText(value: unknown) {
@@ -116,8 +120,12 @@ export function normalizeApiConfigCases(content?: string, candidate = false): Ap
   if (!content?.trim()) return null
 
   try {
-    const parsed = parse(content)
+    const yaml = content.replace(/\r\n?/g, '\n')
+    const document = candidate ? parseDocument(yaml) : undefined
+    if (document && (document.errors.length || hasRecursiveCandidateAliases(document))) return null
+    const parsed = document ? document.toJS() : parse(content)
     const entries: Array<{ key: string; value: unknown; index: number }> = []
+    let sequenceKey: string | undefined
     let hasCaseSequence = Array.isArray(parsed)
 
     if (Array.isArray(parsed)) {
@@ -127,6 +135,7 @@ export function normalizeApiConfigCases(content?: string, candidate = false): Ap
       const cases = Array.isArray(record.cases) ? record.cases : Array.isArray(record.apiCases) ? record.apiCases : null
       if (cases) {
         hasCaseSequence = true
+        sequenceKey = cases === record.cases ? 'cases' : 'apiCases'
         cases.forEach((value, index) => entries.push({ key: `case-${index + 1}`, value, index }))
       } else {
         if (candidate && ('cases' in record || 'apiCases' in record)) return null
@@ -168,11 +177,16 @@ export function normalizeApiConfigCases(content?: string, candidate = false): Ap
         ]
         const orderText = pickText(record, ['orderNo', 'order', 'sort'])
         const orderNo = Number(orderText)
+        const name = pickText(record, ['name', 'caseName', 'title']) || entry.key
 
         return {
           key: `${entry.key}-${entry.index}`,
           source: record,
-          name: pickText(record, ['name', 'caseName', 'title']) || entry.key,
+          ...(document ? { yaml: extractApiCandidateYaml(yaml, document,
+            document.getIn(sequenceKey ? [sequenceKey, entry.index] : [hasCaseSequence ? entry.index : entry.key], true)) } : {}),
+          ...(candidate ? { reviewIdentity: JSON.stringify(!hasCaseSequence ? ['key', entry.key]
+            : orderText ? ['order', orderText, name] : ['route', name, method, path]) } : {}),
+          name,
           ...(Number.isFinite(orderNo) ? { orderNo } : {}),
           method,
           path,
@@ -196,6 +210,7 @@ export function normalizeApiConfigCases(content?: string, candidate = false): Ap
 
     return {
       cases,
+      ...(candidate ? { originalContent: content } : {}),
       totalExtractRules: cases.reduce((sum, item) => sum + item.extractRules.length, 0),
       totalAssertRules: cases.reduce((sum, item) => sum + item.assertRules.length, 0),
       authHeaderCount: cases.filter((item) => {

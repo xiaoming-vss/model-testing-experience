@@ -1,4 +1,4 @@
-import { stringify } from 'yaml'
+import { sha256Hex } from '@/shared/utils/crypto'
 import type { ApiMatchCaseSource, ApiMatchOutputSources } from '../api/apiInterfaceMatch.api'
 import type { ApiConfigCaseView } from './apiConfigDiagram'
 
@@ -19,6 +19,17 @@ export type ApiCandidateGroup = {
   cases: ApiConfigCaseView[]
 }
 
+export async function apiCandidateYamlHash(content: string) {
+  const normalized = content.replace(/\r\n?/g, '\n')
+  return `sha256:${await sha256Hex(new TextEncoder().encode(`yaml\0${normalized}`).buffer)}`
+}
+
+function isRecognizableRoute(path: string) {
+  return /^\/(?!\/)/.test(path) ||
+    /^https?:\/\/[^/\s?#]+(?:[/?#]|$)/.test(path) ||
+    /^\{\{\s*[A-Za-z_][\w.-]*\s*\}\}\//.test(path)
+}
+
 export function groupApiCandidateCases(cases: ApiConfigCaseView[], sources?: ApiMatchOutputSources): ApiCandidateGroup[] {
   const caseCounts = new Map<unknown, number>()
   for (const { source: { orderNo } } of cases) caseCounts.set(orderNo, (caseCounts.get(orderNo) ?? 0) + 1)
@@ -35,20 +46,20 @@ export function groupApiCandidateCases(cases: ApiConfigCaseView[], sources?: Api
     const identity = source?.interfaceId && Number.isSafeInteger(source.recordVersion) &&
       (source.name === undefined || source.name === apiCase.name) ? source : undefined
     const { method, path } = apiCase
-    const hasRoute = /^(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS|TRACE|CONNECT)$/.test(method) && path !== '-' &&
+    const hasRoute = /^(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS|TRACE|CONNECT)$/.test(method) && isRecognizableRoute(path) &&
       ['path', 'urlTemplate', 'url', 'endpoint'].some((field) => {
         const value = apiCase.source[field]
         return typeof value === 'string' && value.trim() === path
       })
-    const key = identity ? JSON.stringify(['source', identity.interfaceId, identity.recordVersion, method])
+    const key = hasRoute && identity ? JSON.stringify(['source', identity.interfaceId, identity.recordVersion, method])
       : hasRoute ? JSON.stringify(['route', method, path]) : apiCase.key
     const existing = groups.get(key)
     if (existing) existing.cases.push(apiCase)
-    else groups.set(key, { key: apiCase.key, method, path, linked: Boolean(identity || hasRoute), cases: [apiCase] })
+    else groups.set(key, { key: apiCase.key, method, path, linked: hasRoute, cases: [apiCase] })
   }
   return [...groups.values()]
 }
 
 export function apiCandidateCaseYaml(apiCase: ApiConfigCaseView) {
-  return stringify({ cases: [apiCase.source] }, { lineWidth: 0 })
+  return apiCase.yaml ?? null
 }

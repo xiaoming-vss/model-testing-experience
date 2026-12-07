@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { parse } from 'yaml'
+import { apiCandidateYamlHash } from '../utils/apiCandidateReview'
 import { api } from '@/services/api'
 import { canNavigateAway } from '@/shared/utils/unsavedChanges'
 import { notify } from '@/shared/utils/toast'
@@ -282,6 +283,35 @@ it('无法解析的最终 API 候选回退到整份只读原文', async () => {
   expect(await screen.findByRole('textbox', { name: '候选内容' })).toHaveValue(body)
   expect(screen.getByRole('textbox', { name: '候选内容' })).toHaveAttribute('readonly')
   expect(screen.queryByRole('radiogroup', { name: '用例详情视图' })).not.toBeInTheDocument()
+})
+
+it('同一候选与正文仍需验证映射摘要，旧候选响应不能归并不同路由', async () => {
+  const apiStage: GenerationChainStage = { ...stage, stage: 'generate', label: 'API 用例生成' }
+  const body = `cases:
+- { name: 任务-正向-读取, orderNo: 1, method: GET, urlTemplate: "/task/{id}" }
+- { name: 任务-反向-路径, orderNo: 2, method: GET, urlTemplate: "/task/0" }`
+  const original = { ...candidate, content: body, format: 'yaml' }
+  const source = {
+    contentHash: await apiCandidateYamlHash(body), coverageGaps: [],
+    cases: [1, 2].map(caseOrderNo => ({ caseOrderNo, interfaceId: 'task', recordVersion: 1, actionIds: [] })),
+  }
+  const { client } = setup({}, apiStage, 'api', original)
+  const rail = () => screen.getByRole('complementary', { name: '接口与用例' })
+  await screen.findByRole('complementary', { name: '接口与用例' })
+  const publish = (detail: CandidateDetail) => act(() => {
+    client.setQueryData(['candidateWorkflow', 'req', 'api', 'generate', 'detail', original.candidateId], detail)
+  })
+  expect(rail()).toHaveTextContent('2 个接口 · 2 条用例')
+  publish({ ...original, apiMatchCaseSources: source })
+  await waitFor(() => expect(rail()).toHaveTextContent('1 个接口 · 2 条用例'))
+  publish({ ...original, apiMatchCaseSources: { ...source, contentHash: 'sha256:old' } })
+  await waitFor(() => expect(rail()).toHaveTextContent('2 个接口 · 2 条用例'))
+  publish({ ...original, apiMatchCaseSources: source })
+  await waitFor(() => expect(rail()).toHaveTextContent('1 个接口 · 2 条用例'))
+  publish({ ...original, candidateId: 'previous-candidate', apiMatchCaseSources: source })
+  await waitFor(() => expect(rail()).toHaveTextContent('2 个接口 · 2 条用例'))
+  publish({ ...original, content: body + '\n# changed', apiMatchCaseSources: source })
+  await waitFor(() => expect(rail()).toHaveTextContent('2 个接口 · 2 条用例'))
 })
 
 it.each([

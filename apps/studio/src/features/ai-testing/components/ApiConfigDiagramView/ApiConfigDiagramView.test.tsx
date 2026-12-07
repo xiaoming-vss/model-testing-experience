@@ -183,6 +183,37 @@ describe('ApiConfigDiagramView', () => {
     expect(next).toHaveFocus()
   })
 
+  it('同候选刷新后保留仍存在的用例，消失的用例恢复时不会抢回选择', async () => {
+    const rows = ['第一条', '第二条', '第三条'].map((name, index) => ({ ...loginCase, name, orderNo: index + 1 }))
+    const show = (cases: typeof rows) => <ApiCandidateResultView data={normalizeApiConfigCases(JSON.stringify({ cases }), true)!} />
+    const { rerender } = render(show(rows))
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: '第三条' }))
+    rerender(show(rows.slice(1)))
+    expect(screen.getByRole('heading', { name: '第三条' })).toBeInTheDocument()
+    rerender(show(rows.slice(0, 2)))
+    expect(screen.getByRole('heading', { name: '第一条' })).toBeInTheDocument()
+    rerender(show(rows))
+    expect(screen.getByRole('button', { name: '第一条' })).toHaveAttribute('aria-current', 'true')
+    rerender(show([]))
+    expect(screen.getByText('暂无候选用例')).toBeVisible()
+    expect(screen.getByRole('textbox', { name: '搜索用例名称、路径或方法' })).toHaveFocus()
+    rerender(show(rows.slice(1)))
+    expect(screen.getByRole('heading', { name: '第二条' })).toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: '搜索用例名称、路径或方法' })).toHaveFocus()
+  })
+
+  it('YAML 依赖外部锚点时明确展示整份只读原文', async () => {
+    const body = 'shared: &outer { flag: false }\ncases: [{ name: 历史用例, bodyJson: *outer }]'
+    render(<ApiCandidateResultView data={normalizeApiConfigCases(body, true)!} />)
+    const user = userEvent.setup()
+    screen.getByRole('radiogroup', { name: '用例详情视图' }).focus()
+    await user.keyboard('{ArrowRight}')
+    expect(screen.getByText(/已显示整份原文/)).toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: '候选原文 YAML' })).toHaveAttribute('aria-readonly', 'true')
+    expect(screen.queryByRole('button', { name: '复制 YAML' })).not.toBeInTheDocument()
+  })
+
   it('区分空产物与筛选无结果，保留筛选外的当前用例', async () => {
     const user = userEvent.setup()
     const data = normalizeApiConfigCases(`cases:

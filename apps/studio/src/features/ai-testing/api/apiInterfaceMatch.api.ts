@@ -226,6 +226,7 @@ export type ApiMatchCaseSource = {
   constraintIds?: string[]
 }
 export type ApiMatchOutputSources = {
+  contentHash?: string
   confirmationId?: string
   coverageGaps: MatchCoverage[]
   cases: ApiMatchCaseSource[]

@@ -49,7 +49,7 @@ export function PathText({ path }: { path: string }) {
 export function ApiConfigDetail({ apiCase, contract, review, onCopyPath, onJumpToKey, collapsedPaths, onTogglePath, idPrefix }: {
   apiCase: ApiConfigCaseView
   contract: ApiConfigContractView
-  review?: { header: ReactNode; yaml: string | null }
+  review?: { header: ReactNode; yaml: string | null; wholeYaml: boolean }
   onCopyPath: () => void
   onJumpToKey: (path: string) => void
   collapsedPaths: Set<string>
@@ -143,7 +143,10 @@ export function ApiConfigDetail({ apiCase, contract, review, onCopyPath, onJumpT
   return <section aria-label="接口详情" className={review ? 'flex min-h-0 min-w-0 flex-col bg-[var(--app-surface)]' : DETAIL_PANEL}>
     {header}
     {review ? <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-4 pb-4" data-api-review-body>
-      {review.yaml !== null ? <TextCodeEditor value={review.yaml} language="yaml" ariaLabel="当前用例 YAML" readOnly flat />
+      {review.yaml !== null ? <>
+        {review.wholeYaml ? <p role="status" className="mt-0 mb-3 text-[12px] text-[var(--ai-text-secondary)]">当前用例无法安全提取为单条 YAML，已显示整份原文。</p> : null}
+        <TextCodeEditor value={review.yaml} language="yaml" ariaLabel={review.wholeYaml ? '候选原文 YAML' : '当前用例 YAML'} readOnly flat />
+      </>
         : <>
           <div className="grid min-w-0 gap-5 @[65rem]:grid-cols-[minmax(0,1.8fr)_minmax(0,1fr)]">
             <div className="min-w-0">{fields}</div>

@@ -583,8 +583,8 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
           {detail.error && selectedId !== 'current' ? <Alert showIcon type="error" title="候选读取失败" description={getErrorMessage(detail.error)} action={<Button onClick={() => void detail.refetch()}>重试</Button>} /> : null}
           {content ? <div className="min-h-0 flex-1 flex flex-col">
             <div className={readingRaw ? 'gc-reading-body min-h-0 flex-1 flex flex-col' : 'flex min-h-0 min-w-0 w-full flex-1 flex-col'}>
-              {apiReview ? <ApiCandidateResultView key={selectedCandidateId} data={apiReview}
-                sources={detail.data?.candidateId === selectedCandidateId && detail.data?.content === content ? detail.data?.apiMatchCaseSources : undefined} />
+              {apiReview ? <ApiCandidateResultView key={detailId} data={apiReview}
+                sources={detail.data?.candidateId === detailId && detail.data?.content === content ? detail.data.apiMatchCaseSources : undefined} />
                 : rawView ? (edit === null
                 ? <div className="gc-artifact-scroll is-raw"><TextCodeEditor value={formatJsonArtifact(content)} readOnly ariaLabel={selectedId === 'current' ? '当前内容' : '候选内容'} language="auto" /></div>
                 : <TextCodeEditor value={edit} onChange={setEdit} readOnly={false} ariaLabel={selectedId === 'current' ? '当前内容' : '候选内容'} language="auto" />)
