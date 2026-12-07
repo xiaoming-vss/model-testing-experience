@@ -9,6 +9,7 @@ import { configErrorLabel, useConfigCandidate } from '../hooks/useInterfaceConfi
 import { configSaveSource, useConfigWorkspace, type ConfigSaveSource, type InterfaceConfigWorkspaceProps } from '../hooks/useConfigWorkspace'
 import { useInterfaceSelectionGuard } from '../hooks/useInterfaceSelectionGuard'
 import { fieldDraftWarning, useDependencyFieldDraft } from '../hooks/useDependencyFieldDraft'
+import { useScenarioCurrentConflict } from '../hooks/useScenarioCurrentGuard'
 import { ApiInterfaceSelector } from './ApiInterfaceSelector'
 import { ApiDependencyWorkspace } from './ApiDependencyWorkspace'
 import { AdoptedCard, RunningCandidateTile } from './CandidateProvenance'
@@ -68,14 +69,19 @@ function useDependencyGraphView(requirementId: string, open: boolean, { slot, is
     toggleGraph: () => setView({ version: viewVersion, graph: !showDependencyGraph }), changeGraph }
 }
 
-function ConfigReadNotice({ queries: { current, candidate, adoption }, awaiting, error, isCurrent }: {
+function ConfigReadNotice({ requirementId, queries: { current, candidate, adoption }, awaiting, error, isCurrent }: {
+  requirementId: string
   queries: ReturnType<typeof useConfigWorkspace>['state']
   awaiting: boolean; error: unknown; isCurrent: boolean
 }) {
+  const conflict = useScenarioCurrentConflict(requirementId)
   if (awaiting) return <Alert type={current.error ? 'warning' : 'info'} showIcon
     title={current.isFetching ? '已采用，正在同步当前版本' : '当前采用版本尚未同步'}
     description={current.error ? configErrorLabel(current.error) : undefined}
     action={<Button loading={current.isFetching} onClick={() => void adoption.retry()}>重试读取当前版本</Button>} />
+  if (isCurrent && conflict) return <Alert type="warning" showIcon title="当前采用版本已更新，请重新打开场景预览。"
+    description={current.error ? configErrorLabel(current.error) : undefined}
+    action={<Button loading={current.isFetching} onClick={() => void current.refetch()}>重试读取当前版本</Button>} />
   return error ? <Alert type="error" showIcon title={configErrorLabel(error)}
     action={<Button onClick={() => void (isCurrent ? current.refetch() : candidate.refetch())}>重试读取</Button>} /> : null
 }
@@ -163,7 +169,7 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
           description={continuation.errorMessage} /> : null}
         {isCurrentView && recovery.isError && !continuation && !(recovery.error instanceof ApiError && recovery.error.status === 404) ?
           <Alert showIcon type="warning" title="配置提取记录读取失败" action={<Button onClick={() => void recovery.refetch()}>重试读取</Button>} /> : null}
-        <ConfigReadNotice queries={state} awaiting={awaitingCurrent} error={readError} isCurrent={isCurrentView} />
+        <ConfigReadNotice requirementId={requirementId} queries={state} awaiting={awaitingCurrent} error={readError} isCurrent={isCurrentView} />
         {!fields.active && (awaitingCurrent || readError) ? null : !fields.active && (current.isPending || (!isCurrentView && candidate.isPending)) ? <Spin />
             : picking ? <section aria-label="从接口库添加" className="space-y-2">
               <h3 className="text-sm font-semibold">从接口库添加</h3>

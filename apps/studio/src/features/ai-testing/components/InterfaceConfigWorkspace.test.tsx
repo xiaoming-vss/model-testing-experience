@@ -34,6 +34,7 @@ function makeCandidate(items = [row]): InterfaceConfigCandidate {
 
 let slot: InterfaceConfigCurrent
 let currentReply: (() => Response | Promise<Response>) | undefined
+let scenarioFailure: { action: 'preview' | 'import'; status: number; reason?: string } | undefined
 let allowWrite: boolean
 let candidate: InterfaceConfigCandidate | null
 let adoptedCandidates: Map<string, InterfaceConfigCandidate>
@@ -54,6 +55,7 @@ const ok = (data: unknown, status = 200) => new Response(JSON.stringify({ code: 
 beforeEach(() => {
   allowWrite = true
   currentReply = undefined
+  scenarioFailure = undefined
   slot = { stage: 'interface_config', currentToken: 'slot-token', candidateId: null, content: null, format: null, invalidatedAt: null,
     invalidatedReason: null, active: false, capabilities: { unifiedEnabled: true, matchEnabled: true } }
   adoptedCandidates = new Map()
@@ -114,6 +116,11 @@ beforeEach(() => {
       return ok({ requestId: body.requestId, candidateId: 'version-2', contentToken: 'adopted', replayed: false,
         continuationAttemptId: body.continueAfter ? 'extract-attempt' : null })
     }
+    if (scenarioFailure && path === `/scenario-collection/${scenarioFailure.action}`) {
+      const { status, reason } = scenarioFailure
+      scenarioFailure = undefined
+      return ok({ reason }, status)
+    }
     if (path === '/scenario-collection/preview') return ok({ ...body, title: '场景示例', inputs: [],
       items: [{ stepId: 'detail', interfaceId: 'a', name: '查询详情', request: { method: 'GET', url: '/demo' },
         step: { stepId: 'detail', interfaceId: 'a', recordVersion: 3, definitionDigest: 'captured-digest', source: 'automatic', evidenceRefs: ['fixture-source'] },
@@ -162,8 +169,8 @@ it('saves a scenario draft with candidate guards and uses the adopted identity f
   expect(screen.getByText(/integer · 上游响应/)).toBeInTheDocument()
   click('导入为 API 集合')
   expect(await screen.findByRole('link', { name: '查看 API 集合' })).toHaveAttribute('href', '/api-automation/collections/api-collection')
-  expect(writes('/scenario-collection/preview')[0].body).toEqual({ candidateId: 'version-2', contentToken: 'adopted', scenarioId })
-  expect(writes('/scenario-collection/import')[0].body).toMatchObject({ candidateId: 'version-2', contentToken: 'adopted', scenarioId, name: '场景示例' })
+  expect(writes('/scenario-collection/preview')[0].body).toEqual({ candidateId: 'version-2', contentToken: 'adopted', scenarioId, requireCurrent: true })
+  expect(writes('/scenario-collection/import')[0].body).toMatchObject({ candidateId: 'version-2', contentToken: 'adopted', scenarioId, requireCurrent: true, name: '场景示例' })
   close()
 })
 
@@ -348,7 +355,7 @@ it.each(['stale-current', 'same-candidate-old-token', 'failed-read', 'superseded
     await screen.findByText('查询详情')
     click('导入为 API 集合')
     await screen.findByRole('link', { name: '查看 API 集合' })
-    const expected = { candidateId: slot.candidateId, contentToken: slot.currentToken, scenarioId: 'same-scene' }
+    const expected = { candidateId: slot.candidateId, contentToken: slot.currentToken, scenarioId: 'same-scene', requireCurrent: true }
     expect(writes('/scenario-collection/preview').map(request => request.body)).toEqual([expected])
     expect(writes('/scenario-collection/import')).toHaveLength(1)
     expect(writes('/scenario-collection/import')[0].body).toMatchObject(expected)
@@ -375,6 +382,78 @@ it('invalidates an open current preview on content-token change, even before Rea
   click('生成场景预览')
   await screen.findByText('查询详情')
   expect(writes('/scenario-collection/preview')[1].body).toMatchObject({ candidateId: 'same-id', contentToken: 'new-content-token' })
+  close()
+})
+
+it.each(['import', 'import retry', 'preview retry'] as const)('blocks %s in an existing current dialog until the current read succeeds', async action => {
+  slot.capabilities!.dependencyGraphEnabled = true
+  readyAdoption('older')
+  const { client, close } = mount()
+  if (action === 'preview retry') scenarioFailure = { action: 'preview', status: 503 }
+  fireEvent.click(await screen.findByRole('button', { name: '生成场景预览' }))
+  if (action === 'import retry') {
+    scenarioFailure = { action: 'import', status: 503 }
+    fireEvent.click(await screen.findByRole('button', { name: '导入为 API 集合' }))
+  }
+  const button = await screen.findByRole('button', { name: action === 'import' ? '导入为 API 集合' : action === 'import retry' ? '重试导入' : '重试预览' })
+  const name = action === 'preview retry' ? undefined : screen.getByLabelText('集合名称')
+  const beforeImport = action === 'import retry' ? 1 : 0
+  const key = ['interfaceConfig', 'req', 'current']
+  let release!: (response: Response) => void
+  currentReply = () => new Promise(resolve => { release = resolve })
+  act(() => {
+    void client.refetchQueries({ queryKey: key, exact: true })
+    fireEvent.click(button)
+    if (name) fireEvent.keyDown(name, { key: 'Enter', code: 'Enter', keyCode: 13 })
+  })
+  await screen.findByText('正在确认当前采用版本，场景操作已暂停。')
+  expect(button).toBeDisabled()
+  fireEvent.click(button)
+  expect(writes('/scenario-collection/import')).toHaveLength(beforeImport)
+  expect(writes('/scenario-collection/preview')).toHaveLength(1)
+  await act(() => release(ok(null, 503)))
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '场景集合预览' })).not.toBeInTheDocument())
+  expect(writes('/scenario-collection/import')).toHaveLength(beforeImport)
+  readyAdoption('newer')
+  currentReply = undefined
+  click('重试读取')
+  fireEvent.click(await screen.findByRole('button', { name: '生成场景预览' }))
+  await screen.findByText('查询详情')
+  click('导入为 API 集合')
+  await screen.findByRole('link', { name: '查看 API 集合' })
+  const source = { candidateId: 'newer', contentToken: 'adopted-newer', requireCurrent: true }
+  expect(writes('/scenario-collection/preview')[1].body).toMatchObject(source)
+  expect(writes('/scenario-collection/import')[beforeImport].body).toMatchObject(source)
+  close()
+})
+
+it.each(['preview', 'import'] as const)('refreshes on guarded %s conflict and retires the old dialog', async action => {
+  slot.capabilities!.dependencyGraphEnabled = true
+  readyAdoption('older')
+  const { close } = mount()
+  const preview = await screen.findByRole('button', { name: '生成场景预览' })
+  if (action === 'import') {
+    fireEvent.click(preview)
+    await screen.findByText('查询详情')
+  }
+  const reads = () => calls.filter(request => request.path === '/current').length
+  const before = reads()
+  const previous = slot
+  scenarioFailure = { action, status: 409, reason: 'concurrent_change' }
+  readyAdoption('newer')
+  currentReply = () => ok(previous)
+  click(action === 'import' ? '导入为 API 集合' : '生成场景预览')
+  expect(await screen.findByText('当前采用版本已更新，请重新打开场景预览。')).toBeVisible()
+  await waitFor(() => expect(reads()).toBeGreaterThan(before))
+  expect(screen.queryByRole('dialog', { name: '场景集合预览' })).not.toBeInTheDocument()
+  expect(preview).toBeDisabled()
+  expect(writes(`/scenario-collection/${action}`)[0].body).toMatchObject({ candidateId: 'older', contentToken: 'adopted-older', requireCurrent: true })
+  currentReply = undefined
+  click('重试读取当前版本')
+  await waitFor(() => expect(preview).not.toBeInTheDocument())
+  fireEvent.click(await screen.findByRole('button', { name: '生成场景预览' }))
+  await screen.findByText('查询详情')
+  expect(writes('/scenario-collection/preview').at(-1)?.body).toMatchObject({ candidateId: 'newer', contentToken: 'adopted-newer', requireCurrent: true })
   close()
 })
 

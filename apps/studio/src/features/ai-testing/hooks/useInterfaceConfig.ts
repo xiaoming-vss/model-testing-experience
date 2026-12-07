@@ -8,14 +8,14 @@ import { getErrorMessage } from '@/utils/format'
 import { configErrorData, configExtractionTarget, interfaceConfigApi, type ConfigContinuationIdentity, type ConfigExtractionTarget, type ConfigRetryObservation, type InterfaceConfigAttempt, type InterfaceConfigCurrent } from '../api/interfaceConfig.api'
 
 const rootKey = (requirementId: string) => ['interfaceConfig', requirementId] as const
-const currentKey = (requirementId: string) => [...rootKey(requirementId), 'current'] as const
+export const configCurrentKey = (requirementId: string) => [...rootKey(requirementId), 'current'] as const
 const adoptionKey = (requirementId: string) => [...rootKey(requirementId), 'acknowledgedAdoption'] as const
 export const configDetailKey = (requirementId: string, id: string) => [...rootKey(requirementId), 'candidate', id] as const
 const pageSize = 20
 
 export function refreshCurrentConfigExtraction(client: QueryClient, requirementId: string) {
   return Promise.all([
-    client.invalidateQueries({ queryKey: currentKey(requirementId) }),
+    client.invalidateQueries({ queryKey: configCurrentKey(requirementId) }),
     client.invalidateQueries({ queryKey: [...rootKey(requirementId), 'continuation'] }),
     client.invalidateQueries({ queryKey: ['apiMatchExtraction', requirementId] }),
   ])
@@ -68,7 +68,7 @@ export function configErrorLabel(error: unknown) {
 export function useInterfaceConfigCurrent(requirementId: string, enabled = true) {
   const active = usePaneActive()
   return useQuery({
-    queryKey: currentKey(requirementId),
+    queryKey: configCurrentKey(requirementId),
     queryFn: ({ signal }) => interfaceConfigApi.current(requirementId, signal),
     enabled: enabled && active && Boolean(requirementId),
     retry: false, refetchOnWindowFocus: true,
@@ -82,9 +82,12 @@ function matchesCurrent(source: ConfigContinuationIdentity, current?: InterfaceC
 }
 
 export function isCurrentConfigSource(client: QueryClient, requirementId: string, source: ConfigContinuationIdentity) {
-  const current = client.getQueryData<InterfaceConfigCurrent>(currentKey(requirementId))
+  const reading = client.getQueryState<InterfaceConfigCurrent>(configCurrentKey(requirementId))
   const expected = client.getQueryData<AcknowledgedAdoption | null>(adoptionKey(requirementId))
-  return matchesCurrent(source, current) && (!expected || matchesCurrent(expected, current))
+  return typeof source.candidateId === 'string' && Boolean(source.candidateId.trim()) &&
+    typeof source.contentToken === 'string' && Boolean(source.contentToken.trim()) &&
+    reading?.status === 'success' && reading.fetchStatus === 'idle' && !reading.isInvalidated &&
+    matchesCurrent(source, reading.data) && (!expected || matchesCurrent(expected, reading.data))
 }
 
 function useAdoptionSync(requirementId: string, current: ReturnType<typeof useInterfaceConfigCurrent>) {
@@ -101,15 +104,15 @@ function useAdoptionSync(requirementId: string, current: ReturnType<typeof useIn
 
   async function acknowledge(source: ConfigContinuationIdentity, previousToken: string) {
     client.setQueryData<AcknowledgedAdoption>(key, { candidateId: source.candidateId, contentToken: source.contentToken, previousToken })
-    await client.cancelQueries({ queryKey: currentKey(requirementId), exact: true })
+    await client.cancelQueries({ queryKey: configCurrentKey(requirementId), exact: true })
   }
 
   async function retry() {
     if (!expected) return
-    await client.cancelQueries({ queryKey: currentKey(requirementId), exact: true })
+    await client.cancelQueries({ queryKey: configCurrentKey(requirementId), exact: true })
     const reading = await current.refetch()
     // An explicit fresh read can follow a subsequent adoption by another client.
-    if (reading.isSuccess && reading.data === client.getQueryData(currentKey(requirementId)) &&
+    if (reading.isSuccess && reading.data === client.getQueryData(configCurrentKey(requirementId)) &&
       reading.data.currentToken !== expected.previousToken) {
       client.setQueryData<AcknowledgedAdoption | null>(key, value => value === expected ? null : value)
     }
