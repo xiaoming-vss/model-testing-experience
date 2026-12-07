@@ -378,6 +378,37 @@ def generated_cases() -> dict:
 
 
 class DesignContractTests(unittest.TestCase):
+    def test_required_coverage_feedback_respects_the_three_case_cap(self) -> None:
+        baseline, item = tasks_detail()
+        baseline["query"] = {"tenant": "string (必传)"}
+        baseline["data"] = {"media": "string (必传)", "upload": "string (必传)"}
+        item["cases"].pop(1)
+        payload = {"schemaVersion": DESIGN_SCHEMA_VERSION, "interfaces": {"tasks_detail": item}}
+        extracted = {"tasks_detail": baseline}
+        with self.assertRaisesRegex(
+            DesignValidationError,
+            r"从 data/media, data/upload, headers/Authorization, query/tenant 中选择 1 至 3 项"
+            r"设计必填缺失用例，其余写入 uncovered",
+        ):
+            validate_design_object(payload, extracted)
+
+        item["cases"].append(missing_case("tasks_detail", "headers", "Authorization"))
+        with self.assertRaisesRegex(
+            DesignValidationError, "uncovered，缺少：data/media, data/upload, query/tenant"
+        ):
+            validate_design_object(payload, extracted)
+        item["uncovered"] = [
+            {
+                "kind": "required",
+                "section": section,
+                "field": field,
+                "constraint": "required",
+                "reason": "soft_cap",
+            }
+            for section, field in (("data", "/media"), ("data", "/upload"), ("query", "/tenant"))
+        ]
+        self.assertEqual(validate_design_object(payload, extracted), payload)
+
     def test_path_is_excluded_from_required_and_optional_removal_coverage(self) -> None:
         for marker in ("必传", "可选"):
             with self.subTest(marker=marker):

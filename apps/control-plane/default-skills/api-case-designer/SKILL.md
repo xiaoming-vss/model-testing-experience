@@ -34,7 +34,10 @@ description: 基于已审核的接口配置提取 JSON 设计 API 接口用例�
 
 ### 本批校验重试
 
-收到 Worker 的校验问题时，以本批 `batch.interfaceNames` 和提取基线修复上一版设计。缺少必填覆盖时按报错的分区和字段补齐单字段删除用例。缺失用例含多余操作时只保留目标字段的 `remove`。涉及路径参数时保留参数，按[覆盖规则](references/coverage-rules.md#参数变异)使用有依据的非法值。
+收到 Worker 的校验问题时，以本批 `batch.interfaceNames` 和提取基线修复上一版设计。
+
+- 可删除必填字段不超过 3 项时，按报错字段补齐缺失用例。超过 3 项时，保留有效的缺失用例，按[覆盖规则](references/coverage-rules.md#反向)将用例总数控制在 1–3 条，将其余字段写入 `uncovered`。为已有 `uncovered` 记录的字段补用例时，移除该记录。
+- 缺失用例含多余操作时只保留目标字段的 `remove`。路径参数始终保留，按[参数变异规则](references/coverage-rules.md#参数变异)使用有依据的非法值。
 
 保留未受影响的用例，返回本批完整设计 JSON。`interfaces` 的接口集合须与本批一致。
 

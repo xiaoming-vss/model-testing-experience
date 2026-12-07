@@ -75,7 +75,7 @@ def _design_payload(
     value = payload.get("apiDesign")
     if isinstance(value, str):
         value = parse_design_json(value)
-    return validate_design_object(value, extraction, definitions=definitions)
+    return validate_design_object(value, extraction, definitions=definitions, frozen=True)
 
 
 def _requirement_payload(payload: dict[str, Any]) -> dict[str, Any]:

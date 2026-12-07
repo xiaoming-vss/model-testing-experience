@@ -1,15 +1,28 @@
 import json
 import tempfile
 import unittest
+from copy import deepcopy
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 
 from testing_agent_ai_worker.agent.paths import resolve_task_workspace
 from testing_agent_ai_worker.config.models import PiConfig
 from testing_agent_ai_worker.models.execution import TaskProgress, TaskStatus
 from testing_agent_ai_worker.models.task import LlmCredentials, Task, TaskPayload
-from testing_agent_ai_worker.tasks.api_case_generate.chain import ChainRunResult
+from testing_agent_ai_worker.tasks.api_case_generate.chain import ChainRunResult, run_api_stage
+from testing_agent_ai_worker.tasks.api_case_generate.design_contract import (
+    DESIGN_SCHEMA_VERSION,
+    DesignValidationError,
+    validate_design_object,
+)
 from testing_agent_ai_worker.tasks.api_case_generate.executor import ApiCaseExecutor
+from tests.unit.tasks.api_case_generate.test_api_stages import _Factory
+from tests.unit.tasks.api_case_generate.test_design_contract import (
+    missing_case,
+    tasks_detail,
+    yaml_case,
+)
 
 
 def make_api_case_task(*, task_type: str = "api_case_generate") -> Task:
@@ -175,6 +188,74 @@ if __name__ == "__main__":
 
 
 class ApiStageExecutionTests(unittest.TestCase):
+    def test_generation_revalidates_legacy_frozen_path_coverage(self):
+        baseline, item = tasks_detail()
+        baseline["method"] = item["method"] = "POST"
+        baseline["query"] = {"tenant": "string (必传)"}
+        baseline["data"] = {"field": "string (必传)"}
+        item["cases"].pop()
+        item["cases"].append(missing_case("tasks_detail", "query", "tenant"))
+        item["uncovered"] = [
+            {
+                "kind": "required",
+                "section": section,
+                "field": field,
+                "constraint": "required",
+                "reason": "soft_cap",
+            }
+            for section, field in (("path_params", "/id"), ("data", "/field"))
+        ]
+        extraction = {"tasks_detail": baseline}
+        design = {"schemaVersion": DESIGN_SCHEMA_VERSION, "interfaces": {"tasks_detail": item}}
+        with self.assertRaisesRegex(DesignValidationError, "缺少必填缺失用例：data/field"):
+            validate_design_object(design, extraction)
+
+        cases = []
+        for index, case in enumerate(item["cases"], start=1):
+            row = yaml_case(
+                index,
+                case,
+                body={"field": "value"},
+                headers={} if index == 2 else {"Authorization": "Bearer {{access_token}}"},
+            )
+            row.update(bodyType="form", urlTemplate="/tasks/{id}")
+            row["query"] = {} if index == 3 else {"tenant": "tenant"}
+            cases.append(row)
+        factory = _Factory(lambda _: json.dumps({"cases": cases}))
+        task = make_api_case_task()
+        task.checkpoint_enabled = True
+        task.current_stage = "generate"
+        task.payload.source_type = "interface_library"
+        task.payload.metadata["apiWorkflowVersion"] = "api_three_stage/1.0"
+        frozen = {"apiExtraction": extraction, "apiDesign": design}
+        task.config_json = json.dumps(frozen)
+        runtime = self.enterContext(tempfile.TemporaryDirectory())
+        executor = ApiCaseExecutor(
+            agent_config=PiConfig(runtime_root=runtime),
+            stage_runner=partial(run_api_stage, from_config=factory),
+        )
+        start = datetime.fromisoformat("2026-06-23T10:00:00+08:00")
+        result = executor.execute(task, start, lambda _event: None)
+        self.assertEqual(result.status, TaskStatus.SUCCESS)
+        self.assertEqual(json.loads(result.intermediate_json_text), frozen)
+
+        for index in (0, 1):
+            with self.subTest(missing_evidence=index):
+                invalid = deepcopy(frozen)
+                invalid["apiDesign"]["interfaces"]["tasks_detail"]["uncovered"].pop(index)
+                task.config_json = json.dumps(invalid)
+                with self.assertRaisesRegex(DesignValidationError, "缺少必填缺失用例：data/field"):
+                    executor.execute(task, start, lambda _event: None)
+
+        invalid = deepcopy(frozen)
+        invalid["apiDesign"]["interfaces"]["tasks_detail"]["cases"][1]["patch"]["query"] = [
+            {"op": "remove", "path": "/tenant"}
+        ]
+        task.config_json = json.dumps(invalid)
+        with self.assertRaisesRegex(DesignValidationError, r"多余操作：query/tenant \(remove\)"):
+            executor.execute(task, start, lambda _event: None)
+        self.assertEqual(len(factory.bot.calls), 1)
+
     def test_extract_design_and_generate_use_approved_inputs(self):
         from tests.unit.tasks.api_case_generate.test_api_stages import design_for
 

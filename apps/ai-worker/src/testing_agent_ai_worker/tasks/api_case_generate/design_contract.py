@@ -321,8 +321,9 @@ def apply_patch_ops(
 
 def _collect_required(
     interface: dict[str, Any],
+    sections: tuple[str, ...] = REMOVABLE_SECTIONS,
 ) -> list[tuple[str, str, str]]:
-    """按提取分区顺序收集可删除的必传字段：(section, field, description)。"""
+    """按指定分区收集必传字段：(section, field, description)。"""
 
     rows: list[tuple[str, str, str]] = []
 
@@ -339,13 +340,15 @@ def _collect_required(
             field = "/" + "/".join(token.replace("~", "~0").replace("/", "~1") for token in tokens)
             rows.append((section, field, _description(value)))
 
-    for section in REMOVABLE_SECTIONS:
+    for section in sections:
         if section in interface:
             walk(section, interface[section], [])
     return rows
 
 
-def _collect_optional(interface: dict[str, Any]) -> list[tuple[str, str]]:
+def _collect_optional(
+    interface: dict[str, Any], sections: tuple[str, ...] = REMOVABLE_SECTIONS
+) -> list[tuple[str, str]]:
     rows: list[tuple[str, str]] = []
 
     def walk(section: str, value: Any, tokens: list[str]) -> None:
@@ -361,7 +364,7 @@ def _collect_optional(interface: dict[str, Any]) -> list[tuple[str, str]]:
             field = "/" + "/".join(token.replace("~", "~0").replace("/", "~1") for token in tokens)
             rows.append((section, field))
 
-    for section in REMOVABLE_SECTIONS:
+    for section in sections:
         if section in interface:
             walk(section, interface[section], [])
     return rows
@@ -799,6 +802,8 @@ def _validate_interface(
     raw: Any,
     baseline: dict[str, Any],
     schemas: dict | None,
+    *,
+    frozen_ordinary: bool,
 ) -> dict[str, Any]:
     path = f"interfaces.{name}"
     item = _object(raw, path)
@@ -852,14 +857,37 @@ def _validate_interface(
         (case["basis"]["section"], case["basis"]["field"]) for case in required_cases
     }
     missing_required = required_refs - covered_required
-    if missing_required and (len(required_refs) <= 3 or not required_cases):
-        fields = ", ".join(f"{section}{field}" for section, field in sorted(missing_required))
-        _fail(path, f"缺少必填缺失用例：{fields}")
-    if not missing_required and len(required_refs) > 3 and len(required_cases) != 3:
-        _fail(path, "必传字段超过 3 个时必须取前 3 个字段设计缺失用例")
     uncovered_required = {
         (row["section"], row["field"]) for row in uncovered if row["kind"] == "required"
     }
+    legacy_path_coverage = False
+    if (
+        frozen_ordinary
+        and len(required_refs) <= 3
+        and required_cases
+        and missing_required
+        and missing_required <= uncovered_required
+    ):
+        old_path_refs = {
+            (section, field) for section, field, _ in _collect_required(baseline, ("path_params",))
+        }
+        # Older approved designs counted required paths toward the cap.
+        legacy_path_coverage = (
+            len(required_refs | old_path_refs) > 3
+            and old_path_refs <= uncovered_required
+            and (has_minimum or not _collect_optional(baseline, ("path_params",)))
+        )
+    if (
+        missing_required
+        and (len(required_refs) <= 3 or not required_cases)
+        and not legacy_path_coverage
+    ):
+        fields = ", ".join(f"{section}{field}" for section, field in sorted(missing_required))
+        if schemas is None and len(required_refs) > 3:
+            _fail(path, f"从 {fields} 中选择 1 至 3 项设计必填缺失用例，其余写入 uncovered")
+        _fail(path, f"缺少必填缺失用例：{fields}")
+    if not missing_required and len(required_refs) > 3 and len(required_cases) != 3:
+        _fail(path, "必传字段超过 3 个时必须取前 3 个字段设计缺失用例")
     unreported = missing_required - uncovered_required
     if len(required_refs) > 3 and unreported:
         fields = ", ".join(f"{section}{field}" for section, field in sorted(unreported))
@@ -937,8 +965,9 @@ def validate_design_object(
     extraction: dict[str, Any],
     *,
     definitions: dict | None = None,
+    frozen: bool = False,
 ) -> dict[str, Any]:
-    """校验完整或分批设计对象，返回规范化结构。"""
+    """校验设计并规范化。生成阶段以 frozen=True 重验已审核设计。"""
 
     if not isinstance(design, dict):
         _fail("design", "顶层必须是 JSON 对象")
@@ -969,7 +998,11 @@ def validate_design_object(
         if definition is not None and definition["bodyType"] == "raw":
             baseline = {section: value for section, value in baseline.items() if section != "data"}
         item = _validate_interface(
-            name, raw, baseline, request_schemas(definition) if definition is not None else None
+            name,
+            raw,
+            baseline,
+            request_schemas(definition) if definition is not None else None,
+            frozen_ordinary=frozen and definition is None,
         )
         for case in item["cases"]:
             if case["id"] in ids:

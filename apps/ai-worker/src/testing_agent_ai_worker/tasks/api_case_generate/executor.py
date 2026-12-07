@@ -374,7 +374,7 @@ class ApiCaseExecutor(TaskExecutor):
             raise UserFacingError("缺少已审核的接口用例设计")
         if isinstance(value, str):
             value = parse_design_json(value)
-        return validate_design_object(value, extraction, definitions=definitions)
+        return validate_design_object(value, extraction, definitions=definitions, frozen=True)
 
     @staticmethod
     def _requirement_context(task: Task, instruction: str) -> dict:
