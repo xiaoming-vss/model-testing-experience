@@ -335,6 +335,11 @@ class WorkerTaskService:
         return {"taskId": task_id, "workerId": body.worker_id}
 
     async def complete(self, domain: str, task_id: str, body: WorkerTaskEventRequest) -> dict:
+        if domain == "api" and api_domain.extracted_environment_values(body.extract_results):
+            environment_id = await self.repository.api_case_result_environment(task_id)
+            # Only immutable parent keys cross from discovery to the write transaction.
+            await self.repository.rollback()
+            await self.repository.lock_api_result_parents([], environment_id)
         task = await find_task(self.repository.session, domain, task_id)
         if domain == "ai" and task.task_type == MATCH_TYPE:
             from testing_agent.repositories.api_interface_config import (
@@ -403,6 +408,18 @@ class WorkerTaskService:
     async def complete_api_collection_item(
         self, task_id: str, item_id: str, body: WorkerTaskEventRequest
     ) -> dict:
+        case_id, environment_id = await self.repository.api_collection_result_parents(
+            task_id, item_id
+        )
+        # Acquire the future FK parents before the task. End the discovery view
+        # first so that result/replay checks see the state after the task lock.
+        await self.repository.rollback()
+        case_ids = [case_id] if case_id else []
+        if case_id and body.case_id and body.case_id != case_id:
+            case_ids.append(body.case_id)
+        if not api_domain.extracted_environment_values(body.extract_results):
+            environment_id = None
+        await self.repository.lock_api_result_parents(case_ids, environment_id)
         task = await find_task(self.repository.session, "api", task_id)
         await authorize_execution(self.repository.session, task)
         ensure_worker_match(task, body.worker_id)

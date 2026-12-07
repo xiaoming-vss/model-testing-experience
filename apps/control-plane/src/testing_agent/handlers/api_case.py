@@ -3,6 +3,7 @@ from __future__ import annotations
 from fastapi import Depends, Query
 
 from testing_agent.api.deps import get_api_case_service, get_current_user_id
+from testing_agent.api.deps_testing import get_api_deletion_actor
 from testing_agent.core.errors import success_payload
 from testing_agent.schemas.api_case import (
     ApiCaseReorderRequest,
@@ -75,7 +76,7 @@ async def reorder_api_cases(
 
 async def delete_api_case(
     case_id: str,
-    user_id: str = Depends(get_current_user_id),
+    user_id: str = Depends(get_api_deletion_actor),
     service: ApiCaseService = Depends(get_api_case_service),
 ):
     return success_payload(await service.delete(user_id, case_id))

@@ -28,9 +28,18 @@ class ApiEnvironmentService:
         await require_project_access(self.repository.session, user_id, project, action)
 
     async def get_accessible_entity(
-        self, user_id: str, environment_id: str, *, action: ProjectAction = "read"
+        self,
+        user_id: str,
+        environment_id: str,
+        *,
+        action: ProjectAction = "read",
+        for_update: bool = False,
     ) -> ApiEnvironment:
-        environment = await self.repository.get_environment(environment_id)
+        environment = (
+            await self.repository.get_environment(environment_id, for_update=True)
+            if for_update
+            else await self.repository.get_environment(environment_id)
+        )
         if environment is None:
             raise ErrNotFound()
         await self.ensure_project_access(user_id, environment.project_id, action=action)
@@ -67,7 +76,9 @@ class ApiEnvironmentService:
         return dump(ApiEnvironmentResponse, environment)
 
     async def delete(self, user_id: str, environment_id: str) -> dict:
-        environment = await self.get_accessible_entity(user_id, environment_id, action="write")
+        environment = await self.get_accessible_entity(
+            user_id, environment_id, action="write", for_update=True
+        )
         await self.deletion.delete(self.repository.session, environment)
         await self.repository.commit()
         return {}

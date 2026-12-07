@@ -385,7 +385,7 @@ async def test_api_collection_run_response_uses_go_pending_worker_contract():
                 )
             ]
 
-        async def get_collection(self, collection_id):
+        async def get_collection(self, collection_id, *, lock_for_run=False):
             return self.collection
 
         async def get_requirement(self, requirement_id):

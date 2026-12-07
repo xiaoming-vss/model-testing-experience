@@ -43,12 +43,13 @@ API_COLLECTION_RUN_SUMMARY_COLUMNS = (
 
 
 class ApiCollectionRunRepository(BaseRepository):
-    async def get_collection(self, collection_id: str) -> ApiCollection | None:
-        return await self.session.scalar(
-            select(ApiCollection).where(
-                ApiCollection.collection_id == collection_id,
-            )
-        )
+    async def get_collection(
+        self, collection_id: str, *, lock_for_run: bool = False
+    ) -> ApiCollection | None:
+        query = select(ApiCollection).where(ApiCollection.collection_id == collection_id)
+        if lock_for_run:
+            query = query.with_for_update(read=True).execution_options(populate_existing=True)
+        return await self.session.scalar(query)
 
     async def get_requirement(self, requirement_id: str) -> Requirement | None:
         return await self.session.scalar(

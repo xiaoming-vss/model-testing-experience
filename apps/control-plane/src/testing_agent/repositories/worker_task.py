@@ -11,6 +11,7 @@ from testing_agent.models.ai_generation_attempt import AiGenerationAttempt
 from testing_agent.models.api_case import ApiCase
 from testing_agent.models.api_case_run import ApiCaseRun
 from testing_agent.models.api_collection_run import ApiCollectionRun, ApiCollectionRunItem
+from testing_agent.models.api_environment import ApiEnvironment
 from testing_agent.models.project_skill_space import ProjectSkillSpace
 from testing_agent.models.requirement import Requirement
 from testing_agent.models.ui_test_case_run import UiTestCaseRun
@@ -63,6 +64,49 @@ class WorkerTaskRepository(BaseRepository):
         case_ids = list(await self.session.scalars(item_cases))
         cases = await lock_api_cases_for_read(self.session, case_ids)
         return {case.case_id: case for case in cases}
+
+    async def api_collection_result_parents(
+        self, task_id: str, item_id: str
+    ) -> tuple[str | None, str | None]:
+        row = (
+            await self.session.execute(
+                select(ApiCollectionRunItem.case_id, ApiCollectionRun.environment_id)
+                .join(
+                    ApiCollectionRun,
+                    ApiCollectionRun.collection_run_id == ApiCollectionRunItem.collection_run_id,
+                )
+                .join(WorkerTask, WorkerTask.run_id == ApiCollectionRun.collection_run_id)
+                .where(
+                    WorkerTask.domain == "api",
+                    WorkerTask.task_id == task_id,
+                    WorkerTask.task_type == "api_collection_run",
+                    ApiCollectionRunItem.item_id == item_id,
+                )
+            )
+        ).one_or_none()
+        return (row.case_id, row.environment_id) if row is not None else (None, None)
+
+    async def api_case_result_environment(self, task_id: str) -> str | None:
+        return await self.session.scalar(
+            select(ApiCaseRun.environment_id)
+            .join(WorkerTask, WorkerTask.run_id == ApiCaseRun.run_id)
+            .where(
+                WorkerTask.domain == "api",
+                WorkerTask.task_id == task_id,
+                WorkerTask.task_type == "api_case_debug",
+            )
+        )
+
+    async def lock_api_result_parents(
+        self, case_ids: list[str], environment_id: str | None
+    ) -> None:
+        await lock_api_cases_for_read(self.session, case_ids)
+        if environment_id:
+            await self.session.scalar(
+                select(ApiEnvironment.environment_id)
+                .where(ApiEnvironment.environment_id == environment_id)
+                .with_for_update(read=True)
+            )
 
     async def get_worker_task(self, domain: str, task_id: str) -> WorkerTask | None:
         row = await self.session.scalar(

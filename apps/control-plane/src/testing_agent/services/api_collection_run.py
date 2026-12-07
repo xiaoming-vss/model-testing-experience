@@ -106,6 +106,9 @@ class ApiCollectionRunService:
 
     async def run(self, user_id: str, collection_id: str, body: RunApiCollectionRequest) -> dict:
         context = await self.get_accessible_context(user_id, collection_id, action="execute")
+        if await self.repository.get_collection(collection_id, lock_for_run=True) is None:
+            raise ErrNotFound()
+        all_cases = await self.repository.list_cases(collection_id)
         environment = await self.repository.get_environment(body.environment_id)
         if environment is None:
             raise ErrNotFound()
@@ -113,7 +116,6 @@ class ApiCollectionRunService:
             raise ErrApiCaseRunEnvironmentMismatch()
         if environment.kind != "api":
             raise ErrApiEnvironmentKindMismatch()
-        all_cases = await self.repository.list_cases(collection_id)
         cases = [case for case in all_cases if case.invalidated_at is None]
         if all_cases and not cases:
             raise dynamic_error(ErrBadRequest, "API 测试集没有有效用例")

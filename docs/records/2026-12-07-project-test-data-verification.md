@@ -84,3 +84,18 @@ UI Worker 实际浏览器成功执行后，原完成回报会把 `currentUrl`、
 修复后两个 HTTP 请求同为 200，完整请求模板相同，已保存的加密材料逐字节相同。原私有文件下载 200 并返回原始字节，替代文件下载 404，其他 Worker 仍被拒绝。隔离执行再次覆盖新集合、单次和实时发送在换绑后读取原私有文件，新运行读取当前共享版本，以及清理在最后一个任务终态后回收旧文件。
 
 可在隔离环境从控制面目录运行 `CONTROL_PLANE_STORAGE_LIVE=1 uv run --locked --extra dev pytest -q tests/test_storage_live.py -k overlapping_legacy`。该回归用真实 MySQL、RustFS 及两次 HTTP 调用固定交错。独立网络复现脚本 `legacy_replay_http.py`、测试应用 `probe_app.py`、修复前后日志和实际 Worker 回归位于 `/tmp/mtx-legacy-replay.lXHD7FPN/`。控制面静态及定向 119 项通过，真实存储与 MySQL 验证 62 项通过。无新增结构或隔离级别变更，目标数据库和服务保持原状。
+
+## API 环境删除与快照的锁顺序复验
+
+MySQL 8.4.11 默认 `REPEATABLE READ` 下，`8e260832` 的快照先锁任务再等集合运行，环境删除先锁集合运行再等任务。固定交错得到 GET 200、DELETE 500，InnoDB 记录 DELETE 被回滚。修复后，API 环境、用例和集合删除在锁住父资源后发现关联任务，取得任务锁后才删除运行或条目。集合排队与写入用例结果所需的父记录锁先于任务，完成回传在锁任务后读取结果状态。集合快照继续先锁用例和任务，再当前读运行和条目。
+
+| 隔离 HTTP 交错 | 结果 |
+| --- | --- |
+| 快照先持任务锁，环境删除等待任务 | GET 200、DELETE 200，后续快照 404 |
+| 环境删除先持任务锁，快照等待任务 | DELETE 200、GET 404 |
+| 带提取变量的条目完成与环境删除 | 完成 200、DELETE 200，环境变量及子运行均随删除清理 |
+| 重叠条目完成、取消与环境删除、快照与用例删除 | 各请求均返回 200，两次条目完成只产生一个子运行 |
+| 用例删除与排队 | 五次并发请求成功，无已删用例的运行依赖，原私有对象清理成功 |
+| 旧 NULL 快照重放和实际 Worker | 两次 GET 200，交付相同请求，首个加密快照保持原值。原私有文件下载 200 且字节相等，替代文件 404，其他 Worker 403，缺 Worker 令牌 401。新旧集合、单次及实时发送和最后一个活动依赖结束后的回收通过 |
+
+在控制面目录，用指向一次性 MySQL 和 RustFS 的 `APP_CONF` 运行 `CONTROL_PLANE_STORAGE_LIVE=1 uv run --locked --extra dev pytest -q tests/test_storage_live.py -k environment_deletion`。测试在删除请求身份认证后提交新运行，以真实 MySQL 锁等待验证任务和运行的顺序。测试账户需能读取 `performance_schema.data_locks` 与 `data_lock_waits`。Ruff、格式、mypy 与 136 项定向测试通过，真实 MySQL/RustFS 套件 63 项通过。同一项锁等待回归以旧源码运行得到 GET 200、DELETE 500。回环网络交错脚本和独立日志在 `/tmp/mtx-lock-order.cKXLiIjZ/`。此修复无数据库结构或 Worker 协议变更，目标环境仍按[原部署流程](../deployment.md#已盖戳-mysql-的测试数据结构同步)核验。

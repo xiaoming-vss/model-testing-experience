@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from sqlalchemy import delete, inspect, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
 
 from testing_agent import models as m
 from testing_agent.core.errors import ErrNotFound
@@ -28,29 +29,57 @@ async def _workers(session, domain, run_ids):
         )
 
 
-async def _api_runs(session, condition):
-    ids = list(
-        await session.scalars(select(m.ApiCaseRun.run_id).where(condition).with_for_update())
+async def _delete_api_runs(
+    session: AsyncSession,
+    collections: ColumnElement[bool],
+    cases: ColumnElement[bool],
+) -> None:
+    # The first read view of an API deletion follows its exclusive parent lock.
+    # Enqueue and item results fence their parent references, so the set of owned
+    # tasks cannot grow. Discover it before locking any run or item.
+    aggregate_ids = list(
+        await session.scalars(select(m.ApiCollectionRun.collection_run_id).where(collections))
     )
-    if ids:
-        await _workers(session, "api", ids)
-        await _erase(session, m.ApiCollectionRunItem, m.ApiCollectionRunItem.case_run_id.in_(ids))
-        await _erase(session, m.ApiCaseRun, m.ApiCaseRun.run_id.in_(ids))
-
-
-async def _api_collection_runs(session, condition):
-    ids = list(
+    # Collection item results can be written while a deletion is waiting for its
+    # task locks. Match child case runs again in the final DELETE.
+    case_scope = or_(cases, m.ApiCaseRun.collection_run_id.in_(aggregate_ids))
+    case_ids = list(await session.scalars(select(m.ApiCaseRun.run_id).where(case_scope)))
+    run_ids = [*aggregate_ids, *case_ids]
+    if not run_ids:
+        return
+    task = m.WorkerTask
+    task_keys = list(
         await session.scalars(
-            select(m.ApiCollectionRun.collection_run_id).where(condition).with_for_update()
+            select(task.task_id).where(task.domain == "api", task.run_id.in_(run_ids))
         )
     )
-    if ids:
-        await _workers(session, "api", ids)
-        await _erase(
-            session, m.ApiCollectionRunItem, m.ApiCollectionRunItem.collection_run_id.in_(ids)
+    if task_keys:
+        locked_tasks = list(
+            await session.scalars(
+                select(task.id)
+                .where(task.domain == "api", task.task_id.in_(task_keys))
+                .with_hint(task, "FORCE INDEX (uk_worker_domain_task)", dialect_name="mysql")
+                .order_by(task.task_id)
+                .with_for_update()
+            )
         )
-        await _api_runs(session, m.ApiCaseRun.collection_run_id.in_(ids))
-        await _erase(session, m.ApiCollectionRun, m.ApiCollectionRun.collection_run_id.in_(ids))
+        await _erase(session, task, task.id.in_(locked_tasks))
+    if aggregate_ids:
+        await _erase(
+            session,
+            m.ApiCollectionRunItem,
+            m.ApiCollectionRunItem.collection_run_id.in_(aggregate_ids),
+        )
+    await _erase(
+        session,
+        m.ApiCollectionRunItem,
+        m.ApiCollectionRunItem.case_run_id.in_(select(m.ApiCaseRun.run_id).where(case_scope)),
+    )
+    await _erase(session, m.ApiCaseRun, case_scope)
+    if aggregate_ids:
+        await _erase(
+            session, m.ApiCollectionRun, m.ApiCollectionRun.collection_run_id.in_(aggregate_ids)
+        )
 
 
 async def _ui_suite_runs(session, condition):
@@ -97,22 +126,28 @@ async def delete_owned_data(session: AsyncSession, obj: Base) -> None:
         case_runs = select(m.ApiCaseRun.collection_run_id).where(
             m.ApiCaseRun.case_id == obj.case_id
         )
-        await _api_collection_runs(
+        await _delete_api_runs(
             session,
             or_(
                 m.ApiCollectionRun.collection_run_id.in_(containing_runs),
                 m.ApiCollectionRun.collection_run_id.in_(case_runs),
             ),
+            m.ApiCaseRun.case_id == obj.case_id,
         )
-        await _api_runs(session, m.ApiCaseRun.case_id == obj.case_id)
         for child in (m.ApiCollectionRunItem, m.ApiAssertRule, m.ApiExtractRule):
             await _erase(session, child, child.case_id == obj.case_id)
     elif isinstance(obj, m.ApiCollection):
-        await _api_collection_runs(session, m.ApiCollectionRun.collection_id == obj.collection_id)
-        await _api_runs(session, m.ApiCaseRun.collection_id == obj.collection_id)
+        await _delete_api_runs(
+            session,
+            m.ApiCollectionRun.collection_id == obj.collection_id,
+            m.ApiCaseRun.collection_id == obj.collection_id,
+        )
     elif isinstance(obj, m.ApiEnvironment):
-        await _api_collection_runs(session, m.ApiCollectionRun.environment_id == obj.environment_id)
-        await _api_runs(session, m.ApiCaseRun.environment_id == obj.environment_id)
+        await _delete_api_runs(
+            session,
+            m.ApiCollectionRun.environment_id == obj.environment_id,
+            m.ApiCaseRun.environment_id == obj.environment_id,
+        )
         await _erase(
             session, m.ApiEnvironmentVar, m.ApiEnvironmentVar.environment_id == obj.environment_id
         )

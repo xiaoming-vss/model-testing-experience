@@ -14,12 +14,13 @@ class ApiEnvironmentRepository(ResourceRepository):
     async def get_project(self, project_id: str) -> Project | None:
         return await self.session.scalar(select(Project).where(Project.project_id == project_id))
 
-    async def get_environment(self, environment_id: str) -> ApiEnvironment | None:
-        return await self.session.scalar(
-            select(ApiEnvironment).where(
-                ApiEnvironment.environment_id == environment_id,
-            )
-        )
+    async def get_environment(
+        self, environment_id: str, *, for_update: bool = False
+    ) -> ApiEnvironment | None:
+        query = select(ApiEnvironment).where(ApiEnvironment.environment_id == environment_id)
+        if for_update:
+            query = query.with_for_update()
+        return await self.session.scalar(query)
 
     async def list_by_project(self, project_id: str, kind: str = "api") -> list[ApiEnvironment]:
         return list(

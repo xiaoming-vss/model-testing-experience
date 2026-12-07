@@ -109,9 +109,18 @@ class ApiCollectionService:
         await require_requirement_access(self.repository, user_id, requirement_id, action=action)
 
     async def get_accessible_entity(
-        self, user_id: str, collection_id: str, *, action: ProjectAction = "read"
+        self,
+        user_id: str,
+        collection_id: str,
+        *,
+        action: ProjectAction = "read",
+        for_update: bool = False,
     ) -> ApiCollection:
-        collection = await self.repository.get_collection(collection_id)
+        collection = (
+            await self.repository.get_collection(collection_id, for_update=True)
+            if for_update
+            else await self.repository.get_collection(collection_id)
+        )
         if collection is None:
             raise ErrNotFound()
         await require_project_id(
@@ -211,7 +220,9 @@ class ApiCollectionService:
         return dump(ApiCollectionResponse, collection)
 
     async def delete(self, user_id: str, collection_id: str) -> dict:
-        collection = await self.get_accessible_entity(user_id, collection_id, action="write")
+        collection = await self.get_accessible_entity(
+            user_id, collection_id, action="write", for_update=True
+        )
         await self.deletion.delete(self.repository.session, collection)
         await self.repository.commit()
         return {}

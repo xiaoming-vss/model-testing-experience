@@ -5,6 +5,7 @@ from typing import Any
 from fastapi import Body, Depends, File, UploadFile
 
 from testing_agent.api.deps import get_api_collection_service, get_current_user_id
+from testing_agent.api.deps_testing import get_api_deletion_actor
 from testing_agent.core.errors import success_payload
 from testing_agent.schemas.api_collection import (
     ApiCollectionRequest,
@@ -73,7 +74,7 @@ async def update_api_collection(
 
 async def delete_api_collection(
     collection_id: str,
-    user_id: str = Depends(get_current_user_id),
+    user_id: str = Depends(get_api_deletion_actor),
     service: ApiCollectionService = Depends(get_api_collection_service),
 ):
     return success_payload(await service.delete(user_id, collection_id))
