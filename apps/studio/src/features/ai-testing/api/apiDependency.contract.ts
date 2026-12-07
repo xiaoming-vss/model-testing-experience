@@ -1,15 +1,15 @@
 type Provenance = {
   source: 'automatic' | 'manual'
   evidenceRefs: string[]
-  note?: string
+  note?: string | null
 }
 
 export type DependencyStep = Provenance & {
   stepId: string
   interfaceId: string
-  recordVersion?: number
-  definitionDigest?: string
-  position?: { x: number; y: number }
+  recordVersion?: number | null
+  definitionDigest?: string | null
+  position?: { x: number; y: number } | null
 }
 
 export type DependencyRelation = Provenance & {
@@ -18,8 +18,8 @@ export type DependencyRelation = Provenance & {
   toStepId: string
 } & (
   | { kind: 'sequence' }
-  | { kind: 'data'; binding: { fromPointer: string; toPointer: string } }
-  | { kind: 'state'; condition?: { pointer: string; equals: string | number | boolean | null } }
+  | { kind: 'data'; binding?: { fromPointer: string; toPointer: string } | null }
+  | { kind: 'state'; condition?: { pointer: string; equals: string | number | boolean; constraintId?: string | null } | null }
 )
 
 export type ScenarioInput = { name: string; stepId: string; toPointer: string }
@@ -30,6 +30,7 @@ export type DependencyScenario = {
   steps: DependencyStep[]
   dependencies: DependencyRelation[]
   inputs: ScenarioInput[]
+  businessReviews?: { stepId: string; constraintId: string; definitionDigest: string; note: string }[]
 }
 
 export type DependencyGraph = {
@@ -37,7 +38,15 @@ export type DependencyGraph = {
   scenarios: DependencyScenario[]
 }
 
-export type DependencyGap = { code: string; detail: string; stepId?: string | null; dependencyId?: string | null; field?: string | null }
+export type DependencyGap = {
+  code: string
+  detail: string
+  stepId?: string | null
+  dependencyId?: string | null
+  field?: string | null
+  constraintId?: string | null
+  verificationMode?: 'runtime_state' | 'external_fact' | null
+}
 export type DependencyValidation = {
   scenarios: {
     scenarioId: string
@@ -55,7 +64,9 @@ export type ScenarioCollectionPreview = ScenarioCollectionSource & {
     stepId: string
     interfaceId: string
     name: string
-    request: { method: string; url: string; headers?: unknown; query?: unknown; body?: unknown }
+    step: DependencyStep
+    request: { method: string; url: string; headers?: unknown; query?: unknown; body?: unknown; bodyType?: string }
+    bindings: { name: string; target: string[]; valueType: string; external: boolean }[]
     extractRules: unknown[]
     assertRules: unknown[]
   }[]

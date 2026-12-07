@@ -55,7 +55,7 @@ export type InterfaceConfigCurrent = CurrentStage & {
   legacySeed?: LegacySeed | null
 }
 
-export type InterfaceConfigCandidate = CandidateDetail & { editable: boolean; interfaceConfig: InterfaceConfig }
+export type InterfaceConfigCandidate = CandidateDetail & { editable: boolean; interfaceConfig: InterfaceConfig; adoptedSource?: ConfigContinuationIdentity | null }
 export type InterfaceConfigSummary = CandidateSummary & { interfaceCount: number }
 export type ConfigContinuationIdentity = { candidateId: string; contentToken: string }
 export type ConfigContinuation = ConfigContinuationIdentity & {

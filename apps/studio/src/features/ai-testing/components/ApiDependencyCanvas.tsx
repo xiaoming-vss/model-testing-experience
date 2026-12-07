@@ -57,7 +57,7 @@ function StepCard({ id, data, selected }: NodeProps<StepNode>) {
 
 function AddCard({ data }: NodeProps<AddNode>) {
   return <button type="button" onClick={data.onAdd}
-    className="nodrag flex w-[180px] cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-(--srf-card-border) px-3 py-3 text-(--srf-text-secondary) hover:border-(--srf-accent) hover:text-(--srf-accent)">
+    className="nodrag flex w-[180px] cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-(--srf-card-border) bg-transparent px-3 py-3 text-(--srf-text-secondary) hover:border-(--srf-accent) hover:text-(--srf-accent)">
     <PlusOutlined aria-hidden />添加接口
   </button>
 }
@@ -149,8 +149,7 @@ function Flow({ scenario, editable, selection, locate, picking, label, onSelect,
     {columns > 0 && <ReactFlow<CanvasNode, Edge> nodes={nodes} edges={edges} nodeTypes={nodeTypes} fitView fitViewOptions={{ padding: 0.13, maxZoom: 1 }}
       nodesConnectable={editable} nodesDraggable={editable} edgesReconnectable={editable} connectOnClick={false} deleteKeyCode={null}
       onNodesChange={onNodesChange} onConnect={connect} onReconnect={(old, next) => connect(next, old.id)}
-      onNodeClick={(_, node) => { if (node.type === 'step') onSelect({ type: 'step', id: node.id }) }}
-      onEdgeClick={(_, edge) => onSelect({ type: 'edge', id: edge.id })} onPaneClick={() => onSelect()}
+      selectNodesOnDrag={false} onPaneClick={() => onSelect()}
       onEdgesChange={changes => {
         const selected = changes.find(change => change.type === 'select' && change.selected)
         if (selected?.type === 'select') onSelect({ type: 'edge', id: selected.id })

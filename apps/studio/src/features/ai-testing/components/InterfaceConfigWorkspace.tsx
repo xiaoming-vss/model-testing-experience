@@ -3,11 +3,12 @@ import { Alert, Button, Empty, Pagination, Spin, Table, Tag, type TableColumnsTy
 import { useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ApiError } from '@/shared/api/request'
-import { INTERFACE_CONFIG_LABEL, type InterfaceConfigItem } from '../api/interfaceConfig.api'
+import { INTERFACE_CONFIG_LABEL, type InterfaceConfigCandidate, type InterfaceConfigCurrent, type InterfaceConfigItem } from '../api/interfaceConfig.api'
 import type { DependencyGraph } from '../api/apiDependency.contract'
 import { configErrorLabel } from '../hooks/useInterfaceConfig'
 import { useConfigWorkspace, type InterfaceConfigWorkspaceProps } from '../hooks/useConfigWorkspace'
 import { useInterfaceSelectionGuard } from '../hooks/useInterfaceSelectionGuard'
+import { fieldDraftWarning, useDependencyFieldDraft } from '../hooks/useDependencyFieldDraft'
 import { ApiInterfaceSelector } from './ApiInterfaceSelector'
 import { ApiDependencyWorkspace } from './ApiDependencyWorkspace'
 import { AdoptedCard, RunningCandidateTile } from './CandidateProvenance'
@@ -20,6 +21,25 @@ import configStyles from '../styles/interface-config-workspace.module.css'
 
 const emptyGraph: DependencyGraph = { schemaVersion: 'api_dependency_graph/1.0', scenarios: [] }
 
+function adoptionSource(isCurrent: boolean, shownId?: string | null, current?: InterfaceConfigCurrent, candidate?: InterfaceConfigCandidate) {
+  if (isCurrent) return current?.candidateId ? { candidateId: current.candidateId, contentToken: current.currentToken } : undefined
+  const adopted = candidate?.adoptedSource
+  return shownId && adopted?.candidateId === shownId && candidate?.candidateId === shownId && typeof adopted.contentToken === 'string' &&
+    adopted.contentToken.trim() ? adopted : undefined
+}
+
+function usePickerFocus(picking: boolean) {
+  const pickerTrigger = useRef<HTMLButtonElement | HTMLAnchorElement>(null)
+  const restorePickerFocus = useRef(false)
+  useLayoutEffect(() => {
+    if (!picking && restorePickerFocus.current) {
+      restorePickerFocus.current = false
+      pickerTrigger.current?.focus()
+    }
+  }, [picking])
+  return { pickerTrigger, rememberPickerFocus: () => { restorePickerFocus.current = true } }
+}
+
 export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
   const { projectId, requirementId, open, onClose, inspectorContainer, inspectorActionContainer } = props
   const { state, slot, isCurrentView, seed, list, shownId, selected, can, canChange, canGenerate, canReview, canAdopt,
@@ -28,6 +48,8 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
   const { current, candidate, candidates, candidateId, latest, exact, attempt, result, pending, error, running } = state
   const [draft, setDraft] = useState<{ version: string; graph: DependencyGraph }>()
   const [view, setView] = useState<{ version: string; graph: boolean }>()
+  const fields = useDependencyFieldDraft()
+  const editing = Boolean(draft) || fields.dirty
   const version = JSON.stringify([requirementId, shownId, isCurrentView ? slot?.currentToken : selected?.candidateToken])
   const stale = Boolean(draft && draft.version !== version)
   const hasGraph = Boolean(list?.graph)
@@ -36,22 +58,17 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
   const graphShown = Boolean(draft || (view?.version === version ? view.graph && (hasGraph || graphEnabled) : hasGraph))
   const validation = error && (error.command.kind === 'edit' || error.command.kind === 'derive' || error.command.kind === 'create') &&
     error.command.body.graph === draft?.graph ? error.validation : undefined
-  const pickerTrigger = useRef<HTMLButtonElement | HTMLAnchorElement>(null)
-  const restorePickerFocus = useRef(false)
-  useInterfaceSelectionGuard(open && (Boolean(draft) || picking && additions.length > 0), draft ? '接口配置有未保存的修改，确定放弃并离开吗？' : undefined)
-  useLayoutEffect(() => {
-    if (!picking && restorePickerFocus.current) {
-      restorePickerFocus.current = false
-      pickerTrigger.current?.focus()
-    }
-  }, [picking])
+  const { pickerTrigger, rememberPickerFocus } = usePickerFocus(picking)
+  useInterfaceSelectionGuard(open && (editing || picking && additions.length > 0),
+    draft ? '接口配置有未保存的修改，确定放弃并离开吗？' : fields.dirty ? fieldDraftWarning : undefined)
   async function saveGraph() {
-    if (!draft || stale || busy || running || !canChange || !graphEnabled) return
+    if (!draft || fields.dirty || stale || busy || running || !canChange || !graphEnabled) return
     const addInterfaceIds = [...new Set(draft.graph.scenarios.flatMap(item => item.steps.map(step => step.interfaceId)))]
     if (await save({ graph: draft.graph, addInterfaceIds })) setDraft(undefined)
   }
   function close() {
-    if (draft && !window.confirm('接口配置有未保存的修改，确定放弃并离开吗？')) return
+    if (draft ? !window.confirm('接口配置有未保存的修改，确定放弃并离开吗？') : !fields.leave()) return
+    fields.discard()
     setDraft(undefined)
     onClose()
   }
@@ -72,7 +89,7 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
       {attempt?.status === 'failed' || attempt?.status === 'empty' ? <Alert type={attempt.status === 'empty' ? 'info' : 'warning'} showIcon
         title={attempt.status === 'empty' ? '未匹配到可加入的接口' : attempt.errorMessage || '自动匹配未完成'}
         description={attempt.warnings?.length ? '部分仓库或接口未能纳入匹配，仍可核对清单并从接口库补选。' : undefined}
-          action={canGenerate ? <Button size="small" autoInsertSpace={false} disabled={busy || running || Boolean(draft)} onClick={() => generate(attempt.attemptId)}>重试</Button> : undefined} /> : null}
+          action={canGenerate ? <Button size="small" autoInsertSpace={false} disabled={busy || running || editing} onClick={() => generate(attempt.attemptId)}>重试</Button> : undefined} /> : null}
       {attempt?.status === 'succeeded' && attempt.warnings?.length ? <Alert type="info" showIcon
         title="部分仓库或接口暂未纳入匹配，请检查候选清单。" /> : null}
       {picking ? <div className="gc-candidate-secondary-row">
@@ -83,13 +100,13 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
           <span className="gc-candidate-gen-icon"><ThunderboltOutlined aria-hidden /></span>
           <div className="gc-candidate-gen-copy"><strong>生成新版本</strong><span>自动匹配接口</span></div>
           <Button type={isCurrentView ? 'primary' : 'default'} loading={running}
-            disabled={busy || Boolean(draft) || Boolean(readError) || (!isCurrentView && !base)} onClick={() => generate()}>开始生成</Button>
+            disabled={busy || editing || Boolean(readError) || (!isCurrentView && !base)} onClick={() => generate()}>开始生成</Button>
         </div> : null}
         {canChange && !readError && !graphShown ? <Button ref={pickerTrigger} disabled={busy} onClick={() => {
-          restorePickerFocus.current = true; setLocalError(undefined); setPicking(true)
+          rememberPickerFocus(); setLocalError(undefined); setPicking(true)
         }}>从接口库添加</Button> : null}
         {selected && !isCurrentView && canReview && selected.disposition === 'available' ? <>
-          {canAdopt && !draft ? <CandidateStageActions candidate={selected} continueLabel="采用并生成下一阶段"
+          {canAdopt && !editing ? <CandidateStageActions candidate={selected} continueLabel="采用并生成下一阶段"
             canAdopt canContinue={can('execute')} canEdit={false} canRevise={false} canDispose={false}
             loading={busy} editing={false} revisionOpen={false} revisionDirty={false} currentActive={running}
             onAdopt={value => void adopt(value)} onEdit={() => undefined} onSave={() => undefined} onCancelEdit={() => undefined}
@@ -97,8 +114,8 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
             : <Button type="primary" autoInsertSpace={false} disabled>采用</Button>}
         </> : null}
         {continuation && !continuation.attemptId && (continuation.errorCode || continuation.errorMessage) && can('execute') && !readError
-          ? <Button disabled={busy} onClick={() => void withConnection(retryExtraction)}>重试提取</Button> : null}
-        {continuation?.attemptId ? <Button onClick={() => openExtraction(continuation)}>查看本次提取</Button> : null}
+          ? <Button disabled={busy || editing} onClick={() => void withConnection(retryExtraction)}>重试提取</Button> : null}
+        {continuation?.attemptId ? <Button onClick={() => { if (fields.leave()) openExtraction(continuation) }}>查看本次提取</Button> : null}
       </>}
     </div>
   </section>
@@ -121,12 +138,14 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
                 excludedInterfaceIds={list?.interfaceIds} value={additions} onChange={setAdditions} />
             </section> : <>
               {(hasGraph || graphEnabled && canChange || draft) &&
-                <Button size="small" disabled={Boolean(draft) || busy} onClick={() => setView({ version, graph: !graphShown })}>
+                <Button size="small" disabled={Boolean(draft) || busy} onClick={() => {
+                  if (fields.leave()) setView({ version, graph: !graphShown })
+                }}>
                   {graphShown ? '查看接口清单' : hasGraph ? '查看依赖图' : '配置场景依赖'}
                 </Button>}
               {graphShown ? <ApiDependencyWorkspace projectId={projectId} requirementId={requirementId} items={list?.items ?? []}
                 graph={graph} validation={list?.validation} unsavedValidation={validation}
-                adopted={isCurrentView && slot?.candidateId ? { candidateId: slot.candidateId, contentToken: slot.currentToken } : undefined}
+                adopted={adoptionSource(isCurrentView, shownId, slot, selected)} fieldDirty={fields.dirty} trackFieldDraft={fields.track} leaveFields={fields.leave}
                 canImport={can('write')} editable={canChange && graphEnabled} dirty={Boolean(draft)} stale={stale} busy={busy || running}
                 onChange={nextGraph => setDraft(previous => ({ version: previous?.version ?? version, graph: nextGraph }))}
                 onSave={() => void saveGraph()} onDiscard={() => setDraft(undefined)} />
@@ -146,7 +165,8 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
         </div>
         {list && <div className="gc-candidate-stats"><span><b>{list.interfaceIds.length}</b> 个接口</span></div>}
       </section>
-      {!isCurrentView ? <AdoptedCard current={slot} selectedIsCurrent={false} disabled={busy || picking || Boolean(draft)} onSelect={() => selectVersion()} /> : null}
+      {!isCurrentView ? <AdoptedCard current={slot} selectedIsCurrent={false} disabled={busy || picking || Boolean(draft)}
+        onSelect={() => { if (fields.leave()) selectVersion() }} /> : null}
       <section className="gc-candidate-candidates" aria-label="候选版本">
         <div className="gc-candidate-section-head"><h3>其他候选</h3><span>{Math.max(0,
           (candidates.data?.total ?? 0) - Number(Boolean(slot?.candidateId)) - Number(!isCurrentView)) + Number(running)} 个</span></div>
@@ -155,11 +175,12 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
         <div className="gc-candidate-grid">
           {running && <RunningCandidateTile />}
           {others.map(item => <button type="button" className="gc-candidate-tile" key={item.candidateId} disabled={busy || picking || Boolean(draft)}
-            onClick={() => selectVersion(item.candidateId)}>
+            onClick={() => { if (fields.leave()) selectVersion(item.candidateId) }}>
             <span className="gc-candidate-tile-name">候选 {item.candidateId.slice(0, 8)}</span>
             <span className="gc-candidate-tile-meta">{item.interfaceCount} 个接口{item.disposition === 'rejected' ? ' · 已拒绝' : ''}</span>
           </button>)}
-          {hasLatestTile && <Button size="small" disabled={busy || picking || Boolean(draft)} onClick={() => selectVersion(latestCandidate)}>查看本次候选</Button>}
+          {hasLatestTile && <Button size="small" disabled={busy || picking || Boolean(draft)}
+            onClick={() => { if (fields.leave()) selectVersion(latestCandidate) }}>查看本次候选</Button>}
         </div>
         {!running && !others.length && !hasLatestTile && !candidates.isPending ? <p className="gc-candidate-empty">暂无其他候选</p> : null}
         {(candidates.data?.total ?? 0) > state.pageSize ? <Pagination size="small" current={state.page} pageSize={state.pageSize}

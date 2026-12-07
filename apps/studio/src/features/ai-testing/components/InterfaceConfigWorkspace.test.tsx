@@ -101,7 +101,9 @@ beforeEach(() => {
         continuationAttemptId: body.continueAfter ? 'extract-attempt' : null })
     }
     if (path === '/scenario-collection/preview') return ok({ ...body, title: '场景示例', inputs: [],
-      items: [{ stepId: 'detail', interfaceId: 'a', name: '查询详情', request: { method: 'GET', url: '/demo' }, extractRules: [], assertRules: [] }] })
+      items: [{ stepId: 'detail', interfaceId: 'a', name: '查询详情', request: { method: 'GET', url: '/demo' },
+        step: { stepId: 'detail', interfaceId: 'a', recordVersion: 3, definitionDigest: 'captured-digest', source: 'automatic', evidenceRefs: ['fixture-source'] },
+        bindings: [{ name: 'scenario-id', target: ['path', 'id'], valueType: 'integer', external: false }], extractRules: [], assertRules: [] }] })
     if (path === '/scenario-collection/import') return ok({ collectionId: 'api-collection', importedCaseCount: 1, replayed: false })
     throw new Error(`Unexpected request ${method} ${input}`)
   }))
@@ -141,10 +143,82 @@ it('saves a scenario draft with candidate guards and uses the adopted identity f
   click('采用')
   fireEvent.click(await screen.findByRole('button', { name: '生成场景预览' }))
   await screen.findByText('查询详情')
+  expect(screen.getByText(/定义版本 3/)).toBeInTheDocument()
+  expect(screen.getByText('/path/id')).toBeInTheDocument()
+  expect(screen.getByText(/integer · 上游响应/)).toBeInTheDocument()
   click('导入为 API 集合')
   expect(await screen.findByRole('link', { name: '查看 API 集合' })).toHaveAttribute('href', '/api-automation/collections/api-collection')
   expect(writes('/scenario-collection/preview')[0].body).toEqual({ candidateId: 'version-2', contentToken: 'adopted', scenarioId })
   expect(writes('/scenario-collection/import')[0].body).toMatchObject({ candidateId: 'version-2', contentToken: 'adopted', scenarioId, name: '场景示例' })
+  close()
+})
+
+it('locates incomplete data and state edges, guards unapplied fields, and saves only valid field values', async () => {
+  slot.capabilities!.dependencyGraphEnabled = true
+  candidate = makeCandidate()
+  const baseStep = { interfaceId: 'a', source: 'manual' as const, evidenceRefs: [] }
+  const baseEdge = { fromStepId: 'create', toStepId: 'detail', source: 'manual' as const, evidenceRefs: [] }
+  const businessReviews = [{ stepId: 'detail', constraintId: 'external-fixture', definitionDigest: 'digest', note: '人工依据' }]
+  candidate.interfaceConfig.graph = { schemaVersion: 'api_dependency_graph/1.0', scenarios: [{
+    scenarioId: 'gaps', title: '缺口校验', targetStepId: 'detail',
+    steps: [{ ...baseStep, stepId: 'create' }, { ...baseStep, stepId: 'detail' }], inputs: [], businessReviews,
+    dependencies: [{ ...baseEdge, dependencyId: 'data', kind: 'data', binding: null },
+      { ...baseEdge, dependencyId: 'state', kind: 'state', condition: null }],
+  }] }
+  candidate.interfaceConfig.validation = { scenarios: [{ scenarioId: 'gaps', status: 'incomplete', executionOrder: [],
+    gaps: [{ code: 'missing_binding', detail: '缺少绑定', dependencyId: 'data' }, { code: 'missing_input', detail: '缺少输入', stepId: 'detail' }] }] }
+  const { close } = mount()
+  fireEvent.click(await screen.findByRole('button', { name: /候选 version-/ }))
+  fireEvent.click(await screen.findByRole('button', { name: '定位连线' }))
+  expect(screen.getByText('尚无字段绑定')).toBeVisible()
+  expect(screen.getByText('尚无状态条件')).toBeVisible()
+  click('编辑字段绑定')
+  fireEvent.change(screen.getByLabelText('响应字段指针'), { target: { value: '/data/id' } })
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  try {
+    click('查看当前内容')
+    expect(confirm).toHaveBeenCalledTimes(1)
+    click('定位退货申请')
+    expect(confirm).toHaveBeenCalledTimes(2)
+    expect(canNavigateAway()).toBe(false)
+    expect(screen.getByLabelText('响应字段指针')).toHaveValue('/data/id')
+    fireEvent.change(screen.getByLabelText('目标请求字段'), { target: { value: '/path/id' } })
+    click('应用关系')
+    await screen.findByText('/path/id')
+    click('编辑状态前置')
+    fireEvent.change(screen.getByLabelText('响应状态指针'), { target: { value: '/data/status' } })
+    fireEvent.change(screen.getByLabelText('期望值（JSON）'), { target: { value: 'null' } })
+    click('应用关系')
+    expect(await screen.findByText('请输入 JSON 字符串、有限数字或布尔值。')).toBeVisible()
+    expect(screen.getByRole('button', { name: '保存草稿' })).toBeDisabled()
+    fireEvent.change(screen.getByLabelText('期望值（JSON）'), { target: { value: '"READY"' } })
+    click('应用关系')
+    await screen.findByText('/data/status = "READY"')
+    click('保存草稿')
+    await waitFor(() => expect(writes('/candidates/version-2')[0].body).toMatchObject({ graph: { scenarios: [{
+      businessReviews, dependencies: expect.arrayContaining([
+        expect.objectContaining({ dependencyId: 'data', binding: { fromPointer: '/data/id', toPointer: '/path/id' } }),
+        expect.objectContaining({ dependencyId: 'state', condition: { pointer: '/data/status', equals: 'READY' } }),
+      ]),
+    }] } }))
+  } finally { confirm.mockRestore(); close() }
+})
+
+it('uses only the selected candidate’s confirmed historical adoption identity for preview', async () => {
+  slot.candidateId = 'adopted-v1'
+  slot.currentToken = 'new-current-token'
+  candidate = { ...makeCandidate(), adoptedSource: { candidateId: 'version-2', contentToken: 'historical-token' } }
+  candidate.interfaceConfig.graph = { schemaVersion: 'api_dependency_graph/1.0', scenarios: [{
+    scenarioId: 'historical', title: '历史场景', targetStepId: 'detail', steps: [], inputs: [], dependencies: [],
+  }] }
+  candidate.interfaceConfig.validation = { scenarios: [{ scenarioId: 'historical', status: 'ready', executionOrder: [], gaps: [] }] }
+  const { close } = mount()
+  fireEvent.click(await screen.findByRole('button', { name: /候选 version-/ }))
+  fireEvent.click(await screen.findByRole('button', { name: '生成场景预览' }))
+  await screen.findByText('查询详情')
+  expect(writes('/scenario-collection/preview')[0].body).toEqual({
+    candidateId: 'version-2', contentToken: 'historical-token', scenarioId: 'historical',
+  })
   close()
 })
 

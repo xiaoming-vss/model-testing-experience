@@ -8,10 +8,12 @@ import type { ScenarioCollectionSource } from '../api/apiDependency.contract'
 import { configErrorData, interfaceConfigApi } from '../api/interfaceConfig.api'
 import { configErrorLabel } from '../hooks/useInterfaceConfig'
 import { ARTIFACT_MODAL_WIDTH } from './artifactModalLayout'
+import { DependencyEvidence } from './ApiDependencyInspector'
 import { matchHeadingClass } from './apiMatchLayout'
 import chainStyles from '../styles/generation-chain.module.css'
 
 const collectionNameLimit = 100
+const targetPointer = (target: string[]) => '/' + target.map(part => part.replaceAll('~', '~0').replaceAll('/', '~1')).join('/')
 
 export function ApiScenarioCollection({ requirementId, source, canImport }: {
   requirementId: string
@@ -52,11 +54,11 @@ export function ApiScenarioCollection({ requirementId, source, canImport }: {
     <Button size="small" onClick={showPreview}>生成场景预览</Button>
     <Modal open={open} onCancel={() => setOpen(false)} title="场景集合预览" width={ARTIFACT_MODAL_WIDTH} centered
       wrapClassName={`${chainStyles.scope} tp-surface`} className="generation-chain-modal"
-      footer={[
+      footer={canImport ? [
         <Button key="close" onClick={() => setOpen(false)}>关闭</Button>,
         canImport && <Button key="import" type="primary" disabled={!canSubmit} loading={imported.isPending}
           onClick={importCollection}>{importError ? '重试导入' : '导入为 API 集合'}</Button>,
-      ]}>
+      ] : null}>
       <div className="min-w-0 space-y-3 overflow-y-auto p-4">
         {preview.isPending && <Spin />}
         {error && <Alert type="error" showIcon title={duplicateName ? '该 API 集合名称已存在，请修改后再导入。' : configErrorLabel(error)}
@@ -81,6 +83,23 @@ export function ApiScenarioCollection({ requirementId, source, canImport }: {
             {result.items.map(item => <li key={item.stepId} className="min-w-0 rounded-lg border border-(--srf-card-border) p-3">
               <strong>{item.name}</strong>
               <code className="mt-1 block text-xs [overflow-wrap:anywhere]">{item.request.method} {item.request.url}</code>
+              {item.step && <div className="mt-2 space-y-1 [overflow-wrap:anywhere]">
+                <strong className="text-xs">冻结步骤来源</strong>
+                <DependencyEvidence value={item.step} />
+                <p className="text-xs">接口 <code>{item.step.interfaceId}</code>
+                  {item.step.recordVersion != null && <> · 定义版本 {item.step.recordVersion}</>}
+                  {item.step.definitionDigest && <> · 摘要 <code>{item.step.definitionDigest}</code></>}
+                </p>
+              </div>}
+              {Boolean(item.bindings?.length) && <div className="mt-2 text-xs [overflow-wrap:anywhere]">
+                <strong>变量绑定</strong>
+                <ul className="my-1 list-inside list-disc">
+                  {item.bindings.map(binding => <li key={JSON.stringify(binding.target)}>
+                    <code>{binding.name}</code> → <code>{targetPointer(binding.target)}</code>
+                    {' · '}{binding.valueType}{' · '}{binding.external ? '环境输入' : '上游响应'}
+                  </li>)}
+                </ul>
+              </div>}
               <details className="mt-2">
                 <summary className="cursor-pointer text-xs">请求、提取规则与断言</summary>
                 <pre className="mt-2 max-w-full whitespace-pre-wrap rounded-md bg-(--srf-hover) p-2 text-xs [overflow-wrap:anywhere]">
