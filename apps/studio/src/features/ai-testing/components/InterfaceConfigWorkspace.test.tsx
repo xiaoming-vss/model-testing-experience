@@ -33,6 +33,7 @@ function makeCandidate(items = [row]): InterfaceConfigCandidate {
 }
 
 let slot: InterfaceConfigCurrent
+let currentReply: (() => Response | Promise<Response>) | undefined
 let allowWrite: boolean
 let candidate: InterfaceConfigCandidate | null
 let adoptedCandidates: Map<string, InterfaceConfigCandidate>
@@ -52,6 +53,7 @@ const ok = (data: unknown, status = 200) => new Response(JSON.stringify({ code: 
 
 beforeEach(() => {
   allowWrite = true
+  currentReply = undefined
   slot = { stage: 'interface_config', currentToken: 'slot-token', candidateId: null, content: null, format: null, invalidatedAt: null,
     invalidatedReason: null, active: false, capabilities: { unifiedEnabled: true, matchEnabled: true } }
   adoptedCandidates = new Map()
@@ -61,7 +63,7 @@ beforeEach(() => {
     const path = input.replace(prefix, '')
     const body = init.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {}
     calls.push({ path, body, method })
-    if (path === '/current') return ok(slot)
+    if (path === '/current') return currentReply?.() ?? ok(slot)
     if (path === extractRun && extractReply) return extractReply(body)
     if (path.startsWith('/continuation')) return ok({ continuation })
     if (path.startsWith('/candidates?')) return ok({ items: candidate ? [{ ...candidate, interfaceCount: candidate.interfaceConfig.items.length }] : [], total: candidate ? 1 : 0 })
@@ -308,6 +310,73 @@ function fixtureAdoption(id: string, pointer?: string, token = `edit-${id}`) {
   adoptedCandidates.set(id, config)
   slot = { ...slot, candidateId: id, currentToken: `adopted-${id}`, interfaceConfig: config.interfaceConfig }
 }
+
+function readyAdoption(id: string) {
+  fixtureAdoption(id, '/metadata/id')
+  const config = adoptedCandidates.get(id)!
+  config.interfaceConfig.validation = { scenarios: [{ scenarioId: 'same-scene', status: 'ready', executionOrder: ['create', 'detail'], gaps: [] }] }
+  return config
+}
+
+it.each(['stale-current', 'same-candidate-old-token', 'failed-read', 'superseded'])(
+  'withholds current scenario operations until adoption is reconciled after %s', async mode => {
+    slot.capabilities!.dependencyGraphEnabled = true
+    const next = readyAdoption('version-2')
+    candidate = { ...next, editable: true }
+    readyAdoption('previous')
+    const previous = slot
+    const { close } = mount()
+    await screen.findByRole('button', { name: '生成场景预览' })
+    fireEvent.click(await screen.findByRole('button', { name: /候选 version-/ }))
+    await screen.findByRole('button', { name: '采用' })
+    let release!: (response: Response) => void
+    currentReply = () => new Promise(resolve => { release = resolve })
+    click('采用')
+    await screen.findByText('已采用，正在同步当前版本')
+    expect(within(screen.getByRole('region', { name: '当前查看' })).getByText('version-')).toBeVisible()
+    expect(screen.queryByRole('button', { name: '生成场景预览' })).not.toBeInTheDocument()
+    const old = mode === 'same-candidate-old-token' ? { ...slot, currentToken: 'other-adoption-token' } : previous
+    await act(() => release(mode === 'failed-read' ? ok(null, 503) : ok(old)))
+    await screen.findByText('当前采用版本尚未同步')
+    expect(screen.queryByRole('button', { name: '生成场景预览' })).not.toBeInTheDocument()
+    expect(writes('/scenario-collection/preview')).toHaveLength(0)
+    expect(writes('/scenario-collection/import')).toHaveLength(0)
+    if (mode === 'superseded') readyAdoption('external-version')
+    currentReply = undefined
+    click('重试读取当前版本')
+    fireEvent.click(await screen.findByRole('button', { name: '生成场景预览' }))
+    await screen.findByText('查询详情')
+    click('导入为 API 集合')
+    await screen.findByRole('link', { name: '查看 API 集合' })
+    const expected = { candidateId: slot.candidateId, contentToken: slot.currentToken, scenarioId: 'same-scene' }
+    expect(writes('/scenario-collection/preview').map(request => request.body)).toEqual([expected])
+    expect(writes('/scenario-collection/import')).toHaveLength(1)
+    expect(writes('/scenario-collection/import')[0].body).toMatchObject(expected)
+    close()
+  },
+)
+
+it('invalidates an open current preview on content-token change, even before React removes its import action', async () => {
+  slot.capabilities!.dependencyGraphEnabled = true
+  readyAdoption('same-id')
+  const { client, close } = mount()
+  const oldPreview = await screen.findByRole('button', { name: '生成场景预览' })
+  fireEvent.click(oldPreview)
+  await screen.findByText('查询详情')
+  const oldImport = screen.getByRole('button', { name: '导入为 API 集合' })
+  await act(async () => {
+    slot = { ...slot, currentToken: 'new-content-token' }
+    client.setQueryData(['interfaceConfig', 'req', 'current'], slot)
+    fireEvent.click(oldImport)
+  })
+  expect(writes('/scenario-collection/import')).toHaveLength(0)
+  await waitFor(() => expect(oldPreview).not.toBeInTheDocument())
+  expect(screen.queryByRole('dialog', { name: '场景集合预览' })).not.toBeInTheDocument()
+  click('生成场景预览')
+  await screen.findByText('查询详情')
+  expect(writes('/scenario-collection/preview')[1].body).toMatchObject({ candidateId: 'same-id', contentToken: 'new-content-token' })
+  close()
+})
 
 it.each(['same-edge', 'missing-edge', 'same-id-new-token', 'same-id-missing-edge'])('preserves an open field form across a %s current refresh and writes only the reviewed version', async mode => {
   slot.capabilities!.dependencyGraphEnabled = true

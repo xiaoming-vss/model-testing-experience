@@ -30,7 +30,7 @@ export function RunningCandidateTile() {
 }
 
 export function AdoptedCard({ current, summary, selectedIsCurrent, disabled, onSelect }: {
-  current?: CurrentStage
+  current?: Pick<CurrentStage, 'candidateId' | 'active' | 'invalidatedAt'>
   summary?: CandidateSummary
   selectedIsCurrent: boolean
   disabled?: boolean

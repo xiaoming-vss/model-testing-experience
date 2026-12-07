@@ -20,6 +20,7 @@ type Props = {
   validation?: DependencyValidation | null
   unsavedValidation?: DependencyValidation
   adopted?: Omit<ScenarioCollectionSource, 'scenarioId'>
+  currentSource: boolean
   canImport: boolean
   editable: boolean
   dirty: boolean
@@ -119,7 +120,7 @@ function useGraphSelection(scenarioId: string | undefined, leaveFields: () => bo
 }
 
 export function ApiDependencyWorkspace({
-  requirementId, projectId, items, graph, validation, unsavedValidation, adopted, canImport, editable, dirty, stale, busy, blocked,
+  requirementId, projectId, items, graph, validation, unsavedValidation, adopted, currentSource, canImport, editable, dirty, stale, busy, blocked,
   fieldDirty, editor, leaveFields, onDiscardFields, onChange, onSave, onDiscard,
 }: Props) {
   const [activeId, setActiveId] = useState<string>()
@@ -137,7 +138,7 @@ export function ApiDependencyWorkspace({
   const gaps = status?.gaps ?? []
   const ready = !dirty && !fieldDirty && !editor.conflict && status?.status === 'ready'
   const canEdit = editable && !busy && !blocked && !stale && !editor.conflict
-  const identity = adopted && ready && scenarioId ? { ...adopted, scenarioId } : undefined
+  const identity = adopted && ready && scenarioId && { ...adopted, scenarioId }
   const byInterfaceId = useMemo(() => new Map(items.map(item => [item.interfaceId, item])), [items])
   const label = (id: string) => interfaceLabel(byInterfaceId.get(id) ?? added[id], id)
   function update(value: DependencyScenario) {
@@ -218,7 +219,7 @@ export function ApiDependencyWorkspace({
       <div className="flex flex-wrap items-center gap-2 text-xs text-(--srf-text-secondary)">
         <Tag color={ready ? 'green' : 'orange'}>{fieldDirty ? '待应用字段' : dirty ? '待保存校验' : ready ? '依赖已校验' : '有待核验的依赖'}</Tag>
         {ready && !adopted && <span>采用该版本后可生成场景预览。</span>}
-        {identity && <ApiScenarioCollection key={JSON.stringify(identity)} source={identity} requirementId={requirementId} canImport={canImport} />}
+        {identity && <ApiScenarioCollection key={JSON.stringify([currentSource, identity])} {...{ source: identity, currentSource, requirementId, canImport }} />}
         {canEdit && <Popconfirm title="移除当前场景及其关系？" onConfirm={removeScenario}>
           <Button size="small" type="text" danger>移除场景</Button>
         </Popconfirm>}

@@ -6,7 +6,7 @@ import { ApiError } from '@/shared/api/request'
 import { usePendingRequestId } from '@/shared/hooks/usePendingRequestId'
 import type { ScenarioCollectionSource } from '../api/apiDependency.contract'
 import { configErrorData, interfaceConfigApi } from '../api/interfaceConfig.api'
-import { configErrorLabel } from '../hooks/useInterfaceConfig'
+import { configErrorLabel, isCurrentConfigSource } from '../hooks/useInterfaceConfig'
 import { ARTIFACT_MODAL_WIDTH } from './artifactModalLayout'
 import { DependencyEvidence } from './ApiDependencyInspector'
 import { matchHeadingClass } from './apiMatchLayout'
@@ -15,18 +15,28 @@ import chainStyles from '../styles/generation-chain.module.css'
 const collectionNameLimit = 100
 const targetPointer = (target: string[]) => '/' + target.map(part => part.replaceAll('~', '~0').replaceAll('/', '~1')).join('/')
 
-export function ApiScenarioCollection({ requirementId, source, canImport }: {
+export function ApiScenarioCollection({ requirementId, source, canImport, currentSource = false }: {
   requirementId: string
   source: ScenarioCollectionSource
   canImport: boolean
+  currentSource?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const [editedName, setEditedName] = useState<string>()
   const pendingRequest = usePendingRequestId()
   const client = useQueryClient()
-  const preview = useMutation({ mutationFn: () => interfaceConfigApi.previewScenario(requirementId, source) })
+  function assertCurrentSource() {
+    if (currentSource && !isCurrentConfigSource(client, requirementId, source)) throw new Error('当前采用版本已变化，请重新打开场景预览。')
+  }
+  const preview = useMutation({ mutationFn: async () => {
+    assertCurrentSource()
+    return interfaceConfigApi.previewScenario(requirementId, source)
+  } })
   const imported = useMutation({
-    mutationFn: (body: { name: string; requestId: string }) => interfaceConfigApi.importScenario(requirementId, { ...source, ...body }),
+    mutationFn: async (body: { name: string; requestId: string }) => {
+      assertCurrentSource()
+      return interfaceConfigApi.importScenario(requirementId, { ...source, ...body })
+    },
     onSuccess: () => {
       pendingRequest.clear()
       return client.invalidateQueries({ queryKey: ['apiCollections'] })

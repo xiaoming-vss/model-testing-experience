@@ -102,7 +102,8 @@ function send<T>(url: string, body: object, method = 'POST') {
 }
 
 export const interfaceConfigApi = {
-  current: (requirementId: string) => request<InterfaceConfigCurrent>(`${path(requirementId)}/current`),
+  current: (requirementId: string, signal?: AbortSignal) =>
+    request<InterfaceConfigCurrent>(`${path(requirementId)}/current`, { signal, cache: 'no-store' }),
   continuation: async (requirementId: string, identity?: ConfigContinuationIdentity, signal?: AbortSignal) => {
     const query = identity ? `?${new URLSearchParams(identity)}` : ''
     const result = checked<{ continuation: ConfigContinuation | null }>(
