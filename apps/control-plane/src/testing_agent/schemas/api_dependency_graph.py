@@ -17,7 +17,8 @@ from testing_agent.schemas.generation_candidates import CandidateContract, Ident
 
 Scalar = StrictStr | StrictBool | StrictInt | StrictFloat
 InputName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")]
-Pointer = Annotated[str, StringConstraints(min_length=1, max_length=512)]
+MAX_POINTER_LENGTH = 512
+Pointer = Annotated[str, StringConstraints(min_length=1, max_length=MAX_POINTER_LENGTH)]
 
 
 class GraphProvenance(CandidateContract):

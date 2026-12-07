@@ -1800,6 +1800,10 @@ def api_match_ready(workflow, monkeypatch, request):
     body, receipt = launch(workflow, "requirement_analysis", "extracting_text")
     artifact = material_artifact()
     artifact["materialBlocks"][0]["content"]["text"] = "通过 POST /orders 创建订单"
+    if getattr(request, "param", None) == "state_relation":
+        artifact["materialBlocks"][0]["content"]["text"] = (
+            "查询采集数据的状态和 ID，仅在 READY 状态时使用 ID 启动切片"
+        )
     if getattr(request, "param", None) == "scoped_gaps":
         other = deepcopy(artifact["materialBlocks"][0])
         other["id"] = "B2"
@@ -3842,6 +3846,11 @@ def dfmr_candidate(config_ready):
                     method=method,
                     path=path,
                     path_key=path_key(path),
+                    path_params_json=[
+                        {"name": key, "type": "integer", "required": True}
+                        for key in ("id", "dataId")
+                        if "{" + key + "}" in path
+                    ],
                     body_type=kind,
                     body_schema_json=body,
                     response_schema_json=schema,
@@ -4055,6 +4064,95 @@ def test_dependency_graph_adopt_import_freezes_dfmr_shapes_and_worker_capability
             "slice",
         }
         (tmp_path / f"{scenario}.json").write_text(json.dumps(snapshot))
+
+
+@pytest.mark.parametrize("api_match_ready", ["state_relation"], indirect=True)
+@pytest.mark.parametrize("long_data_first", [False, True], ids=["state-first", "long-data-first"])
+def test_unified_match_projects_state_independently_from_data(dfmr_candidate, long_data_first):
+    ready, _ = dfmr_candidate
+    ready.match_url = ready.config_path
+
+    def state_and_data(output):
+        output["evidence"][0]["quote"] = "仅在 READY 状态时使用 ID 启动切片"
+        scenario = output["scenarios"][0]
+        scenario["actions"] = [
+            {
+                "actionId": "check",
+                "order": 1,
+                "verb": "查询",
+                "object": "采集数据",
+                "required": True,
+                "sourceBlockIds": ["B1"],
+                "stateTransition": {"to": "READY", "evidenceIds": ["ev"]},
+            },
+            {
+                "actionId": "slice",
+                "order": 2,
+                "verb": "启动",
+                "object": "切片",
+                "required": True,
+                "sourceBlockIds": ["B1"],
+            },
+        ]
+        scenario["dependencies"] = [
+            {
+                "fromActionId": "check",
+                "toActionId": "slice",
+                "kind": kind,
+                "binding": binding,
+                "sourceBlockIds": ["B1"],
+            }
+            for kind, binding in (
+                ("state", {"fromPointer": "/metadata/status"}),
+                ("data", {"fromPointer": "/metadata/id", "toPointer": "/path/dataId"}),
+            )
+        ]
+        if long_data_first:
+            scenario["dependencies"].reverse()
+            scenario["dependencies"][0]["binding"]["fromPointer"] = "/metadata/" + "x" * 513
+        output["actionMatches"] = [
+            {
+                "actionId": step,
+                "assessments": [
+                    {
+                        "candidateRef": {"interfaceId": step, "recordVersion": 1},
+                        "fit": "semantic",
+                        "evidenceIds": ["ev"],
+                        "differences": [
+                            {"dimension": "business_identity", "judgment": "supports", "note": note}
+                        ],
+                    }
+                ],
+            }
+            for step, note in (("check", "查询采集数据"), ("slice", "启动切片"))
+        ]
+
+    attempt, _ = simulated_match(
+        ready, unified=True, start_path="/candidate-run", edit=state_and_data
+    )
+    assert attempt["status"] == "succeeded"
+    view = read(ready, ready.config_path + "/candidates/" + attempt["candidateId"])[
+        "interfaceConfig"
+    ]
+    dependencies = view["graph"]["scenarios"][0]["dependencies"]
+    state, data = reversed(dependencies) if long_data_first else dependencies
+    assert state["kind"] == "state"
+    assert state["condition"] == {"pointer": "/metadata/status", "equals": "READY"}
+    assert data["kind"] == "data"
+    if long_data_first:
+        assert data["binding"] is None
+        assert any(
+            gap["code"] == "missing_binding" for gap in view["validation"]["scenarios"][0]["gaps"]
+        )
+    else:
+        assert data["binding"] == {
+            "fromPointer": "/metadata/id",
+            "toPointer": "/path/dataId",
+        }
+        assert [
+            (gap["code"], gap["stepId"], gap["field"])
+            for gap in view["validation"]["scenarios"][0]["gaps"]
+        ] == [("missing_input", "check", "/path/dataId")]
 
 
 def test_unified_empty_manual_replay_and_access(config_ready):

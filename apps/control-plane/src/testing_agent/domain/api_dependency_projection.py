@@ -14,6 +14,7 @@ from testing_agent.domain.api_interface_config import (
 )
 from testing_agent.domain.api_interface_match import digest
 from testing_agent.schemas.api_dependency_graph import (
+    MAX_POINTER_LENGTH,
     DependencyGraph,
     GraphBinding,
     GraphCondition,
@@ -137,22 +138,24 @@ def project_match_graph(
             if relation["kind"] == "data" and source and target:
                 origin = proposed.get("fromPointer", "")
                 destination = proposed.get("toPointer", "")
-                parts = target_parts(destination)
-                kind = request_fields(target, {parts}).get(parts, ("", False))[0]
-                key = (end, parts)
-                if compatible_type(response_type(source, origin), kind) and key not in used_targets:
-                    binding = GraphBinding(from_pointer=origin, to_pointer=destination)
-                    used_targets.add(key)
-            if relation["kind"] == "state" and source:
+                if len(origin) <= MAX_POINTER_LENGTH and len(destination) <= MAX_POINTER_LENGTH:
+                    parts = target_parts(destination)
+                    kind = request_fields(target, {parts}).get(parts, ("", False))[0]
+                    key = (end, parts)
+                    if (
+                        compatible_type(response_type(source, origin), kind)
+                        and key not in used_targets
+                    ):
+                        binding = GraphBinding(from_pointer=origin, to_pointer=destination)
+                        used_targets.add(key)
+            elif relation["kind"] == "state" and source:
                 action = next(action for action in actions if action["actionId"] == start)
                 transition = action.get("stateTransition") or {}
                 value = transition.get("to")
                 pointer = proposed.get("fromPointer", "")
                 if (
-                    len(origin) <= 512
-                    and len(destination) <= 512
-                    and value
-                    and len(pointer) <= 512
+                    value
+                    and len(pointer) <= MAX_POINTER_LENGTH
                     and response_type(source, pointer) == "string"
                     and any(
                         item["evidenceId"] in transition.get("evidenceIds", [])
