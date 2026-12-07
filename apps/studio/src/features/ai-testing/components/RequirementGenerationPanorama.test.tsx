@@ -630,25 +630,64 @@ it.each([404, 500])('API 分组读取收到 %s 时回落旧入口或在重查后
   }
 })
 
+const enabledConfig = {
+  stage: 'interface_config', currentToken: 'enabled', candidateId: null, active: false, format: null, content: null,
+  invalidatedAt: null, invalidatedReason: null, capabilities: { unifiedEnabled: true, matchEnabled: false },
+}
 
+it.each([200, 404, 500])('重开 API 分组时等待新响应 %s，再决定入口', async status => {
+  const apiChain = emptyChain('api', 'API 测试')
+  vi.mocked(generationChainApi.overview).mockResolvedValue({ chains: [apiChain] })
+  vi.mocked(generationChainApi.chain).mockResolvedValue(apiChain)
+  let release!: () => void
+  const response = new Promise<void>(resolve => { release = resolve })
+  const current = vi.mocked(interfaceConfigApi.current)
+    .mockResolvedValueOnce({ ...enabledConfig, capabilities: { unifiedEnabled: false, matchEnabled: false } })
+    .mockImplementationOnce(async () => {
+      await response
+      if (status !== 200) throw new ApiError('读取失败', status, status)
+      return enabledConfig
+    })
+    .mockResolvedValue(enabledConfig)
+  vi.spyOn(interfaceConfigApi, 'list').mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 })
+  vi.spyOn(interfaceConfigApi, 'attempt').mockResolvedValue({ attempt: null })
+  mount()
+  const user = userEvent.setup()
+  const group = await screen.findByRole('button', { name: '选择API 测试分组' })
+  await user.click(group)
+  expect(await screen.findByRole('button', { name: '接口匹配' })).toBeVisible()
+  await user.click(screen.getByRole('button', { name: '关闭阶段详情' }))
+  await user.click(group)
+  await waitFor(() => expect(current).toHaveBeenCalledTimes(2))
+  expect(screen.queryByRole('button', { name: '接口匹配' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('dialog', { name: '接口配置' })).not.toBeInTheDocument()
+  await act(async () => { release() })
+  if (status === 404) {
+    expect(await screen.findByRole('button', { name: '接口匹配' })).toBeVisible()
+    expect(screen.queryByRole('dialog', { name: '接口配置' })).not.toBeInTheDocument()
+  } else {
+    if (status === 500) await user.click(await screen.findByRole('button', { name: '重试读取' }))
+    expect(await screen.findByRole('dialog', { name: '接口配置' })).toBeVisible()
+    expect(await screen.findByText('尚未采用')).toBeVisible()
+  }
+})
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+it('等待 API 入口期间切换到 UI 分组，API 响应完成后保留 UI 分组', async () => {
+  vi.mocked(generationChainApi.overview).mockResolvedValue({ chains: [emptyChain('api', 'API 测试'), chain()] })
+  let release!: () => void
+  vi.mocked(interfaceConfigApi.current).mockImplementationOnce(() => new Promise(resolve => {
+    release = () => resolve(enabledConfig)
+  }))
+  mount()
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: '选择API 测试分组' }))
+  await waitFor(() => expect(release).toBeTypeOf('function'))
+  await user.click(screen.getByRole('button', { name: '选择UI 测试分组' }))
+  await act(async () => { release() })
+  const inspector = screen.getByRole('complementary', { name: '阶段详情' })
+  expect(within(inspector).getByRole('heading', { name: 'UI 测试' })).toBeVisible()
+  expect(screen.queryByRole('dialog', { name: '接口配置' })).not.toBeInTheDocument()
+})
 it('从选接口确认匹配后打开本次接口配置提取候选', async () => {
   const extract: GenerationChainStage = { stage: 'interface_extract', label: '接口配置提取', order: 0, state: 'draft', upstreamStages: [] }
   const chain = { ...emptyChain('api', 'API 测试'), configured: true, candidateMode: true, stages: [extract] }

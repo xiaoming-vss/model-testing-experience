@@ -20,8 +20,10 @@ const backendRoles = new Set(['backend', 'fullstack'])
 export function ApiConfigurationSource({ onOpenConfig, ...props }: ComponentProps<typeof ApiGenerationSourcePanel> & { onOpenConfig: () => void }) {
   const [legacy, setLegacy] = useState(false)
   const config = useInterfaceConfigCurrent(props.requirementId, !legacy)
-  const useUnifiedConfig = Boolean(config.data?.capabilities?.unifiedEnabled || config.data?.candidateId)
-  const useLegacySource = config.isSuccess || config.error instanceof ApiError && config.error.status === 404
+  // 查询可能同时有缓存的成功状态和正在进行的入口读取。
+  const status = config.isFetchedAfterMount && config.fetchStatus === 'idle' ? config.status : 'pending'
+  const useUnifiedConfig = status === 'success' && Boolean(config.data?.capabilities?.unifiedEnabled || config.data?.candidateId)
+  const useLegacySource = status === 'success' || status === 'error' && config.error instanceof ApiError && config.error.status === 404
   const openConfig = useEffectEvent(onOpenConfig)
   useLayoutEffect(() => {
     if (legacy) return
@@ -30,7 +32,7 @@ export function ApiConfigurationSource({ onOpenConfig, ...props }: ComponentProp
   }, [legacy, useUnifiedConfig, useLegacySource])
   if (legacy) return <ApiGenerationSourcePanel {...props} />
   if (useUnifiedConfig) return null
-  if (config.isError) return <Alert type="error" showIcon title="接口配置读取失败"
+  if (status === 'error') return <Alert type="error" showIcon title="接口配置读取失败"
     action={<Button onClick={() => void config.refetch()}>重试读取</Button>} />
   return <Skeleton paragraph={false} />
 }
