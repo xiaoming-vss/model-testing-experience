@@ -4743,6 +4743,237 @@ def test_unified_rematch_after_removal_preserves_scoped_state_gap(dfmr_candidate
         ] == [("/metadata/status", "READY"), ("/metadata/uploaded", True)]
 
 
+@pytest.mark.parametrize(
+    ("first_mode", "next_mode", "other_scope", "api"),
+    [
+        ("runtime_state", "external_fact", "step", "sqlite"),
+        ("external_fact", "runtime_state", "scenario", "sqlite"),
+        (None, "external_fact", "scenario", "sqlite"),
+        pytest.param(
+            "external_fact", "runtime_state", "scenario", "mysql", marks=pytest.mark.mysql
+        ),
+    ],
+    indirect=["api"],
+)
+def test_unified_rematch_preserves_strict_state_proof(
+    dfmr_candidate, first_mode, next_mode, other_scope
+):
+    ready, _ = dfmr_candidate
+    ready.match_url = ready.config_path
+    constraint = "ready-required"
+
+    def rule(mode, detail):
+        return {
+            "constraintId": constraint,
+            "text": detail,
+            "basisStatus": "explicit",
+            "sourceBlockIds": ["B1"],
+            **({"verificationMode": mode} if mode is not None else {}),
+        }
+
+    def match(mode, parent=None, *, different_owner=False):
+        def result(output):
+            matched_two_step_data(output, "slice", "/metadata/id", "/path/dataId")
+            order = output["scenarios"][0]
+            if not different_owner:
+                order["actions"][-1]["preconditions"] = [rule(mode, "采集记录须达到 READY")]
+            else:
+                fact = rule("external_fact", "本次输入已获得外部批准")
+                if other_scope == "step":
+                    order["actions"][0]["preconditions"] = [fact]
+                else:
+                    output["scenarios"].append(
+                        {
+                            "scenarioId": "audit",
+                            "title": "外部审批",
+                            "sourceBlockIds": ["B1"],
+                            "actions": [
+                                {
+                                    **order["actions"][0],
+                                    "actionId": "audit-create",
+                                    "preconditions": [fact],
+                                }
+                            ],
+                        }
+                    )
+                    output["actionMatches"].append(
+                        {**output["actionMatches"][0], "actionId": "audit-create"}
+                    )
+
+        base = None
+        if parent is not None:
+            base = {
+                "base": {
+                    "kind": "candidate",
+                    "candidateId": parent["candidateId"],
+                    **config_edit_version(parent),
+                }
+            }
+        attempt, _ = simulated_match(
+            ready,
+            interface_id="create",
+            unified=True,
+            start_path="/candidate-run",
+            edit=result,
+            start_data=base,
+        )
+        assert attempt["status"] == "succeeded"
+        return read(ready, ready.config_path + "/candidates/" + attempt["candidateId"])
+
+    def save(item, graph, expected=200):
+        return config_data(
+            config_command(
+                ready,
+                "patch",
+                "/candidates/" + item["candidateId"],
+                requestId=str(uuid4()),
+                graph=graph,
+                **config_edit_version(item),
+            ),
+            expected,
+        )
+
+    first = match(first_mode)
+    graph = first["interfaceConfig"]["graph"]
+    [original] = graph["scenarios"]
+    removed = save(first, {**graph, "scenarios": []})["candidate"]
+    rematched = match(next_mode, removed)
+    for record in [*original["steps"], *original["dependencies"]]:
+        record.update(source="manual", evidenceRefs=[])
+    restored = save(rematched, graph)["candidate"]
+    current = match(None, restored, different_owner=True)
+    graph = current["interfaceConfig"]["graph"]
+    order = graph["scenarios"][0]
+    [requirement] = [
+        gap
+        for gap in current["interfaceConfig"]["validation"]["scenarios"][0]["gaps"]
+        if gap["stepId"] == "target" and gap.get("constraintId") == constraint
+    ]
+    assert requirement["verificationMode"] == "runtime_state"
+
+    def review(step):
+        return {
+            "stepId": step["stepId"],
+            "constraintId": constraint,
+            "definitionDigest": step["definitionDigest"],
+            "note": "已人工复核",
+        }
+
+    order["businessReviews"] = [review(order["steps"][-1])]
+    rejected = save(current, graph, 400)
+    assert "invalid_business_review" in {
+        gap["code"] for gap in rejected["validation"]["scenarios"][0]["gaps"]
+    }
+    order["businessReviews"].clear()
+    external = order if other_scope == "step" else graph["scenarios"][1]
+    external["businessReviews"] = [review(external["steps"][0])]
+    reviewed = save(current, graph)["candidate"]
+    assert [
+        (row["scenarioId"], [gap["stepId"] for gap in row["gaps"]])
+        for row in reviewed["interfaceConfig"]["validation"]["scenarios"]
+    ] == [("order", ["target"])] + ([("audit", [])] if other_scope == "scenario" else [])
+
+    def adopt(item):
+        adopted = config_data(
+            config_command(ready, "post", "/adoption", **config_review_body(ready, item)), 200
+        )
+        return {"candidateId": adopted["candidateId"], "contentToken": adopted["contentToken"]}
+
+    def build(source, expected, scenario="order"):
+        payload = {**source, "scenarioId": scenario}
+        preview = config_data(
+            config_command(ready, "post", "/scenario-collection/preview", **payload), expected
+        )
+        imported = config_data(
+            config_command(
+                ready,
+                "post",
+                "/scenario-collection/import",
+                **payload,
+                requestId=str(uuid4()),
+                name=f"Proof {uuid4()}",
+            ),
+            expected,
+        )
+        if expected == 409:
+            assert preview["reason"] == imported["reason"] == "scenario_incomplete"
+        return preview
+
+    historic = adopt(reviewed)
+    build(historic, 409)
+    if other_scope == "scenario":
+        build(historic, 200, "audit")
+    order["dependencies"].append(
+        {
+            "dependencyId": "ready-proof",
+            "fromStepId": "create",
+            "toStepId": "target",
+            "kind": "state",
+            "condition": {
+                "pointer": "/metadata/status",
+                "equals": "READY",
+                "constraintId": constraint,
+            },
+        }
+    )
+    derived = config_data(
+        config_command(
+            ready,
+            "post",
+            "/candidates/" + reviewed["candidateId"] + "/derive",
+            requestId=str(uuid4()),
+            graph=graph,
+            **config_edit_version(reviewed),
+        ),
+        200,
+    )
+    repaired = read(ready, ready.config_path + "/candidates/" + derived["candidateId"])
+    preview = build(adopt(repaired), 200)
+    assert [
+        (rule["targetExpr"], rule["expectedValue"])
+        for rule in preview["items"][0]["assertRules"]
+        if rule["comparator"] == "json_eq"
+    ] == [("/metadata/status", "READY")]
+    build(historic, 409)
+
+
+@pytest.mark.parametrize(
+    "duplicate", [False, True], ids=["unknown-gap-mode", "duplicate-declaration"]
+)
+def test_unified_same_match_cannot_relax_state_proof(dfmr_candidate, duplicate):
+    ready, _ = dfmr_candidate
+    ready.match_url = ready.config_path
+
+    def result(output):
+        matched_two_step_data(
+            output, "slice", "/metadata/id", "/path/dataId", verification_mode="external_fact"
+        )
+        scenario = output["scenarios"][0]
+        rules = scenario["actions"][-1]["preconditions"]
+        if duplicate:
+            rules.insert(0, {**rules[0], "verificationMode": "runtime_state"})
+        else:
+            scenario["unresolved"] = [
+                {
+                    "scenarioId": "order",
+                    "actionId": "target",
+                    "constraintId": "ready-required",
+                    "code": "unverified_business_precondition",
+                    "detail": "前置条件待核验",
+                }
+            ]
+
+    attempt, _ = simulated_match(
+        ready, interface_id="create", unified=True, start_path="/candidate-run", edit=result
+    )
+    if duplicate:
+        assert attempt["status"] == "failed" and attempt["candidateId"] is None
+        return
+    candidate = read(ready, ready.config_path + "/candidates/" + attempt["candidateId"])
+    [gap] = candidate["interfaceConfig"]["validation"]["scenarios"][0]["gaps"]
+    assert gap["verificationMode"] == "runtime_state"
+
+
 def test_unified_previously_frozen_plan_cannot_skip_unlinked_state_gap(dfmr_candidate):
     ready, ids = dfmr_candidate
     graph = {

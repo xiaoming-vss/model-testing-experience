@@ -349,7 +349,12 @@ def compile_scenario(
         for issue in unresolved
         if issue.code == BUSINESS_PRECONDITION and issue.verification_mode == "external_fact"
     }
-    runtime_gaps = [issue for issue in unresolved if issue.code in RUNTIME_STATE_GAPS]
+    runtime_gaps = [
+        issue
+        for issue in unresolved
+        if issue.code in RUNTIME_STATE_GAPS
+        or (issue.code == BUSINESS_PRECONDITION and issue.verification_mode != "external_fact")
+    ]
     reviewed_facts: set[tuple[str, str]] = set()
     for review in scenario.business_reviews:
         scope = (review.step_id, review.constraint_id)

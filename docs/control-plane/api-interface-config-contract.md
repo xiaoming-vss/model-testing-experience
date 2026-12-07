@@ -70,6 +70,7 @@
 - `validation.scenarios[]` 包含 `scenarioId,status,executionOrder,gaps`。合法图中的实例可为 `ready` 或 `incomplete`，后者无可执行顺序。缺口提供 `code,detail,stepId,dependencyId,field`，位置字段可空。悬空、自连、成环、重复和绑定冲突以 `invalid_dependency_graph` 拒绝。有定位信息时通过错误中 `validation` 返回 `invalid`。结构合法的草稿可采用；就绪计划从采用时所校验的定义冻结。
 - 明示或待确认业务前置保留 `unverified_business_precondition`，返回 `stepId,constraintId,verificationMode`。缺省模式为 `runtime_state`。运行时前置需由目标步骤的入边用可执行 `condition:{pointer,equals,constraintId}` 核验。外部事实可提交场景的 `businessReviews:[{stepId,constraintId,definitionDigest,note}]`，范围须匹配当前步骤和冻结定义，并经过既有采用审核。人工复核无法解除运行时前置。同场景其他关系和布局编辑保留未解决的缺口。
 - 状态断言只解除本场景中目标 `stepId` 与 `constraintId` 均匹配的运行时缺口。匹配结果中只有步骤位置、只有场景范围或未关联前置条件的运行时缺口继续阻塞预览和导入，即使同一步骤已有可执行断言。临时移除场景、基于该候选重匹配并恢复相同场景标识时，已保存的前置条件仍绑定原场景与步骤。
+- 同一候选继承链内，按场景、步骤和 `constraintId` 合并同一前置条件。任一记录要求运行时证明或模式缺省时，合并后的 `verificationMode` 为 `runtime_state`。模型重分类、省略条件或在步骤暂时移除时回传均遵守这一规则。同一模型回传重复声明约束 ID 时，匹配失败且不发布候选。
 - `inputs[]` 的 `{name,stepId,toPointer}` 声明所选 API 环境变量。显式的 JSON 数组或对象输入以 JSON 文本保存，排队前校验基本类型。数据边仅提取响应标量。请求文件、原始请求体和无法核验的复合结构发出缺口。
 
 | 路由（相对基址） | 权限和请求 | 成功响应 data |

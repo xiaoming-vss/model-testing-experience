@@ -59,6 +59,12 @@ def project_match_graph(
             for edge in row["dependencies"]
             if edge["kind"] == "state" and edge.get("constraintId")
         }
+        frozen_gaps = base.unresolved.get(scenario_id, [])
+        frozen_state_scopes = {
+            (gap.step_id, gap.constraint_id)
+            for gap in frozen_gaps
+            if gap.code in STATE_GAP_CODES and gap.constraint_id is not None
+        }
         gaps: list[ScenarioGap] = []
         reported = [
             *row["unresolved"],
@@ -72,7 +78,9 @@ def project_match_graph(
         for issue in reported:
             constraint_id = issue.get("constraintId")
             step_id = issue.get("actionId") or precondition_owners.get(constraint_id)
-            if step_id not in skipped_steps:
+            if step_id not in skipped_steps or (
+                issue["code"] in STATE_GAP_CODES and (step_id, constraint_id) in frozen_state_scopes
+            ):
                 gaps.append(
                     ScenarioGap(
                         code=issue["code"],
@@ -82,11 +90,9 @@ def project_match_graph(
                     )
                 )
         # A removed scenario can still carry state obligations in the frozen matching base.
-        gaps.extend(base.unresolved.get(scenario_id, []))
+        gaps.extend(frozen_gaps)
         for action in actions:
             step_id = action["actionId"]
-            if step_id in skipped_steps:
-                continue
             gaps.extend(
                 ScenarioGap(
                     code=BUSINESS_PRECONDITION,
@@ -101,7 +107,13 @@ def project_match_graph(
                 )
                 for rule in action["preconditions"]
                 if rule["basisStatus"] in {"explicit", "needs_confirmation"}
+                and (
+                    step_id not in skipped_steps
+                    or (step_id, rule["constraintId"]) in frozen_state_scopes
+                )
             )
+            if step_id in skipped_steps:
+                continue
             candidates = matches[step_id] & valid
             if step_id in steps:
                 if candidates and steps[step_id].interface_id not in candidates:
@@ -239,17 +251,24 @@ def project_match_graph(
                 business_reviews=prior.business_reviews if prior else [],
             )
         )
-        unresolved[scenario_id] = list(
-            {
-                (
-                    gap.code,
-                    gap.step_id,
-                    gap.constraint_id,
-                    gap.detail
-                    if gap.code in STATE_GAP_CODES and gap.constraint_id is None
-                    else None,
-                ): gap
-                for gap in gaps
-            }.values()
-        )
+        scoped_gaps: dict[tuple[str, str | None, str | None, str | None], ScenarioGap] = {}
+        for gap in gaps:
+            gap_key = (
+                gap.code,
+                gap.step_id,
+                gap.constraint_id,
+                gap.detail if gap.code in STATE_GAP_CODES and gap.constraint_id is None else None,
+            )
+            if gap.code == BUSINESS_PRECONDITION:
+                previous_gap = scoped_gaps.get(gap_key)
+                if gap.verification_mode is None:
+                    gap = gap.model_copy(update={"verification_mode": "runtime_state"})
+                elif (
+                    gap.verification_mode == "external_fact"
+                    and previous_gap is not None
+                    and previous_gap.verification_mode == "runtime_state"
+                ):
+                    continue
+            scoped_gaps[gap_key] = gap
+        unresolved[scenario_id] = list(scoped_gaps.values())
     return DependencyGraph(scenarios=[*scenarios, *previous.values()]), unresolved
