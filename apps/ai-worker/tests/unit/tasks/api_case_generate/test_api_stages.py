@@ -2,12 +2,15 @@ import json
 import tempfile
 import unittest
 from copy import deepcopy
+from unittest.mock import patch
 
 import yaml
 
 from testing_agent_ai_worker.tasks.api_case_generate.chain import run_api_stage
 from testing_agent_ai_worker.tasks.api_case_generate.design_contract import (
     DESIGN_SCHEMA_VERSION,
+    DesignValidationError,
+    validate_design_object,
 )
 from tests.unit.tasks.api_case_generate.test_design_contract import (
     missing_case,
@@ -180,6 +183,150 @@ class _Factory:
 
 
 class ApiStageBatchTests(unittest.IsolatedAsyncioTestCase):
+    async def test_design_repairs_invalid_and_missing_coverage_in_one_round(self) -> None:
+        name, capped = "probe", "capped"
+        baseline = extraction([name, capped])
+        baseline[name]["json"] = {"deviceCode": "string (必传)", "note": "string (可选)"}
+        baseline[capped]["json"] = {
+            field: "integer (必传)" for field in ("dataId", "progress", "deviceCode")
+        }
+        good = design_for([name, capped])
+        cases = good["interfaces"][name]["cases"]
+        cases.append(missing_case(name, "json", "deviceCode"))
+        cases.append(
+            positive_case(
+                "minimum", "最小参数正向", patch={"json": [{"op": "remove", "path": "/note"}]}
+            )
+        )
+        good["interfaces"][capped]["uncovered"] = [
+            {
+                "kind": "required",
+                "section": "json",
+                "field": f"/{field}",
+                "constraint": "required",
+                "reason": "soft_cap",
+            }
+            for field in ("dataId", "progress", "deviceCode")
+        ]
+        bad = deepcopy(good)
+        bad_cases = bad["interfaces"][name]["cases"]
+        bad_cases[0]["intent"] = 7
+        bad_cases[1]["intent"] = 7
+        del bad_cases[2:]
+        uncovered = bad["interfaces"][capped]["uncovered"]
+        uncovered[1]["reason"] = []
+        uncovered.pop()
+
+        def respond(message: str) -> str:
+            if "【校验问题】" not in message:
+                return json.dumps(bad)
+            feedback = message.rsplit("【校验问题】\n", 1)[1]
+            for issue in (
+                "interfaces.probe.cases[0].intent",
+                "interfaces.probe.cases[1].intent",
+                "interfaces.probe: 存在可选字段",
+                "interfaces.probe: 缺少必填缺失用例：json/deviceCode",
+                "interfaces.capped.uncovered[1].reason",
+                "interfaces.capped: 超出上限的必填约束必须写入 uncovered，缺少：json/deviceCode",
+            ):
+                self.assertIn(issue, feedback)
+            self.assertNotIn("缺少必填缺失用例：query/q", feedback)
+            self.assertNotIn('"field":"/progress"', feedback)
+            self.assertNotIn("至少需要一条全参数正向用例", feedback)
+            return json.dumps(good)
+
+        factory = _Factory(respond)
+        output = await run_api_stage(
+            stage="api_design",
+            input_text=json.dumps({"apiExtraction": baseline}),
+            session_key="run-1",
+            from_config=factory,
+        )
+        self.assertEqual(len(factory.bot.calls), 2)
+        self.assertEqual(json.loads(output), validate_design_object(good, baseline))
+
+    async def test_design_repairs_shape_conflicts_and_coverage_together(self) -> None:
+        names = ["first", "repeated", "later", "missing"]
+        baseline = extraction(names)
+        baseline["first"]["headers"] = {"trace": "string (可选)"}
+        baseline["later"]["json"] = {"note": "string (可选)", "other": "string (可选)"}
+        good = design_for(names)
+        first = good["interfaces"]["first"]
+        first["cases"].append(
+            positive_case(
+                "first_min",
+                "first min",
+                patch={"headers": [{"op": "remove", "path": "/trace"}]},
+            )
+        )
+        good["interfaces"]["later"]["cases"].append(
+            positive_case(
+                "later_min", "later min", patch={"json": [{"op": "remove", "path": "/note"}]}
+            )
+        )
+        bad = deepcopy(good)
+        del bad["interfaces"]["missing"]
+        bad["interfaces"]["extra"] = None
+        bad_first = bad["interfaces"]["first"]
+        bad_first["cases"][1]["intent"] = 7
+        bad_first["cases"][2]["patch"] = {"query": [{"op": "remove", "path": "/q"}]}
+        bad_first["uncovered"] = [None]
+        first_full = bad_first["cases"][0]
+        repeated_full = bad["interfaces"]["repeated"]["cases"][0]
+        repeated_full.update(id=first_full["id"], title=f" {first_full['title'].upper()} ")
+        bad["interfaces"]["repeated"]["cases"][1]["category"] = []
+        bad["interfaces"]["later"]["cases"].pop()
+
+        def respond(message: str) -> str:
+            if "【校验问题】" not in message:
+                return json.dumps(bad)
+            feedback = message.rsplit("【校验问题】\n", 1)[1]
+            for issue in (
+                "接口集合必须与提取产物一致（缺少 ['missing']，多出 ['extra']）",
+                "interfaces.first.cases[1].intent",
+                "interfaces.first.cases[2]: 正向用例不能删除必传字段：query/q",
+                "interfaces.first.uncovered[0]",
+                "interfaces.first: 存在可选字段",
+                "interfaces.repeated: 用例 id 重复",
+                "interfaces.repeated: 用例 title 重复",
+                "interfaces.repeated.cases[1].category",
+                "interfaces.later: 存在可选字段",
+            ):
+                self.assertIn(issue, feedback)
+            self.assertNotIn("缺少必填缺失用例：query/q", feedback)
+            return json.dumps(good)
+
+        factory = _Factory(respond)
+        output = await run_api_stage(
+            stage="api_design",
+            input_text=json.dumps({"apiExtraction": baseline}),
+            session_key="run-1",
+            from_config=factory,
+        )
+        self.assertEqual(len(factory.bot.calls), 2)
+        self.assertEqual(json.loads(output), validate_design_object(good, baseline))
+        for collect in (False, True):
+            with self.assertRaises(DesignValidationError):
+                validate_design_object(bad, baseline, collect_issues=collect)
+
+    async def test_design_does_not_retry_unexpected_validator_failure(self) -> None:
+        name = "read_alpha"
+        factory = _Factory(lambda _: json.dumps(design_for([name])))
+        with (
+            patch(
+                "testing_agent_ai_worker.tasks.api_case_generate.design_contract._validate_case",
+                side_effect=RuntimeError("validator failed unexpectedly"),
+            ),
+            self.assertRaisesRegex(RuntimeError, "unexpectedly"),
+        ):
+            await run_api_stage(
+                stage="api_design",
+                input_text=json.dumps({"apiExtraction": extraction([name])}),
+                session_key="run-1",
+                from_config=factory,
+            )
+        self.assertEqual(len(factory.bot.calls), 1)
+
     async def test_design_batch_repairs_mixed_missing_case_and_generates_from_frozen_inputs(self):
         detail_base, detail_design = tasks_detail()
         auth = {"Authorization": "Bearer {{access_token}}"}
@@ -499,6 +646,97 @@ class ApiStageBatchTests(unittest.IsolatedAsyncioTestCase):
                 from_config=_Factory(respond),
             )
         self.assertEqual(calls["count"], 4)
+
+    async def test_design_repairs_minimum_and_required_gaps_in_one_round(self) -> None:
+        cleaning, upload = NAMES[-2:]
+        names = [*(f"batch_fixture_{i}" for i in range(15)), *NAMES[1:]]
+        baseline = extraction(names)
+        baseline[cleaning]["headers"] = {"Content-Type": "string (可选)"}
+        baseline[upload]["json"] = {
+            "status": "string (必传)",
+            "progress": "integer (必传)",
+            "deviceCode": "string (必传)",
+            "note": "string (可选)",
+        }
+        bad = design_for(names[-5:])
+        cases = bad["interfaces"][upload]["cases"]
+        cases.extend(missing_case(upload, "json", field) for field in ("status", "progress"))
+        cases.insert(
+            1,
+            positive_case(
+                "upload_min",
+                "上传最小参数",
+                patch={
+                    "json": [
+                        {"op": "remove", "path": "/deviceCode"},
+                        {"op": "remove", "path": "/note"},
+                    ]
+                },
+            ),
+        )
+        good = deepcopy(bad)
+        good["interfaces"][cleaning]["cases"].insert(
+            1,
+            positive_case(
+                "cleaning_min",
+                "清洗最小参数",
+                patch={"headers": [{"op": "remove", "path": "/Content-Type"}]},
+            ),
+        )
+        good_upload = good["interfaces"][upload]
+        good_upload["cases"][1]["patch"]["json"].pop(0)
+        good_upload["uncovered"] = [
+            {
+                "kind": "required",
+                "section": "json",
+                "field": "/deviceCode",
+                "constraint": "required",
+                "reason": "soft_cap",
+            }
+        ]
+        events = []
+
+        def respond(message: str) -> str:
+            payload = prompt_payload(message)
+            if payload["batch"]["index"] < 4:
+                return json.dumps(design_for(payload["batch"]["interfaceNames"]))
+            if "【校验问题】" not in message:
+                return json.dumps(bad)
+            feedback = message.rsplit("【校验问题】\n", 1)[1]
+            self.assertIn(f"interfaces.{cleaning}: 存在可选字段", feedback)
+            self.assertIn(
+                f"interfaces.{upload}.cases[1]: 正向用例不能删除必传字段：json/deviceCode", feedback
+            )
+            self.assertIn(
+                f"interfaces.{upload}: 超出上限的必填约束必须写入 uncovered，缺少：json/deviceCode",
+                feedback,
+            )
+            self.assertIn('"field":"/deviceCode"', feedback)
+            self.assertIn('"reason":"soft_cap"', feedback)
+            self.assertEqual(
+                payload["requestCoverage"][upload]["required"],
+                [
+                    {"section": "query", "field": "/q"},
+                    {"section": "json", "field": "/status"},
+                    {"section": "json", "field": "/progress"},
+                    {"section": "json", "field": "/deviceCode"},
+                ],
+            )
+            return json.dumps(good)
+
+        factory = _Factory(respond)
+        output = await run_api_stage(
+            stage="api_design",
+            input_text=json.dumps({"apiExtraction": baseline}),
+            session_key="run-1",
+            from_config=factory,
+            on_validation_progress=events.append,
+        )
+        self.assertEqual(len(factory.bot.calls), 5)
+        self.assertEqual(
+            [e["batchIndex"] for e in events if e["status"] == "validated"], [1, 2, 3, 4]
+        )
+        self.assertEqual(json.loads(output)["interfaces"][upload], good_upload)
 
     async def test_generation_batch_failure_reports_case_range(self) -> None:
         workspace = self.enterContext(tempfile.TemporaryDirectory())
