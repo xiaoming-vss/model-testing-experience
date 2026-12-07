@@ -39,6 +39,7 @@ export type ApiCaseFile = {
   contentType?: string
   size?: number
   sha256?: string
+  testDataVersion?: number
 }
 
 export type ApiCase = {

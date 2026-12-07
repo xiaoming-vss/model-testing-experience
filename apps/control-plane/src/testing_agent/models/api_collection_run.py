@@ -148,6 +148,11 @@ class ApiCollectionRunItem(Base):
         nullable=True,
         comment="关联 API 用例运行业务标识",
     )
+    files_snapshot: Mapped[list[dict[str, Any]] | None] = mapped_column(
+        JSON(none_as_null=True),
+        nullable=True,
+        comment="排队时冻结的 multipart 文件部件；空值表示未冻结",
+    )
     order_no: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, comment="执行或展示顺序"
     )

@@ -3,6 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends
 
 from testing_agent.api.deps import verify_worker_token
+from testing_agent.handlers.api_worker import download_ui_file
 from testing_agent.handlers.ui_worker import (
     claim_task,
     complete_suite_item,
@@ -39,6 +40,7 @@ router.post("/tasks/{task_id}/suite-items/{item_id}/completed", status_code=204)
 
 router.post("/tasks/{task_id}/files/uploads")(initiate_artifact)
 router.post("/tasks/{task_id}/files/{file_id}/complete")(complete_artifact)
+router.get("/tasks/{task_id}/files/{file_id}")(download_ui_file)
 
 router.post("/tasks/{task_id}/steps", status_code=204)(update_case_steps)
 router.post("/tasks/{task_id}/suite-items/{item_id}/steps", status_code=204)(

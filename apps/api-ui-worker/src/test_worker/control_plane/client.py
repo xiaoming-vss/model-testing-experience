@@ -208,10 +208,18 @@ class ControlPlaneClient:
     def download_api_case_file(
         self, task_id: str, file_id: str, max_bytes: int
     ) -> bytes:
+        return self._download_test_file("api", task_id, file_id, max_bytes)
+
+    def download_ui_file(self, task_id: str, file_id: str, max_bytes: int) -> bytes:
+        return self._download_test_file("ui", task_id, file_id, max_bytes)
+
+    def _download_test_file(
+        self, domain: str, task_id: str, file_id: str, max_bytes: int
+    ) -> bytes:
         """Stream one frozen multipart file and verify its size and SHA-256."""
         import hashlib
 
-        pathname = f"/internal/api-worker/tasks/{task_id}/files/{file_id}"
+        pathname = f"/internal/{domain}-worker/tasks/{task_id}/files/{file_id}"
         params = {"workerId": self._config.worker_id}
         attempts = 2
         for attempt in range(attempts):
@@ -464,9 +472,12 @@ class ControlPlaneClient:
             item_id: 测试集项 ID
             payload: 完成负载
         """
+        result = self._serialize(payload)
+        result.pop("itemId")
+        result.pop("currentUrl")
         body = {
             "workerId": self._config.worker_id,
-            **self._artifacts.publish(task_id, self._serialize(payload)),
+            **self._artifacts.publish(task_id, result),
         }
         self._request(
             "POST",
@@ -484,9 +495,12 @@ class ControlPlaneClient:
             task_id: 任务 ID
             payload: 完成负载
         """
+        result = self._serialize(payload)
+        result.pop("suiteId", None)
+        result.pop("currentUrl")
         body = {
             "workerId": self._config.worker_id,
-            **self._artifacts.publish(task_id, self._serialize(payload)),
+            **self._artifacts.publish(task_id, result),
         }
         self._request(
             "POST", f"/internal/ui-worker/tasks/{task_id}/completed", body, timeout=300

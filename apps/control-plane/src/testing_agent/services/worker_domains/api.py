@@ -96,6 +96,8 @@ async def api_case_worker_snapshot(
     task: WorkerTask,
     run: ApiCaseRun | Any,
     context: ApiWorkerContext,
+    *,
+    frozen_files: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     private = private_payload(run) if run else {}
     case_id = run.case_id if run else context.case_id
@@ -192,6 +194,13 @@ async def api_case_worker_snapshot(
     collection_run_id = getattr(run, "collection_run_id", "") or context.collection_run_id
     if collection_run_id:
         payload["collectionRunId"] = collection_run_id
+    else:
+        frozen_files = request_snapshot.get("files") if request_snapshot else None
+    if frozen_files is not None:
+        for key in ("request", "requestTemplate"):
+            request = payload.get(key)
+            if isinstance(request, dict):
+                payload[key] = {**request, "bodyType": "multipart", "files": frozen_files}
     return payload
 
 
@@ -281,7 +290,9 @@ async def build_snapshot(
                     "enabled": api_case.enabled if api_case else True,
                     "caseName": api_case.name if api_case else "",
                     "orderNo": item.order_no,
-                    "caseRun": await api_case_worker_snapshot(session, task, case_run, context),
+                    "caseRun": await api_case_worker_snapshot(
+                        session, task, case_run, context, frozen_files=item.files_snapshot
+                    ),
                 }
             )
         return {"taskType": task.task_type, "collectionRun": collection_run}

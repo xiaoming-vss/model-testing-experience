@@ -27,6 +27,7 @@ from testing_agent.services.perf_case_spec import case_data_sources, parse_case_
 from testing_agent.services.project_access import ProjectAction, require_project_id
 from testing_agent.services.resource_deletion import ResourceDeletion, SqlResourceDeletion
 from testing_agent.services.stored_file import StoredFileService
+from testing_agent.services.test_data import shared_version
 
 MAX_DATA_FILES = 20
 MAX_DATA_FILES_BYTES = 100 * 1024 * 1024
@@ -63,21 +64,26 @@ class PerfCaseService:
         project_id: str,
         case_id: str,
         file_ids: list[str],
-    ) -> list[Any]:
+    ) -> list[dict[str, Any]]:
         rows = []
+        shared: dict[str, int] = {}
         seen: set[str] = set()
         for file_id in file_ids:
             if file_id in seen:
                 raise ErrBadRequest()
             seen.add(file_id)
-            row = await self.files.attach(
-                user_id,
-                file_id,
-                project_id,
-                "perf_case",
-                case_id,
-                purpose="perf_case_data",
-            )
+            row = await self.files.get(file_id)
+            if row.purpose == "test_data":
+                shared[file_id] = await shared_version(self.repository.session, row, project_id)
+            else:
+                row = await self.files.attach(
+                    user_id,
+                    file_id,
+                    project_id,
+                    "perf_case",
+                    case_id,
+                    purpose="perf_case_data",
+                )
             rows.append(row)
         if len(rows) > MAX_DATA_FILES:
             raise AppError(400, "单个性能用例最多关联 20 个数据文件", 400)
@@ -92,15 +98,13 @@ class PerfCaseService:
             total += row.size
         if total > MAX_DATA_FILES_BYTES:
             raise AppError(400, "数据文件总大小超过 100MB 限制", 400)
-        return rows
-
-    def _metadata(self, rows: list[Any]) -> list[dict[str, Any]]:
         return [
             {
                 "fileId": row.file_id,
                 "filename": row.filename,
                 "size": row.size,
                 "sha256": row.sha256,
+                **({"testDataVersion": shared[row.file_id]} if row.file_id in shared else {}),
             }
             for row in rows
         ]
@@ -151,8 +155,7 @@ class PerfCaseService:
                 order_no = await self.repository.next_order_no(suite_id)
         parsed = parse_case_yaml(body.yaml)
         case_id = new_id()
-        rows = await self._attach_files_async(user_id, project_id, case_id, body.data_file_ids)
-        metadata = self._metadata(rows)
+        metadata = await self._attach_files_async(user_id, project_id, case_id, body.data_file_ids)
         self._validate_sources(parsed, metadata)
         case = PerfCase(
             case_id=case_id,
@@ -211,10 +214,9 @@ class PerfCaseService:
         if "data_file_ids" in fields:
             if body.data_file_ids is None:
                 raise ErrBadRequest()
-            rows = await self._attach_files_async(
+            metadata = await self._attach_files_async(
                 user_id, case.project_id, case.case_id, body.data_file_ids
             )
-            metadata = self._metadata(rows)
             case.data_files_json = metadata
             changed = True
         yaml_text = case.yaml

@@ -27,6 +27,7 @@ from testing_agent.services.perf_suite_run import (
     on_child_started_after_commit,
 )
 from testing_agent.services.stored_file import StoredFileService
+from testing_agent.services.test_data import is_shared_file, metadata_matches
 from testing_agent.services.worker import find_task, parse_event_time
 from testing_agent.services.worker_authorization import authorize_execution
 from testing_agent.services.worker_domains.events import (
@@ -264,15 +265,15 @@ class PerfWorkerService:
         if item is None:
             raise ErrNotFound()
         row = await self.files.get(file_id)
+        owned = is_shared_file(row, run.project_id) or (
+            (row.purpose, row.resource_type, row.resource_id)
+            == ("perf_case_data", "perf_case", run.case_id)
+        )
         if (
             row.status != "attached"
-            or row.purpose != "perf_case_data"
-            or row.resource_type != "perf_case"
-            or row.resource_id != run.case_id
+            or not owned
             or row.project_id != run.project_id
-            or row.filename != item.get("filename")
-            or row.size != item.get("size")
-            or row.sha256 != item.get("sha256")
+            or not metadata_matches(row, item)
         ):
             raise ErrNotFound()
         obj = await asyncio.to_thread(self.files.storage.get_object, row.object_key)

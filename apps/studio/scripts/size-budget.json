@@ -153,8 +153,8 @@
       "maxLinesPerFunction": 244
     },
     "src/features/performance/pages/PerformanceSuiteDetailPage.tsx": {
-      "maxLinesPerFunction": 804,
-      "maxLines": 872
+      "maxLinesPerFunction": 777,
+      "maxLines": 845
     },
     "src/features/performance/utils/perfCaseForm.ts": {
       "maxLines": 389

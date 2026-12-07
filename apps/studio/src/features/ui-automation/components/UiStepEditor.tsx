@@ -15,9 +15,7 @@ import {
 import { buildUiStepRowView } from '@/features/ui-automation/utils/stepRowView'
 import { type UiTemplateFieldKey } from '@/features/ui-automation/utils/detailView'
 import { indexUiRunStepResultsByOrder } from '@/features/ui-automation/utils/detailRunView'
-import {
-  type UiTestStepFormValue
-} from '@/features/ui-automation/utils/uiTestCaseEditor'
+import type { UiTestStepFormValue } from '@/features/ui-automation/utils/uiTestCaseEditor'
 import type { UiTestCaseRunStepResult } from '@/services/api'
 import { DownOutlined, EditOutlined, HolderOutlined } from '@ant-design/icons'
 import type { InputRef } from 'antd'
@@ -26,9 +24,11 @@ import { Empty, Form, Input, Select, Switch, Tooltip } from 'antd'
 import type { ProjectAction } from '@/domain/projects/types'
 
 import { UiStepResultBadge } from './UiStepResultBadge'
+import { UiStepTestDataItem } from './UiStepTestDataField'
 import { useLayoutEffect, useRef, type JSX, type ReactNode } from 'react'
 
 type Props = {
+  projectId: string
   watchedSteps: UiTestStepFormValue[]
   selectedStepIndex?: number
   activeTab?: 'basic' | 'extract'
@@ -49,18 +49,17 @@ type Props = {
 }
 
 // 步骤编辑器样式由宿主页面引入的 ui-suite.module.css 作用域提供。
-export function UiStepEditor({ watchedSteps, selectedStepIndex, activeTab = 'basic', onTabChange, detailActions, expandedStepIndexes, draggingStepIndex, handleStepDrop, can, handleStepDragStart, setDraggingStepIndex, toggleStepPanel, removeStep, renderTemplatePickerLabel, bindTemplateInputRef, stepResults = [] }: Props) {
+export function UiStepEditor({ projectId, watchedSteps, selectedStepIndex, activeTab = 'basic', onTabChange, detailActions, expandedStepIndexes, draggingStepIndex, handleStepDrop, can, handleStepDragStart, setDraggingStepIndex, toggleStepPanel, removeStep, renderTemplatePickerLabel, bindTemplateInputRef, stepResults = [] }: Props) {
   const stepResultByOrder = indexUiRunStepResultsByOrder(stepResults)
   const stepListRef = useRef<HTMLDivElement | null>(null)
   const previousExpandedRef = useRef(expandedStepIndexes)
   // 同一用例内允许跨步骤重名（后写覆盖），编辑器提示第一次写入的步骤号。
   const saveNameOwners = new Map<string, number>()
-  watchedSteps.forEach((step, stepIndex) => {
+  watchedSteps.forEach((step, stepIndex) =>
     step.saveTo?.forEach((rule) => {
       const name = rule.name?.trim()
       if (name && !saveNameOwners.has(name)) saveNameOwners.set(name, stepIndex)
-    })
-  })
+    }))
 
   // 展开靠后的步骤时，新露出的表单可能落在列表可视区下方。
   // 只对这次新展开的卡片做最小滚动：卡片能整张放进列表就滚到完整可见，放不下就对到列表顶部。
@@ -308,6 +307,7 @@ export function UiStepEditor({ watchedSteps, selectedStepIndex, activeTab = 'bas
                           />}
                         </Form.Item>
 
+                        {step?.keyword === 'upload_file' ? <UiStepTestDataItem index={field.name} compact={compact} projectId={projectId} disabled={!can('write')} /> : null}
                         <Form.Item
                           {...fieldProps}
                           noStyle={compact}

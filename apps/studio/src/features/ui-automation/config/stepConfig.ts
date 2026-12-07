@@ -4,6 +4,7 @@ export const uiTestKeywordOptions = [
   { label: 'click · 点击元素', value: 'click' },
   { label: 'dblclick · 双击元素', value: 'dblclick' },
   { label: 'input · 输入内容', value: 'input' },
+  { label: 'upload_file · 上传文件', value: 'upload_file' },
   { label: 'clear · 清空输入框', value: 'clear' },
   { label: 'press · 按键', value: 'press' },
   { label: 'wait_text · 等待文本出现', value: 'wait_text' },
@@ -75,6 +76,7 @@ const uiStepLocatorRequiredKeywords = new Set([
   'click',
   'dblclick',
   'input',
+  'upload_file',
   'clear',
   'press',
   'wait_text',
@@ -106,6 +108,9 @@ const uiStepFieldMetaMap: Record<string, UiStepFieldMeta> = {
   },
   clear: {
     locatorHint: 'clear 仅适用于可填写文本的 input、textarea 或 contenteditable 元素。',
+  },
+  upload_file: {
+    locatorHint: '定位到文件输入框，例如 input[type="file"]。',
   },
   press: {
     locatorHint: 'press 在定位到的元素上按键，必须先定位接收按键的元素。',

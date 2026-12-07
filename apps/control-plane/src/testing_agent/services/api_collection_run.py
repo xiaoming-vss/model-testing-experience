@@ -168,6 +168,9 @@ class ApiCollectionRunService:
                     order_no=case.order_no,
                     status=RunStatus.PENDING.value,
                     continue_on_failure=case.continue_on_failure,
+                    files_snapshot=list(case.files_json or [])
+                    if case.body_type == "multipart"
+                    else None,
                 )
             )
         await self.repository.commit()

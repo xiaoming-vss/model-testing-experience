@@ -6,13 +6,17 @@ from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
 
-class PerfDataFile(BaseModel):
+class PerfWorkerDataFile(BaseModel):
     file_id: str
     filename: str
     size: int
     sha256: str
 
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+
+class PerfDataFile(PerfWorkerDataFile):
+    test_data_version: int | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class PerfCaseCreate(BaseModel):

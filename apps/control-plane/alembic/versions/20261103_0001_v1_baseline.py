@@ -989,14 +989,17 @@ def upgrade() -> None:
             nullable=False,
             comment=(
                 "文件业务用途：requirement/attachment/project_skill/ui_artifact/"
-                "perf_case_data/api_case_file"
+                "perf_case_data/api_case_file/test_data"
             ),
         ),
         sa.Column(
             "resource_type",
             sa.String(length=32),
             nullable=False,
-            comment="已关联的业务资源类型：requirement/bug/ai_generate_run/perf_case/project_skill/ui_worker_task/api_case；空字符串表示未关联",
+            comment=(
+                "已关联的业务资源类型：requirement/bug/ai_generate_run/perf_case/project"
+                "_skill/ui_worker_task/api_case/test_data；空字符串表示未关联"
+            ),
         ),
         sa.Column(
             "resource_id", sa.String(length=64), nullable=False, comment="已关联的业务资源标识"
@@ -1026,6 +1029,27 @@ def upgrade() -> None:
     )
     op.create_index(
         op.f("ix_stored_files_project_id"), "stored_files", ["project_id"], unique=False
+    )
+    op.create_table(
+        "test_data_versions",
+        sa.Column("id", sa.Integer(), autoincrement=True, nullable=False, comment="数据库内部主键"),
+        sa.Column("asset_id", sa.String(length=64), nullable=False, comment="测试数据资产业务标识"),
+        sa.Column("number", sa.Integer(), nullable=False, comment="同资产内从一开始递增的版本号"),
+        sa.Column(
+            "file_id",
+            sa.String(length=64),
+            nullable=False,
+            comment="已核验的统一文件业务标识及不可变版本标识",
+        ),
+        sa.ForeignKeyConstraint(
+            ["file_id"],
+            ["stored_files.file_id"],
+            name=op.f("fk_test_data_versions_file_id_stored_files"),
+        ),
+        sa.PrimaryKeyConstraint("id", name=op.f("pk_test_data_versions")),
+        sa.UniqueConstraint("file_id", name=op.f("uq_test_data_versions_file_id")),
+        sa.UniqueConstraint("asset_id", "number", name=op.f("uq_test_data_versions_asset_id")),
+        comment="项目测试数据资产与已发布的不可变文件版本",
     )
     op.create_table(
         "users",
@@ -4945,6 +4969,12 @@ def upgrade() -> None:
         sa.Column(
             "case_run_id", sa.String(length=64), nullable=True, comment="关联 API 用例运行业务标识"
         ),
+        sa.Column(
+            "files_snapshot",
+            mysql.JSON(none_as_null=True),
+            nullable=True,
+            comment="排队时冻结的 multipart 文件部件；空值表示未冻结",
+        ),
         sa.Column("order_no", sa.Integer(), nullable=False, comment="执行或展示顺序"),
         sa.Column(
             "status",
@@ -5787,6 +5817,7 @@ def downgrade() -> None:
     op.drop_table("ai_generate_tasks")
     op.drop_table("worker_tasks")
     op.drop_table("users")
+    op.drop_table("test_data_versions")
     op.drop_table("stored_files")
     op.drop_table("sprint_daily_metrics")
     op.drop_table("resource_bindings")

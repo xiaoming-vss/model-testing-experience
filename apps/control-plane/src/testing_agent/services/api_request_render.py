@@ -103,6 +103,7 @@ def case_files(api_case: Any) -> list[dict[str, Any]]:
             "contentType": str(item.get("contentType") or item.get("content_type") or ""),
             "size": int(item.get("size") or 0),
             "sha256": str(item.get("sha256") or ""),
+            **({"testDataVersion": item["testDataVersion"]} if item.get("testDataVersion") else {}),
         }
         for item in files
         if isinstance(item, dict)

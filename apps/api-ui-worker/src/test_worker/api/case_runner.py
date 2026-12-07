@@ -297,6 +297,11 @@ def normalize_files(raw: Any) -> list[dict[str, Any]]:
             ),
             "size": int(item.get("size") or 0),
             "sha256": str(item.get("sha256") or ""),
+            **(
+                {"testDataVersion": item["testDataVersion"]}
+                if item.get("testDataVersion")
+                else {}
+            ),
         }
         for item in raw
         if isinstance(item, dict)

@@ -6,12 +6,14 @@ from typing import Annotated
 from fastapi import Depends, Query, Response
 from fastapi.responses import StreamingResponse
 
-from testing_agent.api.deps import get_worker_task_service
+from testing_agent.api.deps import get_file_service, get_worker_task_service
 from testing_agent.api.deps_testing import get_api_worker_file_service
 from testing_agent.core.errors import success_payload
 from testing_agent.core.object_storage import download_disposition
 from testing_agent.schemas.workers import WorkerClaimRequest, WorkerTaskEventRequest
 from testing_agent.services.api_worker_files import ApiWorkerFileService
+from testing_agent.services.stored_file import StoredFileService
+from testing_agent.services.ui_worker_files import download_ui_upload
 from testing_agent.services.worker_task import WorkerTaskService
 
 
@@ -99,6 +101,20 @@ async def download_file(
     service: ApiWorkerFileService = Depends(get_api_worker_file_service),
 ):
     row, body = await service.task_file(task_id, file_id, worker_id)
+    return _stream_file(row, body)
+
+
+async def download_ui_file(
+    task_id: str,
+    file_id: str,
+    worker_id: Annotated[str, Query(alias="workerId", min_length=1, max_length=120)],
+    files: StoredFileService = Depends(get_file_service),
+):
+    row, body = await download_ui_upload(files, task_id, file_id, worker_id)
+    return _stream_file(row, body)
+
+
+def _stream_file(row, body) -> StreamingResponse:
     return StreamingResponse(
         _iter_body(body),
         media_type=row.content_type,

@@ -19,6 +19,7 @@ class ApiCaseFileRef(BaseModel):
 
 
 class ApiCaseFileMetadata(ApiCaseFileRef):
+    test_data_version: int | None = Field(default=None, exclude_if=lambda value: value is None)
     filename: str = Field(default="", max_length=255)
     content_type: str = Field(default="", max_length=128)
     size: int = Field(default=0, ge=0)

@@ -3,6 +3,7 @@ export type PerfDataFile = {
   filename: string
   size: number
   sha256: string
+  testDataVersion?: number
 }
 
 export type PerfCaseSummary = {

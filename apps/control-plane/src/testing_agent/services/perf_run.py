@@ -47,6 +47,7 @@ from testing_agent.services.perf_case_spec import parse_case_yaml
 from testing_agent.services.perf_run_halt import halt_perf_run
 from testing_agent.services.project_access import require_project_id
 from testing_agent.services.stored_file import StoredFileService
+from testing_agent.services.test_data import is_shared_file, metadata_matches
 
 PERF_MAX_DURATION_SECONDS = 3600
 PERF_STOP_GRACE_SECONDS = 30
@@ -158,15 +159,15 @@ class PerfRunService:
                 row = await self.files.get(str(file_id))
             except AppError as exc:
                 raise ErrPerfDataFileMissing() from exc
+            owned = is_shared_file(row, case.project_id) or (
+                (row.purpose, row.resource_type, row.resource_id)
+                == ("perf_case_data", "perf_case", case.case_id)
+            )
             if (
                 row.status != "attached"
-                or row.purpose != "perf_case_data"
-                or row.resource_type != "perf_case"
-                or row.resource_id != case.case_id
+                or not owned
                 or row.project_id != case.project_id
-                or row.filename != item.get("filename")
-                or row.size != item.get("size")
-                or row.sha256 != item.get("sha256")
+                or not metadata_matches(row, item)
             ):
                 raise ErrPerfDataFileMissing()
             rows.append(item)

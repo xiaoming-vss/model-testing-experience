@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -23,7 +25,7 @@ from .locator import resolve_locator
 from .templates import RenderContext, referenced_names, render_field
 from .variables import StepVariableResolver
 from ..contracts.types import UiStepDefinition, UiStepRunResult
-from ..control_plane.client import ExecutionLeaseLost
+from ..control_plane.client import ControlPlaneClient, ExecutionLeaseLost
 
 
 class StepExecutionFailure(Exception):
@@ -51,6 +53,8 @@ class StepExecutionContext:
     variables: StepVariableResolver | None = None
     # 由私密变量填充的输入框，截图时作为遮罩传入。
     masked_locators: list[Any] = field(default_factory=list)
+    file_client: ControlPlaneClient | None = None
+    task_id: str = ""
 
 
 def now_iso() -> str:
@@ -308,6 +312,38 @@ class StepExecutor:
                 if secret_names.intersection(referenced_names(step.operation_value)):
                     # 私密变量填充的输入框在截图里遮罩，避免回看时泄露。
                     context.masked_locators.append(locator)
+            elif keyword == "upload_file":
+                metadata = step.test_data_file
+                if not isinstance(metadata, dict) or context.file_client is None:
+                    raise ValueError("上传步骤缺少已绑定的测试文件或文件下载通道")
+                size = metadata.get("size")
+                file_id = metadata.get("fileId")
+                if (
+                    type(size) is not int
+                    or not 0 <= size <= 50 * 1024 * 1024
+                    or not isinstance(file_id, str)
+                    or not file_id
+                ):
+                    raise ValueError("上传步骤的测试文件元数据不合法")
+                async with asyncio.timeout(timeout_ms / 1000):
+                    content = await asyncio.to_thread(
+                        context.file_client.download_ui_file,
+                        context.task_id,
+                        file_id,
+                        size,
+                    )
+                    if len(content) != size or hashlib.sha256(
+                        content
+                    ).hexdigest() != metadata.get("sha256"):
+                        raise ValueError("上传步骤的测试文件大小或摘要不匹配")
+                    await resolve_locator(context.page, resolved_step).set_input_files(
+                        {
+                            "name": metadata["filename"],
+                            "mimeType": metadata["contentType"],
+                            "buffer": content,
+                        },
+                        timeout=timeout_ms,
+                    )
             elif keyword == "clear":
                 await resolve_locator(context.page, resolved_step).fill(
                     "", timeout=timeout_ms

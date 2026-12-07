@@ -49,6 +49,7 @@ PURPOSE_FOLDERS = {
     "ui_artifact": "ui-artifacts",
     "perf_case_data": "perf-case-data",
     "api_case_file": "api-case-files",
+    "test_data": "test-data",
 }
 
 PERF_CASE_DATA_MAX_BYTES = 50 * 1024 * 1024
@@ -99,7 +100,7 @@ class StoredFileService:
         if body.purpose == "perf_case_data":
             allowed = {"csv", "json"}
             maximum = min(maximum, PERF_CASE_DATA_MAX_BYTES)
-        if body.purpose == "api_case_file":
+        if body.purpose in {"api_case_file", "test_data"}:
             allowed = None
             maximum = min(maximum, API_CASE_FILE_MAX_BYTES)
         if (allowed is not None and ext not in allowed) or body.size > maximum:
@@ -243,6 +244,8 @@ class StoredFileService:
 
     async def ticket(self, row: StoredFile):
         if row.status not in {"ready", "attached", "archived"}:
+            raise ErrNotFound()
+        if row.purpose == "test_data" and row.status != "attached":
             raise ErrNotFound()
         if row.status == "ready" and row.expires_at <= naive_utcnow():
             raise ErrNotFound()

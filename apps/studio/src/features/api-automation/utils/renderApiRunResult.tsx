@@ -67,6 +67,7 @@ export function renderRunResultContent(params: {
               filename: file.filename,
               contentType: file.contentType,
               size: file.size,
+              testDataVersion: file.testDataVersion,
             })),
           },
           null,

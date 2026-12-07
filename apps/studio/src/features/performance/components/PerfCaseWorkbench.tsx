@@ -6,6 +6,8 @@ import {
 } from '@ant-design/icons'
 import { Button, Input, Popconfirm, Select, Tag, Tooltip, Upload } from 'antd'
 import type { UploadProps } from 'antd'
+import { TestDataPickerButton } from '@/shared/components/files/TestDataPicker'
+import type { TestDataVersion } from '@/shared/api/testData'
 import type { PerfDataFile } from '../types'
 import { formatPerfFileSize } from '../utils/perf'
 import {
@@ -113,6 +115,7 @@ function DataEntryRow({
 }
 
 export function PerfCaseDataSection({
+  projectId,
   value,
   dataFiles,
   disabled,
@@ -122,7 +125,9 @@ export function PerfCaseDataSection({
   onChange,
   onDownload,
   onRemoveFile,
+  onSelectVersion,
 }: {
+  projectId: string
   value: PerfCaseFormValues
   dataFiles: PerfDataFile[]
   disabled?: boolean
@@ -132,6 +137,7 @@ export function PerfCaseDataSection({
   onChange: (next: PerfCaseFormValues) => void
   onDownload: (file: PerfDataFile) => void
   onRemoveFile: (file: PerfDataFile) => void
+  onSelectVersion: (file: TestDataVersion) => void
 }) {
   const referencedFiles = new Set(value.data.map(entry => entry.source).filter(Boolean))
 
@@ -152,7 +158,12 @@ export function PerfCaseDataSection({
   return <section className="px-4 py-4">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <span className="inline-flex items-center gap-2 text-xs font-semibold text-app-surface-text"><DatabaseOutlined />数据文件</span>
-      <Upload {...uploadProps}><Button size="small" icon={<UploadOutlined />} loading={uploading} disabled={disabled}>上传文件</Button></Upload>
+      <div className="flex flex-wrap gap-2">
+        <TestDataPickerButton projectId={projectId} disabled={disabled || uploading}
+          accepts={file => /^[A-Za-z0-9][A-Za-z0-9._-]*\.(csv|json)$/.test(file.filename)}
+          onSelect={onSelectVersion} />
+        <Upload {...uploadProps}><Button size="small" icon={<UploadOutlined />} loading={uploading} disabled={disabled}>上传文件</Button></Upload>
+      </div>
     </div>
     <div className="mt-3 grid gap-4">
       <div className="grid gap-2">
@@ -182,6 +193,7 @@ export function PerfCaseDataSection({
             const referenced = referencedFiles.has(file.filename)
             return <div key={file.fileId} className="flex flex-wrap items-center gap-2 rounded-lg border border-app-surface-border px-2.5 py-2">
               <Tag color={file.filename.endsWith('.json') ? 'gold' : 'green'}>{file.filename.endsWith('.json') ? 'JSON' : 'CSV'}</Tag>
+              {file.testDataVersion ? <Tag>v{file.testDataVersion}</Tag> : null}
               <div className="min-w-0 flex-1">
                 <div className="truncate text-xs text-app-surface-text" title={file.filename}>{file.filename}</div>
                 <div className="text-[11px] text-app-surface-text-muted">{formatPerfFileSize(file.size)}</div>

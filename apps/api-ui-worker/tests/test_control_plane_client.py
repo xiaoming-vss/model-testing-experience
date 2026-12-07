@@ -13,7 +13,10 @@ from test_worker.contracts.parsing import (
     parse_ui_task,
 )
 from test_worker.contracts.types import (
+    UiCaseRunResult,
     UiCaseSnapshot,
+    UiSuiteItemRunResult,
+    UiSuiteRunResult,
     UiSuiteItemStartedPayload,
     UiTaskHeartbeatPayload,
     UiTaskStartedPayload,
@@ -432,6 +435,40 @@ def test_ui_lifecycle_payloads_use_camel_case_keys_like_every_other_payload() ->
             "startedAt": "t2",
         },
     ]
+
+
+def test_ui_completion_uses_the_control_plane_fields(monkeypatch, tmp_path) -> None:
+    client = ControlPlaneClient(replace(_config(), artifacts_root_dir=str(tmp_path)))
+    sent = {}
+    monkeypatch.setattr(
+        client,
+        "_request",
+        lambda method, path, body, **kwargs: sent.update({path: body}),
+    )
+    outcome = {
+        "run_id": "run-1",
+        "status": "success",
+        "success": True,
+        "started_at": "t0",
+        "finished_at": "t1",
+        "duration_ms": 10,
+        "current_url": "http://isolated.example.test/upload",
+    }
+    client.report_task_completed(
+        "task-1", UiCaseRunResult(task_id="task-1", case_id="case-1", **outcome)
+    )
+    client.report_task_completed(
+        "task-2", UiSuiteRunResult(task_id="task-2", suite_id="suite-1", **outcome)
+    )
+    client.report_suite_item_completed(
+        "task-2",
+        "item-1",
+        UiSuiteItemRunResult(item_id="item-1", case_id="case-1", **outcome),
+    )
+    assert len(sent) == 3
+    for payload in sent.values():
+        assert payload["status"] == "success"
+        assert {"currentUrl", "suiteId", "itemId"}.isdisjoint(payload)
 
 
 def test_transport_failure_is_a_control_plane_error_without_the_exception_text() -> (
