@@ -11,6 +11,7 @@ from testing_agent_ai_worker.agent.base import AgentResult
 from testing_agent_ai_worker.core.errors import UserFacingError
 from testing_agent_ai_worker.tasks.api_case_generate.design_contract import (
     DESIGN_SCHEMA_VERSION,
+    request_coverage,
     validate_design_json,
     validate_design_object,
 )
@@ -111,11 +112,15 @@ async def generate_design_batches(
             payload["apiMatchRequestRequirements"] = {
                 name: request_requirements(item) for name, item in batch_definitions.items()
             }
+        else:
+            payload["requestCoverage"] = {
+                name: request_coverage(baseline) for name, baseline in subset.items()
+            }
 
         def validate(raw: str) -> tuple:
             if context is not None:
                 return parse_matched_design(raw, subset, context, batch_definitions)
-            return validate_design_json(raw, subset), None
+            return validate_design_json(raw, subset, collect_issues=True), None
 
         def progress(event: dict[str, Any], metadata: dict[str, Any] = metadata) -> None:
             report({**event, **metadata})

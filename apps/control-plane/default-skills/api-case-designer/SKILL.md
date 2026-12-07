@@ -14,6 +14,7 @@ description: 基于已审核的接口配置提取 JSON 设计 API 接口用例�
 - `apiExtraction`：本批接口的提取子集，键为 snake_case 接口名。
 - `requirement`：需求 ID、名称和生成要求。
 - `batch`：本批序号、总批数和接口名列表；只设计 `batch.interfaceNames` 中的接口。
+- 普通接口输入可能附带 `requestCoverage`。按接口查看其中的 `required` 和 `optional`，每项给出 `section`、相对该分区的 JSON Pointer `field`。正向保留全部 `required`，最小参数用例只移除 `optional`。逐项核对 `required` 是否有缺失用例或按上限写入 `uncovered`。
 - 继续优化时额外包含 `currentDesign`（本批当前设计）和 `revisionInstruction`。
 
 ## 执行
@@ -38,6 +39,7 @@ description: 基于已审核的接口配置提取 JSON 设计 API 接口用例�
 
 - 可删除必填字段不超过 3 项时，按报错字段补齐缺失用例。超过 3 项时，保留有效的缺失用例，按[覆盖规则](references/coverage-rules.md#反向)将用例总数控制在 1–3 条，将其余字段写入 `uncovered`。为已有 `uncovered` 记录的字段补用例时，移除该记录。
 - 缺失用例含多余操作时只保留目标字段的 `remove`。路径参数始终保留，按[参数变异规则](references/coverage-rules.md#参数变异)使用有依据的非法值。
+- 同一次反馈可能列出多个接口以及同一接口的多个问题，逐项修复。若反馈给出待补的 `uncovered` 对象，保留原有有效条目，追加这些对象；正向补丁删除了必填字段时，移除该字段的 `remove` 操作以保留请求参数。
 
 保留未受影响的用例，返回本批完整设计 JSON。`interfaces` 的接口集合须与本批一致。
 

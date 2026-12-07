@@ -84,6 +84,13 @@ def _fail(path: str, message: str) -> None:
     raise DesignValidationError(f"{path}: {message}")
 
 
+def _coverage_error(path: str, message: str, issues: list[str] | None) -> None:
+    if issues is None:
+        _fail(path, message)
+    else:
+        issues.append(f"{path}: {message}")
+
+
 def _object(value: Any, path: str) -> dict[str, Any]:
     if not isinstance(value, dict):
         _fail(path, "必须是对象")
@@ -370,6 +377,19 @@ def _collect_optional(
     return rows
 
 
+def request_coverage(interface: dict[str, Any]) -> dict[str, list[dict[str, str]]]:
+    """给普通来源的设计提示提供与校验器一致的可删除字段引用。"""
+    return {
+        "required": [
+            {"section": section, "field": field}
+            for section, field, _ in _collect_required(interface)
+        ],
+        "optional": [
+            {"section": section, "field": field} for section, field in _collect_optional(interface)
+        ],
+    }
+
+
 def _case_path(interface_name: str, index: int) -> str:
     return f"interfaces.{interface_name}.cases[{index}]"
 
@@ -598,6 +618,7 @@ def _validate_case(
     interface: dict[str, Any],
     schemas: dict | None,
     required_refs: set[tuple[str, str]] | None,
+    issues: list[str] | None,
 ) -> dict[str, Any]:
     case = _object(raw, path)
     allowed = {"id", "title", "category", "priority", "intent", "basis", "patch", "expected"}
@@ -630,6 +651,7 @@ def _validate_case(
     if basis["kind"] == "positive":
         if category != "positive":
             _fail(path, "positive 依据只能用于正向用例")
+        removed_required = []
         for section, ops in patch.items():
             if any(op["op"] != "remove" for op in ops):
                 _fail(path, "正向用例只允许删除可选字段")
@@ -637,7 +659,12 @@ def _validate_case(
                 for op in ops:
                     _, target = _resolve_field(interface, section, op["path"], path)
                     if _required(target):
-                        _fail(path, "正向用例不能删除必传字段")
+                        if issues is None:
+                            _fail(path, "正向用例不能删除必传字段")
+                        removed_required.append(f"{section}{op['path']}")
+        if removed_required:
+            fields = ", ".join(removed_required)
+            _coverage_error(path, f"正向用例不能删除必传字段：{fields}", issues)
     elif basis["kind"] == "required":
         if category != "negative" or status_class != "4xx":
             _fail(path, "必填缺失必须是反向 4xx 用例")
@@ -804,6 +831,7 @@ def _validate_interface(
     schemas: dict | None,
     *,
     frozen_ordinary: bool,
+    issues: list[str] | None,
 ) -> dict[str, Any]:
     path = f"interfaces.{name}"
     item = _object(raw, path)
@@ -822,7 +850,7 @@ def _validate_interface(
     frozen_required = {ref for ref, required in frozen_fields.items() if required}
     required_refs = frozen_required if schemas is not None else None
     normalized_cases = [
-        _validate_case(case, _case_path(name, index), baseline, schemas, required_refs)
+        _validate_case(case, _case_path(name, index), baseline, schemas, required_refs, issues)
         for index, case in enumerate(cases)
     ]
     uncovered_raw = item.get("uncovered", [])
@@ -846,7 +874,7 @@ def _validate_interface(
             case["patch"] and _matched_minimum(case, baseline, schemas, path) for case in positives
         )
     if optional and not has_minimum:
-        _fail(path, "存在可选字段时需要一条仅必填最小参数正向用例")
+        _coverage_error(path, "存在可选字段时需要一条仅必填最小参数正向用例", issues)
 
     required_cases = [case for case in normalized_cases if case["basis"]["kind"] == "required"]
     if len(required_cases) > 3:
@@ -877,21 +905,41 @@ def _validate_interface(
             and old_path_refs <= uncovered_required
             and (has_minimum or not _collect_optional(baseline, ("path_params",)))
         )
-    if (
+    missing_cases = (
         missing_required
         and (len(required_refs) <= 3 or not required_cases)
         and not legacy_path_coverage
-    ):
+    )
+    if missing_cases:
         fields = ", ".join(f"{section}{field}" for section, field in sorted(missing_required))
         if schemas is None and len(required_refs) > 3:
-            _fail(path, f"从 {fields} 中选择 1 至 3 项设计必填缺失用例，其余写入 uncovered")
-        _fail(path, f"缺少必填缺失用例：{fields}")
+            _coverage_error(
+                path, f"从 {fields} 中选择 1 至 3 项设计必填缺失用例，其余写入 uncovered", issues
+            )
+        else:
+            _coverage_error(path, f"缺少必填缺失用例：{fields}", issues)
     if not missing_required and len(required_refs) > 3 and len(required_cases) != 3:
         _fail(path, "必传字段超过 3 个时必须取前 3 个字段设计缺失用例")
     unreported = missing_required - uncovered_required
-    if len(required_refs) > 3 and unreported:
-        fields = ", ".join(f"{section}{field}" for section, field in sorted(unreported))
-        _fail(path, f"超出上限的必填约束必须写入 uncovered，缺少：{fields}")
+    if not missing_cases and len(required_refs) > 3 and unreported:
+        refs = sorted(unreported)
+        fields = ", ".join(f"{section}{field}" for section, field in refs)
+        message = f"超出上限的必填约束必须写入 uncovered，缺少：{fields}"
+        if issues is not None:
+            rows = [
+                {
+                    "kind": "required",
+                    "section": section,
+                    "field": field,
+                    "constraint": "required",
+                    "reason": "soft_cap",
+                }
+                for section, field in refs
+            ]
+            message += "。保留已覆盖的缺失用例，向 uncovered 补入 " + json.dumps(
+                rows, ensure_ascii=False, separators=(",", ":")
+            )
+        _coverage_error(path, message, issues)
 
     type_cases = [case for case in normalized_cases if case["basis"]["kind"] == "type"]
     if len(type_cases) > 1:
@@ -966,8 +1014,9 @@ def validate_design_object(
     *,
     definitions: dict | None = None,
     frozen: bool = False,
+    collect_issues: bool = False,
 ) -> dict[str, Any]:
-    """校验设计并规范化。生成阶段以 frozen=True 重验已审核设计。"""
+    """校验并规范化设计。批修复可聚合问题，生成阶段以 frozen=True 重验已审核设计。"""
 
     if not isinstance(design, dict):
         _fail("design", "顶层必须是 JSON 对象")
@@ -990,6 +1039,7 @@ def validate_design_object(
     ids: dict[str, str] = {}
     titles: dict[str, str] = {}
     normalized: dict[str, Any] = {}
+    issues = [] if collect_issues else None
     for name, raw in interfaces.items():
         baseline = extraction[name]
         if not isinstance(baseline, dict):
@@ -997,13 +1047,20 @@ def validate_design_object(
         definition = definitions[name] if definitions is not None else None
         if definition is not None and definition["bodyType"] == "raw":
             baseline = {section: value for section, value in baseline.items() if section != "data"}
-        item = _validate_interface(
-            name,
-            raw,
-            baseline,
-            request_schemas(definition) if definition is not None else None,
-            frozen_ordinary=frozen and definition is None,
-        )
+        try:
+            item = _validate_interface(
+                name,
+                raw,
+                baseline,
+                request_schemas(definition) if definition is not None else None,
+                frozen_ordinary=frozen and definition is None,
+                issues=issues,
+            )
+        except DesignValidationError as exc:
+            if issues is None:
+                raise
+            issues.append(str(exc))
+            continue
         for case in item["cases"]:
             if case["id"] in ids:
                 _fail(
@@ -1019,12 +1076,16 @@ def validate_design_object(
                 )
             titles[folded] = name
         normalized[name] = item
+    if issues:
+        raise DesignValidationError("\n".join(issues))
     return {"schemaVersion": DESIGN_SCHEMA_VERSION, "interfaces": normalized}
 
 
-def validate_design_json(raw: str, extraction: dict[str, Any]) -> dict[str, Any]:
+def validate_design_json(
+    raw: str, extraction: dict[str, Any], *, collect_issues: bool = False
+) -> dict[str, Any]:
     design = parse_design_json(raw)
-    return validate_design_object(design, extraction)
+    return validate_design_object(design, extraction, collect_issues=collect_issues)
 
 
 def canonical_design(design: dict[str, Any]) -> str:

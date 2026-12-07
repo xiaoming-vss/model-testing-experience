@@ -500,6 +500,97 @@ class ApiStageBatchTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertEqual(calls["count"], 4)
 
+    async def test_design_repairs_minimum_and_required_gaps_in_one_round(self) -> None:
+        cleaning, upload = NAMES[-2:]
+        names = [*(f"batch_fixture_{i}" for i in range(15)), *NAMES[1:]]
+        baseline = extraction(names)
+        baseline[cleaning]["headers"] = {"Content-Type": "string (可选)"}
+        baseline[upload]["json"] = {
+            "status": "string (必传)",
+            "progress": "integer (必传)",
+            "deviceCode": "string (必传)",
+            "note": "string (可选)",
+        }
+        bad = design_for(names[-5:])
+        cases = bad["interfaces"][upload]["cases"]
+        cases.extend(missing_case(upload, "json", field) for field in ("status", "progress"))
+        cases.insert(
+            1,
+            positive_case(
+                "upload_min",
+                "上传最小参数",
+                patch={
+                    "json": [
+                        {"op": "remove", "path": "/deviceCode"},
+                        {"op": "remove", "path": "/note"},
+                    ]
+                },
+            ),
+        )
+        good = deepcopy(bad)
+        good["interfaces"][cleaning]["cases"].insert(
+            1,
+            positive_case(
+                "cleaning_min",
+                "清洗最小参数",
+                patch={"headers": [{"op": "remove", "path": "/Content-Type"}]},
+            ),
+        )
+        good_upload = good["interfaces"][upload]
+        good_upload["cases"][1]["patch"]["json"].pop(0)
+        good_upload["uncovered"] = [
+            {
+                "kind": "required",
+                "section": "json",
+                "field": "/deviceCode",
+                "constraint": "required",
+                "reason": "soft_cap",
+            }
+        ]
+        events = []
+
+        def respond(message: str) -> str:
+            payload = prompt_payload(message)
+            if payload["batch"]["index"] < 4:
+                return json.dumps(design_for(payload["batch"]["interfaceNames"]))
+            if "【校验问题】" not in message:
+                return json.dumps(bad)
+            feedback = message.rsplit("【校验问题】\n", 1)[1]
+            self.assertIn(f"interfaces.{cleaning}: 存在可选字段", feedback)
+            self.assertIn(
+                f"interfaces.{upload}.cases[1]: 正向用例不能删除必传字段：json/deviceCode", feedback
+            )
+            self.assertIn(
+                f"interfaces.{upload}: 超出上限的必填约束必须写入 uncovered，缺少：json/deviceCode",
+                feedback,
+            )
+            self.assertIn('"field":"/deviceCode"', feedback)
+            self.assertIn('"reason":"soft_cap"', feedback)
+            self.assertEqual(
+                payload["requestCoverage"][upload]["required"],
+                [
+                    {"section": "query", "field": "/q"},
+                    {"section": "json", "field": "/status"},
+                    {"section": "json", "field": "/progress"},
+                    {"section": "json", "field": "/deviceCode"},
+                ],
+            )
+            return json.dumps(good)
+
+        factory = _Factory(respond)
+        output = await run_api_stage(
+            stage="api_design",
+            input_text=json.dumps({"apiExtraction": baseline}),
+            session_key="run-1",
+            from_config=factory,
+            on_validation_progress=events.append,
+        )
+        self.assertEqual(len(factory.bot.calls), 5)
+        self.assertEqual(
+            [e["batchIndex"] for e in events if e["status"] == "validated"], [1, 2, 3, 4]
+        )
+        self.assertEqual(json.loads(output)["interfaces"][upload], good_upload)
+
     async def test_generation_batch_failure_reports_case_range(self) -> None:
         workspace = self.enterContext(tempfile.TemporaryDirectory())
 
