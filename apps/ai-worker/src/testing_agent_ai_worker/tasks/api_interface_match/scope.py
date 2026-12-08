@@ -116,12 +116,17 @@ def _belongs(evidence_ids: list[str], evidence: dict, blocks: set[str]) -> bool:
     return all(key in evidence and evidence[key]["sourceBlockId"] in blocks for key in evidence_ids)
 
 
+def _format_scope_issues(issues: list[str]) -> str:
+    limit = 20
+    detail = "；".join(issues[:limit])
+    if len(issues) > limit:
+        detail += f"；另有 {len(issues) - limit} 项同类错误"
+    return detail
+
+
 class GapReferenceError(ValueError):
     def __init__(self, issues: list[str]) -> None:
-        detail = "；".join(issues[:20])
-        if len(issues) > 20:
-            detail += f"；另有 {len(issues) - 20} 项同类错误"
-        super().__init__("缺口引用未知约束或证据：" + detail)
+        super().__init__("缺口引用未知约束或证据：" + _format_scope_issues(issues))
 
 
 def analyze_scope(material: dict, blocks: dict) -> tuple[dict, dict, dict]:
@@ -224,11 +229,11 @@ def analyze_scope(material: dict, blocks: dict) -> tuple[dict, dict, dict]:
         tuple(graph.static_order())
     except CycleError:
         issues.append("/scenarios 动作依赖存在环")
-    if gap_issues:
-        issues.append("缺口引用未知约束或证据")
-        issues.extend(gap_issues)
     if issues:
-        raise ValueError("；".join(issues))
+        issues.extend(gap_issues)
+        raise ValueError(_format_scope_issues(issues))
+    if gap_issues:
+        raise GapReferenceError(gap_issues)
     return evidence, scenarios, references
 
 

@@ -4,7 +4,10 @@ import json
 import unittest
 
 from testing_agent_ai_worker.models.task import Task
-from testing_agent_ai_worker.tasks.api_interface_match.executor import match_interfaces
+from testing_agent_ai_worker.tasks.api_interface_match.executor import (
+    _read_analysis,
+    match_interfaces,
+)
 
 from .test_match_integration import (
     SKILL,
@@ -49,6 +52,56 @@ def respond(material, transform=lambda value: value):
 
 
 class MatchScopeTests(unittest.TestCase):
+    def test_material_reference_diagnostics_share_one_display_limit(self):
+        blocks = {row["sourceBlockId"]: row for row in frozen_match()["materialBlocks"]}
+        material = material_output()
+        material["evidence"].append(
+            {"evidenceId": "extra", "sourceBlockId": "B1", "quote": "不存在的摘引"}
+        )
+        material["scenarios"][0]["dependencies"] = [
+            {
+                "fromActionId": "unknown",
+                "toActionId": "create",
+                "kind": "sequence",
+                "sourceBlockIds": ["B1"],
+            }
+        ]
+        gap = {"scenarioId": "order", "code": "state_unknown", "detail": "状态待核验"}
+        material["coverageGaps"] = [gap]
+        expected = [
+            "/evidence/1/quote 必须逐字摘自所指冻结材料块",
+            "/scenarios/0/dependencies/0/fromActionId 必须引用本次输出的先行动作",
+            *(
+                f"/coverageGaps/0/evidenceIds/{index} 未在本次结果的 evidence 声明"
+                for index in range(18)
+            ),
+        ]
+        for total in (20, 21, 23):
+            with self.subTest(total=total):
+                gap["evidenceIds"] = ["missing"] * (total - 2)
+                with self.assertRaises(ValueError) as raised:
+                    _read_analysis(json.dumps(material), blocks)
+                details = expected.copy()
+                if total > 20:
+                    details.append(f"另有 {total - 20} 项同类错误")
+                self.assertEqual(str(raised.exception), "；".join(details))
+
+    def test_material_rejects_a_gap_error_after_twenty_valid_links(self):
+        blocks = {row["sourceBlockId"]: row for row in frozen_match()["materialBlocks"]}
+        material = material_output()
+        material["coverageGaps"] = [
+            {
+                "scenarioId": "order",
+                "code": "state_unknown",
+                "detail": "状态待核验",
+                "evidenceIds": ["ev"] * 20 + ["missing"],
+            }
+        ]
+        with self.assertRaisesRegex(
+            ValueError, "缺口引用未知约束或证据：/coverageGaps/0/evidenceIds/20"
+        ):
+            _read_analysis(json.dumps(material), blocks)
+
     def test_material_repair_reports_edge_action_and_gap_errors_together(self):
         frozen = frozen_match()
         frozen["scenarioGraph"] = True
