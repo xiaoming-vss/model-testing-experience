@@ -56,6 +56,39 @@ def respond(material, transform=lambda value: value):
 
 
 class MatchScopeTests(unittest.TestCase):
+    def test_match_accepts_a_whole_json_fence_at_every_model_stage(self):
+        frozen = frozen_match()
+        frozen["scenarioGraph"] = True
+
+        def fenced(value):
+            return f" \n```json\n{json.dumps(value)}\n```\n "
+
+        material = material_output()
+        model = respond(fenced(material), fenced)
+        self.assertEqual(match(model, frozen), match(respond(material), frozen))
+        self.assertEqual(len(model.prompts), 3)
+
+    def test_candidate_json_fence_still_requires_strict_json(self):
+        def fenced(raw):
+            return f"```json\n{raw}\n```"
+
+        invalid_responses = {
+            "leading prose": lambda raw: "Result:\n" + fenced(raw),
+            "trailing prose": lambda raw: fenced(raw) + "\nDone.",
+            "multiple fences": lambda raw: fenced(raw) + "\n\n" + fenced(raw),
+            "duplicate field": lambda raw: fenced('{"actionMatches": [], ' + raw[1:]),
+            **{
+                constant: lambda raw, constant=constant: fenced(
+                    raw.replace('"recordVersion": 1', f'"recordVersion": {constant}', 1)
+                )
+                for constant in ("NaN", "Infinity", "-Infinity")
+            },
+        }
+        for name, render in invalid_responses.items():
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "标准 JSON"):
+                model = respond(material_output(), lambda value: render(json.dumps(value)))
+                match(model, frozen_match())
+
     def test_graph_hint_budget_keeps_the_final_semantic_target_before_fan_out(self):
         base = frozen_match()["catalog"][0]
 
@@ -752,7 +785,11 @@ class MatchScopeTests(unittest.TestCase):
 
         for kind in ("unknown", "duplicate", "version"):
             with self.subTest(kind=kind), self.assertRaisesRegex(ValueError, "冻结候选和证据"):
-                match(respond(material_output(), lambda value: edit(value, kind)), frozen_match())
+                model = respond(
+                    material_output(),
+                    lambda value: f"```json\n{json.dumps(edit(value, kind))}\n```",
+                )
+                match(model, frozen_match())
 
     def test_cross_action_candidates_retry_only_the_affected_action_then_continue(self):
         frozen = frozen_match()

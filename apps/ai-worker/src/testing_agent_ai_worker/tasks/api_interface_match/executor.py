@@ -37,6 +37,7 @@ from testing_agent_ai_worker.tasks.api_interface_match.scope import (
     parse_json,
 )
 from testing_agent_ai_worker.tasks.output_repair import generate_validated
+from testing_agent_ai_worker.tasks.runtime_json import strip_json_fence
 from testing_agent_ai_worker.worker.runner import TaskExecutor
 
 LOGGER = logging.getLogger("testing_agent_ai_worker")
@@ -315,6 +316,9 @@ async def match_interfaces(
             repair_attempt = event["repairAttempt"]
             log_call("repairing", logging.WARNING)
 
+        def validate_response(raw: str) -> dict:
+            return validate(strip_json_fence(raw))
+
         log_call("started")
         status = "failed"
         try:
@@ -324,12 +328,12 @@ async def match_interfaces(
                 generate=lambda message: agent.run(
                     message, session_key=f"{task.session_key}:match:{suffix}"
                 ),
-                validate=validate,
+                validate=validate_response,
                 report=report_repair,
                 repair_instruction=repair_instruction,
                 max_repairs=max_repairs,
             )
-            result = validate(raw)
+            result = validate_response(raw)
             status = "completed"
             return result
         finally:
