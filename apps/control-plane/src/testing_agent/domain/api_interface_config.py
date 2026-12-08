@@ -12,9 +12,19 @@ from testing_agent.schemas.api_dependency_graph import (
     ScenarioCollectionItem,
     ScenarioGap,
 )
+from testing_agent.schemas.api_interface_config import (
+    InterfaceConfigMatchReport,
+    MatchReportAction,
+    MatchReportCandidate,
+    MatchReportCoverage,
+    MatchReportField,
+    MatchReportMaterial,
+    MatchReportQuote,
+)
 from testing_agent.schemas.generation_candidates import CandidateContract, Identifier
 
 CONFIG_VERSION: Literal["api_interface_config/1.0"] = "api_interface_config/1.0"
+Fit = Literal["direct", "semantic", "possible"]
 CONFIG_RUN = "apiInterfaceConfigRun"
 CONFIG_REF = "apiInterfaceConfigRef"
 
@@ -86,20 +96,38 @@ def related_interfaces(
     return set().union(*matches.values()), unresolved
 
 
-def related_interfaces_by_action(
+NON_BUSINESS_DIMENSIONS = {
+    "name",
+    "path",
+    "method",
+    "title",
+    "名称",
+    "路径",
+    "方法",
+    "标题",
+}
+
+
+def interface_support_by_action(
     result: dict[str, Any], catalog: list[dict[str, Any]]
-) -> tuple[dict[str, set[str]], bool]:
+) -> tuple[dict[str, dict[str, Fit]], bool]:
+    """Map each action to the interfaces its verified evidence supports.
+
+    The value is the interface's support role: ``direct`` for a resolved material
+    reference, otherwise the assessment fit (``semantic`` or ``possible``). The
+    second value reports whether a material reference could not be resolved.
+    """
     evidence = {item["evidenceId"]: item for item in result["evidence"]}
     actions = {
         action["actionId"]: action
         for scenario in result["scenarios"]
         for action in scenario["actions"]
     }
-    matches: dict[str, set[str]] = {}
+    support: dict[str, dict[str, Fit]] = {}
     unresolved_reference = False
     for match in result["actionMatches"]:
         action = actions[match["actionId"]]
-        found = matches.setdefault(match["actionId"], set())
+        found = support.setdefault(match["actionId"], {})
         if any(gap["code"] == "direct_reference_unresolved" for gap in match["unresolved"]):
             # The Worker may have removed an out-of-scope reference from the returned action.
             unresolved_reference = True
@@ -117,7 +145,7 @@ def related_interfaces_by_action(
                 continue
             if direct:
                 if identifier in direct:
-                    found.add(identifier)
+                    found[identifier] = "direct"
                 continue
             if assessment["fit"] not in {"semantic", "possible"}:
                 continue
@@ -127,10 +155,231 @@ def related_interfaces_by_action(
             )
             has_business_evidence = any(
                 row["judgment"] in {"supports", "matches"}
-                and row["dimension"].casefold()
-                not in {"name", "path", "method", "title", "名称", "路径", "方法", "标题"}
+                and row["dimension"].casefold() not in NON_BUSINESS_DIMENSIONS
                 for row in differences
             )
             if has_material and has_business_evidence:
-                found.add(identifier)
-    return matches, unresolved_reference
+                found[identifier] = assessment["fit"]
+    return support, unresolved_reference
+
+
+def related_interfaces_by_action(
+    result: dict[str, Any], catalog: list[dict[str, Any]]
+) -> tuple[dict[str, set[str]], bool]:
+    """Return the automatically relevant interfaces for each action."""
+    support, unresolved_reference = interface_support_by_action(result, catalog)
+    return {action_id: set(roles) for action_id, roles in support.items()}, unresolved_reference
+
+
+REPORT_FIELD_LIMIT = 6
+REPORT_QUOTE_LIMIT = 3
+REPORT_CANDIDATE_LIMIT = 8
+REPORT_MATERIAL_LIMIT = 2
+FIT_RANK = {"direct": 0, "semantic": 1, "possible": 2}
+
+
+def _report_fields(assessment: dict[str, Any]) -> list[MatchReportField]:
+    fields: list[MatchReportField] = []
+    for row in assessment.get("differences") or []:
+        if row.get("judgment") == "conflicts":
+            continue
+        fields.append(
+            MatchReportField(
+                dimension=row.get("dimension", ""),
+                field_path=row.get("fieldPath"),
+                note=row.get("note", ""),
+            )
+        )
+        if len(fields) >= REPORT_FIELD_LIMIT:
+            break
+    return fields
+
+
+def _report_quotes(
+    evidence_ids: list[str], evidence: dict[str, dict[str, Any]]
+) -> list[MatchReportQuote]:
+    quotes: list[MatchReportQuote] = []
+    seen: set[tuple[str, str]] = set()
+    for evidence_id in evidence_ids:
+        item = evidence.get(evidence_id)
+        if item is None:
+            continue
+        key = (item.get("locator", ""), item["quote"])
+        if key in seen:
+            continue
+        seen.add(key)
+        quotes.append(MatchReportQuote(locator=item.get("locator", ""), quote=item["quote"]))
+        if len(quotes) >= REPORT_QUOTE_LIMIT:
+            break
+    return quotes
+
+
+def _report_material(
+    action: dict[str, Any], gaps: list[dict[str, Any]], evidence: dict[str, dict[str, Any]]
+) -> list[MatchReportMaterial]:
+    """Point the action back to the frozen material that describes it."""
+    blocks = set(action.get("sourceBlockIds") or [])
+    ids: list[str] = []
+    for gap in gaps:
+        ids.extend(gap.get("evidenceIds") or [])
+    ids.extend(row["evidenceId"] for row in action.get("references") or [])
+    ids.extend((action.get("stateTransition") or {}).get("evidenceIds") or [])
+    candidates = [evidence[key] for key in ids if key in evidence]
+    if not candidates:
+        candidates = [item for item in evidence.values() if item["sourceBlockId"] in blocks]
+    material: list[MatchReportMaterial] = []
+    seen: set[tuple[str, str]] = set()
+    for item in candidates:
+        if item["sourceBlockId"] not in blocks:
+            continue
+        key = (item["sourceBlockId"], item["quote"])
+        if key in seen:
+            continue
+        seen.add(key)
+        material.append(
+            MatchReportMaterial(
+                source_block_id=item["sourceBlockId"],
+                locator=item.get("locator", ""),
+                quote=item["quote"],
+            )
+        )
+        if len(material) >= REPORT_MATERIAL_LIMIT:
+            break
+    return material
+
+
+def _report_version_changed(
+    item: dict[str, Any], assessment: dict[str, Any], catalog_row: dict[str, Any]
+) -> bool:
+    version = (assessment.get("candidateRef") or {}).get("recordVersion")
+    if version is not None and item.get("record_version") not in (None, version):
+        return True
+    digest = catalog_row.get("definitionDigest")
+    return bool(digest and item.get("definition_digest") not in (None, digest))
+
+
+def _report_same_definition(item: dict[str, Any], catalog_row: dict[str, Any]) -> bool:
+    return item.get("record_version") == catalog_row.get("recordVersion") and item.get(
+        "definition_digest"
+    ) == catalog_row.get("definitionDigest")
+
+
+def _report_reason(
+    gaps: list[dict[str, Any]],
+    roles: dict[str, Fit],
+    coverage: list[MatchReportCoverage],
+    excluded: set[str],
+    items: dict[str, dict[str, Any]],
+) -> tuple[str | None, str | None]:
+    if coverage:
+        return None, None
+    codes = {gap["code"] for gap in gaps}
+    if "direct_reference_unresolved" in codes:
+        return "direct_reference_unresolved", "材料引用的接口在接口库中不存在，引用无法闭合。"
+    if "limit_reached" in codes:
+        return "search_incomplete", "该动作的候选超过单次比较上限，比较范围不完整。"
+    available = [
+        identifier for identifier in roles if (items.get(identifier) or {}).get("available")
+    ]
+    if any(identifier not in excluded for identifier in available):
+        return "not_selected", "检索到可用接口，但都不在当前配置选集里。"
+    if available:
+        return "excluded", "命中的接口已从配置中移除，重新加入后才会覆盖该动作。"
+    if roles:
+        return "interface_unavailable", "命中的接口已不可用，需要恢复定义或补选替代接口。"
+    return "unmatched", "材料只描述了动作，没有给出可核对的接口或路径。"
+
+
+def match_report(
+    result: dict[str, Any],
+    catalog: list[dict[str, Any]],
+    interface_ids: list[str],
+    excluded_ids: list[str],
+    items: dict[str, dict[str, Any]],
+) -> InterfaceConfigMatchReport:
+    """Recompute action coverage from frozen match evidence and a live selection.
+
+    ``items`` maps interface IDs to ``available``, ``record_version`` and
+    ``definition_digest`` for both selected and candidate interfaces.
+    """
+    support, _ = interface_support_by_action(result, catalog)
+    evidence = {item["evidenceId"]: item for item in result["evidence"]}
+    catalog_by_id = {row["interfaceId"]: row for row in catalog}
+    matches = {match["actionId"]: match for match in result["actionMatches"]}
+    assessments = {
+        (match["actionId"], assessment["candidateRef"]["interfaceId"]): assessment
+        for match in result["actionMatches"]
+        for assessment in match["assessments"]
+    }
+    scenario_gaps = [gap for gap in result.get("coverageGaps") or [] if gap.get("actionId")]
+    excluded = set(excluded_ids)
+    selected = set(interface_ids)
+    actions: list[MatchReportAction] = []
+    for scenario in result["scenarios"]:
+        for action in sorted(scenario["actions"], key=lambda row: row["order"]):
+            action_id = action["actionId"]
+            match = matches.get(action_id) or {"unresolved": [], "assessments": []}
+            gaps = [
+                *(match.get("unresolved") or []),
+                *[gap for gap in scenario_gaps if gap.get("actionId") == action_id],
+            ]
+            roles = support.get(action_id) or {}
+            coverage: list[MatchReportCoverage] = []
+            for identifier in interface_ids:
+                role = roles.get(identifier)
+                item = items.get(identifier) or {}
+                if role is None or not item.get("available"):
+                    continue
+                assessment = assessments.get((action_id, identifier)) or {}
+                coverage.append(
+                    MatchReportCoverage(
+                        interface_id=identifier,
+                        fit=role,
+                        version_changed=_report_version_changed(
+                            item, assessment, catalog_by_id.get(identifier) or {}
+                        ),
+                        fields=_report_fields(assessment),
+                        quotes=_report_quotes(list(assessment.get("evidenceIds") or []), evidence),
+                    )
+                )
+            candidates: list[MatchReportCandidate] = []
+            ranked = sorted(roles, key=lambda value: (FIT_RANK.get(roles[value], 3), value))
+            for identifier in ranked:
+                if identifier in selected or identifier in excluded:
+                    continue
+                row = catalog_by_id.get(identifier)
+                item = items.get(identifier) or {}
+                if row is None or not item.get("available"):
+                    continue
+                if not _report_same_definition(item, row):
+                    continue
+                candidates.append(
+                    MatchReportCandidate(
+                        interface_id=identifier,
+                        name=row.get("name", ""),
+                        method=row.get("method", ""),
+                        path=row.get("path") or row.get("fullPath", ""),
+                        software_repository_name=row.get("softwareRepositoryName", ""),
+                        fit=roles[identifier],
+                    )
+                )
+                if len(candidates) >= REPORT_CANDIDATE_LIMIT:
+                    break
+            reason_code, reason_detail = _report_reason(gaps, roles, coverage, excluded, items)
+            actions.append(
+                MatchReportAction(
+                    action_id=action_id,
+                    order=action["order"],
+                    scenario_id=scenario["scenarioId"],
+                    scenario_title=scenario["title"],
+                    verb=action["verb"],
+                    object=action["object"],
+                    required=action["required"],
+                    material=_report_material(action, gaps, evidence),
+                    coverage=coverage,
+                    candidates=candidates,
+                    reason_code=reason_code,
+                    reason_detail=reason_detail,
+                )
+            )
+    return InterfaceConfigMatchReport(actions=actions)

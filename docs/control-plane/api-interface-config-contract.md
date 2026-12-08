@@ -37,7 +37,9 @@
 
 ## 接口依赖图与场景集合
 
-当前和候选详情的 `interfaceConfig` 增加可空 `graph` 和 `validation`。清单行追加 `recordVersion` 和 `definitionDigest`，不可用时为空。当前视图的 `capabilities.dependencyGraphEnabled` 与统一配置有效范围一致。调用方仍按动作检查项目权限。
+当前和候选详情的 `interfaceConfig` 增加可空 `graph`、`validation` 和 `matchReport`。清单行追加 `recordVersion` 和 `definitionDigest`，不可用时为空。当前视图的 `capabilities.dependencyGraphEnabled` 与统一配置有效范围一致。调用方仍按动作检查项目权限。
+
+`matchReport` 是冻结匹配在**当前选集**上的只读重算，不新增表结构、不改写匹配产物。只有候选快照 `source.matchAttemptId` 指向的匹配尝试成功且带输出时才返回；手工创建或历史来源配置不返回该字段。当前视图和候选明细都按各自选集给出该字段；创建、编辑、派生回执只返回候选标识和版本，前端保存后重新读取候选明细，因此同一动作在补选或移除后立即反映新的覆盖。每个动作给出 `order`、所属场景、`verb`/`object`、`required`、冻结材料（`sourceBlockId`、`locator`、`quote`）、`coverage`（命中的选集接口、`fit`、版本漂移标记、字段证据与原文摘引）、可补选接口 `candidates` 和未覆盖原因 `reasonCode`/`reasonDetail`。覆盖按当前选集重算，因此从配置移除接口后同一动作的 `coverage` 变为空且原因为 `excluded`；重新加入后恢复。未覆盖原因取值为 `unmatched`、`search_incomplete`、`direct_reference_unresolved`、`not_selected`、`excluded`、`interface_unavailable`，其中后三者与 `unresolved` 列表同义：`not_selected` 表示命中接口未在选集中，`excluded` 表示已从选集移除，`interface_unavailable` 表示接口定义不可用。`candidates` 只列出证据充分、定义未漂移且未在选集或排除列表中的接口。为保证响应稳定，每个动作最多返回 2 条材料、6 条字段证据、3 条摘引和 8 个可补选接口。
 
 创建、编辑、派生可随清单变更提交完整 `graph`，省略或传 `null` 时保留图，空 `scenarios` 清除图。场景稳定标识为 `scenarioId`，目标为 `targetStepId`。步骤以 `stepId` 引用 `interfaceId`，同一接口可在不同步骤重复使用。新增人工步骤可省略接口版本和摘要，由服务端按需求所属项目确认。移动 `position` 不改变执行内容。删除节点会清理依赖和输入。重新匹配继承所选候选或采用图、人工节点和连线以及已移除步骤/关系标识。接口版本漂移和匹配冲突形成复核缺口。
 

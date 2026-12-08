@@ -11,6 +11,8 @@
 
 ## 记录列表
 
+- [2026-12-08 接口配置匹配优先实施与验收](2026-12-08-interface-config-match-summary.md)
+- [2026-12-08 接口配置仅保留依赖图实施与验收](2026-12-08-interface-config-graph-only-implementation.md)
 - [2026-11-23 完整用例正式导入入口核对](2026-11-23-final-cases-import-sidebar.md)
 - [2026-11-21 候选侧栏视觉验收](2026-11-21-candidate-sidebar-visual-check.md)
 - [2026-10-12 测试单参考图对齐验收记录](2026-10-12-reference-image-alignment.md)

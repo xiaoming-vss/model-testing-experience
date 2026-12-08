@@ -3,6 +3,7 @@ import { Alert, Button, Modal, Pagination, Spin } from 'antd'
 import { useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ApiError } from '@/shared/api/request'
+import { randomId } from '@/shared/utils/crypto'
 import { INTERFACE_CONFIG_LABEL, type InterfaceConfigCandidate, type InterfaceConfigCurrent, type InterfaceConfigItem, type InterfaceConfigSummary } from '../api/interfaceConfig.api'
 import type { DependencyGraph } from '../api/apiDependency.contract'
 import { configErrorLabel, useConfigCandidate } from '../hooks/useInterfaceConfig'
@@ -11,11 +12,14 @@ import { useInterfaceSelectionGuard } from '../hooks/useInterfaceSelectionGuard'
 import { fieldDraftWarning, useDependencyFieldDraft } from '../hooks/useDependencyFieldDraft'
 import { useScenarioCurrentConflict } from '../hooks/useScenarioCurrentGuard'
 import { ApiDependencyWorkspace } from './ApiDependencyWorkspace'
+import { impactCounts, useMatchSummaryActions, useRemovalFlow } from '../hooks/useInterfaceConfigAside'
+import { InterfaceConfigMatchSummary } from './InterfaceConfigMatchSummary'
+import { InterfaceConfigPreflight } from './InterfaceConfigPreflight'
 import { AdoptedCard, RunningCandidateTile } from './CandidateProvenance'
 import { CandidateStageActions } from './CandidateStageActions'
 import { GenerationArtifactFrame } from './GenerationArtifactFrame'
 import { InterfaceConfigSelectionReadOnly } from './InterfaceConfigSelection'
-import { interfaceRemovalImpact, type InterfaceRemovalImpact } from '../utils/dependencyGraph'
+import type { InterfaceRemovalImpact } from '../utils/dependencyGraph'
 import chainStyles from '../styles/generation-chain.module.css'
 import canvasStyles from '../styles/generation-canvas.module.css'
 import candidateStyles from '../styles/candidate-workspace.module.css'
@@ -166,13 +170,6 @@ function StageActions({ workspace, editing, running, readError, failedRemovalIds
   </section>
 }
 
-function impactCounts(impact: InterfaceRemovalImpact[]) {
-  return {
-    scenarios: impact.length,
-    steps: impact.reduce((total, item) => total + item.steps.length, 0),
-    edges: impact.reduce((total, item) => total + item.edges.length, 0),
-  }
-}
 
 export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
   const { projectId, requirementId, open, onClose, inspectorContainer, inspectorActionContainer } = props
@@ -182,27 +179,19 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
   const { current, candidate, candidates, candidateId, result, pending, error, running } = state
   const { draft, setDraft, fields, graphEnabled, currentDetail, canEditGraph, stale, adopted, changeGraph } =
     useDependencyGraphView(requirementId, open, workspace)
-  const [removalTarget, setRemovalTarget] = useState<{ item: InterfaceConfigItem; impact: InterfaceRemovalImpact[] }>()
-  const [removalNotice, setRemovalNotice] = useState<{ interfaceId: string; name: string; candidateId: string; impact: InterfaceRemovalImpact[] }>()
-  const [removalAttempted, setRemovalAttempted] = useState(false)
-  const [undoReceipt, setUndoReceipt] = useState<{ candidateId: string; interfaceId: string; name: string }>()
   const editing = Boolean(draft) || fields.dirty || fields.conflict
   const validation = error && (error.command.kind === 'edit' || error.command.kind === 'derive' || error.command.kind === 'create') &&
     error.command.body.graph === draft?.graph ? error.validation : undefined
   const canRemove = canChange && !busy && !readError && !editing
-  const visibleRemovalNotice = removalNotice && removalNotice.candidateId === shownId ? removalNotice : undefined
-  const undoAlreadyPresent = Boolean(visibleRemovalNotice && list?.interfaceIds.includes(visibleRemovalNotice.interfaceId))
-  const canUndoRemoval = Boolean(visibleRemovalNotice) && canRemove && !undoAlreadyPresent
-  const removalCounts = visibleRemovalNotice ? impactCounts(visibleRemovalNotice.impact) : undefined
-  const visibleUndoReceipt = undoReceipt?.candidateId === shownId ? undoReceipt : undefined
-  const undoNotice = visibleUndoReceipt
-    ? `已把「${visibleUndoReceipt.name}」补回选集；原移除清理的场景步骤和连线没有恢复，需要重新添加。` : undefined
-  const failedRemovalIds = error && (error.command.kind === 'edit' || error.command.kind === 'derive') && error.command.id === shownId
-    ? error.command.body.removeInterfaceIds : undefined
-  const removalFailure = removalAttempted && Boolean(pending?.uncertain || error)
+  const canAddInterfaces = canChange && !busy && !readError && !editing
+  const { removalTarget, setRemovalTarget, removalAttempted, setRemovalAttempted, visibleRemovalNotice, setRemovalNotice,
+    undoNotice, undoAlreadyPresent, canUndoRemoval, removalCounts, removalFailure, failedRemovalIds, visibleUndoReceipt,
+    requestRemoval, confirmRemoval, retryRemoval, undoRemoval, dismissUndo } =
+    useRemovalFlow({ list, shownId: shownId ?? undefined, canRemove, save, replay, pending, error, setLocalError })
+  const { focus, setFocus, locateInterfaceId, locateInterface, addInterface, setAddedNotice, visibleAddedNotice } =
+    useMatchSummaryActions({ list, canAdd: canAddInterfaces, shownId: shownId ?? undefined, save })
   useInterfaceSelectionGuard(open && editing,
     draft ? '接口配置有未保存的修改，确定放弃并离开吗？' : fields.dirty ? fieldDraftWarning : undefined)
-
   async function saveGraph() {
     if (!draft || fields.dirty || fields.conflict || stale || busy || running || !canEditGraph) return
     const addInterfaceIds = [...new Set(draft.graph.scenarios.flatMap(item => item.steps.map(step => step.interfaceId)))]
@@ -213,54 +202,6 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
     fields.discard()
     setDraft(undefined)
     onClose()
-  }
-  function requestRemoval(interfaceId: string) {
-    if (!canRemove || !list?.graph) return
-    const item = list.items.find(value => value.interfaceId === interfaceId)
-    if (!item) {
-      setLocalError('未找到该接口的最新定义，请刷新后重试。')
-      return
-    }
-    setLocalError(undefined)
-    setRemovalAttempted(false)
-    setUndoReceipt(undefined)
-    setRemovalTarget({
-      item,
-      impact: interfaceRemovalImpact(list.graph, interfaceId, id => list.items.find(value => value.interfaceId === id)?.name || id),
-    })
-  }
-  async function confirmRemoval() {
-    if (!removalTarget || !canRemove) return
-    setRemovalAttempted(true)
-    const { item, impact } = removalTarget
-    const receipt = await save({ removeInterfaceIds: [item.interfaceId] })
-    if (receipt && (receipt.kind === 'create' || receipt.kind === 'edit' || receipt.kind === 'derive')) {
-      setRemovalTarget(undefined)
-      setRemovalAttempted(false)
-      setUndoReceipt(undefined)
-      setRemovalNotice({ interfaceId: item.interfaceId, name: item.name || item.interfaceId, candidateId: receipt.candidateId, impact })
-    }
-  }
-  async function retryRemoval() {
-    if (!removalTarget || !pending?.uncertain) return
-    const receipt = await replay()
-    if (receipt && (receipt.kind === 'create' || receipt.kind === 'edit' || receipt.kind === 'derive')) {
-      const { item, impact } = removalTarget
-      setRemovalTarget(undefined)
-      setRemovalAttempted(false)
-      setUndoReceipt(undefined)
-      setRemovalNotice({ interfaceId: item.interfaceId, name: item.name || item.interfaceId, candidateId: receipt.candidateId, impact })
-    }
-  }
-  async function undoRemoval() {
-    if (!visibleRemovalNotice || !canUndoRemoval) return
-    const receipt = await save({ addInterfaceIds: [visibleRemovalNotice.interfaceId] })
-    if (receipt && (receipt.kind === 'create' || receipt.kind === 'edit' || receipt.kind === 'derive')) {
-      const interfaceId = visibleRemovalNotice.interfaceId
-      const name = visibleRemovalNotice.name
-      setRemovalNotice(undefined)
-      setUndoReceipt({ candidateId: receipt.candidateId, interfaceId, name })
-    }
   }
   const others = candidates.data?.items.filter(item => item.candidateId !== currentId && item.candidateId !== candidateId) ?? []
   const latestCandidate = (result?.status === 'succeeded' ? result.candidateId : undefined) ?? undefined
@@ -278,13 +219,22 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
         {isCurrentView && recovery.isError && !continuation && !(recovery.error instanceof ApiError && recovery.error.status === 404) ?
           <Alert showIcon type="warning" title="配置提取记录读取失败" action={<Button onClick={() => void recovery.refetch()}>重试读取</Button>} /> : null}
         <ConfigReadNotice requirementId={requirementId} queries={state} awaiting={awaitingCurrent} error={readError} isCurrent={isCurrentView} />
+        {list && (list.matchReport?.actions.length
+          ? <InterfaceConfigMatchSummary report={list.matchReport} items={list.items} interfaceCount={list.items.length}
+            canAdd={canAddInterfaces} busy={busy} onLocateInterface={locateInterface} onAddInterface={addInterface} />
+          : <section aria-label="匹配结论" className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-(--srf-card-border) bg-(--srf-card) px-3 py-2.5 text-xs">
+            <span className="text-(--srf-text-muted)">{list.items.length} 个接口 · 该配置没有匹配记录</span>
+          </section>)}
+        {visibleAddedNotice && <Alert type="success" showIcon closable onClose={() => setAddedNotice(undefined)}
+          title={`已把「${visibleAddedNotice.interfaceName}」补入配置选集，覆盖动作「${visibleAddedNotice.actionName}」`}
+          description={`补选不会自动编入场景，也不会改写当前采用；${visibleAddedNotice.kind === 'edit' ? '已更新当前候选' : '已派生新候选'}，采用后才更新当前配置。`} />}
         {visibleRemovalNotice && <Alert type="success" showIcon closable onClose={() => setRemovalNotice(undefined)}
           title={`已从配置移除「${visibleRemovalNotice.name}」`}
           description={`影响 ${removalCounts!.scenarios} 个场景、${removalCounts!.steps} 个步骤、${removalCounts!.edges} 条连线。撤销只补回配置选集，被清理的场景步骤和连线需要重新添加。`}
           action={undoAlreadyPresent
             ? <span className="text-xs">接口已在选集中</span>
             : <Button size="small" disabled={!canUndoRemoval} onClick={() => void undoRemoval()}>撤销补回</Button>} />}
-        {undoNotice && <Alert type="info" showIcon closable title={undoNotice} onClose={() => setUndoReceipt(undefined)} />}
+        {undoNotice && <Alert type="info" showIcon closable title={undoNotice} onClose={dismissUndo} />}
         {!fields.active && (awaitingCurrent || readError) ? null : !fields.active && (current.isPending || (!isCurrentView && candidate.isPending)) ? <Spin />
           : !list ? <p className="m-0 rounded-lg border border-dashed border-(--srf-card-border) px-3 py-6 text-center text-xs text-(--srf-text-secondary)">
             {canGenerate
@@ -300,10 +250,13 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
                 graph={fields.scope.graph} validation={fields.scope.validation} unsavedValidation={validation}
                 adopted={adopted} currentSource={isCurrentView} fieldDirty={fields.dirty} editor={fields.editor} leaveFields={fields.leave} onDiscardFields={fields.discard}
                 canImport={can('write')} editable={canEditGraph} canRemove={canRemove} onRemoveInterface={requestRemoval}
-                highlightInterfaceId={visibleUndoReceipt?.interfaceId} dirty={Boolean(draft)} stale={stale}
+                highlightInterfaceId={visibleUndoReceipt?.interfaceId ?? locateInterfaceId} dirty={Boolean(draft)} stale={stale}
                 busy={busy || running} blocked={Boolean(readError) || !canEditGraph}
-                onChange={changeGraph}
+                onChange={changeGraph} focus={focus}
                 onSave={() => void saveGraph()} onDiscard={() => setDraft(undefined)} />
+              <InterfaceConfigPreflight graph={fields.scope.graph} validation={fields.scope.validation}
+                label={id => fields.scope.items.find(item => item.interfaceId === id)?.name || id}
+                onLocate={(scenarioId, stepId) => setFocus({ scenarioId, selection: stepId ? { type: 'step', id: stepId } : undefined, nonce: randomId() })} />
             </>
               : <InterfaceConfigSelectionReadOnly items={list.items} />}
       </div>
