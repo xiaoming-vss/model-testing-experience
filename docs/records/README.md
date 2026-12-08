@@ -63,6 +63,7 @@
 
 - [2026-11-14 用例可视化技能独立试跑记录](../ai-worker/records/2026-11-14-case-visualization-skill-trial.md)
 - [2026-11-26 完整用例历史覆盖验证](../ai-worker/records/2026-11-26-complete-case-history-planning-validation.md)
+- [2026-12-08 接口匹配引用回放](../ai-worker/records/2026-12-08-dfmr-match-reference-replay.md)
 
 ## 维护规则
 

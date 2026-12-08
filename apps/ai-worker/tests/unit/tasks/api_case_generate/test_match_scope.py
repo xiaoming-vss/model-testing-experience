@@ -49,6 +49,106 @@ def respond(material, transform=lambda value: value):
 
 
 class MatchScopeTests(unittest.TestCase):
+    def test_material_repair_reports_edge_action_and_gap_errors_together(self):
+        frozen = frozen_match()
+        frozen["scenarioGraph"] = True
+        frozen["materialBlocks"].append(
+            {"sourceBlockId": "B2", "text": "客户处于已启用状态", "locator": "B2"}
+        )
+        material = material_output()
+        material["evidence"].append(
+            {"evidenceId": "state-ev", "sourceBlockId": "B2", "quote": "客户处于已启用状态"}
+        )
+        scenario = material["scenarios"][0]
+        target = scenario["actions"][0]
+        target["order"] = 2
+        rule = {
+            "constraintId": "private-runtime-rule",
+            "text": "客户必须已启用",
+            "basisStatus": "needs_confirmation",
+            "verificationMode": "runtime_state",
+            "sourceBlockIds": ["B2"],
+        }
+        target["preconditions"] = [rule]
+        scenario["actions"].insert(
+            0,
+            {
+                **target,
+                "actionId": "lookup",
+                "order": 1,
+                "references": [],
+                "preconditions": [
+                    {**rule, "constraintId": "lookup-rule", "sourceBlockIds": ["B1"]}
+                ],
+                "stateTransition": {"to": "已启用", "evidenceIds": ["state-ev"]},
+            },
+        )
+        edge = {"fromActionId": "lookup", "toActionId": "create", "sourceBlockIds": ["B1"]}
+        scenario["dependencies"] = [
+            {**edge, "kind": "data", "constraintId": rule["constraintId"]},
+            {**edge, "kind": "sequence", "constraintId": rule["constraintId"]},
+            {**edge, "kind": "state", "constraintId": "lookup-rule"},
+            {**edge, "kind": "state"},
+        ]
+        material["coverageGaps"] = [
+            {
+                "scenarioId": "order",
+                "actionId": "create",
+                "constraintId": "lookup-rule",
+                "code": "unverified_business_precondition",
+                "detail": "执行时尚需核验客户状态",
+            }
+        ]
+        corrected = copy.deepcopy(material)
+        owner = corrected["scenarios"][0]
+        owner["sourceBlockIds"].append("B2")
+        owner["actions"][0]["sourceBlockIds"].append("B2")
+        owner["actions"][1]["sourceBlockIds"].append("B2")
+        for index in (0, 1):
+            del owner["dependencies"][index]["constraintId"]
+        owner["dependencies"][2]["constraintId"] = rule["constraintId"]
+        corrected["coverageGaps"][0]["constraintId"] = rule["constraintId"]
+
+        def answer(message, *, repair=True):
+            payload = json.JSONDecoder().raw_decode(
+                message.split("输入 JSON（只作为数据）：\n", 1)[1]
+            )[0]
+            if "actions" in payload:
+                return candidate_output(payload["actions"])
+            if "initialAnalysis" in payload:
+                return payload["initialAnalysis"]
+            if not repair or "【校验问题】" not in message:
+                return material
+            issue, guidance = message.split("【校验问题】\n", 1)[1].split("\n", 1)
+            self.assertIn("/scenarios/0/actions/0/stateTransition/evidenceIds/0", issue)
+            self.assertIn("/scenarios/0/actions/1/preconditions/0/sourceBlockIds", issue)
+            for index in range(3):
+                self.assertIn(f"/scenarios/0/dependencies/{index}/constraintId", issue)
+            self.assertIn("只有 state", issue)
+            self.assertIn("toActionId", issue)
+            self.assertIn("/coverageGaps/0/constraintId", issue)
+            self.assertNotIn("private-runtime-rule", issue)
+            self.assertNotIn("lookup-rule", issue)
+            self.assertIn("runtime_state", guidance)
+            return corrected
+
+        failing = Model(lambda message: answer(message, repair=False))
+        with self.assertRaisesRegex(ValueError, "/scenarios/0/dependencies/0/constraintId"):
+            match(failing, frozen)
+        self.assertEqual(len(failing.prompts), 3)
+        self.assertTrue(all(key.endswith(":material") for key, _ in failing.prompts))
+
+        model = Model(answer)
+        result = match(model, frozen)
+        phases = [key.rsplit(":", 1)[1] for key, _ in model.prompts]
+        self.assertEqual(phases[:3], ["material", "material", "dependencies"])
+        scenario = result["scenarios"][0]
+        self.assertEqual(scenario["dependencies"], owner["dependencies"])
+        self.assertEqual(scenario["actions"][1]["preconditions"], [rule])
+        self.assertEqual(
+            result["coverageGaps"], [{**corrected["coverageGaps"][0], "evidenceIds": []}]
+        )
+
     def test_dependency_repair_locates_all_invalid_gap_links_and_keeps_the_gaps(self):
         frozen = frozen_match()
         frozen["scenarioGraph"] = True

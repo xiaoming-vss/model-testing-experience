@@ -127,11 +127,18 @@ class GapReferenceError(ValueError):
 def analyze_scope(material: dict, blocks: dict) -> tuple[dict, dict, dict]:
     """Check evidence, action and dependency closure before sending candidate data."""
     evidence = index(material["evidence"], "evidenceId")
-    for item in evidence.values():
+    issues = []
+    for position, item in enumerate(evidence.values()):
+        path = f"/evidence/{position}"
         block = blocks.get(item["sourceBlockId"])
-        if not block or len(item["quote"]) > 800 or item["quote"] not in block["text"]:
-            raise ValueError("证据引用必须来自冻结材料的原文")
-        item["locator"] = block["locator"]
+        if block is None:
+            issues.append(f"{path}/sourceBlockId 未在冻结材料中声明")
+        elif item["quote"] not in block["text"]:
+            issues.append(f"{path}/quote 必须逐字摘自所指冻结材料块")
+        if len(item["quote"]) > 800:
+            issues.append(f"{path}/quote 摘引不得超过 800 字")
+        if block is not None:
+            item["locator"] = block["locator"]
 
     scenarios = index(material["scenarios"], "scenarioId")
     actions = index([action for row in scenarios.values() for action in row["actions"]], "actionId")
@@ -142,63 +149,86 @@ def analyze_scope(material: dict, blocks: dict) -> tuple[dict, dict, dict]:
     references = {}
     gap_issues = []
     for position, scenario in enumerate(scenarios.values()):
+        path = f"/scenarios/{position}"
         local = set(scenario["sourceBlockIds"])
         if not local <= blocks.keys():
-            raise ValueError("场景引用越出冻结材料")
-        index(scenario["actions"], "order")
-        for action in scenario["actions"]:
+            issues.append(f"{path}/sourceBlockIds 必须引用冻结材料")
+        orders = set()
+        for offset, action in enumerate(scenario["actions"]):
+            action_path = f"{path}/actions/{offset}"
+            if action["order"] in orders:
+                issues.append(f"{action_path}/order 在所属场景内重复")
+            orders.add(action["order"])
             sources = set(action["sourceBlockIds"])
-            if (
-                not sources <= local
-                or any(
-                    not set(rule["sourceBlockIds"]) <= sources for rule in action["preconditions"]
-                )
-                or not _belongs(
-                    (action.get("stateTransition") or {}).get("evidenceIds", []), evidence, sources
-                )
-            ):
-                raise ValueError("动作或约束证据越出场景材料")
+            if not sources <= local:
+                issues.append(f"{action_path}/sourceBlockIds 必须属于场景的 sourceBlockIds")
+            for rule_offset, rule in enumerate(action["preconditions"]):
+                if not set(rule["sourceBlockIds"]) <= sources:
+                    issues.append(
+                        f"{action_path}/preconditions/{rule_offset}/sourceBlockIds"
+                        " 必须属于动作的 sourceBlockIds"
+                    )
+            transition = action.get("stateTransition") or {}
+            for evidence_offset, key in enumerate(transition.get("evidenceIds", [])):
+                if not _belongs([key], evidence, sources):
+                    issues.append(
+                        f"{action_path}/stateTransition/evidenceIds/{evidence_offset}"
+                        " 必须引用本次 evidence，来源须属于动作的 sourceBlockIds"
+                    )
             identities = []
-            for ref in action["references"]:
+            for ref_offset, ref in enumerate(action["references"]):
+                ref_path = f"{action_path}/references/{ref_offset}"
                 if not _belongs([ref["evidenceId"]], evidence, sources):
-                    raise ValueError("直接引用缺少对应动作证据")
-                identities.append(_reference(ref, evidence[ref["evidenceId"]]["quote"]))
-            if len(set(identities)) != len(identities):
-                raise ValueError("动作中直接引用重复")
+                    issues.append(f"{ref_path}/evidenceId 直接引用缺少对应动作证据")
+                    continue
+                try:
+                    identity = _reference(ref, evidence[ref["evidenceId"]]["quote"])
+                except ValueError as exc:
+                    issues.append(f"{ref_path} {exc}")
+                    continue
+                if identity in identities:
+                    issues.append(f"{ref_path} 动作中直接引用重复")
+                identities.append(identity)
             references[action["actionId"]] = identities
-        for edge in scenario["dependencies"]:
+        for offset, edge in enumerate(scenario["dependencies"]):
+            edge_path = f"{path}/dependencies/{offset}"
             origin, target = edge["fromActionId"], edge["toActionId"]
-            if (
-                origin not in actions
-                or target not in actions
-                or not set(edge["sourceBlockIds"]) <= blocks.keys()
-            ):
-                raise ValueError("动作依赖越出冻结场景或材料")
-            if edge.get("constraintId") and (
-                edge["kind"] != "state"
-                or edge["constraintId"]
-                not in {rule["constraintId"] for rule in actions[target]["preconditions"]}
-            ):
-                raise ValueError("状态依赖必须引用后续动作的前置条件")
-            graph.add(target, origin)
+            if origin not in actions:
+                issues.append(f"{edge_path}/fromActionId 必须引用本次输出的先行动作")
+            if target not in actions:
+                issues.append(f"{edge_path}/toActionId 必须引用本次输出的后续动作")
+            if not set(edge["sourceBlockIds"]) <= blocks.keys():
+                issues.append(f"{edge_path}/sourceBlockIds 必须引用冻结材料")
+            if constraint := edge.get("constraintId"):
+                if edge["kind"] != "state":
+                    issues.append(f"{edge_path}/constraintId 只有 state 依赖可以填写此字段")
+                elif target in actions and not any(
+                    rule["constraintId"] == constraint for rule in actions[target]["preconditions"]
+                ):
+                    issues.append(f"{edge_path}/constraintId 必须引用 toActionId 的前置条件")
+            if origin in actions and target in actions:
+                graph.add(target, origin)
         gap_issues.extend(
             gap_reference_errors(
                 scenario["unresolved"],
                 evidence,
                 scenarios,
-                path=f"/scenarios/{position}/unresolved",
+                path=f"{path}/unresolved",
                 scenario_id=scenario["scenarioId"],
             )
         )
     gap_issues.extend(
         gap_reference_errors(material["coverageGaps"], evidence, scenarios, path="/coverageGaps")
     )
-    if gap_issues:
-        raise GapReferenceError(gap_issues)
     try:
         tuple(graph.static_order())
-    except CycleError as exc:
-        raise ValueError("动作依赖存在环") from exc
+    except CycleError:
+        issues.append("/scenarios 动作依赖存在环")
+    if gap_issues:
+        issues.append("缺口引用未知约束或证据")
+        issues.extend(gap_issues)
+    if issues:
+        raise ValueError("；".join(issues))
     return evidence, scenarios, references
 
 

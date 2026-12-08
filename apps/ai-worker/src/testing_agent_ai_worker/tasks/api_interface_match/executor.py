@@ -47,12 +47,7 @@ SCENARIO_GOAL_GUIDANCE = (
 SCENARIO_DEPENDENCY_GUIDANCE = (
     "\n\n沿用 material_analysis 的输出契约。保留初步材料分析的场景 ID、动作 ID 和原文接口引用。"
     "对照本场景的目录提示逆推参数和资源状态，逐层补齐有依据的前置动作，目标动作排在最后。"
-    "数据边的 binding.fromPointer 使用响应正文 JSON Pointer，"
-    "binding.toPointer 使用 /path/字段、/query/字段、/header/字段或 /body/字段。"
-    "状态边仅在证据明确给出响应字段时标注 fromPointer，并用 stateTransition.to 表示目标状态。"
-    "验证特定业务前置时，用状态边的 constraintId 指向后续动作上对应的前置条件。"
-    "需在执行当轮核验的条件使用 verificationMode=runtime_state。"
-    "只有可独立人工复核、与当轮响应无关的外部事实才使用 external_fact。"
+    "按技能中的依赖边规则检查完整输出，保留材料支持的状态前置和未解决的状态缺口。"
     "目录提示是待核对候选。字段类型相同或路径相近只能说明可能相关。"
     "接口直接引用及逐字摘引仍须来自冻结材料。来源或状态不明、多处候选或目录不足须保留缺口。"
     "检查完整输出中的 coverageGaps 和各场景 unresolved。"
@@ -62,7 +57,10 @@ SCENARIO_DEPENDENCY_GUIDANCE = (
 MATCH_REPAIR_INSTRUCTION = (
     "\n根据校验问题中的 JSON Pointer 修复对应字段，并检查其他同类引用。"
     "材料分析和依赖细化使用最终 JSON 中声明的约束和证据，候选比较使用本批动作输入中的约束和证据。"
-    "引用有真实归属时纠正链接；无法证实时省略无依据的可选 ID，并在 detail 中保留缺口及其未知或冲突。"
+    "材料阶段的 data 和 sequence 边省略 constraintId。state 边填写时只引用 toActionId 的对应前置条件。"
+    "动作和前置条件的来源归属须依据冻结原文核对。"
+    "链接有材料依据时纠正引用。缺少依据时省略可选链接，保留状态边及前置条件，并在 detail 中保留缺口。"
+    "修复链接时禁止改变状态边类型或将 runtime_state 改成 external_fact。"
     "保留缺口的业务含义，禁止编造 ID、摘引或扩大材料范围来通过校验。"
     "返回当前阶段完整 JSON，不返回补丁或额外说明。"
 )
