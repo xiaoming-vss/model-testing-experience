@@ -2,13 +2,14 @@ import { Alert, Button, Empty, Input, Modal, Popconfirm, Select, Tag } from 'ant
 import { useMemo, useState } from 'react'
 import { randomId } from '@/shared/utils/crypto'
 import type { ApiInterfaceListItem } from '@/features/interface-library/types'
-import type { DependencyGap, DependencyGraph, DependencyScenario, DependencyValidation, ScenarioCollectionSource } from '../api/apiDependency.contract'
+import type { DependencyGap, DependencyGraph, DependencyRelation, DependencyScenario, DependencyValidation, ScenarioCollectionSource } from '../api/apiDependency.contract'
 import type { InterfaceConfigItem } from '../api/interfaceConfig.api'
 import type { DependencyFieldEditor } from '../hooks/useDependencyFieldDraft'
 import { changeConnection, groupedRelations, relationKey, removeDependencyStep } from '../utils/dependencyGraph'
 import { ApiDependencyCanvas, type ConnectionPick, type GraphSelection } from './ApiDependencyCanvas'
 import { ApiDependencyEdgeInspector, ApiDependencyStepInspector } from './ApiDependencyInspector'
 import { ApiInterfaceSelector } from './ApiInterfaceSelector'
+import { InterfaceConfigSelectionRows } from './InterfaceConfigSelection'
 import { ApiScenarioCollection } from './ApiScenarioCollection'
 import { matchActionsClass, matchHeadingClass, matchToolbarClass } from './apiMatchLayout'
 
@@ -23,6 +24,8 @@ type Props = {
   currentSource: boolean
   canImport: boolean
   editable: boolean
+  canRemove: boolean
+  onRemoveInterface: (interfaceId: string) => void
   dirty: boolean
   stale: boolean
   busy: boolean
@@ -119,9 +122,72 @@ function useGraphSelection(scenarioId: string | undefined, leaveFields: () => bo
   return { selection, select }
 }
 
+function UnassignedInterfaces({ items, canRemove, onRemove }: {
+  items: InterfaceConfigItem[]
+  canRemove: boolean
+  onRemove: (interfaceId: string) => void
+}) {
+  if (!items.length) return null
+  return <details className="rounded-xl border border-dashed border-(--srf-card-border) bg-(--srf-card) px-3">
+    <summary className="cursor-pointer py-2 text-xs font-medium">
+      未编入场景的接口 <Tag className="m-0 ms-1">{items.length}</Tag>
+    </summary>
+    <p className="m-0 pb-1 text-xs text-(--srf-text-secondary)">
+      这些接口在配置选集里，但没有被任何场景步骤引用。移除只影响配置选集，不会改动已编入场景的步骤。
+    </p>
+    <InterfaceConfigSelectionRows items={items} canRemove={canRemove} onRemove={onRemove} />
+  </details>
+}
+
+type InspectorProps = {
+  scenarioId?: string
+  scene: DependencyScenario
+  selection?: GraphSelection
+  members?: DependencyRelation[]
+  chosenStep?: DependencyScenario['steps'][number]
+  gaps: DependencyGap[]
+  stale: boolean
+  canEdit: boolean
+  canRemove: boolean
+  editor: DependencyFieldEditor
+  leaveFields: () => boolean
+  label: (id: string) => { title: string; caption: string }
+  onDiscardFields: () => void
+  onUpdate: (scene: DependencyScenario) => void
+  onRemove: (selection: GraphSelection) => void
+  onReconnect: (end: 'source' | 'target') => void
+  onRemoveInterface: (interfaceId: string) => void
+}
+
+function ScenarioInspector({ scenarioId, scene, selection, members, chosenStep, gaps, stale, canEdit, canRemove, editor, leaveFields, label,
+  onDiscardFields, onUpdate, onRemove, onReconnect, onRemoveInterface }: InspectorProps) {
+  return <aside className="min-w-0 rounded-xl border border-(--srf-card-border) p-3 [overflow-wrap:anywhere]" aria-label="关系配置">
+    {editor.conflict && <Alert type="warning" showIcon className="mb-3" title="依赖图版本或所选关系已更新"
+      description={<div className="space-y-2">
+        <p>原版本的字段文本已保留。{stale ? '已应用的图草稿可单独放弃。' : '放弃字段修改后可查看最新版本。'}</p>
+        <Button size="small" onClick={onDiscardFields}>放弃字段修改</Button>
+      </div>} />}
+    {members ? <ApiDependencyEdgeInspector key={`${scenarioId}:${selection!.id}`} scenario={scene} members={members} gaps={gaps} label={label}
+      editor={editor} leaveFields={leaveFields}
+      editable={canEdit} onChange={onUpdate} onReconnect={onReconnect} />
+      : chosenStep ? <>
+        <ApiDependencyStepInspector key={`${scenarioId}:${chosenStep.stepId}`} scenario={scene} stepId={chosenStep.stepId}
+          editor={editor} leaveFields={leaveFields}
+          label={label} editable={canEdit} onChange={onUpdate} onDelete={() => onRemove({ type: 'step', id: chosenStep.stepId })} />
+        {canRemove && <div className="mt-3 border-t border-(--srf-card-border) pt-3">
+          <Button size="small" danger onClick={() => onRemoveInterface(chosenStep.interfaceId)}>从配置移除接口</Button>
+          <p className="m-0 mt-1 text-xs text-(--srf-text-secondary)">
+            配置级移除：该接口会从选集移除，并清理所有场景中引用它的步骤、连线和场景输入；「移除步骤」只改当前场景。
+          </p>
+        </div>}
+      </>
+        : <p className="text-xs text-(--srf-text-secondary)">选择步骤或连线查看配置。</p>}
+  </aside>
+}
+
 export function ApiDependencyWorkspace({
-  requirementId, projectId, items, graph, validation, unsavedValidation, adopted, currentSource, canImport, editable, dirty, stale, busy, blocked,
-  fieldDirty, editor, leaveFields, onDiscardFields, onChange, onSave, onDiscard,
+  requirementId, projectId, items, graph, validation, unsavedValidation, adopted, currentSource, canImport, editable, canRemove, onRemoveInterface,
+  dirty, stale, busy, blocked, fieldDirty, editor, leaveFields, onDiscardFields, onChange, onSave, onDiscard,
 }: Props) {
   const [activeId, setActiveId] = useState<string>()
   const [pick, setPick] = useState<ConnectionPick | null>(null)
@@ -140,6 +206,8 @@ export function ApiDependencyWorkspace({
   const canEdit = editable && !busy && !blocked && !stale && !editor.conflict
   const identity = adopted && ready && scenarioId && { ...adopted, scenarioId }
   const byInterfaceId = useMemo(() => new Map(items.map(item => [item.interfaceId, item])), [items])
+  const referenced = new Set(graph.scenarios.flatMap(item => item.steps.map(step => step.interfaceId)))
+  const unassigned = items.filter(item => !referenced.has(item.interfaceId))
   const label = (id: string) => interfaceLabel(byInterfaceId.get(id) ?? added[id], id)
   function update(value: DependencyScenario) {
     if (!canEdit) return
@@ -245,26 +313,17 @@ export function ApiDependencyWorkspace({
             {feedback || (pick ? `选择${pick.end === 'source' ? '输出' : '输入'}连接点。` : `${scene.steps.length} 个调用步骤 · ${groupedRelations(scene.dependencies).size} 条连线`)}
           </div>
         </section>
-        <aside className="min-w-0 rounded-xl border border-(--srf-card-border) p-3 [overflow-wrap:anywhere]" aria-label="关系配置">
-          {editor.conflict && <Alert type="warning" showIcon className="mb-3" title="依赖图版本或所选关系已更新"
-            description={<div className="space-y-2">
-              <p>原版本的字段文本已保留。{stale ? '已应用的图草稿可单独放弃。' : '放弃字段修改后可查看最新版本。'}</p>
-              <Button size="small" onClick={onDiscardFields}>放弃字段修改</Button>
-            </div>} />}
-          {members ? <ApiDependencyEdgeInspector key={`${scenarioId}:${selection!.id}`} scenario={scene} members={members} gaps={gaps} label={label}
-            editor={editor} leaveFields={leaveFields}
-            editable={canEdit} onChange={update} onReconnect={end => {
-              if (!leaveFields()) return
-              setFeedback('')
-              setPick({ end, edgeId: selection!.id, fixedId: end === 'source' ? members[0].toStepId : members[0].fromStepId })
-            }} />
-            : chosenStep ? <ApiDependencyStepInspector key={`${scenarioId}:${chosenStep.stepId}`} scenario={scene} stepId={chosenStep.stepId}
-              editor={editor} leaveFields={leaveFields}
-              label={label} editable={canEdit} onChange={update} onDelete={() => remove({ type: 'step', id: chosenStep.stepId })} />
-              : <p className="text-xs text-(--srf-text-secondary)">选择步骤或连线查看配置。</p>}
-        </aside>
+        <ScenarioInspector scenarioId={scenarioId} scene={scene} selection={selection} members={members} chosenStep={chosenStep}
+          gaps={gaps} stale={stale} canEdit={canEdit} canRemove={canRemove} editor={editor} leaveFields={leaveFields}
+          label={label} onDiscardFields={onDiscardFields} onUpdate={update} onRemove={remove}
+          onReconnect={end => {
+            if (!leaveFields()) return
+            setFeedback('')
+            setPick({ end, edgeId: selection!.id, fixedId: end === 'source' ? members![0].toStepId : members![0].fromStepId })
+          }} onRemoveInterface={onRemoveInterface} />
       </div>
     </> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={canEdit ? '尚无场景，可添加场景并从接口库选择步骤。' : '暂无场景。'} />}
+    <UnassignedInterfaces items={unassigned} canRemove={canRemove} onRemove={onRemoveInterface} />
     {overlay && <GraphOverlays overlay={overlay} canEdit={canEdit} projectId={projectId} requirementId={requirementId}
       onClose={() => setOverlay(undefined)} onScenario={addScenario} onInterface={addStep} />}
   </section>

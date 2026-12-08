@@ -49,8 +49,6 @@ export function useConfigWorkspace({ actorId, projectId, requirementId, open, ch
   const { candidateId, pending, running, submit } = state
   const version = configVersionView(state)
   const { slot, isCurrentView, seed, list, shownId, selected } = version
-  const [picking, setPicking] = useState(false)
-  const [additions, setAdditions] = useState<string[]>([])
   const [choosing, setChoosing] = useState(false)
   const [localError, setLocalError] = useState<string>()
   const [recentReceipt, setRecentReceipt] = useState<ConfigContinuation>()
@@ -83,13 +81,8 @@ export function useConfigWorkspace({ actorId, projectId, requirementId, open, ch
     if (mounted.current && target) onOpenExtraction(target)
   }
 
-  function cancelPicking() {
-    setPicking(false)
-    setAdditions([])
-  }
-
   function selectVersion(id?: string) {
-    if (selectionBusy || picking) return
+    if (selectionBusy) return
     setLocalError(undefined)
     state.setCandidateId(id)
   }
@@ -126,9 +119,7 @@ export function useConfigWorkspace({ actorId, projectId, requirementId, open, ch
     const changes = { addInterfaceIds: added, removeInterfaceIds: removed, graph }
     setLocalError(undefined)
     if (!shownId) {
-      const receipt = await submit({ kind: 'create', body: { ...changes, legacySource: seed ? configLegacySource(seed) : undefined } })
-      if (receipt) cancelPicking()
-      return receipt
+      return submit({ kind: 'create', body: { ...changes, legacySource: seed ? configLegacySource(seed) : undefined } })
     }
     try {
       const source = pinned ?? configSaveSource(isCurrentView
@@ -139,9 +130,7 @@ export function useConfigWorkspace({ actorId, projectId, requirementId, open, ch
         : selected)
       if (!source) { setLocalError('无法读取版本，请刷新后重试。'); return }
       const { candidateId: id, expectedAttemptId, expectedCandidateToken } = source
-      const receipt = await submit({ kind: editable ? 'edit' : 'derive', id, body: { ...changes, expectedAttemptId, expectedCandidateToken } })
-      if (receipt) cancelPicking()
-      return receipt
+      return submit({ kind: editable ? 'edit' : 'derive', id, body: { ...changes, expectedAttemptId, expectedCandidateToken } })
     } catch (reason) { setLocalError(configErrorLabel(reason)) }
   }
 
@@ -190,11 +179,10 @@ export function useConfigWorkspace({ actorId, projectId, requirementId, open, ch
     const receipt = await state.replay()
     if (receipt?.kind === 'adopt') await acceptAdoption(receipt)
     if (receipt?.kind === 'continueExtraction' && mounted.current) onOpenExtraction(receipt.target)
-    if (receipt?.kind === 'create' || receipt?.kind === 'edit' || receipt?.kind === 'derive') cancelPicking()
     return receipt
   }
 
   return { state, ...version, can, canChange, canGenerate, canReview, canAdopt,
-    editable, busy, selectionBusy, continuation, recovery, picking, setPicking, additions, setAdditions, localError, setLocalError, base,
-    openExtraction, cancelPicking, selectVersion, withConnection, generate, save, adopt, retryExtraction, replay }
+    editable, busy, selectionBusy, continuation, recovery, localError, setLocalError, base,
+    openExtraction, selectVersion, withConnection, generate, save, adopt, retryExtraction, replay }
 }

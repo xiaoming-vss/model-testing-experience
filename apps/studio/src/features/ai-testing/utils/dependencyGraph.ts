@@ -1,5 +1,6 @@
 import { randomId } from '@/shared/utils/crypto'
 import type { DependencyRelation, DependencyScenario } from '../api/apiDependency.contract'
+import type { DependencyGraph } from '../api/apiDependency.contract'
 
 export function relationKey(from: string, to: string) {
   return JSON.stringify([from, to])
@@ -73,3 +74,35 @@ export function removeDependencyStep(scenario: DependencyScenario, stepId: strin
 }
 
 export const relationKindLabel = { sequence: '执行顺序', data: '字段绑定', state: '状态前置' }
+
+export type InterfaceRemovalImpact = {
+  scenarioId: string
+  title: string
+  steps: { stepId: string; name: string }[]
+  edges: { dependencyId: string; name: string }[]
+}
+
+/** Project the scenes, steps and edges that a config-level interface removal would clear. */
+export function interfaceRemovalImpact(
+  graph: DependencyGraph,
+  interfaceId: string,
+  nameOf: (id: string) => string,
+): InterfaceRemovalImpact[] {
+  return graph.scenarios.flatMap(scenario => {
+    const steps = scenario.steps.filter(step => step.interfaceId === interfaceId)
+    if (!steps.length) return []
+    const stepIds = new Set(steps.map(step => step.stepId))
+    const stepName = (stepId: string) => {
+      const step = scenario.steps.find(item => item.stepId === stepId)
+      return step ? nameOf(step.interfaceId) : stepId
+    }
+    return [{
+      scenarioId: scenario.scenarioId,
+      title: scenario.title,
+      steps: steps.map(step => ({ stepId: step.stepId, name: nameOf(step.interfaceId) })),
+      edges: scenario.dependencies
+        .filter(edge => stepIds.has(edge.fromStepId) || stepIds.has(edge.toStepId))
+        .map(edge => ({ dependencyId: edge.dependencyId, name: `${stepName(edge.fromStepId)} → ${stepName(edge.toStepId)}` })),
+    }]
+  })
+}

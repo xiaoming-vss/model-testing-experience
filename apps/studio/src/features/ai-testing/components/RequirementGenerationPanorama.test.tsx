@@ -626,7 +626,7 @@ it.each([404, 500])('API 分组读取收到 %s 时回落旧入口或在重查后
   } else {
     await user.click(await screen.findByRole('button', { name: '重试读取' }))
     expect(await screen.findByText('尚未采用')).toBeVisible()
-    expect(await screen.findByText('尚无接口，可自动匹配或从接口库添加。')).toBeVisible()
+    expect(await screen.findByText('当前没有可查看的接口配置。可开始生成新版本。')).toBeVisible()
   }
 })
 
