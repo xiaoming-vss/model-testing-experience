@@ -6,7 +6,7 @@ import json
 import re
 from collections import deque
 from graphlib import CycleError, TopologicalSorter
-from itertools import islice, zip_longest
+from itertools import chain, islice, zip_longest
 from typing import Any
 
 from testing_agent_ai_worker.tasks.api_interface_match.contracts import INPUT_VERSION
@@ -378,9 +378,11 @@ class CandidateCatalog:
 
     def dependency_hints(self, scenario: dict, references: dict) -> list[dict]:
         """Suggest a bounded set of possible providers, without establishing dependencies."""
+        target_seed = []
         direct_seeds = []
         semantic_seeds = []
-        for action in sorted(scenario["actions"], key=lambda item: item["order"], reverse=True):
+        actions = sorted(scenario["actions"], key=lambda item: item["order"], reverse=True)
+        for position, action in enumerate(actions):
             candidates, direct, _, conflicting = self.retrieve(
                 action, references[action["actionId"]], prefer_names=True
             )
@@ -390,21 +392,27 @@ class CandidateCatalog:
             direct_seeds.append(
                 [row["interfaceId"] for row in candidates if row["interfaceId"] in direct]
             )
-            semantic_seeds.append(
-                [
-                    row["interfaceId"]
-                    for row in candidates
-                    if row["interfaceId"] not in direct and terms & self.terms[row["interfaceId"]]
-                ]
-            )
-        direct, semantic = (
+            ranked_semantic = [
+                row["interfaceId"]
+                for row in candidates
+                if row["interfaceId"] not in direct and terms & self.terms[row["interfaceId"]]
+            ]
+            if position == 0 and not direct:
+                target_seed = ranked_semantic[:1]
+            semantic_seeds.append(ranked_semantic)
+        direct_keys, semantic_keys = (
             dict.fromkeys(key for rank in zip_longest(*group) for key in rank if key)
             for group in (direct_seeds, semantic_seeds)
         )
-        hints = dict.fromkeys(islice(direct, CANDIDATE_LIMIT))
+        # Keep the target visible even when the shared budget takes only a prefix.
+        seeds = dict.fromkeys(chain(target_seed, direct_keys))
+        hints = dict.fromkeys(islice(seeds, CANDIDATE_LIMIT))
         queue = deque(hints)
         fallback = deque(
-            islice((key for key in semantic if key not in hints), CANDIDATE_LIMIT // 2)
+            islice(
+                (key for key in semantic_keys if key not in hints),
+                CANDIDATE_LIMIT // 2 - len(target_seed),
+            )
         )
         # Advance the provider search before admitting another lower-ranked semantic seed.
         while (queue or fallback) and len(hints) < CANDIDATE_LIMIT:

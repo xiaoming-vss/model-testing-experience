@@ -56,6 +56,59 @@ def respond(material, transform=lambda value: value):
 
 
 class MatchScopeTests(unittest.TestCase):
+    def test_graph_hint_budget_keeps_the_final_semantic_target_before_fan_out(self):
+        base = frozen_match()["catalog"][0]
+
+        def endpoint(key, method, path, name, inputs=()):
+            return {
+                **base,
+                "interfaceId": key,
+                "method": method,
+                "path": path,
+                "fullPath": path,
+                "name": name,
+                "requestSummary": {
+                    "pointers": [{"pointer": value, "type": "integer"} for value in inputs]
+                },
+                "responseSummary": {"pointers": [{"pointer": "/data/id", "type": "integer"}]},
+            }
+
+        endpoints = [
+            endpoint(
+                "prepare",
+                "POST",
+                "/prepare",
+                "prepare known data",
+                [f"/body/asset{i}Id" for i in range(10)],
+            ),
+            endpoint("finalize", "GET", "/finalize", "finalize sticker"),
+            *(
+                endpoint(f"asset-{i}-{j}", "POST", f"/area{j}/asset{i}", "create asset")
+                for i in range(10)
+                for j in range(2)
+            ),
+        ]
+        final = {
+            "actionId": "final",
+            "order": 2,
+            "verb": "finalize",
+            "object": "sticker",
+            "preconditions": [],
+        }
+        prepare = {**final, "actionId": "prepare", "order": 1, "verb": "prepare", "object": "data"}
+        scenario = {"title": "finalize sticker", "actions": [prepare, final]}
+        references = {"prepare": [(None, "POST", "/prepare", None)], "final": []}
+
+        for catalog in (endpoints, endpoints[::-1]):
+            with self.subTest(first=catalog[0]["interfaceId"]):
+                search = CandidateCatalog({row["interfaceId"]: row for row in catalog}, [])
+                candidates, direct, _, _ = search.retrieve(final, [], prefer_names=True)
+                self.assertEqual(candidates[0]["interfaceId"], "finalize")
+                self.assertFalse(direct)
+                hints = search.dependency_hints(scenario, references)
+                self.assertEqual(len(hints), CANDIDATE_LIMIT)
+                self.assertEqual([row["interfaceId"] for row in hints[:2]], ["finalize", "prepare"])
+
     def test_graph_hint_budget_keeps_providers_of_the_best_ranked_target(self):
         base = frozen_match()["catalog"][0]
 
