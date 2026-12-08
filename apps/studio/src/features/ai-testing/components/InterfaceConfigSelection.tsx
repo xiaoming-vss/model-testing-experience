@@ -5,6 +5,7 @@ type SelectionRowsProps = {
   items: InterfaceConfigItem[]
   canRemove?: boolean
   onRemove?: (interfaceId: string) => void
+  highlightId?: string
 }
 
 function interfaceLabel(item: InterfaceConfigItem) {
@@ -12,12 +13,15 @@ function interfaceLabel(item: InterfaceConfigItem) {
 }
 
 /** Compact rows shared by the read-only fallback and the unassigned-interface disclosure. */
-export function InterfaceConfigSelectionRows({ items, canRemove = false, onRemove }: SelectionRowsProps) {
+export function InterfaceConfigSelectionRows({ items, canRemove = false, onRemove, highlightId }: SelectionRowsProps) {
   return <ul className="m-0 list-none divide-y divide-(--srf-card-border) p-0">
-    {items.map(item => <li key={item.interfaceId} className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 py-2">
+    {items.map(item => <li key={item.interfaceId} data-highlight={highlightId === item.interfaceId || undefined}
+      style={highlightId === item.interfaceId ? { background: 'var(--srf-accent-soft)' } : undefined}
+      className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 py-2">
       <div className="min-w-0 grow">
         <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5">
           <strong className="text-xs font-medium [overflow-wrap:anywhere]">{item.name || '不可用接口'}</strong>
+          {highlightId === item.interfaceId && <Tag className="m-0" color="blue">已补回</Tag>}
           <Tag className="m-0">{item.source === 'manual' ? '手动添加' : '自动匹配'}</Tag>
           <Tag className="m-0" color={item.availability === 'available' ? 'success' : 'warning'}>
             {item.availability === 'available' ? '可用' : '已不可用'}

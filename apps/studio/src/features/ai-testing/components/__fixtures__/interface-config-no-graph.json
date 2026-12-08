@@ -1,0 +1,54 @@
+{
+  "note": "Representative snapshot of retired candidate 5ee3a355cb6a49b3b7e0756bd087543c: the 20 interfaceIds are preserved, two representative items are kept for read-only rendering. Used by InterfaceConfigWorkspace.test.tsx.",
+  "candidateId": "5ee3a355cb6a49b3b7e0756bd087543c",
+  "interfaceConfig": {
+    "schemaVersion": "api_interface_config/1.0",
+    "interfaceIds": [
+      "11a2b7e4-d7f6-483c-a6c4-259ca50f245b",
+      "0626e649-bd0e-4190-a159-f2c4cb31c05c",
+      "0e98fcaf-b73c-499e-a69f-9efe9f1bad5c",
+      "1019aa23-5298-4512-bbc1-c51328838fb6",
+      "101e5a2c-4718-4b06-855c-4fd698976c12",
+      "2245779c-3707-4643-9185-a6bea7f70c88",
+      "2501f17a-0e94-4219-a9f6-ba254371a398",
+      "2b7c07c7-9898-4d5e-8031-f9322cee4b8a",
+      "42fda4be-d5fb-4460-8558-899530908969",
+      "4b1c8852-848b-47e7-9502-bf4f36f0b008",
+      "58e32013-63fd-43e6-bf52-f9f86aa8abcb",
+      "5cf24b06-be7a-435d-ac5c-8802c32b4a9e",
+      "6dc37659-c848-49c5-b0bb-7cde1d7b6cb1",
+      "8289182f-4503-41c7-9d12-d9976e7d6f43",
+      "88658b6b-fdb5-4e94-9440-c1608d95c2b0",
+      "9c968dae-6ce3-4135-abcb-44c60cc39d2d",
+      "afecf79f-10a4-434f-a0aa-3473c1e3c3d9",
+      "b4f71dc4-8265-4a1d-b0ad-b51bcc84b3e6",
+      "c14c5272-690e-407f-92ec-b7e29a36def3",
+      "deec6e27-08b6-4bcc-a8e6-1dabaa4038f4"
+    ],
+    "items": [
+      {
+        "interfaceId": "11a2b7e4-d7f6-483c-a6c4-259ca50f245b",
+        "source": "manual",
+        "availability": "available",
+        "name": "Casdoor_Login",
+        "method": "POST",
+        "path": "/login",
+        "fullPath": "/login",
+        "softwareRepositoryId": "76cef2ae-48c5-46a9-81a6-36769ebf7418",
+        "softwareRepositoryName": "zata-rbac"
+      },
+      {
+        "interfaceId": "42fda4be-d5fb-4460-8558-899530908969",
+        "source": "automatic",
+        "availability": "available",
+        "name": "获取任务详情",
+        "method": "GET",
+        "path": "/api/zata-manager/tasks/{id}",
+        "fullPath": "/api/zata-manager/tasks/{id}",
+        "softwareRepositoryId": "ba6bd524-3c88-40d3-adca-9c7172073a1d",
+        "softwareRepositoryName": "zata-manager"
+      }
+    ],
+    "graph": null
+  }
+}

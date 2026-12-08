@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
-import type { DependencyScenario } from '../api/apiDependency.contract'
-import { changeConnection, groupedRelations, relationKey, removeDependencyStep } from './dependencyGraph'
+import type { DependencyGraph, DependencyScenario } from '../api/apiDependency.contract'
+import { changeConnection, groupedRelations, interfaceRemovalImpact, relationKey, removeDependencyStep } from './dependencyGraph'
 
 const scenario: DependencyScenario = {
   scenarioId: 'scenario', title: '任务详情', targetStepId: 'detail',
@@ -30,4 +30,55 @@ it('groups visual relations, rejects invalid connectors, and preserves unrelated
   expect(removeDependencyStep(rewired, 'create')).toMatchObject({
     targetStepId: 'detail', dependencies: [], inputs: [], steps: [{ stepId: 'detail' }, { stepId: 'follow-up' }],
   })
+})
+
+const removalGraph: DependencyGraph = {
+  schemaVersion: 'api_dependency_graph/1.0',
+  scenarios: [
+    {
+      scenarioId: 'first', title: '命中场景', targetStepId: 'second',
+      steps: [
+        { stepId: 'first-a', interfaceId: 'interface-a', source: 'manual', evidenceRefs: [] },
+        { stepId: 'first-b', interfaceId: 'interface-a', source: 'manual', evidenceRefs: [] },
+        { stepId: 'first-c', interfaceId: 'interface-b', source: 'manual', evidenceRefs: [] },
+      ],
+      dependencies: [
+        { dependencyId: 'edge-a-a', fromStepId: 'first-a', toStepId: 'first-b', kind: 'sequence', source: 'manual', evidenceRefs: [] },
+        { dependencyId: 'edge-a-b', fromStepId: 'first-b', toStepId: 'first-c', kind: 'data', source: 'manual', evidenceRefs: [] },
+        { dependencyId: 'edge-b-out', fromStepId: 'first-c', toStepId: 'first-a', kind: 'state', source: 'manual', evidenceRefs: [], condition: null },
+      ],
+      inputs: [],
+    },
+    {
+      scenarioId: 'second', title: '未命中场景', targetStepId: 'second-a',
+      steps: [{ stepId: 'second-a', interfaceId: 'interface-b', source: 'manual', evidenceRefs: [] }],
+      dependencies: [],
+      inputs: [],
+    },
+  ],
+}
+
+it('projects only scenarios and steps that reference the removed interface', () => {
+  const impact = interfaceRemovalImpact(removalGraph, 'interface-a', id => id === 'interface-a' ? 'A' : 'B')
+  expect(impact).toEqual([{
+    scenarioId: 'first',
+    title: '命中场景',
+    steps: [{ stepId: 'first-a', name: 'A' }, { stepId: 'first-b', name: 'A' }],
+    edges: [
+      { dependencyId: 'edge-a-a', name: 'A → A' },
+      { dependencyId: 'edge-a-b', name: 'A → B' },
+      { dependencyId: 'edge-b-out', name: 'B → A' },
+    ],
+  }])
+  expect(interfaceRemovalImpact(removalGraph, 'interface-b', id => id)).toEqual([
+    {
+      scenarioId: 'first', title: '命中场景', steps: [{ stepId: 'first-c', name: 'interface-b' }],
+      edges: [
+        { dependencyId: 'edge-a-b', name: 'interface-a → interface-b' },
+        { dependencyId: 'edge-b-out', name: 'interface-b → interface-a' },
+      ],
+    },
+    { scenarioId: 'second', title: '未命中场景', steps: [{ stepId: 'second-a', name: 'interface-b' }], edges: [] },
+  ])
+  expect(interfaceRemovalImpact(removalGraph, 'missing', id => id)).toEqual([])
 })

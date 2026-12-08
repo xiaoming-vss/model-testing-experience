@@ -1,4 +1,4 @@
-/* 选集短时让阶段侧栏紧接清单，保留原画布实例供返回时使用。 */
+/* 选集短时让阶段侧栏紧接图，保留原画布实例供返回时使用。 */
 @media (max-width: 900px) {
   :global(.gc-canvas-stage.is-reading):has(> .compact) {
     height: auto;

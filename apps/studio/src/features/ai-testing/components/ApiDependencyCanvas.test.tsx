@@ -1,0 +1,84 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { TestThemeProvider } from '@/test/TestThemeProvider'
+import type { DependencyGraph } from '../api/apiDependency.contract'
+import type { InterfaceConfigItem } from '../api/interfaceConfig.api'
+import { ApiDependencyWorkspace } from './ApiDependencyWorkspace'
+
+vi.mock('./ApiInterfaceSelector', () => ({
+  ApiInterfaceSelector: ({ onSelectionRows, autoFocus }: {
+    onSelectionRows?: (rows: object[]) => void
+    autoFocus: boolean
+  }) => <button autoFocus={autoFocus} onClick={() => onSelectionRows?.([{
+    interfaceId: 'c', name: '订单明细', method: 'GET', path: '/orders/b',
+    softwareRepositoryId: 'repo', softwareRepositoryName: '订单服务', description: '', tags: [], requirements: [], sourceType: 'manual',
+  }])}>选择订单明细</button>,
+}))
+
+class ResizeObserverMock {
+  private readonly callback: ResizeObserverCallback
+  constructor(callback: ResizeObserverCallback) { this.callback = callback }
+  observe(target: Element) {
+    this.callback([{
+      target,
+      contentRect: { width: 800, height: 600, top: 0, left: 0, bottom: 600, right: 800, x: 0, y: 0, toJSON: () => ({}) },
+    } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver)
+  }
+  unobserve() {}
+  disconnect() {}
+}
+
+const items: InterfaceConfigItem[] = [
+  { interfaceId: 'a', name: '获取任务详情', method: 'GET', path: '/tasks/{id}', source: 'automatic', availability: 'available' },
+  { interfaceId: 'b', name: '更新任务并保留作业', method: 'PUT', path: '/tasks/{id}/keep-jobs', source: 'automatic', availability: 'available' },
+  { interfaceId: 'c', name: '订单明细', method: 'GET', path: '/orders/b', source: 'manual', availability: 'available' },
+]
+
+const graph: DependencyGraph = {
+  schemaVersion: 'api_dependency_graph/1.0',
+  scenarios: [{
+    scenarioId: 'scene', title: '场景', targetStepId: 'b',
+    steps: [
+      { stepId: 'a', interfaceId: 'a', source: 'manual', evidenceRefs: [] },
+      { stepId: 'b', interfaceId: 'b', source: 'manual', evidenceRefs: [] },
+    ],
+    dependencies: [], inputs: [],
+  }],
+}
+
+const editor = { conflict: false, start: vi.fn(), markDirty: vi.fn(), clear: vi.fn() }
+
+beforeEach(() => {
+  vi.stubGlobal('ResizeObserver', ResizeObserverMock)
+  vi.stubGlobal('DOMMatrixReadOnly', class { m22 = 1 })
+})
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks() })
+
+it('renders the real canvas, adds a step, selects a node and connects ports', async () => {
+  const onChange = vi.fn()
+  render(<TestThemeProvider><ApiDependencyWorkspace requirementId="req" projectId="project" items={items}
+    graph={graph} currentSource={false} canImport editable canRemove onRemoveInterface={() => undefined}
+    dirty={false} stale={false} busy={false} blocked={false} fieldDirty={false} editor={editor}
+    leaveFields={() => true} onDiscardFields={() => undefined} onChange={onChange}
+    onSave={() => undefined} onDiscard={() => undefined} /></TestThemeProvider>)
+  expect(await screen.findByText('获取任务详情')).toBeInTheDocument()
+  expect(screen.getByText('更新任务并保留作业')).toBeInTheDocument()
+  expect(screen.getByText('场景目标')).toBeInTheDocument()
+
+  fireEvent.click(screen.getByText('获取任务详情'))
+  expect(await screen.findByRole('button', { name: '移除步骤' })).toBeInTheDocument()
+
+  fireEvent.click(screen.getByText('添加接口'))
+  expect(await screen.findByText('从接口库添加步骤')).toBeInTheDocument()
+  fireEvent.click(screen.getByText('选择订单明细'))
+  fireEvent.click(screen.getByText('添加到画布'))
+  await waitFor(() => expect(onChange).toHaveBeenCalledWith(expect.objectContaining({
+    scenarios: [expect.objectContaining({ steps: expect.arrayContaining([expect.objectContaining({ interfaceId: 'c' })]) })],
+  })))
+
+  fireEvent.click(document.querySelector('[aria-label="获取任务详情 · 输出连接点"]')!)
+  fireEvent.click(document.querySelector('[aria-label="更新任务并保留作业 · 输入连接点"]')!)
+  await waitFor(() => expect(onChange).toHaveBeenCalledWith(expect.objectContaining({
+    scenarios: [expect.objectContaining({ dependencies: [expect.objectContaining({ fromStepId: 'a', toStepId: 'b' })] })],
+  })))
+})

@@ -1,5 +1,5 @@
 import { Alert, Button, Empty, Input, Modal, Popconfirm, Select, Tag } from 'antd'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { randomId } from '@/shared/utils/crypto'
 import type { ApiInterfaceListItem } from '@/features/interface-library/types'
 import type { DependencyGap, DependencyGraph, DependencyRelation, DependencyScenario, DependencyValidation, ScenarioCollectionSource } from '../api/apiDependency.contract'
@@ -26,6 +26,7 @@ type Props = {
   editable: boolean
   canRemove: boolean
   onRemoveInterface: (interfaceId: string) => void
+  highlightInterfaceId?: string
   dirty: boolean
   stale: boolean
   busy: boolean
@@ -122,20 +123,23 @@ function useGraphSelection(scenarioId: string | undefined, leaveFields: () => bo
   return { selection, select }
 }
 
-function UnassignedInterfaces({ items, canRemove, onRemove }: {
+function UnassignedInterfaces({ items, canRemove, onRemove, highlightId }: {
   items: InterfaceConfigItem[]
   canRemove: boolean
   onRemove: (interfaceId: string) => void
+  highlightId?: string
 }) {
+  const [open, setOpen] = useState(Boolean(highlightId))
+  useEffect(() => { if (highlightId) setOpen(true) }, [highlightId])
   if (!items.length) return null
-  return <details className="rounded-xl border border-dashed border-(--srf-card-border) bg-(--srf-card) px-3">
+  return <details open={open} onToggle={event => setOpen(event.currentTarget.open)} className="rounded-xl border border-dashed border-(--srf-card-border) bg-(--srf-card) px-3">
     <summary className="cursor-pointer py-2 text-xs font-medium">
       未编入场景的接口 <Tag className="m-0 ms-1">{items.length}</Tag>
     </summary>
     <p className="m-0 pb-1 text-xs text-(--srf-text-secondary)">
       这些接口在配置选集里，但没有被任何场景步骤引用。移除只影响配置选集，不会改动已编入场景的步骤。
     </p>
-    <InterfaceConfigSelectionRows items={items} canRemove={canRemove} onRemove={onRemove} />
+    <InterfaceConfigSelectionRows items={items} canRemove={canRemove} onRemove={onRemove} highlightId={highlightId} />
   </details>
 }
 
@@ -175,7 +179,8 @@ function ScenarioInspector({ scenarioId, scene, selection, members, chosenStep, 
           editor={editor} leaveFields={leaveFields}
           label={label} editable={canEdit} onChange={onUpdate} onDelete={() => onRemove({ type: 'step', id: chosenStep.stepId })} />
         {canRemove && <div className="mt-3 border-t border-(--srf-card-border) pt-3">
-          <Button size="small" danger onClick={() => onRemoveInterface(chosenStep.interfaceId)}>从配置移除接口</Button>
+          <Button size="small" danger aria-label={`从配置移除接口 ${label(chosenStep.interfaceId).title}`}
+            onClick={() => onRemoveInterface(chosenStep.interfaceId)}>从配置移除接口</Button>
           <p className="m-0 mt-1 text-xs text-(--srf-text-secondary)">
             配置级移除：该接口会从选集移除，并清理所有场景中引用它的步骤、连线和场景输入；「移除步骤」只改当前场景。
           </p>
@@ -187,7 +192,7 @@ function ScenarioInspector({ scenarioId, scene, selection, members, chosenStep, 
 
 export function ApiDependencyWorkspace({
   requirementId, projectId, items, graph, validation, unsavedValidation, adopted, currentSource, canImport, editable, canRemove, onRemoveInterface,
-  dirty, stale, busy, blocked, fieldDirty, editor, leaveFields, onDiscardFields, onChange, onSave, onDiscard,
+  highlightInterfaceId, dirty, stale, busy, blocked, fieldDirty, editor, leaveFields, onDiscardFields, onChange, onSave, onDiscard,
 }: Props) {
   const [activeId, setActiveId] = useState<string>()
   const [pick, setPick] = useState<ConnectionPick | null>(null)
@@ -323,7 +328,7 @@ export function ApiDependencyWorkspace({
           }} onRemoveInterface={onRemoveInterface} />
       </div>
     </> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={canEdit ? '尚无场景，可添加场景并从接口库选择步骤。' : '暂无场景。'} />}
-    <UnassignedInterfaces items={unassigned} canRemove={canRemove} onRemove={onRemoveInterface} />
+    <UnassignedInterfaces items={unassigned} canRemove={canRemove} onRemove={onRemoveInterface} highlightId={highlightInterfaceId} />
     {overlay && <GraphOverlays overlay={overlay} canEdit={canEdit} projectId={projectId} requirementId={requirementId}
       onClose={() => setOverlay(undefined)} onScenario={addScenario} onInterface={addStep} />}
   </section>
