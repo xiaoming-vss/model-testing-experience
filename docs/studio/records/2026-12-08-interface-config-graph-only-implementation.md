@@ -48,7 +48,7 @@ Demo 原型与原型验收文件在方案选定后按仓库原型规则删除；
 
 ### 自动化
 
-- `apps/studio` 使用 Node `22.23.1`，`npm run verify` 全量通过：233 个测试文件、1342 项测试通过；`type-check`、`lint`、大小预算、主题、CSS 预算/结构、边界、Tailwind、构建和 bundle 预算均通过。
+- `apps/studio` 使用 Node `22.23.1`，`npm run verify` 全量通过：233 个测试文件、1344 项测试通过；`type-check`、`lint`、大小预算、主题、CSS 预算/结构、边界、Tailwind、构建和 bundle 预算均通过。
 - 新增用例：无图版本只读、未编入区移除 + 撤销、检查器移除 + 影响摘要、冲突后必须放弃过期图草稿、图内添加步骤保存、无游离接口时隐藏、只读角色隐藏移除入口、missing 接口反馈、当前采用的 derive 失败重试。
 - 新增 `ApiDependencyCanvas.test.tsx` 真实画布用例，覆盖节点渲染、`＋添加接口`、选中节点和端口连线。
 - 两个相关页面文件定向运行：82 项通过。
@@ -64,10 +64,10 @@ Demo 原型与原型验收文件在方案选定后按仓库原型规则删除；
 | 有图候选编辑保存 | 1440×950 浅 | 通过（另一需求的临时候选，测试后删除）：添加场景后保存，服务端图变为 2 个场景 |
 | 无图版本只读 | 1440×950 浅/深、390×844 | 通过：DFMR 当前槽为空，只读回退显示 `legacySeed` 的 1 个接口（Casdoor_Login），无添加/移除入口 |
 | 窄屏 390×844 | 390×844 触屏，浅/深 | 通过：图、未编入区、移除确认框（374px 宽）均在视口内，无横向溢出 |
-| P1/P2 定向复核 | 1440×950、390×844 | 通过：当前 7720 图正常；检查器确认框含 `target_step_id`、`business_reviews`；临时候选移除后撤销自动展开并高亮「已补回」；撤销提示可关闭；无 console error、无横向溢出；临时候选已删除 |
+| P1/P2 定向复核 | 1440×950、390×844 | 通过：当前 7720 图正常；检查器确认框用「目标步骤、人工复核记录」的用户可读描述；临时候选移除后撤销自动展开并高亮「已补回」；撤销提示可关闭；无 console error、无横向溢出；临时候选已删除 |
 | 查看本次提取、采用、生成 | 1440×950 | 部分：`开始生成` 已触发；清理后没有当前采用/提取续跑，随后已采用 `7720b70a`（`continueAfter=false`），当前配置已存在但无续跑，故 `查看本次提取` 仍未出现，相关 UI 由自动化测试覆盖。此次点击在 DFMR 的 legacy seed 上启动了旧 `match` 运行，后正常结束并新增 `d2a43b40` 候选；未手工改库 |
 
-## 评审修复（P1/P2）
+## 评审修复（第一轮 P1/P2）
 
 - P1-1：空态按能力如实描述；`empty_repository_scope`/`api_interface_match_disabled`/`interface_unavailable` 三条错误文案改为维护仓库、管理员开启匹配、重新生成等真实动作；测试和 Panorama 断言同步。记录中明确这是对「匹配关闭时手工建配置并采用」的能力放弃，无图历史配置只能重新生成。
 - P2-1：保留工作区测试的轻量画布替身，同时新增 `ApiDependencyCanvas.test.tsx` 真实画布用例，覆盖节点渲染、`＋添加接口`、选中和端口连线。
@@ -75,7 +75,14 @@ Demo 原型与原型验收文件在方案选定后按仓库原型规则删除；
 - P2-3：补充无游离接口隐藏、只读角色隐藏移除入口、`interfaceRemovalImpact` 步骤/连线单测。
 - P2-5：从当前采用移除走 derive；derive 失败时确认框保留并提供「重试移除」，底部重试覆盖 derive；测试覆盖失败后重试。
 - P2-6：记录补充恢复步骤和仓库内只读夹具 `components/__fixtures__/interface-config-no-graph.json`；CSS 注释改为「图」；分支合入表述修正；UI-GUIDELINES 补充从当前采用移除会派生新候选。
-- 建议：撤销提示可关闭且接口已被补回时改为状态文本；撤销后自动展开/高亮并提示步骤未恢复；检查器移除按钮 `aria-label` 带接口名；影响列表换行与 `target_step_id`/`business_reviews` 范围；missing 接口显示可见错误。
+- 建议：撤销提示可关闭且按候选隔离，接口已被补回时改为状态文本；撤销后自动展开/高亮并提示步骤未恢复；检查器移除按钮 `aria-label` 带接口名；影响列表换行，文案用用户可读的目标步骤/人工复核；移除死属性 `data-highlight`；测试关闭按钮按文案限定到对应 Alert；missing 接口显示可见错误。后续验证不再写共享开发库，优先使用只读夹具/可丢弃副本。
+
+## 第二轮聚焦复核（P2-7/P2-8/P2-9）
+
+- P2-7：「重试移除」恢复 `error.command.id === shownId` 判定，底部重试只作用于失败的那个候选；新增「失败后切到另一个候选不出现重试移除」用例。
+- P2-8：只读夹具改为全合成数据，20 个合成 `interfaceIds` 对应 20 个合成 `items`（假 ID、`demo-service`、`/api/demo/...`），只读清单实际显示 20 行；用例不再依赖真实候选、仓库或路径。
+- P2-9：空态按 `canGenerate` 分支；能力开启但账号无 `execute` 时显示「当前账号没有生成权限或权限尚未加载」，不再出现「可生成但没有按钮」；新增对应用例。
+- 建议 g–l：撤销提示/高亮按 `candidateId` 隔离；确认文案改为「目标步骤、人工复核记录」；移除死属性 `data-highlight`；测试关闭按钮按提示文案限定到对应 Alert；`useInterfaceConfig.test.ts` 用例名改为不承诺已删除入口；后续验证不再写共享开发库，优先只读夹具或可丢弃副本。
 
 ## 后续状态（2026-12-08）
 
@@ -101,13 +108,13 @@ Demo 原型与原型验收文件在方案选定后按仓库原型规则删除；
 
 ## 恢复与只读复核
 
-运行时备份只在本机 `.scratch/config-cleanup-backup-20261208-153334.json`（0600，不随仓库分发）。恢复步骤：
+运行时备份只在本机 `.scratch/config-cleanup-backup-20261208-153334.json`（0600，不随仓库分发）。后续同类只读验收不得再写共享开发库，优先使用本夹具或可丢弃的库副本。恢复步骤：
 
 1. 仅在可回退的开发库副本执行，先停止写入并确认没有运行中的候选/采用；读取备份的 `targets`、`preCounts` 和 `references`。
 2. 事务内按原 ID 重新插入 3 个 `ai_generation_candidates` 行（原 `content`、`chain_id`、`stage_id`、snapshot/attempt token、`derived_from_candidate_id`、`disposition`、`frozen_at` 等；5ee3 的父候选是 cf50），恢复 `ai_generation_stage_contents` 的原 `content`/`content_token`/`source_candidate_id`；这一步会把当前槽从 7720 回退到 5ee3，执行前要明确是否真要回退当前采用。审核回执原本未删，无需重建。
 3. 提交后核对 3 个候选 ID、`interfaceIds` 数量（20/20/30）、当前采用槽和候选列表，再执行只读回退检查。
 
-仓库内可复现的只读夹具：`apps/studio/src/features/ai-testing/components/__fixtures__/interface-config-no-graph.json`。它保留已删除候选 `5ee3a355…` 的 20 个 `interfaceIds`，并保留两个代表性 `items`（`Casdoor_Login`、`获取任务详情`）供只读渲染；对应的 `InterfaceConfigWorkspace.test.tsx` 用例验证无图、只读、无移除入口。开发库那 3 份无图候选已删除，不能只靠 `.scratch` 备份复现只读路径。
+仓库内可复现的只读夹具：`apps/studio/src/features/ai-testing/components/__fixtures__/interface-config-no-graph.json`。它使用 20 个合成 `interfaceIds` 和 20 个合成 `items`（假 ID、`demo-service`、`/api/demo/...`），不再包含真实库标识，并让只读清单实际显示 20 行；对应的 `InterfaceConfigWorkspace.test.tsx` 用例验证无图、只读、20 行、无移除入口。开发库那 3 份无图候选已删除，不能只靠 `.scratch` 备份复现只读路径。
 
 ## 数据清理摘要
 

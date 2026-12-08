@@ -9,7 +9,7 @@ import type { ConfigContinuation, InterfaceConfig, InterfaceConfigCandidate, Int
 import noGraphSnapshot from './__fixtures__/interface-config-no-graph.json'
 import { InterfaceConfigWorkspace } from './InterfaceConfigWorkspace'
 
-vi.mock('@/domain/projects/hooks/useProjectAccess', () => ({ useProjectAccess: () => ({ can: (action: string) => action !== 'write' || allowWrite }) }))
+vi.mock('@/domain/projects/hooks/useProjectAccess', () => ({ useProjectAccess: () => ({ can: (action: string) => action === 'write' ? allowWrite : action === 'execute' ? allowExecute : true }) }))
 vi.mock('./ApiDependencyCanvas', () => ({
   ApiDependencyCanvas: ({ scenario, editable, label, onAdd, onSelect }: {
     scenario: { steps: { stepId: string; interfaceId: string }[] }
@@ -58,7 +58,9 @@ let slot: InterfaceConfigCurrent
 let currentReply: (() => Response | Promise<Response>) | undefined
 let scenarioFailure: { action: 'preview' | 'import'; status: number; reason?: string } | undefined
 let allowWrite: boolean
+let allowExecute: boolean
 let candidate: InterfaceConfigCandidate | null
+let extraCandidate: InterfaceConfigCandidate | null
 let adoptedCandidates: Map<string, InterfaceConfigCandidate>
 let attempt: object | null
 let continuation: ConfigContinuation | null
@@ -77,12 +79,13 @@ const ok = (data: unknown, status = 200) => new Response(JSON.stringify({ code: 
 
 beforeEach(() => {
   allowWrite = true
+  allowExecute = true
   currentReply = undefined
   scenarioFailure = undefined
   slot = { stage: 'interface_config', currentToken: 'slot-token', candidateId: null, content: null, format: null, invalidatedAt: null,
     invalidatedReason: null, active: false, capabilities: { unifiedEnabled: true, matchEnabled: true } }
   adoptedCandidates = new Map()
-  candidate = null; attempt = null; continuation = null; latestAttempt = undefined; extractReply = undefined; failEdit = false; failDerive = false; failTransport = false; legacyRunning = false; calls = []
+  candidate = null; extraCandidate = null; attempt = null; continuation = null; latestAttempt = undefined; extractReply = undefined; failEdit = false; failDerive = false; failTransport = false; legacyRunning = false; calls = []
   vi.stubGlobal('fetch', vi.fn(async (input: string, init: RequestInit = {}) => {
     const method = init.method ?? 'GET'
     const path = input.replace(prefix, '')
@@ -91,7 +94,10 @@ beforeEach(() => {
     if (path === '/current') return currentReply?.() ?? ok(slot)
     if (path === extractRun && extractReply) return extractReply(body)
     if (path.startsWith('/continuation')) return ok({ continuation })
-    if (path.startsWith('/candidates?')) return ok({ items: candidate ? [{ ...candidate, interfaceCount: candidate.interfaceConfig.items.length }] : [], total: candidate ? 1 : 0 })
+    if (path.startsWith('/candidates?')) {
+      const items = [candidate, extraCandidate].filter((item): item is InterfaceConfigCandidate => Boolean(item))
+      return ok({ items: items.map(item => ({ ...item, interfaceCount: item.interfaceConfig.items.length })), total: items.length })
+    }
     if (path === '/attempts/latest') return ok({ attempt: latestAttempt === undefined ? attempt : latestAttempt })
     if (path.startsWith('/attempts/')) return ok({ attempt })
     if (path === '/candidate-run') {
@@ -123,6 +129,7 @@ beforeEach(() => {
       return ok({ candidate, replayed: false })
     }
     if (path === '/candidates/version-2') return ok(candidate)
+    if (path === '/candidates/candidate-b') return ok(extraCandidate)
     const adoptedId = path.split('/')[2]
     const adoptedCandidate = adoptedCandidates.get(adoptedId)
     if (adoptedCandidate && method === 'GET') return ok(adoptedCandidate)
@@ -728,13 +735,15 @@ it.each(['replaced', 'lost-after', 'lost-before', 'adoption-changed'])('recovers
   close()
 })
 
-it('renders the repository no-graph snapshot through the read-only fallback', async () => {
+it('renders a synthetic 20-interface no-graph snapshot through the read-only fallback', async () => {
   slot = { ...slot, candidateId: noGraphSnapshot.candidateId, interfaceConfig: noGraphSnapshot.interfaceConfig as InterfaceConfig }
   const { close } = mount()
   expect(await screen.findByText('该版本没有依赖图')).toBeVisible()
-  expect(screen.getByText('Casdoor_Login')).toBeVisible()
-  expect(screen.getByText('获取任务详情')).toBeVisible()
-  expect(screen.getByText('GET /api/zata-manager/tasks/{id}')).toBeVisible()
+  expect(screen.getByText('示例接口 01')).toBeVisible()
+  expect(screen.getByText('示例接口 20')).toBeVisible()
+  expect(screen.getByText('GET /api/demo/items/01')).toBeVisible()
+  expect(screen.getByText('20 个接口')).toBeVisible()
+  expect(screen.getAllByText('demo-service')).toHaveLength(20)
   expect(screen.getByText('只读')).toBeVisible()
   expect(screen.queryByRole('button', { name: /从配置移除接口/ })).not.toBeInTheDocument()
   close()
@@ -781,7 +790,14 @@ it('removes an unassigned interface from the configuration and restores it throu
   expect(await screen.findByText('已把「订单明细」补回选集；原移除清理的场景步骤和连线没有恢复，需要重新添加。')).toBeVisible()
   expect(screen.getByText('已补回')).toBeVisible()
   expect(screen.getByText('订单明细')).toBeVisible()
-  fireEvent.click(document.querySelector('.ant-alert-close-icon') as HTMLElement)
+  click('查看当前内容')
+  expect(await screen.findByText('尚未采用')).toBeVisible()
+  expect(screen.queryByText(/已把「订单明细」补回选集/)).not.toBeInTheDocument()
+  expect(screen.queryByText('已补回')).not.toBeInTheDocument()
+  fireEvent.click(await screen.findByRole('button', { name: /候选 version-/ }))
+  expect(await screen.findByText(/已把「订单明细」补回选集/)).toBeVisible()
+  const undoAlert = screen.getByText(/已把「订单明细」补回选集/).closest('.ant-alert') as HTMLElement
+  fireEvent.click(undoAlert.querySelector('.ant-alert-close-icon') as HTMLElement)
   expect(screen.queryByText(/已把「订单明细」补回选集/)).not.toBeInTheDocument()
   close()
 })
@@ -865,6 +881,8 @@ it('derives a new candidate when removing from the current version and retries a
   fireEvent.click(await screen.findByRole('button', { name: '退货申请' }))
   fireEvent.click(await screen.findByRole('button', { name: '从配置移除接口 退货申请' }))
   const dialog = (await screen.findByText('从配置移除接口？')).closest('.ant-modal') as HTMLElement
+  expect(within(dialog).getByText(/所有场景中引用它的步骤、连线、场景输入、目标步骤和人工复核记录会被清理/)).toBeInTheDocument()
+  expect(within(dialog).queryByText(/target_step_id|business_reviews/)).not.toBeInTheDocument()
   fireEvent.click(await within(dialog).findByRole('button', { name: '从配置移除' }))
   await waitFor(() => expect(within(dialog).getByText('配置已被更新。已刷新最新版本，请复核后重试。')).toBeVisible())
   expect(screen.getByText('从配置移除接口？')).toBeVisible()
@@ -875,6 +893,42 @@ it('derives a new candidate when removing from the current version and retries a
     expect.objectContaining({ removeInterfaceIds: ['a'] }),
   ])
   await waitFor(() => expect(screen.queryByText('从配置移除接口？')).not.toBeInTheDocument())
+  close()
+})
+
+it('does not retry a removal on a different candidate after switching versions', async () => {
+  slot.capabilities!.dependencyGraphEnabled = true
+  candidate = makeCandidate([row])
+  candidate.interfaceConfig.graph = { schemaVersion: 'api_dependency_graph/1.0', scenarios: [{
+    scenarioId: 'scene', title: '场景', targetStepId: null, inputs: [], dependencies: [],
+    steps: [{ stepId: 'step-a', interfaceId: 'a', source: 'manual', evidenceRefs: [] }],
+  }] }
+  extraCandidate = { ...makeCandidate([row]), candidateId: 'candidate-b', candidateToken: 'other-token' }
+  failEdit = true
+  const { close } = mount()
+  fireEvent.click(await screen.findByRole('button', { name: /候选 version-/ }))
+  fireEvent.click(await screen.findByRole('button', { name: '退货申请' }))
+  fireEvent.click(await screen.findByRole('button', { name: '从配置移除接口 退货申请' }))
+  const dialog = (await screen.findByText('从配置移除接口？')).closest('.ant-modal') as HTMLElement
+  expect(within(dialog).getByText(/所有场景中引用它的步骤、连线、场景输入、目标步骤和人工复核记录会被清理/)).toBeInTheDocument()
+  expect(within(dialog).queryByText(/target_step_id|business_reviews/)).not.toBeInTheDocument()
+  fireEvent.click(await within(dialog).findByRole('button', { name: '从配置移除' }))
+  await waitFor(() => expect(within(dialog).getByText('配置已被更新。已刷新最新版本，请复核后重试。')).toBeVisible())
+  fireEvent.click(within(dialog).getByRole('button', { name: /取\s*消/ }))
+  expect(await screen.findByRole('button', { name: '重试移除' })).toBeVisible()
+  fireEvent.click(await screen.findByRole('button', { name: /候选 candidat/ }))
+  await waitFor(() => expect(screen.queryByRole('button', { name: /候选 candidat/ })).not.toBeInTheDocument())
+  expect(screen.getByRole('button', { name: /候选 version-/ })).toBeVisible()
+  expect(screen.queryByRole('button', { name: '重试移除' })).not.toBeInTheDocument()
+  close()
+})
+
+it('does not promise generation when the account cannot execute', async () => {
+  allowExecute = false
+  slot.capabilities = { unifiedEnabled: true, matchEnabled: true }
+  const { close } = mount()
+  expect(await screen.findByText('当前没有可用的接口配置。当前账号没有生成权限或权限尚未加载，无法在此新建配置。')).toBeVisible()
+  expect(screen.queryByRole('button', { name: '开始生成' })).not.toBeInTheDocument()
   close()
 })
 

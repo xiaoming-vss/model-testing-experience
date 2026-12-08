@@ -177,7 +177,7 @@ function impactCounts(impact: InterfaceRemovalImpact[]) {
 export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
   const { projectId, requirementId, open, onClose, inspectorContainer, inspectorActionContainer } = props
   const workspace = useConfigWorkspace(props)
-  const { state, slot, currentId, awaitingCurrent, isCurrentView, list, shownId, can, canChange,
+  const { state, slot, currentId, awaitingCurrent, isCurrentView, list, shownId, can, canChange, canGenerate,
     busy, continuation, recovery, localError, setLocalError, readError, save, replay } = workspace
   const { current, candidate, candidates, candidateId, result, pending, error, running } = state
   const { draft, setDraft, fields, graphEnabled, currentDetail, canEditGraph, stale, adopted, changeGraph } =
@@ -185,8 +185,7 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
   const [removalTarget, setRemovalTarget] = useState<{ item: InterfaceConfigItem; impact: InterfaceRemovalImpact[] }>()
   const [removalNotice, setRemovalNotice] = useState<{ interfaceId: string; name: string; candidateId: string; impact: InterfaceRemovalImpact[] }>()
   const [removalAttempted, setRemovalAttempted] = useState(false)
-  const [restoredInterfaceId, setRestoredInterfaceId] = useState<string>()
-  const [undoNotice, setUndoNotice] = useState<string>()
+  const [undoReceipt, setUndoReceipt] = useState<{ candidateId: string; interfaceId: string; name: string }>()
   const editing = Boolean(draft) || fields.dirty || fields.conflict
   const validation = error && (error.command.kind === 'edit' || error.command.kind === 'derive' || error.command.kind === 'create') &&
     error.command.body.graph === draft?.graph ? error.validation : undefined
@@ -195,7 +194,10 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
   const undoAlreadyPresent = Boolean(visibleRemovalNotice && list?.interfaceIds.includes(visibleRemovalNotice.interfaceId))
   const canUndoRemoval = Boolean(visibleRemovalNotice) && canRemove && !undoAlreadyPresent
   const removalCounts = visibleRemovalNotice ? impactCounts(visibleRemovalNotice.impact) : undefined
-  const failedRemovalIds = error && (error.command.kind === 'edit' || error.command.kind === 'derive')
+  const visibleUndoReceipt = undoReceipt?.candidateId === shownId ? undoReceipt : undefined
+  const undoNotice = visibleUndoReceipt
+    ? `已把「${visibleUndoReceipt.name}」补回选集；原移除清理的场景步骤和连线没有恢复，需要重新添加。` : undefined
+  const failedRemovalIds = error && (error.command.kind === 'edit' || error.command.kind === 'derive') && error.command.id === shownId
     ? error.command.body.removeInterfaceIds : undefined
   const removalFailure = removalAttempted && Boolean(pending?.uncertain || error)
   useInterfaceSelectionGuard(open && editing,
@@ -221,7 +223,7 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
     }
     setLocalError(undefined)
     setRemovalAttempted(false)
-    setUndoNotice(undefined)
+    setUndoReceipt(undefined)
     setRemovalTarget({
       item,
       impact: interfaceRemovalImpact(list.graph, interfaceId, id => list.items.find(value => value.interfaceId === id)?.name || id),
@@ -235,7 +237,7 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
     if (receipt && (receipt.kind === 'create' || receipt.kind === 'edit' || receipt.kind === 'derive')) {
       setRemovalTarget(undefined)
       setRemovalAttempted(false)
-      setRestoredInterfaceId(undefined)
+      setUndoReceipt(undefined)
       setRemovalNotice({ interfaceId: item.interfaceId, name: item.name || item.interfaceId, candidateId: receipt.candidateId, impact })
     }
   }
@@ -246,19 +248,18 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
       const { item, impact } = removalTarget
       setRemovalTarget(undefined)
       setRemovalAttempted(false)
-      setRestoredInterfaceId(undefined)
+      setUndoReceipt(undefined)
       setRemovalNotice({ interfaceId: item.interfaceId, name: item.name || item.interfaceId, candidateId: receipt.candidateId, impact })
     }
   }
   async function undoRemoval() {
     if (!visibleRemovalNotice || !canUndoRemoval) return
     const receipt = await save({ addInterfaceIds: [visibleRemovalNotice.interfaceId] })
-    if (receipt) {
+    if (receipt && (receipt.kind === 'create' || receipt.kind === 'edit' || receipt.kind === 'derive')) {
       const interfaceId = visibleRemovalNotice.interfaceId
       const name = visibleRemovalNotice.name
       setRemovalNotice(undefined)
-      setRestoredInterfaceId(interfaceId)
-      setUndoNotice(`已把「${name}」补回选集；原移除清理的场景步骤和连线没有恢复，需要重新添加。`)
+      setUndoReceipt({ candidateId: receipt.candidateId, interfaceId, name })
     }
   }
   const others = candidates.data?.items.filter(item => item.candidateId !== currentId && item.candidateId !== candidateId) ?? []
@@ -283,12 +284,14 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
           action={undoAlreadyPresent
             ? <span className="text-xs">接口已在选集中</span>
             : <Button size="small" disabled={!canUndoRemoval} onClick={() => void undoRemoval()}>撤销补回</Button>} />}
-        {undoNotice && <Alert type="info" showIcon closable title={undoNotice} onClose={() => setUndoNotice(undefined)} />}
+        {undoNotice && <Alert type="info" showIcon closable title={undoNotice} onClose={() => setUndoReceipt(undefined)} />}
         {!fields.active && (awaitingCurrent || readError) ? null : !fields.active && (current.isPending || (!isCurrentView && candidate.isPending)) ? <Spin />
           : !list ? <p className="m-0 rounded-lg border border-dashed border-(--srf-card-border) px-3 py-6 text-center text-xs text-(--srf-text-secondary)">
-            {slot?.capabilities?.unifiedEnabled && slot.capabilities.matchEnabled
+            {canGenerate
               ? '当前没有可用的接口配置。可开始生成新版本。'
-              : '当前没有可用的接口配置。自动匹配未启用，无法在此新建配置；请联系管理员开启自动匹配。'}
+              : slot?.capabilities?.unifiedEnabled && slot.capabilities.matchEnabled
+                ? '当前没有可用的接口配置。当前账号没有生成权限或权限尚未加载，无法在此新建配置。'
+                : '当前没有可用的接口配置。自动匹配未启用，无法在此新建配置；请联系管理员开启自动匹配。'}
           </p>
             : list.graph ? <>
               {currentDetail.isError && !fields.conflict && canChange && graphEnabled && <Alert type="warning" showIcon
@@ -297,7 +300,7 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
                 graph={fields.scope.graph} validation={fields.scope.validation} unsavedValidation={validation}
                 adopted={adopted} currentSource={isCurrentView} fieldDirty={fields.dirty} editor={fields.editor} leaveFields={fields.leave} onDiscardFields={fields.discard}
                 canImport={can('write')} editable={canEditGraph} canRemove={canRemove} onRemoveInterface={requestRemoval}
-                highlightInterfaceId={restoredInterfaceId} dirty={Boolean(draft)} stale={stale}
+                highlightInterfaceId={visibleUndoReceipt?.interfaceId} dirty={Boolean(draft)} stale={stale}
                 busy={busy || running} blocked={Boolean(readError) || !canEditGraph}
                 onChange={changeGraph}
                 onSave={() => void saveGraph()} onDiscard={() => setDraft(undefined)} />
@@ -338,7 +341,7 @@ function RemovalDialogBody({ target }: { target: { item: InterfaceConfigItem; im
       </div>
     </div>
     <Alert type="warning" showIcon title="这是配置级移除，不是「移除步骤」"
-      description="接口会从配置选集移除并记入排除列表，重新匹配时不再纳入；所有场景中引用它的步骤、连线、场景输入、目标步骤（target_step_id）和人工复核（business_reviews）会被清理。" />
+      description="接口会从配置选集移除并记入排除列表，重新匹配时不再纳入；所有场景中引用它的步骤、连线、场景输入、目标步骤和人工复核记录会被清理。" />
     <div className="rounded-lg border border-(--srf-card-border) p-2.5 text-xs">
       <strong>影响 {counts.scenarios} 个场景 · {counts.steps} 个步骤 · {counts.edges} 条连线</strong>
       {impact.length ? <ul className="my-1 list-inside list-disc space-y-1 text-(--srf-text-secondary) [overflow-wrap:anywhere]">

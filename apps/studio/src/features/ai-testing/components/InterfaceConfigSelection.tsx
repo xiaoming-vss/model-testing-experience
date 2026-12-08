@@ -15,7 +15,7 @@ function interfaceLabel(item: InterfaceConfigItem) {
 /** Compact rows shared by the read-only fallback and the unassigned-interface disclosure. */
 export function InterfaceConfigSelectionRows({ items, canRemove = false, onRemove, highlightId }: SelectionRowsProps) {
   return <ul className="m-0 list-none divide-y divide-(--srf-card-border) p-0">
-    {items.map(item => <li key={item.interfaceId} data-highlight={highlightId === item.interfaceId || undefined}
+    {items.map(item => <li key={item.interfaceId}
       style={highlightId === item.interfaceId ? { background: 'var(--srf-accent-soft)' } : undefined}
       className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 py-2">
       <div className="min-w-0 grow">
