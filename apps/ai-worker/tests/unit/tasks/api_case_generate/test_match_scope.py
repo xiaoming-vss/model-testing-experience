@@ -49,6 +49,110 @@ def respond(material, transform=lambda value: value):
 
 
 class MatchScopeTests(unittest.TestCase):
+    def test_dependency_repair_locates_all_invalid_gap_links_and_keeps_the_gaps(self):
+        frozen = frozen_match()
+        frozen["scenarioGraph"] = True
+        frozen["materialBlocks"].append(
+            {"sourceBlockId": "B2", "text": "另一场景的状态说明", "locator": "B2"}
+        )
+        initial = material_output()
+        initial["evidence"].append(
+            {"evidenceId": "other-evidence", "sourceBlockId": "B2", "quote": "另一场景的状态说明"}
+        )
+        order = initial["scenarios"][0]
+        peer = {**order["actions"][0], "actionId": "peer", "order": 2, "references": []}
+        order["actions"][0]["order"] = 3
+        order["actions"].insert(0, peer)
+        peer["preconditions"] = [
+            {
+                "constraintId": "peer-rule",
+                "text": "前置状态有待确认",
+                "basisStatus": "needs_confirmation",
+                "sourceBlockIds": ["B1"],
+            }
+        ]
+        initial["scenarios"].append(
+            {
+                "scenarioId": "other",
+                "title": "另一场景",
+                "sourceBlockIds": ["B2"],
+                "actions": [
+                    {
+                        **peer,
+                        "actionId": "other-action",
+                        "sourceBlockIds": ["B2"],
+                        "preconditions": [],
+                    }
+                ],
+            }
+        )
+        # The redacted live failure shape: an existing peer constraint and evidence
+        # that exists in the result but belongs to another scenario.
+        refined = copy.deepcopy(initial)
+        refined["scenarios"][0]["unresolved"] = [
+            {
+                "code": "state_unknown",
+                "scenarioId": "order",
+                "actionId": "create",
+                "constraintId": "peer-rule",
+                "detail": "订单的前置状态未知",
+            }
+        ]
+        refined["coverageGaps"] = [
+            {
+                "code": "conflict",
+                "scenarioId": "order",
+                "actionId": "create",
+                "evidenceIds": ["other-evidence"],
+                "detail": "目录与材料存在尚待确认的冲突",
+            }
+        ]
+        corrected = copy.deepcopy(refined)
+        corrected["scenarios"][0]["unresolved"][0]["actionId"] = "peer"
+        corrected["coverageGaps"][0]["evidenceIds"] = ["ev"]
+
+        def answer(message, *, repair):
+            payload = json.JSONDecoder().raw_decode(
+                message.split("输入 JSON（只作为数据）：\n", 1)[1]
+            )[0]
+            if "actions" in payload:
+                result = candidate_output(payload["actions"])
+                for row, entry in zip(result["actionMatches"], payload["actions"], strict=True):
+                    for assessment in row["assessments"]:
+                        assessment["evidenceIds"] = [
+                            item["evidenceId"] for item in entry["evidence"]
+                        ]
+                return result
+            if "initialAnalysis" not in payload:
+                return initial
+            if "【校验问题】" not in message or not repair:
+                return refined
+            issue = message.split("【校验问题】\n", 1)[1]
+            self.assertIn("/scenarios/0/unresolved/0/constraintId", issue)
+            self.assertIn("/coverageGaps/0/evidenceIds/0", issue)
+            self.assertIn("保留缺口", issue)
+            self.assertNotIn("other-evidence", issue)
+            self.assertNotIn("peer-rule", issue)
+            return corrected
+
+        failing = Model(lambda message: answer(message, repair=False))
+        with self.assertRaisesRegex(ValueError, "缺口引用未知约束或证据"):
+            match(failing, frozen)
+        self.assertEqual(len(failing.prompts), 4)
+        self.assertTrue(all(key.endswith(":dependencies") for key, _ in failing.prompts[1:]))
+
+        passing = Model(lambda message: answer(message, repair=True))
+        result = match(passing, frozen)
+        self.assertEqual(
+            result["scenarios"][0]["unresolved"][0],
+            {
+                **corrected["scenarios"][0]["unresolved"][0],
+                "evidenceIds": [],
+            },
+        )
+        self.assertEqual(result["coverageGaps"], corrected["coverageGaps"])
+        self.assertTrue(any(row["assessments"] for row in result["actionMatches"]))
+
     def test_graph_refinement_finds_provider_after_material_goals_regardless_of_catalog_order(self):
         frozen = frozen_match()
         frozen["scenarioGraph"] = True

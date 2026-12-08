@@ -11,9 +11,17 @@ description: 从冻结需求材料提取 API 业务场景和动作，再对比�
 
 1. 以业务目的拆分场景。每个场景记录有序动作、必需性和来源块。相同接口可支持多个真实场景。按调用效果区分动作，并保留场景和动作的独立身份。
 2. 逐条记录动作前置条件、状态变化和顺序、数据或状态依赖。依赖的方向是先行动作到后续动作，可跨场景。用户明确的约束用 `explicit`，合理推断用 `inferred`，待确认与冲突用 `needs_confirmation`。同时记录相应缺口。绑定只记录材料明确提供的字段指针或值名。
-3. 为引用、状态变化和缺口登记不超过 800 字的逐字摘引，使用输入的 `sourceBlockId`。场景来源包含所属动作的全部来源，约束来源属于动作。定位器由 Worker 从原块写入。动作 ID、约束 ID 和证据 ID 在本次结果内唯一。
+3. 为引用、状态变化和缺口登记不超过 800 字的逐字摘引，使用输入的 `sourceBlockId`。场景的 `sourceBlockIds` 包含所属动作的全部来源。动作的 `sourceBlockIds` 包含其前置条件、接口直接引用和状态变化证据使用的来源块。定位器由 Worker 从原块写入。动作 ID、约束 ID 和证据 ID 在本次结果内唯一。
 4. 对材料明确指定的接口 ID 或并列写出的 HTTP 方法与路径，生成对应 `interface_id` 或 `method_path` 引用。每种引用只填写相应身份字段。材料在同一摘引明确指定平台仓库 ID 时才能填写 `softwareRepositoryId`。保留冲突引用，每个动作内同一引用只记录一次。无字面引用时保留空数组。
 5. 在 `coverageGaps` 或场景 `unresolved` 记录无法判定的动作、冲突证据和未解决约束。单请求无法执行的依赖仍保留为依赖，并以 `cross_request_data`、`cross_request_state` 或 `sequence_not_executed` 标明限制。用具体摘引解释需要人工核对的地方。
+
+## dependency_analysis
+
+沿用 `material_analysis` 的完整输出结构。以 `initialAnalysis` 的场景、既有动作和原文接口引用为基础，用本场景的 `dependencyHints` 核对前置动作及依赖，保留原目标为最后一步。目录摘要只能提供核对线索。
+
+细化后检查每条 `coverageGaps` 和场景 `unresolved`。填写 `actionId` 时，该动作必须属于缺口的场景，`constraintId` 必须出现在该动作的 `preconditions` 中。场景级缺口省略 `actionId` 时，可引用本场景任一动作的前置条件。每个 `evidenceId` 必须在本次输出的 `evidence` 中登记，摘自缺口所属场景的 `sourceBlockIds`。跨场景依赖可用依赖边表示，各场景仍保留自己的缺口及证据范围。
+
+无法核实引用时，保留缺口的场景、类别和具体说明，省略未经证实的可选引用。保留尚未解决的状态、冲突和证据不足。修复时逐项处理校验器给出的字段位置。
 
 ## candidate_analysis
 

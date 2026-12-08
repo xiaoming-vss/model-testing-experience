@@ -28,11 +28,12 @@ from testing_agent_ai_worker.tasks.api_interface_match.scope import (
     CANDIDATE_LIMIT,
     COMPLETE,
     CandidateCatalog,
+    GapReferenceError,
     analyze_scope,
     frozen_scope,
+    gap_reference_errors,
     index,
     parse_json,
-    validate_gaps,
 )
 from testing_agent_ai_worker.tasks.output_repair import generate_validated
 from testing_agent_ai_worker.worker.runner import TaskExecutor
@@ -54,6 +55,16 @@ SCENARIO_DEPENDENCY_GUIDANCE = (
     "只有可独立人工复核、与当轮响应无关的外部事实才使用 external_fact。"
     "目录提示是待核对候选。字段类型相同或路径相近只能说明可能相关。"
     "接口直接引用及逐字摘引仍须来自冻结材料。来源或状态不明、多处候选或目录不足须保留缺口。"
+    "检查完整输出中的 coverageGaps 和各场景 unresolved。"
+    "constraintId 须声明在最终输出的所指动作 preconditions 中；没有 actionId 时须属于所指场景的动作。"
+    "evidenceIds 仅引用最终 evidence 中的逐字摘引，且证据来源须属于所指场景的 sourceBlockIds。"
+)
+MATCH_REPAIR_INSTRUCTION = (
+    "\n根据校验问题中的 JSON Pointer 修复对应字段，并检查其他同类引用。"
+    "材料分析和依赖细化使用最终 JSON 中声明的约束和证据，候选比较使用本批动作输入中的约束和证据。"
+    "引用有真实归属时纠正链接；无法证实时省略无依据的可选 ID，并在 detail 中保留缺口及其未知或冲突。"
+    "保留缺口的业务含义，禁止编造 ID、摘引或扩大材料范围来通过校验。"
+    "返回当前阶段完整 JSON，不返回补丁或额外说明。"
 )
 
 
@@ -132,7 +143,8 @@ def _assessments(raw: str, batch: dict, evidence: dict, scenarios: dict) -> dict
     matches = index(rows["actionMatches"], "actionId")
     if matches.keys() != batch.keys():
         raise ValueError("每个批次动作必须有一条匹配结果")
-    for action_id, match in matches.items():
+    gap_issues = []
+    for position, (action_id, match) in enumerate(matches.items()):
         entry = batch[action_id]
         scope = index(entry["catalog"], "interfaceId")
         seen = set()
@@ -156,15 +168,18 @@ def _assessments(raw: str, batch: dict, evidence: dict, scenarios: dict) -> dict
                 ):
                     raise ValueError("接口证据指针必须指向本候选的冻结摘要字段")
             seen.add(key)
-        if any(not set(item["evidenceIds"]) <= allowed_evidence for item in match["unresolved"]):
-            raise ValueError("动作缺口引用超出当前动作的冻结证据")
-        validate_gaps(
-            match["unresolved"],
-            evidence,
-            scenarios,
-            scenario_id=entry["scenarioId"],
-            action_id=action_id,
+        gap_issues.extend(
+            gap_reference_errors(
+                match["unresolved"],
+                {key: evidence[key] for key in allowed_evidence},
+                scenarios,
+                path=f"/actionMatches/{position}/unresolved",
+                scenario_id=entry["scenarioId"],
+                action_id=action_id,
+            )
         )
+    if gap_issues:
+        raise GapReferenceError(gap_issues)
     return matches
 
 
@@ -250,6 +265,7 @@ async def match_interfaces(
                 ),
                 validate=validate,
                 report=report_repair,
+                repair_instruction=MATCH_REPAIR_INSTRUCTION,
             )
             result = validate(raw)
             status = "completed"

@@ -116,6 +116,14 @@ def _belongs(evidence_ids: list[str], evidence: dict, blocks: set[str]) -> bool:
     return all(key in evidence and evidence[key]["sourceBlockId"] in blocks for key in evidence_ids)
 
 
+class GapReferenceError(ValueError):
+    def __init__(self, issues: list[str]) -> None:
+        detail = "；".join(issues[:20])
+        if len(issues) > 20:
+            detail += f"；另有 {len(issues) - 20} 项同类错误"
+        super().__init__("缺口引用未知约束或证据：" + detail)
+
+
 def analyze_scope(material: dict, blocks: dict) -> tuple[dict, dict, dict]:
     """Check evidence, action and dependency closure before sending candidate data."""
     evidence = index(material["evidence"], "evidenceId")
@@ -132,7 +140,8 @@ def analyze_scope(material: dict, blocks: dict) -> tuple[dict, dict, dict]:
     index([rule for action in actions.values() for rule in action["preconditions"]], "constraintId")
     graph: TopologicalSorter[str] = TopologicalSorter()
     references = {}
-    for scenario in scenarios.values():
+    gap_issues = []
+    for position, scenario in enumerate(scenarios.values()):
         local = set(scenario["sourceBlockIds"])
         if not local <= blocks.keys():
             raise ValueError("场景引用越出冻结材料")
@@ -172,48 +181,71 @@ def analyze_scope(material: dict, blocks: dict) -> tuple[dict, dict, dict]:
             ):
                 raise ValueError("状态依赖必须引用后续动作的前置条件")
             graph.add(target, origin)
-        validate_gaps(
-            scenario["unresolved"], evidence, scenarios, scenario_id=scenario["scenarioId"]
+        gap_issues.extend(
+            gap_reference_errors(
+                scenario["unresolved"],
+                evidence,
+                scenarios,
+                path=f"/scenarios/{position}/unresolved",
+                scenario_id=scenario["scenarioId"],
+            )
         )
+    gap_issues.extend(
+        gap_reference_errors(material["coverageGaps"], evidence, scenarios, path="/coverageGaps")
+    )
+    if gap_issues:
+        raise GapReferenceError(gap_issues)
     try:
         tuple(graph.static_order())
     except CycleError as exc:
         raise ValueError("动作依赖存在环") from exc
-    validate_gaps(material["coverageGaps"], evidence, scenarios)
     return evidence, scenarios, references
 
 
-def validate_gaps(
+def gap_reference_errors(
     gaps: list[dict],
     evidence: dict,
     scenarios: dict,
     *,
+    path: str,
     scenario_id: str | None = None,
     action_id: str | None = None,
-) -> None:
-    for gap in gaps:
+) -> list[str]:
+    issues = []
+    for position, gap in enumerate(gaps):
+        location = f"{path}/{position}"
         scenario = scenarios.get(gap["scenarioId"])
-        if (
-            not scenario
-            or (scenario_id is not None and scenario_id != gap["scenarioId"])
-            or (action_id is not None and gap.get("actionId") not in {None, action_id})
-        ):
-            raise ValueError("缺口未关联当前冻结场景或动作")
+        if not scenario or (scenario_id is not None and scenario_id != gap["scenarioId"]):
+            issues.append(f"{location}/scenarioId 必须指向缺口所属场景")
+            continue
+        if action_id is not None and gap.get("actionId") not in {None, action_id}:
+            issues.append(f"{location}/actionId 必须指向缺口所在动作")
+            continue
         actions = {action["actionId"]: action for action in scenario["actions"]}
         selected = actions.values()
         effective_action = action_id if action_id is not None else gap.get("actionId")
         if effective_action is not None:
             if effective_action not in actions:
-                raise ValueError("缺口引用未知动作")
+                issues.append(f"{location}/actionId 必须指向该场景中声明的动作")
+                continue
             selected = [actions[effective_action]]
         constraints = {
             rule["constraintId"] for action in selected for rule in action["preconditions"]
         }
         owner = actions[action_id] if action_id is not None else scenario
-        if not _belongs(gap["evidenceIds"], evidence, set(owner["sourceBlockIds"])) or (
-            gap.get("constraintId") and gap["constraintId"] not in constraints
-        ):
-            raise ValueError("缺口引用未知约束或证据")
+        source_blocks = set(owner["sourceBlockIds"])
+        for offset, evidence_id in enumerate(gap["evidenceIds"]):
+            item_path = f"{location}/evidenceIds/{offset}"
+            if evidence_id not in evidence:
+                owner_label = "本批动作输入" if action_id is not None else "本次结果"
+                issues.append(f"{item_path} 未在{owner_label}的 evidence 声明")
+            elif evidence[evidence_id]["sourceBlockId"] not in source_blocks:
+                scope = "动作" if action_id is not None else "场景"
+                issues.append(f"{item_path} 的证据来源超出所属{scope}的 sourceBlockIds")
+        if gap.get("constraintId") and gap["constraintId"] not in constraints:
+            scope = "所指动作" if effective_action is not None else "所属场景的动作"
+            issues.append(f"{location}/constraintId 未在{scope}的 preconditions 声明")
+    return issues
 
 
 def _terms(value: str) -> set[str]:
