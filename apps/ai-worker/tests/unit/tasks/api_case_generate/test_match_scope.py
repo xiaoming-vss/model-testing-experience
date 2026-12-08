@@ -8,6 +8,10 @@ from testing_agent_ai_worker.tasks.api_interface_match.executor import (
     _read_analysis,
     match_interfaces,
 )
+from testing_agent_ai_worker.tasks.api_interface_match.scope import (
+    CANDIDATE_LIMIT,
+    CandidateCatalog,
+)
 
 from .test_match_integration import (
     SKILL,
@@ -52,6 +56,65 @@ def respond(material, transform=lambda value: value):
 
 
 class MatchScopeTests(unittest.TestCase):
+    def test_graph_hint_budget_keeps_providers_of_the_best_ranked_target(self):
+        base = frozen_match()["catalog"][0]
+
+        def endpoint(key, path, *, method="POST", name="prepare", inputs=()):
+            return {
+                **base,
+                "interfaceId": key,
+                "method": method,
+                "name": name,
+                "path": path,
+                "fullPath": path,
+                "requestSummary": {
+                    "pointers": [
+                        {"pointer": pointer, "type": "integer", "required": True}
+                        for pointer in inputs
+                    ]
+                },
+                "responseSummary": {"pointers": [{"pointer": "/data/id", "type": "integer"}]},
+            }
+
+        endpoints = [
+            endpoint(
+                "archive",
+                "/records/archive/{recordId}",
+                name="archive record",
+                inputs=("/path/recordId",),
+            ),
+            endpoint("record", "/parents/{id}/records", inputs=("/path/id", "/body/jobId")),
+            endpoint("other-record", "/staging/records"),
+            endpoint("job", "/parents/{id}/jobs", inputs=("/path/id",)),
+            endpoint("parent", "/parents"),
+            *[
+                endpoint(
+                    f"overview-{i:02}",
+                    f"/records/overview/{i}",
+                    method="GET",
+                    name="archive record",
+                )
+                for i in range(30)
+            ],
+        ]
+        action = {
+            "actionId": "archive",
+            "order": 1,
+            "verb": "archive",
+            "object": "record",
+            "preconditions": [],
+        }
+        scenario = {"title": "archive record", "actions": [action]}
+        hints = [
+            row["interfaceId"]
+            for row in CandidateCatalog(
+                {row["interfaceId"]: row for row in endpoints}, []
+            ).dependency_hints(scenario, {"archive": []})
+        ]
+        self.assertEqual(hints[0], "archive")
+        self.assertLessEqual(len(hints), CANDIDATE_LIMIT)
+        self.assertTrue({"record", "other-record", "job", "parent"} <= set(hints[:8]))
+
     def test_material_reference_diagnostics_share_one_display_limit(self):
         blocks = {row["sourceBlockId"]: row for row in frozen_match()["materialBlocks"]}
         material = material_output()

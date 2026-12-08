@@ -4217,6 +4217,55 @@ def matched_two_step_data(output, target, from_pointer, to_pointer, *, verificat
     ]
 
 
+def test_unified_match_keeps_ambiguous_data_provider_unresolved(dfmr_candidate):
+    ready, _ = dfmr_candidate
+    ready.match_url = ready.config_path
+
+    async def add_alternative(session):
+        create = await session.scalar(
+            sa.select(ApiInterface).where(ApiInterface.interface_id == "create")
+        )
+        session.add(
+            ApiInterface(
+                interface_id="create-alternative",
+                software_repository_id=create.software_repository_id,
+                name="另一任务创建接口",
+                method="POST",
+                path="/alternative/tasks",
+                path_key=path_key("/alternative/tasks"),
+                response_schema_json=create.response_schema_json,
+            )
+        )
+        await session.commit()
+
+    run_in_app(ready, add_alternative)
+
+    def propose_both(output):
+        matched_two_step_data(output, "detail", "/metadata/id", "/path/id")
+        assessments = output["actionMatches"][0]["assessments"]
+        assessments.append(
+            {
+                **assessments[0],
+                "candidateRef": {"interfaceId": "create-alternative", "recordVersion": 1},
+            }
+        )
+
+    attempt, _ = simulated_match(
+        ready, interface_id="create", unified=True, start_path="/candidate-run", edit=propose_both
+    )
+    assert attempt["status"] == "succeeded"
+    config = read(ready, ready.config_path + "/candidates/" + attempt["candidateId"])[
+        "interfaceConfig"
+    ]
+    assert config["graph"]["scenarios"][0]["dependencies"] == []
+    validation = config["validation"]["scenarios"][0]
+    assert validation["status"] == "incomplete"
+    assert validation["executionOrder"] == []
+    assert ("ambiguous_interface", "create") in {
+        (gap["code"], gap["stepId"]) for gap in validation["gaps"]
+    }
+
+
 @pytest.mark.parametrize(
     ("target", "from_pointer", "to_pointer", "expected"),
     [

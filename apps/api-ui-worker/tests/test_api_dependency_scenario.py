@@ -53,7 +53,11 @@ def run_fixture(
             elif self.path == "/tasks/541":
                 body = {"id": 541, "title": "isolated task"}
             elif self.path == "/tasks/541/jobs":
-                body = [{"id": "611" if mode == "bad_job_type" else 611}]
+                body = (
+                    []
+                    if mode == "empty_jobs"
+                    else [{"id": "611" if mode == "bad_job_type" else 611}]
+                )
             elif self.path == "/tasks/541/video-data":
                 body = {"id": 703}
             elif self.path == "/video-data/703":
@@ -147,6 +151,7 @@ def build_step(
         ("ok", 5, ["success"] * 5),
         ("http_failed", 1, ["failed"] + ["skipped"] * 4),
         ("empty_id", 1, ["failed"] + ["skipped"] * 4),
+        ("empty_jobs", 2, ["success", "failed"] + ["skipped"] * 3),
         ("bad_job_type", 2, ["success", "failed"] + ["skipped"] * 3),
         ("not_ready", 4, ["success"] * 3 + ["failed", "skipped"]),
     ],
@@ -191,6 +196,8 @@ def test_typed_scenario_stops_after_failed_prerequisite(mode, count, statuses):
     assert overall == ("success" if mode == "ok" else "failed")
     if count >= 3:
         assert received[2] == ("POST", "/tasks/541/video-data", {"jobId": 611})
+    if mode == "empty_jobs":
+        assert received == [("POST", "/tasks", None), ("POST", "/tasks/541/jobs", None)]
     if mode == "ok":
         assert received[-1] == ("POST", "/video-data/slice/703", None)
 

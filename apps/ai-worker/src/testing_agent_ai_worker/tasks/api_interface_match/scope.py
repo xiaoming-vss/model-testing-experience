@@ -6,7 +6,7 @@ import json
 import re
 from collections import deque
 from graphlib import CycleError, TopologicalSorter
-from itertools import zip_longest
+from itertools import islice, zip_longest
 from typing import Any
 
 from testing_agent_ai_worker.tasks.api_interface_match.contracts import INPUT_VERSION
@@ -378,7 +378,8 @@ class CandidateCatalog:
 
     def dependency_hints(self, scenario: dict, references: dict) -> list[dict]:
         """Suggest a bounded set of possible providers, without establishing dependencies."""
-        seeds = []
+        direct_seeds = []
+        semantic_seeds = []
         for action in sorted(scenario["actions"], key=lambda item: item["order"], reverse=True):
             candidates, direct, _, conflicting = self.retrieve(
                 action, references[action["actionId"]], prefer_names=True
@@ -386,32 +387,40 @@ class CandidateCatalog:
             if conflicting:
                 continue
             terms = _action_terms(action) | _terms(scenario["title"])
-            seeds.append(
+            direct_seeds.append(
+                [row["interfaceId"] for row in candidates if row["interfaceId"] in direct]
+            )
+            semantic_seeds.append(
                 [
                     row["interfaceId"]
                     for row in candidates
-                    if row["interfaceId"] in direct or terms & self.terms[row["interfaceId"]]
+                    if row["interfaceId"] not in direct and terms & self.terms[row["interfaceId"]]
                 ]
             )
-        hints: dict[str, dict] = {}
-        queue: deque[str] = deque()
-        for rank in zip_longest(*seeds):
-            for key in rank:
-                if key and key not in hints:
-                    hints[key] = self._summary(key)
+        direct, semantic = (
+            dict.fromkeys(key for rank in zip_longest(*group) for key in rank if key)
+            for group in (direct_seeds, semantic_seeds)
+        )
+        hints = dict.fromkeys(islice(direct, CANDIDATE_LIMIT))
+        queue = deque(hints)
+        fallback = deque(
+            islice((key for key in semantic if key not in hints), CANDIDATE_LIMIT // 2)
+        )
+        # Advance the provider search before admitting another lower-ranked semantic seed.
+        while (queue or fallback) and len(hints) < CANDIDATE_LIMIT:
+            if queue:
+                providers = self._related_providers(queue.popleft())
+                for key in islice(
+                    (key for key in providers if key not in hints), CANDIDATE_LIMIT - len(hints)
+                ):
+                    hints[key] = None
                     queue.append(key)
-                if len(hints) >= CANDIDATE_LIMIT // 2:
-                    break
-            if len(hints) >= CANDIDATE_LIMIT // 2:
-                break
-        while queue and len(hints) < CANDIDATE_LIMIT:
-            for key in self._related_providers(queue.popleft()):
+            if fallback and len(hints) < CANDIDATE_LIMIT:
+                key = fallback.popleft()
                 if key not in hints:
-                    hints[key] = self._summary(key)
+                    hints[key] = None
                     queue.append(key)
-                if len(hints) == CANDIDATE_LIMIT:
-                    break
-        return list(hints.values())
+        return [self._summary(key) for key in hints]
 
     def _related_providers(self, key: str) -> list[str]:
         consumer = self.rows[key]
