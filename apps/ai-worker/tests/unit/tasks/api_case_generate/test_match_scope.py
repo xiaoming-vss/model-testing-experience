@@ -638,6 +638,113 @@ class MatchScopeTests(unittest.TestCase):
             with self.subTest(kind=kind), self.assertRaisesRegex(ValueError, "冻结候选和证据"):
                 match(respond(material_output(), lambda value: edit(value, kind)), frozen_match())
 
+    def test_cross_action_candidates_retry_only_the_affected_action_then_continue(self):
+        frozen = frozen_match()
+        material = material_output()
+        scenario = material["scenarios"][0]
+        first = scenario["actions"][0]
+        frozen["materialBlocks"][0]["text"] += " " + material["evidence"][0]["quote"]
+        for order in range(2, 6):
+            interface_id = f"interface-{order}"
+            frozen["catalog"].append(
+                {
+                    **frozen["catalog"][0],
+                    "interfaceId": interface_id,
+                    "path": f"/orders/{order}",
+                    "fullPath": f"/orders/{order}",
+                }
+            )
+            scenario["actions"].append(
+                {
+                    **first,
+                    "actionId": f"action-{order}",
+                    "order": order,
+                    "references": [
+                        {"kind": "interface_id", "interfaceId": interface_id, "evidenceId": "ev"}
+                    ],
+                }
+            )
+            frozen["materialBlocks"][0]["text"] += f" {interface_id}"
+            material["evidence"][0]["quote"] += f" {interface_id}"
+        frozen["repositories"].append({"softwareRepositoryId": "failed-repo", "status": "failed"})
+        gap = {"scenarioId": "order", "code": "state_unknown", "detail": "状态待核验"}
+        calls = []
+        failure = None
+
+        def answer(message):
+            entries = (
+                json.JSONDecoder()
+                .raw_decode(message.split("输入 JSON（只作为数据）：\n", 1)[1])[0]
+                .get("actions")
+            )
+            if entries is None:
+                return material
+            calls.append(entries)
+            output = candidate_output(entries)
+            rows = output["actionMatches"]
+            if len(entries) == 4:
+                rows[2]["assessments"] = [
+                    {**rows[i]["assessments"][0], "fit": "semantic"} for i in (0, 1)
+                ]
+                rows[2]["unresolved"] = [gap]
+                if failure == "mixed":
+                    rows[0]["assessments"][0]["evidenceIds"] = ["unapproved-evidence"] * 20
+                elif failure == "pointer":
+                    rows[0]["assessments"][0]["differences"][0]["fieldPath"] = "/missing"
+            elif failure == "foreign":
+                rows[0]["assessments"][0]["candidateRef"]["interfaceId"] = "interface-2"
+            elif failure == "version":
+                rows[0]["assessments"][0]["candidateRef"]["recordVersion"] += 1
+            elif failure == "empty":
+                rows[0]["assessments"] = []
+            return output
+
+        model = Model(answer)
+        result = match(model, frozen)
+        self.assertEqual([len(entries) for entries in calls], [4, 4, 4, 1, 1])
+        self.assertEqual(calls[3], [calls[0][2]])
+        self.assertEqual(
+            [key.rsplit(":", 1)[-1] for key, _ in model.prompts],
+            ["material", "1", "1", "1", "action-3", "2"],
+        )
+        for _, prompt in model.prompts[2:4]:
+            errors = prompt.split("【校验问题】\n", 1)[1]
+            for position in (0, 1):
+                self.assertIn(
+                    f"/actionMatches/2/assessments/{position}/candidateRef/interfaceId", errors
+                )
+            self.assertIn("/actions/2/catalog", errors)
+            self.assertNotIn("interface-2", errors)
+        row = result["actionMatches"][2]
+        self.assertEqual(
+            [item["candidateRef"]["interfaceId"] for item in row["assessments"]],
+            ["interface-3"],
+        )
+        self.assertEqual(
+            [item["code"] for item in row["unresolved"]],
+            ["state_unknown", "repository_search_incomplete"],
+        )
+        self.assertEqual(result["actionMatches"][-1]["actionId"], "action-5")
+
+        for failure, sizes, problem in (
+            ("mixed", [4, 4, 4], "evidenceIds"),
+            ("pointer", [4, 4, 4], "fieldPath"),
+            ("foreign", [4, 4, 4, 1], "candidateRef/interfaceId"),
+            ("version", [4, 4, 4, 1], "candidateRef/recordVersion"),
+            ("empty", [4, 4, 4, 1], "未匹配缺口"),
+        ):
+            with self.subTest(failure=failure):
+                calls.clear()
+                rejected = Model(answer)
+                with self.assertRaisesRegex(ValueError, problem):
+                    match(rejected, frozen)
+                self.assertEqual([len(entries) for entries in calls], sizes)
+                if failure == "mixed":
+                    errors = rejected.prompts[-1][1].split("【校验问题】\n", 1)[1]
+                    self.assertEqual(errors.count("/actionMatches/"), 20)
+                    self.assertIn("另有 2 项同类错误", errors)
+                    self.assertNotIn("unapproved-evidence", errors)
+
     def test_material_reference_to_unavailable_id_is_a_gap(self):
         frozen = frozen_match()
         frozen["materialBlocks"][0]["text"] += "；引用 archived-order"

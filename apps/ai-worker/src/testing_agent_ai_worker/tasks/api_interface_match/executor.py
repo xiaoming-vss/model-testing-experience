@@ -30,6 +30,7 @@ from testing_agent_ai_worker.tasks.api_interface_match.scope import (
     CandidateCatalog,
     GapReferenceError,
     analyze_scope,
+    format_scope_issues,
     frozen_scope,
     gap_reference_errors,
     index,
@@ -64,6 +65,28 @@ MATCH_REPAIR_INSTRUCTION = (
     "保留缺口的业务含义，禁止编造 ID、摘引或扩大材料范围来通过校验。"
     "返回当前阶段完整 JSON，不返回补丁或额外说明。"
 )
+CANDIDATE_GUIDANCE = (
+    "\n\n每个 actions 元素独立比较。逐项以 action.actionId 配对输出中的 actionId。"
+    "只从该元素的 catalog 复制 candidateRef 的 interfaceId 与 recordVersion，"
+    "使用该元素的 evidence、action.preconditions 和 directInterfaceIds。"
+    "即使名称、路径或前后动作相关，也禁止把其他动作的候选放入当前动作。"
+    "无合适候选时返回空 assessments，并在本动作 unresolved 说明具体缺口。"
+)
+CANDIDATE_REPAIR_INSTRUCTION = (
+    "\n按 JSON Pointer 修复本批完整输出。每条评估从所属动作的 catalog 重新核对候选和版本。"
+    "使用所属动作的证据和前置条件，只有 directInterfaceIds 中的接口可标 direct。"
+    "差异的 fieldPath 只引用当前候选摘要。摘要没有依据时说明不确定性并省略该指针。"
+    "保留未解决缺口，返回完整 JSON。"
+)
+
+
+class CandidateScopeError(UserFacingError):
+    """The only validation failures are candidates copied from other actions in the batch."""
+
+    def __init__(self, issues: list[str], matches: dict, affected: set[str]) -> None:
+        super().__init__("候选引用超出当前动作的冻结候选和证据：" + format_scope_issues(issues))
+        self.matches = matches
+        self.affected = affected
 
 
 def _dump(value: object) -> str:
@@ -141,40 +164,75 @@ def _assessments(raw: str, batch: dict, evidence: dict, scenarios: dict) -> dict
     matches = index(rows["actionMatches"], "actionId")
     if matches.keys() != batch.keys():
         raise ValueError("每个批次动作必须有一条匹配结果")
+    scopes = {key: index(entry["catalog"], "interfaceId") for key, entry in batch.items()}
+    batch_catalog = {key: row for scope in scopes.values() for key, row in scope.items()}
+    input_positions = {key: position for position, key in enumerate(batch)}
+    foreign_issues = []
+    affected = set()
+    issues = []
     gap_issues = []
     for position, (action_id, match) in enumerate(matches.items()):
         entry = batch[action_id]
-        scope = index(entry["catalog"], "interfaceId")
+        scope = scopes[action_id]
+        path = f"/actionMatches/{position}"
+        input_path = f"/actions/{input_positions[action_id]}"
         seen = set()
         allowed_evidence = {item["evidenceId"] for item in entry["evidence"]}
-        for assessment in match["assessments"]:
+        for offset, assessment in enumerate(match["assessments"]):
+            location = f"{path}/assessments/{offset}"
+            ref_path = f"{location}/candidateRef"
             ref = assessment["candidateRef"]
             key = ref["interfaceId"]
             candidate = scope.get(key)
+            frozen_candidate = candidate or batch_catalog.get(key)
+            if frozen_candidate is None:
+                issues.append(f"{ref_path}/interfaceId 未在 {input_path}/catalog 声明")
+            elif candidate is None:
+                foreign_issues.append(
+                    f"{ref_path}/interfaceId 属于其他动作；须从 {input_path}/catalog 选择"
+                )
+                affected.add(action_id)
             if (
-                candidate is None
-                or candidate["recordVersion"] != ref["recordVersion"]
-                or key in seen
-                or not set(assessment["evidenceIds"]) <= allowed_evidence
+                frozen_candidate is not None
+                and frozen_candidate["recordVersion"] != ref["recordVersion"]
             ):
-                raise ValueError("候选重复或引用超出当前动作的冻结候选和证据")
+                issues.append(f"{ref_path}/recordVersion 与冻结摘要版本不一致")
+            if key in seen:
+                issues.append(f"{ref_path}/interfaceId 在当前动作评估中重复")
+            for evidence_offset, evidence_id in enumerate(assessment["evidenceIds"]):
+                if evidence_id not in allowed_evidence:
+                    issues.append(
+                        f"{location}/evidenceIds/{evidence_offset} 须引用 {input_path}/evidence"
+                    )
             if assessment["fit"] == "direct" and key not in entry["directInterfaceIds"]:
-                raise ValueError("直接候选必须有可验证的明确材料引用")
-            for difference in assessment["differences"]:
-                if "fieldPath" in difference and not _summary_field_exists(
-                    candidate, difference["fieldPath"]
-                ):
-                    raise ValueError("接口证据指针必须指向本候选的冻结摘要字段")
+                issues.append(f"{location}/fit 直接候选必须有可验证的明确材料引用")
+            # A rejected candidate has no summary in this action against which to check pointers.
+            if candidate is not None:
+                for difference_offset, difference in enumerate(assessment["differences"]):
+                    if "fieldPath" in difference and not _summary_field_exists(
+                        candidate, difference["fieldPath"]
+                    ):
+                        issues.append(
+                            f"{location}/differences/{difference_offset}/fieldPath "
+                            "接口证据指针必须指向本候选的冻结摘要字段"
+                        )
             seen.add(key)
         gap_issues.extend(
             gap_reference_errors(
                 match["unresolved"],
                 {key: evidence[key] for key in allowed_evidence},
                 scenarios,
-                path=f"/actionMatches/{position}/unresolved",
+                path=f"{path}/unresolved",
                 scenario_id=entry["scenarioId"],
                 action_id=action_id,
             )
+        )
+    if foreign_issues and not (issues or gap_issues):
+        raise CandidateScopeError(foreign_issues, matches, affected)
+    if foreign_issues or issues:
+        raise ValueError(
+            "候选引用超出当前动作的冻结候选和证据："
+            + format_scope_issues(foreign_issues + issues + gap_issues)
         )
     if gap_issues:
         raise GapReferenceError(gap_issues)
@@ -214,6 +272,8 @@ async def match_interfaces(
         input_count: int,
         candidate_count: int = 0,
         guidance: str = "",
+        max_repairs: int = 2,
+        repair_instruction: str = MATCH_REPAIR_INSTRUCTION,
     ):
         prompt = (
             skill_text
@@ -263,7 +323,8 @@ async def match_interfaces(
                 ),
                 validate=validate,
                 report=report_repair,
-                repair_instruction=MATCH_REPAIR_INSTRUCTION,
+                repair_instruction=repair_instruction,
+                max_repairs=max_repairs,
             )
             result = validate(raw)
             status = "completed"
@@ -350,45 +411,80 @@ async def match_interfaces(
                 if flagged
             ]
 
+    repository_summaries = [
+        {
+            key: row[key]
+            for key in (
+                "softwareRepositoryId",
+                "status",
+                "name",
+                "role",
+                "responsibilitySummary",
+            )
+            if key in row
+        }
+        for row in repositories
+    ]
     matches = {}
     batch_offsets = range(0, len(entries), ASSESSMENT_BATCH_SIZE)
+
+    async def compare(batch, batch_no, *, action_index=None):
+        report({"status": "candidate_analysis", "batchIndex": batch_no})
+        return await generate(
+            "candidate_analysis",
+            {"repositories": repository_summaries, "actions": list(batch.values())},
+            CandidateAnalysis,
+            lambda raw: _assessments(raw, batch, evidence, scenarios),
+            str(batch_no) if action_index is None else f"{batch_no}:action-{action_index}",
+            batch_index=batch_no,
+            batch_count=len(batch_offsets),
+            input_count=len(batch),
+            candidate_count=sum(len(row["catalog"]) for row in batch.values()),
+            guidance=CANDIDATE_GUIDANCE,
+            repair_instruction=CANDIDATE_REPAIR_INSTRUCTION,
+            max_repairs=2 if action_index is None else 0,
+        )
+
     for batch_no, offset in enumerate(batch_offsets, start=1):
         batch = {
             row["action"]["actionId"]: row
             for row in entries[offset : offset + ASSESSMENT_BATCH_SIZE]
             if row["catalog"]
         }
-        if batch:
-            report({"status": "candidate_analysis", "batchIndex": batch_no})
-            matches.update(
-                await generate(
-                    "candidate_analysis",
-                    {
-                        "repositories": [
-                            {
-                                key: row[key]
-                                for key in (
-                                    "softwareRepositoryId",
-                                    "status",
-                                    "name",
-                                    "role",
-                                    "responsibilitySummary",
-                                )
-                                if key in row
-                            }
-                            for row in repositories
-                        ],
-                        "actions": list(batch.values()),
-                    },
-                    CandidateAnalysis,
-                    lambda raw, batch=batch: _assessments(raw, batch, evidence, scenarios),
-                    str(batch_no),
-                    batch_index=batch_no,
-                    batch_count=len(batch_offsets),
-                    input_count=len(batch),
-                    candidate_count=sum(len(row["catalog"]) for row in batch.values()),
+        if not batch:
+            continue
+        try:
+            compared = await compare(batch, batch_no)
+        except UserFacingError as exc:
+            scope_error = exc.__cause__
+            if not isinstance(scope_error, CandidateScopeError):
+                raise
+            compared = scope_error.matches.copy()
+            for action_index, (action_id, entry) in enumerate(batch.items(), start=1):
+                if action_id not in scope_error.affected:
+                    continue
+                LOGGER.warning(
+                    "api_interface_match_scope_retry task_id=%s attempt_id=%s "
+                    "batch_index=%d action_index=%d",
+                    task.task_id,
+                    task.attempt_id,
+                    batch_no,
+                    action_index,
                 )
+                isolated = await compare({action_id: entry}, batch_no, action_index=action_index)
+                replacement = isolated[action_id]
+                if not replacement["assessments"] and not replacement["unresolved"]:
+                    raise UserFacingError("单动作比较未给出候选或说明未匹配缺口")
+                replacement["unresolved"].extend(
+                    gap
+                    for gap in compared[action_id]["unresolved"]
+                    if gap not in replacement["unresolved"]
+                )
+                compared[action_id] = replacement
+            compared = _assessments(
+                _dump({"actionMatches": list(compared.values())}), batch, evidence, scenarios
             )
+        matches.update(compared)
 
     ordered = []
     for entry in entries:

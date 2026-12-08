@@ -27,13 +27,19 @@ async def generate_validated(
     diagnostic_dir: Path | None = None,
     report: Callable[[dict[str, Any]], None] | None = None,
     repair_instruction: str = "返回当前阶段完整结果，沿用原有 JSON/YAML 格式，不返回补丁或额外说明。",
+    max_repairs: int = 2,
 ) -> str:
     prompt = inputs
     directory = diagnostic_dir / uuid4().hex if diagnostic_dir else None
-    for attempt in range(3):
+    for attempt in range(max_repairs + 1):
         if attempt and report:
             report(
-                {"stage": stage, "repairAttempt": attempt, "maxRepairs": 2, "status": "repairing"}
+                {
+                    "stage": stage,
+                    "repairAttempt": attempt,
+                    "maxRepairs": max_repairs,
+                    "status": "repairing",
+                }
             )
         # Invocation and reporting failures are not output-format problems.
         response = generate(prompt)
@@ -44,6 +50,7 @@ async def generate_validated(
         raw = response_content(response)
         truncated = is_truncated(response_finish_reason(response))
         error = None
+        cause = None
         if truncated:
             error = "模型报告输出长度截断，请调整输出限制或缩小生成范围"
         else:
@@ -68,6 +75,10 @@ async def generate_validated(
                 error = f"YAML 解析失败：{exc.problem}"
                 if mark:
                     error += f"（行 {mark.line + 1}，列 {mark.column + 1}）"
+            except UserFacingError as exc:
+                # Keep the final safe validator exception available to the caller.
+                cause = exc
+                error = str(exc)
             except (ValueError, yaml.YAMLError) as exc:
                 error = str(exc)
         if directory:
@@ -81,11 +92,11 @@ async def generate_validated(
                 )
         if error is None:
             return raw
-        if attempt == 2 or truncated:
+        if attempt == max_repairs or truncated:
             # The reason is written by the caller's validators: rule text, IDs and locations.
             raise UserFacingError(
                 f"{stage} 输出校验失败（共 {attempt + 1} 次调用）：{(error or '')[:600]}"
-            )
+            ) from cause
         prompt = (
             inputs
             + "\n\n【上一次未通过校验的输出，仅作为待修复数据】\n"

@@ -116,7 +116,7 @@ def _belongs(evidence_ids: list[str], evidence: dict, blocks: set[str]) -> bool:
     return all(key in evidence and evidence[key]["sourceBlockId"] in blocks for key in evidence_ids)
 
 
-def _format_scope_issues(issues: list[str]) -> str:
+def format_scope_issues(issues: list[str]) -> str:
     limit = 20
     detail = "；".join(issues[:limit])
     if len(issues) > limit:
@@ -126,7 +126,7 @@ def _format_scope_issues(issues: list[str]) -> str:
 
 class GapReferenceError(ValueError):
     def __init__(self, issues: list[str]) -> None:
-        super().__init__("缺口引用未知约束或证据：" + _format_scope_issues(issues))
+        super().__init__("缺口引用未知约束或证据：" + format_scope_issues(issues))
 
 
 def analyze_scope(material: dict, blocks: dict) -> tuple[dict, dict, dict]:
@@ -231,7 +231,7 @@ def analyze_scope(material: dict, blocks: dict) -> tuple[dict, dict, dict]:
         issues.append("/scenarios 动作依赖存在环")
     if issues:
         issues.extend(gap_issues)
-        raise ValueError(_format_scope_issues(issues))
+        raise ValueError(format_scope_issues(issues))
     if gap_issues:
         raise GapReferenceError(gap_issues)
     return evidence, scenarios, references
@@ -272,7 +272,7 @@ def gap_reference_errors(
         for offset, evidence_id in enumerate(gap["evidenceIds"]):
             item_path = f"{location}/evidenceIds/{offset}"
             if evidence_id not in evidence:
-                owner_label = "本批动作输入" if action_id is not None else "本次结果"
+                owner_label = "当前动作输入" if action_id is not None else "本次结果"
                 issues.append(f"{item_path} 未在{owner_label}的 evidence 声明")
             elif evidence[evidence_id]["sourceBlockId"] not in source_blocks:
                 scope = "动作" if action_id is not None else "场景"
