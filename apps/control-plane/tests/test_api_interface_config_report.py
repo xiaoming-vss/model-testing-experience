@@ -5,7 +5,11 @@ from typing import Any
 from testing_agent.domain.api_interface_config import (
     interface_support_by_action,
     match_report,
-    related_interfaces_by_action,
+    related_interfaces,
+)
+from testing_agent.schemas.api_interface_config import (
+    InterfaceConfigMatchReport,
+    MatchReportAction,
 )
 
 
@@ -132,7 +136,7 @@ def frozen_result() -> dict[str, Any]:
             {
                 "actionId": "create",
                 "assessmentIds": [],
-                "unresolved": [],
+                "unresolved": [{"code": "limit_reached", "detail": "超过 20 条"}],
                 "assessments": [
                     assessment("orders-create", "direct", evidence_ids=["ev"]),
                     assessment(
@@ -208,17 +212,41 @@ def item(*, available: bool = True, digest: str = "digest-orders-create") -> dic
     return {"available": available, "record_version": 3, "definition_digest": digest}
 
 
-def test_support_rule_matches_publish_projection() -> None:
-    support, unresolved = interface_support_by_action(frozen_result(), catalog())
-    related, related_unresolved = related_interfaces_by_action(frozen_result(), catalog())
-    assert {action: set(roles) for action, roles in support.items()} == related
-    assert unresolved is related_unresolved is True
+def by_id(report: InterfaceConfigMatchReport) -> dict[str, MatchReportAction]:
+    return {action.action_id: action for action in report.actions}
+
+
+def build_report(
+    interface_ids: list[str],
+    excluded_ids: list[str],
+    items: dict[str, dict[str, Any]],
+) -> InterfaceConfigMatchReport:
+    result, rows = frozen_result(), catalog()
+    support, _ = interface_support_by_action(result, rows)
+    return match_report(result, rows, interface_ids, excluded_ids, items, support)
+
+
+def test_support_rule_assigns_direct_semantic_and_possible_roles() -> None:
+    support, unresolved_reference = interface_support_by_action(frozen_result(), catalog())
+    assert support == {
+        "create": {"orders-create": "direct"},
+        "export": {"orders-export": "semantic", "orders-possible": "possible"},
+        "retry": {},
+        "detail": {},
+        "cancel": {"orders-cancel": "semantic"},
+        "archive": {},
+    }
+    assert unresolved_reference is True
+
+
+def test_publish_membership_takes_only_role_backed_interfaces() -> None:
+    related, unresolved_reference = related_interfaces(frozen_result(), catalog())
+    assert related == {"orders-create", "orders-export", "orders-possible", "orders-cancel"}
+    assert unresolved_reference is True
 
 
 def test_report_covers_direct_and_semantic_actions() -> None:
-    report = match_report(
-        frozen_result(),
-        catalog(),
+    report = build_report(
         ["orders-create", "orders-export"],
         [],
         {
@@ -260,9 +288,7 @@ def test_report_covers_direct_and_semantic_actions() -> None:
 
 
 def test_report_explains_uncovered_actions() -> None:
-    report = match_report(
-        frozen_result(),
-        catalog(),
+    report = build_report(
         ["orders-create", "orders-export"],
         [],
         {
@@ -272,14 +298,14 @@ def test_report_explains_uncovered_actions() -> None:
             "orders-cancel": item(available=False, digest="digest-orders-cancel"),
         },
     )
-    by_id = {action.action_id: action for action in report.actions}
-    assert by_id["retry"].reason_code == "search_incomplete"
-    assert by_id["detail"].reason_code == "direct_reference_unresolved"
-    assert by_id["cancel"].reason_code == "interface_unavailable"
-    assert by_id["archive"].reason_code == "unmatched"
-    assert by_id["archive"].reason_detail == "材料只描述了动作，没有给出可核对的接口或路径。"
-    assert by_id["archive"].material[0].locator == "第1段"
-    assert by_id["archive"].material[0].quote == "提交订单 POST /orders"
+    actions = by_id(report)
+    assert actions["retry"].reason_code == "search_incomplete"
+    assert actions["detail"].reason_code == "direct_reference_unresolved"
+    assert actions["cancel"].reason_code == "interface_unavailable"
+    assert actions["archive"].reason_code == "unmatched"
+    assert actions["archive"].reason_detail == "材料只描述了动作，没有给出可核对的接口或路径。"
+    assert actions["archive"].material[0].locator == "第1段"
+    assert actions["archive"].material[0].quote == "提交订单 POST /orders"
 
 
 def test_report_distinguishes_excluded_and_not_selected_candidates() -> None:
@@ -289,43 +315,108 @@ def test_report_distinguishes_excluded_and_not_selected_candidates() -> None:
         "orders-possible": item(digest="digest-orders-possible"),
         "orders-cancel": item(available=False, digest="digest-orders-cancel"),
     }
-    unselected = match_report(
-        frozen_result(),
-        catalog(),
-        ["orders-create", "orders-export", "orders-cancel"],
-        [],
-        items,
-    )
-    export = {action.action_id: action for action in unselected.actions}["export"]
-    assert [entry.interface_id for entry in export.candidates] == ["orders-possible"]
+    unselected = by_id(build_report(["orders-create", "orders-cancel"], [], items))["export"]
+    assert [entry.interface_id for entry in unselected.candidates] == [
+        "orders-export",
+        "orders-possible",
+    ]
+    assert unselected.reason_code == "not_selected"
 
-    excluded = match_report(
-        frozen_result(),
-        catalog(),
-        ["orders-create", "orders-export", "orders-cancel"],
-        ["orders-possible"],
-        items,
+    excluded = by_id(
+        build_report(
+            ["orders-create", "orders-cancel"],
+            ["orders-export", "orders-possible"],
+            items,
+        )
+    )["export"]
+    assert excluded.candidates == []
+    assert excluded.coverage == []
+    assert excluded.reason_code == "excluded"
+    assert "＋添加接口" in excluded.reason_detail
+
+
+def test_limit_reached_does_not_hide_removed_or_unselected_covering_interface() -> None:
+    create_match = next(
+        match for match in frozen_result()["actionMatches"] if match["actionId"] == "create"
     )
-    export = {action.action_id: action for action in excluded.actions}["export"]
-    assert export.candidates == []
-    assert [entry.interface_id for entry in export.coverage] == ["orders-export"]
+    assert [gap["code"] for gap in create_match["unresolved"]] == ["limit_reached"]
+    items = {
+        "orders-create": item(),
+        "orders-cancel": item(available=False, digest="digest-orders-cancel"),
+    }
+    removed = by_id(build_report([], ["orders-create"], items))["create"]
+    assert removed.coverage == []
+    assert removed.reason_code == "excluded"
+    assert removed.candidates == []
+    assert "＋添加接口" in removed.reason_detail
+
+    unselected = by_id(build_report([], [], items))["create"]
+    assert unselected.reason_code == "not_selected"
+    assert [entry.interface_id for entry in unselected.candidates] == ["orders-create"]
+
+    restored = by_id(build_report(["orders-create"], [], items))["create"]
+    assert [entry.interface_id for entry in restored.coverage] == ["orders-create"]
+    assert restored.reason_code is None
+
+
+def test_report_carries_worker_gap_detail_for_uncovered_actions() -> None:
+    result = frozen_result()
+    result["scenarios"][0]["actions"].append(
+        {
+            "actionId": "revert",
+            "order": 7,
+            "verb": "撤回",
+            "object": "订单",
+            "required": False,
+            "sourceBlockIds": ["B2"],
+            "references": [],
+        }
+    )
+    result["actionMatches"].append(
+        {
+            "actionId": "revert",
+            "unresolved": [
+                {"code": "missing_revert_interface", "detail": "目录中没有撤回订单的接口。"},
+                {"code": "limit_reached", "detail": "超过 20 条"},
+            ],
+            # Matched on the interface name only, so the evidence rule drops it.
+            "assessments": [
+                assessment(
+                    "orders-possible",
+                    "semantic",
+                    evidence_ids=["ev"],
+                    differences=[{"dimension": "name", "judgment": "supports", "note": "名称一致"}],
+                )
+            ],
+        }
+    )
+    support, _ = interface_support_by_action(result, catalog())
+    explained = by_id(
+        match_report(
+            result,
+            catalog(),
+            ["orders-create", "orders-export", "orders-cancel"],
+            [],
+            {
+                "orders-create": item(),
+                "orders-export": item(digest="digest-orders-export"),
+                "orders-possible": item(digest="digest-orders-possible"),
+            },
+            support,
+        )
+    )
+    assert explained["revert"].reason_code == "search_incomplete"
+    assert explained["revert"].reason_detail == (
+        "目录中没有撤回订单的接口。另有 1 条候选评估证据不足，可人工确认后补选。"
+    )
+    assert explained["retry"].reason_detail == "该动作的候选超过单次比较上限，比较范围不完整。"
 
 
 def test_report_keeps_version_drift_visible() -> None:
-    report = match_report(
-        frozen_result(),
-        catalog(),
+    report = build_report(
         ["orders-create"],
         [],
         {"orders-create": item(digest="newer-digest")},
     )
     create = report.actions[0]
     assert create.coverage[0].version_changed is True
-
-
-def test_extracted_support_rule_keeps_automatic_membership_identical() -> None:
-    result, rows = frozen_result(), catalog()
-    support, unresolved = interface_support_by_action(result, rows)
-    automatic, automatic_unresolved = related_interfaces_by_action(result, rows)
-    assert {action: set(roles) for action, roles in support.items()} == automatic
-    assert unresolved is automatic_unresolved

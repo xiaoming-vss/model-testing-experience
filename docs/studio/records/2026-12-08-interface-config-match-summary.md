@@ -24,10 +24,10 @@
 - 涉及 `domain/api_interface_config.py`、`schemas/api_interface_config.py`、`services/api_interface_config.py`；**不动写入路径、无迁移、无表结构变更**。
 - `InterfaceConfigView.match_report` 可选，`current`、候选详情、历史来源共用同一投影；没有匹配尝试时返回 `null`。
 - 数据来源是候选快照 `source.matchAttemptId` 指向的匹配尝试：`output_content`（`MatchOutput`）与 `input_snapshot_json.apiMatchInput`（材料块与接口目录）。
-- 覆盖按**当前选集**重算：从配置移除接口后同一动作 `coverage` 变空、原因为 `excluded`；重新加入即恢复。未覆盖原因取 `unmatched`、`search_incomplete`、`direct_reference_unresolved`、`not_selected`、`excluded`、`interface_unavailable`，与契约文档一致。
+- 覆盖按**当前选集**重算：从配置移除接口后同一动作 `coverage` 变空、原因为 `excluded`；重新加入即恢复。未覆盖原因取 `unmatched`、`search_incomplete`、`direct_reference_unresolved`、`not_selected`、`excluded`、`interface_unavailable`，其中后三者由当前选集与定义可用性派生，判定优先于 worker 的 `limit_reached`/`direct_reference_unresolved` 码；`reasonDetail` 在选集无法解释时带出首个非 `limit_reached` 缺口说明与证据不足候选数，与契约文档一致。
 - 每个动作给出 `order`、场景、`verb`/`object`、`required`、冻结材料（`sourceBlockId`/`locator`/`quote`）、`coverage`（`fit`、版本漂移标记、字段证据、原文摘引）、可补选 `candidates` 与原因。
 - 为稳定响应做截断：每动作最多 2 条材料、6 条字段证据、3 条摘引、8 个可补选接口。
-- 动作支持判定抽成共享函数 `interface_support_by_action`，发布与报告同源；`test_support_rule_matches_publish_projection` 与 `test_extracted_support_rule_keeps_automatic_membership_identical` 保证 publish 投影与自动成员判定不变。
+- 动作支持判定抽成共享函数 `interface_support_by_action`，发布与报告同源，每个请求只计算一次并传入 `match_report`；`test_support_rule_assigns_direct_semantic_and_possible_roles` 固定 direct/semantic/possible 角色并确认 conflict、仅名称证据与比较上限动作不入选，`test_publish_membership_takes_only_role_backed_interfaces` 直接断言 publish 成员集合，因此共享规则回归时两条测试都会失败（两者不再互相比较 wrapper 与其实现）。
 
 ## 4. 前端
 
@@ -54,7 +54,7 @@
 
 ## 7. 验证
 
-- 后端：`apps/control-plane` 下 `pytest tests/test_api_interface_config_report.py tests/test_generation_candidate_workflow_e2e_api.py` → 120 passed、43 skipped。
+- 后端：`apps/control-plane` 下 `pytest tests/test_api_interface_config_report.py tests/test_generation_candidate_workflow_e2e_api.py` → 120 passed、43 skipped；评审修复轮补 P1-1/P2-4 用例后重跑为 122 passed、43 skipped，并用 DFMR `7720b70a` 只读复核了移除/补回与未覆盖原因区分度。
 - 前端：`apps/studio` 全量 `npm run verify`（Node 22.23.1）→ 233 文件 / 1347 项通过。
 - 浏览器：1440 / 1180 / 900 / 390 与深色、浅色；覆盖结论条折叠与三页签、未覆盖动作补选后的计数与候选类型提示、接口依据展开、页脚生成前检查抽屉、图内增删步骤与连线、移除接口与撤销、候选切换、390 检查器抽屉；无 console error、无横向溢出。
 - 验收期间未向共享开发库写入数据；需要写入的路径用只读夹具或可丢弃副本。

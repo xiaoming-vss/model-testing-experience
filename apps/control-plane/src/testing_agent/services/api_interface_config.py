@@ -151,6 +151,7 @@ async def configuration_match_report(
         selection.interface_ids,
         selection.excluded_interface_ids,
         items_by_id,
+        support,
     )
 
 

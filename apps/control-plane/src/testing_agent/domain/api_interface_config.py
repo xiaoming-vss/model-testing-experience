@@ -270,23 +270,44 @@ def _report_reason(
     coverage: list[MatchReportCoverage],
     excluded: set[str],
     items: dict[str, dict[str, Any]],
+    assessments: list[dict[str, Any]],
 ) -> tuple[str | None, str | None]:
+    """Explain an uncovered action from the live selection before Worker codes.
+
+    ``not_selected``/``excluded``/``interface_unavailable`` describe the current
+    selection, so they decide before the Worker codes of the frozen match; a
+    truncated comparison must not hide that the covering interface was removed or
+    never selected.
+    """
     if coverage:
         return None, None
-    codes = {gap["code"] for gap in gaps}
-    if "direct_reference_unresolved" in codes:
-        return "direct_reference_unresolved", "材料引用的接口在接口库中不存在，引用无法闭合。"
-    if "limit_reached" in codes:
-        return "search_incomplete", "该动作的候选超过单次比较上限，比较范围不完整。"
     available = [
         identifier for identifier in roles if (items.get(identifier) or {}).get("available")
     ]
     if any(identifier not in excluded for identifier in available):
         return "not_selected", "检索到可用接口，但都不在当前配置选集里。"
     if available:
-        return "excluded", "命中的接口已从配置中移除，重新加入后才会覆盖该动作。"
+        return "excluded", "命中的接口已从配置中移除，可在图上「＋添加接口」补回后重新覆盖该动作。"
     if roles:
         return "interface_unavailable", "命中的接口已不可用，需要恢复定义或补选替代接口。"
+    codes = {gap["code"] for gap in gaps}
+    if "direct_reference_unresolved" in codes:
+        return "direct_reference_unresolved", "材料引用的接口在接口库中不存在，引用无法闭合。"
+    if "limit_reached" in codes:
+        # Truncation stops the comparison but the other Worker gap still names the real reason.
+        specific = next(
+            (gap["detail"] for gap in gaps if gap["code"] != "limit_reached" and gap.get("detail")),
+            None,
+        )
+        parts: list[str] = []
+        if specific:
+            parts.append(specific if specific.endswith(("。", "！", "？")) else f"{specific}。")
+        partial = sum(1 for row in assessments if row.get("fit") in {"semantic", "possible"})
+        if partial:
+            parts.append(f"另有 {partial} 条候选评估证据不足，可人工确认后补选。")
+        if parts:
+            return "search_incomplete", "".join(parts)
+        return "search_incomplete", "该动作的候选超过单次比较上限，比较范围不完整。"
     return "unmatched", "材料只描述了动作，没有给出可核对的接口或路径。"
 
 
@@ -296,13 +317,15 @@ def match_report(
     interface_ids: list[str],
     excluded_ids: list[str],
     items: dict[str, dict[str, Any]],
+    support: dict[str, dict[str, Fit]],
 ) -> InterfaceConfigMatchReport:
     """Recompute action coverage from frozen match evidence and a live selection.
 
     ``items`` maps interface IDs to ``available``, ``record_version`` and
-    ``definition_digest`` for both selected and candidate interfaces.
+    ``definition_digest`` for both selected and candidate interfaces. ``support``
+    is the caller's ``interface_support_by_action`` result, reused here so one
+    request derives the support roles only once.
     """
-    support, _ = interface_support_by_action(result, catalog)
     evidence = {item["evidenceId"]: item for item in result["evidence"]}
     catalog_by_id = {row["interfaceId"]: row for row in catalog}
     matches = {match["actionId"]: match for match in result["actionMatches"]}
@@ -365,7 +388,9 @@ def match_report(
                 )
                 if len(candidates) >= REPORT_CANDIDATE_LIMIT:
                     break
-            reason_code, reason_detail = _report_reason(gaps, roles, coverage, excluded, items)
+            reason_code, reason_detail = _report_reason(
+                gaps, roles, coverage, excluded, items, match.get("assessments") or []
+            )
             actions.append(
                 MatchReportAction(
                     action_id=action_id,

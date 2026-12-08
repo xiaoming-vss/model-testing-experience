@@ -4208,7 +4208,9 @@ def test_unified_config_reads_match_report_and_recomputes_after_removal(dfmr_can
     removed_action = removed["interfaceConfig"]["matchReport"]["actions"][0]
     assert removed_action["coverage"] == []
     assert removed_action["reasonCode"] == "excluded"
-    assert removed_action["reasonDetail"] == "命中的接口已从配置中移除，重新加入后才会覆盖该动作。"
+    assert removed_action["reasonDetail"] == (
+        "命中的接口已从配置中移除，可在图上「＋添加接口」补回后重新覆盖该动作。"
+    )
 
 
 def test_manual_config_has_no_match_report(dfmr_candidate):
