@@ -109,6 +109,15 @@ class WorkerTaskRepository(BaseRepository):
     async def expired_tasks(
         self, domain: str, *, disabled_capabilities: frozenset[str] = frozenset()
     ) -> list[WorkerTask]:
+        # The API sweep checks input compatibility after locking each task.
+        # Candidate discovery must not pin that check to an older MySQL view.
+        if (
+            domain == "api"
+            and isinstance(self.session, AsyncSession)
+            and self.session.get_bind().dialect.name == "mysql"
+            and not self.session.in_transaction()
+        ):
+            await self.session.connection(execution_options={"isolation_level": "READ COMMITTED"})
         now = datetime.now(UTC)
         # Discover without range locks, then lock exact primary keys. This allows heartbeats
         # and other sweepers to update neighboring lease-index entries under MySQL RR.

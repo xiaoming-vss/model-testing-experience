@@ -1,10 +1,11 @@
 """API ownership normalization, Worker child execution, and historical rollback."""
 
+import asyncio
 import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import event, select
+from sqlalchemy import event, select, text
 from support.ai_execution import AsyncSessionAdapter  # noqa: F401
 from support.ai_execution import db as db
 from support.api_run_scope import run_database as run_database
@@ -14,6 +15,7 @@ from support.api_run_scope import (
 from support.api_run_scope import (
     services as services,
 )
+from support.mysql_initialization import async_sessions, wait_for_lock_wait
 from support.mysql_initialization import mysql as mysql
 from support.worker_queue_storage import row
 
@@ -36,6 +38,9 @@ from testing_agent.schemas.api_run import RunApiCaseRequest, RunApiCollectionReq
 from testing_agent.schemas.workers import WorkerClaimRequest, WorkerTaskEventRequest
 from testing_agent.services.execution_secrets import private_payload, protect_run
 from testing_agent.services.test_run_stop import stop_run
+from testing_agent.services.worker_authorization import revoke_executions
+from testing_agent.services.worker_domains import api as api_domain
+from testing_agent.services.worker_domains.events import apply_event_to_task
 from testing_agent.services.worker_task import WorkerTaskService
 
 
@@ -246,9 +251,9 @@ async def test_api_collection_worker_uses_frozen_execution_fields_and_rules(run_
     assert run.private_payload is None
 
 
-async def _queue_collection(db):
+async def _queue_collection(db, *, actor="u1"):
     cases, collections = services(db)
-    await collections.run("u1", "collection", RunApiCollectionRequest(environmentId="env"))
+    await collections.run(actor, "collection", RunApiCollectionRequest(environmentId="env"))
     workers = WorkerTaskService(WorkerTaskRepository(AsyncSessionAdapter(db)))
     await workers.claim("api", WorkerClaimRequest(workerId="first"))
     task = db.scalar(select(WorkerTask))
@@ -428,3 +433,192 @@ async def test_collection_snapshot_permission_failure_does_not_close_the_run(db)
     assert rejected.value.code == ErrForbidden.code
     assert (task.status, run.status, item.status) == ("claimed", "queued", "pending")
     assert not (task.error_message or run.error_message or item.finished_at)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("run_database", ["mysql"], indirect=True)
+async def test_collection_snapshot_waits_for_concurrent_project_revocation(run_database):
+    db = run_database
+    seed(db)
+    db.add(ProjectMember(project_id="p1", user_id="u2", role="member"))
+    db.commit()
+    _, _, workers, task, run, _ = await _queue_collection(db, actor="u2")
+    task_id, run_id = task.task_id, run.collection_run_id
+    snapshot = await workers.snapshot("api", task_id)
+    assert snapshot["collectionRun"]["items"][0]["caseRun"]["request"]["url"].endswith("/ping")
+    db.rollback()
+
+    engine, sessions = async_sessions(db.get_bind(), isolation_level="REPEATABLE READ")
+    try:
+        async with sessions() as revoker, sessions() as reader:
+            connection_id = await revoker.scalar(text("SELECT CONNECTION_ID()"))
+            revoked = await revoke_executions(revoker, actor="u2", project_id="p1")
+            assert revoked == [("api", run_id, task_id)]
+            member = await revoker.scalar(
+                select(ProjectMember).where(
+                    ProjectMember.project_id == "p1", ProjectMember.user_id == "u2"
+                )
+            )
+            await revoker.delete(member)
+            await revoker.flush()
+
+            async def read_snapshot():
+                service = WorkerTaskService(WorkerTaskRepository(reader))
+                with pytest.raises(AppError) as rejected:
+                    await service.snapshot("api", task_id)
+                assert rejected.value.code == ErrWorkerLeaseLost.code
+
+            async with asyncio.TaskGroup() as concurrent:
+                concurrent.create_task(read_snapshot())
+                await wait_for_lock_wait(revoker, blocked_by=connection_id)
+                await revoker.commit()
+    finally:
+        await engine.dispose()
+
+    assert db.get(WorkerTask, task.id).status == "failed"
+    assert db.get(ApiCollectionRun, run.id).skipped_count == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("legacy", [False, True], ids=["frozen", "legacy"])
+@pytest.mark.parametrize("run_database", ["sqlite", "mysql"], indirect=True)
+async def test_collection_started_replay_preserves_running_item_during_stop(run_database, legacy):
+    db = run_database
+    seed(db)
+    cases, collections, workers, task, run, item = await _queue_collection(db)
+    if legacy:
+        run.private_payload = None
+        db.commit()
+    # Older Workers may omit startedAt. The parent still records the start.
+    start = WorkerTaskEventRequest(workerId="first", runId=run.collection_run_id)
+    await workers.started("api", task.task_id, start)
+    assert task.started_at is None and run.started_at is not None
+    original = await workers.snapshot("api", task.task_id)
+    await workers.start_api_collection_item(task.task_id, item.item_id, start)
+    stopped = await stop_run(
+        "api-collection",
+        run.collection_run_id,
+        "u1",
+        AsyncSessionAdapter(db),
+        cases,
+        collections,
+        None,
+    )
+    assert stopped == {"status": "stopping"}
+    lease, started_at = task.lease_expires_at, run.started_at
+
+    replay = await workers.started("api", task.task_id, start)
+    assert replay == {"taskId": task.task_id, "workerId": "first"}
+    assert (task.status, run.status, item.status) == ("stopping", "stopping", "running")
+    assert task.lease_expires_at == lease and run.started_at == started_at
+    assert not (task.finished_at or run.finished_at or item.finished_at)
+    assert await workers.snapshot("api", task.task_id) == original
+    assert await workers.control_state("api", task.task_id, "first") == {"stopRequested": True}
+
+    completed = await workers.complete(
+        "api", task.task_id, start.model_copy(update={"status": "canceled"})
+    )
+    assert completed["status"] == "canceled"
+    assert (task.status, run.status, item.status) == ("canceled", "canceled", "canceled")
+    assert (run.success_count, run.failed_count, run.error_count, run.skipped_count) == (0, 0, 0, 0)
+    assert task.finished_at and run.finished_at and item.finished_at
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("inputs", ["frozen", "compatible-legacy", "incompatible-legacy"])
+@pytest.mark.parametrize("run_database", ["sqlite", "mysql"], indirect=True)
+async def test_collection_expiry_distinguishes_upgrade_input_failure(run_database, inputs):
+    db = run_database
+    seed(db)
+    for case_id in ("finished-case", "pending-case"):
+        db.add(
+            row(
+                ApiCase,
+                case_id=case_id,
+                collection_id="collection",
+                method="GET",
+                url_template="/ping",
+            )
+        )
+    variable = ApiEnvironmentVar(
+        env_var_id="secret",
+        environment_id="env",
+        var_key="token",
+        value="synthetic-token-before-upgrade-068f",
+        is_secret=True,
+        secret_user_id="u1",
+    )
+    db.add(variable)
+    db.commit()
+    _, collections, workers, task, run, _ = await _queue_collection(db)
+    items = {item.case_id: item for item in db.scalars(select(ApiCollectionRunItem))}
+    start = WorkerTaskEventRequest(workerId="first", runId=run.collection_run_id)
+    if inputs == "frozen":
+        await workers.started("api", task.task_id, start)
+    else:
+        # The previous version acknowledged started without saving request
+        # inputs. Model that persisted state with the same event writers.
+        protect_run(run, [], executor_inputs={"collection_requests": {}})
+        await apply_event_to_task(task, start, "running")
+        await api_domain.mark_started(workers.repository, task, None)
+        db.commit()
+    await workers.start_api_collection_item(task.task_id, items["finished-case"].item_id, start)
+    await workers.complete_api_collection_item(
+        task.task_id,
+        items["finished-case"].item_id,
+        start.model_copy(update={"status": "success"}),
+    )
+    await workers.start_api_collection_item(task.task_id, items["api-case"].item_id, start)
+    if inputs != "compatible-legacy":
+        variable.value = "synthetic-token-after-upgrade-e3ab"
+    db.commit()
+
+    saved = run.private_payload
+    if inputs == "incompatible-legacy":
+        with pytest.raises(AppError, match="请重新发起运行") as rejected:
+            await workers.snapshot("api", task.task_id)
+        assert rejected.value.http_code == 409
+    else:
+        snapshot = await workers.snapshot("api", task.task_id)
+        assert len(snapshot["collectionRun"]["items"]) == 3
+    assert run.private_payload == saved
+    assert (task.status, run.status, items["api-case"].status) == ("running", "running", "running")
+    assert not (task.error_message or run.error_message or items["api-case"].finished_at)
+    task.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    db.commit()
+    if db.get_bind().dialect.name == "mysql":
+        engine, sessions = async_sessions(db.get_bind(), isolation_level="REPEATABLE READ")
+        try:
+            async with sessions() as reaper:
+                assert (
+                    await WorkerTaskService(WorkerTaskRepository(reaper)).expire_leases("api") == 1
+                )
+        finally:
+            await engine.dispose()
+        db.expire_all()
+    else:
+        assert await workers.expire_leases("api") == 1
+    report = await collections.report("u1", run.collection_run_id)
+    entries = {entry["caseId"]: entry for entry in report["items"]}
+    assert (report["successCount"], report["errorCount"], report["skippedCount"]) == (1, 1, 1)
+    assert {key: entry["status"] for key, entry in entries.items()} == {
+        "finished-case": "success",
+        "api-case": "error",
+        "pending-case": "skipped",
+    }
+    assert task.finished_at and report["finishedAt"]
+    for key in ("api-case", "pending-case"):
+        assert entries[key]["finishedAt"]
+    if inputs == "incompatible-legacy":
+        assert task.status == report["status"] == "failed"
+        assert "请重新发起运行" in report["errorMessage"]
+        assert task.error_message == report["errorMessage"]
+        assert (
+            entries["api-case"]["errorMessage"]
+            == entries["pending-case"]["errorMessage"]
+            == task.error_message
+        )
+    else:
+        assert task.status == report["status"] == "error"
+        assert report["errorMessage"] == "Worker 心跳超时，执行已终止，请重试"
+        assert entries["api-case"]["errorMessage"] == "Worker 失联"

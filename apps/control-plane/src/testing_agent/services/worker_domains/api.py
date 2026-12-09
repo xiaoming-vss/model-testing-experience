@@ -272,6 +272,23 @@ async def prepare_collection_start(
     await _collection_requests(repository, task, run, items, freeze_legacy=True)
 
 
+async def collection_input_rerun_reason(session: AsyncSession, task: WorkerTask) -> str | None:
+    """Recheck snapshot compatibility when reaping an already-started collection."""
+    repository = ApiCollectionRunRepository(session)
+    run = await repository.get_run(task.run_id)
+    if run is None:
+        return None
+    items = await repository.list_items(run.collection_run_id)
+    try:
+        await _collection_requests(repository, task, run, items)
+    except CollectionInputUnavailable as exc:
+        return exc.message
+    except AppError as exc:
+        if exc.code != ErrForbidden.code:
+            raise
+    return None
+
+
 async def build_snapshot(
     session: AsyncSession, task: WorkerTask, context: ApiWorkerContext
 ) -> dict[str, Any]:

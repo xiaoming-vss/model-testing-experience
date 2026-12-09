@@ -132,17 +132,30 @@ class WorkerTaskService:
                 )
                 processed.append(task)
                 continue
-            final_status = "error" if domain in {"api", "ui"} else "failed"
+            rerun_reason = None
+            if (
+                domain == "api"
+                and task.task_type == "api_collection_run"
+                and task.status == RunStatus.RUNNING.value
+            ):
+                rerun_reason = await api_domain.collection_input_rerun_reason(
+                    self.repository.session, task
+                )
+            final_status = "error" if domain in {"api", "ui"} and not rerun_reason else "failed"
             body = WorkerTaskEventRequest(
                 worker_id=task.worker_id,
                 status=final_status,
-                error_message="Worker 心跳超时，执行已终止，请重试",
+                error_message=rerun_reason or "Worker 心跳超时，执行已终止，请重试",
             )
             if domain in {"api", "ui"}:
                 from testing_agent.services.test_run_stop import finish_stopped_items
 
-                await finish_stopped_items(self.repository.session, task, interrupted=True)
+                await finish_stopped_items(
+                    self.repository.session, task, interrupted=True, reason=rerun_reason or ""
+                )
             await apply_event_to_task(task, body, final_status)
+            if rerun_reason:
+                task.lease_expires_at = task.finished_at
             await complete_domain_run(self.repository.session, domain, task, body)
             processed.append(task)
         await self.repository.commit()
@@ -256,16 +269,15 @@ class WorkerTaskService:
         return payload
 
     async def snapshot(self, domain: str, task_id: str) -> dict:
+        # Read the current task first so revocation and expiry serialize with
+        # input delivery before the request opens its consistent read view.
+        task = await find_task(self.repository.session, domain, task_id)
         if domain == "ai":
-            direct_task = await find_task(self.repository.session, domain, task_id)
             direct = DirectStageWorkerService(self.repository.session)
-            if await direct.is_direct(direct_task):
-                payload = await direct.snapshot(direct_task)
+            if await direct.is_direct(task):
+                payload = await direct.snapshot(task)
                 await self.repository.commit()
                 return payload
-            raise ErrNotFound()
-        task = await self.repository.get_worker_task(domain, task_id)
-        if task is None:
             raise ErrNotFound()
         if domain == "api" and task.task_type == "api_collection_run":
             ensure_worker_lease(task)
@@ -307,7 +319,7 @@ class WorkerTaskService:
         if not api_collection:
             ensure_worker_match(task, body.worker_id)
         if domain in {"api", "ui"} and task.status == "stopping":
-            if api_collection:
+            if api_collection and task.started_at is None and authority.run.started_at is None:
                 await self._finish_api_collection_before_start(
                     task, RunStatus.CANCELED.value, "运行已停止"
                 )
