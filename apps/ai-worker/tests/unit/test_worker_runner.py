@@ -3,7 +3,6 @@ import threading
 import time
 import unittest
 from datetime import datetime
-from pathlib import Path
 from unittest.mock import patch
 
 import httpx
@@ -65,7 +64,9 @@ class _RecordingSink(ResultSink):
         self.progress_calls.append(progress)
         self.timeouts.append(("progress", self._remaining(deadline_monotonic)))
 
-    def submit_result(self, result: TaskResult) -> None:
+    def submit_result(
+        self, result: TaskResult, *, start_before_monotonic: float | None = None
+    ) -> None:
         self.result_calls.append(result)
 
 
@@ -77,7 +78,9 @@ class _FailingProgressSink(_RecordingSink):
 
 
 class _FailingResultSink(_RecordingSink):
-    def submit_result(self, result: TaskResult) -> None:
+    def submit_result(
+        self, result: TaskResult, *, start_before_monotonic: float | None = None
+    ) -> None:
         raise RuntimeError("result endpoint unavailable")
 
 
@@ -86,7 +89,9 @@ class _FlakyResultSink(_RecordingSink):
         super().__init__()
         self.fail_next = True
 
-    def submit_result(self, result: TaskResult) -> None:
+    def submit_result(
+        self, result: TaskResult, *, start_before_monotonic: float | None = None
+    ) -> None:
         if self.fail_next:
             raise RuntimeError("SECRET-MARKER result endpoint unavailable")
         super().submit_result(result)
@@ -822,7 +827,12 @@ class WorkerRunnerTests(unittest.TestCase):
     def test_result_submission_failure_is_preserved_and_recovered(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             sink = _FlakyResultSink()
-            outbox = ResultOutbox(temp_dir)
+            outbox = ResultOutbox(
+                temp_dir,
+                worker_id="worker-1",
+                platform_url="https://platform.invalid",
+                completed_path="/{task_id}/completed",
+            )
             runner = WorkerRunner(
                 executor=_SuccessfulExecutor(),
                 result_sink=sink,
@@ -835,7 +845,7 @@ class WorkerRunnerTests(unittest.TestCase):
 
             self.assertIsNotNone(result)
             self.assertEqual([], sink.result_calls)
-            entries = list(Path(temp_dir).glob("*.json"))
+            entries = list(outbox.directory.glob("*.json"))
             self.assertEqual(1, len(entries))
             output = "\n".join(logs.output)
             self.assertIn("task result saved to outbox", output)
@@ -847,7 +857,7 @@ class WorkerRunnerTests(unittest.TestCase):
             self.assertIsNotNone(outcome)
             self.assertEqual(1, outcome.delivered)
             self.assertEqual([result], sink.result_calls)
-            self.assertEqual([], list(Path(temp_dir).glob("*.json")))
+            self.assertEqual([], list(outbox.directory.glob("*.json")))
 
 
 class WorkerLifecycleTests(unittest.TestCase):

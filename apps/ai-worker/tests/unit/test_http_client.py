@@ -1,3 +1,4 @@
+import asyncio
 import threading
 import time
 import unittest
@@ -6,8 +7,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
 
+from testing_agent_ai_worker.platform import http_client
 from testing_agent_ai_worker.platform.http_client import (
     PlatformHttpClient,
+    RequestStartExpired,
     lease_rejected,
 )
 
@@ -96,6 +99,92 @@ class RequestTimeoutTests(unittest.TestCase):
             with self.assertRaises(httpx.TimeoutException):
                 client.patch("/progress", {}, deadline_monotonic=time.monotonic() - 1)
             transport.assert_not_called()
+
+    def test_completion_queued_until_lease_expiry_performs_no_post(self) -> None:
+        loop = http_client._http_loop()
+        release = threading.Event()
+        queued = threading.Event()
+        original_schedule = asyncio.run_coroutine_threadsafe
+
+        def schedule(coro, event_loop):
+            future = original_schedule(coro, event_loop)
+            queued.set()
+            return future
+
+        def submit():
+            try:
+                client.post("/completed", {}, start_before_monotonic=101)
+            except Exception as exc:
+                failures.append(exc)
+
+        failures = []
+        client = PlatformHttpClient(base_url="https://platform.invalid")
+        transport = unittest.mock.MagicMock()
+        transport.__aenter__.return_value = transport
+        transport.send = unittest.mock.AsyncMock()
+        with (
+            unittest.mock.patch.object(http_client, "time") as clock,
+            unittest.mock.patch.object(httpx, "AsyncClient", return_value=transport),
+            unittest.mock.patch.object(asyncio, "run_coroutine_threadsafe", side_effect=schedule),
+        ):
+            clock.monotonic.return_value = 100
+            loop.call_soon_threadsafe(release.wait, 5)
+            thread = threading.Thread(target=submit)
+            thread.start()
+            try:
+                self.assertTrue(queued.wait(3))
+                clock.monotonic.return_value = 102
+            finally:
+                release.set()
+                thread.join(5)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(len(failures), 1)
+        self.assertIsInstance(failures[0], RequestStartExpired)
+        transport.build_request.assert_called_once_with("POST", "/completed", json={})
+        transport.send.assert_not_awaited()
+
+    def test_completion_crossing_start_cutoff_finishes_with_configured_budget(self):
+        client = PlatformHttpClient(base_url="https://platform.invalid", timeout_seconds=10)
+        transport = unittest.mock.MagicMock()
+        transport.__aenter__.return_value = transport
+
+        async def send(_request):
+            clock.monotonic.return_value = 102
+            return httpx.Response(
+                200,
+                json={"status": "success"},
+                request=httpx.Request("POST", "https://platform.invalid/completed"),
+            )
+
+        transport.send = unittest.mock.AsyncMock(side_effect=send)
+        with (
+            unittest.mock.patch.object(http_client, "time") as clock,
+            unittest.mock.patch.object(httpx, "AsyncClient", return_value=transport) as factory,
+        ):
+            clock.monotonic.return_value = 100
+            result = client.post("/completed", {}, start_before_monotonic=101)
+        self.assertEqual(result, {"status": "success"})
+        self.assertEqual(factory.call_args.kwargs["timeout"], 10)
+
+    def test_completion_preparation_crossing_cutoff_does_not_send(self):
+        client = PlatformHttpClient(base_url="https://platform.invalid")
+        transport = unittest.mock.MagicMock()
+        transport.__aenter__.return_value = transport
+        transport.send = unittest.mock.AsyncMock()
+
+        def build_request(*_args, **_kwargs):
+            clock.monotonic.return_value = 102
+            return httpx.Request("POST", "https://platform.invalid/completed")
+
+        transport.build_request.side_effect = build_request
+        with (
+            unittest.mock.patch.object(http_client, "time") as clock,
+            unittest.mock.patch.object(httpx, "AsyncClient", return_value=transport),
+        ):
+            clock.monotonic.return_value = 100
+            with self.assertRaises(RequestStartExpired):
+                client.post("/completed", {}, start_before_monotonic=101)
+        transport.send.assert_not_awaited()
 
     def test_every_json_call_sends_its_timeout_to_httpx(self) -> None:
         client = PlatformHttpClient(base_url="https://platform.example.com", timeout_seconds=60)

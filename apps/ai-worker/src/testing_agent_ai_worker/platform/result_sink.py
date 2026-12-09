@@ -19,8 +19,8 @@ class ResultSink(Protocol):
     """Lifecycle events for one attempt.
 
     ``deadline_monotonic`` bounds a call that renews the lease, so a hanging request cannot
-    outlast the lease it was meant to extend. ``submit_result`` has no such bound: the
-    control plane decides on receipt, and giving up early would only lose the result.
+    outlast the lease it was meant to extend. A completion retry's ``start_before_monotonic``
+    limits admission only. Once sent, the request uses the configured timeout.
     """
 
     def mark_started(
@@ -42,7 +42,9 @@ class ResultSink(Protocol):
     def submit_progress(
         self, progress: TaskProgress, *, deadline_monotonic: float | None = None
     ) -> None: ...
-    def submit_result(self, result: TaskResult) -> None: ...
+    def submit_result(
+        self, result: TaskResult, *, start_before_monotonic: float | None = None
+    ) -> None: ...
 
 
 class HttpResultSink:
@@ -129,7 +131,9 @@ class HttpResultSink:
             deadline_monotonic=deadline_monotonic,
         )
 
-    def submit_result(self, result: TaskResult) -> None:
+    def submit_result(
+        self, result: TaskResult, *, start_before_monotonic: float | None = None
+    ) -> None:
         """回传 completed。"""
 
         self.client.post(
@@ -146,4 +150,9 @@ class HttpResultSink:
                 "resultYaml": result.output_yaml,
                 "resultSummaryJson": result.result_summary_json,
             },
+            **(
+                {"start_before_monotonic": start_before_monotonic}
+                if start_before_monotonic is not None
+                else {}
+            ),
         )

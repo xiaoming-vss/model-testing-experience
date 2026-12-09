@@ -8,8 +8,9 @@ import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+from testing_agent_ai_worker.app.bootstrap import _sweep_task_artifacts_periodically
 from testing_agent_ai_worker.config.loader import load_settings
 from testing_agent_ai_worker.config.models import (
     AgentConfig,
@@ -484,6 +485,34 @@ class WorkerMainTests(unittest.TestCase):
         )
         self.assertEqual(code, 0)
         self.assertEqual(runner.recoveries, 1)
+
+    def test_artifact_sweep_io_failure_allows_startup_and_later_periodic_sweep(self) -> None:
+        settings = Settings(
+            worker=WorkerConfig(run_once=True),
+            platform=PlatformConfig(base_url="https://platform.invalid"),
+            agent=AgentConfig(backend="pi", pi=PiConfig(runtime_root=RUNTIME_ROOT)),
+        )
+        poller = _FakePoller(task=None)
+        stop = Mock()
+        stop.wait.side_effect = [False, False, True]
+        with (
+            patch(
+                "testing_agent_ai_worker.app.bootstrap.sweep_task_artifacts",
+                side_effect=[
+                    PermissionError("PRIVATE_PATH"),
+                    PermissionError("PRIVATE_PATH"),
+                    None,
+                ],
+            ) as sweep,
+            self.assertLogs("testing_agent_ai_worker.app.bootstrap", "WARNING") as logs,
+        ):
+            code = run_worker(settings=settings, poller=poller, task_runner=_FakeTaskRunner())
+            _sweep_task_artifacts_periodically(settings, stop)
+        self.assertEqual(code, 0)
+        self.assertTrue(poller.called)
+        self.assertEqual(sweep.call_count, 3)
+        self.assertEqual(len(logs.output), 2)
+        self.assertNotIn("PRIVATE_PATH", "\n".join(logs.output))
 
     def _make_simple_task(self, task_id: str) -> Task:
         return Task(

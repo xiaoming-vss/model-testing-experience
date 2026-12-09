@@ -393,7 +393,12 @@ class WorkerRunner:
         if self.outbox is None:
             return None
         try:
-            outcome = self.outbox.drain(self.result_sink.submit_result, stopped=stopped)
+            outcome = self.outbox.drain(
+                lambda result, cutoff: self.result_sink.submit_result(
+                    result, start_before_monotonic=cutoff
+                ),
+                stopped=stopped,
+            )
         except OSError as exc:
             LOGGER.error(
                 "result outbox recovery failed: error_type=%s",

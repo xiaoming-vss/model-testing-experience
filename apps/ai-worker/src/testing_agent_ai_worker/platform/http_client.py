@@ -47,6 +47,10 @@ def lease_rejected(error: BaseException) -> bool:
     )
 
 
+class RequestStartExpired(httpx.TimeoutException):
+    """The original lease elapsed before the request reached the transport."""
+
+
 @dataclass(slots=True)
 class PlatformHttpClient:
     base_url: str
@@ -77,10 +81,18 @@ class PlatformHttpClient:
         *,
         timeout_seconds: float | None = None,
         deadline_monotonic: float | None = None,
+        start_before_monotonic: float | None = None,
     ) -> dict[str, Any] | None:
         """发送 JSON POST 请求并返回解析后的 JSON。"""
 
-        return self._write_json("POST", path, json_body, timeout_seconds, deadline_monotonic)
+        return self._write_json(
+            "POST",
+            path,
+            json_body,
+            timeout_seconds,
+            deadline_monotonic,
+            start_before_monotonic=start_before_monotonic,
+        )
 
     def _write_json(
         self,
@@ -89,6 +101,8 @@ class PlatformHttpClient:
         body: dict[str, Any],
         limit: float | None,
         deadline_monotonic: float | None,
+        *,
+        start_before_monotonic: float | None = None,
     ) -> dict[str, Any] | None:
         now = time.monotonic()
         deadline = now + self._timeout(limit)
@@ -105,7 +119,15 @@ class PlatformHttpClient:
                 async with httpx.AsyncClient(
                     base_url=self.base_url, timeout=remaining, headers=self._headers()
                 ) as client:
-                    response = await client.request(method, path, json=body)
+                    if start_before_monotonic is None:
+                        response = await client.request(method, path, json=body)
+                    else:
+                        request = client.build_request(method, path, json=body)
+                        if time.monotonic() >= start_before_monotonic:
+                            raise RequestStartExpired(
+                                "Platform request did not start within the lease"
+                            )
+                        response = await client.send(request)
                     response.raise_for_status()
                     return response.json() if response.content else None
 

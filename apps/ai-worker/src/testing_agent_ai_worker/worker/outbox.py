@@ -20,12 +20,13 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from uuid import uuid4
 
 from testing_agent_ai_worker.models.execution import TaskResult
-from testing_agent_ai_worker.platform.http_client import lease_rejected
+from testing_agent_ai_worker.platform.http_client import RequestStartExpired, lease_rejected
 
 DEFAULT_RETENTION_SECONDS = 7 * 24 * 60 * 60
-OUTBOX_VERSION = 2
+OUTBOX_VERSION = 3
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,11 +51,22 @@ class ResultOutbox:
         self,
         directory: str | Path,
         *,
+        worker_id: str,
+        platform_url: str,
+        completed_path: str,
         retention_seconds: float = DEFAULT_RETENTION_SECONDS,
     ) -> None:
-        self.directory = Path(directory)
+        self._worker_id = worker_id
+        endpoint = json.dumps([platform_url.rstrip("/"), completed_path])
+        self._platform_identity = hashlib.sha256(endpoint.encode()).hexdigest()
         self.retention_seconds = max(0.0, retention_seconds)
         self._clock_identity = _clock_identity()
+        binding = json.dumps(
+            [worker_id, self._platform_identity, self._clock_identity or uuid4().hex]
+        )
+        scope = hashlib.sha256(binding.encode()).hexdigest()
+        # Legacy records at the root have no verifiable owner and stay where they are.
+        self.directory = Path(directory) / f"v{OUTBOX_VERSION}-{scope}"
 
     def save(self, result: TaskResult, *, lease_deadline: float, rejected: bool = False) -> Path:
         """Write one result atomically with owner-only permissions."""
@@ -63,8 +75,12 @@ class ResultOutbox:
         target = self.directory / self._filename(result)
         if rejected:
             target = target.with_suffix(".rejected")
+        elif self._clock_identity is None:
+            target = target.with_suffix(".expired")
         payload = {
             "version": OUTBOX_VERSION,
+            "workerId": self._worker_id,
+            "platformIdentity": self._platform_identity,
             "clockIdentity": self._clock_identity,
             "leaseDeadlineMonotonic": lease_deadline,
             "leaseExpiresAt": (
@@ -98,21 +114,33 @@ class ResultOutbox:
 
     @contextmanager
     def _entry_lock(self, path: Path, *, blocking: bool = False) -> Iterator[bool]:
-        # Stable stripes avoid an ever-growing set of lock files and inode replacement races.
-        stripe = hashlib.sha256(path.stem.encode()).hexdigest()[0]
-        lock = self.directory / f".lock-{stripe}"
-        fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-        with os.fdopen(fd, "wb") as handle:
-            try:
-                fcntl.flock(handle, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
-            except BlockingIOError:
-                yield False
-            else:
-                yield True
+        lock = path.with_suffix(".lock")
+        pending = path.with_suffix(".json")
+        while True:
+            fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(fd, "wb") as handle:
+                try:
+                    fcntl.flock(handle, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
+                except BlockingIOError:
+                    yield False
+                    return
+                try:
+                    current_inode = lock.stat(follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                # A waiter may still hold an open descriptor to a retired sidecar.
+                if not os.path.samestat(os.fstat(fd), current_inode):
+                    continue
+                try:
+                    yield True
+                finally:
+                    if not pending.exists():
+                        lock.unlink(missing_ok=True)
+                return
 
     def drain(
         self,
-        submit: Callable[[TaskResult], None],
+        submit: Callable[[TaskResult, float], None],
         *,
         now: datetime | None = None,
         stopped: Callable[[], bool] | None = None,
@@ -133,12 +161,18 @@ class ResultOutbox:
                         path.unlink()
                         discarded += 1
                         continue
+                    if entry is None:
+                        continue
                     if entry.lease_deadline is None or time.monotonic() >= entry.lease_deadline:
                         path.replace(path.with_suffix(".expired"))
                         expired += 1
                         continue
                     try:
-                        submit(entry.result)
+                        submit(entry.result, entry.lease_deadline)
+                    except RequestStartExpired:
+                        path.replace(path.with_suffix(".expired"))
+                        expired += 1
+                        continue
                     except Exception as exc:
                         if lease_rejected(exc):
                             path.replace(path.with_suffix(".rejected"))
@@ -162,15 +196,19 @@ class ResultOutbox:
             rejected=rejected,
         )
 
-    def _read_entry(self, path: Path) -> OutboxEntry:
+    def _read_entry(self, path: Path) -> OutboxEntry | None:
         payload = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(payload, dict) or payload.get("version") not in (1, OUTBOX_VERSION):
-            raise ValueError("unsupported outbox entry")
+        if (
+            not isinstance(payload, dict)
+            or payload.get("version") != OUTBOX_VERSION
+            or payload.get("workerId") != self._worker_id
+            or payload.get("platformIdentity") != self._platform_identity
+            or payload.get("clockIdentity") != self._clock_identity
+        ):
+            return None
         deadline = payload.get("leaseDeadlineMonotonic")
         verified = (
-            payload["version"] == OUTBOX_VERSION
-            and self._clock_identity is not None
-            and self._clock_identity == payload.get("clockIdentity")
+            self._clock_identity is not None
             and isinstance(deadline, (int, float))
             and not isinstance(deadline, bool)
             and 0 <= deadline < math.inf

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import shutil
 import tempfile
@@ -16,6 +17,7 @@ RETENTION_HOURS = 24
 MAX_RETAINED_RUNS = 128
 MAX_RETAINED_BYTES = 64 * 1024 * 1024
 MAX_DIAGNOSTIC_BYTES = 256 * 1024
+LOGGER = logging.getLogger(__name__)
 
 
 def private_directory(directory: Path, workspace: Path) -> Path:
@@ -131,6 +133,18 @@ def _mark_active(directory: Path) -> None:
         marker.write(str(os.getpid()))
 
 
+def _remove_artifact(path: Path) -> None:
+    try:
+        if not path.is_symlink() and path.is_dir():
+            shutil.rmtree(path)
+        else:
+            path.unlink(missing_ok=True)
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        LOGGER.warning("artifact removal failed: error_type=%s", type(exc).__name__)
+
+
 def sweep_model_artifacts(workspaces: Path, now: datetime) -> None:
     """Apply age and global count/byte limits to diagnostics and old module workspaces."""
     retained: list[tuple[datetime, int, Path]] = []
@@ -145,7 +159,7 @@ def sweep_model_artifacts(workspaces: Path, now: datetime) -> None:
         # Recognize the older, unmarked call/dispatch directories after the same age limit.
         for directory in modules.glob("*"):
             if _abandoned(directory, cutoff):
-                shutil.rmtree(directory, ignore_errors=True)
+                _remove_artifact(directory)
         for marker in diagnostics.rglob(".retain-until"):
             directory = marker.parent
             if marker.is_symlink() or directory.resolve() != directory:
@@ -162,13 +176,13 @@ def sweep_model_artifacts(workspaces: Path, now: datetime) -> None:
             except (OSError, ValueError):
                 continue
             if expires <= now:
-                shutil.rmtree(directory, ignore_errors=True)
+                _remove_artifact(directory)
             else:
                 retained.append((expires, size, directory))
         # Older UI releases left successful surface copies and unmarked advisory review logs.
         for path in diagnostics.glob("ui_surface/*/artifact.json"):
             if path.resolve() == path and path.is_file():
-                path.unlink(missing_ok=True)
+                _remove_artifact(path)
         for path in diagnostics.glob("ui_yaml/*/missing-review/attempt-*.json"):
             if path.resolve() != path or (path.parent / ".retain-until").exists():
                 continue
@@ -178,7 +192,7 @@ def sweep_model_artifacts(workspaces: Path, now: datetime) -> None:
                     hours=RETENTION_HOURS
                 )
                 if expires <= now or info.st_size > MAX_DIAGNOSTIC_BYTES:
-                    path.unlink(missing_ok=True)
+                    _remove_artifact(path)
                 else:
                     retained.append((expires, info.st_size, path))
             except OSError:
@@ -187,7 +201,7 @@ def sweep_model_artifacts(workspaces: Path, now: datetime) -> None:
         candidates.update(path.parent for path in diagnostics.rglob(".active"))
         for directory in candidates:
             if not (directory / ".retain-until").exists() and _abandoned(directory, cutoff):
-                shutil.rmtree(directory, ignore_errors=True)
+                _remove_artifact(directory)
         for directory in reversed(sorted(diagnostics.rglob("*"))):
             try:
                 if directory.is_dir() and directory.stat().st_mtime <= cutoff:
@@ -199,10 +213,7 @@ def sweep_model_artifacts(workspaces: Path, now: datetime) -> None:
     for index, (_, count, target) in enumerate(sorted(retained, reverse=True)):
         size += count
         if index >= MAX_RETAINED_RUNS or size > MAX_RETAINED_BYTES:
-            if target.is_dir():
-                shutil.rmtree(target, ignore_errors=True)
-            else:
-                target.unlink(missing_ok=True)
+            _remove_artifact(target)
 
 
 def _abandoned(directory: Path, cutoff: float) -> bool:

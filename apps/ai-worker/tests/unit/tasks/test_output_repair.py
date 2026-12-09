@@ -15,6 +15,40 @@ from testing_agent_ai_worker.tasks.runtime_json import strict_json
 
 
 class OutputRepairTests(unittest.IsolatedAsyncioTestCase):
+    def test_sweep_continues_after_individual_artifact_deletion_failure(self):
+        for relative in (
+            "ui_surface/{i}/artifact.json",
+            "ui_yaml/{i}/missing-review/attempt-0.json",
+        ):
+            with self.subTest(layout=relative), tempfile.TemporaryDirectory() as tmp:
+                workspaces = Path(tmp)
+                diagnostics = workspaces / "project-1" / "task-1" / "diagnostics"
+                paths = [diagnostics / relative.format(i=i) for i in range(2)]
+                for path in paths:
+                    path.parent.mkdir(parents=True)
+                    path.write_text("{}", encoding="utf-8")
+                unlink = Path.unlink
+                attempts = []
+
+                def fail_first(target, *args, **kwargs):
+                    if target in paths:
+                        attempts.append(target)
+                        if len(attempts) == 1:
+                            raise PermissionError("PRIVATE_DIAGNOSTICS_PATH")
+                    return unlink(target, *args, **kwargs)
+
+                with (
+                    patch.object(Path, "unlink", fail_first),
+                    patch("testing_agent_ai_worker.tasks.retention.MAX_RETAINED_BYTES", 0),
+                    self.assertLogs("testing_agent_ai_worker.tasks.retention", "WARNING") as logs,
+                ):
+                    sweep_model_artifacts(workspaces, datetime.now(UTC))
+                self.assertEqual(len(attempts), 2)
+                self.assertTrue(attempts[0].is_file())
+                self.assertFalse(attempts[1].exists())
+                self.assertIn("PermissionError", "\n".join(logs.output))
+                self.assertNotIn("PRIVATE_DIAGNOSTICS_PATH", "\n".join(logs.output))
+
     def test_strict_json_rejects_exponent_overflow_and_hides_duplicate_key(self):
         for number in ("1e9999", "-1e9999", "NaN", "Infinity"):
             with self.subTest(number=number), self.assertRaisesRegex(ValueError, "非法 JSON 数值"):

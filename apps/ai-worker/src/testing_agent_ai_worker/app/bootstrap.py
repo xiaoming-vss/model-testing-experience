@@ -165,7 +165,12 @@ def build_task_runner(
             heartbeat_interval_seconds=settings.worker.heartbeat_interval_seconds,
             run_once=settings.worker.run_once,
         ),
-        outbox=ResultOutbox(Path(settings.logging.dir) / "result-outbox"),
+        outbox=ResultOutbox(
+            Path(settings.logging.dir) / "result-outbox",
+            worker_id=result_sink.worker_id,
+            platform_url=resolved_client.base_url,
+            completed_path=result_sink.completed_path_template,
+        ),
     )
 
 
@@ -215,7 +220,7 @@ def run_worker(
     resolved_settings = settings or load_settings(config_path)
     apply_environment(resolved_settings.agent.active)
     migrate_legacy_sessions(resolved_settings.agent.active)
-    sweep_task_artifacts(resolved_settings.agent.active)
+    _sweep_task_artifacts(resolved_settings)
     sweep_task_configs(resolve_runtime_paths(resolved_settings.agent.active).temp_configs_dir)
     resolved_poller = poller or build_task_poller(resolved_settings)
     resolved_task_runner = task_runner or build_task_runner(resolved_settings)
@@ -285,7 +290,16 @@ def _recover_outbox_periodically(
 
 def _sweep_task_artifacts_periodically(settings: Settings, stop: threading.Event) -> None:
     while not stop.wait(60):
+        _sweep_task_artifacts(settings)
+
+
+def _sweep_task_artifacts(settings: Settings) -> None:
+    try:
         sweep_task_artifacts(settings.agent.active)
+    except OSError as exc:
+        logging.getLogger(__name__).warning(
+            "artifact sweep failed: error_type=%s", type(exc).__name__
+        )
 
 
 def _run_worker_iteration(
