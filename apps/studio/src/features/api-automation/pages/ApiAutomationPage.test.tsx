@@ -6,6 +6,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '@/services/api'
+import { message } from '@/shared/utils/feedback'
 import { formatTime } from '@/utils/format'
 import { ApiAutomationPage } from './ApiAutomationPage'
 
@@ -186,6 +187,34 @@ it('有环境时行内运行按钮提交当前环境，没有环境时不可用'
   await screen.findByText('dev-a')
   expect(iconButton('运行API测试集', second.container)).toBeDisabled()
   clientWithoutEnv.clear()
+})
+
+it('把排队或执行中的运行回执提示为已开始运行，而不是仅已触发', async () => {
+  vi.spyOn(api, 'getProjectApiCollections').mockImplementation(async () => listResponse([collection]))
+  const run = vi
+    .spyOn(api, 'runApiCollection')
+    .mockResolvedValueOnce({ status: 'queued' })
+    .mockResolvedValueOnce({ status: 'running' })
+  vi.spyOn(api, 'getApiEnvironments').mockImplementation(async () => listResponse([environment]))
+  vi.spyOn(api, 'getApiEnvironmentVars').mockImplementation(async () => listResponse(envVars))
+  const client = buildClient()
+  const { container } = renderPage(client)
+
+  await screen.findByText('dev-a')
+  await waitFor(() => expect(iconButton('运行API测试集', container)).toBeEnabled())
+
+  // 后端 mark_claimed 会把运行写成 queued：此时已经开跑，提示不能退回「已触发」。
+  await userEvent.setup().click(iconButton('运行API测试集', container))
+  await waitFor(() =>
+    expect(message.success).toHaveBeenCalledWith('已开始运行，可在API测试集详情查看运行记录'),
+  )
+
+  await waitFor(() => expect(iconButton('运行API测试集', container)).toBeEnabled())
+  await userEvent.setup().click(iconButton('运行API测试集', container))
+  await waitFor(() => expect(run).toHaveBeenCalledTimes(2))
+  await waitFor(() => expect(message.success).toHaveBeenCalledTimes(2))
+  expect(message.success).toHaveBeenLastCalledWith('已开始运行，可在API测试集详情查看运行记录')
+  client.clear()
 })
 
 it('编辑所属需求后提交归属并刷新导入目标', async () => {

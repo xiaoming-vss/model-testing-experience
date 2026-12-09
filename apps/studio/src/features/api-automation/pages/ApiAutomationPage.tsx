@@ -21,6 +21,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { EnvironmentDrawer } from '@/domain/projects/components/EnvironmentDrawer'
+import { isRunPollingStatus } from '@/domain/runs/status'
 import { CollectionDrawer, type CollectionFormValues } from '@/features/api-automation/components/CollectionDrawer'
 import { useProjectRequirementOptions } from '@/domain/projects/hooks/useProjectRequirementOptions'
 import { api, listItems, type ApiCollection, type ApiEnvironment } from '@/services/api'
@@ -43,10 +44,6 @@ type ApiAutomationPageScope = {
   sprintName?: string
   requirementId?: string
   requirementName?: string
-}
-
-function isApiRunPollingStatus(status?: string) {
-  return status === 'pending' || status === 'running'
 }
 
 export function ApiAutomationPage({ scope }: { scope?: ApiAutomationPageScope }) {
@@ -173,7 +170,7 @@ export function ApiAutomationPage({ scope }: { scope?: ApiAutomationPageScope })
     mutationFn: ({ collectionId, environmentId }: { collectionId: string; environmentId: string }) =>
       api.runApiCollection(collectionId, { environmentId }),
     onSuccess: (result) => {
-      if (isApiRunPollingStatus(result.status)) {
+      if (isRunPollingStatus(result.status)) {
         message.success('已开始运行，可在API测试集详情查看运行记录')
         return
       }

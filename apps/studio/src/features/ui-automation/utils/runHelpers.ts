@@ -69,10 +69,6 @@ export function getExecutionStatusMeta(status?: string) {
   }
 }
 
-export function isUiRunPollingStatus(status?: string) {
-  return status === 'pending' || status === 'queued' || status === 'claimed' || status === 'running' || status === 'stopping'
-}
-
 export function getUiTestCaseRunId(run?: UiTestCaseRun | null) {
   return run?.runId ?? run?.uiTestCaseRunId ?? ''
 }

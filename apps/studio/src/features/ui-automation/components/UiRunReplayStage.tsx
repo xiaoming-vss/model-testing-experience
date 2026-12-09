@@ -6,7 +6,7 @@ import { Button, Empty, Tooltip } from 'antd'
 import type { UiStepSnapshot } from '../utils/detailRunView'
 import type { UiTestCaseRun } from '@/services/api'
 
-import { isUiRunPollingStatus } from '../utils/runHelpers'
+import { isRunPollingStatus } from '@/domain/runs/status'
 
 /*
  * 回放舞台：设计稿这里是录屏播放器（含视频进度条、倍速、下载）。
@@ -58,8 +58,8 @@ export function UiRunReplayStage({ run, snapshots, activeIndex, viewportText, vi
           <span className="ui-wb-replay-chrome-url min-w-0 flex-[1_1_auto] overflow-hidden text-ellipsis whitespace-nowrap" title={run?.currentUrl || ''}>
             {run?.currentUrl || '尚未产生运行地址'}
           </span>
-          <span className={`ui-wb-replay-chrome-state flex-none font-bold tracking-[0.02em] text-[var(--srf-terminal-accent)]${run && !isUiRunPollingStatus(run.status) ? ' is-done text-[var(--srf-terminal-info)]' : ''}`}>
-            {run ? (isUiRunPollingStatus(run.status) ? 'AUT RUNNING' : 'AUT DONE') : 'AUT IDLE'}
+          <span className={`ui-wb-replay-chrome-state flex-none font-bold tracking-[0.02em] text-[var(--srf-terminal-accent)]${run && !isRunPollingStatus(run.status) ? ' is-done text-[var(--srf-terminal-info)]' : ''}`}>
+            {run ? (isRunPollingStatus(run.status) ? 'AUT RUNNING' : 'AUT DONE') : 'AUT IDLE'}
           </span>
         </div>
 

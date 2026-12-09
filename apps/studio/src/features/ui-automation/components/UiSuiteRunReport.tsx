@@ -1,4 +1,5 @@
 import { RunWaitingReason } from '@/domain/runs/RunWaitingReason'
+import { isRunPollingStatus } from '@/domain/runs/status'
 import { StopRunButton } from '@/domain/runs/StopRunButton'
 import { ActionButton } from '@/shared/components/ActionButton'
 import { useViewMotion } from '@/shared/ui/useViewMotion'
@@ -44,7 +45,6 @@ import { Text } from '@/features/ui-automation/utils/detailView'
 import {
   getExecutionStatusMeta,
   getUiTestSuiteRunItemKey,
-  isUiRunPollingStatus
 } from '@/features/ui-automation/utils/runHelpers'
 import {
   prettyPrintValue
@@ -173,7 +173,7 @@ export function UiSuiteRunReport({ canStop, suiteRunReportOpen, closeSuiteRunRep
                 )
               ) : orderedSuiteRunItems.length === 0 ? (
                 <Empty
-                  description={selectedSuiteRunSummary?.status && isUiRunPollingStatus(selectedSuiteRunSummary.status) ? '运行中，报告生成中...' : '暂无测试集运行明细'}
+                  description={selectedSuiteRunSummary?.status && isRunPollingStatus(selectedSuiteRunSummary.status) ? '运行中，报告生成中...' : '暂无测试集运行明细'}
                   image={Empty.PRESENTED_IMAGE_SIMPLE}
                 />
               ) : (
@@ -227,7 +227,7 @@ export function UiSuiteRunReport({ canStop, suiteRunReportOpen, closeSuiteRunRep
         </div>
       ) : (
         <Empty
-          description={selectedSuiteRunSummary?.status && isUiRunPollingStatus(selectedSuiteRunSummary.status) ? '运行中，报告生成中...' : '暂无测试集报告'}
+          description={selectedSuiteRunSummary?.status && isRunPollingStatus(selectedSuiteRunSummary.status) ? '运行中，报告生成中...' : '暂无测试集报告'}
           image={Empty.PRESENTED_IMAGE_SIMPLE}
         />
       )}

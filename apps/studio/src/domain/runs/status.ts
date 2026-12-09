@@ -3,6 +3,11 @@ export const RUN_ACTIVE_STATUSES = ['pending', 'queued', 'claimed', 'running', '
 /** Worker still owns the run; deletion is rejected while any of these is set. */
 export const RUN_WORKER_STATUSES = ['pending', 'queued', 'claimed', 'running'] as const
 export const RUN_STOPPABLE_STATUSES = ['pending', 'queued', 'claimed', 'running'] as const
+/**
+ * 非终态：页面拿到这些状态要继续轮询。
+ * 比 `RUN_ACTIVE_STATUSES` 多 `stopping`（停止中仍会回传终态），少 `waiting_review`（只有 AI 任务会用）。
+ */
+export const RUN_POLLING_STATUSES = ['pending', 'queued', 'claimed', 'running', 'stopping'] as const
 
 export type RunStatusMeta = {
   label: string
@@ -44,4 +49,8 @@ export function isRunWorkerActive(status?: string) {
 
 export function isRunStoppable(status?: string) {
   return (RUN_STOPPABLE_STATUSES as readonly string[]).includes(normalizeRunStatus(status))
+}
+
+export function isRunPollingStatus(status?: string) {
+  return (RUN_POLLING_STATUSES as readonly string[]).includes(normalizeRunStatus(status))
 }
