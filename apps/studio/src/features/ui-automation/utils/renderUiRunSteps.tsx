@@ -1,7 +1,5 @@
 import { StoredImage } from '@/shared/components/files/StoredFile'
-import {
-  getExecutionStatusMeta
-} from '@/features/ui-automation/utils/runHelpers'
+import { runStatusMeta } from '@/domain/runs/status'
 import {
   formatOptionalValue
 } from '@/features/ui-automation/utils/uiTestCaseEditor'
@@ -23,7 +21,7 @@ import {
 } from '@/shared/utils/surfaceClasses'
 
 export function renderUiRunStepResult(stepResult: UiTestCaseRunStepResult, index: number) {
-  const stepStatus = getExecutionStatusMeta(stepResult.status)
+  const stepStatus = runStatusMeta(stepResult.status)
 
   return (
     <div key={`${stepResult.orderNo ?? index}-${stepResult.stepName ?? index}`} className={`${runResultRowClass}${stepResult.success === false ? ` ${runResultRowFailedClass}` : ''}`}>

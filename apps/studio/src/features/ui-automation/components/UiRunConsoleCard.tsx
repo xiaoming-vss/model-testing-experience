@@ -1,4 +1,5 @@
 import { RunWaitingReason } from '@/domain/runs/RunWaitingReason'
+import { runStatusMeta } from '@/domain/runs/status'
 import { StopRunButton } from '@/domain/runs/StopRunButton'
 import { ActionButton } from '@/shared/components/ActionButton'
 import { StoredFileDownload } from '@/shared/components/files/StoredFile'
@@ -9,7 +10,6 @@ import { Button, Dropdown, Empty, Tooltip } from 'antd'
 import { useMemo, useState } from 'react'
 
 import { buildUiRunLogLines, buildUiRunMetrics, type UiRunLogLevel } from '../utils/detailRunView'
-import { getExecutionStatusMeta } from '../utils/runHelpers'
 import { prettyPrintValue } from '../utils/uiTestCaseEditor'
 import { UiRunTestDataFiles } from './UiRunTestDataFiles'
 
@@ -57,7 +57,7 @@ export function UiRunConsoleCard({ run, refreshing, onRefresh, canStop }: Props)
     [levelFilter, logLines],
   )
   const metrics = buildUiRunMetrics(run)
-  const statusMeta = getExecutionStatusMeta(run?.status)
+  const statusMeta = runStatusMeta(run?.status)
   const snapshotSections = [
     { label: '浏览器信息', value: run?.snapshot?.browser },
     { label: '运行配置', value: run?.snapshot?.options },

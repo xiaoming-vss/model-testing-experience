@@ -10,10 +10,9 @@
  */
 
 import type { UiTestCaseRun, UiTestCaseRunStepResult, UiTestSuiteRunSummary } from '@/services/api'
-import { isRunPollingStatus } from '@/domain/runs/status'
+import { isRunPollingStatus, runStatusMeta } from '@/domain/runs/status'
 import { compareByOrderNo } from '@/shared/utils/order'
 
-import { getExecutionStatusMeta } from './runHelpers'
 
 /** 九色盘里本页用到的色调，对应 `.tone-green` 等类名。 */
 export type UiRunTone = 'green' | 'red' | 'orange' | 'blue' | 'slate'
@@ -61,7 +60,7 @@ export function getUiSuiteReadiness(run?: UiTestSuiteRunSummary | null): UiSuite
     return { label: '存在失败', tone: 'red', hint: '最近一次测试集运行有失败或异常的用例' }
   }
 
-  return { label: getExecutionStatusMeta(status).label, tone: 'slate', hint: '最近一次测试集运行的结论' }
+  return { label: runStatusMeta(status).label, tone: 'slate', hint: '最近一次测试集运行的结论' }
 }
 
 /** 相对时间：控制台与顶栏都按「多久之前」读，超过 7 天回落到绝对时间。 */
@@ -156,7 +155,7 @@ export function buildUiStepSnapshots(stepResults: UiTestCaseRunStepResult[]): Ui
     .sort(compareByOrderNo)
     .map((stepResult, index) => {
       const order = stepResult.orderNo ?? index + 1
-      const meta = getExecutionStatusMeta(stepResult.status)
+      const meta = runStatusMeta(stepResult.status)
       const stepStartedAt = parseRunTime(stepResult.startedAt ?? '')
 
       return {

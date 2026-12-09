@@ -1,5 +1,5 @@
 import { RunWaitingReason } from '@/domain/runs/RunWaitingReason'
-import { isRunPollingStatus } from '@/domain/runs/status'
+import { isRunPollingStatus, runStatusMeta } from '@/domain/runs/status'
 import { StopRunButton } from '@/domain/runs/StopRunButton'
 import { ActionButton } from '@/shared/components/ActionButton'
 import { useViewMotion } from '@/shared/ui/useViewMotion'
@@ -42,10 +42,7 @@ import {
   type UiSuiteRunReportView
 } from '@/features/ui-automation/config/stepConfig'
 import { Text } from '@/features/ui-automation/utils/detailView'
-import {
-  getExecutionStatusMeta,
-  getUiTestSuiteRunItemKey,
-} from '@/features/ui-automation/utils/runHelpers'
+import { getUiTestSuiteRunItemKey } from '@/features/ui-automation/utils/runHelpers'
 import {
   prettyPrintValue
 } from '@/features/ui-automation/utils/uiTestCaseEditor'
@@ -107,7 +104,7 @@ export function UiSuiteRunReport({ canStop, suiteRunReportOpen, closeSuiteRunRep
               <div className={runReportHeadMainClass}>
                 <div className={runReportTitleClass}>
                   <Text strong>运行结果</Text>
-                  <Tag color={getExecutionStatusMeta(suiteRunReport.status).color}>{getExecutionStatusMeta(suiteRunReport.status).label}</Tag>
+                  <Tag color={runStatusMeta(suiteRunReport.status).color}>{runStatusMeta(suiteRunReport.status).label}</Tag>
                   <RunWaitingReason status={suiteRunReport.status} />
                 </div>
                 <div className={runReportMetaClass}>
@@ -181,7 +178,7 @@ export function UiSuiteRunReport({ canStop, suiteRunReportOpen, closeSuiteRunRep
                   {orderedSuiteRunItems.map((item, index) => {
                     const itemKey = getUiTestSuiteRunItemKey(item, index)
                     const expanded = expandedSuiteRunItemIds.includes(itemKey)
-                    const statusMeta = getExecutionStatusMeta(item.status)
+                    const statusMeta = runStatusMeta(item.status)
 
                     return (
                       <div key={itemKey} className={`${runReportItemClass}${expanded ? ' expanded' : ''}`}>

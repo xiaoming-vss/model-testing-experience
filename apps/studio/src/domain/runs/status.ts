@@ -36,7 +36,9 @@ export function normalizeRunStatus(status?: string) {
 
 export function runStatusMeta(status?: string): RunStatusMeta & { value: string } {
   const value = normalizeRunStatus(status)
-  return { ...(RUN_STATUS_META[value] ?? { label: value, color: 'default', tone: 'muted' }), value }
+  // 没有状态（接口还没返回）显示 '-'；后端新增的未知状态原样透出，便于对照日志。
+  const fallback: RunStatusMeta = { label: value === 'unknown' ? '-' : value, color: 'default', tone: 'muted' }
+  return { ...(RUN_STATUS_META[value] ?? fallback), value }
 }
 
 export function isRunInProgress(status?: string) {

@@ -80,18 +80,17 @@
     },
     "src/features/api-automation/hooks/useApiExecution.ts": {
       "maxLinesPerFunction": 327,
-      "maxLines": 357
+      "maxLines": 356
     },
     "src/features/api-automation/hooks/useApiRuleEditing.ts": {
       "maxLinesPerFunction": 177
     },
     "src/features/api-automation/pages/ApiAutomationPage.tsx": {
       "maxLinesPerFunction": 415,
-      "maxLines": 463
+      "maxLines": 461
     },
     "src/features/api-automation/utils/collectionRunReport.ts": {
-      "maxLinesPerFunction": 245,
-      "maxLines": 301
+      "maxLinesPerFunction": 245
     },
     "src/features/base-services/components/RequirementCodeBindingModal.tsx": {
       "maxLinesPerFunction": 322

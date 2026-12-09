@@ -8,9 +8,7 @@ import {
   type CollectionReportView,
   type RunResultView
 } from '@/features/api-automation/config/collectionConfig'
-import {
-  getCollectionRunItemKey
-} from '@/features/api-automation/utils/apiCaseEditor'
+import { getCollectionRunItemKey } from '@/features/api-automation/utils/apiCaseEditor'
 import { getApiCaseRunId, isApiRunTerminalStatus } from '@/features/api-automation/utils/detailView'
 import {
   api,

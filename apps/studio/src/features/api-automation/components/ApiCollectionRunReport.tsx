@@ -1,5 +1,5 @@
 import { RunWaitingReason } from '@/domain/runs/RunWaitingReason'
-import { isRunPollingStatus } from '@/domain/runs/status'
+import { isRunPollingStatus, runStatusMeta } from '@/domain/runs/status'
 import { StopRunButton } from '@/domain/runs/StopRunButton'
 import {
   collectionReportViewOptions,
@@ -11,7 +11,6 @@ import {
   getCollectionRunItemKey,
   parseMaybeJsonValue
 } from '@/features/api-automation/utils/apiCaseEditor'
-import { getExecutionStatusMeta } from '@/features/api-automation/utils/collectionRunReport'
 import { Text } from '@/features/api-automation/utils/detailView'
 import {
   type ApiCollectionRunReport,
@@ -130,7 +129,7 @@ export function ApiCollectionRunReportModal({ canStop, collectionRunReportOpen, 
               <div className={runReportHeadMainClass}>
                 <div className={runReportTitleClass}>
                   <Text strong>运行结果</Text>
-                  <Tag color={getExecutionStatusMeta(collectionRunReport.status).color}>{getExecutionStatusMeta(collectionRunReport.status).label}</Tag>
+                  <Tag color={runStatusMeta(collectionRunReport.status).color}>{runStatusMeta(collectionRunReport.status).label}</Tag>
                   <RunWaitingReason status={collectionRunReport.status} />
                 </div>
                 <div className={runReportMetaClass}>
@@ -211,7 +210,7 @@ export function ApiCollectionRunReportModal({ canStop, collectionRunReportOpen, 
                     const itemKey = getCollectionRunItemKey(item, index)
                     const expanded = expandedCollectionRunItemIds.includes(itemKey)
                     const itemView = collectionRunItemViews[itemKey] ?? 'response'
-                    const statusMeta = getExecutionStatusMeta(item.status)
+                    const statusMeta = runStatusMeta(item.status)
                     const itemExtractResults = item.extractResults ?? []
                     const itemAssertResults = item.assertResults ?? []
 
