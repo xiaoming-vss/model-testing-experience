@@ -41,7 +41,8 @@ function CoverageMeter({ covered, total }: { covered: number; total: number }) {
     aria-label={`覆盖 ${covered} / ${total} 个需求动作`}>
     {Array.from({ length: total }, (_, index) => <i key={index} aria-hidden
       className={`h-2.5 w-[5px] rounded-sm ${index < covered ? 'bg-(--srf-accent)' : 'bg-(--app-status-warning-bg)'}`} />)}
-    <em className="ms-1 not-italic tabular-nums text-(--srf-text-muted)">{covered}/{total}</em>
+    {/* 数字继承结论条当前的文字色，悬停换底时不会掉到 4.5:1 以下。 */}
+    <em className="ms-1 not-italic tabular-nums">{covered}/{total}</em>
   </span>
 }
 
@@ -96,42 +97,45 @@ export function InterfaceConfigMatchSummary({ report, items, canAdd, busy, onLoc
     { key: 'evidence' as const, label: '接口依据', count: evidence.length, unit: '个接口', warn: false },
   ]
   const sentence = uncovered.length
-    ? <>匹配到 <b>{matched}</b> 个接口，覆盖 <b>{covered.length} / {total}</b> 个需求动作，还有 <b className="text-(--app-status-warning-text)">{uncovered.length}</b> 个动作没有对应接口。</>
+    ? <>匹配到 <b>{matched}</b> 个接口，覆盖 <b>{covered.length} / {total}</b> 个需求动作，还有 <b className="text-(--app-review-warning-text)">{uncovered.length}</b> 个动作没有对应接口。</>
     : <>匹配到 <b>{matched}</b> 个接口，覆盖 <b>{total} / {total}</b> 个需求动作，全部动作都有对应接口。</>
 
   return <section aria-label="匹配结论" data-open={open}
     className="relative min-w-0 overflow-hidden rounded-xl border border-[var(--srf-accent-border)] bg-[var(--srf-card)]">
     <div aria-hidden className="h-0.5 w-full bg-gradient-to-r from-[var(--srf-accent)] to-transparent" />
+    {/* 本项目只引 Tailwind utilities、没有 preflight，原生 button 会落到 UA 底色（深色 #6b6b6b），
+        所以这里必须显式定背景；悬停换底时把次级文案一起提到正文色，保持 4.5:1 以上。 */}
     <button type="button" aria-expanded={open}
-      className="flex w-full flex-wrap items-center gap-3 px-3 py-2.5 text-left"
+      className="group flex w-full flex-wrap items-center gap-3 bg-transparent px-3 py-2.5 text-left hover:bg-[var(--srf-hover)] active:bg-[var(--srf-hover)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[color:var(--srf-accent)]"
       onClick={() => setOpen(value => !value)}>
       <span aria-hidden className="grid size-7 flex-none place-items-center rounded-lg border border-[var(--srf-accent-border)] bg-[var(--srf-accent-soft)] text-xs font-semibold text-[var(--srf-accent)]">
         ↗
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-1">
         <span className="text-[13px] leading-5 text-[var(--srf-text)] [overflow-wrap:anywhere]">{sentence}</span>
-        <span className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--srf-text-muted)]">
+        <span className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--srf-text-muted)] group-hover:text-[var(--srf-text)] group-active:text-[var(--srf-text)]">
           <CoverageMeter covered={covered.length} total={total} />
           <span>自动匹配 · 冻结的匹配证据</span>
         </span>
       </span>
-      <span className="inline-flex flex-none items-center gap-1 text-xs font-semibold text-[var(--srf-accent)]">
+      <span className="inline-flex flex-none items-center gap-1 text-xs font-semibold text-[var(--srf-accent)] group-hover:text-[var(--srf-accent-strong)] group-hover:underline group-active:underline">
         查看匹配明细 {open ? <UpOutlined aria-hidden /> : <DownOutlined aria-hidden />}
       </span>
     </button>
     {open && <div className="border-t border-[var(--srf-card-border)]">
       <div className="flex flex-wrap items-center gap-1 px-3 pt-2" role="group" aria-label="匹配明细">
         {tabs.map(item => <button type="button" key={item.key} aria-pressed={tab === item.key}
-          className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-[11.5px] font-medium ${
+          className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-[11.5px] font-medium focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[color:var(--srf-accent)] ${
             tab === item.key
               ? 'border-[var(--srf-card-border)] bg-[var(--srf-card)] text-[var(--srf-text)] shadow-sm'
-              : 'border-transparent text-[var(--srf-text-muted)] hover:bg-[var(--srf-hover)] hover:text-[var(--srf-text)]'
+              : 'border-transparent bg-transparent text-[var(--srf-text-muted)] hover:bg-[var(--srf-hover)] hover:text-[var(--srf-text)]'
           }`}
           onClick={() => setTab(item.key)}>
           {item.label}
+          {/* 计数和单位继承 tab 文字色：未激活时是次级色，悬停随 tab 一起提到正文色。 */}
           <span className="inline-flex items-baseline gap-0.5">
-            <span className={`tabular-nums ${item.warn && item.count ? 'text-[var(--app-status-warning-text)]' : 'text-[var(--srf-text-muted)]'}`}>{item.count}</span>
-            <span className={matchTinyMutedClass}>{item.unit}</span>
+            <span className={`tabular-nums ${item.warn && item.count ? 'text-[var(--app-review-warning-text)]' : ''}`}>{item.count}</span>
+            <span className="text-[10px]">{item.unit}</span>
           </span>
         </button>)}
       </div>
