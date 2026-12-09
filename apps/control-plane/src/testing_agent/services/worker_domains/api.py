@@ -295,7 +295,7 @@ async def prepare_collection_start(
 
 
 async def collection_input_rerun_reason(session: AsyncSession, task: WorkerTask) -> str | None:
-    """Use only the persisted snapshot to classify an already-started collection."""
+    """Use only the persisted snapshot to classify recovery of an expired collection."""
     repository = ApiCollectionRunRepository(session)
     run = await repository.get_run(task.run_id)
     if run is None:

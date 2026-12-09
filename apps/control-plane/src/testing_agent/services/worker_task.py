@@ -132,29 +132,42 @@ class WorkerTaskService:
                 )
                 processed.append(task)
                 continue
+            api_collection = domain == "api" and task.task_type == "api_collection_run"
             rerun_reason = None
-            if (
-                domain == "api"
-                and task.task_type == "api_collection_run"
-                and task.status == RunStatus.RUNNING.value
-            ):
+            if api_collection and task.status in {
+                RunStatus.RUNNING.value,
+                RunStatus.STOPPING.value,
+            }:
                 rerun_reason = await api_domain.collection_input_rerun_reason(
                     self.repository.session, task
                 )
-            final_status = "error" if domain in {"api", "ui"} and not rerun_reason else "failed"
+            if rerun_reason and task.status == RunStatus.STOPPING.value:
+                # Snapshot rejection makes the old Worker exit without a
+                # completion frame. Honor the stop already recorded on the task.
+                final_status = RunStatus.CANCELED.value
+                reason = "运行已停止"
+            elif rerun_reason:
+                final_status = RunStatus.FAILED.value
+                reason = rerun_reason
+            else:
+                final_status = "error" if domain in {"api", "ui"} else "failed"
+                reason = "Worker 心跳超时，执行已终止，请重试"
             body = WorkerTaskEventRequest(
                 worker_id=task.worker_id,
                 status=final_status,
-                error_message=rerun_reason or "Worker 心跳超时，执行已终止，请重试",
+                error_message=reason,
             )
             if domain in {"api", "ui"}:
                 from testing_agent.services.test_run_stop import finish_stopped_items
 
                 await finish_stopped_items(
-                    self.repository.session, task, interrupted=True, reason=rerun_reason or ""
+                    self.repository.session,
+                    task,
+                    interrupted=final_status != RunStatus.CANCELED.value,
+                    reason=reason if rerun_reason else "",
                 )
             await apply_event_to_task(task, body, final_status)
-            if domain == "api" and task.task_type == "api_collection_run":
+            if api_collection:
                 if rerun_reason:
                     task.lease_expires_at = task.finished_at
                 await api_domain.complete_run(
