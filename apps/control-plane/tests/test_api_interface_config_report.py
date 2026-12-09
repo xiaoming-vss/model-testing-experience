@@ -5,7 +5,6 @@ from typing import Any
 from testing_agent.domain.api_interface_config import (
     interface_support_by_action,
     match_report,
-    related_interfaces,
 )
 from testing_agent.schemas.api_interface_config import (
     InterfaceConfigMatchReport,
@@ -222,12 +221,14 @@ def build_report(
     items: dict[str, dict[str, Any]],
 ) -> InterfaceConfigMatchReport:
     result, rows = frozen_result(), catalog()
-    support, _ = interface_support_by_action(result, rows)
-    return match_report(result, rows, interface_ids, excluded_ids, items, support)
+    support, unresolved_actions = interface_support_by_action(result, rows)
+    return match_report(
+        result, rows, interface_ids, excluded_ids, items, support, unresolved_actions
+    )
 
 
 def test_support_rule_assigns_direct_semantic_and_possible_roles() -> None:
-    support, unresolved_reference = interface_support_by_action(frozen_result(), catalog())
+    support, unresolved_actions = interface_support_by_action(frozen_result(), catalog())
     assert support == {
         "create": {"orders-create": "direct"},
         "export": {"orders-export": "semantic", "orders-possible": "possible"},
@@ -236,13 +237,14 @@ def test_support_rule_assigns_direct_semantic_and_possible_roles() -> None:
         "cancel": {"orders-cancel": "semantic"},
         "archive": {},
     }
-    assert unresolved_reference is True
+    assert unresolved_actions == {"detail"}
 
 
 def test_publish_membership_takes_only_role_backed_interfaces() -> None:
-    related, unresolved_reference = related_interfaces(frozen_result(), catalog())
+    support, unresolved_actions = interface_support_by_action(frozen_result(), catalog())
+    related = set().union(*support.values())
     assert related == {"orders-create", "orders-export", "orders-possible", "orders-cancel"}
-    assert unresolved_reference is True
+    assert unresolved_actions == {"detail"}
 
 
 def test_report_covers_direct_and_semantic_actions() -> None:
@@ -390,7 +392,7 @@ def test_report_carries_worker_gap_detail_for_uncovered_actions() -> None:
             ],
         }
     )
-    support, _ = interface_support_by_action(result, catalog())
+    support, unresolved_actions = interface_support_by_action(result, catalog())
     explained = by_id(
         match_report(
             result,
@@ -403,6 +405,7 @@ def test_report_carries_worker_gap_detail_for_uncovered_actions() -> None:
                 "orders-possible": item(digest="digest-orders-possible"),
             },
             support,
+            unresolved_actions,
         )
     )
     assert explained["revert"].reason_code == "search_incomplete"
@@ -412,6 +415,64 @@ def test_report_carries_worker_gap_detail_for_uncovered_actions() -> None:
     )
     assert explained["retry"].reason_detail == "该动作的候选超过单次比较上限，比较范围不完整。"
 
+
+def test_report_explains_incomplete_repository_search() -> None:
+    """An unsearched repository says so instead of blaming the requirement material."""
+    result = frozen_result()
+    result["scenarios"][0]["actions"].append(
+        {
+            "actionId": "refund",
+            "order": 7,
+            "verb": "退款",
+            "object": "订单",
+            "required": False,
+            "sourceBlockIds": ["B2"],
+            "references": [],
+        }
+    )
+    result["actionMatches"].append(
+        {
+            "actionId": "refund",
+            "unresolved": [
+                {"code": "repository_search_incomplete", "detail": "有冻结仓库未能完整查询"}
+            ],
+            "assessments": [],
+        }
+    )
+    support, unresolved_actions = interface_support_by_action(result, catalog())
+    refund = by_id(match_report(result, catalog(), [], [], {}, support, unresolved_actions))[
+        "refund"
+    ]
+    assert refund.reason_code == "search_incomplete"
+    assert refund.reason_detail == "有冻结仓库未能完整查询。"
+
+
+def test_report_explains_unresolved_material_reference() -> None:
+    """A reference that does not close here is not the same as material without one."""
+    result = frozen_result()
+    result["scenarios"][0]["actions"].append(
+        {
+            "actionId": "lookup",
+            "order": 7,
+            "verb": "查询",
+            "object": "订单详情",
+            "required": False,
+            "sourceBlockIds": ["B1"],
+            # The quote carries another method and path, so the reference is not closed.
+            "references": [
+                {"kind": "method_path", "method": "GET", "path": "/orders/{id}", "evidenceId": "ev"}
+            ],
+        }
+    )
+    result["actionMatches"].append({"actionId": "lookup", "unresolved": [], "assessments": []})
+    support, unresolved_actions = interface_support_by_action(result, catalog())
+    assert unresolved_actions == {"detail", "lookup"}
+    actions = by_id(match_report(result, catalog(), [], [], {}, support, unresolved_actions))
+    assert actions["lookup"].reason_code == "direct_reference_unresolved"
+    assert actions["lookup"].reason_detail == (
+        "材料引用的接口未在接口库中唯一闭合，无法确定引用目标。"
+    )
+    assert actions["lookup"].reason_code != "unmatched"
 
 def test_report_keeps_version_drift_visible() -> None:
     report = build_report(

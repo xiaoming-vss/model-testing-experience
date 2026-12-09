@@ -119,7 +119,7 @@ async def configuration_match_report(
     catalog = frozen.get("catalog") if isinstance(frozen, dict) else None
     if not isinstance(result, dict) or not isinstance(catalog, list):
         return None
-    support, _ = interface_support_by_action(result, catalog)
+    support, unresolved_actions = interface_support_by_action(result, catalog)
     selected = set(selection.interface_ids)
     # Excluded interfaces stay in the lookup so the report can tell "removed"
     # apart from "definition unavailable".
@@ -152,6 +152,7 @@ async def configuration_match_report(
         selection.excluded_interface_ids,
         items_by_id,
         support,
+        unresolved_actions,
     )
 
 
