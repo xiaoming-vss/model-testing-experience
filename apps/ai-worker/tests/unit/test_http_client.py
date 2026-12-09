@@ -6,6 +6,7 @@ import unittest.mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
+from httpcore._backends.auto import AutoBackend
 
 from testing_agent_ai_worker.platform import http_client
 from testing_agent_ai_worker.platform.http_client import (
@@ -185,6 +186,126 @@ class RequestTimeoutTests(unittest.TestCase):
             with self.assertRaises(RequestStartExpired):
                 client.post("/completed", {}, start_before_monotonic=101)
         transport.send.assert_not_awaited()
+
+    def test_real_connection_crossing_cutoff_sends_no_post(self):
+        clock = unittest.mock.Mock()
+        clock.monotonic.return_value = 100
+        original_connect = AutoBackend.connect_tcp
+        connected = threading.Event()
+        posts = []
+
+        async def connect(*args, **kwargs):
+            stream = await original_connect(*args, **kwargs)
+            await asyncio.sleep(0.05)
+            clock.monotonic.return_value = 102
+            connected.set()
+            return stream
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                posts.append(self.path)
+                self.send_response(204)
+                self.end_headers()
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                client = PlatformHttpClient(base_url=f"http://127.0.0.1:{server.server_port}")
+                with (
+                    unittest.mock.patch.object(http_client, "time", clock),
+                    unittest.mock.patch.object(AutoBackend, "connect_tcp", connect),
+                    self.assertRaises(RequestStartExpired) as failed,
+                ):
+                    client.post("/completed", {}, start_before_monotonic=101)
+            finally:
+                server.shutdown()
+                thread.join()
+        self.assertTrue(connected.is_set())
+        self.assertFalse(lease_rejected(failed.exception))
+        self.assertEqual(posts, [])
+
+    def test_real_response_crossing_cutoff_finishes_after_post_started(self):
+        clock = unittest.mock.Mock()
+        clock.monotonic.return_value = 100
+        posts = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers["Content-Length"]))
+                posts.append(self.path)
+                clock.monotonic.return_value = 102
+                time.sleep(0.08)
+                self.send_response(200)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+            def log_message(self, *_args):
+                pass
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                client = PlatformHttpClient(
+                    base_url=f"http://127.0.0.1:{server.server_port}", timeout_seconds=10
+                )
+                with unittest.mock.patch.object(http_client, "time", clock):
+                    result = client.post("/completed", {}, start_before_monotonic=101)
+            finally:
+                server.shutdown()
+                thread.join()
+        self.assertEqual(result, {})
+        self.assertEqual(posts, ["/completed"])
+
+    def test_header_guard_runs_on_reused_http11_connection(self):
+        peers = []
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def do_POST(self):
+                self.rfile.read(int(self.headers["Content-Length"]))
+                peers.append(self.client_address)
+                self.send_response(200)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+            def log_message(self, *_args):
+                pass
+
+        async def send(base_url):
+            async with httpx.AsyncClient(base_url=base_url) as client:
+                for _ in range(2):
+                    response = await client.post(
+                        "/completed",
+                        json={},
+                        extensions={
+                            "trace": http_client._completion_trace(time.monotonic() + 5, "POST")
+                        },
+                    )
+                    self.assertEqual(response.status_code, 200)
+                with self.assertRaises(RequestStartExpired):
+                    await client.post(
+                        "/completed",
+                        json={},
+                        extensions={
+                            "trace": http_client._completion_trace(time.monotonic() - 1, "POST")
+                        },
+                    )
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                asyncio.run(send(f"http://127.0.0.1:{server.server_port}"))
+            finally:
+                server.shutdown()
+                thread.join()
+        self.assertEqual(len(peers), 2)
+        self.assertEqual(peers[0], peers[1])
 
     def test_every_json_call_sends_its_timeout_to_httpx(self) -> None:
         client = PlatformHttpClient(base_url="https://platform.example.com", timeout_seconds=60)

@@ -224,6 +224,8 @@ def run_worker(
     sweep_task_configs(resolve_runtime_paths(resolved_settings.agent.active).temp_configs_dir)
     resolved_poller = poller or build_task_poller(resolved_settings)
     resolved_task_runner = task_runner or build_task_runner(resolved_settings)
+    outbox = getattr(resolved_task_runner, "outbox", None)
+    _sweep_outbox(outbox)
     resolved_logger = logger or logging.getLogger("testing_agent_ai_worker")
     maintenance_stop = threading.Event()
     first_recovery_done = threading.Event()
@@ -236,7 +238,7 @@ def run_worker(
     maintenance.start()
     artifact_cleanup = threading.Thread(
         target=_sweep_task_artifacts_periodically,
-        args=(resolved_settings, maintenance_stop),
+        args=(resolved_settings, maintenance_stop, outbox),
         name="task-artifact-cleanup",
         daemon=True,
     )
@@ -288,9 +290,12 @@ def _recover_outbox_periodically(
         recover(stopped=stop.is_set)
 
 
-def _sweep_task_artifacts_periodically(settings: Settings, stop: threading.Event) -> None:
+def _sweep_task_artifacts_periodically(
+    settings: Settings, stop: threading.Event, outbox: ResultOutbox | None = None
+) -> None:
     while not stop.wait(60):
         _sweep_task_artifacts(settings)
+        _sweep_outbox(outbox)
 
 
 def _sweep_task_artifacts(settings: Settings) -> None:
@@ -300,6 +305,16 @@ def _sweep_task_artifacts(settings: Settings) -> None:
         logging.getLogger(__name__).warning(
             "artifact sweep failed: error_type=%s", type(exc).__name__
         )
+
+
+def _sweep_outbox(outbox: ResultOutbox | None) -> None:
+    if outbox is not None:
+        try:
+            outbox.sweep()
+        except OSError as exc:
+            logging.getLogger(__name__).warning(
+                "outbox sweep failed: error_type=%s", type(exc).__name__
+            )
 
 
 def _run_worker_iteration(

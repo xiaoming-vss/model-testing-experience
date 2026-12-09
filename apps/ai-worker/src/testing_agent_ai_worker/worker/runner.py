@@ -19,7 +19,7 @@ from datetime import datetime
 from testing_agent_ai_worker.core.errors import safe_execution_error, safe_traceback
 from testing_agent_ai_worker.models.execution import TaskProgress, TaskResult, TaskStatus
 from testing_agent_ai_worker.models.task import Task
-from testing_agent_ai_worker.platform.http_client import lease_rejected
+from testing_agent_ai_worker.platform.http_client import RequestStartExpired, lease_rejected
 from testing_agent_ai_worker.platform.result_sink import ResultSink
 from testing_agent_ai_worker.worker.lifecycle import WorkerLifecycle
 from testing_agent_ai_worker.worker.outbox import OutboxDrain, ResultOutbox
@@ -343,10 +343,18 @@ class WorkerRunner:
     ) -> None:
         if lease_state.lost:
             return
+        cutoff = lease_state.lease_deadline()
         try:
-            self.result_sink.submit_result(result)
+            self.result_sink.submit_result(result, start_before_monotonic=cutoff)
         except Exception as exc:
-            self._preserve_result(task, result, lease_state, rejected=lease_rejected(exc))
+            self._preserve_result(
+                task,
+                result,
+                lease_state,
+                cutoff=cutoff,
+                rejected=lease_rejected(exc),
+                expired=isinstance(exc, RequestStartExpired),
+            )
             # The task already ran; surface the lost delivery instead of
             # letting the lease expire without any diagnostic.
             LOGGER.error(
@@ -362,15 +370,20 @@ class WorkerRunner:
         result: TaskResult,
         lease_state: _LeaseState,
         *,
+        cutoff: float,
         rejected: bool,
+        expired: bool,
     ) -> None:
         if self.outbox is None:
             return
+        lost = lease_state.lost
+        expired = expired or time.monotonic() >= cutoff
         try:
             path = self.outbox.save(
                 result,
-                lease_deadline=lease_state.lease_deadline(),
-                rejected=rejected or lease_state.lost,
+                lease_deadline=cutoff,
+                rejected=rejected or (lost and not expired),
+                expired=expired,
             )
         except OSError as exc:
             LOGGER.error(

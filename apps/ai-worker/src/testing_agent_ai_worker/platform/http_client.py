@@ -12,6 +12,7 @@ import hashlib
 import os
 import threading
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlparse
@@ -48,7 +49,23 @@ def lease_rejected(error: BaseException) -> bool:
 
 
 class RequestStartExpired(httpx.TimeoutException):
-    """The original lease elapsed before the request reached the transport."""
+    """The original lease elapsed before the business request headers were sent."""
+
+
+def _completion_trace(cutoff: float, method: str) -> Callable[..., Awaitable[None]]:
+    """Use the locked HTTP/1.1 transport's pre-header trace, after TCP and TLS."""
+    business_method = method.encode("ascii")
+
+    async def check(event: str, info: dict[str, Any]) -> None:
+        # An HTTPS proxy's CONNECT inherits the trace but belongs to connection setup.
+        if (
+            event == "http11.send_request_headers.started"
+            and info["request"].method == business_method
+            and time.monotonic() >= cutoff
+        ):
+            raise RequestStartExpired("Platform request did not start within the lease")
+
+    return check
 
 
 @dataclass(slots=True)
@@ -117,7 +134,7 @@ class PlatformHttpClient:
                 raise TimeoutError
             async with asyncio.timeout(remaining):
                 async with httpx.AsyncClient(
-                    base_url=self.base_url, timeout=remaining, headers=self._headers()
+                    base_url=self.base_url, timeout=remaining, headers=self._headers(), http2=False
                 ) as client:
                     if start_before_monotonic is None:
                         response = await client.request(method, path, json=body)
@@ -127,6 +144,9 @@ class PlatformHttpClient:
                             raise RequestStartExpired(
                                 "Platform request did not start within the lease"
                             )
+                        request.extensions["trace"] = _completion_trace(
+                            start_before_monotonic, method
+                        )
                         response = await client.send(request)
                     response.raise_for_status()
                     return response.json() if response.content else None

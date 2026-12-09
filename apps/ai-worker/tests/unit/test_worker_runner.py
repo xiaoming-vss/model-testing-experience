@@ -1,3 +1,4 @@
+import json
 import tempfile
 import threading
 import time
@@ -10,6 +11,7 @@ import httpx
 from testing_agent_ai_worker.core.errors import UserFacingError
 from testing_agent_ai_worker.models.execution import TaskProgress, TaskResult, TaskStatus
 from testing_agent_ai_worker.models.task import Task, TaskPayload
+from testing_agent_ai_worker.platform.http_client import RequestStartExpired
 from testing_agent_ai_worker.platform.result_sink import ResultSink
 from testing_agent_ai_worker.worker.lifecycle import WorkerLifecycle
 from testing_agent_ai_worker.worker.outbox import ResultOutbox
@@ -88,13 +90,15 @@ class _FlakyResultSink(_RecordingSink):
     def __init__(self) -> None:
         super().__init__()
         self.fail_next = True
+        self.cutoffs: list[float | None] = []
 
     def submit_result(
         self, result: TaskResult, *, start_before_monotonic: float | None = None
     ) -> None:
+        self.cutoffs.append(start_before_monotonic)
         if self.fail_next:
             raise RuntimeError("SECRET-MARKER result endpoint unavailable")
-        super().submit_result(result)
+        super().submit_result(result, start_before_monotonic=start_before_monotonic)
 
 
 class _FailingHeartbeatSink(_RecordingSink):
@@ -847,6 +851,8 @@ class WorkerRunnerTests(unittest.TestCase):
             self.assertEqual([], sink.result_calls)
             entries = list(outbox.directory.glob("*.json"))
             self.assertEqual(1, len(entries))
+            cutoff = json.loads(entries[0].read_text())["leaseDeadlineMonotonic"]
+            self.assertEqual(sink.cutoffs, [cutoff])
             output = "\n".join(logs.output)
             self.assertIn("task result saved to outbox", output)
             self.assertNotIn("SECRET-MARKER", output)
@@ -857,7 +863,36 @@ class WorkerRunnerTests(unittest.TestCase):
             self.assertIsNotNone(outcome)
             self.assertEqual(1, outcome.delivered)
             self.assertEqual([result], sink.result_calls)
+            self.assertEqual(sink.cutoffs, [cutoff, cutoff])
             self.assertEqual([], list(outbox.directory.glob("*.json")))
+
+    def test_first_completion_expiry_is_preserved_as_local_expiry(self) -> None:
+        class ExpiredAtHeaders(_RecordingSink):
+            def submit_result(self, result, *, start_before_monotonic=None):
+                self.cutoff = start_before_monotonic
+                raise RequestStartExpired("lease elapsed during connect")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            outbox = ResultOutbox(
+                tmp,
+                worker_id="worker-1",
+                platform_url="https://platform.invalid",
+                completed_path="/{task_id}/completed",
+            )
+            sink = ExpiredAtHeaders()
+            runner = WorkerRunner(
+                executor=_SuccessfulExecutor(),
+                result_sink=sink,
+                lifecycle=lifecycle(),
+                outbox=outbox,
+            )
+            runner.process_task(self._make_task())
+            records = list(outbox.directory.glob("*.expired"))
+            self.assertEqual(len(records), 1)
+            self.assertEqual(
+                json.loads(records[0].read_text())["leaseDeadlineMonotonic"], sink.cutoff
+            )
+            self.assertEqual(list(outbox.directory.glob("*.rejected")), [])
 
 
 class WorkerLifecycleTests(unittest.TestCase):

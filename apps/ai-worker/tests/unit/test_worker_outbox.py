@@ -1,3 +1,4 @@
+import fcntl
 import hashlib
 import json
 import multiprocessing
@@ -103,12 +104,15 @@ class ResultOutboxTests(unittest.TestCase):
             outbox.save(first, lease_deadline=deadline)
             expired = outbox.save(second, lease_deadline=deadline)
 
-            with patch("testing_agent_ai_worker.worker.outbox.time") as clock:
+            with (
+                patch("testing_agent_ai_worker.worker.outbox.time") as clock,
+                patch("testing_agent_ai_worker.worker.outbox.datetime") as wall,
+            ):
                 clock.monotonic.side_effect = [deadline - 1, deadline + 1]
+                wall.now.return_value = now - timedelta(hours=1)
                 delivered = []
-                outcome = outbox.drain(
-                    lambda result, _: delivered.append(result), now=now - timedelta(hours=1)
-                )
+                outcome = outbox.drain(lambda result, _: delivered.append(result))
+                wall.now.assert_not_called()
 
             self.assertEqual(delivered, [first])
             self.assertEqual(outcome.expired, 1)
@@ -307,8 +311,156 @@ class ResultOutboxTests(unittest.TestCase):
             outcome = outbox.drain(lambda _result, _cutoff: None)
 
             self.assertEqual(1, outcome.expired)
-            self.assertEqual(1, outcome.discarded)
+            self.assertEqual(0, outcome.discarded)
+            self.assertTrue(path.with_suffix(".expired").is_file())
+            outbox.sweep()
+            self.assertFalse(path.with_suffix(".expired").exists())
+
+    def test_sweep_reclaims_migrated_records_scopes_and_orphan_locks_after_seven_days(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            sweeper = _outbox(root)
+            with patch(
+                "testing_agent_ai_worker.worker.outbox._clock_identity", return_value="old-boot:ns"
+            ):
+                retired = _outbox(root, worker_id="retired")
+            with patch(
+                "testing_agent_ai_worker.worker.outbox._clock_identity", return_value="live-boot:ns"
+            ):
+                external = _outbox(root, worker_id="external")
+            now = datetime.now(UTC)
+            old = (now - timedelta(days=8)).timestamp()
+
+            def legacy(version, age):
+                path = root / sweeper._filename(_result(f"legacy-{version}-{age}"))
+                path.write_text(
+                    json.dumps(
+                        {
+                            "version": version,
+                            "leaseExpiresAt": (now - timedelta(days=age)).isoformat(),
+                            "result": _result().model_dump(mode="json"),
+                        }
+                    )
+                )
+                stamp = (now - timedelta(days=age)).timestamp()
+                os.utime(path, (stamp, stamp))
+                return path
+
+            old_legacy = [legacy(version, 8) for version in (1, 2)]
+            recent_legacy = [legacy(version, 6) for version in (1, 2)]
+            legacy_temporary = root / ".result-abcdef12.tmp"
+            legacy_temporary.write_text("old")
+            os.utime(legacy_temporary, (old, old))
+            stale = retired.save(_result("stale-pending"), lease_deadline=time.monotonic() - 10)
+            stale_rejected = retired.save(
+                _result("stale-rejected"), lease_deadline=time.monotonic() - 10, rejected=True
+            )
+            orphan = retired.directory / sweeper._filename(_result("orphan"))
+            orphan = orphan.with_suffix(".lock")
+            orphan.touch()
+            for path in (stale, stale_rejected, orphan):
+                os.utime(path, (old, old))
+            recent_external = external.save(_result("recent"), lease_deadline=time.monotonic() + 30)
+            live = sweeper.save(_result("live"), lease_deadline=time.monotonic() + 60)
+            live_payload = json.loads(live.read_text())
+            live_payload["leaseExpiresAt"] = (now - timedelta(days=8)).isoformat()
+            live.write_text(json.dumps(live_payload))
+            os.utime(live, (old, old))
+
+            sweeper.sweep(now=now)
+
+            self.assertTrue(all(not path.exists() for path in old_legacy))
+            self.assertFalse(legacy_temporary.exists())
+            self.assertFalse(retired.directory.exists())
+            self.assertTrue(all(path.is_file() for path in recent_legacy))
+            self.assertTrue(recent_external.is_file())
+            self.assertTrue(live.is_file())
+
+    def test_sweep_skips_stale_file_in_an_active_delivery_in_another_process(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            owner = _outbox(tmp)
+            with patch(
+                "testing_agent_ai_worker.worker.outbox._clock_identity", return_value="different"
+            ):
+                cleaner = _outbox(tmp)
+            path = owner.save(_result(), lease_deadline=time.monotonic() + 60)
+            now = datetime.now(UTC)
+            old = now - timedelta(days=8)
+            payload = json.loads(path.read_text())
+            payload["leaseExpiresAt"] = old.isoformat()
+            path.write_text(json.dumps(payload))
+            os.utime(path, (old.timestamp(), old.timestamp()))
+            context = multiprocessing.get_context("spawn")
+            entered, release = context.Event(), context.Event()
+            peer = context.Process(target=_drain_while_paused, args=(tmp, entered, release))
+            peer.start()
+            try:
+                self.assertTrue(entered.wait(7))
+                cleaner.sweep(now=now)
+                self.assertTrue(path.is_file())
+            finally:
+                release.set()
+                peer.join(timeout=7)
+                if peer.is_alive():
+                    peer.terminate()
+                    peer.join()
+            self.assertEqual(peer.exitcode, 0)
             self.assertFalse(path.exists())
+
+    def test_sweep_respects_v2_stripe_during_rolling_upgrade(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            outbox = _outbox(root)
+            path = root / outbox._filename(_result("legacy-v2"))
+            now = datetime.now(UTC)
+            old = now - timedelta(days=8)
+            path.write_text(json.dumps({"version": 2, "leaseExpiresAt": old.isoformat()}))
+            os.utime(path, (old.timestamp(), old.timestamp()))
+            stripe = hashlib.sha256(path.stem.encode()).hexdigest()[0]
+            anchor = root / f".lock-{stripe}"
+            with anchor.open("wb") as held:
+                fcntl.flock(held, fcntl.LOCK_EX)
+                inode = os.fstat(held.fileno()).st_ino
+                outbox.sweep(now=now)
+                self.assertTrue(path.is_file())
+            outbox.sweep(now=now)
+            self.assertFalse(path.exists())
+            self.assertEqual(anchor.stat().st_ino, inode)
+
+    def test_sweep_skips_stale_temporary_file_during_save(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            outbox = _outbox(tmp)
+            saved = []
+            temp_files = []
+            replacing, release = threading.Event(), threading.Event()
+            replace = os.replace
+            old = (datetime.now(UTC) - timedelta(days=8)).timestamp()
+
+            def pause_replace(source, target):
+                temp_files.append(Path(source))
+                os.utime(source, (old, old))
+                replacing.set()
+                release.wait(5)
+                return replace(source, target)
+
+            def save():
+                saved.append(outbox.save(_result(), lease_deadline=time.monotonic() + 60))
+
+            with patch(
+                "testing_agent_ai_worker.worker.outbox.os.replace", side_effect=pause_replace
+            ):
+                writer = threading.Thread(target=save)
+                writer.start()
+                try:
+                    self.assertTrue(replacing.wait(3))
+                    outbox.sweep()
+                    self.assertTrue(temp_files[0].is_file())
+                finally:
+                    release.set()
+                    writer.join(5)
+            self.assertFalse(writer.is_alive())
+            self.assertEqual(len(saved), 1)
+            self.assertTrue(saved[0].is_file())
 
 
 if __name__ == "__main__":

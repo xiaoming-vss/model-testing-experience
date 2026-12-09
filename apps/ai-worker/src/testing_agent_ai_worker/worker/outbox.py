@@ -10,9 +10,11 @@ from __future__ import annotations
 import fcntl
 import hashlib
 import json
+import logging
 import math
 import os
 import re
+import stat
 import tempfile
 import time
 from collections.abc import Callable, Iterator
@@ -27,6 +29,11 @@ from testing_agent_ai_worker.platform.http_client import RequestStartExpired, le
 
 DEFAULT_RETENTION_SECONDS = 7 * 24 * 60 * 60
 OUTBOX_VERSION = 3
+_SCOPE_NAME = re.compile(r"v3-[a-f0-9]{64}")
+_RECORD_NAME = re.compile(r"([A-Za-z0-9_.-]+\.[a-f0-9]{12})\.(?:json|rejected|expired|lock)")
+_TEMP_NAME = re.compile(r"([A-Za-z0-9_.-]+\.[a-f0-9]{12})\.[a-z0-9_]+\.tmp")
+_LEGACY_TEMP_NAME = re.compile(r"\.result-[a-z0-9_]+\.tmp")
+LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,17 +72,24 @@ class ResultOutbox:
             [worker_id, self._platform_identity, self._clock_identity or uuid4().hex]
         )
         scope = hashlib.sha256(binding.encode()).hexdigest()
-        # Legacy records at the root have no verifiable owner and stay where they are.
-        self.directory = Path(directory) / f"v{OUTBOX_VERSION}-{scope}"
+        self.root = Path(directory)
+        self.directory = self.root / f"v{OUTBOX_VERSION}-{scope}"
 
-    def save(self, result: TaskResult, *, lease_deadline: float, rejected: bool = False) -> Path:
+    def save(
+        self,
+        result: TaskResult,
+        *,
+        lease_deadline: float,
+        rejected: bool = False,
+        expired: bool = False,
+    ) -> Path:
         """Write one result atomically with owner-only permissions."""
 
         self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         target = self.directory / self._filename(result)
         if rejected:
             target = target.with_suffix(".rejected")
-        elif self._clock_identity is None:
+        elif expired or self._clock_identity is None:
             target = target.with_suffix(".expired")
         payload = {
             "version": OUTBOX_VERSION,
@@ -90,7 +104,7 @@ class ResultOutbox:
         }
         with self._entry_lock(target, blocking=True):
             self._write_entry(target, payload)
-            if rejected:
+            if target.suffix != ".json":
                 target.with_suffix(".json").unlink(missing_ok=True)
         return target
 
@@ -117,7 +131,14 @@ class ResultOutbox:
         lock = path.with_suffix(".lock")
         pending = path.with_suffix(".json")
         while True:
-            fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+            try:
+                fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+            except FileNotFoundError:
+                if not blocking:
+                    raise
+                # The sweeper may have removed an empty scope before this save opened its lock.
+                path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                continue
             with os.fdopen(fd, "wb") as handle:
                 try:
                     fcntl.flock(handle, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
@@ -142,7 +163,6 @@ class ResultOutbox:
         self,
         submit: Callable[[TaskResult, float], None],
         *,
-        now: datetime | None = None,
         stopped: Callable[[], bool] | None = None,
     ) -> OutboxDrain:
         """Retry deliverable entries and retain expired or failed ones."""
@@ -187,7 +207,6 @@ class ResultOutbox:
                 continue
             except OSError:
                 failed += 1
-        discarded += self._prune(_as_utc(now or datetime.now(UTC)))
         return OutboxDrain(
             delivered=delivered,
             failed=failed,
@@ -218,28 +237,78 @@ class ResultOutbox:
             lease_deadline=deadline if verified else None,
         )
 
-    def _prune(self, now: datetime) -> int:
-        cutoff = now.timestamp() - self.retention_seconds
-        discarded = 0
-        paths = [
-            *self.directory.glob("*.rejected"),
-            *self.directory.glob("*.expired"),
-            *self.directory.glob("*.tmp"),
-        ]
-        for path in paths:
-            try:
-                lock_path = (
-                    path.with_name(path.stem.rsplit(".", 1)[0] + ".json")
-                    if path.suffix == ".tmp"
-                    else path
-                )
-                with self._entry_lock(lock_path) as acquired:
-                    if acquired and path.stat().st_mtime < cutoff:
-                        path.unlink()
-                        discarded += 1
-            except OSError:
+    def sweep(self, *, now: datetime | None = None) -> None:
+        """Reclaim stale data without attempting delivery or creating new scopes."""
+        current = _as_utc(now or datetime.now(UTC))
+        cutoff = current.timestamp() - self.retention_seconds
+        if not self.root.is_dir():
+            return
+        self._sweep_directory(self.root, current, cutoff, legacy=True)
+        for scope in self.root.iterdir():
+            if not _SCOPE_NAME.fullmatch(scope.name) or scope.is_symlink() or not scope.is_dir():
                 continue
-        return discarded
+            try:
+                self._sweep_directory(scope, current, cutoff, legacy=False)
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                LOGGER.warning("outbox sweep failed for scope: error_type=%s", type(exc).__name__)
+                continue
+            try:
+                scope.rmdir()
+            except OSError:
+                # A nonempty scope still holds data or a producer's lock.
+                pass
+
+    def _sweep_directory(
+        self, directory: Path, now: datetime, cutoff: float, *, legacy: bool
+    ) -> None:
+        for path in directory.iterdir():
+            match = _RECORD_NAME.fullmatch(path.name) or _TEMP_NAME.fullmatch(path.name)
+            try:
+                if not _old_regular_file(path, cutoff):
+                    continue
+                if legacy and _LEGACY_TEMP_NAME.fullmatch(path.name):
+                    # v1 used an anonymous temporary file and did not use per-entry locks.
+                    path.unlink(missing_ok=True)
+                elif match is not None:
+                    pending = path.with_name(match[1] + ".json")
+                    lock = _legacy_lock(pending) if legacy else self._entry_lock(pending)
+                    with lock as acquired:
+                        if not acquired or not _old_regular_file(path, cutoff):
+                            continue
+                        if path.suffix == ".lock":
+                            # The per-entry context retires an orphan on exit with inode checks.
+                            continue
+                        if path.suffix != ".json" or not self._potentially_live(path, now):
+                            path.unlink(missing_ok=True)
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                LOGGER.warning("outbox sweep failed for entry: error_type=%s", type(exc).__name__)
+
+    def _potentially_live(self, path: Path, now: datetime) -> bool:
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except ValueError:
+            return False
+        if not isinstance(payload, dict):
+            return False
+        deadline = payload.get("leaseDeadlineMonotonic")
+        if (
+            self._clock_identity is not None
+            and self._clock_identity == payload.get("clockIdentity")
+            and isinstance(deadline, (int, float))
+            and time.monotonic() < deadline < math.inf
+        ):
+            return True
+        expiry = payload.get("leaseExpiresAt")
+        if isinstance(expiry, str):
+            try:
+                return _as_utc(datetime.fromisoformat(expiry)) > now
+            except ValueError:
+                pass
+        return False
 
     @staticmethod
     def _filename(result: TaskResult) -> str:
@@ -253,6 +322,26 @@ def _as_utc(value: datetime) -> datetime:
     if value.tzinfo is None:
         return value.replace(tzinfo=UTC)
     return value.astimezone(UTC)
+
+
+def _old_regular_file(path: Path, cutoff: float) -> bool:
+    info = path.stat(follow_symlinks=False)
+    return stat.S_ISREG(info.st_mode) and info.st_mtime < cutoff
+
+
+@contextmanager
+def _legacy_lock(path: Path) -> Iterator[bool]:
+    stripe = hashlib.sha256(path.stem.encode()).hexdigest()[0]
+    anchor = path.parent / f".lock-{stripe}"
+    # v2 waiters never recheck the inode. Keep the bounded sixteen stripe anchors stable.
+    fd = os.open(anchor, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "wb") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+        else:
+            yield True
 
 
 def _clock_identity() -> str | None:

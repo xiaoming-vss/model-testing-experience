@@ -486,6 +486,27 @@ class WorkerMainTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(runner.recoveries, 1)
 
+    def test_outbox_sweep_runs_separately_from_recovery_and_continues_after_io_error(self):
+        settings = Settings(
+            worker=WorkerConfig(run_once=True),
+            platform=PlatformConfig(base_url="https://platform.invalid"),
+            agent=AgentConfig(backend="pi", pi=PiConfig(runtime_root=RUNTIME_ROOT)),
+        )
+        poller = _FakePoller(task=None)
+        runner = _FakeTaskRunner()
+        runner.outbox = Mock()
+        runner.outbox.sweep.side_effect = [None, PermissionError("PRIVATE_PATH"), None]
+        stop = Mock()
+        stop.wait.side_effect = [False, False, True]
+        with self.assertLogs("testing_agent_ai_worker.app.bootstrap", "WARNING") as logs:
+            code = run_worker(settings=settings, poller=poller, task_runner=runner)
+            _sweep_task_artifacts_periodically(settings, stop, runner.outbox)
+        self.assertEqual(code, 0)
+        self.assertTrue(poller.called)
+        self.assertEqual(runner.outbox.sweep.call_count, 3)
+        self.assertIn("PermissionError", "\n".join(logs.output))
+        self.assertNotIn("PRIVATE_PATH", "\n".join(logs.output))
+
     def test_artifact_sweep_io_failure_allows_startup_and_later_periodic_sweep(self) -> None:
         settings = Settings(
             worker=WorkerConfig(run_once=True),
