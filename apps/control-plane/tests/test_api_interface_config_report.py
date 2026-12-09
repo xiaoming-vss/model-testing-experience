@@ -207,8 +207,10 @@ def catalog() -> list[dict[str, Any]]:
     ]
 
 
-def item(*, available: bool = True, digest: str = "digest-orders-create") -> dict[str, Any]:
-    return {"available": available, "record_version": 3, "definition_digest": digest}
+def item(
+    *, available: bool = True, digest: str = "digest-orders-create", version: int = 3
+) -> dict[str, Any]:
+    return {"available": available, "record_version": version, "definition_digest": digest}
 
 
 def by_id(report: InterfaceConfigMatchReport) -> dict[str, MatchReportAction]:
@@ -255,6 +257,7 @@ def test_report_covers_direct_and_semantic_actions() -> None:
             "orders-create": item(),
             "orders-export": item(digest="digest-orders-export"),
             "orders-possible": item(digest="digest-orders-possible"),
+            "orders-name-only": item(digest="digest-orders-name-only"),
             "orders-cancel": item(available=False, digest="digest-orders-cancel"),
             "orders-archive": item(),
         },
@@ -276,8 +279,14 @@ def test_report_covers_direct_and_semantic_actions() -> None:
     assert [entry.interface_id for entry in export.coverage] == ["orders-export"]
     assert export.coverage[0].fit == "semantic"
     assert export.coverage[0].fields[0].dimension == "business_identity"
-    assert [entry.interface_id for entry in export.candidates] == ["orders-possible"]
+    # The name-only assessment is not a hit, but it is still a candidate the user can
+    # look at; the ready hit is listed first.
+    assert [(entry.interface_id, entry.status) for entry in export.candidates] == [
+        ("orders-possible", "ready"),
+        ("orders-name-only", "needs_choice"),
+    ]
     assert export.candidates[0].fit == "possible"
+    assert export.candidates[1].fit == "semantic"
     assert "reasonCode" not in export.model_dump(by_alias=True, exclude_none=True)
     assert [action.action_id for action in report.actions] == [
         "create",
@@ -291,18 +300,21 @@ def test_report_covers_direct_and_semantic_actions() -> None:
 
 def test_report_explains_uncovered_actions() -> None:
     report = build_report(
-        ["orders-create", "orders-export"],
+        ["orders-create", "orders-export", "orders-cancel"],
         [],
         {
             "orders-create": item(),
             "orders-export": item(digest="digest-orders-export"),
             "orders-possible": item(digest="digest-orders-possible"),
+            "orders-name-only": item(digest="digest-orders-name-only"),
             "orders-cancel": item(available=False, digest="digest-orders-cancel"),
         },
     )
     actions = by_id(report)
     assert actions["retry"].reason_code == "search_incomplete"
     assert actions["detail"].reason_code == "direct_reference_unresolved"
+    # A selected interface whose definition vanished is the selection's problem; a hit
+    # that no longer resolves in this project is not selectable at all.
     assert actions["cancel"].reason_code == "interface_unavailable"
     assert actions["archive"].reason_code == "unmatched"
     assert actions["archive"].reason_detail == "材料只描述了动作，没有给出可核对的接口或路径。"
@@ -315,12 +327,14 @@ def test_report_distinguishes_excluded_and_not_selected_candidates() -> None:
         "orders-create": item(),
         "orders-export": item(digest="digest-orders-export"),
         "orders-possible": item(digest="digest-orders-possible"),
+        "orders-name-only": item(digest="digest-orders-name-only"),
         "orders-cancel": item(available=False, digest="digest-orders-cancel"),
     }
     unselected = by_id(build_report(["orders-create", "orders-cancel"], [], items))["export"]
     assert [entry.interface_id for entry in unselected.candidates] == [
         "orders-export",
         "orders-possible",
+        "orders-name-only",
     ]
     assert unselected.reason_code == "not_selected"
 
@@ -331,7 +345,9 @@ def test_report_distinguishes_excluded_and_not_selected_candidates() -> None:
             items,
         )
     )["export"]
-    assert excluded.candidates == []
+    assert [(entry.interface_id, entry.status) for entry in excluded.candidates] == [
+        ("orders-name-only", "needs_choice")
+    ]
     assert excluded.coverage == []
     assert excluded.reason_code == "excluded"
     assert "＋添加接口" in excluded.reason_detail
@@ -410,9 +426,12 @@ def test_report_carries_worker_gap_detail_for_uncovered_actions() -> None:
     )
     assert explained["revert"].reason_code == "search_incomplete"
     assert explained["revert"].reason_detail == (
-        "目录中没有撤回订单的接口。"
-        "另有 1 条候选评估证据不足，可在图上「＋添加接口」人工确认后补选。"
+        "目录中没有撤回订单的接口。另有 1 条候选评估证据不足，需人工判断。"
     )
+    # The count only names the candidate the response actually carries.
+    assert [(entry.interface_id, entry.status) for entry in explained["revert"].candidates] == [
+        ("orders-possible", "needs_choice")
+    ]
     assert explained["retry"].reason_detail == "该动作的候选超过单次比较上限，比较范围不完整。"
 
 
@@ -570,3 +589,82 @@ def test_report_keeps_version_drift_visible() -> None:
     )
     create = report.actions[0]
     assert create.coverage[0].version_changed is True
+
+
+def test_report_marks_updated_definitions_instead_of_hiding_hits() -> None:
+    """A hit whose definition moved must not claim a selectable interface exists."""
+    report = build_report(
+        [],
+        [],
+        {"orders-create": item(digest="newer-digest", version=4)},
+    )
+    create = by_id(report)["create"]
+    assert create.reason_code == "version_drift"
+    assert create.reason_detail == (
+        "命中的接口定义在匹配后已更新，补选会使用当前定义；请确认变更后是否仍覆盖该动作。"
+    )
+    assert [
+        (entry.interface_id, entry.status, entry.record_version, entry.matched_record_version)
+        for entry in create.candidates
+    ] == [("orders-create", "drifted", 4, 3)]
+
+
+def test_report_marks_hits_that_no_longer_resolve_in_the_project() -> None:
+    """An unreadable hit is not a candidate to select; it needs a binding first."""
+    report = build_report([], [], {})
+    create = by_id(report)["create"]
+    assert create.reason_code == "unbound"
+    assert create.reason_detail == "命中的接口未绑定到当前仓库或已从接口库移除，无法直接补选。"
+    assert [(entry.interface_id, entry.status) for entry in create.candidates] == [
+        ("orders-create", "unbound")
+    ]
+    dumped = create.candidates[0].model_dump(by_alias=True, exclude_none=True)
+    assert "recordVersion" not in dumped and "matchedRecordVersion" not in dumped
+
+
+def test_report_keeps_insufficient_candidates_visible_and_hides_conflicts() -> None:
+    """An assessment the evidence rule dropped is listed, never silently counted."""
+    items = {
+        "orders-export": item(digest="digest-orders-export"),
+        "orders-possible": item(digest="digest-orders-possible"),
+        "orders-name-only": item(digest="digest-orders-name-only"),
+    }
+    # ``orders-name-only`` is already selected, so it is shown as the selected
+    # insufficient-evidence assessment instead of being offered for adding again.
+    selected = by_id(build_report(["orders-name-only"], [], items))["export"]
+    assert selected.reason_code == "not_selected"
+    assert selected.reason_detail == (
+        "检索到可用接口，但都不在当前配置选集里。另有 1 条候选评估证据不足，需人工判断。"
+    )
+    assert [
+        (entry.interface_id, entry.status, entry.selected) for entry in selected.candidates
+    ] == [
+        ("orders-export", "ready", False),
+        ("orders-possible", "ready", False),
+        ("orders-name-only", "needs_choice", True),
+    ]
+
+    # The count matches the listed needs_choice candidates only.
+    assert [
+        entry.interface_id for entry in selected.candidates if entry.status == "needs_choice"
+    ] == ["orders-name-only"]
+
+    # A conflict assessment is evidence against the interface, never a candidate.
+    conflicted = by_id(build_report([], [], {}))["create"]
+    assert [entry.interface_id for entry in conflicted.candidates] == ["orders-create"]
+
+
+def test_report_orders_candidates_by_what_the_user_can_do() -> None:
+    """Ready hits come before drifted, insufficient-evidence and unbound ones."""
+    items = {
+        "orders-create": item(),
+        "orders-export": item(digest="newer-digest", version=4),
+        "orders-possible": item(digest="digest-orders-possible"),
+        "orders-name-only": item(digest="digest-orders-name-only"),
+    }
+    export = by_id(build_report(["orders-create"], [], items))["export"]
+    assert [(entry.interface_id, entry.status) for entry in export.candidates] == [
+        ("orders-possible", "ready"),
+        ("orders-export", "drifted"),
+        ("orders-name-only", "needs_choice"),
+    ]

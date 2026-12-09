@@ -16,6 +16,7 @@ from testing_agent.schemas.api_interface_config import (
     InterfaceConfigMatchReport,
     MatchReportAction,
     MatchReportCandidate,
+    MatchReportCandidateStatus,
     MatchReportCoverage,
     MatchReportField,
     MatchReportMaterial,
@@ -262,40 +263,128 @@ def _report_same_definition(item: dict[str, Any], catalog_row: dict[str, Any]) -
     ) == catalog_row.get("definitionDigest")
 
 
+CANDIDATE_STATUS_RANK = {"ready": 0, "drifted": 1, "needs_choice": 2, "unbound": 3}
+
+
+def _report_candidate(
+    identifier: str,
+    catalog_row: dict[str, Any],
+    item: dict[str, Any],
+    fit: Fit,
+    *,
+    assessment_only: bool = False,
+    selected: bool = False,
+) -> MatchReportCandidate:
+    """Describe why a matched or assessed interface cannot cover the action yet.
+
+    ``unbound`` wins because such an interface cannot be added at all; an
+    assessment the evidence rule dropped only needs a human decision, and a hit
+    whose definition moved after the frozen match is addable but no longer the
+    definition the match proved.
+    """
+    status: MatchReportCandidateStatus
+    if not item.get("available"):
+        status = "unbound"
+    elif assessment_only:
+        status = "needs_choice"
+    elif not _report_same_definition(item, catalog_row):
+        status = "drifted"
+    else:
+        status = "ready"
+    return MatchReportCandidate(
+        interface_id=identifier,
+        name=catalog_row.get("name", ""),
+        method=catalog_row.get("method", ""),
+        path=catalog_row.get("path") or catalog_row.get("fullPath", ""),
+        software_repository_name=catalog_row.get("softwareRepositoryName", ""),
+        fit=fit,
+        status=status,
+        selected=selected and status == "needs_choice",
+        record_version=item.get("record_version") if status != "unbound" else None,
+        matched_record_version=catalog_row.get("recordVersion") if status == "drifted" else None,
+    )
+
+
+def _report_hits(
+    roles: dict[str, Fit],
+    excluded: set[str],
+    selected: set[str],
+    items: dict[str, dict[str, Any]],
+    catalog_by_id: dict[str, dict[str, Any]],
+) -> dict[str, list[str]]:
+    """Split the matched hits by what the current selection and library say."""
+    hits: dict[str, list[str]] = {
+        "selectable": [],
+        "drifted": [],
+        "removed": [],
+        "selected_unavailable": [],
+        "unbound": [],
+    }
+    for identifier in roles:
+        item = items.get(identifier) or {}
+        if not item.get("available"):
+            hits["selected_unavailable" if identifier in selected else "unbound"].append(identifier)
+            continue
+        if identifier in excluded:
+            hits["removed"].append(identifier)
+        elif _report_same_definition(item, catalog_by_id.get(identifier) or {}):
+            hits["selectable"].append(identifier)
+        else:
+            hits["drifted"].append(identifier)
+    return hits
+
+
 def _report_reason(
     gaps: list[dict[str, Any]],
-    roles: dict[str, Fit],
+    hits: dict[str, list[str]],
     coverage: list[MatchReportCoverage],
-    excluded: set[str],
-    items: dict[str, dict[str, Any]],
-    assessments: list[dict[str, Any]],
+    candidates: list[MatchReportCandidate],
     reference_unresolved: bool,
 ) -> tuple[str | None, str | None]:
     """Explain an uncovered action from the live selection before Worker codes.
 
-    ``not_selected``/``excluded``/``interface_unavailable`` describe the current
-    selection, so they decide before the Worker codes of the frozen match; a
-    truncated comparison must not hide that the covering interface was removed or
-    never selected. ``unmatched`` only remains for actions whose material names no
-    reference at all, because the other reasons would send the user to rewrite
-    material that does name an interface.
+    ``not_selected``/``version_drift``/``excluded``/``interface_unavailable``/
+    ``unbound`` describe the current selection and library, so they decide before
+    the Worker codes of the frozen match; a truncated comparison must not hide
+    that the covering interface was removed, updated or never selected.
+    ``unmatched`` only remains for actions whose material names no reference at
+    all, because the other reasons would send the user to rewrite material that
+    does name an interface. Insufficient-evidence candidates are listed on the
+    action, so the detail only counts what the response actually carries.
     """
+    needs_choice = sum(1 for row in candidates if row.status == "needs_choice")
+
+    def finish(code: str, detail: str) -> tuple[str | None, str | None]:
+        if needs_choice:
+            detail += f"另有 {needs_choice} 条候选评估证据不足，需人工判断。"
+        return code, detail
+
     if coverage:
         return None, None
-    available = [
-        identifier for identifier in roles if (items.get(identifier) or {}).get("available")
-    ]
-    if any(identifier not in excluded for identifier in available):
-        return "not_selected", "检索到可用接口，但都不在当前配置选集里。"
-    if available:
-        return "excluded", "命中的接口已从配置中移除，可在图上「＋添加接口」补回后重新覆盖该动作。"
-    if roles:
-        return "interface_unavailable", "命中的接口已不可用，需要恢复定义或补选替代接口。"
+    if hits["selectable"]:
+        return finish("not_selected", "检索到可用接口，但都不在当前配置选集里。")
+    if hits["drifted"]:
+        return finish(
+            "version_drift",
+            "命中的接口定义在匹配后已更新，补选会使用当前定义；请确认变更后是否仍覆盖该动作。",
+        )
+    if hits["removed"]:
+        return finish(
+            "excluded", "命中的接口已从配置中移除，可在图上「＋添加接口」补回后重新覆盖该动作。"
+        )
+    if hits["selected_unavailable"]:
+        return finish(
+            "interface_unavailable", "当前选集里的命中接口已不可用，需要恢复定义或补选替代接口。"
+        )
+    if hits["unbound"]:
+        return finish("unbound", "命中的接口未绑定到当前仓库或已从接口库移除，无法直接补选。")
     codes = {gap["code"] for gap in gaps}
     if "direct_reference_unresolved" in codes:
-        return "direct_reference_unresolved", "材料引用的接口在接口库中不存在，引用无法闭合。"
+        return finish(
+            "direct_reference_unresolved", "材料引用的接口在接口库中不存在，引用无法闭合。"
+        )
     if reference_unresolved:
-        return (
+        return finish(
             "direct_reference_unresolved",
             "材料引用的接口未在接口库中唯一闭合，无法确定引用目标。",
         )
@@ -305,22 +394,18 @@ def _report_reason(
             (gap["detail"] for gap in gaps if gap["code"] != "limit_reached" and gap.get("detail")),
             None,
         )
-        parts: list[str] = []
         if specific:
-            parts.append(specific if specific.endswith(("。", "！", "？")) else f"{specific}。")
-        partial = sum(1 for row in assessments if row.get("fit") in {"semantic", "possible"})
-        if partial:
-            parts.append(
-                f"另有 {partial} 条候选评估证据不足，可在图上「＋添加接口」人工确认后补选。"
+            return finish(
+                "search_incomplete",
+                specific if specific.endswith(("。", "！", "？")) else f"{specific}。",
             )
-        if parts:
-            return "search_incomplete", "".join(parts)
-        return "search_incomplete", (
+        return finish(
+            "search_incomplete",
             "冻结范围内的仓库目录未完成检索，比较范围不完整。"
             if "repository_search_incomplete" in codes
-            else "该动作的候选超过单次比较上限，比较范围不完整。"
+            else "该动作的候选超过单次比较上限，比较范围不完整。",
         )
-    return "unmatched", "材料只描述了动作，没有给出可核对的接口或路径。"
+    return finish("unmatched", "材料只描述了动作，没有给出可核对的接口或路径。")
 
 
 def match_report(
@@ -335,9 +420,11 @@ def match_report(
     """Recompute action coverage from frozen match evidence and a live selection.
 
     ``items`` maps interface IDs to ``available``, ``record_version`` and
-    ``definition_digest`` for both selected and candidate interfaces. ``support``
-    and ``unresolved_actions`` are the caller's ``interface_support_by_action``
-    results, reused here so one request derives the support roles only once.
+    ``definition_digest`` for the selected interfaces, the matched hits and the
+    interfaces the frozen assessments named, so every candidate can say whether it
+    is still readable in this project. ``support`` and ``unresolved_actions`` are
+    the caller's ``interface_support_by_action`` results, reused here so one
+    request derives the support roles only once.
     """
     evidence = {item["evidenceId"]: item for item in result["evidence"]}
     catalog_by_id = {row["interfaceId"]: row for row in catalog}
@@ -380,35 +467,63 @@ def match_report(
                     )
                 )
             candidates: list[MatchReportCandidate] = []
+            claimed: set[str] = set()
             ranked = sorted(roles, key=lambda value: (FIT_RANK.get(roles[value], 3), value))
             for identifier in ranked:
                 if identifier in selected or identifier in excluded:
                     continue
                 row = catalog_by_id.get(identifier)
-                item = items.get(identifier) or {}
-                if row is None or not item.get("available"):
-                    continue
-                if not _report_same_definition(item, row):
+                if row is None:
                     continue
                 candidates.append(
-                    MatchReportCandidate(
-                        interface_id=identifier,
-                        name=row.get("name", ""),
-                        method=row.get("method", ""),
-                        path=row.get("path") or row.get("fullPath", ""),
-                        software_repository_name=row.get("softwareRepositoryName", ""),
-                        fit=roles[identifier],
+                    _report_candidate(
+                        identifier, row, items.get(identifier) or {}, roles[identifier]
                     )
                 )
-                if len(candidates) >= REPORT_CANDIDATE_LIMIT:
-                    break
+                claimed.add(identifier)
+            # Assessments the evidence rule dropped are still the Worker's reading of
+            # the material, so list them instead of only counting them in the detail.
+            # The Worker's overall ``conflict`` fit means evidence against the interface,
+            # not a choice; mixed ``semantic``/``possible`` assessments are exactly what
+            # a human has to decide, including ones already in the selection.
+            for assessment in match.get("assessments") or []:
+                identifier = assessment["candidateRef"]["interfaceId"]
+                if identifier in roles or identifier in excluded or identifier in claimed:
+                    continue
+                if assessment.get("fit") not in {"semantic", "possible"}:
+                    continue
+                judgments = [row.get("judgment") for row in assessment.get("differences") or []]
+                if judgments and all(judgment == "conflicts" for judgment in judgments):
+                    # Every proved field conflicts: the Worker labelled the fit
+                    # optimistically, but there is nothing for a human to weigh.
+                    continue
+                row = catalog_by_id.get(identifier)
+                if row is None:
+                    continue
+                candidates.append(
+                    _report_candidate(
+                        identifier,
+                        row,
+                        items.get(identifier) or {},
+                        assessment["fit"],
+                        assessment_only=True,
+                        selected=identifier in selected,
+                    )
+                )
+            candidates.sort(
+                key=lambda row: (
+                    CANDIDATE_STATUS_RANK[row.status],
+                    row.selected,
+                    FIT_RANK.get(row.fit, 3),
+                    row.interface_id,
+                )
+            )
+            del candidates[REPORT_CANDIDATE_LIMIT:]
             reason_code, reason_detail = _report_reason(
                 gaps,
-                roles,
+                _report_hits(roles, excluded, selected, items, catalog_by_id),
                 coverage,
-                excluded,
-                items,
-                match.get("assessments") or [],
+                candidates,
                 action_id in unresolved_actions,
             )
             actions.append(

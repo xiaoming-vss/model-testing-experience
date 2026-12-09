@@ -19,6 +19,8 @@ const reasonLabels: Record<string, string> = {
   interface_unavailable: '接口已不可用',
   excluded: '接口已移除',
   not_selected: '接口未入选集',
+  version_drift: '定义已更新',
+  unbound: '未绑定仓库',
 }
 const fitLabels: Record<MatchReportFit, string> = {
   direct: '直接引用',
@@ -204,6 +206,19 @@ function CoveredRow({ action, byId, onLocate }: {
   </div>
 }
 
+function driftLabel(candidate: MatchReportCandidate) {
+  const { matchedRecordVersion, recordVersion } = candidate
+  if (matchedRecordVersion != null && recordVersion != null) return `定义已更新 v${matchedRecordVersion} → v${recordVersion}`
+  return recordVersion != null ? `定义已更新 v${recordVersion}` : '定义已更新'
+}
+
+function CandidateMeta({ candidate }: { candidate: MatchReportCandidate }) {
+  return <span className={matchTinyMutedClass}>
+    {[candidate.method, candidate.path].filter(Boolean).join(' ')}
+    {candidate.softwareRepositoryName ? ` · ${candidate.softwareRepositoryName}` : ''}
+  </span>
+}
+
 function UncoveredRow({ action, canAdd, busy, onAdd, onViewEvidence }: {
   action: MatchReportAction
   canAdd: boolean
@@ -212,9 +227,15 @@ function UncoveredRow({ action, canAdd, busy, onAdd, onViewEvidence }: {
   onViewEvidence: () => void
 }) {
   const material = action.material[0]
-  // A truncated comparison filters out its candidate assessments, so the row can only
-  // point at the read-only evidence tab instead of offering a selection change.
+  // A truncated comparison carries no directly selectable candidate, so the row can only
+  // point at the read-only evidence tab instead of promising a selection change.
   const partial = action.reasonCode === 'search_incomplete'
+  const addable = action.candidates.filter(candidate => candidate.status !== 'unbound' && !candidate.selected)
+  // Selected assessments the evidence rule could not back still explain the gap; they
+  // are judged here but not offered again.
+  const selected = action.candidates.filter(candidate => candidate.status !== 'unbound' && candidate.selected)
+  // Hits that no longer resolve in this project cannot be added at all.
+  const unbound = action.candidates.filter(candidate => candidate.status === 'unbound')
   return <div className="grid grid-cols-[22px_minmax(0,1fr)] items-start gap-2 border-b border-dashed border-[var(--srf-card-border)] px-1 py-2 last:border-0">
     <span className="pt-0.5 text-right text-[10px] tabular-nums text-[var(--srf-text-muted)]">{action.order}</span>
     <div className="flex min-w-0 flex-col gap-1">
@@ -231,18 +252,35 @@ function UncoveredRow({ action, canAdd, busy, onAdd, onViewEvidence }: {
         </span>
         {material.quote ? <blockquote className={matchQuoteTextClass}>{material.quote}</blockquote> : null}
       </div> : null}
-      <span className={matchChipRowClass}>
-        {action.candidates.length
-          ? action.candidates.map(candidate => <Button key={candidate.interfaceId} size="small" disabled={!canAdd || busy}
-            aria-label={`补选接口 ${candidate.name}`}
-            title={`${candidate.method} ${candidate.path} · ${candidate.softwareRepositoryName}`}
-            onClick={() => onAdd(action, candidate)}>补选 {candidate.name || candidate.interfaceId}</Button>)
-          : <span className="text-[10.5px] text-[var(--srf-text-muted)]">
-            {partial ? '比较范围不完整，没有可直接补选的接口' : '没有可补选的接口'}
-          </span>}
-        {partial ? <Button size="small" type="link" className="h-auto p-0 text-[10.5px]"
-          onClick={onViewEvidence}>查看接口依据</Button> : null}
-      </span>
+      {addable.map(candidate => <div key={candidate.interfaceId} className={matchChipRowClass}>
+        {candidate.status === 'drifted'
+          ? <Tag className="m-0" color="warning">{driftLabel(candidate)}</Tag>
+          : candidate.status === 'needs_choice'
+            ? <Tag className="m-0">证据不足 · {fitLabels[candidate.fit]}</Tag>
+            : <Tag className="m-0" color={candidate.fit === 'direct' ? 'blue' : undefined}>{fitLabels[candidate.fit]}</Tag>}
+        <Button size="small" disabled={!canAdd || busy}
+          aria-label={`补选接口 ${candidate.name}`}
+          title={`${candidate.method} ${candidate.path} · ${candidate.softwareRepositoryName}`}
+          onClick={() => onAdd(action, candidate)}>补选 {candidate.name || candidate.interfaceId}</Button>
+        <CandidateMeta candidate={candidate} />
+      </div>)}
+      {selected.map(candidate => <div key={candidate.interfaceId} className={matchChipRowClass}>
+        <Tag className="m-0">证据不足 · {fitLabels[candidate.fit]}</Tag>
+        <span className="text-[11px] text-[var(--srf-text-secondary)]">{candidate.name || candidate.interfaceId}</span>
+        <span className={matchTinyMutedClass}>已在配置选集，未计入覆盖</span>
+      </div>)}
+      {unbound.map(candidate => <div key={candidate.interfaceId} className={matchChipRowClass}>
+        <Tag className="m-0" color="warning">未绑定当前仓库</Tag>
+        <span className="text-[11px] text-[var(--srf-text-secondary)]">{candidate.name || candidate.interfaceId}</span>
+        <CandidateMeta candidate={candidate} />
+      </div>)}
+      {!action.candidates.length ? <span className="text-[10.5px] text-[var(--srf-text-muted)]">
+        {partial ? '比较范围不完整，没有可直接补选的接口' : '没有可补选的接口'}
+      </span> : null}
+      {partial ? <span>
+        <Button size="small" type="link" className="h-auto p-0 text-[10.5px]"
+          onClick={onViewEvidence}>查看接口依据</Button>
+      </span> : null}
     </div>
   </div>
 }

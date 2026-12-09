@@ -122,8 +122,16 @@ async def configuration_match_report(
     support, unresolved_actions = interface_support_by_action(result, catalog)
     selected = set(selection.interface_ids)
     # Excluded interfaces stay in the lookup so the report can tell "removed"
-    # apart from "definition unavailable".
-    candidate_ids = {identifier for roles in support.values() for identifier in roles} - selected
+    # apart from "definition unavailable". Assessment-only interfaces are read too:
+    # the report lists them as insufficient-evidence candidates instead of only
+    # counting them.
+    related_ids = {identifier for roles in support.values() for identifier in roles}
+    related_ids.update(
+        assessment["candidateRef"]["interfaceId"]
+        for match in result["actionMatches"]
+        for assessment in match["assessments"]
+    )
+    candidate_ids = related_ids - selected
     summaries = (
         await read_interface_summaries(session, project_id, candidate_ids) if candidate_ids else {}
     )
