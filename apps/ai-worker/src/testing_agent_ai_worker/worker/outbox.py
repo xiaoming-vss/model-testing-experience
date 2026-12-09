@@ -292,11 +292,14 @@ class ResultOutbox:
         for path in directory.iterdir():
             match = _RECORD_NAME.fullmatch(path.name) or _TEMP_NAME.fullmatch(path.name)
             try:
-                if _old_file_stat(path, cutoff) is None:
+                info = _old_file_stat(path, cutoff)
+                if info is None:
                     continue
                 if legacy and _LEGACY_TEMP_NAME.fullmatch(path.name):
-                    # v1 used an anonymous temporary file and did not use per-entry locks.
-                    path.unlink(missing_ok=True)
+                    # A v1 publisher writes and renames this file without a lock.
+                    stamp = _file_stamp(info)
+                    if not self._within_reclaim_grace(path, stamp, observed):
+                        self._unlink_if_unchanged(path, stamp)
                 elif match is not None:
                     pending = path.with_name(match[1] + ".json")
                     lock = _legacy_lock(pending) if legacy else self._entry_lock(pending)
@@ -314,10 +317,7 @@ class ResultOutbox:
                             path, now, stamp, observed
                         ):
                             continue
-                        if _file_stamp(path.stat(follow_symlinks=False)) != stamp:
-                            continue
-                        path.unlink(missing_ok=True)
-                        self._pending_observations.pop(path, None)
+                        self._unlink_if_unchanged(path, stamp)
             except FileNotFoundError:
                 continue
             except OSError as exc:
@@ -336,9 +336,8 @@ class ResultOutbox:
             payload = {}
         if not isinstance(payload, dict):
             payload = {}
-        monotonic_now = time.monotonic()
         deadline = self._local_lease_deadline(payload)
-        if deadline is not None and monotonic_now < deadline:
+        if deadline is not None and time.monotonic() < deadline:
             return True
         expiry = payload.get("leaseExpiresAt")
         if isinstance(expiry, str):
@@ -349,8 +348,14 @@ class ResultOutbox:
                 pass
         if deadline is not None:
             return False
+        return self._within_reclaim_grace(path, stamp, observed)
+
+    def _within_reclaim_grace(
+        self, path: Path, stamp: tuple[int, ...], observed: set[Path]
+    ) -> bool:
         # Without a comparable deadline, wait a full lease after first observing
         # this exact file, regardless of wall-clock skew.
+        monotonic_now = time.monotonic()
         observation = self._pending_observations.get(path)
         if observation is None or observation.stamp != stamp:
             if observation is None and len(self._pending_observations) >= MAX_PENDING_OBSERVATIONS:
@@ -359,6 +364,11 @@ class ResultOutbox:
             self._pending_observations[path] = observation
         observed.add(path)
         return monotonic_now < observation.reclaim_after
+
+    def _unlink_if_unchanged(self, path: Path, stamp: tuple[int, ...]) -> None:
+        if _file_stamp(path.stat(follow_symlinks=False)) == stamp:
+            path.unlink(missing_ok=True)
+            self._pending_observations.pop(path, None)
 
     @staticmethod
     def _filename(result: TaskResult) -> str:

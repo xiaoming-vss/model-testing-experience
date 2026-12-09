@@ -8,6 +8,7 @@ import tempfile
 import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
@@ -373,7 +374,7 @@ class ResultOutboxTests(unittest.TestCase):
                 sweeper.sweep(now=now)
 
                 self.assertTrue(all(path.is_file() for path in old_legacy))
-                self.assertFalse(legacy_temporary.exists())
+                self.assertTrue(legacy_temporary.is_file())
                 self.assertTrue(stale.is_file())
                 self.assertFalse(stale_rejected.exists())
                 self.assertFalse(orphan.exists())
@@ -384,8 +385,82 @@ class ResultOutboxTests(unittest.TestCase):
                 clock.monotonic.return_value += PENDING_LEASE_GRACE_SECONDS
                 sweeper.sweep(now=now)
                 self.assertTrue(all(not path.exists() for path in old_legacy))
+                self.assertFalse(legacy_temporary.exists())
                 self.assertTrue(all(path.is_file() for path in recent_legacy))
                 self.assertFalse(retired.directory.exists())
+
+    def test_wall_clock_ahead_preserves_first_v1_publish_paused_after_fsync(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sweeper = _outbox(root)
+            result = _result()
+            target = root / sweeper._filename(result)
+            now = datetime.now(UTC)
+            payload = {
+                "version": 1,
+                "leaseExpiresAt": (now + timedelta(seconds=30)).isoformat(),
+                "result": result.model_dump(mode="json"),
+            }
+            ready, release = threading.Event(), threading.Event()
+
+            def publish():
+                # Historical v1 saving wrote an anonymous file and renamed it without a lock.
+                fd, name = tempfile.mkstemp(dir=root, prefix=".result-", suffix=".tmp")
+                with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                    json.dump(payload, handle)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                ready.set()
+                if not release.wait(5):
+                    raise TimeoutError("v1 publish was not released")
+                os.replace(name, target)
+
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                saved = executor.submit(publish)
+                try:
+                    self.assertTrue(ready.wait(5))
+                    self.assertFalse(target.exists())
+                    sweeper.sweep(now=now + timedelta(days=8))
+                finally:
+                    release.set()
+                saved.result(timeout=5)
+
+            self.assertEqual(json.loads(target.read_text()), payload)
+            self.assertEqual(list(root.glob(".result-*.tmp")), [])
+
+    def test_old_v1_temporary_files_need_grace_for_each_file_identity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sweeper = _outbox(root)
+            now = datetime.now(UTC)
+            old = (now - timedelta(days=8)).timestamp()
+            stale, replaced, recent = (root / f".result-{name}.tmp" for name in ("a", "b", "c"))
+            for path in (stale, replaced, recent):
+                path.write_text("incomplete")
+            for path in (stale, replaced):
+                os.utime(path, (old, old))
+
+            with patch("testing_agent_ai_worker.worker.outbox.time") as clock:
+                clock.monotonic.return_value = 10
+                sweeper.sweep(now=now)
+                clock.monotonic.return_value = 10 + PENDING_LEASE_GRACE_SECONDS - 0.001
+                sweeper.sweep(now=now)
+                self.assertTrue(stale.is_file())
+                self.assertTrue(replaced.is_file())
+
+                replacement = root / "replacement"
+                replacement.write_text("new contents")
+                os.utime(replacement, (old, old))
+                replacement.replace(replaced)
+                clock.monotonic.return_value = 10 + PENDING_LEASE_GRACE_SECONDS
+                sweeper.sweep(now=now)
+                self.assertFalse(stale.exists())
+                self.assertEqual(replaced.read_text(), "new contents")
+
+                clock.monotonic.return_value += PENDING_LEASE_GRACE_SECONDS
+                sweeper.sweep(now=now)
+                self.assertFalse(replaced.exists())
+                self.assertTrue(recent.is_file())
 
     def test_wall_clock_ahead_waits_for_grace_before_reclaiming_unlocked_legacy_results(self):
         for version in (1, 2):
