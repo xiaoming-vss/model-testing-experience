@@ -381,7 +381,7 @@ async def test_legacy_collection_files_require_frozen_bindings_and_report_requeu
     if binding == "missing":
         item.files_snapshot = None
     saved_files = item.files_snapshot
-    await start_task(files, task)
+    await session.commit()
     file_id = original.file_id
     if binding == "changed":
         current = await completed_upload(files, b"current", "current.bin")
@@ -406,12 +406,27 @@ async def test_legacy_collection_files_require_frozen_bindings_and_report_requeu
     root = f"/internal/api-worker/tasks/{task.task_id}"
     headers = {"X-Worker-Token": settings.worker_key}
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        claim = await client.post(
+            "/internal/api-worker/tasks/claim", headers=headers, json={"workerId": "worker-1"}
+        )
+        assert claim.status_code == 200 and claim.json()["data"]["taskId"] == task.task_id
         download = await client.get(f"{root}/files/{file_id}?workerId=worker-1", headers=headers)
         snapshot = await client.get(f"{root}/snapshot", headers=headers)
+        report_url = f"/v1/api-collection-runs/{run_id}/report"
+        before_start = (await client.get(report_url)).json()["data"]
+        assert before_start["status"] == "queued" and before_start["errorMessage"] == ""
+        await session.refresh(run)
+        assert run.private_payload is None
+        started = await client.post(
+            f"{root}/started", headers=headers, json={"workerId": "worker-1", "runId": run_id}
+        )
         if binding == "retained":
             assert download.status_code == 200 and download.content == b"original"
             assert snapshot.status_code == 200, snapshot.text
-            entries = snapshot.json()["data"]["collectionRun"]["items"]
+            assert started.status_code == 200, started.text
+            frozen = await client.get(f"{root}/snapshot", headers=headers)
+            assert frozen.status_code == 200, frozen.text
+            entries = frozen.json()["data"]["collectionRun"]["items"]
             case_run = next(
                 entry["caseRun"] for entry in entries if entry["itemId"] == item.item_id
             )
@@ -419,6 +434,7 @@ async def test_legacy_collection_files_require_frozen_bindings_and_report_requeu
         else:
             assert download.status_code == 404
             assert snapshot.status_code == 409
+            assert started.status_code == 409
             # The Worker may echo a body-free exception when reporting completion.
             replay = await client.post(
                 f"{root}/completed",
@@ -431,7 +447,7 @@ async def test_legacy_collection_files_require_frozen_bindings_and_report_requeu
                 },
             )
             assert replay.status_code == 200 and replay.json()["data"]["status"] == "failed"
-            report = await client.get(f"/v1/api-collection-runs/{run_id}/report")
+            report = await client.get(report_url)
             assert report.status_code == 200, report.text
             body = report.json()["data"]
             assert "请重新发起运行" in body["errorMessage"]
@@ -451,5 +467,5 @@ async def test_legacy_collection_files_require_frozen_bindings_and_report_requeu
 
     await session.refresh(run)
     await session.refresh(item)
-    assert run.private_payload is None
+    assert bool(run.private_payload) == (binding == "retained")
     assert item.files_snapshot == saved_files

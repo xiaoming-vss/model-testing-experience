@@ -21,7 +21,7 @@ from testing_agent.domain.api_dependency_graph import CAPABILITY as API_SCENARIO
 from testing_agent.domain.worker_context import ApiWorkerContext
 from testing_agent.models.api_case import ApiCase
 from testing_agent.models.api_case_run import ApiCaseRun
-from testing_agent.models.api_collection_run import ApiCollectionRun
+from testing_agent.models.api_collection_run import ApiCollectionRun, ApiCollectionRunItem
 from testing_agent.models.api_environment import ApiEnvironment
 from testing_agent.models.api_environment_var import ApiEnvironmentVar
 from testing_agent.models.worker_task import WorkerTask
@@ -195,6 +195,83 @@ async def api_case_worker_snapshot(
     return payload
 
 
+async def _collection_requests(
+    repository: ApiCollectionRunRepository,
+    task: WorkerTask,
+    run: ApiCollectionRun,
+    items: list[ApiCollectionRunItem],
+    *,
+    freeze_legacy: bool = False,
+) -> tuple[dict[str, Any], Any]:
+    private = private_payload(run)
+    requests = private.get("collection_requests") or {}
+    missing = [item for item in items if not requests.get(item.item_id)]
+    scenario = task.required_capability == API_SCENARIO_CAPABILITY
+    if scenario and (
+        missing or not items or any(not requests[i.item_id].get("scenario") for i in items)
+    ):
+        raise CollectionInputUnavailable()
+
+    if missing:
+        session = repository.session
+        environment = await ApiEnvironmentRepository(session).get_environment(run.environment_id)
+        if (
+            environment is None
+            or environment.project_id != run.project_id
+            or environment.kind != "api"
+        ):
+            raise CollectionInputUnavailable()
+        env_vars = await authorized_environment_vars(
+            session, run.trigger_user_id, run.environment_id
+        )
+        secrets = {row.value for row in env_vars if row.is_secret and row.value}
+        # Read-only delivery can reuse an old request only if completion can
+        # redact every private value sent by this read from the saved ledger.
+        if not freeze_legacy and not secrets.issubset(private.get("secrets", [])):
+            raise CollectionInputUnavailable()
+        case_ids = list({item.case_id for item in missing})
+        cases = await repository.legacy_snapshot_cases(
+            run.collection_id, case_ids, include_request=True
+        )
+        rules = await api_execution_rules(session, case_ids)
+        requests = dict(requests)
+        for item in missing:
+            case = cases.get(item.case_id)
+            if case is None:
+                raise CollectionInputUnavailable()
+            rendered = render_api_case_request(case, environment, env_vars)
+            requests[item.item_id] = {
+                "template": api_case_request_template(case, environment),
+                "request": rendered.snapshot,
+                "runtime_vars": rendered.runtime_vars,
+                "case_name": case.name,
+                "enabled": case.enabled,
+                "rules": rules[case.case_id],
+            }
+
+    for item in items:
+        frozen = requests[item.item_id]
+        if any(
+            (frozen[key].get("files") or []) != (item.files_snapshot or [])
+            for key in ("template", "request")
+        ):
+            raise CollectionInputUnavailable()
+
+    if missing and freeze_legacy:
+        # Save the reconstructed inputs and the exact values to redact in the
+        # same transaction, before the Worker is allowed to fetch the snapshot.
+        protect_run(run, secrets, executor_inputs={"collection_requests": requests})
+    return requests, private.get("runtime_vars_json")
+
+
+async def prepare_collection_start(
+    session: AsyncSession, task: WorkerTask, run: ApiCollectionRun
+) -> None:
+    repository = ApiCollectionRunRepository(session)
+    items = await repository.list_items(run.collection_run_id)
+    await _collection_requests(repository, task, run, items, freeze_legacy=True)
+
+
 async def build_snapshot(
     session: AsyncSession, task: WorkerTask, context: ApiWorkerContext
 ) -> dict[str, Any]:
@@ -210,59 +287,21 @@ async def build_snapshot(
     if run is None:
         raise ErrNotFound()
     items = await repository.list_items(run.collection_run_id)
-    private = private_payload(run)
-    requests = private.get("collection_requests") or {}
+    requests, runtime_vars = await _collection_requests(repository, task, run, items)
     scenario = task.required_capability == API_SCENARIO_CAPABILITY
-    missing_requests = any(not requests.get(item.item_id) for item in items)
-    if scenario and (
-        not items or any(not (requests.get(i.item_id) or {}).get("scenario") for i in items)
-    ):
-        raise CollectionInputUnavailable()
-
-    legacy_items = [item for item in items if "case_name" not in (requests.get(item.item_id) or {})]
+    legacy_items = [item for item in items if "case_name" not in requests[item.item_id]]
     legacy_cases = await repository.legacy_snapshot_cases(
-        run.collection_id, list({i.case_id for i in legacy_items}), include_request=missing_requests
+        run.collection_id, list({item.case_id for item in legacy_items})
     )
     legacy_rules = await api_execution_rules(
         session,
-        list(
-            {i.case_id for i in legacy_items if not (requests.get(i.item_id) or {}).get("scenario")}
-        ),
+        list({item.case_id for item in legacy_items if not requests[item.item_id].get("scenario")}),
     )
-    environment = None
-    env_vars = []
-    if missing_requests:
-        environment = await ApiEnvironmentRepository(session).get_environment(run.environment_id)
-        if (
-            environment is None
-            or environment.project_id != run.project_id
-            or environment.kind != "api"
-        ):
-            raise CollectionInputUnavailable()
-        env_vars = await authorized_environment_vars(
-            session, run.trigger_user_id, run.environment_id
-        )
 
     snapshot_items = []
     for item in items:
-        frozen = requests.get(item.item_id)
+        frozen = requests[item.item_id]
         legacy_case = legacy_cases.get(item.case_id)
-        if not frozen:
-            if legacy_case is None:
-                raise CollectionInputUnavailable()
-            # Pre-snapshot runs have to read a complete request from the current
-            # case. File delivery still requires the item's saved bindings.
-            rendered = render_api_case_request(legacy_case, environment, env_vars)
-            frozen = {
-                "template": api_case_request_template(legacy_case, environment),
-                "request": rendered.snapshot,
-                "runtime_vars": rendered.runtime_vars,
-            }
-        if any(
-            (frozen[key].get("files") or []) != (item.files_snapshot or [])
-            for key in ("template", "request")
-        ):
-            raise CollectionInputUnavailable()
         rules = frozen.get("scenario") or frozen.get("rules") or legacy_rules[item.case_id]
         snapshot_items.append(
             {
@@ -283,9 +322,7 @@ async def build_snapshot(
                     "environmentId": run.environment_id,
                     "request": frozen["request"],
                     "requestTemplate": frozen["template"],
-                    "runtimeVarsJson": json_text(
-                        frozen.get("runtime_vars", private.get("runtime_vars_json")) or {}
-                    ),
+                    "runtimeVarsJson": json_text(frozen.get("runtime_vars", runtime_vars) or {}),
                     **rules,
                 },
             }

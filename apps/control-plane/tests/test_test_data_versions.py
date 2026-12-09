@@ -33,6 +33,7 @@ from testing_agent.schemas.ui_run import DebugRunUiCaseRequest
 from testing_agent.schemas.ui_test_case import UiCaseRequest
 from testing_agent.services.api_case import ApiCaseService
 from testing_agent.services.api_collection_run import ApiCollectionRunService
+from testing_agent.services.execution_secrets import protect_run
 from testing_agent.services.perf_case import PerfCaseService
 from testing_agent.services.test_data import TestDataService as DataLibrary
 from testing_agent.services.ui_test_case import UiTestCaseService
@@ -258,7 +259,8 @@ async def test_three_saved_references_and_queued_upload_snapshots_keep_version(f
     with pytest.raises(AppError):
         await fetch_worker_file(files, batch_task.task_id, second_id, "worker-1")
     # A legacy item with a file-free request can read it without writing a snapshot.
-    stored.private_payload = None
+    protect_run(stored, [], executor_inputs={"collection_requests": {}})
+    redaction_only = stored.private_payload
     legacy_item = await session.scalar(
         select(ApiCollectionRunItem).where(
             ApiCollectionRunItem.collection_run_id == batch["collectionRunId"]
@@ -269,7 +271,7 @@ async def test_three_saved_references_and_queued_upload_snapshots_keep_version(f
     legacy = (await build_snapshot(session, "api", batch_task))["collectionRun"]["items"][0]
     assert legacy["caseRun"]["requestTemplate"]["urlTemplate"] == "/changed"
     assert legacy["caseRun"]["requestTemplate"]["bodyType"] == "json"
-    assert stored.private_payload is None
+    assert stored.private_payload == redaction_only
     assert legacy_item.files_snapshot is None
     with pytest.raises(AppError):
         await fetch_worker_file(files, batch_task.task_id, first_id, "worker-1")

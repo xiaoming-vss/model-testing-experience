@@ -1,5 +1,8 @@
 """API ownership normalization, Worker child execution, and historical rollback."""
 
+import json
+from datetime import UTC, datetime, timedelta
+
 import pytest
 from sqlalchemy import event, select
 from support.ai_execution import AsyncSessionAdapter  # noqa: F401
@@ -14,13 +17,14 @@ from support.api_run_scope import (
 from support.mysql_initialization import mysql as mysql
 from support.worker_queue_storage import row
 
-from testing_agent.core.errors import ErrForbidden, ErrNotFound
+from testing_agent.core.errors import AppError, ErrForbidden, ErrNotFound, ErrWorkerLeaseLost
 from testing_agent.models.api_assert_rule import ApiAssertRule
 from testing_agent.models.api_case import ApiCase
 from testing_agent.models.api_case_run import ApiCaseRun
 from testing_agent.models.api_collection import ApiCollection
 from testing_agent.models.api_collection_run import ApiCollectionRun, ApiCollectionRunItem
 from testing_agent.models.api_environment import ApiEnvironment
+from testing_agent.models.api_environment_var import ApiEnvironmentVar
 from testing_agent.models.api_extract_rule import ApiExtractRule
 from testing_agent.models.project_member import ProjectMember
 from testing_agent.models.requirement import Requirement
@@ -31,6 +35,7 @@ from testing_agent.repositories.worker_task import WorkerTaskRepository
 from testing_agent.schemas.api_run import RunApiCaseRequest, RunApiCollectionRequest
 from testing_agent.schemas.workers import WorkerClaimRequest, WorkerTaskEventRequest
 from testing_agent.services.execution_secrets import private_payload, protect_run
+from testing_agent.services.test_run_stop import stop_run
 from testing_agent.services.worker_task import WorkerTaskService
 
 
@@ -239,3 +244,187 @@ async def test_api_collection_worker_uses_frozen_execution_fields_and_rules(run_
     assert legacy["caseRun"]["request"]["url"] == "https://reconfigured.test/changed"
     assert legacy["caseRun"]["assertRules"][0]["expectedValue"] == "404"
     assert run.private_payload is None
+
+
+async def _queue_collection(db):
+    cases, collections = services(db)
+    await collections.run("u1", "collection", RunApiCollectionRequest(environmentId="env"))
+    workers = WorkerTaskService(WorkerTaskRepository(AsyncSessionAdapter(db)))
+    await workers.claim("api", WorkerClaimRequest(workerId="first"))
+    task = db.scalar(select(WorkerTask))
+    run = db.scalar(select(ApiCollectionRun))
+    item = db.scalar(select(ApiCollectionRunItem))
+    return cases, collections, workers, task, run, item
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("covered", [True, False], ids=["covered", "rotated-before-start"])
+@pytest.mark.parametrize("run_database", ["sqlite", "mysql"], indirect=True)
+async def test_legacy_collection_uses_saved_redaction_after_live_secret_rotates(
+    run_database, covered
+):
+    db = run_database
+    seed(db)
+    initial_secret = "synthetic-token-from-queue-c467"
+    delivered_secret = initial_secret if covered else "synthetic-token-at-start-8a62"
+    rotated_secret = "synthetic-token-after-delivery-4d88"
+    variable = ApiEnvironmentVar(
+        env_var_id="secret",
+        environment_id="env",
+        var_key="token",
+        value=initial_secret,
+        is_secret=True,
+        secret_user_id="u1",
+    )
+    db.add(variable)
+    db.scalar(select(ApiCase)).headers_json = {"Authorization": "Bearer {{token}}"}
+    db.commit()
+
+    cases, collections, workers, task, run, item = await _queue_collection(db)
+    protect_run(run, [], executor_inputs={"collection_requests": {}})
+    redaction_only = run.private_payload
+    variable.value = delivered_secret
+    db.commit()
+
+    if covered:
+        snapshot = await workers.snapshot("api", task.task_id)
+        prior = snapshot["collectionRun"]["items"][0]["caseRun"]
+        assert json.loads(prior["runtimeVarsJson"]) == {"token": initial_secret}
+    else:
+        with pytest.raises(AppError) as rejected:
+            await workers.snapshot("api", task.task_id)
+        assert rejected.value.code == ErrWorkerLeaseLost.code
+    assert run.private_payload == redaction_only
+    assert (task.status, run.status, item.status) == ("claimed", "queued", "pending")
+
+    await workers.started("api", task.task_id, WorkerTaskEventRequest(workerId="first"))
+    snapshot = await workers.snapshot("api", task.task_id)
+    payload = snapshot["collectionRun"]["items"][0]["caseRun"]
+    assert json.loads(payload["runtimeVarsJson"]) == {"token": delivered_secret}
+    assert delivered_secret in payload["request"]["headersJson"]
+    assert delivered_secret in private_payload(run)["secrets"]
+    stored = run.private_payload
+    variable.value = rotated_secret
+    db.commit()
+    assert await workers.snapshot("api", task.task_id) == snapshot
+    assert run.private_payload == stored
+
+    await workers.complete_api_collection_item(
+        task.task_id,
+        item.item_id,
+        WorkerTaskEventRequest(
+            workerId="first",
+            status="failed",
+            request=payload["request"],
+            response={"body": delivered_secret},
+            runtimeVarsJson={"token": delivered_secret},
+            extractResults=[{"success": False, "message": delivered_secret}],
+            assertResults=[{"success": False, "message": delivered_secret}],
+            errorMessage=delivered_secret,
+        ),
+    )
+    await workers.complete(
+        "api",
+        task.task_id,
+        WorkerTaskEventRequest(workerId="first", status="failed", errorMessage=delivered_secret),
+    )
+
+    report = await collections.report("u1", run.collection_run_id)
+    child = await cases.get_run("u1", item.case_run_id)
+    assert report["errorMessage"] == "********"
+    assert report["items"][0]["errorMessage"] == "********"
+    assert report["items"][0]["response"]["body"] == "********"
+    assert json.loads(report["items"][0]["runtimeVarsJson"]) == {"token": "********"}
+    for persisted_result in (report, child):
+        assert all(
+            secret not in json.dumps(persisted_result)
+            for secret in (
+                initial_secret,
+                delivered_secret,
+                rotated_secret,
+            )
+        )
+    assert rotated_secret not in private_payload(run)["secrets"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("run_database", ["sqlite", "mysql"], indirect=True)
+async def test_collection_snapshot_is_read_only_and_only_replacement_lease_can_finish(run_database):
+    db = run_database
+    seed(db)
+    _, collections, workers, task, run, item = await _queue_collection(db)
+    item.files_snapshot = [{"fileId": "obsolete"}]
+    task.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    db.commit()
+
+    with pytest.raises(AppError) as expired:
+        await workers.snapshot("api", task.task_id)
+    assert expired.value.code == ErrWorkerLeaseLost.code
+    with pytest.raises(AppError) as late:
+        await workers.started("api", task.task_id, WorkerTaskEventRequest(workerId="first"))
+    assert late.value.code == ErrWorkerLeaseLost.code
+    assert (task.status, run.status, item.status) == ("claimed", "queued", "pending")
+    assert not (task.error_message or run.error_message or item.finished_at)
+
+    # Simulate the requeue committed by a maintenance operation before the
+    # replacement worker acquires its lease through the normal claim entry.
+    task.status, task.worker_id, task.lease_expires_at = "pending", "", None
+    db.commit()
+    claim = await workers.claim("api", WorkerClaimRequest(workerId="replacement"))
+    assert claim["taskId"] == task.task_id
+    with pytest.raises(AppError) as stale:
+        await workers.started("api", task.task_id, WorkerTaskEventRequest(workerId="first"))
+    assert stale.value.code == ErrForbidden.code
+    assert (task.status, run.status, item.status) == ("claimed", "queued", "pending")
+
+    with pytest.raises(AppError) as incompatible:
+        await workers.started("api", task.task_id, WorkerTaskEventRequest(workerId="replacement"))
+    assert incompatible.value.code == ErrWorkerLeaseLost.code
+    report = await collections.report("u1", run.collection_run_id)
+    assert report["status"] == "failed" and report["skippedCount"] == 1
+    assert "请重新发起运行" in report["errorMessage"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("run_database", ["sqlite", "mysql"], indirect=True)
+async def test_stop_before_collection_start_takes_precedence_over_incompatible_inputs(run_database):
+    db = run_database
+    seed(db)
+    cases, collections, workers, task, run, item = await _queue_collection(db)
+    item.files_snapshot = [{"fileId": "obsolete"}]
+    db.commit()
+    session = AsyncSessionAdapter(db)
+    stopped = await stop_run(
+        "api-collection", run.collection_run_id, "u1", session, cases, collections, None
+    )
+    assert stopped == {"status": "stopping"}
+
+    with pytest.raises(AppError) as rejection:
+        await workers.started("api", task.task_id, WorkerTaskEventRequest(workerId="first"))
+    assert rejection.value.code == ErrWorkerLeaseLost.code
+    assert (task.status, run.status, item.status) == ("canceled", "canceled", "skipped")
+    assert run.error_message == item.error_message == "运行已停止"
+    assert (run.success_count, run.error_count, run.skipped_count) == (0, 0, 1)
+
+
+@pytest.mark.asyncio
+async def test_collection_snapshot_permission_failure_does_not_close_the_run(db):
+    seed(db)
+    _, _, workers, task, run, item = await _queue_collection(db)
+    db.add(
+        ApiEnvironmentVar(
+            env_var_id="private",
+            environment_id="env",
+            var_key="private",
+            value="synthetic-other-actor-private-744c",
+            is_secret=True,
+            secret_user_id="u2",
+        )
+    )
+    db.commit()
+
+    with pytest.raises(AppError) as rejected:
+        await workers.snapshot("api", task.task_id)
+    assert rejected.value.code == ErrForbidden.code
+    assert (task.status, run.status, item.status) == ("claimed", "queued", "pending")
+    assert not (task.error_message or run.error_message or item.finished_at)

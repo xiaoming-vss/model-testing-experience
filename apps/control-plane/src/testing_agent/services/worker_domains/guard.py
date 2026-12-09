@@ -14,6 +14,10 @@ def ensure_worker_match(task, worker_id: str | None) -> None:
         raise ErrBadRequest()
     if not task.worker_id or task.worker_id != worker_id:
         raise ErrForbidden()
+    ensure_worker_lease(task)
+
+
+def ensure_worker_lease(task: WorkerTask) -> None:
     # 409, not 400: workers end the execution on it, while a 400 is a request they sent wrong.
     if task.status not in {"claimed", "running", "stopping"}:
         raise ErrWorkerLeaseLost()

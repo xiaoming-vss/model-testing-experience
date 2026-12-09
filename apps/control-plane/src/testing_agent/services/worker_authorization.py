@@ -97,7 +97,9 @@ async def fail_authorization(session, task, authority=None):
             run.step_results_json = close_running_steps(run.step_results_json, "error", message)
 
 
-async def authorize_execution(session, task, *, pending=False) -> ExecutionAuthority:
+async def authorize_execution(
+    session, task, *, pending=False, read_only=False
+) -> ExecutionAuthority:
     if task.domain not in {"api", "ui", "perf"}:
         raise ErrForbidden()
     if task.status not in (
@@ -118,6 +120,8 @@ async def authorize_execution(session, task, *, pending=False) -> ExecutionAutho
                 session, authority.actor, authority.run.environment_id
             )
     except AppError:
+        if read_only:
+            raise ErrForbidden() from None
         should_notify = task.domain in {"api", "ui"} and task.status in {
             "pending",
             "claimed",
