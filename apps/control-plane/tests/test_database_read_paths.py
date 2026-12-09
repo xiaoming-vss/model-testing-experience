@@ -77,6 +77,28 @@ async def test_read_queries_are_unlocked_and_mutations_can_lock(repository):
         assert "FOR UPDATE" in session.statements[-1]
 
 
+@pytest.mark.parametrize("scope", ["project", "sprint", "requirement"])
+async def test_write_scope_requires_locking_getter(scope):
+    """A missing locking getter must fail loudly instead of silently skipping the row lock."""
+
+    class UnlockedOnlyRepository:
+        session = object()
+
+        async def get_project(self, project_id):
+            raise AssertionError("write scope used the unlocked project getter")
+
+        async def get_sprint(self, sprint_id):
+            raise AssertionError("write scope used the unlocked sprint getter")
+
+        async def get_requirement(self, requirement_id):
+            raise AssertionError("write scope used the unlocked requirement getter")
+
+    access = GenerationAccess(UnlockedOnlyRepository())
+
+    with pytest.raises(AttributeError, match=f"get_{scope}_for_update"):
+        await getattr(access, f"ensure_{scope}_access")("u", "id", action="write")
+
+
 @pytest.mark.parametrize("size", [1, 100])
 async def test_code_risk_case_query_count_does_not_grow_with_cases(database, size):
     sync, session, sql = database

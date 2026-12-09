@@ -56,7 +56,8 @@ class GenerationAccess:
     ) -> None:
         getter = self.repository.get_project
         if action != "read":
-            getter = getattr(self.repository, "get_project_for_update", getter)
+            # Write scopes must lock the row; a silent unlocked read would skip the lock.
+            getter = self.repository.get_project_for_update
         project = await getter(project_id)
         if project is None:
             raise ErrNotFound()
@@ -67,7 +68,7 @@ class GenerationAccess:
     ) -> None:
         getter = self.repository.get_sprint
         if action != "read":
-            getter = getattr(self.repository, "get_sprint_for_update", getter)
+            getter = self.repository.get_sprint_for_update
         sprint = await getter(sprint_id)
         if sprint is None:
             raise ErrNotFound()
@@ -78,7 +79,7 @@ class GenerationAccess:
     ) -> None:
         getter = self.repository.get_requirement
         if action != "read":
-            getter = getattr(self.repository, "get_requirement_for_update", getter)
+            getter = self.repository.get_requirement_for_update
         requirement = await getter(requirement_id)
         if requirement is None:
             raise ErrNotFound()
