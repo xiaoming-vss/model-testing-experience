@@ -65,6 +65,30 @@ it('notifies the auth bridge when the platform rejects the token', async () => {
 })
 
 
+it('下载链路与 JSON 链路共用同一套失败归一化', async () => {
+  const onUnauthorized = vi.fn()
+  const permissionDenied = vi.fn()
+  window.addEventListener('project-permission-denied', permissionDenied)
+  configureRequestAuth({ getToken: () => 'expired-token', onUnauthorized })
+  vi.spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(
+      new Response(JSON.stringify({ code: 1001, message: '登录已过期', data: {} }), { status: 401 }),
+    )
+    .mockResolvedValueOnce(
+      new Response(JSON.stringify({ code: 1004, message: '无项目权限', data: {} }), { status: 403 }),
+    )
+  const { requestBlob } = await import('./request')
+
+  // 归一化块以前在 request 与 requestBlob 里各写一份；这里钉住下载链路也走同一份。
+  await expect(requestBlob('/v1/files/download')).rejects.toThrow('登录已过期')
+  await expect(requestBlob('/v1/files/download')).rejects.toThrow('无项目权限')
+
+  expect(onUnauthorized).toHaveBeenCalledOnce()
+  expect(permissionDenied).toHaveBeenCalledOnce()
+  window.removeEventListener('project-permission-denied', permissionDenied)
+})
+
+
 it('保留服务端分页的全局统计和最新摘要，反复缓存不产生自引用', async () => {
   const metadata = { statusCounts: { running: 1, success: 20 }, latestRun: { id: 'newest', status: 'running' } }
   vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify({ code: 0,

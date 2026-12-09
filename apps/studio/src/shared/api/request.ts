@@ -83,6 +83,23 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * 鉴权失效 / 密码需修改 / 项目无权限的全局归一化。
+ * JSON 请求与文件下载两条链路共用这一份：事件消费方（AppShell、QueryProvider）只有收到同一套事件
+ * 才有统一后果；以前两处逐字复制的版本一旦分头修改，下载/导出链路会静默丢掉这些行为。
+ */
+function throwApiFailure(path: string, response: Response, payload: ApiEnvelope<unknown>): never {
+  if (payload.code === 1003) {
+    window.dispatchEvent(new Event('password-change-required'))
+  } else if (payload.code === 1001 || response.status === 401) {
+    notifyRequestUnauthorized()
+  }
+  if (response.status === 403 && payload.code !== 1003 && !/^\/v1\/projects\/[^/]+$/.test(path)) {
+    window.dispatchEvent(new Event('project-permission-denied'))
+  }
+  throw new ApiError(payload.message || '请求失败', payload.code, response.status, payload.data)
+}
+
 export async function request<T>(path: string, options: RequestInit = {}, config: RequestConfig = {}): Promise<T> {
   const token = getRequestToken()
   const headers = new Headers(options.headers)
@@ -106,15 +123,7 @@ export async function request<T>(path: string, options: RequestInit = {}, config
   }))) as ApiEnvelope<T>
 
   if (!response.ok || payload.code !== 0) {
-    if (payload.code === 1003) {
-      window.dispatchEvent(new Event('password-change-required'))
-    } else if (payload.code === 1001 || response.status === 401) {
-      notifyRequestUnauthorized()
-    }
-    if (response.status === 403 && payload.code !== 1003 && !/^\/v1\/projects\/[^/]+$/.test(path)) {
-      window.dispatchEvent(new Event('project-permission-denied'))
-    }
-    throw new ApiError(payload.message || '请求失败', payload.code, response.status, payload.data)
+    throwApiFailure(path, response, payload)
   }
 
   return config.normalizeListResponse === false ? payload.data : normalizeResponseData(payload.data)
@@ -153,15 +162,7 @@ export async function requestBlob(path: string, options: RequestInit = {}, requi
         data: {},
       }))) as ApiEnvelope<unknown>
 
-      if (payload.code === 1003) {
-        window.dispatchEvent(new Event('password-change-required'))
-      } else if (payload.code === 1001 || response.status === 401) {
-        notifyRequestUnauthorized()
-      }
-      if (response.status === 403 && payload.code !== 1003 && !/^\/v1\/projects\/[^/]+$/.test(path)) {
-        window.dispatchEvent(new Event('project-permission-denied'))
-      }
-      throw new ApiError(payload.message || '请求失败', payload.code, response.status, payload.data)
+      throwApiFailure(path, response, payload)
     }
     return response
   }
