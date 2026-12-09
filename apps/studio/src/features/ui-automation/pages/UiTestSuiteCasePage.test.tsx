@@ -1,6 +1,7 @@
 import { UiTestSuiteCasePage } from '@/features/ui-automation/pages/UiTestSuiteCasePage'
 import * as debugStream from '@/domain/runs/startDebugStream'
 import { api, ApiError } from '@/services/api'
+import { message } from '@/shared/utils/feedback'
 import { TestThemeProvider as ThemeProvider } from '@/test/TestThemeProvider'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -349,6 +350,49 @@ it('编辑用例后保存按钮高亮，保存成功后恢复', async () => {
   await waitFor(() => expect(save).toHaveBeenCalled())
   await waitFor(() => expect(saveButton).not.toHaveClass('is-dirty'))
   expect(toolbar.queryByText('未保存')).not.toBeInTheDocument()
+  client.clear()
+})
+
+it('打开的 UI 用例跟随最新失效状态，恢复后保留表单草稿', async () => {
+  const { client } = renderPage()
+  await openCase(cases[0].name)
+  const name = screen.getByLabelText('用例名称')
+  fireEvent.change(name, { target: { value: '未保存的 UI 用例' } })
+  const debug = screen.getByRole('button', { name: /调试运行/ })
+  expect(debug).toBeEnabled()
+  act(() => client.setQueryData(['uiTestCases', 'suite-1'], list([
+    { ...cases[0], invalidatedAt: '2026-12-09T10:00:00Z' }, cases[1],
+  ])))
+  await waitFor(() => expect(debug).toBeDisabled())
+  act(() => client.setQueryData(['uiTestCases', 'suite-1'], list(cases)))
+  await waitFor(() => expect(debug).toBeEnabled())
+  expect(name).toHaveValue('未保存的 UI 用例')
+  client.clear()
+})
+
+it('从用例流重开或切换已有 UI 用例后保留各自草稿', async () => {
+  const { client } = renderPage()
+  const user = await openCase(cases[0].name)
+  fireEvent.change(screen.getByLabelText('用例名称'), { target: { value: '未保存的 UI 用例' } })
+  for (const caseName of [cases[0].name, cases[1].name, cases[0].name]) {
+    await user.click(screen.getByRole('button', { name: /测试集流程/ }))
+    const canvas = document.querySelector('.ui-flow-canvas') as HTMLElement
+    fireEvent.click(await within(canvas).findByText(caseName))
+    const expectedName = caseName === cases[0].name ? '未保存的 UI 用例' : caseName
+    await waitFor(() => expect(screen.getByLabelText('用例名称')).toHaveValue(expectedName))
+  }
+  expect(screen.getByRole('button', { name: /保存/ })).toHaveClass('is-dirty')
+  client.clear()
+})
+
+it('保存已有 UI 用例失败时反馈服务端消息并保留输入', async () => {
+  vi.spyOn(api, 'updateUiTestCase').mockRejectedValue(new ApiError('UI 用例写入失败', 500, 500))
+  const { client } = renderPage()
+  const user = await openCase(cases[0].name)
+  fireEvent.change(screen.getByLabelText('用例名称'), { target: { value: '待重试的 UI 用例' } })
+  await user.click(screen.getByRole('button', { name: /保存/ }))
+  await waitFor(() => expect(message.error).toHaveBeenCalledWith('UI 用例写入失败'))
+  expect(screen.getByLabelText('用例名称')).toHaveValue('待重试的 UI 用例')
   client.clear()
 })
 

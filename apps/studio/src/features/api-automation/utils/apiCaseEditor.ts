@@ -54,6 +54,11 @@ export function createDefaultCaseFormValues(): ApiCaseFormValues {
   }
 }
 
+export function equalApiCaseFormValues(left: ApiCaseFormValues, right: ApiCaseFormValues) {
+  const fields = Object.keys(createDefaultCaseFormValues()) as Array<keyof ApiCaseFormValues>
+  return fields.every(field => JSON.stringify(left[field]) === JSON.stringify(right[field]))
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }

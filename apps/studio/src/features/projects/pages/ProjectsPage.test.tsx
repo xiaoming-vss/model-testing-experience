@@ -80,7 +80,14 @@ it('列表编辑缺失原文时允许切换 Word，旧下载结果不再阻塞�
   vi.spyOn(api, 'downloadRequirementDocument').mockReturnValue(new Promise((_, no) => { reject = no }))
   const replace = vi.spyOn(api, 'replaceRequirementDocument').mockResolvedValue({ name: '更新需求', documentType: 'docx' })
   const update = vi.spyOn(api, 'updateRequirement')
-  mount('requirements', 's1', 'richtext')
+  const { client } = mount('requirements', 's1', 'richtext')
+  const generationKeys = [
+    ['generationChain', 's1-r1-0', 'overview'],
+    ['candidateWorkflow', 's1-r1-0', 'function', 'detailed_cases', 'list', 1],
+  ]
+  generationKeys.forEach(key => client.setQueryData(key, '替换前的结果'))
+  const unrelated = ['candidateWorkflow', 's1-r1-1', 'function', 'detailed_cases', 'list', 1]
+  client.setQueryData(unrelated, '相邻需求的结果')
   const user = userEvent.setup()
   await screen.findByText('需求1-0')
   await user.click(screen.getAllByRole('button', { name: '编辑需求' })[0])
@@ -94,6 +101,8 @@ it('列表编辑缺失原文时允许切换 Word，旧下载结果不再阻塞�
   await user.type(screen.getByLabelText('需求名称'), '更新需求')
   await user.click(screen.getByRole('button', { name: '保存' }))
   await waitFor(() => expect(replace).toHaveBeenCalledWith('s1-r1-0', expect.objectContaining({ name: '更新需求', documentType: 'word', file })))
+  await waitFor(() => generationKeys.forEach(key => expect(client.getQueryData(key)).toBeUndefined()))
+  expect(client.getQueryData(unrelated)).toBe('相邻需求的结果')
   expect(update).not.toHaveBeenCalled()
 })
 

@@ -20,8 +20,7 @@ export function UiSuiteCaseToolbar({ page }: { page: UiTestSuiteCasePageModel })
     updateCaseMutation,
     reorderCasesMutation,
     resolvedEnvironmentId,
-    activeCaseId,
-    isCreatingCase,
+    selectedCase,
     flowLevel,
     showEditorForm,
     orderedCases,
@@ -60,10 +59,10 @@ export function UiSuiteCaseToolbar({ page }: { page: UiTestSuiteCasePageModel })
     debugging={debugRunMutation.isPending}
     saving={createCaseMutation.isPending || updateCaseMutation.isPending || reorderCasesMutation.isPending}
     canRun={Boolean(suiteId) && hasRunnableCases && Boolean(resolvedEnvironmentId) && !reorderCasesMutation.isPending}
-    canDebug={Boolean(activeCaseId) && !isCreatingCase && Boolean(resolvedEnvironmentId) && !editingCase?.invalidatedAt}
+    canDebug={Boolean(selectedCase && resolvedEnvironmentId && !selectedCase.invalidatedAt)}
     canManageCases={can('write') && Boolean(projectId)}
     invalidatedCount={invalidatedCaseCount}
-    caseInvalidatedAt={editingCase?.invalidatedAt}
+    caseInvalidatedAt={selectedCase?.invalidatedAt}
     onOpenCaseStatus={() => setCaseStatusOpen(true)}
     showDebug={flowLevel === 'steps' && showEditorForm}
     showSuiteActions={flowLevel === 'cases'}

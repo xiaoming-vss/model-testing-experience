@@ -57,8 +57,8 @@
       "maxLines": 388
     },
     "src/features/api-automation/components/ApiCaseEditor.tsx": {
-      "maxLinesPerFunction": 569,
-      "maxLines": 651
+      "maxLinesPerFunction": 568,
+      "maxLines": 650
     },
     "src/features/api-automation/components/ApiCaseExplorer.tsx": {
       "maxLinesPerFunction": 197
@@ -73,17 +73,17 @@
       "maxLinesPerFunction": 162
     },
     "src/features/api-automation/hooks/useApiCaseState.ts": {
-      "maxLinesPerFunction": 219
+      "maxLinesPerFunction": 212
     },
     "src/features/api-automation/hooks/useApiCollectionDetailPage.ts": {
-      "maxLinesPerFunction": 241
+      "maxLinesPerFunction": 194
     },
     "src/features/api-automation/hooks/useApiExecution.ts": {
       "maxLinesPerFunction": 327,
       "maxLines": 356
     },
     "src/features/api-automation/hooks/useApiRuleEditing.ts": {
-      "maxLinesPerFunction": 177
+      "maxLinesPerFunction": 169
     },
     "src/features/api-automation/pages/ApiAutomationPage.tsx": {
       "maxLinesPerFunction": 415,
@@ -152,15 +152,15 @@
       "maxLinesPerFunction": 244
     },
     "src/features/performance/pages/PerformanceSuiteDetailPage.tsx": {
-      "maxLinesPerFunction": 777,
-      "maxLines": 842
+      "maxLinesPerFunction": 686,
+      "maxLines": 749
     },
     "src/features/performance/utils/perfCaseForm.ts": {
       "maxLines": 389
     },
     "src/features/projects/pages/ProjectsPage.tsx": {
-      "maxLinesPerFunction": 444,
-      "maxLines": 523
+      "maxLinesPerFunction": 442,
+      "maxLines": 522
     },
     "src/features/requirements/components/RequirementDrawer.tsx": {
       "maxLinesPerFunction": 222
@@ -199,8 +199,8 @@
       "maxLinesPerFunction": 286
     },
     "src/features/ui-automation/hooks/useUiTestSuiteCasePage.tsx": {
-      "maxLinesPerFunction": 1188,
-      "maxLines": 1245
+      "maxLinesPerFunction": 1187,
+      "maxLines": 1244
     },
     "src/shared/components/RichTextEditor/RichTextEditor.tsx": {
       "maxLinesPerFunction": 247

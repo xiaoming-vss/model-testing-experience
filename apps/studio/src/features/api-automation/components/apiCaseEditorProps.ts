@@ -23,7 +23,6 @@ export type EnvironmentProps = {
   environments: ApiEnvironment[]
   resolvedEnvironmentId: string | undefined
   handleSelectEnvironment: (nextEnvironmentId: string) => void
-  switchDefaultEnvironmentMutation: UseMutationResult<string, Error, string, { previousEnvironmentId: string | undefined }>
   projectId: string | undefined
   selectedEnvironment: ApiEnvironment
   environmentsQuery: UseQueryResult<ListResponse<ApiEnvironment>, Error>

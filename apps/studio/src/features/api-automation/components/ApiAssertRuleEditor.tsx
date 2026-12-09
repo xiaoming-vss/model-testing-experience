@@ -46,6 +46,7 @@ export function ApiAssertRuleEditor({ assertRuleModalOpen, editingAssertRule, se
       destroyOnHidden
     >
       <Form<AssertRuleFormValues>
+        name="api-assert-rule"
         form={assertRuleForm}
         layout="vertical"
         requiredMark={false}

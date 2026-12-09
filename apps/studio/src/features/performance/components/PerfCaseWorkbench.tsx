@@ -142,6 +142,7 @@ export function PerfCaseDataSection({
   onSelectVersion: (file: TestDataVersion, replaceFileId?: string) => void
 }) {
   const referencedFiles = new Set(value.data.map(entry => entry.source).filter(Boolean))
+  const fileWritesDisabled = disabled || uploadProps.disabled
 
   function updateEntry(index: number, entry: PerfDataEntryFormValues) {
     onChange({ ...value, data: value.data.map((item, itemIndex) => itemIndex === index ? entry : item) })
@@ -161,10 +162,10 @@ export function PerfCaseDataSection({
     <div className="flex flex-wrap items-center justify-between gap-2">
       <span className="inline-flex items-center gap-2 text-xs font-semibold text-app-surface-text"><DatabaseOutlined />数据文件</span>
       <div className="flex flex-wrap gap-2">
-        <TestDataPickerButton projectId={projectId} disabled={disabled || uploading}
+        <TestDataPickerButton projectId={projectId} disabled={fileWritesDisabled}
           accepts={isPerfDataVersion}
           onSelect={onSelectVersion} />
-        <Upload {...uploadProps}><Button size="small" icon={<UploadOutlined />} loading={uploading} disabled={disabled}>上传文件</Button></Upload>
+        <Upload {...uploadProps}><Button size="small" icon={<UploadOutlined />} loading={uploading} disabled={fileWritesDisabled}>上传文件</Button></Upload>
       </div>
     </div>
     <div className="mt-3 grid gap-4">
@@ -203,7 +204,7 @@ export function PerfCaseDataSection({
               </div>
               {referenced ? <Tag color="green">已引用</Tag> : <Button size="small" disabled={disabled} onClick={() => addReference(file)}>添加引用</Button>}
               {file.testDataVersion ? <TestDataPickerButton projectId={projectId} currentFileId={file.fileId}
-                label="切换版本" disabled={disabled || uploading}
+                label="切换版本" disabled={fileWritesDisabled}
                 accepts={version => isPerfDataVersion(version) && version.filename.split('.').at(-1) === file.filename.split('.').at(-1)}
                 onSelect={version => onSelectVersion(version, file.fileId)} /> : null}
               <Tooltip title="下载">
@@ -214,7 +215,7 @@ export function PerfCaseDataSection({
                 description="仍有数据引用时不能移除；请先删除对应引用。"
                 okText="移除"
                 cancelText="取消"
-                disabled={disabled}
+                disabled={fileWritesDisabled}
                 onConfirm={() => onRemoveFile(file)}
               >
                 <Tooltip title="移除数据文件">
@@ -222,7 +223,7 @@ export function PerfCaseDataSection({
                     type="text"
                     size="small"
                     danger
-                    disabled={disabled}
+                    disabled={fileWritesDisabled}
                     loading={removingFileId === file.fileId}
                     icon={<DeleteOutlined />}
                     aria-label={`移除 ${file.filename}`}

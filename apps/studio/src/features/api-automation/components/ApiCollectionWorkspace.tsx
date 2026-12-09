@@ -12,7 +12,6 @@ export function ApiCollectionWorkspace({ page }: { page: ApiCollectionDetailPage
   const {
     collectionQuery,
     casesQuery,
-    selectedCaseDetailQuery,
     requirementQuery,
     sprintQuery,
     assertRulesQuery,
@@ -57,7 +56,6 @@ export function ApiCollectionWorkspace({ page }: { page: ApiCollectionDetailPage
   const queryErrors = [
     collectionQuery.error,
     casesQuery.error,
-    selectedCaseDetailQuery.error,
     requirementQuery.error,
     sprintQuery.error,
     assertRulesQuery.error,

@@ -6,6 +6,7 @@ import {
 } from '@/services/api'
 import { message } from '@/shared/utils/feedback'
 import {
+  getErrorMessage,
   normalizeAssertRuleId,
   normalizeExtractRuleId
 } from '@/utils/format'
@@ -15,12 +16,31 @@ import { Form } from 'antd'
 import { useState } from 'react'
 import { EMPTY_ASSERT_RULES, EMPTY_EXTRACT_RULES, sortRulesByOrderNo } from '../utils/apiCaseEditor'
 
-type Options = {
-  activeCaseId: string
+function useCaseRules(activeCaseId: string) {
+  const assertRulesQuery = useQuery({
+    queryKey: ['apiAssertRules', activeCaseId],
+    queryFn: () => api.getApiAssertRules(activeCaseId),
+    enabled: Boolean(activeCaseId),
+  })
+
+  const extractRulesQuery = useQuery({
+    queryKey: ['apiExtractRules', activeCaseId],
+    queryFn: () => api.getApiExtractRules(activeCaseId),
+    enabled: Boolean(activeCaseId),
+  })
+
+  const assertRules = sortRulesByOrderNo(assertRulesQuery.data ?? EMPTY_ASSERT_RULES)
+  const extractRules = sortRulesByOrderNo(extractRulesQuery.data ?? EMPTY_EXTRACT_RULES)
+  return { assertRulesQuery, extractRulesQuery, assertRules, extractRules }
 }
 
-export function useApiRuleEditing({ activeCaseId }: Options) {
+function reportRuleError(error: Error) {
+  message.error(getErrorMessage(error))
+}
+
+export function useApiRuleEditing({ activeCaseId }: { activeCaseId: string }) {
   const queryClient = useQueryClient()
+  const caseRules = useCaseRules(activeCaseId)
   const [assertRuleModalOpen, setAssertRuleModalOpen] = useState(false)
 
   const [extractRuleModalOpen, setExtractRuleModalOpen] = useState(false)
@@ -57,6 +77,7 @@ export function useApiRuleEditing({ activeCaseId }: Options) {
       assertRuleForm.resetFields()
       queryClient.invalidateQueries({ queryKey: ['apiAssertRules', activeCaseId] })
     },
+    onError: reportRuleError,
   })
 
   const deleteAssertRuleMutation = useMutation({
@@ -65,6 +86,7 @@ export function useApiRuleEditing({ activeCaseId }: Options) {
       message.success('断言规则已删除')
       queryClient.invalidateQueries({ queryKey: ['apiAssertRules', activeCaseId] })
     },
+    onError: reportRuleError,
   })
 
   const toggleAssertRuleMutation = useMutation({
@@ -72,6 +94,7 @@ export function useApiRuleEditing({ activeCaseId }: Options) {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['apiAssertRules', activeCaseId] })
     },
+    onError: reportRuleError,
   })
 
   const saveExtractRuleMutation = useMutation({
@@ -92,6 +115,7 @@ export function useApiRuleEditing({ activeCaseId }: Options) {
       extractRuleForm.resetFields()
       queryClient.invalidateQueries({ queryKey: ['apiExtractRules', activeCaseId] })
     },
+    onError: reportRuleError,
   })
 
   const deleteExtractRuleMutation = useMutation({
@@ -100,6 +124,7 @@ export function useApiRuleEditing({ activeCaseId }: Options) {
       message.success('提取规则已删除')
       queryClient.invalidateQueries({ queryKey: ['apiExtractRules', activeCaseId] })
     },
+    onError: reportRuleError,
   })
 
   const toggleExtractRuleMutation = useMutation({
@@ -107,6 +132,7 @@ export function useApiRuleEditing({ activeCaseId }: Options) {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['apiExtractRules', activeCaseId] })
     },
+    onError: reportRuleError,
   })
 
   function openCreateAssertRule() {
@@ -120,7 +146,7 @@ export function useApiRuleEditing({ activeCaseId }: Options) {
     assertRuleForm.setFieldsValue({
       name: '',
       enabled: true,
-      orderNo: assertRules.length + 1,
+      orderNo: caseRules.assertRules.length + 1,
       assertSource: 'status_code',
       targetExpr: '',
       comparator: 'eq',
@@ -153,7 +179,7 @@ export function useApiRuleEditing({ activeCaseId }: Options) {
     extractRuleForm.setFieldsValue({
       name: '',
       enabled: true,
-      orderNo: extractRules.length + 1,
+      orderNo: caseRules.extractRules.length + 1,
       source: 'body_jsonpath',
       sourceExpr: '',
       varKey: '',
@@ -175,20 +201,6 @@ export function useApiRuleEditing({ activeCaseId }: Options) {
     })
   }
 
-  const assertRulesQuery = useQuery({
-    queryKey: ['apiAssertRules', activeCaseId],
-    queryFn: () => api.getApiAssertRules(activeCaseId),
-    enabled: Boolean(activeCaseId),
-  })
-
-  const extractRulesQuery = useQuery({
-    queryKey: ['apiExtractRules', activeCaseId],
-    queryFn: () => api.getApiExtractRules(activeCaseId),
-    enabled: Boolean(activeCaseId),
-  })
-
-  const assertRules = sortRulesByOrderNo(assertRulesQuery.data ?? EMPTY_ASSERT_RULES)
-  const extractRules = sortRulesByOrderNo(extractRulesQuery.data ?? EMPTY_EXTRACT_RULES)
   return {
     assertRuleModalOpen,
     setAssertRuleModalOpen,
@@ -213,9 +225,6 @@ export function useApiRuleEditing({ activeCaseId }: Options) {
     openEditAssertRule,
     openCreateExtractRule,
     openEditExtractRule,
-    assertRulesQuery,
-    extractRulesQuery,
-    assertRules,
-    extractRules,
+    ...caseRules,
   }
 }

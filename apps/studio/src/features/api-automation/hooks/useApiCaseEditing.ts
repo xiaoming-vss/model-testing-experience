@@ -1,6 +1,7 @@
 import {
   buildApiCaseUpdatePayload,
   buildCaseFormValues,
+  equalApiCaseFormValues,
   getCaseId,
   mergeApiCaseWithFormValues,
   mergeDefinedApiCaseFields,
@@ -12,12 +13,14 @@ import {
   api,
   type ApiCase
 } from '@/services/api'
+import type { ListResponse } from '@/shared/api/request'
 import { message } from '@/shared/utils/feedback'
 import {
   getErrorMessage
 } from '@/utils/format'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { FormInstance } from 'antd'
+import { DRAFT_CASE_ID } from '../config/collectionConfig'
 
 type Options = {
   setEditingCase: React.Dispatch<React.SetStateAction<ApiCase | null>>
@@ -29,18 +32,30 @@ type Options = {
   setDraftCaseValues: React.Dispatch<React.SetStateAction<ApiCaseFormValues | null>>
   caseOrderRollbackRef: React.RefObject<string[]>
   setCaseOrderIds: React.Dispatch<React.SetStateAction<string[]>>
+  selectedCaseId: string
+  existingDrafts: React.RefObject<Map<string, ApiCaseFormValues>>
   editingCase: ApiCase | null
   setDraggingCaseId: React.Dispatch<React.SetStateAction<string | null>>
 }
 
-export function useApiCaseEditing({ setEditingCase, setSelectedCaseId, caseForm, collectionId, caseOrderIds, cases, setDraftCaseValues, caseOrderRollbackRef, setCaseOrderIds, editingCase, setDraggingCaseId }: Options) {
+export function useApiCaseEditing({ setEditingCase, setSelectedCaseId, caseForm, collectionId, caseOrderIds, cases, setDraftCaseValues, caseOrderRollbackRef, setCaseOrderIds, editingCase, setDraggingCaseId, selectedCaseId, existingDrafts }: Options) {
   const queryClient = useQueryClient()
   function syncCaseDetailState(apiCase: ApiCase) {
     const caseId = getCaseId(apiCase)
     setEditingCase(apiCase)
     setSelectedCaseId(caseId)
     caseForm.setFieldsValue(buildCaseFormValues(apiCase))
-    queryClient.setQueryData(['apiCase', caseId], apiCase)
+  }
+
+  function cacheSavedCase(saved: ApiCase, created = false) {
+    const id = getCaseId(saved)
+    queryClient.setQueryData<ListResponse<ApiCase>>(['apiCases', collectionId], current => {
+      if (!current) return current
+      const items = created ? [saved, ...current] : current.map(item =>
+        getCaseId(item) === id ? { ...saved, invalidatedAt: item.invalidatedAt } : item,
+      )
+      return Object.assign([...items], { items, total: items.length })
+    })
   }
 
   // create/update 的响应本身就是完整用例，直接用响应 + 提交值合并，
@@ -63,31 +78,38 @@ export function useApiCaseEditing({ setEditingCase, setSelectedCaseId, caseForm,
 
       message.success('用例已创建')
       setDraftCaseValues(null)
-      syncCaseDetailState(completeCase)
+      cacheSavedCase(completeCase, true)
+      if (selectedCaseId === DRAFT_CASE_ID) syncCaseDetailState(completeCase)
       caseOrderRollbackRef.current = caseOrderIds
       setCaseOrderIds(nextOrderIds)
       reorderCasesMutation.mutate(nextOrderIds)
 
       queryClient.invalidateQueries({ queryKey: ['apiCases', collectionId] })
     },
+    onError: (error) => message.error(getErrorMessage(error)),
   })
 
   const updateCaseMutation = useMutation({
-    mutationFn: (values: ApiCaseFormValues) => {
-      const payload = buildApiCaseUpdatePayload(editingCase!, values)
-      if (Object.keys(payload).length === 0) {
-        return Promise.resolve(editingCase!)
-      }
-
-      return api.updateApiCase(getCaseId(editingCase!), payload)
+    mutationFn: async (values: ApiCaseFormValues) => {
+      if (!editingCase) throw new Error('用例详情加载中，请稍后再试')
+      const payload = buildApiCaseUpdatePayload(editingCase, values)
+      const saved = await api.updateApiCase(getCaseId(editingCase), payload)
+      return resolveCompleteCaseAfterSave(saved, values, editingCase)
     },
-    onSuccess: async (updatedCase, values) => {
-      const completeCase = resolveCompleteCaseAfterSave(updatedCase, values, editingCase)
-
+    onSuccess: (completeCase, values) => {
+      const caseId = getCaseId(completeCase)
+      cacheSavedCase(completeCase)
+      const draft = selectedCaseId === caseId ? caseForm.getFieldsValue(true) as ApiCaseFormValues : existingDrafts.current.get(caseId)
+      const unchanged = !draft || equalApiCaseFormValues(values, draft)
+      if (unchanged) existingDrafts.current.delete(caseId)
+      if (selectedCaseId === caseId) {
+        if (unchanged) syncCaseDetailState(completeCase)
+        else setEditingCase(completeCase)
+      }
       message.success('用例已更新')
-      syncCaseDetailState(completeCase)
       queryClient.invalidateQueries({ queryKey: ['apiCases', collectionId] })
     },
+    onError: (error) => message.error(getErrorMessage(error)),
   })
 
   const deleteCaseMutation = useMutation({
@@ -96,7 +118,8 @@ export function useApiCaseEditing({ setEditingCase, setSelectedCaseId, caseForm,
       message.success('用例已删除')
       setCaseOrderIds((current) => current.filter((id) => id !== caseId))
       setSelectedCaseId((current) => (current === caseId ? '' : current))
-      queryClient.removeQueries({ queryKey: ['apiCase', caseId], exact: true })
+      existingDrafts.current.delete(caseId)
+      if (selectedCaseId === caseId) setEditingCase(null)
       queryClient.invalidateQueries({ queryKey: ['apiCases', collectionId] })
     },
   })

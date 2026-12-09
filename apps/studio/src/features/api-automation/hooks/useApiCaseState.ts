@@ -1,4 +1,3 @@
-import { useQueryClient } from '@tanstack/react-query'
 import type { FormInstance } from 'antd'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type DragEvent, type SetStateAction } from 'react'
 import type { ApiCase } from '@/services/api'
@@ -9,6 +8,7 @@ import { DRAFT_CASE_ID } from '../config/collectionConfig'
 import {
   buildCaseFormValues,
   createDefaultCaseFormValues,
+  equalApiCaseFormValues,
   getCaseId,
   moveArrayItem,
   sortCasesByOrderNo,
@@ -20,34 +20,31 @@ export function useApiCaseState({
   collectionId,
   cases,
   caseForm,
-  queryClient,
   can,
   activeCaseId,
   selectedCaseId,
   setSelectedCaseId,
-  selectedCaseDetail,
   invalidatedFilter,
 }: {
   collectionId: string
   cases: ApiCase[]
   invalidatedFilter: CaseInvalidationFilter
   caseForm: FormInstance<ApiCaseFormValues>
-  queryClient: ReturnType<typeof useQueryClient>
   can: (action: ProjectAction) => boolean
   activeCaseId: string
   selectedCaseId: string
   setSelectedCaseId: Dispatch<SetStateAction<string>>
-  selectedCaseDetail: ApiCase | undefined
 }) {
   const [editingCase, setEditingCase] = useState<ApiCase | null>(null)
   const [draftCaseValues, setDraftCaseValues] = useState<ApiCaseFormValues | null>(null)
+  const existingDrafts = useRef(new Map<string, ApiCaseFormValues>())
   const [caseSearch, setCaseSearch] = useState('')
   const [caseOrderIds, setCaseOrderIds] = useState<string[]>([])
   const [draggingCaseId, setDraggingCaseId] = useState<string | null>(null)
 
   const caseOrderRollbackRef = useRef<string[]>([])
   const isCreatingCase = selectedCaseId === DRAFT_CASE_ID
-  const effectiveCases = cases
+  const selectedCase = cases.find((item) => getCaseId(item) === activeCaseId)
 
   function getCompleteCaseFormValues() {
     const allValues = caseForm.getFieldsValue(true) as Partial<ApiCaseFormValues>
@@ -60,35 +57,42 @@ export function useApiCaseState({
     } satisfies ApiCaseFormValues
   }
 
-  const { createCaseMutation, updateCaseMutation, deleteCaseMutation, reorderCasesMutation } = useApiCaseEditing({ setEditingCase, setSelectedCaseId, caseForm, collectionId, caseOrderIds, cases: effectiveCases, setDraftCaseValues, caseOrderRollbackRef, setCaseOrderIds, editingCase, setDraggingCaseId })
+  const { createCaseMutation, updateCaseMutation, deleteCaseMutation, reorderCasesMutation } = useApiCaseEditing({
+    setEditingCase, setSelectedCaseId, caseForm, collectionId, caseOrderIds, cases,
+    setDraftCaseValues, caseOrderRollbackRef, setCaseOrderIds, editingCase, setDraggingCaseId,
+    selectedCaseId, existingDrafts,
+  })
 
-  useEffect(() => {
-    if (selectedCaseId !== DRAFT_CASE_ID) return
-
+  useLayoutEffect(() => {
+    existingDrafts.current.clear()
     setEditingCase(null)
-    caseForm.setFieldsValue(draftCaseValues ?? createDefaultCaseFormValues())
-  }, [caseForm, draftCaseValues, selectedCaseId])
+    setDraftCaseValues(null)
+    setSelectedCaseId('')
+  }, [collectionId, setSelectedCaseId])
 
-  // 列表接口返回的就是完整用例（含 headers / query / body），先预热详情缓存；
-  // 切换用例时不再多发一次详情请求，也不会让迟到的响应覆盖正在编辑的表单。
   useLayoutEffect(() => {
-    if (effectiveCases.length === 0) return
-
-    for (const item of effectiveCases) {
-      const caseId = getCaseId(item)
-      if (!caseId || queryClient.getQueryData(['apiCase', caseId])) continue
-      queryClient.setQueryData(['apiCase', caseId], item)
+    const previousId = editingCase ? getCaseId(editingCase) : ''
+    if (activeCaseId && previousId === activeCaseId) return
+    if (editingCase && selectedCaseId !== previousId) {
+      const values = caseForm.getFieldsValue(true) as ApiCaseFormValues
+      if (!equalApiCaseFormValues(buildCaseFormValues(editingCase), values)) {
+        existingDrafts.current.set(previousId, values)
+      } else {
+        existingDrafts.current.delete(previousId)
+      }
     }
-  }, [effectiveCases, queryClient])
 
-  useLayoutEffect(() => {
-    if (!activeCaseId || !selectedCaseDetail) return
-    // 选中时已经用列表数据同步过编辑态，这里不再重复覆盖。
-    if (editingCase && getCaseId(editingCase) === activeCaseId) return
-
-    setEditingCase(selectedCaseDetail)
-    caseForm.setFieldsValue(buildCaseFormValues(selectedCaseDetail))
-  }, [activeCaseId, caseForm, editingCase, selectedCaseDetail])
+    if (isCreatingCase) {
+      setEditingCase(null)
+      caseForm.setFieldsValue(draftCaseValues ?? createDefaultCaseFormValues())
+    } else if (selectedCase) {
+      setEditingCase(selectedCase)
+      caseForm.setFieldsValue(existingDrafts.current.get(activeCaseId) ?? buildCaseFormValues(selectedCase))
+    } else if (editingCase && !selectedCaseId) {
+      setEditingCase(null)
+      caseForm.setFieldsValue(createDefaultCaseFormValues())
+    }
+  }, [activeCaseId, caseForm, draftCaseValues, editingCase, isCreatingCase, selectedCase, selectedCaseId])
 
   const resetCaseForm = useCallback(() => {
     caseForm.setFieldsValue(createDefaultCaseFormValues())
@@ -98,13 +102,11 @@ export function useApiCaseState({
     const nextDraft = draftCaseValues ?? createDefaultCaseFormValues()
     setDraftCaseValues(nextDraft)
     setSelectedCaseId(DRAFT_CASE_ID)
-    setEditingCase(null)
-    caseForm.setFieldsValue(nextDraft)
-  }, [caseForm, draftCaseValues, setSelectedCaseId])
+  }, [draftCaseValues, setSelectedCaseId])
 
   const filteredCases = useMemo(() => {
     const keyword = caseSearch.trim().toLowerCase()
-    const statusFiltered = effectiveCases.filter((item) => {
+    const statusFiltered = cases.filter((item) => {
       if (invalidatedFilter === 'valid') return !isCaseInvalidated(item)
       if (invalidatedFilter === 'invalid') return isCaseInvalidated(item)
       return true
@@ -116,7 +118,7 @@ export function useApiCaseState({
         .filter(Boolean)
         .some((field) => String(field).toLowerCase().includes(keyword)),
     )
-  }, [caseSearch, effectiveCases, invalidatedFilter])
+  }, [caseSearch, cases, invalidatedFilter])
 
   const orderedByRuleCases = useMemo(() => sortCasesByOrderNo(filteredCases), [filteredCases])
 
@@ -138,7 +140,7 @@ export function useApiCaseState({
   useEffect(() => {
     if (reorderCasesMutation.isPending) return
 
-    const nextIds = sortCasesByOrderNo(effectiveCases)
+    const nextIds = sortCasesByOrderNo(cases)
       .map((item) => getCaseId(item))
       .filter(Boolean)
 
@@ -153,7 +155,7 @@ export function useApiCaseState({
 
       return nextIds
     })
-  }, [effectiveCases, reorderCasesMutation.isPending])
+  }, [cases, reorderCasesMutation.isPending])
 
   const orderedCases = useMemo(() => {
     if (caseOrderIds.length === 0) return orderedByRuleCases
@@ -165,30 +167,13 @@ export function useApiCaseState({
   }, [caseOrderIds, orderedByRuleCases])
 
   const sidebarCases = useMemo(() => (draftCase ? [draftCase, ...orderedCases] : orderedCases), [draftCase, orderedCases])
-  const selectedCasePreview = useMemo(
-    () => orderedCases.find((item) => getCaseId(item) === activeCaseId) ?? effectiveCases.find((item) => getCaseId(item) === activeCaseId) ?? null,
-    [activeCaseId, effectiveCases, orderedCases],
-  )
-
   const canReorder =
     can('write') && caseSearch.trim().length === 0 && invalidatedFilter === 'all'
-
-  // 选中用例后立刻用列表数据填表单，避免绘制出一帧上一条用例的内容。
-  useLayoutEffect(() => {
-    if (!activeCaseId || selectedCaseId === DRAFT_CASE_ID) return
-    if (editingCase && getCaseId(editingCase) === activeCaseId) return
-    if (!selectedCasePreview) return
-
-    setEditingCase(selectedCasePreview)
-    caseForm.setFieldsValue(buildCaseFormValues(selectedCasePreview))
-  }, [activeCaseId, caseForm, editingCase, selectedCaseId, selectedCasePreview])
 
   useEffect(() => {
     if (sidebarCases.length === 0) {
       if (selectedCaseId) {
         setSelectedCaseId('')
-        setEditingCase(null)
-        resetCaseForm()
       }
       return
     }
@@ -199,7 +184,7 @@ export function useApiCaseState({
       const fallbackId = getCaseId(fallbackCase)
       setSelectedCaseId(fallbackId)
     }
-  }, [resetCaseForm, selectedCaseId, setSelectedCaseId, sidebarCases])
+  }, [selectedCaseId, setSelectedCaseId, sidebarCases])
 
   const handleDiscardDraft = useCallback(() => {
     setDraftCaseValues(null)
@@ -244,7 +229,6 @@ export function useApiCaseState({
 
   return {
     editingCase,
-    setEditingCase,
     draftCaseValues,
     setDraftCaseValues,
     selectedCaseId,
@@ -264,9 +248,8 @@ export function useApiCaseState({
     filteredCases,
     orderedCases,
     sidebarCases,
-    selectedCasePreview,
+    selectedCase,
     canReorder,
-    resetCaseForm,
     openCreateDrawer,
     handleDiscardDraft,
     handleCaseDragStart,

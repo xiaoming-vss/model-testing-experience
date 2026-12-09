@@ -1,23 +1,22 @@
-import type { PerfDataFile } from '../types'
 import type { PerfCaseFormValues } from './perfCaseForm'
 
 export type PerfCaseDraft = {
   yaml: string
   form: PerfCaseFormValues
-  dataFiles: PerfDataFile[]
-  savedAt: number
 }
 
-const drafts = new Map<string, PerfCaseDraft>()
+let drafts = new Map<string, PerfCaseDraft>()
+const listeners = new Set<() => void>()
 
-export function getPerfCaseDraft(caseId: string) {
-  return drafts.get(caseId)
+export const getPerfDraftSession = () => drafts
+
+export function subscribeToPerfDraftSession(listener: () => void) {
+  listeners.add(listener)
+  return () => { listeners.delete(listener) }
 }
 
-export function setPerfCaseDraft(caseId: string, draft: Omit<PerfCaseDraft, 'savedAt'>) {
-  drafts.set(caseId, { ...draft, savedAt: Date.now() })
-}
-
-export function clearPerfCaseDraft(caseId: string) {
-  drafts.delete(caseId)
+export function clearPerfCaseDrafts() {
+  drafts.clear()
+  drafts = new Map()
+  listeners.forEach(listener => listener())
 }
