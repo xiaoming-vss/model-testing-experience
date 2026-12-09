@@ -9,7 +9,9 @@ import logging
 import traceback
 from pathlib import Path
 from typing import Any, Callable, Literal, TypedDict
+from uuid import uuid4
 
+from testing_agent_ai_worker.tasks.retention import diagnostic_run, write_diagnostic
 from testing_agent_ai_worker.tasks.runtime_json import (
     is_truncated,
     response_content,
@@ -80,12 +82,30 @@ async def check_missing_semantics(
     generate: Callable[[str], Any],
     diagnostic_dir: Path,
 ) -> SemanticReview:
+    outcome: SemanticReview | None = None
+    with diagnostic_run(
+        diagnostic_dir / uuid4().hex,
+        diagnostic_dir.absolute(),
+        retain=lambda: outcome is not None and outcome["status"] == "incomplete",
+    ) as directory:
+        outcome = await _check_report(
+            raw=raw, inputs=inputs, generate=generate, diagnostic_dir=directory
+        )
+        return outcome
+
+
+async def _check_report(
+    *,
+    raw: str,
+    inputs: dict[str, Any],
+    generate: Callable[[str], Any],
+    diagnostic_dir: Path,
+) -> SemanticReview:
     rows = parse_yaml(raw)
     payload = {k: v for k, v in inputs.items() if k != "currentArtifact"}
     payload.update(taskMode="review", candidateYaml=raw)
     original = json.dumps(payload, ensure_ascii=False)
     prompt = original
-    diagnostic_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     phase = "model_error"
     try:
         async with asyncio.timeout(REVIEW_TIMEOUT_SECONDS):
@@ -109,12 +129,20 @@ async def check_missing_semantics(
                     issues = review_issues(text, rows)
                 except ValueError as exc:
                     error = str(exc)
-                path = diagnostic_dir / f"attempt-{attempt}.json"
-                with path.open("w", encoding="utf-8") as output:
-                    path.chmod(0o600)
-                    json.dump({"rawResponse": text, "error": error}, output, ensure_ascii=False)
                 if error is None:
                     return SemanticReview(status="completed", issues=issues, errorCode="")
+                write_diagnostic(
+                    diagnostic_dir,
+                    diagnostic_dir,
+                    attempt,
+                    {
+                        "stage": "ui_yaml_missing_review",
+                        "code": "invalid_report",
+                        "attempt": attempt,
+                        "rawResponse": text,
+                        "error": error,
+                    },
+                )
                 prompt = f"{original}\n上一次复核报告：\n{text}\n报告格式问题：\n{error}"
     except TimeoutError:
         return SemanticReview(status="incomplete", issues=[], errorCode="timeout")

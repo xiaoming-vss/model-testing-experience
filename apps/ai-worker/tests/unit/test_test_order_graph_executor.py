@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import tempfile
 import unittest
 from datetime import datetime
@@ -201,6 +202,61 @@ class TestOrderGraphExecutorTest(unittest.TestCase):
         self.assertIn("未通过校验", str(runner.calls[1]["input_text"]))
         archive = json.loads(result.intermediate_json_text)["graphRounds"]
         self.assertEqual([2], [record["attempts"] for record in archive["rounds"]])
+
+    def test_invalid_model_field_name_stays_out_of_failure_feedback(self) -> None:
+        marker = "SECRET-MODEL-FIELD"
+        graph = {**GRAPH_WITH_EDGE, "edges": [{**GRAPH_WITH_EDGE["edges"][0], marker: ""}]}
+        runner = _RecordingSkillRunner([json.dumps(graph)])
+
+        with self.assertNoLogs("testing_agent_ai_worker"):
+            result, progresses = self._execute(
+                self._task(make_graph_input(["C01", "C02"])), self._executor(runner)
+            )
+        self.assertEqual(result.status, TaskStatus.FAILED)
+        self.assertIn("edges.0.<field>", result.error_message)
+        self.assertNotIn(marker, result.error_message)
+        self.assertTrue(all(marker not in item.model_dump_json() for item in progresses))
+        self.assertNotIn(marker, str(runner.calls))
+
+    def test_second_round_uses_its_local_review_to_accept_retired_edge_and_rebased_path(self):
+        case_ids = [f"C{index:02d}" for index in range(1, GRAPH_BATCH_SIZE + 2)]
+        replacement = {
+            "schema_version": "2.0",
+            "main_paths": [{"path_id": "P01", "case_ids": ["C01", "C03"]}],
+            "edges": [
+                {
+                    "edge_id": "E02",
+                    "from_case_id": "C01",
+                    "to_case_id": "C03",
+                    "relation_type": "next",
+                    "order": 1,
+                }
+            ],
+        }
+        review = {
+            "edge_changes": [
+                {"edge_id": "E01", "reason": "C02 使用独立环境", "checked_case_ids": ["C01", "C02"]}
+            ],
+            "path_changes": [
+                {
+                    "path_id": "P01",
+                    "reason": "C03 继续验证",
+                    "checked_case_ids": ["C01", "C02", "C03"],
+                }
+            ],
+        }
+
+        def runner(**kwargs):
+            if kwargs["session_key"].endswith("-round-1"):
+                return json.dumps(GRAPH_WITH_EDGE)
+            path = re.search(r"保存到 (.+?/change-review\.json)", kwargs["input_text"])[1]
+            Path(path).write_text(json.dumps(review), encoding="utf-8")
+            return json.dumps(replacement)
+
+        result, _ = self._execute(self._task(make_graph_input(case_ids)), self._executor(runner))
+        self.assertEqual(result.status, TaskStatus.SUCCESS)
+        self.assertEqual(json.loads(result.output_yaml), replacement)
+        self.assertEqual(list(self._run_dir().glob("graph-review-*")), [])
 
     def test_fails_after_attempts_exhausted_and_keeps_temp_files(self) -> None:
         payload = make_graph_input(["C01", "C02"])

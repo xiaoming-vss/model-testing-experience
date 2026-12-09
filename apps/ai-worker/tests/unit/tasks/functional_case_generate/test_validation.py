@@ -145,9 +145,9 @@ class RepairTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(calls), 1)
             self.assertEqual(events[-1]["repairAttempt"], 0)
             diagnostic = json.loads(next(Path(tmp).rglob("attempt-*.json")).read_text())
-            self.assertEqual(diagnostic["errors"][0]["code"], "clarification_required")
+            self.assertEqual(diagnostic["code"], "clarification_required")
 
-    async def test_repairs_each_stage_and_records_full_diagnostics(self):
+    async def test_repairs_each_stage_and_removes_successful_diagnostics(self):
         for stage, valid in [
             ("requirement_analysis", analysis()),
             ("traceable_case_names", traceable_points()),
@@ -172,7 +172,7 @@ class RepairTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn('"path": "$"', calls[1])
                 self.assertIn("原始输入及本轮优化要求", calls[1])
                 self.assertEqual(events[-1]["repairAttempt"], 1)
-                self.assertEqual(len(list(Path(tmp).rglob("attempt-*.json"))), 2)
+                self.assertEqual(list(Path(tmp).rglob("attempt-*.json")), [])
 
     async def test_limit_transport_and_truncation(self):
         for kind, count in [("format", 3), ("network", 1), ("length", 1)]:

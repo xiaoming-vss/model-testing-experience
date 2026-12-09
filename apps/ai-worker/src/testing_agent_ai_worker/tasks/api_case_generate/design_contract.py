@@ -18,6 +18,7 @@ from testing_agent_ai_worker.tasks.api_case_generate.request_schema import (
     request_schemas,
     validate_extracted_structure,
 )
+from testing_agent_ai_worker.tasks.runtime_json import ModelContractError
 from testing_agent_ai_worker.tasks.runtime_json import strict_json as loads_strict_json
 
 DESIGN_SCHEMA_VERSION = "api_test_design/1.0"
@@ -55,7 +56,7 @@ _FORMAT_CONSTRAINT = re.compile(r"\bformat\s*:\s*([A-Za-z0-9_.-]+)", re.IGNORECA
 _JSON_PATH = re.compile(r"^\$(?:\.[A-Za-z0-9_-]+|\[\d+\])*$")
 
 
-class DesignValidationError(ValueError):
+class DesignValidationError(ModelContractError):
     """设计产物不符合契约或无法由提取基线支撑。"""
 
 
@@ -330,7 +331,7 @@ def _resolve_field(
     tokens = _pointer_tokens(field, path)
     found, value = _resolve(root, tokens)
     if not found:
-        _fail(path, f"{section}{field} 在提取产物中不存在")
+        _fail(path, f"{section} 中的字段路径在提取产物中不存在")
     return tokens, value
 
 
@@ -373,9 +374,7 @@ def apply_patch_ops(
             if "value" in op:
                 _fail(op_path, "remove 操作不能携带 value")
             if section == "path_params":
-                _fail(
-                    op_path, f"路径参数不能删除（{section}{op['path']}），请用 replace 设计非法值"
-                )
+                _fail(op_path, "路径参数不能删除，请用 replace 设计非法值")
             if isinstance(parent, dict):
                 if last not in parent:
                     _fail(op_path, "remove 目标不存在")
@@ -780,7 +779,10 @@ def _validate_case(
         operations.remove(target)
         if operations:
             extra = ", ".join(
-                f"{patch_section}{pointer} ({op})" for patch_section, pointer, op in operations
+                f"{patch_section}{pointer} ({op})"
+                if _resolve(interface[patch_section], _pointer_tokens(pointer, path))[0]
+                else f"{patch_section} ({op})"
+                for patch_section, pointer, op in operations
             )
             _fail(path, f"必填缺失用例只能删除 {section}{field}，多余操作：{extra}")
     elif basis["kind"] == "type":
@@ -1171,10 +1173,9 @@ def validate_design_object(
     actual = set(interfaces)
     if actual != expected:
         missing = sorted(expected - actual)
-        extra = sorted(actual - expected)
         _issue(
             "interfaces",
-            f"接口集合必须与提取产物一致（缺少 {missing or '无'}，多出 {extra or '无'}）",
+            f"接口集合必须与提取产物一致（缺少 {missing or '无'}，多出 {len(actual - expected)} 个）",
             issues,
         )
     ids: dict[str, str] = {}
@@ -1208,7 +1209,7 @@ def validate_design_object(
             if case["id"] in ids:
                 _issue(
                     f"interfaces.{name}",
-                    f"用例 id 重复：{case['id']}（已用于 {ids[case['id']]}）",
+                    f"用例 id 重复（已用于 {ids[case['id']]}）",
                     issues,
                 )
             ids.setdefault(case["id"], name)
@@ -1216,7 +1217,7 @@ def validate_design_object(
             if folded in titles:
                 _issue(
                     f"interfaces.{name}",
-                    f"用例 title 重复：{case['title']}（已用于 {titles[folded]}）",
+                    f"用例 title 重复（已用于 {titles[folded]}）",
                     issues,
                 )
             titles.setdefault(folded, name)

@@ -227,7 +227,7 @@ class ThreeStageTests(unittest.TestCase):
         repair = runner.call_args.kwargs["input_text"]
         self.assertIn("$.cases[0].steps[0].expectations[0].sourceQuote", repair)
         self.assertIn("source_quote_changed", repair)
-        self.assertIn("擅自改写预期", repair)
+        self.assertNotIn("擅自改写预期", repair.split("【校验问题】", 1)[1])
         self.assertEqual(progress[-1].stage_status, "waiting_review")
 
     def test_invalid_json_duplicate_and_nonfinite_values_are_rejected(self):

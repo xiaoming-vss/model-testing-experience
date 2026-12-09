@@ -90,7 +90,7 @@ class RepairTests(unittest.TestCase):
 
                     self.assertEqual(json.loads(result.output_yaml), good)
                     records = list(Path(root).rglob("attempt-*.json"))
-                    self.assertEqual(len(records), 2)
+                    self.assertEqual(records, [])
 
     def test_exhaustion_never_publishes_invalid_output(self):
         with tempfile.TemporaryDirectory() as root:
@@ -100,6 +100,10 @@ class RepairTests(unittest.TestCase):
             self.assertEqual(runner.call_count, 3)
             self.assertTrue(all(json.loads(p.intermediate_json_text) == {} for p in progress))
             self.assertTrue(all(p.stage_status == "running" for p in progress))
+            records = list(Path(root).rglob("attempt-*.json"))
+            self.assertEqual(len(records), 3)
+            self.assertTrue(all(p.stat().st_mode & 0o777 == 0o600 for p in records))
+            self.assertTrue((records[0].parent / ".retain-until").is_file())
 
     def test_model_errors_and_truncation_do_not_trigger_repairs(self):
         for result in (
@@ -135,8 +139,7 @@ class RepairTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             result = self.execute(root, "extracting_text", runner, progress)
             records = list(Path(root).rglob("attempt-*.json"))
-            self.assertEqual(len(records), 3)
-            self.assertTrue(all(p.stat().st_mode & 0o777 == 0o600 for p in records))
+            self.assertEqual(records, [])
         self.assertEqual(runner.call_count, 3)
         actual = json.loads(result.output_yaml)
         self.assertEqual(actual["questions"], good["questions"])

@@ -12,6 +12,8 @@ from pydantic import (
     model_validator,
 )
 
+from testing_agent_ai_worker.tasks.runtime_json import ModelContractError
+
 Text = Annotated[str, StringConstraints(min_length=1, pattern=r"\S")]
 
 
@@ -27,7 +29,7 @@ def reject(loc, message, value):
                 "type": "value_error",
                 "loc": loc,
                 "input": value,
-                "ctx": {"error": ValueError(message)},
+                "ctx": {"error": ModelContractError(message)},
             }
         ],
     )
@@ -217,7 +219,7 @@ class DetailedCasesOutput(Contract):
             if key in seen:
                 reject(
                     ("cases", i, "case_title"),
-                    f"duplicate module/title {key}",
+                    "duplicate module/title",
                     case.case_title,
                 )
             seen.add(key)

@@ -295,13 +295,13 @@ class SurfaceInventoryTests(TestCase):
         self.assertEqual(statuses, [True, False])
         self.assertEqual(result["controls"][1]["verification"]["status"], "not_checked")
 
-    def test_artifact_is_written_to_private_workspace_diagnostics(self):
+    def test_success_leaves_no_surface_diagnostic_copy(self):
         with TemporaryDirectory() as workspace:
             _, artifact = self.run_surface(workspace=Path(workspace))
             path = Path(workspace) / "diagnostics" / "ui_surface" / "attempt" / "artifact.json"
-            self.assertTrue(path.is_file())
-            self.assertEqual(json.loads(path.read_text(encoding="utf-8")), artifact)
-            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.assertFalse(path.exists())
+            self.assertFalse((Path(workspace) / "outputs" / "ui_surface_source.json").exists())
+            self.assertEqual(artifact["schemaVersion"], "ui_test_surface/1.0")
 
     def test_skill_prompt_is_loaded_from_the_workspace(self):
         with TemporaryDirectory() as workspace:

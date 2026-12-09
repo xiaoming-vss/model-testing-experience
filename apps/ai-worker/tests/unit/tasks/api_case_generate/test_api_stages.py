@@ -282,7 +282,7 @@ class ApiStageBatchTests(unittest.IsolatedAsyncioTestCase):
                 return json.dumps(bad)
             feedback = message.rsplit("【校验问题】\n", 1)[1]
             for issue in (
-                "接口集合必须与提取产物一致（缺少 ['missing']，多出 ['extra']）",
+                "接口集合必须与提取产物一致（缺少 ['missing']，多出 1 个）",
                 "interfaces.first.cases[1].intent",
                 "interfaces.first.cases[2]: 正向用例不能删除必传字段：query/q",
                 "interfaces.first.uncovered[0]",
@@ -527,15 +527,12 @@ class ApiStageBatchTests(unittest.IsolatedAsyncioTestCase):
             any(
                 event.get("batchIndex") == 1
                 and event.get("batchCount") == 2
-                and event.get("interfaceNames") == NAMES[:5]
+                and "interfaceNames" not in event
                 for event in events
             )
         )
         self.assertTrue(
-            any(
-                event.get("batchIndex") == 2 and event.get("interfaceNames") == NAMES[5:]
-                for event in events
-            )
+            any(event.get("batchIndex") == 2 and "interfaceNames" not in event for event in events)
         )
 
     async def test_generation_uses_ten_case_batches_with_global_order(self) -> None:

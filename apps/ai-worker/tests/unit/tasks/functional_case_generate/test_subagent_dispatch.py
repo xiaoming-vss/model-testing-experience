@@ -233,6 +233,7 @@ class SubagentDispatchTest(unittest.IsolatedAsyncioTestCase):
                 self.workspace = workspace
 
             async def run(self, prompt, **kwargs):
+                assert (Path(self.workspace) / "skills/marker").read_text() == "frozen skill"
                 calls.append((self, self.workspace, kwargs))
                 return "ok"
 
@@ -265,9 +266,4 @@ class SubagentDispatchTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(group_zero[0][1], group_zero[1][1])
             self.assertEqual(group_zero[0][2]["session_key"], group_zero[1][2]["session_key"])
             self.assertEqual(group_one[2]["media"], ["/image.png"])
-            self.assertTrue(
-                all(
-                    (Path(workspace) / "skills/marker").read_text() == "frozen skill"
-                    for _, workspace, _ in calls
-                )
-            )
+            self.assertTrue(all(not Path(workspace).exists() for _, workspace, _ in calls))

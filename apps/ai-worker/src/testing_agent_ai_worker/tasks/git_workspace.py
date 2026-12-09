@@ -13,7 +13,7 @@ import re
 import shutil
 import signal
 import subprocess
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol, Sequence
 from urllib.parse import urlsplit, urlunsplit
@@ -21,6 +21,10 @@ from urllib.parse import urlsplit, urlunsplit
 from testing_agent_ai_worker.agent.paths import resolve_runtime_paths, resolve_task_workspace
 from testing_agent_ai_worker.config.models import AgentBackendConfig
 from testing_agent_ai_worker.models.task import GitlabCredentials, RepositoryBinding, Task
+from testing_agent_ai_worker.tasks.retention import (
+    retain_failed_workspace as retain_failed_workspace,
+)
+from testing_agent_ai_worker.tasks.retention import sweep_model_artifacts
 
 # Git needs PATH plus temporary/locale settings. HOME and every credential are
 # supplied explicitly by git_env(); unrelated worker secrets never inherit.
@@ -101,14 +105,6 @@ def task_run_root(agent_config: AgentBackendConfig, task: Task) -> Path:
     return resolve_task_workspace(agent_config, task) / "runs" / safe_attempt
 
 
-def retain_failed_workspace(run_root: Path, retention_hours: float) -> None:
-    if not run_root.exists():
-        return
-    retain_until = datetime.now(UTC) + timedelta(hours=retention_hours)
-    (run_root / ".retain-until").write_text(retain_until.isoformat(), encoding="utf-8")
-    (run_root / ".active").unlink(missing_ok=True)
-
-
 def sweep_expired_workspaces(
     agent_config: AgentBackendConfig,
     *,
@@ -121,6 +117,8 @@ def sweep_expired_workspaces(
     if not workspaces_dir.is_dir():
         return
     for marker in workspaces_dir.glob("*/task-*/runs/*/.retain-until"):
+        if marker.resolve() != marker:
+            continue
         try:
             retain_until = datetime.fromisoformat(marker.read_text(encoding="utf-8").strip())
         except (OSError, ValueError):
@@ -129,6 +127,12 @@ def sweep_expired_workspaces(
             retain_until = retain_until.replace(tzinfo=UTC)
         if retain_until <= current:
             shutil.rmtree(marker.parent, ignore_errors=True)
+
+
+def sweep_task_artifacts(agent_config: AgentBackendConfig) -> None:
+    now = datetime.now(UTC)
+    sweep_expired_workspaces(agent_config, now=now)
+    sweep_model_artifacts(resolve_runtime_paths(agent_config).workspaces_dir, now)
 
 
 def prepare_task_run_root(

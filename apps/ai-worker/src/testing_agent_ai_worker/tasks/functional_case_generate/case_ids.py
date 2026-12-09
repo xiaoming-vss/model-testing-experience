@@ -70,17 +70,16 @@ def _inherit(previous: list[dict[str, Any]], cases: list[Any]) -> list[str | Non
     inherited: list[str | None] = [None] * len(cases)
     leftovers: dict[str, list[int]] = {}
 
+    for attribute in (case_title_of, case_content_of):
+        for index, case in enumerate(cases):
+            if isinstance(case, dict) and inherited[index] is None:
+                inherited[index] = _take(
+                    previous, consumed, case_module_of(case), attribute(case), attribute
+                )
+
     for index, case in enumerate(cases):
-        if not isinstance(case, dict):
-            continue
-        module = case_module_of(case)
-        identifier = _take(previous, consumed, module, case_title_of(case), case_title_of)
-        if identifier is None:
-            identifier = _take(previous, consumed, module, case_content_of(case), case_content_of)
-        if identifier is None:
-            leftovers.setdefault(module, []).append(index)
-        else:
-            inherited[index] = identifier
+        if isinstance(case, dict) and inherited[index] is None:
+            leftovers.setdefault(case_module_of(case), []).append(index)
 
     for module, indexes in leftovers.items():
         pool = [

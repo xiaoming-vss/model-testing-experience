@@ -8,8 +8,9 @@ import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+from testing_agent_ai_worker.app.bootstrap import _sweep_task_artifacts_periodically
 from testing_agent_ai_worker.config.loader import load_settings
 from testing_agent_ai_worker.config.models import (
     AgentConfig,
@@ -76,9 +77,15 @@ class _RecoveringTaskRunner(_FakeTaskRunner):
     def __init__(self) -> None:
         super().__init__()
         self.recoveries = 0
+        self.polling = threading.Event()
+        self.retried = threading.Event()
 
-    def recover_outbox(self) -> None:
+    def recover_outbox(self, *, stopped) -> None:
+        if not self.polling.wait(timeout=5) or stopped():
+            return
         self.recoveries += 1
+        if self.recoveries == 2:
+            self.retried.set()
 
 
 class _SequenceThenIdlePoller:
@@ -426,27 +433,107 @@ class WorkerMainTests(unittest.TestCase):
         self.assertEqual(len(task_runner.tasks), 1)
         self.assertEqual(sleep_calls, [])
 
-    def test_run_worker_recovers_outbox_before_polling(self) -> None:
-        poller = _FakePoller(task=None)
+    def test_run_worker_retries_outbox_independently_while_the_queue_is_empty(self) -> None:
         task_runner = _RecoveringTaskRunner()
-        output = io.StringIO()
 
-        with redirect_stdout(output):
-            exit_code = run_worker(
-                settings=Settings(
-                    worker=WorkerConfig(poll_interval_seconds=3, run_once=True),
-                    platform=PlatformConfig(base_url="https://platform.example.com"),
-                    agent=AgentConfig(backend="pi", pi=PiConfig(runtime_root=RUNTIME_ROOT)),
-                    logging=LoggingConfig(),
-                ),
-                poller=poller,
-                task_runner=task_runner,
-                sleep=lambda _seconds: None,
-                max_iterations=1,
-            )
+        class IdlePoller(_FakePoller):
+            def poll(self) -> None:
+                task_runner.polling.set()
+                return super().poll()
+
+        exit_code = run_worker(
+            settings=Settings(
+                worker=WorkerConfig(poll_interval_seconds=3),
+                platform=PlatformConfig(base_url="https://platform.example.com"),
+                agent=AgentConfig(backend="pi", pi=PiConfig(runtime_root=RUNTIME_ROOT)),
+                logging=LoggingConfig(),
+            ),
+            poller=IdlePoller(task=None),
+            task_runner=task_runner,
+            sleep=lambda _seconds: self.assertTrue(task_runner.retried.wait(timeout=5)),
+            max_iterations=2,
+        )
 
         self.assertEqual(exit_code, 0)
-        self.assertEqual(1, task_runner.recoveries)
+        self.assertGreaterEqual(task_runner.recoveries, 2)
+        self.assertEqual(task_runner.tasks, [])
+
+    def test_run_once_waits_for_first_recovery_after_empty_poll(self) -> None:
+        class DelayedRunner(_RecoveringTaskRunner):
+            def recover_outbox(self, *, stopped) -> None:
+                self.polling.wait(3)
+                time.sleep(0.05)
+                super().recover_outbox(stopped=stopped)
+
+        runner = DelayedRunner()
+
+        class IdlePoller(_FakePoller):
+            def poll(self) -> None:
+                runner.polling.set()
+                return super().poll()
+
+        code = run_worker(
+            settings=Settings(
+                worker=WorkerConfig(run_once=True),
+                platform=PlatformConfig(
+                    base_url="https://platform.invalid", request_timeout_seconds=1
+                ),
+                agent=AgentConfig(backend="pi", pi=PiConfig(runtime_root=RUNTIME_ROOT)),
+            ),
+            poller=IdlePoller(task=None),
+            task_runner=runner,
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(runner.recoveries, 1)
+
+    def test_outbox_sweep_runs_separately_from_recovery_and_continues_after_io_error(self):
+        settings = Settings(
+            worker=WorkerConfig(run_once=True),
+            platform=PlatformConfig(base_url="https://platform.invalid"),
+            agent=AgentConfig(backend="pi", pi=PiConfig(runtime_root=RUNTIME_ROOT)),
+        )
+        poller = _FakePoller(task=None)
+        runner = _FakeTaskRunner()
+        runner.outbox = Mock()
+        runner.outbox.sweep.side_effect = [None, PermissionError("PRIVATE_PATH"), None]
+        stop = Mock()
+        stop.wait.side_effect = [False, False, True]
+        with self.assertLogs("testing_agent_ai_worker.app.bootstrap", "WARNING") as logs:
+            code = run_worker(settings=settings, poller=poller, task_runner=runner)
+            _sweep_task_artifacts_periodically(settings, stop, runner.outbox)
+        self.assertEqual(code, 0)
+        self.assertTrue(poller.called)
+        self.assertEqual(runner.outbox.sweep.call_count, 3)
+        self.assertIn("PermissionError", "\n".join(logs.output))
+        self.assertNotIn("PRIVATE_PATH", "\n".join(logs.output))
+
+    def test_artifact_sweep_io_failure_allows_startup_and_later_periodic_sweep(self) -> None:
+        settings = Settings(
+            worker=WorkerConfig(run_once=True),
+            platform=PlatformConfig(base_url="https://platform.invalid"),
+            agent=AgentConfig(backend="pi", pi=PiConfig(runtime_root=RUNTIME_ROOT)),
+        )
+        poller = _FakePoller(task=None)
+        stop = Mock()
+        stop.wait.side_effect = [False, False, True]
+        with (
+            patch(
+                "testing_agent_ai_worker.app.bootstrap.sweep_task_artifacts",
+                side_effect=[
+                    PermissionError("PRIVATE_PATH"),
+                    PermissionError("PRIVATE_PATH"),
+                    None,
+                ],
+            ) as sweep,
+            self.assertLogs("testing_agent_ai_worker.app.bootstrap", "WARNING") as logs,
+        ):
+            code = run_worker(settings=settings, poller=poller, task_runner=_FakeTaskRunner())
+            _sweep_task_artifacts_periodically(settings, stop)
+        self.assertEqual(code, 0)
+        self.assertTrue(poller.called)
+        self.assertEqual(sweep.call_count, 3)
+        self.assertEqual(len(logs.output), 2)
+        self.assertNotIn("PRIVATE_PATH", "\n".join(logs.output))
 
     def _make_simple_task(self, task_id: str) -> Task:
         return Task(

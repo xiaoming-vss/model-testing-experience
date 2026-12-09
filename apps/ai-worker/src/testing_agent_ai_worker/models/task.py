@@ -214,6 +214,7 @@ class Task(BaseModel):
     sprint_id: str = ""
     requirement_id: str = ""
     lease_seconds: int = 30
+    lease_deadline_monotonic: float | None = Field(default=None, exclude=True)
     checkpoint_enabled: bool = False
     current_stage: str = ""
     config_json: str = ""

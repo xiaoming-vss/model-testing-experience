@@ -181,7 +181,7 @@ class RepositoryProfileExecutorTests(unittest.TestCase):
         self.assertEqual(TaskStatus.SUCCESS, result.status)
         self.assertEqual(2, len(runner.calls))
         self.assertIn("校验问题", runner.calls[1]["input_text"])
-        self.assertIn(("profiling", "repairing"), progress)
+        self.assertEqual(progress.count(("profiling", "running")), 2)
 
     def test_non_pi_backend_fails(self) -> None:
         executor = RepositoryProfileExecutor(

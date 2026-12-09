@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from datetime import datetime
@@ -260,11 +261,15 @@ class CodeRiskAnalysisExecutorTests(unittest.TestCase):
         )
         executor = self._executor(prompt_runner=runner)
 
-        result = executor.execute(self.task, datetime.now().astimezone(), lambda _p: None)
+        progress = []
+        result = executor.execute(self.task, datetime.now().astimezone(), progress.append)
 
         self.assertEqual(TaskStatus.SUCCESS, result.status)
         self.assertEqual(2, len(runner.calls))
         self.assertIn("校验问题", runner.calls[1]["input_text"])
+        self.assertTrue(all(item.stage_status == "running" for item in progress))
+        repair = json.loads(progress[-1].result_summary_json)["outputValidation"]
+        self.assertEqual(repair["repairAttempt"], 1)
 
     def test_execute_requires_requirement_understanding(self) -> None:
         runner = _RecordingPromptRunner()

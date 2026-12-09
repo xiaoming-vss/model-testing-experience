@@ -10,6 +10,8 @@ from typing import Any, Callable
 
 import yaml
 
+from testing_agent_ai_worker.tasks.runtime_json import ModelContractError
+
 from ..output_repair import generate_validated, parse_yaml
 from .batches import build_batches
 from .completion import compile_case
@@ -50,10 +52,10 @@ def validate_module(
                         extra.add("data reference")
             if extra:
                 issues.append(
-                    dict(caseIndex=index, code="legacy_yaml_format", fields=sorted(extra))
+                    dict(caseIndex=index, code="legacy_yaml_format", fieldCount=len(extra))
                 )
         if issues:
-            raise ValueError(
+            raise ModelContractError(
                 "使用原始用例/stepsJson/missingFields格式："
                 + json.dumps(issues, ensure_ascii=False)
             )
@@ -61,13 +63,12 @@ def validate_module(
     expected = [case["name"] for case in designs if case["coverage"] != "excluded"]
     actual = [case["name"] for case in rows]
     if actual != expected:
-        raise ValueError(
+        raise ModelContractError(
             json.dumps(
                 dict(
                     path="$",
                     code="case_coverage",
-                    expected=expected,
-                    actual=actual,
+                    expectedCount=len(expected),
                     rule="按设计顺序输出每条未完全排除的用例，name逐字保留，不遗漏、不重复、不混入其他模块",
                 ),
                 ensure_ascii=False,
@@ -75,7 +76,7 @@ def validate_module(
         )
     for index, row in enumerate(rows):
         if not row["stepsJson"] and (require_legacy or not row.get("designConflicts")):
-            raise ValueError(
+            raise ModelContractError(
                 f"$[{index}].stepsJson: 保留用例必须有步骤；未知内容使用 missingFields"
             )
     return rows

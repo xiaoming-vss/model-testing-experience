@@ -18,9 +18,9 @@ from testing_agent_ai_worker.platform.http_client import PlatformHttpClient
 class ResultSink(Protocol):
     """Lifecycle events for one attempt.
 
-    ``timeout_seconds`` bounds a call that renews the lease, so a hanging request cannot
-    outlast the lease it was meant to extend. ``submit_result`` has no such bound: the
-    control plane decides on receipt, and giving up early would only lose the result.
+    ``deadline_monotonic`` bounds a call that renews the lease, so a hanging request cannot
+    outlast the lease it was meant to extend. A completion retry's ``start_before_monotonic``
+    limits admission only. Once sent, the request uses the configured timeout.
     """
 
     def mark_started(
@@ -29,7 +29,7 @@ class ResultSink(Protocol):
         attempt_id: str,
         started_at_iso: str,
         *,
-        timeout_seconds: float | None = None,
+        deadline_monotonic: float | None = None,
     ) -> None: ...
     def send_heartbeat(
         self,
@@ -37,12 +37,14 @@ class ResultSink(Protocol):
         attempt_id: str,
         heartbeat_at_iso: str,
         *,
-        timeout_seconds: float | None = None,
+        deadline_monotonic: float | None = None,
     ) -> None: ...
     def submit_progress(
-        self, progress: TaskProgress, *, timeout_seconds: float | None = None
+        self, progress: TaskProgress, *, deadline_monotonic: float | None = None
     ) -> None: ...
-    def submit_result(self, result: TaskResult) -> None: ...
+    def submit_result(
+        self, result: TaskResult, *, start_before_monotonic: float | None = None
+    ) -> None: ...
 
 
 class HttpResultSink:
@@ -71,7 +73,7 @@ class HttpResultSink:
         attempt_id: str,
         started_at_iso: str,
         *,
-        timeout_seconds: float | None = None,
+        deadline_monotonic: float | None = None,
     ) -> None:
         """回传 started。"""
 
@@ -82,7 +84,7 @@ class HttpResultSink:
                 "attemptId": attempt_id,
                 "startedAt": started_at_iso,
             },
-            timeout_seconds=timeout_seconds,
+            deadline_monotonic=deadline_monotonic,
         )
 
     def send_heartbeat(
@@ -91,7 +93,7 @@ class HttpResultSink:
         attempt_id: str,
         heartbeat_at_iso: str,
         *,
-        timeout_seconds: float | None = None,
+        deadline_monotonic: float | None = None,
     ) -> None:
         """回传 heartbeat。"""
 
@@ -102,17 +104,19 @@ class HttpResultSink:
                 "attemptId": attempt_id,
                 "heartbeatAt": heartbeat_at_iso,
             },
-            timeout_seconds=timeout_seconds,
+            deadline_monotonic=deadline_monotonic,
         )
 
     def submit_progress(
-        self, progress: TaskProgress, *, timeout_seconds: float | None = None
+        self, progress: TaskProgress, *, deadline_monotonic: float | None = None
     ) -> None:
         """回传 progress。
 
         平台沿用 `configJson/resultYaml/resultSummaryJson` 三个通用字段承载中间结果。
         """
 
+        if progress.local_only:
+            return
         self.client.patch(
             self.progress_path_template.format(task_id=progress.task_id),
             json_body={
@@ -124,10 +128,12 @@ class HttpResultSink:
                 "configJson": progress.intermediate_json_text,
                 "resultSummaryJson": progress.result_summary_json,
             },
-            timeout_seconds=timeout_seconds,
+            deadline_monotonic=deadline_monotonic,
         )
 
-    def submit_result(self, result: TaskResult) -> None:
+    def submit_result(
+        self, result: TaskResult, *, start_before_monotonic: float | None = None
+    ) -> None:
         """回传 completed。"""
 
         self.client.post(
@@ -144,4 +150,9 @@ class HttpResultSink:
                 "resultYaml": result.output_yaml,
                 "resultSummaryJson": result.result_summary_json,
             },
+            **(
+                {"start_before_monotonic": start_before_monotonic}
+                if start_before_monotonic is not None
+                else {}
+            ),
         )

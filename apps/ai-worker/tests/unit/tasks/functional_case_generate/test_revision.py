@@ -24,6 +24,49 @@ from tests.unit.tasks.functional_case_generate.fixtures import (
 
 
 class FunctionalRevisionTests(unittest.TestCase):
+    def test_declared_removal_cannot_supply_id_to_new_case(self):
+        deleted = {**case("same content", module="login"), "case_id": "retired-id"}
+        existing = {**case("unchanged", module="login"), "case_id": "live-id"}
+        draft = {
+            "cases": [{**deleted, "case_title": "replacement"}, existing],
+            "removedCases": [{"caseId": "retired-id", "reason": "业务规则已变"}],
+        }
+        attempts = [
+            {**draft, "removedCases": [{"caseId": "another-module", "reason": "错误引用"}]},
+            {**draft, "removedCases": draft["removedCases"] * 2},
+            draft,
+        ]
+        for item in draft["cases"]:
+            # The model never supplies case_id in a publishable response.
+            item.pop("case_id")
+        existing = {**existing, "case_id": "live-id"}
+
+        class Bot:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                pass
+
+            async def run(self, _prompt, **kwargs):
+                return json.dumps(attempts.pop(0))
+
+        result = asyncio.run(
+            run_functional_detailed_case_batches(
+                requirement_analysis_json="{}",
+                case_names_json=json.dumps(traceable_modules("login")),
+                session_key="test",
+                skill_name="skill",
+                current_cases_json=json.dumps({"cases": [deleted, existing]}),
+                revision_instruction="remove the obsolete rule",
+                from_config=lambda **_: Bot(),
+            )
+        )
+        replacement, unchanged = json.loads(result)["cases"]
+        self.assertEqual(attempts, [])
+        self.assertEqual(unchanged["case_id"], "live-id")
+        self.assertNotIn(replacement["case_id"], {"retired-id", "live-id"})
+
     def task(self, stage, checkpoint=True):
         return Task(
             task_id="task",

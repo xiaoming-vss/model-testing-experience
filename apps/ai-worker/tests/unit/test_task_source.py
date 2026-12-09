@@ -1,5 +1,6 @@
 import unittest
 from typing import Any
+from unittest.mock import patch
 
 from testing_agent_ai_worker.models.task import Task, TaskPayload
 from testing_agent_ai_worker.platform.errors import TaskSourceError
@@ -184,13 +185,16 @@ class TaskSourceTests(unittest.TestCase):
             worker_id="worker-local",
         )
 
-        task = task_source.poll_task()
+        with patch("testing_agent_ai_worker.platform.task_source.time.monotonic", return_value=12):
+            task = task_source.poll_task()
 
         self.assertTrue(client.claim_called)
         self.assertTrue(client.snapshot_called)
         self.assertTrue(client.credentials_called)
         self.assertIsNotNone(task)
         assert task is not None
+        self.assertEqual(42, task.lease_deadline_monotonic)
+        self.assertNotIn("lease_deadline_monotonic", task.model_dump())
         self.assertEqual("worker-task-1", task.task_id)
         self.assertEqual("run-1", task.attempt_id)
         self.assertEqual("generate-task-1", task.generate_task_id)

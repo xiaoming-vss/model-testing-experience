@@ -150,6 +150,31 @@ class ArtifactHandoffTests(unittest.TestCase):
                 self.run_generation(workspace, generate)
             self.assertEqual(list(outside.iterdir()), [])
 
+    def test_exhausted_file_receipt_preserves_failed_draft_in_bounded_records(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            draft = '{"SECRET-DRAFT":"' + "汉" * 300_000 + '"'
+
+            def generate(**kwargs):
+                path = Path(
+                    re.search(r"到以下绝对路径：\n([^\n]+)", kwargs["extra_instruction"])[1]
+                )
+                path.write_text(draft, encoding="utf-8")
+                return RECEIPT
+
+            with self.assertRaises(ValueError) as raised:
+                self.run_generation(workspace, generate)
+            self.assertNotIn("SECRET-DRAFT", str(raised.exception))
+            self.assertEqual(list(workspace.rglob("document-extraction.json")), [])
+            files = list(workspace.rglob("attempt-*.json"))
+            self.assertEqual(len(files), 3)
+            for path in files:
+                record = json.loads(path.read_text())
+                self.assertTrue(record["diagnosticTruncated"])
+                self.assertIn("SECRET-DRAFT", record["rawResponse"])
+                self.assertNotIn("SECRET-DRAFT", record["error"])
+                self.assertLess(path.stat().st_size, 256 * 1024)
+
     def test_another_invocations_file_cannot_be_reused(self):
         with tempfile.TemporaryDirectory() as directory:
             workspace = Path(directory)

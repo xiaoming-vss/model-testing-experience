@@ -169,7 +169,7 @@ class CodeRiskAnalysisExecutor(TaskExecutor):
                             task_id=task.task_id,
                             attempt_id=task.attempt_id,
                             current_stage="analyzing",
-                            stage_status="repairing" if attempt else "running",
+                            stage_status="running",
                             result_summary_json=json.dumps(
                                 {"outputValidation": {"repairAttempt": attempt, "maxRepairs": 2}},
                                 ensure_ascii=False,

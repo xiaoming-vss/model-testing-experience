@@ -97,7 +97,6 @@ async def generate_design_batches(
         metadata = {
             "batchIndex": index,
             "batchCount": len(batches),
-            "interfaceNames": list(batch),
             "completedInterfaces": len(merged),
         }
 

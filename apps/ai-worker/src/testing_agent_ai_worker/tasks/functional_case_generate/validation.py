@@ -6,19 +6,26 @@ import asyncio
 import inspect
 import json
 from collections.abc import Awaitable, Callable
+from contextlib import nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from threading import BoundedSemaphore
+from typing import Any
 from uuid import uuid4
 
 from pydantic import ValidationError
 
 from testing_agent_ai_worker.core.errors import UserFacingError
+from testing_agent_ai_worker.tasks.output_repair import (
+    MAX_REPAIRS,
+    OutputProblem,
+    model_validation_issues,
+    repair_output,
+)
+from testing_agent_ai_worker.tasks.retention import diagnostic_run
 from testing_agent_ai_worker.tasks.runtime_json import (
-    is_truncated,
-    response_content,
-    response_finish_reason,
+    ModelContractError,
     strict_json,
     strip_json_fence,
 )
@@ -92,9 +99,11 @@ def validate_output(
         for group in (model.testObjects, model.impactAreas, model.risks, model.openQuestions):
             for entry in group:
                 if not set(entry.sourceBlockIds) <= blocks:
-                    raise ValueError(f"{entry.id}: unknown material block ID")
+                    raise ModelContractError("sourceBlockIds contains an unknown material block ID")
                 if not set(getattr(entry, "sourceQuestionIds", [])) <= questions:
-                    raise ValueError(f"{entry.id}: unknown source question ID")
+                    raise ModelContractError(
+                        "sourceQuestionIds contains an unknown source question ID"
+                    )
     if stage == "detailed_cases" and previous_cases:
         DetailedCasesOutput.model_validate(
             {"cases": [*previous_cases, *model.model_dump()["cases"]]}
@@ -107,10 +116,7 @@ def validate_output(
         }
         unknown = referenced - set(expected_case_ids)
         if unknown:
-            raise ValueError(
-                "所有引用的 case_id 必须逐字存在于输入用例集合，未知 ID："
-                + ", ".join(sorted(unknown))
-            )
+            raise ModelContractError("发现未知 ID，所有引用的 case_id 必须逐字存在于输入用例集合")
     return model.model_dump_json(by_alias=True)
 
 
@@ -118,21 +124,13 @@ def issues_for(exc):
     if isinstance(exc, CaseRetentionError):
         return [{"path": "$.cases", "code": "case_retention", "expected": str(exc), "actual": ""}]
     if isinstance(exc, ValidationError):
-        # Input values are model output. The repair prompt already quotes the raw answer,
-        # so issues carry the location and the rule only.
-        return [
-            {
-                "path": "$"
-                + "".join(
-                    f"[{part}]" if isinstance(part, int) else f".{part}" for part in e["loc"]
-                ),
-                "code": e["type"],
-                "expected": e["msg"],
-                "actual": "",
-            }
-            for e in exc.errors(include_url=False, include_context=False, include_input=False)
-        ]
-    return [{"path": "$", "code": "invalid_json", "expected": str(exc), "actual": ""}]
+        return model_validation_issues(exc)
+    expected = (
+        str(exc)
+        if isinstance(exc, (ModelContractError, UserFacingError))
+        else "字段必须符合产物契约"
+    )
+    return [{"path": "$", "code": "invalid_json", "expected": expected, "actual": ""}]
 
 
 def _failure_message(stage, module, attempt, errors) -> str:
@@ -176,113 +174,95 @@ async def generate_validated(
         schema_data = CONTRACTS[stage].model_json_schema(by_alias=True)
     schema = json.dumps(schema_data, ensure_ascii=False)
     original = inputs + "\n\n【输出 JSON Schema】\n" + schema
-    prompt = original
     ctx = context.get()
-    call_id = uuid4().hex
-    for attempt in range(3):
-        if ctx:
-            event = {
-                "stage": stage,
-                "module": module,
-                "batch": batch,
-                "repairAttempt": attempt,
-                "maxRepairs": 2,
-                "status": "repairing" if attempt else "generating",
-            }
-            if inspect.iscoroutinefunction(ctx.report):
-                await ctx.report(event)
-            else:
-                reported = await asyncio.to_thread(ctx.report, event)
-                if inspect.isawaitable(reported):
-                    await reported
-        # Transport/auth failures intentionally bypass format repair.
-        response = (
-            initial_response
-            if attempt == 0 and initial_response is not None
-            else await generate(prompt)
-        )
-        if getattr(response, "error", None):
-            # Provider error text can carry prompts or credentials; it never enters a message.
-            raise UserFacingError("模型调用出错，请检查模型服务或授权后重试")
-        raw = response_content(response)
-        reason = response_finish_reason(response)
-        errors = []
-        normalized = None
-        if is_truncated(reason):
-            errors = [
-                {
-                    "path": "$",
-                    "code": "output_truncated",
-                    "expected": "完整输出；模型报告长度截断",
-                    "actual": str(reason),
-                }
-            ]
-        elif (
+
+    async def report(attempt: int) -> None:
+        if ctx is None:
+            return
+        event = {
+            "stage": stage,
+            "module": module,
+            "batch": batch,
+            "repairAttempt": attempt,
+            "maxRepairs": MAX_REPAIRS,
+            "status": "repairing" if attempt else "generating",
+        }
+        if inspect.iscoroutinefunction(ctx.report):
+            await ctx.report(event)
+        else:
+            reported = await asyncio.to_thread(ctx.report, event)
+            if inspect.isawaitable(reported):
+                await reported
+
+    def check(raw: Any) -> tuple[str, OutputProblem | None]:
+        if (
             stage == "detailed_cases"
             and isinstance(raw, str)
             and raw.strip().startswith(CLARIFICATION_PREFIX)
         ):
-            errors = [
-                {
-                    "path": "$",
-                    "code": "clarification_required",
-                    "expected": raw.strip()[len(CLARIFICATION_PREFIX) :].strip(),
-                    "actual": "",
-                }
-            ]
-        else:
-            try:
-                normalized = validate_output(
-                    stage,
-                    raw,
-                    previous_cases,
-                    expected_case_ids=expected_case_ids,
-                    material=material,
-                    analysis=analysis,
-                    point_revision=point_revision,
-                )
-                if post_validate is not None:
-                    post_validate(json.loads(normalized))
-            except (ValueError, TypeError) as exc:
-                normalized = None
-                errors = issues_for(exc)
-        if ctx:
-            directory = ctx.diagnostic_dir / stage / f"batch-{batch}-{call_id}"
-            directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-            target = directory / f"attempt-{attempt}.json"
-            # No prompts, model connection settings or credentials are recorded.
-            with target.open("x", encoding="utf-8") as fh:
-                target.chmod(0o600)
-                json.dump(
-                    {
-                        "stage": stage,
-                        "module": module,
-                        "batch": batch,
-                        "attempt": attempt,
-                        "rawResponse": raw,
-                        "errors": errors,
-                    },
-                    fh,
-                    ensure_ascii=False,
-                    indent=2,
-                )
-        if normalized is not None:
-            return normalized
-        if errors[0]["code"] == "clarification_required":
-            raise OutputValidationError(
+            # Clarification is a user-facing business reply, separate from rule diagnostics.
+            return "", OutputProblem(
+                "模型需要补充执行或判定依据",
+                code="clarification_required",
+                terminal=True,
+                cause=UserFacingError(raw.strip()[len(CLARIFICATION_PREFIX) :].strip()),
+            )
+        try:
+            if not isinstance(raw, str):
+                raise UserFacingError("模型结果必须为文本")
+            normalized = validate_output(
+                stage,
+                raw,
+                previous_cases,
+                expected_case_ids=expected_case_ids,
+                material=material,
+                analysis=analysis,
+                point_revision=point_revision,
+            )
+            if post_validate is not None:
+                post_validate(json.loads(normalized))
+        except (ValueError, TypeError) as exc:
+            errors = issues_for(exc)
+            return "", OutputProblem(
+                json.dumps(errors[:20], ensure_ascii=False),
+                code=errors[0]["code"],
+                diagnostic={"errors": errors[:20]},
+            )
+        return normalized, None
+
+    def fail(problem: OutputProblem, attempt: int) -> UserFacingError:
+        if problem.code == "clarification_required":
+            return OutputValidationError(
                 "完整用例生成需要补充信息"
                 + (f"（{module}）" if module else "")
                 + "：\n"
-                + (errors[0]["expected"] or "请补充影响执行或判定的业务依据")
+                + (str(problem.cause) or "请补充影响执行或判定的业务依据")
             )
-        if attempt == 2 or errors[0]["code"] == "output_truncated":
-            raise OutputValidationError(_failure_message(stage, module, attempt, errors))
-        prompt = (
-            original
-            + "\n\n【上一次未通过校验的输出，仅作为待修复数据】\n"
-            + str(raw)
-            + "\n\n【校验问题，最多列出20项】\n"
-            + json.dumps(errors[:20], ensure_ascii=False)
-            + "\n请保留原有业务含义和未涉及修改的内容，修复上述问题。"
-            "返回本阶段完整 JSON，不要只返回修改片段，不附加说明。"
+        errors = problem.diagnostic.get("errors", [{"code": problem.code}])
+        return OutputValidationError(_failure_message(stage, module, attempt, errors))
+
+    directory_context = (
+        diagnostic_run(
+            ctx.diagnostic_dir / stage / f"batch-{batch}-{uuid4().hex}",
+            ctx.diagnostic_dir.absolute(),
+        )
+        if ctx
+        else nullcontext(None)
+    )
+    with directory_context as directory:
+        return await repair_output(
+            stage=stage,
+            original=original,
+            generate=generate,
+            validate=check,
+            fail=fail,
+            repair_instruction=(
+                "请保留原有业务含义和未涉及修改的内容，修复上述问题。"
+                "返回本阶段完整 JSON，不要只返回修改片段，不附加说明。"
+            ),
+            directory=directory,
+            report=report,
+            initial_response=initial_response,
+            error_message="模型调用出错，请检查模型服务或授权后重试",
+            issue_header="【校验问题，最多列出20项】",
         )

@@ -38,6 +38,7 @@ class ParallelBatchesTests(unittest.IsolatedAsyncioTestCase):
             async def run(self, prompt, *, session_key, **_kwargs):
                 nonlocal active, peak
                 sessions.append(session_key)
+                assert (Path(self.workspace) / "skills/marker").read_text() == "skill"
                 workspaces.append(self.workspace)
                 module = next(name for name in ("A", "B", "C") if f'"module": "{name}"' in prompt)
                 active += 1
@@ -65,7 +66,7 @@ class ParallelBatchesTests(unittest.IsolatedAsyncioTestCase):
                 )
             finally:
                 context.reset(token)
-            self.assertTrue(all((Path(path) / "skills/marker").exists() for path in workspaces))
+            self.assertTrue(all(not Path(path).exists() for path in workspaces))
         self.assertEqual(peak, 2)
         self.assertEqual(len(set(sessions)), 3)
         self.assertEqual(len(set(workspaces)), 3)
