@@ -1,10 +1,15 @@
 import { ApartmentOutlined, AppstoreOutlined, BranchesOutlined, FileTextOutlined, LoadingOutlined, ProfileOutlined, UnorderedListOutlined } from '@ant-design/icons'
-import { Background, BackgroundVariant, BaseEdge, getBezierPath, Handle, MarkerType, Position, ReactFlow, ReactFlowProvider, useEdgesState, useNodesState, type Edge, type EdgeProps, type Node, type NodeProps } from '@xyflow/react'
-import { useEffect, useMemo, useRef } from 'react'
+import { Background, BackgroundVariant, BaseEdge, getBezierPath, Handle, MarkerType, Position, ReactFlow, ReactFlowProvider, useEdgesState, useNodesState, type Edge, type EdgeProps, type Node, type NodeProps, type ReactFlowInstance } from '@xyflow/react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { useThemeStore } from '@/shared/theme/theme.store'
 import type { GenerationChain, GenerationChainKind, GenerationChainStage } from '../api/generationChain.api'
 import { INTERFACE_CONFIG_STAGE } from '../api/interfaceConfig.api'
 import { pulseGenerationNode, subscribeBeam } from '../utils/generationBeam'
+import {
+  analysisGroupSize, analysisStagePositions, compactGroupHeight, fitCanvasLayout, functionGroupHeight,
+  functionStageGap, functionStageInset, isStaggered, itemWidth, positions, profilePosition, stageBottom,
+  stageGap, stageInset, stageTop, staggeredExtraWidth, staggeredGroupHeight,
+} from '../utils/generationCanvasLayout'
 import '@xyflow/react/dist/style.css'
 
 import { generationStageClass, generationStageLabel } from '../utils/generationStageDisplay'
@@ -23,6 +28,7 @@ type SpecialNode = Node<SpecialData, 'special'>
 type ProfileNode = Node<ProfileData, 'profile'>
 type RelationsNode = Node<RelationsData, 'relations'>
 type CanvasNode = GroupNode | StageNode | SpecialNode | ProfileNode | RelationsNode
+type CanvasFlowInstance = ReactFlowInstance<CanvasNode, GenerationFlowEdge>
 
 type CanvasProps = {
   canWrite: boolean
@@ -186,32 +192,6 @@ function FlowEdge(props: EdgeProps<GenerationFlowEdge>) {
   </>
 }
 const edgeTypes = { generationFlow: FlowEdge }
-const positions: Record<GenerationChainKind, { x: number; y: number; width: number }> = {
-  requirement_analysis: { x: 375, y: 211, width: 560 }, function: { x: 1050, y: -228, width: 600 },
-  api: { x: 1100, y: 286, width: 504 }, ui: { x: 1095, y: 652, width: 504 },
-}
-const stageInset = 20
-const stageGap = 40
-const functionStageInset = 40
-const functionStageGap = 60
-const stageTop = 44
-const stageBottom = 176
-const itemWidth = 126
-// 需求分析使用两行：材料整理、历史需求关联在上，需求评审、仓库画像在下。
-const analysisGroupSize = { width: 560, height: 320 }
-const analysisStagePositions: Record<string, { x: number; y: number }> = {
-  extracting_text: { x: 40, y: 48 },
-  historical_requirement_relations: { x: 370, y: 48 },
-  requirement_review: { x: 40, y: 176 },
-}
-const profilePosition = { x: 250, y: 196 }
-// API / UI 三阶段链路外框向右加宽、向下加高，阶段卡片交错排布。
-const staggeredKinds = new Set<GenerationChainKind>(['api', 'ui'])
-const staggeredExtraWidth = 96
-const staggeredGroupHeight = 280
-const compactGroupHeight = 144
-const functionGroupHeight = 280
-const isStaggered = (kind: GenerationChainKind) => staggeredKinds.has(kind)
 const isStaggeredGroup = (node: CanvasNode) => node.type === 'chainGroup' && isStaggered(node.data.kind)
 function buildCanvas({ chains, selected, special, profile, relations, canWrite, sourceSelected, onSelectSource, onOpenStage, onOpenSpecial, onOpenTab }: CanvasProps) {
   const nodes: CanvasNode[] = [
@@ -347,6 +327,50 @@ function CanvasInner(props: CanvasProps) {
   const [edges, setEdges, onEdgesChange] = useEdgesState(graph.edges)
   const frameRef = useRef<HTMLDivElement>(null)
   const resolvedTheme = useThemeStore(state => state.resolvedTheme)
+  // 首次适配时的横向排版位置；缩放只做一次比例换算，反复适配不会叠加。
+  const basePositions = useRef<Map<string, number> | null>(null)
+  const resizeObserver = useRef<ResizeObserver | null>(null)
+  // 观察器只装一次，回调里读最新值，避免产物刷新后仍用旧的图谱宽度。
+  const relationsRef = useRef(relations)
+  useEffect(() => { relationsRef.current = relations }, [relations])
+  useEffect(() => () => resizeObserver.current?.disconnect(), [])
+  const fitCanvas = useCallback((flow: CanvasFlowInstance, size?: { width: number; height: number }) => {
+    const width = size?.width ?? frameRef.current?.clientWidth ?? 1650
+    const height = size?.height ?? frameRef.current?.clientHeight ?? 1000
+    const roots = flow.getNodes().filter(node => !node.parentId)
+    if (!roots.length) return
+    const base = basePositions.current ?? (basePositions.current = new Map(roots.map(node => [node.id, node.position.x])))
+    const fit = fitCanvasLayout({
+      width,
+      height,
+      // 功能测试分组的图谱节点位于分组右侧，缩放时把它的宽度一并计入。
+      items: roots.map(node => ({
+        id: node.id, x: base.get(node.id) ?? node.position.x, y: node.position.y,
+        width: (typeof node.style?.width === 'number' ? node.style.width : node.measured?.width ?? 0)
+          + (relationsRef.current && node.id === 'group:function' ? stageGap + itemWidth : 0),
+        height: typeof node.style?.height === 'number' ? node.style.height : node.measured?.height ?? 144,
+        staggered: isStaggeredGroup(node),
+      })),
+    })
+    setNodes(current => current.map(node => node.parentId ? node : { ...node, position: { ...node.position, x: fit.x.get(node.id) ?? node.position.x } }))
+    void flow.setCenter(fit.centerX, fit.centerY, { zoom: fit.zoom })
+  }, [setNodes])
+  // 窗口缩放或侧栏开合后容器尺寸会变，onInit 只跑一次，旧缩放会把节点挤出画布。
+  const observeFrame = useCallback((flow: CanvasFlowInstance) => {
+    const frame = frameRef.current
+    if (!frame || typeof ResizeObserver === 'undefined') return
+    resizeObserver.current?.disconnect()
+    let size = { width: frame.clientWidth, height: frame.clientHeight }
+    const observer = new ResizeObserver(() => {
+      const next = { width: frame.clientWidth, height: frame.clientHeight }
+      // 测试环境没有布局，clientWidth 恒为 0；只对真实尺寸变化重新适配。
+      if (!next.width || !next.height || (next.width === size.width && next.height === size.height)) return
+      size = next
+      fitCanvas(flow, next)
+    })
+    observer.observe(frame)
+    resizeObserver.current = observer
+  }, [fitCanvas])
   useEffect(() => {
     const frame = frameRef.current
     if (!frame) return
@@ -378,25 +402,8 @@ function CanvasInner(props: CanvasProps) {
   }, [graph, setNodes, setEdges])
   return <div ref={frameRef} className="gc-canvas-frame relative flex min-h-0 min-w-0 flex-1 overflow-hidden rounded-[12px] border border-[var(--app-surface-border)] bg-[var(--app-bg)] max-[900.01px]:h-[min(60vh,600px)] max-[900.01px]:min-h-[380px] max-[900.01px]:flex-none" aria-label="需求生成流程"><ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange}
     nodesConnectable={false} elementsSelectable={false} deleteKeyCode={null} minZoom={0.5} maxZoom={1.5} onInit={flow => {
-      const width = frameRef.current?.clientWidth ?? 1650
-      const height = frameRef.current?.clientHeight ?? 1000
-      const roots = flow.getNodes().filter(node => !node.parentId)
-      // 功能测试分组的图谱节点位于分组右侧，缩放时把它的宽度一并计入。
-      const nodeWidth = (node: CanvasNode) => (typeof node.style?.width === 'number' ? node.style.width : node.measured?.width ?? 0)
-        + (relations && node.id === 'group:function' ? stageGap + itemWidth : 0)
-      // 交错排布的分组只扩展外框，初始横向位置仍按扩展前的宽度计算。
-      const spacing = Math.max(0.62, Math.min(1, ...roots.filter(node => node.position.x > 35)
-        .map(node => (width - 95 - nodeWidth(node) + (isStaggeredGroup(node) ? staggeredExtraWidth : 0)) / (node.position.x - 35))))
-      setNodes(current => current.map(node => node.parentId ? node : { ...node, position: { ...node.position, x: 35 + (node.position.x - 35) * spacing } }))
-      const right = Math.max(35, ...roots.map(node => 35 + (node.position.x - 35) * spacing + nodeWidth(node)))
-      // 图谱节点让功能测试分组更宽：超出画布时缩小初始缩放，避免节点被右侧裁掉。
-      const top = Math.min(...roots.map(node => node.position.y))
-      const bottom = Math.max(...roots.map(node => node.position.y + (typeof node.style?.height === 'number' ? node.style.height : node.measured?.height ?? 144)))
-      const zoom = Math.max(0.5, Math.min(1, width / Math.max(right - 35 + 60, 1), height / (bottom - top + 60)))
-      // 高度不足时一起收进视口，避免右上功能测试被裁掉；大画布保留原来的视觉中心。
-      const halfHeight = height / (2 * zoom) - 30
-      const centerY = bottom - top <= halfHeight * 2 ? Math.min(top + halfHeight, Math.max(bottom - halfHeight, 390)) : (top + bottom) / 2
-      void flow.setCenter((35 + right) / 2, centerY, { zoom })
+      fitCanvas(flow)
+      observeFrame(flow)
     }}
     zoomOnDoubleClick={false} zoomOnScroll={false} zoomOnPinch panOnScroll={false} zoomActivationKeyCode="Control" colorMode={resolvedTheme} proOptions={{ hideAttribution: true }}>
     <Background variant={BackgroundVariant.Dots} gap={24} size={2.3} color="var(--graph-grid)" />
