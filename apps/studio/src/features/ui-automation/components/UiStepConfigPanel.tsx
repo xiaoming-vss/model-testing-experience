@@ -12,17 +12,10 @@ export function UiStepConfigPanel({ page }: { page: UiTestSuiteCasePageModel }) 
     watchedSteps,
     selectedStepIndex,
     setSelectedStepIndex,
-    setExpandedStepIndexes,
     currentRunStepResults,
     stepConfigTab,
     setStepConfigTab,
-    expandedStepIndexes,
-    draggingStepIndex,
-    handleStepDrop,
     can,
-    handleStepDragStart,
-    setDraggingStepIndex,
-    toggleStepPanel,
     removeStep,
     renderTemplatePickerLabel,
     bindTemplateInputRef,
@@ -47,8 +40,8 @@ export function UiStepConfigPanel({ page }: { page: UiTestSuiteCasePageModel }) 
         {currentRunStepResults.find((result) => result.orderNo === selectedStepIndex + 1) ? <UiStepResultBadge stepResult={currentRunStepResults.find((result) => result.orderNo === selectedStepIndex + 1)!} /> : null}
       </div>
       <div className="ui-step-navigation-actions ml-auto flex items-center gap-1">
-        <Button size="small" className="text-xs" aria-label="上一个步骤" icon={<LeftOutlined />} disabled={selectedStepIndex <= 0} onClick={() => { const index = selectedStepIndex - 1; setSelectedStepIndex(index); setExpandedStepIndexes([index]) }} />
-        <Button size="small" className="text-xs" aria-label="下一个步骤" icon={<RightOutlined />} disabled={selectedStepIndex >= watchedSteps.length - 1} onClick={() => { const index = selectedStepIndex + 1; setSelectedStepIndex(index); setExpandedStepIndexes([index]) }} />
+        <Button size="small" className="text-xs" aria-label="上一个步骤" icon={<LeftOutlined />} disabled={selectedStepIndex <= 0} onClick={() => setSelectedStepIndex(selectedStepIndex - 1)} />
+        <Button size="small" className="text-xs" aria-label="下一个步骤" icon={<RightOutlined />} disabled={selectedStepIndex >= watchedSteps.length - 1} onClick={() => setSelectedStepIndex(selectedStepIndex + 1)} />
       </div>
     </div>
     <div id="ui-step-config-body" className="ui-step-details-body flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
@@ -59,17 +52,10 @@ export function UiStepConfigPanel({ page }: { page: UiTestSuiteCasePageModel }) 
         activeTab={stepConfigTab}
         onTabChange={setStepConfigTab}
         detailActions={stepConfigActions}
-        expandedStepIndexes={expandedStepIndexes}
-        draggingStepIndex={draggingStepIndex}
-        handleStepDrop={handleStepDrop}
         can={can}
-        handleStepDragStart={handleStepDragStart}
-        setDraggingStepIndex={setDraggingStepIndex}
-        toggleStepPanel={toggleStepPanel}
         removeStep={removeStep}
         renderTemplatePickerLabel={renderTemplatePickerLabel}
         bindTemplateInputRef={bindTemplateInputRef}
-        stepResults={currentRunStepResults}
       />
     </div>
   </div>, stepConfigHost)

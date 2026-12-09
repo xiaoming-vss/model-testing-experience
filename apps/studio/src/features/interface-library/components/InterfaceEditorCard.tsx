@@ -26,7 +26,7 @@ function InterfaceEditorHeader({ page }: { page: InterfaceDetailPageModel }) {
     dirty,
     repositories,
     selectedRepository,
-    saveMutation,
+    isSaving,
     patch,
     changeRepository,
   } = page
@@ -34,7 +34,7 @@ function InterfaceEditorHeader({ page }: { page: InterfaceDetailPageModel }) {
 
   const repositoryName =
     draft.softwareRepositoryName || selectedRepository?.name || ''
-  const stateLabel = saveMutation.isPending
+  const stateLabel = isSaving
     ? '保存中…'
     : isCreate
       ? dirty
@@ -43,7 +43,7 @@ function InterfaceEditorHeader({ page }: { page: InterfaceDetailPageModel }) {
       : dirty
         ? '有未保存的修改'
         : '已保存'
-  const stateDot = saveMutation.isPending
+  const stateDot = isSaving
     ? 'bg-[var(--srf-accent)]'
     : isCreate && !dirty
       ? 'bg-[var(--srf-text-muted)]'

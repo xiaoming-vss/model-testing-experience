@@ -114,16 +114,19 @@ function renderPage(path: string, role: 'owner' | 'viewer' = 'owner') {
       permissions: ['read'],
     })
   }
-  return render(
-    <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[path]}>
-        <Routes>
-          <Route path="/asset-library/interfaces/new" element={<InterfaceDetailPage />} />
-          <Route path="/asset-library/interfaces/:interfaceId" element={<InterfaceDetailPage />} />
-        </Routes>
-      </MemoryRouter>
-    </QueryClientProvider>,
-  )
+  return {
+    client,
+    ...render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={[path]}>
+          <Routes>
+            <Route path="/asset-library/interfaces/new" element={<InterfaceDetailPage />} />
+            <Route path="/asset-library/interfaces/:interfaceId" element={<InterfaceDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    ),
+  }
 }
 
 describe('InterfaceDetailPage', () => {
@@ -489,5 +492,126 @@ describe('InterfaceDetailPage', () => {
     expect(
       screen.queryByRole('button', { name: '查询订单 更多操作' }),
     ).not.toBeInTheDocument()
+  })
+
+  it('updates the submitted interface cache without overwriting a switched interface on late save receipt', async () => {
+    const user = userEvent.setup()
+    const secondInterface: ApiInterface = {
+      ...apiInterface,
+      interfaceId: 'api-2',
+      name: '更新订单',
+      method: 'PUT',
+      path: '/orders/{orderId}/update',
+      tags: ['订单'],
+    }
+    const savedFirst: ApiInterface = {
+      ...apiInterface,
+      name: '查询订单-已保存',
+      version: 3,
+      updatedAt: '2026-11-12T10:05:00',
+    }
+    const treeItems = [apiInterface as ApiInterfaceListItem, secondInterface as ApiInterfaceListItem]
+    vi.mocked(interfaceLibraryApi.getSoftwareRepositoryApiInterfaces).mockResolvedValue(
+      Object.assign([...treeItems], { items: treeItems, total: treeItems.length }),
+    )
+    let firstServerState = apiInterface
+    vi.mocked(interfaceLibraryApi.getApiInterface).mockImplementation(async id =>
+      id === 'api-2' ? secondInterface : firstServerState,
+    )
+    let resolveSave!: (value: ApiInterface) => void
+    vi.mocked(interfaceLibraryApi.updateApiInterface).mockImplementation(
+      () => new Promise<ApiInterface>(resolve => { resolveSave = resolve }),
+    )
+
+    const { client } = renderPage('/asset-library/interfaces/api-1')
+    const nameInput = await screen.findByLabelText('接口名称')
+    await expandGroup(user, '订单')
+
+    await user.clear(nameInput)
+    await user.type(nameInput, '查询订单-已保存')
+    await user.click(screen.getByRole('button', { name: '保存接口' }))
+    await waitFor(() => expect(interfaceLibraryApi.updateApiInterface).toHaveBeenCalledTimes(1))
+
+    // Switch to api-2 while api-1 save is still in flight, and make a local edit on api-2.
+    await user.click(screen.getByRole('button', { name: /PUT.*更新订单/ }))
+    const secondNameInput = await screen.findByLabelText('接口名称')
+    await waitFor(() => expect(secondNameInput).toHaveValue('更新订单'))
+    expect(screen.getByRole('status')).toHaveTextContent('已保存')
+    await user.type(secondNameInput, '-草稿')
+    expect(secondNameInput).toHaveValue('更新订单-草稿')
+
+    // Late receipt for api-1 arrives: must update api-1 cache without clobbering api-2 editor.
+    firstServerState = savedFirst
+    resolveSave(savedFirst)
+    await waitFor(() => expect(message.success).toHaveBeenCalledWith('接口已保存'))
+    expect(screen.getByLabelText('接口名称')).toHaveValue('更新订单-草稿')
+    expect(screen.getByLabelText('接口路径')).toHaveValue('/orders/{orderId}/update')
+    expect(screen.getByRole('status')).toHaveTextContent('有未保存的修改')
+    expect(client.getQueryData<ApiInterface>(['apiInterface', 'project-1', 'api-1'])).toEqual(savedFirst)
+
+    // Navigating back to api-1 displays the saved receipt.
+    await user.click(screen.getByRole('button', { name: /GET.*查询订单/ }))
+    await waitFor(() => expect(screen.getByLabelText('接口名称')).toHaveValue('查询订单-已保存'))
+  })
+
+  it('preserves newer local edits when an in-flight save resolves for the same interface', async () => {
+    const user = userEvent.setup()
+    const savedFirst: ApiInterface = {
+      ...apiInterface,
+      name: '查询订单-v1',
+      version: 3,
+    }
+    let resolveSave!: (value: ApiInterface) => void
+    vi.mocked(interfaceLibraryApi.updateApiInterface).mockImplementation(
+      () => new Promise<ApiInterface>(resolve => { resolveSave = resolve }),
+    )
+
+    const { client } = renderPage('/asset-library/interfaces/api-1')
+    const nameInput = await screen.findByLabelText('接口名称')
+    await user.clear(nameInput)
+    await user.type(nameInput, '查询订单-v1')
+    await user.click(screen.getByRole('button', { name: '保存接口' }))
+    await waitFor(() => expect(interfaceLibraryApi.updateApiInterface).toHaveBeenCalledTimes(1))
+
+    // Continue editing while save is in flight.
+    await user.type(nameInput, '-继续编辑')
+    expect(nameInput).toHaveValue('查询订单-v1-继续编辑')
+
+    resolveSave(savedFirst)
+    await waitFor(() => expect(message.success).toHaveBeenCalledWith('接口已保存'))
+    expect(client.getQueryData<ApiInterface>(['apiInterface', 'project-1', 'api-1'])).toEqual(savedFirst)
+    expect(screen.getByLabelText('接口名称')).toHaveValue('查询订单-v1-继续编辑')
+    expect(screen.getByRole('status')).toHaveTextContent('有未保存的修改')
+  })
+
+  it('does not navigate away or overwrite an existing interface when a late create receipt arrives', async () => {
+    const user = userEvent.setup()
+    const createdInterface: ApiInterface = {
+      ...apiInterface,
+      interfaceId: 'api-created',
+      name: '新建订单',
+      path: '/orders',
+    }
+    let resolveCreate!: (value: ApiInterface) => void
+    vi.mocked(interfaceLibraryApi.createApiInterface).mockImplementation(
+      () => new Promise<ApiInterface>(resolve => { resolveCreate = resolve }),
+    )
+
+    const { client } = renderPage('/asset-library/interfaces/new?softwareRepositoryId=app-1')
+    await user.type(await screen.findByLabelText('接口名称'), '新建订单')
+    await user.type(screen.getByLabelText('接口路径'), '/orders')
+    await expandGroup(user, '订单')
+    await user.click(screen.getByRole('button', { name: '创建接口' }))
+    await waitFor(() => expect(interfaceLibraryApi.createApiInterface).toHaveBeenCalledTimes(1))
+
+    // Switch to existing api-1 before create resolves.
+    await user.click(screen.getByRole('button', { name: /GET.*查询订单/ }))
+    await waitFor(() => expect(screen.getByLabelText('接口名称')).toHaveValue('查询订单'))
+
+    resolveCreate(createdInterface)
+    await waitFor(() => expect(message.success).toHaveBeenCalledWith('接口已创建'))
+    expect(client.getQueryData<ApiInterface>(['apiInterface', 'project-1', 'api-created'])).toEqual(createdInterface)
+    expect(screen.getByLabelText('接口名称')).toHaveValue('查询订单')
+    expect(screen.getByLabelText('接口路径')).toHaveValue('/orders/{orderId}')
   })
 })

@@ -4,7 +4,7 @@ import { useAuthStore } from '@/features/auth/store/auth.store'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { BrowserRouter, MemoryRouter, Route, Routes } from 'react-router-dom'
+import { BrowserRouter, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '@/services/api'
 import { BugListPage } from './BugListPage'
@@ -193,15 +193,28 @@ it('从列表按当前状态打开处理表单', async () => {
   client.clear()
 })
 
-it('点击编辑打开编辑弹窗并回填标题', async () => {
+it('点击编辑跳转到详情编辑入口，不再维护独立编辑弹窗', async () => {
   vi.spyOn(api, 'getProjectMembers').mockResolvedValue(listResponse([]))
   vi.spyOn(api, 'getProjectBugs').mockResolvedValue(listResponse([bug]))
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   seedOwnerProject(client)
-  renderPage(client)
+  function TargetLocation() {
+    const location = useLocation()
+    return <div>{`详情编辑:${location.pathname}${location.search}`}</div>
+  }
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={['/testing?tab=bugs']}>
+        <Routes>
+          <Route path="/testing" element={<BugListPage />} />
+          <Route path="/bugs/:bugId" element={<TargetLocation />} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
   expect(await screen.findByRole('button', { name: '编辑' })).toBeEnabled()
   await userEvent.click(screen.getByRole('button', { name: '编辑' }))
-  expect(await screen.findByText('编辑 BUG-1')).toBeInTheDocument()
-  expect((screen.getByLabelText('缺陷标题') as HTMLInputElement).value).toBe('登录页崩溃')
+  expect(await screen.findByText('详情编辑:/bugs/bug-1?edit=1')).toBeInTheDocument()
+  expect(screen.queryByText('编辑 BUG-1')).not.toBeInTheDocument()
   client.clear()
 })

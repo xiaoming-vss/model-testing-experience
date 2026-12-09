@@ -53,10 +53,6 @@ export const entityCardGridClass =
 export const tableFooterClass =
   'box-border flex flex-none flex-wrap items-center justify-between gap-x-4 gap-y-2 min-h-[58px] border-t border-[var(--app-surface-border)] bg-[var(--app-surface)] px-4 py-3'
 
-/** 选择器/小弹窗里的紧凑页脚，保留同一套 flex 与描边，只收尺寸。 */
-export const tableFooterCompactClass =
-  'box-border flex flex-none flex-wrap items-center justify-between gap-x-4 gap-y-2 min-h-[42px] border-t border-[var(--app-surface-border)] bg-[var(--app-surface)] px-3 py-1.5'
-
 /** 工作台页签容器：撑满剩余高度、纵向排列并承载页面内距。 */
 const workbenchTabsBaseClass = 'flex flex-auto min-h-0 flex-col gap-3 overflow-hidden'
 export const workbenchTabsClass = `${workbenchTabsBaseClass} px-[var(--app-page-gutter)] pt-3.5 pb-5`

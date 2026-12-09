@@ -5,8 +5,6 @@ import {
 } from '@/services/api'
 import { Typography } from 'antd'
 
-export { isYamlFileName, type CaseImportMode } from '@/shared/utils/caseImport'
-
 export const { Text } = Typography
 
 export type AssertRuleFormValues = CreateApiAssertRulePayload

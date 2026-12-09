@@ -186,20 +186,6 @@ export function getUiTestCaseStepCount(uiTestCase: UiTestCase) {
   return parseStepsJson(uiTestCase.stepsJson).length
 }
 
-export function moveExpandedStepIndex(index: number, fromIndex: number, toIndex: number) {
-  if (index === fromIndex) return toIndex
-
-  if (fromIndex < toIndex && index > fromIndex && index <= toIndex) {
-    return index - 1
-  }
-
-  if (fromIndex > toIndex && index >= toIndex && index < fromIndex) {
-    return index + 1
-  }
-
-  return index
-}
-
 export { formatOptionalValue, prettyPrintValue }
 
 export function formatViewportText(width?: number, height?: number) {

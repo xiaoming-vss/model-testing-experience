@@ -22,7 +22,7 @@ import styles from '../styles/bugs.module.css'
 export function BugDetailPage() {
   const { navigate, bugQuery, bug, activitiesQuery, statusChanges, dynamics, resolveUserName,
     sprintNames, project, canRead, canWrite, canHandle, comment, setComment, commentMutation, downloadAttachment,
-    transitionAction, setTransitionAction, transferOpen, setTransferOpen, editOpen, setEditOpen } = useBugDetail()
+    transitionAction, setTransitionAction, transferOpen, setTransferOpen, editOpen, setEditOpen, closeEdit } = useBugDetail()
 
   if (bugQuery.isLoading) {
     return (
@@ -89,7 +89,7 @@ export function BugDetailPage() {
   </>
   if (editOpen && canWrite) return <div className={`workbench-page bugs-detail-page tp-surface ${styles.root}`}><div className="api-automation-content">
     <BugInlineEditor key={bug.bugId} bug={bug} projectName={project?.name} sprintNames={sprintNames}
-      resolveUserName={resolveUserName} onClose={() => setEditOpen(false)} onBack={() => goBackOrFallback(navigate, '/testing?tab=bugs')}>
+      resolveUserName={resolveUserName} onClose={closeEdit} onBack={() => goBackOrFallback(navigate, '/testing?tab=bugs')}>
       {activityPanels}
     </BugInlineEditor>
   </div></div>

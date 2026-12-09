@@ -50,6 +50,24 @@ function usePushOptions({ bugId, projectId, open, canWrite, existing, executionI
   return { zentaoTarget, options }
 }
 
+function ZentaoFollowUpRetryAlert({ errorMessage, pending, disabled, onRetry }: {
+  errorMessage: string; pending: boolean; disabled: boolean; onRetry: () => void
+}) {
+  return (
+    <Alert
+      type="warning"
+      showIcon
+      title="附件和正文图片续同步提交失败"
+      description={errorMessage}
+      action={(
+        <Button size="small" loading={pending} disabled={disabled} onClick={onRetry}>
+          重试继续同步
+        </Button>
+      )}
+    />
+  )
+}
+
 export function BugZentaoPushPanel({ bugId, projectId, canWrite, attachments = [] }: {
   bugId: string; projectId?: string; canWrite: boolean; attachments?: BugAttachment[]
 }) {
@@ -125,7 +143,7 @@ export function BugZentaoPushPanel({ bugId, projectId, canWrite, attachments = [
   const attachmentIncomplete = data?.status === 'succeeded' && data.attachmentStatus && !['none', 'succeeded'].includes(data.attachmentStatus)
   const descriptionIncomplete = data?.status === 'succeeded' && data.descriptionStatus && !['none', 'succeeded'].includes(data.descriptionStatus)
   const retrySync = data?.status === 'succeeded' && (['pending', 'failed'].includes(data.attachmentStatus ?? '') || ['pending', 'failed', 'unknown'].includes(data.descriptionStatus ?? ''))
-  const busy = push.isPending || reconcile.isPending || jobBusy
+  const busy = push.isPending || reconcile.isPending || jobBusy || jobs.followUpPending
   const fieldBusy = ['preparing', 'updating'].includes(data?.fieldUpdateStatus ?? '')
   const canConfirm = canWrite && !busy && !fieldBusy && choicesValid
     && (existing ? !!current : targetSelected)
@@ -143,6 +161,14 @@ export function BugZentaoPushPanel({ bugId, projectId, canWrite, attachments = [
       {data?.reason && <Alert type="info" showIcon title={data.reason} />}
       {data?.errorMessage && <Alert type="warning" showIcon title={data.errorMessage} />}
       {data?.fieldUpdateError && <Alert type="warning" showIcon title={data.fieldUpdateError} />}
+      {canWrite && jobs.followUpRetry && (
+        <ZentaoFollowUpRetryAlert
+          errorMessage={jobs.followUpRetry.errorMessage}
+          pending={jobs.followUpPending}
+          disabled={busy || fieldBusy}
+          onRetry={() => void jobs.retryFollowUp()}
+        />
+      )}
       {data?.attachmentStatus === 'unknown' && attachments.length > 0 && (
         <BugZentaoAttachmentRecovery bugId={bugId} attachments={attachments} busy={busy}
           canWrite={canWrite} onSaved={saved} />

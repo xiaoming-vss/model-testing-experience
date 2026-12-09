@@ -1,23 +1,22 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { Modal } from 'antd'
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useProjectAccess } from '@/domain/projects/hooks/useProjectAccess'
 import { useProjectRequirementOptions } from '@/domain/projects/hooks/useProjectRequirementOptions'
 import { useWorkbenchStore } from '@/domain/projects/store/workbench.store'
 import { message } from '@/shared/utils/feedback'
-import { getErrorMessage } from '@/utils/format'
 import { interfaceLibraryApi } from '../api/interfaceLibrary.api'
 import { useSoftwareRepositoryList } from './useSoftwareRepositoryManager'
 import type { ApiInterface } from '../types'
 import { blankInterface, syncPathParams } from '../utils/interfaceForm'
 import {
   EMPTY_JSON_TEXTS,
-  buildPayload,
   enabledCount,
   jsonTextsOf,
   type JsonTexts,
 } from '../utils/interfaceDetailForm'
+import { useInterfaceDetailMutations, type InterfaceEditSession } from './useInterfaceDetailMutations'
 import { useInterfaceGroupActions } from './useInterfaceGroupActions'
 import { useSoftwareRepositoryTreeView } from './useSoftwareRepositoryTreeView'
 
@@ -28,7 +27,6 @@ export function useInterfaceDetailPage() {
   const isCreate = !interfaceId
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
-  const queryClient = useQueryClient()
   const projectId = useWorkbenchStore(state => state.activeProjectId) ?? ''
   const { can } = useProjectAccess(projectId)
   const canWrite = can('write')
@@ -58,7 +56,19 @@ export function useInterfaceDetailPage() {
   // Reset all editable state when the route changes so a stale draft can never be saved to
   // the interface or project now shown in the URL.
   const routeKey = `${projectId}:${interfaceId ?? 'new'}`
-  useEffect(() => {
+  const activeSessionRef = useRef<InterfaceEditSession>({
+    routeKey,
+    sessionId: 0,
+    editVersion: 0,
+    dirty: false,
+  })
+  useLayoutEffect(() => {
+    activeSessionRef.current = {
+      routeKey,
+      sessionId: activeSessionRef.current.sessionId + 1,
+      editVersion: 0,
+      dirty: false,
+    }
     setDraft(null)
     setTagsText('')
     setJsonTexts(EMPTY_JSON_TEXTS)
@@ -66,13 +76,14 @@ export function useInterfaceDetailPage() {
     setDirty(false)
   }, [routeKey])
   useEffect(() => {
-    if (!interfaceQuery.data) return
+    if (isCreate || !interfaceQuery.data || interfaceQuery.data.interfaceId !== interfaceId) return
+    if (activeSessionRef.current.routeKey !== routeKey || activeSessionRef.current.dirty) return
     const data = interfaceQuery.data
     setDraft(data)
     setTagsText(data.tags.join(', '))
     setJsonTexts(jsonTextsOf(data))
     setDirty(false)
-  }, [interfaceQuery.data])
+  }, [interfaceId, interfaceQuery.data, isCreate, routeKey])
 
   useEffect(() => {
     if (!isCreate || draft || repositoriesQuery.isLoading) return
@@ -97,49 +108,32 @@ export function useInterfaceDetailPage() {
       repository => repository.softwareRepositoryId === draft?.softwareRepositoryId,
     )
 
-  const saveMutation = useMutation({
-    mutationFn: async () => {
-      if (!draft) throw new Error('接口尚未加载')
-      if (!isCreate && draft.interfaceId !== interfaceId) {
-        throw new Error('接口正在切换，请稍候再保存')
-      }
-      if (!interfaceInActiveProject) throw new Error('接口不属于当前项目')
-      const payload = buildPayload(draft, tagsText, jsonTexts)
-      if (isCreate) {
-        if (!draft.softwareRepositoryId) throw new Error('请选择所属软件仓库')
-        return interfaceLibraryApi.createApiInterface(draft.softwareRepositoryId, payload)
-      }
-      return interfaceLibraryApi.updateApiInterface(draft.interfaceId, payload)
-    },
-    onSuccess: data => {
-      setDraft(data)
-      setTagsText(data.tags.join(', '))
-      setJsonTexts(jsonTextsOf(data))
-      setDirty(false)
-      message.success(isCreate ? '接口已创建' : '接口已保存')
-      queryClient.invalidateQueries({ queryKey: ['apiInterfaces'] })
-      queryClient.invalidateQueries({ queryKey: ['apiInterface', projectId, data.interfaceId] })
-      queryClient.invalidateQueries({ queryKey: ['softwareRepositories', projectId] })
-      if (isCreate) {
-        navigate(`/asset-library/interfaces/${data.interfaceId}`, { replace: true })
-      }
-    },
-    onError: error => message.error(getErrorMessage(error)),
+  const { isSaving, saveMutation, deleteMutation } = useInterfaceDetailMutations({
+    routeKey,
+    projectId,
+    interfaceId,
+    isCreate,
+    draft,
+    tagsText,
+    jsonTexts,
+    interfaceInActiveProject,
+    activeSessionRef,
+    setDraft,
+    setTagsText,
+    setJsonTexts,
+    setDirty,
+    navigate,
   })
-  const deleteMutation = useMutation({
-    mutationFn: () => interfaceLibraryApi.deleteApiInterface(draft!.interfaceId),
-    onSuccess: () => {
-      message.success('接口已删除')
-      queryClient.invalidateQueries({ queryKey: ['apiInterfaces'] })
-      queryClient.invalidateQueries({ queryKey: ['softwareRepositories', projectId] })
-      navigate('/asset-library?tab=interfaces')
-    },
-    onError: error => message.error(getErrorMessage(error)),
-  })
+
+  function markDirty() {
+    activeSessionRef.current.editVersion += 1
+    activeSessionRef.current.dirty = true
+    setDirty(true)
+  }
 
   function patch(patchValue: Partial<ApiInterface>) {
     setDraft(previous => (previous ? { ...previous, ...patchValue } : previous))
-    setDirty(true)
+    markDirty()
   }
 
   function changePath(path: string) {
@@ -149,7 +143,7 @@ export function useInterfaceDetailPage() {
         ? { ...previous, path, pathParams: syncPathParams(path, previous.pathParams) }
         : previous,
     )
-    setDirty(true)
+    markDirty()
   }
 
   function changeRepository(softwareRepositoryId: string) {
@@ -165,17 +159,17 @@ export function useInterfaceDetailPage() {
           }
         : previous,
     )
-    setDirty(true)
+    markDirty()
   }
 
   const updateTagsText: typeof setTagsText = value => {
     setTagsText(value)
-    setDirty(true)
+    markDirty()
   }
 
   const updateJsonTexts: typeof setJsonTexts = value => {
     setJsonTexts(value)
-    setDirty(true)
+    markDirty()
   }
 
   function confirmDelete() {
@@ -226,6 +220,7 @@ export function useInterfaceDetailPage() {
     interfaceQuery,
     selectedRepository,
     interfaceInActiveProject,
+    isSaving,
     saveMutation,
     deleteMutation,
     patch,

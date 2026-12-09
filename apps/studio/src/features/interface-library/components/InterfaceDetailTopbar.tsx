@@ -24,6 +24,7 @@ export function InterfaceDetailTopbar({ page }: { page: InterfaceDetailPageModel
     repositories,
     selectedRepository,
     interfaceInActiveProject,
+    isSaving,
     saveMutation,
     setImportOpen,
     confirmDelete,
@@ -129,7 +130,7 @@ export function InterfaceDetailTopbar({ page }: { page: InterfaceDetailPageModel
             aria-label={isCreate ? '创建接口' : '保存接口'}
             className="if-save-button"
             icon={<SaveOutlined />}
-            loading={saveMutation.isPending}
+            loading={isSaving}
             disabled={saveDisabled}
             onClick={() => saveMutation.mutate()}
           >

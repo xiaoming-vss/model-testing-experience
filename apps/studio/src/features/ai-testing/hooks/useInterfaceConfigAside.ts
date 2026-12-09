@@ -159,13 +159,29 @@ export function useMatchSummaryActions({ graph, canAdd, shownId, save }: {
   const [located, setLocated] = useState<{ candidateId?: string; interfaceId: string }>()
   const [addedNotice, setAddedNotice] = useState<{ candidateId: string; kind: string; interfaceName: string; actionName: string; uncertain: boolean }>()
   const locatedInterface = located?.candidateId === shownId ? located : undefined
-  function locateInterface(interfaceId: string, scenarioId?: string, actionId?: string, target: 'action' | 'interface' = 'interface') {
+  function locateInterface(
+    interfaceId: string,
+    scenarioId?: string,
+    actionId?: string,
+    target: 'action' | 'interface' = 'interface',
+    coverageInterfaceIds?: string[],
+  ) {
     // Resolve against the graph the canvas renders, which can still be an unsaved draft.
-    const referencesInterface = (item: DependencyGraph['scenarios'][number]) => item.steps.some(step => step.interfaceId === interfaceId)
+    const candidateInterfaceIds = target === 'action' && coverageInterfaceIds?.length
+      ? coverageInterfaceIds
+      : [interfaceId]
+    const findStep = (item: DependencyGraph['scenarios'][number]) => {
+      for (const id of candidateInterfaceIds) {
+        const match = item.steps.find(step => step.interfaceId === id)
+        if (match) return match
+      }
+      return undefined
+    }
     const expectedScene = graph.scenarios.find(item => item.scenarioId === scenarioId)
     const exact = expectedScene?.steps.find(item => item.stepId === actionId && (target === 'action' || item.interfaceId === interfaceId))
-    const scene = expectedScene && (exact || referencesInterface(expectedScene)) ? expectedScene : graph.scenarios.find(referencesInterface)
-    const step = exact ?? scene?.steps.find(item => item.interfaceId === interfaceId)
+    const expectedStep = exact ?? (expectedScene ? findStep(expectedScene) : undefined)
+    const scene = expectedScene && expectedStep ? expectedScene : graph.scenarios.find(item => Boolean(findStep(item)))
+    const step = expectedStep ?? (scene ? findStep(scene) : undefined)
     if (scene && step) {
       setLocated(undefined)
       setFocus({ scenarioId: scene.scenarioId, selection: { type: 'step', id: step.stepId }, nonce: randomId() })

@@ -246,7 +246,6 @@ export function useApiCollectionDetailPage() {
     isSelectedCaseReady,
     updatedAtText: data.collectionQuery.data ? formatTime(pickUpdatedAt(data.collectionQuery.data)) : '-',
     onBack: () => goBackOrFallback(navigate, '/testing?tab=api'),
-    selectedCaseCount: cases.length,
   } as const
 }
 

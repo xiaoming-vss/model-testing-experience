@@ -30,7 +30,6 @@ export function UiSuiteCaseFlowPanel({ page }: { page: UiTestSuiteCasePageModel 
     selectedCaseId,
     selectedStepIndex,
     setSelectedStepIndex,
-    setExpandedStepIndexes,
     addStep,
     applyStepFlowOrder,
   } = page
@@ -86,7 +85,7 @@ export function UiSuiteCaseFlowPanel({ page }: { page: UiTestSuiteCasePageModel 
             items={stepFlowItems} runningIds={runningStepIds} storageKey={`ui-flow:${suiteId}:steps:${selectedCaseId}`} editable={can('write')} remapPositionsOnApply
             selectedId={String(selectedStepIndex)} onApply={applyStepFlowOrder}
             onAdd={can('write') ? addStep : undefined} addLabel="添加步骤"
-            onSelect={(id) => { const index = Number(id); setSelectedStepIndex(index); setExpandedStepIndexes([index]) }}
+            onSelect={(id) => setSelectedStepIndex(Number(id))}
           /> : null}
 
           <UiStepConfigPanel page={page} />

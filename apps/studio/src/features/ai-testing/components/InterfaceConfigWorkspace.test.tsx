@@ -1549,6 +1549,72 @@ it.each([true, false])('locates the chosen interface chip when the action step u
   close()
 })
 
+it('locates the owning scenario when the same interface is reused across two scenarios while preserving interface-level evidence locate', async () => {
+  slot.capabilities!.dependencyGraphEnabled = true
+  candidate = makeCandidate([row, manual])
+  candidate.interfaceConfig.graph = {
+    schemaVersion: 'api_dependency_graph/1.0',
+    scenarios: [
+      {
+        scenarioId: 'scene-first', title: '场景一', targetStepId: 'step-first', inputs: [], dependencies: [],
+        steps: [{ stepId: 'step-first', interfaceId: 'a', source: 'automatic', evidenceRefs: [] }],
+      },
+      {
+        scenarioId: 'scene-second', title: '场景二', targetStepId: 'step-second', inputs: [], dependencies: [],
+        steps: [
+          { stepId: 'step-second', interfaceId: 'a', source: 'automatic', evidenceRefs: [] },
+          { stepId: 'step-second-b', interfaceId: 'b', source: 'automatic', evidenceRefs: [] },
+        ],
+      },
+    ],
+  }
+  const [action] = matchReport().actions
+  const [coverage] = action.coverage
+  candidate.interfaceConfig.matchReport = {
+    actions: [
+      { ...action, actionId: 'act-1', order: 1, scenarioId: 'scene-first', scenarioTitle: '场景一', verb: '提交', object: '首单', coverage: [coverage] },
+      { ...action, actionId: 'act-2', order: 2, scenarioId: 'scene-second', scenarioTitle: '场景二', verb: '复核', object: '次单', coverage: [coverage] },
+      {
+        ...action, actionId: 'act-3', order: 3, scenarioId: 'scene-second', scenarioTitle: '场景二', verb: '核对', object: '明细',
+        coverage: [{ ...coverage, interfaceId: 'missing-in-scene-2' }, { ...coverage, interfaceId: 'b' }],
+      },
+    ],
+  }
+  const { close } = mount()
+  fireEvent.click(await screen.findByRole('button', { name: /候选 version-/ }))
+  expect(await screen.findByRole('heading', { name: '场景一' })).toBeVisible()
+
+  // Action-level locate switches from scene-first to scene-second even when stepId differs from actionId.
+  fireEvent.click(screen.getByRole('button', { name: /查看匹配明细/ }))
+  click('定位复核次单')
+  await waitFor(() => expect(screen.getByRole('heading', { name: '场景二' })).toBeVisible())
+  await waitFor(() => expect(document.querySelector('[data-located="step-second"]')).toBeVisible())
+
+  // Interface-level locate in the evidence tab preserves original semantics (first referencing scenario).
+  fireEvent.click(screen.getByRole('button', { name: /查看匹配明细/ }))
+  const drawer = await screen.findByRole('dialog', { name: '匹配明细' })
+  fireEvent.click(within(drawer).getByRole('button', { name: /^接口依据/ }))
+  fireEvent.click(within(drawer).getAllByRole('button', { name: '定位' })[0])
+  await waitFor(() => expect(screen.getByRole('heading', { name: '场景一' })).toBeVisible())
+  await waitFor(() => expect(document.querySelector('[data-located="step-first"]')).toBeVisible())
+
+  // Covered-action chip for the same interface in scene-second still targets scene-second.
+  fireEvent.click(screen.getByRole('button', { name: /查看匹配明细/ }))
+  const reopenedDrawer = await screen.findByRole('dialog', { name: '匹配明细' })
+  fireEvent.click(within(reopenedDrawer).getByRole('button', { name: /^已覆盖动作/ }))
+  const chips = within(reopenedDrawer).getAllByRole('button', { name: '定位接口 退货申请' })
+  fireEvent.click(chips[1])
+  await waitFor(() => expect(screen.getByRole('heading', { name: '场景二' })).toBeVisible())
+  await waitFor(() => expect(document.querySelector('[data-located="step-second"]')).toBeVisible())
+
+  // Multi-interface covered action prefers a covering step in its own scenario before falling back elsewhere.
+  fireEvent.click(screen.getByRole('button', { name: /查看匹配明细/ }))
+  click('定位核对明细')
+  await waitFor(() => expect(screen.getByRole('heading', { name: '场景二' })).toBeVisible())
+  await waitFor(() => expect(document.querySelector('[data-located="step-second-b"]')).toBeVisible())
+  close()
+})
+
 it('describes zero coverage without claiming all actions matched', async () => {
   candidate = makeCandidate()
   candidate.interfaceConfig.matchReport = { actions: matchReport().actions.slice(1) }

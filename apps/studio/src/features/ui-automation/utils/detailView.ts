@@ -1,7 +1,5 @@
 import { Typography } from 'antd'
 
-export { isYamlFileName } from '@/shared/utils/caseImport'
-
 export const { Text } = Typography
 
 export type UiTemplateFieldKey = 'locatorValue' | 'operationValue'

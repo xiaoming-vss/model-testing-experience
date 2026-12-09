@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '@/services/api'
 import { message } from '@/shared/utils/feedback'
@@ -86,10 +86,16 @@ const zentaoPush: BugZentaoPush = {
   warnings: [],
 }
 
-function renderPage(client: QueryClient) {
+function LocationProbe() {
+  const location = useLocation()
+  return <span data-testid="location-probe">{`${location.pathname}${location.search}`}</span>
+}
+
+function renderPage(client: QueryClient, initialEntry = '/bugs/bug-1') {
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={['/bugs/bug-1']}>
+      <MemoryRouter initialEntries={[initialEntry]}>
+        <LocationProbe />
         <Routes>
           <Route path="/bugs/:bugId" element={<BugDetailPage />} />
           <Route path="/testing" element={<div>Bug 列表占位</div>} />
@@ -163,5 +169,51 @@ it('提交评论并清空输入框', async () => {
   await waitFor(() => expect(commentBug).toHaveBeenCalledWith('bug-1', '补充了浏览器版本'))
   await waitFor(() => expect(message.success).toHaveBeenCalledWith('评论已发送'))
   expect(input).toHaveValue('')
+  client.clear()
+})
+
+it('通过 ?edit=1 直接进入页内编辑视图，支持移除已有附件并在退出时清理查询参数', async () => {
+  mockDetailQueries()
+  vi.spyOn(api, 'getBug').mockResolvedValue({
+    ...bug,
+    attachments: [{ fileId: 'file-1', filename: 'crash.log', size: 128, contentType: 'text/plain' }],
+  })
+  vi.spyOn(api, 'getProjects').mockResolvedValue(listResponse([]))
+  const updateBug = vi.spyOn(api, 'updateBug').mockResolvedValue({ ...bug, attachments: [] })
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  seedOwnerProject(client)
+  renderPage(client, '/bugs/bug-1?edit=1')
+
+  expect(await screen.findByRole('textbox', { name: '标题' })).toHaveValue('登录页崩溃')
+  expect(screen.getByText('crash.log')).toBeInTheDocument()
+  await userEvent.click(await screen.findByTitle('Remove file'))
+  await waitFor(() => expect(screen.queryByText('crash.log')).not.toBeInTheDocument(), { timeout: 4000 })
+  await userEvent.click(screen.getByRole('button', { name: '保存修改' }))
+
+  await waitFor(() =>
+    expect(updateBug).toHaveBeenCalledWith('bug-1', expect.objectContaining({
+      removedAttachmentFileIds: ['file-1'],
+    })),
+  )
+  await waitFor(() => expect(screen.getByTestId('location-probe').textContent).toBe('/bugs/bug-1'))
+  expect(await screen.findByRole('heading', { name: '登录页崩溃', level: 1 })).toBeInTheDocument()
+  client.clear()
+})
+
+it('无写权限成员访问 ?edit=1 时保持只读详情视图', async () => {
+  mockDetailQueries()
+  const viewerProject = {
+    projectId: 'project-1',
+    name: '测试项目',
+    role: 'viewer' as const,
+    permissions: ['read' as const],
+  }
+  vi.spyOn(api, 'getProject').mockResolvedValue(viewerProject)
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  client.setQueryData(['projectAccess', 'project-1'], viewerProject)
+  renderPage(client, '/bugs/bug-1?edit=1')
+
+  expect(await screen.findByRole('heading', { name: '登录页崩溃', level: 1 })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '保存修改' })).not.toBeInTheDocument()
   client.clear()
 })

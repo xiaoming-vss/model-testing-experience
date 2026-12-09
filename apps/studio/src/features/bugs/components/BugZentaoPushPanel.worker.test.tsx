@@ -157,3 +157,71 @@ it.each(['succeeded', 'unknown'] as const)('continues the confirmed content sync
     expect(sync).not.toHaveBeenCalled()
   }
 })
+
+it('offers an explicit follow-up retry with the original requestId after continuation sync fails once', async () => {
+  const existing: BugZentaoPush = { ...ready, status: 'succeeded', remoteBugId: 50, attachmentStatus: 'failed' }
+  const fieldJob: BugZentaoJob = { ...queued, jobId: 'fields', taskType: 'zentao_bug_fields_update' }
+  const succeededFieldJob: BugZentaoJob = { ...fieldJob, jobStatus: 'succeeded' }
+  vi.spyOn(bugsApi, 'getBugZentaoPush').mockResolvedValue(existing)
+  vi.spyOn(bugsApi, 'submitBugZentaoFields').mockImplementation(async () => {
+    vi.mocked(bugsApi.getBugZentaoPush).mockResolvedValue({ ...existing, ready: false, activeJob: fieldJob, latestJob: fieldJob })
+    return fieldJob
+  })
+  const sync = vi.spyOn(bugsApi, 'submitBugZentaoSync')
+    .mockRejectedValueOnce(new Error('续同步网络中断'))
+    .mockImplementationOnce(async () => {
+      vi.mocked(bugsApi.getBugZentaoPush).mockResolvedValue({ ...existing, ready: false, activeJob: queued, latestJob: queued })
+      return queued
+    })
+  const client = mount()
+  await userEvent.click(await screen.findByRole('button', { name: '重试推送到禅道' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: '确认推送' })).toBeEnabled())
+  await userEvent.click(screen.getByRole('combobox', { name: '禅道指派人' }).closest('.ant-select')!)
+  await userEvent.click(await screen.findByText('开发甲 (dev)'))
+  await userEvent.click(screen.getByRole('button', { name: '确认推送' }))
+  await waitFor(() => expect(bugsApi.submitBugZentaoFields).toHaveBeenCalledOnce())
+
+  vi.mocked(bugsApi.getBugZentaoPush).mockResolvedValue({ ...existing, activeJob: null, latestJob: succeededFieldJob })
+  await client.invalidateQueries({ queryKey: ['bugZentaoPush', 'b1'] })
+
+  expect(await screen.findByText('附件和正文图片续同步提交失败')).toBeInTheDocument()
+  expect(screen.getByText('续同步网络中断')).toBeInTheDocument()
+  expect(sync).toHaveBeenCalledOnce()
+  expect(message.success).toHaveBeenCalledTimes(1)
+  expect(message.error).toHaveBeenCalledWith('续同步网络中断')
+
+  // Refetching the same succeeded field job neither repeats the toast nor loops automatically.
+  await client.invalidateQueries({ queryKey: ['bugZentaoPush', 'b1'] })
+  await waitFor(() => expect(bugsApi.getBugZentaoPush).toHaveBeenCalled())
+  expect(sync).toHaveBeenCalledOnce()
+  expect(message.success).toHaveBeenCalledTimes(1)
+
+  // Explicit retry reuses the exact original requestId and resumes the sync job.
+  await userEvent.click(screen.getByRole('button', { name: '重试继续同步' }))
+  await waitFor(() => expect(sync).toHaveBeenCalledTimes(2))
+  expect(sync.mock.calls[1]).toEqual(sync.mock.calls[0])
+  expect(await screen.findByText('禅道同步：已提交，等待执行')).toBeInTheDocument()
+  expect(screen.queryByText('附件和正文图片续同步提交失败')).not.toBeInTheDocument()
+})
+
+it('clears the failed follow-up retry prompt when polling discovers the sync job was already accepted', async () => {
+  saveFollowUp('current-owner', 'b1', { actor: 'current-owner', jobId: 'fields', requestId: 'same-request', started: false })
+  const succeededFieldJob: BugZentaoJob = { ...queued, jobId: 'fields', taskType: 'zentao_bug_fields_update', jobStatus: 'succeeded' }
+  vi.spyOn(bugsApi, 'getBugZentaoPush').mockResolvedValue({
+    ...ready, status: 'succeeded', remoteBugId: 50, attachmentStatus: 'failed', latestJob: succeededFieldJob,
+  })
+  const sync = vi.spyOn(bugsApi, 'submitBugZentaoSync').mockRejectedValueOnce(new Error('响应超时'))
+  const client = mount()
+
+  expect(await screen.findByText('附件和正文图片续同步提交失败')).toBeInTheDocument()
+  expect(sync).toHaveBeenCalledExactlyOnceWith('b1', { requestId: 'same-request' })
+
+  vi.mocked(bugsApi.getBugZentaoPush).mockResolvedValue({
+    ...ready, status: 'succeeded', remoteBugId: 50, ready: false, activeJob: queued, latestJob: queued,
+  })
+  await client.invalidateQueries({ queryKey: ['bugZentaoPush', 'b1'] })
+
+  expect(await screen.findByText('禅道同步：已提交，等待执行')).toBeInTheDocument()
+  expect(screen.queryByText('附件和正文图片续同步提交失败')).not.toBeInTheDocument()
+  expect(sessionStorage.length).toBe(0)
+})

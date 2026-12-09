@@ -24,7 +24,7 @@ export function InterfaceDetailWorkspace({ page }: { page: InterfaceDetailPageMo
         repositories={repositories}
         loading={repositoriesQuery.isLoading}
         selectedSoftwareRepositoryId={draft.softwareRepositoryId}
-        selectedInterfaceId={draft.interfaceId}
+        selectedInterfaceId={page.isCreate ? '' : (page.interfaceId ?? draft.interfaceId)}
         mode="detail"
         canManageInterfaces={canWrite}
         onSelectRepository={() => undefined}

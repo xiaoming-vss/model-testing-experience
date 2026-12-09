@@ -1,7 +1,7 @@
 import { downloadStoredFile } from '@/shared/api/files'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useEffect, useMemo, useState } from 'react'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, listItems } from '@/services/api'
 import { saveBlob } from '@/shared/utils/download'
 import { message } from '@/shared/utils/feedback'
@@ -15,12 +15,27 @@ import { useBugScope } from './useBugScope'
 export function useBugDetail() {
   const { bugId = '' } = useParams()
   const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
   const queryClient = useQueryClient()
+  const editQueryRequested = searchParams.get('edit') === '1'
 
   const [transitionAction, setTransitionAction] = useState<BugAction | null>(null)
   const [transferOpen, setTransferOpen] = useState(false)
-  const [editOpen, setEditOpen] = useState(false)
+  const [editOpen, setEditOpen] = useState(editQueryRequested)
   const [comment, setComment] = useState('')
+
+  useEffect(() => {
+    setEditOpen(editQueryRequested)
+  }, [bugId, editQueryRequested])
+
+  function closeEdit() {
+    setEditOpen(false)
+    if (searchParams.has('edit')) {
+      const next = new URLSearchParams(searchParams)
+      next.delete('edit')
+      setSearchParams(next, { replace: true })
+    }
+  }
 
   const bugQuery = useQuery({
     queryKey: ['bug', bugId],
@@ -101,5 +116,5 @@ export function useBugDetail() {
 
   return { navigate, bugQuery, bug, activitiesQuery, statusChanges, dynamics, resolveUserName,
     sprintNames, project, canRead, canWrite, canHandle, comment, setComment, commentMutation, downloadAttachment,
-    transitionAction, setTransitionAction, transferOpen, setTransferOpen, editOpen, setEditOpen }
+    transitionAction, setTransitionAction, transferOpen, setTransferOpen, editOpen, setEditOpen, closeEdit }
 }

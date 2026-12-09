@@ -149,9 +149,3 @@
 .scope :global(.ui-test-case-step-card.is-detail .ui-test-case-step-detail-grid .ant-select-single .ant-select-selection-placeholder) {
   line-height: 28px;
 }
-
-.scope :global(.ui-test-case-step-card.is-detail .ui-test-case-step-field-note) {
-  margin: 0;
-  font-size: 12px;
-  line-height: 16px;
-}

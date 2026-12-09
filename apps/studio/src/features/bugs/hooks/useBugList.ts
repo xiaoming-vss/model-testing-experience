@@ -42,7 +42,6 @@ export function useBugList() {
   const [createOpen, setCreateOpen] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
   const [transition, setTransition] = useState<{ bug: Bug; action: BugAction } | null>(null)
-  const [editBug, setEditBug] = useState<Bug | null>(null)
 
   const sprintNameMap = useMemo(() => {
     const map = new Map<string, string>()
@@ -106,8 +105,8 @@ export function useBugList() {
 
   const columns = bugColumns({ memberNameMap, membersLoaded: Boolean(membersQuery.data), sprintNameMap, optionalColumns,
     onTransition: (bug, action) => setTransition({ bug, action }),
-    onEdit: (bug) => setEditBug(bug),
+    onEdit: (bug) => navigate(`/bugs/${bug.bugId}?edit=1`),
     sort })
 
-  return { optionalColumns, setOptionalColumns, navigate, activeProjectId, activeSprintId, sprints, sprintsQuery, sprintFilter: visibleSprintFilter, status, setStatus, confirmed, setConfirmed, resolution, setResolution, severity, setSeverity, assigneeUserId, setAssigneeUserId, keyword, setKeyword, page, setPage, pageSize, setPageSize, sort, setSort, createOpen, setCreateOpen, importOpen, setImportOpen, transition, setTransition, editBug, setEditBug, membersQuery, bugsQuery, bugs, total, resetFilters, columns }
+  return { optionalColumns, setOptionalColumns, navigate, activeProjectId, activeSprintId, sprints, sprintsQuery, sprintFilter: visibleSprintFilter, status, setStatus, confirmed, setConfirmed, resolution, setResolution, severity, setSeverity, assigneeUserId, setAssigneeUserId, keyword, setKeyword, page, setPage, pageSize, setPageSize, sort, setSort, createOpen, setCreateOpen, importOpen, setImportOpen, transition, setTransition, membersQuery, bugsQuery, bugs, total, resetFilters, columns }
 }

@@ -76,7 +76,7 @@
       "maxLinesPerFunction": 210
     },
     "src/features/api-automation/hooks/useApiCollectionDetailPage.ts": {
-      "maxLinesPerFunction": 194
+      "maxLinesPerFunction": 193
     },
     "src/features/api-automation/hooks/useApiExecution.ts": {
       "maxLinesPerFunction": 327,
@@ -121,7 +121,7 @@
       "maxLinesPerFunction": 302
     },
     "src/features/interface-library/hooks/useInterfaceDetailPage.ts": {
-      "maxLinesPerFunction": 198
+      "maxLinesPerFunction": 193
     },
     "src/features/interface-library/hooks/useInterfaceGroupActions.ts": {
       "maxLinesPerFunction": 252
@@ -186,8 +186,8 @@
       "maxLines": 571
     },
     "src/features/ui-automation/components/UiStepEditor.tsx": {
-      "maxLinesPerFunction": 549,
-      "maxLines": 594
+      "maxLinesPerFunction": 439,
+      "maxLines": 474
     },
     "src/features/ui-automation/components/UiSuiteDetailToolbar.tsx": {
       "maxLinesPerFunction": 222
@@ -199,8 +199,8 @@
       "maxLinesPerFunction": 286
     },
     "src/features/ui-automation/hooks/useUiTestSuiteCasePage.tsx": {
-      "maxLinesPerFunction": 1187,
-      "maxLines": 1244
+      "maxLinesPerFunction": 1092,
+      "maxLines": 1148
     },
     "src/shared/components/RichTextEditor/RichTextEditor.tsx": {
       "maxLinesPerFunction": 247
