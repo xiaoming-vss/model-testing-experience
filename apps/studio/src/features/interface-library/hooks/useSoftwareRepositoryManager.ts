@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Modal } from 'antd'
 import { useMemo, useState } from 'react'
-import { ApiError, listItems } from '@/services/api'
+import { listItems } from '@/services/api'
 import { message } from '@/shared/utils/feedback'
 import { getErrorMessage } from '@/utils/format'
 import { interfaceLibraryApi } from '../api/interfaceLibrary.api'
@@ -36,7 +36,7 @@ export function useSoftwareRepositoryManager(projectId: string) {
       message.success('软件仓库已删除')
       queryClient.invalidateQueries({ queryKey: ['softwareRepositories', projectId] })
     },
-    onError: error => message.error(errorMessage(error)),
+    onError: error => message.error(getErrorMessage(error)),
   })
 
   function openCreate() {
@@ -80,7 +80,3 @@ export function useSoftwareRepositoryManager(projectId: string) {
   }
 }
 
-function errorMessage(error: unknown) {
-  if (error instanceof ApiError) return error.message
-  return getErrorMessage(error)
-}

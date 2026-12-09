@@ -5,8 +5,8 @@ import { InterfaceDetailWorkspace } from '../components/InterfaceDetailWorkspace
 import { InterfaceGroupModals } from '../components/InterfaceGroupModals'
 import { InterfaceOpenApiImportModal } from '../components/InterfaceOpenApiImportModal'
 import { InterfaceWorkspaceShell } from '../components/InterfaceWorkspaceShell'
+import { getErrorMessage } from '@/utils/format'
 import { useInterfaceDetailPage } from '../hooks/useInterfaceDetailPage'
-import { errorMessage } from '../utils/interfaceDetailForm'
 
 export function InterfaceDetailPage() {
   const page = useInterfaceDetailPage()
@@ -29,7 +29,7 @@ export function InterfaceDetailPage() {
           type="error"
           showIcon
           title="接口加载失败"
-          description={errorMessage(interfaceQuery.error)}
+          description={getErrorMessage(interfaceQuery.error)}
           action={<Button onClick={() => navigate('/asset-library?tab=interfaces')}>返回接口库</Button>}
         />
       </InterfaceWorkspaceShell>

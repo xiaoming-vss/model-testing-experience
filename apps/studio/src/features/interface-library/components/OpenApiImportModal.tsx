@@ -2,7 +2,6 @@ import { FileTextOutlined, InfoCircleOutlined, InboxOutlined, SearchOutlined, Wa
 import { Alert, Button, Checkbox, Empty, Input, Modal, Segmented, Select, Space, Steps, Tag, Upload } from 'antd'
 import type { UploadFile } from 'antd'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ApiError } from '@/services/api'
 import { TextCodeEditor } from '@/shared/components/TextCodeEditor/TextCodeEditor'
 import { MethodBadge } from '@/shared/components/MethodBadge'
 import { message } from '@/shared/utils/feedback'
@@ -225,7 +224,7 @@ export function OpenApiImportModal({
       setActiveGroup('')
       setStep(1)
     } catch (err) {
-      setError(errorMessage(err))
+      setError(getErrorMessage(err))
     } finally {
       setPreviewing(false)
     }
@@ -263,7 +262,7 @@ export function OpenApiImportModal({
       setResult(data)
       setStep(2)
     } catch (err) {
-      setError(errorMessage(err))
+      setError(getErrorMessage(err))
     } finally {
       setSubmitting(false)
     }
@@ -765,7 +764,3 @@ function isNewGroup(group: string, libraryGroups: Set<string>) {
   return group !== UNTAGGED_GROUP && !libraryGroups.has(group)
 }
 
-function errorMessage(error: unknown) {
-  if (error instanceof ApiError) return error.message
-  return getErrorMessage(error)
-}
