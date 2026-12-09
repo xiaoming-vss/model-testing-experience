@@ -72,7 +72,6 @@ def _task(*, task_type: str = "repository_profile") -> Task:
             )
         ],
         payload=TaskPayload(
-            openapi_content="",
             llm_credentials=LlmCredentials(
                 model="m",
                 base_url="https://llm.example.com/v1",

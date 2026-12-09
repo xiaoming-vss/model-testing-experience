@@ -14,7 +14,7 @@ class SkillTests(unittest.TestCase):
         return Task(
             task_id="task",
             project_id="project",
-            payload=TaskPayload(openapi_content="", document_type="word"),
+            payload=TaskPayload(document_type="word"),
             **kwargs,
         )
 

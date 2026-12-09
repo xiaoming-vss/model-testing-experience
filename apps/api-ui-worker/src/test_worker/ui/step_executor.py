@@ -25,7 +25,12 @@ from .locator import resolve_locator
 from .templates import RenderContext, referenced_names, render_field
 from .variables import StepVariableResolver
 from ..contracts.types import UiStepDefinition, UiStepRunResult
-from ..control_plane.client import ControlPlaneClient, ExecutionLeaseLost
+from ..control_plane.client import (
+    ControlPlaneClient,
+    ControlPlaneRequestError,
+    ExecutionLeaseLost,
+    raise_if_lease_lost,
+)
 
 
 class StepExecutionFailure(Exception):
@@ -326,12 +331,20 @@ class StepExecutor:
                 ):
                     raise ValueError("上传步骤的测试文件元数据不合法")
                 async with asyncio.timeout(timeout_ms / 1000):
-                    content = await asyncio.to_thread(
-                        context.file_client.download_ui_file,
-                        context.task_id,
-                        file_id,
-                        size,
-                    )
+                    try:
+                        content = await asyncio.to_thread(
+                            context.file_client.download_ui_file,
+                            context.task_id,
+                            file_id,
+                            size,
+                        )
+                    except ControlPlaneRequestError as error:
+                        # 404 表示文件不可用（已解绑、元数据不匹配），属于步骤失败；
+                        # 401/403/409/410 才说明本任务已不持有执行权。
+                        if error.status_code == 404:
+                            raise ValueError("上传步骤的测试文件不可用") from error
+                        raise_if_lease_lost(error)
+                        raise
                     if len(content) != size or hashlib.sha256(
                         content
                     ).hexdigest() != metadata.get("sha256"):
@@ -408,6 +421,8 @@ class StepExecutor:
                 )
             else:
                 raise ValueError(f"暂不支持的关键字: {keyword}")
+        except ExecutionLeaseLost:
+            raise
         except Exception as e:
             raise StepExecutionFailure(str(e), used_variables=used_variables) from e
 

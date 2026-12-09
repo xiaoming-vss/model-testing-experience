@@ -47,7 +47,7 @@ class WorkerTaskDispatcherCodeRiskTests(unittest.TestCase):
             attempt_id="run-1",
             task_type=task_type,
             project_id="project-1",
-            payload=TaskPayload(openapi_content="{}"),
+            payload=TaskPayload(),
         )
 
     def test_dispatches_code_risk_analysis_to_configured_executor(self) -> None:

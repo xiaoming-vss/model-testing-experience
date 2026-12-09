@@ -66,7 +66,7 @@ class RepositoryProfilePromptTests(unittest.TestCase):
                 documentType="richtext",
                 documentContent="需求理解正文",
             ),
-            payload=TaskPayload(openapi_content=""),
+            payload=TaskPayload(),
         )
 
     def test_context_contains_understanding_and_repository_manifest(self) -> None:

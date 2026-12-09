@@ -1,17 +1,14 @@
-"""API case generation agent chain."""
+"""API case generation agent stages."""
 
 from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from testing_agent_ai_worker.agent import create_agent
 from testing_agent_ai_worker.agent.prompt import (
-    API_EXTRACTOR_LEGACY_JSON_ONLY_INSTRUCTION,
-    API_GENERATOR_LEGACY_YAML_ONLY_INSTRUCTION,
     append_stage_instruction,
     build_skill_message,
 )
@@ -23,7 +20,6 @@ from testing_agent_ai_worker.skill_names import (
 )
 from testing_agent_ai_worker.tasks.api_case_generate.contracts import (
     parse_extraction,
-    validate_cases,
     validate_extraction,
     validate_extraction_object,
 )
@@ -46,12 +42,6 @@ from testing_agent_ai_worker.tasks.api_case_generate.match_context import (
     validate_matched_extraction,
 )
 from testing_agent_ai_worker.tasks.output_repair import generate_validated
-
-
-@dataclass(slots=True)
-class ChainRunResult:
-    extractor_output: str
-    generator_output: str
 
 
 def _stage_payload(input_text: str) -> dict[str, Any]:
@@ -81,63 +71,6 @@ def _design_payload(
 def _requirement_payload(payload: dict[str, Any]) -> dict[str, Any]:
     requirement = payload.get("requirement")
     return requirement if isinstance(requirement, dict) else {}
-
-
-async def run_chain(
-    *,
-    source_text: str,
-    session_key: str,
-    extractor_skill_name: str,
-    generator_skill_name: str,
-    config_path: str | None = None,
-    workspace: str | None = None,
-    extra_instruction: str = "",
-    on_extractor_result: Callable[[str], None] | None = None,
-    on_validation_progress: Callable[[dict[str, Any], str], None] | None = None,
-    from_config: Callable[..., Any] | None = None,
-) -> ChainRunResult:
-    """执行 API 用例生成的两段 skill 链。"""
-
-    factory = from_config or create_agent
-
-    async with factory(config_path=config_path, workspace=workspace) as bot:
-        directory = Path(workspace) / "diagnostics" / "api-output" if workspace else None
-        extractor_output = await generate_validated(
-            stage="interface_extract",
-            inputs=build_skill_message(
-                skill_name=extractor_skill_name,
-                body_text=source_text,
-                extra_instruction=append_stage_instruction(
-                    extra_instruction, API_EXTRACTOR_LEGACY_JSON_ONLY_INSTRUCTION
-                ),
-            ),
-            generate=lambda prompt: bot.run(prompt, session_key=session_key),
-            validate=validate_extraction,
-            diagnostic_dir=directory,
-            report=(lambda event: on_validation_progress(event, ""))
-            if on_validation_progress
-            else None,
-        )
-        if on_extractor_result is not None:
-            on_extractor_result(extractor_output)
-        generator_output = await generate_validated(
-            stage="api_case_generating",
-            inputs=build_skill_message(
-                skill_name=generator_skill_name,
-                body_text=extractor_output,
-                extra_instruction=append_stage_instruction(
-                    extra_instruction, API_GENERATOR_LEGACY_YAML_ONLY_INSTRUCTION
-                ),
-            ),
-            generate=lambda prompt: bot.run(prompt, session_key=session_key),
-            validate=validate_cases,
-            diagnostic_dir=directory,
-            report=(lambda event: on_validation_progress(event, extractor_output))
-            if on_validation_progress
-            else None,
-        )
-
-    return ChainRunResult(extractor_output=extractor_output, generator_output=generator_output)
 
 
 async def run_api_stage(
@@ -235,12 +168,8 @@ async def run_api_stage(
     if stage == "interface_extract":
         skill = API_EXTRACT_SKILL
         validate = validate_extraction
-        # Legacy/manual extraction can receive non-JSON OpenAPI input.
-        try:
-            payload = json.loads(input_text)
-        except ValueError:
-            payload = None
-        if isinstance(payload, dict) and payload.get(CONTEXT_FIELD) is not None:
+        payload = _stage_payload(input_text)
+        if payload.get(CONTEXT_FIELD) is not None:
 
             def validate(raw: str) -> None:
                 validate_matched_extraction(parse_extraction(raw), payload["interfaces"])

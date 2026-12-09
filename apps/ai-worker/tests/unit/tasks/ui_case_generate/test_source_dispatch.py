@@ -72,7 +72,7 @@ def _task(*, metadata: dict | None = None, three_stage: bool = False) -> Task:
         sprint_id="sprint-1",
         requirement_id="requirement-1",
         bindings=[_binding()],
-        payload=TaskPayload(openapi_content="", metadata=payload_metadata),
+        payload=TaskPayload(metadata=payload_metadata),
     )
     return task
 

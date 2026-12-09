@@ -20,7 +20,6 @@ class PiConfigTests(unittest.TestCase):
                 generate_task_id="c",
                 task_type="api_case_generate",
                 payload=TaskPayload(
-                    openapi_content="",
                     llm_credentials=LlmCredentials(
                         model="m", api_key="secret", base_url="https://example.test/v1"
                     ),
@@ -46,7 +45,7 @@ class PiConfigTests(unittest.TestCase):
                 attempt_id="b",
                 generate_task_id="c",
                 task_type="api_case_generate",
-                payload=TaskPayload(openapi_content=""),
+                payload=TaskPayload(),
             )
             with task_config_path(agent_config=PiConfig(runtime_root=root), task=task) as name:
                 with self.assertRaisesRegex(ValueError, "credentials"):

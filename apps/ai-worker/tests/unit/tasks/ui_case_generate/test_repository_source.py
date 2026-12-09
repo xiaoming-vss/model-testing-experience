@@ -73,7 +73,7 @@ def _task(
         requirement_id="requirement-1",
         bindings=bindings if bindings is not None else [binding or _binding()],
         gitlab_credentials_url=gitlab_credentials_url,
-        payload=TaskPayload(openapi_content="", metadata=payload_metadata),
+        payload=TaskPayload(metadata=payload_metadata),
     )
 
 

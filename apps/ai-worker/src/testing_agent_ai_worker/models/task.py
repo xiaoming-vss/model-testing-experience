@@ -187,7 +187,6 @@ class ExistingTestCases(BaseModel):
 
 
 class TaskPayload(BaseModel):
-    openapi_content: str = ""
     source_content: str = ""
     interfaces: list[dict[str, Any]] = Field(default_factory=list)
     api_match_input: dict[str, Any] | None = None

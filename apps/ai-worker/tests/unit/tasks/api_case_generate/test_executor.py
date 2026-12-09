@@ -4,13 +4,12 @@ import unittest
 from copy import deepcopy
 from datetime import datetime
 from functools import partial
-from pathlib import Path
 
-from testing_agent_ai_worker.agent.paths import resolve_task_workspace
 from testing_agent_ai_worker.config.models import PiConfig
-from testing_agent_ai_worker.models.execution import TaskProgress, TaskStatus
-from testing_agent_ai_worker.models.task import LlmCredentials, Task, TaskPayload
-from testing_agent_ai_worker.tasks.api_case_generate.chain import ChainRunResult, run_api_stage
+from testing_agent_ai_worker.core.errors import UserFacingError
+from testing_agent_ai_worker.models.execution import TaskStatus
+from testing_agent_ai_worker.models.task import Task, TaskPayload
+from testing_agent_ai_worker.tasks.api_case_generate.chain import run_api_stage
 from testing_agent_ai_worker.tasks.api_case_generate.design_contract import (
     DESIGN_SCHEMA_VERSION,
     DesignValidationError,
@@ -35,7 +34,6 @@ def make_api_case_task(*, task_type: str = "api_case_generate") -> Task:
         sprint_id="sprint-1",
         requirement_id="requirement-1",
         payload=TaskPayload(
-            openapi_content='{"openapi":"3.0.0"}',
             source_content='{"openapi":"3.0.0"}',
             source_type="openapi",
             target_scope="只处理登录与鉴权接口",
@@ -45,79 +43,9 @@ def make_api_case_task(*, task_type: str = "api_case_generate") -> Task:
 
 
 class ApiCaseExecutorTests(unittest.TestCase):
-    def test_execute_runs_chain_submits_progress_and_returns_success_result(self) -> None:
-        task = make_api_case_task()
-        progress_events: list[TaskProgress] = []
-        captured: dict[str, object] = {}
-        events: list[str] = []
-
-        def fake_chain_runner(
-            **kwargs,
-        ) -> ChainRunResult:
-            events.append("chain")
-            captured.update(kwargs)
-            callback = kwargs["on_extractor_result"]
-            callback('{"login":{"path":"/login","method":"POST"}}')
-            return ChainRunResult(
-                extractor_output='{"login":{"path":"/login","method":"POST"}}',
-                generator_output="cases:\n  - {name: login, orderNo: 1, method: POST, urlTemplate: /login}",
-            )
-
-        runtime_root = self.enterContext(tempfile.TemporaryDirectory())
-        executor = ApiCaseExecutor(
-            agent_config=PiConfig(
-                runtime_root=runtime_root,
-            ),
-            chain_runner=fake_chain_runner,
-        )
-
-        result = executor.execute(
-            task,
-            datetime.fromisoformat("2026-06-23T10:00:00+08:00"),
-            progress_events.append,
-        )
-
-        self.assertEqual(result.status, TaskStatus.SUCCESS)
-        self.assertEqual(
-            result.intermediate_json_text, '{"login":{"path":"/login","method":"POST"}}'
-        )
-        self.assertEqual(
-            result.output_yaml,
-            "cases:\n  - {name: login, orderNo: 1, method: POST, urlTemplate: /login}",
-        )
-        self.assertEqual(len(progress_events), 1)
-        self.assertEqual(progress_events[0].task_id, "task-1")
-        self.assertEqual(
-            progress_events[0].intermediate_json_text, '{"login":{"path":"/login","method":"POST"}}'
-        )
-        self.assertEqual(progress_events[0].current_stage, "interface_extract")
-        self.assertEqual(progress_events[0].stage_status, "running")
-        self.assertEqual(captured["session_key"], "run-1")
-        self.assertEqual(
-            Path(str(captured["workspace"])),
-            resolve_task_workspace(executor.agent_config, task),
-        )
-        self.assertEqual(events, ["chain"])
-        self.assertEqual(
-            Path(str(captured["config_path"])).parent,
-            Path(runtime_root).resolve(),
-        )
-        self.assertFalse(Path(str(captured["config_path"])).exists())
-        self.assertEqual(captured["extractor_skill_name"], "mtx-extract-interface-test-config")
-        self.assertEqual(captured["generator_skill_name"], "mtx-generate-api-test-case")
-        self.assertIn("只处理登录与鉴权接口", captured["extra_instruction"])
-        self.assertIn("帮我生成登录、项目增删改查的用例", captured["extra_instruction"])
-
-        summary = json.loads(result.result_summary_json)
-        self.assertEqual(summary["status"], "success")
-        self.assertEqual(summary["taskType"], "api_case_generate")
-
     def test_execute_returns_failed_result_for_unsupported_task_type(self) -> None:
         task = make_api_case_task(task_type="functional_case_generate")
-        executor = ApiCaseExecutor(
-            agent_config=PiConfig(),
-            chain_runner=lambda **kwargs: ChainRunResult("", ""),
-        )
+        executor = ApiCaseExecutor(agent_config=PiConfig())
 
         result = executor.execute(
             task,
@@ -128,59 +56,18 @@ class ApiCaseExecutorTests(unittest.TestCase):
         self.assertEqual(result.status, TaskStatus.FAILED)
         self.assertIn("functional_case_generate", result.error_message or "")
 
-    def test_execute_uses_task_scoped_agent_config_when_llm_credentials_exist(self) -> None:
+    def test_execute_rejects_unknown_api_workflow_version(self) -> None:
         task = make_api_case_task()
-        task.payload.llm_credentials = LlmCredentials(
-            model="gpt-5.4-mini",
-            api_key="platform-key",
-            base_url="https://example.test/v1",
-        )
-        captured: dict[str, object] = {}
+        executor = ApiCaseExecutor(agent_config=PiConfig())
 
-        with tempfile.TemporaryDirectory() as temp_dir:
-            base_config_path = Path(temp_dir) / "pi.json"
-            base_config_path.write_text(
-                json.dumps(
-                    {
-                        "agents": {"defaults": {"provider": "auto", "model": "gpt-4.1"}},
-                        "providers": {"custom": {"apiKey": None, "apiBase": None}},
-                    },
-                    ensure_ascii=False,
-                ),
-                encoding="utf-8",
-            )
-
-            def fake_chain_runner(**kwargs) -> ChainRunResult:
-                captured.update(kwargs)
-                generated_config = json.loads(
-                    Path(str(kwargs["config_path"])).read_text(encoding="utf-8")
-                )
-                self.assertEqual(generated_config["model"], "gpt-5.4-mini")
-                self.assertEqual(generated_config["api_key"], "platform-key")
-                self.assertEqual(
-                    generated_config["base_url"],
-                    "https://example.test/v1",
-                )
-                return ChainRunResult(
-                    extractor_output='{"login":{"path":"/login","method":"POST"}}',
-                    generator_output="cases:\n  - {name: login, orderNo: 1, method: POST, urlTemplate: /login}",
-                )
-
-            executor = ApiCaseExecutor(
-                agent_config=PiConfig(
-                    runtime_root=str(Path(temp_dir) / "runtime-root"),
-                ),
-                chain_runner=fake_chain_runner,
-            )
-
-            result = executor.execute(
+        with self.assertRaises(UserFacingError) as raised:
+            executor.execute(
                 task,
                 datetime.fromisoformat("2026-06-23T10:00:00+08:00"),
                 lambda progress: None,
             )
 
-        self.assertEqual(result.status, TaskStatus.SUCCESS)
-        self.assertNotEqual(captured["config_path"], str(base_config_path))
+        self.assertIn("不支持的 API 工作流版本", str(raised.exception))
 
 
 if __name__ == "__main__":

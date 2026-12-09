@@ -10,7 +10,6 @@ import yaml
 from testing_agent_ai_worker.tasks.api_case_generate.contracts import (
     REQUIRED_MARKER,
     Cases,
-    parse_yaml,
 )
 from testing_agent_ai_worker.tasks.api_case_generate.design_contract import (
     apply_patch_ops,
@@ -18,6 +17,7 @@ from testing_agent_ai_worker.tasks.api_case_generate.design_contract import (
     resolve_pointer,
 )
 from testing_agent_ai_worker.tasks.api_case_generate.matched_request import validate_matched_request
+from testing_agent_ai_worker.tasks.output_repair import parse_yaml
 
 
 class GenerationAlignmentError(ValueError):

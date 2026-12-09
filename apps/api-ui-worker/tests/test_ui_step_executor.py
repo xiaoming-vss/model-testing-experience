@@ -6,8 +6,13 @@ from pathlib import Path
 import pytest
 
 from test_worker.contracts.types import UiStepDefinition
+from test_worker.control_plane.client import (
+    ControlPlaneRequestError,
+    ExecutionLeaseLost,
+)
 from test_worker.ui.step_executor import (
     StepExecutionContext,
+    StepExecutionFailure,
     StepExecutor,
     _take_named_screenshot,
 )
@@ -170,3 +175,42 @@ def test_screenshot_names_are_normalized_to_png(tmp_path, filename, expected) ->
 
     assert Path(result).name == expected
     assert Path(captured["path"]).name == expected
+
+
+@pytest.mark.parametrize(
+    "status, expected", [(404, StepExecutionFailure), (409, ExecutionLeaseLost)]
+)
+def test_upload_step_separates_a_missing_file_from_a_lost_lease(
+    status, expected
+) -> None:
+    class Client:
+        def download_ui_file(self, task_id, file_id, max_bytes):
+            raise ControlPlaneRequestError(
+                "GET", f"/tasks/{task_id}/files/{file_id}", status
+            )
+
+    class Page:
+        url = "https://app.example.test/"
+
+    step = UiStepDefinition(
+        keyword="upload_file",
+        locator_value="#file",
+        order_no=1,
+        test_data_file={
+            "fileId": "file-1",
+            "filename": "payload.bin",
+            "contentType": "application/octet-stream",
+            "size": 4,
+            "sha256": "0" * 64,
+        },
+    )
+    context = StepExecutionContext(
+        page=Page(),
+        artifact_dir="",
+        default_step_timeout_ms=5000,
+        file_client=Client(),
+        task_id="task-1",
+    )
+
+    with pytest.raises(expected):
+        asyncio.run(StepExecutor().execute(step, 1, context))

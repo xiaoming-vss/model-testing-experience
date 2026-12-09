@@ -70,7 +70,7 @@ def _task(bindings=None) -> Task:
         requirement_input=RequirementInput(requirement_id="req-1", document_content="需求理解正文"),
         bindings=bindings or [_binding()],
         existing_tests=ExistingTestCases(),
-        payload=TaskPayload(openapi_content=""),
+        payload=TaskPayload(),
     )
 
 

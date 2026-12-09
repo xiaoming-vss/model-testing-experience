@@ -27,7 +27,6 @@ class NanobotRuntimeStorageTests(unittest.TestCase):
                 generate_task_id="generate-test",
                 task_type="functional_case_generate",
                 payload=TaskPayload(
-                    openapi_content="",
                     llm_credentials=LlmCredentials(
                         model="test-model",
                         api_key="test-key",

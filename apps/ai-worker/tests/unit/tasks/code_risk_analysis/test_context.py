@@ -116,7 +116,7 @@ def _task(*, requirement: bool = True) -> Task:
             else None
         ),
         existing_tests=_existing_tests(),
-        payload=TaskPayload(openapi_content=""),
+        payload=TaskPayload(),
     )
 
 

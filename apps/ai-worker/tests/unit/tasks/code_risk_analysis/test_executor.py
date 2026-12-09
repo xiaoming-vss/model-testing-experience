@@ -82,7 +82,6 @@ def _task(
         existing_tests=existing_tests or ExistingTestCases(),
         gitlab_credentials_url="/internal/ai-worker/tasks/task-1/gitlab-credentials",
         payload=TaskPayload(
-            openapi_content="",
             extra_instruction="",
             llm_credentials=LlmCredentials(
                 model="m",
