@@ -39,6 +39,7 @@
 
 ### control-plane
 
+- [2026-12-09 迭代每日指标跳过数单列（候选 D）设计规格](../control-plane/records/2026-12-09-sprint-metrics-skipped-count-spec.md)
 - [2026-11-26 本地开发库元素库补表](../control-plane/records/2026-11-26-ui-element-library-local-db-sync.md)
 - [2026-11-20 生成链候选改造契约与盘点基础](../control-plane/records/2026-11-20-generation-candidate-foundation.md)
 - [2026-11-20 本地开发库性能运行迭代字段升级](../control-plane/records/2026-11-20-perf-run-local-db-upgrade.md)
