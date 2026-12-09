@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable
+from typing import Callable
 
 import yaml
 from pydantic import ValidationError
@@ -16,10 +15,9 @@ from testing_agent_ai_worker.agent.paths import resolve_task_workspace
 from testing_agent_ai_worker.agent.skill_step import run_skill_step
 from testing_agent_ai_worker.config.models import AgentBackendConfig, UiGenerationConfig
 from testing_agent_ai_worker.core.errors import UserFacingError, validation_error_message
-from testing_agent_ai_worker.models.execution import TaskProgress, TaskResult, TaskStatus
+from testing_agent_ai_worker.models.execution import TaskResult, TaskStatus
 from testing_agent_ai_worker.models.task import GitlabCredentials, Task
 from testing_agent_ai_worker.platform.http_client import PlatformHttpClient
-from testing_agent_ai_worker.skill_names import UI_YAML_SKILL
 from testing_agent_ai_worker.tasks.git_workspace import (
     GitWorkspaceError,
     retain_failed_workspace,
@@ -27,6 +25,7 @@ from testing_agent_ai_worker.tasks.git_workspace import (
 )
 from testing_agent_ai_worker.tasks.output_repair import parse_yaml
 from testing_agent_ai_worker.tasks.result_summary import build_task_result_summary
+from testing_agent_ai_worker.tasks.runtime_json import ModelContractError
 from testing_agent_ai_worker.tasks.ui_case_generate.missing_fields import draft_step_for_validation
 from testing_agent_ai_worker.tasks.ui_case_generate.repository_source import (
     PinnedRepositorySourcePreparer,
@@ -91,7 +90,6 @@ class UiCaseExecutor(TaskExecutor):
         ui_generation_config: UiGenerationConfig | None = None,
         client: PlatformHttpClient | None = None,
         skill_runner=run_skill_step,
-        skill_name: str = UI_YAML_SKILL,
     ) -> None:
         self.agent_config = agent_config
         self.ui_generation_config = ui_generation_config or UiGenerationConfig()
@@ -107,7 +105,6 @@ class UiCaseExecutor(TaskExecutor):
         )
         self.skill_runner = skill_runner
         self.client = client
-        self.skill_name = skill_name
 
     def execute(self, task: Task, started_at: datetime, progress_callback) -> TaskResult | None:
         if task.task_type != "ui_case_generate":
@@ -232,22 +229,6 @@ class UiCaseExecutor(TaskExecutor):
         )
 
     @staticmethod
-    def _progress(
-        task: Task,
-        source_root: Path,
-        repository_source: RepositorySource,
-    ) -> TaskProgress:
-        intermediate: dict[str, Any] = {"sourceRoot": str(source_root)}
-        intermediate.update(repository_source.metadata)
-        return TaskProgress(
-            task_id=task.task_id,
-            attempt_id=task.attempt_id,
-            current_stage="ui_case_generating",
-            stage_status="running",
-            intermediate_json_text=json.dumps(intermediate, ensure_ascii=False),
-        )
-
-    @staticmethod
     def _summary(task: Task, status: str, case_count: int, error_message: str | None) -> str:
         return build_task_result_summary(
             task=task,
@@ -262,7 +243,7 @@ def _validate_ui_cases_yaml(output_yaml: str) -> int:
     if isinstance(parsed, list):
         cases = parsed
     else:
-        raise ValueError("UI 用例结果顶层必须是 YAML list")
+        raise ModelContractError("UI 用例结果顶层必须是 YAML list")
 
     for case_index, case in enumerate(cases, start=1):
         _validate_ui_case(case, case_index)
@@ -271,18 +252,18 @@ def _validate_ui_cases_yaml(output_yaml: str) -> int:
 
 def _validate_ui_case(case: object, case_index: int) -> None:
     if not isinstance(case, dict):
-        raise ValueError(f"第 {case_index} 条 UI 用例必须是 mapping")
+        raise ModelContractError(f"第 {case_index} 条 UI 用例必须是 mapping")
     required_fields = {"name", "enabled", "stepsJson", "orderNo"}
     if not required_fields.issubset(case):
-        raise ValueError(f"第 {case_index} 条 UI 用例缺少必填字段")
+        raise ModelContractError(f"第 {case_index} 条 UI 用例缺少必填字段")
     if not isinstance(case["name"], str) or not case["name"].strip():
-        raise ValueError(f"第 {case_index} 条 UI 用例 name 必须是非空字符串")
+        raise ModelContractError(f"第 {case_index} 条 UI 用例 name 必须是非空字符串")
     if not isinstance(case["enabled"], bool):
-        raise ValueError(f"第 {case_index} 条 UI 用例 enabled 必须是布尔值")
+        raise ModelContractError(f"第 {case_index} 条 UI 用例 enabled 必须是布尔值")
     if not _is_integer(case["orderNo"]) or case["orderNo"] != case_index:
-        raise ValueError("UI 用例 orderNo 必须从 1 开始跨用例连续递增")
+        raise ModelContractError("UI 用例 orderNo 必须从 1 开始跨用例连续递增")
     if not isinstance(case["stepsJson"], list):
-        raise ValueError(f"第 {case_index} 条 UI 用例 stepsJson 必须是 list")
+        raise ModelContractError(f"第 {case_index} 条 UI 用例 stepsJson 必须是 list")
 
     for step_index, step in enumerate(case["stepsJson"], start=1):
         _validate_ui_step(step, case_index, step_index)
@@ -291,54 +272,54 @@ def _validate_ui_case(case: object, case_index: int) -> None:
 def _validate_ui_step(step: object, case_index: int, step_index: int) -> None:
     prefix = f"第 {case_index} 条 UI 用例的第 {step_index} 个步骤"
     if not isinstance(step, dict):
-        raise ValueError(f"{prefix}必须是 mapping")
+        raise ModelContractError(f"{prefix}必须是 mapping")
     try:
         step = draft_step_for_validation(step)
     except ValueError as exc:
-        raise ValueError(f"{prefix}: {exc}") from exc
+        raise ModelContractError(f"{prefix}: {exc}") from None
     required_fields = {"orderNo", "stepName", "keyword", "continueOnFailure", "enabled"}
     if not required_fields.issubset(step):
-        raise ValueError(f"{prefix}缺少必填字段")
+        raise ModelContractError(f"{prefix}缺少必填字段")
     if not _is_integer(step["orderNo"]) or step["orderNo"] != step_index:
-        raise ValueError(f"{prefix} orderNo 必须从 1 开始连续递增")
+        raise ModelContractError(f"{prefix} orderNo 必须从 1 开始连续递增")
     if not isinstance(step["stepName"], str) or not step["stepName"].strip():
-        raise ValueError(f"{prefix} stepName 必须是非空字符串")
+        raise ModelContractError(f"{prefix} stepName 必须是非空字符串")
     if not isinstance(step["continueOnFailure"], bool):
-        raise ValueError(f"{prefix} continueOnFailure 必须是布尔值")
+        raise ModelContractError(f"{prefix} continueOnFailure 必须是布尔值")
     if not isinstance(step["enabled"], bool):
-        raise ValueError(f"{prefix} enabled 必须是布尔值")
+        raise ModelContractError(f"{prefix} enabled 必须是布尔值")
 
     keyword = step["keyword"]
     rule = UI_KEYWORD_RULES.get(keyword) if isinstance(keyword, str) else None
     if rule is None:
-        raise ValueError(f"{prefix} keyword 不受支持: {keyword}")
+        raise ModelContractError(f"{prefix} keyword 不受支持")
 
     if rule.locator_required:
         locator_type = step.get("locatorType")
         locator_value = step.get("locatorValue")
         if not isinstance(locator_type, str) or locator_type not in VALID_UI_LOCATOR_TYPES:
-            raise ValueError(f"{prefix} locatorType 不受支持或缺失: {locator_type}")
+            raise ModelContractError(f"{prefix} locatorType 不受支持或缺失")
         if not isinstance(locator_value, str) or not locator_value.strip():
-            raise ValueError(f"{prefix} locatorValue 必须是非空字符串")
+            raise ModelContractError(f"{prefix} locatorValue 必须是非空字符串")
     elif "locatorType" in step or "locatorValue" in step:
-        raise ValueError(f"{prefix} keyword={keyword} 不应包含 locatorType/locatorValue")
+        raise ModelContractError(f"{prefix} keyword={keyword} 不应包含 locatorType/locatorValue")
 
     if rule.operation == "required":
         if "operationValue" not in step or step["operationValue"] is None:
-            raise ValueError(f"{prefix} keyword={keyword} 必须包含 operationValue")
+            raise ModelContractError(f"{prefix} keyword={keyword} 必须包含 operationValue")
         if isinstance(step["operationValue"], str) and not step["operationValue"].strip():
-            raise ValueError(f"{prefix} operationValue 不能为空")
+            raise ModelContractError(f"{prefix} operationValue 不能为空")
     elif rule.operation == "forbidden" and "operationValue" in step:
-        raise ValueError(f"{prefix} keyword={keyword} 不应包含 operationValue")
+        raise ModelContractError(f"{prefix} keyword={keyword} 不应包含 operationValue")
 
     if rule.comparator_required:
         if (
             not isinstance(step.get("comparator"), str)
             or step["comparator"] not in VALID_UI_COMPARATORS
         ):
-            raise ValueError(f"{prefix} comparator 必须是 eq 或 contains")
+            raise ModelContractError(f"{prefix} comparator 必须是 eq 或 contains")
     elif "comparator" in step:
-        raise ValueError(f"{prefix} keyword={keyword} 不应包含 comparator")
+        raise ModelContractError(f"{prefix} keyword={keyword} 不应包含 comparator")
 
 
 def _is_integer(value: object) -> bool:
@@ -351,7 +332,7 @@ def _validate_ui_stage_yaml(output_yaml: str) -> int:
 
     parsed = parse_yaml(output_yaml)
     if not isinstance(parsed, list):
-        raise ValueError("UI 用例结果顶层必须是 YAML list")
+        raise ModelContractError("UI 用例结果顶层必须是 YAML list")
     output_yaml = yaml.safe_dump(
         [compile_case(case, for_validation=True) for case in parsed], allow_unicode=True
     )
@@ -372,10 +353,10 @@ def _validate_ui_stage_yaml(output_yaml: str) -> int:
     }
     for case in parse_yaml(output_yaml):
         if set(case) - case_fields:
-            raise ValueError("UI 用例包含不支持的字段")
+            raise ModelContractError("UI 用例包含不支持的字段")
         for raw_step in case["stepsJson"]:
             if set(raw_step) - step_fields:
-                raise ValueError("UI 步骤包含不支持的字段")
+                raise ModelContractError("UI 步骤包含不支持的字段")
             step = draft_step_for_validation(raw_step)
             validate_step_variables(step)
             normalize_save_to(step, field_path=f"用例 {case['orderNo']} 步骤 {step['orderNo']}")
@@ -388,7 +369,7 @@ def _validate_ui_stage_yaml(output_yaml: str) -> int:
                         and (value.strip().isdigit() or TOKEN_PATTERN.search(value))
                     )
                 ):
-                    raise ValueError("等待时间必须是非负毫秒数")
+                    raise ModelContractError("等待时间必须是非负毫秒数")
             elif UI_KEYWORD_RULES[keyword].operation == "required" and not isinstance(value, str):
-                raise ValueError("operationValue 必须是字符串")
+                raise ModelContractError("operationValue 必须是字符串")
     return count

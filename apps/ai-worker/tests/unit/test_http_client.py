@@ -51,7 +51,7 @@ class RequestTimeoutTests(unittest.TestCase):
         self.assertEqual(60, client._timeout(None))
         self.assertEqual(15, client._timeout(15))
         self.assertEqual(60, client._timeout(120))
-        self.assertEqual(0.1, client._timeout(0))
+        self.assertEqual(0.025, client._timeout(0.025))
 
     def test_every_json_call_sends_its_timeout_to_httpx(self) -> None:
         client = PlatformHttpClient(base_url="https://platform.example.com", timeout_seconds=60)

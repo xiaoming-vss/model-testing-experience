@@ -249,30 +249,31 @@ def _design_errors(report, *, cases, surface=None, requirements=None, capabiliti
         "locatorValue",
         "dataPlan",
     }
-    for case in designs:
+    for case_index, case in enumerate(designs):
+        case_path = f"cases[{case_index}]"
         cid = case.get("caseId")
-        check(cid in originals and cid not in seen, f"{cid}: unknown/duplicate case")
+        check(cid in originals and cid not in seen, f"{case_path}: unknown/duplicate case")
         seen.add(cid)
         if cid not in originals:
             continue
         original = originals[cid]
-        check(case.get("sourceTitle") == original["title"], f"{cid}: source title changed")
+        check(case.get("sourceTitle") == original["title"], f"{case_path}: source title changed")
         check(
             bool(case.get("name")) and bool(case.get("goal")),
-            f"{cid}: name/goal required",
+            f"{case_path}: name/goal required",
         )
         check(
             case.get("preconditions") == original["content"].get("preconditions", []),
-            f"{cid}: original preconditions changed",
+            f"{case_path}: original preconditions changed",
         )
         check(
             not forbidden.intersection(case),
-            f"{cid}: design contains execution bindings",
+            f"{case_path}: design contains execution bindings",
         )
         steps = case.get("steps", [])
         check(
             len(steps) == len(original["content"]["steps"]),
-            f"{cid}: source steps missing/extra",
+            f"{case_path}: source steps missing/extra",
         )
         ids = set()
         action_ids = set()
@@ -282,7 +283,7 @@ def _design_errors(report, *, cases, surface=None, requirements=None, capabiliti
         for index, (step, src) in enumerate(
             zip(steps, original["content"]["steps"], strict=False), 1
         ):
-            path = f"{cid} step {index}"
+            path = f"{case_path} step {index}"
             check(
                 step.get("sourceStepNo") == index and step.get("sourceAction") == src["action"],
                 f"{path}: source action/order changed",
@@ -293,7 +294,8 @@ def _design_errors(report, *, cases, surface=None, requirements=None, capabiliti
             )
             action_text = normalize(src["action"])
             action_occupied = [False] * len(action_text)
-            for action in step.get("actions", []):
+            for action_index, action in enumerate(step.get("actions", [])):
+                action_path = f"{path}.actions[{action_index}]"
                 aid = action.get("actionId")
                 check(
                     bool(aid) and aid not in action_ids,
@@ -317,7 +319,7 @@ def _design_errors(report, *, cases, surface=None, requirements=None, capabiliti
                 if state == "included":
                     check(
                         op in profile.get("operations", []),
-                        f"{path}: unsupported included operation {op}",
+                        f"{path}: unsupported included operation",
                     )
                 else:
                     excluded_actions = True
@@ -328,19 +330,20 @@ def _design_errors(report, *, cases, surface=None, requirements=None, capabiliti
                 quote = action.get("sourceQuote", "")
                 check(
                     bool(quote) and quote in src["action"],
-                    f"{path}/{aid}: source action excerpt changed",
+                    f"{action_path}: source action excerpt changed",
                 )
                 part = normalize(quote)
                 offset = action_text.find(part) if part else -1
                 while offset >= 0 and any(action_occupied[offset : offset + len(part)]):
                     offset = action_text.find(part, offset + 1)
                 if offset < 0:
-                    check(False, f"{path}/{aid}: overlapping action excerpt")
+                    check(False, f"{action_path}: overlapping action excerpt")
                 else:
                     action_occupied[offset : offset + len(part)] = [True] * len(part)
             check(all(action_occupied), f"{path}: unaccounted source action")
             occupied = [False] * len(normalize(src["expected"]))
-            for exp in step.get("expectations", []):
+            for exp_index, exp in enumerate(step.get("expectations", [])):
+                exp_path = f"{path}.expectations[{exp_index}]"
                 eid = exp.get("expectationId")
                 status = exp.get("status")
                 assertion = exp.get("assertion")
@@ -351,34 +354,34 @@ def _design_errors(report, *, cases, surface=None, requirements=None, capabiliti
                 ids.add(eid)
                 check(
                     status in ("included", "excluded", "bookkeeping"),
-                    f"{path}/{eid}: invalid status",
+                    f"{exp_path}: invalid status",
                 )
                 check(
                     "value" in exp and isinstance(exp.get("target"), str),
-                    f"{path}/{eid}: target/value required",
+                    f"{exp_path}: target/value required",
                 )
                 if status != "bookkeeping":
                     statuses.append(status)
                 if status == "included":
                     check(
                         assertion in profile.get("assertions", []),
-                        f"{path}/{eid}: unsupported assertion {assertion}",
+                        f"{exp_path}: unsupported assertion",
                     )
                 elif status == "excluded":
                     excluded_ids.add(eid)
                     check(
                         assertion not in profile.get("assertions", []) and bool(exp.get("reason")),
-                        f"{path}/{eid}: exclusion needs unsupported capability and reason",
+                        f"{exp_path}: exclusion needs unsupported capability and reason",
                     )
                 else:
                     check(
                         assertion == "record" and bool(exp.get("reason")),
-                        f"{path}/{eid}: bookkeeping requires recording reason",
+                        f"{exp_path}: bookkeeping requires recording reason",
                     )
                 quote = exp.get("sourceQuote", "")
                 check(
                     bool(quote) and quote in src["expected"],
-                    f"{path}/{eid}: source excerpt changed",
+                    f"{exp_path}: source excerpt changed",
                 )
                 text = normalize(src["expected"])
                 part = normalize(quote)
@@ -386,12 +389,12 @@ def _design_errors(report, *, cases, surface=None, requirements=None, capabiliti
                 while offset >= 0 and any(occupied[offset : offset + len(part)]):
                     offset = text.find(part, offset + 1)
                 if offset < 0:
-                    check(False, f"{path}/{eid}: overlapping/invalid excerpt")
+                    check(False, f"{exp_path}: overlapping/invalid excerpt")
                 else:
                     occupied[offset : offset + len(part)] = [True] * len(part)
             check(all(occupied), f"{path}: unaccounted expected text")
         core = case.get("coreExpectationIds", [])
-        check(bool(core) and set(core) <= ids, f"{cid}: unresolved core expectations")
+        check(bool(core) and set(core) <= ids, f"{case_path}: unresolved core expectations")
         coverage = (
             "full"
             if statuses and all(s == "included" for s in statuses)
@@ -399,15 +402,15 @@ def _design_errors(report, *, cases, surface=None, requirements=None, capabiliti
             if "included" in statuses
             else "excluded"
         )
-        check(case.get("coverage") == coverage, f"{cid}: coverage must be {coverage}")
+        check(case.get("coverage") == coverage, f"{case_path}: coverage must be {coverage}")
         check(
             isinstance(case.get("limitations"), list),
-            f"{cid}: limitations must be an array",
+            f"{case_path}: limitations must be an array",
         )
         if set(core) & excluded_ids or excluded_actions:
             check(
                 bool(case.get("limitations")),
-                f"{cid}: excluded core/action needs limitations",
+                f"{case_path}: excluded core/action needs limitations",
             )
     check(seen == set(originals), "selected source cases missing from design")
     return errors

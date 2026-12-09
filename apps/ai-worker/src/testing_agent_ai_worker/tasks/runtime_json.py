@@ -3,11 +3,20 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from typing import Any
 
 _FENCED_JSON = re.compile(r"```(?:json)?\s*\n(.*)\n```", re.DOTALL)
 _TRUNCATED_REASONS = {"length", "max_tokens", "max_output_tokens"}
+
+
+class ModelContractError(ValueError):
+    """A model validator's path and rule summary, without rejected values."""
+
+
+class StrictJsonError(ModelContractError):
+    """A JSON failure whose message contains only a rule and optional location."""
 
 
 def strip_json_fence(raw: str) -> str:
@@ -51,11 +60,26 @@ def strict_json(
         result = {}
         for key, value in items:
             if key in result:
-                raise ValueError(f"{duplicate_message}: {key}")
+                raise StrictJsonError(duplicate_message)
             result[key] = value
         return result
 
-    def constant(value: str) -> None:
-        raise ValueError(f"{constant_message}: {value}")
+    def constant(_value: str) -> None:
+        raise StrictJsonError(constant_message)
 
-    return json.loads(raw, object_pairs_hook=pairs, parse_constant=constant)
+    def finite_float(value: str) -> float:
+        parsed = float(value)
+        if not math.isfinite(parsed):
+            raise StrictJsonError(constant_message)
+        return parsed
+
+    try:
+        return json.loads(
+            raw, object_pairs_hook=pairs, parse_constant=constant, parse_float=finite_float
+        )
+    except json.JSONDecodeError as exc:
+        raise StrictJsonError(f"{exc.msg}（行 {exc.lineno}，列 {exc.colno}）") from None
+    except StrictJsonError:
+        raise
+    except (ValueError, RecursionError):
+        raise StrictJsonError("JSON 数值或嵌套层级超出限制") from None

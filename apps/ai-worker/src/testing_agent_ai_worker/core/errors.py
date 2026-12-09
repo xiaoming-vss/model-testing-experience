@@ -38,6 +38,10 @@ class UserFacingError(SafeMessageError, ValueError):
 class AgentOutputError(SafeMessageError, RuntimeError):
     """The model ended without a complete answer; the reason is a closed vocabulary."""
 
+    def __init__(self, message: str, *, reason: str = "") -> None:
+        super().__init__(message)
+        self.reason = reason
+
 
 def exception_type(exc: BaseException) -> str:
     return type(exc).__name__

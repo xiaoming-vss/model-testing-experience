@@ -18,9 +18,10 @@ from testing_agent_ai_worker.tasks.api_case_generate.design_contract import (
 )
 from testing_agent_ai_worker.tasks.api_case_generate.matched_request import validate_matched_request
 from testing_agent_ai_worker.tasks.output_repair import parse_yaml
+from testing_agent_ai_worker.tasks.runtime_json import ModelContractError
 
 
-class GenerationAlignmentError(ValueError):
+class GenerationAlignmentError(ModelContractError):
     """生成的 YAML 与已审核设计不一致。"""
 
 
@@ -145,7 +146,7 @@ def _compare_keys(
     if missing:
         _fail(path, f"YAML 的 {label} 缺少必传字段：{', '.join(missing)}")
     if extra:
-        _fail(path, f"YAML 的 {label} 包含提取基线之外字段：{', '.join(extra)}")
+        _fail(path, f"YAML 的 {label} 包含 {len(extra)} 个提取基线之外字段")
 
 
 def _check_baseline_request(

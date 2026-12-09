@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import json
-import math
 from typing import Any
 
 from testing_agent_ai_worker.tasks.repository_profile.workspace import (
     ProfileRepoWorkspace,
     ProfileWorkspace,
 )
+from testing_agent_ai_worker.tasks.runtime_json import strict_json
 
 PROFILE_TOP_LEVEL_FIELDS = frozenset({"repositories", "overallSummary"})
 PROFILE_REPOSITORY_FIELDS = frozenset(
@@ -50,7 +50,7 @@ def validate_profile_output(
     if not text.startswith("{") or not text.endswith("}"):
         raise ProfileContractError("模型输出必须是单个 JSON 对象")
     try:
-        data = json.loads(text, object_pairs_hook=_pairs, parse_constant=_constant)
+        data = strict_json(text, duplicate_message="重复 JSON 字段")
     except (TypeError, ValueError) as exc:
         raise ProfileContractError(f"模型输出不是合法 JSON: {exc}") from exc
     if not isinstance(data, dict):
@@ -75,11 +75,11 @@ def validate_profile_output(
         if set(item) != PROFILE_REPOSITORY_FIELDS:
             raise ProfileContractError("仓库条目字段与契约不一致")
         repository_id = _non_empty_string(item.get("repositoryId"), "repositoryId")
-        if repository_id in validated:
-            raise ProfileContractError(f"仓库重复输出: {repository_id}")
         repo = readable.get(repository_id)
         if repo is None:
-            raise ProfileContractError(f"输出了不可分析或不存在的仓库: {repository_id}")
+            raise ProfileContractError("输出了不可分析或不存在的仓库")
+        if repository_id in validated:
+            raise ProfileContractError(f"仓库重复输出: {repository_id}")
         validated[repository_id] = _validate_repository(item, repo)
 
     expected = {repo.binding.repository_id for repo in workspace.repositories}
@@ -111,7 +111,7 @@ def _validate_repository(item: dict[str, Any], repo: ProfileRepoWorkspace) -> di
     if path != expected_path:
         raise ProfileContractError(f"仓库路径与清单不一致: {repository_id}")
     role = item.get("role")
-    if role not in PROFILE_ROLES:
+    if not isinstance(role, str) or role not in PROFILE_ROLES:
         raise ProfileContractError(f"仓库角色不合法: {repository_id}")
     responsibility = _one_line(
         _non_empty_string(item.get("responsibilitySummary"), "responsibilitySummary"),
@@ -127,8 +127,7 @@ def _validate_repository(item: dict[str, Any], repo: ProfileRepoWorkspace) -> di
     if (
         isinstance(confidence, bool)
         or not isinstance(confidence, (int, float))
-        or not math.isfinite(float(confidence))
-        or not 0 <= float(confidence) <= 1
+        or not 0 <= confidence <= 1
     ):
         raise ProfileContractError(f"仓库置信度必须是 0 到 1: {repository_id}")
     if role == "unknown":
@@ -152,17 +151,17 @@ def _validate_repository(item: dict[str, Any], repo: ProfileRepoWorkspace) -> di
 
 def _validate_key_paths(repo: ProfileRepoWorkspace, key_paths: list[str]) -> None:
     root = repo.path.resolve()
-    for value in key_paths:
-        if value.startswith(("/", "\\")) or "\\" in value:
-            raise ProfileContractError(f"keyPaths 必须是仓库相对路径: {value}")
+    for index, value in enumerate(key_paths):
+        if value.startswith(("/", "\\")) or "\\" in value or "\0" in value:
+            raise ProfileContractError(f"keyPaths[{index}] 必须是仓库相对路径")
         parts = value.split("/")
         if any(part in {"", ".", ".."} for part in parts):
-            raise ProfileContractError(f"keyPaths 不能包含空段或 ..: {value}")
+            raise ProfileContractError(f"keyPaths[{index}] 不能包含空段或 ..")
         candidate = (repo.path / value).resolve()
         if root != candidate and root not in candidate.parents:
-            raise ProfileContractError(f"keyPaths 越出仓库目录: {value}")
+            raise ProfileContractError(f"keyPaths[{index}] 越出仓库目录")
         if not candidate.exists():
-            raise ProfileContractError(f"keyPaths 指向的路径不存在: {value}")
+            raise ProfileContractError(f"keyPaths[{index}] 指向的路径不存在")
 
 
 def _unavailable_profile(binding: Any) -> dict[str, Any]:
@@ -205,16 +204,3 @@ def _one_line(value: str, field: str) -> str:
     if "\n" in text or "\r" in text:
         raise ProfileContractError(f"{field} 必须是单行文本")
     return text
-
-
-def _pairs(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"重复 JSON 字段: {key}")
-        result[key] = value
-    return result
-
-
-def _constant(value):
-    raise ValueError(f"非法 JSON 数值: {value}")

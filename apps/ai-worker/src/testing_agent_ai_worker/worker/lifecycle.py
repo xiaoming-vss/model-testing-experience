@@ -22,13 +22,13 @@ class WorkerLifecycle:
         self.heartbeat_interval_seconds = heartbeat_interval_seconds
         self.run_once = run_once
 
-    def heartbeat_interval_for(self, lease_seconds: int) -> int:
+    def heartbeat_interval_for(self, lease_seconds: int) -> float:
         """计算 heartbeat 间隔：最多为租约的一半，漏掉一次仍来得及续租。
 
         显式配置的间隔是上限；未配置时只由租约决定。
         """
 
-        half = max(1, lease_seconds // 2)
+        half = max(0.5, lease_seconds // 2)
         if self.heartbeat_interval_seconds > 0:
             return min(self.heartbeat_interval_seconds, half)
         return half

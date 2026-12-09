@@ -238,13 +238,13 @@ class TestOrderGraphExecutor(TaskExecutor):
                 errors = [f"调用失败：{safe_execution_error(exc)}"]
                 continue
             try:
-                return parse_graph_text(raw, allowed_case_ids), attempt, None
+                return parse_graph_text(raw, allowed_case_ids, existing_graph), attempt, None
             except ValidationError as exc:
                 # 结构不合法时带上位置和规则重试，不回显模型输出本身。
                 errors = [f"ValidationError: {safe_validation_summary(exc)}"]
-            except Exception as exc:
-                errors = [f"{type(exc).__name__}: {exc}"]
-        return empty_graph(), ROUND_ATTEMPTS, "图谱生成失败：" + "；".join(errors)
+            except ValueError as exc:
+                errors = [str(exc)]
+        return existing_graph, ROUND_ATTEMPTS, "图谱生成失败：" + "；".join(errors)
 
     def _progress(
         self,

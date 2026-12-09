@@ -10,7 +10,7 @@ from itertools import chain, islice, zip_longest
 from typing import Any
 
 from testing_agent_ai_worker.tasks.api_interface_match.contracts import INPUT_VERSION
-from testing_agent_ai_worker.tasks.runtime_json import strict_json
+from testing_agent_ai_worker.tasks.runtime_json import ModelContractError, strict_json
 
 CANDIDATE_LIMIT = 20
 COMPLETE = {"complete", "empty"}
@@ -36,13 +36,13 @@ def parse_json(raw: str) -> Any:
     try:
         return strict_json(raw)
     except (TypeError, ValueError) as exc:
-        raise ValueError("匹配结果必须是无重复字段的标准 JSON") from exc
+        raise ModelContractError("匹配结果必须是无重复字段的标准 JSON") from exc
 
 
 def index(rows: list[dict], key: str) -> dict:
     result = {row[key]: row for row in rows}
     if len(result) != len(rows):
-        raise ValueError("匹配数据中有重复标识")
+        raise ModelContractError("匹配数据中有重复标识")
     return result
 
 
@@ -52,7 +52,7 @@ def frozen_scope(frozen: dict, skill_name: str) -> tuple[dict, dict, list]:
         or frozen.get("skillName") != skill_name
         or frozen.get("policyVersion") != "direct_reference/1.0"
     ):
-        raise ValueError("不支持的接口匹配输入版本或技能")
+        raise ModelContractError("不支持的接口匹配输入版本或技能")
     blocks = index(frozen["materialBlocks"], "sourceBlockId")
     catalog = index(frozen["catalog"], "interfaceId")
     repositories = frozen["repositories"]
@@ -68,7 +68,7 @@ def frozen_scope(frozen: dict, skill_name: str) -> tuple[dict, dict, list]:
         or sum(len(json.dumps(row, ensure_ascii=False).encode()) for row in catalog.values())
         > 1_500_000
     ):
-        raise ValueError("匹配输入缺失或超出冻结范围限额")
+        raise ModelContractError("匹配输入缺失或超出冻结范围限额")
     repo_by_id = index(
         [row for row in repositories if row.get("softwareRepositoryId")], "softwareRepositoryId"
     )
@@ -80,7 +80,7 @@ def frozen_scope(frozen: dict, skill_name: str) -> tuple[dict, dict, list]:
             or type(row["recordVersion"]) is not int
             or row["recordVersion"] < 1
         ):
-            raise ValueError("接口目录项不属于可用的冻结仓库或版本无效")
+            raise ModelContractError("接口目录项不属于可用的冻结仓库或版本无效")
     return blocks, catalog, repositories
 
 
@@ -91,11 +91,11 @@ def _quoted_id(identifier: str, quote: str) -> bool:
 def _reference(ref: dict, quote: str) -> tuple:
     repo = ref.get("softwareRepositoryId")
     if repo and not _quoted_id(repo, quote):
-        raise ValueError("直接引用的仓库标识缺少材料依据")
+        raise ModelContractError("直接引用的仓库标识缺少材料依据")
     identifier, method, path = (ref.get(key) for key in ("interfaceId", "method", "path"))
     if ref["kind"] == "interface_id":
         if not identifier or method or path or not _quoted_id(identifier, quote):
-            raise ValueError("接口 ID 引用必须与材料原文一致")
+            raise ModelContractError("接口 ID 引用必须与材料原文一致")
         return identifier, None, None, repo
     if (
         identifier
@@ -107,7 +107,7 @@ def _reference(ref: dict, quote: str) -> tuple:
             quote,
         )
     ):
-        raise ValueError("方法和路径引用必须与材料原文一致")
+        raise ModelContractError("方法和路径引用必须与材料原文一致")
     canonical = re.sub(r"/+", "/", "/" + path).rstrip("/") or "/"
     return None, method.upper(), canonical, repo
 
@@ -124,7 +124,7 @@ def format_scope_issues(issues: list[str]) -> str:
     return detail
 
 
-class GapReferenceError(ValueError):
+class GapReferenceError(ModelContractError):
     def __init__(self, issues: list[str]) -> None:
         super().__init__("缺口引用未知约束或证据：" + format_scope_issues(issues))
 
@@ -148,7 +148,7 @@ def analyze_scope(material: dict, blocks: dict) -> tuple[dict, dict, dict]:
     scenarios = index(material["scenarios"], "scenarioId")
     actions = index([action for row in scenarios.values() for action in row["actions"]], "actionId")
     if len(actions) > 150:
-        raise ValueError("动作数超过 150")
+        raise ModelContractError("动作数超过 150")
     index([rule for action in actions.values() for rule in action["preconditions"]], "constraintId")
     graph: TopologicalSorter[str] = TopologicalSorter()
     references = {}
@@ -231,7 +231,7 @@ def analyze_scope(material: dict, blocks: dict) -> tuple[dict, dict, dict]:
         issues.append("/scenarios 动作依赖存在环")
     if issues:
         issues.extend(gap_issues)
-        raise ValueError(format_scope_issues(issues))
+        raise ModelContractError(format_scope_issues(issues))
     if gap_issues:
         raise GapReferenceError(gap_issues)
     return evidence, scenarios, references

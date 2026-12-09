@@ -1,60 +1,47 @@
 """API skill outputs and the platform's candidate import contract."""
 
-import json
 import re
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from testing_agent_ai_worker.tasks.runtime_json import ModelContractError, strict_json
 
 METHODS = {"GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS", "TRACE"}
 API_WORKFLOW_VERSION = "api_three_stage/1.0"
 REQUIRED_MARKER = re.compile(r"(?<![非不])必传")
 
 
-def unique_pairs(pairs: list[tuple[Any, Any]]) -> dict:
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"重复字段: {key}")
-        result[key] = value
-    return result
-
-
-def invalid_constant(value: str) -> None:
-    raise ValueError(f"非法 JSON 数值: {value}")
-
-
 def validate_extraction_object(data: object) -> dict:
     """校验已解析的接口配置提取产物，返回对象。"""
 
     if not isinstance(data, dict) or not data:
-        raise ValueError("接口配置必须是以 snake_case 接口名称为键的非空 JSON 对象")
-    for name, endpoint in data.items():
-        if not re.fullmatch(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*", name):
-            raise ValueError("接口名称必须是 snake_case")
+        raise ModelContractError("接口配置必须是以 snake_case 接口名称为键的非空 JSON 对象")
+    for index, (name, endpoint) in enumerate(data.items()):
+        path = f"接口配置[{index}]"
+        if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*", name):
+            raise ModelContractError("接口名称必须是 snake_case")
         if not isinstance(endpoint, dict):
-            raise ValueError(f"{name} 必须是接口配置对象")
+            raise ModelContractError(f"{path} 必须是接口配置对象")
         allowed = {"path", "method", "headers", "path_params", "query", "json", "data", "response"}
         if set(endpoint) - allowed:
-            raise ValueError(f"{name} 含不支持字段")
+            raise ModelContractError(f"{path} 含不支持字段")
         if not isinstance(endpoint.get("path"), str) or not endpoint["path"].startswith("/"):
-            raise ValueError(f"{name}.path 必须是以 / 开头的接口路径")
+            raise ModelContractError(f"{path}.path 必须是以 / 开头的接口路径")
         if not isinstance(endpoint.get("method"), str) or endpoint["method"] not in METHODS:
-            raise ValueError(f"{name}.method 必须是有效 HTTP 方法")
+            raise ModelContractError(f"{path}.method 必须是有效 HTTP 方法")
         for section in ("headers", "path_params", "query"):
             if section in endpoint and not isinstance(endpoint[section], dict):
-                raise ValueError(f"{name}.{section} 必须是对象")
+                raise ModelContractError(f"{path}.{section} 必须是对象")
         if "json" in endpoint and "data" in endpoint:
-            raise ValueError(f"{name} 不可同时包含 json 和 data 请求体")
+            raise ModelContractError(f"{path} 不可同时包含 json 和 data 请求体")
     return data
 
 
 def parse_extraction(raw: str) -> dict:
     """严格解析并校验接口配置提取产物，返回对象。"""
 
-    return validate_extraction_object(
-        json.loads(raw, object_pairs_hook=unique_pairs, parse_constant=invalid_constant)
-    )
+    return validate_extraction_object(strict_json(raw, duplicate_message="重复字段"))
 
 
 def validate_extraction(raw: str) -> None:
@@ -107,19 +94,19 @@ class ApiCase(StrictModel):
     @model_validator(mode="after")
     def check_body_and_rules(self) -> "ApiCase":
         if not self.name.strip() or not self.urlTemplate.strip():
-            raise ValueError("name/urlTemplate 不得为空白")
+            raise ModelContractError("name/urlTemplate 不得为空白")
         if self.bodyType in {"raw", "none"} and self.bodyJson is not None:
-            raise ValueError("raw/none 请求体不能包含 bodyJson")
+            raise ModelContractError("raw/none 请求体不能包含 bodyJson")
         if self.bodyType == "none" and self.bodyText.strip():
-            raise ValueError("none 请求体不能包含 bodyText")
+            raise ModelContractError("none 请求体不能包含 bodyText")
         keys = [rule.varKey.strip() for rule in self.extractRules]
         if any(not key for key in keys) or len(keys) != len(set(keys)):
-            raise ValueError("同用例的提取 varKey 必须非空且唯一")
+            raise ModelContractError("同用例的提取 varKey 必须非空且唯一")
         if any(not rule.name.strip() for rule in [*self.extractRules, *self.assertRules]):
-            raise ValueError("规则名称不得为空白")
+            raise ModelContractError("规则名称不得为空白")
         names = [rule.name.strip() for rule in self.assertRules]
         if len(names) != len(set(names)):
-            raise ValueError("同用例的断言规则名称重复")
+            raise ModelContractError("同用例的断言规则名称重复")
         return self
 
 
@@ -130,8 +117,8 @@ class Cases(StrictModel):
     def check_names_and_order(self) -> "Cases":
         names = [case.name.strip().casefold() for case in self.cases]
         if len(names) != len(set(names)):
-            raise ValueError("用例名称重复")
+            raise ModelContractError("用例名称重复")
         order = [case.orderNo for case in self.cases]
         if order != sorted(order):
-            raise ValueError("cases 必须按 orderNo 升序排列")
+            raise ModelContractError("cases 必须按 orderNo 升序排列")
         return self

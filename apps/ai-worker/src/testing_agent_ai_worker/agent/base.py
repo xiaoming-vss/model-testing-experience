@@ -36,8 +36,11 @@ def incomplete_output_error(reason: object) -> AgentOutputError:
     """Map how a backend ended to a fixed user message; the reason itself only goes to the log."""
     key = reason if isinstance(reason, str) else ""
     if key not in _OUTPUT_INCOMPLETE_MESSAGES:
-        LOGGER.warning("agent ended with an unknown reason: %s", key[:64] or "<empty>")
-    return AgentOutputError(_OUTPUT_INCOMPLETE_MESSAGES.get(key, _OUTPUT_INCOMPLETE_MESSAGE))
+        LOGGER.warning("agent ended with an unknown reason")
+        key = ""
+    return AgentOutputError(
+        _OUTPUT_INCOMPLETE_MESSAGES.get(key, _OUTPUT_INCOMPLETE_MESSAGE), reason=key
+    )
 
 
 @dataclass(slots=True)

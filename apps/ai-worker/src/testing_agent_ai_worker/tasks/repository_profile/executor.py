@@ -165,7 +165,7 @@ class RepositoryProfileExecutor(TaskExecutor):
                                 task_id=task.task_id,
                                 attempt_id=task.attempt_id,
                                 current_stage="profiling",
-                                stage_status="repairing",
+                                stage_status="running",
                                 result_summary_json=canonical_profile_json(
                                     {
                                         "outputValidation": {

@@ -37,7 +37,7 @@ from testing_agent_ai_worker.tasks.api_interface_match.scope import (
     parse_json,
 )
 from testing_agent_ai_worker.tasks.output_repair import generate_validated
-from testing_agent_ai_worker.tasks.runtime_json import strip_json_fence
+from testing_agent_ai_worker.tasks.runtime_json import ModelContractError, strip_json_fence
 from testing_agent_ai_worker.worker.runner import TaskExecutor
 
 LOGGER = logging.getLogger("testing_agent_ai_worker")
@@ -111,19 +111,19 @@ def _read_dependency_analysis(raw: str, blocks: dict, seed: dict, references: di
     )
     _, scenarios, refined_refs = analyze_scope(value, blocks)
     if scenarios.keys() != seed.keys():
-        raise ValueError("依赖细化必须保留本轮材料分析的场景")
+        raise ModelContractError("依赖细化必须保留本轮材料分析的场景")
     for identifier, scenario in seed.items():
         refined_actions = scenarios[identifier]["actions"]
         refined_ids = {action["actionId"] for action in refined_actions}
         target = max(scenario["actions"], key=lambda action: action["order"])["actionId"]
         if max(refined_actions, key=lambda action: action["order"])["actionId"] != target:
-            raise ValueError("依赖细化必须保留原场景目标作为最后一步")
+            raise ModelContractError("依赖细化必须保留原场景目标作为最后一步")
         if any(
             action_id not in refined_ids
             or not set(references[action_id]) <= set(refined_refs[action_id])
             for action_id in (action["actionId"] for action in scenario["actions"])
         ):
-            raise ValueError("依赖细化必须保留原场景动作和材料中的直接引用")
+            raise ModelContractError("依赖细化必须保留原场景动作和材料中的直接引用")
     return value
 
 
@@ -167,7 +167,7 @@ def _assessments(raw: str, batch: dict, evidence: dict, scenarios: dict) -> dict
     )
     matches = index(rows["actionMatches"], "actionId")
     if matches.keys() != batch.keys():
-        raise ValueError("每个批次动作必须有一条匹配结果")
+        raise ModelContractError("每个批次动作必须有一条匹配结果")
     scopes = {key: index(entry["catalog"], "interfaceId") for key, entry in batch.items()}
     batch_catalog = {key: row for scope in scopes.values() for key, row in scope.items()}
     input_positions = {key: position for position, key in enumerate(batch)}
@@ -234,7 +234,7 @@ def _assessments(raw: str, batch: dict, evidence: dict, scenarios: dict) -> dict
     if foreign_issues and not (issues or gap_issues):
         raise CandidateScopeError(foreign_issues, matches, affected)
     if foreign_issues or issues:
-        raise ValueError(
+        raise ModelContractError(
             "候选引用超出当前动作的冻结候选和证据："
             + format_scope_issues(foreign_issues + issues + gap_issues)
         )
@@ -527,14 +527,13 @@ class ApiInterfaceMatchExecutor(TaskExecutor):
         workspace = resolve_task_workspace(self.agent_config, task)
         skill = (Path(workspace) / "skills" / API_MATCH_SKILL / "SKILL.md").read_bytes()
 
-        def report(event: dict) -> None:
+        def report(_event: dict) -> None:
             progress_callback(
                 TaskProgress(
                     task_id=task.task_id,
                     attempt_id=task.attempt_id,
                     current_stage="match",
-                    stage_status="running",
-                    result_summary_json=_dump({"apiMatchProgress": event}),
+                    local_only=True,
                 )
             )
 

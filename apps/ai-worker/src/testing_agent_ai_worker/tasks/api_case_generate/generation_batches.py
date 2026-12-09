@@ -137,7 +137,6 @@ async def generate_cases_batches(
         metadata = {
             "batchIndex": index,
             "batchCount": len(batches),
-            "caseIds": [case["id"] for _, _, case in rows],
             "startOrderNo": start_order_no,
             "endOrderNo": start_order_no + len(rows) - 1,
             "completedCases": offset,

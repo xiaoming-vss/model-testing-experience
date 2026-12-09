@@ -11,8 +11,13 @@ from uuid import uuid4
 
 from testing_agent_ai_worker.models.execution import TaskProgress, TaskResult, TaskStatus
 from testing_agent_ai_worker.models.task import Task
+from testing_agent_ai_worker.tasks.batch_progress import check_batch
 from testing_agent_ai_worker.tasks.output_repair import generate_validated
-from testing_agent_ai_worker.tasks.runtime_json import strict_json, strip_json_fence
+from testing_agent_ai_worker.tasks.runtime_json import (
+    ModelContractError,
+    strict_json,
+    strip_json_fence,
+)
 from testing_agent_ai_worker.tasks.ui_case_generate.artifacts import (
     DEFAULT_CAPABILITIES,
     UI_FIELDS,
@@ -30,15 +35,15 @@ from .yaml_batches import generate_yaml_batches
 def read_stage_json(raw: str, output_path: Path) -> Any:
     """Read only the caller-owned path, never a location or success claim from model prose."""
     if output_path.is_symlink() or output_path.resolve() != output_path:
-        raise ValueError("阶段产物必须写入约定路径，不能使用符号链接或重定向目录")
+        raise ModelContractError("阶段产物必须写入约定路径，不能使用符号链接或重定向目录")
     if output_path.exists():
         if not output_path.is_file():
-            raise ValueError("约定产物路径不是文件")
+            raise ModelContractError("约定产物路径不是文件")
         return strict_json(output_path.read_text(encoding="utf-8-sig"))
     text = strip_json_fence(raw)
     parsed = strict_json(text)
     if isinstance(parsed, dict) and "artifactPath" in parsed:
-        raise ValueError("模型未在约定 outputPath 写入阶段产物；不得使用其他路径")
+        raise ModelContractError("模型未在约定 outputPath 写入阶段产物；不得使用其他路径")
     return parsed
 
 
@@ -116,21 +121,7 @@ def execute_stage(
         artifact = validate_surface(parsed, cases)
 
     def report(event: dict) -> None:
-        intermediate = dict(config)
-        if source_metadata:
-            intermediate.update(source_metadata)
-        progress_callback(
-            TaskProgress(
-                task_id=task.task_id,
-                attempt_id=task.attempt_id,
-                current_stage=stage,
-                stage_status="running",
-                intermediate_json_text=json.dumps(intermediate, ensure_ascii=False),
-                result_summary_json=json.dumps(
-                    {"uiWorkflowVersion": UI_WORKFLOW_VERSION, "outputValidation": event}
-                ),
-            )
-        )
+        check_batch(task, stage, event, progress_callback)
 
     report({"status": "generating"})
     if stage == "ui_design":

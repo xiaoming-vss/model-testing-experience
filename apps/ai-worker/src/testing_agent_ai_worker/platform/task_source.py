@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -98,6 +99,7 @@ class HttpClaimTaskSource:
             body: dict[str, str | list[str]] = {"workerId": self.worker_id}
             if self.capabilities:
                 body["capabilities"] = list(self.capabilities)
+            requested_at = time.monotonic()
             claim_payload = self.client.post(self.claim_path, json_body=body)
             if not claim_payload:
                 return None
@@ -129,6 +131,7 @@ class HttpClaimTaskSource:
                 claimed_task,
                 snapshot_response,
                 raw_snapshot=snapshot_payload,
+                lease_deadline_monotonic=requested_at + claimed_task.lease_seconds,
             )
 
             if claimed_task.llm_connection_id and self.llm_credentials_path_template:
@@ -178,6 +181,7 @@ class HttpClaimTaskSource:
         snapshot_response: PlatformSnapshotResponse,
         *,
         raw_snapshot: dict[str, object],
+        lease_deadline_monotonic: float,
     ) -> Task:
         """把平台 claim/snapshot 响应映射成内部任务模型。
 
@@ -215,6 +219,7 @@ class HttpClaimTaskSource:
             sprint_id=claimed_task.sprint_id or snapshot_task.sprint_id,
             requirement_id=claimed_task.requirement_id or snapshot_task.requirement_id,
             lease_seconds=claimed_task.lease_seconds,
+            lease_deadline_monotonic=lease_deadline_monotonic,
             checkpoint_enabled=checkpoint_enabled,
             current_stage=current_stage,
             config_json=config_json,

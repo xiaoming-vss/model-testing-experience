@@ -7,6 +7,9 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
 
+from testing_agent_ai_worker.tasks.output_repair import model_validation_issues
+from testing_agent_ai_worker.tasks.runtime_json import ModelContractError
+
 from .artifacts import validate_design
 
 
@@ -81,18 +84,9 @@ def validate_design_output(value: Any, cases: list[dict[str, Any]]) -> dict[str,
     try:
         Design.model_validate(value)
     except ValidationError as exc:
-        # Input values are model output; the repair prompt already quotes the raw draft.
-        issues = [
-            {
-                "path": "$"
-                + "".join(f"[{p}]" if isinstance(p, int) else f".{p}" for p in e["loc"]),
-                "code": e["type"],
-                "expected": e["msg"],
-                "actual": "",
-            }
-            for e in exc.errors(include_url=False, include_context=False, include_input=False)[:20]
-        ]
-        raise ValueError(json.dumps(issues, ensure_ascii=False, default=str)) from exc
+        raise ModelContractError(
+            json.dumps(model_validation_issues(exc)[:20], ensure_ascii=False)
+        ) from None
     originals = {case["caseId"]: case for case in cases}
     issues = []
     for i, case in enumerate(value["cases"]):
@@ -110,8 +104,7 @@ def validate_design_output(value: Any, cases: list[dict[str, Any]]) -> dict[str,
                         path=f"{base}.{field}",
                         caseId=case["caseId"],
                         code="source_changed",
-                        expected=expected,
-                        actual=case[field],
+                        expected="逐字保留输入用例对应字段",
                     )
                 )
         for j, (step, source) in enumerate(zip(case["steps"], original["content"]["steps"])):
@@ -124,24 +117,21 @@ def validate_design_output(value: Any, cases: list[dict[str, Any]]) -> dict[str,
                                 caseId=case["caseId"],
                                 sourceStepNo=j + 1,
                                 code="source_quote_changed",
-                                expected=source[source_field],
-                                actual=item["sourceQuote"],
-                                rule="从 expected 原文逐字复制连续片段；保留其他片段，完整且不重复覆盖",
+                                expected=f"从输入的 {source_field} 逐字复制连续片段，完整且不重复覆盖",
                             )
                         )
     if issues:
-        raise ValueError(json.dumps(issues[:20], ensure_ascii=False))
+        raise ModelContractError(json.dumps(issues[:20], ensure_ascii=False))
     try:
         return validate_design(value, cases)
     except ValueError as exc:
-        raise ValueError(
+        raise ModelContractError(
             json.dumps(
                 [
                     dict(
                         path="$.cases",
                         code="business_contract",
                         expected=message,
-                        actual="参见上一次输出中对应 caseId/step/操作或预期 ID 的当前内容",
                     )
                     for message in str(exc).split("; ")[:20]
                 ],

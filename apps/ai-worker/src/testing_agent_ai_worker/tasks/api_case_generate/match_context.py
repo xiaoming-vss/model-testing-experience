@@ -18,6 +18,7 @@ from testing_agent_ai_worker.tasks.api_case_generate.request_schema import (
 )
 from testing_agent_ai_worker.tasks.api_interface_match.contracts import CONTEXT_VERSION
 from testing_agent_ai_worker.tasks.api_interface_match.scope import index, parse_json
+from testing_agent_ai_worker.tasks.runtime_json import ModelContractError
 
 COVERAGE_VERSION = "api_match_design_coverage/1.0"
 SOURCES_VERSION = "api_match_case_sources/1.0"
@@ -80,11 +81,11 @@ def validate_matched_extraction(extraction: dict, definitions: list[dict]) -> No
     """Use the frozen keys, endpoint identity and definition's required fields."""
     validate_extraction_object(extraction)
     if set(extraction) != {definition["interfaceKey"] for definition in definitions}:
-        raise ValueError("提取接口键必须与冻结定义一致")
+        raise ModelContractError("提取接口键必须与冻结定义一致")
     for definition in definitions:
         endpoint = extraction[definition["interfaceKey"]]
         if endpoint["method"] != definition["method"] or endpoint["path"] != definition["fullPath"]:
-            raise ValueError("提取方法和完整路径必须与冻结定义一致")
+            raise ModelContractError("提取方法和完整路径必须与冻结定义一致")
         schemas = request_schemas(definition)
         for section in PARAMETER_SECTIONS:
             validate_extracted_structure(
@@ -104,7 +105,7 @@ def validate_matched_extraction(extraction: dict, definitions: list[dict]) -> No
             )
             or (body_type in {"json", "form"} and not isinstance(endpoint[body_section], dict))
         ):
-            raise ValueError("提取请求体类型必须与冻结定义一致")
+            raise ModelContractError("提取请求体类型必须与冻结定义一致")
         for schema, section in (
             (schemas.get(body_section, definition["bodySchema"]), body_section),
             (definition["responseSchema"], "response"),
@@ -113,7 +114,7 @@ def validate_matched_extraction(extraction: dict, definitions: list[dict]) -> No
                 continue
             payload = endpoint.get(section)
             if payload is None:
-                raise ValueError("提取结果遗漏冻结的请求体或响应字段")
+                raise ModelContractError("提取结果遗漏冻结的请求体或响应字段")
             validate_extracted_structure(payload, schema)
 
 
@@ -127,7 +128,7 @@ def _ids(value: Any) -> set[str]:
         or any(not isinstance(item, str) or not item for item in value)
         or len(value) != len(set(value))
     ):
-        raise ValueError("API 匹配来源标识列表无效")
+        raise ModelContractError("API 匹配来源标识列表无效")
     return set(value)
 
 
@@ -175,19 +176,19 @@ def validate_design_coverage(
         or value.get("schemaVersion") != COVERAGE_VERSION
         or not isinstance(value.get("cases"), list)
     ):
-        raise ValueError("缺少受支持的 API 匹配设计覆盖")
+        raise ModelContractError("缺少受支持的 API 匹配设计覆盖")
     rows = {}
     for row in value["cases"]:
         if not isinstance(row, dict) or set(row) != {"designCaseId", "actionIds", "constraintIds"}:
-            raise ValueError("API 匹配设计覆盖项结构无效")
+            raise ModelContractError("API 匹配设计覆盖项结构无效")
         identifier = row["designCaseId"]
         if not isinstance(identifier, str) or identifier in rows:
-            raise ValueError("设计用例来源标识无效或重复")
+            raise ModelContractError("设计用例来源标识无效或重复")
         rows[identifier] = row
 
     cases = flatten_design(design)
     if rows.keys() != {case["id"] for _, _, case in cases}:
-        raise ValueError("设计覆盖必须逐一引用当前设计用例")
+        raise ModelContractError("设计覆盖必须逐一引用当前设计用例")
     actions = _actions(context)
     constraint_ids = {
         aid: {item["constraintId"] for item in action["preconditions"]}
@@ -200,7 +201,7 @@ def validate_design_coverage(
             if section in {"headers", "query", "path_params"} and any(
                 len(pointer_tokens(step["path"])) != 1 for step in operations
             ):
-                raise ValueError("确认来源的参数区补丁只允许顶层字段")
+                raise ModelContractError("确认来源的参数区补丁只允许顶层字段")
         row = rows[case["id"]]
         linked = _ids(row["actionIds"])
         constraints = _ids(row["constraintIds"])
@@ -209,7 +210,7 @@ def validate_design_coverage(
             or not linked <= set(context["interfaces"][key]["actionIds"])
             or not constraints <= {cid for aid in linked for cid in constraint_ids[aid]}
         ):
-            raise ValueError("设计覆盖引用超出已确认接口的动作或约束")
+            raise ModelContractError("设计覆盖引用超出已确认接口的动作或约束")
         covered_actions.update(linked)
         if frozen and constraints:
             raise UserFacingError("已审核设计的约束来源缺少可核查依据，请重新生成并审核设计")
@@ -233,7 +234,7 @@ def parse_matched_design(
 ) -> tuple[dict, dict]:
     value = parse_json(raw)
     if not isinstance(value, dict) or set(value) != {"apiDesign", COVERAGE_FIELD}:
-        raise ValueError("确认来源设计必须同时返回设计和覆盖记录")
+        raise ModelContractError("确认来源设计必须同时返回设计和覆盖记录")
     design = validate_design_object(value["apiDesign"], extraction, definitions=definitions)
     return design, validate_design_coverage(value[COVERAGE_FIELD], design, context)
 

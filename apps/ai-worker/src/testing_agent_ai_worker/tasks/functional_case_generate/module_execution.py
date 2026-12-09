@@ -4,21 +4,34 @@ import asyncio
 import inspect
 import shutil
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
+
+from testing_agent_ai_worker.tasks.retention import private_directory, temporary_workspace
 
 from .validation import ValidationContext
 
 
-def prepare_module_workspace(workspace: str | None, dispatch: str, index: int) -> str | None:
-    """Copy skills so module agents cannot overwrite each other's working files."""
+@contextmanager
+def module_dispatch(workspace: str | None, dispatch: str) -> Iterator[Path | None]:
     if workspace is None:
+        yield None
+        return
+    root = Path(workspace).absolute()
+    with temporary_workspace(root / "module-runs" / dispatch, root) as directory:
+        yield directory
+
+
+def prepare_module_workspace(dispatch: Path | None, index: int) -> str | None:
+    """Copy skills so module agents cannot overwrite each other's working files."""
+    if dispatch is None:
         return None
-    root = Path(workspace).resolve()
-    target = root / "module-runs" / dispatch / str(index)
-    target.mkdir(parents=True, exist_ok=True)
-    if (root / "skills").is_dir():
-        shutil.copytree(root / "skills", target / "skills", dirs_exist_ok=True)
+    skills = dispatch.parent.parent / "skills"
+    target = private_directory(dispatch / str(index), dispatch)
+    if skills.is_dir():
+        shutil.copytree(skills, target / "skills", dirs_exist_ok=True)
     return str(target)
 
 

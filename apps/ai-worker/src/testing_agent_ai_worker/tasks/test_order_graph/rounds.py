@@ -137,10 +137,30 @@ def build_retry_suffix(errors: list[str]) -> str:
     return f"\n\n【上一次输出未通过校验，请修正后重新输出完整累计图谱 JSON】\n{detail}"
 
 
-def parse_graph_text(raw: str, allowed_case_ids: set[str]) -> dict[str, Any]:
+def parse_graph_text(
+    raw: str, allowed_case_ids: set[str], existing_graph: dict[str, Any]
+) -> dict[str, Any]:
     """校验本轮图谱：复用关系产物契约，并要求引用的 case_id 都在用例文件全集内。"""
 
     canonical = validate_output(
         "relation_analysis", str(raw), expected_case_ids=list(allowed_case_ids)
     )
-    return json.loads(canonical)
+    graph = json.loads(canonical)
+    edges = {
+        edge["edge_id"]: (edge["from_case_id"], edge["to_case_id"], edge["relation_type"])
+        for edge in graph["edges"]
+    }
+    for edge in existing_graph["edges"]:
+        identity = (edge["from_case_id"], edge["to_case_id"], edge["relation_type"])
+        if edges.get(edge["edge_id"]) != identity:
+            raise ValueError("累计图谱必须保留上一轮已校验的边及其端点和类型")
+    paths = [path["case_ids"] for path in graph["main_paths"]]
+    for path in existing_graph["main_paths"]:
+        previous = path["case_ids"]
+        if not any(
+            previous == candidate[start : start + len(previous)]
+            for candidate in paths
+            for start in range(len(candidate) - len(previous) + 1)
+        ):
+            raise ValueError("累计图谱必须保留上一轮已校验的主骨，允许连续延伸或合并")
+    return graph

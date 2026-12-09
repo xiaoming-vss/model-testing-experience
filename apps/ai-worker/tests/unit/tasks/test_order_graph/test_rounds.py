@@ -114,6 +114,34 @@ class RoundFilesTest(unittest.TestCase):
 
 
 class ParseGraphTextTest(unittest.TestCase):
+    def test_later_round_must_preserve_edges_and_main_path(self) -> None:
+        first = {
+            "schema_version": "2.0",
+            "main_paths": [{"path_id": "P1", "case_ids": ["C1", "C2"]}],
+            "edges": [
+                {
+                    "edge_id": "E1",
+                    "from_case_id": "C1",
+                    "to_case_id": "C2",
+                    "relation_type": "next",
+                    "order": 1,
+                }
+            ],
+        }
+        new_edge = {**first["edges"][0], "edge_id": "E2", "from_case_id": "C2", "to_case_id": "C3"}
+        allowed = {"C1", "C2", "C3"}
+        for output in (empty_graph(), {**empty_graph(), "edges": [new_edge]}):
+            with self.assertRaisesRegex(ValueError, "保留上一轮已校验的边"):
+                parse_graph_text(json.dumps(output), allowed, first)
+        with self.assertRaisesRegex(ValueError, "保留上一轮已校验的主骨"):
+            parse_graph_text(json.dumps({**first, "main_paths": []}), allowed, first)
+        extended = {
+            **first,
+            "main_paths": [{"path_id": "P1", "case_ids": ["C1", "C2", "C3"]}],
+            "edges": [*first["edges"], new_edge],
+        }
+        self.assertEqual(parse_graph_text(json.dumps(extended), allowed, first), extended)
+
     def test_accepts_valid_graph_and_strips_code_fence(self) -> None:
         graph = {
             "schema_version": "2.0",
@@ -129,7 +157,7 @@ class ParseGraphTextTest(unittest.TestCase):
             ],
         }
 
-        parsed = parse_graph_text(f"```json\n{json.dumps(graph)}\n```", {"C1", "C2"})
+        parsed = parse_graph_text(f"```json\n{json.dumps(graph)}\n```", {"C1", "C2"}, empty_graph())
 
         self.assertEqual(graph, parsed)
 
@@ -149,9 +177,10 @@ class ParseGraphTextTest(unittest.TestCase):
         }
 
         with self.assertRaises(ValueError) as raised:
-            parse_graph_text(json.dumps(graph), {"C1", "C2"})
+            parse_graph_text(json.dumps(graph), {"C1", "C2"}, empty_graph())
 
-        self.assertIn("C9", str(raised.exception))
+        self.assertIn("未知 ID", str(raised.exception))
+        self.assertNotIn("C9", str(raised.exception))
 
     def test_retry_suffix_carries_validation_errors(self) -> None:
         suffix = build_retry_suffix(["invalid_json: 顶层必须是对象"])

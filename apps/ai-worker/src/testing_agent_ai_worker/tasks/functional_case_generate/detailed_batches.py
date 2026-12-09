@@ -18,7 +18,7 @@ from testing_agent_ai_worker.traceable_test_points import validate_traceable_tes
 
 from .case_ids import assign_case_ids
 from .case_planning import CasePlan, plan_case_generation
-from .module_execution import ModuleProgress, prepare_module_workspace
+from .module_execution import ModuleProgress, module_dispatch, prepare_module_workspace
 from .validation import CaseRetentionError, context, generate_validated
 
 LOGGER = logging.getLogger("testing_agent_ai_worker")
@@ -28,22 +28,30 @@ def _module_of(case: Any) -> str:
     return str(case.get("case_module") or case.get("module") or "未分组").strip() or "未分组"
 
 
+def _remaining_cases(previous: list[Any], output: dict[str, Any]) -> list[Any]:
+    known = {case["case_id"] for case in previous if case.get("case_id")}
+    removed = [item["caseId"] for item in output.get("removedCases") or []]
+    declared = set(removed)
+    if len(removed) != len(declared):
+        raise CaseRetentionError("removedCases 中的 caseId 不得重复")
+    if declared - known:
+        raise CaseRetentionError("removedCases 中的 caseId 必须来自当前模块的候选用例")
+    return [case for case in previous if case.get("case_id") not in declared]
+
+
+def _disallow_removals(output: dict[str, Any]) -> None:
+    if output.get("removedCases"):
+        raise CaseRetentionError("仅当前候选的优化任务允许声明 removedCases")
+
+
 def _retention_check(previous: list[Any]) -> Callable[[dict[str, Any]], None]:
     """A revision keeps every current case that it does not declare in ``removedCases``."""
 
-    # Only platform-issued identity can be followed; hand-written cases carry none.
-    tracked = [case for case in previous if isinstance(case, dict) and case.get("case_id")]
-
     def check(output: dict[str, Any]) -> None:
-        kept = {case["case_id"] for case in assign_case_ids(output.get("cases") or [], tracked)}
-        declared = {
-            str(item.get("caseId") or "").strip() for item in output.get("removedCases") or []
-        }
-        lost = [
-            case
-            for case in tracked
-            if case["case_id"] not in kept and case["case_id"] not in declared
-        ]
+        remaining = _remaining_cases(previous, output)
+        cases = output["cases"]
+        kept = {case["case_id"] for case in assign_case_ids(cases, remaining)}
+        lost = [case for case in remaining if case.get("case_id") and case["case_id"] not in kept]
         if lost:
             listing = "、".join(
                 f"{case.get('case_title') or case.get('title') or case.get('name')}"
@@ -220,7 +228,7 @@ async def run_functional_detailed_case_batches(
             session_key=session_key,
         )
     batches = _build_model_batches(case_names_json, plan)
-    current_cases = []
+    current_cases: list[Any] = []
     module_previous: dict[str, list[Any]] = {}
     if current_cases_json.strip() and revision_instruction:
         previous_result = json.loads(_normalize_json_text(current_cases_json))
@@ -287,8 +295,12 @@ async def run_functional_detailed_case_batches(
         nonlocal stopping
         batch = batches[index]
         checks: list[Callable[[dict[str, Any]], None]] = []
+        module = batch["model_name"]
+        previous = module_previous.get(module, [])
         if revision_instruction:
-            checks.append(_retention_check(module_previous[batch["model_name"]]))
+            checks.append(_retention_check(previous))
+        else:
+            checks.append(_disallow_removals)
         targets = batch.get("targets")
         if targets is not None:
             checks.append(_target_check(targets, batch["model_name"]))
@@ -299,9 +311,7 @@ async def run_functional_detailed_case_batches(
             try:
                 await progress.emit(index, "running" if initial is None else "repairing")
                 if index not in workspaces:
-                    workspaces[index] = await asyncio.to_thread(
-                        prepare_module_workspace, workspace, dispatch, index
-                    )
+                    workspaces[index] = prepare_module_workspace(directory, index)
 
                 async def report_validation(event: dict) -> None:
                     if event.get("status") == "repairing":
@@ -341,47 +351,54 @@ async def run_functional_detailed_case_batches(
                 if token is not None:
                     context.reset(token)
 
-    await progress.emit()
-    tasks = [asyncio.create_task(run_module(index)) for index in range(len(batches))]
-    try:
-        outputs = await asyncio.gather(*tasks)
-        await progress.emit(status="merging")
-        for index, output in enumerate(outputs):
-            # Cross-module validation remains ordered and retains bounded repair.
-            from .validation import validate_output
+    with module_dispatch(workspace, dispatch) as directory:
+        await progress.emit()
+        tasks = [asyncio.create_task(run_module(index)) for index in range(len(batches))]
+        try:
+            outputs = await asyncio.gather(*tasks)
+            await progress.emit(status="merging")
+            reusable_cases: list[Any] = []
+            for index, output in enumerate(outputs):
+                # Cross-module validation remains ordered and retains bounded repair.
+                from .validation import validate_output
 
-            try:
-                validate_output("detailed_cases", output, previous_cases=merged_cases)
-            except (ValueError, TypeError):
-                output = await run_module(index, initial=output)
-            merged_cases.extend(_extract_cases(output, batches[index]["model_name"]))
-            if on_progress is not None:
-                await asyncio.to_thread(
-                    on_progress, "", batches[index]["model_name"], index + 1, len(batches)
+                try:
+                    validate_output("detailed_cases", output, previous_cases=merged_cases)
+                except (ValueError, TypeError):
+                    output = await run_module(index, initial=output)
+                parsed = json.loads(output)
+                module = batches[index]["model_name"]
+                reusable_cases.extend(_remaining_cases(module_previous.get(module, []), parsed))
+                merged_cases.extend(parsed["cases"])
+                if on_progress is not None:
+                    await asyncio.to_thread(
+                        on_progress, "", batches[index]["model_name"], index + 1, len(batches)
+                    )
+            cases = assign_case_ids(merged_cases, reusable_cases)
+            refs = {target["id"]: target["pointRefs"] for target in plan.targets} if plan else {}
+            previous_refs = {
+                case["case_id"]: case["sourcePoints"]
+                for case in reusable_cases
+                if case.get("case_id") and case.get("sourcePoints")
+            }
+            for case in cases:
+                point_refs = refs.get(case.pop("generationTargetId", None)) or previous_refs.get(
+                    case["case_id"]
                 )
-        cases = assign_case_ids(merged_cases, current_cases)
-        refs = {target["id"]: target["pointRefs"] for target in plan.targets} if plan else {}
-        previous_refs = {
-            case["case_id"]: case["sourcePoints"]
-            for case in current_cases
-            if case.get("case_id") and case.get("sourcePoints")
-        }
-        for case in cases:
-            source_points = refs.get(case.pop("generationTargetId", None)) or previous_refs.get(
-                case["case_id"]
+                if point_refs:
+                    case["sourcePoints"] = point_refs
+            content: dict[str, Any] = {"cases": cases}
+            if plan is not None or previous_findings is not None:
+                content["historicalCaseFindings"] = plan.findings if plan else previous_findings
+            result = json.dumps(content, ensure_ascii=False)
+            await progress.emit(status="completed")
+            return result
+        except BaseException as error:
+            stopping = True
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            await progress.stop(
+                "canceled" if isinstance(error, asyncio.CancelledError) else "failed"
             )
-            if source_points:
-                case["sourcePoints"] = source_points
-        content = {"cases": cases}
-        if plan is not None or previous_findings is not None:
-            content["historicalCaseFindings"] = plan.findings if plan else previous_findings
-        result = json.dumps(content, ensure_ascii=False)
-        await progress.emit(status="completed")
-        return result
-    except BaseException as error:
-        stopping = True
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
-        await progress.stop("canceled" if isinstance(error, asyncio.CancelledError) else "failed")
-        raise
+            raise

@@ -113,6 +113,8 @@ class HttpResultSink:
         平台沿用 `configJson/resultYaml/resultSummaryJson` 三个通用字段承载中间结果。
         """
 
+        if progress.local_only:
+            return
         self.client.patch(
             self.progress_path_template.format(task_id=progress.task_id),
             json_body={

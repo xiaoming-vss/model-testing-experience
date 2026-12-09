@@ -56,17 +56,3 @@ class Verification(BaseModel):
     label: str = Field(default="", max_length=160)
     locator: Locator | None = None
     reason: str = Field(default="", max_length=500)
-
-
-class RuntimeControl(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    runtimeControlId: str = Field(min_length=1, max_length=240)
-    pageId: str = Field(min_length=1, max_length=240)
-    containerId: str = Field(default="", max_length=240)
-    scopeId: str = Field(min_length=1, max_length=240)
-    tag: str = Field(min_length=1, max_length=40)
-    role: str = Field(default="", max_length=80)
-    label: str = Field(default="", max_length=160)
-    locator: Locator
-    matches: int = Field(default=0, ge=0)

@@ -50,7 +50,7 @@ class PlatformHttpClient:
         """A caller's ``limit`` can only shorten the configured timeout."""
         if limit is None:
             return self.timeout_seconds
-        return max(0.1, min(self.timeout_seconds, limit))
+        return min(self.timeout_seconds, limit)
 
     def post(
         self, path: str, json_body: dict[str, Any], *, timeout_seconds: float | None = None

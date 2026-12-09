@@ -40,6 +40,7 @@ from testing_agent_ai_worker.tasks.api_case_generate.match_context import (
     validate_design_coverage,
     validate_matched_extraction,
 )
+from testing_agent_ai_worker.tasks.batch_progress import check_batch
 from testing_agent_ai_worker.tasks.result_summary import build_task_result_summary
 from testing_agent_ai_worker.worker.runner import TaskExecutor
 
@@ -198,15 +199,8 @@ class ApiCaseExecutor(TaskExecutor):
                     workspace=str(workspace),
                     extra_instruction=instruction,
                     media=media,
-                    on_validation_progress=lambda event: progress_callback(
-                        TaskProgress(
-                            task_id=task.task_id,
-                            attempt_id=task.attempt_id,
-                            current_stage=stage,
-                            stage_status="running",
-                            intermediate_json_text=json.dumps(config, ensure_ascii=False),
-                            result_summary_json=json.dumps({"outputValidation": event}),
-                        )
+                    on_validation_progress=lambda event: check_batch(
+                        task, stage, event, progress_callback
                     ),
                 )
             )

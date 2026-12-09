@@ -18,6 +18,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from testing_agent_ai_worker.models.execution import TaskResult
+from testing_agent_ai_worker.platform.http_client import lease_rejected
 
 DEFAULT_RETENTION_SECONDS = 7 * 24 * 60 * 60
 OUTBOX_VERSION = 1
@@ -36,6 +37,7 @@ class OutboxDrain:
     failed: int = 0
     expired: int = 0
     discarded: int = 0
+    rejected: int = 0
 
 
 class ResultOutbox:
@@ -50,11 +52,15 @@ class ResultOutbox:
         self.directory = Path(directory)
         self.retention_seconds = max(0.0, retention_seconds)
 
-    def save(self, result: TaskResult, *, lease_expires_at: datetime) -> Path:
+    def save(
+        self, result: TaskResult, *, lease_expires_at: datetime, rejected: bool = False
+    ) -> Path:
         """Write one result atomically with owner-only permissions."""
 
         self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         target = self.directory / self._filename(result)
+        if rejected:
+            target = target.with_suffix(".rejected")
         payload = {
             "version": OUTBOX_VERSION,
             "leaseExpiresAt": _as_utc(lease_expires_at).isoformat(),
@@ -83,22 +89,36 @@ class ResultOutbox:
         submit: Callable[[TaskResult], None],
         *,
         now: datetime | None = None,
+        stopped: Callable[[], bool] | None = None,
     ) -> OutboxDrain:
         """Retry deliverable entries and retain expired or failed ones."""
 
-        current = _as_utc(now or datetime.now(UTC))
-        entries, discarded = self._read_entries()
-        delivered = failed = expired = 0
-        for entry in entries:
+        delivered = failed = expired = discarded = rejected = 0
+        for path in sorted(self.directory.glob("*.json")):
+            if stopped is not None and stopped():
+                break
+            try:
+                entry = self._read_entry(path)
+            except (OSError, ValueError, TypeError):
+                path.unlink(missing_ok=True)
+                discarded += 1
+                continue
+            current = _as_utc(now or datetime.now(UTC))
             if entry.lease_expires_at <= current:
                 # The control plane retires attempts after lease expiry; a late
                 # completion must not reopen a run or race a new attempt.
+                entry.path.replace(entry.path.with_suffix(".expired"))
                 expired += 1
                 continue
             try:
                 submit(entry.result)
-            except Exception:
-                failed += 1
+            except Exception as exc:
+                if lease_rejected(exc):
+                    # Preserve the diagnostic and remove it from the retry queue atomically.
+                    entry.path.replace(entry.path.with_suffix(".rejected"))
+                    rejected += 1
+                else:
+                    failed += 1
                 continue
             try:
                 entry.path.unlink()
@@ -106,39 +126,35 @@ class ResultOutbox:
                 failed += 1
                 continue
             delivered += 1
-        discarded += self._prune(current)
+        discarded += self._prune(_as_utc(now or datetime.now(UTC)))
         return OutboxDrain(
             delivered=delivered,
             failed=failed,
             expired=expired,
             discarded=discarded,
+            rejected=rejected,
         )
 
-    def _read_entries(self) -> tuple[list[OutboxEntry], int]:
-        try:
-            paths = sorted(self.directory.glob("*.json"))
-        except OSError:
-            return [], 0
-        entries: list[OutboxEntry] = []
-        discarded = 0
-        for path in paths:
-            try:
-                payload = json.loads(path.read_text(encoding="utf-8"))
-                if not isinstance(payload, dict) or payload.get("version") != OUTBOX_VERSION:
-                    raise ValueError("unsupported outbox entry")
-                deadline = _parse_deadline(payload.get("leaseExpiresAt"))
-                result = TaskResult.model_validate(payload.get("result"))
-            except (OSError, ValueError, TypeError):
-                path.unlink(missing_ok=True)
-                discarded += 1
-                continue
-            entries.append(OutboxEntry(path=path, result=result, lease_expires_at=deadline))
-        return entries, discarded
+    @staticmethod
+    def _read_entry(path: Path) -> OutboxEntry:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(payload, dict) or payload.get("version") != OUTBOX_VERSION:
+            raise ValueError("unsupported outbox entry")
+        return OutboxEntry(
+            path=path,
+            result=TaskResult.model_validate(payload.get("result")),
+            lease_expires_at=_parse_deadline(payload.get("leaseExpiresAt")),
+        )
 
     def _prune(self, now: datetime) -> int:
         cutoff = now.timestamp() - self.retention_seconds
         discarded = 0
-        paths = [*self.directory.glob("*.json"), *self.directory.glob("*.tmp")]
+        paths = [
+            *self.directory.glob("*.json"),
+            *self.directory.glob("*.rejected"),
+            *self.directory.glob("*.expired"),
+            *self.directory.glob("*.tmp"),
+        ]
         for path in paths:
             try:
                 if path.stat().st_mtime < cutoff:

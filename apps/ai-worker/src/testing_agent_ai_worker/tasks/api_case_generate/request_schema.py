@@ -3,6 +3,8 @@
 from collections.abc import Iterator
 from typing import Any
 
+from testing_agent_ai_worker.tasks.runtime_json import ModelContractError
+
 PARAMETER_SECTIONS = {"headers": "headers", "path_params": "pathParams", "query": "query"}
 
 
@@ -72,19 +74,19 @@ def validate_extracted_structure(value: Any, definition: Any, *, headers: bool =
     normalize = str.lower if headers else str
     keys = {normalize(key) for key in value} if isinstance(value, dict) else set()
     if headers and isinstance(value, dict) and len(keys) != len(value):
-        raise ValueError("冻结提取包含大小写重复的同名请求头")
+        raise ModelContractError("冻结提取包含大小写重复的同名请求头")
     if schema.get("type") == "object" or "properties" in schema or required:
         if not isinstance(value, dict) or not required <= keys:
-            raise ValueError("缺少冻结必传字段或对象结构不一致")
+            raise ModelContractError("缺少冻结必传字段或对象结构不一致")
     if schema.get("type") == "array" or "items" in schema:
         if not isinstance(value, list):
-            raise ValueError("冻结数组结构不完整")
+            raise ModelContractError("冻结数组结构不完整")
     if isinstance(value, dict):
         if (
             schema.get("additionalProperties") is False
             and not value.keys() <= object_schema(schema.get("properties")).keys()
         ):
-            raise ValueError("包含冻结定义之外的字段")
+            raise ModelContractError("包含冻结定义之外的字段")
         for key, item in value.items():
             validate_extracted_structure(item, property_schema(schema, key))
     elif isinstance(value, list):

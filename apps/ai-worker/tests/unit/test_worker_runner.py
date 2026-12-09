@@ -4,6 +4,7 @@ import time
 import unittest
 from datetime import datetime
 from pathlib import Path
+from unittest.mock import patch
 
 import httpx
 
@@ -13,7 +14,12 @@ from testing_agent_ai_worker.models.task import Task, TaskPayload
 from testing_agent_ai_worker.platform.result_sink import ResultSink
 from testing_agent_ai_worker.worker.lifecycle import WorkerLifecycle
 from testing_agent_ai_worker.worker.outbox import ResultOutbox
-from testing_agent_ai_worker.worker.runner import LeaseLostError, TaskExecutor, WorkerRunner
+from testing_agent_ai_worker.worker.runner import (
+    LeaseLostError,
+    TaskExecutor,
+    WorkerRunner,
+    _LeaseState,
+)
 from tests.support.lifecycle import lifecycle
 
 
@@ -369,6 +375,40 @@ class _SleepingExecutor(TaskExecutor):
 
 
 class WorkerRunnerTests(unittest.TestCase):
+    def test_expired_claim_does_not_attempt_any_lifecycle_requests(self) -> None:
+        task = self._make_task()
+        task.lease_deadline_monotonic = time.monotonic() - 1
+        sink = _RecordingSink()
+        runner = self._lease_runner(sink, _SuccessfulExecutor())
+
+        self.assertIsNone(runner.process_task(task))
+        self.assertEqual(sink.timeouts, [])
+        self.assertEqual(sink.result_calls, [])
+
+    def test_renewal_after_original_deadline_cannot_revive_lease(self) -> None:
+        times = iter([100.0, 108.0, 111.0])
+        state = _LeaseState(lease_seconds=10, max_failures=3, deadline=110, clock=times.__next__)
+
+        sent, timeout = state.renewal_budget()
+        self.assertEqual((sent, timeout), (108, 1))
+        state.record_success(sent)
+
+        # The renewal's proposed window would extend to 118, but 110 already passed.
+        self.assertTrue(state.lost)
+
+    def test_local_checkpoint_does_not_submit_progress(self) -> None:
+        class LocalCheckpoint(_SuccessfulExecutor):
+            def execute(self, task, started_at, progress_callback):
+                progress_callback(TaskProgress(task_id=task.task_id, local_only=True))
+                return super().execute(task, started_at, progress_callback)
+
+        sink = _RecordingSink()
+        runner = self._lease_runner(sink, LocalCheckpoint())
+
+        self.assertIsNotNone(runner.process_task(self._make_task()))
+        self.assertEqual(len(sink.progress_calls), 1)
+        self.assertFalse(sink.progress_calls[0].local_only)
+
     def _make_task(self) -> Task:
         return Task(
             task_id="task-1",
@@ -427,7 +467,8 @@ class WorkerRunnerTests(unittest.TestCase):
         self.assertIn("task=task-1 attempt=run-1 error=RuntimeError", "\n".join(logs.output))
 
     def test_process_task_sends_heartbeat_while_executor_is_running(self) -> None:
-        sink = _RecordingSink()
+        # A slow started response leaves less than the normal heartbeat interval.
+        sink = _SlowAnswerStartSink(delay=0.65)
         runner = WorkerRunner(
             executor=_HeartbeatAwareExecutor(sink),
             result_sink=sink,
@@ -652,7 +693,9 @@ class WorkerRunnerTests(unittest.TestCase):
         sink = _RecordingSink()
         runner = self._lease_runner(sink, _SuccessfulExecutor(), interval=60)
 
-        self.assertIsNotNone(runner.process_task(self._make_task()))
+        with patch.object(runner, "recover_outbox") as recover:
+            self.assertIsNotNone(runner.process_task(self._make_task()))
+        recover.assert_not_called()
 
         self.assertEqual(["started", "progress"], [call for call, _ in sink.timeouts])
         self.assertTrue(all(0 < limit <= 0.5 for _, limit in sink.timeouts))
@@ -807,7 +850,7 @@ class WorkerLifecycleTests(unittest.TestCase):
 
         self.assertEqual(15, lifecycle.heartbeat_interval_for(30))
         self.assertEqual(5, lifecycle.heartbeat_interval_for(10))
-        self.assertEqual(1, lifecycle.heartbeat_interval_for(1))
+        self.assertEqual(0.5, lifecycle.heartbeat_interval_for(1))
 
     def test_heartbeat_interval_without_a_configured_value_is_half_the_lease(self) -> None:
         lifecycle = WorkerLifecycle(

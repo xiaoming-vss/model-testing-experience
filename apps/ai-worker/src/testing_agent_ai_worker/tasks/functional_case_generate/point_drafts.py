@@ -8,6 +8,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 from uuid import uuid4
 
+from testing_agent_ai_worker.tasks.runtime_json import ModelContractError
 from testing_agent_ai_worker.traceable_test_points import validate_traceable_test_points
 
 from .module_execution import ModuleProgress
@@ -44,13 +45,13 @@ def _check_group(value: dict[str, Any], index: int, groups: list[PointDraftGroup
     owners = {object_id: i for i, group in enumerate(groups) for object_id in group.object_ids}
     shared = len(groups) - 1
     if value["reviewStatus"] != "self_review_only" or value.get("reviewIssues"):
-        raise ValueError("分组初稿须为 self_review_only，不提交独立审查意见")
-    for point in value["testPoints"]:
+        raise ModelContractError("分组初稿须为 self_review_only，不提交独立审查意见")
+    for point_index, point in enumerate(value["testPoints"]):
         assigned = {owners[key] for key in point["testObjectIds"]}
         owner = next(iter(assigned)) if len(assigned) == 1 else shared
         if owner != index:
-            raise ValueError(
-                f"分组范围错误：{point['id']} 不属于本组，请只返回指定对象或公共范围的测试点"
+            raise ModelContractError(
+                f"分组范围错误：testPoints[{point_index}] 不属于本组，请只返回指定对象或公共范围的测试点"
             )
 
 

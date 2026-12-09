@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from enum import Enum
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class TaskStatus(str, Enum):
@@ -37,3 +37,4 @@ class TaskProgress(BaseModel):
     stage_status: str = ""
     intermediate_json_text: str = ""
     result_summary_json: str = ""
+    local_only: bool = Field(default=False, exclude=True)

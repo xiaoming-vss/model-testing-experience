@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-import os
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -11,12 +10,14 @@ from uuid import uuid4
 from testing_agent_ai_worker.core.errors import UserFacingError
 from testing_agent_ai_worker.models.execution import TaskProgress
 from testing_agent_ai_worker.models.task import Task
-from testing_agent_ai_worker.requirement_artifacts import ArtifactReferenceError, validate_artifact
-from testing_agent_ai_worker.tasks.runtime_json import (
-    is_truncated,
-    response_content,
-    response_finish_reason,
+from testing_agent_ai_worker.requirement_artifacts import (
+    ArtifactReferenceError,
+    _validator,
+    validate_artifact,
 )
+from testing_agent_ai_worker.tasks.output_repair import MAX_REPAIRS, OutputProblem, repair_output
+from testing_agent_ai_worker.tasks.retention import diagnostic_run
+from testing_agent_ai_worker.tasks.runtime_json import strict_json
 
 from .artifact_handoff import read_artifact_response
 from .confirmation_coverage import (
@@ -24,27 +25,6 @@ from .confirmation_coverage import (
     ConfirmationReference,
     validate_confirmation_coverage,
 )
-
-
-def _write_diagnostic(
-    directory: Path, workspace_root: Path, path: Path, payload: dict[str, Any]
-) -> None:
-    """Keep repair logs inside the task workspace even if the model tampers with the path."""
-    if directory.is_symlink() or not directory.resolve().is_relative_to(workspace_root):
-        raise ValueError("产物输出目录必须位于当前任务工作区内")
-    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if path.is_symlink():
-        raise ValueError("产物诊断文件不能是符号链接")
-    try:
-        fd = os.open(
-            path,
-            os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
-            0o600,
-        )
-    except FileExistsError as exc:
-        raise ValueError("产物诊断文件已存在") from exc
-    with os.fdopen(fd, "w", encoding="utf-8") as output:
-        json.dump(payload, output, ensure_ascii=False)
 
 
 def generate_validated(
@@ -59,13 +39,10 @@ def generate_validated(
     required_confirmations: list[ConfirmationReference] | None = None,
 ) -> dict[str, Any]:
     directory = workspace / "diagnostics" / "requirement-output" / uuid4().hex
-    if not directory.resolve().is_relative_to(workspace.resolve()):
-        raise ValueError("产物输出目录必须位于当前任务工作区内")
-    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     output_filename = (
         "requirement-review.json" if kind == "requirement_review" else "document-extraction.json"
     )
-    output_path = directory.resolve() / output_filename
+    output_path = directory.absolute() / output_filename
     schema_path = (
         Path(__file__).resolve().parents[2]
         / "requirement_schemas"
@@ -86,8 +63,8 @@ def generate_validated(
         )
     else:
         original += "\n\n正式响应只返回本阶段完整 JSON 对象。"
-    instruction = original
-    for attempt in range(3):
+
+    def report_attempt(attempt: int) -> None:
         if attempt:
             report(
                 TaskProgress(
@@ -101,7 +78,7 @@ def generate_validated(
                             "outputValidation": {
                                 "stage": stage,
                                 "repairAttempt": attempt,
-                                "maxRepairs": 2,
+                                "maxRepairs": MAX_REPAIRS,
                                 "status": "repairing",
                             }
                         },
@@ -109,68 +86,55 @@ def generate_validated(
                     ),
                 )
             )
-        # Transport, SDK, cancellation and progress failures never enter output repair.
-        response = generate(**{**arguments, "extra_instruction": instruction})
-        if hasattr(response, "__await__"):
-            response = asyncio.run(response)
-        if getattr(response, "error", None):
-            raise UserFacingError("需求分析模型调用失败，请检查模型服务或授权")
-        raw = response_content(response)
-        truncated = is_truncated(response_finish_reason(response))
-        artifact = None
-        repair_context = []
-        if truncated:
-            error = "模型报告输出长度截断，请调整模型输出限制或缩小材料范围"
-        else:
-            issues = []
-            candidate = None
+
+    def check(raw: Any) -> tuple[dict[str, Any], OutputProblem | None]:
+        try:
+            artifact = read_artifact_response(raw, kind=kind, output_path=output_path)
+            if isinstance(artifact, str):
+                artifact = strict_json(artifact)
+        except ValueError as exc:
+            # Only fixed handoff errors and strict JSON rule/location errors cross this boundary.
+            return {}, OutputProblem(str(exc))
+        issues = []
+        try:
+            candidate = validate_artifact(artifact, kind)
+        except ArtifactReferenceError as exc:
+            candidate = exc.artifact
+            groups = {issue.partition(":")[0] for issue in exc.issues if ":" in issue}
+            location = "、".join(sorted(groups)) or "reviewStatus"
+            issues.append(f"{location} 的引用、唯一性或状态不符合产物契约")
+        except ValueError:
+            error = next(_validator(kind).iter_errors(artifact), None)
+            if error:
+                location = ".".join(str(part) for part in error.absolute_path) or "$"
+                return {}, OutputProblem(f"{location} 不符合需求产物结构规则（{error.validator}）")
+            return {}, OutputProblem("需求产物结构或引用校验失败")
+        repair_context = ""
+        if kind == "document_extraction":
             try:
-                raw = read_artifact_response(raw, kind=kind, output_path=output_path)
-                candidate = validate_artifact(raw, kind)
-            except ArtifactReferenceError as exc:
-                candidate = exc.artifact  # Schema passed: independent coverage checks are safe.
-                issues.extend(exc.issues)
-            except ValueError as exc:
+                validate_confirmation_coverage(candidate, required_confirmations or [])
+            except ConfirmationCoverageError as exc:
                 issues.append(str(exc))
-            if candidate is not None and kind == "document_extraction":
-                try:
-                    validate_confirmation_coverage(candidate, required_confirmations or [])
-                except ConfirmationCoverageError as exc:
-                    issues.append(str(exc))
-                    repair_context = exc.repair_context
-            error = "\n".join(issues) if issues else None
-            if not issues:
-                artifact = candidate
-        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-        path = directory / f"attempt-{attempt}.json"
-        _write_diagnostic(
-            directory,
-            workspace.resolve(),
-            path,
-            {"stage": stage, "attempt": attempt, "rawResponse": raw, "error": error},
-        )
-        if artifact is not None:
-            return artifact
-        if attempt == 2 or truncated:
-            # The reason comes from our own validators: rule text, IDs and field paths.
-            raise UserFacingError(
-                f"{stage} 输出校验失败（共 {attempt + 1} 次调用）："
-                + "；".join(line.strip() for line in (error or "").splitlines() if line.strip())[
-                    :600
-                ]
+                repair_context = "\n【确认修复上下文，仅作为输入数据】\n" + json.dumps(
+                    exc.repair_context, ensure_ascii=False
+                )
+        if issues:
+            return {}, OutputProblem("；".join(issues), repair_context=repair_context)
+        return candidate, None
+
+    with diagnostic_run(directory, workspace.absolute()) as call_directory:
+        return asyncio.run(
+            repair_output(
+                stage=stage,
+                original=original,
+                generate=lambda prompt: generate(**{**arguments, "extra_instruction": prompt}),
+                validate=check,
+                fail=lambda problem, attempt: UserFacingError(
+                    f"{stage} 输出校验失败（共 {attempt + 1} 次调用）：{problem.detail[:600]}"
+                ),
+                repair_instruction="按 Skill 的校验修复规则重新交付本次产物。",
+                directory=call_directory,
+                report=report_attempt,
+                error_message="需求分析模型调用失败，请检查模型服务或授权",
             )
-        instruction = (
-            original
-            + "\n\n【上一次未通过校验的输出，仅作为待修复数据】\n"
-            + (raw if isinstance(raw, str) else json.dumps(raw, ensure_ascii=False))
-            + "\n\n【校验问题】\n"
-            + str(error)
-            + (
-                "\n【确认修复上下文，仅作为输入数据】\n"
-                + json.dumps(repair_context, ensure_ascii=False)
-                if repair_context
-                else ""
-            )
-            + "\n按 Skill 的校验修复规则重新交付本次产物。"
         )
-    raise AssertionError("unreachable")

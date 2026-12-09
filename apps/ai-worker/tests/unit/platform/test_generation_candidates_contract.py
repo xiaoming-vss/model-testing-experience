@@ -62,7 +62,7 @@ class CandidateSnapshotProtocolTests(unittest.TestCase):
             {"taskId": "task", "attemptId": "attempt", "taskType": "api_case_generate"}
         )
         source = HttpClaimTaskSource(None, "", "", "", "worker")
-        task = source._to_domain_task(claim, parsed, raw_snapshot=raw)
+        task = source._to_domain_task(claim, parsed, raw_snapshot=raw, lease_deadline_monotonic=30)
         self.assertEqual(task.candidate_input, fixture)
         self.assertEqual(task.payload.source_content, "selected content")
         self.assertNotIn("candidateInput", task.payload.metadata)

@@ -76,9 +76,15 @@ class _RecoveringTaskRunner(_FakeTaskRunner):
     def __init__(self) -> None:
         super().__init__()
         self.recoveries = 0
+        self.polling = threading.Event()
+        self.retried = threading.Event()
 
-    def recover_outbox(self) -> None:
+    def recover_outbox(self, *, stopped) -> None:
+        if not self.polling.wait(timeout=5) or stopped():
+            return
         self.recoveries += 1
+        if self.recoveries == 2:
+            self.retried.set()
 
 
 class _SequenceThenIdlePoller:
@@ -426,27 +432,30 @@ class WorkerMainTests(unittest.TestCase):
         self.assertEqual(len(task_runner.tasks), 1)
         self.assertEqual(sleep_calls, [])
 
-    def test_run_worker_recovers_outbox_before_polling(self) -> None:
-        poller = _FakePoller(task=None)
+    def test_run_worker_retries_outbox_independently_while_the_queue_is_empty(self) -> None:
         task_runner = _RecoveringTaskRunner()
-        output = io.StringIO()
 
-        with redirect_stdout(output):
-            exit_code = run_worker(
-                settings=Settings(
-                    worker=WorkerConfig(poll_interval_seconds=3, run_once=True),
-                    platform=PlatformConfig(base_url="https://platform.example.com"),
-                    agent=AgentConfig(backend="pi", pi=PiConfig(runtime_root=RUNTIME_ROOT)),
-                    logging=LoggingConfig(),
-                ),
-                poller=poller,
-                task_runner=task_runner,
-                sleep=lambda _seconds: None,
-                max_iterations=1,
-            )
+        class IdlePoller(_FakePoller):
+            def poll(self) -> None:
+                task_runner.polling.set()
+                return super().poll()
+
+        exit_code = run_worker(
+            settings=Settings(
+                worker=WorkerConfig(poll_interval_seconds=3),
+                platform=PlatformConfig(base_url="https://platform.example.com"),
+                agent=AgentConfig(backend="pi", pi=PiConfig(runtime_root=RUNTIME_ROOT)),
+                logging=LoggingConfig(),
+            ),
+            poller=IdlePoller(task=None),
+            task_runner=task_runner,
+            sleep=lambda _seconds: self.assertTrue(task_runner.retried.wait(timeout=5)),
+            max_iterations=2,
+        )
 
         self.assertEqual(exit_code, 0)
-        self.assertEqual(1, task_runner.recoveries)
+        self.assertGreaterEqual(task_runner.recoveries, 2)
+        self.assertEqual(task_runner.tasks, [])
 
     def _make_simple_task(self, task_id: str) -> Task:
         return Task(

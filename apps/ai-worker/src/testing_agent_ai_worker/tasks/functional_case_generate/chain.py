@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -16,7 +15,7 @@ from testing_agent_ai_worker.tasks.functional_case_generate.detailed_batches imp
     run_functional_detailed_case_batches,
 )
 
-from .module_execution import prepare_module_workspace
+from .module_execution import module_dispatch, prepare_module_workspace
 from .point_revision import PointRevision
 from .traceable_review import generate_traceable_points
 from .validation import generate_validated, validate_output
@@ -88,11 +87,10 @@ async def _run_traceable_phase(
     phase_session = session_key if phase == "generate" else f"{session_key}:{phase}"
     if phase.startswith("draft-"):
         _, dispatch, index = phase.split("-")
-        child_workspace = await asyncio.to_thread(
-            prepare_module_workspace, workspace, f"points-{dispatch}", int(index)
-        )
-        async with factory(config_path=config_path, workspace=child_workspace) as child:
-            return await child.run(prompt, session_key=phase_session, **media_args)
+        with module_dispatch(workspace, f"points-{dispatch}-{index}") as directory:
+            child_workspace = prepare_module_workspace(directory, int(index))
+            async with factory(config_path=config_path, workspace=child_workspace) as child:
+                return await child.run(prompt, session_key=phase_session, **media_args)
     if phase.startswith("audit-"):
         # Agent contexts serialize their own calls; separate contexts permit independent reviews.
         async with factory(config_path=config_path, workspace=workspace) as reviewer:

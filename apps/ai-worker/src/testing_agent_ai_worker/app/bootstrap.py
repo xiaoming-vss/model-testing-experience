@@ -38,7 +38,7 @@ from testing_agent_ai_worker.tasks.code_risk_analysis.executor import (
 from testing_agent_ai_worker.tasks.functional_case_generate.executor import (
     FunctionalCaseExecutor,
 )
-from testing_agent_ai_worker.tasks.git_workspace import sweep_expired_workspaces
+from testing_agent_ai_worker.tasks.git_workspace import sweep_task_artifacts
 from testing_agent_ai_worker.tasks.repository_profile.executor import (
     RepositoryProfileExecutor,
 )
@@ -215,14 +215,26 @@ def run_worker(
     resolved_settings = settings or load_settings(config_path)
     apply_environment(resolved_settings.agent.active)
     migrate_legacy_sessions(resolved_settings.agent.active)
-    sweep_expired_workspaces(resolved_settings.agent.active)
+    sweep_task_artifacts(resolved_settings.agent.active)
     sweep_task_configs(resolve_runtime_paths(resolved_settings.agent.active).temp_configs_dir)
     resolved_poller = poller or build_task_poller(resolved_settings)
     resolved_task_runner = task_runner or build_task_runner(resolved_settings)
     resolved_logger = logger or logging.getLogger("testing_agent_ai_worker")
-    recover_outbox = getattr(resolved_task_runner, "recover_outbox", None)
-    if callable(recover_outbox):
-        recover_outbox()
+    maintenance_stop = threading.Event()
+    maintenance = threading.Thread(
+        target=_recover_outbox_periodically,
+        args=(resolved_task_runner, maintenance_stop),
+        name="result-outbox",
+        daemon=True,
+    )
+    maintenance.start()
+    artifact_cleanup = threading.Thread(
+        target=_sweep_task_artifacts_periodically,
+        args=(resolved_settings, maintenance_stop),
+        name="task-artifact-cleanup",
+        daemon=True,
+    )
+    artifact_cleanup.start()
 
     max_concurrent_tasks = max(1, resolved_settings.worker.max_concurrent_tasks)
     free_slots = threading.Semaphore(max_concurrent_tasks)
@@ -251,6 +263,21 @@ def run_worker(
     finally:
         # 正常退出及第一次 Ctrl+C 都排空在途任务；SIGTERM 直接终止进程。
         task_pool.shutdown(wait=True)
+        maintenance_stop.set()
+
+
+def _recover_outbox_periodically(task_runner: WorkerRunner, stop: threading.Event) -> None:
+    recover = getattr(task_runner, "recover_outbox", None)
+    if recover is None:
+        return
+    while not stop.is_set():
+        recover(stopped=stop.is_set)
+        stop.wait(1)
+
+
+def _sweep_task_artifacts_periodically(settings: Settings, stop: threading.Event) -> None:
+    while not stop.wait(60):
+        sweep_task_artifacts(settings.agent.active)
 
 
 def _run_worker_iteration(

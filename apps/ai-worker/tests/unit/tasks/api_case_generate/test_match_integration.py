@@ -323,13 +323,7 @@ class CapturedMatchContractTests(unittest.TestCase):
                 f"status={status} batch_index=1 batch_count=1",
                 message,
             )
-        self.assertEqual(
-            [
-                json.loads(call.kwargs["json_body"]["resultSummaryJson"])["apiMatchProgress"]
-                for call in client.patch.call_args_list
-            ],
-            [{"status": "material_analysis"}, {"status": "candidate_analysis", "batchIndex": 1}],
-        )
+        client.patch.assert_not_called()
         request = client.post.call_args.kwargs["json_body"]
         self.assertEqual(request["attemptId"], task.attempt_id)
         output = json.loads(request["configJson"])["apiInterfaceMatch"]

@@ -5,6 +5,9 @@ import tempfile
 import unittest
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from unittest.mock import patch
+
+import httpx
 
 from testing_agent_ai_worker.models.execution import TaskResult, TaskStatus
 from testing_agent_ai_worker.worker.outbox import ResultOutbox
@@ -62,7 +65,48 @@ class ResultOutboxTests(unittest.TestCase):
             self.assertEqual(0, outcome.delivered)
             self.assertEqual(1, outcome.expired)
             self.assertEqual([], delivered)
-            self.assertTrue(path.exists())
+            self.assertTrue(path.with_suffix(".expired").exists())
+
+    def test_each_entry_is_checked_at_the_time_of_delivery(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            outbox = ResultOutbox(temp_dir)
+            now = datetime.now(UTC)
+            first = _result("a")
+            second = _result("b")
+            outbox.save(first, lease_expires_at=now + timedelta(seconds=1))
+            expired = outbox.save(second, lease_expires_at=now + timedelta(seconds=1))
+
+            with patch("testing_agent_ai_worker.worker.outbox.datetime") as clock:
+                clock.fromisoformat.side_effect = datetime.fromisoformat
+                clock.now.side_effect = [
+                    now,
+                    now + timedelta(seconds=2),
+                    now + timedelta(seconds=2),
+                ]
+                delivered = []
+                outcome = outbox.drain(delivered.append)
+
+            self.assertEqual(delivered, [first])
+            self.assertEqual(outcome.expired, 1)
+            self.assertTrue(expired.with_suffix(".expired").exists())
+
+    def test_explicit_rejection_moves_result_out_of_retry_queue(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            outbox = ResultOutbox(temp_dir)
+            path = outbox.save(
+                _result(), lease_expires_at=datetime.now(UTC) + timedelta(seconds=30)
+            )
+            request = httpx.Request("POST", "https://platform.invalid/completed")
+
+            def reject(_entry: TaskResult) -> None:
+                httpx.Response(409, request=request).raise_for_status()
+
+            outcome = outbox.drain(reject)
+            self.assertEqual(outcome.rejected, 1)
+            self.assertEqual(outcome.failed, 0)
+            self.assertFalse(path.exists())
+            self.assertTrue(path.with_suffix(".rejected").is_file())
+            outbox.drain(lambda _entry: self.fail("a rejected attempt was retried"))
 
     def test_failed_submission_keeps_entry_for_next_attempt(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
