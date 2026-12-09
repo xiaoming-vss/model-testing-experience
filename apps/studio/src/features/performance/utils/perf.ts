@@ -1,16 +1,5 @@
 import type { PerfRunOutcome, PerfRunStatus } from '../types'
-import type { PerfHttpMethod } from './perfCaseForm'
 import { formatBytes } from '@/shared/utils/value'
-
-export const PERF_METHOD_COLORS: Record<PerfHttpMethod, string> = {
-  GET: 'blue',
-  POST: 'green',
-  PUT: 'gold',
-  PATCH: 'orange',
-  DELETE: 'red',
-  HEAD: 'default',
-  OPTIONS: 'default',
-}
 
 export const PERF_STATUS_LABELS: Record<PerfRunStatus, string> = {
   queued: '排队中',

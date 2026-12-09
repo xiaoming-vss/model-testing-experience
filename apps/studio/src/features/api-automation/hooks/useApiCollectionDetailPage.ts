@@ -4,6 +4,7 @@ import type { InputRef } from 'antd'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useProjectAccess } from '@/domain/projects/hooks/useProjectAccess'
+import { isRunPollingStatus } from '@/domain/runs/status'
 import { api } from '@/services/api'
 import type { JsonEditorRef } from '@/shared/components/JsonEditor/JsonEditor'
 import { goBackOrFallback } from '@/shared/utils/backNavigation'
@@ -25,7 +26,6 @@ import {
   getCaseId,
   type ApiCaseFormValues,
 } from '../utils/apiCaseEditor'
-import { isApiRunPollingStatus } from '../utils/detailView'
 import { useApiCaseImport } from './useApiCaseImport'
 import { useApiCaseState } from './useApiCaseState'
 import { useApiCollectionData } from './useApiCollectionData'
@@ -261,7 +261,7 @@ export function useApiCollectionDetailPage() {
   })
 
   const runResultStatus = execution.runResult?.status ?? (execution.runResult ? (execution.runResult.success ? 'success' : 'failed') : undefined)
-  const isApiCaseRunInProgress = isApiRunPollingStatus(runResultStatus)
+  const isApiCaseRunInProgress = isRunPollingStatus(runResultStatus)
   const postOperationCount = rules.assertRules.length + rules.extractRules.length
 
   const isSelectedCaseReady = caseState.isCreatingCase || (Boolean(data.activeCaseId) && (caseState.editingCase ? getCaseId(caseState.editingCase) === data.activeCaseId : false))

@@ -95,24 +95,3 @@ export const extractSourceLabelMap: Record<ApiExtractRuleSource, string> = {
   body_text: '响应文本',
   status_code: '状态码',
 }
-
-/*
- * 请求方式 → 色盘色调。用例列表的方法徽标与请求地址条的方法选择器都用它；
- * 色调名对应 shared/styles/surface-tokens.css 的 `.tone-*`，页面根节点带 `tp-surface` 才有值。
- */
-export function methodTone(method: ApiCase['method']): 'green' | 'blue' | 'amber' | 'purple' | 'red' {
-  switch (method) {
-    case 'GET':
-      return 'green'
-    case 'POST':
-      return 'blue'
-    case 'PUT':
-      return 'amber'
-    case 'PATCH':
-      return 'purple'
-    case 'DELETE':
-      return 'red'
-    default:
-      return 'blue'
-  }
-}

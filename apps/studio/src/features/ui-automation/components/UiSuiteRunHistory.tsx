@@ -1,6 +1,4 @@
-import {
-  getExecutionStatusMeta
-} from '@/features/ui-automation/utils/runHelpers'
+import { runStatusMeta } from '@/domain/runs/status'
 import {
   type UiTestSuiteRunSummary
 } from '@/services/api'
@@ -62,7 +60,7 @@ export function UiSuiteRunHistory({ suiteRunHistoryOpen, setSuiteRunHistoryOpen,
         ) : (
           <div className={runHistoryListClass}>
             {suiteRunHistory.map((item, index) => {
-              const statusMeta = getExecutionStatusMeta(item.status)
+              const statusMeta = runStatusMeta(item.status)
               const isLoading = loadingSuiteRunHistoryId === item.suiteRunId
 
               return (

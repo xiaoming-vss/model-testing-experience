@@ -15,10 +15,6 @@ export type ExtractRuleFormValues = CreateApiExtractRulePayload
 
 export const API_RUN_TERMINAL_STATUSES = ['success', 'failed', 'error', 'canceled'] as const
 
-export function isApiRunPollingStatus(status?: string) {
-  return status === 'pending' || status === 'queued' || status === 'claimed' || status === 'running' || status === 'stopping'
-}
-
 export function isApiRunTerminalStatus(status?: string) {
   return API_RUN_TERMINAL_STATUSES.includes(status as typeof API_RUN_TERMINAL_STATUSES[number])
 }

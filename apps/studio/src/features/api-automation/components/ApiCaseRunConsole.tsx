@@ -1,6 +1,6 @@
 import { RunWaitingReason } from '@/domain/runs/RunWaitingReason'
+import { runStatusMeta } from '@/domain/runs/status'
 import { type RunResultView, runResultViewOptions } from '../config/collectionConfig'
-import { getExecutionStatusMeta } from '../utils/collectionRunReport'
 import { renderRunResultContent } from '../utils/renderApiRunResult'
 import type { ApiCaseRunResult } from '@/services/api'
 import { Alert } from 'antd'
@@ -49,7 +49,7 @@ function formatResponseSize(body?: string) {
 
 export function ApiCaseRunConsole({ result, environmentName, view, onViewChange, canStop }: Props) {
   const status = result.status ?? (result.success ? 'success' : 'failed')
-  const statusMeta = getExecutionStatusMeta(status)
+  const statusMeta = runStatusMeta(status)
   const tone = resolveStatusTone(status)
   const extractResults = useMemo(() => result.extractResults ?? [], [result.extractResults])
   const assertResults = useMemo(() => result.assertResults ?? [], [result.assertResults])

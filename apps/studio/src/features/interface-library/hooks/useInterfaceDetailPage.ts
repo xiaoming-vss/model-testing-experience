@@ -6,6 +6,7 @@ import { useProjectAccess } from '@/domain/projects/hooks/useProjectAccess'
 import { useProjectRequirementOptions } from '@/domain/projects/hooks/useProjectRequirementOptions'
 import { useWorkbenchStore } from '@/domain/projects/store/workbench.store'
 import { message } from '@/shared/utils/feedback'
+import { getErrorMessage } from '@/utils/format'
 import { interfaceLibraryApi } from '../api/interfaceLibrary.api'
 import { useSoftwareRepositoryList } from './useSoftwareRepositoryManager'
 import type { ApiInterface } from '../types'
@@ -14,7 +15,6 @@ import {
   EMPTY_JSON_TEXTS,
   buildPayload,
   enabledCount,
-  errorMessage,
   jsonTextsOf,
   type JsonTexts,
 } from '../utils/interfaceDetailForm'
@@ -124,7 +124,7 @@ export function useInterfaceDetailPage() {
         navigate(`/asset-library/interfaces/${data.interfaceId}`, { replace: true })
       }
     },
-    onError: error => message.error(errorMessage(error)),
+    onError: error => message.error(getErrorMessage(error)),
   })
   const deleteMutation = useMutation({
     mutationFn: () => interfaceLibraryApi.deleteApiInterface(draft!.interfaceId),
@@ -134,7 +134,7 @@ export function useInterfaceDetailPage() {
       queryClient.invalidateQueries({ queryKey: ['softwareRepositories', projectId] })
       navigate('/asset-library?tab=interfaces')
     },
-    onError: error => message.error(errorMessage(error)),
+    onError: error => message.error(getErrorMessage(error)),
   })
 
   function patch(patchValue: Partial<ApiInterface>) {

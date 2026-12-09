@@ -10,6 +10,7 @@ import { useQueries } from '@tanstack/react-query'
 import { Dropdown, Empty, Spin } from 'antd'
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { listItems, listTotal } from '@/services/api'
+import { httpMethodKey } from '@/shared/utils/httpMethod'
 import { interfaceLibraryApi } from '../api/interfaceLibrary.api'
 import type { SoftwareRepositoryTreeView } from '../hooks/useSoftwareRepositoryTreeView'
 import type { ApiInterfaceListItem, SoftwareRepository } from '../types'
@@ -55,7 +56,7 @@ const METHOD_TEXT_TONE: Record<string, string> = {
 }
 
 function methodTextTone(method: string) {
-  return METHOD_TEXT_TONE[method.toLowerCase()] ?? 'text-[var(--srf-text-secondary)]'
+  return METHOD_TEXT_TONE[httpMethodKey(method)] ?? 'text-[var(--srf-text-secondary)]'
 }
 
 async function loadAllRepositoryInterfaces(softwareRepositoryId: string) {
@@ -342,7 +343,7 @@ export function SoftwareRepositoryTree({
                         {collapsed ? null : group.items.length ? (
                           <div className="flex min-w-0 flex-col gap-px pb-[5px] pt-px">
                             {group.items.map(item => {
-                              const methodTone = methodTextTone(item.method)
+                              const methodTextClass = methodTextTone(item.method)
                               return (
                                 <div className="if-app-child-row group relative flex min-w-0 items-center" key={item.interfaceId}>
                                   <button
@@ -351,7 +352,7 @@ export function SoftwareRepositoryTree({
                                     title={`${item.name} ${item.path}`}
                                     onClick={() => onOpenInterface(item.interfaceId)}
                                   >
-                                    <span className={`if-app-method w-[42px] flex-[0_0_42px] shrink-0 font-[ui-monospace,SFMono-Regular,Menlo,Consolas,monospace] text-[10px] font-bold tracking-[0.02em] ${methodTone}`}>{item.method}</span>
+                                    <span className={`if-app-method w-[42px] flex-[0_0_42px] shrink-0 font-[ui-monospace,SFMono-Regular,Menlo,Consolas,monospace] text-[10px] font-bold tracking-[0.02em] ${methodTextClass}`}>{item.method}</span>
                                     <span className="if-app-child-name min-w-0 flex-auto overflow-hidden text-ellipsis whitespace-nowrap">{item.name}</span>
                                   </button>
                                   {canManageInterfaces ? (

@@ -39,11 +39,12 @@ import { useProjectAccess } from '@/domain/projects/hooks/useProjectAccess'
 import { EnvironmentDrawer } from '@/domain/projects/components/EnvironmentDrawer'
 import { api, listItems } from '@/services/api'
 import { downloadStoredFile } from '@/shared/api/files'
+import { MethodBadge } from '@/shared/components/MethodBadge'
 import { saveBlob } from '@/shared/utils/download'
 import { message } from '@/shared/utils/feedback'
 import { formatTime, getErrorMessage, normalizeEnvironmentId } from '@/utils/format'
 import type { PerfCase, PerfDataFile, PerfSuite, PerfSuiteCase } from '../types'
-import { buildDefaultPerfYaml, PERF_METHOD_COLORS } from '../utils/perf'
+import { buildDefaultPerfYaml } from '../utils/perf'
 import { formatPerfLoadSummary } from '../utils/perfLoadModel'
 import {
   createPerfStep,
@@ -54,11 +55,7 @@ import {
   type PerfCaseFormValues,
   type PerfStepFormValues,
 } from '../utils/perfCaseForm'
-import {
-  clearPerfCaseDraft,
-  getPerfCaseDraft,
-  setPerfCaseDraft,
-} from '../utils/perfDraftStore'
+import { clearPerfCaseDraft, getPerfCaseDraft, setPerfCaseDraft } from '../utils/perfDraftStore'
 import { PerfCaseDataSection } from '../components/PerfCaseWorkbench'
 import { PerfContractToggle, type PerfContractView } from '../components/PerfContractToggle'
 import { PerfLoadModelForm } from '../components/PerfLoadModelForm'
@@ -634,7 +631,7 @@ export function PerformanceSuiteDetailPage() {
                                 : 'border-transparent bg-transparent hover:bg-app-surface-hover disabled:hover:bg-transparent'
                             }`}
                           >
-                            <Tag color={PERF_METHOD_COLORS[step.method]} className="m-0 shrink-0">{step.method}</Tag>
+                            <MethodBadge method={step.method} className="shrink-0" />
                             <span className="min-w-0 flex-1">
                               <span className={`block truncate text-xs ${activeStep ? 'font-semibold text-app-accent' : 'text-app-surface-text'}`}>{step.name || '未命名接口'}</span>
                               <span className="block truncate font-mono text-[10px] text-app-surface-text-muted">{step.path || '/'}</span>

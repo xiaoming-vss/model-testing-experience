@@ -2,15 +2,14 @@ import { getRunEventFallbackInterval, getRunPollingInterval, RUN_HISTORY_POLL_IN
 import { useRunReportRefresh } from '@/domain/runs/useRunReportRefresh'
 import { useRunEvents } from '@/domain/runs/useRunEvents'
 import { refreshRunQuery } from '@/domain/runs/refreshRunQuery'
+import { isRunPollingStatus } from '@/domain/runs/status'
 import { DebugStreamUnavailable, startDebugStream } from '@/domain/runs/startDebugStream'
 import {
   type CollectionReportView,
   type RunResultView
 } from '@/features/api-automation/config/collectionConfig'
-import {
-  getCollectionRunItemKey
-} from '@/features/api-automation/utils/apiCaseEditor'
-import { getApiCaseRunId, isApiRunPollingStatus, isApiRunTerminalStatus } from '@/features/api-automation/utils/detailView'
+import { getCollectionRunItemKey } from '@/features/api-automation/utils/apiCaseEditor'
+import { getApiCaseRunId, isApiRunTerminalStatus } from '@/features/api-automation/utils/detailView'
 import {
   api,
   type ApiCaseRunResult,
@@ -152,7 +151,7 @@ export function useApiExecution({ collectionId }: Options) {
 
     const previousStatus = previousActiveRunStatusRef.current
     previousActiveRunStatusRef.current = currentRun.status ?? ''
-    if (isApiRunPollingStatus(currentRun.status)) return
+    if (isRunPollingStatus(currentRun.status)) return
     if (previousStatus === currentRun.status) return
 
     setActivePollingCollectionRunId('')
@@ -176,7 +175,7 @@ export function useApiExecution({ collectionId }: Options) {
     const previousStatus = previousApiCaseRunStatusRef.current
     previousApiCaseRunStatusRef.current = normalizedRun.status ?? ''
 
-    if (isApiRunPollingStatus(normalizedRun.status)) return
+    if (isRunPollingStatus(normalizedRun.status)) return
     if (!isApiRunTerminalStatus(normalizedRun.status)) return
     if (previousStatus === normalizedRun.status) return
 
@@ -230,7 +229,7 @@ export function useApiExecution({ collectionId }: Options) {
       return (left.caseName ?? '').localeCompare(right.caseName ?? '')
     })
     const firstExpandedIndex = orderedItems.findIndex(
-      (item) => item.status === 'failed' || item.status === 'error' || isApiRunPollingStatus(item.status),
+      (item) => item.status === 'failed' || item.status === 'error' || isRunPollingStatus(item.status),
     )
     const fallbackExpandedIndex = firstExpandedIndex >= 0 ? firstExpandedIndex : orderedItems.length > 0 ? 0 : -1
     const firstExpandedItem = fallbackExpandedIndex >= 0 ? orderedItems[fallbackExpandedIndex] : undefined
@@ -289,7 +288,7 @@ export function useApiExecution({ collectionId }: Options) {
       previousApiCaseRunStatusRef.current = result.status ?? ''
       const resultRunId = getApiCaseRunId(result)
 
-      if (resultRunId && isApiRunPollingStatus(result.status)) {
+      if (resultRunId && isRunPollingStatus(result.status)) {
         setActiveApiCaseRunId(resultRunId)
         setLiveApiCaseRunId(stream ? resultRunId : '')
         message.info('已开始运行用例')
@@ -305,7 +304,7 @@ export function useApiExecution({ collectionId }: Options) {
         return
       }
 
-      if (isApiRunPollingStatus(result.status)) {
+      if (isRunPollingStatus(result.status)) {
         message.error('已创建运行记录，但未获取到运行 ID')
         return
       }
@@ -347,7 +346,7 @@ export function useApiExecution({ collectionId }: Options) {
       setCollectionRunHistoryOpen(true)
       queryClient.invalidateQueries({ queryKey: ['apiCollectionRuns', collectionId] })
       void refetchHistory()
-      message.success(isApiRunPollingStatus(summary.status) ? '已开始运行测试' : '已创建运行记录')
+      message.success(isRunPollingStatus(summary.status) ? '已开始运行测试' : '已创建运行记录')
     },
     onSettled: (_result, _error, variables) => {
       if (!variables?.environmentId) return

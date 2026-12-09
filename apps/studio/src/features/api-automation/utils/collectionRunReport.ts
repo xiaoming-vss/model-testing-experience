@@ -1,3 +1,4 @@
+import { runStatusMeta, type RunStatusMeta } from '@/domain/runs/status'
 import type { ApiAssertComparator, ApiAssertSource, ApiCollectionRunItem, ApiCollectionRunReport } from '@/services/api'
 import { formatTime } from '@/utils/format'
 import { assertComparatorLabelMap, assertSourceLabelMap } from '../config/collectionConfig'
@@ -34,30 +35,19 @@ export function sanitizeFileName(value: string) {
   return sanitized.trim() || 'collection-report'
 }
 
-export function getExecutionStatusMeta(status?: string) {
-  switch (status) {
-    case 'pending':
-      return { color: 'default' as const, label: '等待中' }
-    case 'queued':
-    case 'claimed':
-      return { color: 'default' as const, label: '等待中' }
-    case 'stopping':
-      return { color: 'default' as const, label: '正在停止' }
-    case 'canceled':
-      return { color: 'default' as const, label: '已停止' }
-    case 'running':
-      return { color: 'green' as const, label: '运行中' }
-    case 'success':
-      return { color: 'success' as const, label: '成功' }
-    case 'failed':
-      return { color: 'error' as const, label: '失败' }
-    case 'error':
-      return { color: 'volcano' as const, label: '异常' }
-    case 'skipped':
-      return { color: 'default' as const, label: '跳过' }
-    default:
-      return { color: 'default' as const, label: status || '-' }
-  }
+/**
+ * 独立 HTML 报告自己的胶囊色板只认共享 tone，不再按中文标签比对：
+ * 以前改一句标签文案就会让配色静默失效。
+ */
+const STATUS_PILL_CLASS: Record<RunStatusMeta['tone'], string> = {
+  success: 'pill-success',
+  error: 'pill-error',
+  processing: 'pill-info',
+  muted: 'pill-default',
+}
+
+function statusPillClass(meta: RunStatusMeta) {
+  return STATUS_PILL_CLASS[meta.tone]
 }
 
 export function buildCollectionRunReportHtml(params: {
@@ -67,7 +57,7 @@ export function buildCollectionRunReportHtml(params: {
   items: ApiCollectionRunItem[]
 }) {
   const { collectionName, environmentName, report, items } = params
-  const reportStatus = getExecutionStatusMeta(report.status)
+  const reportStatus = runStatusMeta(report.status)
   const runtimeVarsText = stringifyForReport(parseMaybeJsonValue(report.runtimeVarsJson))
   const summaryCards = [
     ['总数', String(report.totalCount ?? 0)],
@@ -91,7 +81,7 @@ export function buildCollectionRunReportHtml(params: {
 
   const itemsHtml = items
     .map((item, index) => {
-      const itemStatus = getExecutionStatusMeta(item.status)
+      const itemStatus = runStatusMeta(item.status)
       const itemExtractResults = item.extractResults ?? []
       const itemAssertResults = item.assertResults ?? []
       const requestSnapshot = {
@@ -158,7 +148,7 @@ export function buildCollectionRunReportHtml(params: {
             <div class="case-title-row">
               <span class="order-chip">#${escapeHtml(String(item.orderNo ?? index + 1))}</span>
               <h2>${escapeHtml(item.caseName || `用例 ${index + 1}`)}</h2>
-<span class="pill ${itemStatus.label === '成功' || itemStatus.label === '运行中' ? 'pill-success' : itemStatus.label === '失败' || itemStatus.label === '异常' ? 'pill-error' : 'pill-default'}">${escapeHtml(itemStatus.label)}</span>
+<span class="pill ${statusPillClass(itemStatus)}">${escapeHtml(itemStatus.label)}</span>
               ${item.continueOnFailure ? '<span class="pill pill-info">失败后继续</span>' : ''}
             </div>
             <div class="case-meta">
@@ -291,7 +281,7 @@ export function buildCollectionRunReportHtml(params: {
     <section class="hero">
       <div class="hero-top">
         <h1>${escapeHtml(collectionName)} · API测试集报告</h1>
-<span class="pill ${reportStatus.label === '成功' || reportStatus.label === '运行中' ? 'pill-success' : reportStatus.label === '失败' || reportStatus.label === '异常' ? 'pill-error' : 'pill-default'}">${escapeHtml(reportStatus.label)}</span>
+<span class="pill ${statusPillClass(reportStatus)}">${escapeHtml(reportStatus.label)}</span>
       </div>
       <div class="hero-meta">
         <span>环境：${escapeHtml(environmentName)}</span>

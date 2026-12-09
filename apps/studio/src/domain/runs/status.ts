@@ -3,6 +3,11 @@ export const RUN_ACTIVE_STATUSES = ['pending', 'queued', 'claimed', 'running', '
 /** Worker still owns the run; deletion is rejected while any of these is set. */
 export const RUN_WORKER_STATUSES = ['pending', 'queued', 'claimed', 'running'] as const
 export const RUN_STOPPABLE_STATUSES = ['pending', 'queued', 'claimed', 'running'] as const
+/**
+ * 非终态：页面拿到这些状态要继续轮询。
+ * 比 `RUN_ACTIVE_STATUSES` 多 `stopping`（停止中仍会回传终态），少 `waiting_review`（只有 AI 任务会用）。
+ */
+export const RUN_POLLING_STATUSES = ['pending', 'queued', 'claimed', 'running', 'stopping'] as const
 
 export type RunStatusMeta = {
   label: string
@@ -31,7 +36,9 @@ export function normalizeRunStatus(status?: string) {
 
 export function runStatusMeta(status?: string): RunStatusMeta & { value: string } {
   const value = normalizeRunStatus(status)
-  return { ...(RUN_STATUS_META[value] ?? { label: value, color: 'default', tone: 'muted' }), value }
+  // 没有状态（接口还没返回）显示 '-'；后端新增的未知状态原样透出，便于对照日志。
+  const fallback: RunStatusMeta = { label: value === 'unknown' ? '-' : value, color: 'default', tone: 'muted' }
+  return { ...(RUN_STATUS_META[value] ?? fallback), value }
 }
 
 export function isRunInProgress(status?: string) {
@@ -44,4 +51,8 @@ export function isRunWorkerActive(status?: string) {
 
 export function isRunStoppable(status?: string) {
   return (RUN_STOPPABLE_STATUSES as readonly string[]).includes(normalizeRunStatus(status))
+}
+
+export function isRunPollingStatus(status?: string) {
+  return (RUN_POLLING_STATUSES as readonly string[]).includes(normalizeRunStatus(status))
 }

@@ -1,4 +1,5 @@
 import { RunWaitingReason } from '@/domain/runs/RunWaitingReason'
+import { isRunPollingStatus, runStatusMeta } from '@/domain/runs/status'
 import { StopRunButton } from '@/domain/runs/StopRunButton'
 import { ActionButton } from '@/shared/components/ActionButton'
 import { useViewMotion } from '@/shared/ui/useViewMotion'
@@ -41,11 +42,7 @@ import {
   type UiSuiteRunReportView
 } from '@/features/ui-automation/config/stepConfig'
 import { Text } from '@/features/ui-automation/utils/detailView'
-import {
-  getExecutionStatusMeta,
-  getUiTestSuiteRunItemKey,
-  isUiRunPollingStatus
-} from '@/features/ui-automation/utils/runHelpers'
+import { getUiTestSuiteRunItemKey } from '@/features/ui-automation/utils/runHelpers'
 import {
   prettyPrintValue
 } from '@/features/ui-automation/utils/uiTestCaseEditor'
@@ -107,7 +104,7 @@ export function UiSuiteRunReport({ canStop, suiteRunReportOpen, closeSuiteRunRep
               <div className={runReportHeadMainClass}>
                 <div className={runReportTitleClass}>
                   <Text strong>运行结果</Text>
-                  <Tag color={getExecutionStatusMeta(suiteRunReport.status).color}>{getExecutionStatusMeta(suiteRunReport.status).label}</Tag>
+                  <Tag color={runStatusMeta(suiteRunReport.status).color}>{runStatusMeta(suiteRunReport.status).label}</Tag>
                   <RunWaitingReason status={suiteRunReport.status} />
                 </div>
                 <div className={runReportMetaClass}>
@@ -173,7 +170,7 @@ export function UiSuiteRunReport({ canStop, suiteRunReportOpen, closeSuiteRunRep
                 )
               ) : orderedSuiteRunItems.length === 0 ? (
                 <Empty
-                  description={selectedSuiteRunSummary?.status && isUiRunPollingStatus(selectedSuiteRunSummary.status) ? '运行中，报告生成中...' : '暂无测试集运行明细'}
+                  description={selectedSuiteRunSummary?.status && isRunPollingStatus(selectedSuiteRunSummary.status) ? '运行中，报告生成中...' : '暂无测试集运行明细'}
                   image={Empty.PRESENTED_IMAGE_SIMPLE}
                 />
               ) : (
@@ -181,7 +178,7 @@ export function UiSuiteRunReport({ canStop, suiteRunReportOpen, closeSuiteRunRep
                   {orderedSuiteRunItems.map((item, index) => {
                     const itemKey = getUiTestSuiteRunItemKey(item, index)
                     const expanded = expandedSuiteRunItemIds.includes(itemKey)
-                    const statusMeta = getExecutionStatusMeta(item.status)
+                    const statusMeta = runStatusMeta(item.status)
 
                     return (
                       <div key={itemKey} className={`${runReportItemClass}${expanded ? ' expanded' : ''}`}>
@@ -227,7 +224,7 @@ export function UiSuiteRunReport({ canStop, suiteRunReportOpen, closeSuiteRunRep
         </div>
       ) : (
         <Empty
-          description={selectedSuiteRunSummary?.status && isUiRunPollingStatus(selectedSuiteRunSummary.status) ? '运行中，报告生成中...' : '暂无测试集报告'}
+          description={selectedSuiteRunSummary?.status && isRunPollingStatus(selectedSuiteRunSummary.status) ? '运行中，报告生成中...' : '暂无测试集报告'}
           image={Empty.PRESENTED_IMAGE_SIMPLE}
         />
       )}

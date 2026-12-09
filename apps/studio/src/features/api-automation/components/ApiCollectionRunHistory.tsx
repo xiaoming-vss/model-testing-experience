@@ -1,4 +1,4 @@
-import { getExecutionStatusMeta } from '@/features/api-automation/utils/collectionRunReport'
+import { runStatusMeta } from '@/domain/runs/status'
 import {
   type ApiCollectionRunSummary
 } from '@/services/api'
@@ -63,7 +63,7 @@ export function ApiCollectionRunHistory({ collectionRunHistoryOpen, setCollectio
         ) : (
           <div className={runHistoryListClass}>
             {collectionRunHistory.map((item, index) => {
-              const statusMeta = getExecutionStatusMeta(item.status)
+              const statusMeta = runStatusMeta(item.status)
               const isLoading = loadingCollectionRunHistoryId === item.collectionRunId
               const environmentName =
                 environments.find((environment) => normalizeEnvironmentId(environment) === item.environmentId)?.name ?? item.environmentId ?? '-'

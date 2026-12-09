@@ -1,5 +1,3 @@
-import { ApiError } from '@/services/api'
-import { getErrorMessage } from '@/utils/format'
 import type {
   ApiInterface,
   CreateApiInterfacePayload,
@@ -137,8 +135,3 @@ function parseEditorJson(text: string, label: string): unknown {
   return parsed.value
 }
 
-export function errorMessage(error: unknown) {
-  if (error instanceof ApiError) return error.message
-  if (error instanceof Error) return error.message
-  return getErrorMessage(error)
-}

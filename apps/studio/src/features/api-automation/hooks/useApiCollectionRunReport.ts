@@ -1,4 +1,5 @@
 import type { useQueryClient } from '@tanstack/react-query'
+import { isRunPollingStatus } from '@/domain/runs/status'
 import type { ApiCollectionRunSummary } from '@/services/api'
 import { saveBlob } from '@/shared/utils/download'
 import { message } from '@/shared/utils/feedback'
@@ -7,7 +8,6 @@ import { formatTime, getErrorMessage, normalizeEnvironmentId } from '@/utils/for
 import type { RunResultView } from '../config/collectionConfig'
 import type { ApiEnvironment } from '../types'
 import { buildCollectionRunReportHtml, sanitizeFileName } from '../utils/collectionRunReport'
-import { isApiRunPollingStatus } from '../utils/detailView'
 import type { useApiExecution } from './useApiExecution'
 
 export function useApiCollectionRunReport({
@@ -27,7 +27,7 @@ export function useApiCollectionRunReport({
     (execution.selectedCollectionRunId && execution.activeCollectionRunQuery.data?.collectionRunId === execution.selectedCollectionRunId ? execution.activeCollectionRunQuery.data : undefined) ??
     execution.collectionRunHistory.find((item) => item.collectionRunId === execution.selectedCollectionRunId)
   const collectionRunReport = execution.collectionRunReportQuery.data
-    ? { ...execution.collectionRunReportQuery.data, ...(isApiRunPollingStatus(execution.collectionRunReportQuery.data.status) ? selectedCollectionRunSummary : undefined) }
+    ? { ...execution.collectionRunReportQuery.data, ...(isRunPollingStatus(execution.collectionRunReportQuery.data.status) ? selectedCollectionRunSummary : undefined) }
     : null
   const orderedCollectionRunItems = [...(collectionRunReport?.items ?? [])].sort((left, right) => {
     const order = compareByOrderNo(left, right)
@@ -75,7 +75,7 @@ export function useApiCollectionRunReport({
     execution.setLoadingCollectionRunHistoryId(historyItem.collectionRunId ?? '')
     execution.setSelectedCollectionRunId(historyItem.collectionRunId ?? '')
     execution.setCollectionRunReportOpen(true)
-    if (isApiRunPollingStatus(historyItem.status) && historyItem.collectionRunId) {
+    if (isRunPollingStatus(historyItem.status) && historyItem.collectionRunId) {
       execution.rememberActiveCollectionRunStatus(historyItem.status)
       execution.setActivePollingCollectionRunId(historyItem.collectionRunId)
     }

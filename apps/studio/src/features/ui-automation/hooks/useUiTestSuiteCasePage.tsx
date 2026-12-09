@@ -6,6 +6,7 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 
 import { getRunEventFallbackInterval, getRunPollingInterval, RUN_HISTORY_POLL_INTERVAL } from '@/domain/runs/polling'
 import { refreshRunQuery } from '@/domain/runs/refreshRunQuery'
+import { isRunPollingStatus } from '@/domain/runs/status'
 import { DebugStreamUnavailable, startDebugStream } from '@/domain/runs/startDebugStream'
 import { useRunEvents } from '@/domain/runs/useRunEvents'
 import { useRunReportRefresh } from '@/domain/runs/useRunReportRefresh'
@@ -39,7 +40,6 @@ import {
   buildUiSuiteRunPayload,
   getUiTestCaseRunId,
   getUiTestSuiteRunId,
-  isUiRunPollingStatus,
 } from '../utils/runHelpers'
 import {
   DRAFT_CASE_ID,
@@ -560,7 +560,7 @@ export function useUiTestSuiteCasePage() {
       queryClient.setQueryData(['uiTestCaseRun', runId], runRecord)
       setSelectedRunId(runId)
       setLiveUiRunId(stream ? runId : '')
-      message.success(isUiRunPollingStatus(runRecord.status) ? '已开始调试运行' : '调试运行记录已创建')
+      message.success(isRunPollingStatus(runRecord.status) ? '已开始调试运行' : '调试运行记录已创建')
       stream?.activate()
     },
   })
@@ -595,7 +595,7 @@ export function useUiTestSuiteCasePage() {
       setSuiteRunHistoryOpen(false)
       setLoadingSuiteRunHistoryId('')
       setSearchParams({ suiteRunId }, { replace: true })
-      message.success(isUiRunPollingStatus(runRecord.status) ? '已开始运行测试集' : '测试集运行记录已创建')
+      message.success(isRunPollingStatus(runRecord.status) ? '已开始运行测试集' : '测试集运行记录已创建')
     },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['uiTestSuiteRuns', suiteId] })
@@ -739,7 +739,7 @@ export function useUiTestSuiteCasePage() {
     [polledSuiteRunSummary],
   )
   const suiteRunReport = suiteRunReportQuery.data
-    ? { ...suiteRunReportQuery.data, ...(isUiRunPollingStatus(suiteRunReportQuery.data.status) ? selectedSuiteRunSummary : undefined) }
+    ? { ...suiteRunReportQuery.data, ...(isRunPollingStatus(suiteRunReportQuery.data.status) ? selectedSuiteRunSummary : undefined) }
     : null
   const orderedSuiteRunItems = useMemo(
     () =>
@@ -805,7 +805,7 @@ export function useUiTestSuiteCasePage() {
     const currentSuiteRun = activeSuiteRunQuery.data
     if (!currentSuiteRun?.suiteRunId) return
 
-    if (!isUiRunPollingStatus(currentSuiteRun.status)) {
+    if (!isRunPollingStatus(currentSuiteRun.status)) {
       setActivePollingSuiteRunId((current) => (current === currentSuiteRun.suiteRunId ? '' : current))
       queryClient.invalidateQueries({ queryKey: ['uiTestSuiteRuns', suiteId] })
     }
@@ -959,7 +959,7 @@ export function useUiTestSuiteCasePage() {
     setSelectedSuiteRunId(suiteRunId)
     setSuiteRunReportOpen(true)
     setSuiteRunHistoryOpen(false)
-    if (isUiRunPollingStatus(runSummary.status) && suiteRunId) {
+    if (isRunPollingStatus(runSummary.status) && suiteRunId) {
       setActivePollingSuiteRunId(suiteRunId)
     }
     if (suiteRunId) {

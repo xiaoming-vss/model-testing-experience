@@ -1,4 +1,5 @@
 import { RunWaitingReason } from '@/domain/runs/RunWaitingReason'
+import { isRunPollingStatus, runStatusMeta } from '@/domain/runs/status'
 import { StopRunButton } from '@/domain/runs/StopRunButton'
 import {
   collectionReportViewOptions,
@@ -10,8 +11,7 @@ import {
   getCollectionRunItemKey,
   parseMaybeJsonValue
 } from '@/features/api-automation/utils/apiCaseEditor'
-import { getExecutionStatusMeta } from '@/features/api-automation/utils/collectionRunReport'
-import { Text, isApiRunPollingStatus } from '@/features/api-automation/utils/detailView'
+import { Text } from '@/features/api-automation/utils/detailView'
 import {
   type ApiCollectionRunReport,
   type ApiCollectionRunSummary
@@ -129,7 +129,7 @@ export function ApiCollectionRunReportModal({ canStop, collectionRunReportOpen, 
               <div className={runReportHeadMainClass}>
                 <div className={runReportTitleClass}>
                   <Text strong>运行结果</Text>
-                  <Tag color={getExecutionStatusMeta(collectionRunReport.status).color}>{getExecutionStatusMeta(collectionRunReport.status).label}</Tag>
+                  <Tag color={runStatusMeta(collectionRunReport.status).color}>{runStatusMeta(collectionRunReport.status).label}</Tag>
                   <RunWaitingReason status={collectionRunReport.status} />
                 </div>
                 <div className={runReportMetaClass}>
@@ -210,7 +210,7 @@ export function ApiCollectionRunReportModal({ canStop, collectionRunReportOpen, 
                     const itemKey = getCollectionRunItemKey(item, index)
                     const expanded = expandedCollectionRunItemIds.includes(itemKey)
                     const itemView = collectionRunItemViews[itemKey] ?? 'response'
-                    const statusMeta = getExecutionStatusMeta(item.status)
+                    const statusMeta = runStatusMeta(item.status)
                     const itemExtractResults = item.extractResults ?? []
                     const itemAssertResults = item.assertResults ?? []
 
@@ -276,7 +276,7 @@ export function ApiCollectionRunReportModal({ canStop, collectionRunReportOpen, 
           </div>
         </div>
       ) : (
-        <Empty description={isApiRunPollingStatus(selectedCollectionRunSummary?.status) ? '运行中，报告生成中...' : '暂无API测试集报告'} image={Empty.PRESENTED_IMAGE_SIMPLE} />
+        <Empty description={isRunPollingStatus(selectedCollectionRunSummary?.status) ? '运行中，报告生成中...' : '暂无API测试集报告'} image={Empty.PRESENTED_IMAGE_SIMPLE} />
       )}
     </Modal>
   )

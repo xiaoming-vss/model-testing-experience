@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Modal } from 'antd'
 import { useState, type Dispatch, type SetStateAction } from 'react'
 import { message } from '@/shared/utils/feedback'
+import { getErrorMessage } from '@/utils/format'
 import { interfaceLibraryApi } from '../api/interfaceLibrary.api'
 import type {
   ApiInterface,
@@ -12,7 +13,6 @@ import type {
 } from '../types'
 import { splitTags } from '../utils/interfaceForm'
 import { firstTag, replaceFirstTag, type InterfaceGroup } from '../utils/interfaceGroups'
-import { errorMessage } from '../utils/interfaceDetailForm'
 
 export function useInterfaceGroupActions({
   draft,
@@ -66,7 +66,7 @@ export function useInterfaceGroupActions({
         queryKey: ['softwareRepositories', projectId],
       })
     },
-    onError: error => message.error(errorMessage(error)),
+    onError: error => message.error(getErrorMessage(error)),
   })
   const deleteGroupMutation = useMutation({
     mutationFn: (target: InterfaceGroupTarget) =>
@@ -86,7 +86,7 @@ export function useInterfaceGroupActions({
         queryKey: ['softwareRepositories', projectId],
       })
     },
-    onError: error => message.error(errorMessage(error)),
+    onError: error => message.error(getErrorMessage(error)),
   })
   const moveMutation = useMutation({
     mutationFn: ({
@@ -118,7 +118,7 @@ export function useInterfaceGroupActions({
       setMoveTarget(null)
       void queryClient.invalidateQueries({ queryKey: ['apiInterfaces'] })
     },
-    onError: error => message.error(errorMessage(error)),
+    onError: error => message.error(getErrorMessage(error)),
   })
   const createGroupMutation = useMutation({
     mutationFn: ({
@@ -138,7 +138,7 @@ export function useInterfaceGroupActions({
         queryKey: ['softwareRepositories', projectId],
       })
     },
-    onError: error => message.error(errorMessage(error)),
+    onError: error => message.error(getErrorMessage(error)),
   })
 
   function syncDraftAfterGroupRename(
