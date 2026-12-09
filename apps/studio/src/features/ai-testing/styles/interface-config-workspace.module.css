@@ -1,5 +1,129 @@
+@reference "../../../shared/styles/tailwind.css";
+
+.workspace {
+  background: var(--app-shell-bg);
+}
+
+.rail {
+  background: var(--app-list-toolbar-bg);
+}
+
+.sceneList {
+  max-height: 54%;
+}
+
+.poolSearch {
+  min-width: 0;
+}
+
+.surface :global(input)::placeholder,
+.surface :global(textarea)::placeholder {
+  color: var(--srf-text-secondary);
+  opacity: 1;
+}
+
+.surface :global(.ant-btn-variant-text:not(:disabled):not(.ant-btn-dangerous)) {
+  --button-current-text: var(--srf-text-secondary);
+}
+
+.surface :global(.ant-btn-variant-text:not(:disabled):not(.ant-btn-dangerous):hover) {
+  --button-current-text: var(--srf-text);
+}
+
+.surface :global(.ant-btn-dangerous:not(:disabled)) {
+  --button-current-text: color-mix(in srgb, var(--button-danger-text) 72%, var(--srf-text));
+}
+
+.surface :global(.ant-tag-warning) {
+  color: var(--app-review-warning-selected-text);
+  background: var(--app-review-warning-bg);
+}
+
+.surface :global(.ant-tag-success) {
+  color: var(--app-status-approved-text);
+  background: var(--app-status-approved-bg);
+}
+
+.surface :global(.ant-tag-processing) {
+  color: var(--srf-accent-strong);
+  background: var(--srf-accent-soft);
+}
+
+.scene {
+  background: transparent;
+  border-color: transparent;
+  color: var(--srf-text);
+}
+
+.scene:hover {
+  background: var(--srf-hover);
+}
+
+.scene[aria-current='true'] {
+  background: var(--srf-accent-soft);
+  border-color: var(--srf-accent-border);
+}
+
+.scene:focus-visible {
+  outline: 2px solid var(--srf-accent);
+  outline-offset: -2px;
+}
+
+.sceneStatus {
+  border-radius: 4px;
+  background-color: var(--srf-chip);
+  color: var(--srf-chip-text);
+  padding: 1px 5px;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.sceneStatus[data-tone='ready'] {
+  background: var(--app-status-approved-bg);
+  color: var(--app-status-approved-text);
+}
+
+.sceneStatus[data-tone='pending'] {
+  background: var(--app-review-warning-bg);
+  color: var(--app-review-warning-selected-text);
+}
+
+.methodBadge:global(.if-method-get) {
+  color: color-mix(in srgb, var(--app-http-method-get) 54%, var(--srf-text));
+}
+
+.methodBadge:global(.if-method-post) {
+  color: color-mix(in srgb, var(--app-http-method-post) 54%, var(--srf-text));
+}
+
+.methodBadge:global(.if-method-put) {
+  color: color-mix(in srgb, var(--app-http-method-put) 54%, var(--srf-text));
+}
+
+.methodBadge:global(.if-method-patch) {
+  color: color-mix(in srgb, var(--app-http-method-patch) 54%, var(--srf-text));
+}
+
+.methodBadge:global(.if-method-delete) {
+  color: color-mix(in srgb, var(--app-http-method-delete) 54%, var(--srf-text));
+}
+
+.inspector {
+  animation: inspector-enter 180ms ease-out;
+  box-shadow: -4px 0 12px var(--srf-shadow-color);
+}
+
+@keyframes inspector-enter {
+  from { transform: translateX(100%); }
+  to { transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .inspector { animation: none; }
+}
+
 /* 选集短时让阶段侧栏紧接图，保留原画布实例供返回时使用。 */
-@media (max-width: 900px) {
+@variant max-narrow {
   :global(.gc-canvas-stage.is-reading):has(> .compact) {
     height: auto;
     min-height: 0;

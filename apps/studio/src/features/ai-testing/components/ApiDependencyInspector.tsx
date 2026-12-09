@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { randomId } from '@/shared/utils/crypto'
 import type { DependencyGap, DependencyRelation, DependencyScenario, ScenarioInput } from '../api/apiDependency.contract'
 import type { DependencyFieldEditor } from '../hooks/useDependencyFieldDraft'
-import { relationKindLabel } from '../utils/dependencyGraph'
+import { groupedRelations, relationKindLabel } from '../utils/dependencyGraph'
 import { matchActionsClass, matchHeadingClass } from './apiMatchLayout'
 
 type Label = (interfaceId: string) => { title: string; caption: string }
@@ -25,7 +25,7 @@ export function DependencyEvidence({ value }: { value: { source: string; evidenc
   </div>
 }
 
-type Fields = { kind: 'data' | 'state'; fromPointer: string; toPointer?: string; equals?: string; constraintId?: string }
+type Fields = { kind: 'data' | 'state'; fromPointer: string; toPointer?: string; equals?: string; constraintId?: string; note?: string }
 type ConstraintOption = { label: string; value: string }
 
 function stateConstraintOptions(gaps: DependencyGap[], toStepId: string): ConstraintOption[] {
@@ -50,16 +50,17 @@ function RelationFields({ relation, fromStepId, toStepId, constraints, editor, e
 }) {
   const [form] = Form.useForm<Fields>()
   const kind = Form.useWatch('kind', form) ?? (relation?.kind === 'state' ? 'state' : 'data')
-  const initialValues: Partial<Fields> = relation?.kind === 'data' ? { kind, ...relation.binding }
-    : relation?.kind === 'state' ? { kind, fromPointer: relation.condition?.pointer, equals: JSON.stringify(relation.condition?.equals),
-      constraintId: relation.condition?.constraintId ?? undefined }
-      : { kind }
+  const initialValues: Partial<Fields> = { kind, note: relation?.note ?? undefined,
+    ...(relation?.kind === 'data' ? relation.binding : relation?.kind === 'state'
+      ? { fromPointer: relation.condition?.pointer, equals: JSON.stringify(relation.condition?.equals), constraintId: relation.condition?.constraintId ?? undefined }
+      : undefined) }
   const existingConstraint = relation?.kind === 'state' ? relation.condition?.constraintId : undefined
   const options = existingConstraint && !constraints.some(option => option.value === existingConstraint)
     ? [...constraints, { label: existingConstraint, value: existingConstraint }] : constraints
   function apply(values: Fields) {
     if (!editable) return
-    const base = { dependencyId: relation?.dependencyId ?? randomId(), fromStepId, toStepId, source: 'manual' as const, evidenceRefs: [] }
+    const base = { dependencyId: relation?.dependencyId ?? randomId(), fromStepId, toStepId, source: 'manual' as const, evidenceRefs: [],
+      ...(values.note?.trim() ? { note: values.note.trim() } : {}) }
     if ((values.kind ?? kind) === 'data') {
       onApply({ ...base, kind: 'data', binding: { fromPointer: values.fromPointer.trim(), toPointer: values.toPointer!.trim() } })
       return
@@ -76,7 +77,7 @@ function RelationFields({ relation, fromStepId, toStepId, constraints, editor, e
   }
   return <Form form={form} layout="vertical" size="small" initialValues={initialValues} onFinish={apply}
     onValuesChange={editor.markDirty}>
-    {!relation && <Form.Item label="关系类型" name="kind"><Select options={kinds} /></Form.Item>}
+    <Form.Item label="关系类型" name="kind"><Select options={kinds} /></Form.Item>
     <Form.Item label={kind === 'state' ? '响应状态指针' : '响应字段指针'} name="fromPointer"
       rules={[...required, { pattern: responsePointer, message: '输入以 / 开头的响应 JSON 指针。' }]}>
       <Input placeholder={kind === 'state' ? '/data/status' : '/data/id'} />
@@ -89,6 +90,7 @@ function RelationFields({ relation, fromStepId, toStepId, constraints, editor, e
     {kind === 'state' && options.length > 0 && <Form.Item label="关联前置缺口" name="constraintId">
       <Select allowClear options={options} optionRender={({ data }) => <>{data.label} · {data.value}</>} />
     </Form.Item>}
+    <Form.Item label="关系说明" name="note"><Input.TextArea autoSize={{ minRows: 2, maxRows: 4 }} /></Form.Item>
     <div className={matchActionsClass}>
       <Button type="primary" htmlType="submit" disabled={!editable}>应用关系</Button>
       <Button disabled={editor.conflict} onClick={onCancel}>取消</Button>
@@ -160,7 +162,7 @@ export function ApiDependencyEdgeInspector({ scenario, members, gaps, label, edi
   </div>
 }
 
-export function ApiDependencyStepInspector({ scenario, stepId, label, editable, editor, leaveFields, onChange, onDelete }: {
+export function ApiDependencyStepInspector({ scenario, stepId, label, editable, editor, leaveFields, onChange, onDelete, onSelectRelation }: {
   scenario: DependencyScenario
   stepId: string
   label: Label
@@ -169,6 +171,7 @@ export function ApiDependencyStepInspector({ scenario, stepId, label, editable, 
   leaveFields: () => boolean
   onChange: (scenario: DependencyScenario) => void
   onDelete: () => void
+  onSelectRelation: (id: string) => void
 }) {
   const step = scenario.steps.find(item => item.stepId === stepId)!
   const api = label(step.interfaceId)
@@ -184,6 +187,7 @@ export function ApiDependencyStepInspector({ scenario, stepId, label, editable, 
       <code className="block text-xs [overflow-wrap:anywhere]">{api.caption}</code>
       <DependencyEvidence value={step} />
     </div>
+    <StepConnections scenario={scenario} stepId={stepId} label={label} onSelect={onSelectRelation} />
     <section className="space-y-2">
       <h4 className="m-0 text-xs">显式场景输入</h4>
       {inputs.length === 0 && !adding && <p className="text-xs text-(--srf-text-secondary)">暂无声明</p>}
@@ -232,5 +236,28 @@ export function ApiDependencyStepInspector({ scenario, stepId, label, editable, 
       {!target && <Button size="small" onClick={() => { if (leaveFields()) onChange({ ...scenario, targetStepId: stepId }) }}>设为场景目标</Button>}
       <Button size="small" danger onClick={onDelete}>移除步骤</Button>
     </div>}
+  </div>
+}
+
+function StepConnections({ scenario, stepId, label, onSelect }: {
+  scenario: DependencyScenario
+  stepId: string
+  label: Label
+  onSelect: (id: string) => void
+}) {
+  const groups = [...groupedRelations(scenario.dependencies)]
+  const directions = [{ title: '上游依赖', near: 'toStepId', far: 'fromStepId' }, { title: '下游依赖', near: 'fromStepId', far: 'toStepId' }] as const
+  return <div className="grid grid-cols-2 gap-2 border-y border-(--srf-card-border) py-2">
+    {directions.map(({ title, near, far }) => {
+      const connected = groups.filter(([, members]) => members[0][near] === stepId)
+      return <section key={title} className="min-w-0">
+        <h4 className="m-0 text-xs">{title} {connected.length}</h4>
+        {connected.map(([id, members]) => {
+          const neighbor = scenario.steps.find(item => item.stepId === members[0][far])
+          return <Button key={id} type="link" size="small" className="h-auto max-w-full whitespace-normal p-0 text-left"
+            onClick={() => onSelect(id)}>{neighbor ? label(neighbor.interfaceId).title : members[0][far]}</Button>
+        })}
+      </section>
+    })}
   </div>
 }

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { TestThemeProvider } from '@/test/TestThemeProvider'
 import type { DependencyGraph } from '../api/apiDependency.contract'
@@ -52,7 +52,7 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', ResizeObserverMock)
   vi.stubGlobal('DOMMatrixReadOnly', class { m22 = 1 })
 })
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks() })
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.clearAllMocks() })
 
 it('renders the real canvas, adds a step, selects a node and connects ports', async () => {
   const onChange = vi.fn()
@@ -60,7 +60,7 @@ it('renders the real canvas, adds a step, selects a node and connects ports', as
     graph={graph} currentSource={false} canImport editable canRemove onRemoveInterface={() => undefined}
     dirty={false} stale={false} busy={false} blocked={false} fieldDirty={false} editor={editor}
     leaveFields={() => true} onDiscardFields={() => undefined} onChange={onChange}
-    onSave={() => undefined} onDiscard={() => undefined} /></TestThemeProvider>)
+    /></TestThemeProvider>)
   expect(await screen.findByText('获取任务详情')).toBeInTheDocument()
   expect(screen.getByText('更新任务并保留作业')).toBeInTheDocument()
   expect(screen.getByText('场景目标')).toBeInTheDocument()
@@ -81,4 +81,54 @@ it('renders the real canvas, adds a step, selects a node and connects ports', as
   await waitFor(() => expect(onChange).toHaveBeenCalledWith(expect.objectContaining({
     scenarios: [expect.objectContaining({ dependencies: [expect.objectContaining({ fromStepId: 'a', toStepId: 'b' })] })],
   })))
+})
+
+it('switches scenes and filters the resource pool before staging an interface', async () => {
+  const onChange = vi.fn()
+  const next = { ...graph.scenarios[0], scenarioId: 'next', title: 'DFMR 三阶段下发、心跳与完成', steps: [], targetStepId: null }
+  render(<TestThemeProvider><ApiDependencyWorkspace requirementId="req" projectId="project" items={items}
+    graph={{ ...graph, scenarios: [...graph.scenarios, next] }} currentSource={false} canImport editable canRemove onRemoveInterface={vi.fn()}
+    dirty={false} stale={false} busy={false} blocked={false} fieldDirty={false} editor={editor}
+    leaveFields={() => true} onDiscardFields={vi.fn()} onChange={onChange} /></TestThemeProvider>)
+  expect(screen.queryByRole('complementary', { name: '关系配置' })).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: /DFMR 三阶段下发、心跳与完成.*0 步骤.*0 连线.*空场景/ }))
+  const pool = screen.getByRole('region', { name: '接口资源池' })
+  fireEvent.change(within(pool).getByRole('searchbox', { name: '搜索接口' }), { target: { value: '/orders/b' } })
+  expect(within(pool).queryByText('获取任务详情')).not.toBeInTheDocument()
+  fireEvent.click(within(pool).getByRole('button', { name: '加入当前场景 订单明细' }))
+  expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ scenarios: [graph.scenarios[0],
+    expect.objectContaining({ scenarioId: 'next', steps: [expect.objectContaining({ interfaceId: 'c', source: 'manual' })] })] }))
+})
+
+it('fits the measured target instead of the whole graph after changing scenes', async () => {
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) {
+    return this.classList.contains('react-flow__node') ? 222 : 800
+  })
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+    return this.classList.contains('react-flow__node') ? 112 : 600
+  })
+  const [original] = graph.scenarios
+  const other = { ...original, scenarioId: 'other', title: '跨场景定位', steps: [
+    { ...original.steps[0], stepId: 'far', position: { x: 0, y: 0 } },
+    { ...original.steps[1], stepId: 'precise', position: { x: 3200, y: 800 } },
+  ] }
+  const props = { requirementId: 'req', projectId: 'project', items, graph: { ...graph, scenarios: [original, other] },
+    currentSource: false, canImport: true, editable: true, canRemove: true, onRemoveInterface: vi.fn(), dirty: false, stale: false,
+    busy: false, blocked: false, fieldDirty: false, editor, leaveFields: () => true, onDiscardFields: vi.fn(), onChange: vi.fn() }
+  const view = render(<TestThemeProvider><ApiDependencyWorkspace {...props} /></TestThemeProvider>)
+  await screen.findByRole('group', { name: '获取任务详情' })
+  view.rerender(<TestThemeProvider><ApiDependencyWorkspace {...props}
+    focus={{ scenarioId: 'other', selection: { type: 'step', id: 'precise' }, nonce: 'locate-other' }} /></TestThemeProvider>)
+  await waitFor(() => expect(document.activeElement).toHaveAttribute('data-id', 'precise'))
+  const canvas = document.querySelector('[aria-label="依赖画布"]') as HTMLElement
+  const viewport = canvas.querySelector<HTMLElement>('.react-flow__viewport')!
+  const values = viewport.style.transform.match(/-?\d+(?:\.\d+)?/g)!.map(Number)
+  const [x, y, zoom] = values
+  expect(canvas.offsetWidth).toBe(800)
+  expect(canvas.offsetHeight).toBe(600)
+  expect(zoom).toBeGreaterThan(0.8)
+  expect(x + 3200 * zoom).toBeGreaterThanOrEqual(0)
+  expect(x + 3422 * zoom).toBeLessThanOrEqual(canvas.offsetWidth * 0.54)
+  expect(y + 800 * zoom).toBeGreaterThanOrEqual(0)
+  expect(y + 912 * zoom).toBeLessThanOrEqual(canvas.offsetHeight)
 })

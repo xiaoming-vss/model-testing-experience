@@ -1,12 +1,13 @@
-import { ThunderboltOutlined } from '@ant-design/icons'
+import { SaveOutlined, ThunderboltOutlined } from '@ant-design/icons'
 import { Alert, Button, Modal, Pagination, Spin } from 'antd'
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ApiError } from '@/shared/api/request'
+import { ActionButton } from '@/shared/components/ActionButton'
 import { randomId } from '@/shared/utils/crypto'
 import { INTERFACE_CONFIG_LABEL, type InterfaceConfigCandidate, type InterfaceConfigCurrent, type InterfaceConfigItem, type InterfaceConfigSummary } from '../api/interfaceConfig.api'
 import type { DependencyGraph } from '../api/apiDependency.contract'
-import { configErrorLabel, useConfigCandidate } from '../hooks/useInterfaceConfig'
+import { configErrorLabel, useConfigCandidate, useConfigCandidateReady } from '../hooks/useInterfaceConfig'
 import { configSaveSource, useConfigWorkspace, type ConfigSaveSource, type InterfaceConfigWorkspaceProps } from '../hooks/useConfigWorkspace'
 import { useInterfaceSelectionGuard } from '../hooks/useInterfaceSelectionGuard'
 import { fieldDraftWarning, useDependencyFieldDraft } from '../hooks/useDependencyFieldDraft'
@@ -35,16 +36,16 @@ function adoptionSource(isCurrent: boolean, shownId?: string | null, current?: I
 }
 
 type GraphView = Pick<ReturnType<typeof useConfigWorkspace>,
-  'slot' | 'isCurrentView' | 'list' | 'shownId' | 'selected' | 'canChange'>
+  'slot' | 'isCurrentView' | 'list' | 'shownId' | 'selected' | 'canChange' | 'isSaving'>
 
-function useDependencyGraphView(requirementId: string, open: boolean, { slot, isCurrentView, list, shownId, selected, canChange }: GraphView) {
+function useDependencyGraphView(requirementId: string, open: boolean, { slot, isCurrentView, list, shownId, selected, canChange, isSaving }: GraphView) {
   const [draft, setDraft] = useState<{ version: string; graph: DependencyGraph; source?: ConfigSaveSource }>()
   const adopted = adoptionSource(isCurrentView, shownId, slot, selected)
   const viewVersion = JSON.stringify([requirementId, shownId, adopted?.contentToken, isCurrentView, isCurrentView ? null : selected?.candidateToken])
   const hasGraph = Boolean(list?.graph)
   const graphEnabled = slot?.capabilities?.dependencyGraphEnabled === true
   const graph = draft?.graph ?? list?.graph ?? emptyGraph
-  const currentDetail = useConfigCandidate(requirementId, isCurrentView ? shownId ?? undefined : undefined, open && hasGraph && canChange && graphEnabled)
+  const currentDetail = useConfigCandidate(requirementId, isCurrentView ? shownId ?? undefined : undefined, open && hasGraph && canChange)
   const sourceDetail = isCurrentView ? currentDetail.data : selected
   const source = sourceDetail?.candidateId === shownId ? configSaveSource(sourceDetail) : undefined
   const version = JSON.stringify([viewVersion, source?.expectedCandidateToken, source?.expectedAttemptId])
@@ -52,10 +53,10 @@ function useDependencyGraphView(requirementId: string, open: boolean, { slot, is
   const fields = useDependencyFieldDraft({ version, graph, items: list?.items ?? [], validation: list?.validation })
   const canEditGraph = canChange && graphEnabled && hasGraph && (!shownId || Boolean(source) && !currentDetail.isError)
   function changeGraph(nextGraph: DependencyGraph) {
-    if (fields.conflict || stale || !canEditGraph) return
+    if (fields.conflict || stale || !canEditGraph || isSaving()) return
     setDraft(previous => ({ version, source: previous?.source ?? source, graph: nextGraph }))
   }
-  return { draft, setDraft, fields, hasGraph, graphEnabled, currentDetail, canEditGraph, stale, adopted, changeGraph }
+  return { draft, setDraft, fields, graphEnabled, currentDetail, source, sourceDetail, canEditGraph, stale, adopted, changeGraph }
 }
 
 function ConfigReadNotice({ requirementId, queries: { current, candidate, adoption }, awaiting, error, isCurrent }: {
@@ -121,28 +122,33 @@ function CandidateRail({ workspace, others, latestCandidate, hasLatestTile, draf
     </div>
 }
 
-function StageActions({ workspace, editing, running, readError, failedRemovalIds, leaveFields, clearDraft }: {
+function StageActions({ workspace, editing, running, readError, onRetryRemoval, replayRemoval, canRetryRemoval, leaveFields, clearDraft }: {
   workspace: ReturnType<typeof useConfigWorkspace>
   editing: boolean
   running: boolean
   readError: unknown
-  failedRemovalIds?: string[]
+  onRetryRemoval?: () => void
+  replayRemoval?: () => Promise<void>
+  canRetryRemoval: boolean
   leaveFields: () => boolean
   clearDraft: () => void
 }) {
-  const { state, can, localError, busy, save, canGenerate, isCurrentView, base, generate,
+  const { state, can, localError, busy, canGenerate, isCurrentView, base, generate,
     selected, canReview, canAdopt, adopt, continuation, withConnection, retryExtraction, openExtraction, replay } = workspace
   const { pending, error, attempt } = state
   return <section className={candidateStyles.scope} aria-label="阶段操作">
     <div className="gc-candidate-dock">
       {pending?.uncertain ? <Alert type="warning" showIcon title="上次请求的结果尚未确认"
-        action={<Button size="small" disabled={pending.command.kind === 'continueExtraction' && !can('execute')}
-          onClick={() => void replay().then(receipt => {
-            if (receipt && (receipt.kind === 'create' || receipt.kind === 'edit' || receipt.kind === 'derive') && 'graph' in pending.command.body) clearDraft()
-          })}>重试上次请求</Button>} /> : null}
+        action={<Button size="small" disabled={replayRemoval ? editing : pending.command.kind === 'continueExtraction' && !can('execute')}
+          onClick={() => {
+            if (replayRemoval) { void replayRemoval(); return }
+            void replay().then(receipt => {
+              if (receipt && (receipt.kind === 'create' || receipt.kind === 'edit' || receipt.kind === 'derive') &&
+                'graph' in pending.command.body && pending.command.body.graph) clearDraft()
+            })
+          }}>重试上次请求</Button>} /> : null}
       {!pending?.uncertain && (localError || error) ? <Alert type="error" showIcon title={localError ?? error?.message}
-        action={!busy && failedRemovalIds?.length
-          ? <Button size="small" onClick={() => void save({ removeInterfaceIds: failedRemovalIds })}>重试移除</Button> : undefined} /> : null}
+        action={onRetryRemoval ? <Button size="small" disabled={!canRetryRemoval} onClick={onRetryRemoval}>重试移除</Button> : undefined} /> : null}
       {attempt?.status === 'failed' || attempt?.status === 'empty' ? <Alert type={attempt.status === 'empty' ? 'info' : 'warning'} showIcon
         title={attempt.status === 'empty' ? '未匹配到可加入的接口' : attempt.errorMessage || '自动匹配未完成'}
         description={attempt.warnings?.length ? '部分仓库或接口未能纳入匹配，请核对接口选集。' : undefined}
@@ -173,22 +179,26 @@ function StageActions({ workspace, editing, running, readError, failedRemovalIds
 
 export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
   const { projectId, requirementId, open, onClose, inspectorContainer, inspectorActionContainer } = props
-  const workspace = useConfigWorkspace(props)
+  const editingRef = useRef(false)
+  const workspace = useConfigWorkspace(props, () => !editingRef.current)
   const { state, slot, currentId, awaitingCurrent, isCurrentView, list, shownId, can, canChange, canGenerate,
-    busy, continuation, recovery, localError, setLocalError, readError, save, replay } = workspace
+    busy, continuation, recovery, localError, setLocalError, readError, save, replay, viewKey } = workspace
   const { current, candidate, candidates, candidateId, result, pending, error, running } = state
-  const { draft, setDraft, fields, graphEnabled, currentDetail, canEditGraph, stale, adopted, changeGraph } =
+  const { draft, setDraft, fields, graphEnabled, currentDetail, source, sourceDetail, canEditGraph, stale, adopted, changeGraph } =
     useDependencyGraphView(requirementId, open, workspace)
   const editing = Boolean(draft) || fields.dirty || fields.conflict
+  useLayoutEffect(() => { editingRef.current = editing }, [editing])
   const validation = error && (error.command.kind === 'edit' || error.command.kind === 'derive' || error.command.kind === 'create') &&
     error.command.body.graph === draft?.graph ? error.validation : undefined
-  const canRemove = canChange && !busy && !readError && !editing
-  const canAddInterfaces = canChange && !busy && !readError && !editing
-  const { removalTarget, setRemovalTarget, removalAttempted, setRemovalAttempted, visibleRemovalNotice, setRemovalNotice,
-    undoNotice, undoAlreadyPresent, canUndoRemoval, removalCounts, removalFailure, failedRemovalIds, visibleUndoReceipt,
+  const canAddInterfaces = canChange && !busy && !running && !readError && !editing
+  const candidateReady = useConfigCandidateReady(requirementId, shownId)
+  const canRemove = canAddInterfaces && candidateReady && (!shownId || Boolean(source))
+  const { removalTarget, closeRemoval, impactChanged, reviewUnavailable, needsReview, canConfirmRemoval, visibleRemovalNotice, setRemovalNotice,
+    undoNotice, undoAlreadyPresent, canUndoRemoval, removalCounts, removalFailure, pendingReview, removalUncertain, retryId, visibleUndoReceipt, replayRemoval,
     requestRemoval, confirmRemoval, retryRemoval, undoRemoval, dismissUndo } =
-    useRemovalFlow({ list, shownId: shownId ?? undefined, canRemove, save, replay, pending, error, setLocalError })
-  const { focus, setFocus, locatedInterfaceId, locateInterface, addInterface, setAddedNotice, visibleAddedNotice } =
+    useRemovalFlow({ requirementId, list, shownId: shownId ?? undefined, viewKey, source, canRemove, save, replay, pending, error, setLocalError,
+      reviewConfig: candidateReady ? (shownId ? sourceDetail?.interfaceConfig : list) : undefined })
+  const { focus, setFocus, locatedInterface, locateInterface, addInterface, setAddedNotice, visibleAddedNotice } =
     useMatchSummaryActions({ graph: fields.scope.graph, canAdd: canAddInterfaces, shownId: shownId ?? undefined, save })
   useInterfaceSelectionGuard(open && editing,
     draft ? '接口配置有未保存的修改，确定放弃并离开吗？' : fields.dirty ? fieldDraftWarning : undefined)
@@ -196,6 +206,11 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
     if (!draft || fields.dirty || fields.conflict || stale || busy || running || !canEditGraph) return
     const addInterfaceIds = [...new Set(draft.graph.scenarios.flatMap(item => item.steps.map(step => step.interfaceId)))]
     if (await save({ graph: draft.graph, addInterfaceIds }, draft.source)) setDraft(undefined)
+  }
+  function refresh() {
+    if (awaitingCurrent) { void state.adoption.retry(); return }
+    void (isCurrentView ? current.refetch() : candidate.refetch())
+    if (isCurrentView && currentDetail.isEnabled) void currentDetail.refetch()
   }
   function close() {
     if (draft ? !window.confirm('接口配置有未保存的修改，确定放弃并离开吗？') : !fields.leave()) return
@@ -208,28 +223,44 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
   const hasLatestTile = Boolean(latestCandidate && !others.some(item => item.candidateId === latestCandidate) &&
     latestCandidate !== currentId && latestCandidate !== candidateId)
   const footer = <StageActions workspace={workspace} editing={editing} running={running} readError={readError}
-    failedRemovalIds={failedRemovalIds} leaveFields={fields.leave} clearDraft={() => setDraft(undefined)} />
+    onRetryRemoval={retryId ? () => requestRemoval(retryId) : undefined} canRetryRemoval={canRemove}
+    replayRemoval={replayRemoval} leaveFields={fields.leave} clearDraft={() => setDraft(undefined)} />
   return <>
     <GenerationArtifactFrame open={open} hideHeader={Boolean(inspectorContainer)} title={INTERFACE_CONFIG_LABEL} onCancel={close}
       className={`${chainStyles.scope} ${canvasStyles.scope} ${configStyles.compact} generation-chain-modal`}>
-      <div className="min-w-0 space-y-3 overflow-auto p-4">
+      <div className={`tp-surface ${configStyles.surface} flex min-h-0 min-w-0 flex-1 flex-col overflow-auto`}>
+        <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 bg-(--app-list-toolbar-bg) px-3 py-2">
+          {list && (list.matchReport?.actions.length
+            ? <InterfaceConfigMatchSummary report={list.matchReport} items={list.items}
+              canAdd={canAddInterfaces} busy={busy} onLocateInterface={locateInterface} onAddInterface={addInterface} />
+            : <section aria-label="匹配结论" className="text-xs leading-5 text-(--srf-text-secondary)">
+              {list.items.length} 个接口 · 该配置没有匹配记录
+            </section>)}
+          <div className="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-1">
+            <ActionButton operation="refresh" size="small" disabled={busy} loading={isCurrentView ? current.isFetching : candidate.isFetching} onClick={refresh} />
+            {list?.graph && <InterfaceConfigPreflight graph={fields.scope.graph} validation={fields.scope.validation}
+              label={id => fields.scope.items.find(item => item.interfaceId === id)?.name || id}
+              onLocate={(scenarioId, stepId) => setFocus({ scenarioId, selection: stepId ? { type: 'step', id: stepId } : undefined, nonce: randomId() })} />}
+            {draft && <Button size="small" disabled={busy || fields.conflict} onClick={() => { if (fields.leave()) setDraft(undefined) }}>放弃草稿</Button>}
+            {canEditGraph && <Button size="small" type={draft ? 'primary' : 'default'} icon={<SaveOutlined aria-hidden />}
+              disabled={!draft || stale || Boolean(readError) || fields.dirty || fields.conflict || running}
+              loading={busy} onClick={() => void saveGraph()}>保存草稿</Button>}
+          </div>
+        </header>
+        <div className="shrink-0 space-y-2 px-3 py-2 empty:hidden">
         {continuation ? <Alert showIcon type={continuation.errorCode || continuation.errorMessage ? 'warning' : 'success'}
           title={continuation.attemptId ? '已采用，可查看本次提取' : continuation.errorMessage || continuation.errorCode ? '已采用，配置提取未启动' : '已采用'}
           description={continuation.errorMessage} /> : null}
         {isCurrentView && recovery.isError && !continuation && !(recovery.error instanceof ApiError && recovery.error.status === 404) ?
           <Alert showIcon type="warning" title="配置提取记录读取失败" action={<Button onClick={() => void recovery.refetch()}>重试读取</Button>} /> : null}
         <ConfigReadNotice requirementId={requirementId} queries={state} awaiting={awaitingCurrent} error={readError} isCurrent={isCurrentView} />
-        {list && (list.matchReport?.actions.length
-          ? <InterfaceConfigMatchSummary report={list.matchReport} items={list.items}
-            canAdd={canAddInterfaces} busy={busy} onLocateInterface={locateInterface} onAddInterface={addInterface} />
-          : <section aria-label="匹配结论" className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-(--srf-card-border) bg-(--srf-card) px-3 py-2.5 text-xs">
-            <span className="text-(--srf-text-muted)">{list.items.length} 个接口 · 该配置没有匹配记录</span>
-          </section>)}
         {visibleAddedNotice && <Alert type="success" showIcon closable onClose={() => setAddedNotice(undefined)}
-          title={`已把「${visibleAddedNotice.interfaceName}」补入配置选集，覆盖动作「${visibleAddedNotice.actionName}」`}
-          description={`补选不会自动编入场景，也不会改写当前采用；${visibleAddedNotice.kind === 'edit'
+          title={`已把「${visibleAddedNotice.interfaceName}」补入配置选集，${visibleAddedNotice.uncertain
+            ? `动作「${visibleAddedNotice.actionName}」仍待核验`
+            : `覆盖动作「${visibleAddedNotice.actionName}」`}`}
+          description={`${visibleAddedNotice.kind === 'edit'
             ? `已补入正在查看的候选 ${visibleAddedNotice.candidateId.slice(0, 8)}`
-            : `已派生新候选 ${visibleAddedNotice.candidateId.slice(0, 8)}`}，采用后才更新当前配置。`} />}
+            : `已派生新候选 ${visibleAddedNotice.candidateId.slice(0, 8)}`}。可从接口池加入场景，采用后才更新当前配置。`} />}
         {visibleRemovalNotice && <Alert type="success" showIcon closable onClose={() => setRemovalNotice(undefined)}
           title={`已从配置移除「${visibleRemovalNotice.name}」`}
           description={`影响 ${removalCounts!.scenarios} 个场景、${removalCounts!.steps} 个步骤、${removalCounts!.edges} 条连线。撤销只补回配置选集，被清理的场景步骤和连线需要重新添加。`}
@@ -237,31 +268,26 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
             ? <span className="text-xs">接口已在选集中</span>
             : <Button size="small" disabled={!canUndoRemoval} onClick={() => void undoRemoval()}>撤销补回</Button>} />}
         {undoNotice && <Alert type="info" showIcon closable title={undoNotice} onClose={dismissUndo} />}
+        {currentDetail.isError && !fields.conflict && canChange && graphEnabled && <Alert type="warning" showIcon
+          title="读取依赖图编辑版本失败" action={<Button onClick={() => void currentDetail.refetch()}>重试读取</Button>} />}
+        </div>
         {!fields.active && (awaitingCurrent || readError) ? null : !fields.active && (current.isPending || (!isCurrentView && candidate.isPending)) ? <Spin />
-          : !list ? <p className="m-0 rounded-lg border border-dashed border-(--srf-card-border) px-3 py-6 text-center text-xs text-(--srf-text-secondary)">
+          : !list ? <p className="m-3 rounded-lg border border-dashed border-(--srf-card-border) px-3 py-6 text-center text-xs text-(--srf-text-secondary)">
             {canGenerate
               ? '当前没有可用的接口配置。可开始生成新版本。'
               : slot?.capabilities?.unifiedEnabled && slot.capabilities.matchEnabled
                 ? '当前没有可用的接口配置。当前账号没有生成权限或权限尚未加载，无法在此新建配置。'
                 : '当前没有可用的接口配置。自动匹配未启用，无法在此新建配置；请联系管理员开启自动匹配。'}
           </p>
-            : list.graph ? <>
-              {currentDetail.isError && !fields.conflict && canChange && graphEnabled && <Alert type="warning" showIcon
-                title="读取依赖图编辑版本失败" action={<Button onClick={() => void currentDetail.refetch()}>重试读取</Button>} />}
-              <ApiDependencyWorkspace projectId={projectId} requirementId={requirementId} items={fields.scope.items}
+            : list.graph ? <ApiDependencyWorkspace projectId={projectId} requirementId={requirementId} items={fields.scope.items}
                 graph={fields.scope.graph} validation={fields.scope.validation} unsavedValidation={validation}
                 adopted={adopted} currentSource={isCurrentView} fieldDirty={fields.dirty} editor={fields.editor} leaveFields={fields.leave} onDiscardFields={fields.discard}
                 canImport={can('write')} editable={canEditGraph} canRemove={canRemove} onRemoveInterface={requestRemoval}
-                restoredInterfaceId={visibleUndoReceipt?.interfaceId} locatedInterfaceId={locatedInterfaceId}
+                restoredInterfaceId={visibleUndoReceipt?.interfaceId} locatedInterface={locatedInterface}
                 dirty={Boolean(draft)} stale={stale}
                 busy={busy || running} blocked={Boolean(readError) || !canEditGraph}
-                onChange={changeGraph} focus={focus}
-                onSave={() => void saveGraph()} onDiscard={() => setDraft(undefined)} />
-              <InterfaceConfigPreflight graph={fields.scope.graph} validation={fields.scope.validation}
-                label={id => fields.scope.items.find(item => item.interfaceId === id)?.name || id}
-                onLocate={(scenarioId, stepId) => setFocus({ scenarioId, selection: stepId ? { type: 'step', id: stepId } : undefined, nonce: randomId() })} />
-            </>
-              : <InterfaceConfigSelectionReadOnly items={list.items} />}
+                onChange={changeGraph} focus={focus} />
+              : <div className="p-3"><InterfaceConfigSelectionReadOnly items={list.items} /></div>}
       </div>
       {!inspectorActionContainer && footer}
     </GenerationArtifactFrame>
@@ -269,14 +295,19 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
       latestCandidate={latestCandidate} hasLatestTile={hasLatestTile} draft={Boolean(draft)} running={running}
       leaveFields={fields.leave} />, inspectorContainer)}
     {open && inspectorActionContainer && createPortal(footer, inspectorActionContainer)}
-    <Modal open={Boolean(removalTarget)} title="从配置移除接口？" okText={removalAttempted ? '重试移除' : '从配置移除'}
-      cancelText="取消" destroyOnHidden okButtonProps={{ danger: true, loading: busy, disabled: !canRemove }}
-      onOk={() => void confirmRemoval()} onCancel={() => { setRemovalTarget(undefined); setRemovalAttempted(false) }}>
+    <Modal open={Boolean(removalTarget)} title="从配置移除接口？" className={`tp-surface ${configStyles.surface}`} okText={needsReview ? '重新确认移除' : '从配置移除'}
+      cancelText="取消" destroyOnHidden okButtonProps={{ danger: true, loading: busy && !removalUncertain, disabled: !canConfirmRemoval }}
+      onOk={() => void confirmRemoval()} onCancel={closeRemoval}>
+      {pendingReview && <p className="m-0 mb-2 text-xs text-(--srf-text-secondary) [overflow-wrap:anywhere]">
+        {pendingReview.candidateId ? `原请求候选 ${pendingReview.candidateId}` : '原请求来源为历史配置'}
+      </p>}
       {removalTarget && <RemovalDialogBody target={removalTarget} />}
-      {removalTarget && removalFailure && <Alert className="mt-3" type={pending?.uncertain ? 'warning' : 'error'} showIcon
-        title={pending?.uncertain ? '移除结果尚未确认' : localError ?? error?.message}
-        description={pending?.uncertain ? '请求可能已送达。先重试上次请求，避免重复创建候选或重复移除。' : undefined}
-        action={pending?.uncertain ? <Button size="small" onClick={() => void retryRemoval()}>重试上次请求</Button> : undefined} />}
+      {impactChanged && <Alert className="mt-3" type="warning" showIcon title="配置版本已变化，请重新核对当前影响。" />}
+      {reviewUnavailable && <Alert className="mt-3" type="warning" showIcon title="当前配置版本无法复核此接口。请刷新后从当前选集重新发起。" />}
+      {removalUncertain && <Alert className="mt-3" type="warning" showIcon title="移除结果尚未确认"
+        description="请求可能已送达。先重试上次请求，避免重复创建候选或重复移除。"
+        action={<Button size="small" disabled={editing} onClick={() => void retryRemoval()}>重试上次请求</Button>} />}
+      {removalFailure && <Alert className="mt-3" type="error" showIcon title={localError ?? error?.message} />}
     </Modal>
   </>
 }

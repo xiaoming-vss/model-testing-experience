@@ -3,7 +3,7 @@ import { randomId } from '@/shared/utils/crypto'
 import type { DependencyGraph } from '../api/apiDependency.contract'
 import type { InterfaceConfigItem, MatchReportAction, MatchReportCandidate } from '../api/interfaceConfig.api'
 import { interfaceRemovalImpact, type InterfaceRemovalImpact } from '../utils/dependencyGraph'
-import type { useConfigWorkspace } from './useConfigWorkspace'
+import type { ConfigSaveSource, useConfigWorkspace } from './useConfigWorkspace'
 
 type WorkspaceState = ReturnType<typeof useConfigWorkspace>['state']
 type SavedReceipt = { candidateId: string; kind: 'create' | 'edit' | 'derive' }
@@ -27,9 +27,29 @@ type SaveFn = ReturnType<typeof useConfigWorkspace>['save']
 type ConfigList = ReturnType<typeof useConfigWorkspace>['list']
 type ConfigGraph = DependencyGraph
 
-export function useRemovalFlow({ list, shownId, canRemove, save, replay, pending, error, setLocalError }: {
+type RemovalReview = {
+  requirementId: string
+  view: string
+  candidateId?: string
+  source?: ConfigSaveSource
+  item: InterfaceConfigItem
+  impact: InterfaceRemovalImpact[]
+}
+
+function removalCommand(command?: NonNullable<WorkspaceState['error']>['command']) {
+  if (command?.kind !== 'edit' && command?.kind !== 'derive' && command?.kind !== 'create') return
+  const id = command.body.removeInterfaceIds?.[0]
+  if (!id) return
+  return { id, candidateId: command.kind === 'create' ? undefined : command.id }
+}
+
+export function useRemovalFlow({ requirementId, list, reviewConfig, shownId, viewKey, source, canRemove, save, replay, pending, error, setLocalError }: {
+  requirementId: string
   list?: ConfigList
+  reviewConfig?: ConfigList
   shownId?: string
+  viewKey: string
+  source?: ConfigSaveSource
   canRemove: boolean
   save: SaveFn
   replay: () => Promise<unknown>
@@ -37,9 +57,9 @@ export function useRemovalFlow({ list, shownId, canRemove, save, replay, pending
   error?: WorkspaceState['error']
   setLocalError: (value?: string) => void
 }) {
-  const [removalTarget, setRemovalTarget] = useState<{ item: InterfaceConfigItem; impact: InterfaceRemovalImpact[] }>()
+  const [requested, setRequested] = useState<RemovalReview>()
+  const [attempted, setAttempted] = useState<RemovalReview>()
   const [removalNotice, setRemovalNotice] = useState<{ interfaceId: string; name: string; candidateId: string; impact: InterfaceRemovalImpact[] }>()
-  const [removalAttempted, setRemovalAttempted] = useState(false)
   const [undoReceipt, setUndoReceipt] = useState<{ candidateId: string; interfaceId: string; name: string }>()
   const visibleRemovalNotice = removalNotice && removalNotice.candidateId === shownId ? removalNotice : undefined
   const undoAlreadyPresent = Boolean(visibleRemovalNotice && list?.interfaceIds.includes(visibleRemovalNotice.interfaceId))
@@ -48,47 +68,65 @@ export function useRemovalFlow({ list, shownId, canRemove, save, replay, pending
   const visibleUndoReceipt = undoReceipt?.candidateId === shownId ? undoReceipt : undefined
   const undoNotice = visibleUndoReceipt
     ? `已把「${visibleUndoReceipt.name}」补回选集；原移除清理的场景步骤和连线没有恢复，需要重新添加。` : undefined
-  const failedRemovalIds = error && (error.command.kind === 'edit' || error.command.kind === 'derive') && error.command.id === shownId
-    ? error.command.body.removeInterfaceIds : undefined
-  const removalFailure = removalAttempted && Boolean(pending?.uncertain || error)
-  function requestRemoval(interfaceId: string) {
-    if (!canRemove || !list?.graph) return
-    const item = list.items.find(value => value.interfaceId === interfaceId)
-    if (!item) {
+  const failed = removalCommand(error?.command)
+  const inFlight = removalCommand(pending?.command)
+  const uncertain = pending?.uncertain ? inFlight : undefined
+
+  function review(id: string): RemovalReview | undefined {
+    const item = reviewConfig?.items.find(value => value.interfaceId === id)
+    if (!item || !reviewConfig?.graph || (shownId && !source)) return
+    const impact = interfaceRemovalImpact(reviewConfig.graph, id, ref => reviewConfig.items.find(value => value.interfaceId === ref)?.name || ref)
+    return { requirementId, view: viewKey, candidateId: shownId, source, item, impact }
+  }
+
+  const openReview = requested?.requirementId === requirementId ? requested : undefined
+  const pendingReview = openReview && attempted?.requirementId === requirementId && inFlight?.id === attempted.item.interfaceId &&
+    inFlight.candidateId === attempted.candidateId && inFlight.id === openReview.item.interfaceId ? attempted : undefined
+  const currentReview = openReview && !pendingReview ? review(openReview.item.interfaceId) : undefined
+  const impactChanged = Boolean(openReview && currentReview && (openReview.view !== currentReview.view ||
+    openReview.source?.expectedCandidateToken !== currentReview.source?.expectedCandidateToken ||
+    openReview.source?.expectedAttemptId !== currentReview.source?.expectedAttemptId))
+  const removalTarget = pendingReview ?? currentReview ?? openReview
+  const canConfirmRemoval = Boolean(canRemove && currentReview && !inFlight)
+  const failedReview = attempted?.requirementId === requirementId && failed?.id === attempted.item.interfaceId &&
+    failed.candidateId === attempted.candidateId ? failed : undefined
+  const needsReview = impactChanged || Boolean(openReview && !pendingReview && failedReview?.id === openReview.item.interfaceId)
+  const retryId = failedReview && failedReview.candidateId === shownId && !uncertain ? failedReview.id : undefined
+
+  function requestRemoval(id: string) {
+    if (!canRemove) return
+    const target = review(id)
+    if (!target) {
       setLocalError('未找到该接口的最新定义，请刷新后重试。')
       return
     }
     setLocalError(undefined)
-    setRemovalAttempted(false)
     setUndoReceipt(undefined)
-    setRemovalTarget({
-      item,
-      impact: interfaceRemovalImpact(list.graph, interfaceId, id => list.items.find(value => value.interfaceId === id)?.name || id),
-    })
+    setRequested(target)
   }
+
+  function completeRemoval(receipt: SavedReceipt, { item, impact }: RemovalReview) {
+    setRequested(undefined)
+    setAttempted(undefined)
+    setUndoReceipt(undefined)
+    setRemovalNotice({ interfaceId: item.interfaceId, name: item.name || item.interfaceId, candidateId: receipt.candidateId, impact })
+  }
+
   async function confirmRemoval() {
-    if (!removalTarget || !canRemove) return
-    setRemovalAttempted(true)
-    const { item, impact } = removalTarget
-    const receipt = savedReceipt(await save({ removeInterfaceIds: [item.interfaceId] }))
-    if (receipt) {
-      setRemovalTarget(undefined)
-      setRemovalAttempted(false)
-      setUndoReceipt(undefined)
-      setRemovalNotice({ interfaceId: item.interfaceId, name: item.name || item.interfaceId, candidateId: receipt.candidateId, impact })
-    }
+    if (!removalTarget || !canConfirmRemoval) return
+    setAttempted(removalTarget)
+    const receipt = savedReceipt(await save({ removeInterfaceIds: [removalTarget.item.interfaceId] }, removalTarget.source, removalTarget.view))
+    if (receipt) completeRemoval(receipt, removalTarget)
   }
+
   async function retryRemoval() {
-    if (!removalTarget || !pending?.uncertain) return
+    if (!uncertain) return
+    // Replay only the original command and request ID. Its server-side token never changes.
     const receipt = savedReceipt(await replay())
-    if (receipt) {
-      const { item, impact } = removalTarget
-      setRemovalTarget(undefined)
-      setRemovalAttempted(false)
-      setUndoReceipt(undefined)
-      setRemovalNotice({ interfaceId: item.interfaceId, name: item.name || item.interfaceId, candidateId: receipt.candidateId, impact })
-    }
+    if (receipt && attempted?.requirementId === requirementId && attempted.item.interfaceId === uncertain.id &&
+      attempted.candidateId === uncertain.candidateId) completeRemoval(receipt, attempted)
   }
+
   async function undoRemoval() {
     if (!visibleRemovalNotice || !canUndoRemoval) return
     const receipt = savedReceipt(await save({ addInterfaceIds: [visibleRemovalNotice.interfaceId] }))
@@ -99,9 +137,14 @@ export function useRemovalFlow({ list, shownId, canRemove, save, replay, pending
       setUndoReceipt({ candidateId: receipt.candidateId, interfaceId, name })
     }
   }
-  return { removalTarget, setRemovalTarget, removalAttempted, setRemovalAttempted, visibleRemovalNotice, setRemovalNotice,
-    undoNotice, undoAlreadyPresent, canUndoRemoval, removalCounts, removalFailure, failedRemovalIds, visibleUndoReceipt,
-    requestRemoval, confirmRemoval, retryRemoval, undoRemoval, dismissUndo: () => setUndoReceipt(undefined) }
+
+  return { removalTarget, pendingReview, removalUncertain: Boolean(pendingReview && uncertain),
+    closeRemoval: () => setRequested(undefined), impactChanged, needsReview, canConfirmRemoval,
+    reviewUnavailable: Boolean(openReview && !pendingReview && !currentReview),
+    visibleRemovalNotice, setRemovalNotice, undoNotice, undoAlreadyPresent, canUndoRemoval, removalCounts,
+    removalFailure: Boolean(openReview && !pendingReview && failedReview?.id === openReview.item.interfaceId),
+    retryId, visibleUndoReceipt, requestRemoval, confirmRemoval, retryRemoval, replayRemoval: uncertain ? retryRemoval : undefined,
+    undoRemoval, dismissUndo: () => setUndoReceipt(undefined) }
 }
 
 export function useMatchSummaryActions({ graph, canAdd, shownId, save }: {
@@ -114,12 +157,15 @@ export function useMatchSummaryActions({ graph, canAdd, shownId, save }: {
   // A located interface that no scenario step uses is not an undone removal, so it keeps
   // its own highlight and is scoped to the candidate that showed it.
   const [located, setLocated] = useState<{ candidateId?: string; interfaceId: string }>()
-  const [addedNotice, setAddedNotice] = useState<{ candidateId: string; kind: string; interfaceName: string; actionName: string }>()
-  const locatedInterfaceId = located && located.candidateId === shownId ? located.interfaceId : undefined
-  function locateInterface(interfaceId: string) {
+  const [addedNotice, setAddedNotice] = useState<{ candidateId: string; kind: string; interfaceName: string; actionName: string; uncertain: boolean }>()
+  const locatedInterface = located?.candidateId === shownId ? located : undefined
+  function locateInterface(interfaceId: string, scenarioId?: string, actionId?: string, target: 'action' | 'interface' = 'interface') {
     // Resolve against the graph the canvas renders, which can still be an unsaved draft.
-    const scene = graph.scenarios.find(item => item.steps.some(step => step.interfaceId === interfaceId))
-    const step = scene?.steps.find(item => item.interfaceId === interfaceId)
+    const referencesInterface = (item: DependencyGraph['scenarios'][number]) => item.steps.some(step => step.interfaceId === interfaceId)
+    const expectedScene = graph.scenarios.find(item => item.scenarioId === scenarioId)
+    const exact = expectedScene?.steps.find(item => item.stepId === actionId && (target === 'action' || item.interfaceId === interfaceId))
+    const scene = expectedScene && (exact || referencesInterface(expectedScene)) ? expectedScene : graph.scenarios.find(referencesInterface)
+    const step = exact ?? scene?.steps.find(item => item.interfaceId === interfaceId)
     if (scene && step) {
       setLocated(undefined)
       setFocus({ scenarioId: scene.scenarioId, selection: { type: 'step', id: step.stepId }, nonce: randomId() })
@@ -136,9 +182,10 @@ export function useMatchSummaryActions({ graph, canAdd, shownId, save }: {
         kind: receipt.kind,
         interfaceName: candidate.name || candidate.interfaceId,
         actionName: `${action.verb}${action.object}`,
+        uncertain: candidate.status === 'needs_choice',
       })
     }
   }
-  return { focus, setFocus, locatedInterfaceId, locateInterface, addInterface, setAddedNotice,
+  return { focus, setFocus, locatedInterface, locateInterface, addInterface, setAddedNotice,
     visibleAddedNotice: addedNotice?.candidateId === shownId ? addedNotice : undefined }
 }
