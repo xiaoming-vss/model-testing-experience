@@ -27,7 +27,7 @@
 - 覆盖按**当前选集**重算：从配置移除接口后同一动作 `coverage` 变空、原因为 `excluded`；重新加入即恢复。未覆盖原因取 `unmatched`、`search_incomplete`、`direct_reference_unresolved`、`not_selected`、`excluded`、`interface_unavailable`，其中后三者由当前选集与定义可用性派生，判定优先于 worker 的 `limit_reached`/`direct_reference_unresolved` 码；`reasonDetail` 在选集无法解释时带出首个非 `limit_reached` 缺口说明与证据不足候选数，与契约文档一致。
 - 每个动作给出 `order`、场景、`verb`/`object`、`required`、冻结材料（`sourceBlockId`/`locator`/`quote`）、`coverage`（`fit`、版本漂移标记、字段证据、原文摘引）、可补选 `candidates` 与原因。
 - 为稳定响应做截断：每动作最多 2 条材料、6 条字段证据、3 条摘引、8 个可补选接口。
-- 动作支持判定抽成共享函数 `interface_support_by_action`，发布与报告同源，每个请求只计算一次并传入 `match_report`；`test_support_rule_assigns_direct_semantic_and_possible_roles` 固定 direct/semantic/possible 角色并确认 conflict、仅名称证据与比较上限动作不入选，`test_publish_membership_takes_only_role_backed_interfaces` 直接断言 publish 成员集合，因此共享规则回归时两条测试都会失败（两者不再互相比较 wrapper 与其实现）。
+- 动作支持判定抽成共享函数 `interface_support_by_action`，发布与报告同源，每个请求只计算一次并传入 `match_report`；`test_support_rule_assigns_direct_semantic_and_possible_roles` 固定 direct/semantic/possible 角色并确认 conflict、仅名称证据与比较上限动作不入选，`test_publish_membership_takes_only_role_backed_interfaces` 断言 publish 所用成员判定函数，因此共享规则回归时两条测试都会失败（两者不再互相比较 wrapper 与其实现）。
 
 ## 4. 前端
 
@@ -36,7 +36,7 @@
 - 新增 `useInterfaceConfigAside.ts`：窄屏检查器抽屉。
 - 删除 `ApiDependencyWorkspace.tsx` 里的 `ScenarioGaps` 缺口块；「撤销失效人工说明」迁到步骤检查器的业务前置说明区，保持可达。
 - 补接口走现有 `addInterfaceIds`（派生或更新候选），不自动编入场景。
-- 评审修复（P2 与低成本建议）：结论条接口数改为 `coverage` 去重命中数，选集条数只在无匹配记录降级文案里使用；页签数字分别带「个动作」「个接口」单位；`reasonDetail` 原样展示，比较不完整且带证据不足候选的动作只读展示候选并提供「查看接口依据」入口；补选提示区分「已补入正在查看的候选 X」与「已派生新候选 X」；生成前检查「在图中定位」后关闭抽屉；900px 及以下检查器抽屉关闭后再次点击同一节点会重新打开；删除 `CoveredRow` 的 `disabled={!action.coverage.length}` 死条件。
+- 评审修复（P2 与低成本建议）：结论条接口数改为 `coverage` 去重命中数，选集条数只在无匹配记录降级文案里使用；页签数字分别带「个动作」「个接口」单位；`reasonDetail` 原样展示，比较不完整的动作没有可直接补选的接口、只提供「查看接口依据」入口，原因文案点名图上「＋添加接口」；补选提示区分「已补入正在查看的候选 X」与「已派生新候选 X」；生成前检查「在图中定位」后关闭抽屉；900px 及以下检查器抽屉关闭后再次点击同一节点会重新打开；删除 `CoveredRow` 的 `disabled={!action.coverage.length}` 死条件。
 
 ## 5. 与 Demo 的偏差
 
@@ -57,7 +57,7 @@
 
 - 后端：`apps/control-plane` 下 `pytest tests/test_api_interface_config_report.py tests/test_generation_candidate_workflow_e2e_api.py` → 120 passed、43 skipped；评审修复轮补 P1-1/P2-4 用例后重跑为 122 passed、43 skipped，并用 DFMR `7720b70a` 只读复核了移除/补回与未覆盖原因区分度。
 - 前端：`apps/studio` 全量 `npm run verify`（Node 22.23.1）→ 233 文件 / 1347 项通过。
-- 前端评审修复轮：`InterfaceConfigWorkspace.test.tsx` 50 项通过（新增结论条命中数、证据不足候选只读、派生候选提示、窄屏抽屉关闭后重开、生成前检查定位后关闭抽屉）；全量 `npm run verify` → 233 文件 / 1350 项通过。首次全量运行中 `RequirementGenerationPanorama.test.tsx` 的「从选接口确认匹配后打开本次接口配置提取候选」在满载下 `findByRole` 超时一次，该用例单跑、本文件重跑与第二次全量运行均通过，属与本次改动无关的时序抖动。
+- 前端评审修复轮：`InterfaceConfigWorkspace.test.tsx` 50 项通过（新增结论条命中数、比较不完整原因文案、派生候选提示、窄屏抽屉关闭后重开、生成前检查定位后关闭抽屉）；全量 `npm run verify` → 233 文件 / 1350 项通过。该轮首次全量运行曾在 `RequirementGenerationPanorama.test.tsx` 的「从选接口确认匹配后打开本次接口配置提取候选」上出现一次 `findByRole` 超时，属当次本地环境的时序抖动（delta 复核在 Node 22.23.1 同版本全量运行未复现）。
 - 窄屏视觉：本修复轮未启动 dev server 复测 390/900（工作区未配置后端与本地运行环境），抽屉重开及结论条/页签文本以组件测试为证据；390 无横向溢出的浏览器结论沿用上一轮验收。
 - 浏览器：1440 / 1180 / 900 / 390 与深色、浅色；覆盖结论条折叠与三页签、未覆盖动作补选后的计数与候选类型提示、接口依据展开、页脚生成前检查抽屉、图内增删步骤与连线、移除接口与撤销、候选切换、390 检查器抽屉；无 console error、无横向溢出。
 - 验收期间未向共享开发库写入数据；需要写入的路径用只读夹具或可丢弃副本。

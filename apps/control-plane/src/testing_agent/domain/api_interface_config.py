@@ -304,7 +304,9 @@ def _report_reason(
             parts.append(specific if specific.endswith(("。", "！", "？")) else f"{specific}。")
         partial = sum(1 for row in assessments if row.get("fit") in {"semantic", "possible"})
         if partial:
-            parts.append(f"另有 {partial} 条候选评估证据不足，可人工确认后补选。")
+            parts.append(
+                f"另有 {partial} 条候选评估证据不足，可在图上「＋添加接口」人工确认后补选。"
+            )
         if parts:
             return "search_incomplete", "".join(parts)
         return "search_incomplete", "该动作的候选超过单次比较上限，比较范围不完整。"

@@ -1029,7 +1029,7 @@ it('reports matched interfaces instead of the selected interface count', async (
   close()
 })
 
-it('explains an uncovered action with the backend reason and keeps partial candidates read-only', async () => {
+it('explains an uncovered action with the backend reason and points at the read-only evidence', async () => {
   slot.capabilities!.dependencyGraphEnabled = true
   candidate = makeCandidate([row])
   candidate.interfaceConfig.matchReport = { actions: [
@@ -1037,20 +1037,17 @@ it('explains an uncovered action with the backend reason and keeps partial candi
       material: [], candidates: [], coverage: [{ interfaceId: 'a', fit: 'direct', versionChanged: false, fields: [], quotes: [] }] },
     { actionId: 'revert', order: 2, scenarioId: 'order', scenarioTitle: '订单', verb: '撤回', object: '订单', required: false,
       material: [], coverage: [], reasonCode: 'search_incomplete',
-      reasonDetail: '目录中没有撤回订单的接口。另有 1 条候选评估证据不足，可人工确认后补选。',
-      candidates: [{ interfaceId: 'b', name: '订单明细', method: 'GET', path: '/orders/b',
-        softwareRepositoryName: '订单服务', fit: 'semantic' }] },
+      reasonDetail: '目录中没有撤回订单的接口。另有 1 条候选评估证据不足，可在图上「＋添加接口」人工确认后补选。',
+      candidates: [] },
   ] }
   const { close } = mount()
   fireEvent.click(await screen.findByRole('button', { name: /候选 version-/ }))
   fireEvent.click(await screen.findByRole('button', { name: /查看匹配明细/ }))
   fireEvent.click(screen.getByRole('button', { name: /^未覆盖动作/ }))
   expect(screen.getByText('比较不完整')).toBeVisible()
-  expect(screen.getByText('目录中没有撤回订单的接口。另有 1 条候选评估证据不足，可人工确认后补选。')).toBeVisible()
-  expect(screen.getByText('语义匹配')).toBeVisible()
-  expect(screen.getByText('订单明细')).toBeVisible()
-  expect(screen.getByText('只读')).toBeVisible()
-  expect(screen.queryByRole('button', { name: '补选接口 订单明细' })).not.toBeInTheDocument()
+  expect(screen.getByText('目录中没有撤回订单的接口。另有 1 条候选评估证据不足，可在图上「＋添加接口」人工确认后补选。')).toBeVisible()
+  expect(screen.getByText('比较范围不完整，没有可直接补选的接口')).toBeVisible()
+  expect(screen.queryByRole('button', { name: /补选接口/ })).not.toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: '查看接口依据' }))
   expect(screen.getByRole('button', { name: /^接口依据/ })).toHaveAttribute('aria-pressed', 'true')
   expect(writes('/candidates/version-2')).toHaveLength(0)

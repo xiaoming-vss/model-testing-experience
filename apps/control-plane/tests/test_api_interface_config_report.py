@@ -407,7 +407,8 @@ def test_report_carries_worker_gap_detail_for_uncovered_actions() -> None:
     )
     assert explained["revert"].reason_code == "search_incomplete"
     assert explained["revert"].reason_detail == (
-        "目录中没有撤回订单的接口。另有 1 条候选评估证据不足，可人工确认后补选。"
+        "目录中没有撤回订单的接口。"
+        "另有 1 条候选评估证据不足，可在图上「＋添加接口」人工确认后补选。"
     )
     assert explained["retry"].reason_detail == "该动作的候选超过单次比较上限，比较范围不完整。"
 

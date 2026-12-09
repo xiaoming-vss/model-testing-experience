@@ -201,8 +201,8 @@ function UncoveredRow({ action, canAdd, busy, onAdd, onViewEvidence }: {
   onViewEvidence: () => void
 }) {
   const material = action.material[0]
-  // A truncated comparison only proved that evidence is missing, so its candidates
-  // stay read-only: adding one would change the selection without evidence.
+  // A truncated comparison filters out its candidate assessments, so the row can only
+  // point at the read-only evidence tab instead of offering a selection change.
   const partial = action.reasonCode === 'search_incomplete'
   return <div className="grid grid-cols-[22px_minmax(0,1fr)] items-start gap-2 border-b border-dashed border-[var(--srf-card-border)] px-1 py-2 last:border-0">
     <span className="pt-0.5 text-right text-[10px] tabular-nums text-[var(--srf-text-muted)]">{action.order}</span>
@@ -222,18 +222,10 @@ function UncoveredRow({ action, canAdd, busy, onAdd, onViewEvidence }: {
       </div> : null}
       <span className={matchChipRowClass}>
         {action.candidates.length
-          ? action.candidates.map(candidate => partial
-            ? <span key={candidate.interfaceId}
-              className="inline-flex h-6 max-w-full items-center gap-1.5 rounded-md border border-[var(--srf-card-border)] bg-[var(--srf-hover)] px-1.5 text-[11px] text-[var(--srf-text-secondary)]"
-              title={`${candidate.method} ${candidate.path} · ${candidate.softwareRepositoryName}`}>
-              <code className="text-[9.5px] font-semibold text-[var(--srf-text-muted)]">{fitLabels[candidate.fit]}</code>
-              <span className="truncate">{candidate.name || candidate.interfaceId}</span>
-              <span className="flex-none text-[9.5px] text-[var(--srf-text-muted)]">只读</span>
-            </span>
-            : <Button key={candidate.interfaceId} size="small" disabled={!canAdd || busy}
-              aria-label={`补选接口 ${candidate.name}`}
-              title={`${candidate.method} ${candidate.path} · ${candidate.softwareRepositoryName}`}
-              onClick={() => onAdd(action, candidate)}>补选 {candidate.name || candidate.interfaceId}</Button>)
+          ? action.candidates.map(candidate => <Button key={candidate.interfaceId} size="small" disabled={!canAdd || busy}
+            aria-label={`补选接口 ${candidate.name}`}
+            title={`${candidate.method} ${candidate.path} · ${candidate.softwareRepositoryName}`}
+            onClick={() => onAdd(action, candidate)}>补选 {candidate.name || candidate.interfaceId}</Button>)
           : <span className="text-[10.5px] text-[var(--srf-text-muted)]">
             {partial ? '比较范围不完整，没有可直接补选的接口' : '没有可补选的接口'}
           </span>}
