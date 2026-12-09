@@ -543,3 +543,80 @@ it('does not let a late 202 from an older fields POST overwrite a newer confirma
 
   expect(readFollowUp('current-owner', 'b1')).toMatchObject({ jobId: 'fields-new', requestId: 'req-new' })
 })
+
+it.each(['succeeded', 'unknown'] as const)(
+  'wakes a reopened instance whose polling stopped on terminal %s when the delayed first 202 finally lands',
+  async (terminalStatus) => {
+    const existing: BugZentaoPush = { ...ready, status: 'succeeded', remoteBugId: 50, attachmentStatus: 'failed' }
+    const queuedFieldJob: BugZentaoJob = { ...queued, jobId: 'fields-reopened-202', taskType: 'zentao_bug_fields_update' }
+    const terminalFieldJob: BugZentaoJob = { ...queuedFieldJob, jobStatus: terminalStatus }
+    const fieldsDeferred = deferred<BugZentaoJob>()
+    vi.spyOn(bugsApi, 'getBugZentaoPush').mockResolvedValue(existing)
+    const fields = vi.spyOn(bugsApi, 'submitBugZentaoFields').mockReturnValueOnce(fieldsDeferred.promise)
+    const sync = vi.spyOn(bugsApi, 'submitBugZentaoSync').mockImplementation(async () => {
+      vi.mocked(bugsApi.getBugZentaoPush).mockResolvedValue({
+        ...existing, ready: false, activeJob: queued, latestJob: queued,
+      })
+      return queued
+    })
+
+    // Instance 1 submits fields + pending content sync, then user leaves BEFORE 202 arrives.
+    mount()
+    await userEvent.click(await screen.findByRole('button', { name: '重试推送到禅道' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: '确认推送' })).toBeEnabled())
+    await userEvent.click(screen.getByRole('combobox', { name: '禅道指派人' }).closest('.ant-select')!)
+    await userEvent.click(await screen.findByText('开发甲 (dev)'))
+    await userEvent.click(screen.getByRole('button', { name: '确认推送' }))
+    await waitFor(() => expect(fields).toHaveBeenCalledOnce())
+
+    cleanup()
+    vi.mocked(message.info).mockClear()
+
+    // User re-opens BEFORE the delayed 202 arrives, and GET already observes the terminal field job (polling stopped).
+    vi.mocked(bugsApi.getBugZentaoPush).mockResolvedValue({
+      ...existing, activeJob: null, latestJob: terminalFieldJob,
+    })
+    const client2 = mount()
+    expect(
+      await screen.findByText(
+        terminalStatus === 'succeeded' ? '版本和指派人修改：已完成' : '版本和指派人修改：结果待核对',
+      ),
+    ).toBeInTheDocument()
+    expect(readFollowUp('current-owner', 'b1')).toBeNull()
+    expect(sync).not.toHaveBeenCalled()
+
+    // Capture the persisted requestId the instant commitConfirmationFollowUp writes storage.
+    let persistedRequestId: string | null = null
+    const originalSetItem = Storage.prototype.setItem
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+      this: Storage,
+      storageKey: string,
+      storageValue: string,
+    ) {
+      originalSetItem.call(this, storageKey, storageValue)
+      if (!persistedRequestId && storageKey.includes('mtx:zentao-follow-up:')) {
+        persistedRequestId = (JSON.parse(storageValue) as { requestId?: string }).requestId ?? null
+      }
+    })
+
+    // Delayed 202 from instance 1 lands: wakes instance 2 without letting old instance 1 write stale cache/toast.
+    fieldsDeferred.resolve(queuedFieldJob)
+
+    if (terminalStatus === 'succeeded') {
+      await waitFor(() => expect(sync).toHaveBeenCalledTimes(1))
+      expect(persistedRequestId).toBeTruthy()
+      expect(sync).toHaveBeenCalledExactlyOnceWith('b1', { requestId: persistedRequestId })
+      // Subsequent refetch does not duplicate the submission.
+      await client2.invalidateQueries({ queryKey: ['bugZentaoPush', 'b1'] })
+      await new Promise(resolve => setTimeout(resolve, 0))
+      expect(sync).toHaveBeenCalledTimes(1)
+    } else {
+      await waitFor(() => expect(persistedRequestId).toBeTruthy())
+      await waitFor(() => expect(readFollowUp('current-owner', 'b1')).toBeNull())
+      expect(sync).not.toHaveBeenCalled()
+      expect(message.info).not.toHaveBeenCalled()
+      expect(client2.getQueryData<BugZentaoPush>(['bugZentaoPush', 'b1'])?.latestJob?.jobStatus).toBe('unknown')
+    }
+    setItemSpy.mockRestore()
+  },
+)

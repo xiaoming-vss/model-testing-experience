@@ -32,6 +32,7 @@ export type FailedFollowUp = {
 
 let nextConfirmationToken = 0
 const latestConfirmationByKey = new Map<string, number>()
+const listenersByKey = new Map<string, Set<() => void>>()
 
 function key(actor: string, bugId: string) {
   return `mtx:zentao-follow-up:${encodeURIComponent(actor)}:${encodeURIComponent(bugId)}`
@@ -39,6 +40,30 @@ function key(actor: string, bugId: string) {
 
 function confirmationKey(actor: string | null, bugId: string) {
   return `${encodeURIComponent(actor ?? '')}:${encodeURIComponent(bugId)}`
+}
+
+function notifyFollowUpListeners(actor: string | null, bugId: string) {
+  if (!actor) return
+  const listeners = listenersByKey.get(confirmationKey(actor, bugId))
+  listeners?.forEach((listener) => listener())
+}
+
+/** 订阅同一 (actor, bugId) 的确认落盘事件，唤醒已重开但轮询已停的当前实例重新核对续同步。 */
+export function subscribeFollowUp(actor: string | null, bugId: string, listener: () => void) {
+  if (!actor) return () => undefined
+  const mapKey = confirmationKey(actor, bugId)
+  let listeners = listenersByKey.get(mapKey)
+  if (!listeners) {
+    listeners = new Set()
+    listenersByKey.set(mapKey, listeners)
+  }
+  listeners.add(listener)
+  return () => {
+    const current = listenersByKey.get(mapKey)
+    if (!current) return
+    current.delete(listener)
+    if (current.size === 0) listenersByKey.delete(mapKey)
+  }
 }
 
 function writeFollowUpStorage(actor: string | null, bugId: string, value: ZentaoFollowUp | null) {
@@ -73,6 +98,7 @@ export function commitConfirmationFollowUp(
   if (latestConfirmationByKey.get(mapKey) !== token) return false
   latestConfirmationByKey.set(mapKey, ++nextConfirmationToken)
   writeFollowUpStorage(actor, bugId, value)
+  notifyFollowUpListeners(actor, bugId)
   return true
 }
 

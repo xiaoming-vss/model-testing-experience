@@ -20,6 +20,7 @@ import {
   readFollowUp,
   restoreFailedFollowUp,
   saveFollowUp,
+  subscribeFollowUp,
   UNVERIFIED_FOLLOW_UP_NOTICE,
   updateFollowUpIfOwned,
   type FailedFollowUp,
@@ -96,6 +97,9 @@ export function useBugZentaoStatus(bugId: string) {
   const [followUpPending, setFollowUpPending] = useState(false)
   const [failedFollowUp, setFailedFollowUp] = useState<FailedFollowUp | null>(null)
   const [unverifiedFollowUp, setUnverifiedFollowUp] = useState<UnverifiedFollowUp | null>(null)
+  const [followUpRev, setFollowUpRev] = useState(0)
+  const actor = getAuthenticatedUserId()
+  useEffect(() => subscribeFollowUp(actor, bugId, () => setFollowUpRev((rev) => rev + 1)), [actor, bugId])
   const query = useQuery({
     queryKey: ['bugZentaoPush', bugId],
     queryFn: () => bugsApi.getBugZentaoPush(bugId),
@@ -205,17 +209,17 @@ export function useBugZentaoStatus(bugId: string) {
 
   useEffect(() => {
     if (!data) return
-    const actor = getAuthenticatedUserId()
-    const next = followUp.current ?? readFollowUp(actor, bugId)
+    const currentActor = getAuthenticatedUserId()
+    const next = followUp.current ?? readFollowUp(currentActor, bugId)
     if (!next) { setFailedFollowUp(null); setUnverifiedFollowUp(null); return }
-    const action = classifyFollowUpState(data, job, next, actor)
+    const action = classifyFollowUpState(data, job, next, currentActor)
     if (action === 'drop-local') { followUp.current = null; setFailedFollowUp(null); setUnverifiedFollowUp(null) }
-    else if (action === 'clear') clearFollowUp(actor, next.requestId)
+    else if (action === 'clear') clearFollowUp(currentActor, next.requestId)
     else if (action === 'submit') void submitFollowUp({ ...next, fieldsSucceeded: true })
     else if (action === 'keep' && !next.fieldsSucceeded) { setFailedFollowUp(null); setUnverifiedFollowUp(null) }
     else if (action === 'unverified') { followUp.current = next; setFailedFollowUp(null); setUnverifiedFollowUp({ actor: next.actor, jobId: next.jobId, requestId: next.requestId }) }
     else if (action === 'restore-retry') { followUp.current = next; setUnverifiedFollowUp(null); if (!followUpPendingRef.current) setFailedFollowUp(prev => restoreFailedFollowUp(prev, next)) }
-  }, [bugId, clearFollowUp, data, job, submitFollowUp])
+  }, [bugId, clearFollowUp, data, followUpRev, job, submitFollowUp])
 
   const retryFollowUp = useCallback(async () => {
     if (followUpPending || isZentaoJobActive(job)) return null
@@ -239,7 +243,6 @@ export function useBugZentaoStatus(bugId: string) {
     return result
   }
 
-  const actor = getAuthenticatedUserId()
   const synced = isContentConfirmedSynced(data, job)
   const followUpRetry = failedFollowUp && failedFollowUp.actor === actor && !synced ? { requestId: failedFollowUp.requestId, errorMessage: failedFollowUp.errorMessage } : null
   const followUpUnverified = unverifiedFollowUp && unverifiedFollowUp.actor === actor && !synced ? { jobId: unverifiedFollowUp.jobId, requestId: unverifiedFollowUp.requestId, message: UNVERIFIED_FOLLOW_UP_NOTICE } : null
