@@ -329,7 +329,9 @@ class BugService:
 
     async def transition(self, user_id: str, bug_id: str, body: BugTransitionRequest) -> dict:
         bug = await self.get_accessible_entity(user_id, bug_id, action="bug_handle")
-        bug = await self._lock_bug(bug_id, bug.project_id)
+        project_id = bug.project_id
+        await lock_project_access(self.repository.session, user_id, project_id, "bug_handle")
+        bug = await self._lock_bug(bug_id, project_id)
         action = body.action.strip()
         if action not in BugAction.values():
             raise ErrBadRequest()

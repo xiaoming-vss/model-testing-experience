@@ -14,7 +14,7 @@ from testing_agent.core.errors import (
     ErrBadRequest,
     ErrForbidden,
     ErrNotFound,
-    dynamic_error,
+    ErrWorkerLeaseLost,
 )
 from testing_agent.core.sid import new_id
 from testing_agent.domain.api_dependency_graph import CAPABILITY as API_SCENARIO_CAPABILITY
@@ -26,6 +26,7 @@ from testing_agent.models.api_environment import ApiEnvironment
 from testing_agent.models.api_environment_var import ApiEnvironmentVar
 from testing_agent.models.worker_task import WorkerTask
 from testing_agent.repositories.api_collection_run import ApiCollectionRunRepository
+from testing_agent.repositories.api_environment import ApiEnvironmentRepository
 from testing_agent.repositories.api_execution_rules import api_execution_rules
 from testing_agent.repositories.suite_run_items import reconcile_item_counts
 from testing_agent.repositories.worker_task import WorkerTaskRepository
@@ -36,6 +37,7 @@ from testing_agent.services.api_request_render import (
     api_case_request_template,
     render_api_case_request,
 )
+from testing_agent.services.environment_access import authorized_environment_vars
 from testing_agent.services.execution_secrets import private_payload, protect_run, redact
 from testing_agent.services.worker_domains.events import (
     ITEM_RESULT_STATUSES,
@@ -49,6 +51,15 @@ from testing_agent.services.worker_domains.events import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+class CollectionInputUnavailable(AppError):
+    def __init__(self) -> None:
+        super().__init__(
+            ErrWorkerLeaseLost.code,
+            "API 集合运行缺少可用的请求或文件快照，请重新发起运行",
+            ErrWorkerLeaseLost.http_code,
+        )
 
 
 def extracted_environment_values(
@@ -201,23 +212,57 @@ async def build_snapshot(
     items = await repository.list_items(run.collection_run_id)
     private = private_payload(run)
     requests = private.get("collection_requests") or {}
-    # Older queued runs can borrow only fields that were absent from their saved
-    # request. Runs without a saved request must be queued again from the UI.
-    if any(not requests.get(item.item_id) for item in items):
-        raise dynamic_error(ErrBadRequest, "API 集合运行缺少请求快照，请重新发起运行")
     scenario = task.required_capability == API_SCENARIO_CAPABILITY
-    if scenario and (not items or any(not requests[i.item_id].get("scenario") for i in items)):
-        raise ErrBadRequest()
-    legacy_items = [item for item in items if "case_name" not in requests[item.item_id]]
-    legacy_cases = await repository.legacy_snapshot_cases(list({i.case_id for i in legacy_items}))
-    legacy_rules = await api_execution_rules(
-        session, list({i.case_id for i in legacy_items if not requests[i.item_id].get("scenario")})
+    missing_requests = any(not requests.get(item.item_id) for item in items)
+    if scenario and (
+        not items or any(not (requests.get(i.item_id) or {}).get("scenario") for i in items)
+    ):
+        raise CollectionInputUnavailable()
+
+    legacy_items = [item for item in items if "case_name" not in (requests.get(item.item_id) or {})]
+    legacy_cases = await repository.legacy_snapshot_cases(
+        run.collection_id, list({i.case_id for i in legacy_items}), include_request=missing_requests
     )
+    legacy_rules = await api_execution_rules(
+        session,
+        list(
+            {i.case_id for i in legacy_items if not (requests.get(i.item_id) or {}).get("scenario")}
+        ),
+    )
+    environment = None
+    env_vars = []
+    if missing_requests:
+        environment = await ApiEnvironmentRepository(session).get_environment(run.environment_id)
+        if (
+            environment is None
+            or environment.project_id != run.project_id
+            or environment.kind != "api"
+        ):
+            raise CollectionInputUnavailable()
+        env_vars = await authorized_environment_vars(
+            session, run.trigger_user_id, run.environment_id
+        )
 
     snapshot_items = []
     for item in items:
-        frozen = requests[item.item_id]
+        frozen = requests.get(item.item_id)
         legacy_case = legacy_cases.get(item.case_id)
+        if not frozen:
+            if legacy_case is None:
+                raise CollectionInputUnavailable()
+            # Pre-snapshot runs have to read a complete request from the current
+            # case. File delivery still requires the item's saved bindings.
+            rendered = render_api_case_request(legacy_case, environment, env_vars)
+            frozen = {
+                "template": api_case_request_template(legacy_case, environment),
+                "request": rendered.snapshot,
+                "runtime_vars": rendered.runtime_vars,
+            }
+        if any(
+            (frozen[key].get("files") or []) != (item.files_snapshot or [])
+            for key in ("template", "request")
+        ):
+            raise CollectionInputUnavailable()
         rules = frozen.get("scenario") or frozen.get("rules") or legacy_rules[item.case_id]
         snapshot_items.append(
             {

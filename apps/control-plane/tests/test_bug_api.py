@@ -674,3 +674,75 @@ def test_bug_activity_uses_values_committed_by_the_previous_writer(concurrency_a
             (owner_id, member_id),
             (member_id, owner_id),
         ]
+
+
+@pytest.mark.parametrize("concurrency_api", ["mysql"], indirect=True)
+@pytest.mark.parametrize("change", ["downgrade", "remove"])
+def test_transition_rechecks_membership_after_waiting_for_revocation(concurrency_api, change):
+    from sqlalchemy import select
+
+    from testing_agent.core.errors import AppError, ErrForbidden
+    from testing_agent.models.project_member import ProjectMember
+    from testing_agent.repositories.bug import BugRepository
+    from testing_agent.schemas.bug import BugTransitionRequest
+    from testing_agent.services.bug import BugService
+
+    api = concurrency_api
+    owner_user, headers = account(api, "owner-" + change)
+    member, _ = account(api, "developer-" + change)
+    project_id = project(api, headers)
+    response = api.post(
+        f"/v1/projects/{project_id}/members",
+        headers=headers,
+        json={"name": "developer-" + change, "role": "developer"},
+    )
+    assert response.status_code == 200, response.text
+    sprint_id = make_sprint(api, headers, project_id)
+    bug = create_bug(api, headers, project_id, sprint_id, assigneeUserId=owner_user["userId"])
+    bug_id = bug["bugId"]
+
+    async def race():
+        sessions = api.app.state.test_sessions
+        async with sessions() as revoker, sessions() as writer, sessions() as observer:
+            connection_id = await revoker.scalar(text("SELECT CONNECTION_ID()"))
+            membership = await revoker.scalar(
+                select(ProjectMember)
+                .where(
+                    ProjectMember.project_id == project_id,
+                    ProjectMember.user_id == member["userId"],
+                )
+                .with_for_update()
+            )
+            if change == "remove":
+                await revoker.delete(membership)
+            else:
+                membership.role = "viewer"
+            await revoker.flush()
+            # Make the old Bug-only lock path wait as well. Its initial
+            # nonlocking permission check can still see the former membership.
+            await BugRepository(revoker).get_bug(bug_id, for_update=True)
+
+            async def resolve():
+                writer_service = BugService(BugRepository(writer))
+                with pytest.raises(AppError) as error:
+                    await writer_service.transition(
+                        member["userId"],
+                        bug_id,
+                        BugTransitionRequest(
+                            action="resolve", resolution="postponed", content="delay"
+                        ),
+                    )
+                assert error.value.code == ErrForbidden.code
+
+            async with asyncio.timeout(10), asyncio.TaskGroup() as group:
+                group.create_task(resolve())
+                await wait_for_lock_wait(observer, blocked_by=connection_id)
+                await revoker.commit()
+
+    asyncio.run(race())
+    persisted = get_bug(api, headers, bug_id)
+    assert persisted["status"] == "active"
+    assert persisted["resolution"] == ""
+    assert [activity["action"] for activity in activities_of(api, headers, bug_id)["items"]] == [
+        "create"
+    ]

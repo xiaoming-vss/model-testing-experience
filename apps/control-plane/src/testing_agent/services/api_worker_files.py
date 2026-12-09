@@ -63,12 +63,7 @@ async def _collection_run_metadata(
     if run.project_id != row.project_id:
         raise ErrNotFound()
     query = (
-        select(
-            ApiCollectionRunItem.item_id,
-            ApiCollectionRunItem.files_snapshot,
-            ApiCase.body_type,
-            ApiCase.files_json,
-        )
+        select(ApiCollectionRunItem.files_snapshot)
         .join(ApiCase, ApiCase.case_id == ApiCollectionRunItem.case_id)
         .where(
             ApiCollectionRunItem.collection_run_id == run.collection_run_id,
@@ -77,16 +72,8 @@ async def _collection_run_metadata(
     )
     if not is_shared_file(row, run.project_id):
         query = query.where(ApiCollectionRunItem.case_id == row.resource_id)
-    requests = private_payload(run).get("collection_requests") or {}
-    for item_id, frozen_files, body_type, live_files in await session.execute(query):
-        files = (
-            frozen_files
-            if item_id in requests
-            else live_files
-            if body_type == "multipart"
-            else None
-        )
-        metadata = _find_file(files, row.file_id)
+    for frozen_files in await session.scalars(query):
+        metadata = _find_file(frozen_files, row.file_id)
         if metadata is not None and _metadata_matches(row, metadata):
             return metadata
     raise ErrNotFound()

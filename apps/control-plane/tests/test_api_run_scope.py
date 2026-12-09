@@ -14,7 +14,7 @@ from support.api_run_scope import (
 from support.mysql_initialization import mysql as mysql
 from support.worker_queue_storage import row
 
-from testing_agent.core.errors import AppError, ErrForbidden, ErrNotFound
+from testing_agent.core.errors import ErrForbidden, ErrNotFound
 from testing_agent.models.api_assert_rule import ApiAssertRule
 from testing_agent.models.api_case import ApiCase
 from testing_agent.models.api_case_run import ApiCaseRun
@@ -189,7 +189,10 @@ async def test_api_collection_worker_uses_frozen_execution_fields_and_rules(run_
         run = db.scalar(select(ApiCollectionRun))
         encrypted = run.private_payload
         case.name, case.enabled, case.url_template = "changed", False, "/changed"
-        db.scalar(select(ApiEnvironment)).base_url = "https://reconfigured.test"
+        environment = db.scalar(
+            select(ApiEnvironment).where(ApiEnvironment.environment_id == "env")
+        )
+        environment.base_url = "https://reconfigured.test"
         db.scalar(select(ApiExtractRule)).source_expr = "X-Changed"
         db.scalar(select(ApiAssertRule)).expected_value = "404"
         db.commit()
@@ -232,6 +235,7 @@ async def test_api_collection_worker_uses_frozen_execution_fields_and_rules(run_
 
     run.private_payload = None
     db.commit()
-    with pytest.raises(AppError, match="缺少请求快照"):
-        await workers.snapshot("api", claimed["taskId"])
+    legacy = (await workers.snapshot("api", claimed["taskId"]))["collectionRun"]["items"][0]
+    assert legacy["caseRun"]["request"]["url"] == "https://reconfigured.test/changed"
+    assert legacy["caseRun"]["assertRules"][0]["expectedValue"] == "404"
     assert run.private_payload is None

@@ -264,7 +264,28 @@ class WorkerTaskService:
                 return payload
             raise ErrNotFound()
         await authorize_execution(self.repository.session, task)
-        payload = await build_snapshot(self.repository.session, domain, task)
+        try:
+            payload = await build_snapshot(self.repository.session, domain, task)
+        except api_domain.CollectionInputUnavailable as exc:
+            from testing_agent.services.test_run_stop import finish_stopped_items
+
+            # The Worker receives a lease loss. The report is the durable place
+            # for the explanation because the HTTP client discards error bodies.
+            stopped = task.status == RunStatus.STOPPING.value
+            status = RunStatus.CANCELED.value if stopped else RunStatus.FAILED.value
+            reason = "运行已停止" if stopped else exc.message
+            body = WorkerTaskEventRequest(
+                worker_id=task.worker_id, status=status, error_message=reason
+            )
+            await finish_stopped_items(
+                self.repository.session, task, interrupted=not stopped, reason=reason
+            )
+            await apply_event_to_task(task, body, status)
+            task.lease_expires_at = task.finished_at
+            await api_domain.complete_run(self.repository.session, task, body)
+            await self.repository.commit()
+            await notify_run_changed(domain, task.run_id)
+            raise
         await self.repository.commit()
         return payload
 

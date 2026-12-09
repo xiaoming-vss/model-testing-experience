@@ -16,7 +16,7 @@ from support.stored_files import longtext_sqlite as longtext_sqlite
 from support.stored_files import upload
 
 from testing_agent.core.errors import AppError
-from testing_agent.models.api_collection_run import ApiCollectionRun
+from testing_agent.models.api_collection_run import ApiCollectionRun, ApiCollectionRunItem
 from testing_agent.models.api_environment import ApiEnvironment
 from testing_agent.models.api_environment_var import ApiEnvironmentVar
 from testing_agent.models.ui_test_suite import UiTestSuite
@@ -257,12 +257,22 @@ async def test_three_saved_references_and_queued_upload_snapshots_keep_version(f
     assert old_body.read() == b"name\nv1\n"
     with pytest.raises(AppError):
         await fetch_worker_file(files, batch_task.task_id, second_id, "worker-1")
-    # A pre-snapshot run must be queued again instead of executing the edited request.
+    # A legacy item with a file-free request can read it without writing a snapshot.
     stored.private_payload = None
+    legacy_item = await session.scalar(
+        select(ApiCollectionRunItem).where(
+            ApiCollectionRunItem.collection_run_id == batch["collectionRunId"]
+        )
+    )
+    legacy_item.files_snapshot = None
     await session.commit()
-    with pytest.raises(AppError, match="缺少请求快照"):
-        await build_snapshot(session, "api", batch_task)
+    legacy = (await build_snapshot(session, "api", batch_task))["collectionRun"]["items"][0]
+    assert legacy["caseRun"]["requestTemplate"]["urlTemplate"] == "/changed"
+    assert legacy["caseRun"]["requestTemplate"]["bodyType"] == "json"
     assert stored.private_payload is None
+    assert legacy_item.files_snapshot is None
+    with pytest.raises(AppError):
+        await fetch_worker_file(files, batch_task.task_id, first_id, "worker-1")
     _, ui_bytes = await download_ui_upload(files, ui_task.task_id, first_id, "worker-1")
     assert ui_bytes.read() == b"name\nv1\n"
     with pytest.raises(AppError):

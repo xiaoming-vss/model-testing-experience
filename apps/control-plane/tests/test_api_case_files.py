@@ -343,3 +343,113 @@ async def test_removed_file_survives_each_executable_task_and_is_then_collected(
     await sweep()
     with pytest.raises(AppError):
         await files.get(file_id)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("binding", ["retained", "missing", "changed"])
+async def test_legacy_collection_files_require_frozen_bindings_and_report_requeue(files, binding):
+    from dataclasses import replace
+
+    from fastapi import Depends
+    from httpx import ASGITransport, AsyncClient
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from testing_agent.api.deps import get_current_user_id, get_file_service
+    from testing_agent.app import create_app
+    from testing_agent.core.config import get_settings
+    from testing_agent.db.session import get_session
+    from testing_agent.services.stored_file import StoredFileService
+
+    session = files.session
+    await api_scope(session)
+    cases = ApiCaseService(ApiCaseRepository(session), files=files)
+    runs = ApiCollectionRunService(ApiCollectionRunRepository(session))
+    original = await completed_upload(files, b"original", "original.bin")
+    case = await cases.create("owner", "c", case_body(files=[file_ref("file", original.file_id)]))
+    previous = await cases.create("owner", "c", case_body(name="previous", body_type="json"))
+    later = await cases.create("owner", "c", case_body(name="later", body_type="json"))
+    output = await runs.run("owner", "c", RunApiCollectionRequest(environment_id="env"))
+    run_id = output["collectionRunId"]
+    run = await runs.repository.get_run(run_id)
+    task = await collection_task(files, run_id)
+    items = {item.case_id: item for item in await runs.repository.list_items(run_id)}
+    item = items[case["caseId"]]
+
+    run.private_payload = None
+    item.status = "running"
+    items[previous["caseId"]].status = "success"
+    if binding == "missing":
+        item.files_snapshot = None
+    saved_files = item.files_snapshot
+    await start_task(files, task)
+    file_id = original.file_id
+    if binding == "changed":
+        current = await completed_upload(files, b"current", "current.bin")
+        file_id = current.file_id
+        await cases.update("owner", case["caseId"], {"files": [file_ref("file", file_id)]})
+
+    app = create_app()
+    sessions = async_sessionmaker(session.bind, expire_on_commit=False)
+
+    async def request_session():
+        async with sessions() as value:
+            yield value
+
+    async def file_service(value=Depends(get_session)):
+        return StoredFileService(value, files.settings, files.storage)
+
+    settings = replace(get_settings(), worker_key="isolated-api-file-test-worker-token")
+    app.dependency_overrides[get_session] = request_session
+    app.dependency_overrides[get_file_service] = file_service
+    app.dependency_overrides[get_current_user_id] = lambda: "owner"
+    app.dependency_overrides[get_settings] = lambda: settings
+    root = f"/internal/api-worker/tasks/{task.task_id}"
+    headers = {"X-Worker-Token": settings.worker_key}
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        download = await client.get(f"{root}/files/{file_id}?workerId=worker-1", headers=headers)
+        snapshot = await client.get(f"{root}/snapshot", headers=headers)
+        if binding == "retained":
+            assert download.status_code == 200 and download.content == b"original"
+            assert snapshot.status_code == 200, snapshot.text
+            entries = snapshot.json()["data"]["collectionRun"]["items"]
+            case_run = next(
+                entry["caseRun"] for entry in entries if entry["itemId"] == item.item_id
+            )
+            assert case_run["requestTemplate"]["files"] == saved_files
+        else:
+            assert download.status_code == 404
+            assert snapshot.status_code == 409
+            # The Worker may echo a body-free exception when reporting completion.
+            replay = await client.post(
+                f"{root}/completed",
+                headers=headers,
+                json={
+                    "workerId": "worker-1",
+                    "runId": run_id,
+                    "status": "error",
+                    "errorMessage": "control plane request failed",
+                },
+            )
+            assert replay.status_code == 200 and replay.json()["data"]["status"] == "failed"
+            report = await client.get(f"/v1/api-collection-runs/{run_id}/report")
+            assert report.status_code == 200, report.text
+            body = report.json()["data"]
+            assert "请重新发起运行" in body["errorMessage"]
+            assert (
+                body["status"],
+                body["successCount"],
+                body["errorCount"],
+                body["skippedCount"],
+            ) == ("failed", 1, 1, 1)
+            result = {entry["caseId"]: entry for entry in body["items"]}
+            assert result[case["caseId"]]["status"] == "error"
+            assert result[later["caseId"]]["status"] == "skipped"
+            assert result[previous["caseId"]]["status"] == "success"
+            for case_id in (case["caseId"], later["caseId"]):
+                assert result[case_id]["finishedAt"]
+                assert result[case_id]["errorMessage"] == body["errorMessage"]
+
+    await session.refresh(run)
+    await session.refresh(item)
+    assert run.private_payload is None
+    assert item.files_snapshot == saved_files

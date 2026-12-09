@@ -802,6 +802,21 @@ async def test_suite_item_replays_are_idempotent_and_final_counts_reconcile(run_
     assert error.value.http_code == 400
     db.rollback()
 
+    if domain == "ui":
+        for payload in ({}, {"status": None}, {"status": ""}):
+            event = WorkerTaskEventRequest(workerId="worker", **payload)
+            with pytest.raises(AppError) as error:
+                await complete(*ids, event)
+            assert error.value.http_code == 400
+            db.rollback()
+            assert (item.status, item.finished_at) == ("running", None)
+            assert (run.success_count, run.failed_count, run.error_count, run.skipped_count) == (
+                0,
+                0,
+                0,
+                0,
+            )
+
     await complete(*ids, WorkerTaskEventRequest(workerId="worker", status="passed"))
     db.refresh(item)
     finished = item.finished_at

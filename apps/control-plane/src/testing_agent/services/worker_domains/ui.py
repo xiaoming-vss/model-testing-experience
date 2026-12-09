@@ -155,7 +155,7 @@ async def start_item(
 async def complete_item(
     repository: WorkerTaskRepository, task: WorkerTask, item_id: str, body: WorkerTaskEventRequest
 ) -> str:
-    if task.task_type != "suite_run":
+    if task.task_type != "suite_run" or not body.status:
         raise ErrBadRequest()
     status = ensure_final_status(body.status, ITEM_RESULT_STATUSES | {RunStatus.CANCELED.value})
     item = await repository.get_ui_item(item_id)
