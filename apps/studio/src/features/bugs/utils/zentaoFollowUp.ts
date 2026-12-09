@@ -1,3 +1,4 @@
+import { randomId } from '@/shared/utils/crypto'
 import type { BugZentaoJob, BugZentaoPush } from '../types'
 import { isZentaoJobActive } from './zentaoJobs'
 
@@ -240,5 +241,56 @@ export function buildConfirmedFollowUp(
     jobId: result.jobId,
     requestId: confirmation.followUpRequestId,
     started: false,
+  }
+}
+
+export function resolveAcceptedTarget(
+  result: BugZentaoJob,
+  target: boolean | ZentaoSubmissionConfirmation,
+  bugId: string,
+  currentActor: string | null,
+) {
+  if (typeof target === 'boolean') {
+    return {
+      isBool: true as const, ownerActor: currentActor, ownerBugId: bugId, syncAfterFields: target,
+      nextFollowUp: target ? { actor: currentActor, jobId: result.jobId, requestId: randomId(), started: false } : null,
+    }
+  }
+  return {
+    isBool: false as const, ownerActor: target.actor, ownerBugId: target.bugId,
+    syncAfterFields: target.syncAfterFields, nextFollowUp: buildConfirmedFollowUp(result, target),
+    token: target.token, epoch: target.epoch,
+  }
+}
+
+/** 延迟 202 落盘后若当前缓存尚未体现新字段任务，触发一次按 (actor, bugId, requestId) 去重的针对性重查。 */
+export function shouldProbeFollowUp(
+  data: BugZentaoPush,
+  job: BugZentaoJob | null | undefined,
+  next: ZentaoFollowUp,
+  actor: string | null,
+  notified: boolean,
+  alreadyProbed: boolean,
+) {
+  return Boolean(
+    notified && !alreadyProbed && next.actor === actor
+    && !next.fieldsSucceeded && !isContentConfirmedSynced(data, job)
+    && job?.jobId !== next.jobId,
+  )
+}
+
+export function buildFollowUpViews(
+  data: BugZentaoPush | undefined,
+  job: BugZentaoJob | null | undefined,
+  actor: string | null,
+  failedFollowUp: FailedFollowUp | null,
+  unverifiedFollowUp: { actor: string | null; jobId: string; requestId: string } | null,
+) {
+  const synced = isContentConfirmedSynced(data, job)
+  return {
+    followUpRetry: failedFollowUp && failedFollowUp.actor === actor && !synced
+      ? { requestId: failedFollowUp.requestId, errorMessage: failedFollowUp.errorMessage } : null,
+    followUpUnverified: unverifiedFollowUp && unverifiedFollowUp.actor === actor && !synced
+      ? { jobId: unverifiedFollowUp.jobId, requestId: unverifiedFollowUp.requestId, message: UNVERIFIED_FOLLOW_UP_NOTICE } : null,
   }
 }

@@ -799,3 +799,168 @@ it('reconciles against storage inside explicit retry so a stale R1 ref cannot su
   expect(readFollowUp('current-owner', 'b1')).toBeNull()
   expect(sync).not.toHaveBeenCalled()
 })
+
+it('refetches once when reopened GET saw an old terminal job before a delayed F2 202 lands, then continues with R2', async () => {
+  const existing: BugZentaoPush = { ...ready, status: 'succeeded', remoteBugId: 50, attachmentStatus: 'failed' }
+  const oldTerminalJob: BugZentaoJob = {
+    ...queued, jobId: 'fields-old', taskType: 'zentao_bug_fields_update', jobStatus: 'succeeded',
+  }
+  const queuedF2: BugZentaoJob = { ...queued, jobId: 'fields-f2', taskType: 'zentao_bug_fields_update' }
+  const succeededF2: BugZentaoJob = { ...queuedF2, jobStatus: 'succeeded' }
+  const fieldsDeferred = deferred<BugZentaoJob>()
+  const refetchDeferred = deferred<BugZentaoPush>()
+  vi.spyOn(bugsApi, 'getBugZentaoPush').mockResolvedValue(existing)
+  const fields = vi.spyOn(bugsApi, 'submitBugZentaoFields').mockReturnValueOnce(fieldsDeferred.promise)
+  const sync = vi.spyOn(bugsApi, 'submitBugZentaoSync').mockImplementation(async () => {
+    vi.mocked(bugsApi.getBugZentaoPush).mockResolvedValue({
+      ...existing, ready: false, activeJob: queued, latestJob: queued,
+    })
+    return queued
+  })
+
+  // Instance 1 submits F2 and leaves before 202 arrives.
+  mount()
+  await userEvent.click(await screen.findByRole('button', { name: '重试推送到禅道' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: '确认推送' })).toBeEnabled())
+  await userEvent.click(screen.getByRole('combobox', { name: '禅道指派人' }).closest('.ant-select')!)
+  await userEvent.click(await screen.findByText('开发甲 (dev)'))
+  await userEvent.click(screen.getByRole('button', { name: '确认推送' }))
+  await waitFor(() => expect(fields).toHaveBeenCalledOnce())
+  cleanup()
+  vi.mocked(message.info).mockClear()
+
+  // Reopen before 202 arrives: GET sees only the old terminal job, so polling is stopped.
+  const getPush = vi.mocked(bugsApi.getBugZentaoPush)
+  getPush.mockResolvedValue({ ...existing, activeJob: null, latestJob: oldTerminalJob })
+  const client2 = mount()
+  expect(await screen.findByText('版本和指派人修改：已完成')).toBeInTheDocument()
+  expect(readFollowUp('current-owner', 'b1')).toBeNull()
+  const callsBefore202 = getPush.mock.calls.length
+
+  // Hold the targeted refetch to verify unmounted instance 1 does NOT write its queued 202 into cache.
+  getPush.mockReturnValueOnce(refetchDeferred.promise)
+  fieldsDeferred.resolve(queuedF2)
+  await waitFor(() => expect(readFollowUp('current-owner', 'b1')?.jobId).toBe('fields-f2'))
+  const persistedR2 = readFollowUp('current-owner', 'b1')!
+  await waitFor(() => expect(getPush).toHaveBeenCalledTimes(callsBefore202 + 1))
+  expect(client2.getQueryData<BugZentaoPush>(['bugZentaoPush', 'b1'])?.activeJob).toBeNull()
+  expect(client2.getQueryData<BugZentaoPush>(['bugZentaoPush', 'b1'])?.latestJob?.jobId).toBe('fields-old')
+  expect(message.info).not.toHaveBeenCalled()
+  expect(sync).not.toHaveBeenCalled()
+
+  // Targeted refetch resolves with F2 queued (resuming active status from server), then F2 succeeds and continues once with R2.
+  getPush.mockResolvedValue({ ...existing, ready: false, activeJob: queuedF2, latestJob: queuedF2 })
+  refetchDeferred.resolve({ ...existing, ready: false, activeJob: queuedF2, latestJob: queuedF2 })
+  expect(await screen.findByText('版本和指派人修改：已提交，等待执行')).toBeInTheDocument()
+  expect(sync).not.toHaveBeenCalled()
+
+  getPush.mockResolvedValue({ ...existing, activeJob: null, latestJob: succeededF2 })
+  await client2.invalidateQueries({ queryKey: ['bugZentaoPush', 'b1'] })
+  await waitFor(() => expect(sync).toHaveBeenCalledExactlyOnceWith('b1', { requestId: persistedR2.requestId }))
+})
+
+it('deduplicates targeted refetch for the same delayed F2 requestId when server still reports an unrelated job', async () => {
+  const existing: BugZentaoPush = { ...ready, status: 'succeeded', remoteBugId: 50, attachmentStatus: 'failed' }
+  const oldTerminalJob: BugZentaoJob = {
+    ...queued, jobId: 'fields-old', taskType: 'zentao_bug_fields_update', jobStatus: 'succeeded',
+  }
+  const queuedF2: BugZentaoJob = { ...queued, jobId: 'fields-f2', taskType: 'zentao_bug_fields_update' }
+  const fieldsDeferred = deferred<BugZentaoJob>()
+  vi.spyOn(bugsApi, 'getBugZentaoPush').mockResolvedValue(existing)
+  const fields = vi.spyOn(bugsApi, 'submitBugZentaoFields').mockReturnValueOnce(fieldsDeferred.promise)
+  const sync = vi.spyOn(bugsApi, 'submitBugZentaoSync').mockResolvedValue(queued)
+
+  mount()
+  await userEvent.click(await screen.findByRole('button', { name: '重试推送到禅道' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: '确认推送' })).toBeEnabled())
+  await userEvent.click(screen.getByRole('combobox', { name: '禅道指派人' }).closest('.ant-select')!)
+  await userEvent.click(await screen.findByText('开发甲 (dev)'))
+  await userEvent.click(screen.getByRole('button', { name: '确认推送' }))
+  await waitFor(() => expect(fields).toHaveBeenCalledOnce())
+  cleanup()
+
+  const getPush = vi.mocked(bugsApi.getBugZentaoPush)
+  const staleResponse: BugZentaoPush = { ...existing, activeJob: null, latestJob: oldTerminalJob }
+  getPush.mockResolvedValue(staleResponse)
+  mount()
+  expect(await screen.findByText('版本和指派人修改：已完成')).toBeInTheDocument()
+  const callsBefore202 = getPush.mock.calls.length
+
+  fieldsDeferred.resolve(queuedF2)
+  await waitFor(() => expect(getPush).toHaveBeenCalledTimes(callsBefore202 + 1))
+  expect(await screen.findByText('原字段修改任务结果待核对')).toBeInTheDocument()
+  await new Promise(resolve => setTimeout(resolve, 0))
+  expect(getPush).toHaveBeenCalledTimes(callsBefore202 + 1)
+  expect(sync).not.toHaveBeenCalled()
+})
+
+it('uses a fresh independent requestId instead of replaying a late-failed R1 key after F2 is unknown', async () => {
+  const existing: BugZentaoPush = { ...ready, status: 'succeeded', remoteBugId: 50, attachmentStatus: 'failed' }
+  const queuedF2: BugZentaoJob = { ...queued, jobId: 'fields-f2', taskType: 'zentao_bug_fields_update' }
+  const unknownF2: BugZentaoJob = { ...queuedF2, jobStatus: 'unknown' }
+  const fieldsDeferred = deferred<BugZentaoJob>()
+  const r1SyncDeferred = deferred<BugZentaoJob>()
+  saveFollowUp('current-owner', 'b1', {
+    actor: 'current-owner', jobId: 'fields-r1', requestId: 'req-r1',
+    started: true, fieldsSucceeded: true, errorMessage: '旧 R1 续同步失败',
+  })
+  vi.spyOn(bugsApi, 'getBugZentaoPush').mockResolvedValue(existing)
+  const fields = vi.spyOn(bugsApi, 'submitBugZentaoFields').mockReturnValueOnce(fieldsDeferred.promise)
+  const sync = vi.spyOn(bugsApi, 'submitBugZentaoSync')
+    .mockReturnValueOnce(r1SyncDeferred.promise)
+    .mockRejectedValueOnce(new Error('独立同步网络中断'))
+    .mockImplementationOnce(async () => {
+      vi.mocked(bugsApi.getBugZentaoPush).mockResolvedValue({
+        ...existing, ready: false, activeJob: queued, latestJob: queued,
+      })
+      return queued
+    })
+
+  // Instance 1 submits F2 and leaves before 202 arrives.
+  mount()
+  expect(await screen.findByText('旧 R1 续同步失败')).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: '重试推送到禅道' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: '确认推送' })).toBeEnabled())
+  await userEvent.click(screen.getByRole('combobox', { name: '禅道指派人' }).closest('.ant-select')!)
+  await userEvent.click(await screen.findByText('开发甲 (dev)'))
+  await userEvent.click(screen.getByRole('button', { name: '确认推送' }))
+  await waitFor(() => expect(fields).toHaveBeenCalledOnce())
+  cleanup()
+
+  // Instance 2 restores R1 and starts retrying R1 in flight.
+  const client2 = mount()
+  expect(await screen.findByText('旧 R1 续同步失败')).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: '重试继续同步' }))
+  await waitFor(() => expect(sync).toHaveBeenCalledExactlyOnceWith('b1', { requestId: 'req-r1' }))
+  vi.mocked(message.error).mockClear()
+
+  // F2 is observed as unknown, delayed F2 202 lands and R2 is cleared; then R1 fails late.
+  vi.mocked(bugsApi.getBugZentaoPush).mockResolvedValue({
+    ...existing, activeJob: null, latestJob: unknownF2,
+  })
+  await client2.invalidateQueries({ queryKey: ['bugZentaoPush', 'b1'] })
+  expect(await screen.findByText('版本和指派人修改：结果待核对')).toBeInTheDocument()
+
+  fieldsDeferred.resolve(queuedF2)
+  await waitFor(() => expect(readFollowUp('current-owner', 'b1')).toBeNull())
+  await waitFor(() => expect(screen.queryByText('旧 R1 续同步失败')).not.toBeInTheDocument())
+
+  r1SyncDeferred.reject(new Error('旧 R1 迟到失败'))
+  await new Promise(resolve => setTimeout(resolve, 0))
+  expect(message.error).not.toHaveBeenCalled()
+
+  // Independent content sync via push modal must use a fresh key (NOT req-r1) and reuse that new key on retry.
+  await userEvent.click(screen.getByRole('button', { name: '重试推送到禅道' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: '确认推送' })).toBeEnabled())
+  await userEvent.click(screen.getByRole('button', { name: '确认推送' }))
+  await waitFor(() => expect(sync).toHaveBeenCalledTimes(2))
+  const independentKey = sync.mock.calls[1][1].requestId
+  expect(independentKey).toBeTruthy()
+  expect(independentKey).not.toBe('req-r1')
+
+  await waitFor(() => expect(message.error).toHaveBeenCalledWith('独立同步网络中断'))
+  await waitFor(() => expect(screen.getByRole('button', { name: '确认推送' })).toBeEnabled())
+  await userEvent.click(screen.getByRole('button', { name: '确认推送' }))
+  await waitFor(() => expect(sync).toHaveBeenCalledTimes(3))
+  expect(sync.mock.calls[2]).toEqual(['b1', { requestId: independentKey }])
+})

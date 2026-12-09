@@ -26,9 +26,10 @@
 - 第 3 轮 Codex 评审整改复验（提交 `09fab24e`）：退出码 0，Vitest 通过 241 个测试文件、1,452 个测试用例，0 失败。
 - 第 4 轮 Codex 评审整改复验（提交 `ca6c6b9b`）：退出码 0，Vitest 通过 241 个测试文件、1,456 个测试用例，0 失败。
 - 第 5 轮 Codex 评审整改复验（提交 `4a308032`）：退出码 0，Vitest 通过 241 个测试文件、1,458 个测试用例，0 失败。
-- 第 6 轮 Codex 评审整改复验：使用 Node `v22.23.1` 执行 `VITEST_MAX_WORKERS=2 npm run verify`，退出码为 0：
+- 第 6 轮 Codex 评审整改复验（提交 `39c40502`）：退出码 0，Vitest 通过 241 个测试文件、1,462 个测试用例，0 失败。
+- 第 7 轮 Codex 评审整改复验：使用 Node `v22.23.1` 执行 `VITEST_MAX_WORKERS=2 npm run verify`，退出码为 0：
   - `type-check`、`lint`（0 错误 0 警告）、`check:size`（62 文件）、`check:theme`（59 CSS / 651 TS/TSX）、`check:css:all`、`check:boundaries`（3/3 节点检查通过）、`check:tailwind`、`build`（4,580 模块）、`check:bundle` 全部通过。
-  - Vitest 全部通过：**241 个测试文件、1,462 个测试用例，0 失败**（较提交 `4a308032` 净增 4 个用例）。
+  - Vitest 全部通过：**241 个测试文件、1,465 个测试用例，0 失败**（较提交 `39c40502` 净增 3 个用例）。
 - 本批聚焦前端状态、表单与结构收敛，真实控制面联调与浏览器视觉验收未执行。
 
 ## 首轮独立评审整改（基于 `a820b52b`）
@@ -79,3 +80,10 @@
 | 评审项 | 修正 | 回归覆盖 |
 | --- | --- | --- |
 | P2 FE-9 重开先恢复旧失败重试 R1，迟到新确认 F2 202 广播后仍沿用旧 R1 ref | `zentaoFollowUp.ts` 新增 `reconcileFollowUp`（并追踪存储不可用回退键 `unpersistedKeys`），按最新持久化归属记录与本地 `followUp.current` 调和：同一 `(actor, requestId)` 保留本地去重/在途/失败态，`requestId` 变化或存储被新确认清除时切换至最新记录；`useBugZentaoStatus.ts` 在续同步 `useEffect` 与显式重试 `retryFollowUp` 统一通过 `syncFollowUp` 调和并按 `pendingFollowUpRef`（按 `requestId` 隔离在途状态）切换清理过期 R1 UI/在途标志，防止旧 R1 覆盖或阻塞新确认 R2。 | `BugZentaoPushPanel.worker.test.tsx` 新增 4 条回归：已有 R1 时先重开看到 F2 终态 `succeeded` / `unknown` 再放行 202（`succeeded` 仅用 R2 自动续同步一次并去重、`unknown` 清理 R1 与存储且不续同步）；在途 R1 迟到失败不覆盖新确认 R2 且不阻塞 F2 成功后自动续同步；存储已被 R2 替换后点击旧 R1 重试按钮不提交 R1 且对 `unknown` F2 清理退出。 |
+
+## 第 7 轮独立评审整改（基于 `39c40502`）
+
+| 评审项 | 修正 | 回归覆盖 |
+| --- | --- | --- |
+| 1. P2 FE-9 重开 GET 先见旧终态（轮询已停）后迟到 F2 202 落盘却永久不核对 | `zentaoFollowUp.ts` 新增 `shouldProbeFollowUp`；`useBugZentaoStatus.ts` 通过 `useFollowUpWakeup` 维护按 `(actor, bugId)` 隔离的 `notifiedKeyRef` 与按 `(actor, bugId, requestId)` 去重的 `refetchedFollowUpRef`，当延迟 202 落盘唤醒当前实例且缓存尚不可见新字段 `jobId` 时，仅触发一次 `invalidateQueries({ queryKey: ['bugZentaoPush', bugId], exact: true })` 并在结算后复核；卸载旧实例仍不将 queued 回执写入缓存。 | `BugZentaoPushPanel.worker.test.tsx` 新增 2 条回归：重开 GET 先见旧终态 `fields-old`、延迟 F2 202 落盘后不写旧实例缓存而触发一次针对性重查，先看到服务端 `queued` 恢复轮询再在 F2 成功后按新 `requestId` 续同步一次；服务端仍返回无关任务时仅重查一次并转入待核对、不循环也不续同步。 |
+| 2. P2 FE-9 续同步污染共享 `request` ref 导致独立同步误重放 R1 幂等键 | 移除 `useBugZentaoStatus.ts` 中 `submitFollowUp` 对独立提交 `request` ref 的写入与清理，续同步仅直接使用对应持久化 `target.requestId`，卸载或切换 `bugId` 时清空 `request.current`；独立 `submitSync` / `submitFields` 的同操作失败重试幂等语义保持完整。 | `BugZentaoPushPanel.worker.test.tsx` 新增回归：R1 续同步在途期间 F2 终态 `unknown` 清理 R2 后 R1 迟到失败，再经弹窗发起独立内容同步生成全新 `requestId`（不重放 `req-r1`），且该独立同步失败后再次确认仍复用该新键。 |
