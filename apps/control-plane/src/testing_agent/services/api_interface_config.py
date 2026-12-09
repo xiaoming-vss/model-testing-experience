@@ -119,7 +119,7 @@ async def configuration_match_report(
     catalog = frozen.get("catalog") if isinstance(frozen, dict) else None
     if not isinstance(result, dict) or not isinstance(catalog, list):
         return None
-    support, _ = interface_support_by_action(result, catalog)
+    support, unresolved_actions = interface_support_by_action(result, catalog)
     selected = set(selection.interface_ids)
     # Excluded interfaces stay in the lookup so the report can tell "removed"
     # apart from "definition unavailable".
@@ -152,6 +152,7 @@ async def configuration_match_report(
         selection.excluded_interface_ids,
         items_by_id,
         support,
+        unresolved_actions,
     )
 
 
@@ -287,6 +288,24 @@ async def local_candidate(
         ),
     )
     return candidate.candidate_id
+
+
+def narrow_receipt(response: dict[str, Any], request_id: str | None = None) -> dict[str, Any]:
+    """Keep candidate identity and version out of a write receipt.
+
+    Receipts recorded before the response narrowed still carry the whole candidate
+    detail view, so a stored ``candidate`` is read as well. A derive receipt only
+    carries the four fields its response model declares.
+    """
+    candidate = response.get("candidate")
+    source = candidate if isinstance(candidate, dict) else response
+    receipt = {key: source[key] for key in ("candidateId", "candidateToken", "snapshotId")}
+    if request_id is None:
+        receipt["currentAttemptId"] = source.get("currentAttemptId")
+        receipt["replayed"] = bool(response.get("replayed"))
+    else:
+        receipt["requestId"] = request_id
+    return receipt
 
 
 class ApiInterfaceConfig:
@@ -588,7 +607,7 @@ class ApiInterfaceConfig:
                 conflict_reason="request_reused",
             )
             if replay is not None:
-                return replay
+                return narrow_receipt(replay, str(request.request_id) if derive else None)
             await require_config_write(self.session, self.requirement_id)
             legacy = None
             if isinstance(request, ConfigCreate) and request.legacy_source:
@@ -656,13 +675,19 @@ class ApiInterfaceConfig:
                     parent=original,
                     edit=operation == "patch",
                 )
-            detail = await self.detail(identifier)
-            result = detail.model_dump(mode="json", by_alias=True)
-            if derive:
-                response = {
-                    key: result[key] for key in ("candidateId", "candidateToken", "snapshotId")
-                }
-                response["requestId"] = str(request.request_id)
-            else:
-                response = {"candidate": result, "replayed": False}
-            return self.match.record_receipt(request, signature, response)
+            row = await configuration_candidate(self.session, scoped[0], scoped[1], identifier)
+            if row is None:
+                raise ErrNotFound()
+            # The write receipt carries only what the next guarded write needs; the
+            # candidate detail is a separate read so the projection is not serialized twice.
+            receipt = narrow_receipt(
+                {
+                    "candidateId": row.candidate_id,
+                    "candidateToken": row.candidate_token,
+                    "snapshotId": row.snapshot_id,
+                    "currentAttemptId": row.current_attempt_id,
+                    "replayed": False,
+                },
+                str(request.request_id) if derive else None,
+            )
+            return self.match.record_receipt(request, signature, receipt)

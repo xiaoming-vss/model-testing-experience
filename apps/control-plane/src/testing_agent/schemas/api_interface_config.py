@@ -39,6 +39,7 @@ class MatchReportField(CandidateContract):
     dimension: str
     field_path: str | None = Field(default=None, exclude_if=lambda value: value is None)
     note: str
+    judgment: Literal["supports", "matches"]
 
 
 class MatchReportQuote(CandidateContract):
@@ -51,6 +52,8 @@ class MatchReportCoverage(CandidateContract):
     fit: Literal["direct", "semantic", "possible"]
     version_changed: bool = False
     fields: list[MatchReportField] = Field(default_factory=list)
+    # Differences the summary could not prove are counted, never shown as evidence.
+    unverified_fields: int = Field(default=0, exclude_if=lambda value: not value)
     quotes: list[MatchReportQuote] = Field(default_factory=list)
 
 
@@ -175,9 +178,16 @@ class ConfigList(CandidateContract):
     page_size: int
 
 
-class ConfigMutationResult(CandidateContract):
-    candidate: ConfigDetail
-    replayed: bool
+class ConfigMutationReceipt(CandidateContract):
+    """Write receipt: candidate identity and version, never the candidate detail."""
+
+    candidate_id: Identifier
+    candidate_token: Identifier
+    snapshot_id: Identifier
+    current_attempt_id: Identifier | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    replayed: bool = False
 
 
 class CurrentBase(CandidateContract):

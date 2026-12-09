@@ -16,7 +16,7 @@ from testing_agent.domain.api_interface_config import (
     CONFIG_RUN,
     CONFIG_VERSION,
     InterfaceConfigSelection,
-    related_interfaces,
+    interface_support_by_action,
 )
 from testing_agent.domain.api_interface_match import (
     COMPLETE,
@@ -373,7 +373,10 @@ async def publish_interface_configuration(
     frozen = source["apiMatchInput"]
     base = InterfaceConfigSelection.model_validate(target["base"])
     catalog = {row["interfaceId"]: row for row in frozen["catalog"]}
-    related, unresolved_reference = related_interfaces(result, frozen["catalog"])
+    # One support derivation per request: the same roles decide membership here and
+    # the steps that ``project_match_graph`` writes.
+    support, unresolved_actions = interface_support_by_action(result, frozen["catalog"])
+    related = set().union(*support.values())
     matched = related - set(base.excluded_interface_ids)
     task = scoped[2]
     bindings = await lock_repository_bindings(session, task.requirement_id, task.project_id)
@@ -393,7 +396,7 @@ async def publish_interface_configuration(
         )
     }
     warnings = []
-    if unresolved_reference:
+    if unresolved_actions:
         warnings.append("direct_reference_unresolved")
     if matched - valid:
         warnings.append("catalog_changed")
@@ -413,7 +416,12 @@ async def publish_interface_configuration(
             session, task.project_id, set(merged.interface_ids)
         )
         graph, unresolved = project_match_graph(
-            base, result, frozen, valid & definitions.keys(), definitions
+            base,
+            result,
+            frozen,
+            valid & definitions.keys(),
+            definitions,
+            {action_id: set(roles) for action_id, roles in support.items()},
         )
         # Matching can invalidate an inherited review without making the graph malformed.
         validation, plans = compile_graph(graph, definitions, unresolved, allow_stale_reviews=True)

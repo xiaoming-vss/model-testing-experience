@@ -11,10 +11,7 @@ from testing_agent.domain.api_dependency_graph import (
     response_type,
     target_parts,
 )
-from testing_agent.domain.api_interface_config import (
-    InterfaceConfigSelection,
-    related_interfaces_by_action,
-)
+from testing_agent.domain.api_interface_config import InterfaceConfigSelection
 from testing_agent.domain.api_interface_match import digest
 from testing_agent.schemas.api_dependency_graph import (
     MAX_POINTER_LENGTH,
@@ -34,8 +31,9 @@ def project_match_graph(
     frozen: dict[str, Any],
     valid: set[str],
     definitions: dict[str, dict[str, Any]],
+    matches: dict[str, set[str]],
 ) -> tuple[DependencyGraph, dict[str, list[ScenarioGap]]]:
-    matches, _ = related_interfaces_by_action(result, frozen["catalog"])
+    """Project the actions onto steps; ``matches`` is the caller's support projection."""
     material_key = frozen["materialRef"].get("snapshotId") or digest(frozen["materialRef"])
     previous = {row.scenario_id: row for row in base.graph.scenarios} if base.graph else {}
     scenarios = []

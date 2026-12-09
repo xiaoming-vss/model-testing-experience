@@ -88,14 +88,6 @@ def configuration_scope(task_id: str, requirement_id: str, project_id: str):
     )
 
 
-def related_interfaces(
-    result: dict[str, Any], catalog: list[dict[str, Any]]
-) -> tuple[set[str], bool]:
-    """Select evidence-backed relevance without requiring definition field evidence."""
-    matches, unresolved = related_interfaces_by_action(result, catalog)
-    return set().union(*matches.values()), unresolved
-
-
 NON_BUSINESS_DIMENSIONS = {
     "name",
     "path",
@@ -110,12 +102,14 @@ NON_BUSINESS_DIMENSIONS = {
 
 def interface_support_by_action(
     result: dict[str, Any], catalog: list[dict[str, Any]]
-) -> tuple[dict[str, dict[str, Fit]], bool]:
+) -> tuple[dict[str, dict[str, Fit]], set[str]]:
     """Map each action to the interfaces its verified evidence supports.
 
     The value is the interface's support role: ``direct`` for a resolved material
     reference, otherwise the assessment fit (``semantic`` or ``possible``). The
-    second value reports whether a material reference could not be resolved.
+    second value names the actions whose material reference did not close, either
+    because the Worker reported ``direct_reference_unresolved`` or because the
+    reference did not resolve to one library record here.
     """
     evidence = {item["evidenceId"]: item for item in result["evidence"]}
     actions = {
@@ -124,17 +118,19 @@ def interface_support_by_action(
         for action in scenario["actions"]
     }
     support: dict[str, dict[str, Fit]] = {}
-    unresolved_reference = False
+    unresolved_actions: set[str] = set()
     for match in result["actionMatches"]:
         action = actions[match["actionId"]]
         found = support.setdefault(match["actionId"], {})
         if any(gap["code"] == "direct_reference_unresolved" for gap in match["unresolved"]):
             # The Worker may have removed an out-of-scope reference from the returned action.
-            unresolved_reference = True
+            unresolved_actions.add(match["actionId"])
             continue
         direct = direct_matches(action, evidence, catalog) or set()
         if action["references"] and len(direct) != 1:
-            unresolved_reference = True
+            # The Worker resolves references by method and path only; the original text
+            # must also carry them before this library record can be called direct.
+            unresolved_actions.add(match["actionId"])
             continue
         for assessment in match["assessments"]:
             identifier = assessment["candidateRef"]["interfaceId"]
@@ -160,15 +156,7 @@ def interface_support_by_action(
             )
             if has_material and has_business_evidence:
                 found[identifier] = assessment["fit"]
-    return support, unresolved_reference
-
-
-def related_interfaces_by_action(
-    result: dict[str, Any], catalog: list[dict[str, Any]]
-) -> tuple[dict[str, set[str]], bool]:
-    """Return the automatically relevant interfaces for each action."""
-    support, unresolved_reference = interface_support_by_action(result, catalog)
-    return {action_id: set(roles) for action_id, roles in support.items()}, unresolved_reference
+    return support, unresolved_actions
 
 
 REPORT_FIELD_LIMIT = 6
@@ -179,20 +167,30 @@ FIT_RANK = {"direct": 0, "semantic": 1, "possible": 2}
 
 
 def _report_fields(assessment: dict[str, Any]) -> list[MatchReportField]:
+    """Return only the field differences the summary proved.
+
+    ``unknown`` says the summary could not verify that field, so it is not field
+    evidence for the hit and is counted by ``_unverified_fields`` instead.
+    """
     fields: list[MatchReportField] = []
     for row in assessment.get("differences") or []:
-        if row.get("judgment") == "conflicts":
+        if row.get("judgment") not in {"supports", "matches"}:
             continue
         fields.append(
             MatchReportField(
                 dimension=row.get("dimension", ""),
                 field_path=row.get("fieldPath"),
                 note=row.get("note", ""),
+                judgment=row["judgment"],
             )
         )
         if len(fields) >= REPORT_FIELD_LIMIT:
             break
     return fields
+
+
+def _unverified_fields(assessment: dict[str, Any]) -> int:
+    return sum(1 for row in assessment.get("differences") or [] if row.get("judgment") == "unknown")
 
 
 def _report_quotes(
@@ -271,13 +269,16 @@ def _report_reason(
     excluded: set[str],
     items: dict[str, dict[str, Any]],
     assessments: list[dict[str, Any]],
+    reference_unresolved: bool,
 ) -> tuple[str | None, str | None]:
     """Explain an uncovered action from the live selection before Worker codes.
 
     ``not_selected``/``excluded``/``interface_unavailable`` describe the current
     selection, so they decide before the Worker codes of the frozen match; a
     truncated comparison must not hide that the covering interface was removed or
-    never selected.
+    never selected. ``unmatched`` only remains for actions whose material names no
+    reference at all, because the other reasons would send the user to rewrite
+    material that does name an interface.
     """
     if coverage:
         return None, None
@@ -293,7 +294,12 @@ def _report_reason(
     codes = {gap["code"] for gap in gaps}
     if "direct_reference_unresolved" in codes:
         return "direct_reference_unresolved", "材料引用的接口在接口库中不存在，引用无法闭合。"
-    if "limit_reached" in codes:
+    if reference_unresolved:
+        return (
+            "direct_reference_unresolved",
+            "材料引用的接口未在接口库中唯一闭合，无法确定引用目标。",
+        )
+    if codes & {"repository_search_incomplete", "limit_reached"}:
         # Truncation stops the comparison but the other Worker gap still names the real reason.
         specific = next(
             (gap["detail"] for gap in gaps if gap["code"] != "limit_reached" and gap.get("detail")),
@@ -309,7 +315,11 @@ def _report_reason(
             )
         if parts:
             return "search_incomplete", "".join(parts)
-        return "search_incomplete", "该动作的候选超过单次比较上限，比较范围不完整。"
+        return "search_incomplete", (
+            "冻结范围内的仓库目录未完成检索，比较范围不完整。"
+            if "repository_search_incomplete" in codes
+            else "该动作的候选超过单次比较上限，比较范围不完整。"
+        )
     return "unmatched", "材料只描述了动作，没有给出可核对的接口或路径。"
 
 
@@ -320,13 +330,14 @@ def match_report(
     excluded_ids: list[str],
     items: dict[str, dict[str, Any]],
     support: dict[str, dict[str, Fit]],
+    unresolved_actions: set[str],
 ) -> InterfaceConfigMatchReport:
     """Recompute action coverage from frozen match evidence and a live selection.
 
     ``items`` maps interface IDs to ``available``, ``record_version`` and
     ``definition_digest`` for both selected and candidate interfaces. ``support``
-    is the caller's ``interface_support_by_action`` result, reused here so one
-    request derives the support roles only once.
+    and ``unresolved_actions`` are the caller's ``interface_support_by_action``
+    results, reused here so one request derives the support roles only once.
     """
     evidence = {item["evidenceId"]: item for item in result["evidence"]}
     catalog_by_id = {row["interfaceId"]: row for row in catalog}
@@ -364,6 +375,7 @@ def match_report(
                             item, assessment, catalog_by_id.get(identifier) or {}
                         ),
                         fields=_report_fields(assessment),
+                        unverified_fields=_unverified_fields(assessment),
                         quotes=_report_quotes(list(assessment.get("evidenceIds") or []), evidence),
                     )
                 )
@@ -391,7 +403,13 @@ def match_report(
                 if len(candidates) >= REPORT_CANDIDATE_LIMIT:
                     break
             reason_code, reason_detail = _report_reason(
-                gaps, roles, coverage, excluded, items, match.get("assessments") or []
+                gaps,
+                roles,
+                coverage,
+                excluded,
+                items,
+                match.get("assessments") or [],
+                action_id in unresolved_actions,
             )
             actions.append(
                 MatchReportAction(

@@ -52,6 +52,12 @@ function listing(items: InterfaceConfigItem[]) {
   return { schemaVersion: 'api_interface_config/1.0' as const, items, interfaceIds: items.map(item => item.interfaceId) }
 }
 
+/** Write receipt: the narrowed identity and version the client re-reads the detail from. */
+function savedReceipt(item: InterfaceConfigCandidate, replayed = false) {
+  return { candidateId: item.candidateId, candidateToken: item.candidateToken, snapshotId: item.snapshotId,
+    currentAttemptId: item.currentAttemptId, replayed }
+}
+
 function makeCandidate(items = [row]): InterfaceConfigCandidate {
   return {
     candidateId: 'version-2', snapshotId: 'snapshot', candidateToken: 'candidate-token', currentAttemptId: 'candidate-attempt',
@@ -133,7 +139,7 @@ beforeEach(() => {
           graph: (body.graph as DependencyGraph | undefined) ?? candidate?.interfaceConfig.graph,
         },
       }
-      return ok({ candidate, replayed: false })
+      return ok(savedReceipt(candidate))
     }
     if (path === '/candidates/version-2') return ok(candidate)
     if (path === '/candidates/candidate-b') return ok(extraCandidate)
@@ -143,7 +149,7 @@ beforeEach(() => {
     if (adoptedCandidate && path.endsWith('/derive') && method === 'POST') {
       candidate = makeCandidate()
       candidate.interfaceConfig.graph = body.graph as DependencyGraph
-      return ok({ candidate, replayed: false })
+      return ok(savedReceipt(candidate))
     }
     if (path === '/candidates/adopted-v1' && method === 'GET') return ok({
       ...makeCandidate(), candidateId: 'adopted-v1', editable: false, frozenAt: '2026-12-06T00:00:00Z',
@@ -158,7 +164,7 @@ beforeEach(() => {
     }
     if (path === '/candidates' && method === 'POST') {
       candidate = makeCandidate([row, manual])
-      return ok({ candidate, replayed: false }, 201)
+      return ok(savedReceipt(candidate), 201)
     }
     if (path === '/adoption/check') return ok({ canAdopt: true, blockingSources: [] })
     if (path === '/adoption') {
@@ -960,14 +966,23 @@ function matchReport(): InterfaceConfigMatchReport {
   return { actions: [
     { actionId: 'create', order: 1, scenarioId: 'order', scenarioTitle: '订单', verb: '创建', object: '订单', required: true,
       material: [{ sourceBlockId: 'B1', locator: '第1段', quote: '通过 POST /orders 创建订单' }],
-      coverage: [{ interfaceId: 'a', fit: 'direct', versionChanged: false,
-        fields: [{ dimension: 'business_identity', fieldPath: '/path', note: '业务一致' }],
+      coverage: [{ interfaceId: 'a', fit: 'direct', versionChanged: false, unverifiedFields: 2,
+        fields: [{ dimension: 'business_identity', fieldPath: '/path', note: '业务一致', judgment: 'supports' },
+          { dimension: 'request_field', fieldPath: '/requestSummary/fields/0', note: '字段一致', judgment: 'matches' }],
         quotes: [{ locator: '第1段', quote: 'POST /orders' }] }],
       candidates: [] },
     { actionId: 'export', order: 2, scenarioId: 'order', scenarioTitle: '订单', verb: '导出', object: '订单', required: false,
       material: [{ sourceBlockId: 'B2', locator: '第3段', quote: '把任务导出为 CSV' }], coverage: [],
       candidates: [{ interfaceId: 'b', name: '订单明细', method: 'GET', path: '/orders/export', softwareRepositoryName: '订单服务', fit: 'semantic' }],
       reasonCode: 'not_selected', reasonDetail: '检索到可用接口，但都不在当前配置选集里。' },
+  ] }
+}
+
+function coveringReport(interfaceId: string, name: string): InterfaceConfigMatchReport {
+  return { actions: [
+    { actionId: 'detail', order: 1, scenarioId: 'order', scenarioTitle: '订单', verb: '查询', object: name, required: false,
+      material: [], candidates: [],
+      coverage: [{ interfaceId, fit: 'semantic', versionChanged: false, fields: [], quotes: [] }] },
   ] }
 }
 
@@ -994,6 +1009,9 @@ it('leads with the match conclusion and adds an uncovered interface without addi
   expect(screen.getByRole('button', { name: '复制位置' })).toBeVisible()
   fireEvent.click(screen.getByRole('button', { name: /接口依据/ }))
   expect(screen.getByText('业务一致')).toBeInTheDocument()
+  expect(screen.getByText('支持')).toBeInTheDocument()
+  expect(screen.getByText('字段匹配')).toBeInTheDocument()
+  expect(screen.getByText('另有 2 项字段差异无法判断，未计为证据')).toBeInTheDocument()
   expect(screen.getByText('POST /orders')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: /未覆盖动作/ }))
   fireEvent.click(screen.getByRole('button', { name: '补选接口 订单明细' }))
@@ -1003,6 +1021,72 @@ it('leads with the match conclusion and adds an uncovered interface without addi
   await waitFor(() => expect(writes('/candidates/version-2')).toHaveLength(1))
   expect(writes('/candidates/version-2')[0].body).toMatchObject({ addInterfaceIds: ['b'] })
   expect(screen.queryByRole('button', { name: '订单明细' })).not.toBeInTheDocument()
+  close()
+})
+
+it('highlights a located interface without claiming it was restored', async () => {
+  slot.capabilities!.dependencyGraphEnabled = true
+  candidate = makeCandidate([row, manual])
+  candidate.interfaceConfig.matchReport = coveringReport('b', '订单明细')
+  candidate.interfaceConfig.graph = { schemaVersion: 'api_dependency_graph/1.0', scenarios: [{
+    scenarioId: 'order', title: '订单', targetStepId: 'detail', inputs: [], dependencies: [],
+    steps: [{ stepId: 'detail', interfaceId: 'a', source: 'manual', evidenceRefs: [] }],
+  }] }
+  const { close } = mount()
+  fireEvent.click(await screen.findByRole('button', { name: /候选 version-/ }))
+  fireEvent.click(await screen.findByRole('button', { name: /查看匹配明细/ }))
+  fireEvent.click(screen.getByRole('button', { name: '定位接口 订单明细' }))
+  const strip = (await screen.findByText(/未编入场景的接口/)).closest('details') as HTMLDetailsElement
+  expect(strip.open).toBe(true)
+  expect(within(strip).getByText('订单明细')).toBeVisible()
+  // Locating is not the undo of a removal, so it must not borrow the restored label.
+  expect(screen.queryByText('已补回')).not.toBeInTheDocument()
+  close()
+})
+
+it('locates through the rendered graph after a draft adds the step', async () => {
+  slot.capabilities!.dependencyGraphEnabled = true
+  candidate = makeCandidate([row, manual])
+  candidate.interfaceConfig.matchReport = coveringReport('b', '订单明细')
+  candidate.interfaceConfig.graph = { schemaVersion: 'api_dependency_graph/1.0', scenarios: [{
+    scenarioId: 'order', title: '订单', targetStepId: 'detail', inputs: [], dependencies: [],
+    steps: [{ stepId: 'detail', interfaceId: 'a', source: 'manual', evidenceRefs: [] }],
+  }] }
+  const { close } = mount()
+  fireEvent.click(await screen.findByRole('button', { name: /候选 version-/ }))
+  fireEvent.click(await screen.findByRole('button', { name: '添加接口' }))
+  click('选择订单明细')
+  fireEvent.click(screen.getByRole('button', { name: '添加到画布' }))
+  // The saved graph still has no step for it, so selecting the other step proves where locate lands.
+  fireEvent.click(screen.getByRole('button', { name: '退货申请' }))
+  const inspector = document.querySelector('[aria-label="关系配置"]') as HTMLElement
+  expect(within(inspector).getByText('退货申请')).toBeVisible()
+  fireEvent.click(await screen.findByRole('button', { name: /查看匹配明细/ }))
+  fireEvent.click(screen.getByRole('button', { name: '定位接口 订单明细' }))
+  await waitFor(() => expect(within(inspector).getByText('订单明细')).toBeVisible())
+  expect(screen.queryByText('已补回')).not.toBeInTheDocument()
+  close()
+})
+
+it('locates through the rendered graph after a draft removes the step', async () => {
+  slot.capabilities!.dependencyGraphEnabled = true
+  candidate = makeCandidate([row, manual])
+  candidate.interfaceConfig.matchReport = coveringReport('b', '订单明细')
+  candidate.interfaceConfig.graph = { schemaVersion: 'api_dependency_graph/1.0', scenarios: [{
+    scenarioId: 'order', title: '订单', targetStepId: 'step-b', inputs: [], dependencies: [],
+    steps: [{ stepId: 'detail', interfaceId: 'a', source: 'manual', evidenceRefs: [] },
+      { stepId: 'step-b', interfaceId: 'b', source: 'manual', evidenceRefs: [] }],
+  }] }
+  const { close } = mount()
+  fireEvent.click(await screen.findByRole('button', { name: /候选 version-/ }))
+  fireEvent.click(await screen.findByRole('button', { name: '订单明细' }))
+  click('移除步骤')
+  fireEvent.click(await screen.findByRole('button', { name: /查看匹配明细/ }))
+  fireEvent.click(screen.getByRole('button', { name: '定位接口 订单明细' }))
+  // The saved graph still has the step, so only the draft graph can say it is unassigned now.
+  const strip = (await screen.findByText(/未编入场景的接口/)).closest('details') as HTMLDetailsElement
+  expect(strip.open).toBe(true)
+  expect(within(strip).getByText('订单明细')).toBeVisible()
   close()
 })
 
