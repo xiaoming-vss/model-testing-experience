@@ -2,6 +2,7 @@
 
 import json
 from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import select
@@ -78,25 +79,43 @@ async def test_read_queries_are_unlocked_and_mutations_can_lock(repository):
 
 
 @pytest.mark.parametrize("scope", ["project", "sprint", "requirement"])
-async def test_write_scope_requires_locking_getter(scope):
+async def test_write_scope_requires_parent_first_locking_getters(scope, monkeypatch):
     """A missing locking getter must fail loudly instead of silently skipping the row lock."""
+    locked = []
 
-    class UnlockedOnlyRepository:
+    class Repository:
         session = object()
 
         async def get_project(self, project_id):
             raise AssertionError("write scope used the unlocked project getter")
 
         async def get_sprint(self, sprint_id):
-            raise AssertionError("write scope used the unlocked sprint getter")
+            return SimpleNamespace(project_id="p")
 
         async def get_requirement(self, requirement_id):
-            raise AssertionError("write scope used the unlocked requirement getter")
+            return SimpleNamespace(sprint_id="s")
 
-    access = GenerationAccess(UnlockedOnlyRepository())
+        async def get_project_for_update(self, project_id):
+            locked.append("project")
+            return SimpleNamespace(project_id=project_id, user_id="u")
 
+        async def get_sprint_for_update(self, sprint_id):
+            locked.append("sprint")
+            return await self.get_sprint(sprint_id)
+
+        async def get_requirement_for_update(self, requirement_id):
+            locked.append("requirement")
+            return await self.get_requirement(requirement_id)
+
+    access = GenerationAccess(Repository())
+    ensure = getattr(access, f"ensure_{scope}_access")
+    await ensure("u", "id", action="write")
+    order = ["project", "sprint", "requirement"]
+    assert locked == order[: order.index(scope) + 1]
+
+    monkeypatch.delattr(Repository, f"get_{scope}_for_update")
     with pytest.raises(AttributeError, match=f"get_{scope}_for_update"):
-        await getattr(access, f"ensure_{scope}_access")("u", "id", action="write")
+        await ensure("u", "id", action="write")
 
 
 @pytest.mark.parametrize("size", [1, 100])

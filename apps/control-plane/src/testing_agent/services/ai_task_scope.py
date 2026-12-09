@@ -66,24 +66,28 @@ class GenerationAccess:
     async def ensure_sprint_access(
         self, user_id: str, sprint_id: str, *, action: ProjectAction = "read"
     ) -> None:
-        getter = self.repository.get_sprint
-        if action != "read":
-            getter = self.repository.get_sprint_for_update
-        sprint = await getter(sprint_id)
+        sprint = await self.repository.get_sprint(sprint_id)
         if sprint is None:
             raise ErrNotFound()
-        await self.ensure_project_access(user_id, sprint.project_id, action=action)
+        project_id = sprint.project_id
+        await self.ensure_project_access(user_id, project_id, action=action)
+        if action != "read":
+            current = await self.repository.get_sprint_for_update(sprint_id)
+            if current is None or current.project_id != project_id:
+                raise ErrNotFound()
 
     async def ensure_requirement_access(
         self, user_id: str, requirement_id: str, *, action: ProjectAction = "read"
     ) -> None:
-        getter = self.repository.get_requirement
-        if action != "read":
-            getter = self.repository.get_requirement_for_update
-        requirement = await getter(requirement_id)
+        requirement = await self.repository.get_requirement(requirement_id)
         if requirement is None:
             raise ErrNotFound()
-        await self.ensure_sprint_access(user_id, requirement.sprint_id, action=action)
+        sprint_id = requirement.sprint_id
+        await self.ensure_sprint_access(user_id, sprint_id, action=action)
+        if action != "read":
+            current = await self.repository.get_requirement_for_update(requirement_id)
+            if current is None or current.sprint_id != sprint_id:
+                raise ErrNotFound()
 
     async def ensure_collection_access(
         self, user_id: str, collection_id: str, *, action: ProjectAction = "read"
