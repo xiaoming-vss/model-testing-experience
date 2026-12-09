@@ -39,23 +39,55 @@ async def is_super_admin(session: AsyncSession, user_id: str) -> bool:
     return await ProjectAccessRepository(session).is_super_admin(user_id)
 
 
-async def project_role(session: AsyncSession, user_id: str, project: Project) -> str:
-    repository = ProjectAccessRepository(session)
+async def _project_role(
+    repository: ProjectAccessRepository,
+    user_id: str,
+    project: Project,
+    *,
+    admin: bool,
+    for_share: bool = False,
+) -> str:
     owner = project.user_id == user_id
-    admin = not owner and await repository.is_super_admin(user_id)
     member_role = (
-        None if owner or admin else await repository.member_role(user_id, project.project_id)
+        None
+        if owner or admin
+        else await repository.member_role(user_id, project.project_id, for_share=for_share)
     )
     return effective_project_role(is_owner=owner, member_role=member_role, is_super_admin=admin)
 
 
+async def project_role(session: AsyncSession, user_id: str, project: Project) -> str:
+    repository = ProjectAccessRepository(session)
+    admin = project.user_id != user_id and await repository.is_super_admin(user_id)
+    return await _project_role(repository, user_id, project, admin=admin)
+
+
 async def require_project_access(
-    session: AsyncSession, user_id: str, project: Project, action: ProjectAction = "read"
+    session: AsyncSession,
+    user_id: str,
+    project: Project,
+    action: ProjectAction = "read",
 ) -> str:
     role = await project_role(session, user_id, project)
     if not allows_project_action(role, action):
         raise ErrForbidden()
     return role
+
+
+async def lock_project_access(
+    session: AsyncSession, user_id: str, project_id: str, action: ProjectAction
+) -> tuple[Project, str]:
+    """Keep current authorization through the caller's write transaction."""
+    repository = ProjectAccessRepository(session)
+    # Ownership transfer locks users before the project.
+    admin = await repository.is_super_admin(user_id, for_share=True)
+    project = await repository.project(project_id, for_share=True)
+    if project is None:
+        raise ErrNotFound()
+    role = await _project_role(repository, user_id, project, admin=admin, for_share=True)
+    if not allows_project_action(role, action):
+        raise ErrForbidden()
+    return project, role
 
 
 async def require_project_id(

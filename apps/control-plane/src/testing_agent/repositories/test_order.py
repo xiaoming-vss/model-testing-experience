@@ -22,12 +22,14 @@ class TestOrderRepository(ResourceRepository):
     async def get_project(self, project_id: str) -> Project | None:
         return await self.session.scalar(select(Project).where(Project.project_id == project_id))
 
-    async def get_project_member(self, project_id: str, user_id: str) -> ProjectMember | None:
+    async def lock_project_member(self, project_id: str, user_id: str) -> ProjectMember | None:
         return await self.session.scalar(
-            select(ProjectMember).where(
+            select(ProjectMember)
+            .where(
                 ProjectMember.project_id == project_id,
                 ProjectMember.user_id == user_id,
             )
+            .with_for_update(read=True)
         )
 
     async def _with_progress(self, orders: list[TestOrder]) -> list[TestOrder]:

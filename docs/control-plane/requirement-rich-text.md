@@ -2,6 +2,8 @@
 
 新增 `documentType=richtext`，对应经服务端清理的 `requirement.html`，元数据仍使用 `documentFileId`、`documentFilename`、`documentHash`。需求文档只接受 `docx`/`richtext`（`word` 归一化为 `docx`）；`text` 已完全移除，创建、更新、读取和上传都不再接受 TXT。`documentContent` 仍用于现有增强文本，不保存富文本正文。
 
+更新 `documentType` 或关联新文件时，控制面在保存事务中按实际文件后缀校验正文类型。已关联 `.docx` 或 `.html` 的需求可在同一次 PATCH 中同时替换文件和正文类型。后缀与类型不符时返回 `400`。
+
 ## TXT 退役与迁移
 
 历史 `document_type=text` 需求通过一次性命令转换为富文本：正文按空行分段、转义后生成清洗过的 `requirement.html`，走统一上传核验并补齐 `StoredFile` 关联，最后清空 `documentContent`、更新文档元数据。命令默认只输出计划，确认后再写入：

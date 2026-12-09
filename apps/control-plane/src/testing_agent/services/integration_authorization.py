@@ -12,10 +12,9 @@ from testing_agent.domain.project_policy import allows_project_action, effective
 from testing_agent.models.bug import Bug
 from testing_agent.models.integration_connection import IntegrationConnection
 from testing_agent.models.integration_job import IntegrationJob
-from testing_agent.models.project import Project
 from testing_agent.models.project_member import ProjectMember
 from testing_agent.models.shared_service import ServiceAuthorization, SharedService
-from testing_agent.models.user import User
+from testing_agent.repositories.project_access import ProjectAccessRepository
 from testing_agent.services.integration_credentials import IntegrationCredentialCipher
 from testing_agent.services.personal_credentials import has_mcp_token
 
@@ -49,11 +48,8 @@ class IntegrationAuthorization:
         self.cipher = cipher
 
     async def authority(self, job: IntegrationJob | IntegrationSubject) -> IntegrationAuthority:
-        project = await self.session.scalar(
-            select(Project)
-            .where(Project.project_id == job.project_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
+        user, project = await ProjectAccessRepository(self.session).lock_actor_and_project(
+            job.actor_user_id, job.project_id
         )
         if project is None:
             raise ErrNotFound()
@@ -75,9 +71,6 @@ class IntegrationAuthorization:
         )
         if not allows_project_action(role, "write"):
             raise ErrForbidden()
-        user = await self.session.scalar(
-            select(User.user_id).where(User.user_id == job.actor_user_id).with_for_update()
-        )
         if user is None:
             raise ErrForbidden()
         bug = await self.session.scalar(

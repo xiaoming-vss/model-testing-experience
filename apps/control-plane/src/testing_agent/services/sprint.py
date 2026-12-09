@@ -17,7 +17,7 @@ from testing_agent.repositories.sprint import SprintRepository
 from testing_agent.schemas.sprint import CreateSprintRequest, SprintResponse, UpdateSprintRequest
 from testing_agent.services.common import list_payload
 from testing_agent.services.project import ProjectService
-from testing_agent.services.project_access import ProjectAction
+from testing_agent.services.project_access import ProjectAction, lock_project_access
 from testing_agent.services.resource_deletion import ResourceDeletion, SqlResourceDeletion
 
 
@@ -73,6 +73,13 @@ class SprintService:
         if sprint is None:
             raise ErrNotFound()
         await self.projects.get_accessible_entity(user_id, sprint.project_id, action=action)
+        return sprint
+
+    async def lock_write_access(self, user_id: str, sprint_id: str) -> Sprint:
+        sprint = await self.sprints.get_active_by_id(sprint_id)
+        if sprint is None:
+            raise ErrNotFound()
+        await lock_project_access(self.sprints.session, user_id, sprint.project_id, "write")
         return sprint
 
     async def create(self, user_id: str, project_id: str, body: CreateSprintRequest) -> dict:

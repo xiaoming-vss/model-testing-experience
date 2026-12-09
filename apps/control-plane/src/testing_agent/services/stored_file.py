@@ -15,7 +15,11 @@ from testing_agent.core.sid import new_id
 from testing_agent.core.utc import naive_utcnow
 from testing_agent.models.stored_file import StoredFile
 from testing_agent.schemas.stored_file import FileUploadRequest
-from testing_agent.services.project_access import ProjectAction, require_project_id
+from testing_agent.services.project_access import (
+    ProjectAction,
+    lock_project_access,
+    require_project_id,
+)
 from testing_agent.services.stored_file_access import (
     require_file_resource,
     require_live_debug_file_owner,
@@ -222,9 +226,13 @@ class StoredFileService:
         resource_id: str,
         *,
         purpose: str,
-    ):
+        lock_access: bool = False,
+    ) -> StoredFile:
+        if lock_access:
+            await lock_project_access(self.session, user_id, project_id, "write")
         row = await self.get(file_id, lock=True)
-        await require_project_id(self.session, user_id, project_id, "write")
+        if not lock_access:
+            await require_project_id(self.session, user_id, project_id, "write")
         if row.project_id != project_id:
             raise ErrForbidden()
         if row.purpose != purpose:

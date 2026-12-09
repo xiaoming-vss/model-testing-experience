@@ -733,7 +733,10 @@ async def test_legacy_checkpoint_progress_is_rejected(
 
 
 @pytest.mark.asyncio
-async def test_api_collection_item_complete_creates_case_run_and_binds_item(monkeypatch):
+@pytest.mark.parametrize("case_id", ["case-1", None, "", "another-case"])
+async def test_api_collection_item_complete_creates_case_run_and_binds_item(
+    monkeypatch, caplog, case_id
+):
     task = SimpleNamespace(
         task_id="task-1",
         run_id="collection-run-1",
@@ -824,7 +827,7 @@ async def test_api_collection_item_complete_creates_case_run_and_binds_item(monk
     body = WorkerTaskEventRequest(
         workerId="worker-1",
         runId="",
-        caseId="case-1",
+        caseId=case_id,
         status="success",
         startedAt="2026-06-26T14:44:00Z",
         finishedAt="2026-06-26T14:44:01Z",
@@ -835,6 +838,21 @@ async def test_api_collection_item_complete_creates_case_run_and_binds_item(monk
         extractResults=[{"success": True, "varKey": "token", "value": "abc"}],
         assertResults=[{"success": True}],
     )
+
+    if case_id == "another-case":
+        with pytest.raises(AppError, match="caseId") as exc:
+            await service.complete_api_collection_item("task-1", "item-1", body)
+        assert exc.value.http_code == 400
+        assert item.status == "running"
+        assert item.case_run_id is None
+        assert repository.added == saved_extract_vars == []
+        assert any(
+            (record.task_id, record.run_id, record.item_id, record.case_id)
+            == ("task-1", "collection-run-1", "item-1", "case-1")
+            for record in caplog.records
+            if hasattr(record, "item_id")
+        )
+        return
 
     await service.complete_api_collection_item("task-1", "item-1", body)
 

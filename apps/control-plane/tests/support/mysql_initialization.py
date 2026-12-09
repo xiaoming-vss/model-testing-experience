@@ -1,12 +1,13 @@
 """Shared disposable MySQL database setup, sync and async; no collected cases."""
 
+import asyncio
 import os
 from datetime import UTC, date, datetime, timedelta
 from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from alembic import command
 from support.initial_schema_migration import migration_config
@@ -80,6 +81,17 @@ def async_sessions(sync_engine, **engine_options):
     """
     engine = create_async_engine(sync_engine.url.set(drivername="mysql+asyncmy"), **engine_options)
     return engine, async_sessionmaker(engine, expire_on_commit=False)
+
+
+async def wait_for_lock_wait(session: AsyncSession, *, blocked_by: int) -> None:
+    query = sa.text(
+        "SELECT EXISTS (SELECT 1 FROM performance_schema.data_lock_waits w "
+        "JOIN performance_schema.threads t ON t.THREAD_ID = w.BLOCKING_THREAD_ID "
+        "WHERE t.PROCESSLIST_ID = :connection_id)"
+    )
+    async with asyncio.timeout(5):
+        while not await session.scalar(query, {"connection_id": blocked_by}):
+            await asyncio.sleep(0.01)
 
 
 def capture_statements(engine):

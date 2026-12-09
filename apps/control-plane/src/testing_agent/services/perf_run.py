@@ -423,16 +423,14 @@ class PerfRunService:
         if probe.status in PERF_RUN_CLOSED_STATUSES:
             return {"status": probe.status}
         if probe.trigger_type == "suite":
-            # The suite is always locked before its child, so both stop entry points
-            # acquire the parent and child rows in the same order.
+            # A suite stop locks the parent before the child task and run.
             stopped = await suite_run_service(self.repository.session).stop_child(user_id, run_id)
             if stopped is not None and stopped["status"] in PERF_RUN_CLOSED_STATUSES:
                 return stopped
         # A suite child left open after its suite already ended has no parent to cascade to.
-        run = await self.repository.get_run(run_id, for_update=True)
+        run = await halt_perf_run(self.repository.session, run_id)
         if run is None:
             raise ErrPerfRunNotFound()
-        await halt_perf_run(self.repository.session, run)
         await self.repository.commit()
         return {"status": run.status}
 

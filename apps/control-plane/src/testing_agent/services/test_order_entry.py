@@ -113,12 +113,13 @@ class TestOrderEntryService:
         self, user_id: str, order_id: str, entry_id: str, body: dict[str, Any]
     ) -> dict:
         """即时保存一条执行结果；已分配的条目只有该执行人（或项目所有者）能改。"""
-        entry = await self.repository.get_entry(entry_id)
-        if entry is None or entry.order_id != order_id:
-            raise ErrTestOrderEntryNotFound()
-        _order, role = await self.orders.get_accessible_entity_with_role(
+        _project, role = await self.orders.lock_execution_access(
             user_id, order_id, action="execute"
         )
+        entries = await self.repository.lock_by_ids(order_id, [entry_id])
+        if not entries:
+            raise ErrTestOrderEntryNotFound()
+        entry = entries[0]
         if entry.assignee_user_id and entry.assignee_user_id != user_id and role != "owner":
             raise ErrTestOrderEntryAssigneeLocked()
 
@@ -150,10 +151,10 @@ class TestOrderEntryService:
 
     async def batch_mark_passed(self, user_id: str, order_id: str, entry_ids: list[str]) -> dict:
         """批量标记通过：只对未执行的条目生效，并把每个步骤都记为通过。"""
-        _order, role = await self.orders.get_accessible_entity_with_role(
+        _project, role = await self.orders.lock_execution_access(
             user_id, order_id, action="execute"
         )
-        entries = await self.repository.list_by_ids(order_id, entry_ids)
+        entries = await self.repository.lock_by_ids(order_id, entry_ids)
         if len(entries) != len(entry_ids):
             raise ErrTestOrderEntryNotFound()
         for entry in entries:
@@ -211,11 +212,11 @@ class TestOrderEntryService:
         assignee_user_id: str,
     ) -> dict[str, Any]:
         """分配执行人：仅项目所有者，空串表示取消分配。"""
-        order = await self.ensure_order_access(user_id, order_id, action="manage")
+        project, _role = await self.orders.lock_execution_access(user_id, order_id, action="manage")
         assignee = assignee_user_id.strip()
-        if assignee and not await self.orders.is_assignable_member(order.project_id, assignee):
+        if assignee and not await self.orders.is_assignable_member(project, assignee):
             raise ErrTestOrderAssigneeInvalid()
-        entries = await self.repository.list_by_ids(order_id, entry_ids)
+        entries = await self.repository.lock_by_ids(order_id, entry_ids)
         if len(entries) != len(entry_ids):
             raise ErrTestOrderEntryNotFound()
         for entry in entries:

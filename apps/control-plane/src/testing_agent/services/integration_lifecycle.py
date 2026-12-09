@@ -13,6 +13,7 @@ from testing_agent.models.integration_job import (
 )
 from testing_agent.models.project import Project
 from testing_agent.repositories.integration_job import IntegrationJobRepository
+from testing_agent.repositories.project_access import ProjectAccessRepository
 from testing_agent.services.integration_bug_state import IntegrationBugState, reject_recovery
 from testing_agent.services.integration_job import IntegrationJobService
 
@@ -22,13 +23,9 @@ async def unavailable(*args):
 
 
 def lifecycle(session):
-    async def lock_project(project_id):
-        await session.scalar(
-            select(Project)
-            .where(Project.project_id == project_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
+    async def lock_project(project_id: str, actor_id: str, *, nowait: bool = False) -> None:
+        # Revocation and expiry do not grant authority or wait for a job's actor.
+        await ProjectAccessRepository(session).project(project_id, lock=True, nowait=nowait)
 
     return IntegrationJobService(
         IntegrationJobRepository(session),
