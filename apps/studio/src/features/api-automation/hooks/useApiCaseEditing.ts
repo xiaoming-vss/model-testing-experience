@@ -128,11 +128,19 @@ export function useApiCaseEditing({ setEditingCase, setSelectedCaseId, caseForm,
   })
 
   const reorderCasesMutation = useMutation({
-    // 一次拖拽只提交一条批量排序请求；响应即完整的新顺序，直接写入缓存，不再整表重拉。
     mutationFn: (nextOrderIds: string[]) => api.reorderApiCases(collectionId, nextOrderIds),
     onSuccess: (result) => {
       message.success('用例顺序已更新')
-      queryClient.setQueryData(['apiCases', collectionId], result)
+      const orderById = new Map(result.map(item => [getCaseId(item), item.orderNo]))
+      queryClient.setQueryData<ListResponse<ApiCase>>(['apiCases', collectionId], current => {
+        if (!current) return current
+        // 排序回执只确认顺序，列表中的状态与编辑字段可能已有更新。
+        const items = sortCasesByOrderNo(current.map(item => {
+          const orderNo = orderById.get(getCaseId(item))
+          return orderNo === undefined ? item : { ...item, orderNo }
+        }))
+        return Object.assign([...items], { items, total: current.total })
+      })
     },
     onError: (error) => {
       setCaseOrderIds(caseOrderRollbackRef.current)

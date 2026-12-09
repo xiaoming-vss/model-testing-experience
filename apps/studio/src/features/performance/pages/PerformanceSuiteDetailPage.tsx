@@ -100,7 +100,7 @@ export function PerformanceSuiteDetailPage() {
     ? Number(requestedStepParam)
     : null
 
-  const { current, dirty, applyForm, resetCase, saveCase, removeFile, attach, uploadProps, write, session } =
+  const { current, dirty, applyForm, resetCase, saveCase, removeFile, attach, uploadProps, write, writeBlocked, session } =
     usePerfCaseEditor(suiteId, activeCase, canWrite)
   const activeForm = current?.form ?? null
   const uploading = write?.type === 'attach'
@@ -604,7 +604,7 @@ export function PerformanceSuiteDetailPage() {
                     environmentBaseUrl={selectedEnvironment?.baseUrl}
                     canWrite={canWrite}
                     dirty={dirty}
-                    saving={Boolean(write)}
+                    saving={writeBlocked}
                     errors={errors}
                     errorsAlert={formErrorsAlert}
                     onBack={backToCase}
@@ -646,7 +646,7 @@ export function PerformanceSuiteDetailPage() {
                           type="primary"
                           operation="save"
                           icon={<SaveOutlined />}
-                          disabled={!dirty || errors.length > 0 || Boolean(write)}
+                          disabled={!dirty || errors.length > 0 || writeBlocked}
                           loading={saving}
                           onClick={saveCase}
                         >

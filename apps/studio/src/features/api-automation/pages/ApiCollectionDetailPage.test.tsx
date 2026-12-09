@@ -340,6 +340,41 @@ it('拖动用例后使用最新的顺序一次提交排序', async () => {
   fireEvent.dragStart(first, { dataTransfer: { setData: vi.fn(), effectAllowed: '' } })
   fireEvent.drop(second)
   await waitFor(() => expect(reorder).toHaveBeenCalledWith('collection-1', ['case-2', 'case-1']))
+  await waitFor(() => expect(client.getQueryData<Awaited<ReturnType<typeof api.getApiCases>>>(['apiCases', 'collection-1'])
+    ?.map(item => [item.caseId, item.orderNo])).toEqual([['case-2', 1], ['case-1', 2]]))
+  client.clear()
+})
+
+it.each([true, false])('带旧状态的排序回执最后抵达时保留已确认的失效状态 %s', async invalidated => {
+  const invalidatedAt = '2026-12-09T10:00:00Z'
+  const initial = { ...cases[0], invalidatedAt: invalidated ? null : invalidatedAt }
+  const sorted = [{ ...cases[1], orderNo: 1 }, { ...initial, orderNo: 2 }]
+  const refreshed = [sorted[0], { ...sorted[1], description: '排序期间更新的描述', invalidatedAt: invalidated ? invalidatedAt : null }]
+  const order = deferred<Awaited<ReturnType<typeof api.reorderApiCases>>>()
+  vi.mocked(api.getApiCases).mockResolvedValue(list([initial, cases[1]]))
+  const reorder = vi.spyOn(api, 'reorderApiCases').mockReturnValue(order.promise)
+  const batch = vi.spyOn(api, 'batchInvalidateApiCases').mockResolvedValue({ caseIds: ['case-1'], updatedCount: 1 })
+  const { container, client } = renderPage()
+  const user = userEvent.setup()
+  await waitFor(() => expect(screen.getByLabelText('用例名称')).toHaveValue('login'))
+  const [first, second] = container.querySelectorAll('.api-wb-case-item')
+  fireEvent.dragStart(first, { dataTransfer: { setData: vi.fn(), effectAllowed: '' } })
+  fireEvent.drop(second)
+  await waitFor(() => expect(reorder).toHaveBeenCalledWith('collection-1', ['case-2', 'case-1']))
+
+  vi.mocked(api.getApiCases).mockResolvedValue(list(refreshed))
+  await user.click(screen.getByRole('button', { name: '用例状态' }))
+  const modal = within(await screen.findByRole('dialog', { name: '管理用例状态' }))
+  const loginRow = modal.getByText('login').closest('label')!
+  await user.click(within(loginRow).getByRole('checkbox'))
+  await user.click(modal.getByRole('button', { name: invalidated ? '标记失效' : '恢复有效' }))
+  await waitFor(() => expect(batch).toHaveBeenCalledWith('project-1', ['case-1'], invalidated))
+  const cached = () => client.getQueryData<Awaited<ReturnType<typeof api.getApiCases>>>(['apiCases', 'collection-1'])
+  await waitFor(() => expect(cached()?.map(item => item)).toEqual(refreshed))
+
+  await act(async () => order.resolve(list(sorted)))
+  expect(cached()?.map(item => item)).toEqual(refreshed)
+  await waitFor(() => expect(container.querySelector('.api-wb-send')).toHaveProperty('disabled', invalidated))
   client.clear()
 })
 

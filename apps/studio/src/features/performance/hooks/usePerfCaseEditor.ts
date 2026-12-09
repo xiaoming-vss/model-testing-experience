@@ -8,7 +8,7 @@ import { message } from '@/shared/utils/feedback'
 import { getErrorMessage } from '@/utils/format'
 import type { PerfSuite, PerfSuiteCase, UpdatePerfCasePayload } from '../types'
 import { readPerfCaseForm, updatePerfCaseInYaml, type PerfCaseFormValues } from '../utils/perfCaseForm'
-import { beginPerfCaseWrite, getPendingPerfCaseWrites, getPerfDraftSession, subscribeToPerfDraftSession, type PerfCaseWrite } from '../utils/perfDraftStore'
+import { beginPerfCaseWrite, getPerfCaseWrite, getPerfDraftSession, hasPerfCaseWriteLock, subscribeToPerfDraftSession, type PerfCaseWrite } from '../utils/perfDraftStore'
 
 type Editor = {
   suiteId: string
@@ -21,7 +21,8 @@ type Editor = {
 export function usePerfCaseEditor(suiteId: string, activeCase: PerfSuiteCase | undefined, canWrite: boolean) {
   const client = useQueryClient()
   const session = useSyncExternalStore(subscribeToPerfDraftSession, getPerfDraftSession)
-  const pendingWrites = useSyncExternalStore(subscribeToPerfDraftSession, getPendingPerfCaseWrites)
+  const write = useSyncExternalStore(subscribeToPerfDraftSession, () => activeCase && getPerfCaseWrite(activeCase.caseId))
+  const writeBlocked = useSyncExternalStore(subscribeToPerfDraftSession, () => Boolean(activeCase && hasPerfCaseWriteLock(activeCase.caseId)))
   const [editor, setEditor] = useState<Editor | null>(null)
   const current = editor?.session === session && editor.suiteId === suiteId && editor.caseId === activeCase?.caseId ? editor : null
 
@@ -38,8 +39,6 @@ export function usePerfCaseEditor(suiteId: string, activeCase: PerfSuiteCase | u
       form: draft?.form ?? readPerfCaseForm(activeCase.yaml, { name: activeCase.name }),
     })
   }, [activeCase, current, editor, session, suiteId])
-
-  const write = activeCase ? pendingWrites.get(activeCase.caseId) : undefined
 
   function applyForm(next: PerfCaseFormValues) {
     if (!current || !activeCase || session !== getPerfDraftSession()) return
@@ -58,12 +57,13 @@ export function usePerfCaseEditor(suiteId: string, activeCase: PerfSuiteCase | u
   async function writeCase(operation: PerfCaseWrite, payload: () => UpdatePerfCasePayload | Promise<UpdatePerfCasePayload>, success: string) {
     if (!current || !activeCase || !canWrite || session !== getPerfDraftSession()) return
     const { caseId } = current
-    const releaseWrite = beginPerfCaseWrite(caseId, operation)
-    if (!releaseWrite) return
+    const lock = beginPerfCaseWrite(caseId, operation)
+    if (!lock) return
     const submittedDraft = session.get(caseId)
     try {
       const changes = await payload()
       if (session !== getPerfDraftSession()) return
+      lock.markDispatched()
       const updated = await api.updatePerfCase(caseId, { yaml: current.yaml, ...changes })
       if (session !== getPerfDraftSession()) return
       if (updated.caseId !== caseId) throw new Error('回执的性能用例与提交的用例不一致')
@@ -94,7 +94,7 @@ export function usePerfCaseEditor(suiteId: string, activeCase: PerfSuiteCase | u
     } catch (error) {
       if (session === getPerfDraftSession()) message.error(getErrorMessage(error))
     } finally {
-      releaseWrite()
+      lock.release()
     }
   }
 
@@ -135,9 +135,9 @@ export function usePerfCaseEditor(suiteId: string, activeCase: PerfSuiteCase | u
     accept: '.csv,.json',
     showUploadList: false,
     multiple: false,
-    disabled: Boolean(write) || !canWrite || !current,
+    disabled: writeBlocked || !canWrite || !current,
     beforeUpload: file => { void attach(file); return false },
   }
   const dirty = Boolean(current?.form && activeCase && (current.yaml !== activeCase.yaml || current.form.name !== activeCase.name))
-  return { current, dirty, applyForm, resetCase, saveCase, removeFile, attach, uploadProps, write, session }
+  return { current, dirty, applyForm, resetCase, saveCase, removeFile, attach, uploadProps, write, writeBlocked, session }
 }
