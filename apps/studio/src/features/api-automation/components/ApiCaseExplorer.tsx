@@ -5,7 +5,8 @@ import { ProjectActionButton } from '@/domain/projects/components/ProjectActionB
 import { CaseInvalidatedTag } from '@/shared/components/CaseInvalidatedTag'
 import type { CaseInvalidationFilter } from '@/shared/utils/caseInvalidation'
 import type { ApiCase } from '@/services/api'
-import { DRAFT_CASE_ID, methodTone } from '../config/collectionConfig'
+import { httpMethodTone } from '@/shared/utils/httpMethod'
+import { DRAFT_CASE_ID } from '../config/collectionConfig'
 import { getCaseDisplayPath, getCaseId } from '../utils/apiCaseEditor'
 
 const CASE_PAGE_SIZE = 40
@@ -162,7 +163,7 @@ export const ApiCaseExplorer = memo(function ApiCaseExplorer({
               const isDraft = caseId === DRAFT_CASE_ID
               const selected = caseId === selectedCaseId
               const path = getCaseDisplayPath(item.urlTemplate)
-              const tone = methodTone(item.method)
+              const tone = httpMethodTone(item.method)
 
               return (
                 <div

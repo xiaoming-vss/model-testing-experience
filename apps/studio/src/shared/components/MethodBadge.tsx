@@ -1,5 +1,6 @@
 import { Tag } from 'antd'
 import { cx } from '@/shared/utils/cx'
+import { httpMethodKey } from '@/shared/utils/httpMethod'
 
 const TONE: Record<string, string> = {
   get: 'text-[var(--app-http-method-get)] border-[color:color-mix(in_srgb,var(--app-http-method-get)_30%,var(--srf-card-border))] bg-[color:color-mix(in_srgb,var(--app-http-method-get)_10%,var(--srf-card))]',
@@ -12,8 +13,8 @@ const NEUTRAL = 'text-[var(--srf-text-secondary)] border-[var(--srf-card-border)
 const BASE = 'if-method m-0 min-w-12 flex-[0_0_auto] rounded-[5px] border px-1.5 text-center font-[ui-monospace,SFMono-Regular,Menlo,Consolas,monospace] text-[10px] font-bold leading-5 tracking-[0.02em]'
 
 function methodBadgeClass(method: string) {
-  const tone = method.toLowerCase()
-  return cx('if-method', `if-method-${TONE[tone] ? tone : 'other'}`, BASE, TONE[tone] ?? NEUTRAL)
+  const key = httpMethodKey(method)
+  return cx('if-method', `if-method-${key}`, BASE, TONE[key] ?? NEUTRAL)
 }
 
 export function MethodBadge({ method, className }: { method: string; className?: string }) {

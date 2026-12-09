@@ -10,12 +10,6 @@ export const BODY_TYPES = [
   { value: 'none', label: 'None' },
 ] as const
 
-export function methodTone(method: string) {
-  return INTERFACE_METHODS.includes(method as (typeof INTERFACE_METHODS)[number])
-    ? method.toLowerCase()
-    : 'other'
-}
-
 export function blankRow(): InterfaceRow {
   return {
     enabled: true,

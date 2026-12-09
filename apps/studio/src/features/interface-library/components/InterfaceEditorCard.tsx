@@ -5,7 +5,8 @@ import { InterfaceHeadersPanel } from './InterfaceHeadersPanel'
 import { InterfaceParamsPanel } from './InterfaceParamsPanel'
 import { InterfaceResponsePanel } from './InterfaceResponsePanel'
 import { InterfaceSettingsPanel } from './InterfaceSettingsPanel'
-import { INTERFACE_METHODS, methodTone } from '../utils/interfaceForm'
+import { httpMethodKey } from '@/shared/utils/httpMethod'
+import { INTERFACE_METHODS } from '../utils/interfaceForm'
 import { formatTime } from '@/utils/format'
 import { message } from '@/shared/utils/feedback'
 import titleStyles from '@/shared/styles/editor-title-input.module.css'
@@ -121,7 +122,7 @@ function InterfaceRequestBar({ page }: { page: InterfaceDetailPageModel }) {
   if (!draft) return null
 
   const repositoryBasePath = selectedRepository?.basePath || ''
-  const methodToneClass = methodTone(draft.method)
+  const methodKey = httpMethodKey(draft.method)
   const address = requestAddress(repositoryBasePath, draft.path)
 
   async function copyAddress() {
@@ -136,7 +137,7 @@ function InterfaceRequestBar({ page }: { page: InterfaceDetailPageModel }) {
   return (
     <div className="if-request-bar flex flex-none items-center gap-2 border-b border-[var(--srf-divider)] px-4 pb-[13px] pt-1 max-[760.01px]:flex-wrap max-[760.01px]:items-stretch">
       <Select
-        className={`if-method-select if-method-${methodToneClass} w-[104px] flex-none max-[760.01px]:w-[96px]`}
+        className={`if-method-select if-method-${methodKey} w-[104px] flex-none max-[760.01px]:w-[96px]`}
         aria-label="请求方法"
         value={draft.method}
         disabled={!canWrite}

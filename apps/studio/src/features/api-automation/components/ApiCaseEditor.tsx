@@ -3,8 +3,8 @@ import {
   assertSourceLabelMap,
   extractSourceLabelMap,
   methodOptions,
-  methodTone
 } from '@/features/api-automation/config/collectionConfig'
+import { httpMethodTone } from '@/shared/utils/httpMethod'
 import type { ApiCaseEditorProps } from '@/features/api-automation/components/apiCaseEditorProps'
 import { ApiCaseBodyPanel } from '@/features/api-automation/components/ApiCaseBodyPanel'
 import { ApiCaseHeadersPanel } from '@/features/api-automation/components/ApiCaseHeadersPanel'
@@ -225,7 +225,7 @@ export function ApiCaseEditor({ caseForm, isCreatingCase, setDraftCaseValues, ge
           </div>
         </div>
 
-        <div className={`api-wb-request border-b border-[var(--srf-divider)] px-4 pb-[13px] pt-1 tone-${methodTone(watchedMethod ?? editingCase?.method ?? 'GET')}`}>
+        <div className={`api-wb-request border-b border-[var(--srf-divider)] px-4 pb-[13px] pt-1 tone-${httpMethodTone(watchedMethod ?? editingCase?.method ?? 'GET')}`}>
           <div className="api-wb-request-bar flex flex-wrap items-center gap-2">
             <Form.Item name="method" className="api-wb-method w-[110px] flex-none" rules={[{ required: true, message: '请选择请求方式' }]}>
               <Select options={methodOptions} classNames={{ popup: { root: `api-method-dropdown ${styles.scope}` } }} />
