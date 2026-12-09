@@ -131,7 +131,7 @@ export function InterfaceConfigPreflight({ graph, validation, label, onLocate }:
                 {row.stepName ? <span>· {row.stepName}</span> : null}
                 <Tag className="m-0" color={statusLabels[row.status].color}>{statusLabels[row.status].label}</Tag>
                 {onLocate && <Button size="small" type="link" className="ms-auto h-auto p-0 text-[10.5px]"
-                  onClick={() => onLocate(row.scenarioId, row.stepId)}>在图中定位</Button>}
+                  onClick={() => { onLocate(row.scenarioId, row.stepId); setOpen(false) }}>在图中定位</Button>}
               </span>
               <code className="text-[11px] text-[var(--srf-text-secondary)] [overflow-wrap:anywhere]">{row.condition}</code>
               {row.note ? <span className={`${matchTinyMutedClass} [overflow-wrap:anywhere]`}>{row.note}</span> : null}

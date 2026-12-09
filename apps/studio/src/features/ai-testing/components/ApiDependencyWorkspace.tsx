@@ -71,17 +71,22 @@ function GraphOverlays({ overlay, canEdit, projectId, requirementId, onClose, on
   </>
 }
 
+type SelectionRequest = { value?: GraphSelection }
+
+/** One selection request per scenario; every click stores a fresh request object, so
+ *  re-selecting the chosen node reopens the narrow-screen inspector after it was dismissed. */
 function useGraphSelection(scenarioId: string | undefined, leaveFields: () => boolean) {
-  const [selections, setSelections] = useState<Record<string, GraphSelection | undefined>>({})
-  const selection = scenarioId ? selections[scenarioId] : undefined
+  const [requests, setRequests] = useState<Record<string, SelectionRequest>>({})
+  const request = scenarioId ? requests[scenarioId] : undefined
   function selectFor(target: string, value?: GraphSelection) {
-    const current = selections[target]
-    if (current?.id === value?.id && current?.type === value?.type) return true
-    if (!leaveFields()) return false
-    setSelections(previous => ({ ...previous, [target]: value }))
+    const current = requests[target]?.value
+    const same = current?.id === value?.id && current?.type === value?.type
+    if (!same && !leaveFields()) return false
+    setRequests(previous => ({ ...previous, [target]: { value } }))
     return true
   }
-  return { selection, select: (value?: GraphSelection) => scenarioId ? selectFor(scenarioId, value) : false, selectFor }
+  return { selection: request?.value, request,
+    select: (value?: GraphSelection) => scenarioId ? selectFor(scenarioId, value) : false, selectFor }
 }
 
 function UnassignedInterfaces({ items, canRemove, onRemove, highlightId }: {
@@ -171,10 +176,9 @@ function useFocusRequest(focus: Props['focus'], apply: (focus: NonNullable<Props
   }, [focus, apply])
 }
 
-function useInspectorSheet(narrow: boolean, selection?: GraphSelection) {
-  const [open, setOpen] = useState(false)
-  useEffect(() => { setOpen(narrow && Boolean(selection)) }, [narrow, selection])
-  return [open, () => setOpen(false)] as const
+function useInspectorSheet(narrow: boolean, request: SelectionRequest | undefined) {
+  const [dismissed, setDismissed] = useState<SelectionRequest>()
+  return [narrow && Boolean(request?.value) && request !== dismissed, () => setDismissed(request)] as const
 }
 
 function useNarrowScreen(query = '(max-width: 900px)') {
@@ -202,14 +206,14 @@ export function ApiDependencyWorkspace({
   const [added, setAdded] = useState<Record<string, ApiInterfaceListItem>>({})
   const scene = graph.scenarios.find(item => item.scenarioId === activeId) ?? graph.scenarios[0]
   const scenarioId = scene?.scenarioId
-  const { selection, select, selectFor } = useGraphSelection(scenarioId, () => !editor.conflict && leaveFields())
+  const { selection, request, select, selectFor } = useGraphSelection(scenarioId, () => !editor.conflict && leaveFields())
   const members = selection?.type === 'edge' && scene ? groupedRelations(scene.dependencies).get(selection.id) : undefined
   const chosenStep = selection?.type === 'step' ? scene?.steps.find(step => step.stepId === selection.id) : undefined
   const status = (unsavedValidation ?? validation)?.scenarios.find(item => item.scenarioId === scenarioId)
   const gaps = status?.gaps ?? []
   const ready = !dirty && !fieldDirty && !editor.conflict && status?.status === 'ready'
   const narrow = useNarrowScreen()
-  const [sheetOpen, closeSheet] = useInspectorSheet(narrow, selection)
+  const [sheetOpen, closeSheet] = useInspectorSheet(narrow, request)
   useFocusRequest(focus, next => {
     if (!leaveFields()) return
     setActiveId(next.scenarioId)

@@ -13,7 +13,7 @@ import type {
 
 const reasonLabels: Record<string, string> = {
   unmatched: '材料未给出接口',
-  search_incomplete: '超出比较上限',
+  search_incomplete: '比较不完整',
   direct_reference_unresolved: '引用接口不存在',
   interface_unavailable: '接口已不可用',
   excluded: '接口已移除',
@@ -52,7 +52,6 @@ function CopyLocator({ locator }: { locator: string }) {
 type Props = {
   report: InterfaceConfigMatchReport
   items: InterfaceConfigItem[]
-  interfaceCount: number
   canAdd: boolean
   busy: boolean
   onLocateInterface: (interfaceId: string) => void
@@ -60,12 +59,18 @@ type Props = {
 }
 
 /** Match conclusion above the dependency graph: numbers first, gaps only inside the tabs. */
-export function InterfaceConfigMatchSummary({ report, items, interfaceCount, canAdd, busy, onLocateInterface, onAddInterface }: Props) {
+export function InterfaceConfigMatchSummary({ report, items, canAdd, busy, onLocateInterface, onAddInterface }: Props) {
   const [open, setOpen] = useState(false)
   const [tab, setTab] = useState<'covered' | 'uncovered' | 'evidence'>('covered')
   const byId = useMemo(() => new Map(items.map(item => [item.interfaceId, item])), [items])
   const covered = useMemo(() => report.actions.filter(action => action.coverage.length), [report])
   const uncovered = useMemo(() => report.actions.filter(action => !action.coverage.length), [report])
+  // Match hit count, not the selection size: legacy and manual interfaces without
+  // match evidence are selected but not matched, so the conclusion must not claim them.
+  const matched = useMemo(
+    () => new Set(report.actions.flatMap(action => action.coverage.map(link => link.interfaceId))).size,
+    [report],
+  )
   const evidence = useMemo(() => {
     const groups = new Map<string, { action: MatchReportAction; link: MatchReportAction['coverage'][number] }[]>()
     report.actions.forEach(action => action.coverage.forEach(link => {
@@ -76,14 +81,16 @@ export function InterfaceConfigMatchSummary({ report, items, interfaceCount, can
     return [...groups.entries()]
   }, [report])
   const total = report.actions.length
+  // The interface tab counts interfaces while the action tabs count actions, so each
+  // number carries its own unit instead of sharing one ambiguous row.
   const tabs = [
-    { key: 'covered' as const, label: '已覆盖动作', count: covered.length, warn: false },
-    { key: 'uncovered' as const, label: '未覆盖动作', count: uncovered.length, warn: true },
-    { key: 'evidence' as const, label: '接口依据', count: evidence.length, warn: false },
+    { key: 'covered' as const, label: '已覆盖动作', count: covered.length, unit: '个动作', warn: false },
+    { key: 'uncovered' as const, label: '未覆盖动作', count: uncovered.length, unit: '个动作', warn: true },
+    { key: 'evidence' as const, label: '接口依据', count: evidence.length, unit: '个接口', warn: false },
   ]
   const sentence = uncovered.length
-    ? <>匹配到 <b>{interfaceCount}</b> 个接口，覆盖 <b>{covered.length} / {total}</b> 个需求动作，还有 <b className="text-(--app-status-warning-text)">{uncovered.length}</b> 个动作没有对应接口。</>
-    : <>匹配到 <b>{interfaceCount}</b> 个接口，覆盖 <b>{total} / {total}</b> 个需求动作，全部动作都有对应接口。</>
+    ? <>匹配到 <b>{matched}</b> 个接口，覆盖 <b>{covered.length} / {total}</b> 个需求动作，还有 <b className="text-(--app-status-warning-text)">{uncovered.length}</b> 个动作没有对应接口。</>
+    : <>匹配到 <b>{matched}</b> 个接口，覆盖 <b>{total} / {total}</b> 个需求动作，全部动作都有对应接口。</>
 
   return <section aria-label="匹配结论" data-open={open}
     className="relative min-w-0 overflow-hidden rounded-xl border border-[var(--srf-accent-border)] bg-[var(--srf-card)]">
@@ -115,7 +122,10 @@ export function InterfaceConfigMatchSummary({ report, items, interfaceCount, can
           }`}
           onClick={() => setTab(item.key)}>
           {item.label}
-          <span className={`tabular-nums ${item.warn && item.count ? 'text-[var(--app-status-warning-text)]' : 'text-[var(--srf-text-muted)]'}`}>{item.count}</span>
+          <span className="inline-flex items-baseline gap-0.5">
+            <span className={`tabular-nums ${item.warn && item.count ? 'text-[var(--app-status-warning-text)]' : 'text-[var(--srf-text-muted)]'}`}>{item.count}</span>
+            <span className={matchTinyMutedClass}>{item.unit}</span>
+          </span>
         </button>)}
       </div>
       <div className="max-h-[336px] overflow-auto px-3 pb-2">
@@ -125,7 +135,7 @@ export function InterfaceConfigMatchSummary({ report, items, interfaceCount, can
           : <p className="m-0 py-3 text-xs text-[var(--srf-text-muted)]">所有需求动作都已匹配到接口。</p>)}
         {tab === 'uncovered' && (uncovered.length
           ? uncovered.map(action => <UncoveredRow key={action.actionId} action={action} canAdd={canAdd} busy={busy}
-            onAdd={onAddInterface} />)
+            onAdd={onAddInterface} onViewEvidence={() => setTab('evidence')} />)
           : <p className="m-0 py-3 text-xs text-[var(--srf-text-muted)]">所有需求动作都已匹配到接口。</p>)}
         {tab === 'evidence' && (evidence.length
           ? evidence.map(([interfaceId, rows]) => <EvidenceRow key={interfaceId} interfaceId={interfaceId}
@@ -177,19 +187,23 @@ function CoveredRow({ action, byId, onLocate }: {
         })}
       </span>
     </div>
-    <Button size="small" type="link" className="px-0" disabled={!action.coverage.length}
+    <Button size="small" type="link" className="px-0"
       aria-label={`定位${actionLabel(action)}`}
       onClick={() => onLocate(action.coverage[0].interfaceId)}>定位</Button>
   </div>
 }
 
-function UncoveredRow({ action, canAdd, busy, onAdd }: {
+function UncoveredRow({ action, canAdd, busy, onAdd, onViewEvidence }: {
   action: MatchReportAction
   canAdd: boolean
   busy: boolean
   onAdd: (action: MatchReportAction, candidate: MatchReportCandidate) => void
+  onViewEvidence: () => void
 }) {
   const material = action.material[0]
+  // A truncated comparison only proved that evidence is missing, so its candidates
+  // stay read-only: adding one would change the selection without evidence.
+  const partial = action.reasonCode === 'search_incomplete'
   return <div className="grid grid-cols-[22px_minmax(0,1fr)] items-start gap-2 border-b border-dashed border-[var(--srf-card-border)] px-1 py-2 last:border-0">
     <span className="pt-0.5 text-right text-[10px] tabular-nums text-[var(--srf-text-muted)]">{action.order}</span>
     <div className="flex min-w-0 flex-col gap-1">
@@ -208,11 +222,23 @@ function UncoveredRow({ action, canAdd, busy, onAdd }: {
       </div> : null}
       <span className={matchChipRowClass}>
         {action.candidates.length
-          ? action.candidates.map(candidate => <Button key={candidate.interfaceId} size="small" disabled={!canAdd || busy}
-            aria-label={`补选接口 ${candidate.name}`}
-            title={`${candidate.method} ${candidate.path} · ${candidate.softwareRepositoryName}`}
-            onClick={() => onAdd(action, candidate)}>补选 {candidate.name || candidate.interfaceId}</Button>)
-          : <span className="text-[10.5px] text-[var(--srf-text-muted)]">没有可补选的接口</span>}
+          ? action.candidates.map(candidate => partial
+            ? <span key={candidate.interfaceId}
+              className="inline-flex h-6 max-w-full items-center gap-1.5 rounded-md border border-[var(--srf-card-border)] bg-[var(--srf-hover)] px-1.5 text-[11px] text-[var(--srf-text-secondary)]"
+              title={`${candidate.method} ${candidate.path} · ${candidate.softwareRepositoryName}`}>
+              <code className="text-[9.5px] font-semibold text-[var(--srf-text-muted)]">{fitLabels[candidate.fit]}</code>
+              <span className="truncate">{candidate.name || candidate.interfaceId}</span>
+              <span className="flex-none text-[9.5px] text-[var(--srf-text-muted)]">只读</span>
+            </span>
+            : <Button key={candidate.interfaceId} size="small" disabled={!canAdd || busy}
+              aria-label={`补选接口 ${candidate.name}`}
+              title={`${candidate.method} ${candidate.path} · ${candidate.softwareRepositoryName}`}
+              onClick={() => onAdd(action, candidate)}>补选 {candidate.name || candidate.interfaceId}</Button>)
+          : <span className="text-[10.5px] text-[var(--srf-text-muted)]">
+            {partial ? '比较范围不完整，没有可直接补选的接口' : '没有可补选的接口'}
+          </span>}
+        {partial ? <Button size="small" type="link" className="h-auto p-0 text-[10.5px]"
+          onClick={onViewEvidence}>查看接口依据</Button> : null}
       </span>
     </div>
   </div>

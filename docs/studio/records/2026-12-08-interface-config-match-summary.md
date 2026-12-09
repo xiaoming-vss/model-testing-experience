@@ -36,6 +36,7 @@
 - 新增 `useInterfaceConfigAside.ts`：窄屏检查器抽屉。
 - 删除 `ApiDependencyWorkspace.tsx` 里的 `ScenarioGaps` 缺口块；「撤销失效人工说明」迁到步骤检查器的业务前置说明区，保持可达。
 - 补接口走现有 `addInterfaceIds`（派生或更新候选），不自动编入场景。
+- 评审修复（P2 与低成本建议）：结论条接口数改为 `coverage` 去重命中数，选集条数只在无匹配记录降级文案里使用；页签数字分别带「个动作」「个接口」单位；`reasonDetail` 原样展示，比较不完整且带证据不足候选的动作只读展示候选并提供「查看接口依据」入口；补选提示区分「已补入正在查看的候选 X」与「已派生新候选 X」；生成前检查「在图中定位」后关闭抽屉；900px 及以下检查器抽屉关闭后再次点击同一节点会重新打开；删除 `CoveredRow` 的 `disabled={!action.coverage.length}` 死条件。
 
 ## 5. 与 Demo 的偏差
 
@@ -56,6 +57,8 @@
 
 - 后端：`apps/control-plane` 下 `pytest tests/test_api_interface_config_report.py tests/test_generation_candidate_workflow_e2e_api.py` → 120 passed、43 skipped；评审修复轮补 P1-1/P2-4 用例后重跑为 122 passed、43 skipped，并用 DFMR `7720b70a` 只读复核了移除/补回与未覆盖原因区分度。
 - 前端：`apps/studio` 全量 `npm run verify`（Node 22.23.1）→ 233 文件 / 1347 项通过。
+- 前端评审修复轮：`InterfaceConfigWorkspace.test.tsx` 50 项通过（新增结论条命中数、证据不足候选只读、派生候选提示、窄屏抽屉关闭后重开、生成前检查定位后关闭抽屉）；全量 `npm run verify` → 233 文件 / 1350 项通过。首次全量运行中 `RequirementGenerationPanorama.test.tsx` 的「从选接口确认匹配后打开本次接口配置提取候选」在满载下 `findByRole` 超时一次，该用例单跑、本文件重跑与第二次全量运行均通过，属与本次改动无关的时序抖动。
+- 窄屏视觉：本修复轮未启动 dev server 复测 390/900（工作区未配置后端与本地运行环境），抽屉重开及结论条/页签文本以组件测试为证据；390 无横向溢出的浏览器结论沿用上一轮验收。
 - 浏览器：1440 / 1180 / 900 / 390 与深色、浅色；覆盖结论条折叠与三页签、未覆盖动作补选后的计数与候选类型提示、接口依据展开、页脚生成前检查抽屉、图内增删步骤与连线、移除接口与撤销、候选切换、390 检查器抽屉；无 console error、无横向溢出。
 - 验收期间未向共享开发库写入数据；需要写入的路径用只读夹具或可丢弃副本。
 

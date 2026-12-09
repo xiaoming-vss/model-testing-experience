@@ -220,14 +220,16 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
           <Alert showIcon type="warning" title="配置提取记录读取失败" action={<Button onClick={() => void recovery.refetch()}>重试读取</Button>} /> : null}
         <ConfigReadNotice requirementId={requirementId} queries={state} awaiting={awaitingCurrent} error={readError} isCurrent={isCurrentView} />
         {list && (list.matchReport?.actions.length
-          ? <InterfaceConfigMatchSummary report={list.matchReport} items={list.items} interfaceCount={list.items.length}
+          ? <InterfaceConfigMatchSummary report={list.matchReport} items={list.items}
             canAdd={canAddInterfaces} busy={busy} onLocateInterface={locateInterface} onAddInterface={addInterface} />
           : <section aria-label="匹配结论" className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-(--srf-card-border) bg-(--srf-card) px-3 py-2.5 text-xs">
             <span className="text-(--srf-text-muted)">{list.items.length} 个接口 · 该配置没有匹配记录</span>
           </section>)}
         {visibleAddedNotice && <Alert type="success" showIcon closable onClose={() => setAddedNotice(undefined)}
           title={`已把「${visibleAddedNotice.interfaceName}」补入配置选集，覆盖动作「${visibleAddedNotice.actionName}」`}
-          description={`补选不会自动编入场景，也不会改写当前采用；${visibleAddedNotice.kind === 'edit' ? '已更新当前候选' : '已派生新候选'}，采用后才更新当前配置。`} />}
+          description={`补选不会自动编入场景，也不会改写当前采用；${visibleAddedNotice.kind === 'edit'
+            ? `已补入正在查看的候选 ${visibleAddedNotice.candidateId.slice(0, 8)}`
+            : `已派生新候选 ${visibleAddedNotice.candidateId.slice(0, 8)}`}，采用后才更新当前配置。`} />}
         {visibleRemovalNotice && <Alert type="success" showIcon closable onClose={() => setRemovalNotice(undefined)}
           title={`已从配置移除「${visibleRemovalNotice.name}」`}
           description={`影响 ${removalCounts!.scenarios} 个场景、${removalCounts!.steps} 个步骤、${removalCounts!.edges} 条连线。撤销只补回配置选集，被清理的场景步骤和连线需要重新添加。`}
