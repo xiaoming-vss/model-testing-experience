@@ -1,22 +1,27 @@
 """API ownership normalization, Worker child execution, and historical rollback."""
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import event, select
 from support.ai_execution import AsyncSessionAdapter  # noqa: F401
 from support.ai_execution import db as db
+from support.api_run_scope import run_database as run_database
 from support.api_run_scope import (
     seed as seed,
 )
 from support.api_run_scope import (
     services as services,
 )
+from support.mysql_initialization import mysql as mysql
 from support.worker_queue_storage import row
 
-from testing_agent.core.errors import ErrForbidden, ErrNotFound
+from testing_agent.core.errors import AppError, ErrForbidden, ErrNotFound
+from testing_agent.models.api_assert_rule import ApiAssertRule
 from testing_agent.models.api_case import ApiCase
 from testing_agent.models.api_case_run import ApiCaseRun
 from testing_agent.models.api_collection import ApiCollection
 from testing_agent.models.api_collection_run import ApiCollectionRun, ApiCollectionRunItem
+from testing_agent.models.api_environment import ApiEnvironment
+from testing_agent.models.api_extract_rule import ApiExtractRule
 from testing_agent.models.project_member import ProjectMember
 from testing_agent.models.requirement import Requirement
 from testing_agent.models.sprint_daily_metrics import SprintDailyMetrics
@@ -25,6 +30,7 @@ from testing_agent.repositories.sprint_daily_metrics import SprintDailyMetricsRe
 from testing_agent.repositories.worker_task import WorkerTaskRepository
 from testing_agent.schemas.api_run import RunApiCaseRequest, RunApiCollectionRequest
 from testing_agent.schemas.workers import WorkerClaimRequest, WorkerTaskEventRequest
+from testing_agent.services.execution_secrets import private_payload, protect_run
 from testing_agent.services.worker_task import WorkerTaskService
 
 
@@ -127,3 +133,105 @@ async def test_orphan_run_has_no_authorizing_scope(db):
     db.rollback()
     with pytest.raises(type(ErrNotFound)):
         await collections.get("u1", "orphan")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("run_database", ["sqlite", "mysql"], indirect=True)
+async def test_api_collection_worker_uses_frozen_execution_fields_and_rules(run_database):
+    db = run_database
+    seed(db)
+    _, collections = services(db)
+    workers = WorkerTaskService(WorkerTaskRepository(AsyncSessionAdapter(db)))
+    case = db.scalar(select(ApiCase))
+    case.name = "original"
+    case.enabled = True
+    db.add_all(
+        [
+            ApiCase(
+                case_id="another",
+                collection_id="collection",
+                name="another",
+                order_no=9,
+                method="GET",
+                url_template="/another",
+            ),
+            ApiExtractRule(
+                case_id=case.case_id,
+                extract_rule_id="extract",
+                name="extract",
+                source="header",
+                var_key="token",
+                source_expr="Authorization",
+            ),
+            ApiAssertRule(
+                case_id=case.case_id,
+                assert_rule_id="assert",
+                name="assert",
+                assert_source="status_code",
+                comparator="eq",
+                expected_value="200",
+            ),
+        ]
+    )
+    db.commit()
+
+    queries = []
+
+    def record(_conn, _cursor, statement, *_args):
+        queries.append(statement.lower())
+
+    event.listen(db.get_bind(), "before_cursor_execute", record)
+    try:
+        await collections.run("u1", "collection", RunApiCollectionRequest(environmentId="env"))
+        assert sum("from api_extract_rules" in sql for sql in queries) == 1
+        assert sum("from api_assert_rules" in sql for sql in queries) == 1
+        claimed = await workers.claim("api", WorkerClaimRequest(workerId="worker"))
+        run = db.scalar(select(ApiCollectionRun))
+        encrypted = run.private_payload
+        case.name, case.enabled, case.url_template = "changed", False, "/changed"
+        db.scalar(select(ApiEnvironment)).base_url = "https://reconfigured.test"
+        db.scalar(select(ApiExtractRule)).source_expr = "X-Changed"
+        db.scalar(select(ApiAssertRule)).expected_value = "404"
+        db.commit()
+
+        queries.clear()
+        snapshot = await workers.snapshot("api", claimed["taskId"])
+        assert not any(
+            f"from {table}" in sql
+            for sql in queries
+            for table in ("api_cases", "api_extract_rules", "api_assert_rules")
+        )
+
+    finally:
+        event.remove(db.get_bind(), "before_cursor_execute", record)
+
+    item = snapshot["collectionRun"]["items"][0]
+    assert item["caseName"] == "original"
+    assert item["enabled"] is True
+    assert item["caseRun"]["requestTemplate"]["urlTemplate"] == "/ping"
+    assert item["caseRun"]["request"]["url"] == "https://example.test/ping"
+    assert item["caseRun"]["extractRules"][0]["sourceExpr"] == "Authorization"
+    assert item["caseRun"]["assertRules"][0]["expectedValue"] == "200"
+    assert run.private_payload == encrypted
+
+    # Transitional snapshots keep the original HTTP request. Only fields that
+    # were never frozen fall back to current metadata and rules.
+    requests = private_payload(run)["collection_requests"]
+    for request in requests.values():
+        for key in ("case_name", "enabled", "rules"):
+            request.pop(key)
+    protect_run(run, [], executor_inputs={"collection_requests": requests})
+    db.commit()
+    encrypted = run.private_payload
+    legacy = (await workers.snapshot("api", claimed["taskId"]))["collectionRun"]["items"][0]
+    assert (legacy["caseName"], legacy["enabled"]) == ("changed", False)
+    assert legacy["caseRun"]["request"] == item["caseRun"]["request"]
+    assert legacy["caseRun"]["extractRules"][0]["sourceExpr"] == "X-Changed"
+    assert legacy["caseRun"]["assertRules"][0]["expectedValue"] == "404"
+    assert run.private_payload == encrypted
+
+    run.private_payload = None
+    db.commit()
+    with pytest.raises(AppError, match="缺少请求快照"):
+        await workers.snapshot("api", claimed["taskId"])
+    assert run.private_payload is None

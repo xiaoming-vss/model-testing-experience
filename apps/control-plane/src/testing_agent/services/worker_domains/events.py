@@ -4,8 +4,9 @@ import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from testing_agent.core.enums import RunStatus
+from testing_agent.core.enums import RUN_ACTIVE_STATUSES, RUN_CLOSED_STATUSES, RunStatus
 from testing_agent.core.errors import ErrBadRequest
+from testing_agent.domain.suite_run_items import ITEM_COUNT_FIELDS
 from testing_agent.domain.worker_context import (
     AiWorkerContext,
     ApiWorkerContext,
@@ -13,6 +14,8 @@ from testing_agent.domain.worker_context import (
     UiWorkerContext,
     WorkerExecutionContext,
 )
+from testing_agent.models.api_collection_run import ApiCollectionRun, ApiCollectionRunItem
+from testing_agent.models.ui_test_suite_run import UiTestSuiteRun, UiTestSuiteRunItem
 from testing_agent.models.worker_task import WorkerTask
 from testing_agent.schemas.workers import (
     WorkerClaimRequest,
@@ -108,3 +111,27 @@ def ensure_final_status(status: str | None, allowed: set[str]) -> str:
     if value not in allowed:
         raise ErrBadRequest()
     return value
+
+
+ITEM_STARTABLE_STATUSES = RUN_ACTIVE_STATUSES - {RunStatus.RUNNING.value}
+ITEM_RESULT_STATUSES = set(ITEM_COUNT_FIELDS) - {"passed"}
+
+
+def start_suite_item(
+    task: WorkerTask, item: ApiCollectionRunItem | UiTestSuiteRunItem, body: WorkerTaskEventRequest
+) -> None:
+    if task.status not in RUN_CLOSED_STATUSES and item.status in ITEM_STARTABLE_STATUSES:
+        item.status = RunStatus.RUNNING.value
+        item.started_at = parse_event_time(body.started_at) or datetime.now(UTC)
+
+
+def can_complete_suite_item(
+    task: WorkerTask, item: ApiCollectionRunItem | UiTestSuiteRunItem
+) -> bool:
+    return task.status not in RUN_CLOSED_STATUSES and item.status in RUN_ACTIVE_STATUSES
+
+
+def add_item_result_count(run: ApiCollectionRun | UiTestSuiteRun, status: str) -> None:
+    # Only an active item can finish, so its prior status had no result count.
+    if field := ITEM_COUNT_FIELDS.get(status):
+        setattr(run, field, getattr(run, field) + 1)

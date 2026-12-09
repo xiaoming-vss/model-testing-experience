@@ -118,21 +118,20 @@ class TestOrderService:
 
     async def _copy_retest_entries(self, source: TestOrder, order: TestOrder) -> None:
         """把来源单里结果非「通过」的条目复制进新单；新单从「未执行」开始，不保留来源关联。"""
-        entries = await self.entry_repository.list_by_order(source.order_id)
-        retest = [entry for entry in entries if entry.status != TestOrderEntryStatus.PASSED.value]
+        retest = await self.entry_repository.list_retest_entries(source.order_id)
         if not retest:
             return
         copies = [
             TestOrderEntry(
                 entry_id=new_id(),
                 order_id=order.order_id,
-                case_type=entry.case_type,
-                case_id=entry.case_id,
+                case_type=case_type,
+                case_id=case_id,
                 order_no=index + 1,
-                snapshot_json=entry.snapshot_json,
+                snapshot_json=snapshot,
                 status=TestOrderEntryStatus.PENDING.value,
             )
-            for index, entry in enumerate(retest)
+            for index, (case_type, case_id, snapshot) in enumerate(retest)
         ]
         self.entry_repository.add_all(copies)
 

@@ -8,7 +8,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from testing_agent.domain.worker_context import WorkerExecutionContext
 from testing_agent.models.ai_generation_attempt import AiGenerationAttempt
-from testing_agent.models.api_case import ApiCase
 from testing_agent.models.api_case_run import ApiCaseRun
 from testing_agent.models.api_collection_run import ApiCollectionRun, ApiCollectionRunItem
 from testing_agent.models.api_environment import ApiEnvironment
@@ -51,20 +50,6 @@ def expiry_candidate_ids(domain: str, now: datetime) -> Select[Any]:
 
 
 class WorkerTaskRepository(BaseRepository):
-    async def lock_api_collection_cases(self, task_id: str) -> dict[str, ApiCase]:
-        item_cases = (
-            select(ApiCollectionRunItem.case_id)
-            .join(WorkerTask, WorkerTask.run_id == ApiCollectionRunItem.collection_run_id)
-            .where(
-                WorkerTask.domain == "api",
-                WorkerTask.task_id == task_id,
-                WorkerTask.task_type == "api_collection_run",
-            )
-        )
-        case_ids = list(await self.session.scalars(item_cases))
-        cases = await lock_api_cases_for_read(self.session, case_ids)
-        return {case.case_id: case for case in cases}
-
     async def api_collection_result_parents(
         self, task_id: str, item_id: str
     ) -> tuple[str | None, str | None]:

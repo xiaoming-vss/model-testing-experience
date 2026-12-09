@@ -7,6 +7,7 @@ from testing_agent.core.enums import PERF_RUN_TERMINAL_STATUSES, PerfRunStatus
 from testing_agent.core.errors import ErrBadRequest, ErrForbidden, ErrNotFound
 from testing_agent.core.sid import new_id
 from testing_agent.core.utc import as_utc
+from testing_agent.domain.perf_run_context import PerfRunContext
 from testing_agent.models.perf_case import PerfCase
 from testing_agent.models.perf_run import PerfRun
 from testing_agent.models.perf_suite import PerfSuite
@@ -15,8 +16,7 @@ from testing_agent.models.worker_task import WorkerTask
 from testing_agent.repositories.perf_case import PerfCaseRepository
 from testing_agent.repositories.perf_run import PerfRunRepository
 from testing_agent.repositories.perf_suite import PerfSuiteRepository
-from testing_agent.repositories.perf_suite_run import PerfSuiteRunRepository
-from testing_agent.schemas.perf_run import PerfRunCreate
+from testing_agent.repositories.perf_suite_run import ACTIVE_ITEM_STATUSES, PerfSuiteRunRepository
 from testing_agent.schemas.perf_suite_run import (
     PerfSuiteItemStatus,
     PerfSuiteRunCreate,
@@ -27,7 +27,6 @@ from testing_agent.schemas.perf_suite_run import (
 from testing_agent.services.perf_run_halt import STOP_MESSAGE, halt_perf_run
 from testing_agent.services.project_access import ProjectAction, require_project_id
 
-ACTIVE_ITEM_STATUSES = {"queued", "running"}
 SUITE_TERMINAL_STATUSES = {
     PerfRunStatus.COMPLETED.value,
     PerfRunStatus.FAILED.value,
@@ -47,15 +46,14 @@ def _child_item_status(status: str) -> str:
 
 
 class PerfRunPreparer(Protocol):
-    """Freeze one child run without importing the single-run service (avoids cycles)."""
+    """Freeze the shared suite inputs, then build the individual run specs."""
+
+    async def prepare_context(
+        self, user_id: str, project_id: str, body: PerfSuiteRunCreate
+    ) -> PerfRunContext: ...
 
     async def prepare(
-        self,
-        user_id: str,
-        case: PerfCase,
-        body: PerfRunCreate | PerfSuiteRunCreate,
-        run_id: str,
-        suite_run_id: str = "",
+        self, case: PerfCase, context: PerfRunContext, run_id: str, suite_run_id: str = ""
     ) -> PerfRun: ...
 
 
@@ -244,10 +242,10 @@ class PerfSuiteRunService:
             raise ErrBadRequest()
 
         suite_run_id = new_id()
+        context = await self.perf_runs.prepare_context(user_id, suite.project_id, body)
         prepared: list[tuple[PerfCase, PerfRun]] = []
         for case in cases:
-            child = await self.perf_runs.prepare(user_id, case, body, new_id(), suite_run_id)
-            child.trigger_type = "suite"
+            child = await self.perf_runs.prepare(case, context, new_id(), suite_run_id)
             prepared.append((case, child))
 
         first_run = prepared[0][1]
@@ -347,13 +345,20 @@ class PerfSuiteRunService:
     async def on_child_completed(self, child_run_id: str) -> None:
         item = await self.repository.get_item_by_child_run(child_run_id)
         if item is not None:
-            await self._reconcile_run(item.suite_run_id, child_run_id=child_run_id)
+            suite_run_id = item.suite_run_id
+            await self.repository.commit()
+            await self._reconcile_run(suite_run_id, child_run_id=child_run_id)
 
     async def _reconcile_run(self, suite_run_id: str, *, child_run_id: str | None = None) -> bool:
-        run = await self.repository.get_run(suite_run_id, for_update=True)
+        # The sweep may retry on its next tick. Completion hooks must wait for the parent lock.
+        run = await self.repository.get_run(
+            suite_run_id, for_update=True, skip_locked=child_run_id is None
+        )
         repaired = False
         if run is not None and run.status not in SUITE_TERMINAL_STATUSES:
-            items = await self.repository.list_items(suite_run_id, for_update=True)
+            # All item writers take the parent lock first. A fresh read after
+            # acquiring it avoids locking the entire item's index range.
+            items = await self.repository.list_items(suite_run_id)
             for item in items:
                 if item.status not in ACTIVE_ITEM_STATUSES:
                     continue
@@ -393,7 +398,10 @@ class PerfSuiteRunService:
     async def reconcile_active(self) -> int:
         """Advance active suite runs whose completion hook was lost or interrupted."""
         repaired = 0
-        for suite_run_id in await self.repository.list_active_ids():
+        candidates = await self.repository.list_reconciliation_candidates()
+        # End discovery before taking any parent locks. Each repair commits separately.
+        await self.repository.commit()
+        for suite_run_id in candidates:
             if await self._reconcile_run(suite_run_id):
                 repaired += 1
         return repaired

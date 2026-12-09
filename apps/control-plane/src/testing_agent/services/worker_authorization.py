@@ -16,6 +16,7 @@ from testing_agent.models.ui_test_case_run import UiTestCaseRun
 from testing_agent.models.ui_test_suite_run import UiTestSuiteRun
 from testing_agent.models.user import User
 from testing_agent.models.worker_task import WorkerTask
+from testing_agent.repositories.suite_run_items import reconcile_item_counts
 from testing_agent.services.environment_access import authorized_environment_vars
 from testing_agent.services.project_access import require_project_id
 
@@ -83,6 +84,8 @@ async def fail_authorization(session, task, authority=None):
     task.lease_expires_at = now
     if authority:
         run = authority.run
+        if isinstance(run, (ApiCollectionRun, UiTestSuiteRun)):
+            await reconcile_item_counts(session, run)
         run.status = RunStatus.FAILED.value
         run.error_message = task.error_message
         run.finished_at = now

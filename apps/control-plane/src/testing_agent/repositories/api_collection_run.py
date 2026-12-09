@@ -128,6 +128,16 @@ class ApiCollectionRunRepository(BaseRepository):
     async def get_case_run(self, run_id: str) -> ApiCaseRun | None:
         return await self.session.scalar(select(ApiCaseRun).where(ApiCaseRun.run_id == run_id))
 
+    async def legacy_snapshot_cases(self, case_ids: list[str]) -> dict[str, ApiCase]:
+        if not case_ids:
+            return {}
+        rows = await self.session.scalars(
+            select(ApiCase)
+            .options(load_only(ApiCase.case_id, ApiCase.name, ApiCase.enabled, raiseload=True))
+            .where(ApiCase.case_id.in_(case_ids))
+        )
+        return {row.case_id: row for row in rows}
+
     async def report_cases(self, case_ids: list[str]) -> dict[str, ApiCase]:
         result = {}
         for offset in range(0, len(case_ids), 500):

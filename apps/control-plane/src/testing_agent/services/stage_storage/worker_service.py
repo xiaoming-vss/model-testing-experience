@@ -182,8 +182,6 @@ class DirectStageWorkerService:
             # Nothing has run yet: acknowledging would let the worker start a finished task.
             raise ErrWorkerLeaseLost()
         ensure_worker_match(task, body.worker_id)
-        if body.run_id and body.run_id != task.run_id:
-            raise ErrBadRequest()
         authority = await self.authorize(task)
         await self._check_confirmed_source(task, authority)
         await self.transitions.started(authority.stage_id, authority.attempt_id, task.task_id)
@@ -201,8 +199,6 @@ class DirectStageWorkerService:
             # A late heartbeat must not rewrite finished_at or extend the lease.
             return {"taskId": task.task_id, "workerId": body.worker_id}
         ensure_worker_match(task, body.worker_id)
-        if body.run_id and body.run_id != task.run_id:
-            raise ErrBadRequest()
         authority = await self.authorize(task)
         await self.transitions.current(authority.stage_id, authority.attempt_id, task.task_id)
         await apply_event_to_task(task, body, task.status)
@@ -251,8 +247,6 @@ class DirectStageWorkerService:
 
         if is_late_event(task, body):
             # A retried completion after the run closed is acknowledged, not applied.
-            if body.run_id and body.run_id != task.run_id:
-                raise ErrBadRequest()
             return {"taskId": task.task_id, "workerId": body.worker_id, "status": task.status}
         ensure_worker_match(task, body.worker_id)
         authority = await self.authorize(task)

@@ -17,18 +17,22 @@ class ApiAssertRuleRepository(ResourceRepository):
             )
         )
 
-    async def list_by_case(self, case_id: str) -> list[ApiAssertRule]:
-        return list(
-            (
-                await self.session.scalars(
-                    select(ApiAssertRule)
-                    .where(
-                        ApiAssertRule.case_id == case_id,
-                    )
-                    .order_by(ApiAssertRule.order_no)
-                )
-            ).all()
+    async def list_by_cases(
+        self, case_ids: list[str], *, for_share: bool = False
+    ) -> list[ApiAssertRule]:
+        if not case_ids:
+            return []
+        query = (
+            select(ApiAssertRule)
+            .where(ApiAssertRule.case_id.in_(case_ids))
+            .order_by(ApiAssertRule.order_no, ApiAssertRule.id)
         )
+        if for_share:
+            query = query.with_for_update(read=True).execution_options(populate_existing=True)
+        return list((await self.session.scalars(query)).all())
+
+    async def list_by_case(self, case_id: str) -> list[ApiAssertRule]:
+        return await self.list_by_cases([case_id])
 
     def add(self, rule: ApiAssertRule) -> None:
         self.session.add(rule)

@@ -60,7 +60,7 @@ from testing_agent.services.worker_domains.events import (
     update_task_claimed,
 )
 from testing_agent.services.worker_domains.guard import (
-    ensure_task_id,
+    ensure_event_identity,
     ensure_worker_match,
     is_late_event,
 )
@@ -255,8 +255,6 @@ class WorkerTaskService:
         return payload
 
     async def snapshot(self, domain: str, task_id: str) -> dict:
-        # Legacy collection inputs must use the same case-before-task lock order as deletion.
-        cases = await self.repository.lock_api_collection_cases(task_id) if domain == "api" else {}
         task = await find_task(self.repository.session, domain, task_id)
         if domain == "ai":
             direct = DirectStageWorkerService(self.repository.session)
@@ -266,10 +264,7 @@ class WorkerTaskService:
                 return payload
             raise ErrNotFound()
         await authorize_execution(self.repository.session, task)
-        if cases:
-            payload = await build_snapshot(self.repository.session, domain, task, api_cases=cases)
-        else:
-            payload = await build_snapshot(self.repository.session, domain, task)
+        payload = await build_snapshot(self.repository.session, domain, task)
         await self.repository.commit()
         return payload
 
@@ -285,8 +280,6 @@ class WorkerTaskService:
             raise ErrWorkerLeaseLost()
         await authorize_execution(self.repository.session, task)
         ensure_worker_match(task, body.worker_id)
-        if body.run_id and body.run_id != task.run_id:
-            raise ErrBadRequest()
         if domain in {"api", "ui"} and task.status == "stopping":
             return {"taskId": task_id, "workerId": body.worker_id}
         started_at = parse_event_time(body.started_at)
@@ -329,8 +322,6 @@ class WorkerTaskService:
         if is_late_event(task, body, from_owner_only=False):
             # A late heartbeat must not rewrite finished_at or extend the lease.
             return {"taskId": task_id, "workerId": body.worker_id}
-        if body.run_id and body.run_id != task.run_id:
-            raise ErrBadRequest()
         await authorize_execution(self.repository.session, task)
         ensure_worker_match(task, body.worker_id)
         heartbeat_at = parse_event_time(body.heartbeat_at)
@@ -408,7 +399,7 @@ class WorkerTaskService:
         task = await find_task(self.repository.session, "api", task_id)
         await authorize_execution(self.repository.session, task)
         ensure_worker_match(task, body.worker_id)
-        ensure_task_id(task, body)
+        ensure_event_identity(task, body)
         await api_domain.start_item(self.repository, task, item_id, body)
         await self.repository.commit()
         await notify_run_changed("api", task.run_id)
@@ -429,7 +420,7 @@ class WorkerTaskService:
         task = await find_task(self.repository.session, "api", task_id)
         await authorize_execution(self.repository.session, task)
         ensure_worker_match(task, body.worker_id)
-        ensure_task_id(task, body)
+        ensure_event_identity(task, body)
         status = await api_domain.complete_item(
             self.repository, task, item_id, body, id_factory=new_id
         )
@@ -448,7 +439,7 @@ class WorkerTaskService:
             return {"taskId": task_id}
         authority = await authorize_execution(self.repository.session, task)
         ensure_worker_match(task, body.worker_id)
-        ensure_task_id(task, body)
+        ensure_event_identity(task, body)
         if body.step_results is None or len(body.step_results) > 10000:
             raise ErrBadRequest()
         await self.validate_ui_artifacts(task_id, body)
@@ -479,7 +470,7 @@ class WorkerTaskService:
         task = await find_task(self.repository.session, "ui", task_id)
         await authorize_execution(self.repository.session, task)
         ensure_worker_match(task, body.worker_id)
-        ensure_task_id(task, body)
+        ensure_event_identity(task, body)
         await ui_domain.start_item(self.repository, task, item_id, body)
         await self.repository.commit()
         await notify_run_changed("ui", task.run_id)
@@ -492,7 +483,7 @@ class WorkerTaskService:
         await authorize_execution(self.repository.session, task)
         ensure_worker_match(task, body.worker_id)
         await self.validate_ui_artifacts(task_id, body)
-        ensure_task_id(task, body)
+        ensure_event_identity(task, body)
         status = await ui_domain.complete_item(self.repository, task, item_id, body)
         await self.repository.commit()
         await notify_run_changed("ui", task.run_id)

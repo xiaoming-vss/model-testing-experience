@@ -4,6 +4,8 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import select
 from support.ai_execution import AsyncSessionAdapter  # noqa: F401
+from support.api_run_scope import run_database as run_database
+from support.mysql_initialization import mysql as mysql
 from support.worker_queue_storage import add_business_tables, row
 from support.worker_queue_storage import db as db
 
@@ -747,3 +749,81 @@ async def test_revocation_lock_scope_is_limited_to_the_actor(db):
 
     assert scoped == [revoked_task.task_id]
     assert kept_task.task_id not in scoped
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("domain", ["api", "ui"])
+@pytest.mark.parametrize("run_database", ["sqlite", "mysql"], indirect=True)
+async def test_suite_item_replays_are_idempotent_and_final_counts_reconcile(run_database, domain):
+    db = run_database
+    from support.api_run_scope import seed, services
+
+    from testing_agent.core.errors import AppError
+    from testing_agent.models.api_collection_run import ApiCollectionRun, ApiCollectionRunItem
+    from testing_agent.models.ui_test_suite_run import UiTestSuiteRun, UiTestSuiteRunItem
+    from testing_agent.repositories.ui_test_case_run import UiTestCaseRunRepository
+    from testing_agent.schemas.api_run import RunApiCollectionRequest
+    from testing_agent.schemas.ui_run import RunUiSuiteRequest
+    from testing_agent.schemas.workers import WorkerTaskEventRequest
+    from testing_agent.services.ui_test_case_run import UiTestCaseRunService
+    from testing_agent.services.worker_task import WorkerTaskService
+
+    seed(db)
+    workers = WorkerTaskService(WorkerTaskRepository(AsyncSessionAdapter(db)))
+    if domain == "api":
+        _, service = services(db)
+        result = await service.run("u1", "collection", RunApiCollectionRequest(environmentId="env"))
+        run_id = result["collectionRunId"]
+        model, item_model, field = ApiCollectionRun, ApiCollectionRunItem, "collection_run_id"
+        start, complete = workers.start_api_collection_item, workers.complete_api_collection_item
+    else:
+        service = UiTestCaseRunService(UiTestCaseRunRepository(AsyncSessionAdapter(db)))
+        result = await service.run_suite("u1", "suite", RunUiSuiteRequest(environmentId="ui-env"))
+        run_id = result["suiteRunId"]
+        model, item_model, field = UiTestSuiteRun, UiTestSuiteRunItem, "suite_run_id"
+        start, complete = workers.start_ui_suite_item, workers.complete_ui_suite_item
+    run = db.scalar(select(model).where(getattr(model, field) == run_id))
+    item = db.scalar(select(item_model).where(getattr(item_model, field) == run_id))
+    task = db.scalar(select(WorkerTask).where(WorkerTask.run_id == run_id))
+    task.worker_id, task.status = "worker", "running"
+    db.commit()
+
+    ids = (task.task_id, item.item_id)
+    body = WorkerTaskEventRequest(workerId="worker", startedAt="2026-12-01T00:00:01Z")
+    await start(*ids, body)
+    db.refresh(item)
+    started = item.started_at
+    replay = body.model_copy(update={"started_at": "2026-12-01T00:00:02Z"})
+    await start(*ids, replay)
+    assert item.started_at == started
+
+    with pytest.raises(AppError) as error:
+        await complete(*ids, body.model_copy(update={"status": "running"}))
+    assert error.value.http_code == 400
+    db.rollback()
+
+    await complete(*ids, WorkerTaskEventRequest(workerId="worker", status="passed"))
+    db.refresh(item)
+    finished = item.finished_at
+    assert run.success_count == 1
+    await start(*ids, replay)
+    assert (await complete(*ids, body.model_copy(update={"status": "failed"})))[
+        "status"
+    ] == "success"
+    assert (item.status, item.started_at, item.finished_at) == ("success", started, finished)
+    assert run.success_count == 1
+
+    db.add(
+        row(
+            item_model,
+            item_id="legacy-passed",
+            case_id=item.case_id,
+            status="passed",
+            **{field: run_id},
+        )
+    )
+    db.commit()
+    await workers.complete(
+        domain, task.task_id, WorkerTaskEventRequest(workerId="worker", status="success")
+    )
+    assert run.success_count == 2

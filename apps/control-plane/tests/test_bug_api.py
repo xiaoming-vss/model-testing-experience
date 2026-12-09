@@ -1,5 +1,9 @@
 """Bug 管理：创建编号、禅道状态、确认和解决方案、转派、编辑历史、筛选分页与执行来源。"""
 
+import asyncio
+
+import pytest
+from sqlalchemy import text
 from support.bug_api import (
     activities_of as activities_of,
 )
@@ -13,8 +17,11 @@ from support.bug_api import (
     transition as transition,
 )
 from support.function_case_library import make_case, make_requirement, make_sprint, make_suite
+from support.mysql_initialization import mysql as mysql
+from support.mysql_initialization import wait_for_lock_wait
 from support.project_api import account, project
 from support.project_api import api as api
+from support.project_api import concurrency_api as concurrency_api
 
 from testing_agent.domain.rich_text import extract_file_ids, sanitize_rich_text
 
@@ -601,3 +608,69 @@ def test_remove_attachment_is_scoped_and_recorded(api):
         item["detail"].get("removedFiles") == [{"fileId": "own-file", "filename": "own-file.txt"}]
         for item in records
     )
+
+
+@pytest.mark.parametrize("concurrency_api", ["mysql"], indirect=True)
+@pytest.mark.parametrize("action", ["edit", "transfer"])
+def test_bug_activity_uses_values_committed_by_the_previous_writer(concurrency_api, action):
+    from testing_agent.repositories.bug import BugRepository
+    from testing_agent.schemas.bug import BugTransferRequest
+    from testing_agent.services.bug import BugService
+
+    api = concurrency_api
+    owner_user, headers = account(api, f"owner-{action}")
+    member_user, _ = account(api, f"member-{action}")
+    project_id = project(api, headers)
+    assert (
+        api.post(
+            f"/v1/projects/{project_id}/members",
+            headers=headers,
+            json={"name": f"member-{action}", "role": "member"},
+        ).status_code
+        == 200
+    )
+    owner_id, member_id = owner_user["userId"], member_user["userId"]
+    sprint_id = make_sprint(api, headers, project_id)
+    bug = create_bug(api, headers, project_id, sprint_id, "original", assigneeUserId=owner_id)
+    bug_id = bug["bugId"]
+
+    async def write(repository, value):
+        service = BugService(repository)
+        if action == "edit":
+            await service.update(owner_id, bug_id, {"title": value})
+        else:
+            await service.transfer(owner_id, bug_id, BugTransferRequest(assigneeUserId=value))
+
+    async def race(first_value, second_value):
+        sessions = api.app.state.test_sessions
+        async with sessions() as first, sessions() as second, sessions() as observer:
+            first_repo = BugRepository(first)
+            connection_id = await first.scalar(text("SELECT CONNECTION_ID()"))
+            await first_repo.get_bug(bug_id, for_update=True)
+            async with asyncio.timeout(10), asyncio.TaskGroup() as group:
+                group.create_task(write(BugRepository(second), second_value))
+                await wait_for_lock_wait(observer, blocked_by=connection_id)
+                await write(first_repo, first_value)
+
+    if action == "edit":
+        asyncio.run(race("first", "second"))
+        changes = [
+            activity["detail"]["changes"][0]
+            for activity in activities_of(api, headers, bug_id)["items"]
+            if activity["kind"] == action
+        ]
+        assert [(change["from"], change["to"]) for change in changes] == [
+            ("original", "first"),
+            ("first", "second"),
+        ]
+    else:
+        asyncio.run(race(member_id, owner_id))
+        transfers = [
+            activity["detail"]
+            for activity in activities_of(api, headers, bug_id)["items"]
+            if activity["kind"] == action
+        ]
+        assert [(item["fromUserId"], item["toUserId"]) for item in transfers] == [
+            (owner_id, member_id),
+            (member_id, owner_id),
+        ]

@@ -21,6 +21,7 @@ from testing_agent.core.errors import (
     ErrPerfRunNotFound,
 )
 from testing_agent.core.sid import new_id
+from testing_agent.domain.perf_run_context import PerfRunContext
 from testing_agent.domain.project_policy import ProjectAction
 from testing_agent.models.monitoring_connection import MonitoringConnection
 from testing_agent.models.perf_case import PerfCase
@@ -174,29 +175,25 @@ class PerfRunService:
             rows.append(item)
         return rows
 
-    async def _build_spec(
-        self,
-        user_id: str,
-        case: PerfCase,
-        body: PerfRunCreate | PerfSuiteRunCreate,
-        run_id: str,
-        suite_run_id: str = "",
-    ) -> tuple[dict[str, Any], dict[str, Any], str, list[str], list[dict[str, Any]]]:
-        parsed = parse_case_yaml(case.yaml)
+    async def prepare_context(
+        self, user_id: str, project_id: str, body: PerfRunCreate | PerfSuiteRunCreate
+    ) -> PerfRunContext:
         sprint = None
         if body.sprint_id:
             sprint = await SprintRepository(self.repository.session).get_active_by_id(
                 body.sprint_id
             )
-            if sprint is None or sprint.project_id != case.project_id:
+            if sprint is None or sprint.project_id != project_id:
                 raise ErrBadRequest()
         environment = await self.environments.get_environment(body.environment_id)
-        if environment is None or environment.project_id != case.project_id:
-            raise ErrPerfRunEnvironmentMismatch()
-        if environment.kind != "perf":
+        if (
+            environment is None
+            or environment.project_id != project_id
+            or environment.kind != "perf"
+        ):
             raise ErrPerfRunEnvironmentMismatch()
         connection = await self.monitoring.get_connection(body.monitoring_connection_id)
-        if connection is None or connection.project_id != case.project_id:
+        if connection is None or connection.project_id != project_id:
             raise ErrPerfRunEnvironmentMismatch()
         self.monitoring_service.require_enabled(connection)
         env_rows = await authorized_environment_vars(
@@ -205,42 +202,27 @@ class PerfRunService:
         variables = {row.var_key: row.value for row in env_rows}
         self._validate_variables(variables)
         base_url = self._validate_base_url(render_template_string(environment.base_url, variables))
-        data_files = await self._data_files(case)
         remote_auth = self.monitoring_service.remote_write_auth(connection)
-        case_spec = parsed["case"]
-        spec = {
-            "specVersion": "1.0",
-            "runId": run_id,
-            "projectId": case.project_id,
-            "caseId": case.case_id,
-            "sprintId": sprint.sprint_id if sprint else "",
-            "suiteId": case.suite_id or "",
-            "suiteRunId": suite_run_id,
-            "case": case_spec,
-            "environment": {"baseUrl": base_url, "variables": variables},
-            "remoteWrite": {
+        return PerfRunContext(
+            user_id=user_id,
+            project_id=project_id,
+            sprint_id=sprint.sprint_id if sprint else None,
+            sprint_name=sprint.name if sprint else "",
+            environment_id=environment.environment_id,
+            environment_name=environment.name,
+            monitoring_snapshot=self._monitoring_snapshot(connection),
+            environment={"baseUrl": base_url, "variables": variables},
+            remote_write={
                 "url": connection.remote_write_url,
                 "auth": remote_auth,
                 "pushInterval": PERF_PUSH_INTERVAL,
                 "trendStats": PERF_TREND_STATS,
             },
-            "limits": {
-                "maxDurationSeconds": PERF_MAX_DURATION_SECONDS,
-                "stopGraceSeconds": PERF_STOP_GRACE_SECONDS,
-            },
-        }
-        secrets = [row.value for row in env_rows if row.is_secret]
-        secrets.extend(self._auth_secrets(remote_auth))
-        public_spec = copy.deepcopy(spec)
-        for row in env_rows:
-            if row.is_secret:
-                public_spec["environment"]["variables"][row.var_key] = "********"
-        public_spec["remoteWrite"]["auth"] = self._public_auth(remote_auth)
-        public_spec = redact(public_spec, secrets)
-        private_payload = self.credential_cipher.encrypt(
-            json.dumps({"spec": spec, "secrets": secrets}, ensure_ascii=False)
+            secret_variables=frozenset(row.var_key for row in env_rows if row.is_secret),
+            secrets=tuple(
+                [row.value for row in env_rows if row.is_secret] + self._auth_secrets(remote_auth)
+            ),
         )
-        return public_spec, spec, private_payload, secrets, data_files
 
     def _summary(self, run: PerfRun) -> dict[str, Any]:
         response = PerfRunSummaryResponse(
@@ -308,41 +290,52 @@ class PerfRunService:
         return response.model_dump(by_alias=True, mode="json")
 
     async def prepare(
-        self,
-        user_id: str,
-        case: PerfCase,
-        body: PerfRunCreate | PerfSuiteRunCreate,
-        run_id: str,
-        suite_run_id: str = "",
+        self, case: PerfCase, context: PerfRunContext, run_id: str, suite_run_id: str = ""
     ) -> PerfRun:
         """Freeze one case run without queueing its Worker task."""
-        public_spec, _spec, private_payload, _secrets, data_files = await self._build_spec(
-            user_id, case, body, run_id, suite_run_id
-        )
-        sprint = (
-            await SprintRepository(self.repository.session).get_active_by_id(body.sprint_id)
-            if body.sprint_id
-            else None
-        )
-        environment = await self.environments.get_environment(body.environment_id)
-        connection = await self.monitoring.get_connection(body.monitoring_connection_id)
-        if environment is None or connection is None:
+        if case.project_id != context.project_id:
             raise ErrPerfRunEnvironmentMismatch()
+        case_spec = parse_case_yaml(case.yaml)["case"]
+        data_files = await self._data_files(case)
+        spec = {
+            "specVersion": "1.0",
+            "runId": run_id,
+            "projectId": context.project_id,
+            "caseId": case.case_id,
+            "sprintId": context.sprint_id or "",
+            "suiteId": case.suite_id or "",
+            "suiteRunId": suite_run_id,
+            "case": case_spec,
+            "environment": context.environment,
+            "remoteWrite": context.remote_write,
+            "limits": {
+                "maxDurationSeconds": PERF_MAX_DURATION_SECONDS,
+                "stopGraceSeconds": PERF_STOP_GRACE_SECONDS,
+            },
+        }
+        public_spec = copy.deepcopy(spec)
+        for name in context.secret_variables:
+            public_spec["environment"]["variables"][name] = "********"
+        public_spec["remoteWrite"]["auth"] = self._public_auth(context.remote_write["auth"])
+        public_spec = redact(public_spec, context.secrets)
+        private_payload = self.credential_cipher.encrypt(
+            json.dumps({"spec": spec, "secrets": context.secrets}, ensure_ascii=False)
+        )
         return PerfRun(
             run_id=run_id,
             case_id=case.case_id,
-            project_id=case.project_id,
-            sprint_id=sprint.sprint_id if sprint else None,
-            sprint_name=sprint.name if sprint else "",
+            project_id=context.project_id,
+            sprint_id=context.sprint_id,
+            sprint_name=context.sprint_name,
             case_version=case.version,
             case_name=case.name,
-            environment_id=environment.environment_id,
-            environment_name=environment.name,
-            monitoring_connection_id=connection.connection_id,
-            monitoring_connection_name=connection.name,
-            monitoring_snapshot_json=self._monitoring_snapshot(connection),
-            trigger_user_id=user_id,
-            trigger_type="manual",
+            environment_id=context.environment_id,
+            environment_name=context.environment_name,
+            monitoring_connection_id=context.monitoring_snapshot["connectionId"],
+            monitoring_connection_name=context.monitoring_snapshot["name"],
+            monitoring_snapshot_json=context.monitoring_snapshot,
+            trigger_user_id=context.user_id,
+            trigger_type="suite" if suite_run_id else "manual",
             status=PerfRunStatus.QUEUED.value,
             case_yaml=case.yaml,
             spec_json=public_spec,
@@ -370,7 +363,8 @@ class PerfRunService:
         )
         if case.invalidated_at is not None:
             raise ErrPerfCaseInvalidated()
-        run = await self.prepare(user_id, case, body, new_id())
+        context = await self.prepare_context(user_id, case.project_id, body)
+        run = await self.prepare(case, context, new_id())
         self.repository.add(run)
         self.enqueue(run.run_id)
         await self.repository.commit()

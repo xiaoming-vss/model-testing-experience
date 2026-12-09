@@ -22,6 +22,7 @@ from testing_agent.models.requirement import Requirement
 from testing_agent.models.sprint import Sprint
 from testing_agent.models.worker_task import WorkerTask
 from testing_agent.repositories.api_collection_run import ApiCollectionRunRepository
+from testing_agent.repositories.api_execution_rules import api_execution_rules
 from testing_agent.schemas.api_run import ApiCollectionRunResponse, RunApiCollectionRequest
 from testing_agent.services.api_case_files import ensure_case_files_bound
 from testing_agent.services.api_interface_match import match_error
@@ -253,6 +254,13 @@ class ApiCollectionRunService:
         )
         self.repository.add_all([run, task])
         await self.repository.flush()
+        rules = (
+            await api_execution_rules(
+                self.repository.session, [case.case_id for case in cases], for_share=True
+            )
+            if plan is None
+            else {}
+        )
         requests = {}
         for order, case in enumerate(cases):
             item_id = new_id()
@@ -261,8 +269,9 @@ class ApiCollectionRunService:
                 frozen = {
                     "template": api_case_request_template(case, environment),
                     "request": render_api_case_request(case, environment, env_vars).snapshot,
+                    "rules": rules[case.case_id],
                 }
-            requests[item_id] = frozen
+            requests[item_id] = {**frozen, "case_name": case.name, "enabled": case.enabled}
             self.repository.add(
                 ApiCollectionRunItem(
                     item_id=item_id,

@@ -22,7 +22,6 @@ from support.stored_files import upload
 from testing_agent.core.errors import AppError
 from testing_agent.core.utc import naive_utcnow
 from testing_agent.models.api_case import ApiCase
-from testing_agent.models.api_collection_run import ApiCollectionRun, ApiCollectionRunItem
 from testing_agent.repositories.api_case import ApiCaseRepository
 from testing_agent.repositories.api_collection_run import ApiCollectionRunRepository
 from testing_agent.repositories.worker_task import WorkerTaskRepository
@@ -296,25 +295,18 @@ async def test_removed_file_survives_each_executable_task_and_is_then_collected(
     case_id = case["caseId"]
     previous = RunApiCollectionRequest(environment_id="env")
     canceled_id = (await runs.run("owner", "c", previous))["collectionRunId"]
-    legacy_id = (await runs.run("owner", "c", previous))["collectionRunId"]
-    legacy_run = await session.scalar(
-        select(ApiCollectionRun).where(ApiCollectionRun.collection_run_id == legacy_id)
-    )
-    legacy_item = await session.scalar(
-        select(ApiCollectionRunItem).where(ApiCollectionRunItem.collection_run_id == legacy_id)
-    )
-    legacy_run.private_payload = legacy_item.files_snapshot = None
+    collection_id = (await runs.run("owner", "c", previous))["collectionRunId"]
     single_id = (await cases.run("owner", case_id, RunApiCaseRequest(environment_id="env")))[
         "runId"
     ]
     single = await single_task(files, single_id)
-    legacy = await collection_task(files, legacy_id)
-    await start_task(files, legacy)
+    collection = await collection_task(files, collection_id)
+    await start_task(files, collection)
     await start_task(files, single)
-    snapshot = await worker.snapshot("api", legacy.task_id)
+    snapshot = await worker.snapshot("api", collection.task_id)
     saved = snapshot["collectionRun"]["items"][0]["caseRun"]["requestTemplate"]
     assert saved["files"][0]["fileId"] == file_id
-    ids = (legacy.task_id, single.task_id)
+    ids = (collection.task_id, single.task_id)
 
     await cases.update("owner", case_id, {"bodyType": "json", "bodyJson": {"changed": True}})
     with pytest.raises(AppError, match="已从用例移除"):

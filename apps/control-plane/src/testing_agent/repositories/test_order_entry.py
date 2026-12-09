@@ -4,6 +4,7 @@ from typing import Any
 
 from sqlalchemy import func, select
 
+from testing_agent.core.enums import TestOrderEntryStatus
 from testing_agent.models.function_test_case import FunctionTestCase
 from testing_agent.models.function_test_suite import FunctionTestSuite
 from testing_agent.models.requirement import Requirement
@@ -30,63 +31,16 @@ class TestOrderEntryRepository(ResourceRepository):
             select(TestOrderEntry).where(TestOrderEntry.entry_id == entry_id)
         )
 
-    async def list_by_order(self, order_id: str) -> list[TestOrderEntry]:
-        """条目按加入顺序返回，并带上被引用用例的当前身份（标题 / 模块 / 优先级）。"""
-        entries = list(
-            (
-                await self.session.scalars(
-                    select(TestOrderEntry)
-                    .where(TestOrderEntry.order_id == order_id)
-                    .order_by(TestOrderEntry.order_no, TestOrderEntry.id)
-                )
-            ).all()
-        )
-        case_ids = [
-            entry.case_id
-            for entry in entries
-            if entry.case_type == FUNCTION_CASE_TYPE and entry.case_id
-        ]
-        if case_ids:
-            cases = list(
-                (
-                    await self.session.scalars(
-                        select(FunctionTestCase).where(FunctionTestCase.case_id.in_(case_ids))
-                    )
-                ).all()
+    async def list_retest_entries(self, order_id: str) -> list[tuple[str, str, dict[str, Any]]]:
+        rows = await self.session.execute(
+            select(TestOrderEntry.case_type, TestOrderEntry.case_id, TestOrderEntry.snapshot_json)
+            .where(
+                TestOrderEntry.order_id == order_id,
+                TestOrderEntry.status != TestOrderEntryStatus.PASSED.value,
             )
-            by_id = {case.case_id: case for case in cases}
-            for entry in entries:
-                case = by_id.get(entry.case_id)
-                if case is None:
-                    continue
-                entry.case_title = case.title
-                entry.case_module = case.module
-                entry.case_priority = case.priority
-            # 所属需求经「用例 → 测试集 → 需求」解析，供执行区提交 Bug 时自动带入。
-            scopes = (
-                await self.session.execute(
-                    select(
-                        FunctionTestCase.case_id,
-                        Requirement.requirement_id,
-                        Requirement.name,
-                    )
-                    .join(
-                        FunctionTestSuite,
-                        FunctionTestSuite.suite_id == FunctionTestCase.suite_id,
-                    )
-                    .join(
-                        Requirement, Requirement.requirement_id == FunctionTestSuite.requirement_id
-                    )
-                    .where(FunctionTestCase.case_id.in_(case_ids))
-                )
-            ).all()
-            by_case = {row[0]: (row[1], row[2]) for row in scopes}
-            for entry in entries:
-                scope = by_case.get(entry.case_id)
-                if scope is not None:
-                    entry.requirement_id = scope[0]
-                    entry.requirement_name = scope[1]
-        return entries
+            .order_by(TestOrderEntry.order_no, TestOrderEntry.id)
+        )
+        return [(case_type, case_id, snapshot) for case_type, case_id, snapshot in rows]
 
     async def lock_by_ids(self, order_id: str, entry_ids: list[str]) -> list[TestOrderEntry]:
         return list(

@@ -261,6 +261,9 @@ class FakeCompletionSession:
     async def scalar(self, statement):
         return self.run
 
+    async def execute(self, statement):
+        return [("success", 1)]
+
 
 @pytest.mark.asyncio
 async def test_case_completion_preserves_execution_snapshot():
@@ -296,6 +299,7 @@ async def test_case_completion_preserves_execution_snapshot():
 @pytest.mark.asyncio
 async def test_suite_completion_preserves_execution_snapshot_without_summary_json():
     run = SimpleNamespace(
+        suite_run_id="run-1",
         status="running",
         snapshot_json={"suiteRunId": "run-1"},
         error_message="",
@@ -318,6 +322,8 @@ async def test_suite_completion_preserves_execution_snapshot_without_summary_jso
     assert run.snapshot_json == {
         "suiteRunId": "run-1",
     }
+
+    assert run.success_count == 1
 
 
 def worker_task(task_type):

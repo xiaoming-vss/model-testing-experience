@@ -257,17 +257,12 @@ async def test_three_saved_references_and_queued_upload_snapshots_keep_version(f
     assert old_body.read() == b"name\nv1\n"
     with pytest.raises(AppError):
         await fetch_worker_file(files, batch_task.task_id, second_id, "worker-1")
-    # An item queued before complete request snapshots follows the live saved request as a whole.
+    # A pre-snapshot run must be queued again instead of executing the edited request.
     stored.private_payload = None
     await session.commit()
-    legacy = (await build_snapshot(session, "api", batch_task))["collectionRun"]["items"][0][
-        "caseRun"
-    ]
-    assert legacy["requestTemplate"]["bodyType"] == "json"
-    assert legacy["requestTemplate"]["urlTemplate"] == "/changed"
-    assert "files" not in legacy["requestTemplate"]
-    with pytest.raises(AppError):
-        await fetch_worker_file(files, batch_task.task_id, first_id, "worker-1")
+    with pytest.raises(AppError, match="缺少请求快照"):
+        await build_snapshot(session, "api", batch_task)
+    assert stored.private_payload is None
     _, ui_bytes = await download_ui_upload(files, ui_task.task_id, first_id, "worker-1")
     assert ui_bytes.read() == b"name\nv1\n"
     with pytest.raises(AppError):

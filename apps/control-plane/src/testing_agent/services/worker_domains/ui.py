@@ -6,13 +6,14 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from testing_agent.core.enums import RUN_CLOSED_STATUSES, RUN_TERMINAL_STATUSES, RunStatus
+from testing_agent.core.enums import RUN_TERMINAL_STATUSES, RunStatus
 from testing_agent.core.errors import ErrBadRequest, ErrNotFound
 from testing_agent.domain.worker_context import UiWorkerContext
 from testing_agent.models.ui_test_case import UiTestCase
 from testing_agent.models.ui_test_case_run import UiTestCaseRun
 from testing_agent.models.ui_test_suite_run import UiTestSuiteRun, UiTestSuiteRunItem
 from testing_agent.models.worker_task import WorkerTask
+from testing_agent.repositories.suite_run_items import reconcile_item_counts
 from testing_agent.repositories.worker_task import WorkerTaskRepository
 from testing_agent.schemas.workers import (
     WorkerTaskEventRequest,
@@ -26,8 +27,13 @@ from testing_agent.services.ui_execution_payload import (
 )
 from testing_agent.services.ui_run_variable_records import record_step_variable_usage
 from testing_agent.services.worker_domains.events import (
+    ITEM_RESULT_STATUSES,
+    add_item_result_count,
+    can_complete_suite_item,
+    ensure_final_status,
     final_run_status,
     parse_event_time,
+    start_suite_item,
     task_payload,
 )
 
@@ -39,22 +45,6 @@ def ui_suite_payload(suite: Any | None) -> dict[str, Any]:
 async def ui_case_payload(session: AsyncSession, case_id: str) -> dict[str, Any]:
     case = await session.scalar(select(UiTestCase).where(UiTestCase.case_id == case_id))
     return ui_case_model_payload(case)
-
-
-async def update_ui_item_counts(session: AsyncSession, suite_run_id: str) -> None:
-    items = (
-        await session.scalars(
-            select(UiTestSuiteRunItem).where(UiTestSuiteRunItem.suite_run_id == suite_run_id)
-        )
-    ).all()
-    run = await session.scalar(
-        select(UiTestSuiteRun).where(UiTestSuiteRun.suite_run_id == suite_run_id)
-    )
-    if run:
-        run.success_count = sum(1 for item in items if item.status in {"success", "passed"})
-        run.failed_count = sum(1 for item in items if item.status == RunStatus.FAILED.value)
-        run.error_count = sum(1 for item in items if item.status == RunStatus.ERROR.value)
-        run.skipped_count = sum(1 for item in items if item.status == RunStatus.SKIPPED.value)
 
 
 async def build_snapshot(
@@ -113,6 +103,7 @@ async def complete_run(
             select(UiTestSuiteRun).where(UiTestSuiteRun.suite_run_id == task.run_id)
         )
         if run:
+            await reconcile_item_counts(session, run)
             run.trace_path = body.trace_path or ""
             run.status = status
             run.error_message = redact(
@@ -151,29 +142,28 @@ async def complete_run(
 async def start_item(
     repository: WorkerTaskRepository, task: WorkerTask, item_id: str, body: WorkerTaskEventRequest
 ) -> None:
+    if task.task_type != "suite_run":
+        raise ErrBadRequest()
     item = await repository.get_ui_item(item_id)
     if item is None:
         raise ErrNotFound()
     if item.suite_run_id != task.run_id:
         raise ErrBadRequest()
-    item.status = RunStatus.RUNNING.value
-    item.started_at = parse_event_time(body.started_at) or datetime.now(UTC)
+    start_suite_item(task, item, body)
 
 
 async def complete_item(
     repository: WorkerTaskRepository, task: WorkerTask, item_id: str, body: WorkerTaskEventRequest
 ) -> str:
+    if task.task_type != "suite_run":
+        raise ErrBadRequest()
+    status = ensure_final_status(body.status, ITEM_RESULT_STATUSES | {RunStatus.CANCELED.value})
     item = await repository.get_ui_item(item_id)
     if item is None:
         raise ErrNotFound()
     if item.suite_run_id != task.run_id:
         raise ErrBadRequest()
-    if task.status in RUN_CLOSED_STATUSES or item.status not in {
-        RunStatus.PENDING.value,
-        RunStatus.QUEUED.value,
-        RunStatus.CLAIMED.value,
-        RunStatus.RUNNING.value,
-    }:
+    if not can_complete_suite_item(task, item):
         # Stop or a retry already closed this item; a late completion is a no-op.
         return item.status
     suite_run = await repository.session.scalar(
@@ -181,12 +171,13 @@ async def complete_item(
     )
     if suite_run is not None and getattr(suite_run, "status", "") in RUN_TERMINAL_STATUSES:
         return item.status
-    item.status = final_run_status(body.status)
+    item.status = status
     item.error_message = body.error_message or ""
     item.finished_at = parse_event_time(body.finished_at) or datetime.now(UTC)
     if body.duration_ms is not None:
         item.duration_ms = body.duration_ms
     if suite_run:
+        add_item_result_count(suite_run, status)
         record_step_variable_usage(suite_run, body.step_results)
         secrets = private_payload(suite_run).get("secrets", [])
         if body.step_results:
@@ -194,7 +185,6 @@ async def complete_item(
         item.error_message = redact(item.error_message, secrets)
     elif body.step_results:
         item.step_results_json = body.step_results
-    await update_ui_item_counts(repository.session, item.suite_run_id)
     return item.status
 
 

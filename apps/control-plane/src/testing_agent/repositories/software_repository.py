@@ -34,19 +34,6 @@ class SoftwareRepositoryRepository(BaseRepository):
         )
         return await self.session.scalar(statement)
 
-    async def get_many(self, software_repository_ids: list[str]) -> list[SoftwareRepository]:
-        if not software_repository_ids:
-            return []
-        return list(
-            (
-                await self.session.scalars(
-                    select(SoftwareRepository)
-                    .where(SoftwareRepository.software_repository_id.in_(software_repository_ids))
-                    .order_by(SoftwareRepository.id.asc())
-                )
-            ).all()
-        )
-
     async def get_by_project_and_name(
         self,
         project_id: str,

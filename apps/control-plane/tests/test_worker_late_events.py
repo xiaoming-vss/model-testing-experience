@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from testing_agent.core.errors import AppError, ErrForbidden, ErrWorkerLeaseLost
+from testing_agent.core.errors import AppError, ErrBadRequest, ErrForbidden, ErrWorkerLeaseLost
 from testing_agent.schemas.workers import WorkerTaskEventRequest
 from testing_agent.services import worker_task as module
 from testing_agent.services.stage_storage.worker_service import DirectStageWorkerService
@@ -227,3 +227,22 @@ def test_missing_worker_identity_is_still_a_bad_request():
         ensure_worker_match(_finished_task(status="running"), " ")
 
     assert raised.value.http_code == HTTPStatus.BAD_REQUEST
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("event", EVENTS)
+@pytest.mark.parametrize("identity", ["task_id", "run_id"])
+async def test_wrong_event_identity_is_rejected_before_terminal_replay(
+    monkeypatch, event, identity
+):
+    task = _finished_task()
+    monkeypatch.setattr(module, "find_task", AsyncMock(return_value=task))
+    body = _event(**{identity: "wrong", "worker_id": "other-worker"})
+    service = WorkerTaskService(SimpleNamespace(session=object()))
+    direct = DirectStageWorkerService(object())
+
+    with pytest.raises(AppError) as queued:
+        await getattr(service, event)("api", task.task_id, body)
+    with pytest.raises(AppError) as stage:
+        await getattr(direct, event)(task, body)
+    assert queued.value.code == stage.value.code == ErrBadRequest.code

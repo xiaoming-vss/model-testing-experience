@@ -38,17 +38,6 @@ class FunctionTestCaseRepository(ResourceRepository):
             )
         )
 
-    async def list_suites_by_ids(self, suite_ids: list[str]) -> list[FunctionTestSuite]:
-        return list(
-            (
-                await self.session.scalars(
-                    select(FunctionTestSuite).where(
-                        FunctionTestSuite.suite_id.in_(suite_ids),
-                    )
-                )
-            ).all()
-        )
-
     async def get_case(self, case_id: str) -> FunctionTestCase | None:
         return await self.session.scalar(
             select(FunctionTestCase).where(
