@@ -44,7 +44,6 @@ class FunctionalRevisionTests(unittest.TestCase):
                 }
             ),
             payload=TaskPayload(
-                openapi_content="",
                 source_content=json.dumps(material(), ensure_ascii=False),
                 source_type="requirement",
                 source_format="requirement_understanding_json",

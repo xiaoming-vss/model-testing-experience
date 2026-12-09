@@ -15,11 +15,7 @@ class ProjectMetadataTests(unittest.TestCase):
         self.assertEqual(metadata["project"]["name"], "mtx-ai-worker")
         self.assertEqual(scripts["mtx-ai-worker"], "testing_agent_ai_worker.main:main")
         self.assertEqual(scripts["mtx-ai-demo"], "testing_agent_ai_worker.cli.agent_demo:main")
-        self.assertEqual(
-            scripts["mtx-ai-chain-demo"],
-            "testing_agent_ai_worker.cli.agent_chain_demo:main",
-        )
-        for suffix in ("ai-worker", "ai-demo", "ai-chain-demo"):
+        for suffix in ("ai-worker", "ai-demo"):
             self.assertEqual(scripts[f"mtx-{suffix}"], scripts[f"testing-agent-{suffix}"])
         self.assertNotIn("testing-agent-worker", scripts)
         self.assertNotIn("nanobot-worker", scripts)

@@ -377,7 +377,7 @@ class WorkerRunnerTests(unittest.TestCase):
             task_type="api_case_generate",
             lease_seconds=1,
             config_json='{"enhancedText":"snapshot text"}',
-            payload=TaskPayload(openapi_content="{}", source_content="{}"),
+            payload=TaskPayload(source_content="{}"),
         )
 
     def test_process_task_marks_started_submits_progress_and_completed(self) -> None:

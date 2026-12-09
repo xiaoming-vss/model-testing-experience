@@ -21,7 +21,7 @@ from testing_agent.repositories.worker_context import read_worker_context
 from testing_agent.schemas.workers import (
     WorkerTaskEventRequest,
 )
-from testing_agent.services.worker_domains import api, perf, ui
+from testing_agent.services.worker_domains import api, ui
 from testing_agent.services.worker_domains.events import LEASE_SECONDS as LEASE_SECONDS
 from testing_agent.services.worker_domains.events import apply_event_to_task as apply_event_to_task
 from testing_agent.services.worker_domains.events import parse_event_time as parse_event_time
@@ -108,11 +108,15 @@ async def build_snapshot(
 async def complete_domain_run(
     session: AsyncSession, domain: str, task: WorkerTask, body: WorkerTaskEventRequest
 ) -> None:
-    if domain == "ai":
-        raise ErrNotFound()
-    elif domain == "api":
+    """Apply a completion reported over the shared api/ui worker event protocol.
+
+    Perf runs complete through their own ``/perf-worker`` endpoints and AI runs
+    through the direct stage worker, so neither domain is handled here.
+    """
+    if domain == "api":
         await api.complete_run(session, task, body)
-    elif domain == "ui":
+        return
+    if domain == "ui":
         await ui.complete_run(session, task, body)
-    elif domain == "perf":
-        await perf.complete_run(session, task, body)
+        return
+    raise ErrNotFound()

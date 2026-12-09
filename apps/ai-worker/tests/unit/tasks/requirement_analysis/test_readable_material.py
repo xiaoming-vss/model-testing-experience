@@ -76,7 +76,6 @@ class ReadableMaterialTests(unittest.TestCase):
                         checkpoint_enabled=True,
                         config_json=json.dumps(config),
                         payload=TaskPayload(
-                            openapi_content="",
                             document_type=document_type,
                             metadata={"workflowVersion": 2},
                         ),
@@ -160,7 +159,7 @@ class ReadableMaterialTests(unittest.TestCase):
             attempt_id="test",
             task_type="requirement_analysis",
             config_json="{}",
-            payload=TaskPayload(openapi_content=""),
+            payload=TaskPayload(),
         )
         with tempfile.TemporaryDirectory() as directory:
             result = generate_validated(

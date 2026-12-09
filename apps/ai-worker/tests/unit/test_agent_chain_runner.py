@@ -6,7 +6,6 @@ from uuid import UUID
 
 import yaml
 
-from testing_agent_ai_worker.tasks.api_case_generate.chain import run_chain
 from testing_agent_ai_worker.tasks.functional_case_generate.chain import run_functional_chain
 from tests.support.agent import FakeFactory
 from tests.unit.tasks.functional_case_generate.fixtures import (
@@ -18,72 +17,6 @@ from tests.unit.tasks.functional_case_generate.fixtures import (
 
 
 class PiChainRunnerTests(unittest.IsolatedAsyncioTestCase):
-    async def test_run_chain_uses_skill_names_and_reuses_one_session_key(self) -> None:
-        workspace = self.enterContext(tempfile.TemporaryDirectory())
-        config_path = str(Path(workspace) / "config.json")
-        factory = FakeFactory(
-            [
-                '{"login":{"path":"/login","method":"POST"}}',
-                "cases:\n  - {name: login, orderNo: 1, method: POST, urlTemplate: /login}",
-            ]
-        )
-
-        result = await run_chain(
-            source_text='{"interfaces":[{"interfaceId":"interface-1","method":"POST","path":"/login"}]}',
-            session_key="demo:chain",
-            config_path=config_path,
-            workspace=workspace,
-            extractor_skill_name="mtx-extract-interface-test-config",
-            generator_skill_name="mtx-generate-api-test-case",
-            extra_instruction="帮我生成登录、项目增删改查的用例",
-            from_config=factory,
-        )
-
-        self.assertEqual(result.extractor_output, '{"login":{"path":"/login","method":"POST"}}')
-        self.assertEqual(
-            result.generator_output,
-            "cases:\n  - {name: login, orderNo: 1, method: POST, urlTemplate: /login}",
-        )
-        self.assertEqual(
-            factory.last_kwargs,
-            {
-                "config_path": config_path,
-                "workspace": workspace,
-            },
-        )
-        self.assertEqual(
-            [call["session_key"] for call in factory.bot.calls],
-            ["demo:chain", "demo:chain"],
-        )
-        self.assertIn(
-            "请先加载本地 skill：mtx-extract-interface-test-config", factory.bot.calls[0]["message"]
-        )
-        self.assertIn(
-            '{"interfaces":[{"interfaceId":"interface-1","method":"POST","path":"/login"}]}',
-            factory.bot.calls[0]["message"],
-        )
-        self.assertIn("帮我生成登录、项目增删改查的用例", factory.bot.calls[0]["message"])
-        self.assertIn(
-            "符合 mtx-extract-interface-test-config skill 要求的接口配置 JSON",
-            factory.bot.calls[0]["message"],
-        )
-        self.assertIn(
-            "不要返回测试用例、meta/config/testCases 结构", factory.bot.calls[0]["message"]
-        )
-        self.assertIn(
-            "请先加载本地 skill：mtx-generate-api-test-case", factory.bot.calls[1]["message"]
-        )
-        self.assertIn(
-            '{"login":{"path":"/login","method":"POST"}}', factory.bot.calls[1]["message"]
-        )
-        self.assertIn("帮我生成登录、项目增删改查的用例", factory.bot.calls[1]["message"])
-        self.assertIn(
-            "符合 mtx-generate-api-test-case skill 要求的 YAML 内容",
-            factory.bot.calls[1]["message"],
-        )
-        self.assertIn("不要返回 JSON、meta/config/testCases 结构", factory.bot.calls[1]["message"])
-        self.assertNotIn("请直接返回 JSON 内容", factory.bot.calls[1]["message"])
-
     async def test_run_functional_chain_uses_independent_audit_session(self) -> None:
         workspace = self.enterContext(tempfile.TemporaryDirectory())
         ref = Path(workspace) / "skills/mtx-generate-traceable-test-points/references"
@@ -172,9 +105,7 @@ class PiChainRunnerTests(unittest.IsolatedAsyncioTestCase):
                 task_type="api_case_generate",
                 checkpoint_enabled=True,
                 current_stage=stage,
-                payload=TaskPayload(
-                    openapi_content="{}", metadata={"apiWorkflowVersion": "api_three_stage/1.0"}
-                ),
+                payload=TaskPayload(metadata={"apiWorkflowVersion": "api_three_stage/1.0"}),
             )
             self.assertEqual(required_skills(task), [name])
             factory = FakeFactory([result])

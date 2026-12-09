@@ -12,7 +12,7 @@
 | 性能 Worker Python 发行包与启动命令 | `mtx-perf-worker` |
 | Compose 项目 | `mtx` |
 | Docker 镜像 | `mtx/studio:local`、`mtx/control-plane:local`、`mtx/ai-worker:local`、`mtx/api-ui-worker:local`、`mtx/integration-worker:local`、`mtx/perf-worker:local`、`mtx/zentao:local` |
-| AI 示例命令 | `mtx-ai-demo`、`mtx-ai-chain-demo` |
+| AI 示例命令 | `mtx-ai-demo` |
 
 ## 保持兼容的标识
 

@@ -236,7 +236,6 @@ class HttpClaimTaskSource:
             ),
             gitlab_credentials_url=snapshot_task.gitlab_credentials_url,
             payload=TaskPayload(
-                openapi_content=snapshot_task.source_content,
                 source_content=snapshot_task.source_content,
                 interfaces=snapshot_task.interfaces,
                 api_match_input=snapshot_task.api_match_input,

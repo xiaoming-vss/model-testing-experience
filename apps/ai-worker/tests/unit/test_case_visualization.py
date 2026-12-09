@@ -35,7 +35,7 @@ class VisualizationExecutorTests(unittest.TestCase):
             attempt_id="attempt",
             generate_task_id="task",
             task_type=TASK_TYPE,
-            payload=TaskPayload(openapi_content=""),
+            payload=TaskPayload(),
             config_json=json.dumps({"visualizationInput": EXAMPLES[0]["input"]}),
         )
         workspace = resolve_task_workspace(self.config, self.task)

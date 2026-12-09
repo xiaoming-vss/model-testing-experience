@@ -11,6 +11,7 @@ import traceback
 from datetime import datetime, timezone
 from typing import Any
 
+from ..control_plane.client import ControlPlaneRequestError, raise_if_lease_lost
 from .http_client import execute_request
 from .multipart import encode_multipart
 from .rule_runtime import run_assert_rules, run_extract_rules
@@ -103,6 +104,8 @@ class ApiCaseRunner:
                 )
                 error_message = f"步骤 {scenario_step} 的检查 {field} 未通过"
         except Exception as exc:
+            # 租约被回收后不能把控制面拒绝记成用例失败，否则整个运行会继续跑下去。
+            raise_if_lease_lost(exc)
             request_snapshot = snapshot.get("request", {}) or {}
             status = "error"
             success = False
@@ -162,12 +165,21 @@ class ApiCaseRunner:
             if content is None:
                 if self._control_plane_client is None:
                     raise ValueError("离线模式无法下载测试文件")
-                downloaded: bytes = await asyncio.to_thread(
-                    self._control_plane_client.download_api_case_file,
-                    task_id,
-                    file_id,
-                    MAX_CASE_FILE_BYTES,
-                )
+                try:
+                    downloaded: bytes = await asyncio.to_thread(
+                        self._control_plane_client.download_api_case_file,
+                        task_id,
+                        file_id,
+                        MAX_CASE_FILE_BYTES,
+                    )
+                except ControlPlaneRequestError as error:
+                    # 404 表示文件不可用（已解绑或元数据不匹配），按用例级失败处理；
+                    # 401/403/409/410 才说明本任务已不持有执行权。
+                    if error.status_code == 404:
+                        raise ValueError(
+                            f"文件部件 {field} 的测试文件不可用"
+                        ) from error
+                    raise
                 cache[file_id] = downloaded
                 if sum(len(value) for value in cache.values()) > MAX_FILE_CACHE_BYTES:
                     cache.clear()

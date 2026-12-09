@@ -102,7 +102,7 @@ class ArtifactHandoffTests(unittest.TestCase):
             attempt_id="file-result",
             task_type="requirement_analysis",
             config_json="{}",
-            payload=TaskPayload(openapi_content=""),
+            payload=TaskPayload(),
         )
         return generate_validated(
             kind="document_extraction",

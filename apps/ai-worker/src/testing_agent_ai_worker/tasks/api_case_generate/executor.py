@@ -16,17 +16,10 @@ from testing_agent_ai_worker.platform.revision_attachments import (
     load_revision_images,
     revision_image_paths,
 )
-from testing_agent_ai_worker.skill_names import API_EXTRACT_SKILL, API_GENERATE_SKILL
-from testing_agent_ai_worker.tasks.api_case_generate.chain import (
-    ChainRunResult,
-    run_api_stage,
-    run_chain,
-)
+from testing_agent_ai_worker.tasks.api_case_generate.chain import run_api_stage
 from testing_agent_ai_worker.tasks.api_case_generate.contracts import (
     API_WORKFLOW_VERSION,
     parse_extraction,
-    validate_cases,
-    validate_extraction,
     validate_extraction_object,
 )
 from testing_agent_ai_worker.tasks.api_case_generate.design_contract import (
@@ -66,12 +59,10 @@ class ApiCaseExecutor(TaskExecutor):
         self,
         *,
         agent_config: AgentBackendConfig,
-        chain_runner=run_chain,
         stage_runner=run_api_stage,
         attachment_downloader=None,
     ) -> None:
         self.agent_config = agent_config
-        self.chain_runner = chain_runner
         self.stage_runner = stage_runner
         self.attachment_downloader = attachment_downloader
 
@@ -90,75 +81,24 @@ class ApiCaseExecutor(TaskExecutor):
             )
 
         workspace = resolve_task_workspace(self.agent_config, task)
-        if task.payload.metadata.get("apiWorkflowVersion") == API_WORKFLOW_VERSION:
-            return self._execute_stage(task, started_at, progress_callback, workspace)
-        if task.payload.api_match_context is not None:
-            raise UserFacingError("确认来源要求 API 三阶段工作流")
-
-        with task_config_path(agent_config=self.agent_config, task=task) as config_path:
-            result = self.chain_runner(
-                source_text=self._source_text(task),
-                session_key=task.session_key,
-                extractor_skill_name=API_EXTRACT_SKILL,
-                generator_skill_name=API_GENERATE_SKILL,
-                config_path=config_path,
-                workspace=str(workspace),
-                extra_instruction=self._build_api_instruction(task),
-                on_validation_progress=lambda event, extracted: progress_callback(
-                    TaskProgress(
-                        task_id=task.task_id,
-                        attempt_id=task.attempt_id,
-                        current_stage=event["stage"],
-                        stage_status="running",
-                        intermediate_json_text=extracted or task.config_json,
-                        result_summary_json=json.dumps(
-                            {"outputValidation": event}, ensure_ascii=False
-                        ),
-                    )
-                ),
-                on_extractor_result=lambda extractor_output: progress_callback(
-                    self._build_progress(task, extractor_output)
-                ),
-            )
-            chain_result = _resolve_runner_result(result)
-        assert isinstance(chain_result, ChainRunResult)
-        validate_extraction(chain_result.extractor_output)
-        validate_cases(chain_result.generator_output)
-
-        return TaskResult(
-            task_id=task.task_id,
-            attempt_id=task.attempt_id,
-            generate_task_id=task.generate_task_id,
-            status=TaskStatus.SUCCESS,
-            intermediate_json_text=chain_result.extractor_output,
-            output_yaml=chain_result.generator_output,
-            result_summary_json=self._build_result_summary_json(
-                task,
-                TaskStatus.SUCCESS,
-                chain_result.extractor_output,
-                chain_result.generator_output,
-                None,
-            ),
-            started_at=started_at,
-            finished_at=datetime.now().astimezone(),
-        )
+        if task.payload.metadata.get("apiWorkflowVersion") != API_WORKFLOW_VERSION:
+            raise UserFacingError("不支持的 API 工作流版本")
+        return self._execute_stage(task, started_at, progress_callback, workspace)
 
     def _source_text(self, task: Task) -> str:
-        """Build the extractor input from selected interfaces or the legacy OpenAPI body."""
-        if task.payload.interfaces:
-            return json.dumps(
-                {
-                    "softwareRepositories": task.payload.software_repositories,
-                    "interfaces": task.payload.interfaces,
-                    "requirement": {
-                        "requirementId": task.requirement_id,
-                        "name": task.name,
-                        "instruction": task.payload.extra_instruction,
-                    },
+        """Build the extractor input from the interfaces frozen into the snapshot."""
+        return json.dumps(
+            {
+                "softwareRepositories": task.payload.software_repositories,
+                "interfaces": task.payload.interfaces,
+                "requirement": {
+                    "requirementId": task.requirement_id,
+                    "name": task.name,
+                    "instruction": task.payload.extra_instruction,
                 },
-                ensure_ascii=False,
-            )
-        return task.payload.openapi_content
+            },
+            ensure_ascii=False,
+        )
 
     def _execute_stage(self, task: Task, started_at: datetime, progress_callback, workspace):
         if not task.checkpoint_enabled or task.current_stage not in {
@@ -383,23 +323,6 @@ class ApiCaseExecutor(TaskExecutor):
             "name": task.name,
             "instruction": instruction,
         }
-
-    def _build_progress(self, task: Task, extractor_output: str) -> TaskProgress:
-        validate_extraction(extractor_output)
-        return TaskProgress(
-            task_id=task.task_id,
-            attempt_id=task.attempt_id,
-            current_stage="interface_extract",
-            stage_status="running",
-            intermediate_json_text=extractor_output,
-            result_summary_json=self._build_result_summary_json(
-                task,
-                "running",
-                extractor_output,
-                "",
-                None,
-            ),
-        )
 
     def _build_result_summary_json(
         self,

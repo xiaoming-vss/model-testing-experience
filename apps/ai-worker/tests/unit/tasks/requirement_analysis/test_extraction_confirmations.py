@@ -47,7 +47,7 @@ class ExtractionConfirmationTests(unittest.TestCase):
             config_json=json.dumps(
                 {"firstStepOutput": current, "revisionInstruction": "精简重复事实"}
             ),
-            payload=TaskPayload(openapi_content="", document_type="word"),
+            payload=TaskPayload(document_type="word"),
         )
         progress = []
         with tempfile.TemporaryDirectory() as work:

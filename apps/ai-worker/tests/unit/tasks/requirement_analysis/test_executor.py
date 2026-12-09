@@ -36,7 +36,6 @@ class RequirementAnalysisExecutorTests(unittest.TestCase):
             current_stage=updates.pop("current_stage", "extracting_text"),
             config_json=json.dumps(updates.pop("config", {})),
             payload=TaskPayload(
-                openapi_content="",
                 document_type=updates.pop("document_type", "word"),
                 document_download_url="/internal/ai-worker/tasks/worker/requirement-document",
                 source_content="/v1/requirements/requirement/download",

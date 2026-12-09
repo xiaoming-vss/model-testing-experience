@@ -6,8 +6,6 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from testing_agent_ai_worker.tasks.output_repair import parse_yaml
-
 METHODS = {"GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS", "TRACE"}
 API_WORKFLOW_VERSION = "api_three_stage/1.0"
 REQUIRED_MARKER = re.compile(r"(?<![非不])必传")
@@ -137,7 +135,3 @@ class Cases(StrictModel):
         if order != sorted(order):
             raise ValueError("cases 必须按 orderNo 升序排列")
         return self
-
-
-def validate_cases(raw: str) -> None:
-    Cases.model_validate(parse_yaml(raw))

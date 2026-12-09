@@ -122,7 +122,7 @@ class TaskSourceTests(unittest.TestCase):
                 )
 
     def test_task_session_key_uses_run_id_directly(self) -> None:
-        payload = TaskPayload(openapi_content="{}")
+        payload = TaskPayload()
 
         self.assertEqual(
             Task(
@@ -198,7 +198,6 @@ class TaskSourceTests(unittest.TestCase):
         self.assertEqual("project-1", task.project_id)
         self.assertEqual("sprint-1", task.sprint_id)
         self.assertEqual("req-1", task.requirement_id)
-        self.assertEqual('{"openapi":"3.0.0"}', task.payload.openapi_content)
         self.assertEqual('{"openapi":"3.0.0"}', task.payload.source_content)
         self.assertEqual("openapi", task.payload.source_type)
         self.assertEqual("只处理登录与鉴权接口", task.payload.target_scope)

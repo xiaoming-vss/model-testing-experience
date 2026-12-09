@@ -85,7 +85,6 @@ class UiCaseExecutorTests(unittest.TestCase):
             sprint_id="sprint-1",
             requirement_id="requirement-1",
             payload=TaskPayload(
-                openapi_content="",
                 source_content="不得传入技能",
                 extra_instruction="覆盖登录流程",
                 metadata={

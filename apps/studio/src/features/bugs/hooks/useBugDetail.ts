@@ -8,7 +8,7 @@ import { message } from '@/shared/utils/feedback'
 import { getErrorMessage } from '@/utils/format'
 import { invalidateBug } from '../utils/invalidateBug'
 import type { Bug, BugAction } from '../types'
-import { isBugOnlyProject, hasProjectPermission } from '@/domain/projects/hooks/useProjectAccess'
+import { isBugOnlyProject, useProjectAccess } from '@/domain/projects/hooks/useProjectAccess'
 import { DELETED_ACCOUNT_LABEL } from '@/shared/components/UserReference/UserReference'
 import { useBugScope } from './useBugScope'
 
@@ -44,15 +44,13 @@ export function useBugDetail() {
     [activities],
   )
 
-  const projectQuery = useQuery({
-    queryKey: ['projectAccess', bug?.projectId],
-    queryFn: () => api.getProject(bug!.projectId), enabled: Boolean(bug?.projectId),
-    refetchInterval: 30_000,
-  })
-  const bugOnly = isBugOnlyProject(projectQuery.isError ? undefined : projectQuery.data)
-  const canRead = !projectQuery.isError && hasProjectPermission(projectQuery.data, 'read')
-  const canHandle = !projectQuery.isError && hasProjectPermission(projectQuery.data, 'bug_handle')
-  const canWrite = !projectQuery.isError && hasProjectPermission(projectQuery.data, 'write')
+  // 权限查询只有一处定义：与路由守卫共用 useProjectAccess 的缓存条目与选项。
+  const access = useProjectAccess(bug?.projectId)
+  const project = access.project
+  const bugOnly = isBugOnlyProject(access.error ? undefined : project)
+  const canRead = access.can('read')
+  const canHandle = access.can('bug_handle')
+  const canWrite = access.can('write')
   const bugScope = useBugScope(bug?.projectId, bugOnly)
   const projectMembersQuery = useQuery({
     queryKey: ['projectMembers', bug?.projectId],
@@ -102,6 +100,6 @@ export function useBugDetail() {
   }
 
   return { navigate, bugQuery, bug, activitiesQuery, statusChanges, dynamics, resolveUserName,
-    sprintNames, projectQuery, canRead, canWrite, canHandle, comment, setComment, commentMutation, downloadAttachment,
+    sprintNames, project, canRead, canWrite, canHandle, comment, setComment, commentMutation, downloadAttachment,
     transitionAction, setTransitionAction, transferOpen, setTransferOpen, editOpen, setEditOpen }
 }

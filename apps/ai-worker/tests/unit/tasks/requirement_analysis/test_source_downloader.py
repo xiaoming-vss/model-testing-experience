@@ -26,7 +26,7 @@ class PlatformRequirementSourceDownloaderTests(unittest.TestCase):
             task_type="requirement_analysis",
             task_id="worker-task-1",
             project_id="project-1",
-            payload=TaskPayload(openapi_content=""),
+            payload=TaskPayload(),
         )
 
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -52,7 +52,7 @@ class PlatformRequirementSourceDownloaderTests(unittest.TestCase):
             task_type="requirement_analysis",
             task_id="worker task 2",
             project_id="project-1",
-            payload=TaskPayload(openapi_content=""),
+            payload=TaskPayload(),
         )
 
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -75,7 +75,7 @@ class PlatformRequirementSourceDownloaderTests(unittest.TestCase):
             task_type="requirement_analysis",
             task_id="worker task 2",
             project_id="project-1",
-            payload=TaskPayload(openapi_content=""),
+            payload=TaskPayload(),
         )
 
         with tempfile.TemporaryDirectory() as temp_dir:

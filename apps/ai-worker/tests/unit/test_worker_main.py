@@ -318,7 +318,6 @@ class WorkerMainTests(unittest.TestCase):
                 sprint_id="sprint-1",
                 requirement_id="req-1",
                 payload=TaskPayload(
-                    openapi_content="{}",
                     source_content="{}",
                     source_type="openapi",
                     extra_instruction="only login apis",
@@ -371,7 +370,7 @@ class WorkerMainTests(unittest.TestCase):
         task = Task(
             task_id="task-1",
             task_type="api_case_generate",
-            payload=TaskPayload(openapi_content="{}", source_content="{}"),
+            payload=TaskPayload(source_content="{}"),
         )
         poller = _SequencePoller([task, None])
         task_runner = _FakeTaskRunner()
@@ -401,7 +400,7 @@ class WorkerMainTests(unittest.TestCase):
         task = Task(
             task_id="task-1",
             task_type="api_case_generate",
-            payload=TaskPayload(openapi_content="{}", source_content="{}"),
+            payload=TaskPayload(source_content="{}"),
         )
         poller = _SequencePoller([task])
         task_runner = _FakeTaskRunner()
@@ -453,7 +452,7 @@ class WorkerMainTests(unittest.TestCase):
         return Task(
             task_id=task_id,
             task_type="api_case_generate",
-            payload=TaskPayload(openapi_content="{}", source_content="{}"),
+            payload=TaskPayload(source_content="{}"),
         )
 
     def test_run_worker_claims_up_to_concurrency_limit_without_waiting_for_completion(self) -> None:

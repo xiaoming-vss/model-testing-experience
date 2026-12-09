@@ -488,6 +488,16 @@ async def test_generic_worker_dispatch_rejects_ai_ledger_fallback():
 
 
 @pytest.mark.asyncio
+async def test_generic_worker_dispatch_rejects_perf_completion():
+    task = SimpleNamespace(task_id="perf", run_id="perf-run")
+    with pytest.raises(AppError) as completion:
+        await worker_service_module.complete_domain_run(
+            None, "perf", task, WorkerTaskEventRequest(workerId="node")
+        )
+    assert completion.value.http_code == 404
+
+
+@pytest.mark.asyncio
 async def test_ai_worker_snapshot_returns_go_style_run_payload():
     task = SimpleNamespace(
         task_id="worker-task-1",

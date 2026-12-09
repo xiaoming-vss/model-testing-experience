@@ -4,8 +4,14 @@ import asyncio
 import hashlib
 import json
 
+import pytest
+
 from test_worker.api.case_runner import ApiCaseRunner
 from test_worker.api.collection_runner import ApiCollectionRunner
+from test_worker.control_plane.client import (
+    ControlPlaneRequestError,
+    ExecutionLeaseLost,
+)
 
 
 def test_api_case_runner_extracts_and_asserts(monkeypatch):
@@ -385,3 +391,36 @@ def test_collection_runner_caches_multipart_files_across_cases(monkeypatch):
     assert len(captured) == 2
     assert client.calls == [("task-1", "file-1", 50 * 1024 * 1024)]
     assert all(item["status"] == "success" for item in client.completed_items)
+
+
+class _RejectingFileClient:
+    def __init__(self, status: int) -> None:
+        self.status = status
+
+    def download_api_case_file(self, task_id, file_id, max_bytes):
+        raise ControlPlaneRequestError(
+            "GET", f"/tasks/{task_id}/files/{file_id}", self.status
+        )
+
+
+def test_missing_attachment_fails_the_case_instead_of_ending_the_run():
+    content = b"file-bytes"
+    result = asyncio.run(
+        ApiCaseRunner(_RejectingFileClient(404)).run(
+            _multipart_snapshot([_file_meta(content)])
+        )
+    )
+
+    assert result["status"] == "error"
+    assert "测试文件不可用" in result["errorMessage"]
+
+
+@pytest.mark.parametrize("status", [403, 409, 410])
+def test_lost_lease_during_file_download_ends_the_run(status):
+    content = b"file-bytes"
+    with pytest.raises(ExecutionLeaseLost):
+        asyncio.run(
+            ApiCaseRunner(_RejectingFileClient(status)).run(
+                _multipart_snapshot([_file_meta(content)])
+            )
+        )

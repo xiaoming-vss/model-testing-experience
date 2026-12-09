@@ -36,7 +36,6 @@ class TestReportExecutorTest(unittest.TestCase):
             project_id="project-1",
             sprint_id="sprint-1",
             payload=TaskPayload(
-                openapi_content="",
                 extra_instruction="生成测试报告",
                 daily_metrics=daily_metrics or {},
             ),

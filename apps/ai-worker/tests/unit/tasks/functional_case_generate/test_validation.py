@@ -432,7 +432,6 @@ class CheckpointValidationTests(unittest.TestCase):
                         source_format="requirement_understanding_json",
                         source_format_version="0.2",
                         source_content=json.dumps(material()),
-                        openapi_content="",
                     ),
                 )
                 from testing_agent_ai_worker.agent.paths import resolve_task_workspace

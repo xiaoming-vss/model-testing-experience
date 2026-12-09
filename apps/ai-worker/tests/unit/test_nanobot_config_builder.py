@@ -35,7 +35,6 @@ class NanobotConfigBuilderTests(unittest.TestCase):
             generate_task_id="generate-1",
             task_type="api_case_generate",
             payload=TaskPayload(
-                openapi_content='{"openapi":"3.0.0"}',
                 llm_credentials=(
                     LlmCredentials(
                         model="gpt-5.4-mini",

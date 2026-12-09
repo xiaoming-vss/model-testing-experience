@@ -33,7 +33,7 @@ def _task(*bindings: RepositoryBinding) -> Task:
             documentContent="需求理解正文",
         ),
         bindings=list(bindings),
-        payload=TaskPayload(openapi_content=""),
+        payload=TaskPayload(),
     )
 
 

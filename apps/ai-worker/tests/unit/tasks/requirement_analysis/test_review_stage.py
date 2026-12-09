@@ -28,7 +28,6 @@ class ReviewStageTests(unittest.TestCase):
             current_stage="requirement_review",
             config_json=json.dumps(config or {}),
             payload=TaskPayload(
-                openapi_content="",
                 source_content="原材料",
                 document_type=document_type,
                 document_download_url="/internal/ai-worker/tasks/worker/requirement-document",

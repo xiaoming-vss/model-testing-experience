@@ -21,7 +21,7 @@ import styles from '../styles/bugs.module.css'
 
 export function BugDetailPage() {
   const { navigate, bugQuery, bug, activitiesQuery, statusChanges, dynamics, resolveUserName,
-    sprintNames, projectQuery, canRead, canWrite, canHandle, comment, setComment, commentMutation, downloadAttachment,
+    sprintNames, project, canRead, canWrite, canHandle, comment, setComment, commentMutation, downloadAttachment,
     transitionAction, setTransitionAction, transferOpen, setTransferOpen, editOpen, setEditOpen } = useBugDetail()
 
   if (bugQuery.isLoading) {
@@ -88,7 +88,7 @@ export function BugDetailPage() {
             </BugDetailPanel>
   </>
   if (editOpen && canWrite) return <div className={`workbench-page bugs-detail-page tp-surface ${styles.root}`}><div className="api-automation-content">
-    <BugInlineEditor key={bug.bugId} bug={bug} projectName={projectQuery.data?.name} sprintNames={sprintNames}
+    <BugInlineEditor key={bug.bugId} bug={bug} projectName={project?.name} sprintNames={sprintNames}
       resolveUserName={resolveUserName} onClose={() => setEditOpen(false)} onBack={() => goBackOrFallback(navigate, '/testing?tab=bugs')}>
       {activityPanels}
     </BugInlineEditor>
@@ -104,7 +104,7 @@ export function BugDetailPage() {
         <div className="bug-detail-cols mt-5 grid w-full min-w-0 grid-cols-[minmax(0,2.15fr)_minmax(300px,1fr)] items-start gap-5 max-[1100.01px]:grid-cols-1">
           <div className="bug-detail-main min-w-0">
             <BugDetailPanel className="bug-detail-summary">
-              <div className="bug-detail-breadcrumb flex items-center gap-2.5 break-words font-mono text-[11px] text-[var(--srf-text-muted)]">{projectQuery.data?.name || bug.projectId} <span>/</span> {formatBugNo(bug.bugNo)}</div>
+              <div className="bug-detail-breadcrumb flex items-center gap-2.5 break-words font-mono text-[11px] text-[var(--srf-text-muted)]">{project?.name || bug.projectId} <span>/</span> {formatBugNo(bug.bugNo)}</div>
               <h1 className="mb-2.5 mt-3.5 break-words text-[22px] font-semibold leading-normal text-[var(--srf-text)] max-[720.01px]:text-[18px]">{bug.title}</h1>
               <div className="bug-detail-subtitle text-xs text-[var(--srf-text-muted)]"><UserDisplayName name={resolveUserName(bug.reporterUserId)} /> 提交于 {formatTime(pickCreatedAt(bug))}</div>
             </BugDetailPanel>
@@ -114,7 +114,7 @@ export function BugDetailPage() {
 
           </div>
 
-          <BugDetailSidebar bug={bug} projectName={projectQuery.data?.name}
+          <BugDetailSidebar bug={bug} projectName={project?.name}
             sprintNames={sprintNames} resolveUserName={resolveUserName} canReadContext={canRead}>
             {activityPanels}
           </BugDetailSidebar>

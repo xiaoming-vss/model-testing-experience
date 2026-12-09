@@ -38,7 +38,6 @@ class FunctionalCaseExecutorTests(unittest.TestCase):
             current_stage=current_stage,
             config_json=config_json,
             payload=TaskPayload(
-                openapi_content="",
                 source_content=(
                     source_content
                     if source_content is not None

@@ -28,7 +28,6 @@ class RichtextTests(unittest.TestCase):
             checkpoint_enabled=True,
             current_stage="extracting_text",
             payload=TaskPayload(
-                openapi_content="",
                 document_type=document_type,
                 document_download_url="/internal/ai-worker/tasks/task/requirement-document",
             ),

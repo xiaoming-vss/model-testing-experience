@@ -92,7 +92,7 @@ class ParseGraphInputTest(unittest.TestCase):
             generate_task_id="generate-1",
             task_type="test_order_graph",
             config_json=json.dumps({"graphInput": payload}, ensure_ascii=False),
-            payload=TaskPayload(openapi_content=""),
+            payload=TaskPayload(),
         )
 
         self.assertEqual(payload, parse_graph_input(task.config_json))
@@ -116,7 +116,7 @@ class TestOrderGraphExecutorTest(unittest.TestCase):
             project_id="project-1",
             sprint_id="sprint-1",
             config_json=json.dumps({"graphInput": payload}, ensure_ascii=False),
-            payload=TaskPayload(openapi_content=""),
+            payload=TaskPayload(),
         )
 
     def _executor(self, skill_runner, *, skill_dir_exists: bool = True) -> TestOrderGraphExecutor:

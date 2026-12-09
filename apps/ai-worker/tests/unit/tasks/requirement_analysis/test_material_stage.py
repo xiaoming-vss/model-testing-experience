@@ -27,7 +27,6 @@ class TwoStageTests(unittest.TestCase):
             current_stage=stage,
             config_json=json.dumps(config or {}),
             payload=TaskPayload(
-                openapi_content="",
                 source_content="原材料",
                 document_type="word",
                 metadata={"workflowVersion": 2},

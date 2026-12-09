@@ -110,7 +110,6 @@ class TaskConfigPathTests(unittest.TestCase):
             generate_task_id="generate-1",
             task_type="api_case_generate",
             payload=TaskPayload(
-                openapi_content="{}",
                 llm_credentials=LlmCredentials(
                     model="gpt-test", api_key="secret", base_url="https://example.test/v1"
                 ),

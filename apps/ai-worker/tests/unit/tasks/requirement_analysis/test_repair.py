@@ -32,9 +32,7 @@ class RepairTests(unittest.TestCase):
             checkpoint_enabled=True,
             current_stage=stage,
             config_json=json.dumps(config),
-            payload=TaskPayload(
-                openapi_content="", document_type="richtext" if richtext else "word"
-            ),
+            payload=TaskPayload(document_type="richtext" if richtext else "word"),
         )
         return execute_material_stage(
             task=task,
