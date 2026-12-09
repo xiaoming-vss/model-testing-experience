@@ -474,6 +474,94 @@ def test_report_explains_unresolved_material_reference() -> None:
     )
     assert actions["lookup"].reason_code != "unmatched"
 
+
+def test_report_keeps_only_proved_field_evidence() -> None:
+    """``unknown`` differences are counted, never presented as supporting fields."""
+    result = frozen_result()
+    result["scenarios"][0]["actions"].append(
+        {
+            "actionId": "ship",
+            "order": 7,
+            "verb": "发货",
+            "object": "订单",
+            "required": False,
+            "sourceBlockIds": ["B2"],
+            "references": [],
+        }
+    )
+    result["actionMatches"].append(
+        {
+            "actionId": "ship",
+            "unresolved": [],
+            "assessments": [
+                assessment(
+                    "orders-export",
+                    "semantic",
+                    evidence_ids=["ev2"],
+                    differences=[
+                        {
+                            "dimension": "business_identity",
+                            "judgment": "matches",
+                            "fieldPath": "/summary/name",
+                            "note": "导出订单",
+                        },
+                        {
+                            "dimension": "response_effect",
+                            "judgment": "unknown",
+                            "note": "摘要未说明响应字段",
+                        },
+                    ],
+                )
+            ],
+        }
+    )
+    support, unresolved_actions = interface_support_by_action(result, catalog())
+    ship = by_id(
+        match_report(
+            result,
+            catalog(),
+            ["orders-export"],
+            [],
+            {"orders-export": item(digest="digest-orders-export")},
+            support,
+            unresolved_actions,
+        )
+    )["ship"]
+    assert [(row.dimension, row.judgment) for row in ship.coverage[0].fields] == [
+        ("business_identity", "matches")
+    ]
+    assert ship.coverage[0].unverified_fields == 1
+    assert "response_effect" not in {row.dimension for row in ship.coverage[0].fields}
+
+
+def test_report_does_not_cover_an_action_with_only_unverified_differences() -> None:
+    result = frozen_result()
+    result["actionMatches"][1]["assessments"] = [
+        assessment(
+            "orders-export",
+            "semantic",
+            evidence_ids=["ev2"],
+            differences=[
+                {"dimension": "response_effect", "judgment": "unknown", "note": "摘要未说明"}
+            ],
+        )
+    ]
+    support, unresolved_actions = interface_support_by_action(result, catalog())
+    assert support["export"] == {}
+    export = by_id(
+        match_report(
+            result,
+            catalog(),
+            ["orders-export"],
+            [],
+            {"orders-export": item(digest="digest-orders-export")},
+            support,
+            unresolved_actions,
+        )
+    )["export"]
+    assert export.coverage == []
+
+
 def test_report_keeps_version_drift_visible() -> None:
     report = build_report(
         ["orders-create"],

@@ -167,20 +167,30 @@ FIT_RANK = {"direct": 0, "semantic": 1, "possible": 2}
 
 
 def _report_fields(assessment: dict[str, Any]) -> list[MatchReportField]:
+    """Return only the field differences the summary proved.
+
+    ``unknown`` says the summary could not verify that field, so it is not field
+    evidence for the hit and is counted by ``_unverified_fields`` instead.
+    """
     fields: list[MatchReportField] = []
     for row in assessment.get("differences") or []:
-        if row.get("judgment") == "conflicts":
+        if row.get("judgment") not in {"supports", "matches"}:
             continue
         fields.append(
             MatchReportField(
                 dimension=row.get("dimension", ""),
                 field_path=row.get("fieldPath"),
                 note=row.get("note", ""),
+                judgment=row["judgment"],
             )
         )
         if len(fields) >= REPORT_FIELD_LIMIT:
             break
     return fields
+
+
+def _unverified_fields(assessment: dict[str, Any]) -> int:
+    return sum(1 for row in assessment.get("differences") or [] if row.get("judgment") == "unknown")
 
 
 def _report_quotes(
@@ -365,6 +375,7 @@ def match_report(
                             item, assessment, catalog_by_id.get(identifier) or {}
                         ),
                         fields=_report_fields(assessment),
+                        unverified_fields=_unverified_fields(assessment),
                         quotes=_report_quotes(list(assessment.get("evidenceIds") or []), evidence),
                     )
                 )

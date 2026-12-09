@@ -960,8 +960,9 @@ function matchReport(): InterfaceConfigMatchReport {
   return { actions: [
     { actionId: 'create', order: 1, scenarioId: 'order', scenarioTitle: '订单', verb: '创建', object: '订单', required: true,
       material: [{ sourceBlockId: 'B1', locator: '第1段', quote: '通过 POST /orders 创建订单' }],
-      coverage: [{ interfaceId: 'a', fit: 'direct', versionChanged: false,
-        fields: [{ dimension: 'business_identity', fieldPath: '/path', note: '业务一致' }],
+      coverage: [{ interfaceId: 'a', fit: 'direct', versionChanged: false, unverifiedFields: 2,
+        fields: [{ dimension: 'business_identity', fieldPath: '/path', note: '业务一致', judgment: 'supports' },
+          { dimension: 'request_field', fieldPath: '/requestSummary/fields/0', note: '字段一致', judgment: 'matches' }],
         quotes: [{ locator: '第1段', quote: 'POST /orders' }] }],
       candidates: [] },
     { actionId: 'export', order: 2, scenarioId: 'order', scenarioTitle: '订单', verb: '导出', object: '订单', required: false,
@@ -994,6 +995,9 @@ it('leads with the match conclusion and adds an uncovered interface without addi
   expect(screen.getByRole('button', { name: '复制位置' })).toBeVisible()
   fireEvent.click(screen.getByRole('button', { name: /接口依据/ }))
   expect(screen.getByText('业务一致')).toBeInTheDocument()
+  expect(screen.getByText('支持')).toBeInTheDocument()
+  expect(screen.getByText('字段匹配')).toBeInTheDocument()
+  expect(screen.getByText('另有 2 项字段差异无法判断，未计为证据')).toBeInTheDocument()
   expect(screen.getByText('POST /orders')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: /未覆盖动作/ }))
   fireEvent.click(screen.getByRole('button', { name: '补选接口 订单明细' }))

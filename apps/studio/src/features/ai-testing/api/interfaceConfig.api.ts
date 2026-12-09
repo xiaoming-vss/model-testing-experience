@@ -25,7 +25,7 @@ export type InterfaceConfigItem = {
 }
 
 export type MatchReportMaterial = { sourceBlockId: string; locator: string; quote?: string }
-export type MatchReportField = { dimension: string; fieldPath?: string | null; note: string }
+export type MatchReportField = { dimension: string; fieldPath?: string | null; note: string; judgment: 'supports' | 'matches' }
 export type MatchReportQuote = { locator: string; quote: string }
 export type MatchReportFit = 'direct' | 'semantic' | 'possible'
 export type MatchReportCoverage = {
@@ -33,6 +33,8 @@ export type MatchReportCoverage = {
   fit: MatchReportFit
   versionChanged: boolean
   fields: MatchReportField[]
+  /** Field differences the summary could not prove; they are never listed as evidence. */
+  unverifiedFields?: number
   quotes: MatchReportQuote[]
 }
 export type MatchReportCandidate = {

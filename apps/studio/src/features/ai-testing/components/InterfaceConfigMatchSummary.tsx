@@ -8,6 +8,7 @@ import type {
   InterfaceConfigMatchReport,
   MatchReportAction,
   MatchReportCandidate,
+  MatchReportField,
   MatchReportFit,
 } from '../api/interfaceConfig.api'
 
@@ -23,6 +24,12 @@ const fitLabels: Record<MatchReportFit, string> = {
   direct: '直接引用',
   semantic: '语义匹配',
   possible: '可能匹配',
+}
+// Only proved differences are field evidence; the tag separates direct support from
+// a field-level correspondence the summary could match.
+const judgmentLabels: Record<MatchReportField['judgment'], string> = {
+  supports: '支持',
+  matches: '字段匹配',
 }
 
 function actionLabel(action: MatchReportAction) {
@@ -272,9 +279,15 @@ function EvidenceRow({ interfaceId, rows, item, onLocate }: {
         {link.fields.length ? <dl className="mt-1 grid gap-0.5">
           {link.fields.map((field, index) => <div key={`${field.dimension}:${index}`} className="grid grid-cols-[72px_minmax(0,1fr)] gap-2 text-[10.5px]">
             <dt className="text-[var(--srf-text-muted)] [overflow-wrap:anywhere]">{field.fieldPath || field.dimension}</dt>
-            <dd className="m-0 text-[var(--srf-text-secondary)] [overflow-wrap:anywhere]">{field.note}</dd>
+            <dd className="m-0 text-[var(--srf-text-secondary)] [overflow-wrap:anywhere]">
+              <Tag className="m-0 me-1" color={field.judgment === 'supports' ? 'blue' : undefined}>{judgmentLabels[field.judgment]}</Tag>
+              {field.note}
+            </dd>
           </div>)}
         </dl> : null}
+        {link.unverifiedFields ? <p className="m-0 mt-1 text-[10.5px] text-[var(--srf-text-muted)]">
+          另有 {link.unverifiedFields} 项字段差异无法判断，未计为证据
+        </p> : null}
         {link.quotes.map((quote, index) => <figure key={`${quote.locator}:${index}`} className="m-0 mt-1 border-s-2 border-[var(--srf-accent-border)] ps-2">
           <blockquote className={matchQuoteTextClass}>{quote.quote}</blockquote>
           <figcaption className={`flex items-center gap-1.5 ${matchTinyMutedClass}`}>

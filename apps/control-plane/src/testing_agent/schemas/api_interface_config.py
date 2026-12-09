@@ -39,6 +39,7 @@ class MatchReportField(CandidateContract):
     dimension: str
     field_path: str | None = Field(default=None, exclude_if=lambda value: value is None)
     note: str
+    judgment: Literal["supports", "matches"]
 
 
 class MatchReportQuote(CandidateContract):
@@ -51,6 +52,8 @@ class MatchReportCoverage(CandidateContract):
     fit: Literal["direct", "semantic", "possible"]
     version_changed: bool = False
     fields: list[MatchReportField] = Field(default_factory=list)
+    # Differences the summary could not prove are counted, never shown as evidence.
+    unverified_fields: int = Field(default=0, exclude_if=lambda value: not value)
     quotes: list[MatchReportQuote] = Field(default_factory=list)
 
 
