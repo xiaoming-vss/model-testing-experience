@@ -3,7 +3,7 @@ import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useProjectAccess } from '@/domain/projects/hooks/useProjectAccess'
 import { configExtractionTarget, configLegacySource, interfaceConfigApi, type ConfigChanges, type ConfigContinuation, type ConfigContinuationIdentity, type ConfigExtractionTarget, type ConfigRunBase, type InterfaceConfigCandidate, type InterfaceConfigCurrent } from '../api/interfaceConfig.api'
 import type { CandidateAdoptResult } from '../api/generationCandidates.contract'
-import { configCurrentKey, configDetailKey, configErrorLabel, isCurrentConfigSource, useConfigContinuation, useInterfaceConfig } from './useInterfaceConfig'
+import { configCurrentKey, configDetailKey, configErrorLabel, isCurrentConfigSource, readyConfigCandidate, useConfigContinuation, useInterfaceConfig } from './useInterfaceConfig'
 
 export type InterfaceConfigWorkspaceProps = {
   actorId?: string
@@ -50,7 +50,7 @@ function saveSourceIsCurrent(client: QueryClient, requirementId: string, view: R
     if (!shownId && current !== slot) return false
   } else if (current?.candidateId === shownId) return false
   if (!source) return true
-  const detail = client.getQueryData<InterfaceConfigCandidate>(configDetailKey(requirementId, source.candidateId))
+  const detail = readyConfigCandidate(client, requirementId, source.candidateId)
   return detail?.candidateToken === source.expectedCandidateToken && detail.currentAttemptId === source.expectedAttemptId
 }
 

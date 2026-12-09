@@ -7,7 +7,7 @@ import { ActionButton } from '@/shared/components/ActionButton'
 import { randomId } from '@/shared/utils/crypto'
 import { INTERFACE_CONFIG_LABEL, type InterfaceConfigCandidate, type InterfaceConfigCurrent, type InterfaceConfigItem, type InterfaceConfigSummary } from '../api/interfaceConfig.api'
 import type { DependencyGraph } from '../api/apiDependency.contract'
-import { configErrorLabel, useConfigCandidate } from '../hooks/useInterfaceConfig'
+import { configErrorLabel, useConfigCandidate, useConfigCandidateReady } from '../hooks/useInterfaceConfig'
 import { configSaveSource, useConfigWorkspace, type ConfigSaveSource, type InterfaceConfigWorkspaceProps } from '../hooks/useConfigWorkspace'
 import { useInterfaceSelectionGuard } from '../hooks/useInterfaceSelectionGuard'
 import { fieldDraftWarning, useDependencyFieldDraft } from '../hooks/useDependencyFieldDraft'
@@ -191,12 +191,13 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
   const validation = error && (error.command.kind === 'edit' || error.command.kind === 'derive' || error.command.kind === 'create') &&
     error.command.body.graph === draft?.graph ? error.validation : undefined
   const canAddInterfaces = canChange && !busy && !running && !readError && !editing
-  const canRemove = canAddInterfaces && (!shownId || Boolean(source))
+  const candidateReady = useConfigCandidateReady(requirementId, shownId)
+  const canRemove = canAddInterfaces && candidateReady && (!shownId || Boolean(source))
   const { removalTarget, closeRemoval, impactChanged, reviewUnavailable, needsReview, canConfirmRemoval, visibleRemovalNotice, setRemovalNotice,
-    undoNotice, undoAlreadyPresent, canUndoRemoval, removalCounts, removalFailure, retryId, visibleUndoReceipt, replayRemoval,
+    undoNotice, undoAlreadyPresent, canUndoRemoval, removalCounts, removalFailure, pendingReview, removalUncertain, retryId, visibleUndoReceipt, replayRemoval,
     requestRemoval, confirmRemoval, retryRemoval, undoRemoval, dismissUndo } =
     useRemovalFlow({ requirementId, list, shownId: shownId ?? undefined, viewKey, source, canRemove, save, replay, pending, error, setLocalError,
-      reviewConfig: shownId ? sourceDetail?.interfaceConfig : list })
+      reviewConfig: candidateReady ? (shownId ? sourceDetail?.interfaceConfig : list) : undefined })
   const { focus, setFocus, locatedInterface, locateInterface, addInterface, setAddedNotice, visibleAddedNotice } =
     useMatchSummaryActions({ graph: fields.scope.graph, canAdd: canAddInterfaces, shownId: shownId ?? undefined, save })
   useInterfaceSelectionGuard(open && editing,
@@ -295,15 +296,18 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
       leaveFields={fields.leave} />, inspectorContainer)}
     {open && inspectorActionContainer && createPortal(footer, inspectorActionContainer)}
     <Modal open={Boolean(removalTarget)} title="从配置移除接口？" className={`tp-surface ${configStyles.surface}`} okText={needsReview ? '重新确认移除' : '从配置移除'}
-      cancelText="取消" destroyOnHidden okButtonProps={{ danger: true, loading: busy && !pending?.uncertain, disabled: !canConfirmRemoval }}
+      cancelText="取消" destroyOnHidden okButtonProps={{ danger: true, loading: busy && !removalUncertain, disabled: !canConfirmRemoval }}
       onOk={() => void confirmRemoval()} onCancel={closeRemoval}>
+      {pendingReview && <p className="m-0 mb-2 text-xs text-(--srf-text-secondary) [overflow-wrap:anywhere]">
+        {pendingReview.candidateId ? `原请求候选 ${pendingReview.candidateId}` : '原请求来源为历史配置'}
+      </p>}
       {removalTarget && <RemovalDialogBody target={removalTarget} />}
       {impactChanged && <Alert className="mt-3" type="warning" showIcon title="配置版本已变化，请重新核对当前影响。" />}
       {reviewUnavailable && <Alert className="mt-3" type="warning" showIcon title="当前配置版本无法复核此接口。请刷新后从当前选集重新发起。" />}
-      {removalTarget && removalFailure && <Alert className="mt-3" type={pending?.uncertain ? 'warning' : 'error'} showIcon
-        title={pending?.uncertain ? '移除结果尚未确认' : localError ?? error?.message}
-        description={pending?.uncertain ? '请求可能已送达。先重试上次请求，避免重复创建候选或重复移除。' : undefined}
-        action={pending?.uncertain ? <Button size="small" disabled={editing} onClick={() => void retryRemoval()}>重试上次请求</Button> : undefined} />}
+      {removalUncertain && <Alert className="mt-3" type="warning" showIcon title="移除结果尚未确认"
+        description="请求可能已送达。先重试上次请求，避免重复创建候选或重复移除。"
+        action={<Button size="small" disabled={editing} onClick={() => void retryRemoval()}>重试上次请求</Button>} />}
+      {removalFailure && <Alert className="mt-3" type="error" showIcon title={localError ?? error?.message} />}
     </Modal>
   </>
 }

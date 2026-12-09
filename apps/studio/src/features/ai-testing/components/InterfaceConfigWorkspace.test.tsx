@@ -81,6 +81,7 @@ let failEdit: boolean
 let failDerive: boolean
 let failedEditReplacement: InterfaceConfigCandidate | undefined
 let adoptedDetailReply: (() => Promise<Response>) | undefined
+let adoptedDeriveReply: (() => Promise<Response>) | undefined
 let failTransport: boolean
 let legacyRunning: boolean
 let calls: { path: string; method: string; body: Record<string, unknown> }[]
@@ -96,6 +97,7 @@ beforeEach(() => {
   allowExecute = true
   currentReply = undefined
   adoptedDetailReply = undefined
+  adoptedDeriveReply = undefined
   failedEditReplacement = undefined
   scenarioFailure = undefined
   slot = { stage: 'interface_config', currentToken: 'slot-token', candidateId: null, content: null, format: null, invalidatedAt: null,
@@ -146,6 +148,7 @@ beforeEach(() => {
     }
     if (path === '/candidates/version-2') return ok(candidate)
     if (path === '/candidates/candidate-b') return ok(extraCandidate)
+    if (path === '/candidates/adopted-v1/derive' && method === 'POST' && adoptedDeriveReply) return adoptedDeriveReply()
     const adoptedId = path.split('/')[2]
     const adoptedCandidate = adoptedCandidates.get(adoptedId)
     if (adoptedCandidate && method === 'GET') return ok(adoptedCandidate)
@@ -1033,6 +1036,78 @@ it('reviews removal from the same detail version as the token even when the curr
   close()
 })
 
+it('keeps the original removal impact visible while a timed-out request is replayed', async () => {
+  slot.capabilities!.dependencyGraphEnabled = true
+  const original = { ...configWithReference('待回执候选 A 的场景'), candidateId: 'adopted-v1', editable: false }
+  const latest = { ...configWithReference('新采用候选 B 的场景'), candidateId: 'candidate-b', candidateToken: 'b-token', editable: false }
+  slot = { ...slot, candidateId: original.candidateId, interfaceConfig: original.interfaceConfig }
+  adoptedCandidates.set(original.candidateId, original)
+  extraCandidate = latest
+  adoptedDeriveReply = async () => {
+    slot = { ...slot, candidateId: latest.candidateId, currentToken: 'adoption-b', interfaceConfig: latest.interfaceConfig }
+    return ok({ reason: 'timeout' }, 408)
+  }
+  const { close } = mount()
+  fireEvent.click(await screen.findByRole('button', { name: '退货申请' }))
+  fireEvent.click(await screen.findByRole('button', { name: '从配置移除接口 退货申请' }))
+  const dialog = (await screen.findByText('从配置移除接口？')).closest('.ant-modal') as HTMLElement
+  await waitFor(() => expect(within(dialog).getByText('待回执候选 A 的场景')).toBeVisible())
+  fireEvent.click(within(dialog).getByRole('button', { name: '从配置移除' }))
+  const retry = await within(dialog).findByRole('button', { name: '重试上次请求' })
+  expect(within(dialog).getByText('待回执候选 A 的场景')).toBeVisible()
+  expect(within(dialog).getByText(/原请求候选.*adopted-v1/)).toBeVisible()
+  expect(within(dialog).queryByText('新采用候选 B 的场景')).not.toBeInTheDocument()
+  expect(within(dialog).getByRole('button', { name: '从配置移除' })).toBeDisabled()
+  let finishReplay!: (response: Response) => void
+  adoptedDeriveReply = () => new Promise(resolve => { finishReplay = resolve })
+  fireEvent.click(retry)
+  const originalWrites = writes('/candidates/adopted-v1/derive')
+  expect(originalWrites).toHaveLength(2)
+  expect(originalWrites[1].body).toEqual(originalWrites[0].body)
+  expect(within(dialog).getByText('待回执候选 A 的场景')).toBeVisible()
+  await act(async () => finishReplay(ok({ reason: 'concurrent_change' }, 409)))
+  await waitFor(() => expect(within(dialog).getByText('新采用候选 B 的场景')).toBeVisible())
+  expect(writes('/candidates/candidate-b/derive')).toHaveLength(0)
+  fireEvent.click(await within(dialog).findByRole('button', { name: '重新确认移除' }))
+  await waitFor(() => expect(writes('/candidates/candidate-b/derive')[0]?.body).toMatchObject({ expectedCandidateToken: 'b-token' }))
+  close()
+})
+
+it('blocks cached removal tokens when the candidate detail is invalidated or a 409 refresh fails', async () => {
+  slot.capabilities!.dependencyGraphEnabled = true
+  const original = { ...configWithReference('旧候选详情'), candidateId: 'adopted-v1', editable: false }
+  const latest = { ...original, candidateToken: 'renewed-token', interfaceConfig: configWithReference('回读恢复后的影响').interfaceConfig }
+  slot = { ...slot, candidateId: original.candidateId, interfaceConfig: original.interfaceConfig }
+  const derivePath = '/candidates/adopted-v1/derive'
+  failDerive = true
+  adoptedDetailReply = async () => writes(derivePath).length ? ok({}, 503) : ok(original)
+  const { client, close } = mount()
+  fireEvent.click(await screen.findByRole('button', { name: '退货申请' }))
+  fireEvent.click(await screen.findByRole('button', { name: '从配置移除接口 退货申请' }))
+  const dialog = (await screen.findByText('从配置移除接口？')).closest('.ant-modal') as HTMLElement
+  const confirm = within(dialog).getByRole('button', { name: '从配置移除' })
+  const queryKey = configDetailKey('req', original.candidateId)
+  act(() => {
+    void client.invalidateQueries({ queryKey, exact: true, refetchType: 'none' })
+    fireEvent.click(confirm)
+  })
+  expect(writes(derivePath)).toHaveLength(0)
+  await waitFor(() => expect(confirm).toBeDisabled())
+  await act(async () => client.refetchQueries({ queryKey, exact: true }))
+  fireEvent.click(confirm)
+  await screen.findByText('读取依赖图编辑版本失败')
+  const retry = within(dialog).getByRole('button', { name: '重新确认移除' })
+  await waitFor(() => expect(retry).toBeDisabled())
+  fireEvent.click(retry)
+  expect(writes(derivePath)).toHaveLength(1)
+  adoptedDetailReply = async () => ok(latest)
+  await act(async () => client.refetchQueries({ queryKey, exact: true }))
+  await waitFor(() => expect(within(dialog).getByText('回读恢复后的影响')).toBeVisible())
+  fireEvent.click(retry)
+  await waitFor(() => expect(writes(derivePath)[1]?.body).toMatchObject({ expectedCandidateToken: 'renewed-token' }))
+  close()
+})
+
 it('refreshes removal impact after a 409 and requires confirmation again from the stage retry', async () => {
   slot.capabilities!.dependencyGraphEnabled = true
   candidate = configWithReference('原有引用')
@@ -1445,6 +1520,32 @@ it('locates the precise action when one scene uses an interface twice', async ()
   fireEvent.click(await screen.findByRole('button', { name: /查看匹配明细/ }))
   click('定位再次创建订单')
   await waitFor(() => expect(document.querySelector('[data-located="second"]')).toBeVisible())
+  close()
+})
+
+it.each([true, false])('locates the chosen interface chip when the action step uses another interface (has step: %s)', async hasStep => {
+  slot.capabilities!.dependencyGraphEnabled = true
+  candidate = configWithReference('多接口覆盖', 'create')
+  const config = candidate.interfaceConfig
+  config.items.push(manual)
+  config.interfaceIds.push('b')
+  if (hasStep) config.graph!.scenarios[0].steps.push({ stepId: 'other', interfaceId: 'b', source: 'manual', evidenceRefs: [] })
+  const [action] = matchReport().actions
+  const [coverage] = action.coverage
+  config.matchReport = { actions: [{ ...action, scenarioId: 'scene', coverage: [{ ...coverage, interfaceId: 'b' }, coverage] }] }
+  const { close } = mount()
+  fireEvent.click(await screen.findByRole('button', { name: /候选 version-/ }))
+  fireEvent.click(await screen.findByRole('button', { name: /查看匹配明细/ }))
+  click('定位接口 订单明细')
+  if (hasStep) await waitFor(() => expect(document.querySelector('[data-located="other"]')).toBeVisible())
+  else {
+    const pool = screen.getByRole('region', { name: '接口资源池' })
+    await waitFor(() => expect(within(pool).getByRole('button', { name: /^全部选集/ })).toHaveAttribute('aria-pressed', 'true'))
+  }
+  expect(document.querySelector('[data-located="create"]')).toBeNull()
+  fireEvent.click(await screen.findByRole('button', { name: /查看匹配明细/ }))
+  click('定位创建订单')
+  await waitFor(() => expect(document.querySelector('[data-located="create"]')).toBeVisible())
   close()
 })
 

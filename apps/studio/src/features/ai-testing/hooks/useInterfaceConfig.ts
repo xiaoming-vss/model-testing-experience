@@ -1,17 +1,30 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { CANDIDATE_ACTIVE_POLL_INTERVAL, CANDIDATE_IDLE_POLL_INTERVAL } from '@/domain/runs/polling'
 import { ApiError } from '@/shared/api/request'
 import { usePaneActive } from '@/shared/ui/paneActivity'
 import { randomId } from '@/shared/utils/crypto'
 import { getErrorMessage } from '@/utils/format'
-import { configErrorData, configExtractionTarget, interfaceConfigApi, type ConfigContinuationIdentity, type ConfigExtractionTarget, type ConfigRetryObservation, type InterfaceConfigAttempt, type InterfaceConfigCurrent } from '../api/interfaceConfig.api'
+import { configErrorData, configExtractionTarget, interfaceConfigApi, type ConfigContinuationIdentity, type ConfigExtractionTarget, type ConfigRetryObservation, type InterfaceConfigAttempt, type InterfaceConfigCandidate, type InterfaceConfigCurrent } from '../api/interfaceConfig.api'
 
 const rootKey = (requirementId: string) => ['interfaceConfig', requirementId] as const
 export const configCurrentKey = (requirementId: string) => [...rootKey(requirementId), 'current'] as const
 const adoptionKey = (requirementId: string) => [...rootKey(requirementId), 'acknowledgedAdoption'] as const
 export const configDetailKey = (requirementId: string, id: string) => [...rootKey(requirementId), 'candidate', id] as const
 const pageSize = 20
+
+export function readyConfigCandidate(client: QueryClient, requirementId: string, id: string) {
+  const reading = client.getQueryState<InterfaceConfigCandidate>(configDetailKey(requirementId, id))
+  if (reading?.status === 'success' && reading.fetchStatus === 'idle' && !reading.isInvalidated && reading.data?.candidateId === id) {
+    return reading.data
+  }
+}
+
+export function useConfigCandidateReady(requirementId: string, id?: string | null) {
+  const client = useQueryClient()
+  // With a zero stale time, the observer's isStale flag cannot distinguish invalidation.
+  return useSyncExternalStore(client.getQueryCache().subscribe, () => !id || Boolean(readyConfigCandidate(client, requirementId, id)))
+}
 
 export function refreshCurrentConfigExtraction(client: QueryClient, requirementId: string) {
   return Promise.all([

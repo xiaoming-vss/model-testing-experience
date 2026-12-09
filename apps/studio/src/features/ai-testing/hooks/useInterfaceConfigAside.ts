@@ -69,7 +69,8 @@ export function useRemovalFlow({ requirementId, list, reviewConfig, shownId, vie
   const undoNotice = visibleUndoReceipt
     ? `已把「${visibleUndoReceipt.name}」补回选集；原移除清理的场景步骤和连线没有恢复，需要重新添加。` : undefined
   const failed = removalCommand(error?.command)
-  const uncertain = pending?.uncertain ? removalCommand(pending.command) : undefined
+  const inFlight = removalCommand(pending?.command)
+  const uncertain = pending?.uncertain ? inFlight : undefined
 
   function review(id: string): RemovalReview | undefined {
     const item = reviewConfig?.items.find(value => value.interfaceId === id)
@@ -78,15 +79,18 @@ export function useRemovalFlow({ requirementId, list, reviewConfig, shownId, vie
     return { requirementId, view: viewKey, candidateId: shownId, source, item, impact }
   }
 
-  const currentReview = requested?.requirementId === requirementId ? review(requested.item.interfaceId) : undefined
-  const impactChanged = Boolean(requested && currentReview && (requested.view !== currentReview.view ||
-    requested.source?.expectedCandidateToken !== currentReview.source?.expectedCandidateToken ||
-    requested.source?.expectedAttemptId !== currentReview.source?.expectedAttemptId))
-  const removalTarget = currentReview ?? (requested?.requirementId === requirementId ? requested : undefined)
-  const canConfirmRemoval = Boolean(canRemove && currentReview && !uncertain)
+  const openReview = requested?.requirementId === requirementId ? requested : undefined
+  const pendingReview = openReview && attempted?.requirementId === requirementId && inFlight?.id === attempted.item.interfaceId &&
+    inFlight.candidateId === attempted.candidateId && inFlight.id === openReview.item.interfaceId ? attempted : undefined
+  const currentReview = openReview && !pendingReview ? review(openReview.item.interfaceId) : undefined
+  const impactChanged = Boolean(openReview && currentReview && (openReview.view !== currentReview.view ||
+    openReview.source?.expectedCandidateToken !== currentReview.source?.expectedCandidateToken ||
+    openReview.source?.expectedAttemptId !== currentReview.source?.expectedAttemptId))
+  const removalTarget = pendingReview ?? currentReview ?? openReview
+  const canConfirmRemoval = Boolean(canRemove && currentReview && !inFlight)
   const failedReview = attempted?.requirementId === requirementId && failed?.id === attempted.item.interfaceId &&
     failed.candidateId === attempted.candidateId ? failed : undefined
-  const needsReview = impactChanged || Boolean(requested && failedReview?.id === requested.item.interfaceId)
+  const needsReview = impactChanged || Boolean(openReview && !pendingReview && failedReview?.id === openReview.item.interfaceId)
   const retryId = failedReview && failedReview.candidateId === shownId && !uncertain ? failedReview.id : undefined
 
   function requestRemoval(id: string) {
@@ -134,10 +138,11 @@ export function useRemovalFlow({ requirementId, list, reviewConfig, shownId, vie
     }
   }
 
-  return { removalTarget, closeRemoval: () => setRequested(undefined), impactChanged, needsReview, canConfirmRemoval,
-    reviewUnavailable: Boolean(removalTarget && !currentReview),
+  return { removalTarget, pendingReview, removalUncertain: Boolean(pendingReview && uncertain),
+    closeRemoval: () => setRequested(undefined), impactChanged, needsReview, canConfirmRemoval,
+    reviewUnavailable: Boolean(openReview && !pendingReview && !currentReview),
     visibleRemovalNotice, setRemovalNotice, undoNotice, undoAlreadyPresent, canUndoRemoval, removalCounts,
-    removalFailure: Boolean(requested && (uncertain?.id === requested.item.interfaceId || failed?.id === requested.item.interfaceId)),
+    removalFailure: Boolean(openReview && !pendingReview && failedReview?.id === openReview.item.interfaceId),
     retryId, visibleUndoReceipt, requestRemoval, confirmRemoval, retryRemoval, replayRemoval: uncertain ? retryRemoval : undefined,
     undoRemoval, dismissUndo: () => setUndoReceipt(undefined) }
 }
@@ -154,11 +159,11 @@ export function useMatchSummaryActions({ graph, canAdd, shownId, save }: {
   const [located, setLocated] = useState<{ candidateId?: string; interfaceId: string }>()
   const [addedNotice, setAddedNotice] = useState<{ candidateId: string; kind: string; interfaceName: string; actionName: string; uncertain: boolean }>()
   const locatedInterface = located?.candidateId === shownId ? located : undefined
-  function locateInterface(interfaceId: string, scenarioId?: string, actionId?: string) {
+  function locateInterface(interfaceId: string, scenarioId?: string, actionId?: string, target: 'action' | 'interface' = 'interface') {
     // Resolve against the graph the canvas renders, which can still be an unsaved draft.
     const referencesInterface = (item: DependencyGraph['scenarios'][number]) => item.steps.some(step => step.interfaceId === interfaceId)
     const expectedScene = graph.scenarios.find(item => item.scenarioId === scenarioId)
-    const exact = expectedScene?.steps.find(item => item.stepId === actionId)
+    const exact = expectedScene?.steps.find(item => item.stepId === actionId && (target === 'action' || item.interfaceId === interfaceId))
     const scene = expectedScene && (exact || referencesInterface(expectedScene)) ? expectedScene : graph.scenarios.find(referencesInterface)
     const step = exact ?? scene?.steps.find(item => item.interfaceId === interfaceId)
     if (scene && step) {
