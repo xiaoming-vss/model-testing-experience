@@ -3789,6 +3789,16 @@ def config_data(response, status):
     return response.json()["data"]
 
 
+def config_view(ready, response, status):
+    """Read the saved candidate detail after a receipt that only names identity and version."""
+    return config_saved(ready, config_data(response, status))
+
+
+def config_saved(ready, receipt):
+    """Read the candidate detail a write receipt now refers to instead of embedding."""
+    return read(ready, ready.config_path + "/candidates/" + receipt["candidateId"])
+
+
 def config_edit_version(item):
     return {
         "expectedCandidateToken": item["candidateToken"],
@@ -3932,9 +3942,7 @@ def test_dependency_graph_adopt_import_freezes_dfmr_shapes_and_worker_capability
     incomplete = scenario_payload("needs-input", ["detail"], [])
     graph = {"schemaVersion": version, "scenarios": [detail, slicing, draft, incomplete]}
     create = {"requestId": str(uuid4()), "interfaceIds": identifiers, "graph": graph}
-    candidate = config_data(config_command(ready, "post", "/candidates", **create), 201)[
-        "candidate"
-    ]
+    candidate = config_view(ready, config_command(ready, "post", "/candidates", **create), 201)
     checked = candidate["interfaceConfig"]["validation"]["scenarios"]
     assert [(entry["scenarioId"], entry["status"]) for entry in checked] == [
         ("task-detail", "ready"),
@@ -3948,7 +3956,7 @@ def test_dependency_graph_adopt_import_freezes_dfmr_shapes_and_worker_capability
     saved = candidate["interfaceConfig"]["graph"]
     saved["scenarios"][0]["steps"][0]["position"] = {"x": 45, "y": 60}
     command = {"requestId": str(uuid4()), **config_edit_version(candidate), "graph": saved}
-    candidate = config_data(config_command(ready, "patch", path, **command), 200)["candidate"]
+    candidate = config_view(ready, config_command(ready, "patch", path, **command), 200)
     assert read(ready, ready.config_path + path)["interfaceConfig"]["graph"] == saved
     assert config_data(config_command(ready, "patch", path, **command), 200)["replayed"]
     assert (
@@ -4216,9 +4224,7 @@ def test_unified_config_reads_match_report_and_recomputes_after_removal(dfmr_can
 def test_manual_config_has_no_match_report(dfmr_candidate):
     ready, identifiers = dfmr_candidate
     create = {"requestId": str(uuid4()), "interfaceIds": identifiers}
-    candidate = config_data(config_command(ready, "post", "/candidates", **create), 201)[
-        "candidate"
-    ]
+    candidate = config_view(ready, config_command(ready, "post", "/candidates", **create), 201)
     assert "matchReport" not in candidate["interfaceConfig"]
 
 
@@ -4435,7 +4441,8 @@ def test_unified_matched_readiness_requires_scoped_proof(dfmr_candidate, proof):
             "kind": "sequence",
         }
     )
-    candidate = config_data(
+    candidate = config_view(
+        ready,
         config_command(
             ready,
             "patch",
@@ -4445,7 +4452,7 @@ def test_unified_matched_readiness_requires_scoped_proof(dfmr_candidate, proof):
             **config_edit_version(candidate),
         ),
         200,
-    )["candidate"]
+    )
     check_status(candidate, "incomplete")
 
     graph["scenarios"][0]["businessReviews"] = [
@@ -4488,7 +4495,8 @@ def test_unified_matched_readiness_requires_scoped_proof(dfmr_candidate, proof):
         )
     else:
         graph["scenarios"][0]["businessReviews"][0]["stepId"] = "target"
-    candidate = config_data(
+    candidate = config_view(
+        ready,
         config_command(
             ready,
             "patch",
@@ -4498,14 +4506,15 @@ def test_unified_matched_readiness_requires_scoped_proof(dfmr_candidate, proof):
             **config_edit_version(candidate),
         ),
         200,
-    )["candidate"]
+    )
     check_status(candidate, "ready")
 
     if proof == "condition":
         graph["scenarios"][0]["dependencies"].pop()
     else:
         graph["scenarios"][0]["businessReviews"].clear()
-    candidate = config_data(
+    candidate = config_view(
+        ready,
         config_command(
             ready,
             "patch",
@@ -4515,7 +4524,7 @@ def test_unified_matched_readiness_requires_scoped_proof(dfmr_candidate, proof):
             **config_edit_version(candidate),
         ),
         200,
-    )["candidate"]
+    )
     check_status(candidate, "incomplete")
 
 
@@ -4572,7 +4581,8 @@ def test_unified_state_proof_only_resolves_its_exact_match_gap(dfmr_candidate, s
         } == expected
 
     def patch(item):
-        return config_data(
+        return config_view(
+            ready,
             config_command(
                 ready,
                 "patch",
@@ -4582,7 +4592,7 @@ def test_unified_state_proof_only_resolves_its_exact_match_gap(dfmr_candidate, s
                 **config_edit_version(item),
             ),
             200,
-        )["candidate"]
+        )
 
     def state_edge(name, pointer, value, constraint):
         return {
@@ -4740,7 +4750,8 @@ def test_unified_rematch_after_removal_preserves_scoped_state_gap(dfmr_candidate
     [original] = graph["scenarios"]
 
     def save(item, value):
-        return config_data(
+        return config_view(
+            ready,
             config_command(
                 ready,
                 "patch",
@@ -4750,7 +4761,7 @@ def test_unified_rematch_after_removal_preserves_scoped_state_gap(dfmr_candidate
                 **config_edit_version(item),
             ),
             200,
-        )["candidate"]
+        )
 
     empty = save(first, {**graph, "scenarios": []})
     rematched = match(
@@ -4951,11 +4962,11 @@ def test_unified_rematch_preserves_strict_state_proof(
     first = match(first_mode)
     graph = first["interfaceConfig"]["graph"]
     [original] = graph["scenarios"]
-    removed = save(first, {**graph, "scenarios": []})["candidate"]
+    removed = config_saved(ready, save(first, {**graph, "scenarios": []}))
     rematched = match(next_mode, removed)
     for record in [*original["steps"], *original["dependencies"]]:
         record.update(source="manual", evidenceRefs=[])
-    restored = save(rematched, graph)["candidate"]
+    restored = config_saved(ready, save(rematched, graph))
     current = match(None, restored, different_owner=True)
     graph = current["interfaceConfig"]["graph"]
     order = graph["scenarios"][0]
@@ -4982,7 +4993,7 @@ def test_unified_rematch_preserves_strict_state_proof(
     order["businessReviews"].clear()
     external = order if other_scope == "step" else graph["scenarios"][1]
     external["businessReviews"] = [review(external["steps"][0])]
-    reviewed = save(current, graph)["candidate"]
+    reviewed = config_saved(ready, save(current, graph))
     assert [
         (row["scenarioId"], [gap["stepId"] for gap in row["gaps"]])
         for row in reviewed["interfaceConfig"]["validation"]["scenarios"]
@@ -5176,19 +5187,19 @@ def test_unified_runtime_inference_preserves_required_proof(dfmr_candidate, link
     first = match("external_fact")
     if hidden:
         original = first["interfaceConfig"]["graph"]
-        first = request(first, "patch", "", {**original, "scenarios": []}, 200)["candidate"]
+        first = config_saved(ready, request(first, "patch", "", {**original, "scenarios": []}, 200))
     inferred = match("runtime_state", first)
     if hidden:
         [restored] = original["scenarios"]
         for item in [*restored["steps"], *restored["dependencies"]]:
             item.update(source="manual", evidenceRefs=[])
-        inferred = request(inferred, "patch", "", original, 200)["candidate"]
+        inferred = config_saved(ready, request(inferred, "patch", "", original, 200))
     validate_gap(inferred, linked)
     graph = inferred["interfaceConfig"]["graph"]
     [order] = graph["scenarios"]
     if linked:
         order["dependencies"] = [edge for edge in order["dependencies"] if edge["kind"] != "state"]
-        inferred = request(inferred, "patch", "", graph, 200)["candidate"]
+        inferred = config_saved(ready, request(inferred, "patch", "", graph, 200))
         validate_gap(inferred, False)
     current = match(None, inferred)
     validate_gap(current, False)
@@ -5443,7 +5454,7 @@ def test_unified_rematch_reviewed_current_can_replace_stale_review(dfmr_candidat
                 "note": "已人工核验",
             }
         ]
-    reviewed = save(initial, graph)["candidate"]
+    reviewed = config_saved(ready, save(initial, graph))
     historical = adopt(reviewed)
     build(historical, 200)
     # Adopt one rematch to probe its plans and keep the identical sibling draft editable.
@@ -5484,7 +5495,7 @@ def test_unified_rematch_reviewed_current_can_replace_stale_review(dfmr_candidat
     )
     assert save(editable, repair, 400)["reason"] == "invalid_dependency_graph"
     order["businessReviews"].clear()
-    repaired = save(editable, repair)["candidate"]
+    repaired = config_saved(ready, save(editable, repair))
     assert repaired["candidateId"] == editable["candidateId"]
     latest = adopt(repaired)
     preview = build(latest, 409 if cyclic else 200)
@@ -5506,12 +5517,13 @@ def test_unified_previously_frozen_plan_cannot_skip_unlinked_state_gap(dfmr_cand
             ),
         ],
     }
-    candidate = config_data(
+    candidate = config_view(
+        ready,
         config_command(
             ready, "post", "/candidates", requestId=str(uuid4()), interfaceIds=ids, graph=graph
         ),
         201,
-    )["candidate"]
+    )
     adopted = config_data(
         config_command(ready, "post", "/adoption", **config_review_body(ready, candidate)), 200
     )
@@ -5559,7 +5571,8 @@ def test_unified_concurrent_scenario_import_replays_only_same_request(dfmr_candi
             ),
         ],
     }
-    candidate = config_data(
+    candidate = config_view(
+        ready,
         config_command(
             ready,
             "post",
@@ -5569,7 +5582,7 @@ def test_unified_concurrent_scenario_import_replays_only_same_request(dfmr_candi
             interfaceIds=identifiers,
         ),
         201,
-    )["candidate"]
+    )
     adopted = config_data(
         config_command(
             ready,
@@ -5606,7 +5619,8 @@ def test_unified_concurrent_scenario_import_replays_only_same_request(dfmr_candi
 
 
 def scenario_import_source(ready, interface_ids, scenario):
-    candidate = config_data(
+    candidate = config_view(
+        ready,
         config_command(
             ready,
             "post",
@@ -5616,7 +5630,7 @@ def scenario_import_source(ready, interface_ids, scenario):
             graph={"schemaVersion": "api_dependency_graph/1.0", "scenarios": [scenario]},
         ),
         201,
-    )["candidate"]
+    )
     adopted = config_data(
         config_command(ready, "post", "/adoption", **config_review_body(ready, candidate)), 200
     )
@@ -5881,7 +5895,8 @@ def test_unified_unrelated_http_step_preserves_match_state_gap(dfmr_candidate):
             "kind": "sequence",
         }
     )
-    candidate = config_data(
+    candidate = config_view(
+        ready,
         config_command(
             ready,
             "patch",
@@ -5892,7 +5907,7 @@ def test_unified_unrelated_http_step_preserves_match_state_gap(dfmr_candidate):
             **config_edit_version(candidate),
         ),
         200,
-    )["candidate"]
+    )
     check = candidate["interfaceConfig"]["validation"]["scenarios"][0]
     assert check["status"] == "incomplete"
     assert [gap["code"] for gap in check["gaps"]] == ["runtime_state_unverified"]
@@ -5940,7 +5955,8 @@ def test_unified_scenario_current_guard_and_exact_adoption_history(dfmr_candidat
     }
 
     def create():
-        return config_data(
+        return config_view(
+            ready,
             config_command(
                 ready,
                 "post",
@@ -5950,7 +5966,7 @@ def test_unified_scenario_current_guard_and_exact_adoption_history(dfmr_candidat
                 interfaceIds=["create", "detail"],
             ),
             201,
-        )["candidate"]
+        )
 
     def adopt(candidate, headers):
         receipt = config_data(
@@ -6103,7 +6119,8 @@ def test_unified_candidate_detail_exposes_latest_exact_adoption(dfmr_candidate):
             )
         ],
     }
-    first = config_data(
+    first = config_view(
+        ready,
         config_command(
             ready,
             "post",
@@ -6113,7 +6130,7 @@ def test_unified_candidate_detail_exposes_latest_exact_adoption(dfmr_candidate):
             interfaceIds=["create", "detail"],
         ),
         201,
-    )["candidate"]
+    )
     route = "/candidates/" + first["candidateId"]
     assert "adoptedSource" not in read(ready, ready.config_path + route)
     source = config_data(
@@ -6187,9 +6204,9 @@ def test_unified_empty_manual_replay_and_access(config_ready):
     assert current["interfaceConfig"] is None
     assert current["legacySeed"] is None
     command = {"requestId": str(uuid4())}
-    empty = config_data(config_command(ready, "post", "/candidates", **command), 201)["candidate"]
+    empty = config_view(ready, config_command(ready, "post", "/candidates", **command), 201)
     replay = config_data(config_command(ready, "post", "/candidates", **command), 201)
-    assert replay["replayed"] is True and replay["candidate"]["candidateId"] == empty["candidateId"]
+    assert replay["replayed"] is True and replay["candidateId"] == empty["candidateId"]
     assert (
         config_command(
             ready, "post", "/candidates", **command, interfaceIds=["orders-create"]
@@ -6212,7 +6229,7 @@ def test_unified_empty_manual_replay_and_access(config_ready):
         **config_edit_version(empty),
         "addInterfaceIds": ["orders-create", "orders-create"],
     }
-    edited = config_data(config_command(ready, "patch", path, **command), 200)["candidate"]
+    edited = config_view(ready, config_command(ready, "patch", path, **command), 200)
     assert edited["interfaceConfig"]["interfaceIds"] == ["orders-create"]
     assert config_data(config_command(ready, "patch", path, **command), 200)["replayed"]
     stale = config_command(ready, "patch", path, **{**command, "requestId": str(uuid4())})
@@ -6339,7 +6356,8 @@ def test_unified_real_worker_wire_and_matching_without_response_fields(config_re
         == "invalid_graph_provenance"
     )
     assert read(ready, ready.config_path + "/current")["candidateId"] is None
-    mixed = config_data(
+    mixed = config_view(
+        ready,
         config_command(
             ready,
             "patch",
@@ -6349,7 +6367,7 @@ def test_unified_real_worker_wire_and_matching_without_response_fields(config_re
             addInterfaceIds=["orders-manual"],
         ),
         200,
-    )["candidate"]
+    )
     assert [row["source"] for row in mixed["interfaceConfig"]["items"]] == ["automatic", "manual"]
     assert mixed["interfaceConfig"]["graph"] == graph
     adopt = config_review_body(ready, mixed, continueAfter=True, connectionId="llm")
@@ -6403,7 +6421,8 @@ def test_unified_real_worker_wire_and_matching_without_response_fields(config_re
     )
     assert empty["status"] == "empty" and empty["candidateId"] is None
     assert read(ready, ready.config_path + "/current")["candidateId"] == mixed["candidateId"]
-    restored = config_data(
+    restored = config_view(
+        ready,
         config_command(
             ready,
             "patch",
@@ -6413,7 +6432,7 @@ def test_unified_real_worker_wire_and_matching_without_response_fields(config_re
             addInterfaceIds=["orders-create"],
         ),
         200,
-    )["candidate"]
+    )
     assert restored["interfaceConfig"]["items"][-1]["source"] == "manual"
 
 
@@ -6452,7 +6471,8 @@ def test_legacy_seed_preserves_frozen_attempt_and_all_sources_use_same_definitio
     slot = read(ready, ready.config_path + "/current")
     seed = slot["legacySeed"]
     assert slot["candidateId"] is None and seed["taskId"] == legacy["taskId"]
-    manual = config_data(
+    manual = config_view(
+        ready,
         config_command(
             ready,
             "post",
@@ -6465,7 +6485,7 @@ def test_legacy_seed_preserves_frozen_attempt_and_all_sources_use_same_definitio
             },
         ),
         201,
-    )["candidate"]
+    )
     assert manual["interfaceConfig"]["items"][0]["source"] == "manual"
     # A pre-cutover extraction stays addressable and retains its own input after adoption.
     adopted = config_data(
@@ -6608,12 +6628,13 @@ def test_legacy_seed_preserves_frozen_attempt_and_all_sources_use_same_definitio
 @pytest.mark.parametrize("api", ["mysql"], indirect=True)
 def test_unified_mysql_concurrent_adoption_and_replay(config_ready):
     ready = config_ready
-    candidate = config_data(
+    candidate = config_view(
+        ready,
         config_command(
             ready, "post", "/candidates", requestId=str(uuid4()), interfaceIds=["orders-create"]
         ),
         201,
-    )["candidate"]
+    )
     body = config_review_body(ready, candidate)
     with ThreadPoolExecutor(max_workers=2) as pool:
         responses = list(
@@ -6653,12 +6674,13 @@ def test_unified_ambiguous_history_blocks_first_write_and_adoption(config_ready,
             )
         await session.commit()
 
-    candidate = config_data(
+    candidate = config_view(
+        ready,
         config_command(
             ready, "post", "/candidates", requestId=str(uuid4()), interfaceIds=["orders-create"]
         ),
         201,
-    )["candidate"]
+    )
     if adopted_first:
         config_data(
             config_command(ready, "post", "/adoption", **config_review_body(ready, candidate)),
@@ -6813,12 +6835,13 @@ def test_unified_unresolved_reference_excludes_semantic_substitute(config_ready)
 
 def test_unified_duplicate_manual_add_keeps_version_and_replays(config_ready):
     ready = config_ready
-    candidate = config_data(
+    candidate = config_view(
+        ready,
         config_command(
             ready, "post", "/candidates", requestId=str(uuid4()), interfaceIds=["orders-create"]
         ),
         201,
-    )["candidate"]
+    )
     path = "/candidates/" + candidate["candidateId"]
     command = {
         "requestId": str(uuid4()),
@@ -6826,9 +6849,16 @@ def test_unified_duplicate_manual_add_keeps_version_and_replays(config_ready):
         "addInterfaceIds": ["orders-create"],
     }
     receipt = config_data(config_command(ready, "patch", path, **command), 200)
-    assert receipt == {"candidate": candidate, "replayed": False}
+    # The write receipt narrows to candidate identity and version; the detail is a separate read.
+    assert receipt == {
+        "candidateId": candidate["candidateId"],
+        "candidateToken": candidate["candidateToken"],
+        "snapshotId": candidate["snapshotId"],
+        "currentAttemptId": candidate["currentAttemptId"],
+        "replayed": False,
+    }
     assert config_data(config_command(ready, "patch", path, **command), 200) == {
-        "candidate": candidate,
+        **receipt,
         "replayed": True,
     }
 
@@ -6864,12 +6894,13 @@ def test_unified_worker_rechecks_authority(config_ready, boundary):
         await session.commit()
 
     run_in_app(ready, seed)
-    candidate = config_data(
+    candidate = config_view(
+        ready,
         config_command(
             ready, "post", "/candidates", requestId=str(uuid4()), interfaceIds=["orders-create"]
         ),
         201,
-    )["candidate"]
+    )
     adoption = config_data(
         config_command(
             ready,
@@ -6968,12 +6999,13 @@ def test_unified_continuation_recovers_exact_adoption_and_latest_retry(config_re
 
     assert continuation() is None
     a, b = [
-        config_data(
+        config_view(
+            ready,
             config_command(
                 ready, "post", "/candidates", requestId=str(uuid4()), interfaceIds=["orders-create"]
             ),
             201,
-        )["candidate"]
+        )
         for _ in range(2)
     ]
     adoption = config_data(
@@ -7039,12 +7071,13 @@ def test_unified_continuation_recovers_exact_adoption_and_latest_retry(config_re
 
 def test_unified_continuation_recovers_old_reserved_attempt_without_frozen_token(config_ready):
     ready = config_ready
-    candidate = config_data(
+    candidate = config_view(
+        ready,
         config_command(
             ready, "post", "/candidates", requestId=str(uuid4()), interfaceIds=["orders-create"]
         ),
         201,
-    )["candidate"]
+    )
     adopted = config_data(
         config_command(
             ready,
@@ -7118,7 +7151,8 @@ def test_unified_adoption_replay_never_requeues_extraction(config_ready, monkeyp
     _, occupied = launch(ready, "api", "interface_extract")
     blocker = match_worker_claim(ready)
     assert blocker["attemptId"] == occupied["attemptId"]
-    candidate = config_data(
+    candidate = config_view(
+        ready,
         config_command(
             ready,
             "post",
@@ -7127,7 +7161,7 @@ def test_unified_adoption_replay_never_requeues_extraction(config_ready, monkeyp
             interfaceIds=["orders-create"],
         ),
         201,
-    )["candidate"]
+    )
     adoption_body = config_review_body(ready, candidate, continueAfter=True, connectionId="llm")
 
     def adopt_again():
@@ -7224,7 +7258,8 @@ def test_unified_adoption_replay_never_requeues_extraction(config_ready, monkeyp
 )
 def test_unified_initial_continuation_reuses_concurrent_explicit_attempt(config_ready, monkeypatch):
     ready = config_ready
-    candidate = config_data(
+    candidate = config_view(
+        ready,
         config_command(
             ready,
             "post",
@@ -7233,7 +7268,7 @@ def test_unified_initial_continuation_reuses_concurrent_explicit_attempt(config_
             interfaceIds=["orders-create"],
         ),
         201,
-    )["candidate"]
+    )
     initial_arrived = Event()
     let_initial_dispatch = Event()
     original_run = CandidateDispatchApplication.run
@@ -7304,12 +7339,13 @@ def test_unified_initial_continuation_reuses_concurrent_explicit_attempt(config_
 )
 def test_unified_delayed_continuation_retry_keeps_automatic_attempt(config_ready, monkeypatch):
     ready = config_ready
-    candidate = config_data(
+    candidate = config_view(
+        ready,
         config_command(
             ready, "post", "/candidates", requestId=str(uuid4()), interfaceIds=["orders-create"]
         ),
         201,
-    )["candidate"]
+    )
     auto_arrived, release_auto = Event(), Event()
     retry_arrived, release_retry = Event(), Event()
     retry_id = uuid4()
@@ -7405,12 +7441,13 @@ def test_unified_delayed_continuation_retry_keeps_automatic_attempt(config_ready
 
 def test_unified_sqlite_continuation_observes_state_under_write_lock(config_ready, monkeypatch):
     ready = config_ready
-    candidate = config_data(
+    candidate = config_view(
+        ready,
         config_command(
             ready, "post", "/candidates", requestId=str(uuid4()), interfaceIds=["orders-create"]
         ),
         201,
-    )["candidate"]
+    )
     original_continuation = api_interface_config.ApiInterfaceConfig.continuation
 
     async def check_write_lock(self, candidate_id, content_token):

@@ -239,8 +239,8 @@ export function useInterfaceConfig(requirementId: string, actorId: string | unde
             ? await interfaceConfigApi.create(requirementId, command.body)
             : await interfaceConfigApi.edit(requirementId, command.id, command.body)
           // A replay returns the original receipt, which may describe an older version.
-          if (ownsCommand()) setCandidateId(result.candidate.candidateId)
-          receipt = { kind: command.kind, candidateId: result.candidate.candidateId }
+          if (ownsCommand()) setCandidateId(result.candidateId)
+          receipt = { kind: command.kind, candidateId: result.candidateId }
           break
         }
         case 'derive': {

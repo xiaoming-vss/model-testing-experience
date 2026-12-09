@@ -178,9 +178,16 @@ class ConfigList(CandidateContract):
     page_size: int
 
 
-class ConfigMutationResult(CandidateContract):
-    candidate: ConfigDetail
-    replayed: bool
+class ConfigMutationReceipt(CandidateContract):
+    """Write receipt: candidate identity and version, never the candidate detail."""
+
+    candidate_id: Identifier
+    candidate_token: Identifier
+    snapshot_id: Identifier
+    current_attempt_id: Identifier | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    replayed: bool = False
 
 
 class CurrentBase(CandidateContract):

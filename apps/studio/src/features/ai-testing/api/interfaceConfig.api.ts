@@ -130,7 +130,14 @@ export type ConfigChanges = { addInterfaceIds?: string[]; removeInterfaceIds?: s
 type ConfigRun = { requestId: string; connectionId: string } & (
   { base?: ConfigRunBase; retryAttemptId?: never } | { retryAttemptId: string; base?: never }
 )
-type CandidateReceipt = { candidate: InterfaceConfigCandidate; replayed: boolean }
+/** Write receipt: candidate identity and version, the detail is a separate read. */
+type CandidateReceipt = {
+  candidateId: string
+  candidateToken: string
+  snapshotId: string
+  currentAttemptId?: string | null
+  replayed: boolean
+}
 type ScenarioCollectionRequest = ScenarioCollectionSource & { requireCurrent?: true }
 
 function path(requirementId: string) {

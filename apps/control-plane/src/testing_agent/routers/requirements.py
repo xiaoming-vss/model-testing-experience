@@ -74,7 +74,7 @@ from testing_agent.schemas.api_interface_config import (
     ConfigCurrent,
     ConfigDetail,
     ConfigList,
-    ConfigMutationResult,
+    ConfigMutationReceipt,
     ConfigRunReceipt,
 )
 from testing_agent.schemas.api_interface_match import (
@@ -242,10 +242,11 @@ router.get(_config_path + "/candidates/{candidate_id}", response_model=ApiRespon
     api_interface_config.detail
 )
 router.post(
-    _config_path + "/candidates", status_code=201, response_model=ApiResponse[ConfigMutationResult]
+    _config_path + "/candidates", status_code=201, response_model=ApiResponse[ConfigMutationReceipt]
 )(api_interface_config.create)
 router.patch(
-    _config_path + "/candidates/{candidate_id}", response_model=ApiResponse[ConfigMutationResult]
+    _config_path + "/candidates/{candidate_id}",
+    response_model=ApiResponse[ConfigMutationReceipt],
 )(api_interface_config.patch)
 router.post(
     _config_path + "/candidates/{candidate_id}/derive",

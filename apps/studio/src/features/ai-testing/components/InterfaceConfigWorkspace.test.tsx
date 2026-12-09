@@ -52,6 +52,12 @@ function listing(items: InterfaceConfigItem[]) {
   return { schemaVersion: 'api_interface_config/1.0' as const, items, interfaceIds: items.map(item => item.interfaceId) }
 }
 
+/** Write receipt: the narrowed identity and version the client re-reads the detail from. */
+function savedReceipt(item: InterfaceConfigCandidate, replayed = false) {
+  return { candidateId: item.candidateId, candidateToken: item.candidateToken, snapshotId: item.snapshotId,
+    currentAttemptId: item.currentAttemptId, replayed }
+}
+
 function makeCandidate(items = [row]): InterfaceConfigCandidate {
   return {
     candidateId: 'version-2', snapshotId: 'snapshot', candidateToken: 'candidate-token', currentAttemptId: 'candidate-attempt',
@@ -133,7 +139,7 @@ beforeEach(() => {
           graph: (body.graph as DependencyGraph | undefined) ?? candidate?.interfaceConfig.graph,
         },
       }
-      return ok({ candidate, replayed: false })
+      return ok(savedReceipt(candidate))
     }
     if (path === '/candidates/version-2') return ok(candidate)
     if (path === '/candidates/candidate-b') return ok(extraCandidate)
@@ -143,7 +149,7 @@ beforeEach(() => {
     if (adoptedCandidate && path.endsWith('/derive') && method === 'POST') {
       candidate = makeCandidate()
       candidate.interfaceConfig.graph = body.graph as DependencyGraph
-      return ok({ candidate, replayed: false })
+      return ok(savedReceipt(candidate))
     }
     if (path === '/candidates/adopted-v1' && method === 'GET') return ok({
       ...makeCandidate(), candidateId: 'adopted-v1', editable: false, frozenAt: '2026-12-06T00:00:00Z',
@@ -158,7 +164,7 @@ beforeEach(() => {
     }
     if (path === '/candidates' && method === 'POST') {
       candidate = makeCandidate([row, manual])
-      return ok({ candidate, replayed: false }, 201)
+      return ok(savedReceipt(candidate), 201)
     }
     if (path === '/adoption/check') return ok({ canAdopt: true, blockingSources: [] })
     if (path === '/adoption') {
