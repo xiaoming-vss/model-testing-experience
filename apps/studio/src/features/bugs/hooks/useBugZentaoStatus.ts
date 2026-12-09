@@ -17,7 +17,7 @@ import {
   isFollowUpSuperseded,
   isMatchingFieldsSuccess,
   isMatchingFieldsVeto,
-  readFollowUp,
+  reconcileFollowUp,
   restoreFailedFollowUp,
   saveFollowUp,
   subscribeFollowUp,
@@ -87,13 +87,56 @@ function resolveRequestId(
   return requestRef.current.id
 }
 
+function resolveAcceptedTarget(result: BugZentaoJob, target: boolean | ZentaoSubmissionConfirmation, bugId: string) {
+  if (typeof target === 'boolean') {
+    const ownerActor = getAuthenticatedUserId()
+    return {
+      isBool: true as const, ownerActor, ownerBugId: bugId, syncAfterFields: target,
+      nextFollowUp: target ? { actor: ownerActor, jobId: result.jobId, requestId: randomId(), started: false } : null,
+    }
+  }
+  return {
+    isBool: false as const, ownerActor: target.actor, ownerBugId: target.bugId,
+    syncAfterFields: target.syncAfterFields, nextFollowUp: buildConfirmedFollowUp(result, target),
+    token: target.token, epoch: target.epoch,
+  }
+}
+
+function buildFollowUpViews(
+  data: BugZentaoPush | undefined,
+  job: BugZentaoJob | null | undefined,
+  actor: string | null,
+  failedFollowUp: FailedFollowUp | null,
+  unverifiedFollowUp: UnverifiedFollowUp | null,
+) {
+  const synced = isContentConfirmedSynced(data, job)
+  return {
+    followUpRetry: failedFollowUp && failedFollowUp.actor === actor && !synced
+      ? { requestId: failedFollowUp.requestId, errorMessage: failedFollowUp.errorMessage } : null,
+    followUpUnverified: unverifiedFollowUp && unverifiedFollowUp.actor === actor && !synced
+      ? { jobId: unverifiedFollowUp.jobId, requestId: unverifiedFollowUp.requestId, message: UNVERIFIED_FOLLOW_UP_NOTICE } : null,
+  }
+}
+
+async function runIdempotentSubmit<TBody extends object>(
+  requestRef: { current: { input: string; id: string } | null },
+  targetBugId: string,
+  type: 'sync' | 'fields',
+  body: TBody,
+  submit: (bugId: string, payload: TBody & { requestId: string }) => Promise<BugZentaoJob>,
+) {
+  const result = await submit(targetBugId, { ...body, requestId: resolveRequestId(requestRef, targetBugId, type, body) })
+  requestRef.current = null
+  return result
+}
+
 export function useBugZentaoStatus(bugId: string) {
   const client = useQueryClient()
   const request = useRef<{ input: string; id: string } | null>(null)
   const seen = useRef(new Map<string, BugZentaoJob['jobStatus']>())
   const followUp = useRef<ZentaoFollowUp | null>(null)
   const instanceRef = useRef<InstanceState>({ bugId, mounted: true, epoch: 0 })
-  const followUpPendingRef = useRef(false)
+  const pendingFollowUpRef = useRef<string | null>(null)
   const [followUpPending, setFollowUpPending] = useState(false)
   const [failedFollowUp, setFailedFollowUp] = useState<FailedFollowUp | null>(null)
   const [unverifiedFollowUp, setUnverifiedFollowUp] = useState<UnverifiedFollowUp | null>(null)
@@ -118,25 +161,19 @@ export function useBugZentaoStatus(bugId: string) {
   }, [bugId])
 
   const accepted = useCallback((result: BugZentaoJob, target: boolean | ZentaoSubmissionConfirmation = false) => {
-    const isBool = typeof target === 'boolean'
-    const ownerActor = isBool ? getAuthenticatedUserId() : target.actor
-    const ownerBugId = isBool ? bugId : target.bugId
-    const syncAfterFields = isBool ? target : target.syncAfterFields
-    const nextFollowUp = isBool
-      ? (target ? { actor: ownerActor, jobId: result.jobId, requestId: randomId(), started: false } : null)
-      : buildConfirmedFollowUp(result, target)
-    if (isBool) {
+    const resolved = resolveAcceptedTarget(result, target, bugId)
+    if (resolved.isBool) {
       if (!instanceRef.current.mounted || instanceRef.current.bugId !== bugId) return false
-      saveFollowUp(ownerActor, ownerBugId, nextFollowUp)
+      saveFollowUp(resolved.ownerActor, resolved.ownerBugId, resolved.nextFollowUp)
     } else {
-      if (!commitConfirmationFollowUp(ownerActor, ownerBugId, target.token, nextFollowUp)) return false
-      if (!isInstanceLive(instanceRef.current, ownerBugId, target.epoch) || getAuthenticatedUserId() !== ownerActor) return false
+      if (!commitConfirmationFollowUp(resolved.ownerActor, resolved.ownerBugId, resolved.token, resolved.nextFollowUp)) return false
+      if (!isInstanceLive(instanceRef.current, resolved.ownerBugId, resolved.epoch) || getAuthenticatedUserId() !== resolved.ownerActor) return false
     }
     seen.current.set(result.jobId, result.jobStatus)
-    followUp.current = nextFollowUp
-    followUpPendingRef.current = false
+    followUp.current = resolved.nextFollowUp
+    pendingFollowUpRef.current = null
     setFollowUpPending(false); setFailedFollowUp(null); setUnverifiedFollowUp(null)
-    applyAcceptedJobCache(client, ownerBugId, result, syncAfterFields)
+    applyAcceptedJobCache(client, resolved.ownerBugId, result, resolved.syncAfterFields)
     return true
   }, [bugId, client])
 
@@ -149,14 +186,14 @@ export function useBugZentaoStatus(bugId: string) {
     followUp.current = nextTarget
     updateFollowUpIfOwned(ownerActor, ownerBugId, target.requestId, nextTarget)
     request.current = { input: JSON.stringify({ bugId: ownerBugId, type: 'sync', body: {} }), id: target.requestId }
-    followUpPendingRef.current = true
+    pendingFollowUpRef.current = target.requestId
     setFollowUpPending(true); setFailedFollowUp(null); setUnverifiedFollowUp(null)
     try {
       const result = await bugsApi.submitBugZentaoSync(ownerBugId, { requestId: target.requestId })
       const owned = !isFollowUpSuperseded(ownerActor, ownerBugId, target.requestId) && clearFollowUpIfOwned(ownerActor, ownerBugId, target.requestId)
       const verdict = evaluateFollowUpOutcome(instanceRef.current, ownerActor, ownerBugId, ownerEpoch, target.requestId, owned, followUp.current)
       if (verdict !== 'apply') {
-        if (verdict === 'stale') { followUpPendingRef.current = false; setFollowUpPending(false) }
+        if (verdict === 'stale' && pendingFollowUpRef.current === target.requestId) { pendingFollowUpRef.current = null; setFollowUpPending(false) }
         return result
       }
       request.current = null
@@ -168,12 +205,11 @@ export function useBugZentaoStatus(bugId: string) {
       const updated = updateFollowUpIfOwned(ownerActor, ownerBugId, target.requestId, persistedFailure)
       const verdict = evaluateFollowUpOutcome(instanceRef.current, ownerActor, ownerBugId, ownerEpoch, target.requestId, updated, followUp.current)
       if (verdict !== 'apply') {
-        if (verdict === 'stale') { followUpPendingRef.current = false; setFollowUpPending(false) }
+        if (verdict === 'stale' && pendingFollowUpRef.current === target.requestId) { pendingFollowUpRef.current = null; setFollowUpPending(false) }
         return null
       }
       followUp.current = persistedFailure
-      followUpPendingRef.current = false
-      setFollowUpPending(false)
+      if (pendingFollowUpRef.current === target.requestId) { pendingFollowUpRef.current = null; setFollowUpPending(false) }
       setFailedFollowUp(restoreFailedFollowUp(null, persistedFailure))
       message.error(errorMessage)
       void client.invalidateQueries({ queryKey: ['bugZentaoPush', ownerBugId] })
@@ -187,7 +223,7 @@ export function useBugZentaoStatus(bugId: string) {
     return () => {
       instanceRef.current = { bugId, mounted: false, epoch: nextEpoch + 1 }
       followUp.current = null
-      followUpPendingRef.current = false
+      pendingFollowUpRef.current = null
       setFollowUpPending(false); setFailedFollowUp(null); setUnverifiedFollowUp(null)
     }
   }, [bugId])
@@ -201,50 +237,53 @@ export function useBugZentaoStatus(bugId: string) {
     if (previous) notifyJobFinished(job)
   }, [bugId, client, job])
 
-  const clearFollowUp = useCallback((actor: string | null, expectedRequestId?: string) => {
-    if (expectedRequestId) clearFollowUpIfOwned(actor, bugId, expectedRequestId)
-    else saveFollowUp(actor, bugId, null)
-    followUp.current = null; setFailedFollowUp(null); setUnverifiedFollowUp(null)
+  const clearFollowUp = useCallback((ownerActor: string | null, expectedRequestId?: string) => {
+    if (expectedRequestId) clearFollowUpIfOwned(ownerActor, bugId, expectedRequestId)
+    else saveFollowUp(ownerActor, bugId, null)
+    followUp.current = null
+    if (!expectedRequestId || pendingFollowUpRef.current === expectedRequestId) { pendingFollowUpRef.current = null; setFollowUpPending(false) }
+    setFailedFollowUp(null); setUnverifiedFollowUp(null)
+  }, [bugId])
+
+  const syncFollowUp = useCallback((currentActor: string | null) => {
+    const next = reconcileFollowUp(followUp.current, currentActor, bugId)
+    const changed = followUp.current?.requestId !== next?.requestId || followUp.current?.actor !== next?.actor
+    followUp.current = next
+    if (changed) {
+      if (pendingFollowUpRef.current && pendingFollowUpRef.current !== next?.requestId) { pendingFollowUpRef.current = null; setFollowUpPending(false) }
+      setFailedFollowUp(null); setUnverifiedFollowUp(null)
+    }
+    return next
   }, [bugId])
 
   useEffect(() => {
     if (!data) return
     const currentActor = getAuthenticatedUserId()
-    const next = followUp.current ?? readFollowUp(currentActor, bugId)
+    const next = syncFollowUp(currentActor)
     if (!next) { setFailedFollowUp(null); setUnverifiedFollowUp(null); return }
     const action = classifyFollowUpState(data, job, next, currentActor)
     if (action === 'drop-local') { followUp.current = null; setFailedFollowUp(null); setUnverifiedFollowUp(null) }
     else if (action === 'clear') clearFollowUp(currentActor, next.requestId)
     else if (action === 'submit') void submitFollowUp({ ...next, fieldsSucceeded: true })
     else if (action === 'keep' && !next.fieldsSucceeded) { setFailedFollowUp(null); setUnverifiedFollowUp(null) }
-    else if (action === 'unverified') { followUp.current = next; setFailedFollowUp(null); setUnverifiedFollowUp({ actor: next.actor, jobId: next.jobId, requestId: next.requestId }) }
-    else if (action === 'restore-retry') { followUp.current = next; setUnverifiedFollowUp(null); if (!followUpPendingRef.current) setFailedFollowUp(prev => restoreFailedFollowUp(prev, next)) }
-  }, [bugId, clearFollowUp, data, followUpRev, job, submitFollowUp])
+    else if (action === 'unverified') { setFailedFollowUp(null); setUnverifiedFollowUp({ actor: next.actor, jobId: next.jobId, requestId: next.requestId }) }
+    else if (action === 'restore-retry') { setUnverifiedFollowUp(null); if (pendingFollowUpRef.current !== next.requestId) setFailedFollowUp(prev => restoreFailedFollowUp(prev, next)) }
+  }, [clearFollowUp, data, followUpRev, job, submitFollowUp, syncFollowUp])
 
   const retryFollowUp = useCallback(async () => {
-    if (followUpPending || isZentaoJobActive(job)) return null
-    const actor = getAuthenticatedUserId()
-    const next = followUp.current ?? readFollowUp(actor, bugId)
-    if (!next || next.actor !== actor) { setFailedFollowUp(null); setUnverifiedFollowUp(null); return null }
-    if (isContentConfirmedSynced(data, job) || (!next.fieldsSucceeded && isMatchingFieldsVeto(job, next.jobId))) { clearFollowUp(actor, next.requestId); return null }
+    const currentActor = getAuthenticatedUserId()
+    const next = syncFollowUp(currentActor)
+    if (!next || next.actor !== currentActor) { setFailedFollowUp(null); setUnverifiedFollowUp(null); return null }
+    if (pendingFollowUpRef.current === next.requestId || isZentaoJobActive(job)) return null
+    if (isContentConfirmedSynced(data, job) || (!next.fieldsSucceeded && isMatchingFieldsVeto(job, next.jobId))) { clearFollowUp(currentActor, next.requestId); return null }
     if (!next.fieldsSucceeded && !isMatchingFieldsSuccess(job, next.jobId)) return null
     return submitFollowUp({ ...next, fieldsSucceeded: true })
-  }, [bugId, clearFollowUp, data, followUpPending, job, submitFollowUp])
+  }, [clearFollowUp, data, job, submitFollowUp, syncFollowUp])
 
-  async function submitSync(body: Partial<BugZentaoPushPayload> = {}, targetBugId = bugId) {
-    const result = await bugsApi.submitBugZentaoSync(targetBugId, { ...body, requestId: resolveRequestId(request, targetBugId, 'sync', body) })
-    request.current = null
-    return result
-  }
-
-  async function submitFields(body: BugZentaoUpdatePayload, targetBugId = bugId) {
-    const result = await bugsApi.submitBugZentaoFields(targetBugId, { ...body, requestId: resolveRequestId(request, targetBugId, 'fields', body) })
-    request.current = null
-    return result
-  }
-
-  const synced = isContentConfirmedSynced(data, job)
-  const followUpRetry = failedFollowUp && failedFollowUp.actor === actor && !synced ? { requestId: failedFollowUp.requestId, errorMessage: failedFollowUp.errorMessage } : null
-  const followUpUnverified = unverifiedFollowUp && unverifiedFollowUp.actor === actor && !synced ? { jobId: unverifiedFollowUp.jobId, requestId: unverifiedFollowUp.requestId, message: UNVERIFIED_FOLLOW_UP_NOTICE } : null
+  const submitSync = (body: Partial<BugZentaoPushPayload> = {}, targetBugId = bugId) =>
+    runIdempotentSubmit(request, targetBugId, 'sync', body, bugsApi.submitBugZentaoSync)
+  const submitFields = (body: BugZentaoUpdatePayload, targetBugId = bugId) =>
+    runIdempotentSubmit(request, targetBugId, 'fields', body, bugsApi.submitBugZentaoFields)
+  const { followUpRetry, followUpUnverified } = buildFollowUpViews(data, job, actor, failedFollowUp, unverifiedFollowUp)
   return { query, submitSync, submitFields, beginConfirmation, accepted, followUpPending, followUpRetry, followUpUnverified, retryFollowUp }
 }

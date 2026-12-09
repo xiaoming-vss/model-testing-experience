@@ -25,9 +25,10 @@
 - 第 2 轮 Codex 评审整改复验（提交 `dd976927`）：退出码 0，Vitest 通过 241 个测试文件、1,445 个测试用例，0 失败。
 - 第 3 轮 Codex 评审整改复验（提交 `09fab24e`）：退出码 0，Vitest 通过 241 个测试文件、1,452 个测试用例，0 失败。
 - 第 4 轮 Codex 评审整改复验（提交 `ca6c6b9b`）：退出码 0，Vitest 通过 241 个测试文件、1,456 个测试用例，0 失败。
-- 第 5 轮 Codex 评审整改复验：使用 Node `v22.23.1` 执行 `VITEST_MAX_WORKERS=2 npm run verify`，退出码为 0：
+- 第 5 轮 Codex 评审整改复验（提交 `4a308032`）：退出码 0，Vitest 通过 241 个测试文件、1,458 个测试用例，0 失败。
+- 第 6 轮 Codex 评审整改复验：使用 Node `v22.23.1` 执行 `VITEST_MAX_WORKERS=2 npm run verify`，退出码为 0：
   - `type-check`、`lint`（0 错误 0 警告）、`check:size`（62 文件）、`check:theme`（59 CSS / 651 TS/TSX）、`check:css:all`、`check:boundaries`（3/3 节点检查通过）、`check:tailwind`、`build`（4,580 模块）、`check:bundle` 全部通过。
-  - Vitest 全部通过：**241 个测试文件、1,458 个测试用例，0 失败**（较提交 `ca6c6b9b` 净增 2 个用例）。
+  - Vitest 全部通过：**241 个测试文件、1,462 个测试用例，0 失败**（较提交 `4a308032` 净增 4 个用例）。
 - 本批聚焦前端状态、表单与结构收敛，真实控制面联调与浏览器视觉验收未执行。
 
 ## 首轮独立评审整改（基于 `a820b52b`）
@@ -72,3 +73,9 @@
 | 评审项 | 修正 | 回归覆盖 |
 | --- | --- | --- |
 | P2 FE-9 先重开且 GET 已见原字段终态（轮询已停）后延迟 202 才落盘 | `zentaoFollowUp.ts` 新增按 `(actor, bugId)` 隔离的同页订阅通知 `subscribeFollowUp`，仅在 `commitConfirmationFollowUp` 通过最新令牌与归属校验并完成落盘后触发；`useBugZentaoStatus.ts` 订阅当前 `(actor, bugId)` 递增 `followUpRev` 驱动续同步 effect 醒来，按当前状态继续（终态 `succeeded` 自动提交一次并去重、终态 `unknown`/失败则否决清理且不续同步）；卸载旧实例仍不写 UI/缓存，旧回执仍不覆盖新确认。 | `BugZentaoPushPanel.worker.test.tsx` 新增 2 条回归（`succeeded` / `unknown`）：先离页再重开、GET 已见原字段终态且轮询已停后再放行首次 202，验证 `succeeded` 以原 `requestId` 精准提交一次且再次刷新不重复、`unknown` 清理存储且绝不触发续同步。 |
+
+## 第 6 轮独立评审整改（基于 `4a308032`）
+
+| 评审项 | 修正 | 回归覆盖 |
+| --- | --- | --- |
+| P2 FE-9 重开先恢复旧失败重试 R1，迟到新确认 F2 202 广播后仍沿用旧 R1 ref | `zentaoFollowUp.ts` 新增 `reconcileFollowUp`（并追踪存储不可用回退键 `unpersistedKeys`），按最新持久化归属记录与本地 `followUp.current` 调和：同一 `(actor, requestId)` 保留本地去重/在途/失败态，`requestId` 变化或存储被新确认清除时切换至最新记录；`useBugZentaoStatus.ts` 在续同步 `useEffect` 与显式重试 `retryFollowUp` 统一通过 `syncFollowUp` 调和并按 `pendingFollowUpRef`（按 `requestId` 隔离在途状态）切换清理过期 R1 UI/在途标志，防止旧 R1 覆盖或阻塞新确认 R2。 | `BugZentaoPushPanel.worker.test.tsx` 新增 4 条回归：已有 R1 时先重开看到 F2 终态 `succeeded` / `unknown` 再放行 202（`succeeded` 仅用 R2 自动续同步一次并去重、`unknown` 清理 R1 与存储且不续同步）；在途 R1 迟到失败不覆盖新确认 R2 且不阻塞 F2 成功后自动续同步；存储已被 R2 替换后点击旧 R1 重试按钮不提交 R1 且对 `unknown` F2 清理退出。 |

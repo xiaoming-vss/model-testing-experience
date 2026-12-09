@@ -33,6 +33,7 @@ export type FailedFollowUp = {
 let nextConfirmationToken = 0
 const latestConfirmationByKey = new Map<string, number>()
 const listenersByKey = new Map<string, Set<() => void>>()
+const unpersistedKeys = new Set<string>()
 
 function key(actor: string, bugId: string) {
   return `mtx:zentao-follow-up:${encodeURIComponent(actor)}:${encodeURIComponent(bugId)}`
@@ -68,6 +69,7 @@ export function subscribeFollowUp(actor: string | null, bugId: string, listener:
 
 function writeFollowUpStorage(actor: string | null, bugId: string, value: ZentaoFollowUp | null) {
   if (!actor) return
+  const mapKey = confirmationKey(actor, bugId)
   try {
     if (value) {
       sessionStorage.setItem(key(actor, bugId), JSON.stringify({
@@ -77,7 +79,11 @@ function writeFollowUpStorage(actor: string | null, bugId: string, value: Zentao
         ...(value.errorMessage ? { errorMessage: value.errorMessage } : {}),
       }))
     } else sessionStorage.removeItem(key(actor, bugId))
-  } catch { /* A disabled session store does not prevent the accepted job from running. */ }
+    unpersistedKeys.delete(mapKey)
+  } catch {
+    if (value) unpersistedKeys.add(mapKey)
+    else unpersistedKeys.delete(mapKey)
+  }
 }
 
 /** 在用户确认提交时冻结本次确认归属令牌；新确认或外部写入都会递增令牌使旧回执失效。 */
@@ -128,6 +134,22 @@ export function readFollowUp(actor: string | null, bugId: string): ZentaoFollowU
 export function saveFollowUp(actor: string | null, bugId: string, value: ZentaoFollowUp | null) {
   latestConfirmationByKey.set(confirmationKey(actor, bugId), ++nextConfirmationToken)
   writeFollowUpStorage(actor, bugId, value)
+}
+
+/** 调和存储中最新归属记录与本地请求状态：同 requestId 保留本地去重/在途/失败状态，不同则切换到存储中较新记录。 */
+export function reconcileFollowUp(
+  local: ZentaoFollowUp | null,
+  actor: string | null,
+  bugId: string,
+): ZentaoFollowUp | null {
+  if (!actor) return local?.actor === null ? local : null
+  const stored = readFollowUp(actor, bugId)
+  if (stored) {
+    if (local && local.actor === stored.actor && local.requestId === stored.requestId) return local
+    return stored
+  }
+  if (local && local.actor === actor && unpersistedKeys.has(confirmationKey(actor, bugId))) return local
+  return null
 }
 
 export function isFollowUpSuperseded(actor: string | null, bugId: string, expectedRequestId: string) {
