@@ -20,10 +20,10 @@ import {
   type UiTestCaseRun,
   type UiTestSuiteRunSummary,
 } from '@/services/api'
-import { listTotal } from '@/shared/api/request'
+import { listTotal, type ListResponse } from '@/shared/api/request'
 import type { CaseImportMode } from '@/shared/utils/caseImport'
 import {
-  isCaseInvalidated,
+  applyConfirmedCaseInvalidation, isCaseInvalidated,
   type CaseInvalidationFilter,
 } from '@/shared/utils/caseInvalidation'
 import { message } from '@/shared/utils/feedback'
@@ -74,6 +74,7 @@ export function useUiTestSuiteCasePage() {
   const [stepConfigTab, setStepConfigTab] = useState<'basic' | 'extract'>('basic')
   const [draftCaseValues, setDraftCaseValues] = useState<UiTestCaseFormValues | null>(null)
   const [editingCase, setEditingCase] = useState<UiTestCase | null>(null)
+  const existingDrafts = useRef(new Map<string, UiTestCaseFormValues>())
   const [caseOrderIds, setCaseOrderIds] = useState<string[]>([])
   const [expandedStepIndexes, setExpandedStepIndexes] = useState<number[]>([])
   const [draggingStepIndex, setDraggingStepIndex] = useState<number | null>(null)
@@ -193,15 +194,7 @@ export function useUiTestSuiteCasePage() {
 
   const uiTestCases = casesQuery.data ?? EMPTY_UI_TEST_CASES
   const activeCaseId = selectedCaseId && selectedCaseId !== DRAFT_CASE_ID ? selectedCaseId : ''
-  const selectedCaseDetailQuery = useQuery({
-    queryKey: ['uiTestCase', activeCaseId],
-    queryFn: () => api.getUiTestCase(activeCaseId),
-    enabled: Boolean(activeCaseId),
-    refetchOnWindowFocus: false,
-    // 列表接口返回的就是同一份完整用例（含 stepsJson），进入用例时直接复用；
-    // 不再每次切换都发详情请求，避免“编辑器先卸载、等数据回来再重建”。
-    staleTime: Number.POSITIVE_INFINITY,
-  })
+  const selectedCase = uiTestCases.find(item => normalizeUiTestCaseId(item) === activeCaseId)
   const caseStatus = queryClient.getQueryData<UiTestCaseRun>(['uiTestCaseRun', selectedRunId])?.status
   const caseEventsConnected = useRunEvents('ui-case', selectedRunId, Boolean(selectedRunId) && selectedRunId !== liveUiRunId && getRunPollingInterval(caseStatus) !== false, () => {
     void refreshRunQuery(queryClient, ['uiTestCaseRun', selectedRunId])
@@ -317,7 +310,18 @@ export function useUiTestSuiteCasePage() {
     setSelectedCaseId(caseId)
     setCaseDirty(false)
     caseForm.setFieldsValue(buildUiTestCaseFormValues(nextCase))
-    queryClient.setQueryData(['uiTestCase', caseId], nextCase)
+    existingDrafts.current.delete(caseId)
+  }
+
+  function cacheSavedCase(saved: UiTestCase, created = false) {
+    const caseId = normalizeUiTestCaseId(saved)
+    queryClient.setQueryData<ListResponse<UiTestCase>>(['uiTestCases', suiteId], current => {
+      if (!current) return current
+      const items = created ? [...current, saved] : current.map(item =>
+        normalizeUiTestCaseId(item) === caseId ? { ...saved, invalidatedAt: item.invalidatedAt } : item,
+      )
+      return Object.assign([...items], { items, total: items.length })
+    })
   }
 
   function toggleStepPanel(index: number) {
@@ -446,37 +450,41 @@ export function useUiTestSuiteCasePage() {
       const nextOrderIds = [...currentOrderIds.filter((id) => id !== createdCaseId), createdCaseId]
       message.success('UI测试用例已创建')
       setDraftCaseValues(null)
-      if (createdCaseId) {
-        queryClient.setQueryData(['uiTestCase', createdCaseId], createdCase)
-      }
-      syncCaseDetailState(createdCase)
+      cacheSavedCase(createdCase, true)
+      if (selectedCaseId === DRAFT_CASE_ID) syncCaseDetailState(createdCase)
       caseOrderRollbackRef.current = caseOrderIds
       setCaseOrderIds(nextOrderIds)
       reorderCasesMutation.mutate(nextOrderIds)
       queryClient.invalidateQueries({ queryKey: ['uiTestCases', suiteId] })
     },
+    onError: (error) => message.error(getErrorMessage(error)),
   })
 
   const updateCaseMutation = useMutation({
     mutationFn: (values: UiTestCaseFormValues) => {
-      const payload = buildUiTestCaseUpdatePayload(editingCase!, {
+      if (!editingCase) throw new Error('用例详情加载中，请稍后再试')
+      const payload = buildUiTestCaseUpdatePayload(editingCase, {
         name: values.name,
         enabled: values.enabled,
-        orderNo: editingCase?.orderNo,
+        orderNo: editingCase.orderNo,
         stepsJson: serializeSteps(values.steps),
       })
-
-      if (Object.keys(payload).length === 0) {
-        return Promise.resolve(editingCase!)
-      }
-
-      return api.updateUiTestCase(activeCaseId, payload)
+      return api.updateUiTestCase(normalizeUiTestCaseId(editingCase), payload)
     },
-    onSuccess: (updatedCase) => {
+    onSuccess: (updatedCase, values) => {
+      const caseId = normalizeUiTestCaseId(updatedCase)
+      cacheSavedCase(updatedCase)
+      const draft = selectedCaseId === caseId ? getCompleteCaseFormValues() : existingDrafts.current.get(caseId)
+      const unchanged = !draft || JSON.stringify(serializeUiTestCaseValues(draft)) === JSON.stringify(serializeUiTestCaseValues(values))
+      if (unchanged) existingDrafts.current.delete(caseId)
+      if (selectedCaseId === caseId) {
+        if (unchanged) syncCaseDetailState(updatedCase)
+        else setEditingCase(updatedCase)
+      }
       message.success('UI测试用例已更新')
-      syncCaseDetailState(updatedCase)
       queryClient.invalidateQueries({ queryKey: ['uiTestCases', suiteId] })
     },
+    onError: (error) => message.error(getErrorMessage(error)),
   })
 
   const deleteCaseMutation = useMutation({
@@ -490,7 +498,7 @@ export function useUiTestSuiteCasePage() {
         setCaseDirty(false)
         caseForm.setFieldsValue(createDefaultUiTestCaseFormValues())
       }
-      queryClient.removeQueries({ queryKey: ['uiTestCase', caseId], exact: true })
+      existingDrafts.current.delete(caseId)
       queryClient.invalidateQueries({ queryKey: ['uiTestCases', suiteId] })
     },
     onError: (error) => {
@@ -500,7 +508,9 @@ export function useUiTestSuiteCasePage() {
 
   const debugRunMutation = useMutation({
     mutationFn: async () => {
-      if (!activeCaseId) {
+      const latestCase = queryClient.getQueryData<ListResponse<UiTestCase>>(['uiTestCases', suiteId])
+        ?.find(item => normalizeUiTestCaseId(item) === activeCaseId)
+      if (!latestCase || isCaseInvalidated(latestCase)) {
         throw new Error('未选择可运行的 UI测试用例')
       }
       if (!resolvedEnvironmentId) {
@@ -763,8 +773,10 @@ export function useUiTestSuiteCasePage() {
   useEffect(() => {
     setSelectedCaseId('')
     setFlowLevel('cases')
+    existingDrafts.current.clear()
     setDraftCaseValues(null)
     setEditingCase(null)
+    setCaseDirty(false)
     setExpandedStepIndexes([])
     setDraggingStepIndex(null)
     setSelectedRunId('')
@@ -798,7 +810,6 @@ export function useUiTestSuiteCasePage() {
     setExpandedStepIndexes([0])
     setDraggingStepIndex(null)
     setSelectedRunId('')
-    setCaseDirty(false)
   }, [selectedCaseId])
 
   useEffect(() => {
@@ -828,34 +839,29 @@ export function useUiTestSuiteCasePage() {
     setExpandedSuiteRunItemIds([])
   }, [suiteRunReportQuery.data?.suiteRunId])
 
-  useEffect(() => {
-    if (selectedCaseId !== DRAFT_CASE_ID) return
-
-    setEditingCase(null)
-    caseForm.setFieldsValue(draftCaseValues ?? createDefaultUiTestCaseFormValues())
-  }, [caseForm, draftCaseValues, selectedCaseId, uiTestCases])
-
-  // 列表接口已经带回每个用例的完整步骤，先预热详情缓存；
-  // 这样进入用例时详情查询直接命中缓存，不需要额外的网络往返。
   useLayoutEffect(() => {
-    if (uiTestCases.length === 0) return
-
-    for (const item of uiTestCases) {
-      const caseId = normalizeUiTestCaseId(item)
-      if (!caseId || queryClient.getQueryData(['uiTestCase', caseId])) continue
-      queryClient.setQueryData(['uiTestCase', caseId], item)
+    const previousId = editingCase ? normalizeUiTestCaseId(editingCase) : ''
+    if (activeCaseId && previousId === activeCaseId) return
+    if (previousId && selectedCaseId !== previousId) {
+      if (caseDirty) existingDrafts.current.set(previousId, caseForm.getFieldsValue(true) as UiTestCaseFormValues)
+      else existingDrafts.current.delete(previousId)
     }
-  }, [queryClient, uiTestCases])
 
-  // 查询数据同步到编辑态必须发生在绘制前，否则会先闪一帧“未找到”或空表单。
-  useLayoutEffect(() => {
-    if (!activeCaseId || !selectedCaseDetailQuery.data) return
-    // 点击卡片时已经用列表数据同步过编辑态，这里不再覆盖，避免多一次整树渲染。
-    if (editingCase && normalizeUiTestCaseId(editingCase) === activeCaseId) return
-
-    setEditingCase(selectedCaseDetailQuery.data)
-    caseForm.setFieldsValue(buildUiTestCaseFormValues(selectedCaseDetailQuery.data))
-  }, [activeCaseId, caseForm, editingCase, selectedCaseDetailQuery.data])
+    if (isCreatingCase) {
+      setEditingCase(null)
+      setCaseDirty(true)
+      caseForm.setFieldsValue(draftCaseValues ?? createDefaultUiTestCaseFormValues())
+    } else if (selectedCase) {
+      const draft = existingDrafts.current.get(activeCaseId)
+      setEditingCase(selectedCase)
+      setCaseDirty(Boolean(draft))
+      caseForm.setFieldsValue(draft ?? buildUiTestCaseFormValues(selectedCase))
+    } else if (editingCase && !selectedCaseId) {
+      setEditingCase(null)
+      setCaseDirty(false)
+      caseForm.setFieldsValue(createDefaultUiTestCaseFormValues())
+    }
+  }, [activeCaseId, caseDirty, caseForm, draftCaseValues, editingCase, isCreatingCase, selectedCase, selectedCaseId])
 
   useEffect(() => {
     if (reorderCasesMutation.isPending) return
@@ -882,7 +888,6 @@ export function useUiTestSuiteCasePage() {
     if (caseList.length === 0) {
       if (selectedCaseId) {
         setSelectedCaseId('')
-        setEditingCase(null)
       }
       return
     }
@@ -898,11 +903,8 @@ export function useUiTestSuiteCasePage() {
     const nextDraft = draftCaseValues ?? createDefaultUiTestCaseFormValues()
     setDraftCaseValues(nextDraft)
     setSelectedCaseId(DRAFT_CASE_ID)
-    setEditingCase(null)
-    setCaseDirty(true)
     setSelectedStepIndex(0)
     setExpandedStepIndexes([])
-    caseForm.setFieldsValue(nextDraft)
   }
 
   function handleRunError(error: Error) {
@@ -1009,19 +1011,6 @@ export function useUiTestSuiteCasePage() {
   function handleSelectCase(caseId: string) {
     setFlowLevel('steps')
     setTemplatePickerTarget(null)
-    // 列表里已经有完整步骤，立即切换编辑态：不卸载编辑器，也不等详情请求。
-    if (caseId !== DRAFT_CASE_ID) {
-      const nextCase = queryClient.getQueryData<UiTestCase>(['uiTestCase', caseId])
-        ?? orderedCases.find((item) => normalizeUiTestCaseId(item) === caseId)
-      if (nextCase) {
-        if (!queryClient.getQueryData(['uiTestCase', caseId])) {
-          queryClient.setQueryData(['uiTestCase', caseId], nextCase)
-        }
-        setEditingCase(nextCase)
-        caseForm.setFieldsValue(buildUiTestCaseFormValues(nextCase))
-        setCaseDirty(false)
-      }
-    }
     if (caseId !== selectedCaseId) {
       setSelectedStepIndex(0)
       setExpandedStepIndexes([])
@@ -1094,8 +1083,7 @@ export function useUiTestSuiteCasePage() {
   }
 
   const showEditorForm = isCreatingCase || (Boolean(activeCaseId) && Boolean(editingCase) && normalizeUiTestCaseId(editingCase!) === activeCaseId)
-  // 自动选中、详情请求以及数据同步到 editingCase 之间都有一帧空档；先占位，避免闪出“未找到”。
-  const caseDetailLoading = !showEditorForm && (!activeCaseId || selectedCaseDetailQuery.isPending || Boolean(selectedCaseDetailQuery.data))
+  const caseDetailLoading = !showEditorForm && (!activeCaseId || casesQuery.isPending || Boolean(selectedCase))
   const hasUnsavedCaseChanges = caseDirty
   const runningSuiteItems = activeSuiteReportQuery.data?.status === 'running' && activeSuiteRunQuery.data?.status === 'running'
     ? activeSuiteReportQuery.data.items ?? [] : []
@@ -1161,8 +1149,7 @@ export function useUiTestSuiteCasePage() {
           ? `已标记失效 ${result?.updatedCount ?? 0} 条用例`
           : `已恢复有效 ${result?.updatedCount ?? 0} 条用例`,
       )
-      queryClient.invalidateQueries({ queryKey: ['uiTestCases', suiteId] })
-      queryClient.invalidateQueries({ queryKey: ['uiTestCase'] })
+      applyConfirmedCaseInvalidation<UiTestCase>(queryClient, ['uiTestCases', suiteId], result.caseIds, invalidated, normalizeUiTestCaseId)
       setCaseStatusOpen(false)
     },
     onError: (error) => message.error(getErrorMessage(error)),
@@ -1273,7 +1260,7 @@ export function useUiTestSuiteCasePage() {
     casesQuery,
     uiTestCases,
     activeCaseId,
-    selectedCaseDetailQuery,
+    selectedCase,
     caseStatus,
     caseEventsConnected,
     suiteEventsConnected,
@@ -1290,7 +1277,6 @@ export function useUiTestSuiteCasePage() {
     watchedSteps,
     watchedEnabled,
     getCompleteCaseFormValues,
-    syncCaseDetailState,
     toggleStepPanel,
     addStep,
     removeStep,

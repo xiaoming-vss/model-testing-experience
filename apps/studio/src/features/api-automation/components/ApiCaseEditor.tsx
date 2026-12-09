@@ -79,7 +79,7 @@ function normalizeCaseFormValues(values?: Partial<ApiCaseFormValues>) {
 }
 
 export function ApiCaseEditor({ caseForm, isCreatingCase, setDraftCaseValues, getCompleteCaseFormValues, createCaseMutation, editingCase, activeCaseId, updateCaseMutation, pathInputRef, runApiCaseMutation, isApiCaseRunInProgress, isSelectedCaseReady, selectedCaseInvalidated, handleSendRequest, collectionName, environment, templates, rules }: ApiCaseEditorProps) {
-  const { environmentPopoverOpen, setEnvironmentPopoverOpen, environments, resolvedEnvironmentId, handleSelectEnvironment, switchDefaultEnvironmentMutation, projectId, selectedEnvironment, environmentsQuery } = environment
+  const { environmentPopoverOpen, setEnvironmentPopoverOpen, environments, resolvedEnvironmentId, handleSelectEnvironment, projectId, selectedEnvironment, environmentsQuery } = environment
   const { setEnvVarInputRef, renderEnvVarPicker, insertTemplateText } = templates
   const { postOperationCount, can, openCreateAssertRule, openCreateExtractRule, assertRulesQuery, extractRulesQuery, assertRules, toggleAssertRuleMutation, openEditAssertRule, deleteAssertRuleMutation, extractRules, toggleExtractRuleMutation, openEditExtractRule, deleteExtractRuleMutation } = rules
 
@@ -186,7 +186,7 @@ export function ApiCaseEditor({ caseForm, isCreatingCase, setDraftCaseValues, ge
           return
         }
 
-        updateCaseMutation.mutate(completeValues, { onSuccess: markSaved })
+        updateCaseMutation.mutate({ caseRecord: editingCase, values: completeValues, payload }, { onSuccess: markSaved })
       }}
     >
       {selectedCaseInvalidated ? (
@@ -244,7 +244,7 @@ export function ApiCaseEditor({ caseForm, isCreatingCase, setDraftCaseValues, ge
                       <div className="api-case-environment-popover-tip mt-1.5 text-[12px] leading-[18px] text-[var(--tp-text-secondary)]">
                         当路径不是 http:// 或 https:// 开头时，会自动拼接当前环境的 Base URL。
                       </div>
-                      <div className="api-case-environment-popover-subtitle mt-1 text-[12px] leading-[18px] text-[var(--tp-text-secondary)]">选中后会切换为当前启用环境</div>
+                      <div className="api-case-environment-popover-subtitle mt-1 text-[12px] leading-[18px] text-[var(--tp-text-secondary)]">选中后仅用于当前页面的发送与运行</div>
                     </div>
                     <div className="api-case-environment-option-list flex max-h-[260px] flex-col gap-1 overflow-auto p-2">
                       {environments.length === 0 ? (
@@ -260,13 +260,12 @@ export function ApiCaseEditor({ caseForm, isCreatingCase, setDraftCaseValues, ge
                               type="button"
                               className={`api-case-environment-option flex w-full cursor-pointer items-center justify-between gap-3 rounded-[10px] border px-3 py-2.5 text-[var(--tp-text)] transition-colors hover:bg-[var(--app-environment-option-hover)] disabled:cursor-not-allowed disabled:opacity-70${active ? ' active border-[var(--app-environment-option-border-selected)] bg-[var(--app-environment-option-selected)]' : ' border-transparent bg-transparent'}`}
                               onClick={() => handleSelectEnvironment(environmentId)}
-                              disabled={switchDefaultEnvironmentMutation.isPending}
                             >
                               <span className="api-case-environment-option-main flex min-w-0 flex-[1_1_auto] flex-col gap-0.5">
                                 <span className="api-case-environment-option-url block min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-left text-[14px] font-semibold leading-[22px]">{environment.baseUrl}</span>
                                 <span className="api-case-environment-option-name min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-[12px] leading-[18px] text-[var(--tp-text-secondary)]">
                                   {environment.name}
-                                  {environment.isDefault ? ' · 启用中' : ''}
+                                  {environment.isDefault ? ' · 项目默认' : ''}
                                 </span>
                               </span>
                               {active ? <span className="api-case-environment-option-badge flex-none rounded-full bg-[var(--app-environment-current-bg)] px-2 py-0.5 text-[12px] font-semibold leading-[18px] text-[var(--app-environment-current-text)]">当前</span> : null}

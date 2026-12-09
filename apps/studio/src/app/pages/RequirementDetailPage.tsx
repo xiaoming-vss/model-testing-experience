@@ -8,6 +8,7 @@ import { RequirementDocumentPreviewContent } from '@/features/requirements/compo
 import { RequirementDrawer, type RequirementFormValues } from '@/features/requirements/components/RequirementDrawer'
 import { RequirementDesignWorkspace } from '@/features/ai-testing/components/RequirementDesignWorkspace'
 import type { RequirementReadingNode } from '@/features/ai-testing/components/RequirementGenerationPanorama'
+import { refreshRequirementAfterEdit } from '@/features/requirements/api/requirementEditCache'
 import { requirementsApi } from '@/features/requirements/api/requirements.api'
 import { normalizeRequirementDocumentType } from '@/features/requirements/utils/requirementDocument'
 import { projectsApi } from '@/domain/projects/api/projects.api'
@@ -31,6 +32,7 @@ export function RequirementDetailPage() {
   const actorId = useAuthStore(state => state.user?.userId)
   const navigate = useNavigate()
   const documentHydrationSeq = useRef(0)
+  const originalDocumentContent = useRef<string | undefined>(undefined)
   const [documentLoading, setDocumentLoading] = useState(false)
   const [documentError, setDocumentError] = useState<string | undefined>()
   const [editing, setEditing] = useState(false)
@@ -71,19 +73,37 @@ export function RequirementDetailPage() {
     setDocumentError(undefined)
     void requirementsApi.downloadRequirementDocument(requirementId)
       .then(response => response.blob.text())
-      .then(content => { if (!cancelled && sequence === documentHydrationSeq.current) form.setFieldValue('documentContent', content) })
+      .then(content => {
+        if (cancelled || sequence !== documentHydrationSeq.current) return
+        originalDocumentContent.current = content.trim()
+        form.setFieldValue('documentContent', content)
+      })
       .catch(error => { if (!cancelled && sequence === documentHydrationSeq.current) setDocumentError(`需求正文加载失败：${getErrorMessage(error)}`) })
       .finally(() => { if (!cancelled && sequence === documentHydrationSeq.current) setDocumentLoading(false) })
     return () => { cancelled = true }
   }, [editing, requirement?.documentType, requirementId, form])
-  const save = useMutation({ mutationFn: async (values: RequirementFormValues) => {
-    if (values.documentType === 'richtext') return requirementsApi.replaceRequirementDocument(requirementId, {
-      name: values.name, documentType: 'richtext', documentContent: values.documentContent,
-      onUploadProgress: values.onUploadProgress,
-    })
-    if (values.file) return requirementsApi.replaceRequirementDocument(requirementId, { name: values.name, file: values.file, documentType: values.documentType, onUploadProgress: values.onUploadProgress })
-    return requirementsApi.updateRequirement(requirementId, { name: values.name })
-  }, onSuccess: () => { setEditing(false); void client.invalidateQueries({ queryKey: ['requirement', requirementId] }); void client.invalidateQueries({ queryKey: ['requirementDesign', requirementId] }); void client.invalidateQueries({ queryKey: ['requirementsPool'] }); message.success('需求已更新') } })
+  const save = useMutation({
+    mutationFn: async (values: RequirementFormValues) => {
+      const replaceRichText = values.documentType === 'richtext' && (
+        requirement?.documentType !== 'richtext' || values.documentContent !== originalDocumentContent.current
+      )
+      const documentReplaced = replaceRichText || Boolean(values.file)
+      if (documentReplaced) {
+        await requirementsApi.replaceRequirementDocument(requirementId, {
+          name: values.name, documentType: values.documentType, file: values.file,
+          documentContent: values.documentContent, onUploadProgress: values.onUploadProgress,
+        })
+      } else {
+        await requirementsApi.updateRequirement(requirementId, { name: values.name })
+      }
+      return { requirementId, projectId: canonicalProjectId, documentReplaced }
+    },
+    onSuccess: async ({ requirementId: savedId, projectId, documentReplaced }) => {
+      await refreshRequirementAfterEdit(client, savedId, documentReplaced, projectId)
+      setEditing(false)
+      message.success('需求已更新')
+    },
+  })
   const back = () => {
     if (!canNavigateAway()) return
     const params = new URLSearchParams({ board: 'requirements' })
@@ -114,6 +134,7 @@ export function RequirementDetailPage() {
         <section className="requirement-detail-main flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[12px] border border-[var(--app-surface-border)] bg-[var(--srf-card)] max-narrow:flex-none">
           <RequirementDetailHeader showDownload={readingDocument} showEdit={readingDocument} requirement={requirement} requirementId={requirementId} readingNode={readingNode} onLeaveReading={handleLeaveReading}
             canWrite={access.can('write')} onRefresh={sprint.data ? refreshGeneration : undefined} refreshing={refreshingGeneration} onBack={back} onEdit={() => {
+              originalDocumentContent.current = undefined
               setDocumentError(undefined)
               setDocumentLoading(requirement.documentType === 'richtext')
               form.setFieldsValue({ name: requirement.name,

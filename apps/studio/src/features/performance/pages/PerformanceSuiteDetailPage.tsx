@@ -43,25 +43,24 @@ import { MethodBadge } from '@/shared/components/MethodBadge'
 import { saveBlob } from '@/shared/utils/download'
 import { message } from '@/shared/utils/feedback'
 import { formatTime, getErrorMessage, normalizeEnvironmentId } from '@/utils/format'
-import type { PerfCase, PerfDataFile, PerfSuite, PerfSuiteCase } from '../types'
+import type { PerfDataFile, PerfSuite, PerfSuiteCase } from '../types'
 import { buildDefaultPerfYaml } from '../utils/perf'
 import { formatPerfLoadSummary } from '../utils/perfLoadModel'
 import {
   createPerfStep,
   perfCaseFormErrors,
   readPerfCaseForm,
-  updatePerfCaseInYaml,
   variablesBeforeStep,
   type PerfCaseFormValues,
   type PerfStepFormValues,
 } from '../utils/perfCaseForm'
-import { clearPerfCaseDraft, getPerfCaseDraft, setPerfCaseDraft } from '../utils/perfDraftStore'
 import { PerfCaseDataSection } from '../components/PerfCaseWorkbench'
 import { PerfContractToggle, type PerfContractView } from '../components/PerfContractToggle'
 import { PerfLoadModelForm } from '../components/PerfLoadModelForm'
 import { PerfStepEditor } from '../components/PerfStepsEditor'
 import { StartPerfRunModal } from '../components/StartPerfRunModal'
-import { usePerfDataFileAttachment } from '../hooks/usePerfDataFileAttachment'
+import { usePerfCaseEditor } from '../hooks/usePerfCaseEditor'
+import { PerfCaseEditorAlerts } from '../components/PerfCaseEditorAlerts'
 
 const { Text } = Typography
 
@@ -102,10 +101,11 @@ export function PerformanceSuiteDetailPage() {
     ? Number(requestedStepParam)
     : null
 
-  const [yaml, setYaml] = useState('')
-  const [caseForm, setCaseForm] = useState<PerfCaseFormValues | null>(null)
-  const [dataFiles, setDataFiles] = useState<PerfDataFile[]>([])
-  const [hydratedCaseId, setHydratedCaseId] = useState('')
+  const { current, dirty, applyForm, resetCase, saveCase, removeFile, attach, uploadProps, write, writeBlocked, session, baselineRefresh } =
+    usePerfCaseEditor(suiteId, activeCase, canWrite)
+  const activeForm = current?.form ?? null
+  const uploading = write?.type === 'attach'
+  const saving = write?.type === 'save'
   const [collapsedCaseIds, setCollapsedCaseIds] = useState<Set<string>>(() => new Set())
   const [contractView, setContractView] = useState<PerfContractView>('visual')
   const [runOpen, setRunOpen] = useState(false)
@@ -146,27 +146,13 @@ export function PerformanceSuiteDetailPage() {
   }))
 
   useEffect(() => {
-    if (!activeCase || hydratedCaseId === activeCase.caseId) return
-    const draft = getPerfCaseDraft(activeCase.caseId)
-    const nextYaml = draft?.yaml ?? activeCase.yaml
-    setYaml(nextYaml)
-    setCaseForm(draft?.form ?? readPerfCaseForm(nextYaml, {
-      name: activeCase.name,
-    }))
-    setDataFiles(draft?.dataFiles ?? activeCase.dataFiles)
-    setHydratedCaseId(activeCase.caseId)
-  }, [activeCase, hydratedCaseId])
-
-  useEffect(() => {
-    if (!caseForm || hydratedCaseId !== activeCaseId || requestedStepIndex === null) return
-    if (requestedStepIndex >= 0 && requestedStepIndex < caseForm.steps.length) return
+    if (!activeForm || requestedStepIndex === null) return
+    if (requestedStepIndex >= 0 && requestedStepIndex < activeForm.steps.length) return
     const next = new URLSearchParams(searchParams)
     next.delete('step')
     setSearchParams(next, { replace: true })
-  }, [activeCaseId, caseForm, hydratedCaseId, requestedStepIndex, searchParams, setSearchParams])
+  }, [activeForm, requestedStepIndex, searchParams, setSearchParams])
 
-  const caseHydrated = Boolean(activeCase && hydratedCaseId === activeCase.caseId)
-  const activeForm = caseHydrated ? caseForm : null
   const parsedCaseForms = useMemo(() => {
     const forms = new Map<string, PerfCaseFormValues | null>()
     for (const item of suite?.cases ?? []) {
@@ -187,26 +173,6 @@ export function PerformanceSuiteDetailPage() {
     ? activeForm.steps[selectedStepIndex]
     : null
   const errors = useMemo(() => activeForm ? perfCaseFormErrors(activeForm) : [], [activeForm])
-  const dirty = Boolean(activeCase && activeForm && (
-    yaml !== activeCase.yaml
-    || activeForm.name !== activeCase.name
-  ))
-  const activeDataFiles = caseHydrated ? dataFiles : []
-
-  function applyForm(next: PerfCaseFormValues) {
-    setCaseForm(next)
-    setYaml(current => updatePerfCaseInYaml(current, next))
-  }
-
-  function snapshotDraft() {
-    if (!activeCase || !activeForm) return
-    if (dirty) {
-      setPerfCaseDraft(activeCase.caseId, { yaml, form: activeForm, dataFiles })
-    } else {
-      clearPerfCaseDraft(activeCase.caseId)
-    }
-  }
-
   function toggleCase(caseId: string) {
     setCollapsedCaseIds(current => {
       const next = new Set(current)
@@ -225,8 +191,6 @@ export function PerformanceSuiteDetailPage() {
       }
       return
     }
-    snapshotDraft()
-    setHydratedCaseId('')
     const next = new URLSearchParams(searchParams)
     next.set('case', caseId)
     next.delete('step')
@@ -234,10 +198,6 @@ export function PerformanceSuiteDetailPage() {
   }
 
   function selectStep(caseId: string, stepIndex: number) {
-    if (caseId !== activeCaseId) {
-      snapshotDraft()
-      setHydratedCaseId('')
-    }
     const next = new URLSearchParams(searchParams)
     next.set('case', caseId)
     next.set('step', String(stepIndex))
@@ -293,39 +253,6 @@ export function PerformanceSuiteDetailPage() {
     setSearchParams(next, { replace: true })
   }
 
-  function applySavedCase(updated: PerfCase) {
-    clearPerfCaseDraft(updated.caseId)
-    queryClient.setQueryData<PerfSuite>(['perfSuite', suiteId], current => current ? {
-      ...current,
-      cases: current.cases.map((item) => item.caseId === updated.caseId ? {
-        ...item,
-        name: updated.name,
-        yaml: updated.yaml,
-        version: updated.version,
-        dataFiles: updated.dataFiles,
-        updatedAt: updated.updatedAt,
-      } : item),
-    } : current)
-    queryClient.invalidateQueries({ queryKey: ['perfSuites', updated.projectId] })
-    setYaml(updated.yaml)
-    setDataFiles(updated.dataFiles)
-  }
-
-  const saveMutation = useMutation({
-    mutationFn: () => {
-      if (!activeCase || !activeForm) throw new Error('用例表单尚未就绪')
-      return api.updatePerfCase(activeCase.caseId, {
-        name: activeForm.name.trim(),
-        yaml,
-      })
-    },
-    onSuccess: (updated) => {
-      applySavedCase(updated)
-      message.success('性能用例已保存')
-    },
-    onError: (error) => message.error(getErrorMessage(error)),
-  })
-
   const createCaseMutation = useMutation({
     mutationFn: (values: { name: string }) => {
       if (!projectId) throw new Error('项目尚未就绪')
@@ -341,7 +268,6 @@ export function PerformanceSuiteDetailPage() {
       createCaseForm.resetFields()
       await queryClient.invalidateQueries({ queryKey: ['perfSuite', suiteId] })
       queryClient.invalidateQueries({ queryKey: ['perfSuites', projectId] })
-      setHydratedCaseId('')
       const next = new URLSearchParams(searchParams)
       next.set('case', created.caseId)
       next.delete('step')
@@ -354,7 +280,7 @@ export function PerformanceSuiteDetailPage() {
   const deleteCaseMutation = useMutation({
     mutationFn: (caseId: string) => api.deletePerfCase(caseId),
     onSuccess: async (_result, caseId) => {
-      clearPerfCaseDraft(caseId)
+      session.delete(caseId)
       setCollapsedCaseIds(current => {
         const next = new Set(current)
         next.delete(caseId)
@@ -365,7 +291,6 @@ export function PerformanceSuiteDetailPage() {
         cases: current.cases.filter(item => item.caseId !== caseId),
       } : current)
       if (caseId === activeCaseId) {
-        setHydratedCaseId('')
         const next = new URLSearchParams(searchParams)
         next.delete('case')
         next.delete('step')
@@ -378,25 +303,6 @@ export function PerformanceSuiteDetailPage() {
       message.success('性能用例已删除')
     },
     onError: (error) => message.error(getErrorMessage(error)),
-  })
-
-  const removeDataFileMutation = useMutation({
-    mutationFn: (fileId: string) => {
-      if (!activeCase) throw new Error('用例尚未就绪')
-      return api.updatePerfCase(activeCase.caseId, {
-        yaml,
-        dataFileIds: dataFiles.filter((item) => item.fileId !== fileId).map((item) => item.fileId),
-      })
-    },
-    onSuccess: (updated) => {
-      applySavedCase(updated)
-      message.success('数据文件已移除')
-    },
-    onError: (error) => message.error(getErrorMessage(error)),
-  })
-
-  const { uploading, uploadProps, selectDataVersion } = usePerfDataFileAttachment({
-    projectId, caseId: activeCaseId, dataFiles, yaml, enabled: canWrite && caseHydrated, onSaved: applySavedCase,
   })
 
   async function downloadFile(file: PerfDataFile) {
@@ -417,15 +323,10 @@ export function PerformanceSuiteDetailPage() {
         : !resolvedEnvironmentId
           ? '请先选择性能环境'
           : ''
-  const formErrorsAlert = errors.length > 0 ? <Alert
-    type="error"
-    showIcon
-    title={`还有 ${errors.length} 个问题`}
-    description={<ul className="m-0 grid gap-0.5 pl-4 text-xs">
-      {errors.slice(0, 6).map((error, index) => <li key={`${index}-${error}`}>{error}</li>)}
-      {errors.length > 6 ? <li>其余 {errors.length - 6} 个问题请继续检查表单。</li> : null}
-    </ul>}
-  /> : null
+  const formErrorsAlert = errors.length || baselineRefresh.isError || current?.draftConflict
+    ? <PerfCaseEditorAlerts errors={errors} refreshError={baselineRefresh.error} refreshing={baselineRefresh.isFetching}
+      onRetry={() => void baselineRefresh.refetch()} draftConflict={Boolean(current?.draftConflict)} />
+    : null
 
   return <ProjectAccessScope projectId={projectId ?? ''}>
     {suiteQuery.isError ? <Alert showIcon type="error" title={getErrorMessage(suiteQuery.error)} /> : null}
@@ -677,7 +578,7 @@ export function PerformanceSuiteDetailPage() {
                       新增用例
                     </ProjectActionButton>
                   </Empty>
-                </Card> : !caseHydrated ? <Card size="small"><Empty description="用例加载中..." /></Card> : contractView === 'yaml' ? <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[var(--app-panel-radius)] border border-app-surface-border bg-app-surface">
+                </Card> : !current ? <Card size="small"><Empty description="用例加载中..." /></Card> : contractView === 'yaml' ? <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[var(--app-panel-radius)] border border-app-surface-border bg-app-surface">
                   <div className="flex flex-none flex-wrap items-center justify-between gap-3 border-b border-[var(--app-surface-divider)] px-4 py-3">
                     <span className="inline-flex min-w-0 items-center gap-2 text-xs">
                       <span className="font-semibold text-app-surface-text">运行契约</span>
@@ -686,7 +587,7 @@ export function PerformanceSuiteDetailPage() {
                     <PerfContractToggle value={contractView} onChange={setContractView} />
                   </div>
                   <div className="min-h-0 flex-1 p-4 [&_.json-editor-shell]:h-full [&_.json-editor-shell]:rounded-none [&_.json-editor-shell]:border-0 [&_.json-editor-shell]:bg-transparent [&_.json-editor-shell]:focus-within:shadow-none [&_.json-editor-wrap]:h-full">
-                    <TextCodeEditor value={yaml} readOnly language="yaml" height="100%" ariaLabel="内部运行契约" />
+                    <TextCodeEditor value={current.yaml} readOnly language="yaml" height="100%" ariaLabel="内部运行契约" />
                   </div>
                 </div> : activeForm && selectedStep && selectedStepIndex !== null ? <>
                   <PerfStepEditor
@@ -699,17 +600,14 @@ export function PerformanceSuiteDetailPage() {
                     environmentBaseUrl={selectedEnvironment?.baseUrl}
                     canWrite={canWrite}
                     dirty={dirty}
-                    saving={saveMutation.isPending}
+                    saving={writeBlocked}
                     errors={errors}
                     errorsAlert={formErrorsAlert}
                     onBack={backToCase}
                     onMove={moveSelectedStep}
                     onDelete={removeSelectedStep}
-                    onCancel={() => {
-                      clearPerfCaseDraft(activeCase.caseId)
-                      setHydratedCaseId('')
-                    }}
-                    onSave={() => saveMutation.mutate()}
+                    onCancel={resetCase}
+                    onSave={saveCase}
                     onChange={updateSelectedStep}
                   />
                 </> : activeForm ? <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[var(--app-panel-radius)] border border-app-surface-border bg-app-surface">
@@ -732,10 +630,7 @@ export function PerformanceSuiteDetailPage() {
                         <PerfContractToggle value={contractView} onChange={setContractView} />
                         <Button
                           size="small"
-                          onClick={() => {
-                            clearPerfCaseDraft(activeCase.caseId)
-                            setHydratedCaseId('')
-                          }}
+                          onClick={resetCase}
                           disabled={!dirty}
                         >
                           取消
@@ -747,9 +642,9 @@ export function PerformanceSuiteDetailPage() {
                           type="primary"
                           operation="save"
                           icon={<SaveOutlined />}
-                          disabled={!dirty || errors.length > 0 || saveMutation.isPending}
-                          loading={saveMutation.isPending}
-                          onClick={() => saveMutation.mutate()}
+                          disabled={!dirty || errors.length > 0 || writeBlocked}
+                          loading={saving}
+                          onClick={saveCase}
                         >
                           保存用例
                         </ProjectActionButton>
@@ -767,15 +662,15 @@ export function PerformanceSuiteDetailPage() {
                     <PerfCaseDataSection
                       projectId={projectId ?? ''}
                       value={activeForm}
-                      dataFiles={activeDataFiles}
+                      dataFiles={activeCase.dataFiles}
                       disabled={!canWrite}
                       uploading={uploading}
                       uploadProps={uploadProps}
-                      removingFileId={removeDataFileMutation.isPending ? removeDataFileMutation.variables : undefined}
+                      removingFileId={write?.type === 'remove' ? write.fileId : undefined}
                       onChange={applyForm}
                       onDownload={file => void downloadFile(file)}
-                      onRemoveFile={file => removeDataFileMutation.mutate(file.fileId)}
-                      onSelectVersion={(file, replaceFileId) => void selectDataVersion(file, replaceFileId)}
+                      onRemoveFile={file => removeFile(file.fileId)}
+                      onSelectVersion={(file, replaceFileId) => void attach(file, replaceFileId)}
                     />
                   </div>
                 </div> : <Card size="small" title="无法进入表单编辑">

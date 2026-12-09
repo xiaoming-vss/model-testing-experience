@@ -43,6 +43,7 @@ export function ApiExtractRuleEditor({ extractRuleModalOpen, editingExtractRule,
       destroyOnHidden
     >
       <Form<ExtractRuleFormValues>
+        name="api-extract-rule"
         form={extractRuleForm}
         layout="vertical"
         requiredMark={false}

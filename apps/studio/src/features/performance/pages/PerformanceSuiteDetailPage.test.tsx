@@ -1,14 +1,17 @@
+import { deferred } from '@/test/deferred'
 import { useWorkbenchStore } from '@/domain/projects/store/workbench.store'
 import { seedOwnerProject } from '@/test/projectAccess'
 import { listResponse } from '@/test/listResponse'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { notifyManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '@/services/api'
 import { message } from '@/shared/utils/feedback'
-import type { PerfRun, PerfSuite } from '../types'
+import type { PerfCase, PerfRun, PerfSuite } from '../types'
+import * as files from '@/shared/api/files'
+import { beginPerfCaseWrite, clearPerfCaseDrafts } from '../utils/perfDraftStore'
 import { buildDefaultPerfYaml } from '../utils/perf'
 import { PerformanceSuiteDetailPage } from './PerformanceSuiteDetailPage'
 
@@ -87,6 +90,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  clearPerfCaseDrafts()
   vi.restoreAllMocks()
   vi.clearAllMocks()
 })
@@ -303,5 +307,228 @@ it('有未保存修改时不发起单用例运行', async () => {
   expect(message.warning).toHaveBeenCalledWith('当前用例有未保存修改，请先保存后再运行')
   expect(startRun).not.toHaveBeenCalled()
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  client.clear()
+})
+
+function mountTwoCases() {
+  const second = {
+    ...suite.cases[0], caseId: 'case-2', orderNo: 2, name: '查询订单',
+    yaml: buildDefaultPerfYaml('查询订单'),
+  }
+  vi.spyOn(api, 'getPerfSuite').mockResolvedValue({ ...suite, caseCount: 2, cases: [...suite.cases, second] })
+  vi.spyOn(api, 'getApiEnvironments').mockResolvedValue(listResponse([environment]))
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  seedOwnerProject(client)
+  const view = renderPage(client)
+  return { second, client, view }
+}
+
+it.each(['上传关联', '编辑保存'])('B 的保存先于 A 的%s完成，A 的回执只更新 A 的缓存', async operation => {
+  const { second, client } = mountTwoCases()
+  const user = userEvent.setup()
+  const attachment = { fileId: 'file-a', filename: 'a.csv', size: 3, sha256: 'abc' }
+  let finishA!: (value: PerfCase) => void
+  const save = vi.spyOn(api, 'updatePerfCase')
+    .mockReturnValueOnce(new Promise(resolve => { finishA = resolve }))
+    .mockImplementationOnce(async (_id, payload) => ({
+      ...second, name: payload.name!, yaml: payload.yaml!, version: 2, createdBy: 'user-1',
+    }))
+  vi.spyOn(files, 'uploadStoredFile').mockResolvedValue(attachment.fileId)
+  const name = await screen.findByLabelText('用例名称')
+  const isAttachment = operation === '上传关联'
+  if (isAttachment) {
+    const uploadInput = document.querySelector<HTMLInputElement>('input[type=file]')!
+    await user.upload(uploadInput, new File(['a,b'], attachment.filename))
+  } else {
+    fireEvent.change(name, { target: { value: '新的登录下单' } })
+    await user.click(screen.getByRole('button', { name: '保存用例' }))
+  }
+  await waitFor(() => expect(save).toHaveBeenCalledOnce())
+  const [submittedId, submitted] = save.mock.calls[0]
+  expect(submittedId).toBe('case-1')
+  if (isAttachment) expect(submitted.dataFileIds).toEqual([attachment.fileId])
+
+  await user.click(screen.getByRole('button', { name: /查询订单.*个接口/ }))
+  fireEvent.change(screen.getByLabelText('用例名称'), { target: { value: '新的查询订单' } })
+  await user.click(screen.getByRole('button', { name: '保存用例' }))
+  await waitFor(() => expect(message.success).toHaveBeenCalledWith('性能用例已保存'))
+  const savedB = client.getQueryData<PerfSuite>(['perfSuite', 'suite-1'])!.cases[1]
+  expect(savedB.name).toBe('新的查询订单')
+  const savedA: PerfCase = {
+    ...suite.cases[0], name: submitted.name ?? suite.cases[0].name, yaml: submitted.yaml!,
+    version: 2, createdBy: 'user-1', dataFiles: isAttachment ? [attachment] : [],
+  }
+  await act(async () => finishA(savedA))
+  expect(client.getQueryData<PerfSuite>(['perfSuite', 'suite-1'])!.cases).toEqual([
+    expect.objectContaining({ caseId: 'case-1', version: 2, yaml: savedA.yaml, dataFiles: savedA.dataFiles }), savedB,
+  ])
+  expect(screen.queryByText('a.csv')).not.toBeInTheDocument()
+  expect(screen.queryByText('有未保存修改')).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: /登录下单.*个接口/ }))
+  expect(screen.getByLabelText('用例名称')).toHaveValue(savedA.name)
+  if (isAttachment) expect(await screen.findByText('a.csv')).toBeInTheDocument()
+  client.clear()
+})
+
+it.each(['当前用例', '另一用例', '改回原名并切走'])('保存期间在%s编辑，重开后仍能提交后续草稿', async location => {
+  const { client } = mountTwoCases()
+  const user = userEvent.setup()
+  let finishSave!: (value: PerfCase) => void
+  const save = vi.spyOn(api, 'updatePerfCase')
+    .mockReturnValueOnce(new Promise(resolve => { finishSave = resolve }))
+    .mockImplementationOnce(async (_id, payload) => ({
+      ...suite.cases[0], name: payload.name!, yaml: payload.yaml!, version: 3, createdBy: 'user-1',
+    }))
+  fireEvent.change(await screen.findByLabelText('用例名称'), { target: { value: '提交的登录用例' } })
+  await user.click(screen.getByRole('button', { name: '保存用例' }))
+  await waitFor(() => expect(save).toHaveBeenCalledOnce())
+  const submitted = save.mock.calls[0][1]
+  await user.click(screen.getByRole('button', { name: /查询订单.*个接口/ }))
+  await user.click(screen.getByRole('button', { name: /登录下单.*个接口/ }))
+  const draftName = location === '改回原名并切走' ? suite.cases[0].name : '提交后的新草稿'
+  fireEvent.change(screen.getByLabelText('用例名称'), { target: { value: draftName } })
+  if (location !== '当前用例') await user.click(screen.getByRole('button', { name: /查询订单.*个接口/ }))
+  await act(async () => finishSave({
+    ...suite.cases[0], name: submitted.name!, yaml: submitted.yaml!,
+    version: 2, createdBy: 'user-1',
+  }))
+  if (location === '当前用例') await user.click(screen.getByRole('button', { name: /查询订单.*个接口/ }))
+  await user.click(await screen.findByRole('button', { name: /提交的登录用例.*个接口/ }))
+  expect(screen.getByLabelText('用例名称')).toHaveValue(draftName)
+  expect(screen.getByText('有未保存修改')).toBeInTheDocument()
+  expect(client.getQueryData<PerfSuite>(['perfSuite', 'suite-1'])?.cases[0].name).toBe('提交的登录用例')
+  expect(screen.queryByText('草稿和已保存用例存在冲突')).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: '保存用例' }))
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(2))
+  expect(save.mock.calls[1]).toEqual(['case-1', {
+    name: draftName, yaml: expect.stringContaining(draftName),
+  }])
+  client.clear()
+})
+
+it.each(['基线先完成', '列表先完成'])('新建用例与旧用例基线并发读取时，%s仍保留新用例', async order => {
+  const baselineRead = deferred<PerfSuite>()
+  const createListRead = deferred<PerfSuite>()
+  const first = suite.cases[0]
+  const refreshed = {
+    ...first, name: '甲已更新的用例', version: 2, yaml: buildDefaultPerfYaml('甲已更新的用例'),
+  }
+  const created: PerfCase = {
+    ...first, caseId: 'new-case', orderNo: 2, name: '新用例',
+    yaml: buildDefaultPerfYaml('新用例'), createdBy: 'user-b',
+  }
+  const baseline = { ...suite, cases: [refreshed] }
+  const listWithCreated = { ...suite, caseCount: 2, cases: [refreshed, created] }
+  const read = vi.spyOn(api, 'getPerfSuite')
+    .mockResolvedValueOnce(suite)
+    .mockImplementation((_suiteId, options) => options?.cache === 'no-store' ? baselineRead.promise : createListRead.promise)
+  const create = vi.spyOn(api, 'createPerfCase').mockResolvedValue(created)
+  vi.spyOn(api, 'getApiEnvironments').mockResolvedValue(listResponse([environment]))
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  seedOwnerProject(client)
+  const oldWrite = beginPerfCaseWrite(first.caseId, { type: 'save' })!
+  oldWrite.markDispatched()
+  clearPerfCaseDrafts()
+  renderPage(client)
+  const user = userEvent.setup()
+  const editorName = () => document.querySelector('input[aria-label="用例名称"]')
+  await waitFor(() => expect(editorName()).toHaveValue(first.name))
+  act(() => oldWrite.release())
+  await waitFor(() => expect(read).toHaveBeenCalledWith(suite.suiteId, expect.objectContaining({ cache: 'no-store' })))
+
+  await user.click(screen.getByRole('button', { name: '添加用例' }))
+  const dialog = await screen.findByRole('dialog')
+  fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: created.name } })
+  await user.click(within(dialog).getByRole('button', { name: '创建并编辑' }))
+  await waitFor(() => expect(create).toHaveBeenCalledOnce())
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(3))
+
+  if (order === '基线先完成') {
+    // 在释放列表响应之前，让 React Query 派发基线响应的通知。
+    notifyManager.setScheduler(queueMicrotask)
+    try {
+      await act(async () => baselineRead.resolve(baseline))
+    } finally {
+      notifyManager.setScheduler(callback => setTimeout(callback, 0))
+    }
+    expect(client.isFetching({ queryKey: ['perfSuite', suite.suiteId], exact: true })).toBe(1)
+    expect(message.success).not.toHaveBeenCalledWith('性能用例已创建')
+    await act(async () => createListRead.resolve(listWithCreated))
+  } else {
+    await act(async () => createListRead.resolve(listWithCreated))
+    await waitFor(() => expect(editorName()).toHaveValue(created.name))
+    await act(async () => baselineRead.resolve(baseline))
+  }
+
+  await waitFor(() => expect(editorName()).toHaveValue(created.name))
+  expect(screen.getByRole('button', { name: /新用例.*个接口/ })).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: /甲已更新的用例.*个接口/ }))
+  await waitFor(() => expect(editorName()).toHaveValue(refreshed.name))
+  expect(client.getQueryData<PerfSuite>(['perfSuite', suite.suiteId])?.cases.map(item => item.caseId)).toEqual([first.caseId, created.caseId])
+  client.clear()
+})
+
+it('重新挂载同一性能用例后，旧上传完成前不能提交新 YAML', async () => {
+  const { client, view } = mountTwoCases()
+  const user = userEvent.setup()
+  const attachment = { fileId: 'file-a', filename: 'a.csv', size: 3, sha256: 'abc' }
+  const upload = deferred<string>()
+  const uploadFile = vi.spyOn(files, 'uploadStoredFile').mockReturnValue(upload.promise)
+  let persisted: PerfCase = { ...suite.cases[0], createdBy: 'user-1' }
+  const save = vi.spyOn(api, 'updatePerfCase').mockImplementation(async (_id, payload) => {
+    persisted = {
+      ...persisted, name: payload.name ?? persisted.name, yaml: payload.yaml ?? persisted.yaml,
+      dataFiles: payload.dataFileIds ? [attachment] : persisted.dataFiles, version: persisted.version + 1,
+    }
+    return persisted
+  })
+  await screen.findByLabelText('用例名称')
+  await user.upload(document.querySelector('input[type=file]')!, new File(['a,b'], attachment.filename))
+  await waitFor(() => expect(uploadFile).toHaveBeenCalledOnce())
+  view.unmount()
+  renderPage(client)
+  const vus = await screen.findByRole('spinbutton', { name: /^VUs/ })
+  fireEvent.change(vus, { target: { value: '3' } })
+  const saveButton = screen.getByRole('button', { name: '保存用例' })
+  expect(saveButton).toBeDisabled()
+  await user.click(saveButton)
+  expect(save).not.toHaveBeenCalled()
+  await act(async () => upload.resolve(attachment.fileId))
+  expect(await screen.findByText(attachment.filename)).toBeInTheDocument()
+  await user.click(saveButton)
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(2))
+  expect(save.mock.calls[0][1].dataFileIds).toEqual([attachment.fileId])
+  expect(persisted.yaml).toContain('vus: 3')
+  expect(persisted.dataFiles).toEqual([attachment])
+  client.clear()
+})
+
+it.each(['切走再回来', '继续编辑'])('附件回执到达时，%s的同一用例保留草稿并显示附件', async interaction => {
+  const { client } = mountTwoCases()
+  const user = userEvent.setup()
+  const attachment = { fileId: 'file-a', filename: 'a.csv', size: 3, sha256: 'abc' }
+  const receipt = deferred<PerfCase>()
+  const save = vi.spyOn(api, 'updatePerfCase').mockReturnValue(receipt.promise)
+  vi.spyOn(files, 'uploadStoredFile').mockResolvedValue(attachment.fileId)
+  await screen.findByLabelText('用例名称')
+  await user.upload(document.querySelector('input[type=file]')!, new File(['a,b'], attachment.filename))
+  await waitFor(() => expect(save).toHaveBeenCalledOnce())
+  if (interaction === '切走再回来') {
+    await user.click(screen.getByRole('button', { name: /查询订单.*个接口/ }))
+    await user.click(screen.getByRole('button', { name: /登录下单.*个接口/ }))
+  } else {
+    fireEvent.change(screen.getByLabelText('用例名称'), { target: { value: '这次编辑的名称' } })
+  }
+  await act(async () => receipt.resolve({
+    ...suite.cases[0], version: 2, createdBy: 'user-1', dataFiles: [attachment],
+  }))
+  expect(await screen.findByText(attachment.filename)).toBeInTheDocument()
+  if (interaction === '继续编辑') {
+    expect(screen.getByLabelText('用例名称')).toHaveValue('这次编辑的名称')
+    expect(screen.getByText('有未保存修改')).toBeInTheDocument()
+  } else {
+    expect(screen.getByLabelText('用例名称')).toHaveValue(suite.cases[0].name)
+    expect(screen.queryByText('有未保存修改')).not.toBeInTheDocument()
+  }
   client.clear()
 })

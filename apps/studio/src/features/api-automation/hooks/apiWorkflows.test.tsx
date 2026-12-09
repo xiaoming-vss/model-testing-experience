@@ -79,13 +79,14 @@ it('用例排序保存失败时恢复拖拽前的顺序并清除拖拽状态', a
     const [order, setOrder] = useState(['b', 'a'])
     const [dragging, setDragging] = useState<string | null>('b')
     const [, setEditingCase] = useState<ApiCase | null>(null)
-    const [, setSelectedCaseId] = useState('')
+    const [selectedCaseId, setSelectedCaseId] = useState('')
+    const existingDrafts = useRef(new Map<string, ApiCaseFormValues>())
     const [, setDraftCaseValues] = useState<ApiCaseFormValues | null>(null)
     const rollback = useRef(['a', 'b'])
     const editing = useApiCaseEditing({
       caseForm, collectionId: 'collection-1', cases, caseOrderIds: order,
       caseOrderRollbackRef: rollback, setCaseOrderIds: setOrder, setDraggingCaseId: setDragging,
-      editingCase: null, setEditingCase, setSelectedCaseId, setDraftCaseValues,
+      setEditingCase, selectedCaseId, setSelectedCaseId, setDraftCaseValues, existingDrafts,
     })
     return { ...editing, order, dragging, rollback }
   }, { wrapper })

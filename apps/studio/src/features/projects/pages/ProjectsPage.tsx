@@ -40,6 +40,7 @@ import { useSprintBoundaryRefresh } from '@/domain/projects/hooks/useSprintBound
 import { useSprintFilter } from '@/domain/projects/hooks/useSprintFilter'
 import { SprintFilterSelect } from '@/domain/projects/components/SprintFilterSelect'
 import { RequirementDrawer, type RequirementFormValues } from '@/features/requirements/components/RequirementDrawer'
+import { refreshRequirementAfterEdit } from '@/features/requirements/api/requirementEditCache'
 import {
   normalizeRequirementDocumentType,
 } from '@/features/requirements/utils/requirementDocument'
@@ -106,6 +107,7 @@ export function ProjectsPage() {
   const [sprintForm] = Form.useForm()
   const [requirementForm] = Form.useForm<RequirementFormValues>()
   const requirementEditHydrationSeq = useRef(0)
+  const originalDocumentContent = useRef<string | undefined>(undefined)
   const { activeProjectId, projects, projectsQuery, setActiveProjectId } = useActiveProject()
   const panelMatchesProject = searchParams.get('panelProjectId') === activeProjectId
   const membersOpen = panelMatchesProject && searchParams.get('projectPanel') === 'members' && can('read')
@@ -222,43 +224,35 @@ export function ProjectsPage() {
         const metadataPayload = buildRequirementMetadataUpdatePayload(editingRequirement, values)
         const normalizedDocumentType = normalizeRequirementDocumentType(values.documentType)
 
-        let updatedRequirement: Requirement | undefined
-        if (normalizedDocumentType === 'richtext') {
-          return api.replaceRequirementDocument(requirementId, {
-            ...metadataPayload, documentType: 'richtext',
+        const replaceRichText = normalizedDocumentType === 'richtext' && (
+          editingRequirement.documentType !== 'richtext' || values.documentContent !== originalDocumentContent.current
+        )
+        const documentReplaced = replaceRichText || Boolean(values.file)
+        if (documentReplaced) {
+          await api.replaceRequirementDocument(requirementId, {
+            ...metadataPayload, documentType: normalizedDocumentType, file: values.file,
             documentContent: values.documentContent, onUploadProgress: values.onUploadProgress,
           })
+        } else if (Object.keys(metadataPayload).length > 0) {
+          await api.updateRequirement(requirementId, metadataPayload)
         }
-
-        if (values.file) {
-          return api.replaceRequirementDocument(requirementId, {
-            ...metadataPayload,
-            documentType: normalizedDocumentType,
-            file: values.file,
-            onUploadProgress: values.onUploadProgress,
-          })
-        }
-
-        if (Object.keys(metadataPayload).length > 0) {
-          updatedRequirement = await api.updateRequirement(requirementId, metadataPayload)
-        }
-
-        return updatedRequirement ?? editingRequirement
+        return { requirementId, documentReplaced, projectId: activeProjectId }
       }
 
-      return api.createRequirement(values.sprintId!, {
+      await api.createRequirement(values.sprintId!, {
         name: values.name,
         documentType: normalizeRequirementDocumentType(values.documentType) ?? 'richtext',
         documentContent: values.file ? undefined : values.documentContent,
         file: values.file,
         onUploadProgress: values.onUploadProgress,
       })
+      return { projectId: activeProjectId }
     },
-    onSuccess: () => {
-      if (editingRequirement) void queryClient.invalidateQueries({ queryKey: ['requirement', normalizeRequirementId(editingRequirement)] })
-      message.success(editingRequirement ? '需求已更新' : '需求已创建')
+    onSuccess: async ({ requirementId, documentReplaced, projectId }) => {
+      if (requirementId) await refreshRequirementAfterEdit(queryClient, requirementId, documentReplaced, projectId)
+      else void queryClient.invalidateQueries({ queryKey: ['requirementsPool', projectId] })
+      message.success(requirementId ? '需求已更新' : '需求已创建')
       closeRequirementDrawer()
-      queryClient.invalidateQueries({ queryKey: ['requirementsPool', activeProjectId] })
     },
   })
 
@@ -304,6 +298,7 @@ export function ProjectsPage() {
       const documentContent = await response.blob.text()
 
       if (requirementEditHydrationSeq.current !== sequence) return
+      originalDocumentContent.current = documentContent.trim()
       requirementForm.setFieldValue('documentContent', documentContent)
       void requirementForm.validateFields(['documentContent'])
     } catch (loadError) {
@@ -319,6 +314,7 @@ export function ProjectsPage() {
   function openRequirementDrawer(requirement?: RequirementPoolItem) {
     const sequence = requirementEditHydrationSeq.current + 1
     requirementEditHydrationSeq.current = sequence
+    originalDocumentContent.current = undefined
     const normalizedDocumentType = normalizeRequirementDocumentType(requirement?.documentType) ?? 'richtext'
 
     setRequirementDocumentError(undefined)

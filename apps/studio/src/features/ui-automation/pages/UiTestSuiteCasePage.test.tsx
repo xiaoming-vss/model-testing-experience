@@ -1,6 +1,8 @@
+import { deferred } from '@/test/deferred'
 import { UiTestSuiteCasePage } from '@/features/ui-automation/pages/UiTestSuiteCasePage'
 import * as debugStream from '@/domain/runs/startDebugStream'
 import { api, ApiError } from '@/services/api'
+import { message } from '@/shared/utils/feedback'
 import { TestThemeProvider as ThemeProvider } from '@/test/TestThemeProvider'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -69,7 +71,6 @@ const caseRun = {
 function mockDetailApis() {
   vi.spyOn(api, 'getUiTestSuite').mockResolvedValue(suite)
   vi.spyOn(api, 'getUiTestCases').mockResolvedValue(list(cases))
-  vi.spyOn(api, 'getUiTestCase').mockImplementation(async (caseId: string) => cases.find((item) => item.caseId === caseId) ?? cases[0])
   vi.spyOn(api, 'getRequirement').mockResolvedValue({ requirementId: 'requirement-1', sprintId: 'sprint-1', name: '安装部署' })
   vi.spyOn(api, 'getSprint').mockResolvedValue({ sprintId: 'sprint-1', projectId: 'project-1', name: 'v1.0.0', status: 'running' })
   vi.spyOn(api, 'getUiTestSuiteRuns').mockResolvedValue(list([{ suiteRunId: 'suite-run-1', suiteId: 'suite-1', status: 'success', startedAt: new Date().toISOString(), totalCount: 2, successCount: 2 }]))
@@ -155,14 +156,10 @@ it('顶栏给出测试集、需求、迭代、就绪结论与上次运行，运�
   client.clear()
 })
 
-it('进入用例直接用列表里的步骤渲染，不再请求详情', async () => {
-  const detail = vi.mocked(api.getUiTestCase)
-  detail.mockClear()
-
+it('进入用例直接用列表里的步骤渲染', async () => {
   const { container } = renderPage()
   await openCase('登录成功-跳转工作台')
 
-  expect(detail).not.toHaveBeenCalled()
   expect(container.querySelector('.ui-flow-loading')).not.toBeInTheDocument()
   expect(screen.queryByText('未找到对应的 UI测试用例')).not.toBeInTheDocument()
 })
@@ -349,6 +346,49 @@ it('编辑用例后保存按钮高亮，保存成功后恢复', async () => {
   await waitFor(() => expect(save).toHaveBeenCalled())
   await waitFor(() => expect(saveButton).not.toHaveClass('is-dirty'))
   expect(toolbar.queryByText('未保存')).not.toBeInTheDocument()
+  client.clear()
+})
+
+it('打开的 UI 用例跟随最新失效状态，恢复后保留表单草稿', async () => {
+  const { client } = renderPage()
+  await openCase(cases[0].name)
+  const name = screen.getByLabelText('用例名称')
+  fireEvent.change(name, { target: { value: '未保存的 UI 用例' } })
+  const debug = screen.getByRole('button', { name: /调试运行/ })
+  expect(debug).toBeEnabled()
+  act(() => client.setQueryData(['uiTestCases', 'suite-1'], list([
+    { ...cases[0], invalidatedAt: '2026-12-09T10:00:00Z' }, cases[1],
+  ])))
+  await waitFor(() => expect(debug).toBeDisabled())
+  act(() => client.setQueryData(['uiTestCases', 'suite-1'], list(cases)))
+  await waitFor(() => expect(debug).toBeEnabled())
+  expect(name).toHaveValue('未保存的 UI 用例')
+  client.clear()
+})
+
+it('从用例流重开或切换已有 UI 用例后保留各自草稿', async () => {
+  const { client } = renderPage()
+  const user = await openCase(cases[0].name)
+  fireEvent.change(screen.getByLabelText('用例名称'), { target: { value: '未保存的 UI 用例' } })
+  for (const caseName of [cases[0].name, cases[1].name, cases[0].name]) {
+    await user.click(screen.getByRole('button', { name: /测试集流程/ }))
+    const canvas = document.querySelector('.ui-flow-canvas') as HTMLElement
+    fireEvent.click(await within(canvas).findByText(caseName))
+    const expectedName = caseName === cases[0].name ? '未保存的 UI 用例' : caseName
+    await waitFor(() => expect(screen.getByLabelText('用例名称')).toHaveValue(expectedName))
+  }
+  expect(screen.getByRole('button', { name: /保存/ })).toHaveClass('is-dirty')
+  client.clear()
+})
+
+it('保存已有 UI 用例失败时反馈服务端消息并保留输入', async () => {
+  vi.spyOn(api, 'updateUiTestCase').mockRejectedValue(new ApiError('UI 用例写入失败', 500, 500))
+  const { client } = renderPage()
+  const user = await openCase(cases[0].name)
+  fireEvent.change(screen.getByLabelText('用例名称'), { target: { value: '待重试的 UI 用例' } })
+  await user.click(screen.getByRole('button', { name: /保存/ }))
+  await waitFor(() => expect(message.error).toHaveBeenCalledWith('UI 用例写入失败'))
+  expect(screen.getByLabelText('用例名称')).toHaveValue('待重试的 UI 用例')
   client.clear()
 })
 
@@ -662,28 +702,35 @@ it('失效用例在流程中标记，状态胶囊只显示失效，调试入口�
   client.clear()
 })
 
-it('从「用例状态」弹窗批量恢复失效用例', async () => {
-  vi.mocked(api.getUiTestCases).mockResolvedValue(
-    list([{ ...cases[0], invalidatedAt: '2026-11-22T02:30:00Z' }, cases[1]]),
-  )
-  const batch = vi
-    .spyOn(api, 'batchInvalidateUiCases')
-    .mockResolvedValue({ caseIds: ['case-1'], updatedCount: 1 })
+it.each([true, false])('批量失效状态变为 %s 后，列表慢读或失败时调试资格仍正确', async invalidated => {
+  const initial = { ...cases[0], invalidatedAt: invalidated ? null : '2026-11-22T02:30:00Z' }
+  const refreshed = { ...initial, invalidatedAt: invalidated ? '2026-12-09T10:00:00Z' : null }
+  const read = deferred<Awaited<ReturnType<typeof api.getUiTestCases>>>()
+  vi.mocked(api.getUiTestCases).mockResolvedValue(list([initial, cases[1]]))
+  const batch = vi.spyOn(api, 'batchInvalidateUiCases').mockResolvedValue({ caseIds: ['case-1'], updatedCount: 1 })
   const { client } = renderPage()
+  const user = await openCase(cases[0].name)
+  if (invalidated) expect(screen.getByRole('button', { name: /调试运行/ })).toBeEnabled()
+  else expect(screen.getByRole('button', { name: /调试运行/ })).toBeDisabled()
+  await user.click(screen.getByRole('button', { name: /测试集流程/ }))
 
-  await screen.findByText('UI测试集详情')
-  await waitFor(() => expect(document.querySelector('.ui-wb-case-status-filter')).toBeTruthy())
+  vi.mocked(api.getUiTestCases).mockReturnValueOnce(read.promise)
   const statusButton = screen.getByRole('button', { name: '管理用例状态' })
   await waitFor(() => expect(statusButton).toBeEnabled())
-  await userEvent.click(statusButton)
+  await user.click(statusButton)
+  const modal = within(await screen.findByRole('dialog'))
+  await user.click(modal.getAllByRole('checkbox')[1])
+  await user.click(modal.getByRole('button', { name: invalidated ? '标记失效' : '恢复有效' }))
+  await waitFor(() => expect(batch).toHaveBeenCalledWith('project-1', ['case-1'], invalidated))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  await openCase(cases[0].name)
+  expect(screen.getByRole('button', { name: /调试运行/ })).toHaveProperty('disabled', invalidated)
+  expect(client.isFetching({ queryKey: ['uiTestCases', 'suite-1'] })).toBe(1)
 
-  const checkboxes = [...document.querySelectorAll<HTMLInputElement>('.ant-modal input[type="checkbox"]')]
-  await userEvent.click(checkboxes[1])
-  await userEvent.click(screen.getByRole('button', { name: '恢复有效' }))
-
-  await waitFor(() =>
-    expect(batch).toHaveBeenCalledWith('project-1', ['case-1'], false),
-  )
+  if (invalidated) await act(async () => read.reject(new Error('列表重读失败')))
+  else await act(async () => read.resolve(list([refreshed, cases[1]])))
+  await waitFor(() => expect(client.isFetching({ queryKey: ['uiTestCases', 'suite-1'] })).toBe(0))
+  expect(screen.getByRole('button', { name: /调试运行/ })).toHaveProperty('disabled', invalidated)
   client.clear()
 })
 

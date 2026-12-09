@@ -7,7 +7,6 @@ export function UiSuiteCaseAlerts({ page }: { page: UiTestSuiteCasePageModel }) 
   const {
     suiteQuery,
     casesQuery,
-    selectedCaseDetailQuery,
     requirementQuery,
     sprintQuery,
     uiTestCaseRunQuery,
@@ -21,7 +20,6 @@ export function UiSuiteCaseAlerts({ page }: { page: UiTestSuiteCasePageModel }) 
   return <>
     {suiteQuery.error ? <Alert showIcon type="error" title={getErrorMessage(suiteQuery.error)} /> : null}
     {casesQuery.error ? <Alert showIcon type="error" title={getErrorMessage(casesQuery.error)} /> : null}
-    {selectedCaseDetailQuery.error ? <Alert showIcon type="error" title={getErrorMessage(selectedCaseDetailQuery.error)} /> : null}
     {requirementQuery.error ? <Alert showIcon type="error" title={getErrorMessage(requirementQuery.error)} /> : null}
     {sprintQuery.error ? <Alert showIcon type="error" title={getErrorMessage(sprintQuery.error)} /> : null}
     {uiTestCaseRunQuery.error && !currentRun ? <Alert showIcon type="error" title={getErrorMessage(uiTestCaseRunQuery.error)} /> : null}

@@ -15,6 +15,7 @@ export function ApiCaseEditorPanel({ page }: { page: ApiCollectionDetailPageMode
     getCompleteCaseFormValues,
     createCaseMutation,
     editingCase,
+    selectedCase,
     activeCaseId,
     updateCaseMutation,
     pathInputRef,
@@ -28,7 +29,6 @@ export function ApiCaseEditorPanel({ page }: { page: ApiCollectionDetailPageMode
     environments,
     resolvedEnvironmentId,
     handleSelectEnvironment,
-    switchDefaultEnvironmentMutation,
     projectId,
     selectedEnvironment,
     environmentsQuery,
@@ -62,7 +62,7 @@ export function ApiCaseEditorPanel({ page }: { page: ApiCollectionDetailPageMode
       <div className="api-wb-editor-shell flex min-h-0 flex-auto flex-col" ref={editorLayoutRef}>
         <div className="api-wb-editor-main flex min-h-0 flex-auto flex-col" style={runResult ? { flexBasis: `${editorTopHeight}px` } : undefined}>
           <div className="api-wb-editor-main-scroll min-h-0 flex-auto overflow-auto [container-type:size]">
-            <ApiCaseEditor caseForm={caseForm} isCreatingCase={isCreatingCase} setDraftCaseValues={setDraftCaseValues} getCompleteCaseFormValues={getCompleteCaseFormValues} createCaseMutation={createCaseMutation} editingCase={editingCase} activeCaseId={activeCaseId} updateCaseMutation={updateCaseMutation} pathInputRef={pathInputRef} runApiCaseMutation={runApiCaseMutation} isApiCaseRunInProgress={isApiCaseRunInProgress} isSelectedCaseReady={isSelectedCaseReady} selectedCaseInvalidated={Boolean(editingCase?.invalidatedAt)} handleSendRequest={handleSendRequest} collectionName={collectionQuery.data?.name} environment={{ environmentPopoverOpen, setEnvironmentPopoverOpen, environments, resolvedEnvironmentId, handleSelectEnvironment, switchDefaultEnvironmentMutation, projectId, selectedEnvironment, environmentsQuery }} templates={{ setEnvVarInputRef, renderEnvVarPicker, insertTemplateText, bodyJsonEditorRef, insertTemplateTextIntoJson, handleFormatBodyJson, handleCompressBodyJson }} rules={{ postOperationCount, can, openCreateAssertRule, openCreateExtractRule, assertRulesQuery, extractRulesQuery, assertRules, toggleAssertRuleMutation, openEditAssertRule, deleteAssertRuleMutation, extractRules, toggleExtractRuleMutation, openEditExtractRule, deleteExtractRuleMutation }} />
+            <ApiCaseEditor caseForm={caseForm} isCreatingCase={isCreatingCase} setDraftCaseValues={setDraftCaseValues} getCompleteCaseFormValues={getCompleteCaseFormValues} createCaseMutation={createCaseMutation} editingCase={editingCase} activeCaseId={activeCaseId} updateCaseMutation={updateCaseMutation} pathInputRef={pathInputRef} runApiCaseMutation={runApiCaseMutation} isApiCaseRunInProgress={isApiCaseRunInProgress} isSelectedCaseReady={isSelectedCaseReady} selectedCaseInvalidated={Boolean(selectedCase?.invalidatedAt)} handleSendRequest={handleSendRequest} collectionName={collectionQuery.data?.name} environment={{ environmentPopoverOpen, setEnvironmentPopoverOpen, environments, resolvedEnvironmentId, handleSelectEnvironment, projectId, selectedEnvironment, environmentsQuery }} templates={{ setEnvVarInputRef, renderEnvVarPicker, insertTemplateText, bodyJsonEditorRef, insertTemplateTextIntoJson, handleFormatBodyJson, handleCompressBodyJson }} rules={{ postOperationCount, can, openCreateAssertRule, openCreateExtractRule, assertRulesQuery, extractRulesQuery, assertRules, toggleAssertRuleMutation, openEditAssertRule, deleteAssertRuleMutation, extractRules, toggleExtractRuleMutation, openEditExtractRule, deleteExtractRuleMutation }} />
           </div>
         </div>
         {runResult ? (

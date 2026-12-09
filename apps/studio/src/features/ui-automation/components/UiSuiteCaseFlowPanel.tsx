@@ -33,7 +33,6 @@ export function UiSuiteCaseFlowPanel({ page }: { page: UiTestSuiteCasePageModel 
     setExpandedStepIndexes,
     addStep,
     applyStepFlowOrder,
-    selectedCaseDetailQuery,
   } = page
 
   return <div className="ui-wb-main ui-suite-case-editor-panel flex min-h-0 min-w-0 flex-col gap-3">
@@ -95,7 +94,7 @@ export function UiSuiteCaseFlowPanel({ page }: { page: UiTestSuiteCasePageModel 
       ) : (
         <div className="ui-wb-pipeline flex flex-col gap-3 rounded-[var(--srf-radius-card)] border border-[var(--srf-card-border)] bg-[var(--srf-card)] p-3">
           <div className="ui-test-case-empty-editor grid min-h-[360px] place-items-center px-6 pb-6">
-            <Empty description={selectedCaseDetailQuery.isError ? 'UI测试用例详情加载失败' : '未找到对应的 UI测试用例'} />
+            <Empty description="未找到对应的 UI测试用例" />
           </div>
         </div>
       )}

@@ -77,7 +77,6 @@ export const uiAutomationApi = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  getUiTestCase: (caseId: string) => request<UiTestCase>(`/v1/ui-test-cases/${caseId}`),
   updateUiTestCase: (caseId: string, body: UpdateUiTestCasePayload) =>
     request<UiTestCase>(`/v1/ui-test-cases/${caseId}`, {
       method: 'PATCH',

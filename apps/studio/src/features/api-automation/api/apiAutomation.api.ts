@@ -108,7 +108,6 @@ export const apiAutomationApi = {
       body: formData,
     })
   },
-  getApiCase: (caseId: string) => request<ApiCase>(`/v1/api-cases/${caseId}`),
   updateApiCase: (caseId: string, body: UpdateApiCasePayload) =>
     request<ApiCase>(`/v1/api-cases/${caseId}`, {
       method: 'PATCH',

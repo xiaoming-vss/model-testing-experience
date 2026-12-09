@@ -5,10 +5,12 @@ import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useProjectAccess } from '@/domain/projects/hooks/useProjectAccess'
 import { isRunPollingStatus } from '@/domain/runs/status'
-import { api } from '@/services/api'
+import { api, type ApiCase } from '@/services/api'
+import type { ListResponse } from '@/shared/api/request'
 import type { JsonEditorRef } from '@/shared/components/JsonEditor/JsonEditor'
 import { goBackOrFallback } from '@/shared/utils/backNavigation'
 import {
+  applyConfirmedCaseInvalidation,
   isCaseInvalidated,
   type CaseInvalidationFilter,
 } from '@/shared/utils/caseInvalidation'
@@ -22,7 +24,6 @@ import {
 import {
   EMPTY_API_CASES,
   buildApiCaseUpdatePayload,
-  createDefaultCaseFormValues,
   getCaseId,
   type ApiCaseFormValues,
 } from '../utils/apiCaseEditor'
@@ -57,12 +58,10 @@ export function useApiCollectionDetailPage() {
     collectionId,
     cases,
     caseForm,
-    queryClient,
     can,
     activeCaseId: data.activeCaseId,
     selectedCaseId,
     setSelectedCaseId,
-    selectedCaseDetail: data.selectedCaseDetailQuery.data,
     invalidatedFilter,
   })
   const caseImport = useApiCaseImport({ collectionId })
@@ -75,8 +74,6 @@ export function useApiCollectionDetailPage() {
   })
   const splitter = useApiEditorSplitter({ hasRunResult: Boolean(execution.runResult) })
 
-  const setCaseEditingCase = caseState.setEditingCase
-  const setCaseDraftCaseValues = caseState.setDraftCaseValues
   const setExecutionRunResult = execution.setRunResult
   const setActiveApiCaseRunId = execution.setActiveApiCaseRunId
   const setRunResultView = execution.setRunResultView
@@ -88,34 +85,12 @@ export function useApiCollectionDetailPage() {
   const resetActiveCollectionRunStatus = execution.resetActiveCollectionRunStatus
 
   useEffect(() => {
-    if (data.environments.length === 0) {
-      if (selectedEnvironmentId) setSelectedEnvironmentId(undefined)
-      return
-    }
-
-    const selectedExists = selectedEnvironmentId
-      ? data.environments.some((environment) => normalizeEnvironmentId(environment) === selectedEnvironmentId)
-      : false
-
-    if (selectedExists) return
-
-    const fallbackEnvironment = data.environments.find((environment) => environment.isDefault) ?? data.environments[0]
-    const fallbackEnvironmentId = fallbackEnvironment ? normalizeEnvironmentId(fallbackEnvironment) : undefined
-    if (fallbackEnvironmentId !== selectedEnvironmentId) {
-      setSelectedEnvironmentId(fallbackEnvironmentId)
-    }
-  }, [data.environments, selectedEnvironmentId])
-
-  useEffect(() => {
-    setCaseEditingCase(null)
-    setCaseDraftCaseValues(null)
-    setSelectedCaseId('')
+    setSelectedEnvironmentId(undefined)
     setExecutionRunResult(null)
     setActiveApiCaseRunId('')
     setRunResultView('response')
     resetApiCaseRunStatus()
-    caseForm.setFieldsValue(createDefaultCaseFormValues())
-  }, [caseForm, collectionId, resetApiCaseRunStatus, setActiveApiCaseRunId, setCaseDraftCaseValues, setCaseEditingCase, setExecutionRunResult, setRunResultView])
+  }, [collectionId, resetApiCaseRunStatus, setActiveApiCaseRunId, setExecutionRunResult, setRunResultView])
 
   useEffect(() => {
     setSelectedCollectionRunId('')
@@ -125,48 +100,11 @@ export function useApiCollectionDetailPage() {
     resetActiveCollectionRunStatus()
   }, [collectionId, resetActiveCollectionRunStatus, setActivePollingCollectionRunId, setCollectionRunHistoryOpen, setCollectionRunReportOpen, setSelectedCollectionRunId])
 
-  const switchDefaultEnvironmentMutation = useMutation({
-    mutationFn: async (nextEnvironmentId: string) => {
-      const nextEnvironment = data.environments.find((environment) => normalizeEnvironmentId(environment) === nextEnvironmentId)
-      if (!nextEnvironment) throw new Error('未找到所选环境')
-
-      const currentDefaultEnvironment = data.environments.find((environment) => environment.isDefault)
-      const currentDefaultEnvironmentId = currentDefaultEnvironment ? normalizeEnvironmentId(currentDefaultEnvironment) : undefined
-      const requests: Array<Promise<unknown>> = []
-
-      if (currentDefaultEnvironmentId && currentDefaultEnvironmentId !== nextEnvironmentId) {
-        requests.push(api.updateApiEnvironment(currentDefaultEnvironmentId, { isDefault: false }))
-      }
-
-      if (!nextEnvironment.isDefault) {
-        requests.push(api.updateApiEnvironment(nextEnvironmentId, { isDefault: true }))
-      }
-
-      if (requests.length > 0) await Promise.all(requests)
-      return nextEnvironmentId
-    },
-    onMutate: async (nextEnvironmentId) => {
-      const previousEnvironmentId = selectedEnvironmentId
-      setSelectedEnvironmentId(nextEnvironmentId)
-      setEnvironmentPopoverOpen(false)
-      return { previousEnvironmentId }
-    },
-    onError: (error, _nextEnvironmentId, context) => {
-      setSelectedEnvironmentId(context?.previousEnvironmentId)
-      message.error(getErrorMessage(error))
-    },
-    onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: ['testEnvironments', data.projectId, 'api'] })
-    },
-  })
-
   function handleSelectEnvironment(nextEnvironmentId: string) {
-    if (!nextEnvironmentId || nextEnvironmentId === data.resolvedEnvironmentId) {
-      setEnvironmentPopoverOpen(false)
-      return
+    if (data.environments.some(item => normalizeEnvironmentId(item) === nextEnvironmentId)) {
+      setSelectedEnvironmentId(nextEnvironmentId)
     }
-
-    switchDefaultEnvironmentMutation.mutate(nextEnvironmentId)
+    setEnvironmentPopoverOpen(false)
   }
 
   async function handleSendRequest() {
@@ -187,12 +125,18 @@ export function useApiCollectionDetailPage() {
       }
 
       await caseForm.validateFields()
+      const latestCase = queryClient.getQueryData<ListResponse<ApiCase>>(['apiCases', collectionId])
+        ?.find(item => getCaseId(item) === data.activeCaseId)
+      if (!latestCase || isCaseInvalidated(latestCase)) {
+        message.warning('当前用例不可发送，请确认用例有效')
+        return
+      }
       const values = caseState.getCompleteCaseFormValues()
       if (values.bodyType === 'multipart' && (values.files ?? []).some((item) => !item.fileId?.trim())) {
         message.warning('请先绑定全部 multipart 文件字段后再发送')
         return
       }
-      const payload = buildApiCaseUpdatePayload(caseState.editingCase, values)
+      const payload = buildApiCaseUpdatePayload(latestCase, values)
 
       if (Object.keys(payload).length > 0) {
         message.warning('当前有未保存修改，请先保存后再发送')
@@ -245,8 +189,7 @@ export function useApiCollectionDetailPage() {
           ? `已标记失效 ${result?.updatedCount ?? 0} 条用例`
           : `已恢复有效 ${result?.updatedCount ?? 0} 条用例`,
       )
-      queryClient.invalidateQueries({ queryKey: ['apiCases', collectionId] })
-      queryClient.invalidateQueries({ queryKey: ['apiCase'] })
+      applyConfirmedCaseInvalidation<ApiCase>(queryClient, ['apiCases', collectionId], result.caseIds, invalidated, getCaseId)
       setCaseStatusOpen(false)
     },
     onError: (error) => message.error(getErrorMessage(error)),
@@ -264,7 +207,9 @@ export function useApiCollectionDetailPage() {
   const isApiCaseRunInProgress = isRunPollingStatus(runResultStatus)
   const postOperationCount = rules.assertRules.length + rules.extractRules.length
 
-  const isSelectedCaseReady = caseState.isCreatingCase || (Boolean(data.activeCaseId) && (caseState.editingCase ? getCaseId(caseState.editingCase) === data.activeCaseId : false))
+  const isSelectedCaseReady = caseState.isCreatingCase || Boolean(
+    caseState.selectedCase && caseState.editingCase && getCaseId(caseState.editingCase) === data.activeCaseId,
+  )
 
   return {
     collectionId,
@@ -291,7 +236,6 @@ export function useApiCollectionDetailPage() {
     ...envPicker,
     envVarPicker: envPicker,
     ...splitter,
-    switchDefaultEnvironmentMutation,
     handleSelectEnvironment,
     handleSendRequest,
     handleRunCollection,

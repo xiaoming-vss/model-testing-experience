@@ -1,10 +1,11 @@
 import { useState, type ReactNode } from 'react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useSearchParams } from 'react-router-dom'
 import { afterEach, expect, it, vi } from 'vitest'
 import { TestThemeProvider } from '@/test/TestThemeProvider'
+import { deferred } from '@/test/deferred'
 import { useWorkbenchStore } from '@/domain/projects/store/workbench.store'
 import * as downloads from '@/shared/utils/download'
 import { requirementsApi } from '@/features/requirements/api/requirements.api'
@@ -49,6 +50,7 @@ function mount(forbidden = false, entry = '/requirements/req', documentType = 'd
   })
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } }); clients.push(client)
   render(<TestThemeProvider><QueryClientProvider client={client}><MemoryRouter initialEntries={[entry]}><Routes><Route path="/projects" element={<ProjectsListProbe />} /><Route path="/requirements/:requirementId" element={<RequirementDetailPage />} /></Routes></MemoryRouter></QueryClientProvider></TestThemeProvider>)
+  return client
 }
 it('进入需求直接展示生成全景，文档交给工作区在画布内打开', async () => {
   mount()
@@ -90,27 +92,47 @@ it('无权读取需求时隐藏工作区且不改变当前项目范围', async (
 })
 
 
-it('详情编辑从源文件加载富文本，并保存为新的正文文件', async () => {
+it('详情编辑从源文件加载富文本，纯改名时保留生成缓存', async () => {
   const html = '<h2>从 S3 加载的正文</h2><p>清洗开关</p>'
   const download = vi.spyOn(requirementsApi, 'downloadRequirementDocument').mockResolvedValue({ blob: await new Response(html).blob(), filename: 'requirement.html' })
   const replace = vi.spyOn(requirementsApi, 'replaceRequirementDocument').mockResolvedValue({ name: '登录需求', documentType: 'richtext' })
-  const update = vi.spyOn(requirementsApi, 'updateRequirement')
-  mount(false, '/requirements/req', 'richtext')
+  const update = vi.spyOn(requirementsApi, 'updateRequirement').mockResolvedValue({ name: '登录需求改名', documentType: 'richtext' })
+  const client = mount(false, '/requirements/req', 'richtext')
+  const overview = ['generationChain', 'req', 'overview']
+  client.setQueryData(overview, { current: '旧结果仍适用' })
   const user = userEvent.setup()
   await user.click(await screen.findByRole('button', { name: '查看需求文档' }))
   await user.click(await screen.findByRole('button', { name: '编辑需求' }))
   expect(await screen.findByRole('heading', { name: '从 S3 加载的正文' })).toBeInTheDocument()
   expect(download).toHaveBeenCalledWith('req')
+  await user.clear(screen.getByLabelText('需求名称'))
+  await user.type(screen.getByLabelText('需求名称'), '登录需求改名')
   await user.click(screen.getByRole('button', { name: '保存' }))
-  await waitFor(() => expect(replace).toHaveBeenCalledWith('req', expect.objectContaining({ documentType: 'richtext', documentContent: html, name: '登录需求' })))
-  expect(update).not.toHaveBeenCalled()
+  await waitFor(() => expect(update).toHaveBeenCalledWith('req', { name: '登录需求改名' }))
+  expect(replace).not.toHaveBeenCalled()
+  expect(client.getQueryData(overview)).toEqual({ current: '旧结果仍适用' })
 })
 
 it('从富文本切换 Word 后必须上传新文件，再同时保存名称与文件', async () => {
   vi.spyOn(requirementsApi, 'downloadRequirementDocument').mockRejectedValue(new Error('文件缺失'))
   const replace = vi.spyOn(requirementsApi, 'replaceRequirementDocument').mockResolvedValue({ name: '更新需求', documentType: 'docx' })
   const update = vi.spyOn(requirementsApi, 'updateRequirement')
-  mount(false, '/requirements/req', 'richtext')
+  const client = mount(false, '/requirements/req', 'richtext')
+  const profileKey = ['profileCandidateCurrent', 'req']
+  const generationKeys = [
+    ['generationChain', 'req', 'overview'],
+    ['generationChain', 'req', 'function', 'detail'],
+    ['candidateWorkflow', 'req', 'function', 'detailed_cases', 'current'],
+    ['requirementDesignOverview', 'req'],
+    profileKey,
+  ]
+  generationKeys.forEach(key => client.setQueryData(key, '旧文档的结果'))
+  client.setQueryData(profileKey, { candidateId: '旧画像', currentToken: '旧正文令牌' })
+  const profileRead = deferred<{ candidateId: null; currentToken: string }>()
+  const profile = new QueryObserver(client, { queryKey: profileKey, queryFn: () => profileRead.promise, staleTime: Infinity })
+  const unsubscribeProfile = profile.subscribe(() => {})
+  const unrelated = ['profileCandidateCurrent', 'other-req']
+  client.setQueryData(unrelated, '另一条需求的结果')
   const user = userEvent.setup()
   await user.click(await screen.findByRole('button', { name: '查看需求文档' }))
   await user.click(await screen.findByRole('button', { name: '编辑需求' }))
@@ -126,6 +148,15 @@ it('从富文本切换 Word 后必须上传新文件，再同时保存名称与�
   await user.type(screen.getByLabelText('需求名称'), '更新需求')
   await user.click(screen.getByRole('button', { name: '保存' }))
   await waitFor(() => expect(replace).toHaveBeenCalledWith('req', expect.objectContaining({ name: '更新需求', documentType: 'word', file })))
+  try {
+    await waitFor(() => generationKeys.forEach(key => expect(client.getQueryData(key)).toBeUndefined()))
+    expect(profile.getCurrentResult()).toMatchObject({ isFetching: true, data: undefined })
+    await act(async () => profileRead.resolve({ candidateId: null, currentToken: '新正文令牌' }))
+    expect(profile.getCurrentResult().data).toEqual({ candidateId: null, currentToken: '新正文令牌' })
+  } finally {
+    unsubscribeProfile()
+  }
+  expect(client.getQueryData(unrelated)).toBe('另一条需求的结果')
   expect(update).not.toHaveBeenCalled()
 })
 

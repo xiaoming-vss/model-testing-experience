@@ -48,6 +48,7 @@
 
 ### studio
 
+- [2026-12-09 事项 48 批次 1A Studio P1 整改实施记录](../studio/records/2026-12-09-audit-batch1-studio-p1.md)
 - [2026-12-09 接口配置工作台改版实施记录](../studio/records/2026-12-09-interface-config-redesign.md)
 - [2026-12-09 接口配置「未覆盖原因」补全](../studio/records/2026-12-09-interface-config-uncovered-reasons.md)
 - [2026-12-08 接口配置匹配优先实施与验收](../studio/records/2026-12-08-interface-config-match-summary.md)
