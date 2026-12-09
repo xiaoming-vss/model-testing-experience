@@ -114,11 +114,13 @@ export function useMatchSummaryActions({ graph, canAdd, shownId, save }: {
   // A located interface that no scenario step uses is not an undone removal, so it keeps
   // its own highlight and is scoped to the candidate that showed it.
   const [located, setLocated] = useState<{ candidateId?: string; interfaceId: string }>()
-  const [addedNotice, setAddedNotice] = useState<{ candidateId: string; kind: string; interfaceName: string; actionName: string }>()
-  const locatedInterfaceId = located && located.candidateId === shownId ? located.interfaceId : undefined
-  function locateInterface(interfaceId: string) {
+  const [addedNotice, setAddedNotice] = useState<{ candidateId: string; kind: string; interfaceName: string; actionName: string; uncertain: boolean }>()
+  const locatedInterface = located?.candidateId === shownId ? located : undefined
+  function locateInterface(interfaceId: string, scenarioId?: string) {
     // Resolve against the graph the canvas renders, which can still be an unsaved draft.
-    const scene = graph.scenarios.find(item => item.steps.some(step => step.interfaceId === interfaceId))
+    const referencesInterface = (item: DependencyGraph['scenarios'][number]) => item.steps.some(step => step.interfaceId === interfaceId)
+    const scene = graph.scenarios.find(item => item.scenarioId === scenarioId && referencesInterface(item)) ??
+      graph.scenarios.find(referencesInterface)
     const step = scene?.steps.find(item => item.interfaceId === interfaceId)
     if (scene && step) {
       setLocated(undefined)
@@ -136,9 +138,10 @@ export function useMatchSummaryActions({ graph, canAdd, shownId, save }: {
         kind: receipt.kind,
         interfaceName: candidate.name || candidate.interfaceId,
         actionName: `${action.verb}${action.object}`,
+        uncertain: candidate.status === 'needs_choice',
       })
     }
   }
-  return { focus, setFocus, locatedInterfaceId, locateInterface, addInterface, setAddedNotice,
+  return { focus, setFocus, locatedInterface, locateInterface, addInterface, setAddedNotice,
     visibleAddedNotice: addedNotice?.candidateId === shownId ? addedNotice : undefined }
 }

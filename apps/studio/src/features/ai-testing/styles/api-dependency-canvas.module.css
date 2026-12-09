@@ -1,11 +1,30 @@
 .canvas {
-  background-color: var(--srf-card);
+  background-color: var(--app-shell-bg);
   --xy-controls-button-background-color: var(--srf-card);
   --xy-controls-button-background-color-hover: var(--srf-hover);
   --xy-controls-button-border-color: var(--srf-card-border);
   --xy-controls-button-color: var(--srf-text);
   --xy-edge-label-background-color: var(--srf-card);
   --xy-edge-label-color: var(--srf-accent);
+}
+
+.tools {
+  background-color: var(--srf-card);
+}
+
+.stepCard {
+  display: flex;
+  flex-direction: column;
+  width: 222px;
+  min-height: 112px;
+  border-radius: 11px;
+}
+
+.pending {
+  border-radius: 4px;
+  padding-inline: 4px;
+  background: var(--app-review-warning-bg);
+  color: var(--app-review-warning-selected-text);
 }
 
 .selected {
