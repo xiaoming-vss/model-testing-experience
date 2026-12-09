@@ -65,3 +65,15 @@
 ## 8. 原型收尾
 
 确认后按仓库原型规则删除了 Demo HTML 与验收原型文件，结论并入本记录；验收脚本保留在 gitignored 的 `.scratch/acceptance`，不入库。
+
+## 9. 二级评审 P1 修复（2026-12-09）
+
+评审结论见本分支的只读审查，本轮只修控制面接口配置面与前端匹配结论的 P1，P2 只汇总不改。
+
+- **未覆盖原因不再误报**：`_report_reason` 的兜底 `unmatched` 只保留给「材料没有给出任何接口引用」的动作。冻结仓库未完整查询（worker `repository_search_incomplete`）与比较上限同属 `search_incomplete`，`reasonDetail` 带出该缺口说明；材料给出引用但控制面无法在原文与接口库中唯一闭合时归入 `direct_reference_unresolved`。`interface_support_by_action` 因此返回未闭合引用的**动作集合**而不是单一布尔，`match_report` 用逐动作标志决定原因。
+- **字段证据只收已证实的差异**：`MatchReportField` 增加 `judgment`（`supports`／`matches`），`judgment: unknown` 的差异不再作为命中字段输出，改为 `coverage.unverifiedFields` 计数；证据页签给每行加「支持／字段匹配」标签，并显示「另有 N 项字段差异无法判断，未计为证据」。
+- **支撑关系每个请求只算一次**：删除 `related_interfaces` 与 `related_interfaces_by_action` 两层包装，发布路径只调用一次 `interface_support_by_action`，把同一份角色表传给 `project_match_graph`；读路径原本已复用同一份结果。
+- **写入回执收窄为候选标识与版本**：POST／PATCH 返回 `{candidateId,candidateToken,snapshotId,currentAttemptId,replayed}`，不再带回 `content`／`interfaceConfig`／`matchReport`，也不再重复序列化 graph／validation 或把本阶段已隐藏的场景缺口与集合计划送回浏览器；派生回执保持原字段。Studio 只读回执里的 `candidateId`，随后按候选 ID 重新读取明细。改动前已保存的回执仍在读取侧归一，避免旧请求重放报错。
+- **定位与「已补回」拆成两条通道**：`restoredInterfaceId`（撤销补回才显示「已补回」）与 `locatedInterfaceId`（定位高亮，按当前候选作用域）分开；定位改为按画布实际渲染的 `fields.scope.graph` 解析，草稿里新增的步骤可以定位到，草稿里删掉的步骤落回「未编入场景的接口」。窄屏检查器「关掉后重开同一节点」已由上一轮修复覆盖，本轮未重复实现，用例保留。
+
+验证：`apps/control-plane` 下 `python scripts/check.py --fast` → ruff／format／mypy 通过、1983 passed、1 skipped；`pytest tests/test_api_interface_config_report.py tests/test_generation_candidate_workflow_e2e_api.py` → 12 passed、114 passed、43 skipped。`apps/studio` 全量 `npm run verify`（Node 22.23.1）→ 233 文件 / 1353 项通过，体积预算未放宽；`InterfaceConfigWorkspace.test.tsx` 53 项通过（新增「定位不打已补回标签」「草稿新增步骤后定位」「草稿删除步骤后定位」三条回归用例，并确认窄屏抽屉用例覆盖关闭后重开同一节点）。本轮未向共享开发库写入数据。
