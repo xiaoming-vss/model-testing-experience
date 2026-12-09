@@ -39,6 +39,7 @@ from testing_agent.models.integration_job import (
     IntegrationJob,
     IntegrationJobStep,
 )
+from testing_agent.schemas.integration_job import IntegrationFailureRequest
 
 
 @pytest.mark.parametrize(
@@ -283,15 +284,21 @@ async def test_final_result_completes_job_without_completed_call_and_freezes_sou
         assert job.finished_at is not None
 
 
-async def test_failed_dependencies_and_noop_have_explicit_results(harness):
+async def test_preflight_failure_blocks_dependents_without_write_intents(harness):
     job_id = await started(harness)
     sessions, make_service, _, _ = harness
     async with sessions() as session:
         service = make_service(session)
-        job = await service.repository.get(job_id, lock=True)
-        await service.without_write(job, "create_bug", "failed", reason="remote_rejected")
+        response = await service.preflight_failure(
+            job_id,
+            "create_bug",
+            IntegrationFailureRequest(
+                **identity().model_dump(), event_id="failure-1", error_code="remote_rejected"
+            ),
+        )
         await session.commit()
-        assert job.status == "failed"
+        assert response["jobStatus"] == "failed"
+        job = await service.repository.get(job_id)
         assert job.result_json["steps"]["update_description"] == "blocked"
         assert all(not step.operation_id for step in await service.repository.steps(job_id))
 

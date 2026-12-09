@@ -1,5 +1,6 @@
 """Real browser/internal HTTP protocol and domain transactions; no remote execution in CP."""
 
+import asyncio
 from dataclasses import replace
 from uuid import uuid4
 
@@ -259,6 +260,81 @@ def test_attachment_ticket_is_issued_only_for_the_live_prepared_file(api, integr
     )
     assert done.status_code == 200, done.text
     assert done.json()["jobStatus"] == "succeeded"
+
+
+def test_historical_unknown_attachment_keeps_the_job_claimable_until_the_shared_close_path(
+    api, integration
+):
+    from support.bug_zentao_attachments import HASH, seed
+    from support.bug_zentao_push_api import INSTANCE
+
+    state = integration
+    seed(api, state)
+
+    async def seed_historical_record():
+        async with api.app.state.test_sessions() as session:
+            session.add(
+                BugZentaoAttachment(
+                    bug_id=state["bug"]["bugId"],
+                    file_id="attachment-1",
+                    sha256=HASH,
+                    instance_url=INSTANCE,
+                    remote_bug_id=50,
+                    operation_id="",
+                    actor_user_id="old-actor",
+                    status="pending",
+                )
+            )
+            await session.commit()
+
+    asyncio.run(seed_historical_record())
+    submitted, _ = submit(api, state)
+    # 历史结果未知的附件在上报结果前先标为阻塞，其余步骤保持待执行。
+    steps = {step.step_key: step for step in rows(api, IntegrationJobStep)}
+    assert steps["upload_attachment:attachment-1"].status == "blocked"
+    assert steps["upload_attachment:attachment-1"].result_json == {"reason": "historical_unknown"}
+    assert steps["create_bug"].status == "pending"
+    assert steps["update_description"].status == "pending"
+    job = next(row for row in rows(api, IntegrationJob) if row.job_id == submitted["jobId"])
+    assert job.status == "queued" and job.result_json == {}
+
+    # 预标注不提前收尾：任务仍可领取，可运行步骤继续推进。
+    claimed = claim(api, state)["job"]
+    assert claimed["jobId"] == submitted["jobId"]
+    view, _ = context(api, state, claimed)
+    prepared, _ = prepare(
+        api,
+        state,
+        claimed,
+        "create_bug",
+        {"payload": {**view["snapshot"]["createPayload"], "productID": 40}},
+    )
+    assert prepared.status_code == 200, prepared.text
+    receipt, _ = result(api, state, claimed, "create_bug", prepared.json())
+    assert receipt.status_code == 200, receipt.text
+    assert receipt.json()["jobStatus"] == "running"
+    assert receipt.json()["result"]["steps"] == {
+        "create_bug": "succeeded",
+        "upload_attachment:attachment-1": "blocked",
+        "update_description": "pending",
+    }
+
+    # 最后一个可运行步骤走同一个 finish 收尾，补写汇总；阻塞步骤保留原原因。
+    done, _ = prepare(
+        api, state, claimed, "update_description", {"remoteBugId": 50}, decision="noop"
+    )
+    assert done.status_code == 200, done.text
+    assert done.json()["jobStatus"] == "partial"
+    assert done.json()["result"]["steps"] == {
+        "create_bug": "succeeded",
+        "upload_attachment:attachment-1": "blocked",
+        "update_description": "noop",
+    }
+    job = next(row for row in rows(api, IntegrationJob) if row.job_id == submitted["jobId"])
+    assert job.finished_at is not None
+    assert job.active_scope is None and job.active_target is None
+    closed = {step.step_key: step for step in rows(api, IntegrationJobStep)}
+    assert closed["upload_attachment:attachment-1"].result_json == {"reason": "historical_unknown"}
 
 
 def test_description_updates_use_frozen_source_and_native_mapping(api, integration, monkeypatch):
