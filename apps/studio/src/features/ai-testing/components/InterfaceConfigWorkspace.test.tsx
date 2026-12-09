@@ -974,7 +974,7 @@ function matchReport(): InterfaceConfigMatchReport {
     { actionId: 'export', order: 2, scenarioId: 'order', scenarioTitle: '订单', verb: '导出', object: '订单', required: false,
       material: [{ sourceBlockId: 'B2', locator: '第3段', quote: '把任务导出为 CSV' }], coverage: [],
       candidates: [{ interfaceId: 'b', name: '订单明细', method: 'GET', path: '/orders/export', softwareRepositoryName: '订单服务', fit: 'semantic' }],
-      reasonCode: 'not_selected', reasonDetail: '检索到可用接口，但都不在当前配置选集里。' },
+      reasonCode: 'not_selected', reasonDetail: '检索到可补选的命中接口，但都不在当前配置选集里。' },
   ] }
 }
 
@@ -1004,7 +1004,7 @@ it('leads with the match conclusion and adds an uncovered interface without addi
   expect(await screen.findByRole('button', { name: '移除步骤' })).toBeVisible()
   fireEvent.click(screen.getByRole('button', { name: /未覆盖动作/ }))
   expect(screen.getByText('接口未入选集')).toBeVisible()
-  expect(screen.getByText('检索到可用接口，但都不在当前配置选集里。')).toBeVisible()
+  expect(screen.getByText('检索到可补选的命中接口，但都不在当前配置选集里。')).toBeVisible()
   expect(screen.getByText('把任务导出为 CSV')).toBeVisible()
   expect(screen.getByRole('button', { name: '复制位置' })).toBeVisible()
   fireEvent.click(screen.getByRole('button', { name: /接口依据/ }))
@@ -1099,7 +1099,7 @@ it('reports matched interfaces instead of the selected interface count', async (
       material: [], candidates: [], coverage: [{ interfaceId: 'a', fit: 'direct', versionChanged: false, fields: [], quotes: [] }] },
     { actionId: 'export', order: 2, scenarioId: 'order', scenarioTitle: '订单', verb: '导出', object: '订单', required: false,
       material: [], candidates: [], coverage: [], reasonCode: 'not_selected',
-      reasonDetail: '检索到可用接口，但都不在当前配置选集里。' },
+      reasonDetail: '检索到可补选的命中接口，但都不在当前配置选集里。' },
   ] }
   const { close } = mount()
   fireEvent.click(await screen.findByRole('button', { name: /候选 version-/ }))
@@ -1121,7 +1121,7 @@ it('explains an uncovered action with the backend reason and points at the read-
       material: [], candidates: [], coverage: [{ interfaceId: 'a', fit: 'direct', versionChanged: false, fields: [], quotes: [] }] },
     { actionId: 'revert', order: 2, scenarioId: 'order', scenarioTitle: '订单', verb: '撤回', object: '订单', required: false,
       material: [], coverage: [], reasonCode: 'search_incomplete',
-      reasonDetail: '目录中没有撤回订单的接口。另有 1 条候选评估证据不足，可在图上「＋添加接口」人工确认后补选。',
+      reasonDetail: '目录中没有撤回订单的接口，比较范围不完整。',
       candidates: [] },
   ] }
   const { close } = mount()
@@ -1129,11 +1129,96 @@ it('explains an uncovered action with the backend reason and points at the read-
   fireEvent.click(await screen.findByRole('button', { name: /查看匹配明细/ }))
   fireEvent.click(screen.getByRole('button', { name: /^未覆盖动作/ }))
   expect(screen.getByText('比较不完整')).toBeVisible()
-  expect(screen.getByText('目录中没有撤回订单的接口。另有 1 条候选评估证据不足，可在图上「＋添加接口」人工确认后补选。')).toBeVisible()
+  expect(screen.getByText('目录中没有撤回订单的接口，比较范围不完整。')).toBeVisible()
   expect(screen.getByText('比较范围不完整，没有可直接补选的接口')).toBeVisible()
   expect(screen.queryByRole('button', { name: /补选接口/ })).not.toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: '查看接口依据' }))
   expect(screen.getByRole('button', { name: /^接口依据/ })).toHaveAttribute('aria-pressed', 'true')
+  expect(writes('/candidates/version-2')).toHaveLength(0)
+  close()
+})
+
+it('shows which interface definition moved and still allows adding it', async () => {
+  slot.capabilities!.dependencyGraphEnabled = true
+  candidate = makeCandidate([row])
+  candidate.interfaceConfig.matchReport = { actions: [
+    { actionId: 'create', order: 1, scenarioId: 'order', scenarioTitle: '订单', verb: '创建', object: '订单', required: true,
+      material: [], candidates: [], coverage: [{ interfaceId: 'a', fit: 'direct', versionChanged: false, fields: [], quotes: [] }] },
+    { actionId: 'export', order: 2, scenarioId: 'order', scenarioTitle: '订单', verb: '导出', object: '订单', required: false,
+      material: [], coverage: [], reasonCode: 'version_drift',
+      reasonDetail: '命中的接口定义在匹配后已更新，补选会使用当前定义；请确认变更后是否仍覆盖该动作。',
+      candidates: [{ interfaceId: 'b', name: '订单明细', method: 'GET', path: '/orders/export', softwareRepositoryName: '订单服务',
+        fit: 'semantic', status: 'drifted', recordVersion: 4, matchedRecordVersion: 3 }] },
+  ] }
+  const { close } = mount()
+  fireEvent.click(await screen.findByRole('button', { name: /候选 version-/ }))
+  fireEvent.click(await screen.findByRole('button', { name: /查看匹配明细/ }))
+  fireEvent.click(screen.getByRole('button', { name: /^未覆盖动作/ }))
+  expect(screen.getByText('定义已更新')).toBeVisible()
+  // The drifted interface is named with both versions instead of being silently dropped.
+  expect(screen.getByText('定义已更新 v3 → v4')).toBeVisible()
+  expect(screen.getByRole('button', { name: '补选接口 订单明细' })).toBeVisible()
+  expect(screen.getByText('GET /orders/export · 订单服务')).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: '补选接口 订单明细' }))
+  expect(await screen.findByText(/已把「订单明细」补入配置选集，覆盖动作「导出订单」/)).toBeVisible()
+  expect(writes('/candidates/version-2')[0].body).toMatchObject({ addInterfaceIds: ['b'] })
+  close()
+})
+
+it('lists insufficient-evidence assessments and adds one without touching the scenario', async () => {
+  slot.capabilities!.dependencyGraphEnabled = true
+  candidate = makeCandidate([row])
+  candidate.interfaceConfig.matchReport = { actions: [
+    { actionId: 'create', order: 1, scenarioId: 'order', scenarioTitle: '订单', verb: '创建', object: '订单', required: true,
+      material: [], candidates: [], coverage: [{ interfaceId: 'a', fit: 'direct', versionChanged: false, fields: [], quotes: [] }] },
+    { actionId: 'export', order: 2, scenarioId: 'order', scenarioTitle: '订单', verb: '导出', object: '订单', required: false,
+      material: [], coverage: [], reasonCode: 'search_incomplete',
+      reasonDetail: '目录中没有导出订单的接口。另有 2 条候选评估证据不足，需人工判断。',
+      candidates: [
+        { interfaceId: 'b', name: '订单明细', method: 'GET', path: '/orders/export', softwareRepositoryName: '订单服务',
+          fit: 'possible', status: 'needs_choice' },
+        { interfaceId: 'a', name: '退货申请', method: 'GET', path: '/returns', softwareRepositoryName: '订单服务',
+          fit: 'semantic', status: 'needs_choice', selected: true }] },
+  ] }
+  const { close } = mount()
+  fireEvent.click(await screen.findByRole('button', { name: /候选 version-/ }))
+  fireEvent.click(await screen.findByRole('button', { name: /查看匹配明细/ }))
+  fireEvent.click(screen.getByRole('button', { name: /^未覆盖动作/ }))
+  expect(screen.getByText('证据不足 · 可能匹配')).toBeVisible()
+  expect(screen.getByText('证据不足 · 语义匹配')).toBeVisible()
+  // A selected assessment is judged here, not offered for adding again.
+  expect(screen.getByText('已在配置选集，未计入覆盖')).toBeVisible()
+  expect(screen.getAllByRole('button', { name: /补选接口/ })).toHaveLength(1)
+  fireEvent.click(screen.getByRole('button', { name: '补选接口 订单明细' }))
+  expect(await screen.findByText(/已把「订单明细」补入配置选集，覆盖动作「导出订单」/)).toBeVisible()
+  await waitFor(() => expect(writes('/candidates/version-2')).toHaveLength(1))
+  expect(writes('/candidates/version-2')[0].body).toMatchObject({ addInterfaceIds: ['b'] })
+  expect(candidate?.interfaceConfig.graph?.scenarios[0]?.steps ?? []).toHaveLength(0)
+  close()
+})
+
+it('names a hit that is no longer bound without offering to add it', async () => {
+  slot.capabilities!.dependencyGraphEnabled = true
+  candidate = makeCandidate([row])
+  candidate.interfaceConfig.matchReport = { actions: [
+    { actionId: 'create', order: 1, scenarioId: 'order', scenarioTitle: '订单', verb: '创建', object: '订单', required: true,
+      material: [], candidates: [], coverage: [{ interfaceId: 'a', fit: 'direct', versionChanged: false, fields: [], quotes: [] }] },
+    { actionId: 'export', order: 2, scenarioId: 'order', scenarioTitle: '订单', verb: '导出', object: '订单', required: false,
+      material: [], coverage: [], reasonCode: 'unbound',
+      reasonDetail: '命中的接口未绑定到当前仓库或已从接口库移除，无法直接补选。',
+      candidates: [{ interfaceId: 'c', name: '查询任务队列', method: 'POST', path: '/tasks/queue',
+        softwareRepositoryName: 'zata-dmfr', fit: 'possible', status: 'unbound' }] },
+  ] }
+  const { close } = mount()
+  fireEvent.click(await screen.findByRole('button', { name: /候选 version-/ }))
+  fireEvent.click(await screen.findByRole('button', { name: /查看匹配明细/ }))
+  fireEvent.click(screen.getByRole('button', { name: /^未覆盖动作/ }))
+  expect(screen.getByText('未绑定仓库')).toBeVisible()
+  expect(screen.getByText('未绑定当前仓库')).toBeVisible()
+  expect(screen.getByText('查询任务队列')).toBeVisible()
+  expect(screen.getByText('POST /tasks/queue · zata-dmfr')).toBeVisible()
+  expect(screen.queryByRole('button', { name: /补选接口/ })).not.toBeInTheDocument()
+  expect(screen.queryByText('没有可补选的接口')).not.toBeInTheDocument()
   expect(writes('/candidates/version-2')).toHaveLength(0)
   close()
 })
@@ -1187,6 +1272,10 @@ it('keeps execution conditions inside a read-only preflight preview', async () =
 })
 
 it('uses a bottom drawer for the inspector below the narrow breakpoint', async () => {
+  // antd reports deprecated props through rc-util's console.error (or console.warn when
+  // the app opts into soft deprecation), so watch both channels.
+  const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
   vi.stubGlobal('matchMedia', (query: string) => ({
     matches: query.includes('900px'), media: query, onchange: null,
     addEventListener: () => undefined, removeEventListener: () => undefined,
@@ -1210,5 +1299,11 @@ it('uses a bottom drawer for the inspector below the narrow breakpoint', async (
   fireEvent.click(screen.getByRole('button', { name: '退货申请' }))
   await waitFor(() => expect(document.querySelector('.ant-drawer-open')).not.toBeNull())
   expect(within(drawer).getByText('移除步骤')).toBeVisible()
+  // antd deprecated Drawer height/width; the warning must not resurface on open or reopen.
+  const messages = [...error.mock.calls, ...warn.mock.calls].flat().join(' ')
+  expect(messages).not.toContain('`height` is deprecated')
+  expect(messages).not.toContain('`width` is deprecated')
+  error.mockRestore()
+  warn.mockRestore()
   close()
 })

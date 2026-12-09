@@ -57,13 +57,31 @@ class MatchReportCoverage(CandidateContract):
     quotes: list[MatchReportQuote] = Field(default_factory=list)
 
 
+MatchReportCandidateStatus = Literal["ready", "drifted", "needs_choice", "unbound"]
+
+
 class MatchReportCandidate(CandidateContract):
+    """An interface that explains why an action is still uncovered.
+
+    ``status`` separates the interfaces the user can add right now (``ready``),
+    the hits whose definition changed after the frozen match (``drifted``), the
+    summary assessments the evidence rule could not back (``needs_choice``), and
+    the hits that are no longer bound to this project (``unbound``, not addable).
+    """
+
     interface_id: Identifier
     name: str = ""
     method: str = ""
     path: str = ""
     software_repository_name: str = ""
     fit: Literal["direct", "semantic", "possible"]
+    status: MatchReportCandidateStatus = "ready"
+    # Already in the current selection: the assessment says it may cover the action,
+    # but the evidence rule did not prove it.
+    selected: bool = False
+    record_version: int | None = Field(default=None, exclude_if=lambda value: value is None)
+    # The version the frozen match saw; only drifted candidates carry a different one.
+    matched_record_version: int | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class MatchReportAction(CandidateContract):

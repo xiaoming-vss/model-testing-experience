@@ -28,6 +28,13 @@ export type MatchReportMaterial = { sourceBlockId: string; locator: string; quot
 export type MatchReportField = { dimension: string; fieldPath?: string | null; note: string; judgment: 'supports' | 'matches' }
 export type MatchReportQuote = { locator: string; quote: string }
 export type MatchReportFit = 'direct' | 'semantic' | 'possible'
+/**
+ * ready: matched with sufficient evidence, definition unchanged.
+ * drifted: matched, but the definition moved after the frozen match.
+ * needs_choice: the summary assessed it, the evidence rule could not back it.
+ * unbound: no longer resolves in the current project's repositories.
+ */
+export type MatchReportCandidateStatus = 'ready' | 'drifted' | 'needs_choice' | 'unbound'
 export type MatchReportCoverage = {
   interfaceId: string
   fit: MatchReportFit
@@ -44,6 +51,11 @@ export type MatchReportCandidate = {
   path: string
   softwareRepositoryName: string
   fit: MatchReportFit
+  status?: MatchReportCandidateStatus
+  /** Already in the current selection; listed for judgement, not for adding. */
+  selected?: boolean
+  recordVersion?: number | null
+  matchedRecordVersion?: number | null
 }
 export type MatchReportAction = {
   actionId: string
