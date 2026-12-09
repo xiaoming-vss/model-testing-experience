@@ -17,18 +17,22 @@ class ApiExtractRuleRepository(ResourceRepository):
             )
         )
 
-    async def list_by_case(self, case_id: str) -> list[ApiExtractRule]:
-        return list(
-            (
-                await self.session.scalars(
-                    select(ApiExtractRule)
-                    .where(
-                        ApiExtractRule.case_id == case_id,
-                    )
-                    .order_by(ApiExtractRule.order_no)
-                )
-            ).all()
+    async def list_by_cases(
+        self, case_ids: list[str], *, for_share: bool = False
+    ) -> list[ApiExtractRule]:
+        if not case_ids:
+            return []
+        query = (
+            select(ApiExtractRule)
+            .where(ApiExtractRule.case_id.in_(case_ids))
+            .order_by(ApiExtractRule.order_no, ApiExtractRule.id)
         )
+        if for_share:
+            query = query.with_for_update(read=True).execution_options(populate_existing=True)
+        return list((await self.session.scalars(query)).all())
+
+    async def list_by_case(self, case_id: str) -> list[ApiExtractRule]:
+        return await self.list_by_cases([case_id])
 
     def add(self, rule: ApiExtractRule) -> None:
         self.session.add(rule)

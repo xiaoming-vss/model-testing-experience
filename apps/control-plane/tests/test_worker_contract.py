@@ -768,6 +768,7 @@ async def test_api_collection_item_complete_creates_case_run_and_binds_item(
         environment_id="env-1",
         trigger_user_id="user-1",
         trigger_type="manual",
+        success_count=0,
     )
 
     class FakeApiItemRepository(FakeWorkerRepository):
@@ -802,9 +803,6 @@ async def test_api_collection_item_complete_creates_case_run_and_binds_item(
         assert task_id == "task-1"
         return task
 
-    async def fake_update_item_counts(session, collection_run_id):
-        assert collection_run_id == "collection-run-1"
-
     saved_extract_vars = []
 
     async def fake_save_extracted_environment_vars(
@@ -815,9 +813,6 @@ async def test_api_collection_item_complete_creates_case_run_and_binds_item(
 
     repository = FakeApiItemRepository()
     monkeypatch.setattr(worker_task_service_module, "find_task", fake_find_task)
-    monkeypatch.setattr(
-        "testing_agent.services.worker_domains.api.update_item_counts", fake_update_item_counts
-    )
     monkeypatch.setattr(
         "testing_agent.services.worker_domains.api.save_extracted_environment_vars",
         fake_save_extracted_environment_vars,
@@ -857,6 +852,9 @@ async def test_api_collection_item_complete_creates_case_run_and_binds_item(
     await service.complete_api_collection_item("task-1", "item-1", body)
 
     assert item.case_run_id == "case-run-1"
+    assert collection_run.success_count == 1
+    await service.complete_api_collection_item("task-1", "item-1", body)
+    assert collection_run.success_count == 1
     assert len(repository.added) == 1
     case_run = repository.added[0]
     assert case_run.run_id == "case-run-1"

@@ -378,6 +378,8 @@ async def test_api_collection_run_response_uses_go_pending_worker_contract():
             self.cases = [
                 SimpleNamespace(
                     case_id="case-1",
+                    name="ping",
+                    enabled=True,
                     order_no=1,
                     continue_on_failure=False,
                     invalidated_at=None,

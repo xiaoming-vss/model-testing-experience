@@ -7,9 +7,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from testing_agent.core.errors import ErrForbidden, ErrNotFound
-from testing_agent.models.api_collection_run import ApiCollectionRunItem
 from testing_agent.models.ui_test_suite_run import UiTestSuiteRunItem
 from testing_agent.models.worker_task import WorkerTask
+from testing_agent.repositories.suite_run_items import active_suite_items, reconcile_item_counts
 from testing_agent.services.api_case import ApiCaseService
 from testing_agent.services.api_collection_run import ApiCollectionRunService
 from testing_agent.services.test_run_notifications import notify_run_changed, notify_task_control
@@ -78,16 +78,8 @@ async def stop_run(
         task.status = run.status = "canceled"
         task.finished_at = run.finished_at = now
         if kind in {"api-collection", "ui-suite"}:
-            model: Any = ApiCollectionRunItem if domain == "api" else UiTestSuiteRunItem
-            field = model.collection_run_id if domain == "api" else model.suite_run_id
-            items: list[Any] = list(
-                (await session.scalars(select(model).where(field == run_id))).all()
-            )
-            for item in items:
-                item.status = "skipped"
-                item.error_message = "运行已停止"
-                item.finished_at = now
-            run.skipped_count = len(items)
+            await finish_stopped_items(session, task)
+            await reconcile_item_counts(session, run)
     elif task.status in {"claimed", "running"}:
         task.status = run.status = "stopping"
     elif task.status != "stopping":
@@ -112,39 +104,21 @@ async def finish_stopped_items(
     session: AsyncSession, task: WorkerTask, *, interrupted: bool = False, reason: str = ""
 ) -> None:
     """Close unfinished suite items while retaining completed and partial results."""
-    model: Any
-    field: Any
-    if task.task_type == "api_collection_run":
-        model, field = ApiCollectionRunItem, ApiCollectionRunItem.collection_run_id
-    elif task.task_type == "suite_run":
-        model, field = UiTestSuiteRunItem, UiTestSuiteRunItem.suite_run_id
-    else:
+    if task.task_type not in {"api_collection_run", "suite_run"}:
         return
-    items: list[Any] = list(
-        (await session.scalars(select(model).where(field == task.run_id))).all()
-    )
+    items = await active_suite_items(session, task.run_id, domain=task.domain)
     now = datetime.now(UTC)
+    message = reason or ("Worker 失联" if interrupted else "运行已停止")
     for item in items:
-        if item.status in {"pending", "queued", "claimed"}:
+        if item.status != "running":
             item.status = "skipped"
-            item.error_message = reason or ("Worker 失联" if interrupted else "运行已停止")
-            item.finished_at = now
-        elif item.status == "running":
+        else:
             item.status = "error" if interrupted else "canceled"
-            item.error_message = reason or ("Worker 失联" if interrupted else "运行已停止")
-            if task.domain == "ui":
+            if isinstance(item, UiTestSuiteRunItem):
                 from testing_agent.services.worker_domains.ui import close_running_steps
 
                 item.step_results_json = close_running_steps(
-                    item.step_results_json, item.status, item.error_message
+                    item.step_results_json, item.status, message
                 )
-            item.finished_at = now
-    await session.flush()
-    if task.domain == "ui":
-        from testing_agent.services.worker_domains.ui import update_ui_item_counts
-
-        await update_ui_item_counts(session, task.run_id)
-    elif task.domain == "api":
-        from testing_agent.services.worker_domains.api import update_item_counts
-
-        await update_item_counts(session, task.run_id)
+        item.error_message = message
+        item.finished_at = now

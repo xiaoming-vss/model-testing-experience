@@ -3,30 +3,36 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from datetime import UTC, datetime
-from types import SimpleNamespace
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from testing_agent.core.enums import RUN_CLOSED_STATUSES, RUN_TERMINAL_STATUSES, RunStatus
-from testing_agent.core.errors import AppError, ErrBadRequest, ErrForbidden, ErrNotFound
+from testing_agent.core.enums import RUN_TERMINAL_STATUSES, RunStatus
+from testing_agent.core.errors import (
+    AppError,
+    ErrBadRequest,
+    ErrForbidden,
+    ErrNotFound,
+    ErrWorkerLeaseLost,
+)
 from testing_agent.core.sid import new_id
 from testing_agent.domain.api_dependency_graph import CAPABILITY as API_SCENARIO_CAPABILITY
 from testing_agent.domain.worker_context import ApiWorkerContext
-from testing_agent.models.api_assert_rule import ApiAssertRule
 from testing_agent.models.api_case import ApiCase
 from testing_agent.models.api_case_run import ApiCaseRun
 from testing_agent.models.api_collection_run import ApiCollectionRun, ApiCollectionRunItem
 from testing_agent.models.api_environment import ApiEnvironment
 from testing_agent.models.api_environment_var import ApiEnvironmentVar
-from testing_agent.models.api_extract_rule import ApiExtractRule
 from testing_agent.models.worker_task import WorkerTask
+from testing_agent.repositories.api_collection_run import ApiCollectionRunRepository
+from testing_agent.repositories.api_environment import ApiEnvironmentRepository
+from testing_agent.repositories.api_execution_rules import api_execution_rules
+from testing_agent.repositories.suite_run_items import reconcile_item_counts
 from testing_agent.repositories.worker_task import WorkerTaskRepository
 from testing_agent.schemas.workers import (
     WorkerTaskEventRequest,
 )
-from testing_agent.services.api_case_files import ensure_case_files_bound
 from testing_agent.services.api_request_render import (
     api_case_request_template,
     render_api_case_request,
@@ -34,13 +40,30 @@ from testing_agent.services.api_request_render import (
 from testing_agent.services.environment_access import authorized_environment_vars
 from testing_agent.services.execution_secrets import private_payload, protect_run, redact
 from testing_agent.services.worker_domains.events import (
+    ITEM_RESULT_STATUSES,
+    add_item_result_count,
+    can_complete_suite_item,
     ensure_final_status,
     final_run_status,
     json_text,
     parse_event_time,
+    start_suite_item,
 )
 
 logger = logging.getLogger(__name__)
+
+UPGRADE_RERUN_REASON = "API 集合运行升级交接时缺少已冻结的请求快照，请重新发起运行"
+
+
+class CollectionInputUnavailable(AppError):
+    def __init__(
+        self, message: str = "API 集合运行缺少可用的请求或文件快照，请重新发起运行"
+    ) -> None:
+        super().__init__(
+            ErrWorkerLeaseLost.code,
+            message,
+            ErrWorkerLeaseLost.http_code,
+        )
 
 
 def extracted_environment_values(
@@ -100,16 +123,11 @@ async def save_extracted_environment_vars(
 async def api_case_worker_snapshot(
     session: AsyncSession,
     task: WorkerTask,
-    run: ApiCaseRun | Any,
+    run: ApiCaseRun | None,
     context: ApiWorkerContext,
-    *,
-    request_template: dict[str, Any] | None = None,
-    scenario_rules: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     private = private_payload(run) if run else {}
-    request_template = (
-        request_template if request_template is not None else private.get("request_template")
-    )
+    request_template = private.get("request_template")
     case_id = run.case_id if run else context.case_id
     collection_id = run.collection_id if run else context.collection_id
     environment_id = run.environment_id if run else ""
@@ -148,27 +166,10 @@ async def api_case_worker_snapshot(
         else None
     )
 
-    extract_rules = (
-        ()
-        if scenario_rules is not None
-        else (
-            await session.scalars(
-                select(ApiExtractRule)
-                .where(ApiExtractRule.case_id == case_id)
-                .order_by(ApiExtractRule.order_no)
-            )
-        ).all()
-    )
-    assert_rules = (
-        ()
-        if scenario_rules is not None
-        else (
-            await session.scalars(
-                select(ApiAssertRule)
-                .where(ApiAssertRule.case_id == case_id)
-                .order_by(ApiAssertRule.order_no)
-            )
-        ).all()
+    rules = (
+        (await api_execution_rules(session, [case_id]))[case_id]
+        if case_id is not None
+        else {"extractRules": [], "assertRules": []}
     )
 
     payload = {
@@ -179,37 +180,10 @@ async def api_case_worker_snapshot(
         "environmentId": environment_id,
         "request": request_snapshot or {},
         "runtimeVarsJson": json_text(runtime_vars or {}),
-        "extractRules": [
-            {
-                "extractRuleId": rule.extract_rule_id,
-                "name": rule.name,
-                "enabled": rule.enabled,
-                "orderNo": rule.order_no,
-                "source": rule.source,
-                "sourceExpr": rule.source_expr,
-                "varKey": rule.var_key,
-                "defaultValue": rule.default_value,
-            }
-            for rule in extract_rules
-        ],
-        "assertRules": [
-            {
-                "assertRuleId": rule.assert_rule_id,
-                "name": rule.name,
-                "enabled": rule.enabled,
-                "orderNo": rule.order_no,
-                "assertSource": rule.assert_source,
-                "targetExpr": rule.target_expr,
-                "comparator": rule.comparator,
-                "expectedValue": rule.expected_value,
-            }
-            for rule in assert_rules
-        ],
+        **rules,
     }
     if request_template is not None:
         payload["requestTemplate"] = request_template
-        if scenario_rules is not None:
-            payload.update(scenario_rules)
     elif (
         api_case
         and environment
@@ -217,10 +191,7 @@ async def api_case_worker_snapshot(
         and hasattr(environment, "base_url")
     ):
         payload["requestTemplate"] = api_case_request_template(api_case, environment)
-    collection_run_id = getattr(run, "collection_run_id", "") or context.collection_run_id
-    if collection_run_id:
-        payload["collectionRunId"] = collection_run_id
-    elif request_snapshot and (frozen_files := request_snapshot.get("files")) is not None:
+    if request_snapshot and (frozen_files := request_snapshot.get("files")) is not None:
         for key in ("request", "requestTemplate"):
             request = payload.get(key)
             if isinstance(request, dict):
@@ -228,146 +199,189 @@ async def api_case_worker_snapshot(
     return payload
 
 
-async def update_item_counts(session: AsyncSession, collection_run_id: str) -> None:
-    items = (
-        await session.scalars(
-            select(ApiCollectionRunItem).where(
-                ApiCollectionRunItem.collection_run_id == collection_run_id
-            )
+async def _collection_requests(
+    repository: ApiCollectionRunRepository,
+    task: WorkerTask,
+    run: ApiCollectionRun,
+    items: list[ApiCollectionRunItem],
+    *,
+    freeze_legacy: bool = False,
+) -> tuple[dict[str, Any], Any]:
+    try:
+        private = private_payload(run)
+    except AppError as exc:
+        if exc.code != ErrForbidden.code:
+            raise
+        raise CollectionInputUnavailable() from None
+    if not isinstance(private, dict):
+        raise CollectionInputUnavailable()
+    requests = private.get("collection_requests", {})
+    if not isinstance(requests, dict):
+        raise CollectionInputUnavailable()
+    missing = [item for item in items if not requests.get(item.item_id)]
+    scenario = task.required_capability == API_SCENARIO_CAPABILITY
+    if scenario and not items:
+        raise CollectionInputUnavailable()
+
+    if missing:
+        # Only an initial START can freeze inputs. An existing execution's
+        # missing snapshot marks the upgrade boundary regardless of live inputs.
+        if task.status in {RunStatus.RUNNING.value, RunStatus.STOPPING.value}:
+            raise CollectionInputUnavailable(UPGRADE_RERUN_REASON)
+        if scenario:
+            raise CollectionInputUnavailable()
+        if not freeze_legacy or task.status != RunStatus.CLAIMED.value:
+            raise CollectionInputUnavailable("API 集合运行尚未冻结请求快照，请先开始任务")
+        session = repository.session
+        environment = await ApiEnvironmentRepository(session).get_environment(run.environment_id)
+        if (
+            environment is None
+            or environment.project_id != run.project_id
+            or environment.kind != "api"
+        ):
+            raise CollectionInputUnavailable()
+        env_vars = await authorized_environment_vars(
+            session, run.trigger_user_id, run.environment_id
         )
-    ).all()
-    run = await session.scalar(
-        select(ApiCollectionRun).where(ApiCollectionRun.collection_run_id == collection_run_id)
-    )
-    if run:
-        run.success_count = sum(1 for item in items if item.status in {"success", "passed"})
-        run.failed_count = sum(1 for item in items if item.status == RunStatus.FAILED.value)
-        run.error_count = sum(1 for item in items if item.status == RunStatus.ERROR.value)
-        run.skipped_count = sum(1 for item in items if item.status == RunStatus.SKIPPED.value)
+        secrets = {row.value for row in env_vars if row.is_secret and row.value}
+        case_ids = list({item.case_id for item in missing})
+        cases = await repository.legacy_snapshot_cases(
+            run.collection_id, case_ids, include_request=True
+        )
+        rules = await api_execution_rules(session, case_ids)
+        requests = dict(requests)
+        for item in missing:
+            case = cases.get(item.case_id)
+            if case is None:
+                raise CollectionInputUnavailable()
+            try:
+                rendered = render_api_case_request(case, environment, env_vars)
+                template = api_case_request_template(case, environment)
+            except (ValueError, TypeError, OverflowError):
+                raise CollectionInputUnavailable() from None
+            requests[item.item_id] = {
+                "template": template,
+                "request": rendered.snapshot,
+                "runtime_vars": rendered.runtime_vars,
+                "case_name": case.name,
+                "enabled": case.enabled,
+                "rules": rules[case.case_id],
+            }
+
+    for item in items:
+        frozen = requests[item.item_id]
+        if not isinstance(frozen, dict) or (scenario and not frozen.get("scenario")):
+            raise CollectionInputUnavailable()
+        for key in ("template", "request"):
+            request = frozen.get(key)
+            if not isinstance(request, dict) or (
+                (request.get("files") or []) != (item.files_snapshot or [])
+            ):
+                raise CollectionInputUnavailable()
+
+    if missing:
+        # Save the reconstructed inputs and the exact values to redact in the
+        # same transaction, before the Worker is allowed to fetch the snapshot.
+        protect_run(run, secrets, executor_inputs={"collection_requests": requests})
+    return requests, private.get("runtime_vars_json")
+
+
+async def prepare_collection_start(
+    session: AsyncSession, task: WorkerTask, run: ApiCollectionRun
+) -> None:
+    repository = ApiCollectionRunRepository(session)
+    items = await repository.list_items(run.collection_run_id)
+    await _collection_requests(repository, task, run, items, freeze_legacy=True)
+
+
+async def collection_input_rerun_reason(session: AsyncSession, task: WorkerTask) -> str | None:
+    """Use only the persisted snapshot to classify recovery of an expired collection."""
+    repository = ApiCollectionRunRepository(session)
+    run = await repository.get_run(task.run_id)
+    if run is None:
+        return None
+    items = await repository.list_items(run.collection_run_id)
+    try:
+        await _collection_requests(repository, task, run, items)
+    except CollectionInputUnavailable as exc:
+        return exc.message
+    return None
 
 
 async def build_snapshot(
-    session: AsyncSession,
-    task: WorkerTask,
-    context: ApiWorkerContext,
-    *,
-    cases: dict[str, ApiCase] | None = None,
+    session: AsyncSession, task: WorkerTask, context: ApiWorkerContext
 ) -> dict[str, Any]:
-    if context.collection_run_id:
-        # Discovery can establish a stale view before the case and task locks are held.
-        run = await session.scalar(
-            select(ApiCollectionRun)
-            .where(ApiCollectionRun.collection_run_id == context.collection_run_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
-        items = (
-            await session.scalars(
-                select(ApiCollectionRunItem)
-                .where(ApiCollectionRunItem.collection_run_id == context.collection_run_id)
-                .order_by(ApiCollectionRunItem.order_no)
-                .with_for_update()
-                .execution_options(populate_existing=True)
-            )
-        ).all()
-        environment = (
-            await session.scalar(
-                select(ApiEnvironment).where(ApiEnvironment.environment_id == run.environment_id)
-            )
-            if run
-            else None
-        )
-        private = private_payload(run)
-        requests = private.get("collection_requests") or {}
-        if getattr(task, "required_capability", None) == API_SCENARIO_CAPABILITY and (
-            not items or any(not requests.get(item.item_id, {}).get("scenario") for item in items)
-        ):
-            raise ErrBadRequest()
-        env_vars = []
-        added_requests = False
-        if run and any(item.item_id not in requests for item in items):
-            env_vars = await authorized_environment_vars(
-                session, run.trigger_user_id, run.environment_id
-            )
-        collection_run: dict[str, Any] = {
-            "taskId": task.task_id,
-            "runId": task.run_id,
-            "collectionRunId": context.collection_run_id,
-            "collectionId": run.collection_id if run else context.collection_id,
-            "environmentId": run.environment_id if run else "",
-            "items": [],
-        }
-        for item in items:
-            api_case = (
-                cases.get(item.case_id)
-                if cases is not None
-                else await session.scalar(select(ApiCase).where(ApiCase.case_id == item.case_id))
-            )
-            frozen = requests.get(item.item_id)
-            request_snapshot: dict[str, Any] = {}
-            runtime_vars: dict[str, Any] = {}
-            if frozen:
-                request_snapshot = frozen["request"]
-                runtime_vars = frozen.get("runtime_vars", private.get("runtime_vars_json")) or {}
-            elif api_case and environment and run:
-                await ensure_case_files_bound(session, [api_case], run.project_id)
-                rendered = render_api_case_request(api_case, environment, list(env_vars))
-                request_snapshot = rendered.snapshot
-                runtime_vars = rendered.runtime_vars
-                frozen = requests[item.item_id] = {
-                    "template": api_case_request_template(api_case, environment),
-                    "request": request_snapshot,
-                    "runtime_vars": runtime_vars,
-                }
-                item.files_snapshot = frozen["template"].get("files")
-                added_requests = True
-            case_run = SimpleNamespace(
-                run_id="",
-                collection_run_id=context.collection_run_id,
-                collection_id=run.collection_id if run else context.collection_id,
-                case_id=item.case_id,
-                environment_id=run.environment_id if run else "",
-                request_snapshot_json=request_snapshot,
-                runtime_vars_json=runtime_vars,
-            )
-            collection_run["items"].append(
-                {
-                    "itemId": item.item_id,
-                    "continueOnFailure": item.continue_on_failure,
-                    "enabled": True
-                    if frozen and frozen.get("scenario")
-                    else api_case.enabled
-                    if api_case
-                    else True,
-                    "caseName": api_case.name if api_case else "",
-                    "orderNo": item.order_no,
-                    "caseRun": await api_case_worker_snapshot(
-                        session,
-                        task,
-                        case_run,
-                        context,
-                        request_template=frozen["template"] if frozen else None,
-                        scenario_rules=frozen.get("scenario") if frozen else None,
-                    ),
-                }
-            )
-        if added_requests:
-            protect_run(
-                run,
-                [row.value for row in env_vars if row.is_secret],
-                executor_inputs={"collection_requests": requests},
-            )
-        return {"taskType": task.task_type, "collectionRun": collection_run}
-    else:
-        run = await session.scalar(select(ApiCaseRun).where(ApiCaseRun.run_id == task.run_id))
+    if not context.collection_run_id:
+        case_run = await session.scalar(select(ApiCaseRun).where(ApiCaseRun.run_id == task.run_id))
         return {
             "taskType": task.task_type,
-            "caseRun": await api_case_worker_snapshot(session, task, run, context),
+            "caseRun": await api_case_worker_snapshot(session, task, case_run, context),
         }
+
+    repository = ApiCollectionRunRepository(session)
+    run = await repository.get_run(context.collection_run_id)
+    if run is None:
+        raise ErrNotFound()
+    items = await repository.list_items(run.collection_run_id)
+    requests, runtime_vars = await _collection_requests(repository, task, run, items)
+    scenario = task.required_capability == API_SCENARIO_CAPABILITY
+    legacy_items = [item for item in items if "case_name" not in requests[item.item_id]]
+    legacy_cases = await repository.legacy_snapshot_cases(
+        run.collection_id, list({item.case_id for item in legacy_items})
+    )
+    legacy_rules = await api_execution_rules(
+        session,
+        list({item.case_id for item in legacy_items if not requests[item.item_id].get("scenario")}),
+    )
+
+    snapshot_items = []
+    for item in items:
+        frozen = requests[item.item_id]
+        legacy_case = legacy_cases.get(item.case_id)
+        rules = frozen.get("scenario") or frozen.get("rules") or legacy_rules[item.case_id]
+        snapshot_items.append(
+            {
+                "itemId": item.item_id,
+                "continueOnFailure": item.continue_on_failure,
+                "enabled": frozen.get(
+                    "enabled",
+                    scenario or (legacy_case.enabled if legacy_case is not None else True),
+                ),
+                "caseName": frozen.get("case_name", legacy_case.name if legacy_case else ""),
+                "orderNo": item.order_no,
+                "caseRun": {
+                    "taskId": task.task_id,
+                    "runId": "",
+                    "collectionRunId": run.collection_run_id,
+                    "collectionId": run.collection_id,
+                    "caseId": item.case_id,
+                    "environmentId": run.environment_id,
+                    "request": frozen["request"],
+                    "requestTemplate": frozen["template"],
+                    "runtimeVarsJson": json_text(frozen.get("runtime_vars", runtime_vars) or {}),
+                    **rules,
+                },
+            }
+        )
+    return {
+        "taskType": task.task_type,
+        "collectionRun": {
+            "taskId": task.task_id,
+            "runId": task.run_id,
+            "collectionRunId": run.collection_run_id,
+            "collectionId": run.collection_id,
+            "environmentId": run.environment_id,
+            "items": snapshot_items,
+        },
+    }
 
 
 async def complete_run(
-    session: AsyncSession, task: WorkerTask, body: WorkerTaskEventRequest
+    session: AsyncSession,
+    task: WorkerTask,
+    body: WorkerTaskEventRequest,
+    *,
+    system_message: bool = False,
 ) -> None:
     status = final_run_status(body.status)
     if task.task_type == "api_collection_run":
@@ -375,21 +389,11 @@ async def complete_run(
             select(ApiCollectionRun).where(ApiCollectionRun.collection_run_id == task.run_id)
         )
         if run:
-            items = (
-                await session.scalars(
-                    select(ApiCollectionRunItem).where(
-                        ApiCollectionRunItem.collection_run_id == task.run_id
-                    )
-                )
-            ).all()
-            success_count = sum(1 for item in items if item.status in {"success", "passed"})
-            failed_count = sum(1 for item in items if item.status == RunStatus.FAILED.value)
-            error_count = sum(1 for item in items if item.status == RunStatus.ERROR.value)
-            skipped_count = sum(1 for item in items if item.status == RunStatus.SKIPPED.value)
-            run.success_count = success_count
-            run.failed_count = failed_count
-            run.error_count = error_count
-            run.skipped_count = skipped_count
+            await reconcile_item_counts(session, run)
+            success_count = run.success_count
+            failed_count = run.failed_count
+            error_count = run.error_count
+            skipped_count = run.skipped_count
             if status in {RunStatus.CANCELED.value, RunStatus.FAILED.value}:
                 run.status = status
             elif (
@@ -418,7 +422,10 @@ async def complete_run(
             run.finished_at = parse_event_time(body.finished_at) or datetime.now(UTC)
             if body.duration_ms is not None:
                 run.duration_ms = body.duration_ms
-            protect_run(run, [])
+            # System messages contain no Worker data. Keep the input ledger
+            # untouched even if it could not be opened for delivery.
+            if not system_message:
+                protect_run(run, [])
     else:
         run = await session.scalar(select(ApiCaseRun).where(ApiCaseRun.run_id == task.run_id))
         if run:
@@ -452,8 +459,7 @@ async def start_item(
         raise ErrNotFound()
     if getattr(item, "collection_run_id", task.run_id) != task.run_id:
         raise ErrBadRequest()
-    item.status = RunStatus.RUNNING.value
-    item.started_at = parse_event_time(body.started_at) or datetime.now(UTC)
+    start_suite_item(task, item, body)
 
 
 async def complete_item(
@@ -466,7 +472,7 @@ async def complete_item(
 ) -> str:
     if task.task_type != "api_collection_run":
         raise ErrBadRequest()
-    status = ensure_final_status(body.status, {"success", "failed", "error", "skipped"})
+    status = ensure_final_status(body.status, ITEM_RESULT_STATUSES)
     item = await repository.get_api_item(item_id)
     if item is None:
         raise ErrNotFound()
@@ -491,12 +497,7 @@ async def complete_item(
             },
         )
         raise AppError(400, "回传 caseId 与集合执行条目不一致", 400)
-    if task.status in RUN_CLOSED_STATUSES or item.status not in {
-        RunStatus.PENDING.value,
-        RunStatus.QUEUED.value,
-        RunStatus.CLAIMED.value,
-        RunStatus.RUNNING.value,
-    }:
+    if not can_complete_suite_item(task, item):
         # Stop already closed this item; a late completion is a no-op.
         return item.status
     collection_run = await repository.get_api_collection_run(item.collection_run_id)
@@ -505,7 +506,7 @@ async def complete_item(
     if getattr(collection_run, "status", "") in RUN_TERMINAL_STATUSES:
         return item.status
     item.status = status
-    started_at = parse_event_time(body.started_at)
+    started_at = parse_event_time(body.started_at) or item.started_at
     finished_at = parse_event_time(body.finished_at) or datetime.now(UTC)
     case_run = ApiCaseRun(
         run_id=id_factory(),
@@ -547,7 +548,7 @@ async def complete_item(
     item.finished_at = finished_at
     if body.duration_ms is not None:
         item.duration_ms = body.duration_ms
-    await update_item_counts(repository.session, item.collection_run_id)
+    add_item_result_count(collection_run, status)
     return item.status
 
 

@@ -43,6 +43,7 @@ from testing_agent.domain.rich_text import (
 from testing_agent.models.bug import Bug
 from testing_agent.models.bug_activity import BugActivity
 from testing_agent.repositories.bug import BugRepository, bug_no_conflict
+from testing_agent.repositories.project_access import ProjectAccessRepository
 from testing_agent.schemas.bug import (
     BugActivityResponse,
     BugAttachmentResponse,
@@ -50,7 +51,11 @@ from testing_agent.schemas.bug import (
     BugTransitionRequest,
 )
 from testing_agent.services.common import dump, list_payload, paged_payload
-from testing_agent.services.project_access import ProjectAction, require_project_id
+from testing_agent.services.project_access import (
+    ProjectAction,
+    lock_project_access,
+    require_project_id,
+)
 
 FUNCTION_CASE_TYPE = "function"
 
@@ -99,6 +104,12 @@ class BugService:
         if bug is None:
             raise ErrBugNotFound()
         await require_project_id(self.repository.session, user_id, bug.project_id, action)
+        return bug
+
+    async def _lock_bug(self, bug_id: str, project_id: str) -> Bug:
+        bug = await self.repository.get_bug(bug_id, for_update=True)
+        if bug is None or bug.project_id != project_id:
+            raise ErrBugNotFound()
         return bug
 
     async def _is_assignable_member(self, project_id: str, user_id: str) -> bool:
@@ -318,8 +329,9 @@ class BugService:
 
     async def transition(self, user_id: str, bug_id: str, body: BugTransitionRequest) -> dict:
         bug = await self.get_accessible_entity(user_id, bug_id, action="bug_handle")
-        # Lock and refresh after checking permissions, so decisions use current state.
-        await self.repository.session.refresh(bug, with_for_update=True)
+        project_id = bug.project_id
+        await lock_project_access(self.repository.session, user_id, project_id, "bug_handle")
+        bug = await self._lock_bug(bug_id, project_id)
         action = body.action.strip()
         if action not in BugAction.values():
             raise ErrBadRequest()
@@ -400,8 +412,20 @@ class BugService:
     async def transfer(self, user_id: str, bug_id: str, body: Any) -> dict:
         bug = await self.get_accessible_entity(user_id, bug_id, action="bug_handle")
         assignee = body.assignee_user_id.strip()
-        if not assignee or not await self._is_assignable_member(bug.project_id, assignee):
+        if not assignee:
             raise ErrBugAssigneeInvalid()
+        project, _ = await lock_project_access(
+            self.repository.session, user_id, bug.project_id, "bug_handle"
+        )
+        if (
+            project.user_id != assignee
+            and await ProjectAccessRepository(self.repository.session).member_role(
+                assignee, project.project_id, for_share=True
+            )
+            is None
+        ):
+            raise ErrBugAssigneeInvalid()
+        bug = await self._lock_bug(bug_id, project.project_id)
         if assignee != bug.assignee_user_id:
             previous = bug.assignee_user_id
             bug.assignee_user_id = assignee
@@ -412,12 +436,25 @@ class BugService:
                 action="transfer",
                 detail_json={"fromUserId": previous, "toUserId": assignee},
             )
-            await self.repository.commit()
+        await self.repository.commit()
         return await self._dump_detail(bug)
 
     async def update(self, user_id: str, bug_id: str, body: dict[str, Any]) -> dict:
         """编辑基本信息与描述：不改变状态；计划修复迭代保留发现迭代。"""
         bug = await self.get_accessible_entity(user_id, bug_id, action="write")
+        cleaned = None
+        image_ids: list[str] = []
+        if "descriptionHtml" in body:
+            cleaned = sanitize_rich_text(str(body["descriptionHtml"] or ""))
+            if not has_rich_text_content(cleaned):
+                raise AppError(400, "请填写问题描述", 400)
+            image_ids = extract_file_ids(cleaned)
+        file_ids = list(body.get("attachmentFileIds") or [])
+        removed_ids = dict.fromkeys(body.get("removedAttachmentFileIds") or [])
+
+        project_id = bug.project_id
+        await lock_project_access(self.repository.session, user_id, project_id, "write")
+        bug = await self._lock_bug(bug_id, project_id)
         changes: list[dict[str, str]] = []
 
         async def apply(field: str, label: str, new_value: Any, resolver=None) -> None:
@@ -452,24 +489,14 @@ class BugService:
                     bug.project_id, str(value or "")
                 ),
             )
-        description_changed = False
-        if "descriptionHtml" in body:
-            cleaned = sanitize_rich_text(str(body["descriptionHtml"] or ""))
-            if not has_rich_text_content(cleaned):
-                raise AppError(400, "请填写问题描述", 400)
-            if cleaned != bug.description_html:
-                changes.append(
-                    {
-                        "field": "descriptionHtml",
-                        "from": bug.description_html,
-                        "to": cleaned,
-                    }
-                )
-                bug.description_html = cleaned
-                description_changed = True
+        if cleaned is not None and cleaned != bug.description_html:
+            await apply("description_html", "descriptionHtml", cleaned)
+            file_ids += image_ids
         removed = []
-        inline_ids = set(extract_file_ids(bug.description_html))
-        for file_id in dict.fromkeys(body.get("removedAttachmentFileIds") or []):
+        inline_ids = set(
+            image_ids if cleaned is not None else extract_file_ids(bug.description_html)
+        )
+        for file_id in removed_ids:
             if self.files is None:
                 raise ErrBadRequest()
             row = await self.files.get(file_id, lock=True)
@@ -486,9 +513,6 @@ class BugService:
             # or activity records. Keep the Bug association for authorization.
             row.status = "archived"
             removed.append({"fileId": row.file_id, "filename": row.filename})
-        file_ids = list(body.get("attachmentFileIds") or [])
-        if description_changed:
-            file_ids += extract_file_ids(bug.description_html)
         added = await self._attach_files(user_id, bug.project_id, bug.bug_id, file_ids)
         if changes:
             self._record(

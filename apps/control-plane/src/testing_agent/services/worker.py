@@ -13,9 +13,7 @@ from testing_agent.domain.worker_context import (
     UiWorkerContext,
     WorkerExecutionContext,
 )
-from testing_agent.models.api_case import ApiCase
 from testing_agent.models.integration_connection import IntegrationConnection
-from testing_agent.models.project_skill_space import ProjectSkillSpace
 from testing_agent.models.worker_task import WorkerTask
 from testing_agent.repositories.worker_context import read_worker_context
 from testing_agent.schemas.workers import (
@@ -60,12 +58,6 @@ def llm_credentials_payload(
     }
 
 
-def project_skill_worker_payload(skill: ProjectSkillSpace) -> dict[str, Any]:
-    from testing_agent.services.project_skill_space import dump_skill
-
-    return dump_skill(skill)
-
-
 async def find_task(session: AsyncSession, domain: str, task_id: str) -> WorkerTask:
     task = await session.scalar(
         select(WorkerTask)
@@ -84,7 +76,6 @@ async def build_snapshot(
     task: WorkerTask,
     *,
     context: WorkerExecutionContext | None = None,
-    api_cases: dict[str, ApiCase] | None = None,
 ) -> dict[str, Any]:
     if domain == "ai":
         raise ErrNotFound()
@@ -93,7 +84,7 @@ async def build_snapshot(
     if domain == "api":
         if not isinstance(context, ApiWorkerContext):
             raise ErrBadRequest()
-        return await api.build_snapshot(session, task, context, cases=api_cases)
+        return await api.build_snapshot(session, task, context)
     if domain == "ui":
         if not isinstance(context, UiWorkerContext):
             raise ErrBadRequest()

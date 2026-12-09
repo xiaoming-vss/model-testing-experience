@@ -18,6 +18,8 @@ from support.project_api import concurrency_api as concurrency_api
 
 from testing_agent.api.deps_perf import get_perf_worker_service
 from testing_agent.core.config import get_settings
+from testing_agent.models.perf_run import PerfRun
+from testing_agent.models.perf_suite_run import PerfSuiteRun, PerfSuiteRunItem
 from testing_agent.models.worker_task import WorkerTask
 from testing_agent.schemas.perf_worker import PerfResultEvent
 from testing_agent.services.perf_suite_run import PerfSuiteRunService, suite_run_service
@@ -624,3 +626,79 @@ def test_project_deletion_requires_removing_perf_suites(api):
 
     assert api.delete(f"/v1/perf-suites/{suite['suiteId']}", headers=headers).status_code == 200
     assert api.delete(f"/v1/projects/{project_id}", headers=headers).status_code == 200
+
+
+def test_suite_sweep_repairs_newer_run_after_hundred_healthy_runs(api, monkeypatch):
+    from testing_agent.services import worker_lease_monitor
+
+    monkeypatch.setattr(worker_lease_monitor, "sweep_once", AsyncMock())
+    headers, suite, case, _, _, _ = _setup(api, "suite-sweep")
+
+    async def recover():
+        async with api.app.state.test_sessions() as session:
+            runs = [
+                PerfSuiteRun(
+                    suite_run_id=f"run-{index}",
+                    suite_id=suite["suiteId"],
+                    project_id=suite["projectId"],
+                    suite_name=suite["name"],
+                    trigger_user_id="owner",
+                    status="running",
+                )
+                for index in range(101)
+            ]
+            session.add_all(runs)
+            await session.flush()
+            for index, run in enumerate(runs[:100]):
+                child = PerfRun(
+                    run_id=f"child-{index}",
+                    project_id=suite["projectId"],
+                    case_id=case["caseId"],
+                    case_name=case["name"],
+                    trigger_user_id="owner",
+                    status="running",
+                )
+                item = PerfSuiteRunItem(
+                    item_id=f"item-{index}",
+                    suite_run_id=run.suite_run_id,
+                    case_id=case["caseId"],
+                    case_name=case["name"],
+                    child_run_id=child.run_id,
+                    status="running",
+                )
+                session.add_all([child, item])
+            await session.commit()
+            assert await suite_run_service(session).reconcile_active() == 1
+
+    asyncio.run(recover())
+    assert _suite_detail(api, headers, "run-100")["status"] == "completed"
+    assert _suite_detail(api, headers, "run-0")["status"] == "running"
+
+
+def test_perf_suite_authorizes_common_context_once(api, monkeypatch):
+    from testing_agent.services import perf_run
+    from testing_agent.services.integration_credentials import IntegrationCredentialCipher
+
+    headers, suite, _, _, environment_id, connection_id = _setup(api, "suite-context")
+    authorize_vars = AsyncMock(wraps=perf_run.authorized_environment_vars)
+    monkeypatch.setattr(perf_run, "authorized_environment_vars", authorize_vars)
+    run = _run_suite(api, headers, suite["suiteId"], environment_id, connection_id)
+    authorize_vars.assert_awaited_once()
+    child_ids = [item["childRunId"] for item in run["items"]]
+
+    async def frozen_specs():
+        async with api.app.state.test_sessions() as session:
+            children = (
+                await session.scalars(select(PerfRun).where(PerfRun.run_id.in_(child_ids)))
+            ).all()
+            cipher = IntegrationCredentialCipher(
+                api.app.dependency_overrides[get_settings]().integration_key
+            )
+            return [perf_run.read_private_spec(child, cipher)[0] for child in children]
+
+    first, second = asyncio.run(frozen_specs())
+    assert first["runId"] != second["runId"]
+    assert first["caseId"] != second["caseId"]
+    for field in ("suiteRunId", "environment", "remoteWrite", "sprintId"):
+        assert first[field] == second[field]
+    assert first["sprintId"] == run["sprintId"]

@@ -60,7 +60,8 @@ from testing_agent.services.worker_domains.events import (
     update_task_claimed,
 )
 from testing_agent.services.worker_domains.guard import (
-    ensure_task_id,
+    ensure_event_identity,
+    ensure_worker_lease,
     ensure_worker_match,
     is_late_event,
 )
@@ -131,18 +132,49 @@ class WorkerTaskService:
                 )
                 processed.append(task)
                 continue
-            final_status = "error" if domain in {"api", "ui"} else "failed"
+            api_collection = domain == "api" and task.task_type == "api_collection_run"
+            rerun_reason = None
+            if api_collection and task.status in {
+                RunStatus.RUNNING.value,
+                RunStatus.STOPPING.value,
+            }:
+                rerun_reason = await api_domain.collection_input_rerun_reason(
+                    self.repository.session, task
+                )
+            if rerun_reason and task.status == RunStatus.STOPPING.value:
+                # Snapshot rejection makes the old Worker exit without a
+                # completion frame. Honor the stop already recorded on the task.
+                final_status = RunStatus.CANCELED.value
+                reason = "运行已停止"
+            elif rerun_reason:
+                final_status = RunStatus.FAILED.value
+                reason = rerun_reason
+            else:
+                final_status = "error" if domain in {"api", "ui"} else "failed"
+                reason = "Worker 心跳超时，执行已终止，请重试"
             body = WorkerTaskEventRequest(
                 worker_id=task.worker_id,
                 status=final_status,
-                error_message="Worker 心跳超时，执行已终止，请重试",
+                error_message=reason,
             )
             if domain in {"api", "ui"}:
                 from testing_agent.services.test_run_stop import finish_stopped_items
 
-                await finish_stopped_items(self.repository.session, task, interrupted=True)
+                await finish_stopped_items(
+                    self.repository.session,
+                    task,
+                    interrupted=final_status != RunStatus.CANCELED.value,
+                    reason=reason if rerun_reason else "",
+                )
             await apply_event_to_task(task, body, final_status)
-            await complete_domain_run(self.repository.session, domain, task, body)
+            if api_collection:
+                if rerun_reason:
+                    task.lease_expires_at = task.finished_at
+                await api_domain.complete_run(
+                    self.repository.session, task, body, system_message=True
+                )
+            else:
+                await complete_domain_run(self.repository.session, domain, task, body)
             processed.append(task)
         await self.repository.commit()
         for task in processed:
@@ -255,8 +287,8 @@ class WorkerTaskService:
         return payload
 
     async def snapshot(self, domain: str, task_id: str) -> dict:
-        # Legacy collection inputs must use the same case-before-task lock order as deletion.
-        cases = await self.repository.lock_api_collection_cases(task_id) if domain == "api" else {}
+        # Read the current task first so revocation and expiry serialize with
+        # input delivery before the request opens its consistent read view.
         task = await find_task(self.repository.session, domain, task_id)
         if domain == "ai":
             direct = DirectStageWorkerService(self.repository.session)
@@ -265,13 +297,28 @@ class WorkerTaskService:
                 await self.repository.commit()
                 return payload
             raise ErrNotFound()
-        await authorize_execution(self.repository.session, task)
-        if cases:
-            payload = await build_snapshot(self.repository.session, domain, task, api_cases=cases)
-        else:
-            payload = await build_snapshot(self.repository.session, domain, task)
+        if domain == "api" and task.task_type == "api_collection_run":
+            ensure_worker_lease(task)
+        await authorize_execution(self.repository.session, task, read_only=True)
+        return await build_snapshot(self.repository.session, domain, task)
+
+    async def _finish_api_collection_before_start(
+        self, task: WorkerTask, status: str, reason: str
+    ) -> None:
+        from testing_agent.services.test_run_stop import finish_stopped_items
+
+        body = WorkerTaskEventRequest(worker_id=task.worker_id, status=status, error_message=reason)
+        await finish_stopped_items(
+            self.repository.session,
+            task,
+            interrupted=status == RunStatus.FAILED.value,
+            reason=reason,
+        )
+        await apply_event_to_task(task, body, status)
+        task.lease_expires_at = task.finished_at
+        await api_domain.complete_run(self.repository.session, task, body, system_message=True)
         await self.repository.commit()
-        return payload
+        await notify_run_changed("api", task.run_id)
 
     async def started(self, domain: str, task_id: str, body: WorkerTaskEventRequest) -> dict:
         task = await find_task(self.repository.session, domain, task_id)
@@ -283,15 +330,32 @@ class WorkerTaskService:
         if is_late_event(task, body):
             # Nothing has run yet: acknowledging would let the worker start a finished task.
             raise ErrWorkerLeaseLost()
-        await authorize_execution(self.repository.session, task)
-        ensure_worker_match(task, body.worker_id)
-        if body.run_id and body.run_id != task.run_id:
-            raise ErrBadRequest()
+        api_collection = domain == "api" and task.task_type == "api_collection_run"
+        if api_collection:
+            ensure_worker_match(task, body.worker_id)
+        authority = await authorize_execution(self.repository.session, task)
+        if not api_collection:
+            ensure_worker_match(task, body.worker_id)
         if domain in {"api", "ui"} and task.status == "stopping":
+            if api_collection and task.started_at is None and authority.run.started_at is None:
+                await self._finish_api_collection_before_start(
+                    task, RunStatus.CANCELED.value, "运行已停止"
+                )
+                raise ErrWorkerLeaseLost()
             return {"taskId": task_id, "workerId": body.worker_id}
         started_at = parse_event_time(body.started_at)
         if body.started_at and started_at is None:
             raise ErrBadRequest()
+        if api_collection:
+            try:
+                await api_domain.prepare_collection_start(
+                    self.repository.session, task, authority.run
+                )
+            except api_domain.CollectionInputUnavailable as exc:
+                await self._finish_api_collection_before_start(
+                    task, RunStatus.FAILED.value, exc.message
+                )
+                raise
         await apply_event_to_task(task, body, "running")
         if started_at is not None:
             task.started_at = started_at
@@ -329,8 +393,6 @@ class WorkerTaskService:
         if is_late_event(task, body, from_owner_only=False):
             # A late heartbeat must not rewrite finished_at or extend the lease.
             return {"taskId": task_id, "workerId": body.worker_id}
-        if body.run_id and body.run_id != task.run_id:
-            raise ErrBadRequest()
         await authorize_execution(self.repository.session, task)
         ensure_worker_match(task, body.worker_id)
         heartbeat_at = parse_event_time(body.heartbeat_at)
@@ -408,7 +470,7 @@ class WorkerTaskService:
         task = await find_task(self.repository.session, "api", task_id)
         await authorize_execution(self.repository.session, task)
         ensure_worker_match(task, body.worker_id)
-        ensure_task_id(task, body)
+        ensure_event_identity(task, body)
         await api_domain.start_item(self.repository, task, item_id, body)
         await self.repository.commit()
         await notify_run_changed("api", task.run_id)
@@ -429,7 +491,7 @@ class WorkerTaskService:
         task = await find_task(self.repository.session, "api", task_id)
         await authorize_execution(self.repository.session, task)
         ensure_worker_match(task, body.worker_id)
-        ensure_task_id(task, body)
+        ensure_event_identity(task, body)
         status = await api_domain.complete_item(
             self.repository, task, item_id, body, id_factory=new_id
         )
@@ -448,7 +510,7 @@ class WorkerTaskService:
             return {"taskId": task_id}
         authority = await authorize_execution(self.repository.session, task)
         ensure_worker_match(task, body.worker_id)
-        ensure_task_id(task, body)
+        ensure_event_identity(task, body)
         if body.step_results is None or len(body.step_results) > 10000:
             raise ErrBadRequest()
         await self.validate_ui_artifacts(task_id, body)
@@ -479,7 +541,7 @@ class WorkerTaskService:
         task = await find_task(self.repository.session, "ui", task_id)
         await authorize_execution(self.repository.session, task)
         ensure_worker_match(task, body.worker_id)
-        ensure_task_id(task, body)
+        ensure_event_identity(task, body)
         await ui_domain.start_item(self.repository, task, item_id, body)
         await self.repository.commit()
         await notify_run_changed("ui", task.run_id)
@@ -492,7 +554,7 @@ class WorkerTaskService:
         await authorize_execution(self.repository.session, task)
         ensure_worker_match(task, body.worker_id)
         await self.validate_ui_artifacts(task_id, body)
-        ensure_task_id(task, body)
+        ensure_event_identity(task, body)
         status = await ui_domain.complete_item(self.repository, task, item_id, body)
         await self.repository.commit()
         await notify_run_changed("ui", task.run_id)

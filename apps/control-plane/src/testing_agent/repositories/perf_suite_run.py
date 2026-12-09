@@ -2,19 +2,25 @@ from __future__ import annotations
 
 from sqlalchemy import func, select
 
+from testing_agent.core.enums import PERF_RUN_TERMINAL_STATUSES
+from testing_agent.models.perf_run import PerfRun
 from testing_agent.models.perf_suite_run import PerfSuiteRun, PerfSuiteRunItem
 from testing_agent.repositories.base import ResourceRepository
 from testing_agent.repositories.latest import latest_per_resource
+
+ACTIVE_ITEM_STATUSES = {"queued", "running"}
 
 
 class PerfSuiteRunRepository(ResourceRepository):
     model = PerfSuiteRun
     id_column = "suite_run_id"
 
-    async def get_run(self, suite_run_id: str, *, for_update: bool = False) -> PerfSuiteRun | None:
+    async def get_run(
+        self, suite_run_id: str, *, for_update: bool = False, skip_locked: bool = False
+    ) -> PerfSuiteRun | None:
         query = select(PerfSuiteRun).where(PerfSuiteRun.suite_run_id == suite_run_id)
         if for_update:
-            query = query.with_for_update()
+            query = query.with_for_update(skip_locked=skip_locked)
         return await self.session.scalar(query.execution_options(populate_existing=True))
 
     async def get_active_by_suite(self, suite_id: str) -> PerfSuiteRun | None:
@@ -56,16 +62,26 @@ class PerfSuiteRunRepository(ResourceRepository):
         ).all()
         return {row.suite_id: row for row in rows}
 
-    async def list_active_ids(self, *, limit: int = 100) -> list[str]:
+    async def list_reconciliation_candidates(self, *, limit: int = 100) -> list[str]:
+        active_items = select(PerfSuiteRunItem.id).where(
+            PerfSuiteRunItem.suite_run_id == PerfSuiteRun.suite_run_id,
+            PerfSuiteRunItem.status.in_(ACTIVE_ITEM_STATUSES),
+        )
+        live_child = select(PerfRun.id).where(
+            PerfRun.run_id == PerfSuiteRunItem.child_run_id,
+            PerfRun.status.not_in(PERF_RUN_TERMINAL_STATUSES),
+        )
+        stale_item = active_items.where(~live_child.exists())
         return list(
-            (
-                await self.session.scalars(
-                    select(PerfSuiteRun.suite_run_id)
-                    .where(PerfSuiteRun.status.in_(["queued", "running", "stopping"]))
-                    .order_by(PerfSuiteRun.id.asc())
-                    .limit(limit)
+            await self.session.scalars(
+                select(PerfSuiteRun.suite_run_id)
+                .where(
+                    PerfSuiteRun.status.in_(["queued", "running", "stopping"]),
+                    ~active_items.exists() | stale_item.exists(),
                 )
-            ).all()
+                .order_by(PerfSuiteRun.id)
+                .limit(limit)
+            )
         )
 
     async def list_by_project(
@@ -105,9 +121,10 @@ class PerfSuiteRunRepository(ResourceRepository):
             select(PerfSuiteRunItem)
             .where(PerfSuiteRunItem.suite_run_id == suite_run_id)
             .order_by(PerfSuiteRunItem.order_no.asc(), PerfSuiteRunItem.id.asc())
+            .execution_options(populate_existing=True)
         )
         if for_update:
-            query = query.with_for_update().execution_options(populate_existing=True)
+            query = query.with_for_update()
         return list(await self.session.scalars(query))
 
     async def get_item_by_child_run(

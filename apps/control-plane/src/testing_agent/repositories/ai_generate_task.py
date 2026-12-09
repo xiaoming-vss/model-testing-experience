@@ -366,20 +366,6 @@ class AiGenerateTaskRepository(ResourceRepository):
         rows = (await self.session.execute(statement)).all()
         return {("" if status is None else str(status)): int(count) for status, count in rows}
 
-    async def get_active_task_by_project_sprint_type(
-        self, project_id: str, sprint_id: str, task_type: str
-    ) -> AiGenerateTask | None:
-        return await self.session.scalar(
-            select(AiGenerateTask)
-            .where(
-                AiGenerateTask.project_id == project_id,
-                AiGenerateTask.sprint_id == sprint_id,
-                AiGenerateTask.task_type == task_type,
-            )
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
-
     async def get_task_by_project_sprint_type(
         self, project_id: str, sprint_id: str, task_type: str
     ) -> AiGenerateTask | None:
@@ -442,14 +428,6 @@ class AiGenerateTaskRepository(ResourceRepository):
                 )
             ).all()
         )
-
-    async def max_function_case_order_by_suite(self, suite_id: str) -> int:
-        value = await self.session.scalar(
-            select(func.max(FunctionTestCase.order_no)).where(
-                FunctionTestCase.suite_id == suite_id,
-            )
-        )
-        return int(value or 0)
 
     async def get_ui_suite(self, suite_id: str) -> UiTestSuite | None:
         return await self.session.scalar(

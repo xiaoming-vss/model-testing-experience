@@ -15,8 +15,8 @@ from support.stored_files import files as files
 from support.stored_files import longtext_sqlite as longtext_sqlite
 from support.stored_files import upload
 
-from testing_agent.core.errors import AppError
-from testing_agent.models.api_collection_run import ApiCollectionRun
+from testing_agent.core.errors import AppError, ErrWorkerLeaseLost
+from testing_agent.models.api_collection_run import ApiCollectionRun, ApiCollectionRunItem
 from testing_agent.models.api_environment import ApiEnvironment
 from testing_agent.models.api_environment_var import ApiEnvironmentVar
 from testing_agent.models.ui_test_suite import UiTestSuite
@@ -33,6 +33,7 @@ from testing_agent.schemas.ui_run import DebugRunUiCaseRequest
 from testing_agent.schemas.ui_test_case import UiCaseRequest
 from testing_agent.services.api_case import ApiCaseService
 from testing_agent.services.api_collection_run import ApiCollectionRunService
+from testing_agent.services.execution_secrets import protect_run
 from testing_agent.services.perf_case import PerfCaseService
 from testing_agent.services.test_data import TestDataService as DataLibrary
 from testing_agent.services.ui_test_case import UiTestCaseService
@@ -257,15 +258,22 @@ async def test_three_saved_references_and_queued_upload_snapshots_keep_version(f
     assert old_body.read() == b"name\nv1\n"
     with pytest.raises(AppError):
         await fetch_worker_file(files, batch_task.task_id, second_id, "worker-1")
-    # An item queued before complete request snapshots follows the live saved request as a whole.
-    stored.private_payload = None
+    # An already-started legacy item missing its request cannot substitute
+    # the edited live request, even when the edited case is file-free.
+    protect_run(stored, [], executor_inputs={"collection_requests": {}})
+    redaction_only = stored.private_payload
+    legacy_item = await session.scalar(
+        select(ApiCollectionRunItem).where(
+            ApiCollectionRunItem.collection_run_id == batch["collectionRunId"]
+        )
+    )
+    legacy_item.files_snapshot = None
     await session.commit()
-    legacy = (await build_snapshot(session, "api", batch_task))["collectionRun"]["items"][0][
-        "caseRun"
-    ]
-    assert legacy["requestTemplate"]["bodyType"] == "json"
-    assert legacy["requestTemplate"]["urlTemplate"] == "/changed"
-    assert "files" not in legacy["requestTemplate"]
+    with pytest.raises(AppError, match="升级交接") as rejected:
+        await build_snapshot(session, "api", batch_task)
+    assert rejected.value.code == ErrWorkerLeaseLost.code
+    assert stored.private_payload == redaction_only
+    assert legacy_item.files_snapshot is None
     with pytest.raises(AppError):
         await fetch_worker_file(files, batch_task.task_id, first_id, "worker-1")
     _, ui_bytes = await download_ui_upload(files, ui_task.task_id, first_id, "worker-1")

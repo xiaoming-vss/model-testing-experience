@@ -56,8 +56,11 @@ class BugRepository(ResourceRepository):
             "sprints": [{"sprintId": sprint_id, "name": name} for sprint_id, name in sprints],
         }
 
-    async def get_bug(self, bug_id: str) -> Bug | None:
-        return await self.session.scalar(select(Bug).where(Bug.bug_id == bug_id))
+    async def get_bug(self, bug_id: str, *, for_update: bool = False) -> Bug | None:
+        query = select(Bug).where(Bug.bug_id == bug_id)
+        if for_update:
+            query = query.with_for_update().execution_options(populate_existing=True)
+        return await self.session.scalar(query)
 
     async def get_project(self, project_id: str) -> Project | None:
         return await self.session.scalar(select(Project).where(Project.project_id == project_id))

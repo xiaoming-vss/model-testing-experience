@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from testing_agent.core.enums import RUN_TERMINAL_STATUSES
 from testing_agent.core.errors import ErrBadRequest, ErrForbidden, ErrWorkerLeaseLost
 from testing_agent.core.utc import as_utc
+from testing_agent.models.worker_task import WorkerTask
 from testing_agent.schemas.workers import WorkerTaskEventRequest
 
 
@@ -13,6 +14,10 @@ def ensure_worker_match(task, worker_id: str | None) -> None:
         raise ErrBadRequest()
     if not task.worker_id or task.worker_id != worker_id:
         raise ErrForbidden()
+    ensure_worker_lease(task)
+
+
+def ensure_worker_lease(task: WorkerTask) -> None:
     # 409, not 400: workers end the execution on it, while a 400 is a request they sent wrong.
     if task.status not in {"claimed", "running", "stopping"}:
         raise ErrWorkerLeaseLost()
@@ -23,21 +28,27 @@ def ensure_worker_match(task, worker_id: str | None) -> None:
             raise ErrWorkerLeaseLost()
 
 
-def ensure_task_id(task, body: WorkerTaskEventRequest) -> None:
-    if body.task_id and body.task_id != task.task_id:
+def ensure_event_identity(task: WorkerTask, body: WorkerTaskEventRequest) -> None:
+    if (body.task_id and body.task_id != task.task_id) or (
+        body.run_id and body.run_id != task.run_id
+    ):
         raise ErrBadRequest()
 
 
-def is_late_event(task, body: WorkerTaskEventRequest, *, from_owner_only: bool = True) -> bool:
+def is_late_event(
+    task: WorkerTask, body: WorkerTaskEventRequest, *, from_owner_only: bool = True
+) -> bool:
     """Tell whether an event arrived for a task that has already finished.
 
-    A task id that does not match the route is always refused. By default so is
-    any worker other than the one recorded on the task; a heartbeat only echoes
-    the ids it was given, so it is accepted from whoever sends it.
+    Supplied task and run IDs must match before checking the event owner.
+    A terminal heartbeat only echoes IDs and does not renew the lease.
     """
-    ensure_task_id(task, body)
+    ensure_event_identity(task, body)
     if task.status not in RUN_TERMINAL_STATUSES:
         return False
-    if from_owner_only and (not body.worker_id or task.worker_id != body.worker_id):
-        raise ErrForbidden()
+    if from_owner_only:
+        if not body.worker_id.strip():
+            raise ErrBadRequest()
+        if task.worker_id != body.worker_id:
+            raise ErrForbidden()
     return True
