@@ -21,7 +21,7 @@
 | --- | --- | --- |
 | `not_selected` | 命中接口在选集外且可直接补选（证据充分、定义未漂移） | `candidates` 带 `status=ready` |
 | `version_drift` | 命中接口定义在匹配后已更新 | `candidates` 带 `status=drifted`、`matchedRecordVersion` 与当前 `recordVersion` |
-| `excluded` | 命中接口已从选集移除（即使该接口当前定义已不可读也按移除解释） | 不再提供可补选的命中，`reasonDetail` 指向图上「＋添加接口」补回；该动作仍可能列出证据不足的评估候选 |
+| `excluded` | 命中接口已从选集移除（即使该接口当前定义已不可读也按移除解释） | 不再提供可补选的命中；可读时 `reasonDetail` 指向图上「＋添加接口」补回，不可读时要求先恢复定义或绑定；该动作仍可能列出证据不足的评估候选 |
 | `interface_unavailable` | 当前选集里的命中接口定义不可用 | 选集面板同时显示不可用 |
 | `unbound` | 命中接口未绑定到当前仓库或已从接口库移除 | `candidates` 带 `status=unbound`，只展示、不可补选 |
 | `direct_reference_unresolved` / `search_incomplete` / `unmatched` | worker 缺口说明，语义不变 | 保持原有兜底 |
@@ -34,15 +34,15 @@
 
 - `ready`：命中、证据充分、定义未漂移、不在选集/排除列表 → 可补选。
 - `drifted`：命中但定义已更新 → 可补选（使用当前定义），行内标注「定义已更新 v匹配版本 → v当前版本」。
-- `needs_choice`：worker 评估过但被证据充分规则过滤的 `semantic`/`possible` 评估 → 可补选；若已在选集则带 `selected`，界面显示「已在配置选集，未计入覆盖」而不再提供补选。
 - `unbound`：命中或评估过但当前项目读不到该接口 → 只展示名称、方法、路径、仓库，不提供补选。
+- `needs_choice`：worker 评估过但被证据充分规则过滤的 `semantic`/`possible` 评估 → 可补选；若已在选集则带 `selected`，界面显示「已在配置选集，未计入覆盖」而不再提供补选。
 
 过滤规则：
 
 - `fit=conflict` 的评估仍不进入候选；
 - `fit=semantic/possible` 但所有字段差异都是 `conflicts` 的评估也不进入候选（证据全部反对，没有可权衡项）；
 - 已在排除列表的接口不进入候选；
-- 每个动作最多 8 条，排序为 `ready` → `drifted` → `unbound` → `needs_choice`，同状态内未选中的排在已选中的前面，再按 `fit` 与标识排序。命中触发的状态排在只剩评估证据的行之前，保证原因点名的命中接口不会被截断；`needs_choice` 计数在截断之后统计，因此条数始终等于响应里可见的行数。
+- 每个动作最多 8 条，排序为 `ready` → `drifted` → `unbound` → `needs_choice`；同一状态内命中行排在仅评估行之前，再按未选中优先、`fit` 与标识排序。命中触发的状态整体排在只剩评估证据的行之前，因此原因点名的命中接口不会被截断；`needs_choice` 计数在截断之后统计，条数始终等于响应里可见的行数。
 
 `reasonDetail` 里「另有 N 条候选评估证据不足」的 N 只统计响应实际带回的 `status=needs_choice` 候选，因此文案条数、列表条数与用户可操作项始终一致。`not_selected` 的文案收窄为「检索到可补选的命中接口」，避免和已选中的证据不足行读起来自相矛盾。
 
@@ -81,7 +81,7 @@
 
 ## 7. 验证
 
-- 后端定向：`pytest tests/test_api_interface_config_report.py` → 18 passed（新增漂移、未绑定、证据不足列表与计数口径、候选排序、截断保留命中、移除优先于未绑定六组用例）；`pytest tests/test_generation_candidate_workflow_e2e_api.py tests/test_api_interface_config_report.py -m "not mysql and not live"` → 132 passed、43 deselected；`python scripts/check.py --static-only` → ruff／format／mypy 通过（650 文件）。
+- 后端定向：`pytest tests/test_api_interface_config_report.py` → 19 passed（新增漂移、未绑定、证据不足列表与计数口径、候选排序、截断保留命中、移除优先于未绑定、同状态命中行优先七组用例）；`pytest tests/test_generation_candidate_workflow_e2e_api.py tests/test_api_interface_config_report.py -m "not mysql and not live"` → 133 passed、43 deselected；`python scripts/check.py --static-only` → ruff／format／mypy 通过（650 文件）。
 - 前端定向：`InterfaceConfigWorkspace.test.tsx` → 56 passed（新增漂移接口双版本可见并可补选、证据不足候选列表与已选中标记、未绑定候选不可补选、抽屉弃用告警回归四组用例）。
 - 前端全量：Node 22.23.1 下 `npm run verify` → 237 个文件 / 1371 项通过；含 type-check、eslint、size/theme/CSS/boundary/tailwind/bundle 预算与体积预算。
 - 浏览器窄屏实测：见第 9 节；深色与浅色、390×844 与 900×900 均无 console 弃用告警、无横向溢出、抽屉高度为 74vh。
@@ -102,4 +102,5 @@
 
 - 结论：approve with nits（无 P1）。评审确认原因判定顺序、候选状态、计数口径、只读范围、补选路径与 D1 的 antd API 选择均正确，文档与实现一致。
 - 已按评审修复：P2「`unbound` 命中可能被截断或与移除冲突」——命中触发的状态排到 `needs_choice` 之前，且已移除的命中先按 `excluded` 判定（新增两条回归用例）；P3 删除死变量 `claimed`、`not_selected` 文案收窄、补选按钮可访问名称回退到接口标识、记录补上 D1 与索引。
+- 第二轮只读复核：结论 approve、无 blocker；要求收尾的 P3「移除且不可读仍承诺图上补回」已改为要求先恢复定义或绑定，「同状态内命中行必须排在仅评估行之前」已加排序项与回归用例（`test_hit_candidates_outrank_assessment_rows_inside_a_status_class`），文档中的截断保证因此对命中接口成立。
 - 评审保留意见：`fit=conflict` 与全部字段冲突的评估仍不展示（证据反对，非「待人工判断」）；`unbound` 与「已删除」在投影层不区分；同族的 `width` 弃用属性仍存在于 perf／迭代报告抽屉（属其它页面，未纳入本分支）。

@@ -317,6 +317,7 @@ def _report_hits(
         "selectable": [],
         "drifted": [],
         "removed": [],
+        "removed_unavailable": [],
         "selected_unavailable": [],
         "unbound": [],
     }
@@ -325,7 +326,7 @@ def _report_hits(
         if identifier in excluded:
             # An excluded hit is skipped by the candidate loops, so removal must decide
             # before binding: otherwise the reason would name an interface no row shows.
-            hits["removed"].append(identifier)
+            hits["removed" if item.get("available") else "removed_unavailable"].append(identifier)
         elif not item.get("available"):
             hits["selected_unavailable" if identifier in selected else "unbound"].append(identifier)
         elif _report_same_definition(item, catalog_by_id.get(identifier) or {}):
@@ -379,6 +380,11 @@ def _report_reason(
         )
     if hits["unbound"]:
         return finish("unbound", "命中的接口未绑定到当前仓库或已从接口库移除，无法直接补选。")
+    if hits["removed_unavailable"]:
+        return finish(
+            "excluded",
+            "命中的接口已从配置移除，且当前定义不可读；需要先恢复定义或绑定后再补回该动作。",
+        )
     codes = {gap["code"] for gap in gaps}
     if "direct_reference_unresolved" in codes:
         return finish(
@@ -512,6 +518,7 @@ def match_report(
             candidates.sort(
                 key=lambda row: (
                     CANDIDATE_STATUS_RANK[row.status],
+                    row.interface_id not in roles,
                     row.selected,
                     FIT_RANK.get(row.fit, 3),
                     row.interface_id,

@@ -655,7 +655,7 @@ def test_report_keeps_insufficient_candidates_visible_and_hides_conflicts() -> N
 
 
 def test_report_orders_candidates_by_what_the_user_can_do() -> None:
-    """Ready hits come before drifted, insufficient-evidence and unbound ones."""
+    """Ready hits come before drifted, unbound and insufficient-evidence ones."""
     items = {
         "orders-create": item(),
         "orders-export": item(digest="newer-digest", version=4),
@@ -710,4 +710,26 @@ def test_report_prefers_removal_over_binding_for_an_unreadable_removed_hit() -> 
         "create"
     ]
     assert create.reason_code == "excluded"
+    assert create.reason_detail == (
+        "命中的接口已从配置移除，且当前定义不可读；需要先恢复定义或绑定后再补回该动作。"
+    )
     assert create.candidates == []
+
+
+def test_hit_candidates_outrank_assessment_rows_inside_a_status_class() -> None:
+    """A hit must lead its status class even when an assessment has a better fit."""
+    result = frozen_result()
+    export_match = next(match for match in result["actionMatches"] if match["actionId"] == "export")
+    export_match["assessments"].append(assessment("orders-aaa", "semantic", evidence_ids=["ev"]))
+    rows = [*catalog(), catalog_row("orders-aaa", "GET", "/aaa")]
+    support, unresolved_actions = interface_support_by_action(result, rows)
+    export = by_id(match_report(result, rows, [], [], {}, support, unresolved_actions))["export"]
+    assert export.reason_code == "unbound"
+    # Without the hit-first term, orders-aaa and orders-name-only (semantic, 1) would
+    # sort before the possible-fit hit orders-possible (2).
+    assert [entry.interface_id for entry in export.candidates] == [
+        "orders-export",
+        "orders-possible",
+        "orders-aaa",
+        "orders-name-only",
+    ]
