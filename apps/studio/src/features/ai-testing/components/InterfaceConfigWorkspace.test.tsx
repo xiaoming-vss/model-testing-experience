@@ -1272,6 +1272,10 @@ it('keeps execution conditions inside a read-only preflight preview', async () =
 })
 
 it('uses a bottom drawer for the inspector below the narrow breakpoint', async () => {
+  // antd reports deprecated props through rc-util's console.error (or console.warn when
+  // the app opts into soft deprecation), so watch both channels.
+  const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
   vi.stubGlobal('matchMedia', (query: string) => ({
     matches: query.includes('900px'), media: query, onchange: null,
     addEventListener: () => undefined, removeEventListener: () => undefined,
@@ -1295,5 +1299,11 @@ it('uses a bottom drawer for the inspector below the narrow breakpoint', async (
   fireEvent.click(screen.getByRole('button', { name: '退货申请' }))
   await waitFor(() => expect(document.querySelector('.ant-drawer-open')).not.toBeNull())
   expect(within(drawer).getByText('移除步骤')).toBeVisible()
+  // antd deprecated Drawer height/width; the warning must not resurface on open or reopen.
+  const messages = [...error.mock.calls, ...warn.mock.calls].flat().join(' ')
+  expect(messages).not.toContain('`height` is deprecated')
+  expect(messages).not.toContain('`width` is deprecated')
+  error.mockRestore()
+  warn.mockRestore()
   close()
 })

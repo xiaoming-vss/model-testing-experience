@@ -166,7 +166,7 @@ function InspectorDock({ narrow, open, onClose, children }: {
   children: ReactNode
 }) {
   if (!narrow) return <>{children}</>
-  return <Drawer open={open} placement="bottom" height="74vh" title="关系配置" onClose={onClose}
+  return <Drawer open={open} placement="bottom" size="74vh" title="关系配置" onClose={onClose}
     className="api-dependency-inspector-drawer">{children}</Drawer>
 }
 
