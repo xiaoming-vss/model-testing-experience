@@ -27,6 +27,7 @@ from testing_agent.schemas.perf_suite_run import (
 from testing_agent.services.perf_run_halt import STOP_MESSAGE, halt_perf_run
 from testing_agent.services.project_access import ProjectAction, require_project_id
 
+ACTIVE_ITEM_STATUSES = {"queued", "running"}
 SUITE_TERMINAL_STATUSES = {
     PerfRunStatus.COMPLETED.value,
     PerfRunStatus.FAILED.value,
@@ -294,153 +295,106 @@ class PerfSuiteRunService:
 
     async def start_next(self, suite_run_id: str) -> None:
         run = await self.repository.get_run(suite_run_id, for_update=True)
-        if (
-            run is None
-            or run.status in SUITE_TERMINAL_STATUSES
-            or run.status == PerfRunStatus.STOPPING.value
-        ):
-            return
-        items = await self.repository.list_items(suite_run_id)
+        if run is not None and run.status not in SUITE_TERMINAL_STATUSES | {
+            PerfRunStatus.STOPPING.value
+        }:
+            items = await self.repository.list_items(suite_run_id, for_update=True)
+            await self._advance_locked(run, items)
+        await self.repository.commit()
+
+    async def _advance_locked(self, run: PerfSuiteRun, items: list[PerfSuiteRunItem]) -> bool:
+        if any(item.status in ACTIVE_ITEM_STATUSES for item in items):
+            return False
+        if run.status == PerfRunStatus.STOPPING.value:
+            await self._skip_unstarted(items)
+            self._finish(run, items, status=PerfRunStatus.CANCELED.value, outcome="stopped")
+            return True
         for item in items:
             if item.status != "pending":
                 continue
-            child = await self.runs.get_run(item.child_run_id)
+            child = await self.runs.get_run(item.child_run_id, for_update=True)
             if child is None:
-                item.status = "failed"
-                item.error_message = "子运行记录不存在"
-                item.finished_at = datetime.now(UTC)
+                self._finish_item(item, None)
                 continue
-            now = datetime.now(UTC)
             item.status = "queued"
             run.status = PerfRunStatus.RUNNING.value
-            run.started_at = run.started_at or now
+            run.started_at = run.started_at or datetime.now(UTC)
             self._enqueue(child.run_id)
-            await self.repository.commit()
-            return
+            self._refresh_counts(run, items)
+            return True
 
-        active = [item for item in items if item.status in {"queued", "running"}]
-        if not active:
-            self._finish(
-                run,
-                items,
-                status=PerfRunStatus.COMPLETED.value,
-                outcome="inconclusive",
-            )
-            await self.repository.commit()
+        self._finish(run, items, status=PerfRunStatus.COMPLETED.value, outcome="inconclusive")
+        return True
 
     async def on_child_started(self, child_run_id: str) -> None:
         item = await self.repository.get_item_by_child_run(child_run_id)
         if item is None:
             return
         run = await self.repository.get_run(item.suite_run_id, for_update=True)
-        if (
-            run is None
-            or run.status in SUITE_TERMINAL_STATUSES
-            or run.status == PerfRunStatus.STOPPING.value
-        ):
-            return
-        now = datetime.now(UTC)
-        item.status = "running"
-        item.started_at = item.started_at or now
-        if run.status == PerfRunStatus.QUEUED.value:
-            run.status = PerfRunStatus.RUNNING.value
-        run.started_at = run.started_at or now
+        if run is not None and run.status not in SUITE_TERMINAL_STATUSES | {
+            PerfRunStatus.STOPPING.value
+        }:
+            item = await self.repository.get_item_by_child_run(child_run_id, for_update=True)
+            if item is not None and item.status == "queued":
+                now = datetime.now(UTC)
+                item.status = "running"
+                item.started_at = item.started_at or now
+                if run.status == PerfRunStatus.QUEUED.value:
+                    run.status = PerfRunStatus.RUNNING.value
+                run.started_at = run.started_at or now
         await self.repository.commit()
 
     async def on_child_completed(self, child_run_id: str) -> None:
         item = await self.repository.get_item_by_child_run(child_run_id)
-        if item is None:
-            return
-        run = await self.repository.get_run(item.suite_run_id, for_update=True)
-        if run is None or run.status in SUITE_TERMINAL_STATUSES:
-            return
-        child = await self.runs.get_run(child_run_id)
-        items = await self.repository.list_items(run.suite_run_id)
+        if item is not None:
+            await self._reconcile_run(item.suite_run_id, child_run_id=child_run_id)
+
+    async def _reconcile_run(self, suite_run_id: str, *, child_run_id: str | None = None) -> bool:
+        run = await self.repository.get_run(suite_run_id, for_update=True)
+        repaired = False
+        if run is not None and run.status not in SUITE_TERMINAL_STATUSES:
+            items = await self.repository.list_items(suite_run_id, for_update=True)
+            for item in items:
+                if item.status not in ACTIVE_ITEM_STATUSES:
+                    continue
+                if child_run_id is not None and item.child_run_id != child_run_id:
+                    continue
+                child = await self.runs.get_run(item.child_run_id, for_update=True)
+                if child is not None and child.status not in PERF_RUN_TERMINAL_STATUSES:
+                    continue
+                self._finish_item(item, child)
+                repaired = True
+                if item.status == "canceled":
+                    run.status = PerfRunStatus.STOPPING.value
+
+            if repaired or child_run_id is None:
+                if await self._advance_locked(run, items):
+                    repaired = True
+                elif repaired:
+                    self._refresh_counts(run, items)
+        await self.repository.commit()
+        return repaired
+
+    @staticmethod
+    def _finish_item(item: PerfSuiteRunItem, child: PerfRun | None) -> None:
         now = datetime.now(UTC)
-        if child is not None:
-            item.status = _child_item_status(child.status)
-            item.outcome = child.outcome
-            item.error_message = child.error_message
-            item.started_at = item.started_at or child.started_at
-            item.finished_at = child.finished_at or now
-            item.duration_ms = child.duration_ms
-        else:
+        if child is None:
             item.status = "failed"
             item.error_message = "子运行记录不存在"
             item.finished_at = now
-
-        if run.status == PerfRunStatus.STOPPING.value or item.status == "canceled":
-            await self._skip_unstarted(items)
-            self._finish(
-                run,
-                items,
-                status=PerfRunStatus.CANCELED.value,
-                outcome="stopped",
-            )
-            await self.repository.commit()
             return
-
-        if any(pending.status == "pending" for pending in items):
-            self._refresh_counts(run, items)
-            await self.repository.commit()
-            await self.start_next(run.suite_run_id)
-            return
-        self._finish(
-            run,
-            items,
-            status=PerfRunStatus.COMPLETED.value,
-            outcome="inconclusive",
-        )
-        await self.repository.commit()
+        item.status = _child_item_status(child.status)
+        item.outcome = child.outcome
+        item.error_message = child.error_message
+        item.started_at = item.started_at or child.started_at
+        item.finished_at = child.finished_at or now
+        item.duration_ms = child.duration_ms
 
     async def reconcile_active(self) -> int:
         """Advance active suite runs whose completion hook was lost or interrupted."""
         repaired = 0
-        for candidate in await self.repository.list_active():
-            run = await self.repository.get_run(candidate.suite_run_id, for_update=True)
-            if run is None or run.status in SUITE_TERMINAL_STATUSES:
-                continue
-            items = await self.repository.list_items(run.suite_run_id)
-            active = [item for item in items if item.status in {"queued", "running"}]
-            if active:
-                children = await self.runs.list_by_ids(
-                    [item.child_run_id for item in active if item.child_run_id]
-                )
-                terminal = next(
-                    (
-                        item
-                        for item in active
-                        if item.child_run_id in children
-                        and children[item.child_run_id].status in PERF_RUN_TERMINAL_STATUSES
-                    ),
-                    None,
-                )
-                if terminal is not None:
-                    await self.on_child_completed(terminal.child_run_id)
-                    repaired += 1
-                continue
-            pending = [item for item in items if item.status == "pending"]
-            if run.status == PerfRunStatus.STOPPING.value:
-                await self._skip_unstarted(items)
-                self._finish(
-                    run,
-                    items,
-                    status=PerfRunStatus.CANCELED.value,
-                    outcome="stopped",
-                )
-                await self.repository.commit()
-                repaired += 1
-            elif pending:
-                await self.start_next(run.suite_run_id)
-                repaired += 1
-            else:
-                self._finish(
-                    run,
-                    items,
-                    status=PerfRunStatus.COMPLETED.value,
-                    outcome="inconclusive",
-                )
-                await self.repository.commit()
+        for suite_run_id in await self.repository.list_active_ids():
+            if await self._reconcile_run(suite_run_id):
                 repaired += 1
         return repaired
 
@@ -479,16 +433,19 @@ class PerfSuiteRunService:
         if run.status in SUITE_TERMINAL_STATUSES:
             return {"status": run.status}
         run.status = PerfRunStatus.STOPPING.value
-        items = await self.repository.list_items(suite_run_id)
-        current = next((item for item in items if item.status in {"queued", "running"}), None)
-        if current is not None:
-            child = await self.runs.get_run(current.child_run_id, for_update=True)
-            if child is not None and await halt_perf_run(self.repository.session, child):
-                current.status = "canceled"
-                current.outcome = "stopped"
-                current.finished_at = child.finished_at
+        items = await self.repository.list_items(suite_run_id, for_update=True)
+        for item in items:
+            if item.status not in ACTIVE_ITEM_STATUSES:
+                continue
+            child = await self.runs.get_run(item.child_run_id, for_update=True)
+            if (
+                child is None
+                or child.status in PERF_RUN_TERMINAL_STATUSES
+                or await halt_perf_run(self.repository.session, child)
+            ):
+                self._finish_item(item, child)
         await self._skip_unstarted(items)
-        if current is None or current.status == "canceled":
+        if not any(item.status in ACTIVE_ITEM_STATUSES for item in items):
             self._finish(
                 run,
                 items,

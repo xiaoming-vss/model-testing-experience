@@ -88,14 +88,22 @@ class TestOrderEntryRepository(ResourceRepository):
                     entry.requirement_name = scope[1]
         return entries
 
-    async def list_by_ids(self, order_id: str, entry_ids: list[str]) -> list[TestOrderEntry]:
+    async def lock_by_ids(self, order_id: str, entry_ids: list[str]) -> list[TestOrderEntry]:
         return list(
             (
                 await self.session.scalars(
-                    select(TestOrderEntry).where(
-                        TestOrderEntry.order_id == order_id,
-                        TestOrderEntry.entry_id.in_(entry_ids),
+                    select(TestOrderEntry)
+                    .where(
+                        TestOrderEntry.order_id == order_id, TestOrderEntry.entry_id.in_(entry_ids)
                     )
+                    .order_by(TestOrderEntry.entry_id)
+                    .with_hint(
+                        TestOrderEntry,
+                        "FORCE INDEX (uq_test_order_entries_entry_id)",
+                        dialect_name="mysql",
+                    )
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
                 )
             ).all()
         )

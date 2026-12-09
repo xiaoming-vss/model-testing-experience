@@ -1,6 +1,8 @@
 """HTML source round trips through sealed S3 files and project-scoped image links."""
 
 import hashlib
+from io import BytesIO
+from zipfile import ZipFile
 
 import pytest
 from support.stored_files import files as files
@@ -79,6 +81,51 @@ async def test_invalid_html_never_becomes_ready(files, raw):
     with pytest.raises(AppError):
         await files.complete("owner", row.file_id)
     assert row.status == "pending"
+
+
+@pytest.mark.parametrize("file_field", [{}, {"documentFileId": ""}])
+async def test_document_type_update_must_match_existing_file(files, file_field):
+    row, _ = await upload(files, b"<p>original</p>", "requirement.html")
+    await files.complete("owner", row.file_id)
+    file_id = row.file_id
+    requirements = service(files)
+    await requirements.update("owner", "r", UpdateRequirementRequest(documentFileId=file_id))
+
+    with pytest.raises(AppError, match="documentType.*文件") as exc:
+        await requirements.update(
+            "owner", "r", UpdateRequirementRequest(documentType="word", **file_field)
+        )
+    assert exc.value.http_code == 400
+    await files.session.rollback()
+    current = await requirements.get("owner", "r")
+    assert (current["documentType"], current["documentFileId"]) == ("richtext", file_id)
+
+
+async def test_document_type_can_change_with_matching_file_replacement(files):
+    html, _ = await upload(files, b"<p>original</p>", "requirement.html")
+    await files.complete("owner", html.file_id)
+    html_id = html.file_id
+    requirements = service(files)
+    await requirements.update("owner", "r", UpdateRequirementRequest(documentFileId=html_id))
+
+    data = BytesIO()
+    with ZipFile(data, "w") as archive:
+        archive.writestr("[Content_Types].xml", "<Types/>")
+        archive.writestr("word/document.xml", "<document/>")
+    word, _ = await upload(files, data.getvalue(), "requirement.DOCX")
+    await files.complete("owner", word.file_id)
+    word_id = word.file_id
+
+    with pytest.raises(AppError, match="documentType.*文件"):
+        await requirements.update("owner", "r", UpdateRequirementRequest(documentFileId=word_id))
+    await files.session.rollback()
+    assert (await files.get(word_id)).status == "ready"
+    assert (await requirements.get("owner", "r"))["documentFileId"] == html_id
+
+    updated = await requirements.update(
+        "owner", "r", UpdateRequirementRequest(documentType="word", documentFileId=word_id)
+    )
+    assert (updated["documentType"], updated["documentFileId"]) == ("docx", word_id)
 
 
 async def test_replayed_upload_cannot_replace_sanitized_html(files):

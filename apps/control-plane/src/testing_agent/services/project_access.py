@@ -39,20 +39,29 @@ async def is_super_admin(session: AsyncSession, user_id: str) -> bool:
     return await ProjectAccessRepository(session).is_super_admin(user_id)
 
 
-async def project_role(session: AsyncSession, user_id: str, project: Project) -> str:
+async def project_role(
+    session: AsyncSession, user_id: str, project: Project, *, for_share: bool = False
+) -> str:
     repository = ProjectAccessRepository(session)
     owner = project.user_id == user_id
-    admin = not owner and await repository.is_super_admin(user_id)
+    admin = not owner and await repository.is_super_admin(user_id, for_share=for_share)
     member_role = (
-        None if owner or admin else await repository.member_role(user_id, project.project_id)
+        None
+        if owner or admin
+        else await repository.member_role(user_id, project.project_id, for_share=for_share)
     )
     return effective_project_role(is_owner=owner, member_role=member_role, is_super_admin=admin)
 
 
 async def require_project_access(
-    session: AsyncSession, user_id: str, project: Project, action: ProjectAction = "read"
+    session: AsyncSession,
+    user_id: str,
+    project: Project,
+    action: ProjectAction = "read",
+    *,
+    for_share: bool = False,
 ) -> str:
-    role = await project_role(session, user_id, project)
+    role = await project_role(session, user_id, project, for_share=for_share)
     if not allows_project_action(role, action):
         raise ErrForbidden()
     return role

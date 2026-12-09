@@ -12,6 +12,7 @@ from testing_agent.core.errors import (
     ErrTestOrderSourceMismatch,
 )
 from testing_agent.core.sid import new_id
+from testing_agent.models.project import Project
 from testing_agent.models.sprint import Sprint
 from testing_agent.models.test_order import TestOrder
 from testing_agent.models.test_order_entry import TestOrderEntry
@@ -66,27 +67,26 @@ class TestOrderService:
         await self.ensure_sprint_access(user_id, order.sprint_id, action=action)
         return order
 
-    async def get_accessible_entity_with_role(
-        self, user_id: str, order_id: str, *, action: ProjectAction = "read"
-    ) -> tuple[TestOrder, str]:
-        """与 get_accessible_entity 相同，但把调用者在项目中的角色一并返回（判定要区分所有者）。"""
-        order = await self.repository.get_order(order_id)
+    async def lock_execution_access(
+        self, user_id: str, order_id: str, *, action: ProjectAction
+    ) -> tuple[Project, str]:
+        """以当前读锁定项目权限，调用方随后锁定执行条目再写入。"""
+        order = await self.repository.get_active_by_id(order_id)
         if order is None:
             raise ErrNotFound()
-        project = await self.repository.get_project(order.project_id)
+        project = await self.repository.get_project(order.project_id, for_share=True)
         if project is None:
             raise ErrNotFound()
-        role = await require_project_access(self.repository.session, user_id, project, action)
-        return order, role
+        role = await require_project_access(
+            self.repository.session, user_id, project, action, for_share=True
+        )
+        return project, role
 
-    async def is_assignable_member(self, project_id: str, user_id: str) -> bool:
+    async def is_assignable_member(self, project: Project, user_id: str) -> bool:
         """项目所有者不是 project_members 行，因此单独判断。"""
-        project = await self.repository.get_project(project_id)
-        if project is None:
-            return False
         if project.user_id == user_id:
             return True
-        return await self.repository.get_project_member(project_id, user_id) is not None
+        return await self.repository.lock_project_member(project.project_id, user_id) is not None
 
     async def create(self, user_id: str, sprint_id: str, body: TestOrderRequest) -> dict:
         sprint = await self.ensure_sprint_access(user_id, sprint_id, action="write")

@@ -25,7 +25,6 @@ from testing_agent.schemas.requirement import (
     RequirementOptionResponse,
     RequirementResponse,
     UpdateRequirementRequest,
-    normalize_document_type,
 )
 from testing_agent.services.binding_summary import load_code_binding_summaries
 from testing_agent.services.common import list_payload, paged_payload
@@ -36,6 +35,17 @@ from testing_agent.services.sprint import SprintService
 
 def dump_requirement(requirement: Requirement) -> dict:
     return RequirementResponse.model_validate(requirement).model_dump(by_alias=True, mode="json")
+
+
+def _validate_document_type(document_type: str, filename: str) -> None:
+    _, dot, suffix = filename.rpartition(".")
+    expected = {"docx": "docx", "html": "richtext"}.get(suffix.lower()) if dot else None
+    if document_type != expected:
+        raise AppError(
+            400,
+            "documentType 与需求正文文件格式不一致（docx 对应 .docx，richtext 对应 .html）",
+            400,
+        )
 
 
 class RequirementService:
@@ -158,22 +168,31 @@ class RequirementService:
         requirement_id: str,
         body: UpdateRequirementRequest,
     ) -> dict:
-        requirement = await self.get_accessible_entity(user_id, requirement_id, action="write")
+        requirement = await self.requirements.get_for_update(requirement_id)
+        if requirement is None:
+            raise ErrNotFound()
+        await self.sprints.get_accessible_entity(user_id, requirement.sprint_id, action="write")
         before_document = tuple(
             getattr(requirement, field, "")
             for field in ("document_type", "document_file_id", "document_filename", "document_hash")
         )
         fields = body.model_fields_set
+        file_id = body.document_file_id if "document_file_id" in fields else None
+        if "document_type" in fields:
+            if body.document_type is None:
+                raise ErrBadRequest()
+            if not file_id and requirement.document_file_id:
+                if self.files is None:
+                    raise ErrBadRequest()
+                attached = await self.files.get(requirement.document_file_id, lock=True)
+                _validate_document_type(body.document_type, attached.filename)
+            requirement.document_type = body.document_type
         if "name" in fields:
             if body.name is None:
                 raise ErrBadRequest()
             requirement.name = body.name
-        if "document_type" in fields:
-            if body.document_type is None:
-                raise ErrBadRequest()
-            requirement.document_type = normalize_document_type(body.document_type)
-        if "document_file_id" in fields and body.document_file_id:
-            await self._attach_file(user_id, requirement, body.document_file_id)
+        if file_id:
+            await self._attach_file(user_id, requirement, file_id)
         elif "document_content" in fields and body.document_content is not None:
             from testing_agent.domain.requirement_artifacts import requirement_content
 
@@ -209,9 +228,7 @@ class RequirementService:
             raise ErrBadRequest()
         return await self.files.download(user_id, requirement.document_file_id)
 
-    async def _attach_file(self, user_id: str, requirement: Requirement, file_id: str):
-        from testing_agent.core.errors import ErrBadRequest
-
+    async def _attach_file(self, user_id: str, requirement: Requirement, file_id: str) -> None:
         if self.files is None:
             raise ErrBadRequest()
         sprint = await self.sprints.get_accessible_entity(
@@ -225,11 +242,8 @@ class RequirementService:
             requirement.requirement_id,
             purpose="requirement",
         )
-        suffix = row.filename.rsplit(".", 1)[-1].lower()
-        expected = {"docx": "docx", "html": "richtext"}.get(suffix)
-        if expected is None or requirement.document_type != expected:
-            raise ErrBadRequest()
-        if expected == "richtext":
+        _validate_document_type(requirement.document_type, row.filename)
+        if requirement.document_type == "richtext":
             from testing_agent.domain.rich_text import extract_file_ids
 
             content = await asyncio.to_thread(self.files.storage.read_text, row.object_key)

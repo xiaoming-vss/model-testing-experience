@@ -11,6 +11,14 @@ class RequirementRepository(ResourceRepository):
     model = Requirement
     id_column = "requirement_id"
 
+    async def get_for_update(self, requirement_id: str) -> Requirement | None:
+        return await self.session.scalar(
+            select(Requirement)
+            .where(Requirement.requirement_id == requirement_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+
     async def list_project_page(
         self, project_id: str, sprint_id: str | None, page: int, page_size: int
     ) -> tuple[int, list[RowMapping]]:

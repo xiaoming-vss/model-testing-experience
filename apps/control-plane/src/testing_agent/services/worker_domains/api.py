@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -9,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from testing_agent.core.enums import RUN_CLOSED_STATUSES, RUN_TERMINAL_STATUSES, RunStatus
-from testing_agent.core.errors import ErrBadRequest, ErrForbidden, ErrNotFound
+from testing_agent.core.errors import AppError, ErrBadRequest, ErrForbidden, ErrNotFound
 from testing_agent.core.sid import new_id
 from testing_agent.domain.api_dependency_graph import CAPABILITY as API_SCENARIO_CAPABILITY
 from testing_agent.domain.worker_context import ApiWorkerContext
@@ -38,6 +39,8 @@ from testing_agent.services.worker_domains.events import (
     json_text,
     parse_event_time,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def extracted_environment_values(
@@ -469,6 +472,25 @@ async def complete_item(
         raise ErrNotFound()
     if getattr(item, "collection_run_id", task.run_id) != task.run_id:
         raise ErrBadRequest()
+    if body.case_id and body.case_id != item.case_id:
+        logger.warning(
+            "API collection item caseId mismatch task_id=%r run_id=%r item_id=%r "
+            "worker_id=%r case_id=%r",
+            task.task_id,
+            task.run_id,
+            item.item_id,
+            task.worker_id,
+            item.case_id,
+            extra={
+                "task_domain": "api",
+                "task_id": task.task_id,
+                "run_id": task.run_id,
+                "item_id": item.item_id,
+                "worker_id": task.worker_id,
+                "case_id": item.case_id,
+            },
+        )
+        raise AppError(400, "回传 caseId 与集合执行条目不一致", 400)
     if task.status in RUN_CLOSED_STATUSES or item.status not in {
         RunStatus.PENDING.value,
         RunStatus.QUEUED.value,
@@ -488,7 +510,7 @@ async def complete_item(
     case_run = ApiCaseRun(
         run_id=id_factory(),
         collection_run_id=item.collection_run_id,
-        case_id=body.case_id or item.case_id,
+        case_id=item.case_id,
         collection_id=collection_run.collection_id,
         project_id=collection_run.project_id,
         requirement_id=collection_run.requirement_id,

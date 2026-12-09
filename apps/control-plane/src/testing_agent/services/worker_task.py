@@ -423,12 +423,9 @@ class WorkerTaskService:
         # Acquire the future FK parents before the task. End the discovery view
         # first so that result/replay checks see the state after the task lock.
         await self.repository.rollback()
-        case_ids = [case_id] if case_id else []
-        if case_id and body.case_id and body.case_id != case_id:
-            case_ids.append(body.case_id)
         if not api_domain.extracted_environment_values(body.extract_results):
             environment_id = None
-        await self.repository.lock_api_result_parents(case_ids, environment_id)
+        await self.repository.lock_api_result_parents([case_id] if case_id else [], environment_id)
         task = await find_task(self.repository.session, "api", task_id)
         await authorize_execution(self.repository.session, task)
         ensure_worker_match(task, body.worker_id)

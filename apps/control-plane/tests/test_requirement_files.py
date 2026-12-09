@@ -27,6 +27,9 @@ class FakeRequirementRepository:
     async def get_active_by_id(self, requirement_id):
         return self.requirement
 
+    async def get_for_update(self, requirement_id):
+        return self.requirement
+
     def add(self, requirement):
         self.requirement = requirement
 

@@ -56,11 +56,11 @@ class PerfSuiteRunRepository(ResourceRepository):
         ).all()
         return {row.suite_id: row for row in rows}
 
-    async def list_active(self, *, limit: int = 100) -> list[PerfSuiteRun]:
+    async def list_active_ids(self, *, limit: int = 100) -> list[str]:
         return list(
             (
                 await self.session.scalars(
-                    select(PerfSuiteRun)
+                    select(PerfSuiteRun.suite_run_id)
                     .where(PerfSuiteRun.status.in_(["queued", "running", "stopping"]))
                     .order_by(PerfSuiteRun.id.asc())
                     .limit(limit)
@@ -98,21 +98,25 @@ class PerfSuiteRunRepository(ResourceRepository):
         )
         return rows, int(total or 0)
 
-    async def list_items(self, suite_run_id: str) -> list[PerfSuiteRunItem]:
-        return list(
-            (
-                await self.session.scalars(
-                    select(PerfSuiteRunItem)
-                    .where(PerfSuiteRunItem.suite_run_id == suite_run_id)
-                    .order_by(PerfSuiteRunItem.order_no.asc(), PerfSuiteRunItem.id.asc())
-                )
-            ).all()
+    async def list_items(
+        self, suite_run_id: str, *, for_update: bool = False
+    ) -> list[PerfSuiteRunItem]:
+        query = (
+            select(PerfSuiteRunItem)
+            .where(PerfSuiteRunItem.suite_run_id == suite_run_id)
+            .order_by(PerfSuiteRunItem.order_no.asc(), PerfSuiteRunItem.id.asc())
         )
+        if for_update:
+            query = query.with_for_update().execution_options(populate_existing=True)
+        return list(await self.session.scalars(query))
 
-    async def get_item_by_child_run(self, child_run_id: str) -> PerfSuiteRunItem | None:
-        return await self.session.scalar(
-            select(PerfSuiteRunItem).where(PerfSuiteRunItem.child_run_id == child_run_id)
-        )
+    async def get_item_by_child_run(
+        self, child_run_id: str, *, for_update: bool = False
+    ) -> PerfSuiteRunItem | None:
+        query = select(PerfSuiteRunItem).where(PerfSuiteRunItem.child_run_id == child_run_id)
+        if for_update:
+            query = query.with_for_update().execution_options(populate_existing=True)
+        return await self.session.scalar(query)
 
     def add(self, run: PerfSuiteRun) -> None:
         self.session.add(run)

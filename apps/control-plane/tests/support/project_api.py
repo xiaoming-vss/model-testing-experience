@@ -24,6 +24,12 @@ def api(tmp_path, monkeypatch):
     yield from project_api_session(tmp_path, monkeypatch)
 
 
+@pytest.fixture
+def concurrency_api(tmp_path, monkeypatch, request):
+    database = request.getfixturevalue("mysql") if request.param == "mysql" else None
+    yield from project_api_session(tmp_path, monkeypatch, database=database)
+
+
 def project_api_session(tmp_path, monkeypatch, *, database=None):
     # Hashing at the default bcrypt cost dominates account setup, and no API test depends on it.
     gensalt = bcrypt.gensalt
