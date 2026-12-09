@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState, useSyncExternalStore } from 'react'
+import { useSyncExternalStore } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import type { UploadProps } from 'antd'
 import { uploadStoredFile } from '@/shared/api/files'
@@ -7,68 +7,34 @@ import { api } from '@/services/api'
 import { message } from '@/shared/utils/feedback'
 import { getErrorMessage } from '@/utils/format'
 import type { PerfSuite, PerfSuiteCase, UpdatePerfCasePayload } from '../types'
-import { readPerfCaseForm, updatePerfCaseInYaml, type PerfCaseFormValues } from '../utils/perfCaseForm'
+import { readPerfCaseBaseline } from '../utils/rebasePerfCaseDraft'
+import { usePerfCaseEditorState } from './usePerfCaseEditorState'
 import { beginPerfCaseWrite, getPerfCaseWrite, getPerfDraftSession, hasPerfCaseWriteLock, subscribeToPerfDraftSession, type PerfCaseWrite } from '../utils/perfDraftStore'
-
-type Editor = {
-  suiteId: string
-  caseId: string
-  session: ReturnType<typeof getPerfDraftSession>
-  yaml: string
-  form: PerfCaseFormValues | null
-}
 
 export function usePerfCaseEditor(suiteId: string, activeCase: PerfSuiteCase | undefined, canWrite: boolean) {
   const client = useQueryClient()
-  const session = useSyncExternalStore(subscribeToPerfDraftSession, getPerfDraftSession)
+  const { current, setEditor, session, applyForm, resetCase, dirty, baselineBlocked, baselineRefresh } =
+    usePerfCaseEditorState(suiteId, activeCase, canWrite)
   const write = useSyncExternalStore(subscribeToPerfDraftSession, () => activeCase && getPerfCaseWrite(activeCase.caseId))
-  const writeBlocked = useSyncExternalStore(subscribeToPerfDraftSession, () => Boolean(activeCase && hasPerfCaseWriteLock(activeCase.caseId)))
-  const [editor, setEditor] = useState<Editor | null>(null)
-  const current = editor?.session === session && editor.suiteId === suiteId && editor.caseId === activeCase?.caseId ? editor : null
+  const locked = useSyncExternalStore(subscribeToPerfDraftSession, () => Boolean(activeCase && hasPerfCaseWriteLock(activeCase.caseId)))
+  const writeBlocked = locked || baselineBlocked || Boolean(current?.draftConflict)
 
-  useLayoutEffect(() => {
-    if (!activeCase) {
-      if (editor) setEditor(null)
-      return
-    }
-    if (current) return
-    const draft = session.get(activeCase.caseId)
-    setEditor({
-      suiteId, caseId: activeCase.caseId, session,
-      yaml: draft?.yaml ?? activeCase.yaml,
-      form: draft?.form ?? readPerfCaseForm(activeCase.yaml, { name: activeCase.name }),
-    })
-  }, [activeCase, current, editor, session, suiteId])
-
-  function applyForm(next: PerfCaseFormValues) {
-    if (!current || !activeCase || session !== getPerfDraftSession()) return
-    const yaml = updatePerfCaseInYaml(current.yaml, next)
-    if (yaml === activeCase.yaml && next.name === activeCase.name) session.delete(current.caseId)
-    else session.set(current.caseId, { yaml, form: next })
-    setEditor({ ...current, yaml, form: next })
-  }
-
-  function resetCase() {
-    if (!current || session !== getPerfDraftSession()) return
-    session.delete(current.caseId)
-    setEditor(null)
-  }
-
-  async function writeCase(operation: PerfCaseWrite, payload: () => UpdatePerfCasePayload | Promise<UpdatePerfCasePayload>, success: string) {
-    if (!current || !activeCase || !canWrite || session !== getPerfDraftSession()) return
+  async function writeCase(operation: PerfCaseWrite, payload: (caseRecord: PerfSuiteCase) => UpdatePerfCasePayload | Promise<UpdatePerfCasePayload>, success: string) {
+    if (!current || !activeCase || !canWrite || current.draftConflict || session !== getPerfDraftSession()) return
     const { caseId } = current
     const lock = beginPerfCaseWrite(caseId, operation)
     if (!lock) return
     const submittedDraft = session.get(caseId)
     try {
-      const changes = await payload()
+      const queryKey = ['perfSuite', suiteId]
+      const savedCase = client.getQueryData<PerfSuite>(queryKey)?.cases.find(item => item.caseId === caseId) ?? activeCase
+      const changes = await payload(savedCase)
       if (session !== getPerfDraftSession()) return
       lock.markDispatched()
       const updated = await api.updatePerfCase(caseId, { yaml: current.yaml, ...changes })
       if (session !== getPerfDraftSession()) return
       if (updated.caseId !== caseId) throw new Error('回执的性能用例与提交的用例不一致')
 
-      const queryKey = ['perfSuite', suiteId]
       void client.cancelQueries({ queryKey, exact: true })
       const cached = client.getQueryData<PerfSuite>(queryKey)?.cases.find(item => item.caseId === caseId)
       if (cached && cached.version > updated.version) return
@@ -87,8 +53,9 @@ export function usePerfCaseEditor(suiteId: string, activeCase: PerfSuiteCase | u
       setEditor(latest => {
         // Every edit and hydration creates a new version, including reopening the same case.
         if (latest !== current) return latest
-        const form = operation.type === 'save' ? readPerfCaseForm(updated.yaml, { name: updated.name }) : current.form
-        return { ...current, form, yaml: updated.yaml }
+        const baseline = readPerfCaseBaseline(updated)
+        const form = operation.type === 'save' ? baseline.form : current.form
+        return { ...current, baseline, form, yaml: updated.yaml }
       })
       message.success(success)
     } catch (error) {
@@ -107,8 +74,8 @@ export function usePerfCaseEditor(suiteId: string, activeCase: PerfSuiteCase | u
 
   function removeFile(fileId: string) {
     if (!activeCase) return
-    void writeCase({ type: 'remove', fileId }, () => ({
-      dataFileIds: activeCase.dataFiles.filter(item => item.fileId !== fileId).map(item => item.fileId),
+    void writeCase({ type: 'remove', fileId }, savedCase => ({
+      dataFileIds: savedCase.dataFiles.filter(item => item.fileId !== fileId).map(item => item.fileId),
     }), '数据文件已移除')
   }
 
@@ -123,9 +90,9 @@ export function usePerfCaseEditor(suiteId: string, activeCase: PerfSuiteCase | u
       message.warning('数据文件仅支持 CSV / JSON')
       return
     }
-    return writeCase({ type: 'attach' }, async () => ({
+    return writeCase({ type: 'attach' }, async savedCase => ({
       dataFileIds: [
-        ...activeCase.dataFiles.map(item => item.fileId),
+        ...savedCase.dataFiles.map(item => item.fileId),
         await uploadStoredFile(activeCase.projectId, file, 'perf_case_data'),
       ],
     }), '数据文件已上传并关联')
@@ -138,6 +105,5 @@ export function usePerfCaseEditor(suiteId: string, activeCase: PerfSuiteCase | u
     disabled: writeBlocked || !canWrite || !current,
     beforeUpload: file => { void attach(file); return false },
   }
-  const dirty = Boolean(current?.form && activeCase && (current.yaml !== activeCase.yaml || current.form.name !== activeCase.name))
-  return { current, dirty, applyForm, resetCase, saveCase, removeFile, attach, uploadProps, write, writeBlocked, session }
+  return { current, dirty, applyForm, resetCase, saveCase, removeFile, attach, uploadProps, write, writeBlocked, session, baselineRefresh }
 }

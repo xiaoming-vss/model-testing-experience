@@ -56,7 +56,8 @@ export const performanceApi = {
     request<Record<string, never>>(`/v1/perf-runs/${runId}/stop`, { method: 'POST' }),
   listPerfSuites: (projectId: string) =>
     request<ListResponse<PerfSuiteSummary>>(`/v1/projects/${projectId}/perf-suites`),
-  getPerfSuite: (suiteId: string) => request<PerfSuite>(`/v1/perf-suites/${suiteId}`),
+  getPerfSuite: (suiteId: string, options?: Pick<RequestInit, 'signal' | 'cache'>) =>
+    request<PerfSuite>(`/v1/perf-suites/${suiteId}`, options),
   createPerfSuite: (projectId: string, body: CreatePerfSuitePayload) =>
     request<PerfSuite>(`/v1/projects/${projectId}/perf-suites`, {
       method: 'POST',

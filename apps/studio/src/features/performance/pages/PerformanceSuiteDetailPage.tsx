@@ -60,6 +60,7 @@ import { PerfLoadModelForm } from '../components/PerfLoadModelForm'
 import { PerfStepEditor } from '../components/PerfStepsEditor'
 import { StartPerfRunModal } from '../components/StartPerfRunModal'
 import { usePerfCaseEditor } from '../hooks/usePerfCaseEditor'
+import { PerfCaseEditorAlerts } from '../components/PerfCaseEditorAlerts'
 
 const { Text } = Typography
 
@@ -100,7 +101,7 @@ export function PerformanceSuiteDetailPage() {
     ? Number(requestedStepParam)
     : null
 
-  const { current, dirty, applyForm, resetCase, saveCase, removeFile, attach, uploadProps, write, writeBlocked, session } =
+  const { current, dirty, applyForm, resetCase, saveCase, removeFile, attach, uploadProps, write, writeBlocked, session, baselineRefresh } =
     usePerfCaseEditor(suiteId, activeCase, canWrite)
   const activeForm = current?.form ?? null
   const uploading = write?.type === 'attach'
@@ -322,15 +323,10 @@ export function PerformanceSuiteDetailPage() {
         : !resolvedEnvironmentId
           ? '请先选择性能环境'
           : ''
-  const formErrorsAlert = errors.length > 0 ? <Alert
-    type="error"
-    showIcon
-    title={`还有 ${errors.length} 个问题`}
-    description={<ul className="m-0 grid gap-0.5 pl-4 text-xs">
-      {errors.slice(0, 6).map((error, index) => <li key={`${index}-${error}`}>{error}</li>)}
-      {errors.length > 6 ? <li>其余 {errors.length - 6} 个问题请继续检查表单。</li> : null}
-    </ul>}
-  /> : null
+  const formErrorsAlert = errors.length || baselineRefresh.isError || current?.draftConflict
+    ? <PerfCaseEditorAlerts errors={errors} refreshError={baselineRefresh.error} refreshing={baselineRefresh.isFetching}
+      onRetry={() => void baselineRefresh.refetch()} draftConflict={Boolean(current?.draftConflict)} />
+    : null
 
   return <ProjectAccessScope projectId={projectId ?? ''}>
     {suiteQuery.isError ? <Alert showIcon type="error" title={getErrorMessage(suiteQuery.error)} /> : null}

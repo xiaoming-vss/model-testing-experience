@@ -290,7 +290,7 @@ function extractToYaml(row: PerfExtractRow): Record<string, unknown> {
   return extract
 }
 
-function stepToYaml(step: PerfStepFormValues): Record<string, unknown> {
+export function stepToYaml(step: PerfStepFormValues): Record<string, unknown> {
   const output: Record<string, unknown> = {
     name: step.name,
     method: step.method,
@@ -320,7 +320,7 @@ function stepToYaml(step: PerfStepFormValues): Record<string, unknown> {
   return output
 }
 
-function dataToYaml(entry: PerfDataEntryFormValues): Record<string, unknown> {
+export function dataToYaml(entry: PerfDataEntryFormValues): Record<string, unknown> {
   const output: Record<string, unknown> = { name: entry.name }
   if (entry.rows && entry.rows.length > 0) {
     output.rows = entry.rows
