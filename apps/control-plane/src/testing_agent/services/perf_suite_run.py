@@ -437,12 +437,8 @@ class PerfSuiteRunService:
         for item in items:
             if item.status not in ACTIVE_ITEM_STATUSES:
                 continue
-            child = await self.runs.get_run(item.child_run_id, for_update=True)
-            if (
-                child is None
-                or child.status in PERF_RUN_TERMINAL_STATUSES
-                or await halt_perf_run(self.repository.session, child)
-            ):
+            child = await halt_perf_run(self.repository.session, item.child_run_id)
+            if child is None or child.status in PERF_RUN_TERMINAL_STATUSES:
                 self._finish_item(item, child)
         await self._skip_unstarted(items)
         if not any(item.status in ACTIVE_ITEM_STATUSES for item in items):

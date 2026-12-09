@@ -150,23 +150,18 @@ async def test_expired_upload_and_type_mismatch(files):
 
 @pytest.mark.asyncio
 async def test_requirement_api_binds_verified_file_and_negotiates_download(files):
-    from types import SimpleNamespace
-
     import httpx
 
     from testing_agent.api.deps import get_current_user_id, get_requirement_service
+    from testing_agent.api.deps_projects import build_sprint_service
     from testing_agent.app import create_app
     from testing_agent.repositories.requirement import RequirementRepository
     from testing_agent.services.requirement import RequirementService
 
-    class Sprints:
-        async def get_accessible_entity(self, *args, **kwargs):
-            return SimpleNamespace(project_id="p")
-
     app = create_app()
     app.dependency_overrides[get_current_user_id] = lambda: "owner"
     app.dependency_overrides[get_requirement_service] = lambda: RequirementService(
-        RequirementRepository(files.session), Sprints(), files=files
+        RequirementRepository(files.session), build_sprint_service(files.session), files=files
     )
     row, _ = await upload(files, b"<p>source</p>", "requirement.html")
     await files.complete("owner", row.file_id)

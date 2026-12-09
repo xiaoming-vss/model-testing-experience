@@ -19,11 +19,8 @@ class TestOrderRepository(ResourceRepository):
     async def get_sprint(self, sprint_id: str) -> Sprint | None:
         return await self.session.scalar(select(Sprint).where(Sprint.sprint_id == sprint_id))
 
-    async def get_project(self, project_id: str, *, for_share: bool = False) -> Project | None:
-        query = select(Project).where(Project.project_id == project_id)
-        if for_share:
-            query = query.with_for_update(read=True).execution_options(populate_existing=True)
-        return await self.session.scalar(query)
+    async def get_project(self, project_id: str) -> Project | None:
+        return await self.session.scalar(select(Project).where(Project.project_id == project_id))
 
     async def lock_project_member(self, project_id: str, user_id: str) -> ProjectMember | None:
         return await self.session.scalar(

@@ -20,7 +20,11 @@ from testing_agent.repositories.test_order import TestOrderRepository
 from testing_agent.repositories.test_order_entry import TestOrderEntryRepository
 from testing_agent.schemas.test_order import TestOrderRequest, TestOrderResponse
 from testing_agent.services.common import apply_patch, dump
-from testing_agent.services.project_access import ProjectAction, require_project_access
+from testing_agent.services.project_access import (
+    ProjectAction,
+    lock_project_access,
+    require_project_access,
+)
 from testing_agent.services.resource_deletion import ResourceDeletion, SqlResourceDeletion
 
 
@@ -74,13 +78,7 @@ class TestOrderService:
         order = await self.repository.get_active_by_id(order_id)
         if order is None:
             raise ErrNotFound()
-        project = await self.repository.get_project(order.project_id, for_share=True)
-        if project is None:
-            raise ErrNotFound()
-        role = await require_project_access(
-            self.repository.session, user_id, project, action, for_share=True
-        )
-        return project, role
+        return await lock_project_access(self.repository.session, user_id, order.project_id, action)
 
     async def is_assignable_member(self, project: Project, user_id: str) -> bool:
         """项目所有者不是 project_members 行，因此单独判断。"""

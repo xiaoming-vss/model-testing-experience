@@ -78,12 +78,12 @@ def test_document_update_rotates_mysql_current_token(mysql):  # noqa: F811
         )
 
     class SprintAccess:
-        async def get_accessible_entity(self, user_id, sprint_id, *, action="read"):
+        async def lock_write_access(self, user_id, sprint_id):
             return SimpleNamespace(sprint_id=sprint_id, project_id=project["project_id"])
 
     class Files:
         async def attach(
-            self, user_id, file_id, project_id, resource_type, resource_id, *, purpose
+            self, user_id, file_id, project_id, resource_type, resource_id, *, purpose, lock_access
         ):
             return SimpleNamespace(file_id=file_id, filename="new.docx", sha256="new-hash")
 

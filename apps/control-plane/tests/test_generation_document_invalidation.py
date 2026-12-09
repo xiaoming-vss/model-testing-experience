@@ -21,12 +21,14 @@ from testing_agent.services.requirement import RequirementService
 
 
 class SprintAccess:
-    async def get_accessible_entity(self, user_id, sprint_id, *, action="read"):
+    async def lock_write_access(self, user_id, sprint_id):
         return SimpleNamespace(sprint_id=sprint_id, project_id="p")
 
 
 class Files:
-    async def attach(self, user_id, file_id, project_id, resource_type, resource_id, *, purpose):
+    async def attach(
+        self, user_id, file_id, project_id, resource_type, resource_id, *, purpose, lock_access
+    ):
         return SimpleNamespace(file_id=file_id, filename="new.docx", sha256="new-hash")
 
 

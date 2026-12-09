@@ -97,7 +97,7 @@ class RequirementService:
             document_content="",
         )
         if body.document_file_id:
-            await self._attach_file(user_id, requirement, body.document_file_id)
+            await self._attach_file(user_id, requirement, body.document_file_id, sprint.project_id)
         elif body.document_content:
             raise AppError(400, "请先上传需求原文件到 S3，再提交 documentFileId", 400)
         self.requirements.add(requirement)
@@ -168,10 +168,13 @@ class RequirementService:
         requirement_id: str,
         body: UpdateRequirementRequest,
     ) -> dict:
-        requirement = await self.requirements.get_for_update(requirement_id)
-        if requirement is None:
+        probe = await self.requirements.get_active_by_id(requirement_id)
+        if probe is None:
             raise ErrNotFound()
-        await self.sprints.get_accessible_entity(user_id, requirement.sprint_id, action="write")
+        sprint = await self.sprints.lock_write_access(user_id, probe.sprint_id)
+        requirement = await self.requirements.get_for_update(requirement_id)
+        if requirement is None or requirement.sprint_id != sprint.sprint_id:
+            raise ErrNotFound()
         before_document = tuple(
             getattr(requirement, field, "")
             for field in ("document_type", "document_file_id", "document_filename", "document_hash")
@@ -192,7 +195,9 @@ class RequirementService:
                 raise ErrBadRequest()
             requirement.name = body.name
         if file_id:
-            await self._attach_file(user_id, requirement, file_id)
+            await self._attach_file(
+                user_id, requirement, file_id, sprint.project_id, lock_access=True
+            )
         elif "document_content" in fields and body.document_content is not None:
             from testing_agent.domain.requirement_artifacts import requirement_content
 
@@ -228,19 +233,25 @@ class RequirementService:
             raise ErrBadRequest()
         return await self.files.download(user_id, requirement.document_file_id)
 
-    async def _attach_file(self, user_id: str, requirement: Requirement, file_id: str) -> None:
+    async def _attach_file(
+        self,
+        user_id: str,
+        requirement: Requirement,
+        file_id: str,
+        project_id: str,
+        *,
+        lock_access: bool = False,
+    ) -> None:
         if self.files is None:
             raise ErrBadRequest()
-        sprint = await self.sprints.get_accessible_entity(
-            user_id, requirement.sprint_id, action="write"
-        )
         row = await self.files.attach(
             user_id,
             file_id,
-            sprint.project_id,
+            project_id,
             "requirement",
             requirement.requirement_id,
             purpose="requirement",
+            lock_access=lock_access,
         )
         _validate_document_type(requirement.document_type, row.filename)
         if requirement.document_type == "richtext":
@@ -251,10 +262,11 @@ class RequirementService:
                 image = await self.files.attach(
                     user_id,
                     image_id,
-                    sprint.project_id,
+                    project_id,
                     "requirement",
                     requirement.requirement_id,
                     purpose="attachment",
+                    lock_access=lock_access,
                 )
                 if image.content_type not in {"image/png", "image/jpeg"}:
                     raise AppError(400, "需求图片仅支持 PNG 或 JPEG", 400)

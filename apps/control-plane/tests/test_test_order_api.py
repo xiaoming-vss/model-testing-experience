@@ -4,10 +4,12 @@ import asyncio
 from datetime import UTC, datetime
 
 import pytest
+from sqlalchemy import text
 from support.ai_execution import AsyncSessionAdapter  # noqa: F401
 from support.ai_execution import db as db
 from support.function_case_library import make_requirement, make_sprint
 from support.mysql_initialization import mysql as mysql
+from support.mysql_initialization import wait_for_lock_wait
 from support.order_api import (
     entries_of as entries_of,
 )
@@ -27,6 +29,7 @@ from support.project_api import account, project
 from support.project_api import api as api
 from support.project_api import concurrency_api as concurrency_api
 
+from testing_agent.api.deps_projects import build_project_service
 from testing_agent.api.deps_testing import get_test_order_entry_service
 from testing_agent.core.errors import AppError
 from testing_agent.domain.test_order_status import derive_test_order_status
@@ -661,6 +664,69 @@ def test_execution_updates_recheck_cached_entry_after_concurrent_write(concurren
         assert after["failureReason"] == "并发保存的失败结果"
     else:
         assert after["status"] == "pending"
+
+
+@pytest.mark.parametrize("concurrency_api", ["mysql"], indirect=True)
+@pytest.mark.parametrize("bulk", [False, True])
+def test_mysql_save_competing_with_ownership_transfer(concurrency_api, monkeypatch, bulk):
+    api = concurrency_api
+    owner_user, owner = account(api, "transfer-owner")
+    member_user, _ = account(api, "transfer-member")
+    member_id = member_user["userId"]
+    project_id = project(api, owner)
+    assert (
+        api.post(
+            f"/v1/projects/{project_id}/members",
+            headers=owner,
+            json={"name": "transfer-member", "role": "member"},
+        ).status_code
+        == 200
+    )
+    sprint_id = make_sprint(api, owner, project_id)
+    case_id = seed_case(api, owner, make_requirement(api, owner, sprint_id))
+    order_id = make_order(api, owner, sprint_id)["orderId"]
+    assert (
+        api.post(
+            f"/v1/test-orders/{order_id}/cases", headers=owner, json={"caseIds": [case_id]}
+        ).status_code
+        == 200
+    )
+    entry_id = entries_of(api, owner, order_id)["items"][0]["entryId"]
+
+    async def race():
+        sessions = api.app.state.test_sessions
+        async with sessions() as transfer, sessions() as writer, sessions() as observer:
+            blocker_id = await transfer.scalar(text("SELECT CONNECTION_ID()"))
+            owns_users, proceed = asyncio.Event(), asyncio.Event()
+            scalars = transfer.scalars
+
+            async def pause_after_lock(*args, **kwargs):
+                rows = await scalars(*args, **kwargs)
+                owns_users.set()
+                await proceed.wait()
+                return rows
+
+            monkeypatch.setattr(transfer, "scalars", pause_after_lock)
+            orders = get_test_order_entry_service(writer)
+            async with asyncio.timeout(10), asyncio.TaskGroup() as group:
+                group.create_task(
+                    build_project_service(transfer).transfer(
+                        owner_user["userId"], project_id, member_id
+                    )
+                )
+                await owns_users.wait()
+                if bulk:
+                    group.create_task(orders.batch_mark_passed(member_id, order_id, [entry_id]))
+                else:
+                    group.create_task(
+                        orders.update(member_id, order_id, entry_id, {"status": "passed"})
+                    )
+                await wait_for_lock_wait(observer, blocked_by=blocker_id)
+                proceed.set()
+
+    asyncio.run(race())
+    assert api.get(f"/v1/projects/{project_id}", headers=owner).json()["data"]["role"] == "member"
+    assert entry_detail(api, owner, order_id, entry_id)["status"] == "passed"
 
 
 @pytest.mark.asyncio

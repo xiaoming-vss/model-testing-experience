@@ -2,8 +2,9 @@ import asyncio
 from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from support.mysql_initialization import mysql as mysql
+from support.mysql_initialization import wait_for_lock_wait
 from support.perf_api import (
     PERF_YAML,
     environment,
@@ -15,8 +16,12 @@ from support.project_api import account, project
 from support.project_api import api as api  # noqa: F401
 from support.project_api import concurrency_api as concurrency_api
 
+from testing_agent.api.deps_perf import get_perf_worker_service
+from testing_agent.core.config import get_settings
 from testing_agent.models.worker_task import WorkerTask
+from testing_agent.schemas.perf_worker import PerfResultEvent
 from testing_agent.services.perf_suite_run import PerfSuiteRunService, suite_run_service
+from testing_agent.services.worker import find_task
 
 
 def _suite(api, headers, project_id, name="suite"):
@@ -347,6 +352,46 @@ def test_mysql_worker_replay_and_recovery_dispatch_at_most_one_child(concurrency
     assert [item["status"] for item in detail["items"]] == ["completed", "queued", "pending"]
     assert detail["completedCount"] == 1
     assert _pending_tasks(api, child_ids) == 1
+
+
+@pytest.mark.parametrize("concurrency_api", ["mysql"], indirect=True)
+def test_mysql_suite_stop_preserves_completion_holding_task_lock(concurrency_api):
+    api = concurrency_api
+    headers, suite, _, _, environment_id, connection_id = _setup(api, "suite-stop-race")
+    settings = api.app.dependency_overrides[get_settings]()
+    run = _run_suite(api, headers, suite["suiteId"], environment_id, connection_id)
+    suite_run_id = run["suiteRunId"]
+    child_ids = [item["childRunId"] for item in run["items"]]
+    first = _claim(api)
+    _start(api, first["taskId"])
+
+    async def race():
+        sessions = api.app.state.test_sessions
+        async with sessions() as worker, sessions() as stopper, sessions() as observer:
+            blocker_id = await worker.scalar(text("SELECT CONNECTION_ID()"))
+            await find_task(worker, "perf", first["taskId"])
+            async with asyncio.timeout(10), asyncio.TaskGroup() as group:
+                stop = group.create_task(
+                    suite_run_service(stopper).stop(run["triggerUserId"], suite_run_id)
+                )
+                await wait_for_lock_wait(observer, blocked_by=blocker_id)
+                result = await get_perf_worker_service(worker, settings).complete(
+                    first["taskId"],
+                    PerfResultEvent(
+                        worker_id="worker-suite",
+                        run_id=child_ids[0],
+                        status="completed",
+                        outcome="inconclusive",
+                    ),
+                )
+                assert result["status"] == "success"
+            assert stop.result()["status"] == "canceled"
+
+    asyncio.run(race())
+    detail = _suite_detail(api, headers, suite_run_id)
+    assert [item["status"] for item in detail["items"]] == ["completed", "skipped"]
+    assert [_run_status(api, headers, child) for child in child_ids] == ["completed", "canceled"]
+    assert _pending_tasks(api, child_ids) == 0
 
 
 def test_perf_suite_continues_after_case_failure(api):

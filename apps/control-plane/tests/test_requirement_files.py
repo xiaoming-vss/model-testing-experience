@@ -1,10 +1,22 @@
+import asyncio
 from types import SimpleNamespace
 
 import pytest
 from pydantic import ValidationError
+from sqlalchemy import text
 from support.deletion import MemoryResourceDeletion
+from support.function_case_library import make_requirement, make_sprint
+from support.mysql_initialization import mysql as mysql
+from support.mysql_initialization import wait_for_lock_wait
+from support.project_api import account, project
+from support.project_api import concurrency_api as concurrency_api
 
+from testing_agent.api.deps_projects import build_project_service, get_requirement_service
 from testing_agent.app import create_app
+from testing_agent.core.config import get_settings
+from testing_agent.core.errors import AppError
+from testing_agent.repositories.project_access import ProjectAccessRepository
+from testing_agent.repositories.requirement import RequirementRepository
 from testing_agent.schemas.requirement import CreateRequirementRequest, UpdateRequirementRequest
 from testing_agent.services.requirement import RequirementService
 
@@ -48,13 +60,69 @@ class FakeRequirementRepository:
         self.existing = None
 
 
+@pytest.mark.parametrize("concurrency_api", ["mysql"], indirect=True)
+@pytest.mark.parametrize("permission_change", ["remove", "demote"])
+def test_mysql_requirement_patch_rechecks_access_after_waiting(concurrency_api, permission_change):
+    api = concurrency_api
+    owner_user, owner = account(api, "requirement-owner")
+    member_user, _ = account(api, "requirement-member")
+    owner_id, member_id = owner_user["userId"], member_user["userId"]
+    project_id = project(api, owner)
+    assert (
+        api.post(
+            f"/v1/projects/{project_id}/members",
+            headers=owner,
+            json={"name": "requirement-member", "role": "member"},
+        ).status_code
+        == 200
+    )
+    sprint_id = make_sprint(api, owner, project_id)
+    requirement_id = make_requirement(api, owner, sprint_id)
+    url = f"/v1/requirements/{requirement_id}"
+    before = api.get(url, headers=owner).json()["data"]
+
+    async def race():
+        sessions = api.app.state.test_sessions
+        async with sessions() as change, sessions() as writer, sessions() as observer:
+            service = get_requirement_service(writer, get_settings())
+            # Anchor the request's REPEATABLE READ view while the member can still write.
+            await service.get_accessible_entity(member_id, requirement_id, action="write")
+            blocker_id = await change.scalar(text("SELECT CONNECTION_ID()"))
+            await ProjectAccessRepository(change).project(project_id, lock=True)
+            await RequirementRepository(change).get_for_update(requirement_id)
+
+            async def patch():
+                with pytest.raises(AppError) as exc:
+                    await service.update(
+                        member_id,
+                        requirement_id,
+                        UpdateRequirementRequest(name="stale edit", documentType="word"),
+                    )
+                assert exc.value.http_code == 403
+
+            async with asyncio.timeout(10), asyncio.TaskGroup() as group:
+                group.create_task(patch())
+                await wait_for_lock_wait(observer, blocked_by=blocker_id)
+                projects = build_project_service(change)
+                if permission_change == "remove":
+                    await projects.remove_member(owner_id, project_id, member_id)
+                else:
+                    await projects.change_member(owner_id, project_id, member_id, "viewer")
+
+    asyncio.run(race())
+    after = api.get(url, headers=owner).json()["data"]
+    assert (after["name"], after["documentType"]) == (before["name"], before["documentType"])
+
+
 class FakeSprintService:
     async def get_accessible_entity(self, user_id, sprint_id, *, action="read"):
         return SimpleNamespace(sprint_id=sprint_id, project_id="project-1")
 
+    lock_write_access = get_accessible_entity
+
 
 class FakeFiles:
-    async def attach(self, user, file_id, project, resource, resource_id, *, purpose):
+    async def attach(self, user, file_id, project, resource, resource_id, *, purpose, lock_access):
         assert project == "project-1"
         return SimpleNamespace(file_id=file_id, filename="requirement.docx", sha256="hash")
 
