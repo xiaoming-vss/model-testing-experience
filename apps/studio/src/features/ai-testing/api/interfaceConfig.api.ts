@@ -24,12 +24,49 @@ export type InterfaceConfigItem = {
   availability: 'available' | 'unavailable'
 }
 
+export type MatchReportMaterial = { sourceBlockId: string; locator: string; quote?: string }
+export type MatchReportField = { dimension: string; fieldPath?: string | null; note: string }
+export type MatchReportQuote = { locator: string; quote: string }
+export type MatchReportFit = 'direct' | 'semantic' | 'possible'
+export type MatchReportCoverage = {
+  interfaceId: string
+  fit: MatchReportFit
+  versionChanged: boolean
+  fields: MatchReportField[]
+  quotes: MatchReportQuote[]
+}
+export type MatchReportCandidate = {
+  interfaceId: string
+  name: string
+  method: string
+  path: string
+  softwareRepositoryName: string
+  fit: MatchReportFit
+}
+export type MatchReportAction = {
+  actionId: string
+  order: number
+  scenarioId: string
+  scenarioTitle: string
+  verb: string
+  object: string
+  required: boolean
+  material: MatchReportMaterial[]
+  coverage: MatchReportCoverage[]
+  candidates: MatchReportCandidate[]
+  reasonCode?: string | null
+  reasonDetail?: string | null
+}
+export type InterfaceConfigMatchReport = { actions: MatchReportAction[] }
+
 export type InterfaceConfig = {
   schemaVersion: 'api_interface_config/1.0'
   interfaceIds: string[]
   items: InterfaceConfigItem[]
   graph?: DependencyGraph | null
   validation?: DependencyValidation | null
+  /** Frozen match projection; absent for manual or legacy configurations. */
+  matchReport?: InterfaceConfigMatchReport | null
 }
 
 export type LegacySeed = {

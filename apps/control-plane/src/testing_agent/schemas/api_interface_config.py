@@ -29,12 +29,75 @@ class InterfaceConfigItem(CandidateContract):
     definition_digest: str | None = None
 
 
+class MatchReportMaterial(CandidateContract):
+    source_block_id: Identifier
+    locator: str
+    quote: str = ""
+
+
+class MatchReportField(CandidateContract):
+    dimension: str
+    field_path: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    note: str
+
+
+class MatchReportQuote(CandidateContract):
+    locator: str
+    quote: str
+
+
+class MatchReportCoverage(CandidateContract):
+    interface_id: Identifier
+    fit: Literal["direct", "semantic", "possible"]
+    version_changed: bool = False
+    fields: list[MatchReportField] = Field(default_factory=list)
+    quotes: list[MatchReportQuote] = Field(default_factory=list)
+
+
+class MatchReportCandidate(CandidateContract):
+    interface_id: Identifier
+    name: str = ""
+    method: str = ""
+    path: str = ""
+    software_repository_name: str = ""
+    fit: Literal["direct", "semantic", "possible"]
+
+
+class MatchReportAction(CandidateContract):
+    action_id: Identifier
+    order: int
+    scenario_id: Identifier
+    scenario_title: str
+    verb: str
+    object: str
+    required: bool
+    material: list[MatchReportMaterial] = Field(default_factory=list)
+    coverage: list[MatchReportCoverage] = Field(default_factory=list)
+    candidates: list[MatchReportCandidate] = Field(default_factory=list)
+    reason_code: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    reason_detail: str | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+class InterfaceConfigMatchReport(CandidateContract):
+    """Read-only projection of the frozen match that produced this selection.
+
+    Coverage is recomputed from the frozen match evidence against the current
+    interface selection, so edits and removals change the report without
+    rewriting the stored match result.
+    """
+
+    actions: list[MatchReportAction]
+
+
 class InterfaceConfigView(CandidateContract):
     schema_version: Literal["api_interface_config/1.0"] = "api_interface_config/1.0"
     interface_ids: list[Identifier]
     items: list[InterfaceConfigItem]
     graph: DependencyGraph | None = None
     validation: GraphValidation | None = None
+    match_report: InterfaceConfigMatchReport | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class LegacySource(CandidateContract):

@@ -5,21 +5,28 @@ import { MemoryRouter } from 'react-router-dom'
 import { canNavigateAway } from '@/shared/utils/unsavedChanges'
 import { TestThemeProvider } from '@/test/TestThemeProvider'
 import type { DependencyGraph } from '../api/apiDependency.contract'
-import type { ConfigContinuation, InterfaceConfig, InterfaceConfigCandidate, InterfaceConfigCurrent, InterfaceConfigItem } from '../api/interfaceConfig.api'
+import type { ConfigContinuation, InterfaceConfig, InterfaceConfigCandidate, InterfaceConfigCurrent, InterfaceConfigItem, InterfaceConfigMatchReport } from '../api/interfaceConfig.api'
 import noGraphSnapshot from './__fixtures__/interface-config-no-graph.json'
 import { InterfaceConfigWorkspace } from './InterfaceConfigWorkspace'
 
 vi.mock('@/domain/projects/hooks/useProjectAccess', () => ({ useProjectAccess: () => ({ can: (action: string) => action === 'write' ? allowWrite : action === 'execute' ? allowExecute : true }) }))
 vi.mock('./ApiDependencyCanvas', () => ({
   ApiDependencyCanvas: ({ scenario, editable, label, onAdd, onSelect }: {
-    scenario: { steps: { stepId: string; interfaceId: string }[] }
+    scenario: {
+      steps: { stepId: string; interfaceId: string }[]
+      dependencies: { dependencyId: string; fromStepId: string; toStepId: string; kind: string }[]
+    }
     editable: boolean
     label: (id: string) => { title: string }
     onAdd: () => void
-    onSelect: (selection: { type: 'step'; id: string }) => void
+    onSelect: (selection: { type: 'step' | 'edge'; id: string }) => void
   }) => <div>
     {scenario.steps.map(step => <button type="button" key={step.stepId}
       onClick={() => onSelect({ type: 'step', id: step.stepId })}>{label(step.interfaceId).title}</button>)}
+    {scenario.dependencies.map(edge => <button type="button" key={edge.dependencyId}
+      onClick={() => onSelect({ type: 'edge', id: JSON.stringify([edge.fromStepId, edge.toStepId]) })}>
+      连线 {edge.kind}
+    </button>)}
     {editable && <button type="button" onClick={onAdd}>添加接口</button>}
   </div>,
 }))
@@ -233,7 +240,7 @@ it('locates incomplete data and state edges, guards unapplied fields, and saves 
     gaps: [{ code: 'missing_binding', detail: '缺少绑定', dependencyId: 'data' }, { code: 'missing_input', detail: '缺少输入', stepId: 'detail' }] }] }
   const { close } = mount()
   fireEvent.click(await screen.findByRole('button', { name: /候选 version-/ }))
-  fireEvent.click(await screen.findByRole('button', { name: '定位连线' }))
+  fireEvent.click(await screen.findByRole('button', { name: '连线 data' }))
   expect(screen.getByText('尚无字段绑定')).toBeVisible()
   expect(screen.getByText('尚无状态条件')).toBeVisible()
   click('编辑字段绑定')
@@ -242,7 +249,7 @@ it('locates incomplete data and state edges, guards unapplied fields, and saves 
   try {
     click('查看当前内容')
     expect(confirm).toHaveBeenCalledTimes(1)
-    click('定位退货申请')
+    fireEvent.click(screen.getAllByRole('button', { name: '退货申请' })[0])
     expect(confirm).toHaveBeenCalledTimes(2)
     expect(canNavigateAway()).toBe(false)
     expect(screen.getByLabelText('响应字段指针')).toHaveValue('/data/id')
@@ -307,32 +314,36 @@ it.each(['editable', 'read-only', 'stale'])('limits revoking stale business evid
   ] }] }
   const { client, close } = mount()
   fireEvent.click(await screen.findByRole('button', { name: /候选 version-/ }))
-  await screen.findByText(/原人工说明 · 旧就绪说明/)
+  fireEvent.click((await screen.findAllByRole('button', { name: '退货申请' }))[1])
+  expect(await screen.findByText('旧就绪说明')).toBeVisible()
+  expect(screen.getByText('requires-ready')).toBeVisible()
   expect(screen.queryByRole('button', { name: '生成场景预览' })).not.toBeInTheDocument()
   if (!allowWrite) {
-    expect(screen.queryByRole('button', { name: '撤销失效说明' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '撤销人工说明 requires-ready' })).not.toBeInTheDocument()
     close()
     return
   }
-  click('撤销失效说明')
-  expect(screen.queryByText(/原人工说明 · 旧就绪说明/)).not.toBeInTheDocument()
-  expect(writes('/candidates/version-2')).toHaveLength(0)
   if (mode === 'stale') {
+    fireEvent.click(screen.getAllByRole('button', { name: '退货申请' })[0])
+    click('设为场景目标')
+    fireEvent.click(screen.getAllByRole('button', { name: '退货申请' })[1])
     candidate = { ...candidate, candidateToken: 'newer-token' }
     await act(() => client.invalidateQueries({ queryKey: ['interfaceConfig', 'req'] }))
     await screen.findByText('候选版本已更新，请放弃旧草稿并在最新版本复核。')
     expect(screen.getByRole('button', { name: '保存草稿' })).toBeDisabled()
     click('放弃草稿')
-    expect(screen.getByRole('button', { name: '撤销失效说明' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: '撤销人工说明 requires-ready' })).toBeEnabled()
   } else {
-    click('定位连线')
+    click('撤销人工说明 requires-ready')
+    expect(screen.queryByText('旧就绪说明')).not.toBeInTheDocument()
+    expect(screen.getByText('同接口的审批说明')).toBeVisible()
+    expect(writes('/candidates/version-2')).toHaveLength(0)
+    click('连线 state')
     click('编辑状态前置')
     fireEvent.change(screen.getByLabelText('响应状态指针'), { target: { value: '/metadata/status' } })
     fireEvent.change(screen.getByLabelText('期望值（JSON）'), { target: { value: '"READY"' } })
     fireEvent.mouseDown(screen.getByRole('combobox', { name: '关联前置缺口' }))
     const condition = await screen.findByText('任务须达到 READY · requires-ready')
-    expect(screen.queryByText('请填写状态条件 · requires-ready')).not.toBeInTheDocument()
-    expect(screen.queryByText('人工说明已失效 · requires-ready')).not.toBeInTheDocument()
     fireEvent.click(condition)
     click('应用关系')
     await screen.findByText('/metadata/status = "READY"')
@@ -504,7 +515,7 @@ it.each(['same-edge', 'missing-edge', 'same-id-new-token', 'same-id-missing-edge
   slot.capabilities!.dependencyGraphEnabled = true
   fixtureAdoption('first', '/metadata/id')
   const { client, close } = mount()
-  fireEvent.click(await screen.findByRole('button', { name: '定位连线' }))
+  fireEvent.click(await screen.findByRole('button', { name: '连线 data' }))
   fireEvent.click(await screen.findByRole('button', { name: '编辑字段绑定' }))
   const field = screen.getByLabelText('响应字段指针')
   const id = mode.startsWith('same-id-') ? 'first' : 'second'
@@ -531,7 +542,7 @@ it.each(['same-edge', 'missing-edge', 'same-id-new-token', 'same-id-missing-edge
     fireEvent.change(screen.getByLabelText('响应字段指针'), { target: { value: '/metadata/reviewed' } })
     click('应用关系')
   } else {
-    click('定位退货申请')
+    fireEvent.click(screen.getAllByRole('button', { name: '退货申请' })[1])
     fireEvent.click(await screen.findByRole('button', { name: '添加场景输入' }))
     fireEvent.change(screen.getByLabelText('输入变量名'), { target: { value: 'existing_id' } })
     fireEvent.change(screen.getByLabelText('目标请求字段'), { target: { value: '/path/id' } })
@@ -941,5 +952,179 @@ it('shows the empty state without mutation entries when matching is unavailable 
   }
   expect(screen.queryByRole('button', { name: /从配置移除接口/ })).not.toBeInTheDocument()
   expect(writes('/candidates')).toHaveLength(0)
+  close()
+})
+
+
+function matchReport(): InterfaceConfigMatchReport {
+  return { actions: [
+    { actionId: 'create', order: 1, scenarioId: 'order', scenarioTitle: '订单', verb: '创建', object: '订单', required: true,
+      material: [{ sourceBlockId: 'B1', locator: '第1段', quote: '通过 POST /orders 创建订单' }],
+      coverage: [{ interfaceId: 'a', fit: 'direct', versionChanged: false,
+        fields: [{ dimension: 'business_identity', fieldPath: '/path', note: '业务一致' }],
+        quotes: [{ locator: '第1段', quote: 'POST /orders' }] }],
+      candidates: [] },
+    { actionId: 'export', order: 2, scenarioId: 'order', scenarioTitle: '订单', verb: '导出', object: '订单', required: false,
+      material: [{ sourceBlockId: 'B2', locator: '第3段', quote: '把任务导出为 CSV' }], coverage: [],
+      candidates: [{ interfaceId: 'b', name: '订单明细', method: 'GET', path: '/orders/export', softwareRepositoryName: '订单服务', fit: 'semantic' }],
+      reasonCode: 'not_selected', reasonDetail: '检索到可用接口，但都不在当前配置选集里。' },
+  ] }
+}
+
+it('leads with the match conclusion and adds an uncovered interface without adding a step', async () => {
+  slot.capabilities!.dependencyGraphEnabled = true
+  candidate = makeCandidate()
+  candidate.interfaceConfig.matchReport = matchReport()
+  candidate.interfaceConfig.graph = { schemaVersion: 'api_dependency_graph/1.0', scenarios: [{
+    scenarioId: 'order', title: '订单', targetStepId: 'detail', inputs: [], dependencies: [],
+    steps: [{ stepId: 'detail', interfaceId: 'a', source: 'manual', evidenceRefs: [] }],
+  }] }
+  const { close } = mount()
+  fireEvent.click(await screen.findByRole('button', { name: /候选 version-/ }))
+  expect(await screen.findByLabelText('匹配结论')).toHaveTextContent(/匹配到 1 个接口，覆盖 1 \/ 2 个需求动作/)
+  fireEvent.click(screen.getByRole('button', { name: /查看匹配明细/ }))
+  expect(screen.getByRole('button', { name: /已覆盖动作/ })).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByText('第1段')).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: '定位创建订单' }))
+  expect(await screen.findByRole('button', { name: '移除步骤' })).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: /未覆盖动作/ }))
+  expect(screen.getByText('接口未入选集')).toBeVisible()
+  expect(screen.getByText('检索到可用接口，但都不在当前配置选集里。')).toBeVisible()
+  expect(screen.getByText('把任务导出为 CSV')).toBeVisible()
+  expect(screen.getByRole('button', { name: '复制位置' })).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: /接口依据/ }))
+  expect(screen.getByText('业务一致')).toBeInTheDocument()
+  expect(screen.getByText('POST /orders')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: /未覆盖动作/ }))
+  fireEvent.click(screen.getByRole('button', { name: '补选接口 订单明细' }))
+  expect(await screen.findByText(/已把「订单明细」补入配置选集，覆盖动作「导出订单」/)).toBeVisible()
+  expect(await screen.findByText(/已补入正在查看的候选 version-/)).toBeVisible()
+  expect(screen.queryByText(/已更新当前候选/)).not.toBeInTheDocument()
+  await waitFor(() => expect(writes('/candidates/version-2')).toHaveLength(1))
+  expect(writes('/candidates/version-2')[0].body).toMatchObject({ addInterfaceIds: ['b'] })
+  expect(screen.queryByRole('button', { name: '订单明细' })).not.toBeInTheDocument()
+  close()
+})
+
+it('reports matched interfaces instead of the selected interface count', async () => {
+  slot.capabilities!.dependencyGraphEnabled = true
+  // Two selected interfaces, but only one of them carries match evidence.
+  candidate = makeCandidate([row, manual])
+  candidate.interfaceConfig.matchReport = { actions: [
+    { actionId: 'create', order: 1, scenarioId: 'order', scenarioTitle: '订单', verb: '创建', object: '订单', required: true,
+      material: [], candidates: [], coverage: [{ interfaceId: 'a', fit: 'direct', versionChanged: false, fields: [], quotes: [] }] },
+    { actionId: 'export', order: 2, scenarioId: 'order', scenarioTitle: '订单', verb: '导出', object: '订单', required: false,
+      material: [], candidates: [], coverage: [], reasonCode: 'not_selected',
+      reasonDetail: '检索到可用接口，但都不在当前配置选集里。' },
+  ] }
+  const { close } = mount()
+  fireEvent.click(await screen.findByRole('button', { name: /候选 version-/ }))
+  const summary = await screen.findByLabelText('匹配结论')
+  expect(summary).toHaveTextContent('匹配到 1 个接口')
+  expect(summary).not.toHaveTextContent('匹配到 2 个接口')
+  fireEvent.click(within(summary).getByRole('button', { name: /查看匹配明细/ }))
+  expect(within(summary).getByRole('button', { name: /^已覆盖动作/ })).toHaveTextContent(/1\s*个动作/)
+  expect(within(summary).getByRole('button', { name: /^未覆盖动作/ })).toHaveTextContent(/1\s*个动作/)
+  expect(within(summary).getByRole('button', { name: /^接口依据/ })).toHaveTextContent(/1\s*个接口/)
+  close()
+})
+
+it('explains an uncovered action with the backend reason and points at the read-only evidence', async () => {
+  slot.capabilities!.dependencyGraphEnabled = true
+  candidate = makeCandidate([row])
+  candidate.interfaceConfig.matchReport = { actions: [
+    { actionId: 'create', order: 1, scenarioId: 'order', scenarioTitle: '订单', verb: '创建', object: '订单', required: true,
+      material: [], candidates: [], coverage: [{ interfaceId: 'a', fit: 'direct', versionChanged: false, fields: [], quotes: [] }] },
+    { actionId: 'revert', order: 2, scenarioId: 'order', scenarioTitle: '订单', verb: '撤回', object: '订单', required: false,
+      material: [], coverage: [], reasonCode: 'search_incomplete',
+      reasonDetail: '目录中没有撤回订单的接口。另有 1 条候选评估证据不足，可在图上「＋添加接口」人工确认后补选。',
+      candidates: [] },
+  ] }
+  const { close } = mount()
+  fireEvent.click(await screen.findByRole('button', { name: /候选 version-/ }))
+  fireEvent.click(await screen.findByRole('button', { name: /查看匹配明细/ }))
+  fireEvent.click(screen.getByRole('button', { name: /^未覆盖动作/ }))
+  expect(screen.getByText('比较不完整')).toBeVisible()
+  expect(screen.getByText('目录中没有撤回订单的接口。另有 1 条候选评估证据不足，可在图上「＋添加接口」人工确认后补选。')).toBeVisible()
+  expect(screen.getByText('比较范围不完整，没有可直接补选的接口')).toBeVisible()
+  expect(screen.queryByRole('button', { name: /补选接口/ })).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: '查看接口依据' }))
+  expect(screen.getByRole('button', { name: /^接口依据/ })).toHaveAttribute('aria-pressed', 'true')
+  expect(writes('/candidates/version-2')).toHaveLength(0)
+  close()
+})
+
+it('names the derived candidate when adding an interface from the current version', async () => {
+  slot.capabilities!.dependencyGraphEnabled = true
+  const adopted = makeCandidate([row])
+  adopted.interfaceConfig.matchReport = matchReport()
+  slot = { ...slot, candidateId: 'adopted-v1', currentToken: 'adopted-token', interfaceConfig: adopted.interfaceConfig }
+  const { close } = mount()
+  fireEvent.click(await screen.findByRole('button', { name: /查看匹配明细/ }))
+  fireEvent.click(screen.getByRole('button', { name: /^未覆盖动作/ }))
+  fireEvent.click(screen.getByRole('button', { name: '补选接口 订单明细' }))
+  expect(await screen.findByText(/已派生新候选 version-/)).toBeVisible()
+  expect(screen.queryByText(/已更新当前候选/)).not.toBeInTheDocument()
+  expect(writes('/candidates/adopted-v1/derive')[0].body).toMatchObject({ addInterfaceIds: ['b'] })
+  close()
+})
+
+it('keeps execution conditions inside a read-only preflight preview', async () => {
+  slot.capabilities!.dependencyGraphEnabled = true
+  candidate = makeCandidate()
+  candidate.interfaceConfig.matchReport = matchReport()
+  candidate.interfaceConfig.graph = { schemaVersion: 'api_dependency_graph/1.0', scenarios: [{
+    scenarioId: 'order', title: '订单', targetStepId: 'detail',
+    steps: [{ stepId: 'detail', interfaceId: 'a', source: 'manual', evidenceRefs: [] },
+      { stepId: 'submit', interfaceId: 'b', source: 'manual', evidenceRefs: [] }],
+    dependencies: [{ dependencyId: 'state', fromStepId: 'detail', toStepId: 'submit', kind: 'state', source: 'manual',
+      evidenceRefs: [], condition: { pointer: '/status', equals: 'READY' } }],
+    inputs: [{ name: 'orderId', stepId: 'detail', toPointer: '/path/id' }],
+    businessReviews: [{ stepId: 'submit', constraintId: 'approved', definitionDigest: 'digest', note: '已审批' }],
+  }] }
+  candidate.interfaceConfig.validation = { scenarios: [{ scenarioId: 'order', status: 'incomplete', executionOrder: [], gaps: [
+    { code: 'unverified_business_precondition', stepId: 'submit', constraintId: 'ready', detail: '需要人工复核', verificationMode: 'runtime_state' },
+  ] }] }
+  const { close } = mount()
+  fireEvent.click(await screen.findByRole('button', { name: /候选 version-/ }))
+  fireEvent.click(await screen.findByRole('button', { name: /预览生成前检查（4 项）/ }))
+  const drawer = (await screen.findByText('本阶段不处理')).closest('.ant-drawer') as HTMLElement
+  expect(drawer).not.toBeNull()
+  expect(within(drawer).getByText('orderId → /path/id')).toBeVisible()
+  expect(within(drawer).getByText('/status == "READY"')).toBeVisible()
+  expect(within(drawer).getByText('人工说明：已审批')).toBeVisible()
+  expect(within(drawer).getByText('需要人工复核')).toBeVisible()
+  expect(within(drawer).queryByRole('button', { name: '保存草稿' })).not.toBeInTheDocument()
+  expect(within(drawer).queryByText(/缺口/)).not.toBeInTheDocument()
+  fireEvent.click(within(drawer).getAllByRole('button', { name: '在图中定位' })[0])
+  await waitFor(() => expect(document.querySelector('.ant-drawer-open')).toBeNull())
+  expect(await screen.findByRole('button', { name: '移除步骤' })).toBeVisible()
+  close()
+})
+
+it('uses a bottom drawer for the inspector below the narrow breakpoint', async () => {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query.includes('900px'), media: query, onchange: null,
+    addEventListener: () => undefined, removeEventListener: () => undefined,
+    addListener: () => undefined, removeListener: () => undefined, dispatchEvent: () => false,
+  }))
+  slot.capabilities!.dependencyGraphEnabled = true
+  candidate = makeCandidate()
+  candidate.interfaceConfig.graph = { schemaVersion: 'api_dependency_graph/1.0', scenarios: [{
+    scenarioId: 'order', title: '订单', targetStepId: 'detail', inputs: [], dependencies: [],
+    steps: [{ stepId: 'detail', interfaceId: 'a', source: 'manual', evidenceRefs: [] }],
+  }] }
+  const { close } = mount()
+  fireEvent.click(await screen.findByRole('button', { name: /候选 version-/ }))
+  fireEvent.click(await screen.findByRole('button', { name: '退货申请' }))
+  const drawer = (await screen.findByRole('button', { name: '移除步骤' })).closest('.ant-drawer') as HTMLElement
+  expect(drawer).not.toBeNull()
+  expect(within(drawer).getByText('移除步骤')).toBeVisible()
+  expect(document.querySelector('.api-dependency-inspector-drawer')).not.toBeNull()
+  fireEvent.click(drawer.querySelector('.ant-drawer-close') as HTMLElement)
+  await waitFor(() => expect(document.querySelector('.ant-drawer-open')).toBeNull())
+  fireEvent.click(screen.getByRole('button', { name: '退货申请' }))
+  await waitFor(() => expect(document.querySelector('.ant-drawer-open')).not.toBeNull())
+  expect(within(drawer).getByText('移除步骤')).toBeVisible()
   close()
 })

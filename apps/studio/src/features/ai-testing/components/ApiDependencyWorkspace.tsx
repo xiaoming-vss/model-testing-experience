@@ -1,5 +1,5 @@
-import { Alert, Button, Empty, Input, Modal, Popconfirm, Select, Tag } from 'antd'
-import { useEffect, useMemo, useState } from 'react'
+import { Alert, Button, Drawer, Empty, Input, Modal, Popconfirm, Select, Tag } from 'antd'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { randomId } from '@/shared/utils/crypto'
 import type { ApiInterfaceListItem } from '@/features/interface-library/types'
 import type { DependencyGap, DependencyGraph, DependencyRelation, DependencyScenario, DependencyValidation, ScenarioCollectionSource } from '../api/apiDependency.contract'
@@ -38,6 +38,7 @@ type Props = {
   onChange: (graph: DependencyGraph) => void
   onSave: () => void
   onDiscard: () => void
+  focus?: { scenarioId: string; selection?: GraphSelection; nonce: string }
 }
 type Overlay = { kind: 'scenario' } | { kind: 'interface'; scenarioId: string }
 
@@ -70,57 +71,22 @@ function GraphOverlays({ overlay, canEdit, projectId, requirementId, onClose, on
   </>
 }
 
-function ScenarioGaps({ gaps, scene, dirty, label, onLocate, onRevoke }: {
-  gaps: DependencyGap[]
-  scene: DependencyScenario
-  dirty: boolean
-  label: (id: string) => { title: string }
-  onLocate: (item: GraphSelection) => void
-  onRevoke?: (scene: DependencyScenario) => void
-}) {
-  if (!gaps.length) return null
-  return <div className="rounded-lg border border-(--srf-card-border) p-2">
-    <strong className="text-xs">{dirty ? '上次校验缺口' : '场景缺口'}</strong>
-    <ul className="my-1 list-inside list-disc text-xs [overflow-wrap:anywhere]">
-      {gaps.map((gap, index) => {
-        const invalidReview = gap.code === 'invalid_business_review'
-        const review = invalidReview && scene.businessReviews?.find(item => item.stepId === gap.stepId && item.constraintId === gap.constraintId)
-        const edge = !invalidReview && scene.dependencies.find(item => item.dependencyId === gap.dependencyId ||
-          gap.constraintId && item.kind === 'state' && item.toStepId === gap.stepId && item.condition?.constraintId === gap.constraintId)
-        const step = scene.steps.find(item => item.stepId === gap.stepId)
-        const selected = edge ? { type: 'edge' as const, id: relationKey(edge.fromStepId, edge.toStepId) }
-          : step ? { type: 'step' as const, id: step.stepId } : undefined
-        return <li key={index}>{gap.detail}{gap.field && <> · <code>{gap.field}</code></>}
-          {gap.constraintId && !invalidReview && <span className="ms-2 text-(--srf-text-secondary)">
-            {gap.verificationMode === 'external_fact' ? '需核对外部事实' : '需在入线配置可执行的状态检查'}
-          </span>}
-          {selected && <Button type="link" size="small" onClick={() => onLocate(selected)}>
-            定位{edge ? '连线' : label(step!.interfaceId).title}
-          </Button>}
-          {review && <div className="mt-1">
-            <span>原人工说明 · {review.note} · <code>{review.constraintId}</code></span>
-            {onRevoke && <Button size="small" type="link" danger onClick={() =>
-              onRevoke({ ...scene, businessReviews: scene.businessReviews?.filter(item => item !== review) })}>
-              撤销失效说明
-            </Button>}
-          </div>}
-        </li>
-      })}
-    </ul>
-  </div>
-}
+type SelectionRequest = { value?: GraphSelection }
 
+/** One selection request per scenario; every click stores a fresh request object, so
+ *  re-selecting the chosen node reopens the narrow-screen inspector after it was dismissed. */
 function useGraphSelection(scenarioId: string | undefined, leaveFields: () => boolean) {
-  const [selections, setSelections] = useState<Record<string, GraphSelection | undefined>>({})
-  const selection = scenarioId ? selections[scenarioId] : undefined
-  function select(value?: GraphSelection) {
-    if (!scenarioId) return false
-    if (selection?.id === value?.id && selection?.type === value?.type) return true
-    if (!leaveFields()) return false
-    setSelections(previous => ({ ...previous, [scenarioId]: value }))
+  const [requests, setRequests] = useState<Record<string, SelectionRequest>>({})
+  const request = scenarioId ? requests[scenarioId] : undefined
+  function selectFor(target: string, value?: GraphSelection) {
+    const current = requests[target]?.value
+    const same = current?.id === value?.id && current?.type === value?.type
+    if (!same && !leaveFields()) return false
+    setRequests(previous => ({ ...previous, [target]: { value } }))
     return true
   }
-  return { selection, select }
+  return { selection: request?.value, request,
+    select: (value?: GraphSelection) => scenarioId ? selectFor(scenarioId, value) : false, selectFor }
 }
 
 function UnassignedInterfaces({ items, canRemove, onRemove, highlightId }: {
@@ -190,9 +156,47 @@ function ScenarioInspector({ scenarioId, scene, selection, members, chosenStep, 
   </aside>
 }
 
+function InspectorDock({ narrow, open, onClose, children }: {
+  narrow: boolean
+  open: boolean
+  onClose: () => void
+  children: ReactNode
+}) {
+  if (!narrow) return <>{children}</>
+  return <Drawer open={open} placement="bottom" height="74vh" title="关系配置" onClose={onClose}
+    className="api-dependency-inspector-drawer">{children}</Drawer>
+}
+
+function useFocusRequest(focus: Props['focus'], apply: (focus: NonNullable<Props['focus']>) => void) {
+  const seen = useRef('')
+  useEffect(() => {
+    if (!focus || seen.current === focus.nonce) return
+    seen.current = focus.nonce
+    apply(focus)
+  }, [focus, apply])
+}
+
+function useInspectorSheet(narrow: boolean, request: SelectionRequest | undefined) {
+  const [dismissed, setDismissed] = useState<SelectionRequest>()
+  return [narrow && Boolean(request?.value) && request !== dismissed, () => setDismissed(request)] as const
+}
+
+function useNarrowScreen(query = '(max-width: 900px)') {
+  const [narrow, setNarrow] = useState(false)
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return
+    const media = window.matchMedia(query)
+    const update = () => setNarrow(media.matches)
+    update()
+    media.addEventListener?.('change', update)
+    return () => media.removeEventListener?.('change', update)
+  }, [query])
+  return narrow
+}
+
 export function ApiDependencyWorkspace({
   requirementId, projectId, items, graph, validation, unsavedValidation, adopted, currentSource, canImport, editable, canRemove, onRemoveInterface,
-  highlightInterfaceId, dirty, stale, busy, blocked, fieldDirty, editor, leaveFields, onDiscardFields, onChange, onSave, onDiscard,
+  highlightInterfaceId, dirty, stale, busy, blocked, fieldDirty, editor, leaveFields, onDiscardFields, onChange, onSave, onDiscard, focus,
 }: Props) {
   const [activeId, setActiveId] = useState<string>()
   const [pick, setPick] = useState<ConnectionPick | null>(null)
@@ -202,12 +206,22 @@ export function ApiDependencyWorkspace({
   const [added, setAdded] = useState<Record<string, ApiInterfaceListItem>>({})
   const scene = graph.scenarios.find(item => item.scenarioId === activeId) ?? graph.scenarios[0]
   const scenarioId = scene?.scenarioId
-  const { selection, select } = useGraphSelection(scenarioId, () => !editor.conflict && leaveFields())
+  const { selection, request, select, selectFor } = useGraphSelection(scenarioId, () => !editor.conflict && leaveFields())
   const members = selection?.type === 'edge' && scene ? groupedRelations(scene.dependencies).get(selection.id) : undefined
   const chosenStep = selection?.type === 'step' ? scene?.steps.find(step => step.stepId === selection.id) : undefined
   const status = (unsavedValidation ?? validation)?.scenarios.find(item => item.scenarioId === scenarioId)
   const gaps = status?.gaps ?? []
   const ready = !dirty && !fieldDirty && !editor.conflict && status?.status === 'ready'
+  const narrow = useNarrowScreen()
+  const [sheetOpen, closeSheet] = useInspectorSheet(narrow, request)
+  useFocusRequest(focus, next => {
+    if (!leaveFields()) return
+    setActiveId(next.scenarioId)
+    if (next.selection) {
+      selectFor(next.scenarioId, next.selection)
+      setLocate({ ...next.selection, scenarioId: next.scenarioId, nonce: next.nonce })
+    }
+  })
   const canEdit = editable && !busy && !blocked && !stale && !editor.conflict
   const identity = adopted && ready && scenarioId && { ...adopted, scenarioId }
   const byInterfaceId = useMemo(() => new Map(items.map(item => [item.interfaceId, item])), [items])
@@ -264,6 +278,15 @@ export function ApiDependencyWorkspace({
     setOverlay(undefined)
     setFeedback('')
   }
+  const inspector = scene ? <ScenarioInspector scenarioId={scenarioId} scene={scene} selection={selection} members={members} chosenStep={chosenStep}
+    gaps={gaps} stale={stale} canEdit={canEdit} canRemove={canRemove} editor={editor} leaveFields={leaveFields}
+    label={label} onDiscardFields={onDiscardFields} onUpdate={update} onRemove={remove}
+    onReconnect={end => {
+      if (!leaveFields()) return
+      setFeedback('')
+      setPick({ end, edgeId: selection!.id, fixedId: end === 'source' ? members![0].toStepId : members![0].fromStepId })
+    }} onRemoveInterface={onRemoveInterface} /> : null
+
   function removeScenario() {
     if (!canEdit || !scenarioId || !leaveFields()) return
     onChange({ ...graph, scenarios: graph.scenarios.filter(item => item.scenarioId !== scenarioId) })
@@ -297,10 +320,6 @@ export function ApiDependencyWorkspace({
           <Button size="small" type="text" danger>移除场景</Button>
         </Popconfirm>}
       </div>
-      <ScenarioGaps gaps={gaps} scene={scene} dirty={dirty} label={label}
-        onRevoke={canEdit ? next => { if (leaveFields()) update(next) } : undefined} onLocate={item => {
-        if (select(item)) setLocate({ ...item, scenarioId: scene.scenarioId, nonce: randomId() })
-      }} />
       <div className="grid min-w-0 gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(15rem,27%)]">
         <section className="min-w-0 overflow-hidden rounded-xl border border-(--srf-card-border)">
           <header className="flex flex-wrap items-center gap-2 border-b border-(--srf-card-border) p-2 text-xs">
@@ -318,14 +337,7 @@ export function ApiDependencyWorkspace({
             {feedback || (pick ? `选择${pick.end === 'source' ? '输出' : '输入'}连接点。` : `${scene.steps.length} 个调用步骤 · ${groupedRelations(scene.dependencies).size} 条连线`)}
           </div>
         </section>
-        <ScenarioInspector scenarioId={scenarioId} scene={scene} selection={selection} members={members} chosenStep={chosenStep}
-          gaps={gaps} stale={stale} canEdit={canEdit} canRemove={canRemove} editor={editor} leaveFields={leaveFields}
-          label={label} onDiscardFields={onDiscardFields} onUpdate={update} onRemove={remove}
-          onReconnect={end => {
-            if (!leaveFields()) return
-            setFeedback('')
-            setPick({ end, edgeId: selection!.id, fixedId: end === 'source' ? members![0].toStepId : members![0].fromStepId })
-          }} onRemoveInterface={onRemoveInterface} />
+        <InspectorDock narrow={narrow} open={sheetOpen} onClose={closeSheet}>{inspector}</InspectorDock>
       </div>
     </> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={canEdit ? '尚无场景，可添加场景并从接口库选择步骤。' : '暂无场景。'} />}
     <UnassignedInterfaces items={unassigned} canRemove={canRemove} onRemove={onRemoveInterface} highlightId={highlightInterfaceId} />

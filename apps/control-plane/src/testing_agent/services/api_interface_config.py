@@ -2,6 +2,7 @@
 
 # transaction-bound: configuration attempts, candidate versions and receipts share one commit.
 
+import json
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -9,7 +10,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from testing_agent.core.config import get_settings
 from testing_agent.core.errors import ErrBadRequest, ErrNotFound
-from testing_agent.domain.api_interface_config import InterfaceConfigSelection, configuration_scope
+from testing_agent.domain.api_interface_config import (
+    InterfaceConfigSelection,
+    configuration_scope,
+    interface_support_by_action,
+    match_report,
+)
 from testing_agent.domain.api_interface_match import digest
 from testing_agent.domain.generation_chain import API_INTERFACE_CONFIG as STAGE
 from testing_agent.domain.generation_content_hash import generation_content_hash
@@ -57,6 +63,7 @@ from testing_agent.schemas.api_interface_config import (
     ConfigDetail,
     ConfigEdit,
     InterfaceConfigItem,
+    InterfaceConfigMatchReport,
     InterfaceConfigView,
     LegacySeed,
     LegacySource,
@@ -81,31 +88,107 @@ async def require_config_write(session: AsyncSession, requirement_id: str) -> No
         raise match_error("ambiguous_legacy_source", conflict=True)
 
 
+async def configuration_match_report(
+    session: AsyncSession,
+    requirement_id: str,
+    project_id: str,
+    selection: InterfaceConfigSelection,
+    items: list[InterfaceConfigItem],
+    candidate: AiGenerationCandidate | None,
+) -> InterfaceConfigMatchReport | None:
+    """Project the frozen match of a generated candidate onto its live selection."""
+    snapshot = candidate.source_snapshot_json if candidate is not None else None
+    source = snapshot.get("source") if isinstance(snapshot, dict) else None
+    match_attempt_id = source.get("matchAttemptId") if isinstance(source, dict) else None
+    if not isinstance(match_attempt_id, str) or not match_attempt_id:
+        return None
+    attempt = await configuration_attempt(session, requirement_id, match_attempt_id)
+    if attempt is None or not attempt.output_content:
+        return None
+    try:
+        result = json.loads(attempt.output_content)
+    except ValueError:
+        return None
+    snapshot_input = attempt.input_snapshot_json or {}
+    match_source_input = snapshot_input.get("source") if isinstance(snapshot_input, dict) else None
+    frozen = (
+        (match_source_input or {}).get("apiMatchInput")
+        if isinstance(match_source_input, dict)
+        else None
+    ) or {}
+    catalog = frozen.get("catalog") if isinstance(frozen, dict) else None
+    if not isinstance(result, dict) or not isinstance(catalog, list):
+        return None
+    support, _ = interface_support_by_action(result, catalog)
+    selected = set(selection.interface_ids)
+    # Excluded interfaces stay in the lookup so the report can tell "removed"
+    # apart from "definition unavailable".
+    candidate_ids = {identifier for roles in support.values() for identifier in roles} - selected
+    summaries = (
+        await read_interface_summaries(session, project_id, candidate_ids) if candidate_ids else {}
+    )
+    items_by_id: dict[str, dict[str, Any]] = {
+        row.interface_id: {
+            "available": row.availability == "available",
+            "record_version": row.record_version,
+            "definition_digest": row.definition_digest,
+        }
+        for row in items
+    }
+    items_by_id.update(
+        {
+            identifier: {
+                "available": True,
+                "record_version": row.get("recordVersion"),
+                "definition_digest": row.get("definitionDigest"),
+            }
+            for identifier, row in summaries.items()
+        }
+    )
+    return match_report(
+        result,
+        catalog,
+        selection.interface_ids,
+        selection.excluded_interface_ids,
+        items_by_id,
+        support,
+    )
+
+
 async def display_configuration(
-    session: AsyncSession, project_id: str, selection: InterfaceConfigSelection
+    session: AsyncSession,
+    requirement_id: str,
+    project_id: str,
+    selection: InterfaceConfigSelection,
+    *,
+    match_source: AiGenerationCandidate | None = None,
 ) -> InterfaceConfigView:
     summaries = await read_interface_summaries(session, project_id, set(selection.interface_ids))
+    items = [
+        InterfaceConfigItem(
+            interface_id=identifier,
+            source=selection.sources[identifier],
+            availability="available" if row else "unavailable",
+            name=row.get("name", ""),
+            method=row.get("method", ""),
+            path=row.get("path", ""),
+            full_path=row.get("fullPath", ""),
+            software_repository_id=row.get("softwareRepositoryId", ""),
+            software_repository_name=row.get("softwareRepositoryName", ""),
+            record_version=row.get("recordVersion"),
+            definition_digest=row.get("definitionDigest"),
+        )
+        for identifier in selection.interface_ids
+        for row in [summaries.get(identifier, {})]
+    ]
     return InterfaceConfigView(
         interface_ids=selection.interface_ids,
         graph=selection.graph,
         validation=selection.validation,
-        items=[
-            InterfaceConfigItem(
-                interface_id=identifier,
-                source=selection.sources[identifier],
-                availability="available" if row else "unavailable",
-                name=row.get("name", ""),
-                method=row.get("method", ""),
-                path=row.get("path", ""),
-                full_path=row.get("fullPath", ""),
-                software_repository_id=row.get("softwareRepositoryId", ""),
-                software_repository_name=row.get("softwareRepositoryName", ""),
-                record_version=row.get("recordVersion"),
-                definition_digest=row.get("definitionDigest"),
-            )
-            for identifier in selection.interface_ids
-            for row in [summaries.get(identifier, {})]
-        ],
+        items=items,
+        match_report=await configuration_match_report(
+            session, requirement_id, project_id, selection, items, match_source
+        ),
     )
 
 
@@ -308,7 +391,9 @@ class ApiInterfaceConfig:
             confirmation_id=confirmation.confirmation_id if confirmation else None,
             seed_token=token,
             interface_count=len(ids),
-            interface_config=await display_configuration(self.session, project_id, selection),
+            interface_config=await display_configuration(
+                self.session, self.requirement_id, project_id, selection
+            ),
         ), selection
 
     async def current(self) -> ConfigCurrent:
@@ -328,10 +413,19 @@ class ApiInterfaceConfig:
         legacy = None
         unified_enabled = settings.unified_config_enabled
         if current.content:
+            source = (
+                await configuration_candidate(
+                    self.session, scoped[0], scoped[1], current.candidate_id
+                )
+                if scoped and current.candidate_id
+                else None
+            )
             view = await display_configuration(
                 self.session,
+                self.requirement_id,
                 project_id,
                 InterfaceConfigSelection.model_validate_json(current.content),
+                match_source=source,
             )
         elif unified_enabled:
             inputs = await legacy_interface_sources(self.session, self.requirement_id)
@@ -424,9 +518,21 @@ class ApiInterfaceConfig:
             if item.frozen_at and item.disposition == "available" and item.current_attempt_id
             else None
         )
+        scoped = await self.scope()
+        source = (
+            await configuration_candidate(self.session, scoped[0], scoped[1], candidate_id)
+            if scoped
+            else None
+        )
         return ConfigDetail(
             **item.model_dump(),
-            interface_config=await display_configuration(self.session, project_id, selection),
+            interface_config=await display_configuration(
+                self.session,
+                self.requirement_id,
+                project_id,
+                selection,
+                match_source=source,
+            ),
             interface_count=len(selection.interface_ids),
             editable=item.disposition == "available" and not (item.frozen_at or item.is_current),
             adopted_source=ConfigAdoptedSource(

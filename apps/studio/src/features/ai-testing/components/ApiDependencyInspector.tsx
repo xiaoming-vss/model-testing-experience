@@ -174,6 +174,7 @@ export function ApiDependencyStepInspector({ scenario, stepId, label, editable, 
   const api = label(step.interfaceId)
   const target = scenario.targetStepId === stepId
   const inputs = scenario.inputs.filter(input => input.stepId === stepId)
+  const reviews = (scenario.businessReviews ?? []).filter(review => review.stepId === stepId)
   const [adding, setAdding] = useState(false)
   function closeInput() { editor.clear(); setAdding(false) }
   return <div className="space-y-3">
@@ -210,6 +211,23 @@ export function ApiDependencyStepInspector({ scenario, stepId, label, editable, 
         setAdding(true)
       }}>添加场景输入</Button>}
     </section>
+    {reviews.length > 0 && <section className="space-y-2">
+      <h4 className="m-0 text-xs">业务前置说明</h4>
+      {reviews.map(review => <div key={review.constraintId}
+        className="rounded-md border border-(--srf-card-border) px-2 py-1.5">
+        <p className="m-0 text-xs [overflow-wrap:anywhere]">{review.note}</p>
+        <code className="text-xs text-(--srf-text-muted) [overflow-wrap:anywhere]">{review.constraintId}</code>
+        {editable && <div className={matchActionsClass}>
+          <Button size="small" danger aria-label={`撤销人工说明 ${review.constraintId}`} onClick={() => {
+            if (!leaveFields()) return
+            onChange({
+              ...scenario,
+              businessReviews: (scenario.businessReviews ?? []).filter(item => item !== review),
+            })
+          }}>撤销人工说明</Button>
+        </div>}
+      </div>)}
+    </section>}
     {editable && <div className={matchActionsClass}>
       {!target && <Button size="small" onClick={() => { if (leaveFields()) onChange({ ...scenario, targetStepId: stepId }) }}>设为场景目标</Button>}
       <Button size="small" danger onClick={onDelete}>移除步骤</Button>

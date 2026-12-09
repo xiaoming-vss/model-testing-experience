@@ -4164,6 +4164,64 @@ def test_unified_match_projects_state_independently_from_data(dfmr_candidate, lo
         ] == [("missing_input", "check", "/path/dataId")]
 
 
+def test_unified_config_reads_match_report_and_recomputes_after_removal(dfmr_candidate):
+    ready, _ = dfmr_candidate
+    ready.match_url = ready.config_path
+    attempt, _ = simulated_match(ready, unified=True, start_path="/candidate-run")
+    assert attempt["status"] == "succeeded"
+    path = ready.config_path + "/candidates/" + attempt["candidateId"]
+    candidate = read(ready, path)
+    report = candidate["interfaceConfig"]["matchReport"]
+    action = report["actions"][0]
+    assert (action["scenarioId"], action["order"], action["verb"], action["object"]) == (
+        "order",
+        1,
+        "创建",
+        "订单",
+    )
+    assert action["required"] is True
+    assert action["material"] and action["material"][0]["locator"]
+    assert action["material"][0]["quote"] == "POST /orders"
+    assert [entry["interfaceId"] for entry in action["coverage"]] == ["orders-create"]
+    assert action["coverage"][0]["fit"] == "direct"
+    assert action["coverage"][0]["quotes"][0]["quote"] == "POST /orders"
+    assert "reasonCode" not in action
+
+    config_data(
+        config_command(ready, "post", "/adoption", **config_review_body(ready, candidate)), 200
+    )
+    current = read(ready, ready.config_path + "/current")
+    assert current["interfaceConfig"]["matchReport"] == report
+
+    derived = config_data(
+        config_command(
+            ready,
+            "post",
+            f"/candidates/{candidate['candidateId']}/derive",
+            requestId=str(uuid4()),
+            **config_edit_version(candidate),
+            removeInterfaceIds=["orders-create"],
+        ),
+        200,
+    )
+    removed = read(ready, ready.config_path + "/candidates/" + derived["candidateId"])
+    removed_action = removed["interfaceConfig"]["matchReport"]["actions"][0]
+    assert removed_action["coverage"] == []
+    assert removed_action["reasonCode"] == "excluded"
+    assert removed_action["reasonDetail"] == (
+        "命中的接口已从配置中移除，可在图上「＋添加接口」补回后重新覆盖该动作。"
+    )
+
+
+def test_manual_config_has_no_match_report(dfmr_candidate):
+    ready, identifiers = dfmr_candidate
+    create = {"requestId": str(uuid4()), "interfaceIds": identifiers}
+    candidate = config_data(config_command(ready, "post", "/candidates", **create), 201)[
+        "candidate"
+    ]
+    assert "matchReport" not in candidate["interfaceConfig"]
+
+
 def matched_two_step_data(output, target, from_pointer, to_pointer, *, verification_mode=None):
     scenario = output["scenarios"][0]
     scenario["actions"][0]["references"] = []
