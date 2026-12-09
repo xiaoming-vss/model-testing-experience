@@ -131,16 +131,30 @@ class ParseGraphTextTest(unittest.TestCase):
         new_edge = {**first["edges"][0], "edge_id": "E2", "from_case_id": "C2", "to_case_id": "C3"}
         allowed = {"C1", "C2", "C3"}
         for output in (empty_graph(), {**empty_graph(), "edges": [new_edge]}):
-            with self.assertRaisesRegex(ValueError, "保留上一轮已校验的边"):
+            with self.assertRaisesRegex(ValueError, "edge_changes"):
                 parse_graph_text(json.dumps(output), allowed, first)
-        with self.assertRaisesRegex(ValueError, "保留上一轮已校验的主骨"):
+        with self.assertRaisesRegex(ValueError, "path_changes"):
             parse_graph_text(json.dumps({**first, "main_paths": []}), allowed, first)
         extended = {
             **first,
             "main_paths": [{"path_id": "P1", "case_ids": ["C1", "C2", "C3"]}],
             "edges": [*first["edges"], new_edge],
         }
-        self.assertEqual(parse_graph_text(json.dumps(extended), allowed, first), extended)
+        review = {
+            "edge_changes": [],
+            "path_changes": [
+                {"path_id": "P1", "reason": "延伸至 C3", "checked_case_ids": ["C2", "C3"]}
+            ],
+        }
+        self.assertEqual(
+            parse_graph_text(json.dumps(extended), allowed, first, change_review=review), extended
+        )
+        renamed = {**first, "main_paths": [{"path_id": "P2", "case_ids": ["C1", "C2"]}]}
+        with self.assertRaisesRegex(ValueError, "沿用 path_id"):
+            parse_graph_text(json.dumps(renamed), allowed, first)
+        review["path_changes"][0]["checked_case_ids"] = ["C3"]
+        with self.assertRaisesRegex(ValueError, "变化边界"):
+            parse_graph_text(json.dumps(extended), allowed, first, change_review=review)
 
     def test_accepts_valid_graph_and_strips_code_fence(self) -> None:
         graph = {

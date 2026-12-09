@@ -7,7 +7,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import os
+import threading
 import time
 from dataclasses import dataclass
 from typing import Any
@@ -19,6 +22,21 @@ import httpx
 # execution: the lease expired or was taken over, the attempt is gone, or the worker token
 # is no longer accepted. A 400 or 422 means the request itself is wrong.
 LEASE_LOST_STATUSES = frozenset({401, 403, 404, 409, 410})
+_request_loop: asyncio.AbstractEventLoop | None = None
+_request_loop_pid = 0
+_request_loop_lock = threading.Lock()
+
+
+def _http_loop() -> asyncio.AbstractEventLoop:
+    """Run cancellable network I/O even when a synchronous caller is on an agent event loop."""
+    global _request_loop, _request_loop_pid
+    with _request_loop_lock:
+        if _request_loop is None or _request_loop_pid != os.getpid():
+            loop = asyncio.new_event_loop()
+            threading.Thread(target=loop.run_forever, name="platform-http", daemon=True).start()
+            _request_loop = loop
+            _request_loop_pid = os.getpid()
+        return _request_loop
 
 
 def lease_rejected(error: BaseException) -> bool:
@@ -53,20 +71,54 @@ class PlatformHttpClient:
         return min(self.timeout_seconds, limit)
 
     def post(
-        self, path: str, json_body: dict[str, Any], *, timeout_seconds: float | None = None
+        self,
+        path: str,
+        json_body: dict[str, Any],
+        *,
+        timeout_seconds: float | None = None,
+        deadline_monotonic: float | None = None,
     ) -> dict[str, Any] | None:
         """发送 JSON POST 请求并返回解析后的 JSON。"""
 
-        with httpx.Client(
-            base_url=self.base_url,
-            timeout=self._timeout(timeout_seconds),
-            headers=self._headers(),
-        ) as client:
-            response = client.post(path, json=json_body)
-            response.raise_for_status()
-            if not response.content:
-                return None
-            return response.json()
+        return self._write_json("POST", path, json_body, timeout_seconds, deadline_monotonic)
+
+    def _write_json(
+        self,
+        method: str,
+        path: str,
+        body: dict[str, Any],
+        limit: float | None,
+        deadline_monotonic: float | None,
+    ) -> dict[str, Any] | None:
+        now = time.monotonic()
+        deadline = now + self._timeout(limit)
+        if deadline_monotonic is not None:
+            deadline = min(deadline, deadline_monotonic)
+        if deadline <= now:
+            raise httpx.TimeoutException("Platform request deadline exceeded")
+
+        async def send() -> dict[str, Any] | None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError
+            async with asyncio.timeout(remaining):
+                async with httpx.AsyncClient(
+                    base_url=self.base_url, timeout=remaining, headers=self._headers()
+                ) as client:
+                    response = await client.request(method, path, json=body)
+                    response.raise_for_status()
+                    return response.json() if response.content else None
+
+        loop = _http_loop()
+        future = asyncio.run_coroutine_threadsafe(send(), loop)
+        try:
+            return future.result(timeout=max(0.0, deadline - time.monotonic()))
+        except TimeoutError:
+            future.cancel()
+            raise httpx.TimeoutException("Platform request deadline exceeded") from None
+        except BaseException:
+            future.cancel()
+            raise
 
     def get(
         self,
@@ -149,20 +201,16 @@ class PlatformHttpClient:
         raise ValueError("File download retry limit exceeded")
 
     def patch(
-        self, path: str, json_body: dict[str, Any], *, timeout_seconds: float | None = None
+        self,
+        path: str,
+        json_body: dict[str, Any],
+        *,
+        timeout_seconds: float | None = None,
+        deadline_monotonic: float | None = None,
     ) -> dict[str, Any] | None:
         """发送 JSON PATCH 请求并返回解析后的 JSON。"""
 
-        with httpx.Client(
-            base_url=self.base_url,
-            timeout=self._timeout(timeout_seconds),
-            headers=self._headers(),
-        ) as client:
-            response = client.patch(path, json=json_body)
-            response.raise_for_status()
-            if not response.content:
-                return None
-            return response.json()
+        return self._write_json("PATCH", path, json_body, timeout_seconds, deadline_monotonic)
 
     def get_with_retry(
         self,

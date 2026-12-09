@@ -92,3 +92,20 @@ class OutputRepairTests(unittest.IsolatedAsyncioTestCase):
 
             sweep_model_artifacts(workspaces, now + timedelta(days=2))
             self.assertEqual(list(diagnostics.rglob("attempt-0.json")), [])
+
+    def test_legacy_surface_and_review_files_enter_cleanup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            workspaces = Path(tmp)
+            diagnostics = workspaces / "project-1" / "task-1" / "diagnostics"
+            surface = diagnostics / "ui_surface" / "old" / "artifact.json"
+            review = diagnostics / "ui_yaml" / "batch-001" / "missing-review" / "attempt-0.json"
+            for file in (surface, review):
+                file.parent.mkdir(parents=True)
+                file.write_text("{}", encoding="utf-8")
+            now = datetime.now(UTC)
+            sweep_model_artifacts(workspaces, now)
+            self.assertFalse(surface.exists())
+            self.assertTrue(review.exists())
+            with patch("testing_agent_ai_worker.tasks.retention.MAX_RETAINED_BYTES", 1):
+                sweep_model_artifacts(workspaces, now)
+            self.assertFalse(review.exists())

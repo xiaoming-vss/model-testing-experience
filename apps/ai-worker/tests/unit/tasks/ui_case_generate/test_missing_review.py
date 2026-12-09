@@ -62,6 +62,14 @@ class MissingReviewTests(unittest.TestCase):
                 )
             )
             self.assertEqual((Path(root) / "candidate.yaml").read_text(), result)
+            marked = list(Path(root).rglob(".retain-until"))
+            if response == "not json":
+                self.assertEqual(len(marked), 2)
+                self.assertTrue(
+                    all(len(list(marker.parent.glob("attempt-*.json"))) == 2 for marker in marked)
+                )
+            else:
+                self.assertEqual(list(Path(root).rglob("attempt-*.json")), [])
         return result, calls, reviews, reports
 
     def test_semantic_findings_are_published_without_regenerating(self):

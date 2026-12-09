@@ -14,16 +14,16 @@ class _FakePlatformClient:
         self.timeouts: list[tuple[str, float | None]] = []
 
     def post(
-        self, path: str, json_body: dict[str, Any], *, timeout_seconds: float | None = None
+        self, path: str, json_body: dict[str, Any], *, deadline_monotonic: float | None = None
     ) -> None:
         self.post_calls.append({"path": path, "json_body": json_body})
-        self.timeouts.append((path, timeout_seconds))
+        self.timeouts.append((path, deadline_monotonic))
 
     def patch(
-        self, path: str, json_body: dict[str, Any], *, timeout_seconds: float | None = None
+        self, path: str, json_body: dict[str, Any], *, deadline_monotonic: float | None = None
     ) -> None:
         self.patch_calls.append({"path": path, "json_body": json_body})
-        self.timeouts.append((path, timeout_seconds))
+        self.timeouts.append((path, deadline_monotonic))
 
 
 class ResultSinkTests(unittest.TestCase):
@@ -162,13 +162,15 @@ class ResultSinkTests(unittest.TestCase):
             completed_path_template="/tasks/{task_id}/completed",
         )
 
-        sink.mark_started("task-1", "attempt-1", "2026-06-23T10:00:00+08:00", timeout_seconds=4)
-        sink.send_heartbeat("task-1", "attempt-1", "2026-06-23T10:00:05+08:00", timeout_seconds=3)
+        sink.mark_started("task-1", "attempt-1", "2026-06-23T10:00:00+08:00", deadline_monotonic=4)
+        sink.send_heartbeat(
+            "task-1", "attempt-1", "2026-06-23T10:00:05+08:00", deadline_monotonic=3
+        )
         sink.submit_progress(
             TaskProgress(
                 task_id="task-1", attempt_id="run-1", current_stage="s", stage_status="running"
             ),
-            timeout_seconds=2,
+            deadline_monotonic=2,
         )
         sink.submit_result(
             TaskResult(

@@ -14,7 +14,11 @@ from uuid import uuid4
 import yaml
 from pydantic import ValidationError
 
-from testing_agent_ai_worker.core.errors import AgentOutputError, UserFacingError
+from testing_agent_ai_worker.core.errors import (
+    AgentOutputError,
+    UserFacingError,
+    safe_validation_location,
+)
 from testing_agent_ai_worker.tasks.retention import diagnostic_run, write_diagnostic
 from testing_agent_ai_worker.tasks.runtime_json import (
     ModelContractError,
@@ -35,6 +39,7 @@ class OutputProblem:
     diagnostic: dict[str, Any] = field(default_factory=dict)
     repair_context: str = ""
     cause: UserFacingError | None = None
+    diagnostic_body: str | None = None
 
 
 async def repair_output[T](
@@ -101,7 +106,9 @@ async def repair_output[T](
                 {
                     "stage": stage,
                     "attempt": attempt,
-                    "rawResponse": raw,
+                    "rawResponse": (
+                        problem.diagnostic_body if problem.diagnostic_body is not None else raw
+                    ),
                     "code": problem.code,
                     "error": problem.detail,
                     **problem.diagnostic,
@@ -128,9 +135,7 @@ def model_validation_issues(exc: ValidationError) -> list[dict[str, str]]:
     issues = []
     for item in exc.errors(include_input=False, include_url=False):
         code = item["type"]
-        location = item["loc"]
-        if code in {"extra_forbidden", "invalid_key"}:
-            location = (*location[:-1], "<field>")
+        location = safe_validation_location(dict(item))
         rule = item.get("ctx", {}).get("error")
         expected = item["msg"]
         if code in {"value_error", "assertion_error", "json_invalid"}:

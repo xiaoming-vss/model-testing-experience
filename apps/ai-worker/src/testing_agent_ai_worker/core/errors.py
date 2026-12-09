@@ -67,11 +67,20 @@ def safe_credential_error(exc: BaseException) -> str:
     return f"{exception_type(exc)}: {SAFE_CREDENTIAL_ERROR}"
 
 
+def safe_validation_location(error: dict) -> tuple[str | int, ...]:
+    location = error.get("loc", ())
+    if error["type"] == "extra_forbidden":
+        return (*location[:-1], "<field>")
+    if error["type"] == "invalid_key":
+        return (*location[:-2], "<key>")
+    return location
+
+
 def safe_validation_summary(exc: ValidationError) -> str:
     """Format field paths and validator messages without input values."""
     parts: list[str] = []
     for error in exc.errors(include_url=False, include_input=False, include_context=False):
-        location = ".".join(str(item) for item in error.get("loc", ())) or "$"
+        location = ".".join(str(item) for item in safe_validation_location(dict(error))) or "$"
         message = str(error.get("msg", "invalid value"))
         parts.append(f"{location}: {message}")
     return "; ".join(parts[:8]) or "validation failed"

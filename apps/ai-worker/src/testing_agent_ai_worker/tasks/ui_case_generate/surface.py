@@ -6,7 +6,6 @@ import asyncio
 import inspect as inspect_module
 import json
 import logging
-import os
 import re
 import time
 from collections.abc import Callable
@@ -837,7 +836,7 @@ async def _verify_surface(
 
 
 def _artifact_from_response(path: Path, raw: str) -> dict:
-    if path.is_symlink():
+    if path.resolve() != path.absolute():
         raise ValueError("源码盘点产物不能是符号链接")
     if path.is_file():
         return strict_json(path.read_text(encoding="utf-8"))
@@ -881,57 +880,44 @@ async def _extract_source_surface(
         "cases": cases,
         "taskContext": config.get("uiContext", {}),
         "capabilities": DEFAULT_CAPABILITIES,
-        "outputPath": str(output_path.resolve()),
+        "outputPath": str(output_path.absolute()),
     }
     inputs = json.dumps(body, ensure_ascii=False)
     if task.payload.extra_instruction.strip():
         inputs += "\n用户生成指令：\n" + task.payload.extra_instruction.strip()
-    last_error: Exception | None = None
-    for attempt in range(2):
-        output_path.unlink(missing_ok=True)
-        extra = instruction
-        if attempt and last_error is not None:
-            extra += f"\n上次产物校验失败：{last_error}。请修复并重写 outputPath。"
-        result = skill_runner(
-            input_text=inputs,
-            session_key=f"{task.session_key}:ui-surface-source",
-            skill_name=UI_SURFACE_SKILL,
-            config_path=config_path,
-            workspace=str(workspace) if workspace is not None else None,
-            extra_instruction=extra,
-        )
-        if inspect_module.isawaitable(result):
-            result = await result
-        raw = getattr(result, "content", str(result))
-        try:
-            artifact = _artifact_from_response(output_path, raw)
-            return validate_surface(artifact, cases)
-        except (ValueError, TypeError, AgentOutputError) as error:
-            last_error = error
-            if attempt:
-                if isinstance(error, AgentOutputError):
-                    raise ValueError("源码盘点模型输出不完整") from error
-                raise
-    raise ValueError("无法生成有效的 UI 元素清单")
-
-
-def _write_diagnostic(workspace: Path | None, task: Task, artifact: dict) -> None:
-    if workspace is None:
-        return
-    directory = workspace / "diagnostics" / "ui_surface" / (task.attempt_id or task.task_id)
     try:
-        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-        directory.chmod(0o700)
-        target = directory / "artifact.json"
-        descriptor = os.open(
-            target,
-            os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW,
-            0o600,
-        )
-        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-            json.dump(artifact, stream, ensure_ascii=False, indent=2)
-    except OSError:
-        logger.warning("failed to write ui surface diagnostic artifact")
+        last_error: Exception | None = None
+        for attempt in range(2):
+            if output_path.parent.resolve() != output_path.parent.absolute():
+                raise ValueError("源码盘点输出目录不能重定向")
+            output_path.unlink(missing_ok=True)
+            extra = instruction
+            if attempt and last_error is not None:
+                extra += f"\n上次产物校验失败：{last_error}。请修复并重写 outputPath。"
+            result = skill_runner(
+                input_text=inputs,
+                session_key=f"{task.session_key}:ui-surface-source",
+                skill_name=UI_SURFACE_SKILL,
+                config_path=config_path,
+                workspace=str(workspace) if workspace is not None else None,
+                extra_instruction=extra,
+            )
+            if inspect_module.isawaitable(result):
+                result = await result
+            raw = getattr(result, "content", str(result))
+            try:
+                artifact = _artifact_from_response(output_path, raw)
+                return validate_surface(artifact, cases)
+            except (ValueError, TypeError, AgentOutputError) as error:
+                last_error = error
+                if attempt:
+                    if isinstance(error, AgentOutputError):
+                        raise ValueError("源码盘点模型输出不完整") from error
+                    raise
+        raise ValueError("无法生成有效的 UI 元素清单")
+    finally:
+        if output_path.parent.resolve() == output_path.parent.absolute():
+            output_path.unlink(missing_ok=True)
 
 
 def execute_surface(
@@ -999,7 +985,6 @@ def execute_surface(
             ask=ask,
         )
         validate_surface(artifact, task.payload.metadata["functionalCases"])
-        _write_diagnostic(workspace, task, artifact)
         progress("ready", artifact)
 
     asyncio.run(generate())

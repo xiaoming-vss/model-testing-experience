@@ -457,6 +457,34 @@ class WorkerMainTests(unittest.TestCase):
         self.assertGreaterEqual(task_runner.recoveries, 2)
         self.assertEqual(task_runner.tasks, [])
 
+    def test_run_once_waits_for_first_recovery_after_empty_poll(self) -> None:
+        class DelayedRunner(_RecoveringTaskRunner):
+            def recover_outbox(self, *, stopped) -> None:
+                self.polling.wait(3)
+                time.sleep(0.05)
+                super().recover_outbox(stopped=stopped)
+
+        runner = DelayedRunner()
+
+        class IdlePoller(_FakePoller):
+            def poll(self) -> None:
+                runner.polling.set()
+                return super().poll()
+
+        code = run_worker(
+            settings=Settings(
+                worker=WorkerConfig(run_once=True),
+                platform=PlatformConfig(
+                    base_url="https://platform.invalid", request_timeout_seconds=1
+                ),
+                agent=AgentConfig(backend="pi", pi=PiConfig(runtime_root=RUNTIME_ROOT)),
+            ),
+            poller=IdlePoller(task=None),
+            task_runner=runner,
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(runner.recoveries, 1)
+
     def _make_simple_task(self, task_id: str) -> Task:
         return Task(
             task_id=task_id,

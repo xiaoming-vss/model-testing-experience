@@ -1,7 +1,9 @@
 import json
+import multiprocessing
 import os
 import stat
 import tempfile
+import time
 import unittest
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -26,6 +28,15 @@ def _result(task_id: str = "task-1", *, output: str = "result-yaml") -> TaskResu
     )
 
 
+def _drain_while_paused(directory, entered, release):
+    def submit(_result):
+        entered.set()
+        if not release.wait(8):
+            raise RuntimeError("test delivery was not released")
+
+    ResultOutbox(directory).drain(submit)
+
+
 class ResultOutboxTests(unittest.TestCase):
     def test_save_writes_owner_only_entry_and_drain_delivers_it(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -33,13 +44,13 @@ class ResultOutboxTests(unittest.TestCase):
             result = _result()
             path = outbox.save(
                 result,
-                lease_expires_at=datetime.now(UTC) + timedelta(seconds=30),
+                lease_deadline=time.monotonic() + 30,
             )
 
             self.assertTrue(path.is_file())
             self.assertEqual(0o600, stat.S_IMODE(path.stat().st_mode))
             payload = json.loads(path.read_text(encoding="utf-8"))
-            self.assertEqual(1, payload["version"])
+            self.assertEqual(2, payload["version"])
             self.assertEqual("result-yaml", payload["result"]["output_yaml"])
 
             delivered: list[TaskResult] = []
@@ -56,7 +67,7 @@ class ResultOutboxTests(unittest.TestCase):
             outbox = ResultOutbox(temp_dir)
             path = outbox.save(
                 _result(),
-                lease_expires_at=datetime.now(UTC) - timedelta(seconds=1),
+                lease_deadline=time.monotonic() - 1,
             )
 
             delivered: list[TaskResult] = []
@@ -71,20 +82,16 @@ class ResultOutboxTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             outbox = ResultOutbox(temp_dir)
             now = datetime.now(UTC)
+            deadline = time.monotonic() + 1
             first = _result("a")
             second = _result("b")
-            outbox.save(first, lease_expires_at=now + timedelta(seconds=1))
-            expired = outbox.save(second, lease_expires_at=now + timedelta(seconds=1))
+            outbox.save(first, lease_deadline=deadline)
+            expired = outbox.save(second, lease_deadline=deadline)
 
-            with patch("testing_agent_ai_worker.worker.outbox.datetime") as clock:
-                clock.fromisoformat.side_effect = datetime.fromisoformat
-                clock.now.side_effect = [
-                    now,
-                    now + timedelta(seconds=2),
-                    now + timedelta(seconds=2),
-                ]
+            with patch("testing_agent_ai_worker.worker.outbox.time") as clock:
+                clock.monotonic.side_effect = [deadline - 1, deadline + 1]
                 delivered = []
-                outcome = outbox.drain(delivered.append)
+                outcome = outbox.drain(delivered.append, now=now - timedelta(hours=1))
 
             self.assertEqual(delivered, [first])
             self.assertEqual(outcome.expired, 1)
@@ -93,9 +100,7 @@ class ResultOutboxTests(unittest.TestCase):
     def test_explicit_rejection_moves_result_out_of_retry_queue(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             outbox = ResultOutbox(temp_dir)
-            path = outbox.save(
-                _result(), lease_expires_at=datetime.now(UTC) + timedelta(seconds=30)
-            )
+            path = outbox.save(_result(), lease_deadline=time.monotonic() + 30)
             request = httpx.Request("POST", "https://platform.invalid/completed")
 
             def reject(_entry: TaskResult) -> None:
@@ -113,7 +118,7 @@ class ResultOutboxTests(unittest.TestCase):
             outbox = ResultOutbox(temp_dir)
             path = outbox.save(
                 _result(),
-                lease_expires_at=datetime.now(UTC) + timedelta(seconds=30),
+                lease_deadline=time.monotonic() + 30,
             )
 
             def fail_submit(_result: TaskResult) -> None:
@@ -124,6 +129,46 @@ class ResultOutboxTests(unittest.TestCase):
             self.assertEqual(0, outcome.delivered)
             self.assertEqual(1, outcome.failed)
             self.assertTrue(path.exists())
+
+    def test_legacy_and_foreign_boot_entries_are_preserved_without_sending(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            outbox = ResultOutbox(temp_dir)
+            legacy = outbox.save(_result("legacy"), lease_deadline=time.monotonic() + 60)
+            data = json.loads(legacy.read_text())
+            data["version"] = 1
+            legacy.write_text(json.dumps(data))
+            foreign = outbox.save(_result("foreign"), lease_deadline=time.monotonic() + 60)
+            data = json.loads(foreign.read_text())
+            data["clockIdentity"] = "different-boot"
+            foreign.write_text(json.dumps(data))
+
+            outcome = outbox.drain(lambda _result: self.fail("unverified deadline was used"))
+            self.assertEqual(outcome.expired, 2)
+            self.assertTrue(legacy.with_suffix(".expired").is_file())
+            self.assertTrue(foreign.with_suffix(".expired").is_file())
+
+    def test_shared_directory_locks_entry_until_delivery_is_finished(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            outbox = ResultOutbox(temp_dir)
+            path = outbox.save(_result(), lease_deadline=time.monotonic() + 60)
+            context = multiprocessing.get_context("spawn")
+            entered, release = context.Event(), context.Event()
+            peer = context.Process(target=_drain_while_paused, args=(temp_dir, entered, release))
+            peer.start()
+            try:
+                self.assertTrue(entered.wait(7))
+                outcome = outbox.drain(lambda _result: self.fail("concurrent duplicate send"))
+                self.assertEqual(outcome.delivered, 0)
+                self.assertEqual(outcome.failed, 0)
+                self.assertTrue(path.is_file())
+            finally:
+                release.set()
+                peer.join(timeout=7)
+                if peer.is_alive():
+                    peer.terminate()
+                    peer.join()
+            self.assertEqual(peer.exitcode, 0)
+            self.assertFalse(path.exists())
 
     def test_corrupt_entry_is_discarded(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -141,7 +186,7 @@ class ResultOutboxTests(unittest.TestCase):
             outbox = ResultOutbox(temp_dir, retention_seconds=60)
             path = outbox.save(
                 _result(),
-                lease_expires_at=datetime.now(UTC) - timedelta(seconds=1),
+                lease_deadline=time.monotonic() - 1,
             )
             old = datetime.now(UTC).timestamp() - 3600
             os.utime(path, (old, old))

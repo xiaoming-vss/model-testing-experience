@@ -18,7 +18,7 @@ from testing_agent_ai_worker.platform.http_client import PlatformHttpClient
 class ResultSink(Protocol):
     """Lifecycle events for one attempt.
 
-    ``timeout_seconds`` bounds a call that renews the lease, so a hanging request cannot
+    ``deadline_monotonic`` bounds a call that renews the lease, so a hanging request cannot
     outlast the lease it was meant to extend. ``submit_result`` has no such bound: the
     control plane decides on receipt, and giving up early would only lose the result.
     """
@@ -29,7 +29,7 @@ class ResultSink(Protocol):
         attempt_id: str,
         started_at_iso: str,
         *,
-        timeout_seconds: float | None = None,
+        deadline_monotonic: float | None = None,
     ) -> None: ...
     def send_heartbeat(
         self,
@@ -37,10 +37,10 @@ class ResultSink(Protocol):
         attempt_id: str,
         heartbeat_at_iso: str,
         *,
-        timeout_seconds: float | None = None,
+        deadline_monotonic: float | None = None,
     ) -> None: ...
     def submit_progress(
-        self, progress: TaskProgress, *, timeout_seconds: float | None = None
+        self, progress: TaskProgress, *, deadline_monotonic: float | None = None
     ) -> None: ...
     def submit_result(self, result: TaskResult) -> None: ...
 
@@ -71,7 +71,7 @@ class HttpResultSink:
         attempt_id: str,
         started_at_iso: str,
         *,
-        timeout_seconds: float | None = None,
+        deadline_monotonic: float | None = None,
     ) -> None:
         """回传 started。"""
 
@@ -82,7 +82,7 @@ class HttpResultSink:
                 "attemptId": attempt_id,
                 "startedAt": started_at_iso,
             },
-            timeout_seconds=timeout_seconds,
+            deadline_monotonic=deadline_monotonic,
         )
 
     def send_heartbeat(
@@ -91,7 +91,7 @@ class HttpResultSink:
         attempt_id: str,
         heartbeat_at_iso: str,
         *,
-        timeout_seconds: float | None = None,
+        deadline_monotonic: float | None = None,
     ) -> None:
         """回传 heartbeat。"""
 
@@ -102,11 +102,11 @@ class HttpResultSink:
                 "attemptId": attempt_id,
                 "heartbeatAt": heartbeat_at_iso,
             },
-            timeout_seconds=timeout_seconds,
+            deadline_monotonic=deadline_monotonic,
         )
 
     def submit_progress(
-        self, progress: TaskProgress, *, timeout_seconds: float | None = None
+        self, progress: TaskProgress, *, deadline_monotonic: float | None = None
     ) -> None:
         """回传 progress。
 
@@ -126,7 +126,7 @@ class HttpResultSink:
                 "configJson": progress.intermediate_json_text,
                 "resultSummaryJson": progress.result_summary_json,
             },
-            timeout_seconds=timeout_seconds,
+            deadline_monotonic=deadline_monotonic,
         )
 
     def submit_result(self, result: TaskResult) -> None:

@@ -221,9 +221,10 @@ def run_worker(
     resolved_task_runner = task_runner or build_task_runner(resolved_settings)
     resolved_logger = logger or logging.getLogger("testing_agent_ai_worker")
     maintenance_stop = threading.Event()
+    first_recovery_done = threading.Event()
     maintenance = threading.Thread(
         target=_recover_outbox_periodically,
-        args=(resolved_task_runner, maintenance_stop),
+        args=(resolved_task_runner, maintenance_stop, first_recovery_done),
         name="result-outbox",
         daemon=True,
     )
@@ -263,16 +264,23 @@ def run_worker(
     finally:
         # 正常退出及第一次 Ctrl+C 都排空在途任务；SIGTERM 直接终止进程。
         task_pool.shutdown(wait=True)
+        if resolved_settings.worker.run_once:
+            first_recovery_done.wait(resolved_settings.platform.request_timeout_seconds + 1)
         maintenance_stop.set()
 
 
-def _recover_outbox_periodically(task_runner: WorkerRunner, stop: threading.Event) -> None:
+def _recover_outbox_periodically(
+    task_runner: WorkerRunner, stop: threading.Event, first_done: threading.Event
+) -> None:
     recover = getattr(task_runner, "recover_outbox", None)
-    if recover is None:
-        return
-    while not stop.is_set():
+    try:
+        if recover is None:
+            return
         recover(stopped=stop.is_set)
-        stop.wait(1)
+    finally:
+        first_done.set()
+    while not stop.wait(1):
+        recover(stopped=stop.is_set)
 
 
 def _sweep_task_artifacts_periodically(settings: Settings, stop: threading.Event) -> None:

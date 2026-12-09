@@ -32,16 +32,20 @@ class _RecordingSink(ResultSink):
         self.timeouts: list[tuple[str, float | None]] = []
         self.first_heartbeat = threading.Event()
 
+    @staticmethod
+    def _remaining(deadline: float | None) -> float | None:
+        return deadline - time.monotonic() if deadline is not None else None
+
     def mark_started(
         self,
         task_id: str,
         attempt_id: str,
         started_at_iso: str,
         *,
-        timeout_seconds: float | None = None,
+        deadline_monotonic: float | None = None,
     ) -> None:
         self.started_calls.append((task_id, attempt_id, started_at_iso))
-        self.timeouts.append(("started", timeout_seconds))
+        self.timeouts.append(("started", self._remaining(deadline_monotonic)))
 
     def send_heartbeat(
         self,
@@ -49,17 +53,17 @@ class _RecordingSink(ResultSink):
         attempt_id: str,
         heartbeat_at_iso: str,
         *,
-        timeout_seconds: float | None = None,
+        deadline_monotonic: float | None = None,
     ) -> None:
         self.heartbeat_calls.append((task_id, attempt_id, heartbeat_at_iso))
-        self.timeouts.append(("heartbeat", timeout_seconds))
+        self.timeouts.append(("heartbeat", self._remaining(deadline_monotonic)))
         self.first_heartbeat.set()
 
     def submit_progress(
-        self, progress: TaskProgress, *, timeout_seconds: float | None = None
+        self, progress: TaskProgress, *, deadline_monotonic: float | None = None
     ) -> None:
         self.progress_calls.append(progress)
-        self.timeouts.append(("progress", timeout_seconds))
+        self.timeouts.append(("progress", self._remaining(deadline_monotonic)))
 
     def submit_result(self, result: TaskResult) -> None:
         self.result_calls.append(result)
@@ -67,7 +71,7 @@ class _RecordingSink(ResultSink):
 
 class _FailingProgressSink(_RecordingSink):
     def submit_progress(
-        self, progress: TaskProgress, *, timeout_seconds: float | None = None
+        self, progress: TaskProgress, *, deadline_monotonic: float | None = None
     ) -> None:
         raise RuntimeError("progress endpoint unavailable")
 
@@ -95,14 +99,14 @@ class _FailingHeartbeatSink(_RecordingSink):
         attempt_id: str,
         heartbeat_at_iso: str,
         *,
-        timeout_seconds: float | None = None,
+        deadline_monotonic: float | None = None,
     ) -> None:
         raise RuntimeError("SECRET-MARKER heartbeat endpoint unavailable")
 
 
 class _FailingProgressAndHeartbeatSink(_FailingHeartbeatSink):
     def submit_progress(
-        self, progress: TaskProgress, *, timeout_seconds: float | None = None
+        self, progress: TaskProgress, *, deadline_monotonic: float | None = None
     ) -> None:
         raise RuntimeError("progress endpoint unavailable")
 
@@ -119,13 +123,13 @@ class _FlakyHeartbeatSink(_RecordingSink):
         attempt_id: str,
         heartbeat_at_iso: str,
         *,
-        timeout_seconds: float | None = None,
+        deadline_monotonic: float | None = None,
     ) -> None:
         self.attempts += 1
         if self.attempts <= self.failures_before_success:
             raise RuntimeError("heartbeat endpoint unavailable")
         super().send_heartbeat(
-            task_id, attempt_id, heartbeat_at_iso, timeout_seconds=timeout_seconds
+            task_id, attempt_id, heartbeat_at_iso, deadline_monotonic=deadline_monotonic
         )
 
 
@@ -148,20 +152,22 @@ class _RejectingSink(_RecordingSink):
         if call == self.call:
             raise _rejected(self.status)
 
-    def mark_started(self, task_id, attempt_id, started_at_iso, *, timeout_seconds=None) -> None:
-        super().mark_started(task_id, attempt_id, started_at_iso, timeout_seconds=timeout_seconds)
+    def mark_started(self, task_id, attempt_id, started_at_iso, *, deadline_monotonic=None) -> None:
+        super().mark_started(
+            task_id, attempt_id, started_at_iso, deadline_monotonic=deadline_monotonic
+        )
         self._reject("started")
 
     def send_heartbeat(
-        self, task_id, attempt_id, heartbeat_at_iso, *, timeout_seconds=None
+        self, task_id, attempt_id, heartbeat_at_iso, *, deadline_monotonic=None
     ) -> None:
         super().send_heartbeat(
-            task_id, attempt_id, heartbeat_at_iso, timeout_seconds=timeout_seconds
+            task_id, attempt_id, heartbeat_at_iso, deadline_monotonic=deadline_monotonic
         )
         self._reject("heartbeat")
 
-    def submit_progress(self, progress, *, timeout_seconds=None) -> None:
-        super().submit_progress(progress, timeout_seconds=timeout_seconds)
+    def submit_progress(self, progress, *, deadline_monotonic=None) -> None:
+        super().submit_progress(progress, deadline_monotonic=deadline_monotonic)
         self._reject("progress")
 
 
@@ -178,10 +184,10 @@ class _HangingHeartbeatSink(_RecordingSink):
         attempt_id: str,
         heartbeat_at_iso: str,
         *,
-        timeout_seconds: float | None = None,
+        deadline_monotonic: float | None = None,
     ) -> None:
         super().send_heartbeat(
-            task_id, attempt_id, heartbeat_at_iso, timeout_seconds=timeout_seconds
+            task_id, attempt_id, heartbeat_at_iso, deadline_monotonic=deadline_monotonic
         )
         self.release.wait(timeout=10)
 
@@ -197,11 +203,11 @@ class _SlowAnswerHeartbeatSink(_RecordingSink):
         attempt_id: str,
         heartbeat_at_iso: str,
         *,
-        timeout_seconds: float | None = None,
+        deadline_monotonic: float | None = None,
     ) -> None:
         time.sleep(self.delay)
         super().send_heartbeat(
-            task_id, attempt_id, heartbeat_at_iso, timeout_seconds=timeout_seconds
+            task_id, attempt_id, heartbeat_at_iso, deadline_monotonic=deadline_monotonic
         )
 
 
@@ -216,10 +222,12 @@ class _SlowAnswerStartSink(_RecordingSink):
         attempt_id: str,
         started_at_iso: str,
         *,
-        timeout_seconds: float | None = None,
+        deadline_monotonic: float | None = None,
     ) -> None:
         time.sleep(self.delay)
-        super().mark_started(task_id, attempt_id, started_at_iso, timeout_seconds=timeout_seconds)
+        super().mark_started(
+            task_id, attempt_id, started_at_iso, deadline_monotonic=deadline_monotonic
+        )
 
 
 class _SlowAnswerProgressSink(_RecordingSink):
@@ -228,10 +236,10 @@ class _SlowAnswerProgressSink(_RecordingSink):
         self.delay = delay
 
     def submit_progress(
-        self, progress: TaskProgress, *, timeout_seconds: float | None = None
+        self, progress: TaskProgress, *, deadline_monotonic: float | None = None
     ) -> None:
         time.sleep(self.delay)
-        super().submit_progress(progress, timeout_seconds=timeout_seconds)
+        super().submit_progress(progress, deadline_monotonic=deadline_monotonic)
 
 
 class _SlowProgressHangingHeartbeatSink(_HangingHeartbeatSink):
@@ -240,10 +248,10 @@ class _SlowProgressHangingHeartbeatSink(_HangingHeartbeatSink):
         self.delay = delay
 
     def submit_progress(
-        self, progress: TaskProgress, *, timeout_seconds: float | None = None
+        self, progress: TaskProgress, *, deadline_monotonic: float | None = None
     ) -> None:
         time.sleep(self.delay)
-        super().submit_progress(progress, timeout_seconds=timeout_seconds)
+        super().submit_progress(progress, deadline_monotonic=deadline_monotonic)
 
 
 class _SuccessfulExecutor(TaskExecutor):
@@ -389,8 +397,8 @@ class WorkerRunnerTests(unittest.TestCase):
         times = iter([100.0, 108.0, 111.0])
         state = _LeaseState(lease_seconds=10, max_failures=3, deadline=110, clock=times.__next__)
 
-        sent, timeout = state.renewal_budget()
-        self.assertEqual((sent, timeout), (108, 1))
+        sent, deadline = state.renewal_request()
+        self.assertEqual((sent, deadline), (108, 109))
         state.record_success(sent)
 
         # The renewal's proposed window would extend to 118, but 110 already passed.

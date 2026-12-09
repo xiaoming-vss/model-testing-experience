@@ -12,6 +12,7 @@ import asyncio
 import inspect
 import json
 import logging
+import tempfile
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -41,6 +42,7 @@ from testing_agent_ai_worker.tasks.test_order_graph.rounds import (
     build_round_body,
     empty_graph,
     parse_graph_text,
+    read_change_review,
     split_batches,
     usable_cases,
     write_cases_file,
@@ -216,34 +218,47 @@ class TestOrderGraphExecutor(TaskExecutor):
         body = build_round_body(payload=payload, request_path=request_path, skill_dir=skill_dir)
         errors: list[str] = []
         for attempt in range(1, ROUND_ATTEMPTS + 1):
-            prompt = body if not errors else body + build_retry_suffix(errors)
-            try:
-                raw = _resolve_skill_result(
-                    self.skill_runner(
-                        input_text=prompt,
-                        session_key=f"{task.session_key}-round-{index}",
-                        skill_name=self.skill_name,
-                        config_path=config_path,
-                        workspace=str(workspace),
+            with tempfile.TemporaryDirectory(dir=run_dir, prefix="graph-review-") as directory:
+                review_path = Path(directory).absolute() / "change-review.json"
+                prompt = (
+                    body + f"\n经复核确需变更历史关系时，将本轮本次复核保存到 {review_path}，"
+                    "用 --changes 指定该文件。最终仍只返回完整图谱 JSON。"
+                )
+                if errors:
+                    prompt += build_retry_suffix(errors)
+                try:
+                    raw = _resolve_skill_result(
+                        self.skill_runner(
+                            input_text=prompt,
+                            session_key=f"{task.session_key}-round-{index}",
+                            skill_name=self.skill_name,
+                            config_path=config_path,
+                            workspace=str(workspace),
+                        )
                     )
-                )
-            except Exception as exc:  # 调用失败同样按轮重试
-                # 只有代码里写好的文案可以回显；第三方异常文本只留在日志的类型和栈帧里。
-                LOGGER.warning(
-                    "graph round call failed: round=%s error_type=%s\n%s",
-                    index,
-                    type(exc).__name__,
-                    safe_traceback(exc),
-                )
-                errors = [f"调用失败：{safe_execution_error(exc)}"]
-                continue
-            try:
-                return parse_graph_text(raw, allowed_case_ids, existing_graph), attempt, None
-            except ValidationError as exc:
-                # 结构不合法时带上位置和规则重试，不回显模型输出本身。
-                errors = [f"ValidationError: {safe_validation_summary(exc)}"]
-            except ValueError as exc:
-                errors = [str(exc)]
+                except Exception as exc:  # 调用失败同样按轮重试
+                    # 只有代码里写好的文案可以回显；第三方异常文本只留在日志的类型和栈帧里。
+                    LOGGER.warning(
+                        "graph round call failed: round=%s error_type=%s\n%s",
+                        index,
+                        type(exc).__name__,
+                        safe_traceback(exc),
+                    )
+                    errors = [f"调用失败：{safe_execution_error(exc)}"]
+                    continue
+                try:
+                    graph = parse_graph_text(
+                        raw,
+                        allowed_case_ids,
+                        existing_graph,
+                        change_review=read_change_review(review_path),
+                    )
+                    return graph, attempt, None
+                except ValidationError as exc:
+                    # 结构不合法时带上位置和规则重试，不回显模型输出本身。
+                    errors = [f"ValidationError: {safe_validation_summary(exc)}"]
+                except ValueError as exc:
+                    errors = [str(exc)]
         return existing_graph, ROUND_ATTEMPTS, "图谱生成失败：" + "；".join(errors)
 
     def _progress(

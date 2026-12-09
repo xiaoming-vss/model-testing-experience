@@ -7,28 +7,31 @@ inside that lease window; an entry whose lease has expired is never delivered.
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
+import math
 import os
 import re
 import tempfile
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from testing_agent_ai_worker.models.execution import TaskResult
 from testing_agent_ai_worker.platform.http_client import lease_rejected
 
 DEFAULT_RETENTION_SECONDS = 7 * 24 * 60 * 60
-OUTBOX_VERSION = 1
+OUTBOX_VERSION = 2
 
 
 @dataclass(frozen=True, slots=True)
 class OutboxEntry:
-    path: Path
     result: TaskResult
-    lease_expires_at: datetime
+    lease_deadline: float | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,10 +54,9 @@ class ResultOutbox:
     ) -> None:
         self.directory = Path(directory)
         self.retention_seconds = max(0.0, retention_seconds)
+        self._clock_identity = _clock_identity()
 
-    def save(
-        self, result: TaskResult, *, lease_expires_at: datetime, rejected: bool = False
-    ) -> Path:
+    def save(self, result: TaskResult, *, lease_deadline: float, rejected: bool = False) -> Path:
         """Write one result atomically with owner-only permissions."""
 
         self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -63,11 +65,22 @@ class ResultOutbox:
             target = target.with_suffix(".rejected")
         payload = {
             "version": OUTBOX_VERSION,
-            "leaseExpiresAt": _as_utc(lease_expires_at).isoformat(),
+            "clockIdentity": self._clock_identity,
+            "leaseDeadlineMonotonic": lease_deadline,
+            "leaseExpiresAt": (
+                datetime.now(UTC) + timedelta(seconds=lease_deadline - time.monotonic())
+            ).isoformat(),
             "result": result.model_dump(mode="json"),
         }
+        with self._entry_lock(target, blocking=True):
+            self._write_entry(target, payload)
+            if rejected:
+                target.with_suffix(".json").unlink(missing_ok=True)
+        return target
+
+    def _write_entry(self, target: Path, payload: dict) -> None:
         file_descriptor, temporary_name = tempfile.mkstemp(
-            prefix=".result-",
+            prefix=f"{target.stem}.",
             suffix=".tmp",
             dir=self.directory,
         )
@@ -82,7 +95,20 @@ class ResultOutbox:
         except BaseException:
             temporary.unlink(missing_ok=True)
             raise
-        return target
+
+    @contextmanager
+    def _entry_lock(self, path: Path, *, blocking: bool = False) -> Iterator[bool]:
+        # Stable stripes avoid an ever-growing set of lock files and inode replacement races.
+        stripe = hashlib.sha256(path.stem.encode()).hexdigest()[0]
+        lock = self.directory / f".lock-{stripe}"
+        fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "wb") as handle:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
+            except BlockingIOError:
+                yield False
+            else:
+                yield True
 
     def drain(
         self,
@@ -98,34 +124,35 @@ class ResultOutbox:
             if stopped is not None and stopped():
                 break
             try:
-                entry = self._read_entry(path)
-            except (OSError, ValueError, TypeError):
-                path.unlink(missing_ok=True)
-                discarded += 1
+                with self._entry_lock(path) as acquired:
+                    if not acquired:
+                        continue
+                    try:
+                        entry = self._read_entry(path)
+                    except (ValueError, TypeError):
+                        path.unlink()
+                        discarded += 1
+                        continue
+                    if entry.lease_deadline is None or time.monotonic() >= entry.lease_deadline:
+                        path.replace(path.with_suffix(".expired"))
+                        expired += 1
+                        continue
+                    try:
+                        submit(entry.result)
+                    except Exception as exc:
+                        if lease_rejected(exc):
+                            path.replace(path.with_suffix(".rejected"))
+                            rejected += 1
+                        else:
+                            failed += 1
+                        continue
+                    path.unlink()
+                    delivered += 1
+            except FileNotFoundError:
+                # A peer already processed this directory snapshot entry.
                 continue
-            current = _as_utc(now or datetime.now(UTC))
-            if entry.lease_expires_at <= current:
-                # The control plane retires attempts after lease expiry; a late
-                # completion must not reopen a run or race a new attempt.
-                entry.path.replace(entry.path.with_suffix(".expired"))
-                expired += 1
-                continue
-            try:
-                submit(entry.result)
-            except Exception as exc:
-                if lease_rejected(exc):
-                    # Preserve the diagnostic and remove it from the retry queue atomically.
-                    entry.path.replace(entry.path.with_suffix(".rejected"))
-                    rejected += 1
-                else:
-                    failed += 1
-                continue
-            try:
-                entry.path.unlink()
             except OSError:
                 failed += 1
-                continue
-            delivered += 1
         discarded += self._prune(_as_utc(now or datetime.now(UTC)))
         return OutboxDrain(
             delivered=delivered,
@@ -135,31 +162,43 @@ class ResultOutbox:
             rejected=rejected,
         )
 
-    @staticmethod
-    def _read_entry(path: Path) -> OutboxEntry:
+    def _read_entry(self, path: Path) -> OutboxEntry:
         payload = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(payload, dict) or payload.get("version") != OUTBOX_VERSION:
+        if not isinstance(payload, dict) or payload.get("version") not in (1, OUTBOX_VERSION):
             raise ValueError("unsupported outbox entry")
+        deadline = payload.get("leaseDeadlineMonotonic")
+        verified = (
+            payload["version"] == OUTBOX_VERSION
+            and self._clock_identity is not None
+            and self._clock_identity == payload.get("clockIdentity")
+            and isinstance(deadline, (int, float))
+            and not isinstance(deadline, bool)
+            and 0 <= deadline < math.inf
+        )
         return OutboxEntry(
-            path=path,
             result=TaskResult.model_validate(payload.get("result")),
-            lease_expires_at=_parse_deadline(payload.get("leaseExpiresAt")),
+            lease_deadline=deadline if verified else None,
         )
 
     def _prune(self, now: datetime) -> int:
         cutoff = now.timestamp() - self.retention_seconds
         discarded = 0
         paths = [
-            *self.directory.glob("*.json"),
             *self.directory.glob("*.rejected"),
             *self.directory.glob("*.expired"),
             *self.directory.glob("*.tmp"),
         ]
         for path in paths:
             try:
-                if path.stat().st_mtime < cutoff:
-                    path.unlink()
-                    discarded += 1
+                lock_path = (
+                    path.with_name(path.stem.rsplit(".", 1)[0] + ".json")
+                    if path.suffix == ".tmp"
+                    else path
+                )
+                with self._entry_lock(lock_path) as acquired:
+                    if acquired and path.stat().st_mtime < cutoff:
+                        path.unlink()
+                        discarded += 1
             except OSError:
                 continue
         return discarded
@@ -178,10 +217,14 @@ def _as_utc(value: datetime) -> datetime:
     return value.astimezone(UTC)
 
 
-def _parse_deadline(value: object) -> datetime:
-    if not isinstance(value, str):
-        raise ValueError("lease expiry is missing")
-    return _as_utc(datetime.fromisoformat(value))
+def _clock_identity() -> str | None:
+    """Monotonic timestamps are comparable only within the same boot and time namespace."""
+    try:
+        boot = Path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii").strip()
+        namespace = os.readlink("/proc/self/ns/time")
+    except OSError:
+        return None
+    return f"{boot}:{namespace}" if boot else None
 
 
 __all__ = ["OutboxDrain", "OutboxEntry", "ResultOutbox"]

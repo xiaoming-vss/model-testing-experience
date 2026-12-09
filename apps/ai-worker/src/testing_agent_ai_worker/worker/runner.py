@@ -14,7 +14,7 @@ import logging
 import threading
 import time
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import datetime
 
 from testing_agent_ai_worker.core.errors import safe_execution_error, safe_traceback
 from testing_agent_ai_worker.models.execution import TaskProgress, TaskResult, TaskStatus
@@ -53,7 +53,6 @@ class _LeaseState:
         self._lock = threading.Lock()
         now = clock()
         self._renewed_monotonic = now if deadline is None else deadline - self.lease_seconds
-        self._renewed_at = datetime.now(UTC) - timedelta(seconds=now - self._renewed_monotonic)
         self._failures = 0
         self._lost = False
 
@@ -68,9 +67,7 @@ class _LeaseState:
                 # A newer renewal already moved the window; this older answer
                 # must not shorten it or declare the lease lost.
                 return
-            elapsed = now - renewed_at
             self._renewed_monotonic = renewed_at
-            self._renewed_at = datetime.now(UTC) - timedelta(seconds=max(0.0, elapsed))
             self._failures = 0
 
     def record_failure(self, *, rejected: bool = False) -> tuple[int, bool]:
@@ -96,22 +93,22 @@ class _LeaseState:
         with self._lock:
             return self._expired_or_lost()
 
-    def renewal_budget(self) -> tuple[float, float]:
+    def renewal_request(self) -> tuple[float, float]:
         with self._lock:
             now = self._clock()
             remaining = self.lease_seconds - (now - self._renewed_monotonic)
             if self._lost or remaining <= 0:
                 self._lost = True
                 raise LeaseLostError("任务租约已失效")
-            return now, remaining / 2
+            return now, now + remaining / 2
 
     def _expired_or_lost(self) -> bool:
         self._lost = self._lost or self._elapsed() >= self.lease_seconds
         return self._lost
 
-    def lease_expires_at(self) -> datetime:
+    def lease_deadline(self) -> float:
         with self._lock:
-            return self._renewed_at + timedelta(seconds=self.lease_seconds)
+            return self._renewed_monotonic + self.lease_seconds
 
     def remaining_seconds(self) -> float:
         with self._lock:
@@ -170,7 +167,6 @@ class WorkerRunner:
         self.lifecycle = lifecycle
         self.outbox = outbox
         self.heartbeat_max_failures = max(1, heartbeat_max_failures)
-        self._outbox_lock = threading.Lock()
 
     def process_task(self, task: Task) -> TaskResult | None:
         """执行单个任务并维护 started/heartbeat/completed。
@@ -200,9 +196,9 @@ class WorkerRunner:
             if progress.local_only:
                 return
             latest_progress = progress
-            requested_at, timeout = lease_state.renewal_budget()
+            requested_at, deadline = lease_state.renewal_request()
             try:
-                self.result_sink.submit_progress(progress, timeout_seconds=timeout)
+                self.result_sink.submit_progress(progress, deadline_monotonic=deadline)
             except Exception as exc:
                 if lease_rejected(exc):
                     # The control plane ended this attempt: stop at this checkpoint.
@@ -244,12 +240,12 @@ class WorkerRunner:
             return result
 
         try:
-            requested_at, timeout = lease_state.renewal_budget()
+            requested_at, deadline = lease_state.renewal_request()
             self.result_sink.mark_started(
                 task.task_id,
                 task.attempt_id,
                 started_at.isoformat(),
-                timeout_seconds=timeout,
+                deadline_monotonic=deadline,
             )
             lease_state.record_success(requested_at)
             if lease_state.lost:
@@ -373,7 +369,7 @@ class WorkerRunner:
         try:
             path = self.outbox.save(
                 result,
-                lease_expires_at=lease_state.lease_expires_at(),
+                lease_deadline=lease_state.lease_deadline(),
                 rejected=rejected or lease_state.lost,
             )
         except OSError as exc:
@@ -396,34 +392,33 @@ class WorkerRunner:
 
         if self.outbox is None:
             return None
-        with self._outbox_lock:
-            try:
-                outcome = self.outbox.drain(self.result_sink.submit_result, stopped=stopped)
-            except OSError as exc:
-                LOGGER.error(
-                    "result outbox recovery failed: error_type=%s",
-                    type(exc).__name__,
-                )
-                return None
-            if any(
-                (
-                    outcome.delivered,
-                    outcome.failed,
-                    outcome.expired,
-                    outcome.discarded,
-                    outcome.rejected,
-                )
-            ):
-                LOGGER.info(
-                    "result outbox recovery: delivered=%s failed=%s expired=%s discarded=%s "
-                    "rejected=%s",
-                    outcome.delivered,
-                    outcome.failed,
-                    outcome.expired,
-                    outcome.discarded,
-                    outcome.rejected,
-                )
-            return outcome
+        try:
+            outcome = self.outbox.drain(self.result_sink.submit_result, stopped=stopped)
+        except OSError as exc:
+            LOGGER.error(
+                "result outbox recovery failed: error_type=%s",
+                type(exc).__name__,
+            )
+            return None
+        if any(
+            (
+                outcome.delivered,
+                outcome.failed,
+                outcome.expired,
+                outcome.discarded,
+                outcome.rejected,
+            )
+        ):
+            LOGGER.info(
+                "result outbox recovery: delivered=%s failed=%s expired=%s discarded=%s "
+                "rejected=%s",
+                outcome.delivered,
+                outcome.failed,
+                outcome.expired,
+                outcome.discarded,
+                outcome.rejected,
+            )
+        return outcome
 
     def _heartbeat_loop(
         self,
@@ -438,7 +433,7 @@ class WorkerRunner:
         # Time spent in a previous renewal is already part of the new window.
         while not stop_event.wait(min(interval_seconds, lease_state.remaining_seconds() / 2)):
             try:
-                requested_at, timeout = lease_state.renewal_budget()
+                requested_at, deadline = lease_state.renewal_request()
             except LeaseLostError:
                 _lose_lease(task, lease_lost_event, lease_state, "heartbeat_window_expired")
                 return
@@ -448,7 +443,7 @@ class WorkerRunner:
                     task.task_id,
                     task.attempt_id,
                     datetime.now().astimezone().isoformat(),
-                    timeout_seconds=timeout,
+                    deadline_monotonic=deadline,
                 )
             except Exception as exc:
                 rejected = lease_rejected(exc)

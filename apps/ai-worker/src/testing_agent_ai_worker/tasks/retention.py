@@ -6,7 +6,7 @@ import json
 import os
 import shutil
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -52,39 +52,58 @@ def temporary_workspace(directory: Path, workspace: Path) -> Iterator[Path]:
 
 
 @contextmanager
-def diagnostic_run(directory: Path, workspace: Path) -> Iterator[Path]:
+def diagnostic_run(
+    directory: Path, workspace: Path, *, retain: Callable[[], bool] | None = None
+) -> Iterator[Path]:
     directory = private_directory(directory, workspace)
     _mark_active(directory)
     try:
         yield directory
     except BaseException:
-        if directory.resolve() == directory:
-            if next(directory.glob("attempt-*.json"), None) is not None:
-                # Retain bounded Worker logs only. The model may have left arbitrarily large files.
-                for item in directory.iterdir():
-                    if item.name in {"attempt-0.json", "attempt-1.json", "attempt-2.json"}:
-                        if not item.is_symlink() and item.is_file():
-                            if item.stat().st_size <= MAX_DIAGNOSTIC_BYTES:
-                                continue
-                    if item.is_dir() and not item.is_symlink():
-                        shutil.rmtree(item, ignore_errors=True)
-                    else:
-                        item.unlink(missing_ok=True)
-                retain_failed_workspace(directory, RETENTION_HOURS)
-            else:
-                shutil.rmtree(directory, ignore_errors=True)
+        _finish_diagnostics(directory, retain=True)
         raise
     else:
-        shutil.rmtree(private_directory(directory, workspace), ignore_errors=True)
+        _finish_diagnostics(
+            private_directory(directory, workspace), retain=retain is not None and retain()
+        )
+
+
+def _finish_diagnostics(directory: Path, *, retain: bool) -> None:
+    if directory.resolve() != directory:
+        return
+    kept = 0
+    if retain:
+        # Retain bounded Worker logs only. The model may have left arbitrarily large files.
+        for item in directory.iterdir():
+            if (
+                item.name in {"attempt-0.json", "attempt-1.json", "attempt-2.json"}
+                and not item.is_symlink()
+                and item.is_file()
+                and item.stat().st_size <= MAX_DIAGNOSTIC_BYTES
+            ):
+                kept += 1
+            elif item.is_dir() and not item.is_symlink():
+                shutil.rmtree(item, ignore_errors=True)
+            else:
+                item.unlink(missing_ok=True)
+    if kept:
+        retain_failed_workspace(directory, RETENTION_HOURS)
+    else:
+        shutil.rmtree(directory, ignore_errors=True)
 
 
 def write_diagnostic(
     directory: Path, workspace: Path, attempt: int, payload: dict[str, Any]
 ) -> None:
     directory = private_directory(directory, workspace)
-    data = json.dumps(payload, ensure_ascii=True, default=lambda value: type(value).__name__)
-    if len(data) > MAX_DIAGNOSTIC_BYTES:
-        raw = payload.get("rawResponse")
+    raw = payload.get("rawResponse")
+    oversized = isinstance(raw, str) and len(raw) > MAX_DIAGNOSTIC_BYTES
+    data = (
+        ""
+        if oversized
+        else json.dumps(payload, ensure_ascii=True, default=lambda value: type(value).__name__)
+    )
+    if oversized or len(data) > MAX_DIAGNOSTIC_BYTES:
         data = json.dumps(
             {
                 "stage": payload["stage"],
@@ -146,6 +165,24 @@ def sweep_model_artifacts(workspaces: Path, now: datetime) -> None:
                 shutil.rmtree(directory, ignore_errors=True)
             else:
                 retained.append((expires, size, directory))
+        # Older UI releases left successful surface copies and unmarked advisory review logs.
+        for path in diagnostics.glob("ui_surface/*/artifact.json"):
+            if path.resolve() == path and path.is_file():
+                path.unlink(missing_ok=True)
+        for path in diagnostics.glob("ui_yaml/*/missing-review/attempt-*.json"):
+            if path.resolve() != path or (path.parent / ".retain-until").exists():
+                continue
+            try:
+                info = path.stat()
+                expires = datetime.fromtimestamp(info.st_mtime, UTC) + timedelta(
+                    hours=RETENTION_HOURS
+                )
+                if expires <= now or info.st_size > MAX_DIAGNOSTIC_BYTES:
+                    path.unlink(missing_ok=True)
+                else:
+                    retained.append((expires, info.st_size, path))
+            except OSError:
+                continue
         candidates = {path.parent for path in diagnostics.rglob("attempt-*.json")}
         candidates.update(path.parent for path in diagnostics.rglob(".active"))
         for directory in candidates:
@@ -159,10 +196,13 @@ def sweep_model_artifacts(workspaces: Path, now: datetime) -> None:
                 pass
 
     size = 0
-    for index, (_, count, directory) in enumerate(sorted(retained, reverse=True)):
+    for index, (_, count, target) in enumerate(sorted(retained, reverse=True)):
         size += count
         if index >= MAX_RETAINED_RUNS or size > MAX_RETAINED_BYTES:
-            shutil.rmtree(directory, ignore_errors=True)
+            if target.is_dir():
+                shutil.rmtree(target, ignore_errors=True)
+            else:
+                target.unlink(missing_ok=True)
 
 
 def _abandoned(directory: Path, cutoff: float) -> bool:

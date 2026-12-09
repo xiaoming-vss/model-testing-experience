@@ -88,13 +88,15 @@ def generate_validated(
             )
 
     def check(raw: Any) -> tuple[dict[str, Any], OutputProblem | None]:
+        artifact_body: str | None = None
         try:
             artifact = read_artifact_response(raw, kind=kind, output_path=output_path)
             if isinstance(artifact, str):
+                artifact_body = artifact
                 artifact = strict_json(artifact)
         except ValueError as exc:
             # Only fixed handoff errors and strict JSON rule/location errors cross this boundary.
-            return {}, OutputProblem(str(exc))
+            return {}, OutputProblem(str(exc), diagnostic_body=artifact_body)
         issues = []
         try:
             candidate = validate_artifact(artifact, kind)
@@ -107,8 +109,11 @@ def generate_validated(
             error = next(_validator(kind).iter_errors(artifact), None)
             if error:
                 location = ".".join(str(part) for part in error.absolute_path) or "$"
-                return {}, OutputProblem(f"{location} 不符合需求产物结构规则（{error.validator}）")
-            return {}, OutputProblem("需求产物结构或引用校验失败")
+                return {}, OutputProblem(
+                    f"{location} 不符合需求产物结构规则（{error.validator}）",
+                    diagnostic_body=artifact_body,
+                )
+            return {}, OutputProblem("需求产物结构或引用校验失败", diagnostic_body=artifact_body)
         repair_context = ""
         if kind == "document_extraction":
             try:
@@ -119,7 +124,9 @@ def generate_validated(
                     exc.repair_context, ensure_ascii=False
                 )
         if issues:
-            return {}, OutputProblem("；".join(issues), repair_context=repair_context)
+            return {}, OutputProblem(
+                "；".join(issues), repair_context=repair_context, diagnostic_body=artifact_body
+            )
         return candidate, None
 
     with diagnostic_run(directory, workspace.absolute()) as call_directory:
