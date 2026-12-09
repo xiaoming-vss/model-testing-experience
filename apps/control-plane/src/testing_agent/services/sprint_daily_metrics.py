@@ -3,9 +3,9 @@ from __future__ import annotations
 import builtins
 from dataclasses import dataclass
 from datetime import date, datetime
+from enum import StrEnum
 from typing import Any
 
-from testing_agent.core.enums import TestOrderEntryStatus
 from testing_agent.core.errors import (
     ErrNotFound,
     ErrSprintDailyMetricsDateInvalid,
@@ -18,6 +18,31 @@ from testing_agent.services.common import list_payload
 from testing_agent.services.project_access import ProjectAction, require_project_access
 
 
+class Outcome(StrEnum):
+    """Execution conclusion shared by the function, API and UI metric blocks."""
+
+    PASSED = "passed"
+    FAILED = "failed"
+    NOT_EXECUTED = "not_executed"
+
+
+# One status must never be read as "passed" in one block and "not executed" in another.
+_OUTCOME_BY_STATUS = {
+    "passed": Outcome.PASSED,
+    "success": Outcome.PASSED,
+    "failed": Outcome.FAILED,
+    "error": Outcome.FAILED,
+    "timeout": Outcome.FAILED,
+    "canceled": Outcome.FAILED,
+    "blocked": Outcome.FAILED,
+}
+
+
+def case_outcome(status: Any) -> Outcome:
+    """Skipped and not-yet-started states are not execution evidence."""
+    return _OUTCOME_BY_STATUS.get(normalize_status(status), Outcome.NOT_EXECUTED)
+
+
 @dataclass(slots=True)
 class TestMetrics:
     total: int = 0
@@ -25,6 +50,26 @@ class TestMetrics:
     pending: int = 0
     success: int = 0
     failed: int = 0
+
+    def record(self, status: Any) -> None:
+        """Count one case from its recorded status; skipped stays pending."""
+        self.total += 1
+        self.count(case_outcome(status), 1)
+
+    def count(self, outcome: Outcome, count: int) -> None:
+        """Count aggregated results by outcome; callers set total from the same aggregate."""
+        if count <= 0:
+            return
+        if outcome is Outcome.PASSED:
+            self.executed += count
+            self.success += count
+        elif outcome is Outcome.FAILED:
+            self.executed += count
+            self.failed += count
+
+    def finalize(self) -> TestMetrics:
+        self.pending = max(self.total - self.executed, 0)
+        return self
 
 
 @dataclass(slots=True)
@@ -262,16 +307,8 @@ class SprintDailyMetricsService:
         statuses = await self.repository.list_function_entry_statuses_by_sprint(sprint_id)
         metrics = TestMetrics()
         for status in statuses:
-            metrics.total += 1
-            if status == TestOrderEntryStatus.PENDING.value:
-                continue
-            metrics.executed += 1
-            if status == TestOrderEntryStatus.PASSED.value:
-                metrics.success += 1
-            else:
-                metrics.failed += 1
-        metrics.pending = metrics.total - metrics.executed
-        return metrics
+            metrics.record(status)
+        return metrics.finalize()
 
     async def load_api_metrics_from_local_runs(self, sprint_id: str) -> TestMetrics:
         case_ids = await self.repository.list_api_case_ids_by_sprint(sprint_id)
@@ -283,30 +320,19 @@ class SprintDailyMetricsService:
         metrics = TestMetrics()
         for run in runs:
             metrics.total += int_or_zero(run.total_count)
-            metrics.success += int_or_zero(run.success_count)
-            metrics.failed += int_or_zero(run.failed_count) + int_or_zero(run.error_count)
-            metrics.executed += (
-                int_or_zero(run.success_count)
-                + int_or_zero(run.failed_count)
-                + int_or_zero(run.error_count)
-                + int_or_zero(run.skipped_count)
+            metrics.count(Outcome.PASSED, int_or_zero(run.success_count))
+            metrics.count(
+                Outcome.FAILED, int_or_zero(run.failed_count) + int_or_zero(run.error_count)
             )
-        metrics.pending = max(metrics.total - metrics.executed, 0)
-        return metrics
+            # A skipped suite item never ran, so it stays in pending like a pending item.
+        return metrics.finalize()
 
 
 def build_run_metrics(case_ids: builtins.list[str], statuses: dict[str, str]) -> TestMetrics:
-    metrics = TestMetrics(total=len(case_ids))
+    metrics = TestMetrics()
     for case_id in case_ids:
-        match normalize_status(statuses.get(case_id, "")):
-            case "success":
-                metrics.executed += 1
-                metrics.success += 1
-            case "failed" | "error" | "timeout" | "canceled":
-                metrics.executed += 1
-                metrics.failed += 1
-    metrics.pending = metrics.total - metrics.executed
-    return metrics
+        metrics.record(statuses.get(case_id, ""))
+    return metrics.finalize()
 
 
 def format_metric_date(value: Any) -> str:

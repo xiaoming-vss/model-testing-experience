@@ -5,7 +5,10 @@ import pytest
 from authorization_database import AuthorizationDatabase
 
 from testing_agent.models.sprint_daily_metrics import SprintDailyMetrics
-from testing_agent.services.sprint_daily_metrics import SprintDailyMetricsService
+from testing_agent.services.sprint_daily_metrics import (
+    SprintDailyMetricsService,
+    build_run_metrics,
+)
 
 
 class FakeSprintDailyMetricsRepository:
@@ -144,6 +147,21 @@ async def test_sprint_daily_metrics_upsert_builds_snapshot_from_sources():
     assert "metrics" not in result
 
 
+def test_run_metrics_treat_skipped_and_in_flight_results_as_not_executed():
+    metrics = build_run_metrics(
+        ["a", "b", "c", "d"],
+        {"a": "success", "b": "skipped", "c": "running", "d": "error"},
+    )
+
+    assert (
+        metrics.total,
+        metrics.executed,
+        metrics.pending,
+        metrics.success,
+        metrics.failed,
+    ) == (4, 2, 2, 1, 1)
+
+
 @pytest.mark.asyncio
 async def test_sprint_daily_metrics_get_returns_detail_context():
     repository = FakeSprintDailyMetricsRepository()
@@ -236,10 +254,48 @@ async def test_ui_metrics_aggregate_latest_suite_run_counts():
     result = await service.load_ui_metrics_from_local_runs("s1")
 
     assert result.total == 7
-    assert result.executed == 6
-    assert result.pending == 1
+    # 跳过项不构成执行证据：它留在未执行里，既不算通过也不算失败。
+    assert result.executed == 5
+    assert result.pending == 2
     assert result.success == 3
     assert result.failed == 2
+
+
+@pytest.mark.asyncio
+async def test_skipped_cases_are_not_executed_in_any_test_block():
+    """功能/API/UI 三块必须把同一个 skipped 状态算成同一种结果。"""
+    repository = FakeSprintDailyMetricsRepository()
+    repository.function_entry_statuses = ["passed", "skipped"]
+
+    async def list_api_case_ids_by_sprint(_sprint_id):
+        return ["api-1", "api-2"]
+
+    async def list_latest_api_run_statuses(_sprint_id):
+        return {"api-1": "success", "api-2": "skipped"}
+
+    async def list_latest_ui_suite_runs(_sprint_id):
+        return [
+            SimpleNamespace(
+                suite_id="suite-1",
+                total_count=2,
+                success_count=1,
+                failed_count=0,
+                error_count=0,
+                skipped_count=1,
+            )
+        ]
+
+    repository.list_api_case_ids_by_sprint = list_api_case_ids_by_sprint
+    repository.list_latest_api_run_statuses = list_latest_api_run_statuses
+    repository.list_latest_ui_suite_runs = list_latest_ui_suite_runs
+    service = SprintDailyMetricsService(repository)
+
+    result = await service.upsert("s1", "2026-01-23", None, "u1")
+
+    expected = {"total": 2, "executed": 1, "pending": 1, "success": 1, "failed": 0}
+    assert result["function"] == expected
+    assert result["api"] == expected
+    assert result["ui"] == expected
 
 
 @pytest.mark.asyncio
