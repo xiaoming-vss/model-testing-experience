@@ -19,6 +19,7 @@ import {
 import { useInterfaceDetailMutations, type InterfaceEditSession } from './useInterfaceDetailMutations'
 import {
   hasPendingInterfaceWrite,
+  isConfirmedSnapshotPendingApply,
   isStaleVersion,
   mergeAppliedVersion,
   pickNewerInterfaceSnapshot,
@@ -31,7 +32,15 @@ export type InterfaceDetailTab = 'params' | 'headers' | 'body' | 'response' | 's
 let nextDetailMountId = 0
 
 function createSessionState(routeKey: string, sessionId: number): InterfaceEditSession {
-  return { routeKey, sessionId, editVersion: 0, dirty: false, mounted: true, appliedVersion: null }
+  return {
+    routeKey,
+    sessionId,
+    editVersion: 0,
+    dirty: false,
+    mounted: true,
+    appliedVersion: null,
+    appliedSnapshot: null,
+  }
 }
 
 function buildDetailTabs(draft: ApiInterface | null): { key: InterfaceDetailTab; label: string; count?: number }[] {
@@ -103,6 +112,22 @@ function requestInterfaceDelete({
   })
 }
 
+function isSessionDraftBehindCache(
+  queryClient: ReturnType<typeof useQueryClient>,
+  detailKey: readonly ['apiInterface', string, string | undefined],
+  session: InterfaceEditSession,
+  isCreate: boolean,
+  interfaceId: string | undefined,
+) {
+  return isConfirmedSnapshotPendingApply({
+    isCreate,
+    dirty: session.dirty,
+    interfaceId,
+    confirmedSnapshot: isCreate ? undefined : queryClient.getQueryData<ApiInterface>(detailKey),
+    appliedSnapshot: session.appliedSnapshot,
+  })
+}
+
 export function useInterfaceDetailPage() {
   const { interfaceId } = useParams<{ interfaceId: string }>()
   const isCreate = !interfaceId
@@ -116,6 +141,7 @@ export function useInterfaceDetailPage() {
   const { repositories, repositoriesQuery } = useSoftwareRepositoryList(projectId)
 
   const [draft, setDraft] = useState<ApiInterface | null>(null)
+  const [appliedSnapshot, setAppliedSnapshot] = useState<ApiInterface | null>(null)
   const [tagsText, setTagsText] = useState('')
   const [jsonTexts, setJsonTexts] = useState<JsonTexts>(EMPTY_JSON_TEXTS)
   const [activeTab, setActiveTab] = useState<InterfaceDetailTab>('params')
@@ -154,6 +180,7 @@ export function useInterfaceDetailPage() {
     activeSessionRef.current = createSessionState(routeKey, nextSessionId)
     setSessionId(nextSessionId)
     setDraft(null)
+    setAppliedSnapshot(null)
     setTagsText('')
     setJsonTexts(EMPTY_JSON_TEXTS)
     setActiveTab('params')
@@ -166,7 +193,9 @@ export function useInterfaceDetailPage() {
     const data = interfaceQuery.data
     if (isStaleVersion(data.version, current.appliedVersion)) return
     current.appliedVersion = mergeAppliedVersion(current.appliedVersion, data.version)
+    current.appliedSnapshot = data
     setDraft(data)
+    setAppliedSnapshot(data)
     setTagsText(data.tags.join(', '))
     setJsonTexts(jsonTextsOf(data))
     setDirty(false)
@@ -193,11 +222,19 @@ export function useInterfaceDetailPage() {
     isSaving, isDeleting, isTargetBusy, isForeignWritePending, saveMutation, submitSave, deleteMutation,
   } = useInterfaceDetailMutations({
     mountId, routeKey, sessionId, projectId, interfaceId, isCreate, draft, tagsText, jsonTexts,
-    interfaceInActiveProject, activeSessionRef, setDraft, setTagsText, setJsonTexts, setDirty, navigate,
+    interfaceInActiveProject, activeSessionRef, setDraft, setAppliedSnapshot, setTagsText, setJsonTexts, setDirty, navigate,
   })
 
-  const draftLocked = (isCreate && isSaving) || isForeignWritePending
+  const awaitingSnapshotApply = isConfirmedSnapshotPendingApply({
+    isCreate, dirty, interfaceId, confirmedSnapshot: interfaceQuery.data, appliedSnapshot,
+  })
+  const draftLocked = (isCreate && isSaving) || isForeignWritePending || awaitingSnapshotApply
   const editLocked = !canWrite || draftLocked
+  const saveLocked = isTargetBusy || awaitingSnapshotApply
+
+  function isEditBlocked() {
+    return draftLocked || isSessionDraftBehindCache(queryClient, detailKey, activeSessionRef.current, isCreate, interfaceId)
+  }
 
   function markDirty() {
     activeSessionRef.current.editVersion += 1
@@ -206,51 +243,31 @@ export function useInterfaceDetailPage() {
   }
 
   function patch(patchValue: Partial<ApiInterface>) {
-    if (draftLocked) return
+    if (isEditBlocked()) return
     setDraft(previous => (previous ? { ...previous, ...patchValue } : previous))
     markDirty()
   }
 
   function changePath(path: string) {
-    if (draftLocked || draft?.path === path) return
-    setDraft(previous =>
-      previous
-        ? { ...previous, path, pathParams: syncPathParams(path, previous.pathParams) }
-        : previous,
-    )
+    if (isEditBlocked() || draft?.path === path) return
+    setDraft(previous => (previous ? { ...previous, path, pathParams: syncPathParams(path, previous.pathParams) } : previous))
     markDirty()
   }
 
   function changeRepository(softwareRepositoryId: string) {
-    if (draftLocked) return
+    if (isEditBlocked()) return
     setDraft(previous => applyRepositorySelection(previous, repositories, softwareRepositoryId))
     markDirty()
   }
 
-  const updateTagsText: typeof setTagsText = value => {
-    if (draftLocked) return
-    setTagsText(value)
-    markDirty()
-  }
-
-  const updateJsonTexts: typeof setJsonTexts = value => {
-    if (draftLocked) return
-    setJsonTexts(value)
-    markDirty()
-  }
+  const updateTagsText: typeof setTagsText = value => { if (!isEditBlocked()) { setTagsText(value); markDirty() } }
+  const updateJsonTexts: typeof setJsonTexts = value => { if (!isEditBlocked()) { setJsonTexts(value); markDirty() } }
 
   function confirmDelete() {
     if (!draft || isCreate) return
-    if (draft.interfaceId !== interfaceId) {
-      message.info('接口正在切换，请稍候再操作')
-      return
-    }
+    if (draft.interfaceId !== interfaceId) { message.info('接口正在切换，请稍候再操作'); return }
     requestInterfaceDelete({
-      queryClient,
-      draft,
-      mountId,
-      routeKey,
-      projectId,
+      queryClient, draft, mountId, routeKey, projectId,
       sessionId: activeSessionRef.current.sessionId,
       onDelete: target => deleteMutation.mutateAsync(target),
     })
@@ -259,41 +276,11 @@ export function useInterfaceDetailPage() {
   const tabs = buildDetailTabs(draft)
 
   return {
-    interfaceId,
-    isCreate,
-    navigate,
-    projectId,
-    canWrite,
-    allRequirements,
-    repositories,
-    repositoriesQuery,
-    draft,
-    dirty,
-    tagsText,
-    setTagsText: updateTagsText,
-    jsonTexts,
-    setJsonTexts: updateJsonTexts,
-    activeTab,
-    setActiveTab,
-    importOpen,
-    setImportOpen,
-    interfaceQuery,
-    selectedRepository,
-    interfaceInActiveProject,
-    editLocked,
-    isSaving,
-    isDeleting,
-    isTargetBusy,
-    saveMutation,
-    submitSave,
-    deleteMutation,
-    patch,
-    changePath,
-    changeRepository,
-    confirmDelete,
-    tabs,
-    treeView,
-    ...groupActions,
+    interfaceId, isCreate, navigate, projectId, canWrite, allRequirements, repositories, repositoriesQuery,
+    draft, dirty, tagsText, setTagsText: updateTagsText, jsonTexts, setJsonTexts: updateJsonTexts,
+    activeTab, setActiveTab, importOpen, setImportOpen, interfaceQuery, selectedRepository, interfaceInActiveProject,
+    editLocked, isSaving, isDeleting, isTargetBusy, saveLocked, saveMutation, submitSave, deleteMutation,
+    patch, changePath, changeRepository, confirmDelete, tabs, treeView, ...groupActions,
   } as const
 }
 

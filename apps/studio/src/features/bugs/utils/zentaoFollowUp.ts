@@ -1,6 +1,9 @@
+import type { BugZentaoJob, BugZentaoPush } from '../types'
+import { isZentaoJobActive } from './zentaoJobs'
+
 export const DEFAULT_FOLLOW_UP_RETRY_MESSAGE = '附件和正文图片续同步未确认完成，请点击重试继续同步'
-export const UNVERIFIED_FOLLOW_UP_RETRY_MESSAGE =
-  '原字段修改任务已被后续任务覆盖，无法自动确认结果；若字段已更新可点击重试继续同步'
+export const UNVERIFIED_FOLLOW_UP_NOTICE =
+  '原字段修改任务结果已被后续任务覆盖，未确认成功前不会自动续同步；请先核对远端字段，如需补传附件或正文图片可使用下方推送入口。'
 
 export type ZentaoFollowUp = {
   actor: string | null
@@ -11,8 +14,66 @@ export type ZentaoFollowUp = {
   errorMessage?: string
 }
 
+export type ZentaoSubmissionConfirmation = {
+  actor: string | null
+  bugId: string
+  epoch: number
+  token: number
+  syncAfterFields: boolean
+  followUpRequestId: string | null
+}
+
+export type FailedFollowUp = {
+  actor: string | null
+  jobId: string
+  requestId: string
+  errorMessage: string
+}
+
+let nextConfirmationToken = 0
+const latestConfirmationByKey = new Map<string, number>()
+
 function key(actor: string, bugId: string) {
   return `mtx:zentao-follow-up:${encodeURIComponent(actor)}:${encodeURIComponent(bugId)}`
+}
+
+function confirmationKey(actor: string | null, bugId: string) {
+  return `${encodeURIComponent(actor ?? '')}:${encodeURIComponent(bugId)}`
+}
+
+function writeFollowUpStorage(actor: string | null, bugId: string, value: ZentaoFollowUp | null) {
+  if (!actor) return
+  try {
+    if (value) {
+      sessionStorage.setItem(key(actor, bugId), JSON.stringify({
+        jobId: value.jobId,
+        requestId: value.requestId,
+        ...(value.fieldsSucceeded ? { fieldsSucceeded: true } : {}),
+        ...(value.errorMessage ? { errorMessage: value.errorMessage } : {}),
+      }))
+    } else sessionStorage.removeItem(key(actor, bugId))
+  } catch { /* A disabled session store does not prevent the accepted job from running. */ }
+}
+
+/** 在用户确认提交时冻结本次确认归属令牌；新确认或外部写入都会递增令牌使旧回执失效。 */
+export function claimFollowUpConfirmation(actor: string | null, bugId: string): number {
+  const token = ++nextConfirmationToken
+  latestConfirmationByKey.set(confirmationKey(actor, bugId), token)
+  return token
+}
+
+/** 仅当本次确认仍拥有 (actor, bugId) 最新令牌时持久化，允许离页后迟到首次 202 落盘且不覆盖新确认。 */
+export function commitConfirmationFollowUp(
+  actor: string | null,
+  bugId: string,
+  token: number,
+  value: ZentaoFollowUp | null,
+): boolean {
+  const mapKey = confirmationKey(actor, bugId)
+  if (latestConfirmationByKey.get(mapKey) !== token) return false
+  latestConfirmationByKey.set(mapKey, ++nextConfirmationToken)
+  writeFollowUpStorage(actor, bugId, value)
+  return true
 }
 
 export function readFollowUp(actor: string | null, bugId: string): ZentaoFollowUp | null {
@@ -39,17 +100,8 @@ export function readFollowUp(actor: string | null, bugId: string): ZentaoFollowU
 }
 
 export function saveFollowUp(actor: string | null, bugId: string, value: ZentaoFollowUp | null) {
-  if (!actor) return
-  try {
-    if (value) {
-      sessionStorage.setItem(key(actor, bugId), JSON.stringify({
-        jobId: value.jobId,
-        requestId: value.requestId,
-        ...(value.fieldsSucceeded ? { fieldsSucceeded: true } : {}),
-        ...(value.errorMessage ? { errorMessage: value.errorMessage } : {}),
-      }))
-    } else sessionStorage.removeItem(key(actor, bugId))
-  } catch { /* A disabled session store does not prevent the accepted job from running. */ }
+  latestConfirmationByKey.set(confirmationKey(actor, bugId), ++nextConfirmationToken)
+  writeFollowUpStorage(actor, bugId, value)
 }
 
 export function isFollowUpSuperseded(actor: string | null, bugId: string, expectedRequestId: string) {
@@ -68,7 +120,7 @@ export function updateFollowUpIfOwned(
   if (!actor || next.actor !== actor) return false
   const stored = readFollowUp(actor, bugId)
   if (!stored || stored.requestId !== expectedRequestId) return false
-  saveFollowUp(actor, bugId, next)
+  writeFollowUpStorage(actor, bugId, next)
   return true
 }
 
@@ -81,6 +133,64 @@ export function clearFollowUpIfOwned(
   if (!actor) return false
   const stored = readFollowUp(actor, bugId)
   if (!stored || stored.requestId !== expectedRequestId) return false
-  saveFollowUp(actor, bugId, null)
+  writeFollowUpStorage(actor, bugId, null)
   return true
+}
+
+export function isMatchingFieldsSuccess(job: BugZentaoJob | null | undefined, jobId: string) {
+  return Boolean(job && job.jobId === jobId && job.taskType === 'zentao_bug_fields_update' && job.jobStatus === 'succeeded')
+}
+
+export function isMatchingFieldsVeto(job: BugZentaoJob | null | undefined, jobId: string) {
+  return Boolean(job && job.jobId === jobId && !isZentaoJobActive(job) && job.jobStatus !== 'succeeded')
+}
+
+export function isContentConfirmedSynced(data?: BugZentaoPush | null, job?: BugZentaoJob | null) {
+  if (!data || data.status !== 'succeeded') return false
+  const incomplete = (status?: string) => Boolean(status && !['none', 'succeeded'].includes(status))
+  if (incomplete(data.attachmentStatus) || incomplete(data.descriptionStatus)) return false
+  if (job?.taskType === 'zentao_bug_sync' && job.jobStatus === 'succeeded') return true
+  return data.attachmentStatus === 'succeeded' || data.descriptionStatus === 'succeeded'
+}
+
+export function classifyFollowUpState(
+  data: BugZentaoPush,
+  job: BugZentaoJob | null | undefined,
+  next: ZentaoFollowUp,
+  actor: string | null,
+) {
+  if (next.actor !== actor) return 'drop-local' as const
+  if (isContentConfirmedSynced(data, job)) return 'clear' as const
+  if (next.fieldsSucceeded) return 'restore-retry' as const
+  if (!job) return 'keep' as const
+  if (next.jobId === job.jobId) {
+    if (isZentaoJobActive(job)) return 'keep' as const
+    if (job.jobStatus !== 'succeeded') return 'clear' as const
+    return next.started ? ('keep' as const) : ('submit' as const)
+  }
+  // 原字段任务终态尚未观察到且当前任务为无关任务：保留待核对记录，禁止解锁续同步。
+  return 'unverified' as const
+}
+
+export function restoreFailedFollowUp(previous: FailedFollowUp | null, next: ZentaoFollowUp): FailedFollowUp {
+  if (previous && previous.actor === next.actor && previous.requestId === next.requestId) return previous
+  return {
+    actor: next.actor,
+    jobId: next.jobId,
+    requestId: next.requestId,
+    errorMessage: next.errorMessage ?? DEFAULT_FOLLOW_UP_RETRY_MESSAGE,
+  }
+}
+
+export function buildConfirmedFollowUp(
+  result: BugZentaoJob,
+  confirmation: ZentaoSubmissionConfirmation,
+): ZentaoFollowUp | null {
+  if (!confirmation.syncAfterFields || !confirmation.followUpRequestId) return null
+  return {
+    actor: confirmation.actor,
+    jobId: result.jobId,
+    requestId: confirmation.followUpRequestId,
+    started: false,
+  }
 }

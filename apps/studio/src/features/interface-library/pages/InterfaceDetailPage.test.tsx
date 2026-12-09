@@ -9,6 +9,9 @@ import { ApiError } from '@/services/api'
 import { message } from '@/shared/utils/feedback'
 import { interfaceLibraryApi } from '../api/interfaceLibrary.api'
 import type { SoftwareRepository, ApiInterface, ApiInterfaceListItem } from '../types'
+import { useInterfaceDetailPage, type InterfaceDetailPageModel } from '../hooks/useInterfaceDetailPage'
+import { InterfaceDetailTopbar } from '../components/InterfaceDetailTopbar'
+import { InterfaceEditorCard } from '../components/InterfaceEditorCard'
 import { InterfaceDetailPage } from './InterfaceDetailPage'
 
 vi.mock('@/shared/utils/feedback', () => ({ message: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }))
@@ -1091,5 +1094,152 @@ describe('InterfaceDetailPage', () => {
         }),
       ),
     )
+  })
+
+  it('keeps inputs and save locked between cache confirmation / mutation settle and draft apply', async () => {
+    const user = userEvent.setup()
+    const secondInterface: ApiInterface = {
+      ...apiInterface,
+      interfaceId: 'api-2',
+      name: '更新订单',
+      method: 'PUT',
+      path: '/orders/{orderId}/update',
+      tags: ['订单'],
+    }
+    const savedNameN1: ApiInterface = {
+      ...apiInterface,
+      name: '查询订单-N1',
+      version: 3,
+      updatedAt: '2026-11-12T10:05:00',
+    }
+    vi.mocked(interfaceLibraryApi.getApiInterface).mockImplementation(async id =>
+      id === 'api-2' ? secondInterface : apiInterface,
+    )
+    let resolveSaveN1!: (value: ApiInterface) => void
+    vi.mocked(interfaceLibraryApi.updateApiInterface).mockImplementationOnce(
+      () => new Promise<ApiInterface>(resolve => { resolveSaveN1 = resolve }),
+    )
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    clients.push(client)
+    seedOwnerProject(client)
+    client.setQueryData(['apiInterface', 'project-1', 'api-2'], secondInterface)
+
+    const observedSnapshots: Array<{
+      interfaceId?: string
+      draftName?: string
+      cacheName?: string
+      isSaving: boolean
+      editLocked: boolean
+      saveLocked: boolean
+      page: InterfaceDetailPageModel
+    }> = []
+    const getLatestPage = () => observedSnapshots[observedSnapshots.length - 1]!.page
+
+    function ObservedDetailHarness() {
+      const page = useInterfaceDetailPage()
+      const navigate = useNavigate()
+      const cached = client.getQueryData<ApiInterface>(['apiInterface', 'project-1', page.interfaceId])
+      observedSnapshots.push({
+        interfaceId: page.interfaceId,
+        draftName: page.draft?.name,
+        cacheName: cached?.name,
+        isSaving: page.isSaving,
+        editLocked: page.editLocked,
+        saveLocked: page.saveLocked,
+        page,
+      })
+      return (
+        <>
+          <button type="button" onClick={() => navigate('/asset-library/interfaces/api-1')}>切到A</button>
+          <button type="button" onClick={() => navigate('/asset-library/interfaces/api-2')}>切到B</button>
+          <InterfaceDetailTopbar page={page} />
+          <InterfaceEditorCard page={page} />
+        </>
+      )
+    }
+
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/asset-library/interfaces/api-1']}>
+          <Routes>
+            <Route path="/asset-library/interfaces/:interfaceId" element={<ObservedDetailHarness />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    // Session 1 edits N0 -> N1 and clicks Save; same-session input stays editable while saving.
+    const nameInput = await screen.findByLabelText('接口名称')
+    await user.clear(nameInput)
+    await user.type(nameInput, '查询订单-N1')
+    await user.click(screen.getByRole('button', { name: '保存接口' }))
+    await waitFor(() => expect(resolveSaveN1).toBeTypeOf('function'))
+    expect(getLatestPage().editLocked).toBe(false)
+
+    // Switch A -> B -> A so session 3 holds stale draft N0 while session 1's save is pending.
+    await user.click(screen.getByRole('button', { name: '切到B' }))
+    await waitFor(() => expect(screen.getByLabelText('接口名称')).toHaveValue('更新订单'))
+    await user.click(screen.getByRole('button', { name: '切到A' }))
+    await waitFor(() => expect(screen.getByLabelText('接口名称')).toHaveValue('查询订单'))
+    expect(getLatestPage().editLocked).toBe(true)
+    expect(getLatestPage().saveLocked).toBe(true)
+
+    // Capture session 3's stale handlers pointing at draft=N0 BEFORE cache confirm & draft apply.
+    const stalePage = getLatestPage()
+    observedSnapshots.length = 0
+
+    // Phase 1: cache confirms N1 while draft is still N0; stale synchronous edit/save attempts must be blocked.
+    await act(async () => {
+      client.setQueryData(['apiInterface', 'project-1', 'api-1'], savedNameN1)
+      stalePage.changePath('/stale-should-ignore')
+      stalePage.submitSave()
+      resolveSaveN1(savedNameN1)
+    })
+
+    await waitFor(() => expect(screen.getByLabelText('接口名称')).toHaveValue('查询订单-N1'))
+    await waitFor(() => expect(getLatestPage().isSaving).toBe(false))
+
+    // No second PATCH with stale N0 was ever fired and path was never mutated.
+    expect(interfaceLibraryApi.updateApiInterface).toHaveBeenCalledTimes(1)
+    expect(screen.getByLabelText('接口路径')).toHaveValue('/orders/{orderId}')
+
+    // Every observed render on api-1 where cache already had N1 while draft was still N0
+    // MUST have had BOTH editLocked and saveLocked true.
+    const phase1GapRenders = observedSnapshots.filter(
+      snap => snap.interfaceId === 'api-1' && snap.cacheName === '查询订单-N1' && snap.draftName === '查询订单',
+    )
+    expect(phase1GapRenders.length).toBeGreaterThan(0)
+    for (const snap of phase1GapRenders) {
+      expect(snap.editLocked).toBe(true)
+      expect(snap.saveLocked).toBe(true)
+    }
+
+    // Phase 2: isolate zero-pending-mutation gap (isSaving === false) when a newer confirmed v4 hits cache
+    // before draft updates from N1 -> v4.
+    const confirmedV4: ApiInterface = { ...savedNameN1, name: '查询订单-v4', version: 4 }
+    const preV4Page = getLatestPage()
+    observedSnapshots.length = 0
+    await act(async () => {
+      client.setQueryData(['apiInterface', 'project-1', 'api-1'], confirmedV4)
+      preV4Page.changePath('/stale-v3-path')
+      preV4Page.submitSave()
+    })
+
+    await waitFor(() => expect(screen.getByLabelText('接口名称')).toHaveValue('查询订单-v4'))
+    expect(interfaceLibraryApi.updateApiInterface).toHaveBeenCalledTimes(1)
+    expect(screen.getByLabelText('接口路径')).toHaveValue('/orders/{orderId}')
+
+    const phase2GapRenders = observedSnapshots.filter(
+      snap => snap.interfaceId === 'api-1' && snap.cacheName === '查询订单-v4' && snap.draftName === '查询订单-N1',
+    )
+    expect(phase2GapRenders.length).toBeGreaterThan(0)
+    for (const snap of phase2GapRenders) {
+      expect(snap.isSaving).toBe(false)
+      expect(snap.editLocked).toBe(true)
+      expect(snap.saveLocked).toBe(true)
+    }
+    expect(getLatestPage().editLocked).toBe(false)
+    expect(getLatestPage().saveLocked).toBe(false)
   })
 })

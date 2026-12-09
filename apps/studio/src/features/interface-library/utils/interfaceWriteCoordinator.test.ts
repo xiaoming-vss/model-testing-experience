@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { deferred } from '@/test/deferred'
 import {
   interfaceTargetKey,
+  isConfirmedSnapshotPendingApply,
   isNewerOrEqualVersion,
   isStaleVersion,
   matchesForeignPendingWrite,
@@ -139,6 +140,55 @@ describe('interfaceWriteCoordinator', () => {
         sessionId: 2,
         projectId: 'project-1',
         interfaceId: 'api-2',
+      }),
+    ).toBe(false)
+  })
+
+  it('keeps draft locked between cache confirmation and draft application, without blocking dirty same-session edits', () => {
+    const v2 = { interfaceId: 'api-1', version: 2, name: 'N0' } as ApiInterface
+    const v3 = { interfaceId: 'api-1', version: 3, name: 'N1' } as ApiInterface
+
+    // Cache already has v3 while the session has only applied v2: must stay locked.
+    expect(
+      isConfirmedSnapshotPendingApply({
+        isCreate: false,
+        dirty: false,
+        interfaceId: 'api-1',
+        confirmedSnapshot: v3,
+        appliedSnapshot: v2,
+      }),
+    ).toBe(true)
+
+    // Once v3 is applied to draft, lock clears.
+    expect(
+      isConfirmedSnapshotPendingApply({
+        isCreate: false,
+        dirty: false,
+        interfaceId: 'api-1',
+        confirmedSnapshot: v3,
+        appliedSnapshot: v3,
+      }),
+    ).toBe(false)
+
+    // Same-session continuous editing (dirty=true) is never blocked.
+    expect(
+      isConfirmedSnapshotPendingApply({
+        isCreate: false,
+        dirty: true,
+        interfaceId: 'api-1',
+        confirmedSnapshot: v3,
+        appliedSnapshot: v2,
+      }),
+    ).toBe(false)
+
+    // A stale older snapshot cannot re-lock a newer applied snapshot.
+    expect(
+      isConfirmedSnapshotPendingApply({
+        isCreate: false,
+        dirty: false,
+        interfaceId: 'api-1',
+        confirmedSnapshot: v2,
+        appliedSnapshot: v3,
       }),
     ).toBe(false)
   })

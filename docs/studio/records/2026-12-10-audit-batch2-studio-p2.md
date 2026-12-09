@@ -23,9 +23,10 @@
 - 初次实施验证（提交 `a820b52b`）：在独立工作区使用 Node `v22.23.1` 执行 `npm ci` 与 `VITEST_MAX_WORKERS=2 npm run verify`，退出码 0，Vitest 通过 239 个测试文件、1,428 个测试用例，0 失败。
 - 首轮 Codex 评审整改复验（提交 `b0384750`）：退出码 0，Vitest 通过 240 个测试文件、1,436 个测试用例，0 失败。
 - 第 2 轮 Codex 评审整改复验（提交 `dd976927`）：退出码 0，Vitest 通过 241 个测试文件、1,445 个测试用例，0 失败。
-- 第 3 轮 Codex 评审整改复验：使用 Node `v22.23.1` 执行 `VITEST_MAX_WORKERS=2 npm run verify`，退出码为 0：
-  - `type-check`、`lint`（0 错误 0 警告）、`check:size`（63 文件，收紧 `useInterfaceDetailPage.ts` 函数行数基线 181 → 175）、`check:theme`（59 CSS / 651 TS/TSX）、`check:css:all`、`check:boundaries`（3/3 节点检查通过）、`check:tailwind`、`build`（4,580 模块）、`check:bundle` 全部通过。
-  - Vitest 全部通过：**241 个测试文件、1,452 个测试用例，0 失败**（较提交 `dd976927` 净增 7 个用例）。
+- 第 3 轮 Codex 评审整改复验（提交 `09fab24e`）：退出码 0，Vitest 通过 241 个测试文件、1,452 个测试用例，0 失败。
+- 第 4 轮 Codex 评审整改复验：使用 Node `v22.23.1` 执行 `VITEST_MAX_WORKERS=2 npm run verify`，退出码为 0：
+  - `type-check`、`lint`（0 错误 0 警告）、`check:size`（62 文件，`useInterfaceDetailPage.ts` 降至 137 行并移出例外基线）、`check:theme`（59 CSS / 651 TS/TSX）、`check:css:all`、`check:boundaries`（3/3 节点检查通过）、`check:tailwind`、`build`（4,580 模块）、`check:bundle` 全部通过。
+  - Vitest 全部通过：**241 个测试文件、1,456 个测试用例，0 失败**（较提交 `09fab24e` 净增 4 个用例）。
 - 本批聚焦前端状态、表单与结构收敛，真实控制面联调与浏览器视觉验收未执行。
 
 ## 首轮独立评审整改（基于 `a820b52b`）
@@ -56,3 +57,11 @@
 | 2. P2 FE-8 旧 GET v3 写回共享缓存影响重开与离线返回 | `interfaceWriteCoordinator.ts` 抽取 `pickNewerInterfaceSnapshot`，同时用于 `useInterfaceDetailMutations.ts` 的 `setQueryData` 与 `useInterfaceDetailPage.ts` 的 `fetchMonotonicInterface`（`useQuery` `queryFn` 提交缓存前与当前缓存择新），阻断旧 GET v3 覆盖共享缓存中的 v4。 | `InterfaceDetailPage.test.tsx` 在 GET v4 先于旧 PATCH v3 回归中补齐后续旧 GET v3 的共享缓存断言，以及离线离开并重开详情后仍展示 v4 的回归断言。 |
 | 3. P2 FE-9 旧 F1 续同步迟到成功/失败覆盖新 F2 与旧缓存 | `zentaoFollowUp.ts` 新增 `isFollowUpSuperseded`、`updateFollowUpIfOwned`、`clearFollowUpIfOwned`，按 `(actor, bugId, requestId)` 校验持久化归属；`useBugZentaoStatus.ts` 用 `instanceRef`（`bugId`/`mounted`/`epoch`）与 `canApplyFollowUpOutcome` 严格守卫，卸载旧实例或已被新 `requestId` 取代时绝不删改新确认、不写缓存也不触发 UI/提示。 | `BugZentaoPushPanel.worker.test.tsx` 新增 2 条回归（迟到成功 / 迟到失败），验证卸载旧实例的 F1 迟到后新 F2 的 `sessionStorage`、查询缓存与 UI 均完好无损；同步跑通 `BugZentaoPushPanel.test.tsx`（19/19）。 |
 | 4. P2 FE-9 离开时 F1 仍排队、重进遇无关任务误清确认 | `useBugZentaoStatus.ts` 的 `classifyFollowUpState` 在未观察到 `F1` 终态且当前 `activeJob`/`latestJob` 为无关任务时返回 `restore-unverified`，不再误清原 `requestId`、不盲目自动续同步，也不篡改 `fieldsSucceeded`；保留原 `requestId` 并提供待核对的显式重试入口（无关任务活动期间暂禁），仅在内容已确认同步或明确观察到原 `F1` 失败时清理，或观察到原 `F1` 成功时解锁自动续同步。 | `BugZentaoPushPanel.worker.test.tsx` 新增 3 条回归覆盖离开时 F1 仍排队、重进分别遭遇无关字段任务完成、无关内容同步失败及无关内容同步运行后取消，均保留原 `requestId`、不自动提交且支持原 `requestId` 显式重试结算。 |
+
+## 第 4 轮独立评审整改（基于 `09fab24e`）
+
+| 评审项 | 修正 | 回归覆盖 |
+| --- | --- | --- |
+| 1. P2 FE-8 缓存已确认、mutation 已结束但草稿尚未应用的时间窗 | `interfaceWriteCoordinator.ts` 在 `InterfaceEditSession` 记录 `appliedSnapshot` 并新增 `isConfirmedSnapshotPendingApply`；`useInterfaceDetailPage.ts`、`useInterfaceDetailMutations.ts` 与 `InterfaceDetailTopbar.tsx` 引入 `awaitingSnapshotApply` / `saveLocked` 及同步编辑/保存守卫，在当前会话切实将确认快照应用到 `draft` 前持续锁定所有输入与保存入口，同时保留原会话继续编辑（`dirty=true` 不阻塞）。 | `interfaceWriteCoordinator.test.ts` 新增 `isConfirmedSnapshotPendingApply` 单测；`InterfaceDetailPage.test.tsx` 新增显式隔离缓存确认、mutation settled（含 `isSaving === false` 零在途突变阶段）与草稿应用时机的渲染探针回归，验证过渡渲染均保持 `editLocked` 与 `saveLocked` 且旧句柄同步编辑/保存被忽略。 |
+| 2. P2 FE-9 首次字段 POST 离页后才收到 202 导致已确认续同步丢失 | `zentaoFollowUp.ts` 新增按 `(actor, bugId)` 单调递进的 `claimFollowUpConfirmation` 与 `commitConfirmationFollowUp`；`BugZentaoPushPanel.tsx` 在点击确认时通过 `createPushSubmission` + `jobs.beginConfirmation` 冻结 `actor`、`bugId`、`syncAfterFields` 与确认令牌；`useBugZentaoStatus.ts` 的 `accepted` 仅在仍拥有最新令牌时落盘持久化（允许离页后迟到首次 202 落盘），再校验实例存活以阻止旧实例改 UI、提示或写缓存，并防止旧回执覆盖更新确认。 | `BugZentaoPushPanel.worker.test.tsx` 新增 2 条回归：离页后到达首次字段 202 仍持久化原确认且旧实例不写缓存/提示、重进在字段成功后自动续同步；以及旧字段 202 迟到时不覆盖已存在的新确认 F2。 |
+| 3. P2 FE-9 未核实字段终态不得解锁「重试继续同步」或写 `fieldsSucceeded` | 对照 `docs/studio/zentao-sync-jobs.md`：将 `useBugZentaoStatus.ts` 拆分为 `followUpRetry`（仅 `fieldsSucceeded === true` 可重试）与只读 `followUpUnverified`（`classifyFollowUpState` 返回 `unverified`），`submitFollowUp` 与 `retryFollowUp` 硬门控要求原字段已明确成功才允许提交；`BugZentaoPushPanel.tsx` 拆出 `ZentaoFollowUpAlerts`，未核实状态仅展示「原字段修改任务结果待核对」只读提示、不提供「重试继续同步」按钮，用户仍可走已有「重试推送到禅道」独立入口。 | 更新 `BugZentaoPushPanel.worker.test.tsx` 的 3 条场景回归（无关字段完成、无关同步失败、无关同步运行后取消），断言不渲染「重试继续同步」、不自动提交、不写 `fieldsSucceeded: true`，且独立「重试推送到禅道」入口正常可用。 |

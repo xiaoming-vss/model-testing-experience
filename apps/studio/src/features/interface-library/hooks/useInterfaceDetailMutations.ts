@@ -12,6 +12,7 @@ import {
   INTERFACE_SAVE_MUTATION_KEY,
   hasPendingInterfaceWrite,
   interfaceTargetKey,
+  isConfirmedSnapshotPendingApply,
   isStaleVersion,
   matchesForeignPendingWrite,
   matchesPendingDelete,
@@ -28,6 +29,7 @@ export type { DeleteInterfaceVariables, InterfaceEditSession, SaveInterfaceVaria
 
 type SaveEditorSetters = {
   setDraft: Dispatch<SetStateAction<ApiInterface | null>>
+  setAppliedSnapshot: Dispatch<SetStateAction<ApiInterface | null>>
   setTagsText: Dispatch<SetStateAction<string>>
   setJsonTexts: Dispatch<SetStateAction<JsonTexts>>
   setDirty: Dispatch<SetStateAction<boolean>>
@@ -52,7 +54,9 @@ function syncEditorWithConfirmedSnapshot(
   }
   current.dirty = false
   current.appliedVersion = mergeAppliedVersion(current.appliedVersion, confirmedSnapshot.version)
+  current.appliedSnapshot = confirmedSnapshot
   setters.setDraft(confirmedSnapshot)
+  setters.setAppliedSnapshot(confirmedSnapshot)
   setters.setTagsText(confirmedSnapshot.tags.join(', '))
   setters.setJsonTexts(jsonTextsOf(confirmedSnapshot))
   setters.setDirty(false)
@@ -123,7 +127,7 @@ type UseInterfaceDetailMutationsParams = SaveEditorSetters & {
 export function useInterfaceDetailMutations(params: UseInterfaceDetailMutationsParams) {
   const {
     mountId, routeKey, sessionId, projectId, interfaceId, isCreate, draft, tagsText, jsonTexts,
-    interfaceInActiveProject, activeSessionRef, setDraft, setTagsText, setJsonTexts, setDirty, navigate,
+    interfaceInActiveProject, activeSessionRef, setDraft, setAppliedSnapshot, setTagsText, setJsonTexts, setDirty, navigate,
   } = params
   const queryClient = useQueryClient()
   const pendingSaveIdRef = useRef(0)
@@ -160,7 +164,7 @@ export function useInterfaceDetailMutations(params: UseInterfaceDetailMutationsP
       queryClient.invalidateQueries({ queryKey: ['softwareRepositories', variables.projectId] })
       message.success(variables.kind === 'create' ? '接口已创建' : '接口已保存')
       syncEditorWithConfirmedSnapshot(activeSessionRef.current, variables, confirmedSnapshot, {
-        setDraft, setTagsText, setJsonTexts, setDirty, navigate,
+        setDraft, setAppliedSnapshot, setTagsText, setJsonTexts, setDirty, navigate,
       })
     },
     onError: error => message.error(getErrorMessage(error)),
@@ -214,6 +218,20 @@ export function useInterfaceDetailMutations(params: UseInterfaceDetailMutationsP
         interfaceId: isCreate ? undefined : draft?.interfaceId,
       }
       if (hasPendingInterfaceWrite(queryClient, pendingContext)) return
+      const cachedSnapshot = isCreate
+        ? undefined
+        : queryClient.getQueryData<ApiInterface>(['apiInterface', projectId, interfaceId])
+      if (
+        isConfirmedSnapshotPendingApply({
+          isCreate,
+          dirty: liveSession.dirty,
+          interfaceId,
+          confirmedSnapshot: cachedSnapshot,
+          appliedSnapshot: liveSession.appliedSnapshot,
+        })
+      ) {
+        return
+      }
       const variables = buildSaveVariables({
         draft, isCreate, interfaceId, interfaceInActiveProject, tagsText, jsonTexts,
         saveId: ++pendingSaveIdRef.current, mountId, routeKey, projectId, session: liveSession,

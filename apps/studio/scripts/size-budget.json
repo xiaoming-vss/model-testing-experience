@@ -120,9 +120,6 @@
     "src/features/interface-library/components/SoftwareRepositoryTree.tsx": {
       "maxLinesPerFunction": 302
     },
-    "src/features/interface-library/hooks/useInterfaceDetailPage.ts": {
-      "maxLinesPerFunction": 175
-    },
     "src/features/interface-library/hooks/useInterfaceGroupActions.ts": {
       "maxLinesPerFunction": 252
     },

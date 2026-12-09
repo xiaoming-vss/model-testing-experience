@@ -12,6 +12,7 @@ export type InterfaceEditSession = {
   dirty: boolean
   mounted: boolean
   appliedVersion: number | null
+  appliedSnapshot: ApiInterface | null
 }
 
 export type SaveInterfaceVariables =
@@ -64,6 +65,30 @@ export function pickNewerInterfaceSnapshot(
 ): ApiInterface {
   if (!current || current.interfaceId !== incoming.interfaceId) return incoming
   return isNewerOrEqualVersion(incoming, current) ? incoming : current
+}
+
+/**
+ * 判断共享缓存已有更新（或同版本新对象）的确认快照，但当前编辑会话尚未将该快照应用到草稿。
+ * 命中时必须继续锁定草稿输入与所有保存入口，防止 mutation 刚结束而草稿尚未同步时提交旧载荷。
+ */
+export function isConfirmedSnapshotPendingApply({
+  isCreate,
+  dirty,
+  interfaceId,
+  confirmedSnapshot,
+  appliedSnapshot,
+}: {
+  isCreate: boolean
+  dirty: boolean
+  interfaceId: string | undefined
+  confirmedSnapshot: ApiInterface | undefined
+  appliedSnapshot: ApiInterface | null
+}) {
+  if (isCreate || dirty || !interfaceId || !confirmedSnapshot) return false
+  if (confirmedSnapshot.interfaceId !== interfaceId) return false
+  if (appliedSnapshot === confirmedSnapshot) return false
+  if (!appliedSnapshot || appliedSnapshot.interfaceId !== interfaceId) return true
+  return isNewerOrEqualVersion(confirmedSnapshot, appliedSnapshot)
 }
 
 export function isStaleVersion(version: number | undefined, appliedVersion: number | null) {

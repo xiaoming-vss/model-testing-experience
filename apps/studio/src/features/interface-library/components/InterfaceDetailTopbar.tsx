@@ -27,6 +27,7 @@ export function InterfaceDetailTopbar({ page }: { page: InterfaceDetailPageModel
     isSaving,
     isDeleting,
     isTargetBusy,
+    saveLocked,
     submitSave,
     setImportOpen,
     confirmDelete,
@@ -134,7 +135,7 @@ export function InterfaceDetailTopbar({ page }: { page: InterfaceDetailPageModel
             className="if-save-button"
             icon={<SaveOutlined />}
             loading={isSaving}
-            disabled={saveDisabled || isTargetBusy}
+            disabled={saveDisabled || saveLocked}
             onClick={submitSave}
           >
             <span className={MOBILE_ACTION_LABEL}>
