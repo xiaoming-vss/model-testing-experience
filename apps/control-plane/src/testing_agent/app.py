@@ -9,7 +9,6 @@ from testing_agent.core.config import Settings, get_settings
 from testing_agent.core.errors import (
     AppError,
     ErrBadRequest,
-    ErrInternalServerError,
     ErrUnauthorized,
     app_error_payload,
     success_payload,
@@ -130,13 +129,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         request.state.http_business_code = error.code
         return JSONResponse(status_code=error.http_code, content=app_error_payload(error))
-
-    @app.exception_handler(Exception)
-    async def handle_unexpected_error(_: Request, __: Exception) -> JSONResponse:
-        return JSONResponse(
-            status_code=ErrInternalServerError.http_code,
-            content=app_error_payload(ErrInternalServerError),
-        )
 
     @app.get("/", response_model=ApiResponse[MessageData])
     async def root():

@@ -22,11 +22,7 @@ from testing_agent.schemas.workers import (
     WorkerTaskEventRequest,
 )
 from testing_agent.services.worker_domains import api, ui
-from testing_agent.services.worker_domains.events import LEASE_SECONDS as LEASE_SECONDS
-from testing_agent.services.worker_domains.events import apply_event_to_task as apply_event_to_task
-from testing_agent.services.worker_domains.events import parse_event_time as parse_event_time
-from testing_agent.services.worker_domains.events import task_payload as task_payload
-from testing_agent.services.worker_domains.events import update_task_claimed as update_task_claimed
+from testing_agent.services.worker_domains.events import task_payload
 
 
 def llm_credentials_payload(

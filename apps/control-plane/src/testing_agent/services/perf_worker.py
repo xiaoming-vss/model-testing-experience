@@ -29,11 +29,12 @@ from testing_agent.services.perf_suite_run import (
 )
 from testing_agent.services.stored_file import StoredFileService
 from testing_agent.services.test_data import is_shared_file
-from testing_agent.services.worker import find_task, parse_event_time
+from testing_agent.services.worker import find_task
 from testing_agent.services.worker_authorization import authorize_execution
 from testing_agent.services.worker_domains.events import (
     PERF_LEASE_SECONDS,
     apply_event_to_task,
+    parse_event_time,
     update_task_claimed,
 )
 from testing_agent.services.worker_domains.guard import ensure_worker_match
