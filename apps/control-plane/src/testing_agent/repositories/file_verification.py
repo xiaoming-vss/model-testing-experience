@@ -10,6 +10,7 @@ from testing_agent.models.project import Project
 from testing_agent.models.project_member import ProjectMember
 from testing_agent.models.stored_file import StoredFile
 from testing_agent.models.user import User
+from testing_agent.repositories.project_access import ProjectAccessRepository
 
 
 class FileVerificationRepository:
@@ -33,18 +34,8 @@ class FileVerificationRepository:
     async def access_facts(
         self, project_id: str, user_id: str
     ) -> tuple[Project | None, User | None, str | None]:
-        # Match project writes and ownership transfer: user, project, membership.
-        user = await self.session.scalar(
-            select(User)
-            .where(User.user_id == user_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
-        project = await self.session.scalar(
-            select(Project)
-            .where(Project.project_id == project_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
+        user, project = await ProjectAccessRepository(self.session).lock_actor_and_project(
+            user_id, project_id
         )
         role = await self.session.scalar(
             select(ProjectMember.role)

@@ -20,9 +20,8 @@ from testing_agent.models.integration_job import (
     IntegrationRestoreReview,
     IntegrationRuntime,
 )
-from testing_agent.models.project import Project
 from testing_agent.models.stored_file import StoredFile
-from testing_agent.models.user import User
+from testing_agent.repositories.project_access import ProjectAccessRepository
 from testing_agent.services.integration_authorization import IntegrationSubject
 from testing_agent.services.integration_restore_read import read_restore_proof, require
 from testing_agent.services.integration_runtime import key_digest
@@ -100,14 +99,8 @@ class IntegrationRestoreService:
         project_id = await self.session.scalar(select(Bug.project_id).where(Bug.bug_id == bug_id))
         if project_id is None:
             raise ErrNotFound()
-        project = await self.session.scalar(
-            select(Project)
-            .where(Project.project_id == project_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
-        user = await self.session.scalar(
-            select(User).where(User.user_id == actor).with_for_update()
+        user, project = await ProjectAccessRepository(self.session).lock_actor_and_project(
+            actor, project_id
         )
         if (
             project is None

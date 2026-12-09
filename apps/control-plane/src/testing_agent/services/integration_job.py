@@ -6,11 +6,11 @@ No command makes remote calls; failed commands must roll back the request transa
 
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Protocol
 from uuid import uuid4
 
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 
 from testing_agent.core.errors import AppError, ErrNotFound
 from testing_agent.core.utc import as_utc
@@ -46,12 +46,15 @@ ApplyResult = Callable[[IntegrationJob, IntegrationJobStep, bool], Awaitable[Non
 ValidatePrepare = Callable[
     [IntegrationJob, IntegrationJobStep, IntegrationPrepareRequest], Awaitable[None]
 ]
-LockResource = Callable[[str], Awaitable[None]]
 PrepareDomain = Callable[[IntegrationJob, IntegrationJobStep], Awaitable[None]]
 SyncDomain = Callable[[IntegrationJob], Awaitable[None]]
 
 
-async def no_change(*args: Any) -> None:
+class LockResource(Protocol):
+    async def __call__(self, project_id: str, actor_id: str, *, nowait: bool = False) -> None: ...
+
+
+async def no_change(*args: Any, **kwargs: Any) -> None:
     pass
 
 
@@ -98,7 +101,7 @@ class IntegrationJobService:
         self.on_state = on_state or no_change
 
     async def submit(self, body: IntegrationSubmission) -> IntegrationJob:
-        await self.lock_resource(body.project_id)
+        await self.lock_resource(body.project_id, body.actor_user_id)
         payload = body.model_dump(mode="json", by_alias=True)
         require_safe_snapshot(payload)
         request_digest = digest(payload)
@@ -205,7 +208,15 @@ class IntegrationJobService:
             if job is None:
                 break
             excluded.append(job.id)
-            await self.lock_resource(job.project_id)
+            try:
+                # Earlier candidates can leave project locks until the receipt commits.
+                await self.lock_resource(
+                    job.project_id, job.actor_user_id, nowait=len(excluded) > 1
+                )
+            except OperationalError as error:
+                if (getattr(error.orig, "args", ()) or (None,))[0] != 3572:
+                    raise
+                continue
             job = await self.repository.get(job.job_id, lock=True, skip_locked=True)
             if job is None or job.status != JobStatus.QUEUED:
                 continue
@@ -277,7 +288,7 @@ class IntegrationJobService:
         job = await self.repository.get(job_id)
         if job is None:
             raise ErrNotFound()
-        await self.lock_resource(job.project_id)
+        await self.lock_resource(job.project_id, job.actor_user_id)
         job = await self.repository.get(job_id, lock=True)
         if job is None:
             raise ErrNotFound()

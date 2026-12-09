@@ -11,6 +11,7 @@ from testing_agent.core.sid import new_id
 from testing_agent.models.integration_connection import IntegrationConnection
 from testing_agent.models.project import Project
 from testing_agent.models.shared_service import ServiceAuthorization, SharedService
+from testing_agent.repositories.project_access import ProjectAccessRepository
 from testing_agent.repositories.shared_service_catalog import SharedServiceCatalogRepository
 from testing_agent.schemas.shared_service import McpTemplate
 from testing_agent.services.connection_security import require_secure_scheme
@@ -284,6 +285,8 @@ class SharedServiceService:
             except AppError as exc:
                 if exc.http_code != 502:
                     raise
+        # A new ServiceAuthorization references the actor's user row.
+        await ProjectAccessRepository(self.session).lock_actor_and_project(user_id, project_id)
         resource = await self.get_resource(user_id, project_id, provider, service_id, lock=True)
         if resource.base_url != endpoint:
             raise AppError(409, "服务地址已变更，请刷新后重新授权", 409)

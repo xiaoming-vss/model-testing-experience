@@ -9,7 +9,7 @@ from testing_agent.core.errors import AppError
 from testing_agent.domain.integration_execution import StepStatus, digest
 from testing_agent.models.bug_zentao_sync_baseline import BugZentaoSyncBaseline
 from testing_agent.models.integration_job import IntegrationJob
-from testing_agent.models.project import Project
+from testing_agent.repositories.project_access import ProjectAccessRepository
 from testing_agent.services.bug_zentao_attachment import BugZentaoAttachmentService
 from testing_agent.services.bug_zentao_description import description_summary
 from testing_agent.services.integration_bug_context import IntegrationBugContext, require
@@ -43,7 +43,7 @@ class IntegrationBugService:
             apply_result=self.steps.apply,
             on_prepare=self.steps.reserve,
             on_state=self.steps.sync,
-            lock_resource=self.lock_project,
+            lock_resource=self.lock_scope,
             runtime_generation=execution.runtime_generation or "disabled",
             lease_seconds=execution.lease_seconds,
         )
@@ -51,13 +51,10 @@ class IntegrationBugService:
             self.session, settings, clock=lambda: self.jobs.clock()
         )
 
-    async def lock_project(self, project_id):
+    async def lock_scope(self, project_id: str, actor_id: str, *, nowait: bool = False) -> None:
         # A missing project is allowed only for recording already-issued write evidence.
-        await self.session.scalar(
-            select(Project)
-            .where(Project.project_id == project_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
+        await ProjectAccessRepository(self.session).lock_actor_and_project(
+            actor_id, project_id, nowait=nowait
         )
 
     async def authorize(self, job):
@@ -87,7 +84,7 @@ class IntegrationBugService:
             "该 Bug 的恢复结果尚未核对，继续保持隔离",
         )
         bug = await self.pushes.bugs.get_accessible_entity(actor, bug_id, action="write")
-        await self.lock_project(bug.project_id)
+        await self.lock_scope(bug.project_id, actor)
         execution = self.settings.integration_execution
         require(
             execution.uses_worker(bug.project_id) and execution.accept_submissions,

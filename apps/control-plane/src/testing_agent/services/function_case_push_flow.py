@@ -1,6 +1,6 @@
 """Local permission/intent transaction, one remote write, then durable receipt.
 
-All SQL here belongs to the project-first current-state write fence. No network
+All SQL here belongs to the actor/project current-state write fence. No network
 call runs inside that transaction; the journal never commits on its own.
 """
 
@@ -23,9 +23,9 @@ from testing_agent.models.integration_connection import IntegrationConnection
 from testing_agent.models.project import Project
 from testing_agent.models.resource_binding import ResourceBinding
 from testing_agent.models.shared_service import ServiceAuthorization, SharedService
-from testing_agent.models.user import User
 from testing_agent.repositories.function_case_push import FunctionCasePushRepository
 from testing_agent.repositories.function_test_case import FunctionTestCaseRepository
+from testing_agent.repositories.project_access import ProjectAccessRepository
 from testing_agent.services.function_case_access import FunctionCaseAccess
 from testing_agent.services.function_case_push_journal import CasePushJournal, CaseWriteIntent
 from testing_agent.services.integration_runtime import require_runtime, restored_runtime
@@ -120,11 +120,8 @@ class FunctionCasePushFlow:
         restore_confirmed: bool = False,
     ) -> tuple[str, str]:
         """Refresh current authority, target and asset under the project's write lock."""
-        project = await self.session.scalar(
-            select(Project)
-            .where(Project.project_id == scope.project_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
+        user, project = await ProjectAccessRepository(self.session).lock_actor_and_project(
+            actor, scope.project_id
         )
         if project is None:
             raise ErrNotFound()
@@ -158,12 +155,6 @@ class FunctionCasePushFlow:
                 scope.project_id,
             ):
                 raise AppError(409, "用例归属已变化，请重新预览", 409)
-        user = await self.session.scalar(
-            select(User)
-            .where(User.user_id == actor)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
         if user is None or user.status != "active":
             raise ErrForbidden()
         connection = scope.connection

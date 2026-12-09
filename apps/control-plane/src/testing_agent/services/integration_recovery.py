@@ -12,9 +12,8 @@ from testing_agent.domain.project_policy import allows_project_action, effective
 from testing_agent.models.bug import Bug
 from testing_agent.models.bug_zentao_push import BugZentaoPush
 from testing_agent.models.integration_job import IntegrationJob, IntegrationJobStep
-from testing_agent.models.project import Project
 from testing_agent.models.project_member import ProjectMember
-from testing_agent.models.user import User
+from testing_agent.repositories.project_access import ProjectAccessRepository
 from testing_agent.schemas.integration_job import IntegrationRemoteResult
 from testing_agent.services.integration_guards import require_no_active_job
 from testing_agent.services.service_instance import instance_key
@@ -24,22 +23,15 @@ async def lock_recovery(session: AsyncSession, bug_id: str, actor: str | None = 
     project_id = await session.scalar(select(Bug.project_id).where(Bug.bug_id == bug_id))
     if project_id is None:
         raise ErrNotFound()
-    project = await session.scalar(
-        select(Project)
-        .where(Project.project_id == project_id)
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
+    access = ProjectAccessRepository(session)
+    if actor is None:
+        user, project = None, await access.project(project_id, lock=True)
+    else:
+        user, project = await access.lock_actor_and_project(actor, project_id)
     if project is None:
         raise ErrNotFound()
     if actor is not None:
         # A read-only network call may outlive membership changes. Read current locked facts.
-        user = await session.scalar(
-            select(User)
-            .where(User.user_id == actor)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
         member = await session.scalar(
             select(ProjectMember)
             .where(

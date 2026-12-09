@@ -26,11 +26,23 @@ class ProjectAccessRepository(BaseRepository):
         return await self.session.scalar(query)
 
     async def project(
-        self, project_id: str, *, lock: bool = False, for_share: bool = False
+        self, project_id: str, *, lock: bool = False, for_share: bool = False, nowait: bool = False
     ) -> Project | None:
         statement = select(Project).where(Project.project_id == project_id)
         if lock or for_share:
-            statement = statement.with_for_update(read=for_share).execution_options(
+            statement = statement.with_for_update(read=for_share, nowait=nowait).execution_options(
                 populate_existing=True
             )
         return await self.session.scalar(statement)
+
+    async def lock_actor_and_project(
+        self, actor_id: str, project_id: str, *, nowait: bool = False
+    ) -> tuple[User | None, Project | None]:
+        """Match ownership transfer: lock the actor before the project."""
+        actor = await self.session.scalar(
+            select(User)
+            .where(User.user_id == actor_id)
+            .with_for_update(nowait=nowait)
+            .execution_options(populate_existing=True)
+        )
+        return actor, await self.project(project_id, lock=True, nowait=nowait)
