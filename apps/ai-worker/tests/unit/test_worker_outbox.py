@@ -16,7 +16,7 @@ import httpx
 
 from testing_agent_ai_worker.models.execution import TaskResult, TaskStatus
 from testing_agent_ai_worker.platform.http_client import RequestStartExpired
-from testing_agent_ai_worker.worker.outbox import ResultOutbox
+from testing_agent_ai_worker.worker.outbox import FOREIGN_PENDING_GRACE_SECONDS, ResultOutbox
 
 
 def _result(task_id: str = "task-1", *, output: str = "result-yaml") -> TaskResult:
@@ -367,14 +367,114 @@ class ResultOutboxTests(unittest.TestCase):
             live.write_text(json.dumps(live_payload))
             os.utime(live, (old, old))
 
-            sweeper.sweep(now=now)
+            with patch("testing_agent_ai_worker.worker.outbox.time") as clock:
+                observed_at = time.monotonic()
+                clock.monotonic.return_value = observed_at
+                sweeper.sweep(now=now)
 
-            self.assertTrue(all(not path.exists() for path in old_legacy))
-            self.assertFalse(legacy_temporary.exists())
-            self.assertFalse(retired.directory.exists())
-            self.assertTrue(all(path.is_file() for path in recent_legacy))
-            self.assertTrue(recent_external.is_file())
-            self.assertTrue(live.is_file())
+                self.assertTrue(all(not path.exists() for path in old_legacy))
+                self.assertFalse(legacy_temporary.exists())
+                self.assertTrue(stale.is_file())
+                self.assertFalse(stale_rejected.exists())
+                self.assertFalse(orphan.exists())
+                self.assertTrue(all(path.is_file() for path in recent_legacy))
+                self.assertTrue(recent_external.is_file())
+                self.assertTrue(live.is_file())
+
+                clock.monotonic.return_value += FOREIGN_PENDING_GRACE_SECONDS
+                sweeper.sweep(now=now)
+                self.assertFalse(retired.directory.exists())
+
+    def test_wall_clock_ahead_cannot_delete_an_unlocked_foreign_pending_result(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            owner = _outbox(tmp)
+            with patch(
+                "testing_agent_ai_worker.worker.outbox._clock_identity", return_value="different"
+            ):
+                sweeper = _outbox(tmp)
+            result = _result()
+            path = owner.save(result, lease_deadline=time.monotonic() + 30)
+            before = path.read_bytes()
+            wall_ahead = datetime.now(UTC) + timedelta(days=8)
+
+            sweeper.sweep(now=wall_ahead)
+
+            self.assertEqual(path.read_bytes(), before)
+            received = []
+            self.assertEqual(owner.drain(lambda item, _: received.append(item)).delivered, 1)
+            self.assertEqual(received, [result])
+
+    def test_foreign_pending_is_reclaimable_only_after_local_monotonic_grace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            owner = _outbox(tmp)
+            with patch(
+                "testing_agent_ai_worker.worker.outbox._clock_identity", return_value="different"
+            ):
+                sweeper = _outbox(tmp)
+            path = owner.save(_result(), lease_deadline=time.monotonic() - 1)
+            wall_ahead = datetime.now(UTC) + timedelta(days=8)
+            with patch("testing_agent_ai_worker.worker.outbox.time") as clock:
+                clock.monotonic.return_value = 10
+                sweeper.sweep(now=wall_ahead)
+                self.assertTrue(path.exists())
+                clock.monotonic.return_value = 10 + FOREIGN_PENDING_GRACE_SECONDS - 0.001
+                sweeper.sweep(now=wall_ahead + timedelta(days=30))
+                self.assertTrue(path.exists())
+                clock.monotonic.return_value = 10 + FOREIGN_PENDING_GRACE_SECONDS
+                sweeper.sweep(now=wall_ahead)
+                self.assertFalse(path.exists())
+                self.assertFalse(path.parent.exists())
+
+    def test_foreign_file_replacement_restarts_grace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            owner = _outbox(tmp)
+            with patch(
+                "testing_agent_ai_worker.worker.outbox._clock_identity", return_value="different"
+            ):
+                sweeper = _outbox(tmp)
+            path = owner.save(_result(output="old"), lease_deadline=time.monotonic() - 1)
+            wall_ahead = datetime.now(UTC) + timedelta(days=8)
+            with patch("testing_agent_ai_worker.worker.outbox.time") as clock:
+                clock.monotonic.return_value = 10
+                sweeper.sweep(now=wall_ahead)
+            replacement = _result(output="new")
+            owner.save(replacement, lease_deadline=time.monotonic() + 30)
+            with patch("testing_agent_ai_worker.worker.outbox.time") as clock:
+                clock.monotonic.return_value = 10 + FOREIGN_PENDING_GRACE_SECONDS
+                sweeper.sweep(now=wall_ahead)
+                self.assertTrue(path.exists())
+            received = []
+            self.assertEqual(owner.drain(lambda result, _: received.append(result)).delivered, 1)
+            self.assertEqual(received, [replacement])
+
+    def test_foreign_observation_capacity_defers_excess_and_then_reclaims_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            owner = _outbox(tmp)
+            with patch(
+                "testing_agent_ai_worker.worker.outbox._clock_identity", return_value="different"
+            ):
+                sweeper = _outbox(tmp)
+            paths = [
+                owner.save(_result(name), lease_deadline=time.monotonic() - 1)
+                for name in ("first", "second")
+            ]
+            wall_ahead = datetime.now(UTC) + timedelta(days=8)
+            with (
+                patch("testing_agent_ai_worker.worker.outbox.time") as clock,
+                patch("testing_agent_ai_worker.worker.outbox.MAX_FOREIGN_PENDING_OBSERVATIONS", 1),
+            ):
+                clock.monotonic.return_value = 10
+                sweeper.sweep(now=wall_ahead)
+                self.assertEqual(len(sweeper._foreign_pending), 1)
+                self.assertTrue(all(path.exists() for path in paths))
+                clock.monotonic.return_value += FOREIGN_PENDING_GRACE_SECONDS
+                sweeper.sweep(now=wall_ahead)
+                self.assertEqual(sum(path.exists() for path in paths), 1)
+                sweeper.sweep(now=wall_ahead)
+                clock.monotonic.return_value += FOREIGN_PENDING_GRACE_SECONDS
+                sweeper.sweep(now=wall_ahead)
+                self.assertFalse(any(path.exists() for path in paths))
+                self.assertEqual(sweeper._foreign_pending, {})
 
     def test_sweep_skips_stale_file_in_an_active_delivery_in_another_process(self):
         with tempfile.TemporaryDirectory() as tmp:

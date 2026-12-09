@@ -16,6 +16,7 @@ import os
 import re
 import stat
 import tempfile
+import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -28,6 +29,9 @@ from testing_agent_ai_worker.models.execution import TaskResult
 from testing_agent_ai_worker.platform.http_client import RequestStartExpired, lease_rejected
 
 DEFAULT_RETENTION_SECONDS = 7 * 24 * 60 * 60
+# The AI claim and renewal paths in Control Plane grant at most 30 seconds.
+FOREIGN_PENDING_GRACE_SECONDS = 60
+MAX_FOREIGN_PENDING_OBSERVATIONS = 4096
 OUTBOX_VERSION = 3
 _SCOPE_NAME = re.compile(r"v3-[a-f0-9]{64}")
 _RECORD_NAME = re.compile(r"([A-Za-z0-9_.-]+\.[a-f0-9]{12})\.(?:json|rejected|expired|lock)")
@@ -49,6 +53,12 @@ class OutboxDrain:
     expired: int = 0
     discarded: int = 0
     rejected: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class _PendingObservation:
+    stamp: tuple[int, ...]
+    reclaim_after: float
 
 
 class ResultOutbox:
@@ -74,6 +84,8 @@ class ResultOutbox:
         scope = hashlib.sha256(binding.encode()).hexdigest()
         self.root = Path(directory)
         self.directory = self.root / f"v{OUTBOX_VERSION}-{scope}"
+        self._sweep_lock = threading.Lock()
+        self._foreign_pending: dict[Path, _PendingObservation] = {}
 
     def save(
         self,
@@ -225,30 +237,44 @@ class ResultOutbox:
             or payload.get("clockIdentity") != self._clock_identity
         ):
             return None
+        return OutboxEntry(
+            result=TaskResult.model_validate(payload.get("result")),
+            lease_deadline=self._local_lease_deadline(payload),
+        )
+
+    def _local_lease_deadline(self, payload: dict) -> float | None:
         deadline = payload.get("leaseDeadlineMonotonic")
-        verified = (
+        if (
             self._clock_identity is not None
+            and self._clock_identity == payload.get("clockIdentity")
             and isinstance(deadline, (int, float))
             and not isinstance(deadline, bool)
             and 0 <= deadline < math.inf
-        )
-        return OutboxEntry(
-            result=TaskResult.model_validate(payload.get("result")),
-            lease_deadline=deadline if verified else None,
-        )
+        ):
+            return deadline
+        return None
 
     def sweep(self, *, now: datetime | None = None) -> None:
         """Reclaim stale data without attempting delivery or creating new scopes."""
         current = _as_utc(now or datetime.now(UTC))
+        with self._sweep_lock:
+            observed: set[Path] = set()
+            try:
+                self._sweep(current, observed)
+            finally:
+                for path in self._foreign_pending.keys() - observed:
+                    del self._foreign_pending[path]
+
+    def _sweep(self, current: datetime, observed: set[Path]) -> None:
         cutoff = current.timestamp() - self.retention_seconds
         if not self.root.is_dir():
             return
-        self._sweep_directory(self.root, current, cutoff, legacy=True)
+        self._sweep_directory(self.root, current, cutoff, observed, legacy=True)
         for scope in self.root.iterdir():
             if not _SCOPE_NAME.fullmatch(scope.name) or scope.is_symlink() or not scope.is_dir():
                 continue
             try:
-                self._sweep_directory(scope, current, cutoff, legacy=False)
+                self._sweep_directory(scope, current, cutoff, observed, legacy=False)
             except FileNotFoundError:
                 continue
             except OSError as exc:
@@ -261,12 +287,12 @@ class ResultOutbox:
                 pass
 
     def _sweep_directory(
-        self, directory: Path, now: datetime, cutoff: float, *, legacy: bool
+        self, directory: Path, now: datetime, cutoff: float, observed: set[Path], *, legacy: bool
     ) -> None:
         for path in directory.iterdir():
             match = _RECORD_NAME.fullmatch(path.name) or _TEMP_NAME.fullmatch(path.name)
             try:
-                if not _old_regular_file(path, cutoff):
+                if _old_file_stat(path, cutoff) is None:
                     continue
                 if legacy and _LEGACY_TEMP_NAME.fullmatch(path.name):
                     # v1 used an anonymous temporary file and did not use per-entry locks.
@@ -275,40 +301,69 @@ class ResultOutbox:
                     pending = path.with_name(match[1] + ".json")
                     lock = _legacy_lock(pending) if legacy else self._entry_lock(pending)
                     with lock as acquired:
-                        if not acquired or not _old_regular_file(path, cutoff):
+                        if not acquired:
+                            continue
+                        info = _old_file_stat(path, cutoff)
+                        if info is None:
                             continue
                         if path.suffix == ".lock":
                             # The per-entry context retires an orphan on exit with inode checks.
                             continue
-                        if path.suffix != ".json" or not self._potentially_live(path, now):
-                            path.unlink(missing_ok=True)
+                        stamp = _file_stamp(info)
+                        if path.suffix == ".json" and self._protect_pending(
+                            path, now, stamp, observed, legacy=legacy
+                        ):
+                            continue
+                        if _file_stamp(path.stat(follow_symlinks=False)) != stamp:
+                            continue
+                        path.unlink(missing_ok=True)
+                        self._foreign_pending.pop(path, None)
             except FileNotFoundError:
                 continue
             except OSError as exc:
                 LOGGER.warning("outbox sweep failed for entry: error_type=%s", type(exc).__name__)
 
-    def _potentially_live(self, path: Path, now: datetime) -> bool:
+    def _protect_pending(
+        self,
+        path: Path,
+        now: datetime,
+        stamp: tuple[int, ...],
+        observed: set[Path],
+        *,
+        legacy: bool,
+    ) -> bool:
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
-        except ValueError:
-            return False
+        except (ValueError, RecursionError):
+            payload = {}
         if not isinstance(payload, dict):
-            return False
-        deadline = payload.get("leaseDeadlineMonotonic")
-        if (
-            self._clock_identity is not None
-            and self._clock_identity == payload.get("clockIdentity")
-            and isinstance(deadline, (int, float))
-            and time.monotonic() < deadline < math.inf
-        ):
+            payload = {}
+        monotonic_now = time.monotonic()
+        deadline = self._local_lease_deadline(payload)
+        if deadline is not None and monotonic_now < deadline:
             return True
         expiry = payload.get("leaseExpiresAt")
         if isinstance(expiry, str):
             try:
-                return _as_utc(datetime.fromisoformat(expiry)) > now
-            except ValueError:
+                if _as_utc(datetime.fromisoformat(expiry)) > now:
+                    return True
+            except (ValueError, OverflowError):
                 pass
-        return False
+        if legacy or deadline is not None:
+            return False
+        # Foreign monotonic timestamps are incomparable. Wait a full lease after first
+        # observing this exact file under its lock, regardless of wall-clock skew.
+        observation = self._foreign_pending.get(path)
+        if observation is None or observation.stamp != stamp:
+            if (
+                observation is None
+                and len(self._foreign_pending) >= MAX_FOREIGN_PENDING_OBSERVATIONS
+            ):
+                return True
+            observation = _PendingObservation(stamp, monotonic_now + FOREIGN_PENDING_GRACE_SECONDS)
+            self._foreign_pending[path] = observation
+        observed.add(path)
+        return monotonic_now < observation.reclaim_after
 
     @staticmethod
     def _filename(result: TaskResult) -> str:
@@ -324,9 +379,13 @@ def _as_utc(value: datetime) -> datetime:
     return value.astimezone(UTC)
 
 
-def _old_regular_file(path: Path, cutoff: float) -> bool:
+def _old_file_stat(path: Path, cutoff: float) -> os.stat_result | None:
     info = path.stat(follow_symlinks=False)
-    return stat.S_ISREG(info.st_mode) and info.st_mtime < cutoff
+    return info if stat.S_ISREG(info.st_mode) and info.st_mtime < cutoff else None
+
+
+def _file_stamp(info: os.stat_result) -> tuple[int, ...]:
+    return (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size)
 
 
 @contextmanager
