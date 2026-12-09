@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { randomId } from '@/shared/utils/crypto'
+import type { DependencyGraph } from '../api/apiDependency.contract'
 import type { InterfaceConfigItem, MatchReportAction, MatchReportCandidate } from '../api/interfaceConfig.api'
 import { interfaceRemovalImpact, type InterfaceRemovalImpact } from '../utils/dependencyGraph'
 import type { useConfigWorkspace } from './useConfigWorkspace'
@@ -24,6 +25,7 @@ function savedReceipt(receipt: unknown): SavedReceipt | undefined {
 }
 type SaveFn = ReturnType<typeof useConfigWorkspace>['save']
 type ConfigList = ReturnType<typeof useConfigWorkspace>['list']
+type ConfigGraph = DependencyGraph
 
 export function useRemovalFlow({ list, shownId, canRemove, save, replay, pending, error, setLocalError }: {
   list?: ConfigList
@@ -102,24 +104,28 @@ export function useRemovalFlow({ list, shownId, canRemove, save, replay, pending
     requestRemoval, confirmRemoval, retryRemoval, undoRemoval, dismissUndo: () => setUndoReceipt(undefined) }
 }
 
-export function useMatchSummaryActions({ list, canAdd, shownId, save }: {
-  list?: ConfigList
+export function useMatchSummaryActions({ graph, canAdd, shownId, save }: {
+  graph: ConfigGraph
   canAdd: boolean
   shownId?: string
   save: SaveFn
 }) {
   const [focus, setFocus] = useState<{ scenarioId: string; selection?: { type: 'step' | 'edge'; id: string }; nonce: string }>()
-  const [locateInterfaceId, setLocateInterfaceId] = useState<string>()
+  // A located interface that no scenario step uses is not an undone removal, so it keeps
+  // its own highlight and is scoped to the candidate that showed it.
+  const [located, setLocated] = useState<{ candidateId?: string; interfaceId: string }>()
   const [addedNotice, setAddedNotice] = useState<{ candidateId: string; kind: string; interfaceName: string; actionName: string }>()
+  const locatedInterfaceId = located && located.candidateId === shownId ? located.interfaceId : undefined
   function locateInterface(interfaceId: string) {
-    const scene = list?.graph?.scenarios.find(item => item.steps.some(step => step.interfaceId === interfaceId))
+    // Resolve against the graph the canvas renders, which can still be an unsaved draft.
+    const scene = graph.scenarios.find(item => item.steps.some(step => step.interfaceId === interfaceId))
     const step = scene?.steps.find(item => item.interfaceId === interfaceId)
     if (scene && step) {
-      setLocateInterfaceId(undefined)
+      setLocated(undefined)
       setFocus({ scenarioId: scene.scenarioId, selection: { type: 'step', id: step.stepId }, nonce: randomId() })
       return
     }
-    setLocateInterfaceId(interfaceId)
+    setLocated({ candidateId: shownId, interfaceId })
   }
   async function addInterface(action: MatchReportAction, candidate: MatchReportCandidate) {
     if (!canAdd) return
@@ -133,6 +139,6 @@ export function useMatchSummaryActions({ list, canAdd, shownId, save }: {
       })
     }
   }
-  return { focus, setFocus, locateInterfaceId, locateInterface, addInterface, setAddedNotice,
+  return { focus, setFocus, locatedInterfaceId, locateInterface, addInterface, setAddedNotice,
     visibleAddedNotice: addedNotice?.candidateId === shownId ? addedNotice : undefined }
 }

@@ -188,8 +188,8 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
     undoNotice, undoAlreadyPresent, canUndoRemoval, removalCounts, removalFailure, failedRemovalIds, visibleUndoReceipt,
     requestRemoval, confirmRemoval, retryRemoval, undoRemoval, dismissUndo } =
     useRemovalFlow({ list, shownId: shownId ?? undefined, canRemove, save, replay, pending, error, setLocalError })
-  const { focus, setFocus, locateInterfaceId, locateInterface, addInterface, setAddedNotice, visibleAddedNotice } =
-    useMatchSummaryActions({ list, canAdd: canAddInterfaces, shownId: shownId ?? undefined, save })
+  const { focus, setFocus, locatedInterfaceId, locateInterface, addInterface, setAddedNotice, visibleAddedNotice } =
+    useMatchSummaryActions({ graph: fields.scope.graph, canAdd: canAddInterfaces, shownId: shownId ?? undefined, save })
   useInterfaceSelectionGuard(open && editing,
     draft ? '接口配置有未保存的修改，确定放弃并离开吗？' : fields.dirty ? fieldDraftWarning : undefined)
   async function saveGraph() {
@@ -252,7 +252,8 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
                 graph={fields.scope.graph} validation={fields.scope.validation} unsavedValidation={validation}
                 adopted={adopted} currentSource={isCurrentView} fieldDirty={fields.dirty} editor={fields.editor} leaveFields={fields.leave} onDiscardFields={fields.discard}
                 canImport={can('write')} editable={canEditGraph} canRemove={canRemove} onRemoveInterface={requestRemoval}
-                highlightInterfaceId={visibleUndoReceipt?.interfaceId ?? locateInterfaceId} dirty={Boolean(draft)} stale={stale}
+                restoredInterfaceId={visibleUndoReceipt?.interfaceId} locatedInterfaceId={locatedInterfaceId}
+                dirty={Boolean(draft)} stale={stale}
                 busy={busy || running} blocked={Boolean(readError) || !canEditGraph}
                 onChange={changeGraph} focus={focus}
                 onSave={() => void saveGraph()} onDiscard={() => setDraft(undefined)} />

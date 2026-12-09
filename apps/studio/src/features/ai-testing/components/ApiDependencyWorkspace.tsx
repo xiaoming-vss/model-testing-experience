@@ -26,7 +26,8 @@ type Props = {
   editable: boolean
   canRemove: boolean
   onRemoveInterface: (interfaceId: string) => void
-  highlightInterfaceId?: string
+  restoredInterfaceId?: string
+  locatedInterfaceId?: string
   dirty: boolean
   stale: boolean
   busy: boolean
@@ -89,14 +90,15 @@ function useGraphSelection(scenarioId: string | undefined, leaveFields: () => bo
     select: (value?: GraphSelection) => scenarioId ? selectFor(scenarioId, value) : false, selectFor }
 }
 
-function UnassignedInterfaces({ items, canRemove, onRemove, highlightId }: {
+function UnassignedInterfaces({ items, canRemove, onRemove, restoredId, highlightId }: {
   items: InterfaceConfigItem[]
   canRemove: boolean
   onRemove: (interfaceId: string) => void
+  restoredId?: string
   highlightId?: string
 }) {
-  const [open, setOpen] = useState(Boolean(highlightId))
-  useEffect(() => { if (highlightId) setOpen(true) }, [highlightId])
+  const [open, setOpen] = useState(Boolean(restoredId ?? highlightId))
+  useEffect(() => { if (restoredId || highlightId) setOpen(true) }, [restoredId, highlightId])
   if (!items.length) return null
   return <details open={open} onToggle={event => setOpen(event.currentTarget.open)} className="rounded-xl border border-dashed border-(--srf-card-border) bg-(--srf-card) px-3">
     <summary className="cursor-pointer py-2 text-xs font-medium">
@@ -105,7 +107,8 @@ function UnassignedInterfaces({ items, canRemove, onRemove, highlightId }: {
     <p className="m-0 pb-1 text-xs text-(--srf-text-secondary)">
       这些接口在配置选集里，但没有被任何场景步骤引用。移除只影响配置选集，不会改动已编入场景的步骤。
     </p>
-    <InterfaceConfigSelectionRows items={items} canRemove={canRemove} onRemove={onRemove} highlightId={highlightId} />
+    <InterfaceConfigSelectionRows items={items} canRemove={canRemove} onRemove={onRemove}
+      highlightId={highlightId} restoredId={restoredId} />
   </details>
 }
 
@@ -196,7 +199,7 @@ function useNarrowScreen(query = '(max-width: 900px)') {
 
 export function ApiDependencyWorkspace({
   requirementId, projectId, items, graph, validation, unsavedValidation, adopted, currentSource, canImport, editable, canRemove, onRemoveInterface,
-  highlightInterfaceId, dirty, stale, busy, blocked, fieldDirty, editor, leaveFields, onDiscardFields, onChange, onSave, onDiscard, focus,
+  restoredInterfaceId, locatedInterfaceId, dirty, stale, busy, blocked, fieldDirty, editor, leaveFields, onDiscardFields, onChange, onSave, onDiscard, focus,
 }: Props) {
   const [activeId, setActiveId] = useState<string>()
   const [pick, setPick] = useState<ConnectionPick | null>(null)
@@ -340,7 +343,7 @@ export function ApiDependencyWorkspace({
         <InspectorDock narrow={narrow} open={sheetOpen} onClose={closeSheet}>{inspector}</InspectorDock>
       </div>
     </> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={canEdit ? '尚无场景，可添加场景并从接口库选择步骤。' : '暂无场景。'} />}
-    <UnassignedInterfaces items={unassigned} canRemove={canRemove} onRemove={onRemoveInterface} highlightId={highlightInterfaceId} />
+    <UnassignedInterfaces items={unassigned} canRemove={canRemove} onRemove={onRemoveInterface} restoredId={restoredInterfaceId} highlightId={locatedInterfaceId} />
     {overlay && <GraphOverlays overlay={overlay} canEdit={canEdit} projectId={projectId} requirementId={requirementId}
       onClose={() => setOverlay(undefined)} onScenario={addScenario} onInterface={addStep} />}
   </section>
