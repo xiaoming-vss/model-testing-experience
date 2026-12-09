@@ -100,6 +100,9 @@ async def test_requirement_analysis_create_requires_requirement_id():
             assert project_id == "project-1"
             return SimpleNamespace(project_id="project-1", user_id="user-1")
 
+        async def get_project_for_update(self, project_id):
+            return await self.get_project(project_id)
+
         def add(self, row):
             raise AssertionError("task should not be created without requirementId")
 
@@ -139,13 +142,22 @@ async def test_requirement_analysis_task_create_persists_task_without_running(mo
                 document_content="saved requirement text",
             )
 
+        async def get_requirement_for_update(self, requirement_id):
+            return await self.get_requirement(requirement_id)
+
         async def get_sprint(self, sprint_id):
             assert sprint_id == "sprint-1"
             return SimpleNamespace(sprint_id="sprint-1", project_id="project-1")
 
+        async def get_sprint_for_update(self, sprint_id):
+            return await self.get_sprint(sprint_id)
+
         async def get_project(self, project_id):
             assert project_id == "project-1"
             return SimpleNamespace(project_id="project-1", user_id="user-1")
+
+        async def get_project_for_update(self, project_id):
+            return await self.get_project(project_id)
 
         def add(self, row):
             self.task = row

@@ -452,19 +452,6 @@ class IntegrationJobService:
         await self.repository.flush()
         return response
 
-    async def without_write(
-        self, job: IntegrationJob, step_key: str, status: str, *, reason: str
-    ) -> None:
-        """Trusted coordinator applies verified no-op, preflight failure or dependency blocking."""
-        if status not in (StepStatus.NOOP, StepStatus.FAILED, StepStatus.BLOCKED):
-            raise ValueError("Invalid pre-write outcome")
-        step = await self.step(job.job_id, step_key)
-        if step.status != StepStatus.PENDING:
-            raise conflict("已有写入意图的步骤不能按未执行处理")
-        step.status = status
-        step.result_json = {"reason": reason}
-        await self.finish(job)
-
     async def finish(self, job: IntegrationJob) -> None:
         steps = await self.repository.steps(job.job_id, lock=True)
         now = self.clock()

@@ -174,6 +174,26 @@ def test_application_business_and_validation_errors_keep_contract(caplog):
     assert all("x-request-id" in response.headers for response in (denied, invalid))
 
 
+def test_create_app_answers_unknown_errors_only_through_diagnostics_middleware(caplog):
+    from testing_agent.app import create_app
+
+    app = create_app()
+
+    @app.get("/diagnostic-unexpected")
+    async def unexpected():
+        raise RuntimeError("secret implementation detail")
+
+    caplog.set_level(logging.DEBUG, logger=LOGGER_NAME)
+    response = TestClient(app).get("/diagnostic-unexpected")
+    assert response.status_code == 500
+    assert response.json() == {"code": 500, "message": "服务器内部错误", "data": {}}
+    logged = records(caplog)
+    assert len(logged) == 1
+    assert logged[0]["business_code"] == 500
+    assert logged[0]["exceptions"]
+    assert "secret implementation detail" not in json.dumps(logged)
+
+
 def test_duplicate_request_identity_is_replaced():
     value = str(uuid4())
     response = TestClient(sample_app()).get(

@@ -39,15 +39,10 @@ from testing_agent.services.test_run_notifications import (
     notify_ui_debug_execution_finished,
 )
 from testing_agent.services.worker import (
-    LEASE_SECONDS,
-    apply_event_to_task,
     build_snapshot,
     complete_domain_run,
     find_task,
     llm_credentials_payload,
-    parse_event_time,
-    task_payload,
-    update_task_claimed,
 )
 from testing_agent.services.worker_authorization import (
     ExecutionAuthority,
@@ -56,7 +51,14 @@ from testing_agent.services.worker_authorization import (
 from testing_agent.services.worker_domains import api as api_domain
 from testing_agent.services.worker_domains import perf as perf_domain
 from testing_agent.services.worker_domains import ui as ui_domain
-from testing_agent.services.worker_domains.events import ensure_final_status
+from testing_agent.services.worker_domains.events import (
+    LEASE_SECONDS,
+    apply_event_to_task,
+    ensure_final_status,
+    parse_event_time,
+    task_payload,
+    update_task_claimed,
+)
 from testing_agent.services.worker_domains.guard import (
     ensure_task_id,
     ensure_worker_match,
