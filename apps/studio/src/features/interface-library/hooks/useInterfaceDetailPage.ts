@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Modal } from 'antd'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
@@ -17,6 +17,11 @@ import {
   type JsonTexts,
 } from '../utils/interfaceDetailForm'
 import { useInterfaceDetailMutations, type InterfaceEditSession } from './useInterfaceDetailMutations'
+import {
+  hasPendingInterfaceWrite,
+  isStaleVersion,
+  mergeAppliedVersion,
+} from '../utils/interfaceWriteCoordinator'
 import { useInterfaceGroupActions } from './useInterfaceGroupActions'
 import { useSoftwareRepositoryTreeView } from './useSoftwareRepositoryTreeView'
 
@@ -24,10 +29,6 @@ export type InterfaceDetailTab = 'params' | 'headers' | 'body' | 'response' | 's
 
 function createSessionState(routeKey: string, sessionId: number): InterfaceEditSession {
   return { routeKey, sessionId, editVersion: 0, dirty: false, mounted: true, appliedVersion: null }
-}
-
-function isStaleSnapshot(data: ApiInterface, appliedVersion: number | null) {
-  return typeof data.version === 'number' && appliedVersion !== null && data.version < appliedVersion
 }
 
 function buildDetailTabs(draft: ApiInterface | null): { key: InterfaceDetailTab; label: string; count?: number }[] {
@@ -50,14 +51,31 @@ function createInitialDraft(repositories: SoftwareRepository[], requestedReposit
   return next
 }
 
-function showDeleteConfirmModal(draft: ApiInterface, onConfirm: () => Promise<unknown>) {
+function requestInterfaceDelete({
+  queryClient,
+  draft,
+  routeKey,
+  projectId,
+  sessionId,
+  onDelete,
+}: {
+  queryClient: ReturnType<typeof useQueryClient>
+  draft: ApiInterface
+  routeKey: string
+  projectId: string
+  sessionId: number
+  onDelete: (target: { routeKey: string; projectId: string; sessionId: number; interfaceId: string }) => Promise<unknown>
+}) {
+  const target = { routeKey, projectId, sessionId, interfaceId: draft.interfaceId }
+  const pendingContext = { isCreate: false, ...target }
+  if (hasPendingInterfaceWrite(queryClient, pendingContext)) return
   Modal.confirm({
     title: '删除接口',
     content: `确定删除「${draft.name || draft.path}」吗？删除后不可恢复。`,
     okText: '删除',
     okButtonProps: { danger: true },
     cancelText: '取消',
-    onOk: onConfirm,
+    onOk: () => (hasPendingInterfaceWrite(queryClient, pendingContext) ? Promise.resolve() : onDelete(target)),
   })
 }
 
@@ -65,6 +83,7 @@ export function useInterfaceDetailPage() {
   const { interfaceId } = useParams<{ interfaceId: string }>()
   const isCreate = !interfaceId
   const navigate = useNavigate()
+  const queryClient = useQueryClient()
   const [searchParams] = useSearchParams()
   const projectId = useWorkbenchStore(state => state.activeProjectId) ?? ''
   const { can } = useProjectAccess(projectId)
@@ -119,8 +138,8 @@ export function useInterfaceDetailPage() {
     const current = activeSessionRef.current
     if (current.routeKey !== routeKey || current.dirty) return
     const data = interfaceQuery.data
-    if (isStaleSnapshot(data, current.appliedVersion)) return
-    current.appliedVersion = typeof data.version === 'number' ? data.version : null
+    if (isStaleVersion(data.version, current.appliedVersion)) return
+    current.appliedVersion = mergeAppliedVersion(current.appliedVersion, data.version)
     setDraft(data)
     setTagsText(data.tags.join(', '))
     setJsonTexts(jsonTextsOf(data))
@@ -144,22 +163,9 @@ export function useInterfaceDetailPage() {
       repository => repository.softwareRepositoryId === draft?.softwareRepositoryId,
     )
 
-  const { isSaving, saveMutation, submitSave, deleteMutation } = useInterfaceDetailMutations({
-    routeKey,
-    sessionId,
-    projectId,
-    interfaceId,
-    isCreate,
-    draft,
-    tagsText,
-    jsonTexts,
-    interfaceInActiveProject,
-    activeSessionRef,
-    setDraft,
-    setTagsText,
-    setJsonTexts,
-    setDirty,
-    navigate,
+  const { isSaving, isDeleting, isTargetBusy, saveMutation, submitSave, deleteMutation } = useInterfaceDetailMutations({
+    routeKey, sessionId, projectId, interfaceId, isCreate, draft, tagsText, jsonTexts,
+    interfaceInActiveProject, activeSessionRef, setDraft, setTagsText, setJsonTexts, setDirty, navigate,
   })
 
   const isCreateLocked = isCreate && isSaving
@@ -222,13 +228,14 @@ export function useInterfaceDetailPage() {
       message.info('接口正在切换，请稍候再操作')
       return
     }
-    const target = {
+    requestInterfaceDelete({
+      queryClient,
+      draft,
       routeKey,
       projectId,
       sessionId: activeSessionRef.current.sessionId,
-      interfaceId: draft.interfaceId,
-    }
-    showDeleteConfirmModal(draft, () => deleteMutation.mutateAsync(target))
+      onDelete: target => deleteMutation.mutateAsync(target),
+    })
   }
 
   const tabs = buildDetailTabs(draft)
@@ -257,6 +264,8 @@ export function useInterfaceDetailPage() {
     interfaceInActiveProject,
     editLocked,
     isSaving,
+    isDeleting,
+    isTargetBusy,
     saveMutation,
     submitSave,
     deleteMutation,

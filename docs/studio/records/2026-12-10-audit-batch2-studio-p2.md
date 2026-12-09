@@ -21,9 +21,10 @@
 ## 验证范围
 
 - 初次实施验证（提交 `a820b52b`）：在独立工作区使用 Node `v22.23.1` 执行 `npm ci` 与 `VITEST_MAX_WORKERS=2 npm run verify`，退出码 0，Vitest 通过 239 个测试文件、1,428 个测试用例，0 失败。
-- 首轮 Codex 评审整改复验：使用 Node `v22.23.1` 执行 `VITEST_MAX_WORKERS=2 npm run verify`，退出码为 0：
-  - `type-check`、`lint`（0 错误 0 警告）、`check:size`（63 文件，收紧 `useInterfaceDetailPage.ts`、`UiStepEditor.tsx`、`useUiTestSuiteCasePage.tsx` 基线）、`check:theme`（59 CSS / 650 TS/TSX）、`check:css:all`、`check:boundaries`（3/3 节点检查通过）、`check:tailwind`、`build`（4,579 模块）、`check:bundle` 全部通过。
-  - Vitest 全部通过：**240 个测试文件、1,436 个测试用例，0 失败**（较初次提交新增 1 个测试文件、净增 8 个用例）。
+- 首轮 Codex 评审整改复验（提交 `b0384750`）：退出码 0，Vitest 通过 240 个测试文件、1,436 个测试用例，0 失败。
+- 第 2 轮 Codex 评审整改复验：使用 Node `v22.23.1` 执行 `VITEST_MAX_WORKERS=2 npm run verify`，退出码为 0：
+  - `type-check`、`lint`（0 错误 0 警告）、`check:size`（63 文件，收紧 `useInterfaceDetailPage.ts` 函数行数基线 190 → 181）、`check:theme`（59 CSS / 651 TS/TSX）、`check:css:all`、`check:boundaries`（3/3 节点检查通过）、`check:tailwind`、`build`（4,580 模块）、`check:bundle` 全部通过。
+  - Vitest 全部通过：**241 个测试文件、1,445 个测试用例，0 失败**（较提交 `b0384750` 新增 1 个测试文件、净增 9 个用例）。
 - 本批聚焦前端状态、表单与结构收敛，真实控制面联调与浏览器视觉验收未执行。
 
 ## 首轮独立评审整改（基于 `a820b52b`）
@@ -37,3 +38,11 @@
 | 5. P2 FE-10 取消丢草稿与程序化导航绕过 | `BugInlineEditor.tsx` 监听 `UNSAVED_NAVIGATION_EVENT` 接入 `AppShell.tsx` 程序化导航离开确认，取消按钮复用同一脏草稿离开确认并区分 `onClose` 与 `onSaved`；`useBugDetail.ts` / `BugDetailPage.tsx` 引入 `editSessionId` 与卸载失效，仅关闭发起保存的同一编辑会话。 | 更新/新增 `BugInlineEditor.test.tsx` 与 `BugDetailPage.test.tsx` 覆盖取消脏草稿（含删除附件）确认、`canNavigateAway()` 程序化导航拦截、列表/详情入口及旧编辑会话迟到保存不关闭新会话。 |
 | 6. P1 FE-13 离线排队导入与迟到回执 | `useYamlCaseImport.ts` 以不可变 `YamlImportVariables` 冻结提交时的 `targetId`、`file`、`filename`、`importId`、`sessionId`，新增按 `{ targetId, sessionId }` 隔离的 `isImporting`，仅在当前表单会话仍匹配且已挂载时关闭并清空弹窗；`useApiCaseImport.ts` 与 `useUiTestSuiteCasePage.tsx` 改按提交目标刷新对应查询，移除未消费的 mutation 暴露。 | `useYamlCaseImport.test.tsx`、新增 `useApiCaseImport.test.tsx` 及 `UiTestSuiteCasePage.test.tsx` 补齐 API/UI 离线排队切换目标、恢复后上传至原目标、仅刷新原目标查询且不干扰新目标弹窗的回归。 |
 | 7. P2 规范及 FE-11 清理零消费残留 | 删除 `stepRowView.ts` 中零生产消费的 `keyword`、`usesOperation`、`pairLocatorAndOperation`、`locatorFieldHint`、`operationFieldHint`、`locatorValueFieldClass`、`operationValueFieldClass`、`summary`、`stepConfig.ts` 中未消费的 `locatorHint`/`operationHint`、`UiStepEditor.tsx` 无样式类名以及 `detailRunView.ts` 零消费导出 `indexUiRunStepResultsByOrder`；同步更新 `stepRowView.test.ts` 与 `detailRunView.test.ts` 删除遗留断言。 | `stepRowView.test.ts`、`stepConfig.test.ts`、`detailRunView.test.ts` 与 `UiStepEditor.test.tsx` 全部通过，隐藏字段注册、全步骤校验与在用展示行为保持完整。 |
+
+## 第 2 轮独立评审整改（基于 `b0384750`）
+
+| 评审项 | 修正 | 回归覆盖 |
+| --- | --- | --- |
+| 1. P1 FE-8 同接口跨会话重叠写覆盖 | 新增 `features/interface-library/utils/interfaceWriteCoordinator.ts`，以 `QueryClient` 的 `MutationCache`（`useMutationState` + `hasPendingInterfaceWrite`）跨会话及跨卸载按 `(projectId, interfaceId)` 单飞锁定保存与删除，并在 `mutationFn` 内以 `serializeInterfaceWrite` 按 `(QueryClient, projectId:interfaceId)` 串行执行写请求；不同接口互不阻塞。`InterfaceDetailTopbar.tsx` 与 `useInterfaceDetailPage.ts` 在目标忙碌时同步禁用保存/删除并展示各自 loading。 | 新增 `interfaceWriteCoordinator.test.ts`（3 条用例，覆盖同接口尝试反序请求的严格 FIFO 串行、错误后队列恢复、不同接口并行与单调版本工具）；`InterfaceDetailPage.test.tsx` 新增 A→B→A 跨会话单飞、B 并行可写、卸载重挂、离线队列保存与删除回归。 |
+| 2. P2 FE-8 GET v4 先于旧 PATCH v3 导致编辑器与版本回滚 | 统一使用 `isNewerOrEqualVersion`、`isStaleVersion` 与 `mergeAppliedVersion`：`useInterfaceDetailMutations.ts` 在 `setQueryData` 取最新确认快照 `confirmedSnapshot`，无新本地编辑时按该快照同步编辑器并单调推进 `appliedVersion`（拒绝旧版本回退）；有新本地编辑时保留本地草稿并单调推进 `appliedVersion` 不回滚。`useInterfaceDetailPage.ts` 共用同一版本判断。 | `InterfaceDetailPage.test.tsx` 新增 2 条回归：GET v4 先于旧 PATCH v3 到达时（无本地新编辑），缓存与编辑器均保持 v4 且后续旧 GET v3 不能回滚；存在本地新编辑时保留草稿且缓存维持 v4。 |
+| 3. P2 FE-9 重进丢失重试入口与无关同步失败/取消误清 | `zentaoFollowUp.ts` 持久化 `fieldsSucceeded` 与 `errorMessage`，读取已确认 `fieldsSucceeded` 记录时标记 `started: true` 防止静默循环；`useBugZentaoStatus.ts` 改以 `isContentConfirmedSynced(data, job)` 作为自动结算条件（仅本请求幂等回执 `accepted()` 或内容确实同步完成才清理），重进页面时从持久化记录恢复带原 `requestId` 的可操作重试提示，无关 `zentao_bug_sync` 处于运行中/失败/取消时不清理原记录。 | `BugZentaoPushPanel.worker.test.tsx` 更新活动同步暂禁并在内容真正同步完成后结算的回归，新增 3 条回归覆盖无关字段任务完成后重进恢复原 `requestId` 重试入口，以及无关内容同步 `failed`/`canceled` 后保留记录并可按原 `requestId` 重试。 |

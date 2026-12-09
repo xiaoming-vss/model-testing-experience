@@ -25,6 +25,8 @@ export function InterfaceDetailTopbar({ page }: { page: InterfaceDetailPageModel
     selectedRepository,
     interfaceInActiveProject,
     isSaving,
+    isDeleting,
+    isTargetBusy,
     submitSave,
     setImportOpen,
     confirmDelete,
@@ -118,7 +120,8 @@ export function InterfaceDetailTopbar({ page }: { page: InterfaceDetailPageModel
             danger
             aria-label="删除接口"
             icon={<DeleteOutlined />}
-            disabled={draft.interfaceId !== interfaceId}
+            loading={isDeleting}
+            disabled={draft.interfaceId !== interfaceId || isTargetBusy}
             onClick={confirmDelete}
           >
             <span className={MOBILE_ACTION_LABEL}>删除</span>
@@ -131,7 +134,7 @@ export function InterfaceDetailTopbar({ page }: { page: InterfaceDetailPageModel
             className="if-save-button"
             icon={<SaveOutlined />}
             loading={isSaving}
-            disabled={saveDisabled || isSaving}
+            disabled={saveDisabled || isTargetBusy}
             onClick={submitSave}
           >
             <span className={MOBILE_ACTION_LABEL}>

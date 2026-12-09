@@ -109,11 +109,19 @@ function LocationProbe() {
 
 function LeaveRouteButton() {
   const navigate = useNavigate()
-  return <button type="button" onClick={() => navigate('/outside')}>离开接口详情</button>
+  return (
+    <>
+      <button type="button" onClick={() => navigate('/outside')}>离开接口详情</button>
+      <button type="button" onClick={() => navigate('/asset-library/interfaces/api-1')}>回到接口A</button>
+    </>
+  )
 }
+
+const clients: QueryClient[] = []
 
 function renderPage(path: string, role: 'owner' | 'viewer' = 'owner') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  clients.push(client)
   if (role === 'owner') {
     seedOwnerProject(client)
   } else {
@@ -180,8 +188,9 @@ describe('InterfaceDetailPage', () => {
   })
 
   afterEach(() => {
-    onlineManager.setOnline(true)
     cleanup()
+    clients.splice(0).forEach(client => client.clear())
+    onlineManager.setOnline(true)
     vi.clearAllMocks()
   })
 
@@ -774,5 +783,211 @@ describe('InterfaceDetailPage', () => {
 
     expect(screen.getByLabelText('接口名称')).toHaveValue('查询订单-v3')
     expect(client.getQueryData<ApiInterface>(['apiInterface', 'project-1', 'api-1'])).toEqual(savedFirst)
+  })
+
+  it('single-flights writes per interface across A->B->A, unmount/remount, and offline queue while keeping B writable', async () => {
+    const user = userEvent.setup()
+    const secondInterface: ApiInterface = {
+      ...apiInterface,
+      interfaceId: 'api-2',
+      name: '更新订单',
+      method: 'PUT',
+      path: '/orders/{orderId}/update',
+      tags: ['订单'],
+    }
+    const savedA1: ApiInterface = { ...apiInterface, name: '查询订单-一', version: 3 }
+    const savedA2: ApiInterface = { ...apiInterface, name: '查询订单-二', version: 4 }
+    const savedB: ApiInterface = { ...secondInterface, name: '更新订单-并行', version: 3 }
+    const treeItems = [apiInterface as ApiInterfaceListItem, secondInterface as ApiInterfaceListItem]
+    vi.mocked(interfaceLibraryApi.getSoftwareRepositoryApiInterfaces).mockResolvedValue(
+      Object.assign([...treeItems], { items: treeItems, total: treeItems.length }),
+    )
+    let serverA = apiInterface
+    let serverB = secondInterface
+    vi.mocked(interfaceLibraryApi.getApiInterface).mockImplementation(async id =>
+      id === 'api-2' ? serverB : serverA,
+    )
+    let resolveSaveA1!: (value: ApiInterface) => void
+    vi.mocked(interfaceLibraryApi.updateApiInterface).mockImplementation((id, payload) => {
+      if (id === 'api-2') {
+        serverB = { ...savedB, name: payload.name ?? savedB.name }
+        return Promise.resolve(serverB)
+      }
+      if (payload.name === '查询订单-一') {
+        return new Promise<ApiInterface>(resolve => { resolveSaveA1 = resolve })
+      }
+      return Promise.resolve(savedA2)
+    })
+
+    const { client } = renderPage('/asset-library/interfaces/api-1')
+    client.setQueryData(['apiInterface', 'project-1', 'api-2'], secondInterface)
+    const nameInput = await screen.findByLabelText('接口名称')
+    await expandGroup(user, '订单')
+
+    await user.clear(nameInput)
+    await user.type(nameInput, '查询订单-一')
+    await user.click(screen.getByRole('button', { name: '保存接口' }))
+    await waitFor(() => expect(interfaceLibraryApi.updateApiInterface).toHaveBeenCalledTimes(1))
+
+    // Switch to B while A is still saving: B remains writable and saves independently.
+    await user.click(screen.getByRole('button', { name: /PUT.*更新订单/ }))
+    const bName = await screen.findByLabelText('接口名称')
+    await waitFor(() => expect(bName).toHaveValue('更新订单'))
+    expect(screen.getByRole('button', { name: '保存接口' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: '删除接口' })).toBeEnabled()
+    await user.clear(bName)
+    await user.type(bName, '更新订单-并行')
+    await user.click(screen.getByRole('button', { name: '保存接口' }))
+    await waitFor(() =>
+      expect(interfaceLibraryApi.updateApiInterface).toHaveBeenCalledWith(
+        'api-2',
+        expect.objectContaining({ name: '更新订单-并行' }),
+      ),
+    )
+
+    // Switch back to A (A->B->A): save & delete stay locked so an overlapping write cannot race saveA1.
+    await user.click(screen.getByRole('button', { name: /GET.*查询订单/ }))
+    await waitFor(() => expect(screen.getByLabelText('接口名称')).toHaveValue('查询订单'))
+    expect(screen.getByRole('status')).toHaveTextContent('保存中…')
+    expect(screen.getByRole('button', { name: '保存接口' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '删除接口' })).toBeDisabled()
+
+    // Unmount and remount A while saveA1 is still in flight: still locked across mounts.
+    await user.click(screen.getByRole('button', { name: '离开接口详情' }))
+    expect(await screen.findByText('其他页面占位')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '回到接口A' }))
+    await waitFor(() => expect(screen.getByLabelText('接口名称')).toHaveValue('查询订单'))
+    expect(screen.getByRole('button', { name: '保存接口' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '删除接口' })).toBeDisabled()
+
+    // Resolve saveA1: A refreshes to savedA1 and unlocks for the next sequential write.
+    serverA = savedA1
+    resolveSaveA1(savedA1)
+    await waitFor(() => expect(screen.getByLabelText('接口名称')).toHaveValue('查询订单-一'))
+    await waitFor(() => expect(screen.getByRole('button', { name: '保存接口' })).toBeEnabled())
+    expect(screen.getByRole('button', { name: '删除接口' })).toBeEnabled()
+
+    // Offline queued save on A -> B -> A also keeps A locked until reconnected & settled.
+    await user.clear(screen.getByLabelText('接口名称'))
+    await user.type(screen.getByLabelText('接口名称'), '查询订单-二')
+    act(() => onlineManager.setOnline(false))
+    await user.click(screen.getByRole('button', { name: '保存接口' }))
+    expect(screen.getByRole('button', { name: '保存接口' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '删除接口' })).toBeDisabled()
+
+    await expandGroup(user, '订单')
+    await user.click(screen.getByRole('button', { name: /PUT.*更新订单/ }))
+    await waitFor(() => expect(screen.getByLabelText('接口名称')).toHaveValue('更新订单-并行'))
+    expect(screen.getByRole('button', { name: '保存接口' })).toBeEnabled()
+
+    await user.click(screen.getByRole('button', { name: /GET.*查询订单/ }))
+    await waitFor(() => expect(screen.getByLabelText('接口名称')).toHaveValue('查询订单-一'))
+    expect(screen.getByRole('button', { name: '保存接口' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '删除接口' })).toBeDisabled()
+
+    serverA = savedA2
+    act(() => onlineManager.setOnline(true))
+    await waitFor(() => expect(screen.getByLabelText('接口名称')).toHaveValue('查询订单-二'))
+    await waitFor(() => expect(screen.getByRole('button', { name: '保存接口' })).toBeEnabled())
+
+    // Offline queued delete on A -> B -> A also keeps A's save & delete locked while B stays writable.
+    act(() => onlineManager.setOnline(false))
+    await user.click(screen.getByRole('button', { name: '删除接口' }))
+    const deleteDialog = dialogOf(await screen.findByText(/确定删除「查询订单-二」吗/))
+    await user.click(within(deleteDialog).getByRole('button', { name: /^删\s*除$/ }))
+    expect(interfaceLibraryApi.deleteApiInterface).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: /PUT.*更新订单/ }))
+    await waitFor(() => expect(screen.getByLabelText('接口名称')).toHaveValue('更新订单-并行'))
+    expect(screen.getByRole('button', { name: '保存接口' })).toBeEnabled()
+
+    await user.click(screen.getByRole('button', { name: /GET.*查询订单/ }))
+    await waitFor(() => expect(screen.getByLabelText('接口名称')).toHaveValue('查询订单-二'))
+    expect(screen.getByRole('button', { name: '保存接口' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '删除接口' })).toBeDisabled()
+
+    act(() => onlineManager.setOnline(true))
+    await waitFor(() => expect(interfaceLibraryApi.deleteApiInterface).toHaveBeenCalledWith('api-1'))
+  })
+
+  it('keeps newer GET v4 in both cache and editor when an older PATCH v3 receipt arrives late', async () => {
+    const user = userEvent.setup()
+    const staleV3: ApiInterface = {
+      ...apiInterface,
+      name: '查询订单-旧v3',
+      version: 3,
+      updatedAt: '2026-11-12T10:05:00',
+    }
+    const newerV4: ApiInterface = {
+      ...apiInterface,
+      name: '查询订单-远端v4',
+      version: 4,
+      updatedAt: '2026-11-12T10:15:00',
+    }
+    let resolvePatchV3!: (value: ApiInterface) => void
+    vi.mocked(interfaceLibraryApi.updateApiInterface).mockImplementationOnce(
+      () => new Promise<ApiInterface>(resolve => { resolvePatchV3 = resolve }),
+    )
+
+    const { client } = renderPage('/asset-library/interfaces/api-1')
+    const nameInput = await screen.findByLabelText('接口名称')
+    await user.clear(nameInput)
+    await user.type(nameInput, '查询订单-旧v3')
+    await user.click(screen.getByRole('button', { name: '保存接口' }))
+    await waitFor(() => expect(interfaceLibraryApi.updateApiInterface).toHaveBeenCalledTimes(1))
+
+    // Refresh resolves first with newer v4 while PATCH v3 is still in flight.
+    vi.mocked(interfaceLibraryApi.getApiInterface).mockResolvedValueOnce(newerV4)
+    await user.click(screen.getByRole('button', { name: '刷新接口' }))
+    await waitFor(() =>
+      expect(client.getQueryData<ApiInterface>(['apiInterface', 'project-1', 'api-1'])).toEqual(newerV4),
+    )
+
+    // Older PATCH v3 arrives after GET v4: neither cache nor editor/appliedVersion may roll back to v3.
+    resolvePatchV3(staleV3)
+    await waitFor(() => expect(message.success).toHaveBeenCalledWith('接口已保存'))
+    expect(client.getQueryData<ApiInterface>(['apiInterface', 'project-1', 'api-1'])).toEqual(newerV4)
+    expect(screen.getByLabelText('接口名称')).toHaveValue('查询订单-远端v4')
+    expect(screen.getByRole('status')).toHaveTextContent('已保存')
+
+    // Even a subsequent stale GET v3 cannot roll back the applied v4 snapshot.
+    const callsBeforeStaleRefresh = vi.mocked(interfaceLibraryApi.getApiInterface).mock.calls.length
+    vi.mocked(interfaceLibraryApi.getApiInterface).mockResolvedValueOnce(staleV3)
+    await user.click(screen.getByRole('button', { name: '刷新接口' }))
+    await waitFor(() =>
+      expect(interfaceLibraryApi.getApiInterface).toHaveBeenCalledTimes(callsBeforeStaleRefresh + 1),
+    )
+    expect(screen.getByLabelText('接口名称')).toHaveValue('查询订单-远端v4')
+  })
+
+  it('preserves newer local edits without rolling back appliedVersion when GET v4 precedes old PATCH v3', async () => {
+    const user = userEvent.setup()
+    const staleV3: ApiInterface = { ...apiInterface, name: '查询订单-旧v3', version: 3 }
+    const newerV4: ApiInterface = { ...apiInterface, name: '查询订单-远端v4', version: 4 }
+    let resolvePatchV3!: (value: ApiInterface) => void
+    vi.mocked(interfaceLibraryApi.updateApiInterface).mockImplementationOnce(
+      () => new Promise<ApiInterface>(resolve => { resolvePatchV3 = resolve }),
+    )
+
+    const { client } = renderPage('/asset-library/interfaces/api-1')
+    const nameInput = await screen.findByLabelText('接口名称')
+    await user.clear(nameInput)
+    await user.type(nameInput, '查询订单-旧v3')
+    await user.click(screen.getByRole('button', { name: '保存接口' }))
+    await waitFor(() => expect(interfaceLibraryApi.updateApiInterface).toHaveBeenCalledTimes(1))
+
+    // User keeps editing locally while PATCH v3 is in flight, and GET v4 also lands.
+    await user.type(nameInput, '-本地新草稿')
+    vi.mocked(interfaceLibraryApi.getApiInterface).mockResolvedValueOnce(newerV4)
+    await user.click(screen.getByRole('button', { name: '刷新接口' }))
+    await waitFor(() =>
+      expect(client.getQueryData<ApiInterface>(['apiInterface', 'project-1', 'api-1'])).toEqual(newerV4),
+    )
+
+    resolvePatchV3(staleV3)
+    await waitFor(() => expect(message.success).toHaveBeenCalledWith('接口已保存'))
+    expect(client.getQueryData<ApiInterface>(['apiInterface', 'project-1', 'api-1'])).toEqual(newerV4)
+    expect(screen.getByLabelText('接口名称')).toHaveValue('查询订单-旧v3-本地新草稿')
+    expect(screen.getByRole('status')).toHaveTextContent('有未保存的修改')
   })
 })

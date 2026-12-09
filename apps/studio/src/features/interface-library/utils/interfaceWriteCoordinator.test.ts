@@ -1,0 +1,87 @@
+import { QueryClient } from '@tanstack/react-query'
+import { describe, expect, it } from 'vitest'
+import { deferred } from '@/test/deferred'
+import {
+  interfaceTargetKey,
+  isNewerOrEqualVersion,
+  isStaleVersion,
+  mergeAppliedVersion,
+  serializeInterfaceWrite,
+} from './interfaceWriteCoordinator'
+import type { ApiInterface } from '../types'
+
+describe('interfaceWriteCoordinator', () => {
+  it('serializes writes for the same project and interface while allowing other interfaces in parallel', async () => {
+    const client = new QueryClient()
+    const keyA = interfaceTargetKey('project-1', 'api-1')
+    const keyB = interfaceTargetKey('project-1', 'api-2')
+    const firstA = deferred<string>()
+    const secondA = deferred<string>()
+    const firstB = deferred<string>()
+    const events: string[] = []
+
+    const p1 = serializeInterfaceWrite(client, keyA, async () => {
+      events.push('start:A1')
+      const result = await firstA.promise
+      events.push('end:A1')
+      return result
+    })
+    const p2 = serializeInterfaceWrite(client, keyA, async () => {
+      events.push('start:A2')
+      const result = await secondA.promise
+      events.push('end:A2')
+      return result
+    })
+    const pB = serializeInterfaceWrite(client, keyB, async () => {
+      events.push('start:B1')
+      const result = await firstB.promise
+      events.push('end:B1')
+      return result
+    })
+
+    await Promise.resolve()
+    // A1 and B1 start immediately; A2 waits for A1 so an older PATCH cannot land after A2.
+    expect(events).toEqual(['start:A1', 'start:B1'])
+
+    // Even if A2's underlying promise is resolved early, A2 must not start until A1 finishes.
+    secondA.resolve('a2')
+    firstB.resolve('b1')
+    expect(await pB).toBe('b1')
+    expect(events).toEqual(['start:A1', 'start:B1', 'end:B1'])
+
+    firstA.resolve('a1')
+    expect(await Promise.all([p1, p2])).toEqual(['a1', 'a2'])
+    expect(events).toEqual(['start:A1', 'start:B1', 'end:B1', 'end:A1', 'start:A2', 'end:A2'])
+  })
+
+  it('continues the per-interface queue after a rejected write', async () => {
+    const client = new QueryClient()
+    const keyA = interfaceTargetKey('project-1', 'api-1')
+    const events: string[] = []
+
+    const p1 = serializeInterfaceWrite(client, keyA, async () => {
+      events.push('start:fail')
+      throw new Error('boom')
+    })
+    const p2 = serializeInterfaceWrite(client, keyA, async () => {
+      events.push('start:next')
+      return 'ok'
+    })
+
+    await expect(p1).rejects.toThrow('boom')
+    expect(await p2).toBe('ok')
+    expect(events).toEqual(['start:fail', 'start:next'])
+  })
+
+  it('compares and merges interface versions monotonically', () => {
+    const v3 = { version: 3 } as ApiInterface
+    const v4 = { version: 4 } as ApiInterface
+    expect(isNewerOrEqualVersion(v4, v3)).toBe(true)
+    expect(isNewerOrEqualVersion(v3, v4)).toBe(false)
+    expect(isStaleVersion(3, 4)).toBe(true)
+    expect(isStaleVersion(4, 4)).toBe(false)
+    expect(mergeAppliedVersion(4, 3)).toBe(4)
+    expect(mergeAppliedVersion(3, 4)).toBe(4)
+    expect(mergeAppliedVersion(null, 3)).toBe(3)
+  })
+})
