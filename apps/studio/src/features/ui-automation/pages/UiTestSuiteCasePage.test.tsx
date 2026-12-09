@@ -4,10 +4,10 @@ import * as debugStream from '@/domain/runs/startDebugStream'
 import { api, ApiError } from '@/services/api'
 import { message } from '@/shared/utils/feedback'
 import { TestThemeProvider as ThemeProvider } from '@/test/TestThemeProvider'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClient, QueryClientProvider, onlineManager } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 /*
@@ -107,6 +107,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  onlineManager.setOnline(true)
   cleanup()
   vi.restoreAllMocks()
   vi.clearAllMocks()
@@ -744,5 +745,95 @@ it('项目级测试集直接按项目加载用例，不查询需求与迭代', a
   await waitFor(() => expect(document.querySelector('.ui-flow-canvas')).toBeTruthy())
   expect(requirement).not.toHaveBeenCalled()
   expect(sprint).not.toHaveBeenCalled()
+  client.clear()
+})
+
+it('离线排队导入后切换测试集，恢复时仍上传到原测试集且迟到回执不干扰新测试集弹窗', async () => {
+  const suite2 = { ...suite, suiteId: 'suite-2', name: 'beta-suite', requirementId: null }
+  vi.mocked(api.getUiTestSuite).mockImplementation(async (id) => (id === 'suite-2' ? suite2 : { ...suite, requirementId: null }))
+  vi.mocked(api.getUiTestCases).mockImplementation(async (id) =>
+    id === 'suite-2'
+      ? list([{ ...cases[0], caseId: 'case-b-1', suiteId: 'suite-2', name: 'B 用例' }])
+      : list(cases),
+  )
+  const uploadDeferred = deferred<{ importedCaseCount: number; importedStepCount: number }>()
+  const importSpy = vi.spyOn(api, 'importUiTestCases').mockReturnValue(uploadDeferred.promise)
+
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  })
+  client.setQueryData(['uiTestSuite', 'suite-2'], suite2)
+  client.setQueryData(
+    ['uiTestCases', 'suite-2'],
+    list([{ ...cases[0], caseId: 'case-b-1', suiteId: 'suite-2', name: 'B 用例' }]),
+  )
+  client.setQueryData(['uiTestSuiteRuns', 'suite-2'], { pages: [list([])], pageParams: [1] })
+  const invalidateSpy = vi.spyOn(client, 'invalidateQueries')
+
+  function RouteHarness() {
+    const navigate = useNavigate()
+    return (
+      <>
+        <button type="button" onClick={() => navigate('/ui-automation/suites/suite-2')}>
+          切到测试集B
+        </button>
+        <Routes>
+          <Route path="/ui-automation/suites/:suiteId" element={<UiTestSuiteCasePage />} />
+        </Routes>
+      </>
+    )
+  }
+
+  render(
+    <QueryClientProvider client={client}>
+      <ThemeProvider>
+        <MemoryRouter initialEntries={['/ui-automation/suites/suite-1']}>
+          <RouteHarness />
+        </MemoryRouter>
+      </ThemeProvider>
+    </QueryClientProvider>,
+  )
+
+  const user = userEvent.setup()
+  await screen.findByText('xiaoming')
+
+  // Open import modal on suite-1 and attach suite-a.yaml.
+  await user.click(screen.getByRole('button', { name: '导入用例' }))
+  const dialogA = await screen.findByRole('dialog')
+  const fileInputA = dialogA.querySelector('input[type="file"]') as HTMLInputElement
+  const fileA = new File(['cases:\n  - name: from-suite-a'], 'suite-a.yaml', { type: 'application/x-yaml' })
+  fireEvent.change(fileInputA, { target: { files: [fileA] } })
+  await within(dialogA).findByText('suite-a.yaml')
+
+  // Queue upload while offline.
+  act(() => onlineManager.setOnline(false))
+  await user.click(within(dialogA).getByRole('button', { name: /开始导入/ }))
+  expect(importSpy).not.toHaveBeenCalled()
+
+  // Switch to suite-2 and open a fresh import dialog with suite-b.yaml.
+  await user.click(screen.getByRole('button', { name: '切到测试集B' }))
+  await screen.findByText('beta-suite')
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+  await user.click(screen.getByRole('button', { name: '导入用例' }))
+  const dialogB = await screen.findByRole('dialog')
+  const fileInputB = dialogB.querySelector('input[type="file"]') as HTMLInputElement
+  const fileB = new File(['cases:\n  - name: draft-suite-b'], 'suite-b.yaml', { type: 'application/x-yaml' })
+  fireEvent.change(fileInputB, { target: { files: [fileB] } })
+  await within(dialogB).findByText('suite-b.yaml')
+
+  // Reconnect: paused mutation must upload suite-a.yaml to suite-1.
+  act(() => onlineManager.setOnline(true))
+  await waitFor(() => expect(importSpy).toHaveBeenCalledTimes(1))
+  expect(importSpy).toHaveBeenCalledWith('suite-1', fileA, 'suite-a.yaml')
+
+  // Late receipt from suite-1 refreshes only suite-1 and leaves suite-2's open modal untouched.
+  invalidateSpy.mockClear()
+  await act(async () => uploadDeferred.resolve({ importedCaseCount: 2, importedStepCount: 4 }))
+  await waitFor(() => expect(message.success).toHaveBeenCalledWith('导入成功：2 条用例，4 个步骤'))
+  expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['uiTestCases', 'suite-1'] })
+  expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: ['uiTestCases', 'suite-2'] })
+  expect(screen.getByRole('dialog')).toBeInTheDocument()
+  expect(within(screen.getByRole('dialog')).getByText('suite-b.yaml')).toBeInTheDocument()
   client.clear()
 })

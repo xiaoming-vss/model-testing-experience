@@ -1,7 +1,7 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider, onlineManager } from '@tanstack/react-query'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useWorkbenchStore } from '@/domain/projects/store/workbench.store'
 import { seedOwnerProject } from '@/test/projectAccess'
@@ -19,6 +19,7 @@ vi.mock('../api/interfaceLibrary.api', () => ({
     getSoftwareRepositoryApiInterfaces: vi.fn(),
     createApiInterface: vi.fn(),
     updateApiInterface: vi.fn(),
+    deleteApiInterface: vi.fn(),
     createApiInterfaceGroup: vi.fn(),
     renameApiInterfaceGroup: vi.fn(),
     deleteApiInterfaceGroup: vi.fn(),
@@ -101,6 +102,16 @@ async function expandGroup(user: ReturnType<typeof userEvent.setup>, tag: string
   await user.click(await screen.findByRole('button', { name: `展开分组「${tag}」` }))
 }
 
+function LocationProbe() {
+  const location = useLocation()
+  return <span data-testid="location-probe">{`${location.pathname}${location.search}`}</span>
+}
+
+function LeaveRouteButton() {
+  const navigate = useNavigate()
+  return <button type="button" onClick={() => navigate('/outside')}>离开接口详情</button>
+}
+
 function renderPage(path: string, role: 'owner' | 'viewer' = 'owner') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   if (role === 'owner') {
@@ -119,9 +130,13 @@ function renderPage(path: string, role: 'owner' | 'viewer' = 'owner') {
     ...render(
       <QueryClientProvider client={client}>
         <MemoryRouter initialEntries={[path]}>
+          <LocationProbe />
+          <LeaveRouteButton />
           <Routes>
             <Route path="/asset-library/interfaces/new" element={<InterfaceDetailPage />} />
             <Route path="/asset-library/interfaces/:interfaceId" element={<InterfaceDetailPage />} />
+            <Route path="/asset-library" element={<div>接口库列表占位</div>} />
+            <Route path="/outside" element={<div>其他页面占位</div>} />
           </Routes>
         </MemoryRouter>
       </QueryClientProvider>,
@@ -135,6 +150,7 @@ describe('InterfaceDetailPage', () => {
     vi.mocked(interfaceLibraryApi.getApiInterface).mockResolvedValue(apiInterface)
     vi.mocked(interfaceLibraryApi.getSoftwareRepositoryApiInterfaces).mockResolvedValue(list)
     vi.mocked(interfaceLibraryApi.updateApiInterface).mockResolvedValue(apiInterface)
+    vi.mocked(interfaceLibraryApi.deleteApiInterface).mockResolvedValue(undefined as never)
     vi.mocked(interfaceLibraryApi.createApiInterfaceGroup).mockResolvedValue({
       groupName: '新分组',
       newGroupName: '新分组',
@@ -164,6 +180,7 @@ describe('InterfaceDetailPage', () => {
   })
 
   afterEach(() => {
+    onlineManager.setOnline(true)
     cleanup()
     vi.clearAllMocks()
   })
@@ -613,5 +630,149 @@ describe('InterfaceDetailPage', () => {
     expect(client.getQueryData<ApiInterface>(['apiInterface', 'project-1', 'api-created'])).toEqual(createdInterface)
     expect(screen.getByLabelText('接口名称')).toHaveValue('查询订单')
     expect(screen.getByLabelText('接口路径')).toHaveValue('/orders/{orderId}')
+  })
+
+  it('freezes save and delete variables while offline so resuming after switching to cached B targets A', async () => {
+    const user = userEvent.setup()
+    const secondInterface: ApiInterface = {
+      ...apiInterface,
+      interfaceId: 'api-2',
+      name: '更新订单',
+      method: 'PUT',
+      path: '/orders/{orderId}/update',
+      tags: ['订单'],
+    }
+    const savedFirst: ApiInterface = {
+      ...apiInterface,
+      name: '查询订单-离线提交',
+      version: 3,
+    }
+    const treeItems = [apiInterface as ApiInterfaceListItem, secondInterface as ApiInterfaceListItem]
+    vi.mocked(interfaceLibraryApi.getSoftwareRepositoryApiInterfaces).mockResolvedValue(
+      Object.assign([...treeItems], { items: treeItems, total: treeItems.length }),
+    )
+    vi.mocked(interfaceLibraryApi.getApiInterface).mockImplementation(async id =>
+      id === 'api-2' ? secondInterface : apiInterface,
+    )
+    vi.mocked(interfaceLibraryApi.updateApiInterface).mockResolvedValue(savedFirst)
+
+    const { client } = renderPage('/asset-library/interfaces/api-1')
+    client.setQueryData(['apiInterface', 'project-1', 'api-2'], secondInterface)
+    const nameInput = await screen.findByLabelText('接口名称')
+    await expandGroup(user, '订单')
+
+    await user.clear(nameInput)
+    await user.type(nameInput, '查询订单-离线提交')
+
+    // Go offline before clicking Save: status shows pending immediately and queues frozen variables.
+    act(() => onlineManager.setOnline(false))
+    await user.click(screen.getByRole('button', { name: '保存接口' }))
+    expect(screen.getByRole('status')).toHaveTextContent('保存中…')
+    expect(interfaceLibraryApi.updateApiInterface).not.toHaveBeenCalled()
+
+    // Switch to cached api-2 while offline; api-2 is not marked saving.
+    await user.click(screen.getByRole('button', { name: /PUT.*更新订单/ }))
+    await waitFor(() => expect(screen.getByLabelText('接口名称')).toHaveValue('更新订单'))
+    expect(screen.getByRole('status')).toHaveTextContent('已保存')
+
+    // Reconnect: paused mutation writes api-1 with api-1's frozen payload, leaving api-2 intact.
+    act(() => onlineManager.setOnline(true))
+    await waitFor(() => expect(interfaceLibraryApi.updateApiInterface).toHaveBeenCalledTimes(1))
+    expect(interfaceLibraryApi.updateApiInterface).toHaveBeenCalledWith(
+      'api-1',
+      expect.objectContaining({ name: '查询订单-离线提交', path: '/orders/{orderId}' }),
+    )
+    expect(screen.getByLabelText('接口名称')).toHaveValue('更新订单')
+    expect(client.getQueryData<ApiInterface>(['apiInterface', 'project-1', 'api-1'])).toEqual(savedFirst)
+
+    // Offline delete queued on api-1 then switch to cached api-2 must still delete api-1, not api-2.
+    await user.click(screen.getByRole('button', { name: /GET.*查询订单/ }))
+    await waitFor(() => expect(screen.getByLabelText('接口名称')).toHaveValue('查询订单-离线提交'))
+    act(() => onlineManager.setOnline(false))
+    await user.click(screen.getByRole('button', { name: '删除接口' }))
+    const dialog = dialogOf(await screen.findByText(/确定删除「查询订单-离线提交」吗/))
+    await user.click(within(dialog).getByRole('button', { name: /^删\s*除$/ }))
+    expect(interfaceLibraryApi.deleteApiInterface).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: /PUT.*更新订单/ }))
+    await waitFor(() => expect(screen.getByLabelText('接口名称')).toHaveValue('更新订单'))
+
+    act(() => onlineManager.setOnline(true))
+    await waitFor(() => expect(interfaceLibraryApi.deleteApiInterface).toHaveBeenCalledWith('api-1'))
+    expect(screen.getByTestId('location-probe')).toHaveTextContent('/asset-library/interfaces/api-2')
+  })
+
+  it('locks editor inputs while create is in flight and ignores late navigation after unmount', async () => {
+    const user = userEvent.setup()
+    const createdInterface: ApiInterface = {
+      ...apiInterface,
+      interfaceId: 'api-created',
+      name: '新建订单',
+      path: '/orders',
+    }
+    let resolveCreate!: (value: ApiInterface) => void
+    vi.mocked(interfaceLibraryApi.createApiInterface).mockImplementation(
+      () => new Promise<ApiInterface>(resolve => { resolveCreate = resolve }),
+    )
+
+    renderPage('/asset-library/interfaces/new?softwareRepositoryId=app-1')
+    const nameInput = await screen.findByLabelText('接口名称')
+    await user.type(nameInput, '新建订单')
+    await user.type(screen.getByLabelText('接口路径'), '/orders')
+    await user.click(screen.getByRole('button', { name: '创建接口' }))
+
+    await waitFor(() => expect(screen.getByLabelText('接口名称')).toBeDisabled())
+    expect(screen.getByLabelText('接口路径')).toBeDisabled()
+
+    // Navigate away so InterfaceDetailPage unmounts before create resolves.
+    await user.click(screen.getByRole('button', { name: '离开接口详情' }))
+    expect(await screen.findByText('其他页面占位')).toBeInTheDocument()
+
+    resolveCreate(createdInterface)
+    await waitFor(() => expect(message.success).toHaveBeenCalledWith('接口已创建'))
+    expect(screen.getByTestId('location-probe')).toHaveTextContent('/outside')
+    expect(screen.getByText('其他页面占位')).toBeInTheDocument()
+  })
+
+  it('does not let a stale detail GET started during save roll back the saved interface', async () => {
+    const user = userEvent.setup()
+    const savedFirst: ApiInterface = {
+      ...apiInterface,
+      name: '查询订单-v3',
+      version: 3,
+      updatedAt: '2026-11-12T10:10:00',
+    }
+    let resolveSave!: (value: ApiInterface) => void
+    vi.mocked(interfaceLibraryApi.updateApiInterface).mockImplementation(
+      () => new Promise<ApiInterface>(resolve => { resolveSave = resolve }),
+    )
+
+    const { client } = renderPage('/asset-library/interfaces/api-1')
+    const nameInput = await screen.findByLabelText('接口名称')
+    await user.clear(nameInput)
+    await user.type(nameInput, '查询订单-v3')
+    await user.click(screen.getByRole('button', { name: '保存接口' }))
+    await waitFor(() => expect(interfaceLibraryApi.updateApiInterface).toHaveBeenCalledTimes(1))
+
+    // Trigger a competing detail GET while PATCH is in flight.
+    let resolveStaleGet!: (value: ApiInterface) => void
+    vi.mocked(interfaceLibraryApi.getApiInterface).mockImplementationOnce(
+      () => new Promise<ApiInterface>(resolve => { resolveStaleGet = resolve }),
+    )
+    await user.click(screen.getByRole('button', { name: '刷新接口' }))
+    await waitFor(() => expect(resolveStaleGet).toBeTypeOf('function'))
+
+    // PATCH settles first with v3, then the stale GET resolves with old v2.
+    resolveSave(savedFirst)
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('已保存'))
+    expect(screen.getByLabelText('接口名称')).toHaveValue('查询订单-v3')
+
+    await act(async () => {
+      resolveStaleGet(apiInterface)
+      await Promise.resolve()
+    })
+
+    expect(screen.getByLabelText('接口名称')).toHaveValue('查询订单-v3')
+    expect(client.getQueryData<ApiInterface>(['apiInterface', 'project-1', 'api-1'])).toEqual(savedFirst)
   })
 })

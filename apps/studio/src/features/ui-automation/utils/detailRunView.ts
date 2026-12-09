@@ -182,21 +182,6 @@ export function formatUiStepDuration(durationMs?: number) {
   return `${durationMs}ms`
 }
 
-/**
- * 按 orderNo 给步骤结果建索引，供步骤行按序号取自己那一条。
- * 同一序号出现多次时保留第一条，避免徽标在重复结果上闪来闪去。
- */
-export function indexUiRunStepResultsByOrder(stepResults: UiTestCaseRunStepResult[]) {
-  const byOrder = new Map<number, UiTestCaseRunStepResult>()
-
-  stepResults.forEach((stepResult, index) => {
-    const order = stepResult.orderNo ?? index + 1
-    if (!byOrder.has(order)) byOrder.set(order, stepResult)
-  })
-
-  return byOrder
-}
-
 /** 步骤行上的运行结论徽标：`PASS` / `FAIL` / `SKIP` / `RUN`。 */
 export function formatUiStepResultBadge(status?: string, success?: boolean) {
   switch (status) {

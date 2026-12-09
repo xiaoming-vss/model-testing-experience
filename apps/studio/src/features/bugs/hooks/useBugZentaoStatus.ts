@@ -20,6 +20,19 @@ function isMatchingFieldsSuccess(job: BugZentaoJob | null | undefined, jobId: st
   return Boolean(job && job.jobId === jobId && job.taskType === 'zentao_bug_fields_update' && job.jobStatus === 'succeeded')
 }
 
+function classifyFollowUpJob(job: BugZentaoJob, next: ZentaoFollowUp, actor: string | null) {
+  if (next.actor !== actor) return 'drop-local' as const
+  // 只有真正进入内容同步任务（本请求幂等确认或他人内容同步）才结算待续同步状态。
+  if (job.taskType === 'zentao_bug_sync') return 'clear' as const
+  if (next.jobId === job.jobId) {
+    if (isZentaoJobActive(job)) return 'keep' as const
+    if (job.jobStatus !== 'succeeded') return 'clear' as const
+    return next.started ? ('keep' as const) : ('submit' as const)
+  }
+  // 其他成员的纯字段更新任务不应抹掉已确认待续同步的原 requestId。
+  return next.fieldsSucceeded ? ('keep' as const) : ('clear' as const)
+}
+
 export function useBugZentaoStatus(bugId: string) {
   const client = useQueryClient()
   const queryKey = ['bugZentaoPush', bugId]
@@ -54,8 +67,9 @@ export function useBugZentaoStatus(bugId: string) {
   const submitFollowUp = useCallback(async (target: ZentaoFollowUp) => {
     const actor = getAuthenticatedUserId()
     if (target.actor !== actor) return null
-    followUp.current = { ...target, started: true }
-    saveFollowUp(actor, bugId, followUp.current)
+    const nextTarget: ZentaoFollowUp = { ...target, started: true, fieldsSucceeded: true }
+    followUp.current = nextTarget
+    saveFollowUp(actor, bugId, nextTarget)
     request.current = { input: JSON.stringify({ bugId, type: 'sync', body: {} }), id: target.requestId }
     setFollowUpPending(true)
     setFailedFollowUp(null)
@@ -99,6 +113,12 @@ export function useBugZentaoStatus(bugId: string) {
     }
   }, [bugId, client, job])
 
+  const clearFollowUp = useCallback((actor: string | null) => {
+    saveFollowUp(actor, bugId, null)
+    followUp.current = null
+    setFailedFollowUp(null)
+  }, [bugId])
+
   useEffect(() => {
     if (!job) return
     const actor = getAuthenticatedUserId()
@@ -107,42 +127,31 @@ export function useBugZentaoStatus(bugId: string) {
       setFailedFollowUp(null)
       return
     }
-    if (next.actor !== actor) {
+    const action = classifyFollowUpJob(job, next, actor)
+    if (action === 'drop-local') {
       followUp.current = null
       setFailedFollowUp(null)
-      return
+    } else if (action === 'clear') {
+      clearFollowUp(actor)
+    } else if (action === 'submit') {
+      void submitFollowUp({ ...next, fieldsSucceeded: true })
     }
-    if (next.jobId !== job.jobId || job.taskType !== 'zentao_bug_fields_update') {
-      saveFollowUp(actor, bugId, null)
-      followUp.current = null
-      setFailedFollowUp(null)
-      return
-    }
-    if (isZentaoJobActive(job)) return
-    if (job.jobStatus !== 'succeeded') {
-      saveFollowUp(actor, bugId, null)
-      followUp.current = null
-      setFailedFollowUp(null)
-      return
-    }
-    if (next.started) return
-    void submitFollowUp(next)
-  }, [bugId, job, submitFollowUp])
+  }, [bugId, clearFollowUp, job, submitFollowUp])
 
   const retryFollowUp = useCallback(async () => {
-    if (followUpPending) return null
+    if (followUpPending || isZentaoJobActive(job)) return null
     const actor = getAuthenticatedUserId()
     const next = followUp.current ?? readFollowUp(actor, bugId)
-    if (!next || next.actor !== actor || !isMatchingFieldsSuccess(job, next.jobId)) {
-      if (next && next.actor === actor) {
-        saveFollowUp(actor, bugId, null)
-        followUp.current = null
-      }
+    if (!next || next.actor !== actor) {
       setFailedFollowUp(null)
       return null
     }
-    return submitFollowUp(next)
-  }, [bugId, followUpPending, job, submitFollowUp])
+    if (job?.taskType === 'zentao_bug_sync' || (!next.fieldsSucceeded && !isMatchingFieldsSuccess(job, next.jobId))) {
+      clearFollowUp(actor)
+      return null
+    }
+    return submitFollowUp({ ...next, fieldsSucceeded: true })
+  }, [bugId, clearFollowUp, followUpPending, job, submitFollowUp])
 
   function requestId(type: string, body: object) {
     const input = JSON.stringify({ bugId, type, body })
@@ -167,7 +176,7 @@ export function useBugZentaoStatus(bugId: string) {
   }
 
   const actor = getAuthenticatedUserId()
-  const followUpRetry = failedFollowUp && failedFollowUp.actor === actor && isMatchingFieldsSuccess(job, failedFollowUp.jobId)
+  const followUpRetry = failedFollowUp && failedFollowUp.actor === actor && job?.taskType !== 'zentao_bug_sync'
     ? { requestId: failedFollowUp.requestId, errorMessage: failedFollowUp.errorMessage }
     : null
 

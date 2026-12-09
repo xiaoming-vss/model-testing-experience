@@ -1,9 +1,9 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClient, QueryClientProvider, onlineManager } from '@tanstack/react-query'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { message } from '@/shared/utils/feedback'
-import { buildYamlImportPayload, useYamlCaseImport } from './useYamlCaseImport'
+import { buildYamlImportPayload, useYamlCaseImport, type YamlImportRequest } from './useYamlCaseImport'
 
 vi.mock('@/shared/utils/feedback', () => ({
   message: { success: vi.fn(), warning: vi.fn(), error: vi.fn() },
@@ -22,6 +22,7 @@ function createWrapper() {
 }
 
 afterEach(() => {
+  onlineManager.setOnline(true)
   vi.clearAllMocks()
 })
 
@@ -103,8 +104,8 @@ describe('useYamlCaseImport', () => {
       result.current.submitCaseImport()
     })
 
-    await waitFor(() => expect(onSuccess).toHaveBeenCalledWith({ importedCaseCount: 2 }))
-    expect(onUpload).toHaveBeenCalledWith(expect.objectContaining({ filename: 'collection-col-1.yaml' }))
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledWith({ importedCaseCount: 2 }, { targetId: 'col-1' }))
+    expect(onUpload).toHaveBeenCalledWith(expect.objectContaining({ targetId: 'col-1', filename: 'collection-col-1.yaml' }))
     expect(result.current.caseImportModalOpen).toBe(false)
     expect(result.current.caseImportMode).toBe('upload')
     expect(result.current.importYamlFile).toBeNull()
@@ -137,7 +138,7 @@ describe('useYamlCaseImport', () => {
     act(() => {
       result.current.submitCaseImport()
     })
-    await waitFor(() => expect(result.current.importMutation.isPending).toBe(true))
+    await waitFor(() => expect(result.current.isImporting).toBe(true))
 
     // Cannot close while upload is in flight.
     act(() => {
@@ -202,6 +203,70 @@ describe('useYamlCaseImport', () => {
     })
     expect(onUpload).not.toHaveBeenCalled()
     expect(message.warning).toHaveBeenCalledWith('请上传 YAML 文件')
+    client.clear()
+  })
+
+  it('freezes target and payload while offline and keeps target B form intact when A settles late', async () => {
+    let resolveUploadA!: (value: { importedCaseCount: number }) => void
+    const onUpload = vi.fn<(request: YamlImportRequest) => Promise<{ importedCaseCount: number }>>(
+      () => new Promise<{ importedCaseCount: number }>((resolve) => { resolveUploadA = resolve }),
+    )
+    const onSuccess = vi.fn()
+    const { wrapper, client } = createWrapper()
+
+    const { result, rerender } = renderHook(
+      ({ targetId }) =>
+        useYamlCaseImport({
+          targetId,
+          generatedFileName: `collection-${targetId}.yaml`,
+          onUpload,
+          onSuccess,
+        }),
+      { initialProps: { targetId: 'col-a' }, wrapper },
+    )
+
+    act(() => {
+      result.current.openCaseImportModal()
+      result.current.setCaseImportMode('editor')
+      result.current.setImportYamlText('cases:\n  - name: from-a')
+    })
+
+    // Queue while offline: isImporting turns true immediately for col-a, upload waits for network.
+    act(() => onlineManager.setOnline(false))
+    act(() => {
+      result.current.submitCaseImport()
+    })
+    expect(result.current.isImporting).toBe(true)
+    expect(onUpload).not.toHaveBeenCalled()
+
+    // Switch to col-b and open a fresh import form on col-b.
+    rerender({ targetId: 'col-b' })
+    expect(result.current.isImporting).toBe(false)
+    act(() => {
+      result.current.openCaseImportModal()
+      result.current.setCaseImportMode('editor')
+      result.current.setImportYamlText('cases:\n  - name: draft-for-b')
+    })
+
+    // Reconnect: paused upload must still go to col-a with col-a's frozen file.
+    act(() => onlineManager.setOnline(true))
+    await waitFor(() => expect(onUpload).toHaveBeenCalledTimes(1))
+    expect(onUpload).toHaveBeenCalledWith(expect.objectContaining({
+      targetId: 'col-a',
+      filename: 'collection-col-a.yaml',
+    }))
+    const uploadedFile = onUpload.mock.calls[0]?.[0].file
+    expect(uploadedFile).toBeDefined()
+    expect(await uploadedFile!.text()).toBe('cases:\n  - name: from-a')
+
+    // Late receipt from col-a invokes onSuccess for col-a and does NOT clear col-b's open form.
+    act(() => {
+      resolveUploadA({ importedCaseCount: 3 })
+    })
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledWith({ importedCaseCount: 3 }, { targetId: 'col-a' }))
+    expect(result.current.caseImportModalOpen).toBe(true)
+    expect(result.current.caseImportMode).toBe('editor')
+    expect(result.current.importYamlText).toBe('cases:\n  - name: draft-for-b')
     client.clear()
   })
 })

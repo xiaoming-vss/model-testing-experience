@@ -13,7 +13,7 @@ export function UiSuiteCaseOverlays({ page }: { page: UiTestSuiteCasePageModel }
     caseImportModalOpen,
     closeCaseImportModal,
     handleImportUiCases,
-    importUiCasesMutation,
+    isImporting,
     caseImportMode,
     setCaseImportMode,
     setImportYamlFile,
@@ -58,7 +58,7 @@ export function UiSuiteCaseOverlays({ page }: { page: UiTestSuiteCasePageModel }
       open={caseImportModalOpen}
       onClose={closeCaseImportModal}
       onConfirm={handleImportUiCases}
-      confirmLoading={importUiCasesMutation.isPending}
+      confirmLoading={isImporting}
       importMode={caseImportMode}
       onImportModeChange={setCaseImportMode}
       onFileChange={setImportYamlFile}

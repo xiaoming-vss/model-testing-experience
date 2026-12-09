@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '@/services/api'
 import { message } from '@/shared/utils/feedback'
@@ -91,11 +91,17 @@ function LocationProbe() {
   return <span data-testid="location-probe">{`${location.pathname}${location.search}`}</span>
 }
 
+function SwitchToBugTwoButton() {
+  const navigate = useNavigate()
+  return <button type="button" onClick={() => navigate('/bugs/bug-2?edit=1')}>切到第二个Bug编辑</button>
+}
+
 function renderPage(client: QueryClient, initialEntry = '/bugs/bug-1') {
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[initialEntry]}>
         <LocationProbe />
+        <SwitchToBugTwoButton />
         <Routes>
           <Route path="/bugs/:bugId" element={<BugDetailPage />} />
           <Route path="/testing" element={<div>Bug 列表占位</div>} />
@@ -215,5 +221,61 @@ it('无写权限成员访问 ?edit=1 时保持只读详情视图', async () => {
 
   expect(await screen.findByRole('heading', { name: '登录页崩溃', level: 1 })).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '保存修改' })).not.toBeInTheDocument()
+  client.clear()
+})
+
+it('详情入口编辑时取消离开受保护，且旧编辑会话的迟到保存回执不会关闭新会话', async () => {
+  mockDetailQueries()
+  const secondBug: Bug = {
+    ...bug,
+    id: 38,
+    bugId: 'bug-2',
+    bugNo: 38,
+    title: '导出报表超时',
+    attachments: [],
+  }
+  vi.spyOn(api, 'getBug').mockImplementation(async (id) => (id === 'bug-2' ? secondBug : {
+    ...bug,
+    attachments: [{ fileId: 'file-1', filename: 'crash.log', size: 128, contentType: 'text/plain' }],
+  }))
+  vi.spyOn(api, 'getProjects').mockResolvedValue(listResponse([]))
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+  let resolveSave!: (value: Bug) => void
+  const updateBug = vi.spyOn(api, 'updateBug').mockImplementation(
+    () => new Promise<Bug>((resolve) => { resolveSave = resolve }),
+  )
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  seedOwnerProject(client)
+  renderPage(client, '/bugs/bug-1')
+
+  await userEvent.click(await screen.findByRole('button', { name: '编辑 Bug' }))
+  expect(await screen.findByRole('textbox', { name: '标题' })).toHaveValue('登录页崩溃')
+
+  // Remove attachment, cancel once (rejected) then cancel again (confirmed): returns to read-only detail.
+  await userEvent.click(await screen.findByTitle('Remove file'))
+  await waitFor(() => expect(screen.queryByText('crash.log')).not.toBeInTheDocument(), { timeout: 4000 })
+  await userEvent.click(screen.getByRole('button', { name: '取 消' }))
+  expect(screen.getByRole('button', { name: '保存修改' })).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: '取 消' }))
+  expect(confirm).toHaveBeenCalledTimes(2)
+  expect(await screen.findByRole('heading', { name: '登录页崩溃', level: 1 })).toBeInTheDocument()
+  expect(updateBug).not.toHaveBeenCalled()
+
+  // Re-enter edit, start saving bug-1, then switch to bug-2?edit=1 before bug-1's save resolves.
+  await userEvent.click(screen.getByRole('button', { name: '编辑 Bug' }))
+  const titleInput = await screen.findByRole('textbox', { name: '标题' })
+  await userEvent.type(titleInput, '-修复中')
+  await userEvent.click(screen.getByRole('button', { name: '保存修改' }))
+  await waitFor(() => expect(updateBug).toHaveBeenCalledTimes(1))
+
+  await userEvent.click(screen.getByRole('button', { name: '切到第二个Bug编辑' }))
+  expect(await screen.findByRole('textbox', { name: '标题' })).toHaveValue('导出报表超时')
+  expect(screen.getByTestId('location-probe').textContent).toBe('/bugs/bug-2?edit=1')
+
+  resolveSave({ ...bug, title: '登录页崩溃-修复中' })
+  await waitFor(() => expect(message.success).toHaveBeenCalledWith('Bug 已更新'))
+  // Bug-2's active edit session and query param remain open.
+  expect(screen.getByRole('textbox', { name: '标题' })).toHaveValue('导出报表超时')
+  expect(screen.getByTestId('location-probe').textContent).toBe('/bugs/bug-2?edit=1')
   client.clear()
 })

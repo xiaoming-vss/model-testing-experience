@@ -4,7 +4,7 @@ import type { NavigateFunction } from 'react-router-dom'
 import { message } from '@/shared/utils/feedback'
 import { getErrorMessage } from '@/utils/format'
 import { interfaceLibraryApi } from '../api/interfaceLibrary.api'
-import type { ApiInterface } from '../types'
+import type { ApiInterface, CreateApiInterfacePayload } from '../types'
 import { buildPayload, jsonTextsOf, type JsonTexts } from '../utils/interfaceDetailForm'
 
 export type InterfaceEditSession = {
@@ -12,10 +12,48 @@ export type InterfaceEditSession = {
   sessionId: number
   editVersion: number
   dirty: boolean
+  mounted: boolean
+  appliedVersion: number | null
+}
+
+export type SaveInterfaceVariables =
+  | {
+      kind: 'create'
+      saveId: number
+      routeKey: string
+      projectId: string
+      sessionId: number
+      editVersion: number
+      softwareRepositoryId: string
+      payload: CreateApiInterfacePayload
+    }
+  | {
+      kind: 'update'
+      saveId: number
+      routeKey: string
+      projectId: string
+      sessionId: number
+      editVersion: number
+      interfaceId: string
+      payload: CreateApiInterfacePayload
+    }
+
+export type DeleteInterfaceVariables = {
+  routeKey: string
+  projectId: string
+  sessionId: number
+  interfaceId: string
+}
+
+function isNewerOrEqualVersion(next: ApiInterface, current?: ApiInterface) {
+  if (!current) return true
+  if (typeof next.version !== 'number' || typeof current.version !== 'number') return true
+  return next.version >= current.version
 }
 
 export function useInterfaceDetailMutations({
   routeKey,
+  sessionId,
   projectId,
   interfaceId,
   isCreate,
@@ -31,6 +69,7 @@ export function useInterfaceDetailMutations({
   navigate,
 }: {
   routeKey: string
+  sessionId: number
   projectId: string
   interfaceId: string | undefined
   isCreate: boolean
@@ -46,89 +85,111 @@ export function useInterfaceDetailMutations({
   navigate: NavigateFunction
 }) {
   const queryClient = useQueryClient()
-  const [pendingSaves, setPendingSaves] = useState<Array<{ id: number; routeKey: string }>>([])
+  const [pendingSaves, setPendingSaves] = useState<Array<{ id: number; routeKey: string; sessionId: number }>>([])
   const pendingSaveIdRef = useRef(0)
 
   const saveMutation = useMutation({
-    mutationFn: async () => {
-      if (!draft) throw new Error('接口尚未加载')
-      if (!isCreate && draft.interfaceId !== interfaceId) {
-        throw new Error('接口正在切换，请稍候再保存')
+    mutationFn: async (variables: SaveInterfaceVariables) => {
+      if (variables.kind === 'create') {
+        return interfaceLibraryApi.createApiInterface(variables.softwareRepositoryId, variables.payload)
       }
-      if (!interfaceInActiveProject) throw new Error('接口不属于当前项目')
-      const payload = buildPayload(draft, tagsText, jsonTexts)
-      const submitted = {
-        routeKey,
-        projectId,
-        isCreate,
-        sessionId: activeSessionRef.current.sessionId,
-        editVersion: activeSessionRef.current.editVersion,
-      }
-      const saveId = ++pendingSaveIdRef.current
-      setPendingSaves(previous => [...previous, { id: saveId, routeKey: submitted.routeKey }])
-      try {
-        if (submitted.isCreate) {
-          if (!draft.softwareRepositoryId) throw new Error('请选择所属软件仓库')
-          const data = await interfaceLibraryApi.createApiInterface(draft.softwareRepositoryId, payload)
-          return { data, submitted }
-        }
-        const data = await interfaceLibraryApi.updateApiInterface(draft.interfaceId, payload)
-        return { data, submitted }
-      } finally {
-        setPendingSaves(previous => previous.filter(item => item.id !== saveId))
-      }
+      return interfaceLibraryApi.updateApiInterface(variables.interfaceId, variables.payload)
     },
-    onSuccess: ({ data, submitted }) => {
-      queryClient.setQueryData(['apiInterface', submitted.projectId, data.interfaceId], data)
+    onMutate: variables => {
+      setPendingSaves(previous => [
+        ...previous,
+        { id: variables.saveId, routeKey: variables.routeKey, sessionId: variables.sessionId },
+      ])
+    },
+    onSuccess: async (data, variables) => {
+      const detailKey = ['apiInterface', variables.projectId, data.interfaceId] as const
+      await queryClient.cancelQueries({ queryKey: detailKey, exact: true })
+      queryClient.setQueryData<ApiInterface>(detailKey, current =>
+        isNewerOrEqualVersion(data, current) ? data : current,
+      )
       queryClient.invalidateQueries({ queryKey: ['apiInterfaces'] })
-      queryClient.invalidateQueries({ queryKey: ['softwareRepositories', submitted.projectId] })
-      message.success(submitted.isCreate ? '接口已创建' : '接口已保存')
+      queryClient.invalidateQueries({ queryKey: ['softwareRepositories', variables.projectId] })
+      message.success(variables.kind === 'create' ? '接口已创建' : '接口已保存')
 
       const current = activeSessionRef.current
-      if (current.routeKey !== submitted.routeKey || current.sessionId !== submitted.sessionId) {
+      if (!current.mounted || current.routeKey !== variables.routeKey || current.sessionId !== variables.sessionId) {
         return
       }
-      if (current.editVersion === submitted.editVersion) {
+      if (current.editVersion === variables.editVersion) {
         current.dirty = false
+        current.appliedVersion = typeof data.version === 'number' ? data.version : null
         setDraft(data)
         setTagsText(data.tags.join(', '))
         setJsonTexts(jsonTextsOf(data))
         setDirty(false)
-      }
-      if (submitted.isCreate) {
-        navigate(`/asset-library/interfaces/${data.interfaceId}`, { replace: true })
+        if (variables.kind === 'create') {
+          navigate(`/asset-library/interfaces/${data.interfaceId}`, { replace: true })
+        }
       }
     },
     onError: error => message.error(getErrorMessage(error)),
+    onSettled: (_data, _error, variables) => {
+      setPendingSaves(previous => previous.filter(item => item.id !== variables.saveId))
+    },
   })
 
   const deleteMutation = useMutation({
-    mutationFn: async () => {
-      const submitted = {
-        interfaceId: draft!.interfaceId,
-        projectId,
-        routeKey,
-        sessionId: activeSessionRef.current.sessionId,
-      }
-      await interfaceLibraryApi.deleteApiInterface(submitted.interfaceId)
-      return submitted
+    mutationFn: async (variables: DeleteInterfaceVariables) => {
+      await interfaceLibraryApi.deleteApiInterface(variables.interfaceId)
     },
-    onSuccess: submitted => {
+    onSuccess: (_result, variables) => {
       message.success('接口已删除')
-      queryClient.removeQueries({ queryKey: ['apiInterface', submitted.projectId, submitted.interfaceId] })
+      queryClient.removeQueries({ queryKey: ['apiInterface', variables.projectId, variables.interfaceId] })
       queryClient.invalidateQueries({ queryKey: ['apiInterfaces'] })
-      queryClient.invalidateQueries({ queryKey: ['softwareRepositories', submitted.projectId] })
+      queryClient.invalidateQueries({ queryKey: ['softwareRepositories', variables.projectId] })
       const current = activeSessionRef.current
-      if (current.routeKey === submitted.routeKey && current.sessionId === submitted.sessionId) {
+      if (current.mounted && current.routeKey === variables.routeKey && current.sessionId === variables.sessionId) {
         navigate('/asset-library?tab=interfaces')
       }
     },
     onError: error => message.error(getErrorMessage(error)),
   })
 
+  function submitSave() {
+    try {
+      if (!draft) throw new Error('接口尚未加载')
+      if (!isCreate && draft.interfaceId !== interfaceId) {
+        throw new Error('接口正在切换，请稍候再保存')
+      }
+      if (!interfaceInActiveProject) throw new Error('接口不属于当前项目')
+      const payload = buildPayload(draft, tagsText, jsonTexts)
+      const saveId = ++pendingSaveIdRef.current
+      const base = {
+        saveId,
+        routeKey,
+        projectId,
+        sessionId: activeSessionRef.current.sessionId,
+        editVersion: activeSessionRef.current.editVersion,
+        payload,
+      }
+      if (isCreate) {
+        if (!draft.softwareRepositoryId) throw new Error('请选择所属软件仓库')
+        saveMutation.mutate({
+          ...base,
+          kind: 'create',
+          softwareRepositoryId: draft.softwareRepositoryId,
+        })
+        return
+      }
+      saveMutation.mutate({
+        ...base,
+        kind: 'update',
+        interfaceId: draft.interfaceId,
+      })
+    } catch (error) {
+      message.error(getErrorMessage(error))
+    }
+  }
+
   return {
-    isSaving: pendingSaves.some(item => item.routeKey === routeKey),
+    isSaving: pendingSaves.some(item => item.routeKey === routeKey && item.sessionId === sessionId),
     saveMutation,
+    submitSave,
     deleteMutation,
   }
 }

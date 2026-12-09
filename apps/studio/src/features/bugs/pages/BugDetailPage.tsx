@@ -22,7 +22,7 @@ import styles from '../styles/bugs.module.css'
 export function BugDetailPage() {
   const { navigate, bugQuery, bug, activitiesQuery, statusChanges, dynamics, resolveUserName,
     sprintNames, project, canRead, canWrite, canHandle, comment, setComment, commentMutation, downloadAttachment,
-    transitionAction, setTransitionAction, transferOpen, setTransferOpen, editOpen, setEditOpen, closeEdit } = useBugDetail()
+    transitionAction, setTransitionAction, transferOpen, setTransferOpen, editOpen, editSessionId, openEdit, closeEdit } = useBugDetail()
 
   if (bugQuery.isLoading) {
     return (
@@ -88,8 +88,9 @@ export function BugDetailPage() {
             </BugDetailPanel>
   </>
   if (editOpen && canWrite) return <div className={`workbench-page bugs-detail-page tp-surface ${styles.root}`}><div className="api-automation-content">
-    <BugInlineEditor key={bug.bugId} bug={bug} projectName={project?.name} sprintNames={sprintNames}
-      resolveUserName={resolveUserName} onClose={closeEdit} onBack={() => goBackOrFallback(navigate, '/testing?tab=bugs')}>
+    <BugInlineEditor key={`${bug.bugId}:${editSessionId}`} bug={bug} projectName={project?.name} sprintNames={sprintNames}
+      resolveUserName={resolveUserName} onClose={() => closeEdit(editSessionId)} onSaved={() => closeEdit(editSessionId)}
+      onBack={() => goBackOrFallback(navigate, '/testing?tab=bugs')}>
       {activityPanels}
     </BugInlineEditor>
   </div></div>
@@ -99,7 +100,7 @@ export function BugDetailPage() {
     <div className={`workbench-page bugs-detail-page tp-surface ${styles.root}`}>
       <div className="api-automation-content">
         <BugDetailHeader bug={bug} onBack={() => goBackOrFallback(navigate, '/testing?tab=bugs')}
-          onTransition={setTransitionAction} onEdit={() => setEditOpen(true)} onTransfer={() => setTransferOpen(true)} />
+          onTransition={setTransitionAction} onEdit={openEdit} onTransfer={() => setTransferOpen(true)} />
 
         <div className="bug-detail-cols mt-5 grid w-full min-w-0 grid-cols-[minmax(0,2.15fr)_minmax(300px,1fr)] items-start gap-5 max-[1100.01px]:grid-cols-1">
           <div className="bug-detail-main min-w-0">

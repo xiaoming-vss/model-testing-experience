@@ -25,7 +25,7 @@ export function InterfaceDetailTopbar({ page }: { page: InterfaceDetailPageModel
     selectedRepository,
     interfaceInActiveProject,
     isSaving,
-    saveMutation,
+    submitSave,
     setImportOpen,
     confirmDelete,
   } = page
@@ -131,8 +131,8 @@ export function InterfaceDetailTopbar({ page }: { page: InterfaceDetailPageModel
             className="if-save-button"
             icon={<SaveOutlined />}
             loading={isSaving}
-            disabled={saveDisabled}
-            onClick={() => saveMutation.mutate()}
+            disabled={saveDisabled || isSaving}
+            onClick={submitSave}
           >
             <span className={MOBILE_ACTION_LABEL}>
               {isCreate ? '创建接口' : dirty ? '保存更改' : '保存'}

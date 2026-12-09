@@ -225,3 +225,52 @@ it('clears the failed follow-up retry prompt when polling discovers the sync job
   expect(screen.queryByText('附件和正文图片续同步提交失败')).not.toBeInTheDocument()
   expect(sessionStorage.length).toBe(0)
 })
+
+it('preserves follow-up requestId across an unrelated field update job and pauses retry while active', async () => {
+  saveFollowUp('current-owner', 'b1', { actor: 'current-owner', jobId: 'fields-1', requestId: 'req-follow-up', started: false })
+  const succeededFieldJob: BugZentaoJob = { ...queued, jobId: 'fields-1', taskType: 'zentao_bug_fields_update', jobStatus: 'succeeded' }
+  const unrelatedActiveFieldJob: BugZentaoJob = { ...queued, jobId: 'fields-2', taskType: 'zentao_bug_fields_update', jobStatus: 'running' }
+  const unrelatedDoneFieldJob: BugZentaoJob = { ...unrelatedActiveFieldJob, jobStatus: 'succeeded' }
+  vi.spyOn(bugsApi, 'getBugZentaoPush').mockResolvedValue({
+    ...ready, status: 'succeeded', remoteBugId: 50, attachmentStatus: 'failed', latestJob: succeededFieldJob,
+  })
+  const sync = vi.spyOn(bugsApi, 'submitBugZentaoSync')
+    .mockRejectedValueOnce(new Error('首次续同步失败'))
+    .mockImplementationOnce(async () => {
+      vi.mocked(bugsApi.getBugZentaoPush).mockResolvedValue({
+        ...ready, status: 'succeeded', remoteBugId: 50, ready: false, activeJob: queued, latestJob: queued,
+      })
+      return queued
+    })
+  const client = mount()
+
+  expect(await screen.findByText('附件和正文图片续同步提交失败')).toBeInTheDocument()
+  expect(sync).toHaveBeenCalledExactlyOnceWith('b1', { requestId: 'req-follow-up' })
+
+  // Another member runs an unrelated pure field update job: retry is paused but NOT cleared.
+  vi.mocked(bugsApi.getBugZentaoPush).mockResolvedValue({
+    ...ready, status: 'succeeded', remoteBugId: 50, ready: false, attachmentStatus: 'failed',
+    activeJob: unrelatedActiveFieldJob, latestJob: unrelatedActiveFieldJob,
+  })
+  await client.invalidateQueries({ queryKey: ['bugZentaoPush', 'b1'] })
+
+  expect(await screen.findByText('版本和指派人修改：正在执行')).toBeInTheDocument()
+  expect(screen.getByText('附件和正文图片续同步提交失败')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '重试继续同步' })).toBeDisabled()
+  expect(sessionStorage.length).toBe(1)
+
+  // Once the unrelated field job completes, explicit retry resumes with the original requestId.
+  vi.mocked(bugsApi.getBugZentaoPush).mockResolvedValue({
+    ...ready, status: 'succeeded', remoteBugId: 50, ready: true, attachmentStatus: 'failed',
+    activeJob: null, latestJob: unrelatedDoneFieldJob,
+  })
+  await client.invalidateQueries({ queryKey: ['bugZentaoPush', 'b1'] })
+
+  await waitFor(() => expect(screen.getByRole('button', { name: '重试继续同步' })).toBeEnabled())
+  await userEvent.click(screen.getByRole('button', { name: '重试继续同步' }))
+  await waitFor(() => expect(sync).toHaveBeenCalledTimes(2))
+  expect(sync.mock.calls[1]).toEqual(['b1', { requestId: 'req-follow-up' }])
+  expect(await screen.findByText('禅道同步：已提交，等待执行')).toBeInTheDocument()
+  expect(screen.queryByText('附件和正文图片续同步提交失败')).not.toBeInTheDocument()
+  expect(sessionStorage.length).toBe(0)
+})

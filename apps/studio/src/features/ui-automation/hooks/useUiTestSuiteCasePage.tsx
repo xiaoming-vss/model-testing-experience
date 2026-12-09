@@ -637,17 +637,16 @@ export function useUiTestSuiteCasePage() {
   })
 
   const {
-    importMutation: importUiCasesMutation,
     submitCaseImport: handleImportUiCases,
     ...caseImport
   } = useYamlCaseImport({
     targetId: suiteId,
     generatedFileName: `ui-suite-${suiteId || 'cases'}.yaml`,
-    onUpload: ({ file, filename }) => api.importUiTestCases(suiteId, file, filename),
-    onSuccess: (result) => {
+    onUpload: ({ targetId, file, filename }) => api.importUiTestCases(targetId, file, filename),
+    onSuccess: (result, { targetId }) => {
       const importedCaseCount = result.importedCaseCount ?? 0
       message.success(`导入成功：${importedCaseCount} 条用例，${result.importedStepCount ?? 0} 个步骤`)
-      queryClient.invalidateQueries({ queryKey: ['uiTestCases', suiteId] })
+      queryClient.invalidateQueries({ queryKey: ['uiTestCases', targetId] })
     },
   })
 
@@ -1191,7 +1190,6 @@ export function useUiTestSuiteCasePage() {
     runSuiteMutation,
     saveMissingVariablesMutation,
     reorderCasesMutation,
-    importUiCasesMutation,
     draftCase,
     orderedCases,
     visibleCases,

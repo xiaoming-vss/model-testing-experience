@@ -1,6 +1,6 @@
 import { downloadStoredFile } from '@/shared/api/files'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, listItems } from '@/services/api'
 import { saveBlob } from '@/shared/utils/download'
@@ -22,13 +22,36 @@ export function useBugDetail() {
   const [transitionAction, setTransitionAction] = useState<BugAction | null>(null)
   const [transferOpen, setTransferOpen] = useState(false)
   const [editOpen, setEditOpen] = useState(editQueryRequested)
+  const [editSessionId, setEditSessionId] = useState(0)
+  const editSessionRef = useRef({ sessionId: 0, mounted: true })
   const [comment, setComment] = useState('')
 
   useEffect(() => {
+    editSessionRef.current.mounted = true
+    return () => {
+      editSessionRef.current.mounted = false
+      editSessionRef.current.sessionId += 1
+    }
+  }, [])
+
+  useEffect(() => {
+    const nextSessionId = editSessionRef.current.sessionId + 1
+    editSessionRef.current = { sessionId: nextSessionId, mounted: true }
+    setEditSessionId(nextSessionId)
     setEditOpen(editQueryRequested)
   }, [bugId, editQueryRequested])
 
-  function closeEdit() {
+  function openEdit() {
+    const nextSessionId = editSessionRef.current.sessionId + 1
+    editSessionRef.current = { sessionId: nextSessionId, mounted: true }
+    setEditSessionId(nextSessionId)
+    setEditOpen(true)
+  }
+
+  function closeEdit(expectedSessionId?: number) {
+    const current = editSessionRef.current
+    if (!current.mounted) return
+    if (expectedSessionId !== undefined && current.sessionId !== expectedSessionId) return
     setEditOpen(false)
     if (searchParams.has('edit')) {
       const next = new URLSearchParams(searchParams)
@@ -116,5 +139,5 @@ export function useBugDetail() {
 
   return { navigate, bugQuery, bug, activitiesQuery, statusChanges, dynamics, resolveUserName,
     sprintNames, project, canRead, canWrite, canHandle, comment, setComment, commentMutation, downloadAttachment,
-    transitionAction, setTransitionAction, transferOpen, setTransferOpen, editOpen, setEditOpen, closeEdit }
+    transitionAction, setTransitionAction, transferOpen, setTransferOpen, editOpen, editSessionId, openEdit, closeEdit }
 }

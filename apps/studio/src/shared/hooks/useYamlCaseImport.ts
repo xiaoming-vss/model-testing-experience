@@ -1,10 +1,17 @@
 import { useMutation } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { isYamlFileName, type CaseImportMode } from '@/shared/utils/caseImport'
 import { message } from '@/shared/utils/feedback'
 import { getErrorMessage } from '@/utils/format'
 
 export type YamlImportPayload = { file: Blob; filename: string }
+
+export type YamlImportRequest = YamlImportPayload & { targetId: string }
+
+type YamlImportVariables = YamlImportRequest & {
+  importId: number
+  sessionId: number
+}
 
 export type YamlImportBuildResult =
   | { ok: true; payload: YamlImportPayload }
@@ -47,16 +54,23 @@ export function useYamlCaseImport<TResult>({
 }: {
   targetId: string
   generatedFileName: string
-  onUpload: (payload: YamlImportPayload) => Promise<TResult>
-  onSuccess: (result: TResult) => void
-  onError?: (error: unknown) => void
+  onUpload: (payload: YamlImportRequest) => Promise<TResult>
+  onSuccess: (result: TResult, context: { targetId: string }) => void
+  onError?: (error: unknown, context: { targetId: string }) => void
 }) {
   const [caseImportModalOpen, setCaseImportModalOpen] = useState(false)
   const [caseImportMode, setCaseImportMode] = useState<CaseImportMode>('upload')
   const [importYamlFile, setImportYamlFile] = useState<File | null>(null)
   const [importYamlText, setImportYamlText] = useState('')
+  const [sessionId, setSessionId] = useState(0)
+  const [pendingImports, setPendingImports] = useState<Array<{ id: number; targetId: string; sessionId: number }>>([])
+  const pendingImportIdRef = useRef(0)
+  const formSessionRef = useRef({ targetId, sessionId: 0, mounted: true })
 
-  function resetImportState() {
+  function resetImportState(nextTargetId: string) {
+    const nextSessionId = formSessionRef.current.sessionId + 1
+    formSessionRef.current = { targetId: nextTargetId, sessionId: nextSessionId, mounted: true }
+    setSessionId(nextSessionId)
     setCaseImportModalOpen(false)
     setCaseImportMode('upload')
     setImportYamlFile(null)
@@ -64,32 +78,60 @@ export function useYamlCaseImport<TResult>({
   }
 
   useEffect(() => {
-    resetImportState()
+    formSessionRef.current.mounted = true
+    return () => {
+      formSessionRef.current.mounted = false
+      formSessionRef.current.sessionId += 1
+    }
+  }, [])
+
+  useLayoutEffect(() => {
+    resetImportState(targetId)
   }, [targetId])
 
   const importMutation = useMutation({
-    mutationFn: (payload: YamlImportPayload) => onUpload(payload),
-    onSuccess: (result) => {
-      resetImportState()
-      onSuccess(result)
+    mutationFn: ({ targetId: submittedTargetId, file, filename }: YamlImportVariables) =>
+      onUpload({ targetId: submittedTargetId, file, filename }),
+    onMutate: (variables) => {
+      setPendingImports((previous) => [
+        ...previous,
+        { id: variables.importId, targetId: variables.targetId, sessionId: variables.sessionId },
+      ])
     },
-    onError: (error) => {
-      if (onError) onError(error)
+    onSuccess: (result, variables) => {
+      const current = formSessionRef.current
+      if (current.mounted && current.targetId === variables.targetId && current.sessionId === variables.sessionId) {
+        resetImportState(current.targetId)
+      }
+      onSuccess(result, { targetId: variables.targetId })
+    },
+    onError: (error, variables) => {
+      if (onError) onError(error, { targetId: variables.targetId })
       else message.error(getErrorMessage(error))
+    },
+    onSettled: (_data, _error, variables) => {
+      setPendingImports((previous) => previous.filter((item) => item.id !== variables.importId))
     },
   })
 
+  const isImporting = pendingImports.some(
+    (item) => item.targetId === targetId && item.sessionId === sessionId,
+  )
+
   function openCaseImportModal() {
+    const nextSessionId = formSessionRef.current.sessionId + 1
+    formSessionRef.current = { targetId, sessionId: nextSessionId, mounted: true }
+    setSessionId(nextSessionId)
     setCaseImportModalOpen(true)
   }
 
   function closeCaseImportModal() {
-    if (importMutation.isPending) return
-    resetImportState()
+    if (isImporting) return
+    resetImportState(targetId)
   }
 
   function submitCaseImport() {
-    if (!targetId) return
+    if (!targetId || isImporting) return
     const built = buildYamlImportPayload({
       mode: caseImportMode,
       file: importYamlFile,
@@ -100,19 +142,23 @@ export function useYamlCaseImport<TResult>({
       message.warning(built.warning)
       return
     }
-    importMutation.mutate(built.payload)
+    importMutation.mutate({
+      ...built.payload,
+      targetId,
+      importId: ++pendingImportIdRef.current,
+      sessionId: formSessionRef.current.sessionId,
+    })
   }
 
   return {
     caseImportModalOpen,
-    setCaseImportModalOpen,
     caseImportMode,
     setCaseImportMode,
     importYamlFile,
     setImportYamlFile,
     importYamlText,
     setImportYamlText,
-    importMutation,
+    isImporting,
     openCaseImportModal,
     closeCaseImportModal,
     submitCaseImport,

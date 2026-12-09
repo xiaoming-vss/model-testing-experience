@@ -68,8 +68,6 @@ export function UiStepEditor({ projectId, watchedSteps, selectedStepIndex, activ
                   showLocatorTypeField,
                   operationFieldLabel,
                   operationFieldPlaceholder,
-                  locatorValueFieldClass,
-                  operationValueFieldClass,
                 } = buildUiStepRowView(step)
                 // 详情面板一次只显示一个步骤；其余步骤只保留字段注册（noStyle + 无控件），
                 // 这样保存时仍校验全部步骤，却不用为每步挂载一整套 Select / Input。
@@ -190,7 +188,7 @@ export function UiStepEditor({ projectId, watchedSteps, selectedStepIndex, activ
                           name={[field.name, 'locatorValue']}
                           label="定位值"
                           hidden={!compact && !showLocatorFields}
-                          className={`ui-test-case-step-field ${locatorValueFieldClass} col-span-1`}
+                          className="ui-test-case-step-field col-span-1"
                           dependencies={[['steps', field.name, 'keyword']]}
                           rules={[
                             ({ getFieldValue }) => ({
@@ -219,7 +217,7 @@ export function UiStepEditor({ projectId, watchedSteps, selectedStepIndex, activ
                           name={[field.name, 'operationValue']}
                           label={<span title={operationFieldLabel}>{step?.keyword === 'open' ? '页面 URL' : '操作值'}</span>}
                           hidden={!compact && !showOperationField}
-                          className={`ui-test-case-step-field ${operationValueFieldClass} col-span-1`}
+                          className="ui-test-case-step-field col-span-1"
                           dependencies={[['steps', field.name, 'keyword']]}
                           rules={[
                             {
@@ -290,7 +288,7 @@ export function UiStepEditor({ projectId, watchedSteps, selectedStepIndex, activ
                           name={[field.name, 'comparator']}
                           label="比较器"
                           hidden={!compact && !stepUsesComparator}
-                          className="ui-test-case-step-field ui-test-case-step-field-third col-span-1"
+                          className="ui-test-case-step-field col-span-1"
                           dependencies={[['steps', field.name, 'keyword']]}
                           rules={[
                             ({ getFieldValue }) => ({

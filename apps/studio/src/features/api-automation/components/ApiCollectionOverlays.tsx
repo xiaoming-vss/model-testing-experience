@@ -11,7 +11,7 @@ export function ApiCollectionOverlays({ page }: { page: ApiCollectionDetailPageM
     caseImportModalOpen,
     closeCaseImportModal,
     handleImportApiCases,
-    importApiCasesMutation,
+    isImporting,
     caseImportMode,
     setCaseImportMode,
     setImportYamlFile,
@@ -67,7 +67,7 @@ export function ApiCollectionOverlays({ page }: { page: ApiCollectionDetailPageM
         open={caseImportModalOpen}
         onClose={closeCaseImportModal}
         onConfirm={handleImportApiCases}
-        confirmLoading={importApiCasesMutation.isPending}
+        confirmLoading={isImporting}
         importMode={caseImportMode}
         onImportModeChange={setCaseImportMode}
         onFileChange={setImportYamlFile}
