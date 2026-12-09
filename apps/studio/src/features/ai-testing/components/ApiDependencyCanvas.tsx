@@ -1,5 +1,5 @@
 import { AppstoreOutlined, LinkOutlined, PlusOutlined } from '@ant-design/icons'
-import { Background, Controls, Handle, MarkerType, Position, ReactFlow, ReactFlowProvider, useReactFlow, type Connection, type Edge, type Node, type NodeChange, type NodeProps, type XYPosition } from '@xyflow/react'
+import { Background, Controls, Handle, MarkerType, Position, ReactFlow, ReactFlowProvider, useReactFlow, useStore, type Connection, type Edge, type Node, type NodeChange, type NodeProps, type XYPosition } from '@xyflow/react'
 import { Button } from 'antd'
 import { useEffect, useRef, useState } from 'react'
 import { FlowCanvasCard } from '@/shared/components/FlowCanvasCard'
@@ -96,13 +96,53 @@ type Props = {
   onDropInterface: (id: string, position: XYPosition) => void
 }
 
+function CanvasFit({ host, columns, count, locate, inspectorOpen }: {
+  host: { current: HTMLDivElement | null }
+  columns: number
+  count: number
+  locate?: Props['locate']
+  inspectorOpen: boolean
+}) {
+  const flow = useReactFlow<StepNode>()
+  // Controlled nodes keep measurements in the internal lookup, even when position is the only persisted change.
+  const ready = useStore(state => Boolean(state.panZoom) && state.width > 0 && state.height > 0 && count > 0 &&
+    state.nodeLookup.size === count && [...state.nodeLookup.values()].every(node => node.measured.width && node.measured.height))
+  const layout = `${columns}:${count}`
+  const fittedLayout = useRef<string>(undefined)
+  const locatedNonce = useRef<string>(undefined)
+  useEffect(() => {
+    if (!columns || !ready) return
+    if (!locate) {
+      locatedNonce.current = undefined
+      if (fittedLayout.current === layout) return
+      fittedLayout.current = layout
+      void flow.fitView({ padding: 0.13, maxZoom: 1 })
+      return
+    }
+    if (locatedNonce.current === locate.nonce) return
+    locatedNonce.current = locate.nonce
+    fittedLayout.current = layout
+    const edge = locate.type === 'edge' ? flow.getEdge(locate.id) : undefined
+    const nodes = edge ? [{ id: edge.source }, { id: edge.target }] : [{ id: locate.id }]
+    const canvas = host.current
+    void flow.fitView({ nodes, padding: inspectorOpen ? { left: '18px', right: '56%', y: '48px' } : 0.2, maxZoom: 1 }).then(fitted => {
+      if (!fitted || !canvas?.isConnected || locatedNonce.current !== locate.nonce) return
+      const target = [...canvas.querySelectorAll<HTMLElement | SVGElement>('.react-flow__node, .react-flow__edge')]
+        .find(element => element.dataset.id === locate.id)
+      target?.focus({ preventScroll: true })
+      canvas.scrollIntoView?.({ block: 'nearest' })
+    })
+  }, [columns, ready, layout, locate, flow, inspectorOpen, host])
+  return null
+}
+
 function Flow({ scenario, editable, selection, locate, picking, linkMode, inspectorOpen, validation, label, onSelect, onAdd, onPort, onConnect,
   onMove, onDelete, onToggleLink, onDropInterface }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const [columns, setColumns] = useState(0)
   const [dragPositions, setDragPositions] = useState<Record<string, XYPosition>>({})
-  const flow = useReactFlow<StepNode>()
   const count = scenario.steps.length
+  const flow = useReactFlow<StepNode>()
   useEffect(() => {
     if (!host.current) return
     const observer = new ResizeObserver(([entry]) => {
@@ -112,18 +152,6 @@ function Flow({ scenario, editable, selection, locate, picking, linkMode, inspec
     observer.observe(host.current)
     return () => observer.disconnect()
   }, [])
-  useEffect(() => {
-    if (!columns) return
-    const frame = requestAnimationFrame(() => { void flow.fitView({ padding: 0.13, maxZoom: 1 }) })
-    return () => cancelAnimationFrame(frame)
-  }, [columns, count, editable, flow])
-  useEffect(() => {
-    if (!locate) return
-    const edge = locate.type === 'edge' ? flow.getEdge(locate.id) : undefined
-    const nodes = edge ? [{ id: edge.source }, { id: edge.target }] : [{ id: locate.id }]
-    void flow.fitView({ nodes, padding: inspectorOpen ? { left: '18px', right: '56%', y: '48px' } : 0.2, maxZoom: 1 })
-    host.current?.scrollIntoView?.({ block: 'nearest' })
-  }, [flow, locate, inspectorOpen])
   const vertical = columns < 2
   const position = (index: number) => ({ x: (index % Math.max(1, columns)) * 340, y: Math.floor(index / Math.max(1, columns)) * 170 })
   const nodes: StepNode[] = orderedDependencySteps(scenario).map((step, index) => {
@@ -189,7 +217,7 @@ function Flow({ scenario, editable, selection, locate, picking, linkMode, inspec
       event.preventDefault()
       onDelete(selection)
     }}>
-    {columns > 0 && <ReactFlow<StepNode, Edge> nodes={nodes} edges={edges} nodeTypes={nodeTypes} fitView fitViewOptions={{ padding: 0.13, maxZoom: 1 }}
+    {columns > 0 && <ReactFlow<StepNode, Edge> nodes={nodes} edges={edges} nodeTypes={nodeTypes}
       ariaLabelConfig={canvasLabels}
       nodesConnectable={editable} nodesDraggable={editable} edgesReconnectable={editable} connectOnClick={false} deleteKeyCode={null}
       onNodesChange={onNodesChange} onConnect={connect} onReconnect={(old, next) => connect(next, old.id)}
@@ -197,6 +225,7 @@ function Flow({ scenario, editable, selection, locate, picking, linkMode, inspec
       onNodeClick={(_, node) => onSelect({ type: 'step', id: node.id })}
       onEdgeClick={(_, edge) => onSelect({ type: 'edge', id: edge.id })}
       minZoom={0.25} maxZoom={2} zoomOnScroll={false}>
+      <CanvasFit host={host} columns={columns} count={count} locate={locate} inspectorOpen={inspectorOpen} />
       <Background gap={20} color="var(--srf-card-border)" />
       <Controls showInteractive={false} aria-label="画布缩放" />
     </ReactFlow>}

@@ -75,18 +75,18 @@ function GraphOverlays({ overlay, canEdit, projectId, requirementId, onClose, on
   </>
 }
 
-type SelectionRequest = { value?: GraphSelection }
+type SelectionRequest = { value?: GraphSelection; external?: boolean }
 
 /** One selection request per scenario; every click stores a fresh request object, so
  *  re-selecting the chosen node reopens the narrow-screen inspector after it was dismissed. */
 function useGraphSelection(scenarioId: string | undefined, leaveFields: () => boolean) {
   const [requests, setRequests] = useState<Record<string, SelectionRequest>>({})
   const request = scenarioId ? requests[scenarioId] : undefined
-  function selectFor(target: string, value?: GraphSelection) {
+  function selectFor(target: string, value?: GraphSelection, external = false) {
     const current = requests[target]?.value
     const same = current?.id === value?.id && current?.type === value?.type
     if (!same && !leaveFields()) return false
-    setRequests(previous => ({ ...previous, [target]: { value } }))
+    setRequests(previous => ({ ...previous, [target]: { value, external } }))
     return true
   }
   return { selection: request?.value, request,
@@ -102,9 +102,9 @@ function useFocusRequest(focus: Props['focus'], apply: (focus: NonNullable<Props
   }, [focus, apply])
 }
 
-function useInspectorSheet(request: SelectionRequest | undefined) {
+function useInspectorSheet(request: SelectionRequest | undefined, narrow: boolean) {
   const [dismissed, setDismissed] = useState<SelectionRequest>()
-  return [Boolean(request?.value) && request !== dismissed, () => setDismissed(request)] as const
+  return [Boolean(request?.value) && request !== dismissed && !(narrow && request?.external), () => setDismissed(request)] as const
 }
 
 function useNarrowScreen(query = '(max-width: 900px)') {
@@ -137,7 +137,7 @@ function useScenarioWorkspace({ graph, editor, leaveFields, focus, locatedInterf
   const members = selection?.type === 'edge' && scene ? groupedRelations(scene.dependencies).get(selection.id) : undefined
   const chosenStep = selection?.type === 'step' ? scene?.steps.find(step => step.stepId === selection.id) : undefined
   const narrow = useNarrowScreen()
-  const [sheetOpen, closeSheet] = useInspectorSheet(request)
+  const [sheetOpen, closeSheet] = useInspectorSheet(request, narrow)
   const railOpen = narrow ? railDrawer : !railCollapsed
   const closeRail = () => narrow ? setRailDrawer(false) : setRailCollapsed(true)
   useEffect(() => {
@@ -151,10 +151,8 @@ function useScenarioWorkspace({ graph, editor, leaveFields, focus, locatedInterf
     setRailDrawer(false)
     setPick(null)
     setLinkMode(false)
-    selectFor(next.scenarioId, next.selection)
-    if (next.selection) {
-      setLocate({ ...next.selection, scenarioId: next.scenarioId, nonce: next.nonce })
-    }
+    selectFor(next.scenarioId, next.selection, true)
+    setLocate(next.selection ? { ...next.selection, scenarioId: next.scenarioId, nonce: next.nonce } : undefined)
   })
   function selectScene(id: string) {
     if (!leaveFields()) return

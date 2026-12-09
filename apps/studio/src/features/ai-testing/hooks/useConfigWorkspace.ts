@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useProjectAccess } from '@/domain/projects/hooks/useProjectAccess'
-import { configExtractionTarget, configLegacySource, interfaceConfigApi, type ConfigChanges, type ConfigContinuation, type ConfigContinuationIdentity, type ConfigExtractionTarget, type ConfigRunBase, type InterfaceConfigCandidate } from '../api/interfaceConfig.api'
+import { configExtractionTarget, configLegacySource, interfaceConfigApi, type ConfigChanges, type ConfigContinuation, type ConfigContinuationIdentity, type ConfigExtractionTarget, type ConfigRunBase, type InterfaceConfigCandidate, type InterfaceConfigCurrent } from '../api/interfaceConfig.api'
 import type { CandidateAdoptResult } from '../api/generationCandidates.contract'
-import { configDetailKey, configErrorLabel, useConfigContinuation, useInterfaceConfig } from './useInterfaceConfig'
+import { configCurrentKey, configDetailKey, configErrorLabel, isCurrentConfigSource, useConfigContinuation, useInterfaceConfig } from './useInterfaceConfig'
 
 export type InterfaceConfigWorkspaceProps = {
   actorId?: string
@@ -42,7 +42,20 @@ function configVersionView({ current, adoption, candidate, candidateId }: Return
   }
 }
 
-export function useConfigWorkspace({ actorId, projectId, requirementId, open, chooseConnection, onOpenExtraction, onRecordExtraction }: InterfaceConfigWorkspaceProps) {
+function saveSourceIsCurrent(client: QueryClient, requirementId: string, view: ReturnType<typeof configVersionView>, source?: ConfigSaveSource) {
+  const { isCurrentView, shownId, slot } = view
+  const current = client.getQueryData<InterfaceConfigCurrent>(configCurrentKey(requirementId))
+  if (isCurrentView) {
+    if (shownId && slot && !isCurrentConfigSource(client, requirementId, { candidateId: shownId, contentToken: slot.currentToken })) return false
+    if (!shownId && current !== slot) return false
+  } else if (current?.candidateId === shownId) return false
+  if (!source) return true
+  const detail = client.getQueryData<InterfaceConfigCandidate>(configDetailKey(requirementId, source.candidateId))
+  return detail?.candidateToken === source.expectedCandidateToken && detail.currentAttemptId === source.expectedAttemptId
+}
+
+export function useConfigWorkspace({ actorId, projectId, requirementId, open, chooseConnection, onOpenExtraction, onRecordExtraction }: InterfaceConfigWorkspaceProps,
+  allowImmediateWrite: () => boolean) {
   const client = useQueryClient()
   const { can } = useProjectAccess(projectId)
   const state = useInterfaceConfig(requirementId, actorId, open)
@@ -50,9 +63,11 @@ export function useConfigWorkspace({ actorId, projectId, requirementId, open, ch
   const version = configVersionView(state)
   const { slot, isCurrentView, seed, list, shownId, selected } = version
   const [choosing, setChoosing] = useState(false)
+  const [saving, setSaving] = useState(false)
   const [localError, setLocalError] = useState<string>()
   const [recentReceipt, setRecentReceipt] = useState<ConfigContinuation>()
   const choiceOpen = useRef(false)
+  const saveOpen = useRef(false)
   const mounted = useRef(false)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const recovery = useConfigContinuation(requirementId, actorId, undefined, open && Boolean(slot?.candidateId))
@@ -60,7 +75,7 @@ export function useConfigWorkspace({ actorId, projectId, requirementId, open, ch
   const canGenerate = Boolean(slot?.capabilities?.unifiedEnabled && slot.capabilities.matchEnabled) && can('execute')
   const canReview = Boolean(slot?.capabilities?.unifiedEnabled) && can('review')
   const editable = !isCurrentView && selected?.editable && selected.disposition === 'available'
-  const busy = Boolean(pending || choosing)
+  const busy = Boolean(pending || choosing || saving)
   const selectionBusy = busy && !state.adoption.awaitingAdoption
   const canChange = canWrite && (isCurrentView || Boolean(selected?.disposition === 'available'))
   const canAdopt = canReview && !isCurrentView && selected?.disposition === 'available' &&
@@ -75,6 +90,11 @@ export function useConfigWorkspace({ actorId, projectId, requirementId, open, ch
     ? selected?.currentAttemptId ? { kind: 'candidate', candidateId: selected.candidateId, expectedAttemptId: selected.currentAttemptId, expectedCandidateToken: selected.candidateToken } : undefined
     : slot?.candidateId ? { kind: 'current', expectedCurrentToken: slot.currentToken }
       : seed ? { kind: 'legacy', legacySource: configLegacySource(seed) } : undefined
+  const viewKey = JSON.stringify([requirementId, isCurrentView, shownId,
+    isCurrentView ? slot?.currentToken : selected?.candidateToken, isCurrentView ? seed?.seedToken : selected?.currentAttemptId])
+  const writable = open && canChange && !running && !version.readError
+  const latestView = useRef({ viewKey, writable })
+  useLayoutEffect(() => { latestView.current = { viewKey, writable } }, [viewKey, writable])
 
   function openExtraction(result: ConfigContinuation) {
     const target = configExtractionTarget(result)
@@ -82,13 +102,13 @@ export function useConfigWorkspace({ actorId, projectId, requirementId, open, ch
   }
 
   function selectVersion(id?: string) {
-    if (selectionBusy) return
+    if (selectionBusy || saveOpen.current) return
     setLocalError(undefined)
     state.setCandidateId(id)
   }
 
   async function withConnection(action: (id: string) => Promise<void>) {
-    if (choiceOpen.current) return
+    if (choiceOpen.current || saveOpen.current) return
     choiceOpen.current = true
     setChoosing(true)
     setLocalError(undefined)
@@ -110,28 +130,34 @@ export function useConfigWorkspace({ actorId, projectId, requirementId, open, ch
     })
   }
 
-  async function save({ addInterfaceIds, removeInterfaceIds, graph }: ConfigChanges, pinned?: ConfigSaveSource) {
-    if (!canChange || busy) return
-    if (pinned && pinned.candidateId !== shownId) return
+  async function save({ addInterfaceIds, removeInterfaceIds, graph }: ConfigChanges, pinned?: ConfigSaveSource, reviewedView = viewKey) {
+    if (busy || saveOpen.current || choiceOpen.current || !writable || (!graph && !allowImmediateWrite())) return
+    if (reviewedView !== viewKey || (pinned && pinned.candidateId !== shownId)) return
     const added = addInterfaceIds?.filter(id => !list?.interfaceIds.includes(id))
     const removed = removeInterfaceIds?.filter(id => list?.interfaceIds.includes(id))
     if (!added?.length && !removed?.length && !graph) return
     const changes = { addInterfaceIds: added, removeInterfaceIds: removed, graph }
+    saveOpen.current = true
+    setSaving(true)
     setLocalError(undefined)
-    if (!shownId) {
-      return submit({ kind: 'create', body: { ...changes, legacySource: seed ? configLegacySource(seed) : undefined } })
-    }
     try {
-      const source = pinned ?? configSaveSource(isCurrentView
+      const source = pinned ?? configSaveSource(shownId && isCurrentView
         ? await client.fetchQuery({
             queryKey: configDetailKey(requirementId, shownId),
             queryFn: () => interfaceConfigApi.detail(requirementId, shownId),
           })
         : selected)
+      if (!mounted.current || latestView.current.viewKey !== viewKey || !latestView.current.writable ||
+        (!graph && !allowImmediateWrite()) || !saveSourceIsCurrent(client, requirementId, version, source)) {
+        setLocalError('配置版本已变化或正在编辑，请复核后重试。')
+        return
+      }
+      if (!shownId) return await submit({ kind: 'create', body: { ...changes, legacySource: seed ? configLegacySource(seed) : undefined } })
       if (!source) { setLocalError('无法读取版本，请刷新后重试。'); return }
       const { candidateId: id, expectedAttemptId, expectedCandidateToken } = source
-      return submit({ kind: editable ? 'edit' : 'derive', id, body: { ...changes, expectedAttemptId, expectedCandidateToken } })
+      return await submit({ kind: editable ? 'edit' : 'derive', id, body: { ...changes, expectedAttemptId, expectedCandidateToken } })
     } catch (reason) { setLocalError(configErrorLabel(reason)) }
+    finally { saveOpen.current = false; setSaving(false) }
   }
 
   function showAdoption(result: ConfigContinuation) {
@@ -153,7 +179,7 @@ export function useConfigWorkspace({ actorId, projectId, requirementId, open, ch
   }
 
   async function adopt(continueAfter?: boolean) {
-    if (!canAdopt || !slot || !selected?.currentAttemptId || busy) return
+    if (!canAdopt || !slot || !selected?.currentAttemptId || busy || saveOpen.current) return
     const identity = {
       action: 'adopt' as const, candidateId: selected.candidateId, expectedCurrentToken: slot.currentToken,
       expectedCandidateToken: selected.candidateToken, expectedAttemptId: selected.currentAttemptId,
@@ -174,6 +200,9 @@ export function useConfigWorkspace({ actorId, projectId, requirementId, open, ch
   }
 
   async function replay() {
+    const command = pending?.command
+    if (saveOpen.current || ((command?.kind === 'create' || command?.kind === 'derive' || command?.kind === 'edit') &&
+      !command.body.graph && !allowImmediateWrite())) return
     const kind = pending?.command.kind
     if (!(kind === 'run' || kind === 'continueExtraction' ? can('execute') : kind === 'adopt' ? canReview : canWrite)) return
     const receipt = await state.replay()
@@ -183,6 +212,6 @@ export function useConfigWorkspace({ actorId, projectId, requirementId, open, ch
   }
 
   return { state, ...version, can, canChange, canGenerate, canReview, canAdopt,
-    editable, busy, selectionBusy, continuation, recovery, localError, setLocalError, base,
+    editable, busy, selectionBusy, continuation, recovery, localError, setLocalError, base, viewKey, isSaving: () => saveOpen.current,
     openExtraction, selectVersion, withConnection, generate, save, adopt, retryExtraction, replay }
 }

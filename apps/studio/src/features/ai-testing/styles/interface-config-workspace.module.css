@@ -1,3 +1,5 @@
+@reference "../../../shared/styles/tailwind.css";
+
 .workspace {
   background: var(--app-shell-bg);
 }
@@ -121,7 +123,7 @@
 }
 
 /* 选集短时让阶段侧栏紧接图，保留原画布实例供返回时使用。 */
-@media (max-width: 900px) {
+@variant max-narrow {
   :global(.gc-canvas-stage.is-reading):has(> .compact) {
     height: auto;
     min-height: 0;

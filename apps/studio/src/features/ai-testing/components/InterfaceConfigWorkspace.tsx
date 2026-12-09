@@ -1,6 +1,6 @@
 import { SaveOutlined, ThunderboltOutlined } from '@ant-design/icons'
 import { Alert, Button, Modal, Pagination, Spin } from 'antd'
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ApiError } from '@/shared/api/request'
 import { ActionButton } from '@/shared/components/ActionButton'
@@ -36,16 +36,16 @@ function adoptionSource(isCurrent: boolean, shownId?: string | null, current?: I
 }
 
 type GraphView = Pick<ReturnType<typeof useConfigWorkspace>,
-  'slot' | 'isCurrentView' | 'list' | 'shownId' | 'selected' | 'canChange'>
+  'slot' | 'isCurrentView' | 'list' | 'shownId' | 'selected' | 'canChange' | 'isSaving'>
 
-function useDependencyGraphView(requirementId: string, open: boolean, { slot, isCurrentView, list, shownId, selected, canChange }: GraphView) {
+function useDependencyGraphView(requirementId: string, open: boolean, { slot, isCurrentView, list, shownId, selected, canChange, isSaving }: GraphView) {
   const [draft, setDraft] = useState<{ version: string; graph: DependencyGraph; source?: ConfigSaveSource }>()
   const adopted = adoptionSource(isCurrentView, shownId, slot, selected)
   const viewVersion = JSON.stringify([requirementId, shownId, adopted?.contentToken, isCurrentView, isCurrentView ? null : selected?.candidateToken])
   const hasGraph = Boolean(list?.graph)
   const graphEnabled = slot?.capabilities?.dependencyGraphEnabled === true
   const graph = draft?.graph ?? list?.graph ?? emptyGraph
-  const currentDetail = useConfigCandidate(requirementId, isCurrentView ? shownId ?? undefined : undefined, open && hasGraph && canChange && graphEnabled)
+  const currentDetail = useConfigCandidate(requirementId, isCurrentView ? shownId ?? undefined : undefined, open && hasGraph && canChange)
   const sourceDetail = isCurrentView ? currentDetail.data : selected
   const source = sourceDetail?.candidateId === shownId ? configSaveSource(sourceDetail) : undefined
   const version = JSON.stringify([viewVersion, source?.expectedCandidateToken, source?.expectedAttemptId])
@@ -53,10 +53,10 @@ function useDependencyGraphView(requirementId: string, open: boolean, { slot, is
   const fields = useDependencyFieldDraft({ version, graph, items: list?.items ?? [], validation: list?.validation })
   const canEditGraph = canChange && graphEnabled && hasGraph && (!shownId || Boolean(source) && !currentDetail.isError)
   function changeGraph(nextGraph: DependencyGraph) {
-    if (fields.conflict || stale || !canEditGraph) return
+    if (fields.conflict || stale || !canEditGraph || isSaving()) return
     setDraft(previous => ({ version, source: previous?.source ?? source, graph: nextGraph }))
   }
-  return { draft, setDraft, fields, hasGraph, graphEnabled, currentDetail, canEditGraph, stale, adopted, changeGraph }
+  return { draft, setDraft, fields, graphEnabled, currentDetail, source, sourceDetail, canEditGraph, stale, adopted, changeGraph }
 }
 
 function ConfigReadNotice({ requirementId, queries: { current, candidate, adoption }, awaiting, error, isCurrent }: {
@@ -122,28 +122,33 @@ function CandidateRail({ workspace, others, latestCandidate, hasLatestTile, draf
     </div>
 }
 
-function StageActions({ workspace, editing, running, readError, failedRemovalIds, leaveFields, clearDraft }: {
+function StageActions({ workspace, editing, running, readError, onRetryRemoval, replayRemoval, canRetryRemoval, leaveFields, clearDraft }: {
   workspace: ReturnType<typeof useConfigWorkspace>
   editing: boolean
   running: boolean
   readError: unknown
-  failedRemovalIds?: string[]
+  onRetryRemoval?: () => void
+  replayRemoval?: () => Promise<void>
+  canRetryRemoval: boolean
   leaveFields: () => boolean
   clearDraft: () => void
 }) {
-  const { state, can, localError, busy, save, canGenerate, isCurrentView, base, generate,
+  const { state, can, localError, busy, canGenerate, isCurrentView, base, generate,
     selected, canReview, canAdopt, adopt, continuation, withConnection, retryExtraction, openExtraction, replay } = workspace
   const { pending, error, attempt } = state
   return <section className={candidateStyles.scope} aria-label="阶段操作">
     <div className="gc-candidate-dock">
       {pending?.uncertain ? <Alert type="warning" showIcon title="上次请求的结果尚未确认"
-        action={<Button size="small" disabled={pending.command.kind === 'continueExtraction' && !can('execute')}
-          onClick={() => void replay().then(receipt => {
-            if (receipt && (receipt.kind === 'create' || receipt.kind === 'edit' || receipt.kind === 'derive') && 'graph' in pending.command.body) clearDraft()
-          })}>重试上次请求</Button>} /> : null}
+        action={<Button size="small" disabled={replayRemoval ? editing : pending.command.kind === 'continueExtraction' && !can('execute')}
+          onClick={() => {
+            if (replayRemoval) { void replayRemoval(); return }
+            void replay().then(receipt => {
+              if (receipt && (receipt.kind === 'create' || receipt.kind === 'edit' || receipt.kind === 'derive') &&
+                'graph' in pending.command.body && pending.command.body.graph) clearDraft()
+            })
+          }}>重试上次请求</Button>} /> : null}
       {!pending?.uncertain && (localError || error) ? <Alert type="error" showIcon title={localError ?? error?.message}
-        action={!busy && failedRemovalIds?.length
-          ? <Button size="small" onClick={() => void save({ removeInterfaceIds: failedRemovalIds })}>重试移除</Button> : undefined} /> : null}
+        action={onRetryRemoval ? <Button size="small" disabled={!canRetryRemoval} onClick={onRetryRemoval}>重试移除</Button> : undefined} /> : null}
       {attempt?.status === 'failed' || attempt?.status === 'empty' ? <Alert type={attempt.status === 'empty' ? 'info' : 'warning'} showIcon
         title={attempt.status === 'empty' ? '未匹配到可加入的接口' : attempt.errorMessage || '自动匹配未完成'}
         description={attempt.warnings?.length ? '部分仓库或接口未能纳入匹配，请核对接口选集。' : undefined}
@@ -174,21 +179,24 @@ function StageActions({ workspace, editing, running, readError, failedRemovalIds
 
 export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
   const { projectId, requirementId, open, onClose, inspectorContainer, inspectorActionContainer } = props
-  const workspace = useConfigWorkspace(props)
+  const editingRef = useRef(false)
+  const workspace = useConfigWorkspace(props, () => !editingRef.current)
   const { state, slot, currentId, awaitingCurrent, isCurrentView, list, shownId, can, canChange, canGenerate,
-    busy, continuation, recovery, localError, setLocalError, readError, save, replay } = workspace
+    busy, continuation, recovery, localError, setLocalError, readError, save, replay, viewKey } = workspace
   const { current, candidate, candidates, candidateId, result, pending, error, running } = state
-  const { draft, setDraft, fields, graphEnabled, currentDetail, canEditGraph, stale, adopted, changeGraph } =
+  const { draft, setDraft, fields, graphEnabled, currentDetail, source, sourceDetail, canEditGraph, stale, adopted, changeGraph } =
     useDependencyGraphView(requirementId, open, workspace)
   const editing = Boolean(draft) || fields.dirty || fields.conflict
+  useLayoutEffect(() => { editingRef.current = editing }, [editing])
   const validation = error && (error.command.kind === 'edit' || error.command.kind === 'derive' || error.command.kind === 'create') &&
     error.command.body.graph === draft?.graph ? error.validation : undefined
-  const canRemove = canChange && !busy && !readError && !editing
-  const canAddInterfaces = canChange && !busy && !readError && !editing
-  const { removalTarget, setRemovalTarget, removalAttempted, setRemovalAttempted, visibleRemovalNotice, setRemovalNotice,
-    undoNotice, undoAlreadyPresent, canUndoRemoval, removalCounts, removalFailure, failedRemovalIds, visibleUndoReceipt,
+  const canAddInterfaces = canChange && !busy && !running && !readError && !editing
+  const canRemove = canAddInterfaces && (!shownId || Boolean(source))
+  const { removalTarget, closeRemoval, impactChanged, reviewUnavailable, needsReview, canConfirmRemoval, visibleRemovalNotice, setRemovalNotice,
+    undoNotice, undoAlreadyPresent, canUndoRemoval, removalCounts, removalFailure, retryId, visibleUndoReceipt, replayRemoval,
     requestRemoval, confirmRemoval, retryRemoval, undoRemoval, dismissUndo } =
-    useRemovalFlow({ list, shownId: shownId ?? undefined, canRemove, save, replay, pending, error, setLocalError })
+    useRemovalFlow({ requirementId, list, shownId: shownId ?? undefined, viewKey, source, canRemove, save, replay, pending, error, setLocalError,
+      reviewConfig: shownId ? sourceDetail?.interfaceConfig : list })
   const { focus, setFocus, locatedInterface, locateInterface, addInterface, setAddedNotice, visibleAddedNotice } =
     useMatchSummaryActions({ graph: fields.scope.graph, canAdd: canAddInterfaces, shownId: shownId ?? undefined, save })
   useInterfaceSelectionGuard(open && editing,
@@ -214,7 +222,8 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
   const hasLatestTile = Boolean(latestCandidate && !others.some(item => item.candidateId === latestCandidate) &&
     latestCandidate !== currentId && latestCandidate !== candidateId)
   const footer = <StageActions workspace={workspace} editing={editing} running={running} readError={readError}
-    failedRemovalIds={failedRemovalIds} leaveFields={fields.leave} clearDraft={() => setDraft(undefined)} />
+    onRetryRemoval={retryId ? () => requestRemoval(retryId) : undefined} canRetryRemoval={canRemove}
+    replayRemoval={replayRemoval} leaveFields={fields.leave} clearDraft={() => setDraft(undefined)} />
   return <>
     <GenerationArtifactFrame open={open} hideHeader={Boolean(inspectorContainer)} title={INTERFACE_CONFIG_LABEL} onCancel={close}
       className={`${chainStyles.scope} ${canvasStyles.scope} ${configStyles.compact} generation-chain-modal`}>
@@ -285,14 +294,16 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
       latestCandidate={latestCandidate} hasLatestTile={hasLatestTile} draft={Boolean(draft)} running={running}
       leaveFields={fields.leave} />, inspectorContainer)}
     {open && inspectorActionContainer && createPortal(footer, inspectorActionContainer)}
-    <Modal open={Boolean(removalTarget)} title="从配置移除接口？" className={`tp-surface ${configStyles.surface}`} okText={removalAttempted ? '重试移除' : '从配置移除'}
-      cancelText="取消" destroyOnHidden okButtonProps={{ danger: true, loading: busy, disabled: !canRemove }}
-      onOk={() => void confirmRemoval()} onCancel={() => { setRemovalTarget(undefined); setRemovalAttempted(false) }}>
+    <Modal open={Boolean(removalTarget)} title="从配置移除接口？" className={`tp-surface ${configStyles.surface}`} okText={needsReview ? '重新确认移除' : '从配置移除'}
+      cancelText="取消" destroyOnHidden okButtonProps={{ danger: true, loading: busy && !pending?.uncertain, disabled: !canConfirmRemoval }}
+      onOk={() => void confirmRemoval()} onCancel={closeRemoval}>
       {removalTarget && <RemovalDialogBody target={removalTarget} />}
+      {impactChanged && <Alert className="mt-3" type="warning" showIcon title="配置版本已变化，请重新核对当前影响。" />}
+      {reviewUnavailable && <Alert className="mt-3" type="warning" showIcon title="当前配置版本无法复核此接口。请刷新后从当前选集重新发起。" />}
       {removalTarget && removalFailure && <Alert className="mt-3" type={pending?.uncertain ? 'warning' : 'error'} showIcon
         title={pending?.uncertain ? '移除结果尚未确认' : localError ?? error?.message}
         description={pending?.uncertain ? '请求可能已送达。先重试上次请求，避免重复创建候选或重复移除。' : undefined}
-        action={pending?.uncertain ? <Button size="small" onClick={() => void retryRemoval()}>重试上次请求</Button> : undefined} />}
+        action={pending?.uncertain ? <Button size="small" disabled={editing} onClick={() => void retryRemoval()}>重试上次请求</Button> : undefined} />}
     </Modal>
   </>
 }

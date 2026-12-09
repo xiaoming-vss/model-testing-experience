@@ -99,13 +99,15 @@ function buildRows(graph: DependencyGraph, validation: DependencyValidation | nu
 
 export function InterfaceConfigPreflight({ graph, validation, label, onLocate }: Props) {
   const [open, setOpen] = useState(false)
+  const [locating, setLocating] = useState(false)
   const rows = useMemo(() => buildRows(graph, validation, label), [graph, validation, label])
   return <>
-    <Button size="small" icon={<AuditOutlined aria-hidden />} disabled={!rows.length} onClick={() => setOpen(true)}>
+    <Button size="small" icon={<AuditOutlined aria-hidden />} disabled={!rows.length} onClick={() => { setLocating(false); setOpen(true) }}>
       生成前检查（{rows.length} 项）
     </Button>
     <Drawer open={open} placement="right" title="生成前检查" size="min(27rem, 100vw)"
       onClose={() => setOpen(false)} className={`interface-config-preflight tp-surface ${styles.surface}`}
+      focusable={{ focusTriggerAfterClose: !locating }}
       extra={<Tag color="warning" className="m-0">本阶段不处理</Tag>}>
       <div className="flex flex-col gap-3 text-xs">
         <p className="m-0 text-[11.5px] leading-[1.7] text-[var(--srf-text-secondary)]">
@@ -125,7 +127,7 @@ export function InterfaceConfigPreflight({ graph, validation, label, onLocate }:
                 {row.stepName ? <span>· {row.stepName}</span> : null}
                 <Tag className="m-0" color={statusLabels[row.status].color}>{statusLabels[row.status].label}</Tag>
                 {onLocate && <Button size="small" type="link" className="ms-auto h-auto p-0 text-[10.5px]"
-                  onClick={() => { onLocate(row.scenarioId, row.stepId); setOpen(false) }}>在图中定位</Button>}
+                  onClick={() => { setLocating(true); setOpen(false); onLocate(row.scenarioId, row.stepId) }}>在图中定位</Button>}
               </span>
               <code className="text-[11px] text-[var(--srf-text-secondary)] [overflow-wrap:anywhere]">{row.condition}</code>
               {row.note ? <span className={`${matchTinyMutedClass} [overflow-wrap:anywhere]`}>{row.note}</span> : null}

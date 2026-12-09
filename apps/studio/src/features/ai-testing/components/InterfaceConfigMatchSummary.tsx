@@ -60,13 +60,14 @@ type Props = {
   items: InterfaceConfigItem[]
   canAdd: boolean
   busy: boolean
-  onLocateInterface: (interfaceId: string, scenarioId?: string) => void
+  onLocateInterface: (interfaceId: string, scenarioId?: string, actionId?: string) => void
   onAddInterface: (action: MatchReportAction, candidate: MatchReportCandidate) => void
 }
 
 /** Match conclusion above the dependency graph: numbers first, gaps only inside the tabs. */
 export function InterfaceConfigMatchSummary({ report, items, canAdd, busy, onLocateInterface, onAddInterface }: Props) {
   const [open, setOpen] = useState(false)
+  const [locating, setLocating] = useState(false)
   const [tab, setTab] = useState<'covered' | 'uncovered' | 'evidence'>('covered')
   const byId = useMemo(() => new Map(items.map(item => [item.interfaceId, item])), [items])
   const covered = useMemo(() => report.actions.filter(action => action.coverage.length), [report])
@@ -94,13 +95,14 @@ export function InterfaceConfigMatchSummary({ report, items, canAdd, busy, onLoc
     { key: 'uncovered' as const, label: '未覆盖原因', count: uncovered.length, unit: '个动作', warn: true },
     { key: 'evidence' as const, label: '接口依据', count: evidence.length, unit: '个接口', warn: false },
   ]
-  function locate(interfaceId: string, scenarioId?: string) {
-    onLocateInterface(interfaceId, scenarioId)
+  function locate(...target: Parameters<Props['onLocateInterface']>) {
+    setLocating(true)
     setOpen(false)
+    onLocateInterface(...target)
   }
 
   return <section aria-label="匹配结论" className="min-w-0">
-    <button type="button" aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen(true)}
+    <button type="button" aria-expanded={open} aria-haspopup="dialog" onClick={() => { setLocating(false); setOpen(true) }}
       className="flex max-w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-(--srf-card-border) bg-(--srf-card) px-2.5 py-1.5 text-left text-xs text-(--srf-text) hover:bg-(--srf-hover) focus-visible:outline-2 focus-visible:outline-(--srf-accent)">
       <ThunderboltOutlined className="text-(--srf-accent)" aria-hidden />
       <span>匹配到 <b>{matched}</b> 个接口</span><span aria-hidden>·</span>
@@ -109,7 +111,8 @@ export function InterfaceConfigMatchSummary({ report, items, canAdd, busy, onLoc
       <span className={uncovered.length ? 'text-(--app-review-warning-selected-text)' : undefined}>未覆盖 <b>{uncovered.length}</b></span>
       <span className="sr-only">查看匹配明细</span><RightOutlined className="text-(--srf-accent)" aria-hidden />
     </button>
-    <Drawer open={open} title="匹配明细" placement="right" size="min(34rem, 100vw)" onClose={() => setOpen(false)} className={`tp-surface ${styles.surface}`}>
+    <Drawer open={open} title="匹配明细" placement="right" size="min(34rem, 100vw)" onClose={() => setOpen(false)}
+      className={`tp-surface ${styles.surface}`} focusable={{ focusTriggerAfterClose: !locating }}>
       <div className="flex flex-wrap items-center gap-1 px-3 pt-2" role="group" aria-label="匹配明细">
         {tabs.map(item => <button type="button" key={item.key} aria-pressed={tab === item.key}
           className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-[11.5px] font-medium focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[color:var(--srf-accent)] ${
@@ -130,7 +133,7 @@ export function InterfaceConfigMatchSummary({ report, items, canAdd, busy, onLoc
         {tab === 'covered' && (covered.length
           ? covered.map(action => <CoveredRow key={action.actionId} action={action} byId={byId}
             onLocate={locate} />)
-          : <p className="m-0 py-3 text-xs text-[var(--srf-text-secondary)]">所有需求动作都已匹配到接口。</p>)}
+          : <p className="m-0 py-3 text-xs text-[var(--srf-text-secondary)]">暂无已覆盖动作</p>)}
         {tab === 'uncovered' && (uncovered.length
           ? uncovered.map(action => <UncoveredRow key={action.actionId} action={action} canAdd={canAdd} busy={busy}
             onAdd={onAddInterface} onViewEvidence={() => setTab('evidence')} />)
@@ -164,7 +167,7 @@ function MaterialLine({ action }: { action: MatchReportAction }) {
 function CoveredRow({ action, byId, onLocate }: {
   action: MatchReportAction
   byId: Map<string, InterfaceConfigItem>
-  onLocate: (interfaceId: string, scenarioId?: string) => void
+  onLocate: Props['onLocateInterface']
 }) {
   return <div className="grid grid-cols-[22px_minmax(0,1fr)_auto] items-start gap-2 border-b border-dashed border-[var(--srf-card-border)] px-1 py-2 last:border-0">
     <span className="pt-0.5 text-right text-[10px] tabular-nums text-[var(--srf-text-secondary)]">{action.order}</span>
@@ -177,7 +180,7 @@ function CoveredRow({ action, byId, onLocate }: {
           return <button type="button" key={link.interfaceId}
             aria-label={`定位接口 ${item?.name || link.interfaceId}`}
             className="inline-flex h-6 max-w-full items-center gap-1.5 rounded-md border border-[var(--srf-card-border)] bg-[var(--srf-card)] px-1.5 text-[11px] text-[var(--srf-text-secondary)] hover:border-[var(--srf-accent-border)] hover:bg-[var(--srf-accent-soft)] hover:text-[var(--srf-accent)]"
-            onClick={() => onLocate(link.interfaceId, action.scenarioId)}>
+            onClick={() => onLocate(link.interfaceId, action.scenarioId, action.actionId)}>
             <code className="text-[9.5px] font-semibold text-[var(--srf-text-secondary)]">{item?.method || '—'}</code>
             <span className="truncate">{item?.name || link.interfaceId}</span>
             {link.versionChanged ? <Tag className="m-0" color="warning">定义已更新</Tag> : null}
@@ -187,7 +190,7 @@ function CoveredRow({ action, byId, onLocate }: {
     </div>
     <Button size="small" type="link" className="px-0"
       aria-label={`定位${actionLabel(action)}`}
-      onClick={() => onLocate(action.coverage[0].interfaceId, action.scenarioId)}>定位</Button>
+      onClick={() => onLocate(action.coverage[0].interfaceId, action.scenarioId, action.actionId)}>定位</Button>
   </div>
 }
 
