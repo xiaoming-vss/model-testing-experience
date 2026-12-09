@@ -2,7 +2,7 @@ import { deferred } from '@/test/deferred'
 import { useWorkbenchStore } from '@/domain/projects/store/workbench.store'
 import { seedOwnerProject } from '@/test/projectAccess'
 import { listResponse } from '@/test/listResponse'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { notifyManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
@@ -11,7 +11,7 @@ import { api } from '@/services/api'
 import { message } from '@/shared/utils/feedback'
 import type { PerfCase, PerfRun, PerfSuite } from '../types'
 import * as files from '@/shared/api/files'
-import { clearPerfCaseDrafts } from '../utils/perfDraftStore'
+import { beginPerfCaseWrite, clearPerfCaseDrafts } from '../utils/perfDraftStore'
 import { buildDefaultPerfYaml } from '../utils/perf'
 import { PerformanceSuiteDetailPage } from './PerformanceSuiteDetailPage'
 
@@ -370,25 +370,101 @@ it.each(['上传关联', '编辑保存'])('B 的保存先于 A 的%s完成，A �
   client.clear()
 })
 
-it('切走再打开同一性能用例后，迟到的保存回执保留新编辑版本', async () => {
+it.each(['当前用例', '另一用例', '改回原名并切走'])('保存期间在%s编辑，重开后仍能提交后续草稿', async location => {
   const { client } = mountTwoCases()
   const user = userEvent.setup()
   let finishSave!: (value: PerfCase) => void
-  const save = vi.spyOn(api, 'updatePerfCase').mockReturnValue(new Promise(resolve => { finishSave = resolve }))
+  const save = vi.spyOn(api, 'updatePerfCase')
+    .mockReturnValueOnce(new Promise(resolve => { finishSave = resolve }))
+    .mockImplementationOnce(async (_id, payload) => ({
+      ...suite.cases[0], name: payload.name!, yaml: payload.yaml!, version: 3, createdBy: 'user-1',
+    }))
   fireEvent.change(await screen.findByLabelText('用例名称'), { target: { value: '提交的登录用例' } })
   await user.click(screen.getByRole('button', { name: '保存用例' }))
   await waitFor(() => expect(save).toHaveBeenCalledOnce())
   const submitted = save.mock.calls[0][1]
   await user.click(screen.getByRole('button', { name: /查询订单.*个接口/ }))
   await user.click(screen.getByRole('button', { name: /登录下单.*个接口/ }))
-  fireEvent.change(screen.getByLabelText('用例名称'), { target: { value: '提交后的新草稿' } })
+  const draftName = location === '改回原名并切走' ? suite.cases[0].name : '提交后的新草稿'
+  fireEvent.change(screen.getByLabelText('用例名称'), { target: { value: draftName } })
+  if (location !== '当前用例') await user.click(screen.getByRole('button', { name: /查询订单.*个接口/ }))
   await act(async () => finishSave({
     ...suite.cases[0], name: submitted.name!, yaml: submitted.yaml!,
     version: 2, createdBy: 'user-1',
   }))
-  expect(screen.getByLabelText('用例名称')).toHaveValue('提交后的新草稿')
+  if (location === '当前用例') await user.click(screen.getByRole('button', { name: /查询订单.*个接口/ }))
+  await user.click(await screen.findByRole('button', { name: /提交的登录用例.*个接口/ }))
+  expect(screen.getByLabelText('用例名称')).toHaveValue(draftName)
   expect(screen.getByText('有未保存修改')).toBeInTheDocument()
   expect(client.getQueryData<PerfSuite>(['perfSuite', 'suite-1'])?.cases[0].name).toBe('提交的登录用例')
+  expect(screen.queryByText('草稿和已保存用例存在冲突')).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: '保存用例' }))
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(2))
+  expect(save.mock.calls[1]).toEqual(['case-1', {
+    name: draftName, yaml: expect.stringContaining(draftName),
+  }])
+  client.clear()
+})
+
+it.each(['基线先完成', '列表先完成'])('新建用例与旧用例基线并发读取时，%s仍保留新用例', async order => {
+  const baselineRead = deferred<PerfSuite>()
+  const createListRead = deferred<PerfSuite>()
+  const first = suite.cases[0]
+  const refreshed = {
+    ...first, name: '甲已更新的用例', version: 2, yaml: buildDefaultPerfYaml('甲已更新的用例'),
+  }
+  const created: PerfCase = {
+    ...first, caseId: 'new-case', orderNo: 2, name: '新用例',
+    yaml: buildDefaultPerfYaml('新用例'), createdBy: 'user-b',
+  }
+  const baseline = { ...suite, cases: [refreshed] }
+  const listWithCreated = { ...suite, caseCount: 2, cases: [refreshed, created] }
+  const read = vi.spyOn(api, 'getPerfSuite')
+    .mockResolvedValueOnce(suite)
+    .mockImplementation((_suiteId, options) => options?.cache === 'no-store' ? baselineRead.promise : createListRead.promise)
+  const create = vi.spyOn(api, 'createPerfCase').mockResolvedValue(created)
+  vi.spyOn(api, 'getApiEnvironments').mockResolvedValue(listResponse([environment]))
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  seedOwnerProject(client)
+  const oldWrite = beginPerfCaseWrite(first.caseId, { type: 'save' })!
+  oldWrite.markDispatched()
+  clearPerfCaseDrafts()
+  renderPage(client)
+  const user = userEvent.setup()
+  const editorName = () => document.querySelector('input[aria-label="用例名称"]')
+  await waitFor(() => expect(editorName()).toHaveValue(first.name))
+  act(() => oldWrite.release())
+  await waitFor(() => expect(read).toHaveBeenCalledWith(suite.suiteId, expect.objectContaining({ cache: 'no-store' })))
+
+  await user.click(screen.getByRole('button', { name: '添加用例' }))
+  const dialog = await screen.findByRole('dialog')
+  fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: created.name } })
+  await user.click(within(dialog).getByRole('button', { name: '创建并编辑' }))
+  await waitFor(() => expect(create).toHaveBeenCalledOnce())
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(3))
+
+  if (order === '基线先完成') {
+    // 在释放列表响应之前，让 React Query 派发基线响应的通知。
+    notifyManager.setScheduler(queueMicrotask)
+    try {
+      await act(async () => baselineRead.resolve(baseline))
+    } finally {
+      notifyManager.setScheduler(callback => setTimeout(callback, 0))
+    }
+    expect(client.isFetching({ queryKey: ['perfSuite', suite.suiteId], exact: true })).toBe(1)
+    expect(message.success).not.toHaveBeenCalledWith('性能用例已创建')
+    await act(async () => createListRead.resolve(listWithCreated))
+  } else {
+    await act(async () => createListRead.resolve(listWithCreated))
+    await waitFor(() => expect(editorName()).toHaveValue(created.name))
+    await act(async () => baselineRead.resolve(baseline))
+  }
+
+  await waitFor(() => expect(editorName()).toHaveValue(created.name))
+  expect(screen.getByRole('button', { name: /新用例.*个接口/ })).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: /甲已更新的用例.*个接口/ }))
+  await waitFor(() => expect(editorName()).toHaveValue(refreshed.name))
+  expect(client.getQueryData<PerfSuite>(['perfSuite', suite.suiteId])?.cases.map(item => item.caseId)).toEqual([first.caseId, created.caseId])
   client.clear()
 })
 

@@ -13,7 +13,7 @@ import { beginPerfCaseWrite, getPerfCaseWrite, getPerfDraftSession, hasPerfCaseW
 
 export function usePerfCaseEditor(suiteId: string, activeCase: PerfSuiteCase | undefined, canWrite: boolean) {
   const client = useQueryClient()
-  const { current, setEditor, session, applyForm, resetCase, dirty, baselineBlocked, baselineRefresh } =
+  const { current, acknowledgeWrite, session, applyForm, resetCase, dirty, baselineBlocked, baselineRefresh } =
     usePerfCaseEditorState(suiteId, activeCase, canWrite)
   const write = useSyncExternalStore(subscribeToPerfDraftSession, () => activeCase && getPerfCaseWrite(activeCase.caseId))
   const locked = useSyncExternalStore(subscribeToPerfDraftSession, () => Boolean(activeCase && hasPerfCaseWriteLock(activeCase.caseId)))
@@ -47,16 +47,7 @@ export function usePerfCaseEditor(suiteId: string, activeCase: PerfSuiteCase | u
       })
       void client.invalidateQueries({ queryKey: ['perfSuites', activeCase.projectId] })
 
-      if (session.get(caseId) === submittedDraft && (operation.type === 'save' || submittedDraft?.form.name === updated.name)) {
-        session.delete(caseId)
-      }
-      setEditor(latest => {
-        // Every edit and hydration creates a new version, including reopening the same case.
-        if (latest !== current) return latest
-        const baseline = readPerfCaseBaseline(updated)
-        const form = operation.type === 'save' ? baseline.form : current.form
-        return { ...current, baseline, form, yaml: updated.yaml }
-      })
+      acknowledgeWrite(current, submittedDraft, readPerfCaseBaseline(updated), changes.name ?? savedCase.name, operation.type)
       message.success(success)
     } catch (error) {
       if (session === getPerfDraftSession()) message.error(getErrorMessage(error))
