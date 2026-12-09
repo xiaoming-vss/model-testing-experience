@@ -16,7 +16,7 @@ import httpx
 
 from testing_agent_ai_worker.models.execution import TaskResult, TaskStatus
 from testing_agent_ai_worker.platform.http_client import RequestStartExpired
-from testing_agent_ai_worker.worker.outbox import FOREIGN_PENDING_GRACE_SECONDS, ResultOutbox
+from testing_agent_ai_worker.worker.outbox import PENDING_LEASE_GRACE_SECONDS, ResultOutbox
 
 
 def _result(task_id: str = "task-1", *, output: str = "result-yaml") -> TaskResult:
@@ -372,7 +372,7 @@ class ResultOutboxTests(unittest.TestCase):
                 clock.monotonic.return_value = observed_at
                 sweeper.sweep(now=now)
 
-                self.assertTrue(all(not path.exists() for path in old_legacy))
+                self.assertTrue(all(path.is_file() for path in old_legacy))
                 self.assertFalse(legacy_temporary.exists())
                 self.assertTrue(stale.is_file())
                 self.assertFalse(stale_rejected.exists())
@@ -381,9 +381,78 @@ class ResultOutboxTests(unittest.TestCase):
                 self.assertTrue(recent_external.is_file())
                 self.assertTrue(live.is_file())
 
-                clock.monotonic.return_value += FOREIGN_PENDING_GRACE_SECONDS
+                clock.monotonic.return_value += PENDING_LEASE_GRACE_SECONDS
                 sweeper.sweep(now=now)
+                self.assertTrue(all(not path.exists() for path in old_legacy))
+                self.assertTrue(all(path.is_file() for path in recent_legacy))
                 self.assertFalse(retired.directory.exists())
+
+    def test_wall_clock_ahead_waits_for_grace_before_reclaiming_unlocked_legacy_results(self):
+        for version in (1, 2):
+            with self.subTest(version=version), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                sweeper = _outbox(root)
+                result = _result(f"legacy-{version}")
+                path = root / sweeper._filename(result)
+                original_wall = datetime.now(UTC)
+                wall_ahead = original_wall + timedelta(days=8)
+                payload = {
+                    "version": version,
+                    "leaseExpiresAt": (original_wall + timedelta(seconds=30)).isoformat(),
+                    "result": result.model_dump(mode="json"),
+                }
+                if version == 2:
+                    payload["clockIdentity"] = "other-boot:ns"
+                    payload["leaseDeadlineMonotonic"] = 10030
+                    stripe = hashlib.sha256(path.stem.encode()).hexdigest()[0]
+                    with (root / f".lock-{stripe}").open("wb") as held:
+                        fcntl.flock(held, fcntl.LOCK_EX)
+                        path.write_text(json.dumps(payload))
+                else:
+                    path.write_text(json.dumps(payload))
+                before = path.read_bytes()
+
+                with patch("testing_agent_ai_worker.worker.outbox.time") as clock:
+                    clock.monotonic.return_value = 10
+                    sweeper.sweep(now=wall_ahead)
+                    self.assertEqual(path.read_bytes(), before)
+
+                    clock.monotonic.return_value = 10 + PENDING_LEASE_GRACE_SECONDS - 0.001
+                    sweeper.sweep(now=wall_ahead + timedelta(days=30))
+                    self.assertEqual(path.read_bytes(), before)
+
+                    clock.monotonic.return_value = 10 + PENDING_LEASE_GRACE_SECONDS
+                    sweeper.sweep(now=wall_ahead)
+                    self.assertFalse(path.exists())
+
+    def test_sweep_rechecks_v1_file_replaced_while_reading_for_reclaim(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sweeper = _outbox(tmp)
+            path = Path(tmp) / sweeper._filename(_result())
+            now = datetime.now(UTC)
+            wall_ahead = now + timedelta(days=8)
+            path.write_text(json.dumps({"version": 1, "leaseExpiresAt": now.isoformat()}))
+            replacement = json.dumps(
+                {"version": 1, "leaseExpiresAt": (now + timedelta(seconds=30)).isoformat()}
+            )
+            read_text = Path.read_text
+
+            def read_then_replace(candidate, **kwargs):
+                contents = read_text(candidate, **kwargs)
+                self.assertEqual(candidate, path)
+                temporary = path.with_name(".result-abcdef12.tmp")
+                temporary.write_text(replacement)
+                temporary.replace(path)
+                return contents
+
+            with patch("testing_agent_ai_worker.worker.outbox.time") as clock:
+                clock.monotonic.return_value = 10
+                sweeper.sweep(now=wall_ahead)
+                clock.monotonic.return_value += PENDING_LEASE_GRACE_SECONDS
+                with patch.object(Path, "read_text", read_then_replace):
+                    sweeper.sweep(now=wall_ahead)
+
+            self.assertEqual(path.read_text(), replacement)
 
     def test_wall_clock_ahead_cannot_delete_an_unlocked_foreign_pending_result(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -417,10 +486,10 @@ class ResultOutboxTests(unittest.TestCase):
                 clock.monotonic.return_value = 10
                 sweeper.sweep(now=wall_ahead)
                 self.assertTrue(path.exists())
-                clock.monotonic.return_value = 10 + FOREIGN_PENDING_GRACE_SECONDS - 0.001
+                clock.monotonic.return_value = 10 + PENDING_LEASE_GRACE_SECONDS - 0.001
                 sweeper.sweep(now=wall_ahead + timedelta(days=30))
                 self.assertTrue(path.exists())
-                clock.monotonic.return_value = 10 + FOREIGN_PENDING_GRACE_SECONDS
+                clock.monotonic.return_value = 10 + PENDING_LEASE_GRACE_SECONDS
                 sweeper.sweep(now=wall_ahead)
                 self.assertFalse(path.exists())
                 self.assertFalse(path.parent.exists())
@@ -440,7 +509,7 @@ class ResultOutboxTests(unittest.TestCase):
             replacement = _result(output="new")
             owner.save(replacement, lease_deadline=time.monotonic() + 30)
             with patch("testing_agent_ai_worker.worker.outbox.time") as clock:
-                clock.monotonic.return_value = 10 + FOREIGN_PENDING_GRACE_SECONDS
+                clock.monotonic.return_value = 10 + PENDING_LEASE_GRACE_SECONDS
                 sweeper.sweep(now=wall_ahead)
                 self.assertTrue(path.exists())
             received = []
@@ -461,20 +530,20 @@ class ResultOutboxTests(unittest.TestCase):
             wall_ahead = datetime.now(UTC) + timedelta(days=8)
             with (
                 patch("testing_agent_ai_worker.worker.outbox.time") as clock,
-                patch("testing_agent_ai_worker.worker.outbox.MAX_FOREIGN_PENDING_OBSERVATIONS", 1),
+                patch("testing_agent_ai_worker.worker.outbox.MAX_PENDING_OBSERVATIONS", 1),
             ):
                 clock.monotonic.return_value = 10
                 sweeper.sweep(now=wall_ahead)
-                self.assertEqual(len(sweeper._foreign_pending), 1)
+                self.assertEqual(len(sweeper._pending_observations), 1)
                 self.assertTrue(all(path.exists() for path in paths))
-                clock.monotonic.return_value += FOREIGN_PENDING_GRACE_SECONDS
+                clock.monotonic.return_value += PENDING_LEASE_GRACE_SECONDS
                 sweeper.sweep(now=wall_ahead)
                 self.assertEqual(sum(path.exists() for path in paths), 1)
                 sweeper.sweep(now=wall_ahead)
-                clock.monotonic.return_value += FOREIGN_PENDING_GRACE_SECONDS
+                clock.monotonic.return_value += PENDING_LEASE_GRACE_SECONDS
                 sweeper.sweep(now=wall_ahead)
                 self.assertFalse(any(path.exists() for path in paths))
-                self.assertEqual(sweeper._foreign_pending, {})
+                self.assertEqual(sweeper._pending_observations, {})
 
     def test_sweep_skips_stale_file_in_an_active_delivery_in_another_process(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -518,12 +587,19 @@ class ResultOutboxTests(unittest.TestCase):
             os.utime(path, (old.timestamp(), old.timestamp()))
             stripe = hashlib.sha256(path.stem.encode()).hexdigest()[0]
             anchor = root / f".lock-{stripe}"
-            with anchor.open("wb") as held:
-                fcntl.flock(held, fcntl.LOCK_EX)
-                inode = os.fstat(held.fileno()).st_ino
+            with patch("testing_agent_ai_worker.worker.outbox.time") as clock:
+                clock.monotonic.return_value = 10
+                outbox.sweep(now=now)
+                with anchor.open("wb") as held:
+                    fcntl.flock(held, fcntl.LOCK_EX)
+                    inode = os.fstat(held.fileno()).st_ino
+                    clock.monotonic.return_value += PENDING_LEASE_GRACE_SECONDS
+                    outbox.sweep(now=now)
+                    self.assertTrue(path.is_file())
                 outbox.sweep(now=now)
                 self.assertTrue(path.is_file())
-            outbox.sweep(now=now)
+                clock.monotonic.return_value += PENDING_LEASE_GRACE_SECONDS
+                outbox.sweep(now=now)
             self.assertFalse(path.exists())
             self.assertEqual(anchor.stat().st_ino, inode)
 

@@ -30,8 +30,8 @@ from testing_agent_ai_worker.platform.http_client import RequestStartExpired, le
 
 DEFAULT_RETENTION_SECONDS = 7 * 24 * 60 * 60
 # The AI claim and renewal paths in Control Plane grant at most 30 seconds.
-FOREIGN_PENDING_GRACE_SECONDS = 60
-MAX_FOREIGN_PENDING_OBSERVATIONS = 4096
+PENDING_LEASE_GRACE_SECONDS = 60
+MAX_PENDING_OBSERVATIONS = 4096
 OUTBOX_VERSION = 3
 _SCOPE_NAME = re.compile(r"v3-[a-f0-9]{64}")
 _RECORD_NAME = re.compile(r"([A-Za-z0-9_.-]+\.[a-f0-9]{12})\.(?:json|rejected|expired|lock)")
@@ -85,7 +85,7 @@ class ResultOutbox:
         self.root = Path(directory)
         self.directory = self.root / f"v{OUTBOX_VERSION}-{scope}"
         self._sweep_lock = threading.Lock()
-        self._foreign_pending: dict[Path, _PendingObservation] = {}
+        self._pending_observations: dict[Path, _PendingObservation] = {}
 
     def save(
         self,
@@ -262,8 +262,8 @@ class ResultOutbox:
             try:
                 self._sweep(current, observed)
             finally:
-                for path in self._foreign_pending.keys() - observed:
-                    del self._foreign_pending[path]
+                for path in self._pending_observations.keys() - observed:
+                    del self._pending_observations[path]
 
     def _sweep(self, current: datetime, observed: set[Path]) -> None:
         cutoff = current.timestamp() - self.retention_seconds
@@ -311,13 +311,13 @@ class ResultOutbox:
                             continue
                         stamp = _file_stamp(info)
                         if path.suffix == ".json" and self._protect_pending(
-                            path, now, stamp, observed, legacy=legacy
+                            path, now, stamp, observed
                         ):
                             continue
                         if _file_stamp(path.stat(follow_symlinks=False)) != stamp:
                             continue
                         path.unlink(missing_ok=True)
-                        self._foreign_pending.pop(path, None)
+                        self._pending_observations.pop(path, None)
             except FileNotFoundError:
                 continue
             except OSError as exc:
@@ -329,8 +329,6 @@ class ResultOutbox:
         now: datetime,
         stamp: tuple[int, ...],
         observed: set[Path],
-        *,
-        legacy: bool,
     ) -> bool:
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
@@ -349,19 +347,16 @@ class ResultOutbox:
                     return True
             except (ValueError, OverflowError):
                 pass
-        if legacy or deadline is not None:
+        if deadline is not None:
             return False
-        # Foreign monotonic timestamps are incomparable. Wait a full lease after first
-        # observing this exact file under its lock, regardless of wall-clock skew.
-        observation = self._foreign_pending.get(path)
+        # Without a comparable deadline, wait a full lease after first observing
+        # this exact file, regardless of wall-clock skew.
+        observation = self._pending_observations.get(path)
         if observation is None or observation.stamp != stamp:
-            if (
-                observation is None
-                and len(self._foreign_pending) >= MAX_FOREIGN_PENDING_OBSERVATIONS
-            ):
+            if observation is None and len(self._pending_observations) >= MAX_PENDING_OBSERVATIONS:
                 return True
-            observation = _PendingObservation(stamp, monotonic_now + FOREIGN_PENDING_GRACE_SECONDS)
-            self._foreign_pending[path] = observation
+            observation = _PendingObservation(stamp, monotonic_now + PENDING_LEASE_GRACE_SECONDS)
+            self._pending_observations[path] = observation
         observed.add(path)
         return monotonic_now < observation.reclaim_after
 
