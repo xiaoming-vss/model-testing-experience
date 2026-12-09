@@ -1,5 +1,4 @@
 import {
-  buildApiCaseUpdatePayload,
   buildCaseFormValues,
   equalApiCaseFormValues,
   getCaseId,
@@ -11,7 +10,8 @@ import {
 } from '@/features/api-automation/utils/apiCaseEditor'
 import {
   api,
-  type ApiCase
+  type ApiCase,
+  type UpdateApiCasePayload,
 } from '@/services/api'
 import type { ListResponse } from '@/shared/api/request'
 import { message } from '@/shared/utils/feedback'
@@ -34,11 +34,16 @@ type Options = {
   setCaseOrderIds: React.Dispatch<React.SetStateAction<string[]>>
   selectedCaseId: string
   existingDrafts: React.RefObject<Map<string, ApiCaseFormValues>>
-  editingCase: ApiCase | null
   setDraggingCaseId: React.Dispatch<React.SetStateAction<string | null>>
 }
 
-export function useApiCaseEditing({ setEditingCase, setSelectedCaseId, caseForm, collectionId, caseOrderIds, cases, setDraftCaseValues, caseOrderRollbackRef, setCaseOrderIds, editingCase, setDraggingCaseId, selectedCaseId, existingDrafts }: Options) {
+export type ApiCaseUpdateSubmission = {
+  caseRecord: ApiCase
+  values: ApiCaseFormValues
+  payload: UpdateApiCasePayload
+}
+
+export function useApiCaseEditing({ setEditingCase, setSelectedCaseId, caseForm, collectionId, caseOrderIds, cases, setDraftCaseValues, caseOrderRollbackRef, setCaseOrderIds, setDraggingCaseId, selectedCaseId, existingDrafts }: Options) {
   const queryClient = useQueryClient()
   function syncCaseDetailState(apiCase: ApiCase) {
     const caseId = getCaseId(apiCase)
@@ -90,13 +95,11 @@ export function useApiCaseEditing({ setEditingCase, setSelectedCaseId, caseForm,
   })
 
   const updateCaseMutation = useMutation({
-    mutationFn: async (values: ApiCaseFormValues) => {
-      if (!editingCase) throw new Error('用例详情加载中，请稍后再试')
-      const payload = buildApiCaseUpdatePayload(editingCase, values)
-      const saved = await api.updateApiCase(getCaseId(editingCase), payload)
-      return resolveCompleteCaseAfterSave(saved, values, editingCase)
+    mutationFn: async ({ caseRecord, values, payload }: ApiCaseUpdateSubmission) => {
+      const saved = await api.updateApiCase(getCaseId(caseRecord), payload)
+      return resolveCompleteCaseAfterSave(saved, values, caseRecord)
     },
-    onSuccess: (completeCase, values) => {
+    onSuccess: (completeCase, { values }) => {
       const caseId = getCaseId(completeCase)
       cacheSavedCase(completeCase)
       const draft = selectedCaseId === caseId ? caseForm.getFieldsValue(true) as ApiCaseFormValues : existingDrafts.current.get(caseId)

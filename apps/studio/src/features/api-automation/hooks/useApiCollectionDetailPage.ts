@@ -10,6 +10,7 @@ import type { ListResponse } from '@/shared/api/request'
 import type { JsonEditorRef } from '@/shared/components/JsonEditor/JsonEditor'
 import { goBackOrFallback } from '@/shared/utils/backNavigation'
 import {
+  applyConfirmedCaseInvalidation,
   isCaseInvalidated,
   type CaseInvalidationFilter,
 } from '@/shared/utils/caseInvalidation'
@@ -182,13 +183,13 @@ export function useApiCollectionDetailPage() {
   const batchInvalidateCasesMutation = useMutation({
     mutationFn: ({ caseIds, invalidated }: { caseIds: string[]; invalidated: boolean }) =>
       api.batchInvalidateApiCases(data.projectId!, caseIds, invalidated),
-    onSuccess: async (result, { invalidated }) => {
+    onSuccess: (result, { invalidated }) => {
       message.success(
         invalidated
           ? `已标记失效 ${result?.updatedCount ?? 0} 条用例`
           : `已恢复有效 ${result?.updatedCount ?? 0} 条用例`,
       )
-      await queryClient.invalidateQueries({ queryKey: ['apiCases', collectionId], exact: true })
+      applyConfirmedCaseInvalidation<ApiCase>(queryClient, ['apiCases', collectionId], result.caseIds, invalidated, getCaseId)
       setCaseStatusOpen(false)
     },
     onError: (error) => message.error(getErrorMessage(error)),

@@ -73,7 +73,7 @@
       "maxLinesPerFunction": 162
     },
     "src/features/api-automation/hooks/useApiCaseState.ts": {
-      "maxLinesPerFunction": 212
+      "maxLinesPerFunction": 210
     },
     "src/features/api-automation/hooks/useApiCollectionDetailPage.ts": {
       "maxLinesPerFunction": 194

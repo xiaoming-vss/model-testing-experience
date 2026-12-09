@@ -84,6 +84,7 @@ it('列表编辑缺失原文时允许切换 Word，旧下载结果不再阻塞�
   const generationKeys = [
     ['generationChain', 's1-r1-0', 'overview'],
     ['candidateWorkflow', 's1-r1-0', 'function', 'detailed_cases', 'list', 1],
+    ['profileCandidateCurrent', 's1-r1-0'],
   ]
   generationKeys.forEach(key => client.setQueryData(key, '替换前的结果'))
   const unrelated = ['candidateWorkflow', 's1-r1-1', 'function', 'detailed_cases', 'list', 1]

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useLayoutEffect, useState, useSyncExternalStore } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import type { UploadProps } from 'antd'
 import { uploadStoredFile } from '@/shared/api/files'
@@ -6,9 +6,9 @@ import type { TestDataVersion } from '@/shared/api/testData'
 import { api } from '@/services/api'
 import { message } from '@/shared/utils/feedback'
 import { getErrorMessage } from '@/utils/format'
-import type { PerfDataFile, PerfSuite, PerfSuiteCase, UpdatePerfCasePayload } from '../types'
+import type { PerfSuite, PerfSuiteCase, UpdatePerfCasePayload } from '../types'
 import { readPerfCaseForm, updatePerfCaseInYaml, type PerfCaseFormValues } from '../utils/perfCaseForm'
-import { getPerfDraftSession, subscribeToPerfDraftSession } from '../utils/perfDraftStore'
+import { beginPerfCaseWrite, getPendingPerfCaseWrites, getPerfDraftSession, subscribeToPerfDraftSession, type PerfCaseWrite } from '../utils/perfDraftStore'
 
 type Editor = {
   suiteId: string
@@ -16,17 +16,13 @@ type Editor = {
   session: ReturnType<typeof getPerfDraftSession>
   yaml: string
   form: PerfCaseFormValues | null
-  dataFiles: PerfDataFile[]
 }
-
-type Write = { type: 'save' | 'attach' } | { type: 'remove'; fileId: string }
 
 export function usePerfCaseEditor(suiteId: string, activeCase: PerfSuiteCase | undefined, canWrite: boolean) {
   const client = useQueryClient()
   const session = useSyncExternalStore(subscribeToPerfDraftSession, getPerfDraftSession)
+  const pendingWrites = useSyncExternalStore(subscribeToPerfDraftSession, getPendingPerfCaseWrites)
   const [editor, setEditor] = useState<Editor | null>(null)
-  const [pending, setPending] = useState(new Map<string, { session: typeof session; write: Write }>())
-  const pendingRef = useRef(pending)
   const current = editor?.session === session && editor.suiteId === suiteId && editor.caseId === activeCase?.caseId ? editor : null
 
   useLayoutEffect(() => {
@@ -40,12 +36,10 @@ export function usePerfCaseEditor(suiteId: string, activeCase: PerfSuiteCase | u
       suiteId, caseId: activeCase.caseId, session,
       yaml: draft?.yaml ?? activeCase.yaml,
       form: draft?.form ?? readPerfCaseForm(activeCase.yaml, { name: activeCase.name }),
-      dataFiles: activeCase.dataFiles,
     })
   }, [activeCase, current, editor, session, suiteId])
 
-  const pendingWrite = activeCase ? pending.get(activeCase.caseId) : undefined
-  const write = pendingWrite?.session === session ? pendingWrite.write : undefined
+  const write = activeCase ? pendingWrites.get(activeCase.caseId) : undefined
 
   function applyForm(next: PerfCaseFormValues) {
     if (!current || !activeCase || session !== getPerfDraftSession()) return
@@ -61,14 +55,12 @@ export function usePerfCaseEditor(suiteId: string, activeCase: PerfSuiteCase | u
     setEditor(null)
   }
 
-  async function writeCase(operation: Write, payload: () => UpdatePerfCasePayload | Promise<UpdatePerfCasePayload>, success: string) {
+  async function writeCase(operation: PerfCaseWrite, payload: () => UpdatePerfCasePayload | Promise<UpdatePerfCasePayload>, success: string) {
     if (!current || !activeCase || !canWrite || session !== getPerfDraftSession()) return
     const { caseId } = current
-    if (pendingRef.current.get(caseId)?.session === session) return
-    const entry = { session, write: operation }
+    const releaseWrite = beginPerfCaseWrite(caseId, operation)
+    if (!releaseWrite) return
     const submittedDraft = session.get(caseId)
-    pendingRef.current = new Map(pendingRef.current).set(caseId, entry)
-    setPending(pendingRef.current)
     try {
       const changes = await payload()
       if (session !== getPerfDraftSession()) return
@@ -96,18 +88,13 @@ export function usePerfCaseEditor(suiteId: string, activeCase: PerfSuiteCase | u
         // Every edit and hydration creates a new version, including reopening the same case.
         if (latest !== current) return latest
         const form = operation.type === 'save' ? readPerfCaseForm(updated.yaml, { name: updated.name }) : current.form
-        return { ...current, form, yaml: updated.yaml, dataFiles: updated.dataFiles }
+        return { ...current, form, yaml: updated.yaml }
       })
       message.success(success)
     } catch (error) {
       if (session === getPerfDraftSession()) message.error(getErrorMessage(error))
     } finally {
-      if (pendingRef.current.get(caseId) === entry) {
-        const next = new Map(pendingRef.current)
-        next.delete(caseId)
-        pendingRef.current = next
-        setPending(next)
-      }
+      releaseWrite()
     }
   }
 

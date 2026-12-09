@@ -86,7 +86,7 @@ it('用例排序保存失败时恢复拖拽前的顺序并清除拖拽状态', a
     const editing = useApiCaseEditing({
       caseForm, collectionId: 'collection-1', cases, caseOrderIds: order,
       caseOrderRollbackRef: rollback, setCaseOrderIds: setOrder, setDraggingCaseId: setDragging,
-      editingCase: null, setEditingCase, selectedCaseId, setSelectedCaseId, setDraftCaseValues, existingDrafts,
+      setEditingCase, selectedCaseId, setSelectedCaseId, setDraftCaseValues, existingDrafts,
     })
     return { ...editing, order, dragging, rollback }
   }, { wrapper })

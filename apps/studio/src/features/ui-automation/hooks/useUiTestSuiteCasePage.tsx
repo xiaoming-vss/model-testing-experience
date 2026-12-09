@@ -23,7 +23,7 @@ import {
 import { listTotal, type ListResponse } from '@/shared/api/request'
 import type { CaseImportMode } from '@/shared/utils/caseImport'
 import {
-  isCaseInvalidated,
+  applyConfirmedCaseInvalidation, isCaseInvalidated,
   type CaseInvalidationFilter,
 } from '@/shared/utils/caseInvalidation'
 import { message } from '@/shared/utils/feedback'
@@ -1143,13 +1143,13 @@ export function useUiTestSuiteCasePage() {
   const batchInvalidateCasesMutation = useMutation({
     mutationFn: ({ caseIds, invalidated }: { caseIds: string[]; invalidated: boolean }) =>
       api.batchInvalidateUiCases(projectId, caseIds, invalidated),
-    onSuccess: async (result, { invalidated }) => {
+    onSuccess: (result, { invalidated }) => {
       message.success(
         invalidated
           ? `已标记失效 ${result?.updatedCount ?? 0} 条用例`
           : `已恢复有效 ${result?.updatedCount ?? 0} 条用例`,
       )
-      await queryClient.invalidateQueries({ queryKey: ['uiTestCases', suiteId], exact: true })
+      applyConfirmedCaseInvalidation<UiTestCase>(queryClient, ['uiTestCases', suiteId], result.caseIds, invalidated, normalizeUiTestCaseId)
       setCaseStatusOpen(false)
     },
     onError: (error) => message.error(getErrorMessage(error)),

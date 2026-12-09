@@ -16,6 +16,7 @@ export async function refreshRequirementAfterEdit(
       client.resetQueries({ queryKey: ['generationChain', requirementId] }),
       client.resetQueries({ queryKey: ['candidateWorkflow', requirementId] }),
       client.resetQueries({ queryKey: ['requirementDesignOverview', requirementId], exact: true }),
+      client.resetQueries({ queryKey: ['profileCandidateCurrent', requirementId], exact: true }),
     )
   }
   await Promise.all(refreshes)

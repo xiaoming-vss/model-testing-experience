@@ -1,10 +1,11 @@
 import { useState, type ReactNode } from 'react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useSearchParams } from 'react-router-dom'
 import { afterEach, expect, it, vi } from 'vitest'
 import { TestThemeProvider } from '@/test/TestThemeProvider'
+import { deferred } from '@/test/deferred'
 import { useWorkbenchStore } from '@/domain/projects/store/workbench.store'
 import * as downloads from '@/shared/utils/download'
 import { requirementsApi } from '@/features/requirements/api/requirements.api'
@@ -117,14 +118,20 @@ it('从富文本切换 Word 后必须上传新文件，再同时保存名称与�
   const replace = vi.spyOn(requirementsApi, 'replaceRequirementDocument').mockResolvedValue({ name: '更新需求', documentType: 'docx' })
   const update = vi.spyOn(requirementsApi, 'updateRequirement')
   const client = mount(false, '/requirements/req', 'richtext')
+  const profileKey = ['profileCandidateCurrent', 'req']
   const generationKeys = [
     ['generationChain', 'req', 'overview'],
     ['generationChain', 'req', 'function', 'detail'],
     ['candidateWorkflow', 'req', 'function', 'detailed_cases', 'current'],
     ['requirementDesignOverview', 'req'],
+    profileKey,
   ]
   generationKeys.forEach(key => client.setQueryData(key, '旧文档的结果'))
-  const unrelated = ['generationChain', 'other-req', 'overview']
+  client.setQueryData(profileKey, { candidateId: '旧画像', currentToken: '旧正文令牌' })
+  const profileRead = deferred<{ candidateId: null; currentToken: string }>()
+  const profile = new QueryObserver(client, { queryKey: profileKey, queryFn: () => profileRead.promise, staleTime: Infinity })
+  const unsubscribeProfile = profile.subscribe(() => {})
+  const unrelated = ['profileCandidateCurrent', 'other-req']
   client.setQueryData(unrelated, '另一条需求的结果')
   const user = userEvent.setup()
   await user.click(await screen.findByRole('button', { name: '查看需求文档' }))
@@ -141,7 +148,14 @@ it('从富文本切换 Word 后必须上传新文件，再同时保存名称与�
   await user.type(screen.getByLabelText('需求名称'), '更新需求')
   await user.click(screen.getByRole('button', { name: '保存' }))
   await waitFor(() => expect(replace).toHaveBeenCalledWith('req', expect.objectContaining({ name: '更新需求', documentType: 'word', file })))
-  await waitFor(() => generationKeys.forEach(key => expect(client.getQueryData(key)).toBeUndefined()))
+  try {
+    await waitFor(() => generationKeys.forEach(key => expect(client.getQueryData(key)).toBeUndefined()))
+    expect(profile.getCurrentResult()).toMatchObject({ isFetching: true, data: undefined })
+    await act(async () => profileRead.resolve({ candidateId: null, currentToken: '新正文令牌' }))
+    expect(profile.getCurrentResult().data).toEqual({ candidateId: null, currentToken: '新正文令牌' })
+  } finally {
+    unsubscribeProfile()
+  }
   expect(client.getQueryData(unrelated)).toBe('另一条需求的结果')
   expect(update).not.toHaveBeenCalled()
 })

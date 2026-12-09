@@ -186,7 +186,7 @@ export function ApiCaseEditor({ caseForm, isCreatingCase, setDraftCaseValues, ge
           return
         }
 
-        updateCaseMutation.mutate(completeValues, { onSuccess: markSaved })
+        updateCaseMutation.mutate({ caseRecord: editingCase, values: completeValues, payload }, { onSuccess: markSaved })
       }}
     >
       {selectedCaseInvalidated ? (

@@ -10,6 +10,7 @@ import type {
 } from '@/services/api'
 import type { UseMutationResult, UseQueryResult } from '@tanstack/react-query'
 import type { FormInstance, InputRef } from 'antd'
+import type { ApiCaseUpdateSubmission } from '../hooks/useApiCaseEditing'
 import type { JSX } from 'react'
 
 /*
@@ -71,7 +72,7 @@ export type ApiCaseEditorProps = {
   createCaseMutation: UseMutationResult<ApiCase, Error, ApiCaseFormValues, unknown>
   editingCase: ApiCase | null
   activeCaseId: string
-  updateCaseMutation: UseMutationResult<ApiCase, Error, ApiCaseFormValues, unknown>
+  updateCaseMutation: UseMutationResult<ApiCase, Error, ApiCaseUpdateSubmission, unknown>
   pathInputRef: React.RefObject<InputRef | null>
   runApiCaseMutation: { isPending: boolean }
   isApiCaseRunInProgress: boolean

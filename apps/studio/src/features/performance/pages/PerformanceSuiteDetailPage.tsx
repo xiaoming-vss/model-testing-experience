@@ -666,7 +666,7 @@ export function PerformanceSuiteDetailPage() {
                     <PerfCaseDataSection
                       projectId={projectId ?? ''}
                       value={activeForm}
-                      dataFiles={current.dataFiles}
+                      dataFiles={activeCase.dataFiles}
                       disabled={!canWrite}
                       uploading={uploading}
                       uploadProps={uploadProps}

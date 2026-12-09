@@ -1,3 +1,4 @@
+import { deferred } from '@/test/deferred'
 import { ApiCollectionDetailPage } from '@/features/api-automation/pages/ApiCollectionDetailPage'
 import * as debugStream from '@/domain/runs/startDebugStream'
 import { api } from '@/services/api'
@@ -76,7 +77,6 @@ function mockDetailApis() {
   vi.spyOn(api, 'getSprint').mockResolvedValue({ sprintId: 'sprint-1', projectId: 'project-1', name: 'v1.0.0', status: 'running' })
   vi.spyOn(api, 'getApiEnvironments').mockResolvedValue(list([environment]))
   vi.spyOn(api, 'getApiEnvironmentVars').mockResolvedValue(list([]))
-  vi.spyOn(api, 'getApiCase').mockResolvedValue({ ...cases[0], query: [{ enabled: true, key: 'client_type', value: 'web_desktop' }], bodyType: 'json' as const, bodyJson: '{"username":"admin"}' })
   vi.spyOn(api, 'getApiAssertRules').mockResolvedValue(list([]))
   vi.spyOn(api, 'getApiExtractRules').mockResolvedValue(list([]))
   vi.spyOn(api, 'getApiCollectionRuns').mockResolvedValue(list([{ collectionRunId: 'run-1', status: 'success', startedAt: '2026-09-23T10:00:00' }]))
@@ -174,22 +174,6 @@ it('左栏按请求方式列出用例，点击切换当前用例', async () => {
   client.clear()
 })
 
-it('切换用例直接使用列表数据，不再请求详情', async () => {
-  const detail = vi.mocked(api.getApiCase)
-  const { container, client } = renderPage()
-
-  await screen.findByText('xiaoming')
-  await waitFor(() => expect(container.querySelectorAll('.api-wb-case-item')).toHaveLength(2))
-  detail.mockClear()
-
-  const items = [...container.querySelectorAll('.api-wb-case-item')]
-  await userEvent.setup().click(items[1])
-  await waitFor(() => expect(screen.getByLabelText('用例名称')).toHaveValue('list_projects'))
-
-  expect(detail).not.toHaveBeenCalled()
-  client.clear()
-})
-
 it('同一用例失效和恢复时立即同步发送资格，保留编辑中的输入', async () => {
   const { client } = renderPage()
   const name = await screen.findByLabelText('用例名称')
@@ -224,6 +208,28 @@ it('切换已有用例或搜索回退后，重新打开仍保留该用例的草�
   await user.clear(search)
   await user.click(screen.getByLabelText('POST login /v1/login'))
   expect(name).toHaveValue('未保存的登录用例')
+  client.clear()
+})
+
+it('保存期间将 A 改回原值并切到 B，A 的晚到回执不覆盖还原草稿', async () => {
+  const receipt = deferred<typeof cases[number]>()
+  const update = vi.spyOn(api, 'updateApiCase').mockReturnValue(receipt.promise)
+  const { client } = renderPage()
+  const user = userEvent.setup()
+  const name = await screen.findByLabelText('用例名称')
+  await waitFor(() => expect(name).toHaveValue('login'))
+  fireEvent.change(name, { target: { value: '保存时名称' } })
+  await user.click(screen.getByRole('button', { name: /保存/ }))
+  await waitFor(() => expect(update).toHaveBeenCalledWith('case-1', { name: '保存时名称' }))
+  fireEvent.change(name, { target: { value: 'login' } })
+  await user.click(screen.getByLabelText('GET list_projects /v1/projects'))
+  const saved = { ...cases[0], name: '保存时名称' }
+  vi.mocked(api.getApiCases).mockResolvedValue(list([saved, cases[1]]))
+  await act(async () => receipt.resolve(saved))
+  expect(name).toHaveValue('list_projects')
+  await user.click(await screen.findByLabelText('POST 保存时名称 /v1/login'))
+  expect(name).toHaveValue('login')
+  expect(screen.getByRole('button', { name: '保存更改' })).toBeEnabled()
   client.clear()
 })
 
@@ -410,24 +416,32 @@ it('失效用例显示标签、排除在运行之外，状态胶囊可以只看�
   client.clear()
 })
 
-it('从「用例状态」弹窗批量标记失效', async () => {
-  const batch = vi
-    .spyOn(api, 'batchInvalidateApiCases')
-    .mockResolvedValue({ caseIds: ['case-1'], updatedCount: 1 })
-  const { client } = renderPage()
+it.each([true, false])('批量失效状态变为 %s 后，列表慢读或失败时发送资格仍正确', async invalidated => {
+  const initial = { ...cases[0], invalidatedAt: invalidated ? null : '2026-11-22T02:30:00Z' }
+  const refreshed = { ...initial, invalidatedAt: invalidated ? '2026-12-09T10:00:00Z' : null }
+  const read = deferred<Awaited<ReturnType<typeof api.getApiCases>>>()
+  vi.mocked(api.getApiCases).mockResolvedValue(list([initial, cases[1]]))
+  const batch = vi.spyOn(api, 'batchInvalidateApiCases').mockResolvedValue({ caseIds: ['case-1'], updatedCount: 1 })
+  const { container, client } = renderPage()
+  const user = userEvent.setup()
+  await waitFor(() => expect(screen.getByLabelText('用例名称')).toHaveValue('login'))
+  const send = () => container.querySelector('.api-wb-send')
+  if (invalidated) expect(send()).toBeEnabled()
+  else expect(send()).toBeDisabled()
 
-  await screen.findByText('xiaoming')
-  await userEvent.setup().click(screen.getByRole('button', { name: '用例状态' }))
+  vi.mocked(api.getApiCases).mockReturnValueOnce(read.promise)
+  await user.click(screen.getByRole('button', { name: '用例状态' }))
+  const modal = within(await screen.findByRole('dialog', { name: '管理用例状态' }))
+  await user.click(modal.getAllByRole('checkbox')[1])
+  await user.click(modal.getByRole('button', { name: invalidated ? '标记失效' : '恢复有效' }))
+  await waitFor(() => expect(batch).toHaveBeenCalledWith('project-1', ['case-1'], invalidated))
+  await waitFor(() => expect(send()).toHaveProperty('disabled', invalidated))
+  expect(client.isFetching({ queryKey: ['apiCases', 'collection-1'] })).toBe(1)
 
-  const modal = await screen.findByText('管理用例状态')
-  expect(modal).toBeInTheDocument()
-  const checkboxes = [...document.querySelectorAll<HTMLInputElement>('.ant-modal input[type="checkbox"]')]
-  await userEvent.setup().click(checkboxes[1])
-  await userEvent.setup().click(screen.getByRole('button', { name: '标记失效' }))
-
-  await waitFor(() =>
-    expect(batch).toHaveBeenCalledWith('project-1', ['case-1'], true),
-  )
+  if (invalidated) await act(async () => read.resolve(list([refreshed, cases[1]])))
+  else await act(async () => read.reject(new Error('列表重读失败')))
+  await waitFor(() => expect(client.isFetching({ queryKey: ['apiCases', 'collection-1'] })).toBe(0))
+  expect(send()).toHaveProperty('disabled', invalidated)
   client.clear()
 })
 

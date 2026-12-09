@@ -59,9 +59,10 @@ export function useApiCaseState({
 
   const { createCaseMutation, updateCaseMutation, deleteCaseMutation, reorderCasesMutation } = useApiCaseEditing({
     setEditingCase, setSelectedCaseId, caseForm, collectionId, caseOrderIds, cases,
-    setDraftCaseValues, caseOrderRollbackRef, setCaseOrderIds, editingCase, setDraggingCaseId,
+    setDraftCaseValues, caseOrderRollbackRef, setCaseOrderIds, setDraggingCaseId,
     selectedCaseId, existingDrafts,
   })
+  const savingCaseId = updateCaseMutation.isPending ? getCaseId(updateCaseMutation.variables.caseRecord) : ''
 
   useLayoutEffect(() => {
     existingDrafts.current.clear()
@@ -75,7 +76,7 @@ export function useApiCaseState({
     if (activeCaseId && previousId === activeCaseId) return
     if (editingCase && selectedCaseId !== previousId) {
       const values = caseForm.getFieldsValue(true) as ApiCaseFormValues
-      if (!equalApiCaseFormValues(buildCaseFormValues(editingCase), values)) {
+      if (previousId === savingCaseId || !equalApiCaseFormValues(buildCaseFormValues(editingCase), values)) {
         existingDrafts.current.set(previousId, values)
       } else {
         existingDrafts.current.delete(previousId)
@@ -92,11 +93,7 @@ export function useApiCaseState({
       setEditingCase(null)
       caseForm.setFieldsValue(createDefaultCaseFormValues())
     }
-  }, [activeCaseId, caseForm, draftCaseValues, editingCase, isCreatingCase, selectedCase, selectedCaseId])
-
-  const resetCaseForm = useCallback(() => {
-    caseForm.setFieldsValue(createDefaultCaseFormValues())
-  }, [caseForm])
+  }, [activeCaseId, caseForm, draftCaseValues, editingCase, isCreatingCase, savingCaseId, selectedCase, selectedCaseId])
 
   const openCreateDrawer = useCallback(() => {
     const nextDraft = draftCaseValues ?? createDefaultCaseFormValues()
@@ -195,8 +192,8 @@ export function useApiCaseState({
     }
     setSelectedCaseId('')
     setEditingCase(null)
-    resetCaseForm()
-  }, [filteredCases, resetCaseForm, setSelectedCaseId])
+    caseForm.setFieldsValue(createDefaultCaseFormValues())
+  }, [caseForm, filteredCases, setSelectedCaseId])
 
   const handleCaseDragStart = useCallback((event: DragEvent<HTMLDivElement>, caseId: string) => {
     if (!canReorder || caseId === DRAFT_CASE_ID) return

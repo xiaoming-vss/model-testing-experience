@@ -1,3 +1,4 @@
+import { deferred } from '@/test/deferred'
 import { useWorkbenchStore } from '@/domain/projects/store/workbench.store'
 import { seedOwnerProject } from '@/test/projectAccess'
 import { listResponse } from '@/test/listResponse'
@@ -318,8 +319,8 @@ function mountTwoCases() {
   vi.spyOn(api, 'getApiEnvironments').mockResolvedValue(listResponse([environment]))
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   seedOwnerProject(client)
-  renderPage(client)
-  return { second, client }
+  const view = renderPage(client)
+  return { second, client, view }
 }
 
 it.each(['上传关联', '编辑保存'])('B 的保存先于 A 的%s完成，A 的回执只更新 A 的缓存', async operation => {
@@ -388,5 +389,70 @@ it('切走再打开同一性能用例后，迟到的保存回执保留新编辑�
   expect(screen.getByLabelText('用例名称')).toHaveValue('提交后的新草稿')
   expect(screen.getByText('有未保存修改')).toBeInTheDocument()
   expect(client.getQueryData<PerfSuite>(['perfSuite', 'suite-1'])?.cases[0].name).toBe('提交的登录用例')
+  client.clear()
+})
+
+it('重新挂载同一性能用例后，旧上传完成前不能提交新 YAML', async () => {
+  const { client, view } = mountTwoCases()
+  const user = userEvent.setup()
+  const attachment = { fileId: 'file-a', filename: 'a.csv', size: 3, sha256: 'abc' }
+  const upload = deferred<string>()
+  const uploadFile = vi.spyOn(files, 'uploadStoredFile').mockReturnValue(upload.promise)
+  let persisted: PerfCase = { ...suite.cases[0], createdBy: 'user-1' }
+  const save = vi.spyOn(api, 'updatePerfCase').mockImplementation(async (_id, payload) => {
+    persisted = {
+      ...persisted, name: payload.name ?? persisted.name, yaml: payload.yaml ?? persisted.yaml,
+      dataFiles: payload.dataFileIds ? [attachment] : persisted.dataFiles, version: persisted.version + 1,
+    }
+    return persisted
+  })
+  await screen.findByLabelText('用例名称')
+  await user.upload(document.querySelector('input[type=file]')!, new File(['a,b'], attachment.filename))
+  await waitFor(() => expect(uploadFile).toHaveBeenCalledOnce())
+  view.unmount()
+  renderPage(client)
+  const vus = await screen.findByRole('spinbutton', { name: /^VUs/ })
+  fireEvent.change(vus, { target: { value: '3' } })
+  const saveButton = screen.getByRole('button', { name: '保存用例' })
+  expect(saveButton).toBeDisabled()
+  await user.click(saveButton)
+  expect(save).not.toHaveBeenCalled()
+  await act(async () => upload.resolve(attachment.fileId))
+  expect(await screen.findByText(attachment.filename)).toBeInTheDocument()
+  await user.click(saveButton)
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(2))
+  expect(save.mock.calls[0][1].dataFileIds).toEqual([attachment.fileId])
+  expect(persisted.yaml).toContain('vus: 3')
+  expect(persisted.dataFiles).toEqual([attachment])
+  client.clear()
+})
+
+it.each(['切走再回来', '继续编辑'])('附件回执到达时，%s的同一用例保留草稿并显示附件', async interaction => {
+  const { client } = mountTwoCases()
+  const user = userEvent.setup()
+  const attachment = { fileId: 'file-a', filename: 'a.csv', size: 3, sha256: 'abc' }
+  const receipt = deferred<PerfCase>()
+  const save = vi.spyOn(api, 'updatePerfCase').mockReturnValue(receipt.promise)
+  vi.spyOn(files, 'uploadStoredFile').mockResolvedValue(attachment.fileId)
+  await screen.findByLabelText('用例名称')
+  await user.upload(document.querySelector('input[type=file]')!, new File(['a,b'], attachment.filename))
+  await waitFor(() => expect(save).toHaveBeenCalledOnce())
+  if (interaction === '切走再回来') {
+    await user.click(screen.getByRole('button', { name: /查询订单.*个接口/ }))
+    await user.click(screen.getByRole('button', { name: /登录下单.*个接口/ }))
+  } else {
+    fireEvent.change(screen.getByLabelText('用例名称'), { target: { value: '这次编辑的名称' } })
+  }
+  await act(async () => receipt.resolve({
+    ...suite.cases[0], version: 2, createdBy: 'user-1', dataFiles: [attachment],
+  }))
+  expect(await screen.findByText(attachment.filename)).toBeInTheDocument()
+  if (interaction === '继续编辑') {
+    expect(screen.getByLabelText('用例名称')).toHaveValue('这次编辑的名称')
+    expect(screen.getByText('有未保存修改')).toBeInTheDocument()
+  } else {
+    expect(screen.getByLabelText('用例名称')).toHaveValue(suite.cases[0].name)
+    expect(screen.queryByText('有未保存修改')).not.toBeInTheDocument()
+  }
   client.clear()
 })
