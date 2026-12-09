@@ -974,7 +974,7 @@ function matchReport(): InterfaceConfigMatchReport {
     { actionId: 'export', order: 2, scenarioId: 'order', scenarioTitle: '订单', verb: '导出', object: '订单', required: false,
       material: [{ sourceBlockId: 'B2', locator: '第3段', quote: '把任务导出为 CSV' }], coverage: [],
       candidates: [{ interfaceId: 'b', name: '订单明细', method: 'GET', path: '/orders/export', softwareRepositoryName: '订单服务', fit: 'semantic' }],
-      reasonCode: 'not_selected', reasonDetail: '检索到可用接口，但都不在当前配置选集里。' },
+      reasonCode: 'not_selected', reasonDetail: '检索到可补选的命中接口，但都不在当前配置选集里。' },
   ] }
 }
 
@@ -1004,7 +1004,7 @@ it('leads with the match conclusion and adds an uncovered interface without addi
   expect(await screen.findByRole('button', { name: '移除步骤' })).toBeVisible()
   fireEvent.click(screen.getByRole('button', { name: /未覆盖动作/ }))
   expect(screen.getByText('接口未入选集')).toBeVisible()
-  expect(screen.getByText('检索到可用接口，但都不在当前配置选集里。')).toBeVisible()
+  expect(screen.getByText('检索到可补选的命中接口，但都不在当前配置选集里。')).toBeVisible()
   expect(screen.getByText('把任务导出为 CSV')).toBeVisible()
   expect(screen.getByRole('button', { name: '复制位置' })).toBeVisible()
   fireEvent.click(screen.getByRole('button', { name: /接口依据/ }))
@@ -1099,7 +1099,7 @@ it('reports matched interfaces instead of the selected interface count', async (
       material: [], candidates: [], coverage: [{ interfaceId: 'a', fit: 'direct', versionChanged: false, fields: [], quotes: [] }] },
     { actionId: 'export', order: 2, scenarioId: 'order', scenarioTitle: '订单', verb: '导出', object: '订单', required: false,
       material: [], candidates: [], coverage: [], reasonCode: 'not_selected',
-      reasonDetail: '检索到可用接口，但都不在当前配置选集里。' },
+      reasonDetail: '检索到可补选的命中接口，但都不在当前配置选集里。' },
   ] }
   const { close } = mount()
   fireEvent.click(await screen.findByRole('button', { name: /候选 version-/ }))

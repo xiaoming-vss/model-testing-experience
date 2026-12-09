@@ -21,7 +21,7 @@
 | --- | --- | --- |
 | `not_selected` | 命中接口在选集外且可直接补选（证据充分、定义未漂移） | `candidates` 带 `status=ready` |
 | `version_drift` | 命中接口定义在匹配后已更新 | `candidates` 带 `status=drifted`、`matchedRecordVersion` 与当前 `recordVersion` |
-| `excluded` | 命中接口已从选集移除 | `candidates` 为空，`reasonDetail` 指向图上「＋添加接口」补回 |
+| `excluded` | 命中接口已从选集移除（即使该接口当前定义已不可读也按移除解释） | 不再提供可补选的命中，`reasonDetail` 指向图上「＋添加接口」补回；该动作仍可能列出证据不足的评估候选 |
 | `interface_unavailable` | 当前选集里的命中接口定义不可用 | 选集面板同时显示不可用 |
 | `unbound` | 命中接口未绑定到当前仓库或已从接口库移除 | `candidates` 带 `status=unbound`，只展示、不可补选 |
 | `direct_reference_unresolved` / `search_incomplete` / `unmatched` | worker 缺口说明，语义不变 | 保持原有兜底 |
@@ -42,9 +42,9 @@
 - `fit=conflict` 的评估仍不进入候选；
 - `fit=semantic/possible` 但所有字段差异都是 `conflicts` 的评估也不进入候选（证据全部反对，没有可权衡项）；
 - 已在排除列表的接口不进入候选；
-- 每个动作最多 8 条，排序为 `ready` → `drifted` → `needs_choice` → `unbound`，同状态内未选中的排在已选中的前面，再按 `fit` 与标识排序。
+- 每个动作最多 8 条，排序为 `ready` → `drifted` → `unbound` → `needs_choice`，同状态内未选中的排在已选中的前面，再按 `fit` 与标识排序。命中触发的状态排在只剩评估证据的行之前，保证原因点名的命中接口不会被截断；`needs_choice` 计数在截断之后统计，因此条数始终等于响应里可见的行数。
 
-`reasonDetail` 里「另有 N 条候选评估证据不足」的 N 只统计响应实际带回的 `status=needs_choice` 候选，因此文案条数、列表条数与用户可操作项始终一致。
+`reasonDetail` 里「另有 N 条候选评估证据不足」的 N 只统计响应实际带回的 `status=needs_choice` 候选，因此文案条数、列表条数与用户可操作项始终一致。`not_selected` 的文案收窄为「检索到可补选的命中接口」，避免和已选中的证据不足行读起来自相矛盾。
 
 ## 3. 后端改动（3 个文件，只读投影）
 
@@ -74,19 +74,32 @@
 ## 6. 已知边界
 
 - `unbound` 与「接口已删除」在投影层不区分：服务只按当前项目是否能读到该接口判断，文案写「未绑定到当前仓库或已从接口库移除」。要区分需要在 repository 增加一次跨项目存在性读取，本轮按边界不加。
+- 评估候选的摘要读取按「命中接口 + 评估提到的接口」一次批量查询，已覆盖动作的评估也会读取（页面不渲染它们）。没有 N+1 也没有跨项目读取，但请求量随评估总数增长；后续可只取未覆盖动作的评估或改轻量存在性读取。
 - `fit=conflict` 或全部字段冲突的评估仍不出现在候选里；它们不是「需要人工判断」，而是证据反对。
 - 每动作 8 条候选上限不变；计数只覆盖响应实际带回的 `needs_choice`，被截断的候选不会出现在文案里，也不会造成「说有但看不到」。
 - 结论条仍是只读投影：补选只改配置选集，不会自动编入场景。
 
 ## 7. 验证
 
-- 后端定向：`pytest tests/test_api_interface_config_report.py` → 16 passed（新增漂移、未绑定、证据不足列表与计数口径、候选排序四组用例）；`pytest tests/test_generation_candidate_workflow_e2e_api.py tests/test_api_interface_config_report.py -m "not mysql and not live"` → 130 passed、43 deselected；`python scripts/check.py --static-only` → ruff／format／mypy 通过（650 文件）。
-- 前端定向：`InterfaceConfigWorkspace.test.tsx` → 56 passed（新增漂移接口双版本可见并可补选、证据不足候选列表与已选中标记、未绑定候选不可补选三组用例）。
-- 前端全量：Node 22.23.1 下 `npm run verify`（type-check、eslint、size/theme/CSS/boundary/tailwind/bundle 预算、vitest 全量、体积预算）。
-- 未启动 dev server 做浏览器视觉复测；本轮以组件测试、契约测试与 DFMR 只读数据复核为证据。
+- 后端定向：`pytest tests/test_api_interface_config_report.py` → 18 passed（新增漂移、未绑定、证据不足列表与计数口径、候选排序、截断保留命中、移除优先于未绑定六组用例）；`pytest tests/test_generation_candidate_workflow_e2e_api.py tests/test_api_interface_config_report.py -m "not mysql and not live"` → 132 passed、43 deselected；`python scripts/check.py --static-only` → ruff／format／mypy 通过（650 文件）。
+- 前端定向：`InterfaceConfigWorkspace.test.tsx` → 56 passed（新增漂移接口双版本可见并可补选、证据不足候选列表与已选中标记、未绑定候选不可补选、抽屉弃用告警回归四组用例）。
+- 前端全量：Node 22.23.1 下 `npm run verify` → 237 个文件 / 1371 项通过；含 type-check、eslint、size/theme/CSS/boundary/tailwind/bundle 预算与体积预算。
+- 浏览器窄屏实测：见第 9 节；深色与浅色、390×844 与 900×900 均无 console 弃用告警、无横向溢出、抽屉高度为 74vh。
 
 ## 8. 变更范围
 
 - 后端：`apps/control-plane/src/testing_agent/{schemas,domain,services}/api_interface_config.py`、`apps/control-plane/tests/test_api_interface_config_report.py`。
-- 前端：`apps/studio/src/features/ai-testing/api/interfaceConfig.api.ts`、`apps/studio/src/features/ai-testing/components/InterfaceConfigMatchSummary.tsx`、`apps/studio/src/features/ai-testing/components/InterfaceConfigWorkspace.test.tsx`。
-- 文档：`docs/control-plane/api-interface-config-contract.md`、`docs/studio/UI-GUIDELINES.md`、本记录。
+- 前端：`apps/studio/src/features/ai-testing/api/interfaceConfig.api.ts`、`apps/studio/src/features/ai-testing/components/InterfaceConfigMatchSummary.tsx`、`apps/studio/src/features/ai-testing/components/ApiDependencyWorkspace.tsx`（D1）、`apps/studio/src/features/ai-testing/components/InterfaceConfigWorkspace.test.tsx`。
+- 文档：`docs/control-plane/api-interface-config-contract.md`、`docs/studio/UI-GUIDELINES.md`、`docs/records/README.md`、本记录。
+
+## 9. 附加缺陷 D1：窄屏检查器 Drawer 弃用属性
+
+- 修复：`ApiDependencyWorkspace.tsx` 的 `InspectorDock` 把 antd 已弃用的 `height="74vh"` 改为现行 `size="74vh"`（antd 6.3.7 对底部 Drawer 把非数字字符串原样写入 wrapper 高度，74vh 不变）。
+- 回归测试：`InterfaceConfigWorkspace.test.tsx` 的窄屏抽屉用例在 `matchMedia` 窄屏桩下打开、关闭、再点同一步骤重开，同时监视 `console.error` 与 `console.warn`，断言不出现 `\`height\` is deprecated` / `\`width\` is deprecated`；把属性改回 `height` 时该用例失败（已实测），说明回归有效。
+- 浏览器实测（本机 5174 开发服务器 + 只读 DFMR 页面）：390×844 深色打开→关闭→重开同一步骤，抽屉内容高度 625px = 74vh；390×844 浅色重开后 625px；900×900 深色重开后 666px = 74vh；1440×900 仍使用内联检查器（无 Drawer）。三个窄屏组合的 `ORCA console` 记录均无 `deprecated` 条目、无 error，`documentElement` 横向溢出为 0；实测后把主题偏好恢复为「跟随系统」。
+
+## 10. 独立只读评审
+
+- 结论：approve with nits（无 P1）。评审确认原因判定顺序、候选状态、计数口径、只读范围、补选路径与 D1 的 antd API 选择均正确，文档与实现一致。
+- 已按评审修复：P2「`unbound` 命中可能被截断或与移除冲突」——命中触发的状态排到 `needs_choice` 之前，且已移除的命中先按 `excluded` 判定（新增两条回归用例）；P3 删除死变量 `claimed`、`not_selected` 文案收窄、补选按钮可访问名称回退到接口标识、记录补上 D1 与索引。
+- 评审保留意见：`fit=conflict` 与全部字段冲突的评估仍不展示（证据反对，非「待人工判断」）；`unbound` 与「已删除」在投影层不区分；同族的 `width` 弃用属性仍存在于 perf／迭代报告抽屉（属其它页面，未纳入本分支）。

@@ -634,7 +634,7 @@ def test_report_keeps_insufficient_candidates_visible_and_hides_conflicts() -> N
     selected = by_id(build_report(["orders-name-only"], [], items))["export"]
     assert selected.reason_code == "not_selected"
     assert selected.reason_detail == (
-        "检索到可用接口，但都不在当前配置选集里。另有 1 条候选评估证据不足，需人工判断。"
+        "检索到可补选的命中接口，但都不在当前配置选集里。另有 1 条候选评估证据不足，需人工判断。"
     )
     assert [
         (entry.interface_id, entry.status, entry.selected) for entry in selected.candidates
@@ -668,3 +668,46 @@ def test_report_orders_candidates_by_what_the_user_can_do() -> None:
         ("orders-export", "drifted"),
         ("orders-name-only", "needs_choice"),
     ]
+
+
+def test_truncation_keeps_the_hit_that_explains_the_reason() -> None:
+    """An unbound reason must name its hit even when assessments fill the cap."""
+    result = frozen_result()
+    create_match = next(match for match in result["actionMatches"] if match["actionId"] == "create")
+    extras = [f"orders-extra-{index}" for index in range(9)]
+    create_match["assessments"].extend(assessment(identifier, "possible") for identifier in extras)
+    rows = [
+        *catalog(),
+        *(
+            catalog_row(identifier, "GET", f"/extra/{index}")
+            for index, identifier in enumerate(extras)
+        ),
+    ]
+    support, unresolved_actions = interface_support_by_action(result, rows)
+    create = by_id(
+        match_report(
+            result,
+            rows,
+            [],
+            [],
+            {identifier: item(digest=f"digest-{identifier}") for identifier in extras},
+            support,
+            unresolved_actions,
+        )
+    )["create"]
+    assert create.reason_code == "unbound"
+    assert len(create.candidates) == 8
+    assert (create.candidates[0].interface_id, create.candidates[0].status) == (
+        "orders-create",
+        "unbound",
+    )
+    assert all(row.status == "needs_choice" for row in create.candidates[1:])
+
+
+def test_report_prefers_removal_over_binding_for_an_unreadable_removed_hit() -> None:
+    """Removal explains the gap without a candidate, so it must win over unbound."""
+    create = by_id(build_report([], ["orders-create"], {"orders-create": item(available=False)}))[
+        "create"
+    ]
+    assert create.reason_code == "excluded"
+    assert create.candidates == []

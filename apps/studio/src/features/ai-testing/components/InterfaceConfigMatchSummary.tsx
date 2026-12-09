@@ -259,7 +259,7 @@ function UncoveredRow({ action, canAdd, busy, onAdd, onViewEvidence }: {
             ? <Tag className="m-0">证据不足 · {fitLabels[candidate.fit]}</Tag>
             : <Tag className="m-0" color={candidate.fit === 'direct' ? 'blue' : undefined}>{fitLabels[candidate.fit]}</Tag>}
         <Button size="small" disabled={!canAdd || busy}
-          aria-label={`补选接口 ${candidate.name}`}
+          aria-label={`补选接口 ${candidate.name || candidate.interfaceId}`}
           title={`${candidate.method} ${candidate.path} · ${candidate.softwareRepositoryName}`}
           onClick={() => onAdd(action, candidate)}>补选 {candidate.name || candidate.interfaceId}</Button>
         <CandidateMeta candidate={candidate} />

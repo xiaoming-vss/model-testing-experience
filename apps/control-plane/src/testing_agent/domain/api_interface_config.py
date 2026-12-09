@@ -263,7 +263,7 @@ def _report_same_definition(item: dict[str, Any], catalog_row: dict[str, Any]) -
     ) == catalog_row.get("definitionDigest")
 
 
-CANDIDATE_STATUS_RANK = {"ready": 0, "drifted": 1, "needs_choice": 2, "unbound": 3}
+CANDIDATE_STATUS_RANK = {"ready": 0, "drifted": 1, "unbound": 2, "needs_choice": 3}
 
 
 def _report_candidate(
@@ -322,11 +322,12 @@ def _report_hits(
     }
     for identifier in roles:
         item = items.get(identifier) or {}
-        if not item.get("available"):
-            hits["selected_unavailable" if identifier in selected else "unbound"].append(identifier)
-            continue
         if identifier in excluded:
+            # An excluded hit is skipped by the candidate loops, so removal must decide
+            # before binding: otherwise the reason would name an interface no row shows.
             hits["removed"].append(identifier)
+        elif not item.get("available"):
+            hits["selected_unavailable" if identifier in selected else "unbound"].append(identifier)
         elif _report_same_definition(item, catalog_by_id.get(identifier) or {}):
             hits["selectable"].append(identifier)
         else:
@@ -362,7 +363,7 @@ def _report_reason(
     if coverage:
         return None, None
     if hits["selectable"]:
-        return finish("not_selected", "检索到可用接口，但都不在当前配置选集里。")
+        return finish("not_selected", "检索到可补选的命中接口，但都不在当前配置选集里。")
     if hits["drifted"]:
         return finish(
             "version_drift",
@@ -467,7 +468,6 @@ def match_report(
                     )
                 )
             candidates: list[MatchReportCandidate] = []
-            claimed: set[str] = set()
             ranked = sorted(roles, key=lambda value: (FIT_RANK.get(roles[value], 3), value))
             for identifier in ranked:
                 if identifier in selected or identifier in excluded:
@@ -480,7 +480,6 @@ def match_report(
                         identifier, row, items.get(identifier) or {}, roles[identifier]
                     )
                 )
-                claimed.add(identifier)
             # Assessments the evidence rule dropped are still the Worker's reading of
             # the material, so list them instead of only counting them in the detail.
             # The Worker's overall ``conflict`` fit means evidence against the interface,
@@ -488,7 +487,7 @@ def match_report(
             # a human has to decide, including ones already in the selection.
             for assessment in match.get("assessments") or []:
                 identifier = assessment["candidateRef"]["interfaceId"]
-                if identifier in roles or identifier in excluded or identifier in claimed:
+                if identifier in roles or identifier in excluded:
                     continue
                 if assessment.get("fit") not in {"semantic", "possible"}:
                     continue
