@@ -60,7 +60,13 @@ type Props = {
   items: InterfaceConfigItem[]
   canAdd: boolean
   busy: boolean
-  onLocateInterface: (interfaceId: string, scenarioId?: string, actionId?: string, target?: 'action' | 'interface') => void
+  onLocateInterface: (
+    interfaceId: string,
+    scenarioId?: string,
+    actionId?: string,
+    target?: 'action' | 'interface',
+    coverageInterfaceIds?: string[],
+  ) => void
   onAddInterface: (action: MatchReportAction, candidate: MatchReportCandidate) => void
 }
 
@@ -190,7 +196,13 @@ function CoveredRow({ action, byId, onLocate }: {
     </div>
     <Button size="small" type="link" className="px-0"
       aria-label={`定位${actionLabel(action)}`}
-      onClick={() => onLocate(action.coverage[0].interfaceId, action.scenarioId, action.actionId, 'action')}>定位</Button>
+      onClick={() => onLocate(
+        action.coverage[0].interfaceId,
+        action.scenarioId,
+        action.actionId,
+        'action',
+        action.coverage.map(link => link.interfaceId),
+      )}>定位</Button>
   </div>
 }
 

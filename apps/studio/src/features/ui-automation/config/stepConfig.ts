@@ -88,69 +88,46 @@ const uiStepLocatorRequiredKeywords = new Set([
 const uiStepComparatorKeywords = new Set(['assert_text', 'assert_url'])
 
 type UiStepFieldMeta = {
-  locatorHint?: string
   operationLabel?: string
   operationPlaceholder?: string
-  operationHint?: string
 }
 
 const uiStepFieldMetaMap: Record<string, UiStepFieldMeta> = {
   open: {
     operationLabel: '页面 URL',
     operationPlaceholder: '例如：https://test.example.com/login 或 {{baseUrl}}/login',
-    operationHint: 'open 步骤必须填写完整 URL，也可以使用 {{baseUrl}} 变量拼出地址。',
   },
   input: {
-    locatorHint: 'input 必须定位可编辑元素，并会自动清空后再输入。',
     operationLabel: '输入值',
     operationPlaceholder: '例如：tester',
-    operationHint: 'input 使用操作值作为输入内容。',
-  },
-  clear: {
-    locatorHint: 'clear 仅适用于可填写文本的 input、textarea 或 contenteditable 元素。',
-  },
-  upload_file: {
-    locatorHint: '定位到文件输入框，例如 input[type="file"]。',
   },
   press: {
-    locatorHint: 'press 在定位到的元素上按键，必须先定位接收按键的元素。',
     operationLabel: '按键名',
     operationPlaceholder: '例如：Enter、Control+A',
-    operationHint: '填写按键或组合键，例如 Enter、Escape、Tab、Control+A。',
   },
   wait_text: {
-    locatorHint: 'wait_text 必须定位目标元素。',
     operationLabel: '等待文本',
     operationPlaceholder: '例如：登录成功',
-    operationHint: '填写需要等待出现的文本。',
   },
   assert_text: {
-    locatorHint: 'assert_text 需要定位到目标元素。',
     operationLabel: '期望文本',
     operationPlaceholder: '例如：登录成功',
-    operationHint: '操作值即断言的期望文本，并且必须选择比较器。',
   },
   assert_visible: {
-    locatorHint: 'assert_visible 需要定位到目标元素。',
     operationLabel: '超时时间(ms)',
     operationPlaceholder: '例如：3000',
-    operationHint: '填写等待元素可见的超时时间，单位为毫秒。',
   },
   assert_hidden: {
-    locatorHint: 'assert_hidden 需要定位目标元素；元素在超时内不可见或不存在即通过。',
     operationLabel: '超时时间(ms)',
     operationPlaceholder: '例如：3000',
-    operationHint: '填写等待元素不可见或消失的超时时间，单位为毫秒。',
   },
   assert_url: {
     operationLabel: '期望 URL',
     operationPlaceholder: '例如：https://test.example.com/dashboard',
-    operationHint: '操作值即期望 URL，并且必须选择比较器。',
   },
   sleep: {
     operationLabel: '等待时长(ms)',
     operationPlaceholder: '例如：1000',
-    operationHint: 'sleep 使用操作值传毫秒数。',
   },
 }
 

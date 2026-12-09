@@ -20,7 +20,6 @@ export function UiSuiteCaseWorkspace({ page }: { page: UiTestSuiteCasePageModel 
     setFlowLevel,
     setStepConfigTab,
     setSelectedStepIndex,
-    setExpandedStepIndexes,
     getCompleteCaseFormValues,
     createCaseMutation,
     editingCase,
@@ -60,7 +59,6 @@ export function UiSuiteCaseWorkspace({ page }: { page: UiTestSuiteCasePageModel 
         if (path && typeof path[1] === 'number') {
           setStepConfigTab(path.includes('saveTo') ? 'extract' : 'basic')
           setSelectedStepIndex(path[1])
-          setExpandedStepIndexes([path[1]])
         }
       }}
       onFinish={(values) => {

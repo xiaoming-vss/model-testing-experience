@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '@/services/api'
+import { canNavigateAway } from '@/shared/utils/unsavedChanges'
 import { seedOwnerProject } from '@/test/projectAccess'
 import type { Bug } from '../types'
 import { BugInlineEditor } from './BugInlineEditor'
@@ -34,11 +35,34 @@ it('页内编辑后统一保存到原 Bug，保留描述', async () => {
   await waitFor(() => expect(close).toHaveBeenCalled())
   client.clear()
 })
-it('取消退出编辑，不发送修改请求', async () => {
+it('未修改时点击取消直接退出，不弹出确认', async () => {
+  const confirm = vi.spyOn(window, 'confirm')
   const { update, close, client } = setup()
-  await userEvent.type(await screen.findByLabelText('标题'), '未保存')
+  await screen.findByLabelText('标题')
+  expect(canNavigateAway()).toBe(true)
   await userEvent.click(screen.getByRole('button', { name: '取 消' }))
+  expect(confirm).not.toHaveBeenCalled()
   expect(close).toHaveBeenCalled()
+  expect(update).not.toHaveBeenCalled()
+  client.clear()
+})
+
+it('修改后点击取消与程序化离开均触发确认，拒绝时保留草稿', async () => {
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(false).mockReturnValueOnce(true)
+  const { update, close, client } = setup()
+  const title = await screen.findByLabelText('标题')
+  await userEvent.type(title, '未保存')
+
+  await userEvent.click(screen.getByRole('button', { name: '取 消' }))
+  expect(close).not.toHaveBeenCalled()
+  expect(title).toHaveValue('原有标题未保存')
+
+  expect(canNavigateAway()).toBe(false)
+  expect(confirm).toHaveBeenCalledTimes(2)
+
+  await userEvent.click(screen.getByRole('button', { name: '取 消' }))
+  expect(confirm).toHaveBeenCalledWith('有未保存的修改，确定放弃并离开吗？')
+  expect(close).toHaveBeenCalledTimes(1)
   expect(update).not.toHaveBeenCalled()
   client.clear()
 })
@@ -52,11 +76,20 @@ it('已有附件先从表单移除，保存时才提交移除列表', async () =
   await waitFor(() => expect(update).toHaveBeenCalledWith('b', expect.objectContaining({ removedAttachmentFileIds: ['file-1'] })))
   client.clear()
 })
-it('移除已有附件后取消，不提交删除', async () => {
+
+it('移除已有附件后取消需确认，拒绝保留移除态、确认后退出且不提交删除', async () => {
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
   const { update, close, client } = setup({ ...bug, attachments: [{ fileId: 'file-1', filename: 'log.txt', size: 10 }] } as Bug)
   await userEvent.click(await screen.findByTitle('Remove file'))
+  await waitFor(() => expect(screen.queryByText('log.txt')).not.toBeInTheDocument(), { timeout: 4000 })
+
   await userEvent.click(screen.getByRole('button', { name: '取 消' }))
-  expect(close).toHaveBeenCalled()
+  expect(close).not.toHaveBeenCalled()
+  expect(screen.queryByText('log.txt')).not.toBeInTheDocument()
+
+  await userEvent.click(screen.getByRole('button', { name: '取 消' }))
+  expect(confirm).toHaveBeenCalledTimes(2)
+  expect(close).toHaveBeenCalledTimes(1)
   expect(update).not.toHaveBeenCalled()
   client.clear()
 })

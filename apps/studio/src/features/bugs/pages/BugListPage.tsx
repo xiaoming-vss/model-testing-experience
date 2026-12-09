@@ -20,7 +20,7 @@ export function BugListPage() {
   const model = useBugList()
   const { navigate, activeProjectId, activeSprintId, total, bugsQuery, bugs,
     columns, page, pageSize, setPage, setPageSize, setSort, transition, setTransition,
-    createOpen, setCreateOpen, importOpen, setImportOpen, editBug, setEditBug } = model
+    createOpen, setCreateOpen, importOpen, setImportOpen } = model
   // 服务端排序：列头排序事件换算成 sortBy/sortOrder 后随查询重新取数。
   // antd v6 的 sorter 回调只有 columnKey，没有 field。
   const handleTableChange: NonNullable<TableProps<Bug>['onChange']> = (_pagination, _filters, sorter) => {
@@ -84,13 +84,6 @@ export function BugListPage() {
         defaultSprintId={activeSprintId}
         onClose={() => setCreateOpen(false)}
         onSaved={(saved) => { setCreateOpen(false); navigate(`/bugs/${saved.bugId}`) }}
-      />
-      <BugFormModal
-        open={Boolean(editBug)}
-        bug={editBug}
-        projectId={activeProjectId}
-        onClose={() => setEditBug(null)}
-        onSaved={() => setEditBug(null)}
       />
       {activeProjectId && (
         <BugZentaoImportModal

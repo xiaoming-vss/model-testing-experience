@@ -4,8 +4,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, InputNumber, Space, Typography } from 'antd'
 import { SendOutlined, SyncOutlined } from '@ant-design/icons'
 import { bugsApi } from '../api/bugs.api'
-import type { BugAttachment, BugZentaoJob, BugZentaoPush } from '../types'
-import { useBugZentaoStatus } from '../hooks/useBugZentaoStatus'
+import type { BugAttachment, BugZentaoJob, BugZentaoPush, BugZentaoPushPayload, BugZentaoUpdatePayload } from '../types'
+import { useBugZentaoStatus, type ZentaoSubmissionConfirmation } from '../hooks/useBugZentaoStatus'
 import { isZentaoJobActive, sameBuilds, zentaoJobLabel } from '../utils/zentaoJobs'
 import { message } from '@/shared/utils/feedback'
 import { getErrorMessage } from '@/utils/format'
@@ -50,6 +50,103 @@ function usePushOptions({ bugId, projectId, open, canWrite, existing, executionI
   return { zentaoTarget, options }
 }
 
+type FrozenPushSubmission =
+  | { kind: 'fields'; bugId: string; payload: BugZentaoUpdatePayload; confirmation: ZentaoSubmissionConfirmation }
+  | { kind: 'sync'; bugId: string; payload?: Partial<BugZentaoPushPayload>; confirmation: ZentaoSubmissionConfirmation }
+  | { kind: 'noop'; snapshot: BugZentaoPush }
+
+function ZentaoFollowUpAlerts({
+  canWrite,
+  retry,
+  unverified,
+  pending,
+  disabled,
+  onRetry,
+}: {
+  canWrite: boolean
+  retry: { errorMessage: string } | null
+  unverified: { message: string } | null
+  pending: boolean
+  disabled: boolean
+  onRetry: () => void
+}) {
+  if (!canWrite) return null
+  return (
+    <>
+      {retry && (
+        <Alert
+          type="warning"
+          showIcon
+          title="附件和正文图片续同步提交失败"
+          description={retry.errorMessage}
+          action={(
+            <Button size="small" loading={pending} disabled={disabled} onClick={onRetry}>
+              重试继续同步
+            </Button>
+          )}
+        />
+      )}
+      {unverified && (
+        <Alert
+          type="warning"
+          showIcon
+          title="原字段修改任务结果待核对"
+          description={unverified.message}
+        />
+      )}
+    </>
+  )
+}
+
+function createPushSubmission(params: {
+  bugId: string
+  existing: boolean
+  fieldsChanged: boolean
+  retrySync: boolean
+  openedBuild: string[]
+  assignedTo: string
+  executionId?: number
+  storyId?: number
+  target: BugZentaoPush['target']
+  current?: { remoteBugId: number; openedBuild: string[]; assignedTo: string } | null
+  snapshot: BugZentaoPush
+  beginConfirmation: (syncAfterFields: boolean) => ZentaoSubmissionConfirmation
+}): FrozenPushSubmission {
+  if (params.existing && params.fieldsChanged && params.current) {
+    return {
+      kind: 'fields',
+      bugId: params.bugId,
+      payload: {
+        openedBuild: params.openedBuild,
+        assignedTo: params.assignedTo,
+        expectedTarget: params.target,
+        expectedRemoteBugId: params.current.remoteBugId,
+        expectedOpenedBuild: params.current.openedBuild,
+        expectedAssignedTo: params.current.assignedTo,
+      },
+      confirmation: params.beginConfirmation(params.retrySync),
+    }
+  }
+  if (!params.existing) {
+    return {
+      kind: 'sync',
+      bugId: params.bugId,
+      payload: {
+        openedBuild: params.openedBuild,
+        assignedTo: params.assignedTo,
+        executionId: params.executionId,
+        storyId: params.storyId,
+        expectedTarget: params.target,
+      },
+      confirmation: params.beginConfirmation(false),
+    }
+  }
+  if (params.retrySync) {
+    return { kind: 'sync', bugId: params.bugId, confirmation: params.beginConfirmation(false) }
+  }
+  return { kind: 'noop', snapshot: params.snapshot }
+}
+
 export function BugZentaoPushPanel({ bugId, projectId, canWrite, attachments = [] }: {
   bugId: string; projectId?: string; canWrite: boolean; attachments?: BugAttachment[]
 }) {
@@ -79,16 +176,14 @@ export function BugZentaoPushPanel({ bugId, projectId, canWrite, attachments = [
   const fieldsChanged = !!current && (assignedTo !== current.assignedTo
     || openedBuild.length !== current.openedBuild.length
     || openedBuild.some((id) => !current.openedBuild.includes(id)))
-  const fieldPayload = () => ({
-    openedBuild, assignedTo, expectedTarget: options.data!.target,
-    expectedRemoteBugId: current!.remoteBugId,
-    expectedOpenedBuild: current!.openedBuild,
-    expectedAssignedTo: current!.assignedTo,
+  const buildPushSubmission = () => createPushSubmission({
+    bugId, existing, fieldsChanged, retrySync: !!retrySync, openedBuild, assignedTo,
+    executionId, storyId, target: options.data!.target, current, snapshot: query.data!,
+    beginConfirmation: jobs.beginConfirmation,
   })
   const saved = (result: BugZentaoPush | BugZentaoJob) => {
     if ('jobId' in result) {
-      setOpen(false)
-      jobs.accepted(result, result.taskType === 'zentao_bug_fields_update' && !!retrySync)
+      if (jobs.accepted(result, result.taskType === 'zentao_bug_fields_update' && !!retrySync)) setOpen(false)
       return
     }
     client.setQueryData(queryKey, result)
@@ -99,14 +194,18 @@ export function BugZentaoPushPanel({ bugId, projectId, canWrite, attachments = [
     else message.error(result.errorMessage || labels[result.status])
   }
   const push = useMutation({
-    mutationFn: async () => {
-      if (existing && fieldsChanged) return jobs.submitFields(fieldPayload())
-      if (!existing) return jobs.submitSync({
-        openedBuild, assignedTo, executionId, storyId, expectedTarget: options.data!.target,
-      })
-      if (retrySync) return jobs.submitSync()
-      return query.data!
-    }, onSuccess: saved,
+    mutationFn: async (submission: FrozenPushSubmission) => {
+      if (submission.kind === 'fields') return jobs.submitFields(submission.payload, submission.bugId)
+      if (submission.kind === 'sync') return jobs.submitSync(submission.payload, submission.bugId)
+      return submission.snapshot
+    },
+    onSuccess: (result, submission) => {
+      if ('jobId' in result && submission.kind !== 'noop') {
+        if (jobs.accepted(result, submission.confirmation)) setOpen(false)
+        return
+      }
+      saved(result)
+    },
     onError: (error) => {
       message.error(getErrorMessage(error))
       void client.invalidateQueries({ queryKey })
@@ -125,7 +224,7 @@ export function BugZentaoPushPanel({ bugId, projectId, canWrite, attachments = [
   const attachmentIncomplete = data?.status === 'succeeded' && data.attachmentStatus && !['none', 'succeeded'].includes(data.attachmentStatus)
   const descriptionIncomplete = data?.status === 'succeeded' && data.descriptionStatus && !['none', 'succeeded'].includes(data.descriptionStatus)
   const retrySync = data?.status === 'succeeded' && (['pending', 'failed'].includes(data.attachmentStatus ?? '') || ['pending', 'failed', 'unknown'].includes(data.descriptionStatus ?? ''))
-  const busy = push.isPending || reconcile.isPending || jobBusy
+  const busy = push.isPending || reconcile.isPending || jobBusy || jobs.followUpPending
   const fieldBusy = ['preparing', 'updating'].includes(data?.fieldUpdateStatus ?? '')
   const canConfirm = canWrite && !busy && !fieldBusy && choicesValid
     && (existing ? !!current : targetSelected)
@@ -143,6 +242,8 @@ export function BugZentaoPushPanel({ bugId, projectId, canWrite, attachments = [
       {data?.reason && <Alert type="info" showIcon title={data.reason} />}
       {data?.errorMessage && <Alert type="warning" showIcon title={data.errorMessage} />}
       {data?.fieldUpdateError && <Alert type="warning" showIcon title={data.fieldUpdateError} />}
+      <ZentaoFollowUpAlerts canWrite={canWrite} retry={jobs.followUpRetry} unverified={jobs.followUpUnverified}
+        pending={jobs.followUpPending} disabled={busy || fieldBusy} onRetry={() => void jobs.retryFollowUp()} />
       {data?.attachmentStatus === 'unknown' && attachments.length > 0 && (
         <BugZentaoAttachmentRecovery bugId={bugId} attachments={attachments} busy={busy}
           canWrite={canWrite} onSaved={saved} />
@@ -186,7 +287,7 @@ export function BugZentaoPushPanel({ bugId, projectId, canWrite, attachments = [
       setExecutionId={(value) => { setExecutionId(value); setStoryId(undefined) }}
       setStoryId={setStoryId}
       setOpenedBuild={setOpenedBuild} setAssignedTo={setAssignedTo} setOpen={setOpen}
-      onConfirm={() => push.mutate()} options={options} />
+      onConfirm={() => push.mutate(buildPushSubmission())} options={options} />
     {data?.status === 'succeeded' && (
       <BugZentaoPullModal open={pullOpen} bugId={bugId} projectId={projectId}
         onClose={() => setPullOpen(false)} />

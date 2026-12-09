@@ -1,7 +1,7 @@
 import { CodeOutlined } from '@ant-design/icons'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Form, Modal, type InputRef } from 'antd'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 
 import { getRunEventFallbackInterval, getRunPollingInterval, RUN_HISTORY_POLL_INTERVAL } from '@/domain/runs/polling'
@@ -21,7 +21,7 @@ import {
   type UiTestSuiteRunSummary,
 } from '@/services/api'
 import { listTotal, type ListResponse } from '@/shared/api/request'
-import type { CaseImportMode } from '@/shared/utils/caseImport'
+import { useYamlCaseImport } from '@/shared/hooks/useYamlCaseImport'
 import {
   applyConfirmedCaseInvalidation, isCaseInvalidated,
   type CaseInvalidationFilter,
@@ -33,7 +33,7 @@ import { buildUiTestCaseUpdatePayload } from '@/utils/updatePayload'
 import type { FlowItem, UiExecutionFlowHandle } from '../components/UiExecutionFlow'
 import type { UiSuiteRunReportView } from '../config/stepConfig'
 import { formatUiScreenshotPolicy } from '../constants/defaultRunConfig'
-import { isYamlFileName, type UiTemplateFieldKey } from '../utils/detailView'
+import { type UiTemplateFieldKey } from '../utils/detailView'
 import { formatUiCaseSerial, formatUiRunRelativeTime, getUiSuiteReadiness } from '../utils/detailRunView'
 import {
   buildUiSuiteDebugRunPayload,
@@ -47,7 +47,6 @@ import {
   buildUiTestCaseFormValues,
   createDefaultUiTestCaseFormValues,
   getUiTestCaseStepCount,
-  moveExpandedStepIndex,
   serializeSteps,
   serializeUiTestCaseValues,
   sortUiTestCases,
@@ -76,8 +75,6 @@ export function useUiTestSuiteCasePage() {
   const [editingCase, setEditingCase] = useState<UiTestCase | null>(null)
   const existingDrafts = useRef(new Map<string, UiTestCaseFormValues>())
   const [caseOrderIds, setCaseOrderIds] = useState<string[]>([])
-  const [expandedStepIndexes, setExpandedStepIndexes] = useState<number[]>([])
-  const [draggingStepIndex, setDraggingStepIndex] = useState<number | null>(null)
   const [selectedRunId, setSelectedRunId] = useState('')
   const [liveUiRunId, setLiveUiRunId] = useState('')
   const debugStreamRef = useRef<{ abort: () => void } | null>(null)
@@ -90,10 +87,6 @@ export function useUiTestSuiteCasePage() {
   const [refreshingSuiteRunReport, setRefreshingSuiteRunReport] = useState(false)
   const [suiteRunReportView, setSuiteRunReportView] = useState<UiSuiteRunReportView>('items')
   const [expandedSuiteRunItemIds, setExpandedSuiteRunItemIds] = useState<string[]>([])
-  const [caseImportModalOpen, setCaseImportModalOpen] = useState(false)
-  const [caseImportMode, setCaseImportMode] = useState<CaseImportMode>('upload')
-  const [importYamlFile, setImportYamlFile] = useState<File | null>(null)
-  const [importYamlText, setImportYamlText] = useState('')
   const [templatePickerTarget, setTemplatePickerTarget] = useState<{ stepIndex: number; fieldKey: UiTemplateFieldKey } | null>(null)
   const [caseForm] = Form.useForm<UiTestCaseFormValues>()
   const caseOrderRollbackRef = useRef<string[]>([])
@@ -324,10 +317,6 @@ export function useUiTestSuiteCasePage() {
     })
   }
 
-  function toggleStepPanel(index: number) {
-    setExpandedStepIndexes((current) => (current.includes(index) ? current.filter((item) => item !== index) : [...current, index]))
-  }
-
   // 流程末尾的“+”卡片把步骤追加到当前用例，右侧步骤配置负责填写内容。
   function addStep() {
     const steps = ((caseForm.getFieldValue('steps') as UiTestStepFormValue[] | undefined) ?? []).filter(Boolean)
@@ -335,9 +324,7 @@ export function useUiTestSuiteCasePage() {
     caseForm.setFieldsValue({ steps: nextSteps })
     caseForm.setFields([{ name: 'steps', touched: true }])
     setCaseDirty(true)
-    const nextIndex = nextSteps.length - 1
-    setSelectedStepIndex(nextIndex)
-    setExpandedStepIndexes([nextIndex])
+    setSelectedStepIndex(nextSteps.length - 1)
     if (isCreatingCase) {
       setDraftCaseValues((current) => (current ? { ...current, steps: nextSteps } : current))
     }
@@ -346,28 +333,7 @@ export function useUiTestSuiteCasePage() {
   function removeStep(remove: (index: number | number[]) => void, index: number) {
     remove(index)
     setCaseDirty(true)
-    const nextIndex = Math.max(0, Math.min(index, watchedSteps.length - 2))
-    setSelectedStepIndex(nextIndex)
-    setExpandedStepIndexes([nextIndex])
-  }
-
-  function moveStep(move: (from: number, to: number) => void, fromIndex: number, toIndex: number) {
-    move(fromIndex, toIndex)
-    setCaseDirty(true)
-    setExpandedStepIndexes((current) => current.map((item) => moveExpandedStepIndex(item, fromIndex, toIndex)))
-  }
-
-  function handleStepDragStart(event: DragEvent<HTMLDivElement>, index: number) {
-    setDraggingStepIndex(index)
-    event.dataTransfer.effectAllowed = 'move'
-    event.dataTransfer.setData('text/plain', String(index))
-  }
-
-  function handleStepDrop(move: (from: number, to: number) => void, targetIndex: number) {
-    if (draggingStepIndex === null || draggingStepIndex === targetIndex) return
-
-    moveStep(move, draggingStepIndex, targetIndex)
-    setDraggingStepIndex(null)
+    setSelectedStepIndex(Math.max(0, Math.min(index, watchedSteps.length - 2)))
   }
 
   function getTemplateRefKey(stepIndex: number, fieldKey: UiTemplateFieldKey) {
@@ -670,19 +636,17 @@ export function useUiTestSuiteCasePage() {
     },
   })
 
-  const importUiCasesMutation = useMutation({
-    mutationFn: ({ file, filename }: { file: Blob; filename: string }) => api.importUiTestCases(suiteId, file, filename),
-    onSuccess: (result) => {
+  const {
+    submitCaseImport: handleImportUiCases,
+    ...caseImport
+  } = useYamlCaseImport({
+    targetId: suiteId,
+    generatedFileName: `ui-suite-${suiteId || 'cases'}.yaml`,
+    onUpload: ({ targetId, file, filename }) => api.importUiTestCases(targetId, file, filename),
+    onSuccess: (result, { targetId }) => {
       const importedCaseCount = result.importedCaseCount ?? 0
       message.success(`导入成功：${importedCaseCount} 条用例，${result.importedStepCount ?? 0} 个步骤`)
-      setCaseImportModalOpen(false)
-      setCaseImportMode('upload')
-      setImportYamlFile(null)
-      setImportYamlText('')
-      queryClient.invalidateQueries({ queryKey: ['uiTestCases', suiteId] })
-    },
-    onError: (error) => {
-      message.error(getErrorMessage(error))
+      queryClient.invalidateQueries({ queryKey: ['uiTestCases', targetId] })
     },
   })
 
@@ -777,8 +741,6 @@ export function useUiTestSuiteCasePage() {
     setDraftCaseValues(null)
     setEditingCase(null)
     setCaseDirty(false)
-    setExpandedStepIndexes([])
-    setDraggingStepIndex(null)
     setSelectedRunId('')
     setSuiteRunHistoryOpen(false)
     setSuiteRunReportOpen(false)
@@ -788,10 +750,6 @@ export function useUiTestSuiteCasePage() {
     setRefreshingSuiteRunReport(false)
     setSuiteRunReportView('items')
     setExpandedSuiteRunItemIds([])
-    setCaseImportModalOpen(false)
-    setCaseImportMode('upload')
-    setImportYamlFile(null)
-    setImportYamlText('')
     setTemplatePickerTarget(null)
     caseForm.setFieldsValue(createDefaultUiTestCaseFormValues())
   }, [caseForm, suiteId])
@@ -807,8 +765,6 @@ export function useUiTestSuiteCasePage() {
 
   useEffect(() => {
     setSelectedStepIndex(0)
-    setExpandedStepIndexes([0])
-    setDraggingStepIndex(null)
     setSelectedRunId('')
   }, [selectedCaseId])
 
@@ -904,7 +860,6 @@ export function useUiTestSuiteCasePage() {
     setDraftCaseValues(nextDraft)
     setSelectedCaseId(DRAFT_CASE_ID)
     setSelectedStepIndex(0)
-    setExpandedStepIndexes([])
   }
 
   function handleRunError(error: Error) {
@@ -1013,7 +968,6 @@ export function useUiTestSuiteCasePage() {
     setTemplatePickerTarget(null)
     if (caseId !== selectedCaseId) {
       setSelectedStepIndex(0)
-      setExpandedStepIndexes([])
     }
     setSelectedCaseId(caseId)
   }
@@ -1035,51 +989,6 @@ export function useUiTestSuiteCasePage() {
   async function handleRefreshUiRunDetail() {
     if (!selectedRunId) return
     await uiTestCaseRunQuery.refetch()
-  }
-
-  function openCaseImportModal() {
-    setCaseImportModalOpen(true)
-  }
-
-  function closeCaseImportModal() {
-    if (importUiCasesMutation.isPending) return
-    setCaseImportModalOpen(false)
-    setCaseImportMode('upload')
-    setImportYamlFile(null)
-    setImportYamlText('')
-  }
-
-  function handleImportUiCases() {
-    if (!suiteId) return
-
-    if (caseImportMode === 'upload') {
-      if (!importYamlFile) {
-        message.warning('请上传 YAML 文件')
-        return
-      }
-      if (!isYamlFileName(importYamlFile.name)) {
-        message.warning('仅支持 .yaml 或 .yml 文件')
-        return
-      }
-
-      importUiCasesMutation.mutate({
-        file: importYamlFile,
-        filename: importYamlFile.name,
-      })
-      return
-    }
-
-    const yamlContent = importYamlText.trim()
-    if (!yamlContent) {
-      message.warning('请输入 YAML 内容')
-      return
-    }
-
-    const generatedFileName = `ui-suite-${suiteId || 'cases'}.yaml`
-    importUiCasesMutation.mutate({
-      file: new File([yamlContent], generatedFileName, { type: 'application/x-yaml' }),
-      filename: generatedFileName,
-    })
   }
 
   const showEditorForm = isCreatingCase || (Boolean(activeCaseId) && Boolean(editingCase) && normalizeUiTestCaseId(editingCase!) === activeCaseId)
@@ -1138,7 +1047,6 @@ export function useUiTestSuiteCasePage() {
     if (isCreatingCase) setDraftCaseValues((current) => current ? { ...current, steps: nextSteps } : current)
     const nextSelectedIndex = order.indexOf(String(selectedStepIndex))
     setSelectedStepIndex(Math.max(0, nextSelectedIndex))
-    setExpandedStepIndexes([Math.max(0, nextSelectedIndex)])
   }
   const batchInvalidateCasesMutation = useMutation({
     mutationFn: ({ caseIds, invalidated }: { caseIds: string[]; invalidated: boolean }) =>
@@ -1192,10 +1100,6 @@ export function useUiTestSuiteCasePage() {
     setEditingCase,
     caseOrderIds,
     setCaseOrderIds,
-    expandedStepIndexes,
-    setExpandedStepIndexes,
-    draggingStepIndex,
-    setDraggingStepIndex,
     selectedRunId,
     setSelectedRunId,
     liveUiRunId,
@@ -1217,14 +1121,7 @@ export function useUiTestSuiteCasePage() {
     setSuiteRunReportView,
     expandedSuiteRunItemIds,
     setExpandedSuiteRunItemIds,
-    caseImportModalOpen,
-    setCaseImportModalOpen,
-    caseImportMode,
-    setCaseImportMode,
-    importYamlFile,
-    setImportYamlFile,
-    importYamlText,
-    setImportYamlText,
+    ...caseImport,
     templatePickerTarget,
     setTemplatePickerTarget,
     caseForm,
@@ -1277,12 +1174,8 @@ export function useUiTestSuiteCasePage() {
     watchedSteps,
     watchedEnabled,
     getCompleteCaseFormValues,
-    toggleStepPanel,
     addStep,
     removeStep,
-    moveStep,
-    handleStepDragStart,
-    handleStepDrop,
     getTemplateRefKey,
     bindTemplateInputRef,
     templatePickerStep,
@@ -1297,7 +1190,6 @@ export function useUiTestSuiteCasePage() {
     runSuiteMutation,
     saveMissingVariablesMutation,
     reorderCasesMutation,
-    importUiCasesMutation,
     draftCase,
     orderedCases,
     visibleCases,
@@ -1334,8 +1226,6 @@ export function useUiTestSuiteCasePage() {
     handleSelectCase,
     confirmDeleteCase,
     handleRefreshUiRunDetail,
-    openCaseImportModal,
-    closeCaseImportModal,
     handleImportUiCases,
     showEditorForm,
     caseDetailLoading,

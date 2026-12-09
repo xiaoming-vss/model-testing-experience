@@ -3,8 +3,6 @@ import type { DecisionTone } from '../../utils/historicalCaseVerificationView'
 import { IMPACT, TONE_COLOR, TONE_PILL } from '../HistoricalRelationView/historicalRelationClasses'
 import { CATEGORY_PILL } from '../TestScopeAnalysisView/testScopeClasses'
 
-/** 判定标签沿用历史需求关联的语义色；「不受影响」没有语义色，只保留中性底。 */
-export const DECISION_PILL: Record<DecisionTone, string> = { ...TONE_PILL, plain: '' }
 export const DOT: Record<DecisionTone, string> = { ...TONE_COLOR, plain: 'bg-app-surface-text-muted' }
 export const PILL_INFO = cx(CATEGORY_PILL, TONE_PILL.info)
 

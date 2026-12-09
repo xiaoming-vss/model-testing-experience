@@ -24,7 +24,11 @@ export function InterfaceDetailTopbar({ page }: { page: InterfaceDetailPageModel
     repositories,
     selectedRepository,
     interfaceInActiveProject,
-    saveMutation,
+    isSaving,
+    isDeleting,
+    isTargetBusy,
+    saveLocked,
+    submitSave,
     setImportOpen,
     confirmDelete,
   } = page
@@ -117,7 +121,8 @@ export function InterfaceDetailTopbar({ page }: { page: InterfaceDetailPageModel
             danger
             aria-label="删除接口"
             icon={<DeleteOutlined />}
-            disabled={draft.interfaceId !== interfaceId}
+            loading={isDeleting}
+            disabled={draft.interfaceId !== interfaceId || isTargetBusy}
             onClick={confirmDelete}
           >
             <span className={MOBILE_ACTION_LABEL}>删除</span>
@@ -129,9 +134,9 @@ export function InterfaceDetailTopbar({ page }: { page: InterfaceDetailPageModel
             aria-label={isCreate ? '创建接口' : '保存接口'}
             className="if-save-button"
             icon={<SaveOutlined />}
-            loading={saveMutation.isPending}
-            disabled={saveDisabled}
-            onClick={() => saveMutation.mutate()}
+            loading={isSaving}
+            disabled={saveDisabled || saveLocked}
+            onClick={submitSave}
           >
             <span className={MOBILE_ACTION_LABEL}>
               {isCreate ? '创建接口' : dirty ? '保存更改' : '保存'}

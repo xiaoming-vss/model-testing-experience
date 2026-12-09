@@ -23,10 +23,11 @@ function InterfaceEditorHeader({ page }: { page: InterfaceDetailPageModel }) {
     draft,
     isCreate,
     canWrite,
+    editLocked,
     dirty,
     repositories,
     selectedRepository,
-    saveMutation,
+    isSaving,
     patch,
     changeRepository,
   } = page
@@ -34,7 +35,7 @@ function InterfaceEditorHeader({ page }: { page: InterfaceDetailPageModel }) {
 
   const repositoryName =
     draft.softwareRepositoryName || selectedRepository?.name || ''
-  const stateLabel = saveMutation.isPending
+  const stateLabel = isSaving
     ? '保存中…'
     : isCreate
       ? dirty
@@ -43,7 +44,7 @@ function InterfaceEditorHeader({ page }: { page: InterfaceDetailPageModel }) {
       : dirty
         ? '有未保存的修改'
         : '已保存'
-  const stateDot = saveMutation.isPending
+  const stateDot = isSaving
     ? 'bg-[var(--srf-accent)]'
     : isCreate && !dirty
       ? 'bg-[var(--srf-text-muted)]'
@@ -63,7 +64,7 @@ function InterfaceEditorHeader({ page }: { page: InterfaceDetailPageModel }) {
               className={titleStyles.titleInput}
               value={draft.name}
               maxLength={120}
-              disabled={!canWrite}
+              disabled={editLocked}
               placeholder={isCreate ? '输入接口名称' : '接口名称'}
               aria-label="接口名称"
               onChange={event => patch({ name: event.target.value })}
@@ -90,7 +91,7 @@ function InterfaceEditorHeader({ page }: { page: InterfaceDetailPageModel }) {
               aria-label="所属软件仓库"
               value={draft.softwareRepositoryId || undefined}
               placeholder="选择软件仓库"
-              disabled={!canWrite}
+              disabled={editLocked}
               options={repositories.map(repository => ({
                 label: repository.name,
                 value: repository.softwareRepositoryId,
@@ -114,7 +115,7 @@ function InterfaceEditorHeader({ page }: { page: InterfaceDetailPageModel }) {
 function InterfaceRequestBar({ page }: { page: InterfaceDetailPageModel }) {
   const {
     draft,
-    canWrite,
+    editLocked,
     selectedRepository,
     patch,
     changePath,
@@ -140,7 +141,7 @@ function InterfaceRequestBar({ page }: { page: InterfaceDetailPageModel }) {
         className={`if-method-select if-method-${methodKey} w-[104px] flex-none max-[760.01px]:w-[96px]`}
         aria-label="请求方法"
         value={draft.method}
-        disabled={!canWrite}
+        disabled={editLocked}
         options={INTERFACE_METHODS.map(method => ({ label: method, value: method }))}
         onChange={method => patch({ method })}
       />
@@ -151,7 +152,7 @@ function InterfaceRequestBar({ page }: { page: InterfaceDetailPageModel }) {
         <Input
           className="if-path-input"
           value={draft.path}
-          disabled={!canWrite}
+          disabled={editLocked}
           placeholder="/orders/{orderId}"
           aria-label="接口路径"
           onChange={event => changePath(event.target.value)}
@@ -199,7 +200,7 @@ function InterfaceEditorTabs({ page }: { page: InterfaceDetailPageModel }) {
 function InterfaceEditorPanels({ page }: { page: InterfaceDetailPageModel }) {
   const {
     draft,
-    canWrite,
+    editLocked,
     activeTab,
     jsonTexts,
     setJsonTexts,
@@ -224,7 +225,7 @@ function InterfaceEditorPanels({ page }: { page: InterfaceDetailPageModel }) {
             hint="路径占位符自动同步；Path 参数始终必填。"
             location="path"
             rows={draft.pathParams}
-            readOnly={!canWrite}
+            readOnly={editLocked}
             onChange={rows => patch({ pathParams: rows })}
           />
           <InterfaceParamsPanel
@@ -232,7 +233,7 @@ function InterfaceEditorPanels({ page }: { page: InterfaceDetailPageModel }) {
             hint="查询参数会保存在接口定义中，后续可用于生成用例。"
             location="query"
             rows={draft.queryParams}
-            readOnly={!canWrite}
+            readOnly={editLocked}
             onChange={rows => patch({ queryParams: rows })}
           />
         </div>
@@ -242,7 +243,7 @@ function InterfaceEditorPanels({ page }: { page: InterfaceDetailPageModel }) {
         <div className="if-tab-section">
           <InterfaceHeadersPanel
             rows={draft.headers}
-            readOnly={!canWrite}
+            readOnly={editLocked}
             onChange={rows => patch({ headers: rows })}
           />
         </div>
@@ -251,7 +252,7 @@ function InterfaceEditorPanels({ page }: { page: InterfaceDetailPageModel }) {
       {activeTab === 'body' ? (
         <InterfaceBodyPanel
           draft={draft}
-          readOnly={!canWrite}
+          readOnly={editLocked}
           schemaText={jsonTexts.bodySchema}
           exampleText={jsonTexts.bodyExample}
           onSchemaText={value => setJsonTexts(previous => ({ ...previous, bodySchema: value }))}
@@ -263,7 +264,7 @@ function InterfaceEditorPanels({ page }: { page: InterfaceDetailPageModel }) {
       {activeTab === 'response' ? (
         <InterfaceResponsePanel
           draft={draft}
-          readOnly={!canWrite}
+          readOnly={editLocked}
           schemaText={jsonTexts.responseSchema}
           exampleText={jsonTexts.responseExample}
           onSchemaText={value => setJsonTexts(previous => ({ ...previous, responseSchema: value }))}
@@ -275,7 +276,7 @@ function InterfaceEditorPanels({ page }: { page: InterfaceDetailPageModel }) {
       {activeTab === 'settings' ? (
         <InterfaceSettingsPanel
           draft={draft}
-          readOnly={!canWrite}
+          readOnly={editLocked}
           tagsText={tagsText}
           onTagsText={setTagsText}
           requirementOptions={allRequirements}

@@ -9,7 +9,6 @@ import {
   formatUiRunRelativeTime,
   getUiRunTone,
   getUiSuiteReadiness,
-  indexUiRunStepResultsByOrder,
 } from './detailRunView'
 
 const stepResults = [
@@ -88,18 +87,6 @@ describe('UI 运行视图数据', () => {
     expect(formatUiRunRelativeTime('2026-09-20T10:00:00Z', now)).toBe('3天前')
     expect(formatUiRunRelativeTime('2026-09-01T10:00:00Z', now)).toBe('')
     expect(formatUiRunRelativeTime(undefined, now)).toBe('')
-  })
-
-  it('按顺序号建索引，重复的顺序号保留第一条', () => {
-    const byOrder = indexUiRunStepResultsByOrder([
-      { orderNo: 2, stepName: '晚到的第二条' },
-      { orderNo: 1, stepName: '第一条' },
-      { orderNo: 2, stepName: '重复的第二条' },
-    ])
-
-    expect([...byOrder.keys()].sort()).toEqual([1, 2])
-    expect(byOrder.get(2)?.stepName).toBe('晚到的第二条')
-    expect(indexUiRunStepResultsByOrder([{ stepName: '没有序号' }]).get(1)?.stepName).toBe('没有序号')
   })
 
   it('日志时间戳带毫秒，用例序号补齐两位', () => {

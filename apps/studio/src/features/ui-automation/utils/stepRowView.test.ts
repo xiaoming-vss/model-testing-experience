@@ -2,55 +2,59 @@ import { describe, expect, it } from 'vitest'
 
 import { buildUiStepRowView } from './stepRowView'
 
-/*
- * 步骤行的展示推导：字段显隐、字段标题与折叠摘要。规则来自既有编辑器的行为，
- * 这里把几条容易改坏的分支钉住。
- */
+describe('步骤详情表单展示推导', () => {
+  it('没有关键字时默认隐藏条件字段并回退到通用操作值文案', () => {
+    const row = buildUiStepRowView({ enabled: true })
 
-describe('步骤行展示推导', () => {
-  it('没有关键字时摘要写未设置关键字，并保留启用状态', () => {
-    expect(buildUiStepRowView({ enabled: true }).summary).toBe('未设置关键字 · 无需定位 · 已启用')
-    expect(buildUiStepRowView({ enabled: false }).summary).toBe('未设置关键字 · 无需定位 · 已禁用')
+    expect(row).toEqual({
+      requiresLocator: false,
+      usesComparator: false,
+      showLocatorFields: false,
+      showOperationField: false,
+      showLocatorTypeField: false,
+      operationFieldLabel: '操作值',
+      operationFieldPlaceholder: '例如：tester',
+    })
   })
 
-  it('open 这类不需要定位器的关键字，摘要里写无需定位', () => {
+  it('open 这类不需要定位器的关键字只展示操作值与页面 URL 标签', () => {
     const row = buildUiStepRowView({ keyword: 'open', operationValue: 'http://localhost:5173/login', enabled: true })
 
     expect(row.requiresLocator).toBe(false)
     expect(row.showLocatorFields).toBe(false)
+    expect(row.showLocatorTypeField).toBe(false)
     expect(row.showOperationField).toBe(true)
     expect(row.operationFieldLabel).toBe('操作值（页面 URL）')
-    expect(row.locatorValueFieldClass).toBe('ui-test-case-step-field-wide')
-    expect(row.summary).toBe('open · 无需定位 · 已启用')
+    expect(row.operationFieldPlaceholder).toContain('https://')
   })
 
-  it('必须定位的关键字缺定位时给出待设定位，而不是空摘要', () => {
+  it('必须定位的关键字展示定位方式与定位值，且不额外展示操作值', () => {
     const row = buildUiStepRowView({ keyword: 'click', enabled: true })
 
     expect(row.requiresLocator).toBe(true)
+    expect(row.showLocatorFields).toBe(true)
     expect(row.showLocatorTypeField).toBe(true)
-    // click 在 stepConfig 里没有专属提示，回落到通用提示
-    expect(row.locatorFieldHint).toBe('当前关键字通常需要定位器。')
-    expect(row.summary).toBe('click · 待设定位 · 已启用')
+    expect(row.showOperationField).toBe(false)
   })
 
-  it('关键字带比较器时摘要补上比较器，且操作值与比较器并排（各占半宽）', () => {
+  it('带比较器的断言关键字同时开启比较器与操作值展示', () => {
     const row = buildUiStepRowView({ keyword: 'assert_url', comparator: 'contains', operationValue: '/dashboard', enabled: true })
 
     expect(row.usesComparator).toBe(true)
-    expect(row.summary).toBe('assert_url · 无需定位 · contains · 已启用')
-    expect(row.operationValueFieldClass).toBe('ui-test-case-step-field-half')
+    expect(row.showOperationField).toBe(true)
+    expect(row.operationFieldLabel).toBe('操作值（期望 URL）')
   })
 
-  it('按需填过的定位值会把定位字段重新露出来，但摘要只读定位方式', () => {
-    const row = buildUiStepRowView({ keyword: 'open', locatorValue: '#app', enabled: true })
+  it('已填的定位值或操作值会让对应字段继续可见', () => {
+    const withLocatorValue = buildUiStepRowView({ keyword: 'open', locatorValue: '#app', enabled: true })
+    expect(withLocatorValue.showLocatorFields).toBe(true)
+    expect(withLocatorValue.showLocatorTypeField).toBe(false)
 
-    expect(row.showLocatorFields).toBe(true)
-    expect(row.showLocatorTypeField).toBe(false)
-    // 摘要里第二段一直是定位方式（不是定位值），与重做前的折叠行一致
-    expect(row.summary).toBe('open · 无需定位 · 已启用')
+    const withLocatorType = buildUiStepRowView({ keyword: 'open', locatorType: 'css', enabled: true })
+    expect(withLocatorType.showLocatorFields).toBe(true)
+    expect(withLocatorType.showLocatorTypeField).toBe(true)
 
-    const typed = buildUiStepRowView({ keyword: 'input', locatorType: 'placeholder', enabled: true })
-    expect(typed.summary).toBe('input · placeholder · 已启用')
+    const withOperationValue = buildUiStepRowView({ keyword: 'click', operationValue: 'extra', enabled: true })
+    expect(withOperationValue.showOperationField).toBe(true)
   })
 })
