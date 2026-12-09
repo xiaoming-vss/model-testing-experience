@@ -21,11 +21,14 @@ import {
   hasPendingInterfaceWrite,
   isStaleVersion,
   mergeAppliedVersion,
+  pickNewerInterfaceSnapshot,
 } from '../utils/interfaceWriteCoordinator'
 import { useInterfaceGroupActions } from './useInterfaceGroupActions'
 import { useSoftwareRepositoryTreeView } from './useSoftwareRepositoryTreeView'
 
 export type InterfaceDetailTab = 'params' | 'headers' | 'body' | 'response' | 'settings'
+
+let nextDetailMountId = 0
 
 function createSessionState(routeKey: string, sessionId: number): InterfaceEditSession {
   return { routeKey, sessionId, editVersion: 0, dirty: false, mounted: true, appliedVersion: null }
@@ -51,9 +54,29 @@ function createInitialDraft(repositories: SoftwareRepository[], requestedReposit
   return next
 }
 
+async function fetchMonotonicInterface(
+  queryClient: ReturnType<typeof useQueryClient>,
+  queryKey: readonly ['apiInterface', string, string | undefined],
+  interfaceId: string,
+) {
+  const fetched = await interfaceLibraryApi.getApiInterface(interfaceId)
+  return pickNewerInterfaceSnapshot(fetched, queryClient.getQueryData<ApiInterface>(queryKey))
+}
+
+function applyRepositorySelection(
+  previous: ApiInterface | null,
+  repositories: SoftwareRepository[],
+  softwareRepositoryId: string,
+) {
+  if (!previous) return previous
+  const repository = repositories.find(item => item.softwareRepositoryId === softwareRepositoryId)
+  return { ...previous, softwareRepositoryId, softwareRepositoryName: repository?.name ?? '' }
+}
+
 function requestInterfaceDelete({
   queryClient,
   draft,
+  mountId,
   routeKey,
   projectId,
   sessionId,
@@ -61,12 +84,13 @@ function requestInterfaceDelete({
 }: {
   queryClient: ReturnType<typeof useQueryClient>
   draft: ApiInterface
+  mountId: number
   routeKey: string
   projectId: string
   sessionId: number
-  onDelete: (target: { routeKey: string; projectId: string; sessionId: number; interfaceId: string }) => Promise<unknown>
+  onDelete: (target: { mountId: number; routeKey: string; projectId: string; sessionId: number; interfaceId: string }) => Promise<unknown>
 }) {
-  const target = { routeKey, projectId, sessionId, interfaceId: draft.interfaceId }
+  const target = { mountId, routeKey, projectId, sessionId, interfaceId: draft.interfaceId }
   const pendingContext = { isCreate: false, ...target }
   if (hasPendingInterfaceWrite(queryClient, pendingContext)) return
   Modal.confirm({
@@ -98,6 +122,7 @@ export function useInterfaceDetailPage() {
   const [importOpen, setImportOpen] = useState(false)
   const [dirty, setDirty] = useState(false)
   const [sessionId, setSessionId] = useState(0)
+  const [mountId] = useState(() => ++nextDetailMountId)
 
   const groupActions = useInterfaceGroupActions({
     draft,
@@ -107,9 +132,10 @@ export function useInterfaceDetailPage() {
   })
   const treeView = useSoftwareRepositoryTreeView()
 
+  const detailKey = ['apiInterface', projectId, interfaceId] as const
   const interfaceQuery = useQuery({
-    queryKey: ['apiInterface', projectId, interfaceId],
-    queryFn: () => interfaceLibraryApi.getApiInterface(interfaceId!),
+    queryKey: detailKey,
+    queryFn: () => fetchMonotonicInterface(queryClient, detailKey, interfaceId!),
     enabled: Boolean(interfaceId),
   })
   // Reset all editable state when the route changes so a stale draft can never be saved to
@@ -163,13 +189,15 @@ export function useInterfaceDetailPage() {
       repository => repository.softwareRepositoryId === draft?.softwareRepositoryId,
     )
 
-  const { isSaving, isDeleting, isTargetBusy, saveMutation, submitSave, deleteMutation } = useInterfaceDetailMutations({
-    routeKey, sessionId, projectId, interfaceId, isCreate, draft, tagsText, jsonTexts,
+  const {
+    isSaving, isDeleting, isTargetBusy, isForeignWritePending, saveMutation, submitSave, deleteMutation,
+  } = useInterfaceDetailMutations({
+    mountId, routeKey, sessionId, projectId, interfaceId, isCreate, draft, tagsText, jsonTexts,
     interfaceInActiveProject, activeSessionRef, setDraft, setTagsText, setJsonTexts, setDirty, navigate,
   })
 
-  const isCreateLocked = isCreate && isSaving
-  const editLocked = !canWrite || isCreateLocked
+  const draftLocked = (isCreate && isSaving) || isForeignWritePending
+  const editLocked = !canWrite || draftLocked
 
   function markDirty() {
     activeSessionRef.current.editVersion += 1
@@ -178,13 +206,13 @@ export function useInterfaceDetailPage() {
   }
 
   function patch(patchValue: Partial<ApiInterface>) {
-    if (isCreateLocked) return
+    if (draftLocked) return
     setDraft(previous => (previous ? { ...previous, ...patchValue } : previous))
     markDirty()
   }
 
   function changePath(path: string) {
-    if (isCreateLocked || draft?.path === path) return
+    if (draftLocked || draft?.path === path) return
     setDraft(previous =>
       previous
         ? { ...previous, path, pathParams: syncPathParams(path, previous.pathParams) }
@@ -194,30 +222,19 @@ export function useInterfaceDetailPage() {
   }
 
   function changeRepository(softwareRepositoryId: string) {
-    if (isCreateLocked) return
-    const repository = repositories.find(
-      item => item.softwareRepositoryId === softwareRepositoryId,
-    )
-    setDraft(previous =>
-      previous
-        ? {
-            ...previous,
-            softwareRepositoryId,
-            softwareRepositoryName: repository?.name ?? '',
-          }
-        : previous,
-    )
+    if (draftLocked) return
+    setDraft(previous => applyRepositorySelection(previous, repositories, softwareRepositoryId))
     markDirty()
   }
 
   const updateTagsText: typeof setTagsText = value => {
-    if (isCreateLocked) return
+    if (draftLocked) return
     setTagsText(value)
     markDirty()
   }
 
   const updateJsonTexts: typeof setJsonTexts = value => {
-    if (isCreateLocked) return
+    if (draftLocked) return
     setJsonTexts(value)
     markDirty()
   }
@@ -231,6 +248,7 @@ export function useInterfaceDetailPage() {
     requestInterfaceDelete({
       queryClient,
       draft,
+      mountId,
       routeKey,
       projectId,
       sessionId: activeSessionRef.current.sessionId,

@@ -18,6 +18,7 @@ export type SaveInterfaceVariables =
   | {
       kind: 'create'
       saveId: number
+      mountId: number
       routeKey: string
       projectId: string
       sessionId: number
@@ -28,6 +29,7 @@ export type SaveInterfaceVariables =
   | {
       kind: 'update'
       saveId: number
+      mountId: number
       routeKey: string
       projectId: string
       sessionId: number
@@ -37,6 +39,7 @@ export type SaveInterfaceVariables =
     }
 
 export type DeleteInterfaceVariables = {
+  mountId: number
   routeKey: string
   projectId: string
   sessionId: number
@@ -53,6 +56,14 @@ export function isNewerOrEqualVersion(next: ApiInterface, current?: ApiInterface
   if (!current) return true
   if (typeof next.version !== 'number' || typeof current.version !== 'number') return true
   return next.version >= current.version
+}
+
+export function pickNewerInterfaceSnapshot(
+  incoming: ApiInterface,
+  current?: ApiInterface | null,
+): ApiInterface {
+  if (!current || current.interfaceId !== incoming.interfaceId) return incoming
+  return isNewerOrEqualVersion(incoming, current) ? incoming : current
 }
 
 export function isStaleVersion(version: number | undefined, appliedVersion: number | null) {
@@ -112,6 +123,7 @@ export function matchesPendingSave(
   context: {
     isCreate: boolean
     routeKey: string
+    mountId?: number
     sessionId: number
     projectId: string
     interfaceId?: string
@@ -122,6 +134,7 @@ export function matchesPendingSave(
     return (
       variables.kind === 'create' &&
       variables.routeKey === context.routeKey &&
+      (context.mountId === undefined || variables.mountId === context.mountId) &&
       variables.sessionId === context.sessionId
     )
   }
@@ -145,11 +158,37 @@ export function matchesPendingDelete(
   return variables.projectId === context.projectId && variables.interfaceId === context.interfaceId
 }
 
+/**
+ * 判断是否存在来自上一编辑会话（或另一挂载实例）的同接口在途写操作，或任意在途删除。
+ * 命中时应锁定新会话的草稿输入，等待确认快照落到缓存并回写表单后再开放编辑。
+ */
+export function matchesForeignPendingWrite(
+  kind: unknown,
+  variables: unknown,
+  context: {
+    isCreate: boolean
+    routeKey: string
+    mountId: number
+    sessionId: number
+    projectId: string
+    interfaceId?: string
+  },
+) {
+  if (context.isCreate || !context.interfaceId) return false
+  if (kind === 'delete') return matchesPendingDelete(variables, context)
+  if (kind !== 'save' || !isSaveVariables(variables) || variables.kind !== 'update') return false
+  if (variables.projectId !== context.projectId || variables.interfaceId !== context.interfaceId) {
+    return false
+  }
+  return variables.mountId !== context.mountId || variables.sessionId !== context.sessionId
+}
+
 export function hasPendingInterfaceWrite(
   queryClient: QueryClient,
   context: {
     isCreate: boolean
     routeKey: string
+    mountId?: number
     sessionId: number
     projectId: string
     interfaceId?: string

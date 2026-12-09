@@ -22,9 +22,10 @@
 
 - 初次实施验证（提交 `a820b52b`）：在独立工作区使用 Node `v22.23.1` 执行 `npm ci` 与 `VITEST_MAX_WORKERS=2 npm run verify`，退出码 0，Vitest 通过 239 个测试文件、1,428 个测试用例，0 失败。
 - 首轮 Codex 评审整改复验（提交 `b0384750`）：退出码 0，Vitest 通过 240 个测试文件、1,436 个测试用例，0 失败。
-- 第 2 轮 Codex 评审整改复验：使用 Node `v22.23.1` 执行 `VITEST_MAX_WORKERS=2 npm run verify`，退出码为 0：
-  - `type-check`、`lint`（0 错误 0 警告）、`check:size`（63 文件，收紧 `useInterfaceDetailPage.ts` 函数行数基线 190 → 181）、`check:theme`（59 CSS / 651 TS/TSX）、`check:css:all`、`check:boundaries`（3/3 节点检查通过）、`check:tailwind`、`build`（4,580 模块）、`check:bundle` 全部通过。
-  - Vitest 全部通过：**241 个测试文件、1,445 个测试用例，0 失败**（较提交 `b0384750` 新增 1 个测试文件、净增 9 个用例）。
+- 第 2 轮 Codex 评审整改复验（提交 `dd976927`）：退出码 0，Vitest 通过 241 个测试文件、1,445 个测试用例，0 失败。
+- 第 3 轮 Codex 评审整改复验：使用 Node `v22.23.1` 执行 `VITEST_MAX_WORKERS=2 npm run verify`，退出码为 0：
+  - `type-check`、`lint`（0 错误 0 警告）、`check:size`（63 文件，收紧 `useInterfaceDetailPage.ts` 函数行数基线 181 → 175）、`check:theme`（59 CSS / 651 TS/TSX）、`check:css:all`、`check:boundaries`（3/3 节点检查通过）、`check:tailwind`、`build`（4,580 模块）、`check:bundle` 全部通过。
+  - Vitest 全部通过：**241 个测试文件、1,452 个测试用例，0 失败**（较提交 `dd976927` 净增 7 个用例）。
 - 本批聚焦前端状态、表单与结构收敛，真实控制面联调与浏览器视觉验收未执行。
 
 ## 首轮独立评审整改（基于 `a820b52b`）
@@ -46,3 +47,12 @@
 | 1. P1 FE-8 同接口跨会话重叠写覆盖 | 新增 `features/interface-library/utils/interfaceWriteCoordinator.ts`，以 `QueryClient` 的 `MutationCache`（`useMutationState` + `hasPendingInterfaceWrite`）跨会话及跨卸载按 `(projectId, interfaceId)` 单飞锁定保存与删除，并在 `mutationFn` 内以 `serializeInterfaceWrite` 按 `(QueryClient, projectId:interfaceId)` 串行执行写请求；不同接口互不阻塞。`InterfaceDetailTopbar.tsx` 与 `useInterfaceDetailPage.ts` 在目标忙碌时同步禁用保存/删除并展示各自 loading。 | 新增 `interfaceWriteCoordinator.test.ts`（3 条用例，覆盖同接口尝试反序请求的严格 FIFO 串行、错误后队列恢复、不同接口并行与单调版本工具）；`InterfaceDetailPage.test.tsx` 新增 A→B→A 跨会话单飞、B 并行可写、卸载重挂、离线队列保存与删除回归。 |
 | 2. P2 FE-8 GET v4 先于旧 PATCH v3 导致编辑器与版本回滚 | 统一使用 `isNewerOrEqualVersion`、`isStaleVersion` 与 `mergeAppliedVersion`：`useInterfaceDetailMutations.ts` 在 `setQueryData` 取最新确认快照 `confirmedSnapshot`，无新本地编辑时按该快照同步编辑器并单调推进 `appliedVersion`（拒绝旧版本回退）；有新本地编辑时保留本地草稿并单调推进 `appliedVersion` 不回滚。`useInterfaceDetailPage.ts` 共用同一版本判断。 | `InterfaceDetailPage.test.tsx` 新增 2 条回归：GET v4 先于旧 PATCH v3 到达时（无本地新编辑），缓存与编辑器均保持 v4 且后续旧 GET v3 不能回滚；存在本地新编辑时保留草稿且缓存维持 v4。 |
 | 3. P2 FE-9 重进丢失重试入口与无关同步失败/取消误清 | `zentaoFollowUp.ts` 持久化 `fieldsSucceeded` 与 `errorMessage`，读取已确认 `fieldsSucceeded` 记录时标记 `started: true` 防止静默循环；`useBugZentaoStatus.ts` 改以 `isContentConfirmedSynced(data, job)` 作为自动结算条件（仅本请求幂等回执 `accepted()` 或内容确实同步完成才清理），重进页面时从持久化记录恢复带原 `requestId` 的可操作重试提示，无关 `zentao_bug_sync` 处于运行中/失败/取消时不清理原记录。 | `BugZentaoPushPanel.worker.test.tsx` 更新活动同步暂禁并在内容真正同步完成后结算的回归，新增 3 条回归覆盖无关字段任务完成后重进恢复原 `requestId` 重试入口，以及无关内容同步 `failed`/`canceled` 后保留记录并可按原 `requestId` 重试。 |
+
+## 第 3 轮独立评审整改（基于 `dd976927`）
+
+| 评审项 | 修正 | 回归覆盖 |
+| --- | --- | --- |
+| 1. P1 FE-8 等待上一会话写入的新会话改不同字段覆盖 N1→N0 | `interfaceWriteCoordinator.ts` 为写变量补充 `mountId` 并新增 `matchesForeignPendingWrite`，区分同挂载同会话继续编辑与跨会话/跨挂载等待中的同接口写操作；`useInterfaceDetailPage.ts` 与 `useInterfaceDetailMutations.ts` 在 `isForeignWritePending` 期间通过 `editLocked` / `draftLocked` 锁定新会话全部草稿输入，待上一会话确认快照落库并回写表单后再解锁编辑；原会话继续输入与其他接口均不受阻塞。 | `interfaceWriteCoordinator.test.ts` 新增跨会话/跨挂载判定单测；`InterfaceDetailPage.test.tsx` 新增不同字段（N0→N1 后切走/重进/卸载重挂再改路径）回归，验证锁定至 N1 落库后保存路径保留 N1 且接口 B 保持独立可写。 |
+| 2. P2 FE-8 旧 GET v3 写回共享缓存影响重开与离线返回 | `interfaceWriteCoordinator.ts` 抽取 `pickNewerInterfaceSnapshot`，同时用于 `useInterfaceDetailMutations.ts` 的 `setQueryData` 与 `useInterfaceDetailPage.ts` 的 `fetchMonotonicInterface`（`useQuery` `queryFn` 提交缓存前与当前缓存择新），阻断旧 GET v3 覆盖共享缓存中的 v4。 | `InterfaceDetailPage.test.tsx` 在 GET v4 先于旧 PATCH v3 回归中补齐后续旧 GET v3 的共享缓存断言，以及离线离开并重开详情后仍展示 v4 的回归断言。 |
+| 3. P2 FE-9 旧 F1 续同步迟到成功/失败覆盖新 F2 与旧缓存 | `zentaoFollowUp.ts` 新增 `isFollowUpSuperseded`、`updateFollowUpIfOwned`、`clearFollowUpIfOwned`，按 `(actor, bugId, requestId)` 校验持久化归属；`useBugZentaoStatus.ts` 用 `instanceRef`（`bugId`/`mounted`/`epoch`）与 `canApplyFollowUpOutcome` 严格守卫，卸载旧实例或已被新 `requestId` 取代时绝不删改新确认、不写缓存也不触发 UI/提示。 | `BugZentaoPushPanel.worker.test.tsx` 新增 2 条回归（迟到成功 / 迟到失败），验证卸载旧实例的 F1 迟到后新 F2 的 `sessionStorage`、查询缓存与 UI 均完好无损；同步跑通 `BugZentaoPushPanel.test.tsx`（19/19）。 |
+| 4. P2 FE-9 离开时 F1 仍排队、重进遇无关任务误清确认 | `useBugZentaoStatus.ts` 的 `classifyFollowUpState` 在未观察到 `F1` 终态且当前 `activeJob`/`latestJob` 为无关任务时返回 `restore-unverified`，不再误清原 `requestId`、不盲目自动续同步，也不篡改 `fieldsSucceeded`；保留原 `requestId` 并提供待核对的显式重试入口（无关任务活动期间暂禁），仅在内容已确认同步或明确观察到原 `F1` 失败时清理，或观察到原 `F1` 成功时解锁自动续同步。 | `BugZentaoPushPanel.worker.test.tsx` 新增 3 条回归覆盖离开时 F1 仍排队、重进分别遭遇无关字段任务完成、无关内容同步失败及无关内容同步运行后取消，均保留原 `requestId`、不自动提交且支持原 `requestId` 显式重试结算。 |

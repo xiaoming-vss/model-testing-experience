@@ -950,14 +950,23 @@ describe('InterfaceDetailPage', () => {
     expect(screen.getByLabelText('接口名称')).toHaveValue('查询订单-远端v4')
     expect(screen.getByRole('status')).toHaveTextContent('已保存')
 
-    // Even a subsequent stale GET v3 cannot roll back the applied v4 snapshot.
+    // Even a subsequent stale GET v3 cannot roll back the shared cache or the applied v4 snapshot.
     const callsBeforeStaleRefresh = vi.mocked(interfaceLibraryApi.getApiInterface).mock.calls.length
     vi.mocked(interfaceLibraryApi.getApiInterface).mockResolvedValueOnce(staleV3)
     await user.click(screen.getByRole('button', { name: '刷新接口' }))
     await waitFor(() =>
       expect(interfaceLibraryApi.getApiInterface).toHaveBeenCalledTimes(callsBeforeStaleRefresh + 1),
     )
+    expect(client.getQueryData<ApiInterface>(['apiInterface', 'project-1', 'api-1'])).toEqual(newerV4)
     expect(screen.getByLabelText('接口名称')).toHaveValue('查询订单-远端v4')
+
+    // Reopening offline reads the preserved v4 from the shared cache instead of stale v3.
+    act(() => onlineManager.setOnline(false))
+    await user.click(screen.getByRole('button', { name: '离开接口详情' }))
+    expect(await screen.findByText('其他页面占位')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '回到接口A' }))
+    await waitFor(() => expect(screen.getByLabelText('接口名称')).toHaveValue('查询订单-远端v4'))
+    expect(client.getQueryData<ApiInterface>(['apiInterface', 'project-1', 'api-1'])).toEqual(newerV4)
   })
 
   it('preserves newer local edits without rolling back appliedVersion when GET v4 precedes old PATCH v3', async () => {
@@ -989,5 +998,98 @@ describe('InterfaceDetailPage', () => {
     expect(client.getQueryData<ApiInterface>(['apiInterface', 'project-1', 'api-1'])).toEqual(newerV4)
     expect(screen.getByLabelText('接口名称')).toHaveValue('查询订单-旧v3-本地新草稿')
     expect(screen.getByRole('status')).toHaveTextContent('有未保存的修改')
+  })
+
+  it('locks draft inputs in a reopened or remounted session until a prior session save lands so different-field edits do not revert N1 to N0', async () => {
+    const user = userEvent.setup()
+    const secondInterface: ApiInterface = {
+      ...apiInterface,
+      interfaceId: 'api-2',
+      name: '更新订单',
+      method: 'PUT',
+      path: '/orders/{orderId}/update',
+      tags: ['订单'],
+    }
+    const savedNameN1: ApiInterface = {
+      ...apiInterface,
+      name: '查询订单-N1',
+      version: 3,
+      updatedAt: '2026-11-12T10:05:00',
+    }
+    const savedPathV4: ApiInterface = {
+      ...savedNameN1,
+      path: '/v2/orders/{orderId}',
+      version: 4,
+      updatedAt: '2026-11-12T10:10:00',
+    }
+    const treeItems = [apiInterface as ApiInterfaceListItem, secondInterface as ApiInterfaceListItem]
+    vi.mocked(interfaceLibraryApi.getSoftwareRepositoryApiInterfaces).mockResolvedValue(
+      Object.assign([...treeItems], { items: treeItems, total: treeItems.length }),
+    )
+    let serverA = apiInterface
+    vi.mocked(interfaceLibraryApi.getApiInterface).mockImplementation(async id =>
+      id === 'api-2' ? secondInterface : serverA,
+    )
+    let resolveSaveN1!: (value: ApiInterface) => void
+    vi.mocked(interfaceLibraryApi.updateApiInterface).mockImplementation((id, payload) => {
+      if (id === 'api-2') return Promise.resolve({ ...secondInterface, name: payload.name ?? secondInterface.name, version: 3 })
+      if (payload.name === '查询订单-N1' && payload.path === '/orders/{orderId}') {
+        return new Promise<ApiInterface>(resolve => { resolveSaveN1 = resolve })
+      }
+      return Promise.resolve({ ...savedPathV4, name: payload.name ?? savedPathV4.name, path: payload.path ?? savedPathV4.path })
+    })
+
+    const { client } = renderPage('/asset-library/interfaces/api-1')
+    client.setQueryData(['apiInterface', 'project-1', 'api-2'], secondInterface)
+    const nameInput = await screen.findByLabelText('接口名称')
+    await expandGroup(user, '订单')
+
+    // Session 1 edits name from N0 -> N1 and submits save.
+    await user.clear(nameInput)
+    await user.type(nameInput, '查询订单-N1')
+    await user.click(screen.getByRole('button', { name: '保存接口' }))
+    await waitFor(() => expect(resolveSaveN1).toBeTypeOf('function'))
+
+    // Switch to B: B inputs remain fully editable while A's save is in flight.
+    await user.click(screen.getByRole('button', { name: /PUT.*更新订单/ }))
+    const bName = await screen.findByLabelText('接口名称')
+    await waitFor(() => expect(bName).toHaveValue('更新订单'))
+    expect(bName).toBeEnabled()
+    expect(screen.getByLabelText('接口路径')).toBeEnabled()
+
+    // Switch back to A (new session while session 1's save is still pending): A's inputs are locked.
+    await user.click(screen.getByRole('button', { name: /GET.*查询订单/ }))
+    await waitFor(() => expect(screen.getByLabelText('接口名称')).toHaveValue('查询订单'))
+    expect(screen.getByLabelText('接口名称')).toBeDisabled()
+    expect(screen.getByLabelText('接口路径')).toBeDisabled()
+
+    // Unmount and remount A while session 1's save is still pending: inputs remain locked.
+    await user.click(screen.getByRole('button', { name: '离开接口详情' }))
+    expect(await screen.findByText('其他页面占位')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '回到接口A' }))
+    await waitFor(() => expect(screen.getByLabelText('接口名称')).toHaveValue('查询订单'))
+    expect(screen.getByLabelText('接口名称')).toBeDisabled()
+    expect(screen.getByLabelText('接口路径')).toBeDisabled()
+
+    // Resolve session 1's save with N1: confirmed N1 lands in the editor and unlocks inputs.
+    serverA = savedNameN1
+    resolveSaveN1(savedNameN1)
+    await waitFor(() => expect(screen.getByLabelText('接口名称')).toHaveValue('查询订单-N1'))
+    await waitFor(() => expect(screen.getByLabelText('接口路径')).toBeEnabled())
+
+    // New session edits ONLY the path and saves: full PATCH preserves N1 instead of reverting to N0.
+    const pathInput = screen.getByLabelText('接口路径')
+    await user.clear(pathInput)
+    await user.type(pathInput, '/v2/orders/{{orderId}')
+    await user.click(screen.getByRole('button', { name: '保存接口' }))
+    await waitFor(() =>
+      expect(interfaceLibraryApi.updateApiInterface).toHaveBeenLastCalledWith(
+        'api-1',
+        expect.objectContaining({
+          name: '查询订单-N1',
+          path: '/v2/orders/{orderId}',
+        }),
+      ),
+    )
   })
 })

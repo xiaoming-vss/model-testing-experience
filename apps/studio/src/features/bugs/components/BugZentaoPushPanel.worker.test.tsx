@@ -6,7 +6,8 @@ import { message } from '@/shared/utils/feedback'
 import * as auth from '@/features/auth/api/auth.api'
 import { api } from '@/services/api'
 import { zentaoMcpApi } from '@/features/base-services/api/zentaoMcp.api'
-import { saveFollowUp } from '../utils/zentaoFollowUp'
+import { deferred } from '@/test/deferred'
+import { readFollowUp, saveFollowUp } from '../utils/zentaoFollowUp'
 import { bugsApi } from '../api/bugs.api'
 import type { BugZentaoJob, BugZentaoPush } from '../types'
 import { BugZentaoPushPanel } from './BugZentaoPushPanel'
@@ -364,6 +365,112 @@ it.each(['failed', 'canceled'] as const)(
     await userEvent.click(screen.getByRole('button', { name: '重试继续同步' }))
     await waitFor(() => expect(sync).toHaveBeenCalledTimes(2))
     expect(sync.mock.calls[1]).toEqual(['b1', { requestId: 'req-keep' }])
+    expect(screen.queryByText('附件和正文图片续同步提交失败')).not.toBeInTheDocument()
+    expect(sessionStorage.length).toBe(0)
+  },
+)
+
+it.each(['success', 'failure'] as const)(
+  'ignores late %s of an old F1 follow-up from an unmounted instance without clobbering newer F2 storage or cache',
+  async (outcome) => {
+    saveFollowUp('current-owner', 'b1', { actor: 'current-owner', jobId: 'fields-1', requestId: 'req-f1', started: false })
+    const succeededF1: BugZentaoJob = { ...queued, jobId: 'fields-1', taskType: 'zentao_bug_fields_update', jobStatus: 'succeeded' }
+    const activeF2: BugZentaoJob = { ...queued, jobId: 'fields-2', taskType: 'zentao_bug_fields_update', jobStatus: 'queued' }
+    const oldSyncResult: BugZentaoJob = { ...queued, jobId: 'sync-from-f1', taskType: 'zentao_bug_sync', jobStatus: 'queued' }
+    const f1Deferred = deferred<BugZentaoJob>()
+    vi.spyOn(bugsApi, 'getBugZentaoPush').mockResolvedValue({
+      ...ready, status: 'succeeded', remoteBugId: 50, attachmentStatus: 'failed', latestJob: succeededF1,
+    })
+    const sync = vi.spyOn(bugsApi, 'submitBugZentaoSync').mockReturnValueOnce(f1Deferred.promise)
+
+    // Instance 1 mounts and starts F1 follow-up sync (in flight).
+    mount()
+    await waitFor(() => expect(sync).toHaveBeenCalledExactlyOnceWith('b1', { requestId: 'req-f1' }))
+
+    // Unmount instance 1; meanwhile a newer F2 confirmation replaces sessionStorage and cache.
+    cleanup()
+    saveFollowUp('current-owner', 'b1', { actor: 'current-owner', jobId: 'fields-2', requestId: 'req-f2', started: false })
+    vi.mocked(bugsApi.getBugZentaoPush).mockResolvedValue({
+      ...ready, status: 'succeeded', remoteBugId: 50, ready: false, attachmentStatus: 'failed',
+      activeJob: activeF2, latestJob: activeF2,
+    })
+    const client2 = mount()
+    expect(await screen.findByText('版本和指派人修改：已提交，等待执行')).toBeInTheDocument()
+    vi.mocked(message.info).mockClear()
+    vi.mocked(message.error).mockClear()
+
+    // Old F1 settles late: must NOT delete/overwrite F2 requestId, cache, or UI.
+    if (outcome === 'success') f1Deferred.resolve(oldSyncResult)
+    else f1Deferred.reject(new Error('旧F1迟到失败'))
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(readFollowUp('current-owner', 'b1')).toMatchObject({ jobId: 'fields-2', requestId: 'req-f2' })
+    expect(client2.getQueryData<BugZentaoPush>(['bugZentaoPush', 'b1'])?.activeJob?.jobId).toBe('fields-2')
+    expect(message.info).not.toHaveBeenCalled()
+    expect(message.error).not.toHaveBeenCalled()
+    expect(screen.queryByText('旧F1迟到失败')).not.toBeInTheDocument()
+  },
+)
+
+it.each(['unrelated_fields', 'unrelated_sync_failed', 'unrelated_sync_active'] as const)(
+  'preserves an unverified queued F1 requestId after leaving and re-entering past %s without auto-submitting',
+  async (scenario) => {
+    // User left while F1 was still queued (fieldsSucceeded is false, terminal state never observed).
+    saveFollowUp('current-owner', 'b1', { actor: 'current-owner', jobId: 'fields-1', requestId: 'req-unverified', started: false })
+    const unrelatedDoneFields: BugZentaoJob = { ...queued, jobId: 'fields-2', taskType: 'zentao_bug_fields_update', jobStatus: 'succeeded' }
+    const unrelatedFailedSync: BugZentaoJob = { ...queued, jobId: 'sync-other', taskType: 'zentao_bug_sync', jobStatus: 'failed' }
+    const unrelatedRunningSync: BugZentaoJob = { ...queued, jobId: 'sync-other', taskType: 'zentao_bug_sync', jobStatus: 'running' }
+    const unrelatedCanceledSync: BugZentaoJob = { ...unrelatedRunningSync, jobStatus: 'canceled' }
+
+    const initialJob = scenario === 'unrelated_fields'
+      ? unrelatedDoneFields
+      : scenario === 'unrelated_sync_failed'
+        ? unrelatedFailedSync
+        : unrelatedRunningSync
+
+    vi.spyOn(bugsApi, 'getBugZentaoPush').mockResolvedValue({
+      ...ready,
+      status: 'succeeded',
+      remoteBugId: 50,
+      ready: scenario !== 'unrelated_sync_active',
+      attachmentStatus: 'failed',
+      activeJob: scenario === 'unrelated_sync_active' ? initialJob : null,
+      latestJob: initialJob,
+    })
+    const sync = vi.spyOn(bugsApi, 'submitBugZentaoSync').mockImplementationOnce(async () => {
+      vi.mocked(bugsApi.getBugZentaoPush).mockResolvedValue({
+        ...ready, status: 'succeeded', remoteBugId: 50, ready: false, activeJob: queued, latestJob: queued,
+      })
+      return queued
+    })
+
+    const client = mount()
+    expect(await screen.findByText('附件和正文图片续同步提交失败')).toBeInTheDocument()
+    // Never auto-submits without explicit evidence that F1 succeeded, and never clears req-unverified.
+    expect(sync).not.toHaveBeenCalled()
+    expect(readFollowUp('current-owner', 'b1')).toMatchObject({
+      jobId: 'fields-1',
+      requestId: 'req-unverified',
+      fieldsSucceeded: false,
+    })
+
+    if (scenario === 'unrelated_sync_active') {
+      expect(screen.getByRole('button', { name: '重试继续同步' })).toBeDisabled()
+      vi.mocked(bugsApi.getBugZentaoPush).mockResolvedValue({
+        ...ready, status: 'succeeded', remoteBugId: 50, ready: true, attachmentStatus: 'failed',
+        activeJob: null, latestJob: unrelatedCanceledSync,
+      })
+      await client.invalidateQueries({ queryKey: ['bugZentaoPush', 'b1'] })
+      await waitFor(() => expect(screen.getByRole('button', { name: '重试继续同步' })).toBeEnabled())
+      expect(sync).not.toHaveBeenCalled()
+    } else {
+      expect(screen.getByRole('button', { name: '重试继续同步' })).toBeEnabled()
+    }
+
+    // Explicit retry submits the preserved original requestId and settles on acceptance.
+    await userEvent.click(screen.getByRole('button', { name: '重试继续同步' }))
+    await waitFor(() => expect(sync).toHaveBeenCalledExactlyOnceWith('b1', { requestId: 'req-unverified' }))
     expect(screen.queryByText('附件和正文图片续同步提交失败')).not.toBeInTheDocument()
     expect(sessionStorage.length).toBe(0)
   },

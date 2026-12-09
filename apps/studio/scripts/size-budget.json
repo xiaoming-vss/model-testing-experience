@@ -121,7 +121,7 @@
       "maxLinesPerFunction": 302
     },
     "src/features/interface-library/hooks/useInterfaceDetailPage.ts": {
-      "maxLinesPerFunction": 181
+      "maxLinesPerFunction": 175
     },
     "src/features/interface-library/hooks/useInterfaceGroupActions.ts": {
       "maxLinesPerFunction": 252

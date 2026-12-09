@@ -1,4 +1,6 @@
 export const DEFAULT_FOLLOW_UP_RETRY_MESSAGE = '附件和正文图片续同步未确认完成，请点击重试继续同步'
+export const UNVERIFIED_FOLLOW_UP_RETRY_MESSAGE =
+  '原字段修改任务已被后续任务覆盖，无法自动确认结果；若字段已更新可点击重试继续同步'
 
 export type ZentaoFollowUp = {
   actor: string | null
@@ -48,4 +50,37 @@ export function saveFollowUp(actor: string | null, bugId: string, value: ZentaoF
       }))
     } else sessionStorage.removeItem(key(actor, bugId))
   } catch { /* A disabled session store does not prevent the accepted job from running. */ }
+}
+
+export function isFollowUpSuperseded(actor: string | null, bugId: string, expectedRequestId: string) {
+  if (!actor) return false
+  const stored = readFollowUp(actor, bugId)
+  return Boolean(stored && stored.requestId !== expectedRequestId)
+}
+
+/** 仅当持久化记录仍归属同一 (actor, bugId, requestId) 时才更新，防止旧续同步失败覆盖新确认。 */
+export function updateFollowUpIfOwned(
+  actor: string | null,
+  bugId: string,
+  expectedRequestId: string,
+  next: ZentaoFollowUp,
+): boolean {
+  if (!actor || next.actor !== actor) return false
+  const stored = readFollowUp(actor, bugId)
+  if (!stored || stored.requestId !== expectedRequestId) return false
+  saveFollowUp(actor, bugId, next)
+  return true
+}
+
+/** 仅当持久化记录仍归属同一 (actor, bugId, requestId) 时才清除，防止旧续同步成功删掉新确认。 */
+export function clearFollowUpIfOwned(
+  actor: string | null,
+  bugId: string,
+  expectedRequestId: string,
+): boolean {
+  if (!actor) return false
+  const stored = readFollowUp(actor, bugId)
+  if (!stored || stored.requestId !== expectedRequestId) return false
+  saveFollowUp(actor, bugId, null)
+  return true
 }

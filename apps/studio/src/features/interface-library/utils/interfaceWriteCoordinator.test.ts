@@ -5,7 +5,9 @@ import {
   interfaceTargetKey,
   isNewerOrEqualVersion,
   isStaleVersion,
+  matchesForeignPendingWrite,
   mergeAppliedVersion,
+  pickNewerInterfaceSnapshot,
   serializeInterfaceWrite,
 } from './interfaceWriteCoordinator'
 import type { ApiInterface } from '../types'
@@ -74,14 +76,70 @@ describe('interfaceWriteCoordinator', () => {
   })
 
   it('compares and merges interface versions monotonically', () => {
-    const v3 = { version: 3 } as ApiInterface
-    const v4 = { version: 4 } as ApiInterface
+    const v3 = { interfaceId: 'api-1', version: 3 } as ApiInterface
+    const v4 = { interfaceId: 'api-1', version: 4 } as ApiInterface
     expect(isNewerOrEqualVersion(v4, v3)).toBe(true)
     expect(isNewerOrEqualVersion(v3, v4)).toBe(false)
+    expect(pickNewerInterfaceSnapshot(v3, v4)).toBe(v4)
+    expect(pickNewerInterfaceSnapshot(v4, v3)).toBe(v4)
     expect(isStaleVersion(3, 4)).toBe(true)
     expect(isStaleVersion(4, 4)).toBe(false)
     expect(mergeAppliedVersion(4, 3)).toBe(4)
     expect(mergeAppliedVersion(3, 4)).toBe(4)
     expect(mergeAppliedVersion(null, 3)).toBe(3)
+  })
+
+  it('distinguishes same-session saves from cross-session or cross-mount pending writes', () => {
+    const saveVars = {
+      kind: 'update' as const,
+      saveId: 1,
+      mountId: 1,
+      routeKey: 'project-1:api-1',
+      projectId: 'project-1',
+      sessionId: 1,
+      editVersion: 1,
+      interfaceId: 'api-1',
+      payload: {} as never,
+    }
+    expect(
+      matchesForeignPendingWrite('save', saveVars, {
+        isCreate: false,
+        routeKey: 'project-1:api-1',
+        mountId: 1,
+        sessionId: 1,
+        projectId: 'project-1',
+        interfaceId: 'api-1',
+      }),
+    ).toBe(false)
+    expect(
+      matchesForeignPendingWrite('save', saveVars, {
+        isCreate: false,
+        routeKey: 'project-1:api-1',
+        mountId: 1,
+        sessionId: 3,
+        projectId: 'project-1',
+        interfaceId: 'api-1',
+      }),
+    ).toBe(true)
+    expect(
+      matchesForeignPendingWrite('save', saveVars, {
+        isCreate: false,
+        routeKey: 'project-1:api-1',
+        mountId: 2,
+        sessionId: 1,
+        projectId: 'project-1',
+        interfaceId: 'api-1',
+      }),
+    ).toBe(true)
+    expect(
+      matchesForeignPendingWrite('save', saveVars, {
+        isCreate: false,
+        routeKey: 'project-1:api-2',
+        mountId: 1,
+        sessionId: 2,
+        projectId: 'project-1',
+        interfaceId: 'api-2',
+      }),
+    ).toBe(false)
   })
 })

@@ -12,11 +12,12 @@ import {
   INTERFACE_SAVE_MUTATION_KEY,
   hasPendingInterfaceWrite,
   interfaceTargetKey,
-  isNewerOrEqualVersion,
   isStaleVersion,
+  matchesForeignPendingWrite,
   matchesPendingDelete,
   matchesPendingSave,
   mergeAppliedVersion,
+  pickNewerInterfaceSnapshot,
   serializeInterfaceWrite,
   type DeleteInterfaceVariables,
   type InterfaceEditSession,
@@ -68,6 +69,7 @@ function buildSaveVariables({
   tagsText,
   jsonTexts,
   saveId,
+  mountId,
   routeKey,
   projectId,
   session,
@@ -79,6 +81,7 @@ function buildSaveVariables({
   tagsText: string
   jsonTexts: JsonTexts
   saveId: number
+  mountId: number
   routeKey: string
   projectId: string
   session: InterfaceEditSession
@@ -89,6 +92,7 @@ function buildSaveVariables({
   const payload = buildPayload(draft, tagsText, jsonTexts)
   const base = {
     saveId,
+    mountId,
     routeKey,
     projectId,
     sessionId: session.sessionId,
@@ -103,6 +107,7 @@ function buildSaveVariables({
 }
 
 type UseInterfaceDetailMutationsParams = SaveEditorSetters & {
+  mountId: number
   routeKey: string
   sessionId: number
   projectId: string
@@ -117,7 +122,7 @@ type UseInterfaceDetailMutationsParams = SaveEditorSetters & {
 
 export function useInterfaceDetailMutations(params: UseInterfaceDetailMutationsParams) {
   const {
-    routeKey, sessionId, projectId, interfaceId, isCreate, draft, tagsText, jsonTexts,
+    mountId, routeKey, sessionId, projectId, interfaceId, isCreate, draft, tagsText, jsonTexts,
     interfaceInActiveProject, activeSessionRef, setDraft, setTagsText, setJsonTexts, setDirty, navigate,
   } = params
   const queryClient = useQueryClient()
@@ -148,7 +153,7 @@ export function useInterfaceDetailMutations(params: UseInterfaceDetailMutationsP
       await queryClient.cancelQueries({ queryKey: detailKey, exact: true })
       let confirmedSnapshot = data
       queryClient.setQueryData<ApiInterface>(detailKey, current => {
-        confirmedSnapshot = isNewerOrEqualVersion(data, current) ? data : (current ?? data)
+        confirmedSnapshot = pickNewerInterfaceSnapshot(data, current)
         return confirmedSnapshot
       })
       queryClient.invalidateQueries({ queryKey: ['apiInterfaces'] })
@@ -185,12 +190,15 @@ export function useInterfaceDetailMutations(params: UseInterfaceDetailMutationsP
     onError: error => message.error(getErrorMessage(error)),
   })
 
-  const targetContext = { isCreate, routeKey, sessionId, projectId, interfaceId }
+  const targetContext = { isCreate, routeKey, mountId, sessionId, projectId, interfaceId }
   const isSaving = pendingMutations.some(
     item => item.kind === 'save' && matchesPendingSave(item.variables, targetContext),
   )
   const isDeleting = pendingMutations.some(
     item => item.kind === 'delete' && matchesPendingDelete(item.variables, targetContext),
+  )
+  const isForeignWritePending = pendingMutations.some(
+    item => matchesForeignPendingWrite(item.kind, item.variables, targetContext),
   )
   const isTargetBusy = isSaving || isDeleting
 
@@ -200,6 +208,7 @@ export function useInterfaceDetailMutations(params: UseInterfaceDetailMutationsP
       const pendingContext = {
         isCreate,
         routeKey,
+        mountId,
         sessionId: liveSession.sessionId,
         projectId,
         interfaceId: isCreate ? undefined : draft?.interfaceId,
@@ -207,7 +216,7 @@ export function useInterfaceDetailMutations(params: UseInterfaceDetailMutationsP
       if (hasPendingInterfaceWrite(queryClient, pendingContext)) return
       const variables = buildSaveVariables({
         draft, isCreate, interfaceId, interfaceInActiveProject, tagsText, jsonTexts,
-        saveId: ++pendingSaveIdRef.current, routeKey, projectId, session: liveSession,
+        saveId: ++pendingSaveIdRef.current, mountId, routeKey, projectId, session: liveSession,
       })
       saveMutation.mutate(variables)
     } catch (error) {
@@ -215,5 +224,13 @@ export function useInterfaceDetailMutations(params: UseInterfaceDetailMutationsP
     }
   }
 
-  return { isSaving, isDeleting, isTargetBusy, saveMutation, submitSave, deleteMutation }
+  return {
+    isSaving,
+    isDeleting,
+    isTargetBusy,
+    isForeignWritePending,
+    saveMutation,
+    submitSave,
+    deleteMutation,
+  }
 }
