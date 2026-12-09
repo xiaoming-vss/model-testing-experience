@@ -412,6 +412,7 @@ async def test_legacy_collection_files_require_frozen_bindings_and_report_requeu
         assert claim.status_code == 200 and claim.json()["data"]["taskId"] == task.task_id
         download = await client.get(f"{root}/files/{file_id}?workerId=worker-1", headers=headers)
         snapshot = await client.get(f"{root}/snapshot", headers=headers)
+        assert snapshot.status_code == 409
         report_url = f"/v1/api-collection-runs/{run_id}/report"
         before_start = (await client.get(report_url)).json()["data"]
         assert before_start["status"] == "queued" and before_start["errorMessage"] == ""
@@ -422,7 +423,6 @@ async def test_legacy_collection_files_require_frozen_bindings_and_report_requeu
         )
         if binding == "retained":
             assert download.status_code == 200 and download.content == b"original"
-            assert snapshot.status_code == 200, snapshot.text
             assert started.status_code == 200, started.text
             frozen = await client.get(f"{root}/snapshot", headers=headers)
             assert frozen.status_code == 200, frozen.text
@@ -433,7 +433,6 @@ async def test_legacy_collection_files_require_frozen_bindings_and_report_requeu
             assert case_run["requestTemplate"]["files"] == saved_files
         else:
             assert download.status_code == 404
-            assert snapshot.status_code == 409
             assert started.status_code == 409
             # The Worker may echo a body-free exception when reporting completion.
             replay = await client.post(

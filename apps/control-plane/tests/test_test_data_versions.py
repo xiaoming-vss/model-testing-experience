@@ -15,7 +15,7 @@ from support.stored_files import files as files
 from support.stored_files import longtext_sqlite as longtext_sqlite
 from support.stored_files import upload
 
-from testing_agent.core.errors import AppError
+from testing_agent.core.errors import AppError, ErrWorkerLeaseLost
 from testing_agent.models.api_collection_run import ApiCollectionRun, ApiCollectionRunItem
 from testing_agent.models.api_environment import ApiEnvironment
 from testing_agent.models.api_environment_var import ApiEnvironmentVar
@@ -258,7 +258,8 @@ async def test_three_saved_references_and_queued_upload_snapshots_keep_version(f
     assert old_body.read() == b"name\nv1\n"
     with pytest.raises(AppError):
         await fetch_worker_file(files, batch_task.task_id, second_id, "worker-1")
-    # A legacy item with a file-free request can read it without writing a snapshot.
+    # An already-started legacy item missing its request cannot substitute
+    # the edited live request, even when the edited case is file-free.
     protect_run(stored, [], executor_inputs={"collection_requests": {}})
     redaction_only = stored.private_payload
     legacy_item = await session.scalar(
@@ -268,9 +269,9 @@ async def test_three_saved_references_and_queued_upload_snapshots_keep_version(f
     )
     legacy_item.files_snapshot = None
     await session.commit()
-    legacy = (await build_snapshot(session, "api", batch_task))["collectionRun"]["items"][0]
-    assert legacy["caseRun"]["requestTemplate"]["urlTemplate"] == "/changed"
-    assert legacy["caseRun"]["requestTemplate"]["bodyType"] == "json"
+    with pytest.raises(AppError, match="升级交接") as rejected:
+        await build_snapshot(session, "api", batch_task)
+    assert rejected.value.code == ErrWorkerLeaseLost.code
     assert stored.private_payload == redaction_only
     assert legacy_item.files_snapshot is None
     with pytest.raises(AppError):

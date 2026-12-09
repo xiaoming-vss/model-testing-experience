@@ -245,10 +245,14 @@ async def test_api_collection_worker_uses_frozen_execution_fields_and_rules(run_
 
     run.private_payload = None
     db.commit()
+    with pytest.raises(AppError) as rejected:
+        await workers.snapshot("api", claimed["taskId"])
+    assert rejected.value.code == ErrWorkerLeaseLost.code
+    assert run.private_payload is None
+    await workers.started("api", claimed["taskId"], WorkerTaskEventRequest(workerId="worker"))
     legacy = (await workers.snapshot("api", claimed["taskId"]))["collectionRun"]["items"][0]
     assert legacy["caseRun"]["request"]["url"] == "https://reconfigured.test/changed"
     assert legacy["caseRun"]["assertRules"][0]["expectedValue"] == "404"
-    assert run.private_payload is None
 
 
 async def _queue_collection(db, *, actor="u1"):
@@ -291,14 +295,9 @@ async def test_legacy_collection_uses_saved_redaction_after_live_secret_rotates(
     variable.value = delivered_secret
     db.commit()
 
-    if covered:
-        snapshot = await workers.snapshot("api", task.task_id)
-        prior = snapshot["collectionRun"]["items"][0]["caseRun"]
-        assert json.loads(prior["runtimeVarsJson"]) == {"token": initial_secret}
-    else:
-        with pytest.raises(AppError) as rejected:
-            await workers.snapshot("api", task.task_id)
-        assert rejected.value.code == ErrWorkerLeaseLost.code
+    with pytest.raises(AppError) as rejected:
+        await workers.snapshot("api", task.task_id)
+    assert rejected.value.code == ErrWorkerLeaseLost.code
     assert run.private_payload == redaction_only
     assert (task.status, run.status, item.status) == ("claimed", "queued", "pending")
 
@@ -524,10 +523,29 @@ async def test_collection_started_replay_preserves_running_item_during_stop(run_
     assert task.finished_at and run.finished_at and item.finished_at
 
 
+async def _expire_collections(db, workers):
+    if db.get_bind().dialect.name != "mysql":
+        return await workers.expire_leases("api")
+    # Release the fixture reader's repeatable-read view before inspecting
+    # the recovery committed by the separate reaper session.
+    db.rollback()
+    engine, sessions = async_sessions(db.get_bind(), isolation_level="REPEATABLE READ")
+    try:
+        async with sessions() as reaper:
+            count = await WorkerTaskService(WorkerTaskRepository(reaper)).expire_leases("api")
+    finally:
+        await engine.dispose()
+    db.expire_all()
+    return count
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize("inputs", ["frozen", "compatible-legacy", "incompatible-legacy"])
+@pytest.mark.parametrize("legacy", [False, True], ids=["frozen", "legacy"])
+@pytest.mark.parametrize("restore", [False, True], ids=["rotate", "restore"])
 @pytest.mark.parametrize("run_database", ["sqlite", "mysql"], indirect=True)
-async def test_collection_expiry_distinguishes_upgrade_input_failure(run_database, inputs):
+async def test_collection_expiry_uses_upgrade_boundary_despite_environment_changes(
+    run_database, legacy, restore
+):
     db = run_database
     seed(db)
     for case_id in ("finished-case", "pending-case"):
@@ -540,11 +558,13 @@ async def test_collection_expiry_distinguishes_upgrade_input_failure(run_databas
                 url_template="/ping",
             )
         )
+    queued = "synthetic-token-before-upgrade-068f"
+    rotated = "synthetic-token-after-upgrade-e3ab"
     variable = ApiEnvironmentVar(
         env_var_id="secret",
         environment_id="env",
         var_key="token",
-        value="synthetic-token-before-upgrade-068f",
+        value=queued,
         is_secret=True,
         secret_user_id="u1",
     )
@@ -553,7 +573,7 @@ async def test_collection_expiry_distinguishes_upgrade_input_failure(run_databas
     _, collections, workers, task, run, _ = await _queue_collection(db)
     items = {item.case_id: item for item in db.scalars(select(ApiCollectionRunItem))}
     start = WorkerTaskEventRequest(workerId="first", runId=run.collection_run_id)
-    if inputs == "frozen":
+    if not legacy:
         await workers.started("api", task.task_id, start)
     else:
         # The previous version acknowledged started without saving request
@@ -569,35 +589,30 @@ async def test_collection_expiry_distinguishes_upgrade_input_failure(run_databas
         start.model_copy(update={"status": "success"}),
     )
     await workers.start_api_collection_item(task.task_id, items["api-case"].item_id, start)
-    if inputs != "compatible-legacy":
-        variable.value = "synthetic-token-after-upgrade-e3ab"
+    if restore:
+        variable.value = rotated
     db.commit()
 
     saved = run.private_payload
-    if inputs == "incompatible-legacy":
-        with pytest.raises(AppError, match="请重新发起运行") as rejected:
+    if legacy:
+        with pytest.raises(AppError, match="升级交接") as rejected:
             await workers.snapshot("api", task.task_id)
         assert rejected.value.http_code == 409
     else:
         snapshot = await workers.snapshot("api", task.task_id)
         assert len(snapshot["collectionRun"]["items"]) == 3
+        selected = snapshot["collectionRun"]["items"][0]["caseRun"]
+        assert json.loads(selected["runtimeVarsJson"]) == {"token": queued}
     assert run.private_payload == saved
     assert (task.status, run.status, items["api-case"].status) == ("running", "running", "running")
     assert not (task.error_message or run.error_message or items["api-case"].finished_at)
+    # Exercise both orders: a formerly covered value stops being covered, or
+    # the environment is restored after the GET. The durable facts stay fixed.
+    variable.value = queued if restore else rotated
     task.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
     db.commit()
-    if db.get_bind().dialect.name == "mysql":
-        engine, sessions = async_sessions(db.get_bind(), isolation_level="REPEATABLE READ")
-        try:
-            async with sessions() as reaper:
-                assert (
-                    await WorkerTaskService(WorkerTaskRepository(reaper)).expire_leases("api") == 1
-                )
-        finally:
-            await engine.dispose()
-        db.expire_all()
-    else:
-        assert await workers.expire_leases("api") == 1
+    assert await _expire_collections(db, workers) == 1
+    assert run.private_payload == saved
     report = await collections.report("u1", run.collection_run_id)
     entries = {entry["caseId"]: entry for entry in report["items"]}
     assert (report["successCount"], report["errorCount"], report["skippedCount"]) == (1, 1, 1)
@@ -609,9 +624,9 @@ async def test_collection_expiry_distinguishes_upgrade_input_failure(run_databas
     assert task.finished_at and report["finishedAt"]
     for key in ("api-case", "pending-case"):
         assert entries[key]["finishedAt"]
-    if inputs == "incompatible-legacy":
+    if legacy:
         assert task.status == report["status"] == "failed"
-        assert "请重新发起运行" in report["errorMessage"]
+        assert "升级交接时缺少已冻结的请求快照，请重新发起运行" in report["errorMessage"]
         assert task.error_message == report["errorMessage"]
         assert (
             entries["api-case"]["errorMessage"]
@@ -622,3 +637,83 @@ async def test_collection_expiry_distinguishes_upgrade_input_failure(run_databas
         assert task.status == report["status"] == "error"
         assert report["errorMessage"] == "Worker 心跳超时，执行已终止，请重试"
         assert entries["api-case"]["errorMessage"] == "Worker 失联"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("run_database", ["sqlite", "mysql"], indirect=True)
+async def test_invalid_legacy_template_does_not_block_other_expired_collections(run_database):
+    db = run_database
+    seed(db)
+    _, collections, workers, old_task, old_run, _ = await _queue_collection(db)
+    old_run.private_payload = None
+    start = WorkerTaskEventRequest(workerId="first")
+    await apply_event_to_task(old_task, start, "running")
+    await api_domain.mark_started(workers.repository, old_task, None)
+    db.commit()
+
+    async def queue(worker_id):
+        output = await collections.run(
+            "u1", "collection", RunApiCollectionRequest(environmentId="env")
+        )
+        claim = await workers.claim("api", WorkerClaimRequest(workerId=worker_id))
+        run = db.scalar(
+            select(ApiCollectionRun).where(
+                ApiCollectionRun.collection_run_id == output["collectionRunId"]
+            )
+        )
+        task = db.scalar(select(WorkerTask).where(WorkerTask.task_id == claim["taskId"]))
+        return run, task
+
+    valid_run, valid_task = await queue("valid")
+    await workers.started("api", valid_task.task_id, WorkerTaskEventRequest(workerId="valid"))
+    unreadable_run, unreadable_task = await queue("unreadable")
+    await workers.started(
+        "api", unreadable_task.task_id, WorkerTaskEventRequest(workerId="unreadable")
+    )
+    unreadable_run.private_payload = "unreadable-encrypted-snapshot"
+    unfrozen_run, unfrozen_task = await queue("unfrozen")
+    unfrozen_run.private_payload = None
+    db.scalar(select(ApiCase)).url_template = "/{{$randomInt synthetic-invalid-argument}}"
+    timeout = datetime.now(UTC) - timedelta(seconds=1)
+    old_task.lease_expires_at = valid_task.lease_expires_at = timeout
+    unreadable_task.lease_expires_at = timeout
+    db.commit()
+
+    with pytest.raises(AppError) as rejected:
+        await workers.started(
+            "api", unfrozen_task.task_id, WorkerTaskEventRequest(workerId="unfrozen")
+        )
+    assert rejected.value.http_code == 409
+    start_report = await collections.report("u1", unfrozen_run.collection_run_id)
+    assert (start_report["status"], start_report["skippedCount"]) == ("failed", 1)
+    assert "请重新发起运行" in start_report["errorMessage"]
+    assert "synthetic-invalid-argument" not in start_report["errorMessage"]
+
+    assert await _expire_collections(db, workers) == 3
+    old_report = await collections.report("u1", old_run.collection_run_id)
+    valid_report = await collections.report("u1", valid_run.collection_run_id)
+    assert (old_task.status, old_report["status"], old_report["skippedCount"]) == (
+        "failed",
+        "failed",
+        1,
+    )
+    assert "升级交接" in old_report["errorMessage"]
+    assert old_report["items"][0]["errorMessage"] == old_report["errorMessage"]
+    assert (valid_task.status, valid_report["status"], valid_report["skippedCount"]) == (
+        "error",
+        "error",
+        1,
+    )
+    assert "Worker 心跳超时" in valid_report["errorMessage"]
+    unreadable_report = await collections.report("u1", unreadable_run.collection_run_id)
+    assert (
+        unreadable_task.status,
+        unreadable_report["status"],
+        unreadable_report["skippedCount"],
+    ) == (
+        "failed",
+        "failed",
+        1,
+    )
+    assert "请重新发起运行" in unreadable_report["errorMessage"]
+    assert unreadable_run.private_payload == "unreadable-encrypted-snapshot"

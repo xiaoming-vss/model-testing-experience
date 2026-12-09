@@ -52,12 +52,16 @@ from testing_agent.services.worker_domains.events import (
 
 logger = logging.getLogger(__name__)
 
+UPGRADE_RERUN_REASON = "API 集合运行升级交接时缺少已冻结的请求快照，请重新发起运行"
+
 
 class CollectionInputUnavailable(AppError):
-    def __init__(self) -> None:
+    def __init__(
+        self, message: str = "API 集合运行缺少可用的请求或文件快照，请重新发起运行"
+    ) -> None:
         super().__init__(
             ErrWorkerLeaseLost.code,
-            "API 集合运行缺少可用的请求或文件快照，请重新发起运行",
+            message,
             ErrWorkerLeaseLost.http_code,
         )
 
@@ -203,16 +207,31 @@ async def _collection_requests(
     *,
     freeze_legacy: bool = False,
 ) -> tuple[dict[str, Any], Any]:
-    private = private_payload(run)
-    requests = private.get("collection_requests") or {}
+    try:
+        private = private_payload(run)
+    except AppError as exc:
+        if exc.code != ErrForbidden.code:
+            raise
+        raise CollectionInputUnavailable() from None
+    if not isinstance(private, dict):
+        raise CollectionInputUnavailable()
+    requests = private.get("collection_requests", {})
+    if not isinstance(requests, dict):
+        raise CollectionInputUnavailable()
     missing = [item for item in items if not requests.get(item.item_id)]
     scenario = task.required_capability == API_SCENARIO_CAPABILITY
-    if scenario and (
-        missing or not items or any(not requests[i.item_id].get("scenario") for i in items)
-    ):
+    if scenario and not items:
         raise CollectionInputUnavailable()
 
     if missing:
+        # Only an initial START can freeze inputs. An existing execution's
+        # missing snapshot marks the upgrade boundary regardless of live inputs.
+        if task.status in {RunStatus.RUNNING.value, RunStatus.STOPPING.value}:
+            raise CollectionInputUnavailable(UPGRADE_RERUN_REASON)
+        if scenario:
+            raise CollectionInputUnavailable()
+        if not freeze_legacy or task.status != RunStatus.CLAIMED.value:
+            raise CollectionInputUnavailable("API 集合运行尚未冻结请求快照，请先开始任务")
         session = repository.session
         environment = await ApiEnvironmentRepository(session).get_environment(run.environment_id)
         if (
@@ -225,10 +244,6 @@ async def _collection_requests(
             session, run.trigger_user_id, run.environment_id
         )
         secrets = {row.value for row in env_vars if row.is_secret and row.value}
-        # Read-only delivery can reuse an old request only if completion can
-        # redact every private value sent by this read from the saved ledger.
-        if not freeze_legacy and not secrets.issubset(private.get("secrets", [])):
-            raise CollectionInputUnavailable()
         case_ids = list({item.case_id for item in missing})
         cases = await repository.legacy_snapshot_cases(
             run.collection_id, case_ids, include_request=True
@@ -239,9 +254,13 @@ async def _collection_requests(
             case = cases.get(item.case_id)
             if case is None:
                 raise CollectionInputUnavailable()
-            rendered = render_api_case_request(case, environment, env_vars)
+            try:
+                rendered = render_api_case_request(case, environment, env_vars)
+                template = api_case_request_template(case, environment)
+            except (ValueError, TypeError, OverflowError):
+                raise CollectionInputUnavailable() from None
             requests[item.item_id] = {
-                "template": api_case_request_template(case, environment),
+                "template": template,
                 "request": rendered.snapshot,
                 "runtime_vars": rendered.runtime_vars,
                 "case_name": case.name,
@@ -251,13 +270,16 @@ async def _collection_requests(
 
     for item in items:
         frozen = requests[item.item_id]
-        if any(
-            (frozen[key].get("files") or []) != (item.files_snapshot or [])
-            for key in ("template", "request")
-        ):
+        if not isinstance(frozen, dict) or (scenario and not frozen.get("scenario")):
             raise CollectionInputUnavailable()
+        for key in ("template", "request"):
+            request = frozen.get(key)
+            if not isinstance(request, dict) or (
+                (request.get("files") or []) != (item.files_snapshot or [])
+            ):
+                raise CollectionInputUnavailable()
 
-    if missing and freeze_legacy:
+    if missing:
         # Save the reconstructed inputs and the exact values to redact in the
         # same transaction, before the Worker is allowed to fetch the snapshot.
         protect_run(run, secrets, executor_inputs={"collection_requests": requests})
@@ -273,7 +295,7 @@ async def prepare_collection_start(
 
 
 async def collection_input_rerun_reason(session: AsyncSession, task: WorkerTask) -> str | None:
-    """Recheck snapshot compatibility when reaping an already-started collection."""
+    """Use only the persisted snapshot to classify an already-started collection."""
     repository = ApiCollectionRunRepository(session)
     run = await repository.get_run(task.run_id)
     if run is None:
@@ -283,9 +305,6 @@ async def collection_input_rerun_reason(session: AsyncSession, task: WorkerTask)
         await _collection_requests(repository, task, run, items)
     except CollectionInputUnavailable as exc:
         return exc.message
-    except AppError as exc:
-        if exc.code != ErrForbidden.code:
-            raise
     return None
 
 
@@ -358,7 +377,11 @@ async def build_snapshot(
 
 
 async def complete_run(
-    session: AsyncSession, task: WorkerTask, body: WorkerTaskEventRequest
+    session: AsyncSession,
+    task: WorkerTask,
+    body: WorkerTaskEventRequest,
+    *,
+    system_message: bool = False,
 ) -> None:
     status = final_run_status(body.status)
     if task.task_type == "api_collection_run":
@@ -399,7 +422,10 @@ async def complete_run(
             run.finished_at = parse_event_time(body.finished_at) or datetime.now(UTC)
             if body.duration_ms is not None:
                 run.duration_ms = body.duration_ms
-            protect_run(run, [])
+            # System messages contain no Worker data. Keep the input ledger
+            # untouched even if it could not be opened for delivery.
+            if not system_message:
+                protect_run(run, [])
     else:
         run = await session.scalar(select(ApiCaseRun).where(ApiCaseRun.run_id == task.run_id))
         if run:

@@ -154,9 +154,14 @@ class WorkerTaskService:
                     self.repository.session, task, interrupted=True, reason=rerun_reason or ""
                 )
             await apply_event_to_task(task, body, final_status)
-            if rerun_reason:
-                task.lease_expires_at = task.finished_at
-            await complete_domain_run(self.repository.session, domain, task, body)
+            if domain == "api" and task.task_type == "api_collection_run":
+                if rerun_reason:
+                    task.lease_expires_at = task.finished_at
+                await api_domain.complete_run(
+                    self.repository.session, task, body, system_message=True
+                )
+            else:
+                await complete_domain_run(self.repository.session, domain, task, body)
             processed.append(task)
         await self.repository.commit()
         for task in processed:
@@ -298,7 +303,7 @@ class WorkerTaskService:
         )
         await apply_event_to_task(task, body, status)
         task.lease_expires_at = task.finished_at
-        await api_domain.complete_run(self.repository.session, task, body)
+        await api_domain.complete_run(self.repository.session, task, body, system_message=True)
         await self.repository.commit()
         await notify_run_changed("api", task.run_id)
 
