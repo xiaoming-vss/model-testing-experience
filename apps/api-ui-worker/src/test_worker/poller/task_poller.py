@@ -8,8 +8,9 @@ from __future__ import annotations
 import asyncio
 import random
 import time
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
-from typing import Any, Callable, Literal
+from typing import Any, Literal, TypeVar
 from contextlib import suppress
 
 from ..api.case_runner import ApiCaseRunner
@@ -24,6 +25,7 @@ from ..contracts.types import (
     WorkerConfig,
 )
 from ..control_plane.client import (
+    ClaimedTask,
     ControlPlaneClient,
     ControlPlaneRequestError,
     ExecutionLeaseLost,
@@ -62,14 +64,17 @@ def _error_fields(error: Exception) -> dict[str, Any]:
     return {"errorType": type(error).__name__}
 
 
-async def _through_lease(call: Callable[..., Any], *args: Any) -> Any:
-    """Run one blocking control-plane call before or around the execution.
+_Result = TypeVar("_Result")
+
+
+async def _through_lease(request: Callable[[], Awaitable[_Result]]) -> _Result:
+    """Apply the lease rejection policy to a control-plane request.
 
     A refusal that ends the lease is reported as ``ExecutionLeaseLost``, so the
     caller drops the task instead of reporting it as an execution error.
     """
     try:
-        return await asyncio.to_thread(call, *args)
+        return await request()
     except ControlPlaneRequestError as error:
         raise_if_lease_lost(error)
         raise
@@ -91,7 +96,8 @@ class TaskLease:
         self.lost = False
 
     def renew(self) -> None:
-        if self.lost:
+        if self.is_expired():
+            self.expire()
             return
         self._deadline = self._clock() + self.lease_seconds
         self.renewed.set()
@@ -105,6 +111,64 @@ class TaskLease:
 
     def is_expired(self) -> bool:
         return self.lost or self.remaining_seconds() <= 0
+
+    def snapshot_window(self) -> Callable[[], float]:
+        deadline = self._deadline
+
+        def remaining() -> float:
+            return 0.0 if self.lost else max(0.0, deadline - self._clock())
+
+        return remaining
+
+
+async def _read_snapshot(
+    read: Callable[
+        [str, dict[str, str], Callable[[], float], Callable[[], None]],
+        Awaitable[_Result],
+    ],
+    task_id: str,
+    headers: dict[str, str] | None,
+    remaining_seconds: Callable[[], float],
+    heartbeat: asyncio.Task[None],
+    lease: TaskLease,
+) -> _Result:
+    owner = asyncio.current_task()
+
+    def read_budget() -> float:
+        # A ready retry can run before the owner has propagated its cancellation.
+        if owner is not None and owner.cancelling():
+            raise asyncio.CancelledError()
+        return remaining_seconds()
+
+    async def load() -> _Result:
+        try:
+            return await _through_lease(
+                lambda: read(task_id, headers or {}, read_budget, lease.expire)
+            )
+        except ExecutionLeaseLost:
+            lease.expire()
+            raise
+
+    if read_budget() <= 0:
+        lease.expire()
+        raise ExecutionLeaseLost()
+    loading = asyncio.create_task(load())
+    try:
+        done, _ = await asyncio.wait(
+            (loading, heartbeat), return_when=asyncio.FIRST_COMPLETED
+        )
+        if heartbeat in done:
+            await heartbeat
+            lease.expire()
+            raise ExecutionLeaseLost()
+        snapshot = await loading
+    finally:
+        loading.cancel()
+        await asyncio.gather(loading, return_exceptions=True)
+    if read_budget() <= 0:
+        lease.expire()
+        raise ExecutionLeaseLost()
+    return snapshot
 
 
 class UserStopped(Exception):
@@ -181,11 +245,18 @@ class TaskPoller:
                     with suppress(asyncio.CancelledError):
                         await background
 
-    async def _run_claimed(self, handler, task) -> None:
+    async def _run_claimed(self, domain: str, claim: ClaimedTask) -> None:
         self._busy.set()
         self._presence_refresh.set()
         try:
-            await handler(task)
+            if domain == "api":
+                await self._handle_api_task(claim.payload, claim.snapshot_headers)
+            elif domain == "ui":
+                await self._handle_task(
+                    parse_ui_task(claim.payload), claim.snapshot_headers
+                )
+            else:
+                raise ValueError("invalid claimed task domain")
         finally:
             self._busy.clear()
             self._presence_refresh.set()
@@ -200,20 +271,13 @@ class TaskPoller:
                 wake.clear()
                 queues: tuple[str, ...] = ("api", "ui") if api_first else ("ui", "api")
                 claimed = False
-                task = await asyncio.to_thread(
+                claim = await asyncio.to_thread(
                     self._control_plane_client.claim_next_task
                 )
-                if task is not NotImplemented:
-                    if task:
+                if claim is not NotImplemented:
+                    if claim:
                         claimed = True
-                        if task.get("domain") == "api":
-                            await self._run_claimed(self._handle_api_task, task)
-                        elif task.get("domain") == "ui":
-                            await self._run_claimed(
-                                self._handle_task, parse_ui_task(task)
-                            )
-                        else:
-                            raise ValueError("invalid claimed task domain")
+                        await self._run_claimed(claim.payload.get("domain", ""), claim)
                     queues = ()
                 for queue in queues:
                     if queue == "api":
@@ -224,7 +288,7 @@ class TaskPoller:
                             continue
                         api_first = False
                         claimed = True
-                        await self._run_claimed(self._handle_api_task, api_task)
+                        await self._run_claimed("api", api_task)
                     else:
                         ui_task = await asyncio.to_thread(
                             self._control_plane_client.claim_task
@@ -233,7 +297,7 @@ class TaskPoller:
                             continue
                         api_first = True
                         claimed = True
-                        await self._run_claimed(self._handle_task, ui_task)
+                        await self._run_claimed("ui", ui_task)
                     break
                 if not claimed:
                     await wait_for_task(
@@ -281,15 +345,31 @@ class TaskPoller:
                     await listener
 
     async def _run_until_stopped(
-        self, domain: str, task_id: str, operation, lease: TaskLease | None = None
-    ):
-        running = asyncio.create_task(operation)
+        self,
+        domain: str,
+        task_id: str,
+        operation: Callable[[], Awaitable[_Result]],
+        lease: TaskLease | None = None,
+    ) -> _Result:
+        owner = asyncio.current_task()
+
+        def check_authority() -> None:
+            if owner is not None and owner.cancelling():
+                raise asyncio.CancelledError()
+            if lease is not None and lease.is_expired():
+                raise ExecutionLeaseLost()
+
+        async def run() -> _Result:
+            check_authority()
+            return await operation()
+
         stopping = asyncio.create_task(self._wait_for_stop(domain, task_id))
         lease_loss = (
             asyncio.create_task(self._wait_for_lease_loss(lease, task_id))
             if lease is not None
             else None
         )
+        running = asyncio.create_task(run())
         tasks = {running, stopping}
         if lease_loss is not None:
             tasks.add(lease_loss)
@@ -303,18 +383,13 @@ class TaskPoller:
                 with suppress(asyncio.CancelledError):
                     await running
                 raise UserStopped()
-            return await running
+            result = await running
         finally:
             for task in tasks:
-                if task.done():
-                    # Consume a sibling's exception without masking the selected
-                    # outcome (stop, lease loss or normal execution).
-                    with suppress(asyncio.CancelledError):
-                        task.exception()
-                    continue
                 task.cancel()
-                with suppress(asyncio.CancelledError):
-                    await task
+            await asyncio.gather(*tasks, return_exceptions=True)
+        check_authority()
+        return result
 
     async def _wait_for_lease_loss(self, lease: TaskLease, task_id: str) -> None:
         while not lease.is_expired():
@@ -333,7 +408,11 @@ class TaskPoller:
         lease.expire()
         raise ExecutionLeaseLost()
 
-    async def _report_completion(self, domain: str, task_id: str, result) -> None:
+    async def _report_completion(
+        self, domain: str, task_id: str, result, lease: TaskLease
+    ) -> None:
+        if lease.is_expired():
+            raise ExecutionLeaseLost()
         self._finishing_tasks.add(task_id)
         try:
             # The execution already finished. A failed report is not an execution
@@ -343,7 +422,18 @@ class TaskPoller:
                 if domain == "ui"
                 else self._control_plane_client.report_api_task_completed
             )
-            await deliver(task_id, callback, task_id, result)
+
+            def report() -> None:
+                if lease.is_expired():
+                    raise ExecutionLeaseLost()
+                callback(task_id, result)
+
+            try:
+                await deliver(task_id, report)
+            except ReportDeliveryError as error:
+                if isinstance(error.__cause__, ExecutionLeaseLost):
+                    raise error.__cause__ from None
+                raise
         finally:
             self._finishing_tasks.discard(task_id)
 
@@ -371,7 +461,9 @@ class TaskPoller:
             },
         )
 
-    async def _handle_task(self, task: UiWorkerTask) -> None:
+    async def _handle_task(
+        self, task: UiWorkerTask, snapshot_headers: dict[str, str] | None = None
+    ) -> None:
         """
         处理任务
 
@@ -390,15 +482,18 @@ class TaskPoller:
         lease = TaskLease(
             task.lease_seconds if task.lease_seconds > 0 else DEFAULT_LEASE_SECONDS
         )
+        snapshot_window = lease.snapshot_window()
         try:
             # 上报任务开始
             await _through_lease(
-                self._control_plane_client.report_task_started,
-                task.task_id,
-                UiTaskStartedPayload(
-                    worker_id=self._config.worker_id,
-                    started_at=_now_iso(),
-                ),
+                lambda: asyncio.to_thread(
+                    self._control_plane_client.report_task_started,
+                    task.task_id,
+                    UiTaskStartedPayload(
+                        worker_id=self._config.worker_id,
+                        started_at=_now_iso(),
+                    ),
+                )
             )
         except ExecutionLeaseLost as error:
             # Stopped or reclaimed between claim and start: nothing has run.
@@ -411,8 +506,13 @@ class TaskPoller:
 
         try:
             # 获取任务快照
-            snapshot = await _through_lease(
-                self._control_plane_client.get_task_snapshot, task.task_id
+            snapshot = await _read_snapshot(
+                self._control_plane_client.get_task_snapshot,
+                task.task_id,
+                snapshot_headers,
+                snapshot_window,
+                heartbeat_task,
+                lease,
             )
             logger.info(
                 "ui task snapshot loaded",
@@ -424,21 +524,23 @@ class TaskPoller:
 
             result: UiCaseRunResult | UiSuiteRunResult
             if task.task_type == "case_debug":
-                if not snapshot.case_run:
+                case_run = snapshot.case_run
+                if not case_run:
                     raise ValueError(f"task {task.task_id} 缺少 case_run 快照")
                 result = await self._run_until_stopped(
                     "ui",
                     task.task_id,
-                    self._case_runner.run(snapshot.case_run),
+                    lambda: self._case_runner.run(case_run),
                     lease=lease,
                 )
             elif task.task_type == "suite_run":
-                if not snapshot.suite_run:
+                suite_run = snapshot.suite_run
+                if not suite_run:
                     raise ValueError(f"task {task.task_id} 缺少 suite_run 快照")
                 result = await self._run_until_stopped(
                     "ui",
                     task.task_id,
-                    self._suite_runner.run(snapshot.suite_run),
+                    lambda: self._suite_runner.run(suite_run),
                     lease=lease,
                 )
             else:
@@ -446,7 +548,7 @@ class TaskPoller:
 
             # 上报任务完成；回传失败不等于执行失败，不合成 error 结果。
             try:
-                await self._report_completion("ui", task.task_id, result)
+                await self._report_completion("ui", task.task_id, result, lease)
             except ReportDeliveryError as error:
                 self._log_report_delivery_failure(
                     "ui", task.task_id, task.task_type, error
@@ -467,7 +569,9 @@ class TaskPoller:
             self._log_report_delivery_failure("ui", task.task_id, task.task_type, error)
             return
         except UserStopped:
-            await self._report_task_error(task, "用户已停止运行", status="canceled")
+            await self._report_task_error(
+                task, "用户已停止运行", lease=lease, status="canceled"
+            )
         except ExecutionLeaseLost as error:
             self._log_lease_lost("ui", task.task_id, error)
         except asyncio.CancelledError:
@@ -479,7 +583,7 @@ class TaskPoller:
                 },
             )
             await self._report_task_error(
-                task, "worker shutting down", status="canceled"
+                task, "worker shutting down", lease=lease, status="canceled"
             )
             raise
         except Exception as e:
@@ -494,7 +598,7 @@ class TaskPoller:
                     },
                 )
                 await self._report_task_error(
-                    task, "worker shutting down", status="canceled"
+                    task, "worker shutting down", lease=lease, status="canceled"
                 )
                 raise asyncio.CancelledError() from e
             logger.error(
@@ -507,9 +611,10 @@ class TaskPoller:
             )
 
             # 上报错误
-            await self._report_task_error(task, str(e))
+            await self._report_task_error(task, str(e), lease=lease)
 
         finally:
+            lease.expire()
             # 取消心跳定时器
             heartbeat_task.cancel()
             try:
@@ -547,15 +652,13 @@ class TaskPoller:
                     logger.warn(
                         "heartbeat error", {"taskId": task_id, **_error_fields(e)}
                     )
-                elif task_id in self._finishing_tasks:
-                    # The result is being delivered; a heartbeat refused now is expected.
-                    break
                 else:
                     lease.expire()
-                    logger.warn(
-                        "task lease rejected",
-                        {"taskId": task_id, "statusCode": rejected},
-                    )
+                    if task_id not in self._finishing_tasks:
+                        logger.warn(
+                            "task lease rejected",
+                            {"taskId": task_id, "statusCode": rejected},
+                        )
                     break
 
     async def _report_task_error(
@@ -563,6 +666,7 @@ class TaskPoller:
         task: UiWorkerTask,
         error_message: str,
         *,
+        lease: TaskLease,
         status: Literal["error", "canceled"] = "error",
     ) -> None:
         """
@@ -572,6 +676,8 @@ class TaskPoller:
             task: 工作任务
             error_message: 错误消息
         """
+        if lease.is_expired():
+            return
         try:
             result: UiCaseRunResult | UiSuiteRunResult
             if task.task_type == "suite_run":
@@ -599,14 +705,18 @@ class TaskPoller:
                     error_message=error_message,
                     step_results=[],
                 )
-            await self._report_completion("ui", task.task_id, result)
+            await self._report_completion("ui", task.task_id, result, lease)
+        except ExecutionLeaseLost:
+            return
         except Exception as e:
             logger.error(
                 "report task error failed",
                 {"taskId": task.task_id, **_error_fields(e)},
             )
 
-    async def _handle_api_task(self, task: dict) -> None:
+    async def _handle_api_task(
+        self, task: dict, snapshot_headers: dict[str, str] | None = None
+    ) -> None:
         """处理 API 任务。"""
         task_id = task.get("taskId", "")
         task_type = task.get("taskType", "")
@@ -621,9 +731,14 @@ class TaskPoller:
 
         started_at = _now_iso()
         lease = TaskLease(task.get("leaseSeconds", 0) or DEFAULT_LEASE_SECONDS)
+        snapshot_window = lease.snapshot_window()
         try:
             await _through_lease(
-                self._control_plane_client.report_api_task_started, task_id, started_at
+                lambda: asyncio.to_thread(
+                    self._control_plane_client.report_api_task_started,
+                    task_id,
+                    started_at,
+                )
             )
         except ExecutionLeaseLost as error:
             # Stopped or reclaimed between claim and start: nothing has run.
@@ -633,8 +748,13 @@ class TaskPoller:
         heartbeat_task = asyncio.create_task(self._api_heartbeat_loop(task_id, lease))
 
         try:
-            snapshot = await _through_lease(
-                self._control_plane_client.get_api_task_snapshot, task_id
+            snapshot = await _read_snapshot(
+                self._control_plane_client.get_api_task_snapshot,
+                task_id,
+                snapshot_headers,
+                snapshot_window,
+                heartbeat_task,
+                lease,
             )
             logger.info(
                 "api task snapshot loaded",
@@ -650,7 +770,7 @@ class TaskPoller:
                 result = await self._run_until_stopped(
                     "api",
                     task_id,
-                    self._api_case_runner.run(case_run),
+                    lambda: self._api_case_runner.run(case_run),
                     lease=lease,
                 )
             elif task_type == "api_collection_run":
@@ -660,14 +780,14 @@ class TaskPoller:
                 result = await self._run_until_stopped(
                     "api",
                     task_id,
-                    self._api_collection_runner.run(collection_run),
+                    lambda: self._api_collection_runner.run(collection_run),
                     lease=lease,
                 )
             else:
                 raise ValueError(f"未知 API 任务类型: {task_type}")
 
             try:
-                await self._report_completion("api", task_id, result)
+                await self._report_completion("api", task_id, result, lease)
             except ReportDeliveryError as error:
                 self._log_report_delivery_failure("api", task_id, task_type, error)
                 return
@@ -686,7 +806,7 @@ class TaskPoller:
             return
         except UserStopped:
             await self._report_api_task_error(
-                task, "用户已停止运行", started_at, status="canceled"
+                task, "用户已停止运行", started_at, lease=lease, status="canceled"
             )
         except ExecutionLeaseLost as error:
             self._log_lease_lost("api", task_id, error)
@@ -699,7 +819,7 @@ class TaskPoller:
                 },
             )
             await self._report_api_task_error(
-                task, "worker shutting down", started_at, status="canceled"
+                task, "worker shutting down", started_at, lease=lease, status="canceled"
             )
             raise
         except Exception as e:
@@ -710,15 +830,20 @@ class TaskPoller:
                     {"taskId": task_id, "taskType": task_type, **_error_fields(e)},
                 )
                 await self._report_api_task_error(
-                    task, "worker shutting down", started_at, status="canceled"
+                    task,
+                    "worker shutting down",
+                    started_at,
+                    lease=lease,
+                    status="canceled",
                 )
                 raise asyncio.CancelledError() from e
             logger.error(
                 "api task execution error",
                 {"taskId": task_id, "taskType": task_type, **_error_fields(e)},
             )
-            await self._report_api_task_error(task, str(e), started_at)
+            await self._report_api_task_error(task, str(e), started_at, lease=lease)
         finally:
+            lease.expire()
             heartbeat_task.cancel()
             try:
                 await heartbeat_task
@@ -746,21 +871,27 @@ class TaskPoller:
                     logger.warn(
                         "api heartbeat error", {"taskId": task_id, **_error_fields(e)}
                     )
-                elif task_id in self._finishing_tasks:
-                    # The result is being delivered; a heartbeat refused now is expected.
-                    break
                 else:
                     lease.expire()
-                    logger.warn(
-                        "api task lease rejected",
-                        {"taskId": task_id, "statusCode": rejected},
-                    )
+                    if task_id not in self._finishing_tasks:
+                        logger.warn(
+                            "api task lease rejected",
+                            {"taskId": task_id, "statusCode": rejected},
+                        )
                     break
 
     async def _report_api_task_error(
-        self, task: dict, error_message: str, started_at: str, *, status: str = "error"
+        self,
+        task: dict,
+        error_message: str,
+        started_at: str,
+        *,
+        lease: TaskLease,
+        status: str = "error",
     ) -> None:
         """上报 API 任务错误。"""
+        if lease.is_expired():
+            return
         try:
             finished_at = _now_iso()
             await self._report_completion(
@@ -784,7 +915,10 @@ class TaskPoller:
                     "extractResults": [],
                     "assertResults": [],
                 },
+                lease,
             )
+        except ExecutionLeaseLost:
+            return
         except Exception as e:
             logger.error(
                 "report api task error failed",

@@ -1,6 +1,7 @@
 import asyncio
 from types import SimpleNamespace
 
+from test_worker.control_plane.client import ClaimedTask
 from test_worker.poller.task_poller import TaskLease, TaskPoller
 
 
@@ -252,7 +253,7 @@ def test_user_stop_cancels_inflight_execution_and_keeps_worker_alive():
         poller = TaskPoller(SimpleNamespace(redis_url=""), Client(), None, None)
         try:
             await asyncio.wait_for(
-                poller._run_until_stopped("ui", "task", operation()), 2
+                poller._run_until_stopped("ui", "task", operation), 2
             )
             raise AssertionError("stop should interrupt the operation")
         except UserStopped:
@@ -268,12 +269,15 @@ def test_worker_prefers_shared_fifo_endpoint_and_preserves_domain():
     class Client:
         def claim_next_task(self):
             calls.append("next")
-            return {
-                "domain": "api",
-                "taskId": "old",
-                "taskType": "api_case_debug",
-                "runId": "r",
-            }
+            return ClaimedTask(
+                {
+                    "domain": "api",
+                    "taskId": "old",
+                    "taskType": "api_case_debug",
+                    "runId": "r",
+                },
+                {},
+            )
 
         def claim_task(self):
             raise AssertionError("legacy UI endpoint must not be queried")
@@ -282,7 +286,7 @@ def test_worker_prefers_shared_fifo_endpoint_and_preserves_domain():
             raise AssertionError("legacy API endpoint must not be queried")
 
     class Poller(TaskPoller):
-        async def _handle_api_task(self, task):
+        async def _handle_api_task(self, task, snapshot_headers):
             assert task["taskId"] == "old"
             raise asyncio.CancelledError()
 
@@ -411,17 +415,20 @@ def test_shared_fifo_ui_task_is_parsed_like_a_domain_claim():
 
     class Client:
         def claim_next_task(self):
-            return {
-                "domain": "ui",
-                "taskId": "old",
-                "taskType": "suite_run",
-                "runId": "r",
-                "suiteId": "s",
-                "leaseSeconds": "45",
-            }
+            return ClaimedTask(
+                {
+                    "domain": "ui",
+                    "taskId": "old",
+                    "taskType": "suite_run",
+                    "runId": "r",
+                    "suiteId": "s",
+                    "leaseSeconds": "45",
+                },
+                {},
+            )
 
     class Poller(TaskPoller):
-        async def _handle_task(self, task):
+        async def _handle_task(self, task, snapshot_headers):
             assert task == UiWorkerTask(
                 task_id="old",
                 task_type="suite_run",
