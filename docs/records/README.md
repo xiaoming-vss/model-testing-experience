@@ -48,6 +48,7 @@
 
 ### studio
 
+- [2026-12-10 接口配置「纯接口捕获」极简清单前端实施记录](../studio/records/2026-12-10-api-match-pure-capture.md)
 - [2026-12-10 事项 48 批次 2 Studio P2 整改实施记录](../studio/records/2026-12-10-audit-batch2-studio-p2.md)
 - [2026-12-09 事项 48 批次 1A Studio P1 整改实施记录](../studio/records/2026-12-09-audit-batch1-studio-p1.md)
 - [2026-12-09 接口配置工作台改版实施记录](../studio/records/2026-12-09-interface-config-redesign.md)

@@ -16,11 +16,11 @@
   --text-base: 16px;
   --text-xl: 20px;
 
-  /* 旧页面 CSS 的 max-width: 900px；max-narrow 在正好 900px 时仍命中。 */
-  --breakpoint-narrow: 900.01px;
-  /* 个人设置/修改密码的 1000px 与 760px 旧断点；+0.01 保证边界仍命中。 */
-  --breakpoint-narrow-md: 1000.01px;
-  --breakpoint-narrow-sm: 760.01px;
+  /* 旧页面 CSS 的 max-width: 900px；+0.5px 避免 Chromium 将 0.01px 截断为 900px，使 max-narrow 在正好 900px 时仍命中。 */
+  --breakpoint-narrow: 900.5px;
+  /* 个人设置/修改密码的 1000px 与 760px 旧断点；+0.5px 保证整数边界仍命中。 */
+  --breakpoint-narrow-md: 1000.5px;
+  --breakpoint-narrow-sm: 760.5px;
 
   --color-*: initial;
 

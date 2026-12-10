@@ -557,7 +557,7 @@ it('API 分组使用统一接口配置入口，未初始化链也可读取历史
   await user.click(await screen.findByRole('button', { name: /开始API 测试/ }))
   expect(await screen.findByText('历史订单查询')).toBeVisible()
   expect(screen.queryByRole('button', { name: '接口匹配' })).not.toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: '开始生成' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '重新匹配' })).not.toBeInTheDocument()
   expect(requirementDesignApi.configure).not.toHaveBeenCalledWith('req', 'api', expect.anything())
 })
 
@@ -599,7 +599,7 @@ it.each([true, false])('API 分组在统一能力=%s 且已有采用时直接打
   expect(await screen.findByText('已采用订单接口')).toBeVisible()
   expect(screen.queryByRole('button', { name: /^接口配置（/ })).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '接口匹配' })).not.toBeInTheDocument()
-  expect(Boolean(screen.queryByRole('button', { name: '开始生成' }))).toBe(unifiedEnabled)
+  expect(Boolean(screen.queryByRole('button', { name: '重新匹配' }))).toBe(unifiedEnabled)
   leave()
   expect(screen.queryByRole('dialog', { name: '接口配置' })).not.toBeInTheDocument()
   expect(trigger).toHaveFocus()
@@ -626,7 +626,7 @@ it.each([404, 500])('API 分组读取收到 %s 时回落旧入口或在重查后
   } else {
     await user.click(await screen.findByRole('button', { name: '重试读取' }))
     expect(await screen.findByText('尚未采用')).toBeVisible()
-    expect(await screen.findByText('当前没有可用的接口配置。自动匹配未启用，无法在此新建配置；请联系管理员开启自动匹配。')).toBeVisible()
+    expect(await screen.findByText('自动捕获暂未启用或当前账号无执行权限；可直接从项目接口库手动添加接口。')).toBeVisible()
   }
 })
 
