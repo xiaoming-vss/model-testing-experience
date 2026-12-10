@@ -234,7 +234,7 @@ export function StageActions({
             title={attempt.status === 'empty' ? '未匹配到可加入的接口' : attempt.errorMessage || '自动捕获未完成'}
             description={attempt.warnings?.length ? '部分仓库或接口未能纳入捕获范围，请核对清单或手动添加。' : undefined}
             action={canGenerate ? (
-              <Button size="small" autoInsertSpace={false} disabled={busy || running} onClick={() => generate(attempt.attemptId)}>重试</Button>
+              <Button size="small" autoInsertSpace={false} disabled={busy || running} onClick={() => generate({ mode: 'retry', retryAttemptId: attempt.attemptId })}>重试</Button>
             ) : undefined} />
         ) : null}
 
@@ -252,7 +252,7 @@ export function StageActions({
               <span>重新捕获需求关联接口</span>
             </div>
             <Button size="small" type={isCurrentView ? 'primary' : 'default'} loading={running}
-              disabled={busy || Boolean(readError) || (!isCurrentView && !base)} onClick={() => generate()}>
+              disabled={busy || Boolean(readError) || (!isCurrentView && !base)} onClick={() => generate({ mode: 'rematch' })}>
               {running ? '匹配中…' : '重新匹配'}
             </Button>
           </div>

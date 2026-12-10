@@ -111,7 +111,7 @@ export function CaptureFailedPanel({
 }
 
 export function CaptureEmptyPanel({
-  zeroHit, canGenerate, canAdd, unifiedEnabled, matchEnabled, busy, onOpenLibrary, onRematch,
+  zeroHit, canGenerate, canAdd, unifiedEnabled, matchEnabled, busy, rematchDisabled = false, onOpenLibrary, onRematch,
 }: {
   zeroHit: boolean
   canGenerate: boolean
@@ -119,6 +119,7 @@ export function CaptureEmptyPanel({
   unifiedEnabled: boolean
   matchEnabled: boolean
   busy: boolean
+  rematchDisabled?: boolean
   onOpenLibrary: () => void
   onRematch: () => void
 }) {
@@ -146,7 +147,7 @@ export function CaptureEmptyPanel({
               </Button>
             ) : null}
             {canGenerate ? (
-              <Button size="small" type={canAdd ? 'default' : 'primary'} icon={<ReloadOutlined aria-hidden />} disabled={busy} onClick={onRematch}>
+              <Button size="small" type={canAdd ? 'default' : 'primary'} icon={<ReloadOutlined aria-hidden />} disabled={busy || rematchDisabled} onClick={onRematch}>
                 重新匹配
               </Button>
             ) : null}

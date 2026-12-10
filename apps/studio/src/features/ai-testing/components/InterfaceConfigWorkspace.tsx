@@ -275,6 +275,7 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
   const showRunningPanel = running && inspectListWhileRunningId !== (attempt?.attemptId ?? 'active')
   const showFailedPanel = !running && attempt?.status === 'failed' && dismissedFailureId !== attempt.attemptId
   const zeroHitEmpty = Boolean((list && !items.length) || (!list && attempt?.status === 'empty'))
+  const emptyRematchRetryId = !shownId && !list && !seed && attempt?.status === 'empty' ? attempt.attemptId : undefined
 
   function refresh() {
     if (awaitingCurrent) { void state.adoption.retry(); return }
@@ -350,13 +351,13 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
               <div className="flex min-h-[260px] flex-1 items-center justify-center"><Spin /></div>
             ) : showFailedPanel && attempt ? (
               <CaptureFailedPanel attempt={attempt} existingCount={items.length} canGenerate={canGenerate} canAdd={canMutateVersion}
-                busy={busy} onRetry={() => generate(attempt.attemptId)} onOpenLibrary={openPicker}
+                busy={busy} onRetry={() => generate({ mode: 'retry', retryAttemptId: attempt.attemptId })} onOpenLibrary={openPicker}
                 onViewExisting={items.length ? () => setDismissedFailureId(attempt.attemptId) : undefined} />
             ) : !list || !items.length ? (
               <CaptureEmptyPanel zeroHit={zeroHitEmpty} canGenerate={canGenerate} canAdd={canMutateVersion}
                 unifiedEnabled={Boolean(slot?.capabilities?.unifiedEnabled)} matchEnabled={Boolean(slot?.capabilities?.matchEnabled)}
-                busy={busy} onOpenLibrary={openPicker}
-                onRematch={() => generate(attempt?.status === 'empty' ? attempt.attemptId : undefined)} />
+                busy={busy} rematchDisabled={!emptyRematchRetryId && !isCurrentView && !workspace.base} onOpenLibrary={openPicker}
+                onRematch={() => generate(emptyRematchRetryId ? { mode: 'empty_fallback', retryAttemptId: emptyRematchRetryId } : { mode: 'rematch' })} />
             ) : (
               <InterfaceCaptureList key={`${shownId ?? 'root'}:${isCurrentView ? 'current' : 'candidate'}`}
                 items={items} isCurrentView={isCurrentView} canRemove={canMutateVersion}

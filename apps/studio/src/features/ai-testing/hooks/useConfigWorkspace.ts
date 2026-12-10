@@ -23,6 +23,13 @@ import {
   useConfigContinuation,
   useInterfaceConfig,
 } from './useInterfaceConfig'
+import {
+  resolveRunBody,
+  useConnectionSession,
+  type GenerateRequest,
+  type LatestViewState,
+  type RunSnapshot,
+} from './useConfigConnectionSession'
 
 export type InterfaceConfigWorkspaceProps = {
   actorId?: string
@@ -30,7 +37,7 @@ export type InterfaceConfigWorkspaceProps = {
   requirementId: string
   open: boolean
   onClose: () => void
-  chooseConnection: () => Promise<string>
+  chooseConnection: (options?: { alwaysConfirm?: boolean; signal?: AbortSignal }) => Promise<string>
   onOpenExtraction: (target: ConfigExtractionTarget) => void
   onRecordExtraction?: (identity: ConfigContinuationIdentity) => void
   inspectorContainer?: HTMLElement | null
@@ -72,7 +79,8 @@ function deriveRunBase({ isCurrentView, selected, slot, seed }: ReturnType<typeo
       : undefined
   }
   if (slot?.candidateId) return { kind: 'current', expectedCurrentToken: slot.currentToken }
-  return seed ? { kind: 'legacy', legacySource: configLegacySource(seed) } : undefined
+  if (seed) return { kind: 'legacy', legacySource: configLegacySource(seed) }
+  return slot?.currentToken?.trim() ? { kind: 'current', expectedCurrentToken: slot.currentToken } : undefined
 }
 
 function resolveContinuation(
@@ -113,14 +121,13 @@ export function useConfigWorkspace({
   const { candidateId, pending, running, submit } = state
   const version = configVersionView(state)
   const { slot, isCurrentView, seed, list, shownId, selected } = version
-  const [choosing, setChoosing] = useState(false)
   const [saving, setSaving] = useState(false)
   const [localError, setLocalError] = useState<string>()
   const [recentReceipt, setRecentReceipt] = useState<ConfigContinuation>()
-  const choiceOpen = useRef(false)
   const saveOpen = useRef(false)
   const mounted = useRef(false)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+  const { choosing, choiceOpen, withConnection } = useConnectionSession({ open, chooseConnection, saveOpen, mounted, setLocalError })
   const recovery = useConfigContinuation(requirementId, actorId, undefined, open && Boolean(slot?.candidateId))
   const canWrite = Boolean(slot?.capabilities?.unifiedEnabled) && can('write')
   const canGenerate = Boolean(slot?.capabilities?.unifiedEnabled && slot.capabilities.matchEnabled) && can('execute')
@@ -136,35 +143,41 @@ export function useConfigWorkspace({
   const viewKey = JSON.stringify([requirementId, isCurrentView, shownId,
     isCurrentView ? slot?.currentToken : selected?.candidateToken, isCurrentView ? seed?.seedToken : selected?.currentAttemptId])
   const writable = open && canChange && !running && !version.readError
-  const latestView = useRef({ viewKey, writable })
-  useLayoutEffect(() => { latestView.current = { viewKey, writable } }, [viewKey, writable])
+  const latestView = useRef<LatestViewState>({
+    requirementId, viewKey, isCurrentView, base, attempt: state.attempt, running, readError: version.readError, writable,
+  })
+  useLayoutEffect(() => {
+    latestView.current = {
+      requirementId, viewKey, isCurrentView, base, attempt: state.attempt, running, readError: version.readError, writable,
+    }
+  }, [requirementId, viewKey, isCurrentView, base, state.attempt, running, version.readError, writable])
 
   const openExtraction = (result: ConfigContinuation) => {
     const target = configExtractionTarget(result)
     if (mounted.current && target) onOpenExtraction(target)
   }
   const selectVersion = (id?: string) => {
-    if (selectionBusy || saveOpen.current) return false
+    if (selectionBusy || saveOpen.current || choiceOpen.current) return false
     setLocalError(undefined); state.setCandidateId(id)
     return true
   }
 
-  async function withConnection(action: (id: string) => Promise<void>) {
-    if (choiceOpen.current || saveOpen.current) return
-    choiceOpen.current = true; setChoosing(true); setLocalError(undefined)
-    try {
-      await action(await chooseConnection())
-    } catch (reason) {
-      const message = configErrorLabel(reason)
-      if (!['已取消操作', '已取消上一次操作', '页面已关闭'].includes(message)) setLocalError(message)
-    } finally { choiceOpen.current = false; setChoosing(false) }
-  }
-
-  function generate(retryAttemptId?: string) {
-    if (!canGenerate || busy || running || (candidateId && !isCurrentView && !base)) return
-    void withConnection(async connectionId => {
-      await submit({ kind: 'run', body: retryAttemptId ? { connectionId, retryAttemptId } : { connectionId, base } })
-    })
+  function generate(request: GenerateRequest = { mode: 'rematch' }) {
+    if (!canGenerate || busy || running || choiceOpen.current) return
+    if (request.mode === 'rematch' && ((candidateId && !isCurrentView && !base) || (isCurrentView && Boolean(version.readError)))) return
+    const clicked: RunSnapshot = {
+      mode: request.mode,
+      retryAttemptId: request.mode === 'rematch' ? undefined : request.retryAttemptId,
+      requirementId, viewKey, isCurrentView, shownId,
+      currentToken: slot?.currentToken, seedToken: seed?.seedToken,
+      base, invalidated: Boolean(slot?.invalidatedAt),
+    }
+    void withConnection(async (connectionId, signal) => {
+      const resolved = await resolveRunBody(client, latestView, clicked, signal)
+      if (!mounted.current || resolved.kind === 'aborted') return
+      if (resolved.kind === 'error') { setLocalError(resolved.message); return }
+      await submit({ kind: 'run', body: { connectionId, ...resolved.body } })
+    }, { alwaysConfirm: true })
   }
 
   async function save({ addInterfaceIds, removeInterfaceIds }: ConfigChanges, pinned?: ConfigSaveSource, reviewedView = viewKey) {
@@ -209,7 +222,7 @@ export function useConfigWorkspace({
   }
 
   async function adopt(continueAfter?: boolean) {
-    if (!canAdopt || !slot || !selected?.currentAttemptId || busy || running || saveOpen.current) return
+    if (!canAdopt || !slot || !selected?.currentAttemptId || busy || running || saveOpen.current || choiceOpen.current) return
     const identity = {
       action: 'adopt' as const, candidateId: selected.candidateId, expectedCurrentToken: slot.currentToken,
       expectedCandidateToken: selected.candidateToken, expectedAttemptId: selected.currentAttemptId,
