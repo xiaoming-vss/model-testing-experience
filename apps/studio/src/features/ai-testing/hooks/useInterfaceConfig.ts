@@ -15,6 +15,8 @@ const rootKey = (requirementId: string) => ['interfaceConfig', requirementId] as
 export const configCurrentKey = (requirementId: string) => [...rootKey(requirementId), 'current'] as const
 const adoptionKey = (requirementId: string) => [...rootKey(requirementId), 'acknowledgedAdoption'] as const
 export const configDetailKey = (requirementId: string, id: string) => [...rootKey(requirementId), 'candidate', id] as const
+export const configRemovalAttemptKey = (requirementId: string, actorId?: string) =>
+  [...rootKey(requirementId), 'removalAttempt', actorId] as const
 const pageSize = 20
 
 export function readyConfigCandidate(client: QueryClient, requirementId: string, id: string) {
@@ -53,7 +55,7 @@ type Pending = { command: Command; uncertain: boolean }
 type Receipt =
   | { kind: 'run'; attemptId: string }
   | { kind: 'continueExtraction'; target: ConfigExtractionTarget }
-  | { kind: 'create' | 'edit' | 'derive'; candidateId: string }
+  | { kind: 'create' | 'edit' | 'derive'; candidateId: string; candidateToken?: string; currentAttemptId?: string | null }
   | ({ kind: 'adopt' } & Awaited<ReturnType<typeof interfaceConfigApi.adopt>>)
 
 type WithoutRequestId<T> = T extends { requestId: string } ? Omit<T, 'requestId'> : never
@@ -169,9 +171,18 @@ function refreshConfigWorkflow(client: QueryClient, requirementId: string, comma
 async function executeConfigCommand(requirementId: string, command: Command, replay: boolean): Promise<Receipt> {
   switch (command.kind) {
     case 'run': return { kind: 'run', attemptId: (await interfaceConfigApi.run(requirementId, command.body)).attemptId }
-    case 'create': return { kind: 'create', candidateId: (await interfaceConfigApi.create(requirementId, command.body)).candidateId }
-    case 'edit': return { kind: 'edit', candidateId: (await interfaceConfigApi.edit(requirementId, command.id, command.body)).candidateId }
-    case 'derive': return { kind: 'derive', candidateId: (await interfaceConfigApi.derive(requirementId, command.id, command.body)).candidateId }
+    case 'create': {
+      const r = await interfaceConfigApi.create(requirementId, command.body)
+      return { kind: 'create', candidateId: r.candidateId, candidateToken: r.candidateToken, currentAttemptId: r.currentAttemptId }
+    }
+    case 'edit': {
+      const r = await interfaceConfigApi.edit(requirementId, command.id, command.body)
+      return { kind: 'edit', candidateId: r.candidateId, candidateToken: r.candidateToken, currentAttemptId: r.currentAttemptId }
+    }
+    case 'derive': {
+      const r = await interfaceConfigApi.derive(requirementId, command.id, command.body)
+      return { kind: 'derive', candidateId: r.candidateId, candidateToken: r.candidateToken }
+    }
     case 'adopt': {
       if (!replay) {
         const check = await interfaceConfigApi.checkAdoption(requirementId, command.body)

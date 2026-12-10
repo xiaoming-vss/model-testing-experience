@@ -176,6 +176,7 @@ let legacyRunning: boolean
 let runProducesEmpty: boolean
 let adoptedDetailReply: (() => Promise<Response>) | undefined
 let adoptedDeriveReply: (() => Promise<Response>) | undefined
+let patchReply: ((body: Record<string, unknown>) => Promise<Response>) | undefined
 let extractReply: ((body: Record<string, unknown>) => Response) | undefined
 let calls: { path: string; method: string; body: Record<string, unknown> }[]
 
@@ -192,6 +193,7 @@ beforeEach(() => {
   allowReview = true
   adoptedDetailReply = undefined
   adoptedDeriveReply = undefined
+  patchReply = undefined
   extractReply = undefined
   slot = {
     stage: 'interface_config',
@@ -275,6 +277,7 @@ beforeEach(() => {
       return ok({ requestId: body.requestId, attemptId: 'run-2', status: 'queued', replayed: false }, 202)
     }
     if (relPath === '/candidates/version-2' && method === 'PATCH') {
+      if (patchReply) return patchReply(body)
       if (failEdit) {
         failEdit = false
         candidate = { ...(candidate ?? makeCandidate()), candidateToken: 'new-token' }
@@ -465,7 +468,7 @@ it('prevents duplicate additions and immediately writes multi-selected library i
   close()
 })
 
-it('removes an interface with confirmation and restores it through one-click undo', async () => {
+it('removes a manual interface on a pure-capture candidate with confirmation and supports version-locked undo', async () => {
   candidate = makeCandidate([autoWithEvidence, manualItem])
   const { close } = mount()
   fireEvent.click(await screen.findByRole('button', { name: /候选 version-/ }))
@@ -473,7 +476,7 @@ it('removes an interface with confirmation and restores it through one-click und
 
   fireEvent.click(screen.getByRole('button', { name: '移出接口 推送心跳超时告警回调' }))
   const dialog = (await screen.findByText('移出当前接口配置？')).closest('.ant-modal') as HTMLElement
-  expect(within(dialog).getByText(/移出后将即时从当前已选接口清单移除/)).toBeInTheDocument()
+  expect(within(dialog).getByText(/移出后将即时更新当前候选清单/)).toBeInTheDocument()
   fireEvent.click(within(dialog).getByRole('button', { name: '确认移出' }))
 
   await waitFor(() => expect(writes('/candidates/version-2')).toHaveLength(1))
@@ -481,12 +484,17 @@ it('removes an interface with confirmation and restores it through one-click und
   expect(await screen.findByText('已将「推送心跳超时告警回调」移出配置（即时写入）')).toBeVisible()
   expect(screen.queryByRole('button', { name: '移出接口 推送心跳超时告警回调' })).not.toBeInTheDocument()
 
-  // Undo immediately writes back addInterfaceIds
-  fireEvent.click(screen.getByRole('button', { name: '撤销补回' }))
+  // Lossless undo immediately writes back addInterfaceIds with pinned post-removal candidateToken
+  const postRemovalToken = candidate.candidateToken
+  await waitFor(() => expect(screen.getByRole('button', { name: '撤销移出' })).toBeEnabled())
+  fireEvent.click(screen.getByRole('button', { name: '撤销移出' }))
   await waitFor(() => expect(writes('/candidates/version-2')).toHaveLength(2))
-  expect(writes('/candidates/version-2')[1].body).toMatchObject({ addInterfaceIds: ['if-webhook'] })
-  expect(await screen.findByText('已撤销补回「推送心跳超时告警回调」，接口已恢复至当前已选清单。')).toBeVisible()
-  expect(screen.getByText('已补回')).toBeVisible()
+  expect(writes('/candidates/version-2')[1].body).toMatchObject({
+    addInterfaceIds: ['if-webhook'],
+    expectedCandidateToken: postRemovalToken,
+  })
+  expect(await screen.findByText('已撤销移出「推送心跳超时告警回调」，手动接口已恢复至当前清单。')).toBeVisible()
+  expect(screen.getByText('已恢复')).toBeVisible()
   close()
 })
 
@@ -738,5 +746,157 @@ it('shows wait message for active legacy match and hides mutation buttons for re
   expect(screen.queryByRole('button', { name: /从接口库手动添加/ })).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: /移出接口/ })).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '重新匹配' })).not.toBeInTheDocument()
+  second.close()
+})
+
+it('locks the opened candidate/version in the picker modal and blocks writes after external refresh or candidate switch', async () => {
+  candidate = makeCandidate([autoWithEvidence], 'version-2')
+  extraCandidate = makeCandidate([manualItem], 'candidate-b')
+  const { client, close } = mount()
+  fireEvent.click(await screen.findByRole('button', { name: /候选 version-/ }))
+  await screen.findByText('创建采集任务')
+
+  fireEvent.click(screen.getByRole('button', { name: /从接口库手动添加/ }))
+  const dialog = (await screen.findByText('从项目接口库手动添加')).closest('.ant-modal') as HTMLElement
+  fireEvent.click(await within(dialog).findByRole('checkbox', { name: '选择接口 查询边缘节点健康度' }))
+
+  // External refresh advances version-2 candidateToken while picker is open
+  candidate = { ...candidate, candidateToken: 'token-refreshed' }
+  act(() => { client.setQueryData(configDetailKey('req', 'version-2'), candidate) })
+
+  expect(await within(dialog).findByText('当前候选或配置版本已变化')).toBeInTheDocument()
+  expect(within(dialog).getByRole('button', { name: /加入接口清单（1）/ })).toBeDisabled()
+  expect(writes('/candidates/version-2')).toHaveLength(0)
+
+  // Closing picker and switching to candidate-b never writes stale selection
+  fireEvent.click(within(dialog).getByRole('button', { name: /取\s*消/ }))
+  fireEvent.click(screen.getByRole('button', { name: /候选 candidat/ }))
+  await screen.findByText('推送心跳超时告警回调')
+  expect(writes('/candidates/version-2')).toHaveLength(0)
+  expect(writes('/candidates/candidate-b')).toHaveLength(0)
+
+  // Open picker on current adopted version; changing adopted source also locks submission
+  const adopted = { ...makeCandidate([autoWithEvidence], 'adopted-v1'), editable: false }
+  slot = { ...slot, candidateId: 'adopted-v1', currentToken: 'adopt-1', interfaceConfig: adopted.interfaceConfig }
+  adoptedCandidates.set('adopted-v1', adopted)
+  act(() => {
+    client.setQueryData(configCurrentKey('req'), slot)
+    client.setQueryData(configDetailKey('req', 'adopted-v1'), adopted)
+  })
+  fireEvent.click(screen.getByRole('button', { name: '查看当前内容' }))
+  await screen.findByText('创建采集任务')
+  fireEvent.click(screen.getByRole('button', { name: /从接口库手动添加/ }))
+  const adoptedDialog = (await screen.findByText('从项目接口库手动添加')).closest('.ant-modal') as HTMLElement
+  fireEvent.click(await within(adoptedDialog).findByRole('checkbox', { name: '选择接口 查询边缘节点健康度' }))
+  slot = { ...slot, candidateId: 'candidate-b', currentToken: 'adopt-2', interfaceConfig: extraCandidate.interfaceConfig }
+  act(() => { client.setQueryData(configCurrentKey('req'), slot) })
+  expect(await within(adoptedDialog).findByText('当前候选或配置版本已变化')).toBeInTheDocument()
+  expect(within(adoptedDialog).getByRole('button', { name: /加入接口清单（1）/ })).toBeDisabled()
+  expect(writes('/candidates/adopted-v1/derive')).toHaveLength(0)
+  expect(writes('/candidates/candidate-b/derive')).toHaveLength(0)
+  close()
+})
+
+it('replays an uncertain manual-add command with the exact original requestId and payload', async () => {
+  candidate = makeCandidate([autoWithEvidence], 'version-2')
+  patchReply = async () => ok({ reason: 'timeout' }, 408)
+  const { close } = mount()
+  fireEvent.click(await screen.findByRole('button', { name: /候选 version-/ }))
+  await screen.findByText('创建采集任务')
+
+  fireEvent.click(screen.getByRole('button', { name: /从接口库手动添加/ }))
+  const dialog = (await screen.findByText('从项目接口库手动添加')).closest('.ant-modal') as HTMLElement
+  fireEvent.click(await within(dialog).findByRole('checkbox', { name: '选择接口 查询边缘节点健康度' }))
+  fireEvent.click(within(dialog).getByRole('button', { name: /加入接口清单（1）/ }))
+
+  const replayBtn = await within(dialog).findByRole('button', { name: '重试上次请求' })
+  expect(within(dialog).getByRole('button', { name: /加入接口清单/ })).toBeDisabled()
+  const firstBody = writes('/candidates/version-2')[0].body
+
+  patchReply = undefined
+  fireEvent.click(replayBtn)
+  await waitFor(() => expect(writes('/candidates/version-2')).toHaveLength(2))
+  expect(writes('/candidates/version-2')[1].body).toEqual(firstBody)
+  expect(await screen.findByText('已手动添加 1 个接口（即时写入）')).toBeVisible()
+  expect(await screen.findByText('查询边缘节点健康度')).toBeVisible()
+  close()
+})
+
+it('warns on lossy automatic or legacy-graph removal and never offers a misleading undo label', async () => {
+  candidate = {
+    ...makeCandidate([autoWithEvidence, manualItem], 'version-2'),
+    interfaceConfig: {
+      ...listing([autoWithEvidence, manualItem]),
+      graph: { schemaVersion: 'api_dependency_graph/1.0', scenarios: [{ scenarioId: 's1', title: 'S1', steps: [] }] },
+    },
+  }
+  const { close } = mount()
+  fireEvent.click(await screen.findByRole('button', { name: /候选 version-/ }))
+  await screen.findByText('创建采集任务')
+
+  fireEvent.click(screen.getByRole('button', { name: '移出接口 创建采集任务' }))
+  const dialog = (await screen.findByText('移出当前接口配置？')).closest('.ant-modal') as HTMLElement
+  expect(within(dialog).getByText(/无法直接恢复自动来源、命中理由与原文引文/)).toBeInTheDocument()
+  expect(within(dialog).getByText(/同步清理该接口关联的旧步骤与连线/)).toBeInTheDocument()
+  fireEvent.click(within(dialog).getByRole('button', { name: '确认移出' }))
+
+  expect(await screen.findByText('已将「创建采集任务」移出配置（即时写入）')).toBeVisible()
+  expect(screen.queryByRole('button', { name: /撤销/ })).not.toBeInTheDocument()
+  const reAddBtn = await screen.findByRole('button', { name: '重新手动添加' })
+  await waitFor(() => expect(reAddBtn).toBeEnabled())
+  fireEvent.click(reAddBtn)
+  expect(await screen.findByText('已将「创建采集任务」以手动添加方式重新加入当前清单。')).toBeVisible()
+  close()
+})
+
+it('offers lossless return-to-origin after deriving a removal from the adopted version', async () => {
+  const adopted = { ...makeCandidate([autoWithEvidence, manualItem], 'adopted-v1'), editable: false }
+  slot = { ...slot, candidateId: 'adopted-v1', interfaceConfig: adopted.interfaceConfig }
+  adoptedCandidates.set('adopted-v1', adopted)
+  const { close } = mount()
+  await screen.findByText('创建采集任务')
+
+  fireEvent.click(screen.getByRole('button', { name: '移出接口 创建采集任务' }))
+  const dialog = (await screen.findByText('移出当前接口配置？')).closest('.ant-modal') as HTMLElement
+  expect(within(dialog).getByText(/原当前采用版本保持不变/)).toBeInTheDocument()
+  expect(within(dialog).queryByText(/无法直接恢复自动来源/)).not.toBeInTheDocument()
+  fireEvent.click(within(dialog).getByRole('button', { name: '确认移出' }))
+
+  const returnBtn = await screen.findByRole('button', { name: '返回原版本' })
+  expect(screen.queryByRole('button', { name: /撤销/ })).not.toBeInTheDocument()
+  fireEvent.click(returnBtn)
+  expect(await screen.findByText('创建采集任务')).toBeVisible()
+  close()
+})
+
+it('preserves removal context across close/reopen during uncertain replay and blocks undo after version drift', async () => {
+  candidate = makeCandidate([autoWithEvidence, manualItem], 'version-2')
+  patchReply = async () => ok({ reason: 'timeout' }, 408)
+  const first = mount()
+  fireEvent.click(await screen.findByRole('button', { name: /候选 version-/ }))
+  await screen.findByText('推送心跳超时告警回调')
+
+  fireEvent.click(screen.getByRole('button', { name: '移出接口 推送心跳超时告警回调' }))
+  const dialog = (await screen.findByText('移出当前接口配置？')).closest('.ant-modal') as HTMLElement
+  fireEvent.click(within(dialog).getByRole('button', { name: '确认移出' }))
+  await within(dialog).findByRole('button', { name: '重试上次请求' })
+  const originalBody = writes('/candidates/version-2')[0].body
+  first.close()
+
+  // Reopen with same QueryClient; uncertain replay still restores notice using cached metadata
+  patchReply = undefined
+  const second = mount(first.client)
+  fireEvent.click(await screen.findByRole('button', { name: '重试上次请求' }))
+  await waitFor(() => expect(writes('/candidates/version-2')).toHaveLength(2))
+  expect(writes('/candidates/version-2')[1].body).toEqual(originalBody)
+  expect(await screen.findByText('已将「推送心跳超时告警回调」移出配置（即时写入）')).toBeVisible()
+  await waitFor(() => expect(screen.getByRole('button', { name: '撤销移出' })).toBeEnabled())
+
+  // External version drift disables undo so it cannot write to a different version
+  candidate = { ...candidate!, candidateToken: 'external-drift-token' }
+  act(() => { second.client.setQueryData(configDetailKey('req', 'version-2'), candidate) })
+  expect(await screen.findByText('当前候选版本已变化，无法直接针对此移出执行恢复。')).toBeVisible()
+  expect(screen.getByRole('button', { name: '撤销移出' })).toBeDisabled()
+  expect(writes('/candidates/version-2')).toHaveLength(2)
   second.close()
 })

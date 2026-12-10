@@ -74,12 +74,17 @@ type Props = {
   requirementId: string
   existingInterfaceIds: readonly string[]
   saving: boolean
+  versionChanged?: boolean
+  uncertainAdd?: boolean
+  errorMessage?: string
+  onReplayAdd?: () => Promise<void>
   onCancel: () => void
-  onConfirm: (interfaceIds: string[]) => Promise<void>
+  onConfirm: (interfaceIds: string[]) => Promise<boolean>
 }
 
 export function InterfaceLibraryPickerModal({
-  open, projectId, requirementId, existingInterfaceIds, saving, onCancel, onConfirm,
+  open, projectId, requirementId, existingInterfaceIds, saving, versionChanged = false,
+  uncertainAdd = false, errorMessage, onReplayAdd, onCancel, onConfirm,
 }: Props) {
   const [scope, setScope] = useState<'requirement' | 'project'>('requirement')
   const [keyword, setKeyword] = useState('')
@@ -110,9 +115,9 @@ export function InterfaceLibraryPickerModal({
   }
 
   async function handleConfirm() {
-    if (!effectiveChecked.length || saving) return
-    await onConfirm(effectiveChecked)
-    setCheckedIds([]); setKeyword(''); setRepositoryFilter('all')
+    if (!effectiveChecked.length || saving || versionChanged || uncertainAdd) return
+    const ok = await onConfirm(effectiveChecked)
+    if (ok) { setCheckedIds([]); setKeyword(''); setRepositoryFilter('all') }
   }
 
   return (
@@ -124,9 +129,9 @@ export function InterfaceLibraryPickerModal({
             已勾选 <b className="text-(--srf-text)">{effectiveChecked.length}</b> 个新接口（自动防止重复添加）
           </span>
           <div className="flex items-center gap-2">
-            <Button onClick={resetAndClose} disabled={saving}>取消</Button>
-            <Button type="primary" icon={<PlusOutlined aria-hidden />} loading={saving}
-              disabled={!effectiveChecked.length} onClick={() => void handleConfirm()}>
+            <Button onClick={resetAndClose} disabled={saving && !uncertainAdd}>取消</Button>
+            <Button type="primary" icon={<PlusOutlined aria-hidden />} loading={saving && !uncertainAdd}
+              disabled={!effectiveChecked.length || versionChanged || uncertainAdd} onClick={() => void handleConfirm()}>
               加入接口清单（{effectiveChecked.length}）
             </Button>
           </div>
@@ -162,6 +167,16 @@ export function InterfaceLibraryPickerModal({
           ) : null}
         </div>
 
+        {versionChanged ? (
+          <Alert showIcon type="warning" title="当前候选或配置版本已变化"
+            description="为避免把已选接口误写到其他候选版本，已锁定本次提交；请关闭弹窗并核对最新版本后再手动添加。" />
+        ) : null}
+        {uncertainAdd ? (
+          <Alert showIcon type="warning" title="上次添加请求的结果尚未确认"
+            description="请求可能已送达，请先重试上次请求，避免重复写入或重复派生候选。"
+            action={onReplayAdd ? <Button size="small" onClick={() => void onReplayAdd()}>重试上次请求</Button> : undefined} />
+        ) : null}
+        {!uncertainAdd && errorMessage ? <Alert showIcon type="error" title={errorMessage} /> : null}
         {catalog.bindingsError ? <Alert showIcon type="warning" title={`读取需求关联仓库失败：${getErrorMessage(catalog.bindingsError)}`} /> : null}
         {catalog.error ? (
           <Alert showIcon type="error" title={`读取接口库失败：${getErrorMessage(catalog.error)}`}

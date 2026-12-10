@@ -168,7 +168,9 @@ export function useConfigWorkspace({
 
   async function save({ addInterfaceIds, removeInterfaceIds }: ConfigChanges, pinned?: ConfigSaveSource, reviewedView = viewKey) {
     if (busy || saveOpen.current || choiceOpen.current || !writable) return
-    if (reviewedView !== viewKey || (pinned && pinned.candidateId !== shownId)) return
+    if (reviewedView !== viewKey || (pinned && pinned.candidateId !== shownId)) {
+      setLocalError('配置版本已变化，请复核后重试。'); return
+    }
     const added = addInterfaceIds?.filter(id => !list?.interfaceIds.includes(id))
     const removed = removeInterfaceIds?.filter(id => list?.interfaceIds.includes(id))
     if (!added?.length && !removed?.length) return

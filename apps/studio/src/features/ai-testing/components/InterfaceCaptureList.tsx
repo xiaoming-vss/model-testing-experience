@@ -12,6 +12,7 @@ type Props = {
   isCurrentView: boolean
   canRemove: boolean
   restoredId?: string
+  restoredLabel?: string
   onRemove: (interfaceId: string) => void
 }
 
@@ -32,11 +33,12 @@ function reasonSummary(item: InterfaceConfigItem) {
 }
 
 function CaptureListRow({
-  item, expanded, restored, canRemove, onToggleEvidence, onRemove,
+  item, expanded, restored, restoredLabel, canRemove, onToggleEvidence, onRemove,
 }: {
   item: InterfaceConfigItem
   expanded: boolean
   restored: boolean
+  restoredLabel?: string
   canRemove: boolean
   onToggleEvidence: (id: string) => void
   onRemove: (id: string) => void
@@ -52,7 +54,7 @@ function CaptureListRow({
         <div className={styles.itemHead}>
           {method ? <MethodBadge method={method} className={styles.methodBadge} /> : null}
           <span className={styles.interfaceName}>{name}</span>
-          {restored ? <Tag className="m-0" color="processing">已补回</Tag> : null}
+          {restored ? <Tag className="m-0" color="processing">{restoredLabel || '已恢复'}</Tag> : null}
           {item.availability === 'unavailable' ? <Tag className="m-0" color="warning">已不可用</Tag> : null}
         </div>
         <code className="mt-0.5 block font-mono text-[11px] text-(--srf-text-secondary)">{pathText}</code>
@@ -102,7 +104,7 @@ function CaptureListRow({
   )
 }
 
-export function InterfaceCaptureList({ items, isCurrentView, canRemove, restoredId, onRemove }: Props) {
+export function InterfaceCaptureList({ items, isCurrentView, canRemove, restoredId, restoredLabel, onRemove }: Props) {
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all')
   const [query, setQuery] = useState('')
   const [methodFilter, setMethodFilter] = useState('all')
@@ -121,7 +123,7 @@ export function InterfaceCaptureList({ items, isCurrentView, canRemove, restored
   }, [items])
   const repositoryOptions = useMemo(() => {
     const names = [...new Set(items.map(repositoryLabel))].sort((a, b) => a.localeCompare(b, 'zh-CN'))
-    return [{ value: 'all', label: '全部模块 / 仓库' }, ...names.map(value => ({ value, label: value }))]
+    return [{ value: 'all', label: '全部仓库' }, ...names.map(value => ({ value, label: value }))]
   }, [items])
   const activeRepositoryFilter = repositoryFilter !== 'all' && !repositoryOptions.some(opt => opt.value === repositoryFilter)
     ? 'all' : repositoryFilter
@@ -159,7 +161,7 @@ export function InterfaceCaptureList({ items, isCurrentView, canRemove, restored
             className="min-w-[160px] max-w-[260px] flex-1" />
           <Select size="small" aria-label="HTTP Method 筛选" value={methodFilter} onChange={setMethodFilter}
             options={methodOptions} className="w-[104px]" />
-          <Select size="small" aria-label="模块筛选" value={activeRepositoryFilter} onChange={setRepositoryFilter}
+          <Select size="small" aria-label="所属仓库筛选" value={activeRepositoryFilter} onChange={setRepositoryFilter}
             options={repositoryOptions} className="w-[152px]" />
         </div>
       </div>
@@ -170,7 +172,7 @@ export function InterfaceCaptureList({ items, isCurrentView, canRemove, restored
             <thead>
               <tr>
                 <th className={canRemove ? 'w-[35%]' : 'w-[39%]'}>接口名称与路径</th>
-                <th className="w-[17%]">所属模块 / 仓库</th>
+                <th className="w-[17%]">所属仓库</th>
                 <th className="w-[11%]">来源</th>
                 <th className={canRemove ? 'w-[28%]' : 'w-[33%]'}>命中理由（点击原文）</th>
                 {canRemove ? <th className={`w-[9%] ${styles.actionHeader}`}>操作</th> : null}
@@ -183,6 +185,7 @@ export function InterfaceCaptureList({ items, isCurrentView, canRemove, restored
                   item={item}
                   expanded={Boolean(expandedIds[item.interfaceId])}
                   restored={restoredId === item.interfaceId}
+                  restoredLabel={restoredLabel}
                   canRemove={canRemove}
                   onToggleEvidence={id => setExpandedIds(prev => ({ ...prev, [id]: !prev[id] }))}
                   onRemove={onRemove}

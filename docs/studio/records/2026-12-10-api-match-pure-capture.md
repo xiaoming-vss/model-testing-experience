@@ -1,7 +1,7 @@
 # 2026-12-10 接口配置「纯接口捕获」极简清单前端实施记录
 
 - 日期：2026-12-10
-- 状态：已完成自检，待合并与评审
+- 状态：首轮独立评审问题已修复，待复审
 - 负责人：Studio 维护者
 - 来源：事项 50 阶段 1B（以阶段 1A 契约 `dev` `dd2e712a` 及用户确认的纯接口捕获视觉基线为准）
 - 关联：[界面规范](../UI-GUIDELINES.md#接口配置提取) · [接口配置契约](../../control-plane/api-interface-config-contract.md) · [ADR 0049](../../control-plane/adr/0049-unified-api-interface-configuration.md) · [2026-12-09 接口配置工作台改版实施记录](2026-12-09-interface-config-redesign.md)（接口配置前端视图被本记录取代）
@@ -29,3 +29,21 @@
   - 匹配进行中、零命中空态与匹配失败态均按预期渲染；
   - 全部 7 组场景均为 **0 `console.error`、0 Drawer 弃用告警、0 横向溢出**（`docScrollWidth === innerWidth`）。
 - 浏览器验证使用隔离模拟响应夹具，真实控制面持久化、并发与采用续跑由后端阶段 1A 契约及既有守卫承担。
+
+## 独立评审修复（ctx_f0748f0aeb31）
+
+- **手动补选弹窗锁定版本与重放**：`InterfaceConfigWorkspace.tsx` 打开补选弹窗时锁定当时的 `requirementId`、`viewKey`、候选 ID、`expectedCandidateToken`、`expectedAttemptId` 与 `existingInterfaceIds`；期间发生候选切换、当前采用变更或外部刷新时，弹窗提示版本变化并禁用提交，`useConfigWorkspace.save` 亦同步拦截，防止误写到新候选。网络超时或 5xx 导致结果不明时，弹窗与侧栏均保留原请求体与 `requestId`，通过「重试上次请求」精确重放，写回执后才关闭并清空勾选。
+- **诚实移出后果与无损恢复边界**：核查后端契约（`apps/control-plane/src/testing_agent/routers/requirements.py`、`services/api_interface_config.py`、`domain/api_interface_config.py`）确认现有接口仅提供 `POST /candidates`、`PATCH /candidates/{candidateId}` 与 `POST /candidates/{candidateId}/derive`，无尝试回滚或无损撤销接口；`InterfaceConfigSelection.apply()` 在移出后删除 `match_reasons`、重加 ID 时强制置 `source="manual"`（导致 `_configuration_match_evidence()` 不再投影 `matchEvidence`），且含旧图候选会由 `freeze_graph_edit()` 清理关联步骤与连线。据此改造：
+  - 从已采用或冻结候选移出（`derive`）时，原版本完好保留，移出后提示提供「返回原版本」无损切回；
+  - 仅在可编辑且无旧版关联图的候选上移出「手动添加且可用」接口时，提供锁定写后 `candidateToken`/`currentAttemptId` 的「撤销移出」；
+  - 可编辑候选移出自动捕获项或含旧图历史候选时，确认弹窗如实提示无法无损恢复自动来源/理由/原文引文或旧步骤连线，移出后不标作「撤销」，仅在接口可用时提供明确标注的「重新手动添加」（同样受写后版本令牌保护）。
+  - 需协调方定夺：若产品要求对可编辑候选的自动捕获项支持真正无损「撤销移出」，需后端后续补充尝试恢复或保留自动依据/引文的专用契约，本期不扩展后端。
+- **关窗重开重放与跨版本撤销守卫**：`useInterfaceConfigAside.ts` 将在途移出上下文存入与 `pending` 同生命周期的 TanStack Query 缓存（`configRemovalAttemptKey`），不再依赖组件卸载即丢失的本地 `attempted` 状态；关窗重开后点击「重试上次请求」可按原请求精确重放并恢复对应提示；移出后回执携带 `candidateToken`/`currentAttemptId`，若候选版本发生外部漂移或切换，立即禁用撤销/重新添加，避免跨候选或跨版本误写。
+- **活文档与断点收敛**：更新现行规范 [UI-GUIDELINES.md](../UI-GUIDELINES.md#接口配置提取) 移除已废弃的依赖图/场景/生成前检查组件说明；`tailwind.css` 仅保留 Chromium 900px 修复所需的 `--breakpoint-narrow: 900.5px`，将 `--breakpoint-narrow-md` 与 `--breakpoint-narrow-sm` 收敛回原值 `1000.01px` / `760.01px`。
+- **「逐批日志」与「模块筛选」契约核查结论**：
+  - 逐批日志：`apps/ai-worker/src/testing_agent_ai_worker/tasks/api_interface_match/capture.py` 仅将 `batch_index/batch_count` 写入 Worker 日志；`apps/control-plane/src/testing_agent/services/stage_storage/worker_service.py` 与 `worker_events.py` 的 `apply_auxiliary_progress()` 不落盘详细进度载荷（传空 `{}`）；控制面除 Bug 活动外无需求/任务活动流接口，接口配置仅暴露 `GET /attempts/latest` 与 `GET /attempts/{attemptId}`（`attemptId,status,candidateId,errorCode,errorMessage,warnings`）。前端严格不伪造批次事件，如实标注为「捕获尝试状态记录」。
+  - 模块筛选：`api_interfaces` 表（`models/api_interface.py`、`schemas/api_interface.py`）无 `module` 列，接口归属为 `softwareRepositoryId`/`softwareRepositoryName`，接口库分组使用 `tags_json` 首个标签；`InterfaceConfigItem`（`schemas/api_interface_config.py`）仅投影 `softwareRepositoryId`/`softwareRepositoryName` 而不投影 `tags`。前端已将筛选器与列头明确标注为「所属仓库 / 全部仓库」，如实反映当前契约字段。
+- **回归与复验（2026-12-10）**：
+  - `InterfaceConfigWorkspace.test.tsx` 新增 5 条回归用例（共 18 条），覆盖补选弹窗版本锁定与外部刷新/切换拦截、不确定手动添加原请求重放、自动项与旧图移出如实警告且无误导性撤销、采用版派生移出「返回原版本」、关窗重开不确定移出重放与版本漂移阻断撤销；
+  - Node `v22.23.1` 执行 `VITEST_MAX_WORKERS=2 npm run verify` 退出码 `0`：**238 个测试文件全部通过，1410 个用例通过，0 个失败**；
+  - 隔离 DFMR 夹具在无头 Chromium 复验 8 组场景（`1440×900` 深/浅、`900×900` 深/浅、匹配进行中、零命中空态、匹配失败态、含旧 `graph/validation/matchReport` 历史候选）：全部 **0 `console.error`、0 Drawer 弃用告警、0 横向溢出**（`1440×900` 主区 `1100×816` / 侧栏 `304×816` / 手柄 `30×68`；`900×900` 主区 `868×733` / 侧栏 `868×583` / 手柄 `68×30`）。本地复查产物（验证日志、8 张截图、`metrics.json` 与夹具脚本）保留于子工作区忽略目录 `.scratch/step1-match-studio-verify/`（本地工作副本，不提交亦不作为长期证据）。说明：未在浏览器中连调真实控制面与真实模型执行，亦未实测 `<760px` 手机视口。

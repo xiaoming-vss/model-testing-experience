@@ -185,13 +185,14 @@ function AdoptSplitControl({
 }
 
 export function StageActions({
-  workspace, running, readError, onRetryRemoval, replayRemoval, canRetryRemoval,
+  workspace, running, readError, onRetryRemoval, replayRemoval, replayAdd, canRetryRemoval,
 }: {
   workspace: ReturnType<typeof useConfigWorkspace>
   running: boolean
   readError: unknown
   onRetryRemoval?: () => void
   replayRemoval?: () => Promise<void>
+  replayAdd?: () => Promise<void>
   canRetryRemoval: boolean
 }) {
   const {
@@ -212,8 +213,12 @@ export function StageActions({
       <div className="gc-candidate-dock">
         {pending?.uncertain ? (
           <Alert type="warning" showIcon title="上次请求的结果尚未确认" action={
-            <Button size="small" disabled={!replayRemoval && pending.command.kind === 'continueExtraction' && !can('execute')}
-              onClick={() => { if (replayRemoval) { void replayRemoval(); return } void replay() }}>
+            <Button size="small" disabled={!replayRemoval && !replayAdd && pending.command.kind === 'continueExtraction' && !can('execute')}
+              onClick={() => {
+                if (replayRemoval) { void replayRemoval(); return }
+                if (replayAdd) { void replayAdd(); return }
+                void replay()
+              }}>
               重试上次请求
             </Button>
           } />

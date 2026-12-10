@@ -177,7 +177,7 @@ export const interfaceConfigApi = {
   edit: (requirementId: string, candidateId: string, body: { requestId: string } & CandidateGuard & ConfigChanges) =>
     send<CandidateReceipt>(`${path(requirementId)}/candidates/${encodeURIComponent(candidateId)}`, body, 'PATCH'),
   derive: (requirementId: string, candidateId: string, body: { requestId: string } & CandidateGuard & ConfigChanges) =>
-    send<{ candidateId: string }>(`${path(requirementId)}/candidates/${encodeURIComponent(candidateId)}/derive`, body),
+    send<{ candidateId: string; candidateToken?: string; snapshotId?: string }>(`${path(requirementId)}/candidates/${encodeURIComponent(candidateId)}/derive`, body),
   checkAdoption: (requirementId: string, body: CandidateAdoptBody) =>
     send<AdoptionCheck>(`${path(requirementId)}/adoption/check`, body),
   adopt: (requirementId: string, body: CandidateAdoptBody) =>

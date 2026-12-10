@@ -39,7 +39,7 @@ export function CaptureRunningPanel({
             </Button>
           </div>
         </header>
-        <div className={`${styles.logSurface} max-h-[300px] min-h-[180px] overflow-y-auto px-4 py-3`} role="log" aria-live="polite">
+        <div className={`${styles.logSurface} max-h-[300px] min-h-[180px] overflow-y-auto px-4 py-3`} role="log" aria-live="polite" aria-label="捕获尝试状态记录">
           {entries.map(entry => (
             <div key={entry.key} className="flex gap-2.5">
               <span className="shrink-0 text-(--srf-terminal-muted)">[{entry.time}]</span>
@@ -52,6 +52,9 @@ export function CaptureRunningPanel({
               </span>
             </div>
           ))}
+        </div>
+        <div className="border-t border-(--srf-card-border) bg-(--app-list-toolbar-bg) px-4 py-2 text-[11px] text-(--srf-text-muted)">
+          以上仅展示服务端尝试状态与警告的实时观测记录；完成后将自动打开本次捕获候选。
         </div>
       </div>
     </div>
