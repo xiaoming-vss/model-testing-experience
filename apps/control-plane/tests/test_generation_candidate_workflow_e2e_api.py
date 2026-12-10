@@ -6415,6 +6415,7 @@ def test_capture_matches_without_response_fields_and_continues_without_graph(con
         output["matchMode"] = "interface_capture"
         action = output["scenarios"][0]["actions"][0]
         action["references"] = []
+        output["evidence"][0]["quote"] = "创建订单"
         assessment = output["actionMatches"][0]["assessments"][0]
         assessment["fit"] = "possible"
         assessment["differences"] = [
@@ -6999,7 +7000,18 @@ def test_unified_unresolved_reference_excludes_semantic_substitute(config_ready)
 
 
 @pytest.mark.parametrize("repo_status", ["limited", "failed"])
-@pytest.mark.parametrize("anchor", ["unscoped", "repository", "interface_id"])
+@pytest.mark.parametrize(
+    "anchor",
+    [
+        "unscoped",
+        "repository",
+        "interface_id",
+        "omitted_route",
+        "omitted_path",
+        "omitted_id",
+        "business",
+    ],
+)
 def test_capture_preserves_proved_anchors_with_incomplete_repository_search(
     config_ready, repo_status, anchor
 ):
@@ -7009,6 +7021,10 @@ def test_capture_preserves_proved_anchors_with_incomplete_repository_search(
         "unscoped": "POST /orders",
         "repository": "frontend-binding POST /orders",
         "interface_id": "orders-create POST /orders",
+        "omitted_route": "POST /orders",
+        "omitted_path": "/orders",
+        "omitted_id": "orders-create",
+        "business": "创建订单",
     }[anchor]
 
     def prepare(frozen):
@@ -7026,6 +7042,13 @@ def test_capture_preserves_proved_anchors_with_incomplete_repository_search(
             refs.append(
                 {"kind": "interface_id", "interfaceId": "orders-create", "evidenceId": "ev"}
             )
+        elif anchor.startswith("omitted") or anchor == "business":
+            refs.clear()
+            assessment = output["actionMatches"][0]["assessments"][0]
+            assessment["fit"] = "semantic"
+            assessment["differences"] = [
+                {"dimension": "business", "judgment": "supports", "note": "支持创建订单"}
+            ]
 
     attempt, _ = simulated_match(
         ready, unified=True, start_path="/candidate-run", prepare_frozen=prepare, edit=edit
@@ -7033,12 +7056,14 @@ def test_capture_preserves_proved_anchors_with_incomplete_repository_search(
     assert attempt["status"] == "succeeded"
     selection = config_saved(ready, attempt)["interfaceConfig"]
     assert "partial_catalog" in attempt["warnings"]
-    if anchor == "unscoped":
+    if anchor == "unscoped" or anchor.startswith("omitted"):
         assert selection["interfaceIds"] == []
         assert "direct_reference_unresolved" in attempt["warnings"]
     else:
         assert selection["interfaceIds"] == ["orders-create"]
-        assert selection["items"][0]["matchReason"] == "需求材料明确引用此接口"
+        assert selection["items"][0]["matchReason"] == (
+            "支持创建订单" if anchor == "business" else "需求材料明确引用此接口"
+        )
         assert "direct_reference_unresolved" not in attempt["warnings"]
 
 

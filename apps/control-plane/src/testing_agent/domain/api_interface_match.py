@@ -125,6 +125,28 @@ def direct_matches(
     return matches[0]
 
 
+HTTP_ROUTE_MENTION = re.compile(
+    r"(?<![a-z0-9_])(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)"
+    r"`?(?:\s*:\s*|\s+)`?(?:https?://|/)",
+    re.IGNORECASE,
+)
+BARE_ROUTE_QUOTE = re.compile(r"(?:https?://|/)\S*", re.IGNORECASE)
+IDENTIFIER_TOKEN = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*")
+
+
+def literal_reference_evidence(
+    evidence: dict[str, dict[str, Any]], catalog_ids: set[str]
+) -> set[str]:
+    """Identify quotes that need structured references before they can prove a match."""
+    return {
+        key
+        for key, item in evidence.items()
+        if HTTP_ROUTE_MENTION.search(item["quote"])
+        or BARE_ROUTE_QUOTE.fullmatch(item["quote"].strip().strip("`\"'“”‘’"))
+        or not catalog_ids.isdisjoint(IDENTIFIER_TOKEN.findall(item["quote"]))
+    }
+
+
 def capture_direct_matches(
     action: dict[str, Any],
     evidence: dict[str, dict[str, Any]],

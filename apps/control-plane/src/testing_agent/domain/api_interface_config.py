@@ -4,7 +4,11 @@ from typing import Any, Literal
 
 from pydantic import Field
 
-from testing_agent.domain.api_interface_match import capture_direct_matches, direct_matches
+from testing_agent.domain.api_interface_match import (
+    capture_direct_matches,
+    direct_matches,
+    literal_reference_evidence,
+)
 from testing_agent.domain.generation_root_fingerprints import fingerprint_root_input
 from testing_agent.schemas.api_dependency_graph import (
     DependencyGraph,
@@ -125,6 +129,11 @@ def interface_support_by_action(
     reference did not resolve to one library record here.
     """
     evidence = {item["evidenceId"]: item for item in result["evidence"]}
+    literal_evidence = (
+        literal_reference_evidence(evidence, {row["interfaceId"] for row in catalog})
+        if capture_repositories is not None
+        else set()
+    )
     actions = {
         action["actionId"]: action
         for scenario in result["scenarios"]
@@ -161,6 +170,9 @@ def interface_support_by_action(
                     found[identifier] = "direct"
                 continue
             if assessment["fit"] not in {"semantic", "possible"}:
+                continue
+            if not literal_evidence.isdisjoint(assessment["evidenceIds"]):
+                unresolved_actions.add(match["actionId"])
                 continue
             has_material = any(
                 evidence[key]["sourceBlockId"] in action["sourceBlockIds"]

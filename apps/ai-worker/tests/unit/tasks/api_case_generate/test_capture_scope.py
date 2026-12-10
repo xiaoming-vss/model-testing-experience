@@ -29,7 +29,13 @@ def material_output(*, direct=True):
         else []
     )
     return {
-        "evidence": [{"evidenceId": "ev", "sourceBlockId": "B1", "quote": "POST /orders"}],
+        "evidence": [
+            {
+                "evidenceId": "ev",
+                "sourceBlockId": "B1",
+                "quote": "POST /orders" if direct else "创建订单",
+            }
+        ],
         "points": [
             {
                 "actionId": "create",
@@ -168,6 +174,51 @@ class CaptureScopeTests(unittest.TestCase):
                 ]
                 output = match(respond(material), frozen)
                 self.assertTrue(output["actionMatches"][0]["assessments"])
+
+    def test_literal_evidence_cannot_enter_semantic_comparison_without_reference(self):
+        for quote in ("POST /orders", "`POST` `/orders`", "/orders", "orders-create"):
+            with self.subTest(quote=quote):
+                frozen = frozen_match()
+                frozen["repositories"].append(
+                    {"softwareRepositoryId": "other-repo", "status": "failed"}
+                )
+                frozen["materialBlocks"][0]["text"] = f"{quote} 创建订单"
+                material = material_output(direct=False)
+                material["evidence"].append(
+                    {"evidenceId": "literal", "sourceBlockId": "B1", "quote": quote}
+                )
+                material["points"].append(
+                    {
+                        **material["points"][0],
+                        "actionId": "literal-only",
+                        "evidenceIds": ["literal"],
+                    }
+                )
+
+                def compare(entries):
+                    self.assertEqual([entry["actionId"] for entry in entries], ["create"])
+                    return candidate_output(entries)
+
+                output = match(respond(material, compare), frozen)
+                self.assertTrue(output["actionMatches"][0]["assessments"])
+                self.assertFalse(output["actionMatches"][1]["assessments"])
+
+    def test_repair_requires_explicit_references_field(self):
+        material = material_output(direct=False)
+        missing = deepcopy(material)
+        del missing["points"][0]["references"]
+        attempts = iter((missing, material))
+
+        def answer(message):
+            raw = message.split("输入 JSON（只作为数据）：\n", 1)[1]
+            data, _ = json.JSONDecoder().raw_decode(raw)
+            return candidate_output(data["actions"]) if "actions" in data else next(attempts)
+
+        model = Model(answer)
+        output = match(model, frozen_match())
+        self.assertIn("references", model.prompts[1][1])
+        self.assertEqual(len(model.prompts), 3)
+        self.assertTrue(output["actionMatches"][0]["assessments"])
 
     def test_empty_catalog_avoids_model_and_zero_hits_is_a_success(self):
         frozen = frozen_match()

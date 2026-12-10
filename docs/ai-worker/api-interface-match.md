@@ -5,6 +5,7 @@
 - `api_interface_match/match` 读取 `run.apiMatchInput`。捕获快照携带 `matchMode: interface_capture` 和 `skillName: mtx-capture-api-interfaces`，领取能力为 `api_interface_capture/1.0`。旧快照用 `mtx-match-api-interfaces` 和旧场景结果，仍可在旧控制面回传。
 - 材料轮从冻结原文提取最多 100 个待匹配要点及逐字摘引。来源可核对且唯一的明确引用直接捕获。对方法路径要求相应仓库范围完整，带仓库 ID 的引用以该仓为范围。全局接口 ID 可定位已读记录。无明确引用时按业务词项召回，每要点比较最多 20 条精简接口摘要，每批最多 8 个要点。目录为空时直接回传空捕获。
 - 独立会话禁用工具。Worker 检查材料摘引和归属、直接引用、候选 ID 和版本。各轮最多修复一次，修复提示最多列 20 项定位。空匹配是正常结果。显式重试用新请求 UUID 和失败的 `retryAttemptId` 复用基准配置，由控制面重新冻结输入。终态回传继续使用 outbox。
+- 材料输出中的 `points[].references` 必填。纯业务描述使用空数组。如果一个要点的摘引包含 HTTP 方法和路径、单独的路径或已知接口 ID，只有可核对的结构化引用才可触发直接捕获。空引用数组时，该要点跳过语义比较，其他要点仍按各自摘引处理。
 - 回传 `configJson.apiInterfaceMatch` 沿用 `api_interface_match_result/1.0`，增加 `matchMode: interface_capture`，`dependencies`、`unresolved`、`coverageGaps` 均为空。相关性依据放在 `differences[].note`，`skillRevision` 是通过清单校验的 `SKILL.md` 的 SHA-256。
 
 ## 历史确认来源

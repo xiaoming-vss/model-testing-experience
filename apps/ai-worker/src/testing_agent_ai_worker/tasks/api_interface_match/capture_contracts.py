@@ -40,7 +40,7 @@ class MaterialPoint(MatchModel):
     verb: Id
     object: Annotated[str, StringConstraints(min_length=1, max_length=300)]
     evidence_ids: list[Id] = Field(min_length=1, max_length=8)
-    references: list[Reference] = Field(default_factory=list, max_length=8)
+    references: list[Reference] = Field(max_length=8)
 
 
 class Assessment(MatchModel):

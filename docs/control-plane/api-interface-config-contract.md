@@ -35,6 +35,8 @@
 
 旧 `apiMatchContext` 及旧任务 `interfaceIds` 保留原分支。旧记录和导入结果继续读取。首次统一采用后，旧配置写入口及从零开始的旧匹配入口返回 `interface_config_adopted`。旧确认来源的精确重试保留。
 
+纯捕获使用评估引用的冻结原文核对语义证据。若评估仅走语义路径，其摘引里的 HTTP 方法和路径、单独的路径或已知接口 ID 不能作为自动选集依据。省略结构化引用也会触发该校验。控制面对收到的这类评估沿用 `direct_reference_unresolved` 警告，其他具备独立业务证据的评估可正常命中。
+
 ## 接口依赖图与场景集合
 
 当前和候选详情的 `interfaceConfig` 增加可空 `graph`、`validation` 和 `matchReport`。清单行追加 `recordVersion` 和 `definitionDigest`，不可用时为空。当前视图的 `capabilities.dependencyGraphEnabled` 与统一配置有效范围一致。调用方仍按动作检查项目权限。

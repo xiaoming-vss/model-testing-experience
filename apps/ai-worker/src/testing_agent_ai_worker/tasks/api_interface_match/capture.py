@@ -19,6 +19,7 @@ from testing_agent_ai_worker.tasks.api_interface_match.capture_contracts import 
 )
 from testing_agent_ai_worker.tasks.api_interface_match.capture_scope import (
     CandidateCatalog,
+    literal_reference_evidence,
     material_points,
 )
 from testing_agent_ai_worker.tasks.api_interface_match.contracts import CAPTURE_MODE, RESULT_VERSION
@@ -191,6 +192,7 @@ async def capture_interfaces(
         input_count=len(blocks),
     )
     search = CandidateCatalog(catalog, repositories)
+    literal_evidence = literal_reference_evidence(evidence, set(catalog))
     assessments: dict[str, list[dict]] = {}
     entries = []
     for point in material["points"]:
@@ -212,6 +214,8 @@ async def capture_interfaces(
                         "direct",
                     )
                 ]
+            continue
+        if not literal_evidence.isdisjoint(point["evidenceIds"]):
             continue
         entries.append(
             {
