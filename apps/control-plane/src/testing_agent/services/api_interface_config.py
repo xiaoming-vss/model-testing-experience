@@ -11,7 +11,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from testing_agent.core.config import get_settings
 from testing_agent.core.errors import ErrBadRequest, ErrNotFound
 from testing_agent.domain.api_interface_config import (
+    MATCH_EVIDENCE_REFS,
     InterfaceConfigSelection,
+    MatchEvidenceRefs,
+    capture_evidence_refs,
     configuration_scope,
     interface_support_by_action,
     match_report,
@@ -30,6 +33,7 @@ from testing_agent.repositories.api_interface_config import (
     configuration_attempt,
     configuration_candidate,
     configuration_contents,
+    configuration_match_outputs,
     latest_configuration_adopted_token,
     latest_configuration_extraction,
     legacy_api_task,
@@ -65,6 +69,7 @@ from testing_agent.schemas.api_interface_config import (
     InterfaceConfigItem,
     InterfaceConfigMatchReport,
     InterfaceConfigView,
+    InterfaceMatchEvidence,
     LegacySeed,
     LegacySource,
 )
@@ -175,6 +180,7 @@ async def display_configuration(
     match_source: AiGenerationCandidate | None = None,
 ) -> InterfaceConfigView:
     summaries = await read_interface_summaries(session, project_id, set(selection.interface_ids))
+    evidence = await _configuration_match_evidence(session, requirement_id, selection, match_source)
     items = [
         InterfaceConfigItem(
             interface_id=identifier,
@@ -189,6 +195,7 @@ async def display_configuration(
             record_version=row.get("recordVersion"),
             definition_digest=row.get("definitionDigest"),
             match_reason=selection.match_reasons.get(identifier),
+            match_evidence=evidence.get(identifier),
         )
         for identifier in selection.interface_ids
         for row in [summaries.get(identifier, {})]
@@ -204,6 +211,38 @@ async def display_configuration(
     )
 
 
+async def _configuration_match_evidence(
+    session: AsyncSession,
+    requirement_id: str,
+    selection: InterfaceConfigSelection,
+    candidate: AiGenerationCandidate | None,
+) -> dict[str, InterfaceMatchEvidence]:
+    sources = capture_evidence_refs(candidate.source_snapshot_json if candidate else None)
+    refs = {
+        identifier: sources[identifier]
+        for identifier in selection.interface_ids
+        if selection.sources[identifier] == "automatic" and identifier in sources
+    }
+    outputs = await configuration_match_outputs(
+        session, requirement_id, {ref["attemptId"] for ref in refs.values()}
+    )
+    evidence: dict[str, dict[str, Any]] = {}
+    for attempt_id, raw in outputs.items():
+        try:
+            result = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(result, dict) and result.get("matchMode") == CAPTURE_MODE:
+            evidence[attempt_id] = {item["evidenceId"]: item for item in result["evidence"]}
+    return {
+        identifier: InterfaceMatchEvidence(
+            source_block_id=item["sourceBlockId"], locator=item["locator"], quote=item["quote"]
+        )
+        for identifier, ref in refs.items()
+        if (item := evidence.get(ref["attemptId"], {}).get(ref["evidenceId"])) is not None
+    }
+
+
 async def local_candidate(
     session: AsyncSession,
     *,
@@ -215,6 +254,7 @@ async def local_candidate(
     parent: AiGenerationCandidate | None = None,
     edit: bool = False,
     match_attempt_id: str | None = None,
+    match_evidence_refs: MatchEvidenceRefs | None = None,
 ) -> str:
     """Record the local result and candidate version in the caller's transaction."""
     if parent is not None:
@@ -244,13 +284,15 @@ async def local_candidate(
                 )
             ],
         )
-        source = {
+        source: dict[str, Any] = {
             "taskId": task.task_id,
             "projectId": task.project_id,
             "requirementId": task.requirement_id,
         }
         if match_attempt_id:
             source["matchAttemptId"] = match_attempt_id
+        if match_evidence_refs:
+            source[MATCH_EVIDENCE_REFS] = match_evidence_refs
         snapshot = {"source": source, "config": {}}
         basis = fingerprint_generation_basis(
             kind="api",

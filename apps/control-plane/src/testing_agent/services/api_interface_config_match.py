@@ -15,8 +15,11 @@ from testing_agent.domain.api_dependency_projection import project_match_graph
 from testing_agent.domain.api_interface_config import (
     CONFIG_RUN,
     CONFIG_VERSION,
+    MATCH_EVIDENCE_REFS,
     InterfaceConfigSelection,
-    capture_match_reasons,
+    MatchEvidenceRefs,
+    capture_evidence_refs,
+    capture_match_details,
     interface_support_by_action,
 )
 from testing_agent.domain.api_interface_match import (
@@ -121,7 +124,7 @@ class InterfaceConfigMatch:
 
     async def _base(
         self, request: ConfigRun, scoped: tuple[str, str, Any], project_id: str
-    ) -> InterfaceConfigSelection:
+    ) -> tuple[InterfaceConfigSelection, MatchEvidenceRefs]:
         if request.retry_attempt_id:
             previous = await configuration_attempt(
                 self.session, self.requirement_id, request.retry_attempt_id
@@ -130,20 +133,25 @@ class InterfaceConfigMatch:
                 raise ErrNotFound()
             if attempt_view(previous).status not in {"failed", "empty"}:
                 raise match_error("match_not_failed", conflict=True)
-            return InterfaceConfigSelection.model_validate(
-                (previous.input_snapshot_json or {})["source"][CONFIG_RUN]["base"]
+            source = (previous.input_snapshot_json or {})["source"][CONFIG_RUN]
+            return (
+                InterfaceConfigSelection.model_validate(source["base"]),
+                source.get(MATCH_EVIDENCE_REFS, {}),
             )
         base = request.base
         if isinstance(base, LegacyBase):
             legacy = await self.config.legacy(project_id, base.legacy_source)
             if legacy is None:
                 raise match_error("source_stale", conflict=True)
-            return legacy[1]
+            return legacy[1], {}
         if isinstance(base, CandidateBase):
             row = await self.config.checked_candidate(
                 scoped, base.candidate_id, base.expected_candidate_token, base.expected_attempt_id
             )
-            return InterfaceConfigSelection.model_validate_json(row.content)
+            return (
+                InterfaceConfigSelection.model_validate_json(row.content),
+                capture_evidence_refs(row.source_snapshot_json),
+            )
         if isinstance(base, CurrentBase):
             slot = await lock_stage_content(self.session, chain_id=scoped[0], stage_id=scoped[1])
             if (
@@ -151,14 +159,17 @@ class InterfaceConfigMatch:
                 and not slot.source_candidate_id
                 and base.expected_current_token == "uninitialized"
             ):
-                return InterfaceConfigSelection()
+                return InterfaceConfigSelection(), {}
             if slot is None or slot.content_token != base.expected_current_token:
                 raise match_error("concurrent_change", conflict=True)
             if slot.invalidated_at:
                 raise match_error("source_stale", conflict=True)
             if slot.content:
-                return InterfaceConfigSelection.model_validate_json(slot.content)
-        return InterfaceConfigSelection()
+                return (
+                    InterfaceConfigSelection.model_validate_json(slot.content),
+                    capture_evidence_refs(slot.source_snapshot_json),
+                )
+        return InterfaceConfigSelection(), {}
 
     async def start(self, request: ConfigRun) -> dict[str, Any]:
         operation = "interface-config-match"
@@ -209,15 +220,16 @@ class InterfaceConfigMatch:
             # Read any precise legacy seed before allocating the new API task.
             scoped = await self.config.scope()
             historical = request.base
+            evidence_refs: MatchEvidenceRefs
             if isinstance(historical, LegacyBase) and scoped is None:
                 value = await self.config.legacy(parent.project_id, historical.legacy_source)
                 if value is None:
                     raise match_error("source_stale", conflict=True)
-                base = value[1]
+                base, evidence_refs = value[1], {}
                 scoped = await self.config.ensure_scope(parent)
             else:
                 scoped = await self.config.ensure_scope(parent)
-                base = await self._base(request, scoped, parent.project_id)
+                base, evidence_refs = await self._base(request, scoped, parent.project_id)
             root = await lock_prepared_requirement_root(self.session, prepared=prepared)
             try:
                 material = await lock_current_material(
@@ -318,6 +330,7 @@ class InterfaceConfigMatch:
                         "schemaVersion": CONFIG_VERSION,
                         "taskId": scoped[2].task_id,
                         "base": base.model_dump(mode="json", by_alias=True),
+                        **({MATCH_EVIDENCE_REFS: evidence_refs} if evidence_refs else {}),
                         "baseRef": request.base.model_dump(mode="json", by_alias=True)
                         if request.base
                         else None,
@@ -416,15 +429,16 @@ async def publish_interface_configuration(
         else set()
     )
     merged = base.merge(valid, set(current) | retained_graph_ids)
+    evidence_refs: MatchEvidenceRefs = target.get(MATCH_EVIDENCE_REFS, {})
     if capture:
-        merged = merged.model_copy(
-            update={
-                "match_reasons": {
-                    **merged.match_reasons,
-                    **capture_match_reasons(result, support, valid),
-                }
-            }
-        )
+        reasons, quotes = capture_match_details(result, support, valid)
+        evidence_refs = {
+            **{key: ref for key, ref in evidence_refs.items() if key not in reasons},
+            **{
+                key: {"attemptId": attempt.id, "evidenceId": quote} for key, quote in quotes.items()
+            },
+        }
+        merged = merged.model_copy(update={"match_reasons": {**merged.match_reasons, **reasons}})
     else:
         # Only completions from old snapshots can still carry an automatic graph.
         definitions = await read_dependency_definitions(
@@ -478,6 +492,9 @@ async def publish_interface_configuration(
         actor_id=attempt.requested_by,
         selection=merged,
         match_attempt_id=attempt.id,
+        match_evidence_refs={
+            key: ref for key, ref in evidence_refs.items() if merged.sources.get(key) == "automatic"
+        },
     )
     return {CONFIG_RUN: {"candidateId": candidate_id, "warnings": warnings}}
 

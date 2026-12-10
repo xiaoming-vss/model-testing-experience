@@ -16,7 +16,9 @@ from uuid import uuid4
 import pytest
 import sqlalchemy as sa
 import yaml as yaml_module
+from pydantic import ValidationError
 from sqlalchemy.exc import OperationalError
+from support.interface_config_v1 import BaselineInterfaceConfigSelection
 from support.memory_storage import Storage
 from support.mysql_initialization import mysql  # noqa: F401
 from support.order_api import make_order
@@ -52,8 +54,12 @@ from testing_agent.models.ui_test_suite import UiTestSuite
 from testing_agent.models.worker_task import WorkerTask
 from testing_agent.services import (
     api_interface_config,
+    api_interface_config_match,
+    api_interface_config_source,
     api_interface_match_gate,
     api_scenario_collection,
+    generation_candidate_adoption,
+    generation_source_resolution,
 )
 from testing_agent.services.api_interface_match import ApiInterfaceMatch
 from testing_agent.services.generation_application_scope import GenerationApplicationScope
@@ -4240,6 +4246,7 @@ def test_unified_config_reads_match_report_and_recomputes_after_removal(dfmr_can
     assert attempt["status"] == "succeeded"
     path = ready.config_path + "/candidates/" + attempt["candidateId"]
     candidate = read(ready, path)
+    assert "matchEvidence" not in candidate["interfaceConfig"]["items"][0]
     report = candidate["interfaceConfig"]["matchReport"]
     action = report["actions"][0]
     assert (action["scenarioId"], action["order"], action["verb"], action["object"]) == (
@@ -6384,8 +6391,242 @@ def test_unified_empty_manual_replay_and_access(config_ready):
 @pytest.mark.parametrize(
     "api", ["sqlite", pytest.param("mysql", marks=pytest.mark.mysql)], indirect=True
 )
-def test_capture_matches_without_response_fields_and_continues_without_graph(config_ready):
+def test_capture_match_evidence_stays_with_the_frozen_automatic_row(config_ready):
     ready = config_ready
+    ready.match_url = ready.config_path
+    direct_block_id = "d" * 65
+    semantic_block_id = "s" * 128
+
+    def set_block_id(output, block_id):
+        scenario = output["scenarios"][0]
+        scenario["sourceBlockIds"] = scenario["actions"][0]["sourceBlockIds"] = [block_id]
+        output["evidence"][0]["sourceBlockId"] = block_id
+
+    def prepare_direct(frozen):
+        frozen["materialBlocks"][0]["sourceBlockId"] = direct_block_id
+
+    def direct(output):
+        set_block_id(output, direct_block_id)
+        output["evidence"][0]["locator"] = "model-supplied locator"
+        output["evidence"].append(
+            {"evidenceId": "other", "sourceBlockId": direct_block_id, "quote": "创建订单"}
+        )
+        output["actionMatches"][0]["assessments"][0]["evidenceIds"] = ["other"]
+
+    first, snapshot = simulated_match(
+        ready, unified=True, start_path="/candidate-run", prepare_frozen=prepare_direct, edit=direct
+    )
+    first_detail = config_saved(ready, first)
+    first_path = "/candidates/" + first["candidateId"]
+    direct_evidence = {
+        "sourceBlockId": direct_block_id,
+        "locator": snapshot["materialBlocks"][0]["locator"],
+        "quote": "POST /orders",
+    }
+    first_row = first_detail["interfaceConfig"]["items"][0]
+    assert first_row["interfaceId"] == "orders-create"
+    assert first_row["matchReason"] == "需求材料明确引用此接口"
+    assert first_row["matchEvidence"] == direct_evidence
+    baseline = BaselineInterfaceConfigSelection.model_validate_json(first_detail["content"])
+    assert baseline.interface_ids == ["orders-create"]
+    with pytest.raises(ValidationError, match="extra_forbidden"):
+        BaselineInterfaceConfigSelection.model_validate(
+            {
+                **json.loads(first_detail["content"]),
+                "matchEvidence": {"orders-create": direct_evidence},
+            }
+        )
+    assert "matchReport" not in first_detail["interfaceConfig"]
+    assert set(first) == {
+        "attemptId",
+        "candidateId",
+        "status",
+        "warnings",
+        "errorCode",
+        "errorMessage",
+    }
+
+    forged = config_command(
+        ready,
+        "patch",
+        first_path,
+        requestId=str(uuid4()),
+        **config_edit_version(first_detail),
+        matchEvidence={**direct_evidence, "quote": "forged"},
+    )
+    assert forged.status_code == 400
+    config_data(
+        config_command(ready, "post", "/adoption", **config_review_body(ready, first_detail)), 200
+    )
+    current = read(ready, ready.config_path + "/current")
+    assert BaselineInterfaceConfigSelection.model_validate_json(current["content"]) == baseline
+    assert current["interfaceConfig"]["items"][0]["matchEvidence"] == direct_evidence
+    base = {"base": {"kind": "current", "expectedCurrentToken": current["currentToken"]}}
+
+    def no_matches(output):
+        output["actionMatches"][0]["assessments"] = []
+
+    inherited, _ = simulated_match(
+        ready, unified=True, start_path="/candidate-run", start_data=base, edit=no_matches
+    )
+    inherited_detail = config_saved(ready, inherited)
+    assert inherited_detail["interfaceConfig"]["items"] == [first_row]
+    assert (
+        BaselineInterfaceConfigSelection.model_validate_json(inherited_detail["content"])
+        == baseline
+    )
+
+    async def frozen_base(session):
+        attempt = await session.get(AiGenerationAttempt, inherited["attemptId"])
+        return attempt.input_snapshot_json["source"]["apiInterfaceConfigRun"]["base"]
+
+    assert (
+        BaselineInterfaceConfigSelection.model_validate(run_in_app(ready, frozen_base)) == baseline
+    )
+
+    def new_material(frozen):
+        frozen["materialBlocks"][0].update(
+            text="提交新订单后需要显示提示。", locator="新版 §2", sourceBlockId=semantic_block_id
+        )
+
+    def semantic(output):
+        set_block_id(output, semantic_block_id)
+        output["evidence"][0]["quote"] = "提交新订单"
+        output["scenarios"][0]["actions"][0]["references"] = []
+        output["actionMatches"][0]["assessments"][0].update(
+            fit="semantic",
+            differences=[{"dimension": "business", "judgment": "supports", "note": "支持提交"}],
+        )
+
+    refreshed, _ = simulated_match(
+        ready,
+        unified=True,
+        start_path="/candidate-run",
+        start_data=base,
+        prepare_frozen=new_material,
+        edit=semantic,
+    )
+    refreshed_detail = config_saved(ready, refreshed)
+    refreshed_row = refreshed_detail["interfaceConfig"]["items"][0]
+    assert refreshed_row["matchReason"] == "支持提交"
+    assert refreshed_row["matchEvidence"] == {
+        "sourceBlockId": semantic_block_id,
+        "locator": "新版 §2",
+        "quote": "提交新订单",
+    }
+    config_data(
+        config_command(ready, "post", "/adoption", **config_review_body(ready, refreshed_detail)),
+        200,
+    )
+    viewer = add_viewer(ready)
+    historical = config_data(ready.api.get(ready.config_path + first_path, headers=viewer), 200)
+    assert historical["interfaceConfig"]["items"] == [first_row]
+    assert not historical["isCurrent"] and not historical["editable"]
+    assert config_data(ready.api.get(ready.config_path + "/current", headers=viewer), 200)[
+        "interfaceConfig"
+    ]["items"] == [refreshed_row]
+    _, outsider = account(ready.api, "capture-evidence-outsider")
+    assert ready.api.get(ready.config_path + first_path, headers=outsider).status_code == 403
+
+    removed = config_view(
+        ready,
+        config_command(
+            ready,
+            "post",
+            first_path + "/derive",
+            requestId=str(uuid4()),
+            **config_edit_version(first_detail),
+            removeInterfaceIds=["orders-create"],
+        ),
+        200,
+    )
+    assert removed["interfaceConfig"]["items"] == []
+    readded = config_view(
+        ready,
+        config_command(
+            ready,
+            "patch",
+            "/candidates/" + removed["candidateId"],
+            requestId=str(uuid4()),
+            **config_edit_version(removed),
+            addInterfaceIds=["orders-create"],
+        ),
+        200,
+    )["interfaceConfig"]["items"][0]
+    assert readded["source"] == "manual" and "matchEvidence" not in readded
+
+
+def test_capture_evidence_uses_only_the_selected_interfaces_short_quotes(config_ready):
+    ready = config_ready
+    ready.match_url = ready.config_path
+
+    async def add_refund(session):
+        session.add(
+            ApiInterface(
+                interface_id="orders-refund",
+                software_repository_id="frontend-binding",
+                name="查询退款",
+                method="GET",
+                path="/refunds",
+                path_key=path_key("/refunds"),
+            )
+        )
+        await session.commit()
+
+    run_in_app(ready, add_refund)
+    overlong = "历史退款记录" * 135
+
+    def prepare(frozen):
+        frozen["materialBlocks"][0]["text"] = f"创建订单。{overlong}。查询退款。"
+
+    def edit(output):
+        output["evidence"] = [
+            {"evidenceId": key, "sourceBlockId": "B1", "quote": quote}
+            for key, quote in (("ev", "创建订单"), ("long", overlong), ("refund", "查询退款"))
+        ]
+        output["scenarios"][0]["actions"][0]["references"] = []
+        output["actionMatches"][0]["assessments"] = [
+            {
+                "candidateRef": {"interfaceId": interface_id, "recordVersion": 1},
+                "fit": "semantic",
+                "evidenceIds": evidence_ids,
+                "differences": [{"dimension": "business", "judgment": "supports", "note": note}],
+            }
+            for interface_id, evidence_ids, note in (
+                ("orders-create", ["ev"], "支持创建订单"),
+                ("orders-refund", ["long", "refund"], "支持查询退款"),
+            )
+        ]
+
+    attempt, _ = simulated_match(
+        ready, unified=True, start_path="/candidate-run", prepare_frozen=prepare, edit=edit
+    )
+    detail = config_saved(ready, attempt)
+    assert [
+        (row["interfaceId"], row["matchReason"], row["matchEvidence"]["quote"])
+        for row in detail["interfaceConfig"]["items"]
+    ] == [
+        ("orders-create", "支持创建订单", "创建订单"),
+        ("orders-refund", "支持查询退款", "查询退款"),
+    ]
+    assert overlong not in detail["content"]
+
+
+@pytest.mark.parametrize(
+    "api", ["sqlite", pytest.param("mysql", marks=pytest.mark.mysql)], indirect=True
+)
+def test_capture_matches_without_response_fields_and_continues_without_graph(
+    config_ready, monkeypatch
+):
+    ready = config_ready
+    for reader in (
+        api_interface_config,
+        api_interface_config_match,
+        api_interface_config_source,
+        generation_candidate_adoption,
+        generation_source_resolution,
+    ):
+        monkeypatch.setattr(reader, "InterfaceConfigSelection", BaselineInterfaceConfigSelection)
 
     async def prepare(session):
         await session.execute(
@@ -6436,6 +6677,12 @@ def test_capture_matches_without_response_fields_and_continues_without_graph(con
     assert automatic["interfaceConfig"]["interfaceIds"] == ["orders-create"]
     assert automatic["interfaceConfig"]["items"][0]["source"] == "automatic"
     assert automatic["interfaceConfig"]["items"][0]["matchReason"] == "用于创建订单"
+    semantic_evidence = {
+        "sourceBlockId": "B1",
+        "locator": snapshot["materialBlocks"][0]["locator"],
+        "quote": "创建订单",
+    }
+    assert automatic["interfaceConfig"]["items"][0]["matchEvidence"] == semantic_evidence
     assert automatic["interfaceConfig"]["graph"] is None
     assert automatic["interfaceConfig"]["validation"] is None
     assert "matchReport" not in automatic["interfaceConfig"]
@@ -6454,7 +6701,9 @@ def test_capture_matches_without_response_fields_and_continues_without_graph(con
     )
     assert [row["source"] for row in mixed["interfaceConfig"]["items"]] == ["automatic", "manual"]
     assert mixed["interfaceConfig"]["graph"] is None
+    assert mixed["interfaceConfig"]["items"][0]["matchEvidence"] == semantic_evidence
     assert "matchReason" not in mixed["interfaceConfig"]["items"][1]
+    assert "matchEvidence" not in mixed["interfaceConfig"]["items"][1]
     adoption_body = config_review_body(ready, mixed, continueAfter=True, connectionId="llm")
     adopted = config_data(config_command(ready, "post", "/adoption", **adoption_body), 200)
     replay = config_data(config_command(ready, "post", "/adoption", **adoption_body), 200)

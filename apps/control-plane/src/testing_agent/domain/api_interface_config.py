@@ -17,6 +17,7 @@ from testing_agent.schemas.api_dependency_graph import (
     ScenarioGap,
 )
 from testing_agent.schemas.api_interface_config import (
+    MATCH_EVIDENCE_QUOTE_LIMIT,
     InterfaceConfigMatchReport,
     MatchReportAction,
     MatchReportCandidate,
@@ -32,6 +33,8 @@ CONFIG_VERSION: Literal["api_interface_config/1.0"] = "api_interface_config/1.0"
 Fit = Literal["direct", "semantic", "possible"]
 CONFIG_RUN = "apiInterfaceConfigRun"
 CONFIG_REF = "apiInterfaceConfigRef"
+MATCH_EVIDENCE_REFS = "matchEvidenceRefs"
+MatchEvidenceRefs = dict[str, dict[str, str]]
 
 
 class InterfaceConfigSelection(CandidateContract):
@@ -100,6 +103,10 @@ def configuration_scope(task_id: str, requirement_id: str, project_id: str):
         "api_interface_config_scope",
         {"taskId": task_id, "requirementId": requirement_id, "projectId": project_id},
     )
+
+
+def capture_evidence_refs(snapshot: dict[str, Any] | None) -> MatchEvidenceRefs:
+    return ((snapshot or {}).get("source") or {}).get(MATCH_EVIDENCE_REFS, {})
 
 
 NON_BUSINESS_DIMENSIONS = {
@@ -188,12 +195,22 @@ def interface_support_by_action(
     return support, unresolved_actions
 
 
-def capture_match_reasons(
+def capture_match_details(
     result: dict[str, Any], support: dict[str, dict[str, Fit]], selected: set[str]
-) -> dict[str, str]:
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Take the reason and one exact quote ID from the accepted match per interface."""
+    evidence = {item["evidenceId"]: item for item in result["evidence"]}
+    actions = {
+        action["actionId"]: action
+        for scenario in result["scenarios"]
+        for action in scenario["actions"]
+    }
     reasons: dict[str, str] = {}
+    quotes: dict[str, str] = {}
     for match in result["actionMatches"]:
         roles = support[match["actionId"]]
+        action = actions[match["actionId"]]
+        blocks = set(action["sourceBlockIds"])
         for assessment in match["assessments"]:
             identifier = assessment["candidateRef"]["interfaceId"]
             if identifier not in roles or identifier not in selected or identifier in reasons:
@@ -209,7 +226,20 @@ def capture_match_reasons(
                 else "接口摘要支持该需求动作",
             )
             reasons[identifier] = reason[:180]
-    return reasons
+            evidence_ids = (
+                [ref["evidenceId"] for ref in action["references"]]
+                if roles[identifier] == "direct"
+                else assessment["evidenceIds"]
+            )
+            for key in evidence_ids:
+                item = evidence[key]
+                if (
+                    item["sourceBlockId"] in blocks
+                    and len(item["quote"]) <= MATCH_EVIDENCE_QUOTE_LIMIT
+                ):
+                    quotes[identifier] = key
+                    break
+    return reasons, quotes
 
 
 REPORT_FIELD_LIMIT = 6

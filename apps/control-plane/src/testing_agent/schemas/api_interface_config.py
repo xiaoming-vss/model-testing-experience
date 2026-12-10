@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from pydantic import Field, model_validator
 
 from testing_agent.schemas.api_dependency_graph import DependencyGraph, GraphValidation
-from testing_agent.schemas.api_interface_match import MatchCommand, StartMatch
+from testing_agent.schemas.api_interface_match import Id, MatchCommand, StartMatch
 from testing_agent.schemas.generation_candidates import (
     CandidateContract,
     CandidateDetailView,
@@ -13,6 +13,14 @@ from testing_agent.schemas.generation_candidates import (
     CurrentStageView,
     Identifier,
 )
+
+MATCH_EVIDENCE_QUOTE_LIMIT = 800
+
+
+class InterfaceMatchEvidence(CandidateContract):
+    source_block_id: Id
+    locator: str
+    quote: str = Field(min_length=1, max_length=MATCH_EVIDENCE_QUOTE_LIMIT)
 
 
 class InterfaceConfigItem(CandidateContract):
@@ -28,6 +36,9 @@ class InterfaceConfigItem(CandidateContract):
     record_version: int | None = None
     definition_digest: str | None = None
     match_reason: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    match_evidence: InterfaceMatchEvidence | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class MatchReportMaterial(CandidateContract):
