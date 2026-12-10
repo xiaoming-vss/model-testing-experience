@@ -7060,6 +7060,152 @@ def test_unified_continuation_recovers_old_reserved_attempt_without_frozen_token
     assert result["contentToken"] == adopted["contentToken"]
 
 
+@pytest.mark.parametrize(
+    "api", ["sqlite", pytest.param("mysql", marks=pytest.mark.mysql)], indirect=True
+)
+def test_precutover_capture_publishes_with_bound_and_unbound_manual_history(
+    config_ready, monkeypatch
+):
+    from support.generation import generation_services
+
+    from testing_agent.repositories.ai_generate_task import AiGenerateTaskRepository
+
+    ready = config_ready
+    ready.match_url = ready.config_path
+    queue_attempt = ApiInterfaceMatch.queue_attempt
+
+    async def seed(session):
+        chain = generation_services(AiGenerateTaskRepository(session)).chain
+        match = ApiInterfaceMatch(chain, ready.rid, ready.user["userId"])
+        async with match.transaction("write") as parent:
+            task = await match.ensure_task("api", parent)
+            task.interface_ids_json = ["orders-create"]
+            session.add(
+                AiGenerateTask(
+                    task_id="unbound-historical-task",
+                    task_type="api_case_generate",
+                    project_id=ready.pid,
+                    sprint_id="",
+                    requirement_id=ready.rid,
+                    creator_user_id=ready.user["userId"],
+                    name="旧手工来源",
+                    source_type="interface_library",
+                    source_content="",
+                    interface_ids_json=["orders-create"],
+                )
+            )
+
+    run_in_app(ready, seed)
+    assert read(ready, ready.config_path + "/legacy-sources")["total"] == 2
+    denied = config_command(
+        ready, "post", "/candidate-run", requestId=str(uuid4()), connectionId="llm"
+    )
+    assert config_data(denied, 409)["reason"] == "ambiguous_legacy_source"
+
+    async def queue_old_snapshot(service, task, kind, stage, request, root, source):
+        # The old admission preferred the bound task and froze an empty implicit base.
+        target = source["apiInterfaceConfigRun"]
+        assert target["base"]["interfaceIds"] == [] and target.pop("baseRef") is None
+        del target["knownBase"]
+        return await queue_attempt(service, task, kind, stage, request, root, source)
+
+    with monkeypatch.context() as precutover:
+        precutover.setattr(
+            api_interface_config_match, "legacy_interface_source_count", AsyncMock(return_value=1)
+        )
+        precutover.setattr(ApiInterfaceMatch, "queue_attempt", queue_old_snapshot)
+        result, frozen = simulated_match(ready, unified=True, edit=lambda _: precutover.undo())
+
+    assert frozen["skillName"] == "mtx-capture-api-interfaces"
+    assert result["status"] == "succeeded" and result["warnings"] == []
+    assert config_saved(ready, result)["interfaceConfig"]["interfaceIds"] == ["orders-create"]
+    assert read(ready, ready.config_path + "/candidates")["total"] == 1
+
+
+@pytest.mark.parametrize(
+    "api", ["sqlite", pytest.param("mysql", marks=pytest.mark.mysql)], indirect=True
+)
+@pytest.mark.parametrize(
+    ("status", "selection"),
+    [
+        ("failed", None),
+        ("canceled", None),
+        ("canceled", "draft"),
+        ("canceled", "adopted"),
+        ("catalog_failure", "adopted"),
+    ],
+)
+def test_config_failure_overview_uses_safe_exact_attempt_projection(
+    config_ready, monkeypatch, status, selection
+):
+    ready = config_ready
+    if selection:
+        candidate = config_view(
+            ready,
+            config_command(
+                ready,
+                "post",
+                "/candidates",
+                requestId=str(uuid4()),
+                interfaceIds=["orders-create"],
+            ),
+            201,
+        )
+        if selection == "adopted":
+            config_data(
+                config_command(ready, "post", "/adoption", **config_review_body(ready, candidate)),
+                200,
+            )
+    if status == "catalog_failure":
+
+        async def failed_catalog(_session, _repositories, statuses):
+            for row in statuses:
+                row["status"] = "failed"
+            return []
+
+        monkeypatch.setattr(api_interface_config_match, "read_catalog", failed_catalog)
+
+    request = {"requestId": str(uuid4()), "connectionId": "llm"}
+    receipt = config_data(config_command(ready, "post", "/candidate-run", **request), 202)
+    attempt_id = receipt["attemptId"]
+    marker = "SYNTHETIC_RAW_WORKER_DIAGNOSTIC"
+    if status != "catalog_failure":
+        claim = match_worker_claim(ready, ["api_interface_capture/1.0"])
+        assert attempt_id == claim["attemptId"]
+        worker_event(ready, claim, "started")
+        worker_event(ready, claim, "completed", status=status, errorMessage=marker)
+
+    viewer = add_viewer(ready)
+    exact = read(ready, ready.config_path + f"/attempts/{attempt_id}", headers=viewer)["attempt"]
+    assert read(ready, ready.config_path + "/attempts/latest", headers=viewer)["attempt"] == exact
+    overview = read(ready, ready.bases["api"], headers=viewer)
+    stage = next(item for item in overview["stages"] if item["stage"] == "interface_config")
+    assert marker not in json.dumps(overview) and marker not in json.dumps(exact)
+    assert stage["state"] == exact["status"] == "failed"
+    assert stage["failureRunId"] == exact["attemptId"] == attempt_id
+    assert (
+        stage["errorCode"]
+        == exact["errorCode"]
+        == ("repo_query_failed" if status == "catalog_failure" else "match_failed")
+    )
+    assert stage["errorMessage"] == exact["errorMessage"]
+    assert stage["failedAt"] is not None
+    assert stage["activeRunId"] == "" and not overview["busy"]
+    if status == "canceled":
+        retry = config_data(
+            config_command(
+                ready,
+                "post",
+                "/candidate-run",
+                requestId=str(uuid4()),
+                connectionId="llm",
+                retryAttemptId=attempt_id,
+            ),
+            202,
+        )
+        assert retry["status"] == "queued" and retry["attemptId"] != attempt_id
+
+
 def test_config_overview_keeps_the_stage_and_draft_when_writes_are_disabled(
     config_ready, monkeypatch
 ):

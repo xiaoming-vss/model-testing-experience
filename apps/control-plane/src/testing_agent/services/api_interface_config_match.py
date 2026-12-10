@@ -4,7 +4,7 @@
 
 import json
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -41,8 +41,10 @@ from testing_agent.models.worker_task import WorkerTask
 from testing_agent.repositories.api_interface_config import (
     active_match_attempt,
     configuration_attempt,
+    configuration_attempt_status,
     has_adopted_configuration,
     legacy_interface_source_count,
+    precutover_capture_has_ambiguous_history,
 )
 from testing_agent.repositories.api_interface_match import (
     lock_repository_bindings,
@@ -57,7 +59,6 @@ from testing_agent.repositories.generation_candidate_storage import (
 from testing_agent.schemas.api_dependency_graph import GraphScenario, ScenarioGap
 from testing_agent.schemas.api_interface_config import (
     CandidateBase,
-    ConfigAttempt,
     ConfigAttemptRead,
     ConfigRun,
     CurrentBase,
@@ -67,6 +68,11 @@ from testing_agent.services.api_interface_config import (
     ApiInterfaceConfig,
     local_candidate,
     require_config_write,
+)
+from testing_agent.services.api_interface_config_state import (
+    CATALOG_FAILURE_CODE,
+    CATALOG_FAILURE_MESSAGE,
+    attempt_view,
 )
 from testing_agent.services.api_interface_match import MATCH_KIND, match_error
 from testing_agent.services.api_interface_match_gate import require_match_capability
@@ -84,31 +90,6 @@ from testing_agent.services.generation_document_preparation import (
 from testing_agent.services.stage_storage.worker import StageWorkerTransitions
 
 
-def attempt_view(attempt: AiGenerationAttempt) -> ConfigAttempt:
-    result = (attempt.output_context_json or {}).get(CONFIG_RUN, {})
-    status: Literal["queued", "running", "succeeded", "empty", "failed"] = (
-        "queued"
-        if attempt.status in {"pending", "claimed"}
-        else "running"
-        if attempt.status == "running"
-        else "failed"
-        if attempt.status != "success"
-        else "succeeded"
-        if result.get("candidateId")
-        else "empty"
-    )
-    return ConfigAttempt(
-        attempt_id=attempt.id,
-        status=status,
-        candidate_id=result.get("candidateId"),
-        error_code=result.get("errorCode", "match_failed" if status == "failed" else ""),
-        error_message=result.get(
-            "errorMessage", "匹配未完成，请重试" if status == "failed" else ""
-        ),
-        warnings=result.get("warnings", []),
-    )
-
-
 class InterfaceConfigMatch:
     def __init__(self, configuration: ApiInterfaceConfig) -> None:
         self.config = configuration
@@ -118,10 +99,10 @@ class InterfaceConfigMatch:
 
     async def attempt(self, attempt_id: str | None) -> ConfigAttemptRead:
         await self.config.project_id()
-        row = await configuration_attempt(self.session, self.requirement_id, attempt_id)
+        row = await configuration_attempt_status(self.session, self.requirement_id, attempt_id)
         if attempt_id and row is None:
             raise ErrNotFound()
-        return ConfigAttemptRead(attempt=attempt_view(row) if row else None)
+        return ConfigAttemptRead(attempt=attempt_view(row[0], row[1], row[2]) if row else None)
 
     async def _base(
         self, request: ConfigRun, scoped: tuple[str, str, Any]
@@ -132,7 +113,10 @@ class InterfaceConfigMatch:
             )
             if previous is None:
                 raise ErrNotFound()
-            if attempt_view(previous).status not in {"failed", "empty"}:
+            status = attempt_view(
+                previous.id, previous.status, (previous.output_context_json or {}).get(CONFIG_RUN)
+            ).status
+            if status not in {"failed", "empty"}:
                 raise match_error("match_not_failed", conflict=True)
             source = (previous.input_snapshot_json or {})["source"][CONFIG_RUN]
             return (
@@ -335,12 +319,12 @@ class InterfaceConfigMatch:
             failed = not catalog and not any(item["status"] in COMPLETE for item in statuses)
             if failed:
                 assert attempt.worker_task_id is not None
-                message = "接口目录查询失败，请重试"
+                message = CATALOG_FAILURE_MESSAGE
                 await StageWorkerTransitions(self.session).failed(
                     attempt.stage_id, attempt.id, attempt.worker_task_id, error_message=message
                 )
                 attempt.output_context_json = {
-                    CONFIG_RUN: {"errorCode": "repo_query_failed", "errorMessage": message}
+                    CONFIG_RUN: {"errorCode": CATALOG_FAILURE_CODE, "errorMessage": message}
                 }
                 worker = await self.session.scalar(
                     select(WorkerTask).where(
@@ -385,12 +369,14 @@ async def publish_interface_configuration(
             or bool(target.get("retryAttemptId"))
         ),
     )
-    if (
-        not known_base
-        and not await has_adopted_configuration(session, requirement_id)
-        and await legacy_interface_source_count(session, requirement_id) > 1
-    ):
-        return {CONFIG_RUN: {"candidateId": None, "warnings": ["ambiguous_legacy_source"]}}
+    if not known_base and not await has_adopted_configuration(session, requirement_id):
+        ambiguous = (
+            await legacy_interface_source_count(session, requirement_id) > 1
+            if "knownBase" in target
+            else await precutover_capture_has_ambiguous_history(session, scoped[2])
+        )
+        if ambiguous:
+            return {CONFIG_RUN: {"candidateId": None, "warnings": ["ambiguous_legacy_source"]}}
     frozen = source["apiMatchInput"]
     base = InterfaceConfigSelection.model_validate(target["base"])
     catalog = {row["interfaceId"]: row for row in frozen["catalog"]}

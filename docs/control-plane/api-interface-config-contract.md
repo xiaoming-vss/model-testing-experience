@@ -32,7 +32,11 @@ API 链概览始终包含 `interface_config`，包括尚无任务、统一写关
 
 捕获 `base` 支持 `{kind:"current",expectedCurrentToken}`、`{kind:"candidate",candidateId,expectedCandidateToken,expectedAttemptId}` 或 `{kind:"legacy",legacySource}`，也可用 `retryAttemptId` 按原捕获基准重试，二者互斥。省略 `base` 时优先使用当前采用。多来源且无已采用时，无基准或空当前槽的请求返回 409 `ambiguous_legacy_source`。应选精确历史种子或先建立、选定统一候选。冻结了明确基准的捕获按该基准和目录核验发布。当前视图的 `autoCaptureBlockedReason` 依次反映 `disabled`、`stage_active`、`ambiguous_legacy_source` 或 `null`。最后一种历史歧义仅限制隐式捕获。读取和捕获完成均不产生采用。
 
-`queued/running/succeeded/empty/failed` 是匹配尝试投影。捕获完成后返回 `succeeded` 和可编辑的 `candidateId`，零命中时保留基准选集，基准为空时发布空候选。历史尝试仍可能返回 `empty` 和空 `candidateId`。当前采用由成员单独确认。未收录的仓库、目录版本漂移和已失效的继承项可见于 `warnings`。冻结候选可派生，新修改保存新的尝试和令牌。移除与清单一起保存。重复追加已手工加入的 ID 保留原候选令牌、快照和尝试身份。相同请求 UUID、请求体和发起人重放原回执；明确失败后用新 UUID 和 `retryAttemptId` 重试。权限回读仍生效。
+`queued/running/succeeded/empty/failed` 是匹配尝试投影。捕获完成后返回 `succeeded` 和可编辑的 `candidateId`，零命中时保留基准选集，基准为空时发布空候选。历史尝试仍可能返回 `empty` 和空 `candidateId`。当前采用由成员单独确认。未收录的仓库、目录版本漂移和已失效的继承项可见于 `warnings`。冻结候选可派生，新修改保存新的尝试和令牌。移除与清单一起保存。重复追加已手工加入的 ID 保留原候选令牌、快照和尝试身份。相同请求 UUID、请求体和发起人重放原回执。明确失败后用新 UUID 和 `retryAttemptId` 重试。权限回读仍生效。
+
+失败、错误和取消均投影为可重试的 `failed`。尝试读取返回固定的服务端错误码与提示。目录查询失败为 `repo_query_failed`（接口目录查询失败，请重试），其余为 `match_failed`（匹配未完成，请重试）。当概览显示该失败时，`interface_config` 的 `state=failed`，`failureRunId` 等于精确尝试的 `attemptId`，`failedAt` 给出结束时间，`errorCode` 和 `errorMessage` 与该尝试相同。概览和尝试接口均使用公开提示。后续编辑或采用按现有时序显示最新阶段状态。
+
+切换前已入队的隐式捕获沿用旧发布守卫。其绑有历史手工选集的任务按旧规则优先，其余历史记录不会改变该次冻结基准。见 [ADR 0054](adr/0054-retire-api-dual-track.md)。
 
 典型 409 原因包括 `concurrent_change`、`request_reused`、`candidate_frozen`、`stage_active`、`interface_unavailable`、`ambiguous_legacy_source`，以及开关状态 `api_interface_config_disabled/api_interface_match_disabled`。统一路径有在途匹配时 `stage_active` 带 `attemptId`；由旧运行阻塞时带 `legacyMatchRunId`。当前视图只投影仍在途或有可用未确认候选的最新旧运行。在旧版路径按该 ID 精确读取，已确认、失败或无可用候选时不提供恢复 ID。未采用或空配置不能推进。采用预检通过 `blockingSources[].reason` 表达 `empty_interface_selection/interface_unavailable`；冲突及下游根错误继续使用通用 `data.reason`。下游派发失败时，用户可在提取阶段按同一个配置当前令牌重试，已有采用不回滚。
 

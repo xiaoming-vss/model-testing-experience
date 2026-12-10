@@ -1,10 +1,10 @@
 """Scoped reads and local attempt allocation for interface configuration."""
 
 from datetime import datetime
-from typing import cast
+from typing import Any, cast
 from uuid import uuid4
 
-from sqlalchemy import and_, func, literal, or_, select, union_all
+from sqlalchemy import Select, and_, func, literal, or_, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from testing_agent.domain.api_interface_config import CONFIG_REF, CONFIG_RUN, CONFIG_VERSION
@@ -20,6 +20,7 @@ from testing_agent.models.api_interface_match import (
 from testing_agent.models.generation_candidates import (
     AiGenerationCandidate,
     AiGenerationReviewReceipt,
+    AiGenerationStageContent,
 )
 from testing_agent.models.worker_task import WorkerTask
 from testing_agent.repositories.ai_generate_task import AiGenerateTaskRepository
@@ -165,9 +166,9 @@ def _configuration_run_stage(stage_id: str):
     )
 
 
-async def configuration_attempt(
+async def _configuration_attempt_query(
     session: AsyncSession, requirement_id: str, attempt_id: str | None
-) -> AiGenerationAttempt | None:
+) -> Select[tuple[AiGenerationAttempt]] | None:
     scope = await candidate_stage_scope(
         session, requirement_id=requirement_id, kind=cast(DesignKind, MATCH_TYPE), stage=MATCH_STAGE
     )
@@ -181,7 +182,14 @@ async def configuration_attempt(
     )
     if attempt_id is not None:
         query = query.where(AiGenerationAttempt.id == attempt_id)
-    return await session.scalar(query)
+    return query
+
+
+async def configuration_attempt(
+    session: AsyncSession, requirement_id: str, attempt_id: str | None
+) -> AiGenerationAttempt | None:
+    query = await _configuration_attempt_query(session, requirement_id, attempt_id)
+    return await session.scalar(query) if query is not None else None
 
 
 async def configuration_match_outputs(
@@ -259,15 +267,22 @@ async def legacy_api_task_selections(
     return {identifier: ids for identifier, ids in rows if ids}
 
 
+def _legacy_manual_task_filters(requirement_id: str):
+    task = AiGenerateTask
+    return (
+        *requirement_scope(requirement_id),
+        task.task_type == "api_case_generate",
+        task.interface_ids_json[0].as_string().is_not(None),
+    )
+
+
 def _legacy_interface_sources(requirement_id: str):
     task = AiGenerateTask
     confirmation = ApiInterfaceMatchConfirmation
     manual = select(
         task.task_id.label("source_id"), literal("manual_task").label("kind"), task.created_at
     ).where(
-        *requirement_scope(requirement_id),
-        task.task_type == "api_case_generate",
-        task.interface_ids_json[0].as_string().is_not(None),
+        *_legacy_manual_task_filters(requirement_id),
     )
     confirmed = (
         select(confirmation.confirmation_id, literal("confirmed_match"), confirmation.created_at)
@@ -292,6 +307,47 @@ async def legacy_interface_source_count(session: AsyncSession, requirement_id: s
     )
 
 
+async def precutover_capture_has_ambiguous_history(
+    session: AsyncSession, task: AiGenerateTask
+) -> bool:
+    """Apply the old publication guard to a capture bound before knownBase was written."""
+    if not task.interface_ids_json:
+        manual = (
+            await session.scalars(
+                select(AiGenerateTask.task_id)
+                .where(*_legacy_manual_task_filters(task.requirement_id))
+                .limit(2)
+            )
+        ).all()
+        if len(manual) != 1:
+            return len(manual) > 1
+
+    # The old guard preferred the bound manual task and counted only the current confirmation.
+    scope = await candidate_stage_scope(
+        session,
+        requirement_id=task.requirement_id,
+        kind=cast(DesignKind, MATCH_TYPE),
+        stage=MATCH_STAGE,
+    )
+    if scope is None:
+        return False
+    return bool(
+        await session.scalar(
+            select(ApiInterfaceMatchConfirmation.confirmation_id)
+            .join(
+                AiGenerationStageContent,
+                AiGenerationStageContent.source_candidate_id
+                == ApiInterfaceMatchConfirmation.candidate_id,
+            )
+            .where(
+                AiGenerationStageContent.chain_id == scope[0],
+                AiGenerationStageContent.stage_id == scope[1],
+            )
+            .limit(1)
+        )
+    )
+
+
 async def page_legacy_interface_sources(
     session: AsyncSession, requirement_id: str, *, offset: int, limit: int
 ) -> list[tuple[str, str]]:
@@ -312,30 +368,25 @@ async def active_match_attempt(
     return await session.scalar(query.with_for_update() if lock else query)
 
 
-async def latest_configuration_attempt_status(
-    session: AsyncSession, requirement_id: str
-) -> tuple[str, str, str, datetime] | None:
-    """Bounded status for the panorama, without loading frozen inputs or result bodies."""
-    scope = await candidate_stage_scope(
-        session, requirement_id=requirement_id, kind=cast(DesignKind, MATCH_TYPE), stage=MATCH_STAGE
-    )
-    if scope is None:
+async def configuration_attempt_status(
+    session: AsyncSession, requirement_id: str, attempt_id: str | None
+) -> tuple[str, str, dict[str, Any] | None, datetime] | None:
+    """Read attempt identity and public result metadata without loading Worker diagnostics."""
+    query = await _configuration_attempt_query(session, requirement_id, attempt_id)
+    if query is None:
         return None
     attempt = AiGenerationAttempt
     row = (
         await session.execute(
-            select(
+            query.with_only_columns(
                 attempt.id,
                 attempt.status,
-                attempt.error_message,
+                attempt.output_context_json[CONFIG_RUN],
                 func.coalesce(attempt.finished_at, attempt.created_at),
             )
-            .where(_configuration_run_stage(scope[1]))
-            .order_by(attempt.attempt_no.desc())
-            .limit(1)
         )
     ).one_or_none()
-    return (row[0], row[1], row[2] or "", row[3]) if row else None
+    return (row[0], row[1], row[2], row[3]) if row else None
 
 
 async def lock_configuration_completion_scope(session: AsyncSession, queue_id: str) -> bool:

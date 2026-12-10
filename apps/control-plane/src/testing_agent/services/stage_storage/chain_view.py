@@ -53,22 +53,26 @@ async def build_chain_view(
         row = by_stage.get(name)
         config = configuration if name == API_INTERFACE_CONFIG else None
         match_id = config.active_match_id if config else None
-        capture = config.latest_capture if config else None
+        capture, captured_at = (
+            config.latest_capture if config and config.latest_capture else (None, None)
+        )
         # Local edits and capture executions have separate attempt histories.
         capture_is_latest = bool(
-            capture
+            captured_at
             and (
                 not row
                 or not row.last_attempt_at
-                or as_utc(capture[3]) >= as_utc(row.last_attempt_at)
+                or as_utc(captured_at) >= as_utc(row.last_attempt_at)
             )
         )
         attempt_id = row.last_attempt_id if row else None
         attempt_status = row.last_status if row else None
         error = row.last_error if row else None
+        error_code = ""
         attempt_at = row.last_attempt_at if row else None
         if capture and capture_is_latest:
-            attempt_id, attempt_status, error, attempt_at = capture
+            attempt_id, attempt_status = capture.attempt_id, capture.status
+            error, error_code, attempt_at = capture.error_message, capture.error_code, captured_at
         state: ChainStageState
         failed_after_adoption = bool(
             attempt_status in {"failed", "error"}
@@ -96,8 +100,9 @@ async def build_chain_view(
                 order=index,
                 state=state,
                 active_run_id=match_id
-                if capture and match_id == capture[0]
+                if capture and match_id == capture.attempt_id
                 else (row.active_attempt_id or "" if row else ""),
+                error_code=error_code if state == "failed" else "",
                 error_message=(error or "") if state == "failed" else "",
                 failure_run_id=(attempt_id or "") if state == "failed" else "",
                 failed_at=attempt_at if state == "failed" else None,
