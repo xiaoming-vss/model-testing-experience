@@ -80,3 +80,38 @@ it('API 运行选择模型时填写本次生成要求', async () => {
   await user.click(screen.getByRole('button', { name: '确认运行' }))
   await waitFor(() => expect(onChosen).toHaveBeenCalledWith(expect.objectContaining({ connectionId: 'llm', instruction: '只覆盖登录鉴权' })))
 })
+
+it('关联会话的 AbortSignal 中止时关闭弹窗并拒绝当前选择，不影响后续新会话', async () => {
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify({ code: 0, data: {
+    items: [{ connectionId: 'llm-0', name: '本人模型 0', status: 'active', modelId: 'model-0' }], total: 1,
+  } }), { headers: { 'Content-Type': 'application/json' } }))
+  const onChosen = vi.fn()
+  const onRejected = vi.fn()
+  let controller = new AbortController()
+  function Host() {
+    const choice = usePersonalLlmChoice('project')
+    return (
+      <>
+        <button onClick={() => { controller = new AbortController(); void choice.choose({ alwaysConfirm: true, signal: controller.signal }).then(onChosen).catch(onRejected) }}>运行阶段</button>
+        {choice.dialog}
+      </>
+    )
+  }
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  clients.push(client)
+  render(<TestThemeProvider><QueryClientProvider client={client}><MemoryRouter><Host /></MemoryRouter></QueryClientProvider></TestThemeProvider>)
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('button', { name: '运行阶段' }))
+  expect(await screen.findByText('选择本人 LLM 授权')).toBeInTheDocument()
+
+  controller.abort()
+  await waitFor(() => expect(onRejected).toHaveBeenCalledWith(expect.objectContaining({ message: '页面已关闭' })))
+  await waitFor(() => expect(screen.queryByText('选择本人 LLM 授权')).not.toBeInTheDocument())
+  expect(onChosen).not.toHaveBeenCalled()
+
+  // Fresh session after abort works normally
+  await user.click(screen.getByRole('button', { name: '运行阶段' }))
+  await user.click(await screen.findByRole('radio', { name: /本人模型 0/ }))
+  await user.click(screen.getByRole('button', { name: '确认运行' }))
+  await waitFor(() => expect(onChosen).toHaveBeenCalledWith('llm-0'))
+})

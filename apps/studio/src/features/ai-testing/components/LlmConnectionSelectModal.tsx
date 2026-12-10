@@ -58,7 +58,7 @@ export function LlmConnectionSelectModal({
 
   function handleConfirm() {
     if (!activeConnections.some(c => c.connectionId === selectedId)) return
-    onConfirm(selectedId)
+    const chosenId = selectedId; setSelectedId(''); onConfirm(chosenId)
   }
 
   function handleClose() {

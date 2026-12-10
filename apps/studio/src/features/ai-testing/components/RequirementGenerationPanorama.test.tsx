@@ -37,9 +37,10 @@ vi.mock('../api/repositoryProfile.api', () => ({
     getRepositoryProfileTaskRuns: vi.fn(),
   },
 }))
+const choosePersonalLlm = vi.fn<(options?: { alwaysConfirm?: boolean; signal?: AbortSignal }) => Promise<string>>(async () => 'llm')
 vi.mock('../hooks/usePersonalLlmChoice', () => ({
   usePersonalLlmChoice: () => ({
-    choose: async () => 'llm',
+    choose: choosePersonalLlm,
     chooseRun: async () => ({ connectionId: 'llm', checkpointEnabled: true, instruction: '只覆盖登录接口' }),
     dialog: null,
   }),
@@ -1301,4 +1302,36 @@ it('完整用例运行时在画布和阅读区展示模块子 Agent 进度', asy
   current.mockRestore()
   candidates.mockRestore()
   profiles.mockRestore()
+})
+
+it('全景内打开接口配置并点击重新匹配时强制先弹模型确认弹窗', async () => {
+  const apiChain = emptyChain('api', 'API 测试')
+  vi.mocked(generationChainApi.overview).mockResolvedValue({ chains: [apiChain] })
+  vi.mocked(generationChainApi.chain).mockResolvedValue(apiChain)
+  vi.spyOn(interfaceConfigApi, 'current').mockResolvedValue({
+    stage: 'interface_config', currentToken: 'adopt-tok', candidateId: 'config-a', active: false, format: null, content: null,
+    invalidatedAt: null, invalidatedReason: null, capabilities: { unifiedEnabled: true, matchEnabled: true },
+    interfaceConfig: {
+      schemaVersion: 'api_interface_config/1.0', interfaceIds: ['order'], items: [
+        { interfaceId: 'order', source: 'automatic', availability: 'available', name: '已采用订单接口' },
+      ],
+    },
+  })
+  vi.spyOn(interfaceConfigApi, 'continuation').mockResolvedValue(null)
+  vi.spyOn(interfaceConfigApi, 'list').mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 })
+  vi.spyOn(interfaceConfigApi, 'attempt').mockResolvedValue({ attempt: null })
+  const run = vi.spyOn(interfaceConfigApi, 'run').mockResolvedValue({ requestId: 'req-1', attemptId: 'att-1', status: 'queued', replayed: false })
+  choosePersonalLlm.mockResolvedValueOnce('chosen-llm-2')
+  mount()
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: '选择API 测试分组' }))
+  expect(await screen.findByRole('dialog', { name: '接口配置' })).toBeVisible()
+  const inspector = screen.getByRole('complementary', { name: '阶段详情' })
+  await user.click(await within(inspector).findByRole('button', { name: '重新匹配' }))
+  await waitFor(() => expect(choosePersonalLlm).toHaveBeenCalledWith(expect.objectContaining({ alwaysConfirm: true, signal: expect.any(AbortSignal) })))
+  await waitFor(() => expect(run).toHaveBeenCalledWith('req', expect.objectContaining({
+    connectionId: 'chosen-llm-2',
+    base: { kind: 'current', expectedCurrentToken: 'adopt-tok' },
+  })))
+  run.mockRestore()
 })
