@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 import time
-from dataclasses import asdict
+from asyncio import sleep
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field
 from types import NotImplementedType
 from typing import Any
 from urllib.parse import urlencode
 
 import httpx
 
-from ..contracts.parsing import parse_snapshot_response, parse_ui_task
+from ..contracts.parsing import parse_snapshot_response
 from ..contracts.types import (
     UiCaseRunResult,
     UiSuiteItemRunResult,
@@ -19,13 +22,15 @@ from ..contracts.types import (
     UiSuiteRunResult,
     UiTaskHeartbeatPayload,
     UiTaskStartedPayload,
-    UiWorkerTask,
     UiWorkerTaskSnapshotResponse,
     WorkerConfig,
 )
 from .artifacts import ArtifactUploader
 
 CONTROL_PLANE_ROUTE_LIMIT = 200
+_LEASE_PROOF_CAPABILITY = "lease-proof-v1"
+_RETRYABLE_READ_STATUSES = frozenset({429, 500, 502, 503, 504})
+_RETRY_DELAY_SECONDS = 0.2
 _SAFE_ERROR_CODE = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
 _SAFE_STATUS_DETAILS = {
     0: "no response",
@@ -127,6 +132,23 @@ def raise_if_lease_lost(error: Exception) -> None:
         raise ExecutionLeaseLost(status) from None
 
 
+@dataclass(frozen=True)
+class ClaimedTask:
+    payload: dict[str, Any]
+    snapshot_headers: dict[str, str] = field(repr=False)
+
+
+def _identity_value(value: Any, limit: int) -> bool:
+    return (
+        isinstance(value, str)
+        and 0 < len(value) <= limit
+        and value == value.strip()
+        and "," not in value
+        and value.isascii()
+        and value.isprintable()
+    )
+
+
 class ControlPlaneClient:
     """控制面客户端类"""
 
@@ -148,52 +170,56 @@ class ControlPlaneClient:
             timeout=config.request_timeout_ms / 1000,
         )
 
-    def claim_next_task(self) -> dict[str, Any] | None | NotImplementedType:
+    def claim_next_task(self) -> ClaimedTask | None | NotImplementedType:
         """Claim the globally oldest task; ``NotImplemented`` means an older server."""
         pathname = "/internal/api-worker/tasks/claim-next"
         try:
-            return self._request(
-                "POST",
-                pathname,
-                {
-                    "workerId": self._config.worker_id,
-                    "capabilities": ["api_dependency_graph/1.0"],
-                },
-            )
+            return self._claim(pathname, "api_dependency_graph/1.0")
         except ControlPlaneRequestError as error:
             if error.status_code == 404:
                 return NotImplemented
             raise
 
-    def claim_task(self) -> UiWorkerTask | None:
-        """
-        领取任务
+    def claim_task(self) -> ClaimedTask | None:
+        return self._claim("/internal/ui-worker/tasks/claim")
 
-        Returns:
-            任务对象，如果没有可用任务则返回 None
-        """
+    def claim_api_task(self) -> ClaimedTask | None:
+        return self._claim(
+            "/internal/api-worker/tasks/claim", "api_dependency_graph/1.0"
+        )
+
+    def _claim(self, pathname: str, *capabilities: str) -> ClaimedTask | None:
+        worker_id = self._config.worker_id
         data = self._request(
             "POST",
-            "/internal/ui-worker/tasks/claim",
+            pathname,
             {
-                "workerId": self._config.worker_id,
+                "workerId": worker_id,
+                "capabilities": [*capabilities, _LEASE_PROOF_CAPABILITY],
             },
         )
-        if data is None:
+        if not data:
             return None
-        return parse_ui_task(data)
 
-    def claim_api_task(self) -> dict[str, Any] | None:
-        """领取 API worker 任务。"""
-        data = self._request(
-            "POST",
-            "/internal/api-worker/tasks/claim",
-            {
-                "workerId": self._config.worker_id,
-                "capabilities": ["api_dependency_graph/1.0"],
-            },
+        # The current producer binds the proof to the submitted worker ID without echoing it.
+        worker_id = data.get("workerId", worker_id)
+        run_id = data.get("runId")
+        has_proof = "leaseProof" in data
+        proof = data.pop("leaseProof", None)
+        valid_identity = _identity_value(worker_id, 120) and _identity_value(run_id, 64)
+        if has_proof and not (
+            valid_identity
+            and _identity_value(data.get("taskId"), 64)
+            and _identity_value(proof, 100)
+        ):
+            raise ValueError("invalid negotiated snapshot identity")
+
+        headers = (
+            {"X-Worker-Id": worker_id, "X-Run-Id": run_id} if valid_identity else {}
         )
-        return data
+        if has_proof:
+            headers["X-Worker-Lease-Proof"] = proof
+        return ClaimedTask(data, headers)
 
     def task_stop_requested(self, domain: str, task_id: str) -> bool:
         """Check persistent stop intent for the current worker lease."""
@@ -205,12 +231,93 @@ class ControlPlaneClient:
         )
         return bool(result and result.get("stopRequested"))
 
-    def get_api_task_snapshot(self, task_id: str) -> dict[str, Any]:
-        """获取 API worker 任务快照。"""
-        data = self._request("GET", f"/internal/api-worker/tasks/{task_id}/snapshot")
-        if data is None:
-            raise ValueError(f"api task {task_id} snapshot is empty")
-        return data
+    def _snapshot_client(self) -> httpx.AsyncClient:
+        return httpx.AsyncClient(
+            base_url=self._config.control_plane_base_url.rstrip("/"),
+            headers={
+                "Content-Type": "application/json",
+                "X-Worker-Token": self._config.worker_token,
+            },
+        )
+
+    async def _get_snapshot(
+        self,
+        domain: str,
+        task_id: str,
+        headers: dict[str, str],
+        remaining_seconds: Callable[[], float],
+        on_lease_lost: Callable[[], None] | None,
+    ) -> dict[str, Any]:
+        pathname = f"/internal/{domain}-worker/tasks/{task_id}/snapshot"
+        if remaining_seconds() <= 0:
+            raise ExecutionLeaseLost()
+        async with self._snapshot_client() as client:
+            retry_available = True
+            while True:
+                remaining = remaining_seconds()
+                if remaining <= 0:
+                    raise ExecutionLeaseLost()
+                timeout = min(remaining, self._config.request_timeout_ms / 1000)
+                data = None
+                error = None
+                retryable = False
+                try:
+                    # httpx read timeouts apply per chunk. Bound the whole response too.
+                    async with asyncio.timeout(timeout):
+                        async with client.stream(
+                            "GET",
+                            pathname,
+                            headers=headers,
+                            timeout=timeout,
+                            follow_redirects=False,
+                        ) as response:
+                            status = response.status_code
+                            if not response.is_success:
+                                error = ControlPlaneRequestError(
+                                    "GET", pathname, status
+                                )
+                                retryable = status in _RETRYABLE_READ_STATUSES
+                                # Latch the refusal before closing the stream can suspend.
+                                if (
+                                    status in LEASE_LOST_STATUSES
+                                    and on_lease_lost is not None
+                                ):
+                                    on_lease_lost()
+                            elif status != 204 and await response.aread():
+                                data = self._unwrap_response_data(response.json())
+                except Exception as exc:
+                    if error is None:
+                        error = ControlPlaneRequestError("GET", pathname, 0)
+                        retryable = isinstance(
+                            exc, (httpx.TransportError, TimeoutError)
+                        )
+                if error is None:
+                    if remaining_seconds() <= 0:
+                        raise ExecutionLeaseLost()
+                    if data is None:
+                        raise ValueError(f"{domain} task {task_id} snapshot is empty")
+                    return data
+
+                if not retryable:
+                    raise error
+                remaining = remaining_seconds()
+                if remaining <= 0:
+                    raise ExecutionLeaseLost()
+                if not retry_available or remaining <= _RETRY_DELAY_SECONDS:
+                    raise error
+                retry_available = False
+                await sleep(_RETRY_DELAY_SECONDS)
+
+    async def get_api_task_snapshot(
+        self,
+        task_id: str,
+        headers: dict[str, str],
+        remaining_seconds: Callable[[], float],
+        on_lease_lost: Callable[[], None] | None = None,
+    ) -> dict[str, Any]:
+        return await self._get_snapshot(
+            "api", task_id, headers, remaining_seconds, on_lease_lost
+        )
 
     def download_api_case_file(
         self, task_id: str, file_id: str, max_bytes: int
@@ -324,25 +431,17 @@ class ControlPlaneClient:
         }
         self._request("POST", f"/internal/api-worker/tasks/{task_id}/completed", body)
 
-    def get_task_snapshot(self, task_id: str) -> UiWorkerTaskSnapshotResponse:
-        """
-        获取任务快照
-
-        Args:
-            task_id: 任务 ID
-
-        Returns:
-            任务快照响应
-
-        Raises:
-            ValueError: 快照为空时抛出
-        """
-        data = self._request("GET", f"/internal/ui-worker/tasks/{task_id}/snapshot")
-        if data is None:
-            raise ValueError(f"task {task_id} snapshot is empty")
-
+    async def get_task_snapshot(
+        self,
+        task_id: str,
+        headers: dict[str, str],
+        remaining_seconds: Callable[[], float],
+        on_lease_lost: Callable[[], None] | None = None,
+    ) -> UiWorkerTaskSnapshotResponse:
         return parse_snapshot_response(
-            data,
+            await self._get_snapshot(
+                "ui", task_id, headers, remaining_seconds, on_lease_lost
+            ),
             default_task_id=task_id,
             default_screenshot_policy="on_failure",
         )
@@ -541,12 +640,12 @@ class ControlPlaneClient:
         """
         attempt = 0
         while True:
+            kwargs: dict[str, Any] = {}
+            if body is not None:
+                kwargs["json"] = body
+            if timeout is not None:
+                kwargs["timeout"] = timeout
             try:
-                kwargs: dict[str, Any] = {}
-                if body is not None:
-                    kwargs["json"] = body
-                if timeout is not None:
-                    kwargs["timeout"] = timeout
                 response = self._client.request(method, pathname, **kwargs)
 
                 if response.status_code == 204:
@@ -559,23 +658,18 @@ class ControlPlaneClient:
 
                 return self._unwrap_response_data(response.json())
             except httpx.HTTPStatusError as e:
-                if attempt < retries and e.response.status_code >= 500:
-                    attempt += 1
-                    time.sleep(0.2)
-                    continue
-                raise ControlPlaneRequestError(
-                    method,
-                    pathname,
-                    e.response.status_code,
-                    _safe_error_code(e.response),
-                ) from e
-            except Exception as e:
-                if attempt < retries:
-                    attempt += 1
-                    time.sleep(0.2)
-                    continue
+                status = e.response.status_code
+                code = _safe_error_code(e.response)
+                error = ControlPlaneRequestError(method, pathname, status, code)
+                retryable = status >= 500
+            except Exception:
                 # No status exists, and the exception text may quote a URL or request line.
-                raise ControlPlaneRequestError(method, pathname, 0) from e
+                error = ControlPlaneRequestError(method, pathname, 0)
+                retryable = True
+            if not retryable or attempt >= retries:
+                raise error
+            attempt += 1
+            time.sleep(_RETRY_DELAY_SECONDS)
 
     def _unwrap_response_data(self, payload: Any) -> dict[str, Any] | None:
         """兼容后端标准响应包裹和 worker 裸响应。"""

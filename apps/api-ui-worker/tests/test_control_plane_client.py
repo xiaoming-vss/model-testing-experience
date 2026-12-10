@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import json
 from dataclasses import replace
 
 import httpx
@@ -23,8 +25,10 @@ from test_worker.contracts.types import (
     WorkerConfig,
 )
 from test_worker.control_plane.client import (
+    ClaimedTask,
     ControlPlaneClient,
     ControlPlaneRequestError,
+    ExecutionLeaseLost,
 )
 from test_worker.ui.step_normalizer import normalize_case_steps
 
@@ -34,7 +38,7 @@ class FakeHttpClient:
         self.response = response
 
     def request(
-        self, method: str, pathname: str, json: dict | None = None
+        self, method: str, pathname: str, json: dict | None = None, **kwargs
     ) -> httpx.Response:
         return self.response
 
@@ -57,6 +61,15 @@ def _config() -> WorkerConfig:
     )
 
 
+def _mock_snapshot(client, route, *, follow_redirects=False):
+    client._snapshot_client = lambda: httpx.AsyncClient(
+        base_url=client._config.control_plane_base_url,
+        headers={"X-Worker-Token": client._config.worker_token},
+        transport=httpx.MockTransport(route),
+        follow_redirects=follow_redirects,
+    )
+
+
 def test_claim_api_task_unwraps_standard_success_envelope() -> None:
     client = ControlPlaneClient(_config())
     request = httpx.Request(
@@ -72,6 +85,8 @@ def test_claim_api_task_unwraps_standard_success_envelope() -> None:
                     "taskId": "task-1",
                     "taskType": "api_case_debug",
                     "runId": "run-1",
+                    "workerId": "echoed worker",
+                    "leaseProof": "fixture-proof",
                     "caseId": "case-1",
                     "leaseSeconds": 60,
                 },
@@ -83,8 +98,15 @@ def test_claim_api_task_unwraps_standard_success_envelope() -> None:
     task = client.claim_api_task()
 
     assert task is not None
-    assert task["taskId"] == "task-1"
-    assert task["taskType"] == "api_case_debug"
+    assert task.payload["taskId"] == "task-1"
+    assert task.payload["taskType"] == "api_case_debug"
+    assert task.snapshot_headers == {
+        "X-Worker-Id": "echoed worker",
+        "X-Run-Id": "run-1",
+        "X-Worker-Lease-Proof": "fixture-proof",
+    }
+    assert "leaseProof" not in task.payload
+    assert "fixture-proof" not in repr(task)
 
 
 def test_parse_ui_task_ignores_unknown_claim_fields() -> None:
@@ -236,11 +258,9 @@ def test_serialization_keeps_local_path_until_artifact_publication(tmp_path) -> 
 
 def test_ui_case_snapshot_parses_suite_browser_settings() -> None:
     client = ControlPlaneClient(_config())
-    request = httpx.Request(
-        "GET", "http://control-plane/internal/ui-worker/tasks/task-1/snapshot"
-    )
-    client._client = FakeHttpClient(
-        httpx.Response(
+    _mock_snapshot(
+        client,
+        lambda _request: httpx.Response(
             200,
             json={
                 "taskType": "case_debug",
@@ -264,11 +284,10 @@ def test_ui_case_snapshot_parses_suite_browser_settings() -> None:
                     },
                 },
             },
-            request=request,
-        )
+        ),
     )
 
-    snapshot = client.get_task_snapshot("task-1")
+    snapshot = asyncio.run(client.get_task_snapshot("task-1", {}, lambda: 10))
 
     assert snapshot.case_run is not None
     assert snapshot.case_run.suite is not None
@@ -282,11 +301,9 @@ def test_ui_case_snapshot_parses_suite_browser_settings() -> None:
 
 def test_ui_suite_snapshot_uses_outer_task_id_and_suite_run_id() -> None:
     client = ControlPlaneClient(_config())
-    request = httpx.Request(
-        "GET", "http://control-plane/internal/ui-worker/tasks/task-1/snapshot"
-    )
-    client._client = FakeHttpClient(
-        httpx.Response(
+    _mock_snapshot(
+        client,
+        lambda _request: httpx.Response(
             200,
             json={
                 "taskType": "suite_run",
@@ -309,11 +326,10 @@ def test_ui_suite_snapshot_uses_outer_task_id_and_suite_run_id() -> None:
                     ],
                 },
             },
-            request=request,
-        )
+        ),
     )
 
-    snapshot = client.get_task_snapshot("task-1")
+    snapshot = asyncio.run(client.get_task_snapshot("task-1", {}, lambda: 10))
 
     assert snapshot.suite_run is not None
     assert snapshot.suite_run.task_id == "task-1"
@@ -520,7 +536,189 @@ def test_claim_next_task_returns_the_unwrapped_task() -> None:
         )
     )
 
-    assert client.claim_next_task() == {"taskId": "task-1", "domain": "ui"}
+    assert client.claim_next_task() == ClaimedTask(
+        {"taskId": "task-1", "domain": "ui"}, {}
+    )
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"workerId": "w" * 121},
+        {"workerId": "worker,other"},
+        {"workerId": "worker "},
+        {"workerId": "\u00a0worker"},
+        {"workerId": None},
+        {"runId": "r" * 65},
+        {"runId": "run\tinside"},
+        {"runId": "run\x7f"},
+        {"runId": 3},
+        {"taskId": "t" * 65},
+        {"leaseProof": None},
+        {"leaseProof": ""},
+        {"leaseProof": "p" * 101},
+        {"leaseProof": "fixture-proof\r\nother"},
+    ],
+)
+def test_invalid_negotiated_identity_cannot_become_a_legacy_claim(overrides):
+    client = ControlPlaneClient(_config())
+    claim = {"taskId": "task", "runId": "run", "leaseProof": "fixture-proof"}
+    request = httpx.Request(
+        "POST", "http://control-plane/internal/ui-worker/tasks/claim"
+    )
+    client._client = FakeHttpClient(
+        httpx.Response(200, request=request, json={**claim, **overrides})
+    )
+
+    with pytest.raises(ValueError, match="^invalid negotiated snapshot identity$"):
+        client.claim_task()
+
+
+@pytest.mark.parametrize(
+    "worker_id, restore_identity",
+    [("legacy,worker", False), ("老 worker", False), ("valid worker", True)],
+)
+def test_legacy_claim_preserves_the_original_worker_value(worker_id, restore_identity):
+    config = replace(_config(), worker_id=worker_id)
+    client = ControlPlaneClient(config)
+
+    def route(request):
+        if request.method == "POST":
+            assert json.loads(request.content)["workerId"] == worker_id
+            config.worker_id = "changed-after-claim-request"
+            return httpx.Response(200, json={"taskId": "task", "runId": "parent"})
+        assert request.headers.get("X-Worker-Id") == (
+            worker_id if restore_identity else None
+        )
+        assert request.headers.get("X-Run-Id") == (
+            "parent" if restore_identity else None
+        )
+        assert "X-Worker-Lease-Proof" not in request.headers
+        assert request.headers["X-Worker-Token"] == "token"
+        return httpx.Response(200, json={"caseRun": {"runId": "parent"}})
+
+    with httpx.Client(
+        base_url=config.control_plane_base_url,
+        headers={"X-Worker-Token": config.worker_token},
+        transport=httpx.MockTransport(route),
+    ) as http:
+        client._client = http
+        task = client.claim_api_task()
+        assert task is not None
+        _mock_snapshot(client, route)
+        assert asyncio.run(
+            client.get_api_task_snapshot("task", task.snapshot_headers, lambda: 10)
+        )
+
+
+@pytest.mark.parametrize("status", [400, 401, 403, 404, 409, 410, 422])
+def test_snapshot_rejection_keeps_the_protocol_and_sanitizes_errors(status):
+    client = ControlPlaneClient(_config())
+    headers = {
+        "X-Worker-Id": "worker",
+        "X-Run-Id": "parent",
+        "X-Worker-Lease-Proof": "1234567",
+    }
+    calls = []
+
+    def route(request):
+        calls.append(request)
+        return httpx.Response(
+            status,
+            json={"code": headers["X-Worker-Lease-Proof"], "message": "body-marker"},
+        )
+
+    _mock_snapshot(client, route)
+    with pytest.raises(ControlPlaneRequestError) as caught:
+        asyncio.run(client.get_api_task_snapshot("task", headers, lambda: 10))
+
+    assert caught.value.status_code == status
+    assert "1234567" not in str(caught.value)
+    assert "body-marker" not in str(caught.value)
+    assert len(calls) == 1
+    assert calls[0].headers["X-Worker-Lease-Proof"] == "1234567"
+    assert not calls[0].url.query
+
+
+@pytest.mark.parametrize("first_status", [None, 429, 503])
+@pytest.mark.parametrize("expires_during_backoff", [False, True])
+def test_snapshot_retry_is_limited_to_the_original_window(
+    monkeypatch, first_status, expires_during_backoff
+):
+    client = ControlPlaneClient(_config())
+    headers = {
+        "X-Worker-Id": "worker",
+        "X-Run-Id": "parent",
+        "X-Worker-Lease-Proof": "fixture-proof",
+    }
+    calls = []
+    window = 1.0
+
+    async def backoff(seconds):
+        nonlocal window
+        window = 0.0 if expires_during_backoff else window - seconds
+
+    def route(request):
+        calls.append(request)
+        if len(calls) == 1:
+            if first_status is None:
+                raise httpx.ReadError("opaque error from the socket")
+            return httpx.Response(first_status)
+        return httpx.Response(200, json={"taskType": "api_case_debug"})
+
+    monkeypatch.setattr("test_worker.control_plane.client.sleep", backoff)
+    _mock_snapshot(client, route)
+    request = client.get_api_task_snapshot("task", headers, lambda: window)
+    if expires_during_backoff:
+        with pytest.raises(ExecutionLeaseLost):
+            asyncio.run(request)
+    else:
+        assert asyncio.run(request) == {"taskType": "api_case_debug"}
+
+    assert [request.extensions["timeout"]["read"] for request in calls] == (
+        [1.0] if expires_during_backoff else [1.0, 0.8]
+    )
+    assert all(
+        request.headers["X-Worker-Lease-Proof"] == "fixture-proof" for request in calls
+    )
+
+
+def test_snapshot_headers_are_not_forwarded_to_a_redirect_or_file_request():
+    config = _config()
+    client = ControlPlaneClient(config)
+    calls = []
+    headers = {
+        "X-Worker-Id": "worker",
+        "X-Run-Id": "parent",
+        "X-Worker-Lease-Proof": "fixture-proof",
+    }
+
+    def route(request):
+        calls.append(request)
+        if request.url.path.endswith("/snapshot"):
+            return httpx.Response(
+                302, headers={"Location": "https://storage.example/signed-file"}
+            )
+        return httpx.Response(200, content=b"file")
+
+    _mock_snapshot(client, route, follow_redirects=True)
+    with httpx.Client(
+        base_url=config.control_plane_base_url,
+        follow_redirects=True,
+        headers={"X-Worker-Token": config.worker_token},
+        transport=httpx.MockTransport(route),
+    ) as http:
+        client._client = http
+        with pytest.raises(ControlPlaneRequestError) as caught:
+            asyncio.run(client.get_api_task_snapshot("task", headers, lambda: 10))
+        assert caught.value.status_code == 302
+        assert client.download_api_case_file("task", "file", 4) == b"file"
+
+    assert len(calls) == 2
+    assert all(request.url.host == "control-plane" for request in calls)
+    assert calls[0].headers["X-Worker-Lease-Proof"] == "fixture-proof"
+    assert all(key not in calls[1].headers for key in headers)
+    assert calls[1].url.params == httpx.QueryParams({"workerId": config.worker_id})
 
 
 class _StreamResponse:
