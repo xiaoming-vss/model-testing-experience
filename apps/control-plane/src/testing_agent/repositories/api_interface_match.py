@@ -2,14 +2,13 @@
 
 import json
 import logging
-from itertools import batched, islice
+from itertools import batched
 from typing import Any
 
 from sqlalchemy import and_, select, tuple_
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from testing_agent.domain.api_dependency_graph import pointer_text, request_fields, response_fields
 from testing_agent.domain.api_interface import normalize_path, path_key
 from testing_agent.domain.api_interface_match import digest
 from testing_agent.domain.generation_source_closure import SourceClosureError
@@ -216,9 +215,7 @@ async def lock_repository_bindings(
     }
 
 
-def interface_summary(
-    row: ApiInterface, repository: SoftwareRepository, *, dependency_fields: bool = False
-) -> dict[str, Any]:
+def interface_summary(row: ApiInterface, repository: SoftwareRepository) -> dict[str, Any]:
     repositories, definitions = project_api_generation_snapshot(
         [row.interface_id], [row], [repository]
     )
@@ -267,15 +264,6 @@ def interface_summary(
             )
         ),
     }
-    if dependency_fields:
-        summary["requestSummary"]["pointers"] = [
-            {"pointer": pointer_text(path), "type": kind, "required": required}
-            for path, (kind, required) in islice(request_fields(definition, set()).items(), 30)
-        ]
-        summary["responseSummary"]["pointers"] = [
-            {"pointer": pointer_text(path), "type": kind}
-            for path, kind in islice(response_fields(response), 30)
-        ]
     return summary
 
 
@@ -419,8 +407,6 @@ async def read_catalog(
     session: AsyncSession,
     repositories: dict[str, SoftwareRepository],
     status: list[dict[str, Any]],
-    *,
-    dependency_fields: bool = False,
 ) -> list[dict[str, Any]]:
     catalog: list[dict[str, Any]] = []
     total_bytes = 0
@@ -440,9 +426,7 @@ async def read_catalog(
                     if not rows:
                         break
                     for row in rows:
-                        summary = interface_summary(
-                            row, repositories[repo_id], dependency_fields=dependency_fields
-                        )
+                        summary = interface_summary(row, repositories[repo_id])
                         size += len(json.dumps(summary, ensure_ascii=False).encode())
                         if (
                             len(page_rows) == CATALOG_REPOSITORY_LIMIT

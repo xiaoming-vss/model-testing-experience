@@ -163,6 +163,7 @@ class ActionMatch(MatchModel):
 
 class MatchOutput(MatchModel):
     schema_version: Literal["api_interface_match_result/1.0"]
+    match_mode: Literal["interface_capture"] | None = None
     skill_revision: Id
     evidence: list[Evidence] = Field(max_length=450)
     scenarios: list[Scenario] = Field(max_length=100)

@@ -14,6 +14,7 @@ MATCH_STAGE = "match"
 MATCH_CAPABILITY = "api_interface_match/1.0"
 CONTEXT_VERSION = "api_match_context/1.0"
 INPUT_VERSION = "api_interface_match_input/1.0"
+CAPTURE_MODE = "interface_capture"
 POLICY_VERSION = "direct_reference/1.0"
 COMPLETE = {"complete", "empty"}
 COMPARISON_FIELDS = {
@@ -291,12 +292,34 @@ def validate_match_output(raw: Any, frozen: dict[str, Any]) -> dict[str, Any]:
     result = MatchOutput.model_validate(raw).model_dump(
         mode="json", by_alias=True, exclude_none=True
     )
+    capture = frozen.get("matchMode") == CAPTURE_MODE or result.get("matchMode") == CAPTURE_MODE
+    if capture:
+        # A worker finishing during rollout may still return the old graph shape.
+        result["matchMode"] = CAPTURE_MODE
+        result["coverageGaps"] = []
+        for scenario in result["scenarios"]:
+            scenario["dependencies"] = []
+            scenario["unresolved"] = []
+            for action in scenario["actions"]:
+                action["preconditions"] = []
+                action.pop("stateTransition", None)
+        for match in result["actionMatches"]:
+            if any(gap["code"] == "direct_reference_unresolved" for gap in match["unresolved"]):
+                match["assessments"] = []
+            match["unresolved"] = []
+            for assessment in match["assessments"]:
+                for difference in assessment["differences"]:
+                    difference.pop("fieldPath", None)
     blocks = _unique(frozen["materialBlocks"], "sourceBlockId")
     catalog = _unique(frozen["catalog"], "interfaceId")
     evidence = _unique(result["evidence"], "evidenceId")
     for item in evidence.values():
         block = blocks.get(item["sourceBlockId"])
-        if not block or item["quote"] not in block["text"]:
+        if (
+            not block
+            or item["quote"] not in block["text"]
+            or (capture and not item["quote"].strip())
+        ):
             raise ValueError("invalid material quote")
         item["locator"] = block["locator"]
     scenarios = _unique(result["scenarios"], "scenarioId")
@@ -347,7 +370,8 @@ def validate_match_output(raw: Any, frozen: dict[str, Any]) -> dict[str, Any]:
                         and (ref.get("interfaceId") or not ref.get("method") or not ref.get("path"))
                     )
                     or (
-                        ref.get("softwareRepositoryId")
+                        not capture
+                        and ref.get("softwareRepositoryId")
                         and ref["softwareRepositoryId"]
                         not in {repo.get("softwareRepositoryId") for repo in frozen["repositories"]}
                     )
@@ -397,6 +421,17 @@ def validate_match_output(raw: Any, frozen: dict[str, Any]) -> dict[str, Any]:
                 or ref["recordVersion"] != catalog[identifier]["recordVersion"]
                 or identifier in assessed
                 or not set(assessment["evidenceIds"]) <= evidence.keys()
+                or (
+                    capture
+                    and (
+                        not assessment["evidenceIds"]
+                        or any(
+                            evidence[key]["sourceBlockId"]
+                            not in actions[action_id]["sourceBlockIds"]
+                            for key in assessment["evidenceIds"]
+                        )
+                    )
+                )
             ):
                 raise ValueError("out-of-scope candidate or evidence")
             if any(

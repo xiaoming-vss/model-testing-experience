@@ -35,6 +35,9 @@ class InterfaceConfigSelection(CandidateContract):
     interface_ids: list[Identifier] = Field(default_factory=list)
     sources: dict[Identifier, Literal["automatic", "manual"]] = Field(default_factory=dict)
     excluded_interface_ids: list[Identifier] = Field(default_factory=list)
+    match_reasons: dict[Identifier, str] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
     graph: DependencyGraph | None = Field(default=None, exclude_if=lambda value: value is None)
     validation: GraphValidation | None = Field(default=None, exclude_if=lambda value: value is None)
     plans: dict[str, list[ScenarioCollectionItem]] = Field(
@@ -65,6 +68,9 @@ class InterfaceConfigSelection(CandidateContract):
                 "interface_ids": ids,
                 "sources": sources,
                 "excluded_interface_ids": sorted(excluded),
+                "match_reasons": {
+                    item: self.match_reasons[item] for item in ids if item in self.match_reasons
+                },
             }
         )
 
@@ -77,6 +83,9 @@ class InterfaceConfigSelection(CandidateContract):
                 "sources": {
                     **{item: self.sources[item] for item in kept},
                     **dict.fromkeys(added, "automatic"),
+                },
+                "match_reasons": {
+                    item: self.match_reasons[item] for item in kept if item in self.match_reasons
                 },
             }
         )
@@ -158,6 +167,30 @@ def interface_support_by_action(
             if has_material and has_business_evidence:
                 found[identifier] = assessment["fit"]
     return support, unresolved_actions
+
+
+def capture_match_reasons(
+    result: dict[str, Any], support: dict[str, dict[str, Fit]], selected: set[str]
+) -> dict[str, str]:
+    reasons: dict[str, str] = {}
+    for match in result["actionMatches"]:
+        roles = support[match["actionId"]]
+        for assessment in match["assessments"]:
+            identifier = assessment["candidateRef"]["interfaceId"]
+            if identifier not in roles or identifier not in selected or identifier in reasons:
+                continue
+            reason = next(
+                (
+                    row["note"].strip()
+                    for row in assessment["differences"]
+                    if row["judgment"] in {"supports", "matches"} and row["note"].strip()
+                ),
+                "需求材料明确引用此接口"
+                if roles[identifier] == "direct"
+                else "接口摘要支持该需求动作",
+            )
+            reasons[identifier] = reason[:180]
+    return reasons
 
 
 REPORT_FIELD_LIMIT = 6

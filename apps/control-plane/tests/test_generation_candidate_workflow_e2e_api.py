@@ -10,7 +10,7 @@ from functools import partial
 from hashlib import sha256
 from threading import Barrier, Event
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import pytest
@@ -1960,9 +1960,19 @@ def simulated_match(
     unified=False,
 ):
     params = start_data or {}
-    run = browser_post(
-        ready, start_path, **params, **({"requestId": request_id} if request_id else {})
-    )
+    queue_attempt = ApiInterfaceMatch.queue_attempt
+
+    async def queue_historical_snapshot(service, task, kind, stage, request, root, source):
+        if unified and getattr(ready, "legacy_match_snapshot", False):
+            frozen = source["apiMatchInput"]
+            del frozen["matchMode"]
+            frozen["scenarioGraph"] = True
+        return await queue_attempt(service, task, kind, stage, request, root, source)
+
+    with patch.object(ApiInterfaceMatch, "queue_attempt", queue_historical_snapshot):
+        run = browser_post(
+            ready, start_path, **params, **({"requestId": request_id} if request_id else {})
+        )
     match_worker_claim(ready, status=204)
     claim = match_worker_claim(ready, ["api_interface_match/1.0"])
     assert claim["attemptId"] == run["attemptId"]
@@ -3821,6 +3831,7 @@ def config_review_body(ready, candidate, **options):
 @pytest.fixture
 def dfmr_candidate(config_ready):
     ready = config_ready
+    ready.legacy_match_snapshot = True
     integer = {"type": "integer"}
     state = {"type": "string"}
     response_properties = {"id": integer, "status": state, "uploaded": {"type": "boolean"}}
@@ -4194,6 +4205,27 @@ def test_unified_config_reads_match_report_and_recomputes_after_removal(dfmr_can
     assert action["coverage"][0]["fit"] == "direct"
     assert action["coverage"][0]["quotes"][0]["quote"] == "POST /orders"
     assert "reasonCode" not in action
+    graph = candidate["interfaceConfig"]["graph"]
+    inferred = graph["scenarios"][0]["steps"][0]
+    assert inferred["source"] == "automatic"
+    assert inferred["evidenceRefs"][-1].startswith("interface:orders-create:")
+    assert any(reference.startswith("material:") for reference in inferred["evidenceRefs"])
+    tampered = deepcopy(graph)
+    tampered["scenarios"][0]["steps"][0]["evidenceRefs"].append("material:other:forged")
+    assert (
+        config_data(
+            config_command(
+                ready,
+                "patch",
+                "/candidates/" + candidate["candidateId"],
+                requestId=str(uuid4()),
+                **config_edit_version(candidate),
+                graph=tampered,
+            ),
+            400,
+        )["reason"]
+        == "invalid_graph_provenance"
+    )
 
     config_data(
         config_command(ready, "post", "/adoption", **config_review_body(ready, candidate)), 200
@@ -4219,6 +4251,19 @@ def test_unified_config_reads_match_report_and_recomputes_after_removal(dfmr_can
     assert removed_action["reasonDetail"] == (
         "命中的接口已从配置中移除，可在图上「＋添加接口」补回后重新覆盖该动作。"
     )
+    capture, old_snapshot = simulated_match(
+        ready,
+        unified=True,
+        start_path="/candidate-run",
+        start_data={"base": {"kind": "current", "expectedCurrentToken": current["currentToken"]}},
+        edit=lambda output: output.update(matchMode="interface_capture"),
+    )
+    assert old_snapshot["scenarioGraph"] and "matchMode" not in old_snapshot
+    captured = config_saved(ready, capture)["interfaceConfig"]
+    assert captured["graph"] == graph
+    assert "matchReport" not in captured
+    assert captured["items"][0]["matchReason"] == "需求材料明确引用此接口"
+    assert read(ready, path)["interfaceConfig"] == candidate["interfaceConfig"]
 
 
 def test_manual_config_has_no_match_report(dfmr_candidate):
@@ -6287,7 +6332,7 @@ def test_unified_empty_manual_replay_and_access(config_ready):
 @pytest.mark.parametrize(
     "api", ["sqlite", pytest.param("mysql", marks=pytest.mark.mysql)], indirect=True
 )
-def test_unified_real_worker_wire_and_matching_without_response_fields(config_ready):
+def test_capture_matches_without_response_fields_and_continues_without_graph(config_ready):
     ready = config_ready
 
     async def prepare(session):
@@ -6315,6 +6360,7 @@ def test_unified_real_worker_wire_and_matching_without_response_fields(config_re
     v1_path, ready.match_url = ready.match_url, ready.config_path
 
     def response_not_in_summary(output):
+        output["matchMode"] = "interface_capture"
         action = output["scenarios"][0]["actions"][0]
         action["references"] = []
         assessment = output["actionMatches"][0]["assessments"][0]
@@ -6328,33 +6374,17 @@ def test_unified_real_worker_wire_and_matching_without_response_fields(config_re
         ready, unified=True, start_path="/candidate-run", edit=response_not_in_summary
     )
     assert not snapshot["profileRef"]
+    assert snapshot["matchMode"] == "interface_capture" and "scenarioGraph" not in snapshot
     assert first["status"] == "succeeded"
     assert read(ready, v1_path + "/runs/latest")["run"] is None
     candidate_path = "/candidates/" + first["candidateId"]
     automatic = read(ready, ready.config_path + candidate_path)
     assert automatic["interfaceConfig"]["interfaceIds"] == ["orders-create"]
     assert automatic["interfaceConfig"]["items"][0]["source"] == "automatic"
-    graph = automatic["interfaceConfig"]["graph"]
-    inferred = graph["scenarios"][0]["steps"][0]
-    assert inferred["source"] == "automatic"
-    assert inferred["evidenceRefs"][-1].startswith("interface:orders-create:")
-    assert any(reference.startswith("material:") for reference in inferred["evidenceRefs"])
-    tampered = deepcopy(graph)
-    tampered["scenarios"][0]["steps"][0]["evidenceRefs"].append("material:other:forged")
-    assert (
-        config_data(
-            config_command(
-                ready,
-                "patch",
-                candidate_path,
-                requestId=str(uuid4()),
-                **config_edit_version(automatic),
-                graph=tampered,
-            ),
-            400,
-        )["reason"]
-        == "invalid_graph_provenance"
-    )
+    assert automatic["interfaceConfig"]["items"][0]["matchReason"] == "用于创建订单"
+    assert automatic["interfaceConfig"]["graph"] is None
+    assert automatic["interfaceConfig"]["validation"] is None
+    assert "matchReport" not in automatic["interfaceConfig"]
     assert read(ready, ready.config_path + "/current")["candidateId"] is None
     mixed = config_view(
         ready,
@@ -6369,7 +6399,8 @@ def test_unified_real_worker_wire_and_matching_without_response_fields(config_re
         200,
     )
     assert [row["source"] for row in mixed["interfaceConfig"]["items"]] == ["automatic", "manual"]
-    assert mixed["interfaceConfig"]["graph"] == graph
+    assert mixed["interfaceConfig"]["graph"] is None
+    assert "matchReason" not in mixed["interfaceConfig"]["items"][1]
     adopt = config_review_body(ready, mixed, continueAfter=True, connectionId="llm")
     adopted = config_data(config_command(ready, "post", "/adoption", **adopt), 200)
     replay = config_data(config_command(ready, "post", "/adoption", **adopt), 200)
@@ -6419,7 +6450,8 @@ def test_unified_real_worker_wire_and_matching_without_response_fields(config_re
         start_data={"base": base},
         edit=response_not_in_summary,
     )
-    assert empty["status"] == "empty" and empty["candidateId"] is None
+    assert empty["status"] == "succeeded"
+    assert config_saved(ready, empty)["interfaceConfig"]["interfaceIds"] == ["orders-manual"]
     assert read(ready, ready.config_path + "/current")["candidateId"] == mixed["candidateId"]
     restored = config_view(
         ready,
@@ -6782,7 +6814,28 @@ def test_unified_resolved_reference_excludes_semantic_substitute(config_ready):
         unified=True,
         start_path="/candidate-run",
     )
-    assert attempt["status"] == "empty" and attempt["candidateId"] is None
+    assert attempt["status"] == "succeeded"
+    empty = config_saved(ready, attempt)
+    assert empty["editable"] and not empty["interfaceConfig"]["items"]
+    checked = config_data(
+        config_command(ready, "post", "/adoption/check", **config_review_body(ready, empty)), 200
+    )
+    assert not checked["canAdopt"]
+    assert [item["reason"] for item in checked["blockingSources"]] == ["empty_interface_selection"]
+    saved = config_view(
+        ready,
+        config_command(
+            ready,
+            "patch",
+            "/candidates/" + empty["candidateId"],
+            requestId=str(uuid4()),
+            **config_edit_version(empty),
+            addInterfaceIds=["orders-other"],
+        ),
+        200,
+    )
+    assert saved["interfaceConfig"]["interfaceIds"] == ["orders-other"]
+    assert saved["interfaceConfig"]["items"][0]["source"] == "manual"
 
 
 @pytest.mark.parametrize(
@@ -6807,19 +6860,9 @@ def test_unified_unresolved_reference_excludes_semantic_substitute(config_ready)
     run_in_app(ready, move)
 
     def edit(output):
-        output["scenarios"][0]["actions"][0]["references"] = []
         match = output["actionMatches"][0]
         match["assessments"][0]["differences"] = [
             {"dimension": "business_identity", "judgment": "supports", "note": "订单"}
-        ]
-        match["unresolved"] = [
-            {
-                "code": "direct_reference_unresolved",
-                "scenarioId": "order",
-                "actionId": "create",
-                "detail": "材料明确引用无可用匹配或指向不同记录",
-                "evidenceIds": ["ev"],
-            }
         ]
 
     ready.match_url = ready.config_path
@@ -6829,7 +6872,8 @@ def test_unified_unresolved_reference_excludes_semantic_substitute(config_ready)
     assert [(row["method"], row["path"]) for row in frozen["catalog"]] == [
         ("PATCH", "/orders/update")
     ]
-    assert attempt["status"] == "empty" and attempt["candidateId"] is None
+    assert attempt["status"] == "succeeded"
+    assert config_saved(ready, attempt)["interfaceConfig"]["interfaceIds"] == []
     assert "direct_reference_unresolved" in attempt["warnings"]
 
 

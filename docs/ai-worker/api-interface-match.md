@@ -1,28 +1,19 @@
-# API 接口匹配与确认来源
+# API 接口捕获与历史确认来源
 
-控制面 ADR 0048 定义匹配、确认与三阶段派发。当前联调验收使用控制面 `7d29d9ee9e45703433c168edce050298cf46fd2c` 的 [API 接口匹配契约](../control-plane/api-interface-match-contract.md)。`45fdddc4024fe1b0c30ae53ed2f3f3c8b03f82dd` 保留作历史对照。
+[ADR 0052](../control-plane/adr/0052-api-interface-capture.md) 定义自动接口配置的接口捕获。旧确认及其三阶段来源见 [ADR 0048](../control-plane/adr/0048-api-interface-match-confirmation.md) 和[历史匹配契约](../control-plane/api-interface-match-contract.md)。
 
-- `api_interface_match/match` 读取 `run.apiMatchInput`，从冻结材料提取场景、动作、依赖及证据。Worker 先在完整可见目录核对明确引用，再按动作词项在所有冻结仓库摘要中召回。比较调用最多每批 4 个动作、每动作 20 条摘要。对相同方法和路径的不同仓库记录分别保留身份。范围不完整、字面引用无法闭合、候选上限触发时保留对应缺口。
-- 匹配调用使用任务专属会话，禁用工具。Worker 校验材料摘引及来源、动作和依赖闭合、候选身份和版本。目录中无对应记录的字面 ID 留在原文证据和缺口中。Worker 从已按清单校验的 `SKILL.md` 字节计算 `skillRevision`。回传 `configJson.apiInterfaceMatch`。控制面验证明确引用基数并派生匹配状态和预选。
+- `api_interface_match/match` 读取 `run.apiMatchInput`。新快照携带 `matchMode: interface_capture`。未标记的在途快照同样用捕获流程处理。
+- 材料轮从冻结原文提取最多 100 个待匹配要点及逐字摘引。完整可见目录中可唯一解析的明确引用直接捕获。无明确引用时按业务词项召回，每要点比较最多 20 条精简接口摘要，每批最多 8 个要点。目录为空时直接回传空捕获。
+- 独立会话禁用工具。Worker 检查材料摘引和归属、直接引用、候选 ID 和版本。各轮最多修复一次，修复提示最多列 20 项定位。空匹配是正常结果。显式重试用新请求 UUID 和失败的 `retryAttemptId` 复用基准配置，由控制面重新冻结输入。终态回传继续使用 outbox。
+- 回传 `configJson.apiInterfaceMatch` 沿用 `api_interface_match_result/1.0`，增加 `matchMode: interface_capture`，`dependencies`、`unresolved`、`coverageGaps` 均为空。相关性依据放在 `differences[].note`，`skillRevision` 是通过清单校验的 `SKILL.md` 的 SHA-256。
+
+## 历史确认来源
+
 - 确认来源的 `api_case_generate` 消费 `run.apiMatchContext`。提取保留控制面分配的 UTF-8 十六进制接口键。设计按当前接口批次提供动作及约束，等待审核事件带 `resultSummaryJson.apiMatchDesignCoverage`。生成沿用单请求 YAML 与原冻结提取、设计，按全局 `orderNo` 回传 `resultSummaryJson.apiMatchCaseSources`。响应字段断言、请求补丁和逐条来源均经校验。设计缺口来自覆盖记录，跨请求顺序、状态和传值缺口来自确认上下文。
-- 候选的 `differences[].fieldPath` 可省略。给出时必须是能在该候选实际送模的摘要中解析的 JSON Pointer。候选目录之外的直接字面引用保存在材料证据中。
-- 缺口按容器校验归属。动作级缺口省略 `actionId` 时使用所在动作的证据与约束范围。场景级和顶层缺口省略 `actionId` 时使用所指场景的范围。
 - 第一期 v1 用例来源能验证动作身份。约束 ID 缺少与冻结设计项的可验证关联，Worker 回传空 `constraintIds` 并保留 `constraint_not_covered`。早期设计已采用且含未核验的约束 ID 时，需重新生成并审核设计。
 - 匹配来源提取递归检查必要请求和响应字段、对象与数组项。生成按设计顺序应用补丁，在最终索引验证结构、必要字段和补丁值。只有 4xx 用例明确执行的删除允许省略必填字段。raw 正文以完整 `data` 字符串提取，设计按其他实际参数覆盖，YAML `bodyText` 与冻结正文逐字一致。
 - 匹配来源的提取、设计批次、修订、结果复核和生成共用冻结定义中的必填规则。提取描述中的“必传”保留为文本。2xx 补丁必须留下必填字段，仍按实际可选字段提供最小正向用例。路径参数始终存在，可通过替换非法值验证。已有自动设计若与冻结定义冲突，需要修订并重新采用。
 - 设计和生成仍以阶段为重试边界。任一批失败时本阶段没有候选，重试读取新 attempt 的冻结配置并复用成功且有效的上游。已经生成的终态事件沿用 Worker outbox 重投。手动及历史快照缺省 `apiMatchContext`，按原有流程执行。
-
-当前固定版控制面在比较截断且评估为空时发布 `search_incomplete`。无截断且评估为空时发布 `unmatched`。动作级缺口只影响所属动作，控制面在发布候选和冻结确认范围前校验归属。
-
-统一接口配置设置 `scenarioGraph` 时，首轮仅依据材料识别目标和已明确的动作。Worker 再搜索整份已授权的冻结目录，按显式引用、动作相关性、资源路径及标识符字段线索寻找可能的前置接口。依赖细化每场景最多 20 条提示，总量按场景轮转限制为 80 条，随后仍按既有动作比较预算执行。提示仅供校对，原文证据仍来自材料，目录不完整或状态无法核验时保留缺口。
-
-两个材料阶段共用依赖边约定。边从先行动作指向后续动作，端点在当前输出的全局动作范围内解析，允许跨场景，边的 `sourceBlockIds` 来自冻结材料。数据边描述传值，顺序边描述先后，二者均省略 `constraintId`。状态边可用 `constraintId` 关联后续动作所声明的前置条件。状态边缺少可执行证据或精确约束链接时，运行时前置仍按[接口配置契约](../control-plane/api-interface-config-contract.md)等待核验。
-
-材料阶段通过结构校验并建立唯一标识索引后，Worker 在同一次修复提示中给出可判定的证据、动作来源、依赖和缺口错误位置。提示使用 JSON Pointer 和固定规则文本，各类错误合计最多展示 20 项并报告其余数量。模型修复后重新通过同一校验，Worker 只从冻结材料填入已验证的证据定位器。
-
-候选比较按动作绑定目录、版本、证据、明确引用和前置条件。修复提示同时列出输出字段和对应的输入目录位置，复用 20 项诊断上限。每批最多调用三次。如果最后一轮校验只发现同批其他动作的候选被串用，每个受影响动作在全新会话中使用自己的冻结输入再比较一次。字段指针以该动作实际提供的候选摘要为准。隔离结果必须通过相同校验，无候选时须说明未匹配缺口。合批保留末轮校验有效的其他动作结果、受影响动作原有缺口和 Worker 生成的缺口，通过校验后继续后续批次。
-
-任务最多有 150 个动作。材料分析与可选的依赖细化各最多调用三次，每个非空比较批最多调用三次，隔离比较再增加受影响动作各一次。单批至多 7 次，整次 Worker 匹配至多 270 次。任一批无法通过时任务失败。在统一接口配置中，显式重试用新请求 UUID 和失败的 `retryAttemptId` 复用基准配置，由控制面重新冻结本次输入，从材料分析开始。已完成的终态回传继续使用 outbox。
 
 ## 发布 Skill 与启用领取
 
@@ -45,7 +36,7 @@
    ```
 
 3. 匹配技能读回通过后，用 `TESTING_AGENT_API_MATCH_CAPABILITIES=1` 启动指向兼容控制面的 Worker。该值启用 `api_interface_match/1.0` 与 `api_match_context/1.0`，默认请求仅发送 `workerId`，兼容严格拒绝额外字段的旧控制面。回退前关闭控制面派发开关，等在途任务排空，并移除 Worker 的能力开关。
-4. 集成任务领取后，核对 Worker 通道 `GET /internal/ai-worker/tasks/{taskId}/skills/mtx-match-api-interfaces?workerId=...` 的清单路径为 `SKILL.md`。从对应 `/files/{fileId}` 票据读取对象，核对清单大小、SHA-256、源文件及完成结果的 `skillRevision`。按控制面的 `enabled` 和 `generation_enabled` 顺序完成匹配、确认及自动三阶段的真实模型验收。
+4. 集成任务领取后，核对 Worker 通道 `GET /internal/ai-worker/tasks/{taskId}/skills/mtx-match-api-interfaces?workerId=...` 的清单路径为 `SKILL.md`。从对应 `/files/{fileId}` 票据读取对象，核对清单大小、SHA-256、源文件及完成结果的 `skillRevision`。启用匹配后核对捕获候选的接口和理由，并从采用后的配置继续普通 API 生成。
 
 ## 消费者验收
 

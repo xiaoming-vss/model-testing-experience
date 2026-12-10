@@ -27,6 +27,7 @@ class InterfaceConfigItem(CandidateContract):
     software_repository_name: str = ""
     record_version: int | None = None
     definition_digest: str | None = None
+    match_reason: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class MatchReportMaterial(CandidateContract):

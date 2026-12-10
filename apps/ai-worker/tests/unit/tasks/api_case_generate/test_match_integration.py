@@ -43,32 +43,21 @@ def load_capture(stage):
     return json.loads((FIXTURES / f"{stage}.json").read_text(encoding="utf-8"))
 
 
-def material_output():
+def material_output(*, direct=True):
+    references = (
+        [{"kind": "method_path", "method": "POST", "path": "/orders", "evidenceId": "ev"}]
+        if direct
+        else []
+    )
     return {
         "evidence": [{"evidenceId": "ev", "sourceBlockId": "B1", "quote": "POST /orders"}],
-        "scenarios": [
+        "points": [
             {
-                "scenarioId": "order",
-                "title": "订单",
-                "sourceBlockIds": ["B1"],
-                "actions": [
-                    {
-                        "actionId": "create",
-                        "order": 1,
-                        "verb": "创建",
-                        "object": "订单",
-                        "required": True,
-                        "sourceBlockIds": ["B1"],
-                        "references": [
-                            {
-                                "kind": "method_path",
-                                "method": "POST",
-                                "path": "/orders",
-                                "evidenceId": "ev",
-                            }
-                        ],
-                    }
-                ],
+                "actionId": "create",
+                "verb": "创建",
+                "object": "订单",
+                "evidenceIds": ["ev"],
+                "references": references,
             }
         ],
     }
@@ -78,21 +67,16 @@ def candidate_output(entries):
     return {
         "actionMatches": [
             {
-                "actionId": entry["action"]["actionId"],
+                "actionId": entry["actionId"],
                 "assessments": [
                     {
                         "candidateRef": {
                             name: row[name] for name in ("interfaceId", "recordVersion")
                         },
-                        "fit": "direct"
-                        if row["interfaceId"] in entry["directInterfaceIds"]
-                        else "semantic",
-                        "evidenceIds": ["ev"],
-                        "differences": [
-                            {"dimension": "action", "judgment": "matches", "note": "创建订单"}
-                        ],
+                        "evidenceIds": [entry["evidence"][0]["evidenceId"]],
+                        "reason": "接口支持创建订单",
                     }
-                    for row in entry["catalog"]
+                    for row in entry["catalog"][:1]
                 ],
             }
             for entry in entries
@@ -314,12 +298,12 @@ class CapturedMatchContractTests(unittest.TestCase):
             record.getMessage()
             for record in logs.records
             if record.getMessage().startswith("api_interface_match_call ")
-            and "phase=candidate_analysis" in record.getMessage()
+            and "phase=material_analysis" in record.getMessage()
         ]
         self.assertEqual(len(candidate_calls), 2)
         for status, message in zip(("started", "completed"), candidate_calls, strict=True):
             self.assertIn(
-                f"task_id={task.task_id} attempt_id={task.attempt_id} phase=candidate_analysis "
+                f"task_id={task.task_id} attempt_id={task.attempt_id} phase=material_analysis "
                 f"status={status} batch_index=1 batch_count=1",
                 message,
             )
@@ -328,12 +312,13 @@ class CapturedMatchContractTests(unittest.TestCase):
         self.assertEqual(request["attemptId"], task.attempt_id)
         output = json.loads(request["configJson"])["apiInterfaceMatch"]
         self.assertEqual(output["schemaVersion"], "api_interface_match_result/1.0")
+        self.assertEqual(output["matchMode"], "interface_capture")
         self.assertEqual(output["skillRevision"], hashlib.sha256(SKILL.read_bytes()).hexdigest())
         self.assertEqual(output["evidence"][0]["locator"], "第1段")
         self.assertEqual(output["actionMatches"][0]["assessments"][0]["fit"], "direct")
         self.assertNotIn("preselectedRef", output["actionMatches"][0])
         self.assertNotIn("matchStatus", output["actionMatches"][0])
-        self.assertEqual(len({key for key, _ in model.prompts}), 2)
+        self.assertEqual(len(model.prompts), 1)
 
     def test_three_stages_preserve_frozen_inputs_and_single_request_yaml(self):
         for stage in ("interface_extract", "api_design", "generate"):
