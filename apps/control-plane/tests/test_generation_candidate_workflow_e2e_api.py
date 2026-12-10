@@ -7011,6 +7011,7 @@ def test_unified_unresolved_reference_excludes_semantic_substitute(config_ready)
         "omitted_inline_path",
         "omitted_adjacent_path",
         "omitted_id",
+        "omitted_standalone_uuid",
         "omitted_unknown_id",
         "omitted_compact_id",
         "business",
@@ -7030,6 +7031,7 @@ def test_capture_preserves_proved_anchors_with_incomplete_repository_search(
         "omitted_inline_path": "调用 `/orders`。",
         "omitted_adjacent_path": "调用/unlisted/{orderId}。",
         "omitted_id": "orders-create",
+        "omitted_standalone_uuid": "`59fe7c7b-34af-4ce9-97f3-efd68ade5521`。",
         "omitted_unknown_id": "全局接口 ID：{59FE7C7B-34AF-4CE9-97F3-EFD68ADE5521}。",
         "omitted_compact_id": "接口标识为 59fe7c7b34af4ce997f3efd68ade5521。",
         "business": "创建订单/退款并保留日期 2026/12/10",
@@ -7073,6 +7075,38 @@ def test_capture_preserves_proved_anchors_with_incomplete_repository_search(
             "支持创建订单" if anchor == "business" else "需求材料明确引用此接口"
         )
         assert "direct_reference_unresolved" not in attempt["warnings"]
+
+
+@pytest.mark.parametrize("repo_status", ["failed", "limited", "complete"])
+def test_capture_uses_business_uuid_evidence_at_every_catalog_status(config_ready, repo_status):
+    ready = config_ready
+    ready.match_url = ready.config_path
+    quote = "查询订单 550e8400-e29b-41d4-a716-446655440000 的退款记录"
+
+    def prepare(frozen):
+        frozen["repositories"].append(
+            {"softwareRepositoryId": "other-binding", "status": repo_status}
+        )
+        frozen["materialBlocks"][0]["text"] = quote
+
+    def edit(output):
+        output["evidence"][0]["quote"] = quote
+        output["scenarios"][0]["actions"][0]["references"] = []
+        assessment = output["actionMatches"][0]["assessments"][0]
+        assessment["fit"] = "semantic"
+        assessment["differences"] = [
+            {"dimension": "business", "judgment": "supports", "note": "查询订单退款记录"}
+        ]
+
+    attempt, _ = simulated_match(
+        ready, unified=True, start_path="/candidate-run", prepare_frozen=prepare, edit=edit
+    )
+    assert attempt["status"] == "succeeded"
+    selection = config_saved(ready, attempt)["interfaceConfig"]
+    assert selection["interfaceIds"] == ["orders-create"]
+    assert selection["items"][0]["matchReason"] == "查询订单退款记录"
+    assert ("partial_catalog" in attempt["warnings"]) == (repo_status != "complete")
+    assert "direct_reference_unresolved" not in attempt["warnings"]
 
 
 def test_unified_duplicate_manual_add_keeps_version_and_replays(config_ready):

@@ -185,8 +185,11 @@ class CaptureScopeTests(unittest.TestCase):
             "调用 https://example.test/api/orders。",
             "调用 /other/{orderId}。",
             "orders-create",
+            "`59fe7c7b-34af-4ce9-97f3-efd68ade5521`。",
             "全局接口 ID：{59FE7C7B-34AF-4CE9-97F3-EFD68ADE5521}。",
             "接口标识为 59fe7c7b34af4ce997f3efd68ade5521。",
+            '调用 "interfaceId": "59FE7C7B-34AF-4CE9-97F3-EFD68ADE5521"。',
+            "59fe7c7b-34af-4ce9-97f3-efd68ade5521 是全局接口 ID。",
         ):
             with self.subTest(quote=quote):
                 frozen = frozen_match()
@@ -215,6 +218,22 @@ class CaptureScopeTests(unittest.TestCase):
                 output = match(respond(material, compare), frozen)
                 self.assertTrue(output["actionMatches"][0]["assessments"])
                 self.assertFalse(output["actionMatches"][1]["assessments"])
+
+    def test_business_uuid_can_prove_semantic_match_at_every_catalog_status(self):
+        quote = "查询订单 550e8400-e29b-41d4-a716-446655440000 的退款记录"
+        for status in ("failed", "limited", "complete"):
+            with self.subTest(status=status):
+                frozen = frozen_match()
+                frozen["repositories"].append(
+                    {"softwareRepositoryId": "other-repo", "status": status}
+                )
+                frozen["materialBlocks"][0]["text"] = quote
+                material = material_output(direct=False)
+                material["evidence"][0]["quote"] = quote
+                model = respond(material)
+                output = match(model, frozen)
+                self.assertEqual(len(model.prompts), 2)
+                self.assertEqual(output["actionMatches"][0]["assessments"][0]["fit"], "semantic")
 
     def test_repair_requires_explicit_references_field(self):
         material = material_output(direct=False)

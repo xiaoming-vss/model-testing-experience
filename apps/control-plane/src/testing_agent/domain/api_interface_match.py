@@ -138,12 +138,26 @@ ROUTE_MENTION = re.compile(
     re.IGNORECASE,
 )
 # Interface creation and import both use str(uuid4()).
-GLOBAL_INTERFACE_ID = re.compile(
-    r"(?<![a-z0-9_-])(?:"
+UUID4_LITERAL = (
+    r"(?:urn:uuid:)?(?:"
     r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
-    r"|[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15})(?![a-z0-9_-])",
+    r"|[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15})"
+)
+INTERFACE_ID_LABEL = (
+    r"(?:接口\s*(?:id|uuid|标识符?|编号)"
+    r"|(?<![a-z0-9_-])(?:interface|api)[\s_-]*(?:id|uuid)(?![a-z0-9_-]))"
+)
+STANDALONE_INTERFACE_ID = re.compile(UUID4_LITERAL, re.IGNORECASE)
+LABELED_INTERFACE_ID = re.compile(
+    rf"(?:{INTERFACE_ID_LABEL}|接口)"
+    r"[\s`\"'”’]*(?:为|是|is\b)?\s*[:：=]?[\s`\"'“‘{\[(（]*"
+    rf"{UUID4_LITERAL}(?![a-z0-9_-])"
+    rf"|(?<![a-z0-9_-]){UUID4_LITERAL}(?![a-z0-9_-])"
+    r"[\s`\"'”’}\])）]*(?:为|是|即|is\b)\s*(?:(?:平台|全局)\s*)?"
+    rf"{INTERFACE_ID_LABEL}",
     re.IGNORECASE,
 )
+LITERAL_WRAPPERS = " \t\r\n\u3000`\"'“”‘’{}[]()（）【】<>《》.,，。:：;；!?！？"
 IDENTIFIER_TOKEN = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*")
 
 
@@ -157,7 +171,8 @@ def literal_reference_evidence(
         if HTTP_ROUTE_MENTION.search(item["quote"])
         or ROUTE_MENTION.search(item["quote"])
         or item["quote"].strip() == "/"
-        or GLOBAL_INTERFACE_ID.search(item["quote"])
+        or STANDALONE_INTERFACE_ID.fullmatch(item["quote"].strip(LITERAL_WRAPPERS))
+        or LABELED_INTERFACE_ID.search(item["quote"])
         or not catalog_ids.isdisjoint(IDENTIFIER_TOKEN.findall(item["quote"]))
     }
 
