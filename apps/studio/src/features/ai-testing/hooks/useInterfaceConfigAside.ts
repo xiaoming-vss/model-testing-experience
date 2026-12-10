@@ -49,7 +49,6 @@ export type RemovalNotice = {
   currentAttemptId?: string | null
   derived: boolean
   originCandidateId?: string
-  originWasCurrent: boolean
   itemSource: 'automatic' | 'manual'
   itemAvailability: 'available' | 'unavailable'
   hadLegacyGraph: boolean
@@ -206,7 +205,7 @@ export function useRemovalFlow({
     setRemovalNotice({
       requirementId, interfaceId: target.item.interfaceId, name: target.item.name || target.item.interfaceId,
       candidateId: receipt.candidateId, candidateToken: receipt.candidateToken, currentAttemptId: receipt.currentAttemptId,
-      derived, originCandidateId: target.candidateId, originWasCurrent: target.fromCurrent,
+      derived, originCandidateId: target.candidateId,
       itemSource: target.item.source, itemAvailability: target.item.availability,
       hadLegacyGraph: target.hadLegacyGraph, losslessUndo,
     })
@@ -240,10 +239,10 @@ export function useRemovalFlow({
   }
 
   function returnToOrigin() {
-    if (!visibleRemovalNotice?.derived) return
-    const { originWasCurrent, originCandidateId } = visibleRemovalNotice
+    if (!visibleRemovalNotice?.derived || !visibleRemovalNotice.originCandidateId) return
+    const { originCandidateId } = visibleRemovalNotice
     setRemovalNotice(undefined)
-    selectVersion(originWasCurrent ? undefined : originCandidateId)
+    selectVersion(originCandidateId)
   }
 
   return {

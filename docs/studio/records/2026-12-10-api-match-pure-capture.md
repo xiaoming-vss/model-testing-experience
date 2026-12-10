@@ -1,7 +1,7 @@
 # 2026-12-10 接口配置「纯接口捕获」极简清单前端实施记录
 
 - 日期：2026-12-10
-- 状态：首轮独立评审问题已修复，待复审
+- 状态：复审问题已修复，待最终复审
 - 负责人：Studio 维护者
 - 来源：事项 50 阶段 1B（以阶段 1A 契约 `dev` `dd2e712a` 及用户确认的纯接口捕获视觉基线为准）
 - 关联：[界面规范](../UI-GUIDELINES.md#接口配置提取) · [接口配置契约](../../control-plane/api-interface-config-contract.md) · [ADR 0049](../../control-plane/adr/0049-unified-api-interface-configuration.md) · [2026-12-09 接口配置工作台改版实施记录](2026-12-09-interface-config-redesign.md)（接口配置前端视图被本记录取代）
@@ -47,3 +47,17 @@
   - `InterfaceConfigWorkspace.test.tsx` 新增 5 条回归用例（共 18 条），覆盖补选弹窗版本锁定与外部刷新/切换拦截、不确定手动添加原请求重放、自动项与旧图移出如实警告且无误导性撤销、采用版派生移出「返回原版本」、关窗重开不确定移出重放与版本漂移阻断撤销；
   - Node `v22.23.1` 执行 `VITEST_MAX_WORKERS=2 npm run verify` 退出码 `0`：**238 个测试文件全部通过，1410 个用例通过，0 个失败**；
   - 隔离 DFMR 夹具在无头 Chromium 复验 8 组场景（`1440×900` 深/浅、`900×900` 深/浅、匹配进行中、零命中空态、匹配失败态、含旧 `graph/validation/matchReport` 历史候选）：全部 **0 `console.error`、0 Drawer 弃用告警、0 横向溢出**（`1440×900` 主区 `1100×816` / 侧栏 `304×816` / 手柄 `30×68`；`900×900` 主区 `868×733` / 侧栏 `868×583` / 手柄 `68×30`）。本地复查产物（验证日志、8 张截图、`metrics.json` 与夹具脚本）保留于子工作区忽略目录 `.scratch/step1-match-studio-verify/`（本地工作副本，不提交亦不作为长期证据）。说明：未在浏览器中连调真实控制面与真实模型执行，亦未实测 `<760px` 手机视口。
+
+## 独立复审修复与上游批准契约适配（ctx_f9cb5ea0f2c2）
+
+- **协调方已批准三项契约适配边界（本期不扩展后端）**：
+  1. 移出恢复边界：可编辑自动捕获项与含旧图历史候选在现有契约下无无损撤销能力，前端如实提示后果并提供明确标注的「重新手动添加」，不标作「撤销」；采用/冻结派生移出提供无损「返回原版本」；仅可编辑无旧图的手动可用行提供版本锁定的「撤销移出」。
+  2. 运行进度边界：当前控制面不落盘辅助阶段逐批进度载荷，前端仅呈现 `attempts/latest` 与 `attempts/{attemptId}` 的真实状态与警告，不伪造逐批日志。
+  3. 仓库筛选边界：`api_interfaces` 无独立 `module` 列且 `InterfaceConfigItem` 仅投影 `softwareRepositoryName`，前端统一以「所属仓库 / 全部仓库」呈现。
+- **补选弹窗生命周期隔离与重放清状态**：`InterfaceConfigWorkspace.tsx` 为每次打开生成独立 `PickerSession.sessionId` 并以此作为 `InterfaceLibraryPickerModal` 的 `key`，同时在不确定重放待确认（`uncertainAdd`）期间锁定弹窗内复选框避免修改冻结载荷；无论是正常写入、不确定重放成功还是取消/切换候选，卸载重置彻底清除旧勾选，不会残留带入其他候选。
+- **派生返回锁定不可变源候选**：`useInterfaceConfigAside.ts` 的 `returnToOrigin()` 改为始终定位移出来源的不可变 `originCandidateId`，不再解析到动态当前槽位（`undefined`）；即使其他成员在此期间采用了新候选 B，点击「返回原版本」仍精确回到原候选 A。
+- **移出恢复文案与外部运行观察文案修正**：因服务端在移出后将接口记入 `excluded_interface_ids`、重新匹配会继续排除该接口，`InterfaceConfigWorkspace.tsx` 的自动项移出确认与移出后提示不再指向「重新匹配」，仅引导「从接口库重新手动添加 / 重新手动添加」；`CaptureRunningPanel` 区分本页发起的精确追踪（`exact.isEnabled`：完成后自动打开新候选）与观察他人 `latest` 尝试（完成后在右侧阶段栏查看新候选），不对外部尝试承诺本页自动打开。
+- **回归与复验（2026-12-10）**：
+  - `InterfaceConfigWorkspace.test.tsx` 补齐跨候选重放后重开无旧勾选残留、其他成员采用 B 后「返回原版本」仍精确打开 A、移出提示不指向重新匹配、以及观察外部 `latest` 尝试不承诺自动打开的回归断言（18/18 通过）；
+  - Node `v22.23.1` 执行 `VITEST_MAX_WORKERS=2 npm run verify` 退出码 `0`：**238 个测试文件全部通过，1410 个用例通过，0 个失败**；
+  - 无头 Chromium 复验 8 组场景（`1440×900` 深/浅、`900×900` 深/浅、运行中、零命中、失败、含旧图历史候选），其中 `zero-hit-light-1440` 已定位至真实零命中空候选 `cand0hit` 并核实 `hasZeroHit=true`、`hasSplitAdopt=true`、`adoptButtonDisabled=true`，`running-dark-1440` 核实外部观察中性提示；全部 8 组场景 **0 `console.error`、0 Drawer 弃用告警、0 横向溢出**。更新后的原始日志（`verify.log`、`chromium.log`）、8 张截图、`metrics.json` 与夹具脚本（`verify_browser.mjs`）保留在子工作区 `.scratch/step1-match-studio-verify/`（本地忽略目录，不提交）。未实测范围仍为真实控制面/模型连调与 `<760px` 手机视口。

@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom'
 import { ApiError } from '@/shared/api/request'
 import { ActionButton } from '@/shared/components/ActionButton'
 import { MethodBadge } from '@/shared/components/MethodBadge'
+import { randomId } from '@/shared/utils/crypto'
 import { INTERFACE_CONFIG_LABEL } from '../api/interfaceConfig.api'
 import { formatAttemptWarnings, useAttemptActivityLog } from '../hooks/useCaptureActivity'
 import { configErrorLabel, useConfigCandidate, useConfigCandidateReady } from '../hooks/useInterfaceConfig'
@@ -20,6 +21,7 @@ import canvasStyles from '../styles/generation-canvas.module.css'
 import configStyles from '../styles/interface-config-workspace.module.css'
 
 type PickerSession = {
+  sessionId: string
   requirementId: string
   viewKey: string
   candidateId?: string
@@ -74,7 +76,7 @@ function RemovalModalBody({ review }: { review: RemovalReview }) {
       <p className="m-0 text-xs leading-relaxed text-(--srf-text-secondary)">{baseNote}</p>
       {editable && item.source === 'automatic' ? (
         <Alert type="warning" showIcon
-          title="该接口为自动捕获项，移出后无法直接恢复自动来源、命中理由与原文引文；如需重新纳入，需手动添加或重新匹配。" />
+          title="该接口为自动捕获项，移出后无法直接恢复自动来源、命中理由与原文引文；如需重新纳入，需从接口库重新手动添加。" />
       ) : null}
       {editable && hadLegacyGraph ? (
         <Alert type="warning" showIcon
@@ -92,7 +94,7 @@ function RemovalNoticeAlert({ removal }: { removal: ReturnType<typeof useRemoval
       <Alert type="info" showIcon closable onClose={() => removal.setRemovalNotice(undefined)}
         title={`已将「${notice.name}」移出配置并派生新候选 ${notice.candidateId.slice(0, 8)}`}
         description="原版本保持不变，保留原来源、命中依据与历史配置。"
-        action={<Button size="small" onClick={removal.returnToOrigin}>返回原版本</Button>} />
+        action={notice.originCandidateId ? <Button size="small" onClick={removal.returnToOrigin}>返回原版本</Button> : undefined} />
     )
   }
   const description = removal.noticeVersionChanged
@@ -103,7 +105,7 @@ function RemovalNoticeAlert({ removal }: { removal: ReturnType<typeof useRemoval
         ? '该不可用接口已从当前候选清单移除。'
         : notice.hadLegacyGraph
           ? '该历史候选已即时更新并同步清理关联旧步骤与连线；当前契约不支持无损撤销，如需重新纳入请手动重新添加。'
-          : '该自动捕获接口已移出；当前契约不支持无损恢复自动来源、命中理由与原文引文，如需重新纳入可手动重新添加或重新匹配。'
+          : '该自动捕获接口已移出；当前契约不支持无损恢复自动来源、命中理由与原文引文，如需重新纳入可重新手动添加。'
 
   const action = notice.losslessUndo
     ? removal.undoAlreadyPresent
@@ -284,7 +286,7 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
     if (!canMutateVersion) return
     setLocalError(undefined)
     setPickerSession({
-      requirementId, viewKey, candidateId: shownId ?? undefined, source,
+      sessionId: randomId(), requirementId, viewKey, candidateId: shownId ?? undefined, source,
       existingInterfaceIds: list?.interfaceIds ?? [],
     })
   }
@@ -339,7 +341,7 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
           {awaitingCurrent || readError ? null
             : showRunningPanel ? (
               <CaptureRunningPanel attempt={attempt} entries={activityEntries} existingCount={items.length}
-                refreshing={latest.isFetching || exact.isFetching}
+                autoOpens={exact.isEnabled} refreshing={latest.isFetching || exact.isFetching}
                 onRefresh={() => { void latest.refetch(); if (exact.isEnabled) void exact.refetch() }}
                 onInspectList={items.length ? () => setInspectListWhileRunningId(attempt?.attemptId ?? 'active') : undefined} />
             ) : current.isPending || (!isCurrentView && candidate.isPending) ? (
@@ -370,9 +372,11 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
       ) : null}
       {open && inspectorActionContainer ? createPortal(footer, inspectorActionContainer) : null}
 
-      <InterfaceLibraryPickerModal open={Boolean(pickerSession)} projectId={projectId} requirementId={requirementId}
+      <InterfaceLibraryPickerModal key={pickerSession?.sessionId ?? 'closed'} open={Boolean(pickerSession)}
+        projectId={projectId} requirementId={requirementId}
         existingInterfaceIds={pickerSession?.existingInterfaceIds ?? list?.interfaceIds ?? []} saving={busy}
-        versionChanged={pickerVersionChanged} uncertainAdd={Boolean(uncertainAdd)}
+        versionChanged={pickerVersionChanged}
+        uncertainAdd={Boolean(uncertainAdd && pickerSession && uncertainAdd.candidateId === pickerSession.candidateId)}
         errorMessage={pickerSession ? (localError ?? error?.message) : undefined}
         onReplayAdd={uncertainAdd ? replayAdd : undefined}
         onCancel={() => setPickerSession(undefined)} onConfirm={handleAddInterfaces} />

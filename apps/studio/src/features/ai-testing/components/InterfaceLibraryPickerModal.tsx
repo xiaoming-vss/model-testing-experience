@@ -190,10 +190,10 @@ export function InterfaceLibraryPickerModal({
             const added = existingSet.has(item.interfaceId)
             return (
               <label key={item.interfaceId} className={`${styles.libraryRow} ${added ? styles.libraryRowAdded : ''}`}>
-                <Checkbox checked={added || checkedSet.has(item.interfaceId)} disabled={added || saving}
+                <Checkbox checked={added || checkedSet.has(item.interfaceId)} disabled={added || saving || uncertainAdd || versionChanged}
                   aria-label={`选择接口 ${item.name || item.path}`}
                   onChange={() => {
-                    if (added) return
+                    if (added || uncertainAdd || versionChanged) return
                     setCheckedIds(prev => prev.includes(item.interfaceId)
                       ? prev.filter(id => id !== item.interfaceId) : [...prev, item.interfaceId])
                   }} />

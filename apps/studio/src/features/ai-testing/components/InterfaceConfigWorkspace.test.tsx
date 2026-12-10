@@ -564,6 +564,8 @@ it('shows real observed running attempt log without fake batch logs and allows i
   const log = screen.getByRole('log')
   expect(log).toHaveTextContent(/active-r/)
   expect(log).not.toHaveTextContent(/批次 1\/3/)
+  expect(screen.getByText(/完成后可在右侧阶段栏查看新候选/)).toBeVisible()
+  expect(screen.queryByText(/将自动打开新候选/)).not.toBeInTheDocument()
   expect(screen.getByRole('status', { name: '正在生成新候选' })).toBeVisible()
 
   // Can inspect existing list while running, then return to capture progress
@@ -797,8 +799,9 @@ it('locks the opened candidate/version in the picker modal and blocks writes aft
   close()
 })
 
-it('replays an uncertain manual-add command with the exact original requestId and payload', async () => {
+it('replays an uncertain manual-add command with exact payload and clears checked selections when reopening on another candidate', async () => {
   candidate = makeCandidate([autoWithEvidence], 'version-2')
+  extraCandidate = makeCandidate([manualItem], 'candidate-b')
   patchReply = async () => ok({ reason: 'timeout' }, 408)
   const { close } = mount()
   fireEvent.click(await screen.findByRole('button', { name: /候选 version-/ }))
@@ -811,6 +814,7 @@ it('replays an uncertain manual-add command with the exact original requestId an
 
   const replayBtn = await within(dialog).findByRole('button', { name: '重试上次请求' })
   expect(within(dialog).getByRole('button', { name: /加入接口清单/ })).toBeDisabled()
+  expect(within(dialog).getByRole('checkbox', { name: '选择接口 查询边缘节点健康度' })).toBeDisabled()
   const firstBody = writes('/candidates/version-2')[0].body
 
   patchReply = undefined
@@ -819,10 +823,19 @@ it('replays an uncertain manual-add command with the exact original requestId an
   expect(writes('/candidates/version-2')[1].body).toEqual(firstBody)
   expect(await screen.findByText('已手动添加 1 个接口（即时写入）')).toBeVisible()
   expect(await screen.findByText('查询边缘节点健康度')).toBeVisible()
+
+  // Switch to candidate-b and reopen picker: stale checked selection from replay must NOT carry over
+  fireEvent.click(screen.getByRole('button', { name: /候选 candidat/ }))
+  await screen.findByText('推送心跳超时告警回调')
+  fireEvent.click(screen.getByRole('button', { name: /从接口库手动添加/ }))
+  const nextDialog = (await screen.findByText('从项目接口库手动添加')).closest('.ant-modal') as HTMLElement
+  const healthCheckbox = await within(nextDialog).findByRole('checkbox', { name: '选择接口 查询边缘节点健康度' })
+  expect(healthCheckbox).not.toBeChecked()
+  expect(within(nextDialog).getByRole('button', { name: /加入接口清单（0）/ })).toBeDisabled()
   close()
 })
 
-it('warns on lossy automatic or legacy-graph removal and never offers a misleading undo label', async () => {
+it('warns on lossy automatic or legacy-graph removal and never offers a misleading undo or rematch label', async () => {
   candidate = {
     ...makeCandidate([autoWithEvidence, manualItem], 'version-2'),
     interfaceConfig: {
@@ -838,6 +851,7 @@ it('warns on lossy automatic or legacy-graph removal and never offers a misleadi
   const dialog = (await screen.findByText('移出当前接口配置？')).closest('.ant-modal') as HTMLElement
   expect(within(dialog).getByText(/无法直接恢复自动来源、命中理由与原文引文/)).toBeInTheDocument()
   expect(within(dialog).getByText(/同步清理该接口关联的旧步骤与连线/)).toBeInTheDocument()
+  expect(within(dialog).queryByText(/重新匹配/)).not.toBeInTheDocument()
   fireEvent.click(within(dialog).getByRole('button', { name: '确认移出' }))
 
   expect(await screen.findByText('已将「创建采集任务」移出配置（即时写入）')).toBeVisible()
@@ -849,11 +863,13 @@ it('warns on lossy automatic or legacy-graph removal and never offers a misleadi
   close()
 })
 
-it('offers lossless return-to-origin after deriving a removal from the adopted version', async () => {
-  const adopted = { ...makeCandidate([autoWithEvidence, manualItem], 'adopted-v1'), editable: false }
-  slot = { ...slot, candidateId: 'adopted-v1', interfaceConfig: adopted.interfaceConfig }
-  adoptedCandidates.set('adopted-v1', adopted)
-  const { close } = mount()
+it('returns to the immutable origin candidate A even after another member adopts candidate B', async () => {
+  const adoptedA = { ...makeCandidate([autoWithEvidence, manualItem], 'adopted-v1'), editable: false }
+  const adoptedB = { ...makeCandidate([autoReasonOnly], 'candidate-b'), editable: false }
+  slot = { ...slot, candidateId: 'adopted-v1', currentToken: 'adopt-a', interfaceConfig: adoptedA.interfaceConfig }
+  adoptedCandidates.set('adopted-v1', adoptedA)
+  extraCandidate = adoptedB
+  const { client, close } = mount()
   await screen.findByText('创建采集任务')
 
   fireEvent.click(screen.getByRole('button', { name: '移出接口 创建采集任务' }))
@@ -864,8 +880,16 @@ it('offers lossless return-to-origin after deriving a removal from the adopted v
 
   const returnBtn = await screen.findByRole('button', { name: '返回原版本' })
   expect(screen.queryByRole('button', { name: /撤销/ })).not.toBeInTheDocument()
+
+  // Another member adopts candidate B while user is inspecting the derived candidate
+  slot = { ...slot, candidateId: 'candidate-b', currentToken: 'adopt-b', interfaceConfig: adoptedB.interfaceConfig }
+  act(() => { client.setQueryData(configCurrentKey('req'), slot) })
+
+  // Returning to origin opens immutable candidate A (adopted-v1), NOT the new current slot B
   fireEvent.click(returnBtn)
   expect(await screen.findByText('创建采集任务')).toBeVisible()
+  expect(screen.queryByText('分页查询任务列表')).not.toBeInTheDocument()
+  expect(screen.getByText(/候选 adopted-/)).toBeVisible()
   close()
 })
 

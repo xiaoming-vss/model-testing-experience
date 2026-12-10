@@ -5,11 +5,12 @@ import { formatAttemptWarnings, type CaptureActivityEntry } from '../hooks/useCa
 import styles from '../styles/interface-config-workspace.module.css'
 
 export function CaptureRunningPanel({
-  attempt, entries, existingCount, refreshing, onRefresh, onInspectList,
+  attempt, entries, existingCount, autoOpens = false, refreshing, onRefresh, onInspectList,
 }: {
   attempt?: InterfaceConfigAttempt | null
   entries: CaptureActivityEntry[]
   existingCount: number
+  autoOpens?: boolean
   refreshing: boolean
   onRefresh: () => void
   onInspectList?: () => void
@@ -54,7 +55,9 @@ export function CaptureRunningPanel({
           ))}
         </div>
         <div className="border-t border-(--srf-card-border) bg-(--app-list-toolbar-bg) px-4 py-2 text-[11px] text-(--srf-text-muted)">
-          以上仅展示服务端尝试状态与警告的实时观测记录；完成后将自动打开本次捕获候选。
+          {autoOpens
+            ? '以上仅展示服务端尝试状态与警告的实时观测记录；本次捕获完成后将自动打开新候选。'
+            : '以上仅展示服务端尝试状态与警告的实时观测记录；完成后可在右侧阶段栏查看新候选。'}
         </div>
       </div>
     </div>
