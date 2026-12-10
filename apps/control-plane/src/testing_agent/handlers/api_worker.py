@@ -8,12 +8,14 @@ from fastapi.responses import StreamingResponse
 
 from testing_agent.api.deps import get_file_service, get_worker_task_service
 from testing_agent.api.deps_testing import get_api_worker_file_service
+from testing_agent.api.worker_read import execution_read_identity
 from testing_agent.core.errors import success_payload
 from testing_agent.core.object_storage import download_disposition
 from testing_agent.schemas.workers import WorkerClaimRequest, WorkerTaskEventRequest
 from testing_agent.services.api_worker_files import ApiWorkerFileService
 from testing_agent.services.stored_file import StoredFileService
 from testing_agent.services.ui_worker_files import download_ui_upload
+from testing_agent.services.worker_domains.read_access import ReadIdentity
 from testing_agent.services.worker_task import WorkerTaskService
 
 
@@ -29,9 +31,10 @@ async def claim_task(
 
 async def get_snapshot(
     task_id: str,
+    identity: ReadIdentity | None = Depends(execution_read_identity),
     service: WorkerTaskService = Depends(get_worker_task_service),
 ):
-    return success_payload(await service.snapshot("api", task_id))
+    return success_payload(await service.snapshot("api", task_id, identity))
 
 
 async def mark_started(

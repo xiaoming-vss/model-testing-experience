@@ -12,12 +12,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from testing_agent.core.errors import ErrBadRequest
 from testing_agent.db.savepoint import ensure_outer_transaction
+from testing_agent.domain.checkpoint_receipt import CHECKPOINT_RECEIPT_KEY
 from testing_agent.models.ai_generation_attempt import AiGenerationAttempt
 from testing_agent.models.ai_generation_stage import AiGenerationStage
+from testing_agent.models.worker_task import WorkerTask
 from testing_agent.services.generation_candidate_completion import publish_candidate_attempt
 from testing_agent.services.repository_profile_candidates import publish_profile_candidate
 from testing_agent.services.stage_storage import DirectStageStorage
 from testing_agent.services.stage_storage.module_progress import accept_module_progress
+from testing_agent.services.worker_domains.read_access import ensure_read_lease
 
 
 class StageWorkerTransitions:
@@ -25,9 +28,9 @@ class StageWorkerTransitions:
         self.session = session
         self.storage = DirectStageStorage(session)
 
-    async def current(
-        self, stage_id: str, attempt_id: str, worker_task_id: str
-    ) -> tuple[AiGenerationStage, AiGenerationAttempt]:
+    async def original(
+        self, stage_id: str, attempt_id: str
+    ) -> tuple[AiGenerationStage, AiGenerationAttempt | None]:
         stage = await self.storage.lock_stage(stage_id)
         attempt = await self.session.scalar(
             select(AiGenerationAttempt)
@@ -35,6 +38,12 @@ class StageWorkerTransitions:
             .with_for_update()
             .execution_options(populate_existing=True)
         )
+        return stage, attempt
+
+    async def current(
+        self, stage_id: str, attempt_id: str, worker_task_id: str
+    ) -> tuple[AiGenerationStage, AiGenerationAttempt]:
+        stage, attempt = await self.original(stage_id, attempt_id)
         if (
             attempt is None
             or stage.active_attempt_id != attempt.id
@@ -68,10 +77,15 @@ class StageWorkerTransitions:
         content: str,
         output_format: str,
         output_context: dict[str, Any] | None,
+        checkpoint_task: WorkerTask | None = None,
     ) -> AiGenerationAttempt:
+        if output_context is not None and CHECKPOINT_RECEIPT_KEY in output_context:
+            raise ErrBadRequest()
         await self.session.run_sync(ensure_outer_transaction)
         async with self.session.begin_nested():
             stage, attempt = await self.current(stage_id, attempt_id, worker_task_id)
+            if checkpoint_task is not None:
+                ensure_read_lease(checkpoint_task)
             previous = (attempt.output_context_json or {}).get("moduleGeneration")
             if previous is not None:
                 output_context = {**(output_context or {}), "moduleGeneration": previous}

@@ -242,6 +242,7 @@ def test_official_startup_uses_safe_logger_and_disables_raw_access_logs(monkeypa
     from uvicorn.config import LOGGING_CONFIG
 
     from testing_agent import main
+    from testing_agent.core.worker_protocol import WORKER_PROTOCOL_LOGGER
 
     original = deepcopy(LOGGING_CONFIG)
     settings = SimpleNamespace(
@@ -269,4 +270,8 @@ def test_official_startup_uses_safe_logger_and_disables_raw_access_logs(monkeypa
         "level": "INFO",
         "propagate": False,
     }
+    assert (
+        options["log_config"]["loggers"][WORKER_PROTOCOL_LOGGER]
+        == (options["log_config"]["loggers"][LOGGER_NAME])
+    )
     assert LOGGING_CONFIG == original

@@ -25,6 +25,10 @@ Worker 公共约定要求终态回传幂等，但控制面对已结束任务的 
 5. 领取、授权撤销和租约过期路径只吞掉明确预期的业务错误码；其他业务错误向上抛出，不再用 `except type(错误实例)` 把全部业务错误一并吞掉。
 6. Bug 导入回放只对原操作者在原项目返回原结果；其他操作者或项目命中同一请求编号时按 `conflict` 处理并提示更换请求编号，不返回对方 Bug 的编号和标题。
 
+### AI 心跳回执补充
+
+[ADR 0053](0053-worker-lease-proof-and-checkpoint-receipt.md) 定义按领取协商的 `heartbeatAckVersion: 1`。携带 `X-AI-Heartbeat-Ack: 1` 的 AI 心跳返回 200。活跃续租提交后返回 `renewed: true`、`terminal: false` 和实际租约截止，锁等待导致原截止已到时返回 409。终态保持确认语义，返回 `renewed: false`、`terminal: true`、`leaseExpiresAt: null`，先核对请求提供的任务及尝试 ID，仅回显请求 Worker ID。旧请求的活跃与终态成功响应均为 204。
+
 ## 后果
 
 - Worker 重试一个已被接受的完成事件得到 2xx，可以停止重试；被新 Worker 接管的任务仍只认当前持有者，旧 Worker 的结果不会覆盖新结果。

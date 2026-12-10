@@ -7478,6 +7478,11 @@ def test_unified_worker_rechecks_authority(config_ready, boundary):
             ).status_code
             == 200
         )
+    attempt_path = (
+        ready.bases["api"]
+        + "/stages/interface_extract/attempts/"
+        + adoption["continuationAttemptId"]
+    )
     if boundary == "claim":
         match_worker_claim(ready, status=204)
     else:
@@ -7498,11 +7503,9 @@ def test_unified_worker_rechecks_authority(config_ready, boundary):
                 headers=ready.worker_headers,
             )
             assert response.status_code == 403
-    attempt_path = (
-        ready.bases["api"]
-        + "/stages/interface_extract/attempts/"
-        + adoption["continuationAttemptId"]
-    )
+            attempt = ready.api.get(attempt_path, headers=member)
+            assert config_data(attempt, 200)["status"] == "claimed"
+            worker_event(ready, claim, "started", expected_status=403)
     attempt = ready.api.get(attempt_path, headers=member)
     assert config_data(attempt, 200)["status"] == "failed"
     assert read(ready, ready.config_path + "/current")["candidateId"] == candidate["candidateId"]

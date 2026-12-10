@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from testing_agent.core.errors import ErrBadRequest, dynamic_error
 from testing_agent.domain.ai_tasks import task_type_for
 from testing_agent.domain.api_interface_match import MATCH_TYPE, validate_match_output
+from testing_agent.domain.checkpoint_receipt import CHECKPOINT_RECEIPT_KEY
 from testing_agent.domain.generation_chain import STAGE_CONFIG_FIELDS, is_final_stage
 from testing_agent.models.worker_task import WorkerTask
 from testing_agent.repositories.ai_generate_task import AiGenerateTaskRepository
@@ -25,6 +26,7 @@ from testing_agent.services.api_interface_match_outputs import (
 from testing_agent.services.generation_artifact_validation import validate_generation_artifact
 from testing_agent.services.stage_storage.worker import StageWorkerTransitions
 from testing_agent.services.worker_domains.events import final_run_status
+from testing_agent.services.worker_domains.read_access import ensure_read_lease
 
 
 def validate_relation_output(frozen: dict[str, Any], supplied: Any) -> str:
@@ -237,6 +239,7 @@ async def apply_stage_progress(
     source: dict[str, Any],
     frozen_config: dict[str, Any],
     body: WorkerProgressRequest,
+    checkpoint_receipt: dict[str, str] | None = None,
 ) -> None:
     """Apply one authorized and lease-checked progress event in the caller's transaction."""
     if (
@@ -267,6 +270,8 @@ async def apply_stage_progress(
         output_context = (
             body.result_summary_json if isinstance(body.result_summary_json, dict) else None
         )
+        if output_context is not None and CHECKPOINT_RECEIPT_KEY in output_context:
+            raise ErrBadRequest()
         if stage == "api_design" and source.get("apiMatchContext") is not None:
             output_context = {
                 "apiMatchDesignCoverage": validate_design_coverage(
@@ -276,14 +281,21 @@ async def apply_stage_progress(
                     frozen_config.get("apiExtraction"),
                 )
             }
-        await transitions.completed(
+        attempt = await transitions.completed(
             stage_id,
             attempt_id,
             task.task_id,
             content=content,
             output_format=output_format,
             output_context=output_context,
+            checkpoint_task=task,
         )
+        ensure_read_lease(task)
+        if checkpoint_receipt is not None:
+            attempt.output_context_json = {
+                **(attempt.output_context_json or {}),
+                CHECKPOINT_RECEIPT_KEY: checkpoint_receipt,
+            }
         task.status = "success"
         task.finished_at = datetime.now(UTC)
         task.lease_expires_at = task.finished_at
@@ -361,6 +373,8 @@ async def apply_stage_completion(
             output_context = (
                 body.result_summary_json if isinstance(body.result_summary_json, dict) else None
             )
+            if output_context is not None and CHECKPOINT_RECEIPT_KEY in output_context:
+                raise ErrBadRequest()
             if kind == "api" and source.get("apiMatchContext") is not None:
                 output_context = {
                     "apiMatchCaseSources": validate_generated_sources(

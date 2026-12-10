@@ -134,6 +134,7 @@ def get_worker_task_service(
     return WorkerTaskService(
         WorkerTaskRepository(session),
         credential_cipher=IntegrationCredentialCipher(settings.integration_key),
+        protocol=settings.worker_protocol,
     )
 
 

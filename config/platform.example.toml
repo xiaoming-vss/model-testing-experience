@@ -88,6 +88,16 @@ rate_limit_window_minutes = 15
 user_expire_hours = 72
 super_admin_expire_hours = 24
 
+[control_plane.worker_protocol]
+# 所有控制面副本先升级并配置共享密钥环，再启用领取能力协商。
+advertise_v1 = false
+strict_reads = false
+strict_checkpoints = false
+signing_kid = ""
+# 领取证明和检查点回执共用私有密钥环。各 kid 使用独立随机的 32 字节十六进制密钥。
+# 只配置在本地忽略的 platform.toml。不得复用 JWT、集成密钥或 Worker 令牌。
+verification_keys = {}
+
 [control_plane.api_interface_match]
 # 仅在对应 Worker 与技能已经验收后启用；独立部署默认关闭。
 enabled = false

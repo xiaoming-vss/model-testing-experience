@@ -17,7 +17,7 @@ def inputs(monkeypatch):
         run_id="run",
     )
     requirement = SimpleNamespace(
-        document_type="richtext", document_file_id="doc", requirement_id="r"
+        document_type="richtext", document_file_id="doc", requirement_id="r", document_hash="digest"
     )
     doc = SimpleNamespace(
         project_id="p",
@@ -26,6 +26,8 @@ def inputs(monkeypatch):
         purpose="requirement",
         status="attached",
         object_key="html",
+        file_id="doc",
+        sha256="digest",
     )
     img = SimpleNamespace(
         project_id="p",
@@ -36,23 +38,20 @@ def inputs(monkeypatch):
         content_type="image/png",
     )
     service = SimpleNamespace(
-        requirement_document=AsyncMock(return_value=requirement),
-        repository=SimpleNamespace(
-            session=object(),
-            get_worker_task=AsyncMock(return_value=task),
-            get_ai_run=AsyncMock(return_value=SimpleNamespace(project_id="p")),
-        ),
+        resolve_requirement_document=AsyncMock(return_value=requirement),
+        repository=SimpleNamespace(session=object(), rollback=AsyncMock()),
     )
+    from testing_agent.services import requirement_image as image_access
     from testing_agent.services.stage_storage.worker_service import DirectStageWorkerService
 
-    monkeypatch.setattr(DirectStageWorkerService, "is_direct", AsyncMock(return_value=True))
+    monkeypatch.setattr(image_access, "find_task", AsyncMock(return_value=task))
     monkeypatch.setattr(
         DirectStageWorkerService,
-        "authorize",
+        "authorize_read",
         AsyncMock(return_value=SimpleNamespace(task=SimpleNamespace(project_id="p"))),
     )
     files = SimpleNamespace(
-        get=AsyncMock(side_effect=[doc, img]),
+        get=AsyncMock(side_effect=[doc, img, doc, img]),
         storage=SimpleNamespace(read_text=lambda key: '<img data-file-id="image">'),
         ticket=AsyncMock(return_value={"url": "signed"}),
     )
@@ -86,7 +85,7 @@ async def test_image_access_boundaries(change, monkeypatch):
     if change == "status":
         task.status = "success"
     if change == "authority":
-        service.requirement_document.side_effect = AppError(409, "source changed", 409)
+        service.resolve_requirement_document.side_effect = AppError(409, "source changed", 409)
     with pytest.raises(AppError):
         await requirement_image_ticket("task", "image", "worker", service, files)
     files.ticket.assert_not_awaited()
@@ -112,6 +111,22 @@ def test_image_route_requires_worker_token_and_disables_cache(monkeypatch):
         assert response.status_code == 200
         assert response.headers["cache-control"] == "no-store"
         assert response.json()["url"] == "signed"
+
+
+@pytest.mark.asyncio
+async def test_image_rechecks_lease_after_external_read(monkeypatch):
+    service, files, task, _ = inputs(monkeypatch)
+
+    def read_after_revoke(_key):
+        task.status = "failed"
+        return '<img data-file-id="image">'
+
+    files.storage.read_text = read_after_revoke
+    with pytest.raises(AppError) as error:
+        await requirement_image_ticket("task", "image", "worker", service, files)
+    assert error.value.http_code == 403
+    service.repository.rollback.assert_awaited_once()
+    files.ticket.assert_not_awaited()
 
 
 def test_richtext_retry_uses_current_worker_document_endpoint():

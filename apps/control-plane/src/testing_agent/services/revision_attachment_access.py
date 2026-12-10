@@ -1,13 +1,13 @@
 """Authorize an image attached to the active AI run for its worker."""
 
-from datetime import UTC, datetime
-
-from testing_agent.core.errors import ErrForbidden, ErrNotFound
+from testing_agent.core.errors import AppError, ErrForbidden, ErrNotFound, ErrWorkerLeaseLost
 from testing_agent.services.revision_attachments import (
     REVISION_ATTACHMENT_RESOURCE_TYPE,
     REVISION_IMAGE_CONTENT_TYPES,
 )
 from testing_agent.services.stored_file import StoredFileService
+from testing_agent.services.worker import find_task
+from testing_agent.services.worker_domains.read_access import ensure_read_lease
 from testing_agent.services.worker_task import WorkerTaskService
 
 
@@ -19,26 +19,20 @@ async def revision_attachment_ticket(
     files: StoredFileService,
 ) -> dict:
     """Return a fresh download ticket for a revision image owned by this run."""
-    task = await service.repository.get_worker_task("ai", task_id)
-    if task is None or task.task_type not in {
+    task = await find_task(service.repository.session, "ai", task_id)
+    if task.task_type not in {
         "requirement_analysis",
         "functional_case_generate",
         "api_case_generate",
     }:
         raise ErrNotFound()
-    lease = task.lease_expires_at
-    if (
-        task.worker_id != worker_id
-        or task.status not in {"claimed", "running"}
-        or lease is None
-        or lease.replace(tzinfo=UTC) <= datetime.now(UTC)
-    ):
+    if task.worker_id != worker_id:
         raise ErrForbidden()
     from testing_agent.services.stage_storage.worker_service import DirectStageWorkerService
 
-    direct = DirectStageWorkerService(service.repository.session)
-    if await direct.is_direct(task):
-        authority = await direct.authorize(task)
+    try:
+        ensure_read_lease(task)
+        authority = await DirectStageWorkerService(service.repository.session).authorize_read(task)
         config = authority.input_snapshot.get("config") or {}
         attachments = config.get("revisionAttachments") if isinstance(config, dict) else None
         if not isinstance(attachments, list) or not any(
@@ -55,5 +49,11 @@ async def revision_attachment_ticket(
             or image.content_type not in REVISION_IMAGE_CONTENT_TYPES
         ):
             raise ErrNotFound()
-        return await files.ticket(image)
-    raise ErrNotFound()
+        ensure_read_lease(task)
+        ticket = await files.ticket(image)
+        ensure_read_lease(task)
+        return ticket
+    except AppError as exc:
+        if exc.code == ErrWorkerLeaseLost.code:
+            raise ErrForbidden() from exc
+        raise

@@ -134,6 +134,88 @@ class K8sConfigCheckTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("0 failure(s)", result.stdout)
 
+    def test_worker_protocol_strict_switches_require_advertisement(self) -> None:
+        for name in ("strict_reads", "strict_checkpoints"):
+            with self.subTest(switch=name):
+                self.platform.write_text(
+                    PLATFORM_TOML + f"\n[control_plane.worker_protocol]\n{name} = true\n",
+                    encoding="utf-8",
+                )
+                self.write_values(
+                    **{"control-plane-values.yaml": CONTROL_PLANE_VALUES
+                       + f"\n  worker_protocol:\n    {name}: true\n"}
+                )
+                result = self.run_check()
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("Worker protocol strict switches require advertise_v1", result.stdout)
+
+    def test_worker_protocol_signing_kid_and_secret_during_rollout(self) -> None:
+        cases = (
+            (False, "", "", None),
+            (False, "", "worker-protocol-keys", None),
+            (False, "current_2", "worker-protocol-keys", None),
+            (True, "current_2", "worker-protocol-keys", None),
+            (True, "", "worker-protocol-keys", "advertisement requires signing_kid"),
+            (False, "current_2", "", "signing_kid requires verification_secret"),
+            (False, "bad.kid", "worker-protocol-keys", "signing_kid has an invalid format"),
+            (False, " ", "worker-protocol-keys", "signing_kid has an invalid format"),
+            (False, "a" * 33, "worker-protocol-keys", "signing_kid has an invalid format"),
+            (False, "current_2", "INVALID Secret", "verification_secret must be a valid Secret name"),
+        )
+        for advertise, kid, secret, error in cases:
+            with self.subTest(advertise=advertise, kid=kid, secret=secret):
+                flag = str(advertise).lower()
+                self.platform.write_text(
+                    PLATFORM_TOML
+                    + f'\n[control_plane.worker_protocol]\nadvertise_v1 = {flag}\nsigning_kid = "{kid}"\n',
+                    encoding="utf-8",
+                )
+                self.write_values(
+                    **{
+                        "control-plane-values.yaml": CONTROL_PLANE_VALUES
+                        + "\n  worker_protocol:\n"
+                        + f'    advertise_v1: {flag}\n    signing_kid: "{kid}"\n'
+                        + f'    verification_secret: "{secret}"\n'
+                    }
+                )
+                result = self.run_check()
+                self.assertEqual(result.returncode, int(error is not None), result.stdout + result.stderr)
+                if error is not None:
+                    self.assertIn(error, result.stdout)
+
+    def test_worker_protocol_checks_helm_yaml_types(self) -> None:
+        cases = (
+            ("0x20", '    signing_kid: 0x20\n', "signing_kid has an invalid format"),
+            ("1e3", '    signing_kid: 1e3\n', "signing_kid has an invalid format"),
+            ("1_000", '    signing_kid: 1_000\n', "signing_kid has an invalid format"),
+            ("", '    verification_secret: on\n', "verification_secret must be a valid Secret name"),
+            ("", "null", "worker_protocol must be a mapping"),
+            ("", "~", "worker_protocol must be a mapping"),
+            ("", "[]", "worker_protocol must be a mapping"),
+            ("0x20", '    signing_kid: "0x20"\n    verification_secret: "on"\n', None),
+            ("on", "    signing_kid: 'on'\n    verification_secret: 'worker-keys'\n", None),
+            ("", '    verification_secret: "on"\n', None),
+        )
+        for kid, values, error in cases:
+            with self.subTest(kid=kid, values=values):
+                self.platform.write_text(
+                    PLATFORM_TOML + f'\n[control_plane.worker_protocol]\nsigning_kid = "{kid}"\n',
+                    encoding="utf-8",
+                )
+                if values.startswith(" "):
+                    values = "\n" + values
+                    if "verification_secret" not in values:
+                        values += '    verification_secret: "worker-keys"\n'
+                else:
+                    values = f" {values}\n"
+                self.write_values(
+                    **{"control-plane-values.yaml": CONTROL_PLANE_VALUES + "\n  worker_protocol:" + values}
+                )
+                result = self.run_check()
+                self.assertEqual(result.returncode, int(error is not None), result.stdout + result.stderr)
+                if error is not None:
+                    self.assertIn(error, result.stdout)
+
     def test_admin_password_the_control_plane_refuses_fails_the_check(self) -> None:
         # The service does not start without it, so an empty value is not "configured elsewhere".
         for password in ("", "short", "changeme", "test-jwt", "worker-token"):

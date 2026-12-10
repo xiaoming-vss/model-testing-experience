@@ -59,3 +59,5 @@
 - [0048 需求接口匹配与确认来源](adr/0048-api-interface-match-confirmation.md)
 - [0049 统一 API 接口配置采用](adr/0049-unified-api-interface-configuration.md)
 - [0051 API 依赖场景集合](adr/0051-api-scenario-collections.md)
+- [0052 API 接口配置先捕获接口](adr/0052-api-interface-capture.md)
+- [0053 Worker 领取证明与 AI 检查点回执](adr/0053-worker-lease-proof-and-checkpoint-receipt.md)

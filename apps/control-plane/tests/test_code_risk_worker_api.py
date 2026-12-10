@@ -164,7 +164,7 @@ async def test_repeated_runs_create_distinct_records_without_overwrite(  # noqa:
 
 def test_gitlab_credentials_endpoint_requires_worker_token():
     class FakeWorkerService:
-        async def gitlab_credentials(self, task_id):
+        async def gitlab_credentials(self, task_id, identity):
             assert task_id == "worker-task-1"
             return {
                 "taskId": task_id,

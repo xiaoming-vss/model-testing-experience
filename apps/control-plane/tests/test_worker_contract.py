@@ -1,3 +1,4 @@
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -211,7 +212,7 @@ def test_internal_api_worker_completed_accepts_go_runtime_vars_json_string():
 
 def test_internal_ai_worker_progress_accepts_go_string_payload_fields():
     class FakeWorkerService:
-        async def progress(self, task_id, body):
+        async def progress(self, task_id, body, *, checkpoint_digest_value=None):
             assert task_id == "task-1"
             assert body.worker_id == "worker-1"
             assert body.task_id == "task-1"
@@ -293,12 +294,10 @@ def test_internal_ai_worker_requirement_document_download_uses_worker_token():
             return {"url": "https://s3.test/file", "size": 10, "sha256": "hash"}
 
     class FakeWorkerService:
-        async def requirement_document(self, task_id):
+        async def requirement_document_ticket(self, task_id, identity, files):
             assert task_id == "worker-task-1"
-            return SimpleNamespace(
-                document_filename="requirement.docx",
-                document_file_id="file-1",
-            )
+            assert identity is None
+            return await files.ticket(await files.get("file-1"))
 
     app = create_app(worker_settings())
     app.dependency_overrides[get_worker_task_service] = lambda: FakeWorkerService()
@@ -323,13 +322,11 @@ async def test_functional_case_worker_can_download_requirement_document(monkeypa
     class FakeRepository:
         session = object()
 
-        async def get_ai_run(self, run_id):
-            assert run_id == "run-1"
-            return SimpleNamespace(run_id="run-1", requirement_id="requirement-1")
-
         async def get_requirement(self, requirement_id):
             assert requirement_id == "requirement-1"
-            return SimpleNamespace(document_file_id="file-1")
+            return SimpleNamespace(
+                document_file_id="file-1", document_hash="", requirement_id=requirement_id
+            )
 
     async def fake_find_task(session, domain, task_id):
         assert domain == "ai"
@@ -338,14 +335,17 @@ async def test_functional_case_worker_can_download_requirement_document(monkeypa
             task_id="worker-task-1",
             task_type="functional_case_generate",
             run_id="run-1",
+            worker_id="worker",
+            status="claimed",
+            lease_expires_at=datetime.now(UTC) + timedelta(minutes=1),
         )
 
-    FakeRepository.get_worker_task = fake_find_task
+    monkeypatch.setattr(worker_task_service_module, "find_task", fake_find_task)
     direct = SimpleNamespace(
-        is_direct=AsyncMock(return_value=True),
-        authorize=AsyncMock(
+        authorize_read=AsyncMock(
             return_value=SimpleNamespace(
-                task=SimpleNamespace(requirement_id="requirement-1"), input_snapshot={}
+                task=SimpleNamespace(requirement_id="requirement-1", project_id="project"),
+                input_snapshot={},
             )
         ),
     )
@@ -353,9 +353,21 @@ async def test_functional_case_worker_can_download_requirement_document(monkeypa
         worker_task_service_module, "DirectStageWorkerService", lambda session: direct
     )
 
-    requirement = await WorkerTaskService(FakeRepository()).requirement_document("worker-task-1")
-
-    assert requirement.document_file_id == "file-1"
+    row = SimpleNamespace(
+        project_id="project",
+        resource_type="requirement",
+        resource_id="requirement-1",
+        purpose="requirement",
+        status="attached",
+    )
+    files = SimpleNamespace(
+        get=AsyncMock(return_value=row), ticket=AsyncMock(return_value={"size": 42})
+    )
+    ticket = await WorkerTaskService(FakeRepository()).requirement_document_ticket(
+        "worker-task-1", None, files
+    )
+    files.get.assert_awaited_once_with("file-1")
+    assert ticket["size"] == 42
 
 
 @pytest.mark.asyncio
@@ -876,7 +888,7 @@ async def test_api_collection_item_complete_creates_case_run_and_binds_item(
 
 def test_internal_ui_worker_snapshot_returns_direct_payload():
     class FakeWorkerService:
-        async def snapshot(self, domain, task_id):
+        async def snapshot(self, domain, task_id, identity):
             assert domain == "ui"
             assert task_id == "task-1"
             return {
@@ -1061,7 +1073,7 @@ def test_ui_case_generate_ai_worker_http_lifecycle_and_token_contract():
                 "generateTaskId": "generate-task-1",
             }
 
-        async def snapshot(self, domain, task_id):
+        async def snapshot(self, domain, task_id, identity):
             assert (domain, task_id) == ("ai", "worker-task-1")
             events.append("snapshot")
             return {
@@ -1089,7 +1101,7 @@ def test_ui_case_generate_ai_worker_http_lifecycle_and_token_contract():
             )
             events.append("heartbeat")
 
-        async def progress(self, task_id, body):
+        async def progress(self, task_id, body, *, checkpoint_digest_value=None):
             assert (task_id, body.worker_id, body.current_stage) == (
                 "worker-task-1",
                 "worker-1",

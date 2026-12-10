@@ -1,6 +1,7 @@
 """Auxiliary AI results use the same attempt identity and Worker lifecycle."""
 
 import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock
 
@@ -207,6 +208,7 @@ async def test_code_risk_credentials_use_attempt_actor_and_frozen_bindings(
         task_type="code_risk_analysis",
         run_id=attempt.id,
         status="claimed",
+        lease_expires_at=datetime.now(UTC) + timedelta(minutes=1),
         worker_id="worker",
     )
     db.add(queue)
@@ -229,6 +231,8 @@ async def test_code_risk_credentials_use_attempt_actor_and_frozen_bindings(
 
 
 async def test_code_risk_attempt_can_read_its_requirement_document(db, monkeypatch):  # noqa: F811
+    from types import SimpleNamespace
+
     from testing_agent.models.requirement import Requirement
     from testing_agent.repositories.worker_task import WorkerTaskRepository
     from testing_agent.services.stage_storage import DirectStageStorage, authorization
@@ -257,16 +261,28 @@ async def test_code_risk_attempt_can_read_its_requirement_document(db, monkeypat
             task_type="code_risk_analysis",
             run_id=attempt.id,
             status="claimed",
+            lease_expires_at=datetime.now(UTC) + timedelta(minutes=1),
             worker_id="worker",
         )
     )
     db.commit()
     monkeypatch.setattr(authorization, "require_project_id", AsyncMock())
     monkeypatch.setattr(authorization, "require_personal_connection", AsyncMock())
-    result = await WorkerTaskService(WorkerTaskRepository(session)).requirement_document(
-        "risk-document-worker"
+    row = SimpleNamespace(
+        project_id="p",
+        resource_type="requirement",
+        resource_id="r",
+        purpose="requirement",
+        status="attached",
     )
-    assert result.requirement_id == "r" and result.document_file_id == "original-document"
+    files = SimpleNamespace(
+        get=AsyncMock(return_value=row), ticket=AsyncMock(return_value={"size": 42})
+    )
+    result = await WorkerTaskService(WorkerTaskRepository(session)).requirement_document_ticket(
+        "risk-document-worker", None, files
+    )
+    files.get.assert_awaited_once_with("original-document")
+    assert result["size"] == 42
 
 
 async def test_worker_rejects_attempt_whose_task_scope_no_longer_matches(db, monkeypatch):  # noqa: F811

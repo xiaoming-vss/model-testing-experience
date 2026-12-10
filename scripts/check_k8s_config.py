@@ -42,6 +42,9 @@ _SECRET_RULES = runpy.run_path(
     str(ROOT / "apps/control-plane/src/testing_agent/core/secrets.py")
 )
 password_is_insecure = _SECRET_RULES["password_is_insecure"]
+WORKER_PROTOCOL_KID_PATTERN = runpy.run_path(
+    str(ROOT / "apps/control-plane/src/testing_agent/core/worker_protocol.py")
+)["WORKER_PROTOCOL_KID_PATTERN"]
 MIN_PASSWORD_LENGTH = _SECRET_RULES["MIN_PASSWORD_LENGTH"]
 ALLOWED_AGENT_BACKENDS = {"nanobot", "pi"}
 
@@ -157,8 +160,9 @@ def _split_flow(text: str) -> list[str]:
     return parts
 
 
-_INT_RE = re.compile(r"^[+-]?\d+$")
-_FLOAT_RE = re.compile(r"^[+-]?(?:\d+\.\d*|\.\d+)(?:[eE][+-]?\d+)?$")
+_INT_RE = re.compile(r"[+-]?[0-9]+")
+_BASED_INT_RE = re.compile(r"[+-]?0(?:[xX][0-9a-fA-F]+|[bB][01]+|[oO][0-7]+)")
+_FLOAT_RE = re.compile(r"[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 
 
 def _parse_scalar(text: str) -> Any:
@@ -171,7 +175,7 @@ def _parse_scalar(text: str) -> Any:
 
             return json.loads(text)
         except ValueError as exc:
-            raise ConfigError(f"invalid quoted scalar {text!r}") from exc
+            raise ConfigError("invalid quoted scalar") from exc
     if text.startswith("'") and text.endswith("'") and len(text) >= 2:
         return text[1:-1].replace("''", "'")
     if text == "[]":
@@ -188,21 +192,27 @@ def _parse_scalar(text: str) -> Any:
             for part in _split_flow(inner):
                 pair = _split_mapping(part)
                 if pair is None:
-                    raise ConfigError(f"invalid flow mapping entry {part!r}")
+                    raise ConfigError("invalid flow mapping entry")
                 key, value = pair
                 result[str(_parse_scalar(key))] = _parse_scalar(value)
         return result
     lowered = text.lower()
-    if lowered in {"null", "~"}:
-        return None
-    if lowered == "true":
-        return True
-    if lowered == "false":
-        return False
-    if _INT_RE.match(text):
-        return int(text)
-    if _FLOAT_RE.match(text):
-        return float(text)
+    # Helm resolves YAML 1.1 aliases in plain scalars, with these case variants.
+    if text in (lowered, lowered.capitalize(), lowered.upper()):
+        if lowered in {"null", "~"}:
+            return None
+        if lowered in {"true", "yes", "y", "on"}:
+            return True
+        if lowered in {"false", "no", "n", "off"}:
+            return False
+    if text[0] in "+-.0123456789":
+        number = text.replace("_", "")
+        if _BASED_INT_RE.fullmatch(number):
+            return int(number, 0)
+        if _INT_RE.fullmatch(number):
+            return int(number)
+        if _FLOAT_RE.fullmatch(number):
+            return float(number)
     return text
 
 
@@ -235,7 +245,7 @@ def _parse_mapping(
         key, rest = pair
         key_value = _parse_scalar(key)
         if not isinstance(key_value, str) or not key_value:
-            raise ConfigError(f"{source}:{lineno}: unsupported mapping key {key!r}")
+            raise ConfigError(f"{source}:{lineno}: unsupported mapping key")
         index += 1
         if rest == "":
             if index < len(lines) and lines[index][0] > indent:
@@ -614,6 +624,46 @@ class Checker:
                 ],
             )
 
+    def check_worker_protocol(self) -> None:
+        platform_protocol = lookup(self.platform, "control_plane.worker_protocol", {})
+        protocol = lookup(self.values.get("control-plane", {}), "config.worker_protocol", {})
+        if not isinstance(platform_protocol, dict) or not isinstance(protocol, dict):
+            self._fail("Worker protocol: worker_protocol must be a mapping")
+            return
+        for name in ("advertise_v1", "strict_reads", "strict_checkpoints", "signing_kid"):
+            platform = platform_protocol.get(name)
+            values = protocol.get(name)
+            default = "" if name == "signing_kid" else False
+            if name != "signing_kid" and any(
+                value is not None and type(value) is not bool for value in (platform, values)
+            ):
+                self._fail(f"Worker protocol: control-plane {name} must be a boolean")
+            if (default if platform is None else platform) != (default if values is None else values):
+                self._fail(f"Worker protocol: control-plane {name} differs from platform config")
+        advertise = _normalize_bool(protocol.get("advertise_v1"))
+        if not advertise and any(
+            _normalize_bool(protocol.get(name))
+            for name in ("strict_reads", "strict_checkpoints")
+        ):
+            self._fail("Worker protocol strict switches require advertise_v1")
+        kid = protocol.get("signing_kid")
+        secret = protocol.get("verification_secret")
+        if advertise and kid in (None, ""):
+            self._fail("Worker protocol capability advertisement requires signing_kid")
+        if kid not in (None, ""):
+            if not isinstance(kid, str) or re.fullmatch(WORKER_PROTOCOL_KID_PATTERN, kid) is None:
+                self._fail("Worker protocol signing_kid has an invalid format")
+            if secret in (None, ""):
+                self._fail("Worker protocol signing_kid requires verification_secret")
+        if secret not in (None, "") and (
+            not isinstance(secret, str)
+            or len(secret) > 253
+            or not _configured(secret)
+            or re.fullmatch(r"[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*", secret)
+            is None
+        ):
+            self._fail("Worker protocol verification_secret must be a valid Secret name")
+
     def check_database(self) -> None:
         platform_url = lookup(self.platform, "database.url")
         target = self._targets([("control-plane", "config.data.db.user.dsn")])[0]
@@ -713,6 +763,7 @@ class Checker:
         self.check_worker_tokens()
         self.check_super_admin()
         self.check_integration_execution()
+        self.check_worker_protocol()
         self.check_database()
         self.check_redis()
         self.check_s3()

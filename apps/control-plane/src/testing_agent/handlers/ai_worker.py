@@ -1,11 +1,22 @@
 from __future__ import annotations
 
-from fastapi import Depends, Query
+from typing import Annotated
+
+from fastapi import Depends, Header, Query, Request
 from fastapi.responses import JSONResponse, Response
 
+from testing_agent.api.ai_checkpoint import (
+    checkpoint_body,
+    checkpoint_receipt_headers,
+    legacy_checkpoint_digest,
+)
 from testing_agent.api.deps import get_file_service, get_worker_task_service
+from testing_agent.api.worker_read import ai_read_identity, single_identity_value
 from testing_agent.core.errors import ErrBadRequest, dynamic_error
 from testing_agent.schemas.workers import (
+    AiCheckpointAck,
+    AiCheckpointRequest,
+    AiHeartbeatAck,
     AiWorkerClaimPayload,
     AiWorkerProgressRequest,
     AiWorkerTaskEventRequest,
@@ -13,6 +24,8 @@ from testing_agent.schemas.workers import (
     WorkerProgressRequest,
     WorkerTaskEventRequest,
 )
+from testing_agent.services.stored_file import StoredFileService
+from testing_agent.services.worker_domains.read_access import ReadIdentity
 from testing_agent.services.worker_task import WorkerTaskService
 
 
@@ -48,9 +61,10 @@ async def claim_task(
 
 async def get_snapshot(
     task_id: str,
+    identity: ReadIdentity | None = Depends(ai_read_identity),
     service: WorkerTaskService = Depends(get_worker_task_service),
 ):
-    return await service.snapshot("ai", task_id)
+    return await service.snapshot("ai", task_id, identity)
 
 
 async def mark_started(
@@ -65,9 +79,20 @@ async def mark_started(
 async def heartbeat(
     task_id: str,
     body: AiWorkerTaskEventRequest,
+    ack_version: Annotated[list[str] | None, Header(alias="X-AI-Heartbeat-Ack")] = None,
     service: WorkerTaskService = Depends(get_worker_task_service),
-):
-    await service.heartbeat("ai", task_id, _event_body(body))
+) -> AiHeartbeatAck | Response:
+    version = single_identity_value(ack_version or [], 1)
+    if version not in {None, "1"}:
+        raise ErrBadRequest()
+    if version == "1" and (
+        ("task_id" in body.model_fields_set and not body.task_id)
+        or ("attempt_id" in body.model_fields_set and not body.attempt_id)
+    ):
+        raise ErrBadRequest()
+    result = await service.heartbeat("ai", task_id, _event_body(body))
+    if version == "1":
+        return AiHeartbeatAck.model_validate(result)
     return Response(status_code=204)
 
 
@@ -82,44 +107,64 @@ async def complete_task(
 
 async def llm_credentials(
     task_id: str,
+    identity: ReadIdentity | None = Depends(ai_read_identity),
     service: WorkerTaskService = Depends(get_worker_task_service),
 ):
-    return await service.llm_credentials(task_id)
+    return await service.llm_credentials(task_id, identity)
 
 
 async def gitlab_credentials(
     task_id: str,
+    identity: ReadIdentity | None = Depends(ai_read_identity),
     service: WorkerTaskService = Depends(get_worker_task_service),
 ):
-    return await service.gitlab_credentials(task_id)
+    return await service.gitlab_credentials(task_id, identity)
 
 
 async def ui_surface_browser(
-    task_id: str, service: WorkerTaskService = Depends(get_worker_task_service)
-):
-    return JSONResponse(
-        await service.ui_surface_browser(task_id),
-        headers={"Cache-Control": "no-store"},
-    )
+    task_id: str,
+    identity: ReadIdentity | None = Depends(ai_read_identity),
+    service: WorkerTaskService = Depends(get_worker_task_service),
+) -> JSONResponse:
+    return JSONResponse(await service.ui_surface_browser(task_id, identity))
 
 
 async def requirement_document(
     task_id: str,
+    identity: ReadIdentity | None = Depends(ai_read_identity),
     service: WorkerTaskService = Depends(get_worker_task_service),
-    files=Depends(get_file_service),
-):
-    requirement = await service.requirement_document(task_id)
-    row = await files.get(requirement.document_file_id)
-    ticket = await files.ticket(row)
-    return JSONResponse(ticket, headers={"Cache-Control": "no-store"})
+    files: StoredFileService = Depends(get_file_service),
+) -> JSONResponse:
+    return JSONResponse(await service.requirement_document_ticket(task_id, identity, files))
+
+
+async def submit_checkpoint(
+    task_id: str,
+    stage: str,
+    body: AiCheckpointRequest = Depends(checkpoint_body),
+    service: WorkerTaskService = Depends(get_worker_task_service),
+) -> AiCheckpointAck:
+    return await service.submit_checkpoint(task_id, stage, body)
+
+
+async def get_checkpoint_receipt(
+    task_id: str,
+    stage: str,
+    identity: tuple[str, str, str] = Depends(checkpoint_receipt_headers),
+    service: WorkerTaskService = Depends(get_worker_task_service),
+) -> AiCheckpointAck:
+    return await service.checkpoint_receipt(task_id, stage, *identity)
 
 
 async def report_progress(
     task_id: str,
     body: AiWorkerProgressRequest,
+    request: Request,
     service: WorkerTaskService = Depends(get_worker_task_service),
 ):
-    await service.progress(task_id, _progress_body(body))
+    progress = _progress_body(body)
+    digest = await legacy_checkpoint_digest(request, progress)
+    await service.progress(task_id, progress, checkpoint_digest_value=digest)
     return Response(status_code=204)
 
 

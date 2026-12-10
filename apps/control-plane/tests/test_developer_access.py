@@ -209,7 +209,7 @@ def test_downgrade_to_developer_revokes_worker_access_even_after_repromotion(api
         ).status_code
         == 200
     )
-    assert api.get(url).status_code == 403
+    assert api.get(url).status_code == 409
     stages = api.get(
         f"/v1/requirements/{rid}/generation/requirement_analysis", headers=owner
     ).json()["data"]["stages"]
@@ -222,4 +222,4 @@ def test_downgrade_to_developer_revokes_worker_access_even_after_repromotion(api
         ).status_code
         == 200
     )
-    assert api.get(url).status_code == 403
+    assert api.get(url).status_code == 409

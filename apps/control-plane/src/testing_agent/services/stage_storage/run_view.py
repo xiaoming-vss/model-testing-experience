@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from testing_agent.core.errors import ErrNotFound
 from testing_agent.core.utc import as_utc
 from testing_agent.domain.ai_execution_format import FIELDS
+from testing_agent.domain.checkpoint_receipt import CHECKPOINT_RECEIPT_KEY
 from testing_agent.domain.generation_chain import CANDIDATE_DELETED_REASON, HISTORICAL_TEST_STAGE
 from testing_agent.repositories.direct_attempt_view import direct_attempt_rows
 from testing_agent.services.stage_storage.views import attempt_source
@@ -73,7 +74,13 @@ async def direct_attempt_view(
         "snapshotJson": public_source,
         "configJson": config,
         "resultYaml": result,
-        "resultSummaryJson": deepcopy(attempt.output_context_json or {}),
+        "resultSummaryJson": deepcopy(
+            {
+                key: value
+                for key, value in (attempt.output_context_json or {}).items()
+                if key != CHECKPOINT_RECEIPT_KEY
+            }
+        ),
         "errorMessage": attempt.error_message or "",
         "reviewStatus": "approved"
         if review

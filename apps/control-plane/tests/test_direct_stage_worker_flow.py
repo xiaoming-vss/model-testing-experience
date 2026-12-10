@@ -1,6 +1,7 @@
 """Direct-stage transaction and worker/view regression tests."""
 
 import json
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from support.ai_execution import AsyncSessionAdapter, seed_task  # noqa: F401
@@ -157,6 +158,7 @@ async def test_stage_worker_progress_validates_frozen_inputs_and_waits_for_revie
         run_id=attempt.id,
         worker_id="node",
         status="running",
+        lease_expires_at=datetime.now(UTC) + timedelta(minutes=1),
     )
     await StageWorkerTransitions(AsyncSessionAdapter(db)).started(
         stage.id, attempt.id, queue.task_id

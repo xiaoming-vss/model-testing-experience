@@ -1,5 +1,8 @@
 """Direct-stage transaction and worker/view regression tests."""
 
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
 import pytest
 from sqlalchemy import select
 from support.ai_execution import AsyncSessionAdapter, seed_task  # noqa: F401
@@ -45,17 +48,32 @@ async def test_direct_requirement_worker_refuses_changed_source_document(db, mon
         task_type="requirement_analysis",
         run_id=attempt.id,
         status="claimed",
+        worker_id="worker",
+        lease_expires_at=datetime.now(UTC) + timedelta(minutes=1),
     )
     db.add(queue)
     db.commit()
     monkeypatch.setattr(authorization, "require_project_id", AsyncMock())
     monkeypatch.setattr(authorization, "require_personal_connection", AsyncMock())
     service = WorkerTaskService(WorkerTaskRepository(AsyncSessionAdapter(db)))
-    assert (await service.requirement_document(queue.task_id)).document_file_id == "file-1"
+    row = SimpleNamespace(
+        project_id="p",
+        resource_type="requirement",
+        resource_id="r",
+        sha256="same",
+        purpose="requirement",
+        status="attached",
+    )
+    files = SimpleNamespace(
+        get=AsyncMock(return_value=row), ticket=AsyncMock(return_value={"size": 42})
+    )
+    assert (await service.requirement_document_ticket(queue.task_id, None, files))["size"] == 42
+    files.get.assert_awaited_once_with("file-1")
     requirement.document_hash = "different"
     db.flush()
     with pytest.raises(AppError):
-        await service.requirement_document(queue.task_id)
+        await service.requirement_document_ticket(queue.task_id, None, files)
+    files.ticket.assert_awaited_once()
 
 
 async def test_dispatch_retry_reuses_queue_and_attempt(db):  # noqa: F811

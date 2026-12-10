@@ -10,19 +10,36 @@ from testing_agent.core.errors import (
     AppError,
     ErrBadRequest,
     ErrForbidden,
+    ErrIntegrationConnectionAuthFailed,
+    ErrIntegrationConnectionNotFound,
     ErrNotFound,
     ErrWorkerLeaseLost,
     dynamic_error,
 )
 from testing_agent.core.sid import new_id
+from testing_agent.core.worker_identity import WORKER_ID_LIMIT, require_identity_value
+from testing_agent.core.worker_protocol import (
+    WORKER_PROTOCOL_CAPABILITIES,
+    WORKER_PROTOCOL_LOGGER,
+    WorkerProtocolSettings,
+)
 from testing_agent.domain.api_dependency_graph import CAPABILITY as API_SCENARIO_CAPABILITY
 from testing_agent.domain.api_interface_match import MATCH_TYPE
+from testing_agent.domain.checkpoint_receipt import (
+    CHECKPOINT_RECEIPT_KEY,
+    CheckpointReceiptSigner,
+    checkpoint_digest,
+)
 from testing_agent.domain.generation_chain import HISTORICAL_STAGES
 from testing_agent.domain.worker_context import ApiWorkerContext
 from testing_agent.models.api_case_run import ApiCaseRun
+from testing_agent.models.requirement import Requirement
 from testing_agent.models.worker_task import WorkerTask
 from testing_agent.repositories.worker_task import WorkerTaskRepository
 from testing_agent.schemas.workers import (
+    AiCheckpointAck,
+    AiCheckpointRequest,
+    AiHeartbeatAck,
     WorkerClaimRequest,
     WorkerProgressRequest,
     WorkerTaskEventRequest,
@@ -32,7 +49,9 @@ from testing_agent.services.code_risk_analysis import gitlab_credentials_payload
 from testing_agent.services.execution_secrets import private_payload, redact
 from testing_agent.services.integration_credentials import IntegrationCredentialCipher
 from testing_agent.services.personal_authorization import require_personal_connection
+from testing_agent.services.stage_storage.authorization import DirectWorkerAuthority
 from testing_agent.services.stage_storage.worker_service import DirectStageWorkerService
+from testing_agent.services.stored_file import StoredFileService
 from testing_agent.services.test_run_notifications import (
     notify_run_changed,
     notify_task_control,
@@ -61,12 +80,19 @@ from testing_agent.services.worker_domains.events import (
 )
 from testing_agent.services.worker_domains.guard import (
     ensure_event_identity,
-    ensure_worker_lease,
     ensure_worker_match,
     is_late_event,
 )
+from testing_agent.services.worker_domains.read_access import (
+    ReadIdentity,
+    authorize_read_lease,
+    check_read_protocol,
+    ensure_read_lease,
+    lease_binding,
+)
 
 logger = logging.getLogger(__name__)
+protocol_logger = logging.getLogger(WORKER_PROTOCOL_LOGGER)
 
 
 class WorkerTaskService:
@@ -74,9 +100,15 @@ class WorkerTaskService:
         self,
         repository: WorkerTaskRepository,
         credential_cipher: IntegrationCredentialCipher | None = None,
-    ):
+        *,
+        protocol: WorkerProtocolSettings | None = None,
+    ) -> None:
         self.repository = repository
         self.credential_cipher = credential_cipher
+        self.protocol = protocol or WorkerProtocolSettings()
+        self.checkpoint_signer = CheckpointReceiptSigner(
+            self.protocol.signing_kid, self.protocol.verification_keys
+        )
 
     async def ui_artifact_authority(self, task_id: str, worker_id: str) -> ExecutionAuthority:
         """Load the locked UI task and recheck the worker's current execution right."""
@@ -202,11 +234,22 @@ class WorkerTaskService:
                     await finish_ui_debug(self.repository.session, task.task_id)
         return len(processed)
 
-    async def claim(self, domain: str, body: WorkerClaimRequest) -> dict | None:
+    def _validate_claim_identity(self, domain: str, body: WorkerClaimRequest) -> None:
         if not body.worker_id or not body.worker_id.strip():
             raise ErrBadRequest()
+        if self.protocol.requires_claim_identity(domain, body.capabilities):
+            require_identity_value(body.worker_id, WORKER_ID_LIMIT)
+
+    async def claim(self, domain: str, body: WorkerClaimRequest) -> dict | None:
+        self._validate_claim_identity(domain, body)
         capabilities = (
-            tuple(sorted(set(body.capabilities) - disabled_match_capabilities()))
+            tuple(
+                sorted(
+                    set(body.capabilities)
+                    - disabled_match_capabilities()
+                    - WORKER_PROTOCOL_CAPABILITIES
+                )
+            )
             if domain == "ai"
             else (API_SCENARIO_CAPABILITY,)
             if domain == "api" and API_SCENARIO_CAPABILITY in body.capabilities
@@ -221,8 +264,8 @@ class WorkerTaskService:
 
     async def claim_api_ui(self, body: WorkerClaimRequest) -> dict | None:
         """Claim the oldest API/UI task with the same lease and authorization checks."""
-        if not body.worker_id or not body.worker_id.strip():
-            raise ErrBadRequest()
+        # Both domains have the same protected read and capability requirements.
+        self._validate_claim_identity("api", body)
         # Authorization may retire a queued task; keep looking so a rejected
         # task does not make this worker sleep while later work is available.
         for _ in range(100):
@@ -245,7 +288,7 @@ class WorkerTaskService:
             direct = DirectStageWorkerService(self.repository.session)
             if await direct.is_direct(task):
                 try:
-                    return await direct.claim(task, body)
+                    return await direct.claim(task, body, protocol=self.protocol)
                 except AppError as exc:
                     if exc.code == ErrForbidden.code:
                         return None
@@ -280,27 +323,45 @@ class WorkerTaskService:
                 run.status = RunStatus.QUEUED.value
             else:
                 await api_domain.mark_claimed(self.repository, task, context)
-        await self.repository.commit()
         payload = task_payload(task, context)
         payload["leaseSeconds"] = LEASE_SECONDS
+        if self.protocol.advertise_v1:
+            payload.update(self.protocol.claim_fields(body.capabilities, lease_binding(task)))
+        await self.repository.commit()
         await notify_run_changed(domain, task.run_id)
         return payload
 
-    async def snapshot(self, domain: str, task_id: str) -> dict:
-        # Read the current task first so revocation and expiry serialize with
-        # input delivery before the request opens its consistent read view.
+    async def _read_task(
+        self, domain: str, task_id: str, identity: ReadIdentity | None
+    ) -> WorkerTask:
+        check_read_protocol(domain, identity, self.protocol)
         task = await find_task(self.repository.session, domain, task_id)
+        try:
+            authorize_read_lease(task, identity, self.protocol)
+        except AppError as exc:
+            if (
+                exc.code == ErrWorkerLeaseLost.code
+                and domain == "ai"
+                and not await DirectStageWorkerService(self.repository.session).is_direct(task)
+            ):
+                raise ErrNotFound() from exc
+            raise
+        return task
+
+    async def snapshot(
+        self, domain: str, task_id: str, identity: ReadIdentity | None = None
+    ) -> dict:
+        # Queue-first locking serializes input delivery with revocation and expiry.
+        task = await self._read_task(domain, task_id, identity)
         if domain == "ai":
-            direct = DirectStageWorkerService(self.repository.session)
-            if await direct.is_direct(task):
-                payload = await direct.snapshot(task)
-                await self.repository.commit()
-                return payload
-            raise ErrNotFound()
-        if domain == "api" and task.task_type == "api_collection_run":
-            ensure_worker_lease(task)
-        await authorize_execution(self.repository.session, task, read_only=True)
-        return await build_snapshot(self.repository.session, domain, task)
+            payload = await DirectStageWorkerService(self.repository.session).snapshot(
+                task, allow_attempt_gone=identity is not None
+            )
+        else:
+            await authorize_execution(self.repository.session, task, read_only=True)
+            payload = await build_snapshot(self.repository.session, domain, task)
+        ensure_read_lease(task)
+        return payload
 
     async def _finish_api_collection_before_start(
         self, task: WorkerTask, status: str, reason: str
@@ -383,7 +444,9 @@ class WorkerTaskService:
         ensure_worker_match(task, worker_id)
         return {"stopRequested": task.status == "stopping"}
 
-    async def heartbeat(self, domain: str, task_id: str, body: WorkerTaskEventRequest) -> dict:
+    async def heartbeat(
+        self, domain: str, task_id: str, body: WorkerTaskEventRequest
+    ) -> dict | AiHeartbeatAck:
         task = await find_task(self.repository.session, domain, task_id)
         if domain == "ai":
             direct = DirectStageWorkerService(self.repository.session)
@@ -571,66 +634,71 @@ class WorkerTaskService:
             return task
         raise ErrNotFound()
 
-    async def llm_credentials(self, task_id: str) -> dict:
-        task = await find_task(self.repository.session, "ai", task_id)
-        direct = DirectStageWorkerService(self.repository.session)
-        if await direct.is_direct(task):
-            authority = await direct.authorize(task)
-            connection = await require_personal_connection(
-                self.repository.session,
-                authority.actor_id,
-                "llm",
-                str(authority.input_snapshot.get("llmConnectionId") or ""),
-                authority.task.project_id,
-            )
-            payload = llm_credentials_payload(task_id, connection, self.credential_cipher)
-            if not str(payload.get("apiKey") or "").strip():
-                await direct.fail_authorization(task)
-                raise ErrForbidden()
-            return payload
-        raise ErrNotFound()
+    async def llm_credentials(self, task_id: str, identity: ReadIdentity | None = None) -> dict:
+        task = await self._read_task("ai", task_id, identity)
+        authority = await DirectStageWorkerService(self.repository.session).authorize_read(
+            task, allow_attempt_gone=identity is not None
+        )
+        connection = await require_personal_connection(
+            self.repository.session,
+            authority.actor_id,
+            "llm",
+            str(authority.input_snapshot.get("llmConnectionId") or ""),
+            authority.task.project_id,
+        )
+        payload = llm_credentials_payload(task_id, connection, self.credential_cipher)
+        if not str(payload.get("apiKey") or "").strip():
+            raise ErrForbidden()
+        ensure_read_lease(task)
+        return payload
 
-    async def gitlab_credentials(self, task_id: str) -> dict:
-        """代码风险分析任务的 GitLab 凭据与绑定清单下发(凭据按快照复现)。
-
-        绑定清单与 connection_id 取自任务创建时的 run 快照;access_token
-        响应时解密,仅驻内存、不落盘、不入日志。
-        """
-        task = await find_task(self.repository.session, "ai", task_id)
-        direct = DirectStageWorkerService(self.repository.session)
-        if await direct.is_direct(task):
-            stage_authority = await direct.authorize(task)
-            if task.task_type not in {
-                "code_risk_analysis",
-                "repository_profile",
-                "ui_case_generate",
-            }:
-                raise ErrNotFound()
-            source = stage_authority.input_snapshot.get("source") or {}
-            bindings = source.get("bindings") or []
-            if not isinstance(bindings, list):
-                raise ErrForbidden()
-            return await gitlab_credentials_payload(
+    async def gitlab_credentials(self, task_id: str, identity: ReadIdentity | None = None) -> dict:
+        """Read and decrypt the frozen GitLab bindings for this active attempt."""
+        task = await self._read_task("ai", task_id, identity)
+        if task.task_type not in {"code_risk_analysis", "repository_profile", "ui_case_generate"}:
+            raise ErrNotFound()
+        authority = await DirectStageWorkerService(self.repository.session).authorize_read(
+            task, allow_attempt_gone=identity is not None
+        )
+        source = authority.input_snapshot.get("source") or {}
+        bindings = source.get("bindings") or []
+        if not isinstance(bindings, list):
+            raise ErrForbidden()
+        try:
+            payload = await gitlab_credentials_payload(
                 self.repository.session,
                 task.task_id,
-                stage_authority.task.project_id,
+                authority.task.project_id,
                 bindings,
                 self.credential_cipher,
-                user_id=stage_authority.actor_id,
+                user_id=authority.actor_id,
             )
-        raise ErrNotFound()
+        except AppError as exc:
+            if exc.code in {
+                ErrIntegrationConnectionAuthFailed.code,
+                ErrIntegrationConnectionNotFound.code,
+            }:
+                raise ErrForbidden() from exc
+            raise
+        ensure_read_lease(task)
+        return payload
 
-    async def ui_surface_browser(self, task_id: str) -> dict:
+    async def ui_surface_browser(self, task_id: str, identity: ReadIdentity | None = None) -> dict:
         from testing_agent.services.ui_surface_worker import get_ui_surface_browser
 
-        return await get_ui_surface_browser(
-            self.repository.session, task_id, cipher=self.credential_cipher
+        task = await self._read_task("ai", task_id, identity)
+        authority = await DirectStageWorkerService(self.repository.session).authorize_read(
+            task, allow_attempt_gone=identity is not None
         )
+        payload = await get_ui_surface_browser(
+            self.repository.session, task, authority, cipher=self.credential_cipher
+        )
+        ensure_read_lease(task)
+        return payload
 
-    async def requirement_document(self, task_id: str):
-        task = await self.ai_worker_task(task_id)
-        direct = DirectStageWorkerService(self.repository.session)
-        authority = await direct.authorize(task)
+    async def resolve_requirement_document(
+        self, task: WorkerTask, authority: DirectWorkerAuthority
+    ) -> Requirement:
         if task.task_type not in {
             "requirement_analysis",
             "functional_case_generate",
@@ -645,22 +713,80 @@ class WorkerTaskService:
         if requirement is None:
             raise ErrNotFound()
         original_file, original_hash = source.get("documentFileId"), source.get("documentHash")
-        if task.task_type == "requirement_analysis" and source.get("workflowVersion") == 2:
-            if (original_file and original_file != requirement.document_file_id) or (
-                original_hash and original_hash != requirement.document_hash
-            ):
-                from testing_agent.core.errors import AppError
-
-                raise AppError(409, "原始需求文件已变更，请发起新运行；历史产物仍保留", 409)
-        if not getattr(requirement, "document_file_id", ""):
+        if (original_file and original_file != requirement.document_file_id) or (
+            original_hash and original_hash != requirement.document_hash
+        ):
+            raise AppError(409, "原始需求文件已变更，请发起新运行；历史产物仍保留", 409)
+        if not requirement.document_file_id:
             from testing_agent.core.errors import ErrRequirementFileMissing
 
             raise ErrRequirementFileMissing()
         return requirement
 
-    async def progress(self, task_id: str, body: WorkerProgressRequest) -> dict:
+    async def requirement_document_ticket(
+        self, task_id: str, identity: ReadIdentity | None, files: StoredFileService
+    ) -> dict:
+        task = await self._read_task("ai", task_id, identity)
+        authority = await DirectStageWorkerService(self.repository.session).authorize_read(
+            task, allow_attempt_gone=identity is not None
+        )
+        requirement = await self.resolve_requirement_document(task, authority)
+        row = await files.get(requirement.document_file_id)
+        if (
+            row.project_id != authority.task.project_id
+            or row.resource_type != "requirement"
+            or row.resource_id != requirement.requirement_id
+            or row.purpose != "requirement"
+            or row.status != "attached"
+            or (requirement.document_hash and requirement.document_hash != row.sha256)
+        ):
+            raise ErrNotFound()
+        ensure_read_lease(task)
+        ticket = await files.ticket(row)
+        ensure_read_lease(task)
+        return ticket
+
+    async def progress(
+        self,
+        task_id: str,
+        body: WorkerProgressRequest,
+        *,
+        checkpoint_digest_value: str | None = None,
+    ) -> dict:
+        if body.stage_status == "waiting_review":
+            protocol_logger.info('{"metric":"ai_worker_legacy_checkpoint_total","increment":1}')
+            if self.protocol.strict_checkpoints:
+                raise ErrWorkerLeaseLost()
         task = await find_task(self.repository.session, "ai", task_id)
-        direct = DirectStageWorkerService(self.repository.session)
+        direct = DirectStageWorkerService(
+            self.repository.session, checkpoint_signer=self.checkpoint_signer
+        )
         if await direct.is_direct(task):
-            return await direct.progress(task, body)
+            return await direct.progress(
+                task, body, checkpoint_digest_value=checkpoint_digest_value
+            )
         raise ErrNotFound()
+
+    async def submit_checkpoint(
+        self, task_id: str, stage: str, body: AiCheckpointRequest
+    ) -> AiCheckpointAck:
+        if task_id != body.task_id or CHECKPOINT_RECEIPT_KEY in (body.result_summary_json or {}):
+            raise ErrBadRequest()
+        try:
+            digest = checkpoint_digest(body.config_json, body.result_summary_json)
+        except (ValueError, TypeError, RecursionError):
+            raise ErrBadRequest() from None
+        task = await find_task(self.repository.session, "ai", task_id)
+        if task.task_id != body.task_id:
+            raise ErrBadRequest()
+        return await DirectStageWorkerService(
+            self.repository.session, checkpoint_signer=self.checkpoint_signer
+        ).checkpoint(task, stage, body.worker_id, body.attempt_id, digest, body=body)
+
+    async def checkpoint_receipt(
+        self, task_id: str, stage: str, worker_id: str, attempt_id: str, digest: str
+    ) -> AiCheckpointAck:
+        task = await find_task(self.repository.session, "ai", task_id)
+        return await DirectStageWorkerService(
+            self.repository.session, checkpoint_signer=self.checkpoint_signer
+        ).checkpoint(task, stage, worker_id, attempt_id, digest)

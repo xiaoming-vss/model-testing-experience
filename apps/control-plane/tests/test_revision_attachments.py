@@ -91,25 +91,19 @@ def ticket_inputs(monkeypatch):
         lease_expires_at=datetime.now(UTC) + timedelta(minutes=1),
         run_id="run",
     )
-    run = SimpleNamespace(run_id="run", project_id="project")
     image = stored_file(
         resource_type="ai_generate_run",
         resource_id="run",
         status="attached",
     )
-    service = SimpleNamespace(
-        repository=SimpleNamespace(
-            session=object(),
-            get_worker_task=AsyncMock(return_value=task),
-            get_ai_run=AsyncMock(return_value=run),
-        )
-    )
+    service = SimpleNamespace(repository=SimpleNamespace(session=object()))
+    from testing_agent.services import revision_attachment_access
     from testing_agent.services.stage_storage.worker_service import DirectStageWorkerService
 
-    monkeypatch.setattr(DirectStageWorkerService, "is_direct", AsyncMock(return_value=True))
+    monkeypatch.setattr(revision_attachment_access, "find_task", AsyncMock(return_value=task))
     monkeypatch.setattr(
         DirectStageWorkerService,
-        "authorize",
+        "authorize_read",
         AsyncMock(
             return_value=SimpleNamespace(
                 task=SimpleNamespace(project_id="project"),

@@ -89,6 +89,8 @@ Worker 必须把控制面快照视为只读冻结输入，不得自行补造任�
 
 线上字段使用 camelCase；使用 Pydantic alias 的项目必须同时接受已声明的 camelCase 和 snake_case 读取别名。新增或删除公共身份字段按[响应字段兼容检查清单](api-change-checklist.md)核对控制面和消费方。
 
+AI 与 API/UI 的领取证明、AI 检查点回执和心跳确认按领取协商。字段、错误码与滚动门禁见 [控制面 ADR 0053](../control-plane/adr/0053-worker-lease-proof-and-checkpoint-receipt.md)。
+
 ## 允许的项目差异
 
 | 差异 | 项目 | 理由 |

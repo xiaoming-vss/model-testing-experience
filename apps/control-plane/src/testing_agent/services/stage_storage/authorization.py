@@ -6,7 +6,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from testing_agent.core.errors import ErrForbidden
+from testing_agent.core.errors import AppError, ErrForbidden, ErrNotFound, ErrWorkerAttemptGone
 from testing_agent.domain.api_interface_config import CONFIG_REF
 from testing_agent.models.ai_generate_task import AiGenerateTask
 from testing_agent.models.ai_generation_attempt import AiGenerationAttempt
@@ -68,7 +68,12 @@ async def direct_revocation_identity(
 
 
 async def authorize_stage_worker(
-    session: AsyncSession, queue_task: WorkerTask, *, pending: bool = False
+    session: AsyncSession,
+    queue_task: WorkerTask,
+    *,
+    pending: bool = False,
+    read_only: bool = False,
+    allow_attempt_gone: bool = False,
 ) -> DirectWorkerAuthority:
     """Resolve current stage attempt, then recheck the dispatcher's permissions."""
     if queue_task.domain != "ai" or queue_task.status not in (
@@ -83,17 +88,26 @@ async def authorize_stage_worker(
             .where(
                 AiGenerationAttempt.id == queue_task.run_id,
                 AiGenerationAttempt.worker_task_id == queue_task.task_id,
-                AiGenerationStage.active_attempt_id == AiGenerationAttempt.id,
                 AiGenerateTask.task_type == queue_task.task_type,
-                AiGenerationAttempt.status.in_({"pending", "claimed", "running"}),
             )
             .execution_options(populate_existing=True)
         )
     ).one_or_none()
     if row is None:
-        raise ErrForbidden()
+        raise ErrNotFound() if read_only else ErrForbidden()
     attempt, stage, task = row
-    actor = await authorize_worker_actor(session, task, attempt)
+    if stage.active_attempt_id != attempt.id or attempt.status not in {
+        "pending",
+        "claimed",
+        "running",
+    }:
+        raise ErrWorkerAttemptGone() if read_only and allow_attempt_gone else ErrForbidden()
+    try:
+        actor = await authorize_worker_actor(session, task, attempt)
+    except AppError as exc:
+        if not read_only:
+            raise
+        raise ErrForbidden() from exc
     snapshot = attempt.input_snapshot_json or {}
     return DirectWorkerAuthority(
         stage.id, attempt.id, actor, task, snapshot, attempt.revision_instruction
