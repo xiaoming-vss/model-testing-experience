@@ -12,9 +12,11 @@ from testing_agent.schemas.api_interface_match import MatchOutput
 MATCH_TYPE = "api_interface_match"
 MATCH_STAGE = "match"
 MATCH_CAPABILITY = "api_interface_match/1.0"
+CAPTURE_CAPABILITY = "api_interface_capture/1.0"
 CONTEXT_VERSION = "api_match_context/1.0"
 INPUT_VERSION = "api_interface_match_input/1.0"
 CAPTURE_MODE = "interface_capture"
+CAPTURE_SKILL = "mtx-capture-api-interfaces"
 POLICY_VERSION = "direct_reference/1.0"
 COMPLETE = {"complete", "empty"}
 COMPARISON_FIELDS = {
@@ -66,51 +68,87 @@ def _quoted_id(identifier: str, quote: str) -> bool:
     return bool(re.search(rf"(?<![a-zA-Z0-9_.-]){re.escape(identifier)}(?![a-zA-Z0-9_.-])", quote))
 
 
+def _direct_reference_matches(
+    ref: dict[str, Any],
+    source_blocks: list[str],
+    evidence: dict[str, dict[str, Any]],
+    catalog: list[dict[str, Any]],
+) -> set[str] | None:
+    item = evidence[ref["evidenceId"]]
+    if item["sourceBlockId"] not in source_blocks:
+        return None
+    quote = item["quote"]
+    if ref.get("softwareRepositoryId") and not _quoted_id(ref["softwareRepositoryId"], quote):
+        return None
+    if ref["kind"] == "interface_id":
+        identifier = ref.get("interfaceId")
+        if not identifier or not _quoted_id(identifier, quote):
+            return None
+        found = {row["interfaceId"] for row in catalog if row["interfaceId"] == identifier}
+    else:
+        method, path = (ref.get("method") or "").upper(), ref.get("path")
+        if (
+            not method
+            or not path
+            or not re.search(
+                rf"(?<![a-zA-Z0-9_])(?i:{re.escape(method)})\s+"
+                rf"{re.escape(path)}(?![a-zA-Z0-9/._~-])",
+                quote,
+            )
+        ):
+            return None
+        try:
+            canonical_path = normalize_path(path)
+        except ValueError:
+            return None
+        found = {
+            row["interfaceId"]
+            for row in catalog
+            if row["method"] == method and canonical_path in {row["path"], row["fullPath"]}
+        }
+    repo = ref.get("softwareRepositoryId")
+    if repo:
+        found &= {row["interfaceId"] for row in catalog if row["softwareRepositoryId"] == repo}
+    return found
+
+
 def direct_matches(
     action: dict[str, Any], evidence: dict[str, dict[str, Any]], catalog: list[dict[str, Any]]
 ) -> set[str] | None:
     """Every positive material reference must resolve to the same unique record."""
-    matches: list[set[str]] = []
-    for ref in action["references"]:
-        item = evidence[ref["evidenceId"]]
-        if item["sourceBlockId"] not in action["sourceBlockIds"]:
-            return None
-        quote = item["quote"]
-        if ref.get("softwareRepositoryId") and not _quoted_id(ref["softwareRepositoryId"], quote):
-            return None
-        if ref["kind"] == "interface_id":
-            identifier = ref.get("interfaceId")
-            if not identifier or not _quoted_id(identifier, quote):
-                return None
-            found = {row["interfaceId"] for row in catalog if row["interfaceId"] == identifier}
-        else:
-            method, path = (ref.get("method") or "").upper(), ref.get("path")
-            if (
-                not method
-                or not path
-                or not re.search(
-                    rf"(?<![a-zA-Z0-9_])(?i:{re.escape(method)})\s+"
-                    rf"{re.escape(path)}(?![a-zA-Z0-9/._~-])",
-                    quote,
-                )
-            ):
-                return None
-            try:
-                canonical_path = normalize_path(path)
-            except ValueError:
-                return None
-            found = {
-                row["interfaceId"]
-                for row in catalog
-                if row["method"] == method and canonical_path in {row["path"], row["fullPath"]}
-            }
-        repo = ref.get("softwareRepositoryId")
-        if repo:
-            found &= {row["interfaceId"] for row in catalog if row["softwareRepositoryId"] == repo}
-        matches.append(found)
+    matches = [
+        _direct_reference_matches(ref, action["sourceBlockIds"], evidence, catalog)
+        for ref in action["references"]
+    ]
     if not matches or any(found != matches[0] for found in matches):
         return None
     return matches[0]
+
+
+def capture_direct_matches(
+    action: dict[str, Any],
+    evidence: dict[str, dict[str, Any]],
+    catalog: list[dict[str, Any]],
+    repositories: list[dict[str, Any]],
+) -> set[str]:
+    """Require an unambiguous reference in a scope that can establish uniqueness."""
+    complete_repos = {
+        row.get("softwareRepositoryId") for row in repositories if row["status"] in COMPLETE
+    }
+    complete = bool(repositories) and all(row["status"] in COMPLETE for row in repositories)
+    matches = []
+    anchors: set[str] = set()
+    for ref in action["references"]:
+        found = _direct_reference_matches(ref, action["sourceBlockIds"], evidence, catalog)
+        if not found:
+            return set()
+        matches.append(found)
+        repo = ref.get("softwareRepositoryId")
+        if len(found) == 1 and (
+            ref["kind"] == "interface_id" or (repo in complete_repos if repo else complete)
+        ):
+            anchors.update(found)
+    return anchors.intersection(*matches)
 
 
 def _unique(items: list[dict[str, Any]], key: str) -> dict[str, dict[str, Any]]:
@@ -292,7 +330,12 @@ def validate_match_output(raw: Any, frozen: dict[str, Any]) -> dict[str, Any]:
     result = MatchOutput.model_validate(raw).model_dump(
         mode="json", by_alias=True, exclude_none=True
     )
-    capture = frozen.get("matchMode") == CAPTURE_MODE or result.get("matchMode") == CAPTURE_MODE
+    capture = frozen.get("matchMode") == CAPTURE_MODE
+    capture_result = result.get("matchMode") == CAPTURE_MODE
+    if (capture_result and not capture) or (
+        frozen.get("skillName") == CAPTURE_SKILL and not (capture and capture_result)
+    ):
+        raise ValueError("match result mode does not match the frozen task")
     if capture:
         # A worker finishing during rollout may still return the old graph shape.
         result["matchMode"] = CAPTURE_MODE
@@ -422,7 +465,7 @@ def validate_match_output(raw: Any, frozen: dict[str, Any]) -> dict[str, Any]:
                 or identifier in assessed
                 or not set(assessment["evidenceIds"]) <= evidence.keys()
                 or (
-                    capture
+                    capture_result
                     and (
                         not assessment["evidenceIds"]
                         or any(

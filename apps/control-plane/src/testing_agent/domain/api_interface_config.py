@@ -4,7 +4,7 @@ from typing import Any, Literal
 
 from pydantic import Field
 
-from testing_agent.domain.api_interface_match import direct_matches
+from testing_agent.domain.api_interface_match import capture_direct_matches, direct_matches
 from testing_agent.domain.generation_root_fingerprints import fingerprint_root_input
 from testing_agent.schemas.api_dependency_graph import (
     DependencyGraph,
@@ -111,7 +111,10 @@ NON_BUSINESS_DIMENSIONS = {
 
 
 def interface_support_by_action(
-    result: dict[str, Any], catalog: list[dict[str, Any]]
+    result: dict[str, Any],
+    catalog: list[dict[str, Any]],
+    *,
+    capture_repositories: list[dict[str, Any]] | None = None,
 ) -> tuple[dict[str, dict[str, Fit]], set[str]]:
     """Map each action to the interfaces its verified evidence supports.
 
@@ -136,7 +139,11 @@ def interface_support_by_action(
             # The Worker may have removed an out-of-scope reference from the returned action.
             unresolved_actions.add(match["actionId"])
             continue
-        direct = direct_matches(action, evidence, catalog) or set()
+        direct = (
+            capture_direct_matches(action, evidence, catalog, capture_repositories)
+            if capture_repositories is not None
+            else direct_matches(action, evidence, catalog)
+        ) or set()
         if action["references"] and len(direct) != 1:
             # The Worker resolves references by method and path only; the original text
             # must also carry them before this library record can be called direct.

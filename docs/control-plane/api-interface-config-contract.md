@@ -31,7 +31,7 @@
 
 ## 版本与 Worker
 
-匹配仍以 `api_interface_match/1.0` 领取和回传。捕获快照和结果标记 `matchMode: interface_capture`。控制面验证目录版本、绑定、出处与冲突后发布接口清单。无基准图的捕获候选中 `graph` 和 `validation` 为 `null`。显式引用只纳入唯一对应的接口，引用失效或冲突时该动作返回 `direct_reference_unresolved` 警告并略过替代项。无显式引用的动作可依据独立业务证据匹配。无画像可用时只查有效关联仓。配置采用后显式续跑使用被冻结的候选/快照引用及 `requiredCurrentSource`。对应提取尝试在 `/v1/requirements/{requirementId}/generation/api/stages/interface_extract/attempts/{attemptId}` 返回 `interfaceConfigRef`。Worker 保持 `api_three_stage/1.0` 普通接口库定义形状，配置引用、标签和排除列表留在控制面。统一来源异步任务在领取、快照、凭据读取和活动事件应用时重验发起人的项目执行权限及个人连接。设计、生成、采用、修订和导入按其实际冻结来源解析。
+统一配置捕获使用 `api_interface_capture/1.0` 领取，快照指定 `mtx-capture-api-interfaces`。捕获快照和结果均标记 `matchMode: interface_capture`。旧场景匹配仍使用 `api_interface_match/1.0` 能力和 `mtx-match-api-interfaces`。控制面验证目录版本、绑定、出处与冲突后发布接口清单。无基准图的捕获候选中 `graph` 和 `validation` 为 `null`。显式引用只纳入可确定唯一身份的接口。全局接口 ID 可以定位目录中已读记录；方法路径须在完整检索范围内唯一，明确指定仓库 ID 时以该仓库为范围。部分仓库未查全时返回 `partial_catalog`。引用无法确定、失效或冲突时同时返回 `direct_reference_unresolved`，用户可手工补选。无显式引用的动作可依据独立业务证据匹配。无画像可用时只查有效关联仓。配置采用后显式续跑使用被冻结的候选/快照引用及 `requiredCurrentSource`。对应提取尝试在 `/v1/requirements/{requirementId}/generation/api/stages/interface_extract/attempts/{attemptId}` 返回 `interfaceConfigRef`。Worker 保持 `api_three_stage/1.0` 普通接口库定义形状，配置引用、标签和排除列表留在控制面。统一来源异步任务在领取、快照、凭据读取和活动事件应用时重验发起人的项目执行权限及个人连接。设计、生成、采用、修订和导入按其实际冻结来源解析。
 
 旧 `apiMatchContext` 及旧任务 `interfaceIds` 保留原分支。旧记录和导入结果继续读取。首次统一采用后，旧配置写入口及从零开始的旧匹配入口返回 `interface_config_adopted`。旧确认来源的精确重试保留。
 

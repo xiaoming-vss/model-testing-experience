@@ -1,6 +1,6 @@
 # MTX API 接口匹配 v1 契约
 
-统一接口配置沿用本文的匹配 Worker 协议。需求浏览器的新入口与其普通接口库下游见[统一接口配置契约](api-interface-config-contract.md)。
+本文定义旧场景匹配与确认。统一接口配置的捕获能力、Skill 和普通 API 下游见[统一接口配置契约](api-interface-config-contract.md)。
 
 浏览器基址 `/v1/requirements/{requirementId}/generation/api/interface-match`。成功使用现有 `code/message/data` 信封，冲突 HTTP 409 的 `data.reason` 是机器可读原因。写入请求的 `requestId` 为 UUID，重放须使用原身份及请求体。
 
@@ -14,6 +14,8 @@
 | POST /confirmations/{confirmationId}/retry-extraction | requestId, connectionId, failedAttemptId | confirmationId, extractionAttemptId, status, replayed |
 
 首次 `POST /runs` 在锁内发现已有可编辑的最新运行时返回 HTTP 409，`data` 为 `{"reason":"editable_run_exists","runId":"match-run-id"}`。浏览器按该 `runId` 回读草稿。相同请求仍按原回执重放，显式刷新使用 `refresh_sources`。
+
+旧场景匹配快照指定 `mtx-match-api-interfaces`，结果沿用 v1 场景结构。过渡版本已写入旧入口的捕获候选仍可读取，此时 `freshness=needs_review`、`eligibleScenarioIds=[]`，编辑或确认返回 `draft_unavailable`，可通过 `refresh_sources` 重新匹配。已确认记录继续按原身份读回。
 
 确认与提取重试回执包含 `requirementId`、`requestId`、`runId`、`candidateId`、`confirmationId`、`extractionAttemptId`、`status` 和 `replayed`。其中 `runId` 和 `candidateId` 属于被确认的匹配运行和匹配候选。相同请求重放保持身份一致。历史回执可缺少无法从现存确认记录核对的身份字段。
 

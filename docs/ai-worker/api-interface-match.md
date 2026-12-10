@@ -2,13 +2,14 @@
 
 [ADR 0052](../control-plane/adr/0052-api-interface-capture.md) 定义自动接口配置的接口捕获。旧确认及其三阶段来源见 [ADR 0048](../control-plane/adr/0048-api-interface-match-confirmation.md) 和[历史匹配契约](../control-plane/api-interface-match-contract.md)。
 
-- `api_interface_match/match` 读取 `run.apiMatchInput`。新快照携带 `matchMode: interface_capture`。未标记的在途快照同样用捕获流程处理。
-- 材料轮从冻结原文提取最多 100 个待匹配要点及逐字摘引。完整可见目录中可唯一解析的明确引用直接捕获。无明确引用时按业务词项召回，每要点比较最多 20 条精简接口摘要，每批最多 8 个要点。目录为空时直接回传空捕获。
+- `api_interface_match/match` 读取 `run.apiMatchInput`。捕获快照携带 `matchMode: interface_capture` 和 `skillName: mtx-capture-api-interfaces`，领取能力为 `api_interface_capture/1.0`。旧快照用 `mtx-match-api-interfaces` 和旧场景结果，仍可在旧控制面回传。
+- 材料轮从冻结原文提取最多 100 个待匹配要点及逐字摘引。来源可核对且唯一的明确引用直接捕获。对方法路径要求相应仓库范围完整，带仓库 ID 的引用以该仓为范围。全局接口 ID 可定位已读记录。无明确引用时按业务词项召回，每要点比较最多 20 条精简接口摘要，每批最多 8 个要点。目录为空时直接回传空捕获。
 - 独立会话禁用工具。Worker 检查材料摘引和归属、直接引用、候选 ID 和版本。各轮最多修复一次，修复提示最多列 20 项定位。空匹配是正常结果。显式重试用新请求 UUID 和失败的 `retryAttemptId` 复用基准配置，由控制面重新冻结输入。终态回传继续使用 outbox。
 - 回传 `configJson.apiInterfaceMatch` 沿用 `api_interface_match_result/1.0`，增加 `matchMode: interface_capture`，`dependencies`、`unresolved`、`coverageGaps` 均为空。相关性依据放在 `differences[].note`，`skillRevision` 是通过清单校验的 `SKILL.md` 的 SHA-256。
 
 ## 历史确认来源
 
+- v1 快照继续使用 `mtx-match-api-interfaces`，沿用场景、动作、依赖与证据契约。带 `scenarioGraph` 的旧在途快照仍执行原有依赖轮。旧场景结果沿用缺省 `matchMode` 的 v1 形状。
 - 确认来源的 `api_case_generate` 消费 `run.apiMatchContext`。提取保留控制面分配的 UTF-8 十六进制接口键。设计按当前接口批次提供动作及约束，等待审核事件带 `resultSummaryJson.apiMatchDesignCoverage`。生成沿用单请求 YAML 与原冻结提取、设计，按全局 `orderNo` 回传 `resultSummaryJson.apiMatchCaseSources`。响应字段断言、请求补丁和逐条来源均经校验。设计缺口来自覆盖记录，跨请求顺序、状态和传值缺口来自确认上下文。
 - 第一期 v1 用例来源能验证动作身份。约束 ID 缺少与冻结设计项的可验证关联，Worker 回传空 `constraintIds` 并保留 `constraint_not_covered`。早期设计已采用且含未核验的约束 ID 时，需重新生成并审核设计。
 - 匹配来源提取递归检查必要请求和响应字段、对象与数组项。生成按设计顺序应用补丁，在最终索引验证结构、必要字段和补丁值。只有 4xx 用例明确执行的删除允许省略必填字段。raw 正文以完整 `data` 字符串提取，设计按其他实际参数覆盖，YAML `bodyText` 与冻结正文逐字一致。
@@ -19,24 +20,10 @@
 
 在整合工作区使用本地 AI Worker 所连控制面的运行配置。该配置需指向目标技能库及其对象存储。先完成对应控制面版本和数据库结构准备。
 
-1. 从仓库根目录把匹配 Skill 单独复制到临时发布目录，用控制面同步命令写入目标库。
-
-   ```sh
-   match_skill_stage="$(mktemp -d)"
-   cp -R apps/control-plane/default-skills/mtx-match-api-interfaces "$match_skill_stage/"
-   (cd apps/control-plane && APP_CONF="$CONTROL_PLANE_CONFIG" uv run --locked python -m testing_agent.cli.skills "$match_skill_stage")
-   ```
-
-2. 在目标控制面 `GET /v1/projects/{projectId}/skills` 找到 `filename=mtx-match-api-interfaces`、`isDefault=true` 的记录。用其 `skillSpaceId` 调用 `GET /v1/projects/{projectId}/skills/{skillSpaceId}/download`，保存为 `$MATCH_SKILL_ZIP`。核对 ZIP 清单只有 `mtx-match-api-interfaces/SKILL.md`，再比较读回字节的 SHA-256。
-
-   ```sh
-   unzip -Z -1 "$MATCH_SKILL_ZIP"
-   unzip -p "$MATCH_SKILL_ZIP" mtx-match-api-interfaces/SKILL.md | sha256sum
-   sha256sum apps/control-plane/default-skills/mtx-match-api-interfaces/SKILL.md
-   ```
-
-3. 匹配技能读回通过后，用 `TESTING_AGENT_API_MATCH_CAPABILITIES=1` 启动指向兼容控制面的 Worker。该值启用 `api_interface_match/1.0` 与 `api_match_context/1.0`，默认请求仅发送 `workerId`，兼容严格拒绝额外字段的旧控制面。回退前关闭控制面派发开关，等在途任务排空，并移除 Worker 的能力开关。
-4. 集成任务领取后，核对 Worker 通道 `GET /internal/ai-worker/tasks/{taskId}/skills/mtx-match-api-interfaces?workerId=...` 的清单路径为 `SKILL.md`。从对应 `/files/{fileId}` 票据读取对象，核对清单大小、SHA-256、源文件及完成结果的 `skillRevision`。启用匹配后核对捕获候选的接口和理由，并从采用后的配置继续普通 API 生成。
+1. 先部署识别两种领取能力及结果的控制面。使用默认 Skill 同步入口分别发布 `mtx-match-api-interfaces` 和 `mtx-capture-api-interfaces`。前者提供旧场景提示，后者提供纯捕获提示。 [默认 Skill 同步](../control-plane/skills.md#初始化与覆盖更新)
+2. 分别回读两种 Skill 的 `SKILL.md`，核对相对路径、长度和 SHA-256。运行时用任务对应的技能清单和文件票据核对 `skillRevision`。
+3. 用 `TESTING_AGENT_API_MATCH_CAPABILITIES=1` 启动 Worker。启用后声明 `api_interface_match/1.0`、`api_match_context/1.0` 和 `api_interface_capture/1.0`。旧 Worker 只会领取其支持的阶段。过渡版本中已用旧技能名派发的捕获尝试继续按 v1 领取和回传，控制面按冻结用途发布其统一配置候选。
+4. 启用匹配后核对捕获候选的接口和理由，从采用后的配置继续普通 API 生成。回退时先停止派发，保留支持新捕获的 Worker 直到在途任务处理完成。
 
 ## 消费者验收
 

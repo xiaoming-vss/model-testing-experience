@@ -16,7 +16,6 @@ from testing_agent_ai_worker.skill_names import (
     API_DESIGN_SKILL,
     API_EXTRACT_SKILL,
     API_GENERATE_SKILL,
-    API_MATCH_SKILL,
     CASE_PLANNING_SKILL,
     CASE_RELATIONS_SKILL,
     CASE_VISUALIZATION_SKILL,
@@ -35,6 +34,7 @@ from testing_agent_ai_worker.skill_names import (
     UI_SURFACE_VERIFY_SKILL,
     UI_YAML_SKILL,
 )
+from testing_agent_ai_worker.tasks.api_interface_match.contracts import match_skill
 from testing_agent_ai_worker.tasks.requirement_analysis.document_type import extraction_skill
 
 REQUIREMENT_SKILLS = {
@@ -50,7 +50,6 @@ FUNCTIONAL_SKILLS = {
     "relation_analysis": CASE_RELATIONS_SKILL,
 }
 TASK_SKILLS = {
-    "api_interface_match": [API_MATCH_SKILL],
     "test_order_case_visualization": [CASE_VISUALIZATION_SKILL],
     "api_case_generate": [API_EXTRACT_SKILL, API_GENERATE_SKILL],
     "ui_case_generate": [UI_YAML_SKILL],
@@ -62,6 +61,8 @@ TASK_SKILLS = {
 
 
 def required_skills(task):
+    if task.task_type == "api_interface_match":
+        return [match_skill(task.payload.api_match_input or {})]
     if (
         task.task_type == "api_case_generate"
         and task.payload.metadata.get("apiWorkflowVersion") == "api_three_stage/1.0"

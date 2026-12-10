@@ -20,10 +20,11 @@ from testing_agent.domain.api_interface_config import (
     interface_support_by_action,
 )
 from testing_agent.domain.api_interface_match import (
+    CAPTURE_CAPABILITY,
     CAPTURE_MODE,
+    CAPTURE_SKILL,
     COMPLETE,
     INPUT_VERSION,
-    MATCH_CAPABILITY,
     MATCH_STAGE,
     POLICY_VERSION,
     digest,
@@ -169,7 +170,7 @@ class InterfaceConfigMatch:
             if replay is not None:
                 return replay
             await require_config_write(self.session, self.requirement_id)
-            require_match_capability(MATCH_CAPABILITY)
+            require_match_capability(CAPTURE_CAPABILITY)
         files = self.config.chain.files
         if files is None:
             raise match_error("missing_material")
@@ -189,7 +190,7 @@ class InterfaceConfigMatch:
             if replay is not None:
                 return replay
             await require_config_write(self.session, self.requirement_id)
-            require_match_capability(MATCH_CAPABILITY)
+            require_match_capability(CAPTURE_CAPABILITY)
             await self.match.ensure_task(MATCH_KIND, parent)
             match_scope = await candidate_stage_scope(
                 self.session, requirement_id=self.requirement_id, kind=MATCH_KIND, stage=MATCH_STAGE
@@ -291,7 +292,7 @@ class InterfaceConfigMatch:
             frozen = {
                 "schemaVersion": INPUT_VERSION,
                 "matchMode": CAPTURE_MODE,
-                "skillName": "mtx-match-api-interfaces",
+                "skillName": CAPTURE_SKILL,
                 "policyVersion": POLICY_VERSION,
                 "materialRef": material_ref(material),
                 "profileRef": profile,
@@ -373,9 +374,13 @@ async def publish_interface_configuration(
     frozen = source["apiMatchInput"]
     base = InterfaceConfigSelection.model_validate(target["base"])
     catalog = {row["interfaceId"]: row for row in frozen["catalog"]}
-    support, unresolved_actions = interface_support_by_action(result, frozen["catalog"])
-    related = set().union(*support.values())
     capture = result.get("matchMode") == CAPTURE_MODE
+    support, unresolved_actions = interface_support_by_action(
+        result,
+        frozen["catalog"],
+        capture_repositories=frozen["repositories"] if capture else None,
+    )
+    related = set().union(*support.values())
     matched = related - set(base.excluded_interface_ids)
     task = scoped[2]
     bindings = await lock_repository_bindings(session, task.requirement_id, task.project_id)

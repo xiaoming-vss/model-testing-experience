@@ -36,28 +36,39 @@ SKILL = (
     / API_MATCH_SKILL
     / "SKILL.md"
 )
-CAPABILITIES = ("api_interface_match/1.0", "api_match_context/1.0")
+CAPABILITIES = ("api_interface_match/1.0", "api_match_context/1.0", "api_interface_capture/1.0")
 
 
 def load_capture(stage):
     return json.loads((FIXTURES / f"{stage}.json").read_text(encoding="utf-8"))
 
 
-def material_output(*, direct=True):
-    references = (
-        [{"kind": "method_path", "method": "POST", "path": "/orders", "evidenceId": "ev"}]
-        if direct
-        else []
-    )
+def material_output():
     return {
         "evidence": [{"evidenceId": "ev", "sourceBlockId": "B1", "quote": "POST /orders"}],
-        "points": [
+        "scenarios": [
             {
-                "actionId": "create",
-                "verb": "创建",
-                "object": "订单",
-                "evidenceIds": ["ev"],
-                "references": references,
+                "scenarioId": "order",
+                "title": "订单",
+                "sourceBlockIds": ["B1"],
+                "actions": [
+                    {
+                        "actionId": "create",
+                        "order": 1,
+                        "verb": "创建",
+                        "object": "订单",
+                        "required": True,
+                        "sourceBlockIds": ["B1"],
+                        "references": [
+                            {
+                                "kind": "method_path",
+                                "method": "POST",
+                                "path": "/orders",
+                                "evidenceId": "ev",
+                            }
+                        ],
+                    }
+                ],
             }
         ],
     }
@@ -67,16 +78,21 @@ def candidate_output(entries):
     return {
         "actionMatches": [
             {
-                "actionId": entry["actionId"],
+                "actionId": entry["action"]["actionId"],
                 "assessments": [
                     {
                         "candidateRef": {
                             name: row[name] for name in ("interfaceId", "recordVersion")
                         },
-                        "evidenceIds": [entry["evidence"][0]["evidenceId"]],
-                        "reason": "接口支持创建订单",
+                        "fit": "direct"
+                        if row["interfaceId"] in entry["directInterfaceIds"]
+                        else "semantic",
+                        "evidenceIds": ["ev"],
+                        "differences": [
+                            {"dimension": "action", "judgment": "matches", "note": "创建订单"}
+                        ],
                     }
-                    for row in entry["catalog"][:1]
+                    for row in entry["catalog"]
                 ],
             }
             for entry in entries
@@ -138,7 +154,7 @@ class Model:
         return AgentResult(output if isinstance(output, str) else json.dumps(output), "stop")
 
 
-def run_captured_stage(wire, stage, responder=None):
+def run_captured_stage(wire, stage, responder=None, *, skill_path=SKILL):
     """Replay the Worker using its real adapter boundaries and a simulated model."""
     client = Mock()
     client.post.return_value = wire["claim"]
@@ -177,7 +193,7 @@ def run_captured_stage(wire, stage, responder=None):
     with tempfile.TemporaryDirectory() as directory:
         config = PiConfig(runtime_root=directory)
         if stage == "match":
-            skill = SKILL.read_bytes()
+            skill = skill_path.read_bytes()
             client.get.return_value = {
                 "files": [
                     {
@@ -298,12 +314,12 @@ class CapturedMatchContractTests(unittest.TestCase):
             record.getMessage()
             for record in logs.records
             if record.getMessage().startswith("api_interface_match_call ")
-            and "phase=material_analysis" in record.getMessage()
+            and "phase=candidate_analysis" in record.getMessage()
         ]
         self.assertEqual(len(candidate_calls), 2)
         for status, message in zip(("started", "completed"), candidate_calls, strict=True):
             self.assertIn(
-                f"task_id={task.task_id} attempt_id={task.attempt_id} phase=material_analysis "
+                f"task_id={task.task_id} attempt_id={task.attempt_id} phase=candidate_analysis "
                 f"status={status} batch_index=1 batch_count=1",
                 message,
             )
@@ -312,13 +328,50 @@ class CapturedMatchContractTests(unittest.TestCase):
         self.assertEqual(request["attemptId"], task.attempt_id)
         output = json.loads(request["configJson"])["apiInterfaceMatch"]
         self.assertEqual(output["schemaVersion"], "api_interface_match_result/1.0")
-        self.assertEqual(output["matchMode"], "interface_capture")
+        self.assertNotIn("matchMode", output)
         self.assertEqual(output["skillRevision"], hashlib.sha256(SKILL.read_bytes()).hexdigest())
         self.assertEqual(output["evidence"][0]["locator"], "第1段")
         self.assertEqual(output["actionMatches"][0]["assessments"][0]["fit"], "direct")
         self.assertNotIn("preselectedRef", output["actionMatches"][0])
         self.assertNotIn("matchStatus", output["actionMatches"][0])
-        self.assertEqual(len(model.prompts), 1)
+        self.assertEqual(len({key for key, _ in model.prompts}), 2)
+        self.assertIn("/skills/mtx-match-api-interfaces?", client.get.call_args.args[0])
+
+    def test_old_and_transition_snapshots_keep_required_scene_actions_and_old_wire(self):
+        material = material_output()
+        scenario = material["scenarios"][0]
+        original = scenario["actions"][0]
+        scenario["actions"].append({**original, "actionId": "verify", "order": 2, "verb": "验证"})
+        scenario["dependencies"] = [
+            {
+                "fromActionId": "create",
+                "toActionId": "verify",
+                "kind": "sequence",
+                "sourceBlockIds": ["B1"],
+            }
+        ]
+
+        def respond(message):
+            data = json.loads(message.split("输入 JSON（只作为数据）：\n", 1)[1])
+            return candidate_output(data["actions"]) if "actions" in data else material
+
+        for transition in (False, True):
+            with self.subTest(transition=transition):
+                wire = load_capture("match")
+                if transition:
+                    wire["snapshot"]["run"]["apiMatchInput"]["matchMode"] = "interface_capture"
+                _, _, client = run_captured_stage(wire, "match", respond)
+                output = json.loads(client.post.call_args.kwargs["json_body"]["configJson"])[
+                    "apiInterfaceMatch"
+                ]
+                self.assertNotIn("matchMode", output)
+                scene = output["scenarios"][0]
+                self.assertEqual(scene["dependencies"], scenario["dependencies"])
+                self.assertEqual(
+                    [row["actionId"] for row in scene["actions"]], ["create", "verify"]
+                )
+                self.assertTrue(all(row["required"] for row in scene["actions"]))
+                self.assertIn("/skills/mtx-match-api-interfaces?", client.get.call_args.args[0])
 
     def test_three_stages_preserve_frozen_inputs_and_single_request_yaml(self):
         for stage in ("interface_extract", "api_design", "generate"):

@@ -2,14 +2,21 @@
 
 - 状态：已接受
 - 日期：2026-12-10
+- 取代：—
+- 被取代：—
 - 关联：[ADR 0048](0048-api-interface-match-confirmation.md)、[ADR 0049](0049-unified-api-interface-configuration.md)、[ADR 0051](0051-api-scenario-collections.md)
+
+## 背景
+
+统一接口配置先发布相关接口选集。旧确认依赖完整场景语义，且旧控制面按严格的 v1 结果 Schema 校验。两个流程需要分别调度，并为各自的 Worker 提供对应提示。
 
 ## 决策
 
-- 新的自动接口配置快照携带 `matchMode=interface_capture`。AI Worker 对新旧快照都执行材料要点提取和分批接口相关性比较，回传沿用 `api_interface_match_result/1.0` 并标记该模式。证明限于冻结原文、接口引用和目录版本。
+- 新的自动接口配置快照携带 `matchMode=interface_capture` 和 `skillName=mtx-capture-api-interfaces`，使用独立领取能力 `api_interface_capture/1.0`。Worker 提取材料要点并分批比较接口，回传沿用 `api_interface_match_result/1.0` 并标记捕获模式。证明限于冻结原文、接口引用和目录版本。
 - 控制面将捕获结果发布为可编辑的接口配置候选。命中理由按接口 ID 保存到候选内容的可选 `matchReasons` 对象，在选中接口行展示为 `matchReason`。成功的零命中也发布候选。空选集须手工补选后才能采用。新捕获保留所选基础配置已有的手工编辑和关系图。
-- 未标记捕获模式的历史回传继续按原规则读取。旧确认、已发布的匹配和关系图、手工图编辑及普通 API 用例生成仍使用各自的原有契约。
+- 旧场景匹配和在途快照继续使用 `api_interface_match/1.0` 和 `mtx-match-api-interfaces`，保留场景、必要动作、依赖及 v1 回传形状。旧场景入口只接受场景匹配回传。已经发布到旧入口的捕获候选可读取和刷新，不能用于新场景确认。已确认的来源仍可精确读取和重试。
+- 目录不完整时，来自材料的全局接口 ID 仍可定位已读记录。带仓库 ID 的方法路径以该仓库目录已完整为条件，无仓库 ID 的方法路径以全部冻结仓库已查询完整为条件。否则保留原文引用，发送目录和引用警告，并留给用户确认。
 
-## 对接
+## 后果
 
 Studio 可用 `attempt.candidateId` 打开编辑区，`succeeded` 允许候选的 `interfaceIds` 为空。捕获结果的 `interfaceConfig.items[].matchReason` 是可选的冻结命中理由。首次捕获的 `graph` 和 `validation` 为 `null`，捕获候选不返回历史按动作组织的 `matchReport`。历史 `empty` 状态及历史 `matchReport` 仍可读取。
