@@ -19,7 +19,6 @@ from testing_agent.schemas.api_dependency_graph import (
 from testing_agent.schemas.api_interface_config import (
     MATCH_EVIDENCE_QUOTE_LIMIT,
     InterfaceConfigMatchReport,
-    InterfaceMatchEvidence,
     MatchReportAction,
     MatchReportCandidate,
     MatchReportCandidateStatus,
@@ -34,6 +33,8 @@ CONFIG_VERSION: Literal["api_interface_config/1.0"] = "api_interface_config/1.0"
 Fit = Literal["direct", "semantic", "possible"]
 CONFIG_RUN = "apiInterfaceConfigRun"
 CONFIG_REF = "apiInterfaceConfigRef"
+MATCH_EVIDENCE_REFS = "matchEvidenceRefs"
+MatchEvidenceRefs = dict[str, dict[str, str]]
 
 
 class InterfaceConfigSelection(CandidateContract):
@@ -42,9 +43,6 @@ class InterfaceConfigSelection(CandidateContract):
     sources: dict[Identifier, Literal["automatic", "manual"]] = Field(default_factory=dict)
     excluded_interface_ids: list[Identifier] = Field(default_factory=list)
     match_reasons: dict[Identifier, str] = Field(
-        default_factory=dict, exclude_if=lambda value: not value
-    )
-    match_evidence: dict[Identifier, InterfaceMatchEvidence] = Field(
         default_factory=dict, exclude_if=lambda value: not value
     )
     graph: DependencyGraph | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -80,11 +78,6 @@ class InterfaceConfigSelection(CandidateContract):
                 "match_reasons": {
                     item: self.match_reasons[item] for item in ids if item in self.match_reasons
                 },
-                "match_evidence": {
-                    item: self.match_evidence[item]
-                    for item in ids
-                    if sources[item] == "automatic" and item in self.match_evidence
-                },
             }
         )
 
@@ -101,9 +94,6 @@ class InterfaceConfigSelection(CandidateContract):
                 "match_reasons": {
                     item: self.match_reasons[item] for item in kept if item in self.match_reasons
                 },
-                "match_evidence": {
-                    item: self.match_evidence[item] for item in kept if item in self.match_evidence
-                },
             }
         )
 
@@ -113,6 +103,10 @@ def configuration_scope(task_id: str, requirement_id: str, project_id: str):
         "api_interface_config_scope",
         {"taskId": task_id, "requirementId": requirement_id, "projectId": project_id},
     )
+
+
+def capture_evidence_refs(snapshot: dict[str, Any] | None) -> MatchEvidenceRefs:
+    return ((snapshot or {}).get("source") or {}).get(MATCH_EVIDENCE_REFS, {})
 
 
 NON_BUSINESS_DIMENSIONS = {
@@ -203,8 +197,8 @@ def interface_support_by_action(
 
 def capture_match_details(
     result: dict[str, Any], support: dict[str, dict[str, Fit]], selected: set[str]
-) -> tuple[dict[str, str], dict[str, InterfaceMatchEvidence]]:
-    """Take the reason and one exact quote from the accepted match for each interface."""
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Take the reason and one exact quote ID from the accepted match per interface."""
     evidence = {item["evidenceId"]: item for item in result["evidence"]}
     actions = {
         action["actionId"]: action
@@ -212,7 +206,7 @@ def capture_match_details(
         for action in scenario["actions"]
     }
     reasons: dict[str, str] = {}
-    quotes: dict[str, InterfaceMatchEvidence] = {}
+    quotes: dict[str, str] = {}
     for match in result["actionMatches"]:
         roles = support[match["actionId"]]
         action = actions[match["actionId"]]
@@ -243,11 +237,7 @@ def capture_match_details(
                     item["sourceBlockId"] in blocks
                     and len(item["quote"]) <= MATCH_EVIDENCE_QUOTE_LIMIT
                 ):
-                    quotes[identifier] = InterfaceMatchEvidence(
-                        source_block_id=item["sourceBlockId"],
-                        locator=item["locator"],
-                        quote=item["quote"],
-                    )
+                    quotes[identifier] = key
                     break
     return reasons, quotes
 

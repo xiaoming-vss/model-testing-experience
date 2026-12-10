@@ -155,6 +155,14 @@ async def configuration_contents(session: AsyncSession, ids: list[str]) -> dict[
     return dict(result.tuples().all())
 
 
+def _configuration_run_stage(stage_id: str):
+    return and_(
+        AiGenerationAttempt.stage_id == stage_id,
+        AiGenerationAttempt.input_snapshot_json["source"][CONFIG_RUN]["schemaVersion"].as_string()
+        == CONFIG_VERSION,
+    )
+
+
 async def configuration_attempt(
     session: AsyncSession, requirement_id: str, attempt_id: str | None
 ) -> AiGenerationAttempt | None:
@@ -165,19 +173,34 @@ async def configuration_attempt(
         return None
     query = (
         select(AiGenerationAttempt)
-        .where(
-            AiGenerationAttempt.stage_id == scope[1],
-            AiGenerationAttempt.input_snapshot_json["source"][CONFIG_RUN][
-                "schemaVersion"
-            ].as_string()
-            == "api_interface_config/1.0",
-        )
+        .where(_configuration_run_stage(scope[1]))
         .order_by(AiGenerationAttempt.attempt_no.desc())
         .limit(1)
     )
     if attempt_id is not None:
         query = query.where(AiGenerationAttempt.id == attempt_id)
     return await session.scalar(query)
+
+
+async def configuration_match_outputs(
+    session: AsyncSession, requirement_id: str, attempt_ids: set[str]
+) -> dict[str, str]:
+    """Read the successful configuration matches referenced by the authorized requirement."""
+    if not attempt_ids:
+        return {}
+    scope = await candidate_stage_scope(
+        session, requirement_id=requirement_id, kind=cast(DesignKind, MATCH_TYPE), stage=MATCH_STAGE
+    )
+    if scope is None:
+        return {}
+    rows = await session.execute(
+        select(AiGenerationAttempt.id, AiGenerationAttempt.output_content).where(
+            _configuration_run_stage(scope[1]),
+            AiGenerationAttempt.id.in_(attempt_ids),
+            AiGenerationAttempt.status == "success",
+        )
+    )
+    return {identifier: output for identifier, output in rows if output is not None}
 
 
 async def local_configuration_attempt(
