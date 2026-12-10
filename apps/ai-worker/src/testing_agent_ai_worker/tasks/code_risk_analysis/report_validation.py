@@ -55,16 +55,15 @@ def validate_risk_report(
     if errors:
         raise RiskReportValidationError(errors)
 
-    known_repos = {repo.binding.repository_id: repo for repo in workspace.repositories}
-    for index, item in enumerate(data.get("affectedCases", [])):
-        case_id = item.get("caseId")
+    for index, item in enumerate(data["affectedCases"]):
+        case_id = item["caseId"]
         if case_id not in expected_case_ids:
             errors.append(
                 _issue(
                     f".affectedCases[{index}].caseId", "unknown_case_id", "input case ID", case_id
                 )
             )
-    for index, item in enumerate(data.get("risks", [])):
+    for index, item in enumerate(data["risks"]):
         location = item.get("location")
         if location and not _path_exists(workspace, location):
             errors.append(
@@ -72,42 +71,6 @@ def validate_risk_report(
                     f".risks[{index}].location", "unknown_path", "path in code workspace", location
                 )
             )
-        if not item.get("evidence"):
-            errors.append(
-                _issue(
-                    f".risks[{index}].evidence", "missing_evidence", "at least one evidence item"
-                )
-            )
-
-    for index, item in enumerate(data.get("repositories", [])):
-        repository_id = item.get("repositoryId")
-        expected = known_repos.get(repository_id)
-        if expected is None:
-            errors.append(
-                _issue(
-                    f".repositories[{index}].repositoryId",
-                    "unknown_repository",
-                    "input repository ID",
-                    repository_id,
-                )
-            )
-            continue
-        for field, value in (
-            ("branch", item.get("branch")),
-            ("baselineCommit", item.get("baselineCommit")),
-            ("headCommit", item.get("headCommit")),
-        ):
-            expected_value = {
-                "branch": expected.binding.branch,
-                "baselineCommit": expected.base_commit,
-                "headCommit": expected.head_commit,
-            }[field]
-            if value != expected_value:
-                errors.append(
-                    _issue(
-                        f".repositories[{index}].{field}", "fact_mismatch", expected_value, value
-                    )
-                )
     if errors:
         raise RiskReportValidationError(errors)
     return data

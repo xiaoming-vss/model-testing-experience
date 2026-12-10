@@ -1,6 +1,6 @@
 # 代码风险分析工作区与报告
 
-代码风险分析不再只消费 GitLab compare 返回的 diff。控制面在创建 run 时解析并固化每个仓库的 `cloneUrl`、`baseCommit`、`headCommit`，Worker 为本次 run 准备独立代码工作区，模型通过只读工具读取仓库文件。正式的 `code-risk-analysis` skill 已接入本地 Worker：模型输出四个风险分析区块，Worker 负责三次有界校验修正并注入确定性的仓库版本事实。
+控制面在创建代码风险分析 run 时解析并固化每个仓库的 `cloneUrl`、`baseCommit`、`headCommit`。Worker 为本次 run 准备独立代码工作区，模型通过只读工具读取仓库文件。
 
 ## 快照与固定版本
 
@@ -30,11 +30,13 @@
 
 固定上下文包含需求理解记录、仓库/commit manifest、按预算裁剪后的 diff、改动文件清单与现有功能/API/UI 用例。改动文件全文不预置，模型在工作区内按需读取。
 
-- Pi 调用参数固定为 `--tools read,grep,find,ls`，不启用 bash、write 或 edit；不加载技能包。
+- Pi 调用参数固定为 `--tools read,grep,find,ls`。Worker 将本次获取的 `code-risk-analysis` 默认 Skill 复制到代码工作区的 `skills/` 下，供 Pi 读取。
 - `max_diff_chars` 是预置 diff 的总字符预算。超出预算时按整文件跳过并记录 `truncatedFiles`，不静默截断。
-- `code-risk-analysis` skill 要求模型只输出 `changeOverview`、`risks`、`affectedCases`、`coverageGaps` 四个区块；Worker 校验 YAML/Schema、用例 ID、风险证据路径和仓库事实。
+- 模型输出的 YAML 仅含必需的 `changeOverview` 对象和 `risks`、`affectedCases`、`coverageGaps` 数组，四个区块均可为空。
+- 每项风险必需 `level`、非空 `reason` 和非空的 `evidence` 数组，数组每项都必须是非空字符串。可选的 `location` 必须是固定代码工作区内存在的仓库相对路径，可选的 `impact` 在提供时须为非空字符串。证据不足的疑点写为验证缺口，每项缺口必需非空 `gap` 和 `suggestion`。
+- 受影响用例必需 `caseId` 和非空 `impact`，可选的 `caseType`、`title`、`reason` 在提供时须为非空字符串。Worker 按本次冻结的功能、API 和 UI 用例校验 `caseId`。
 - 输出校验失败时最多追加两次调用，将上一次完整输出和最多 20 条校验问题交回模型；模型服务、凭据、工作区准备和截断错误不进入输出修正。
-- 成功结果由 Worker 注入 `analyzedAt` 和固定仓库 manifest，写入 `output_yaml`；校验耗尽时任务失败并保留工作区。
+- 通过模型输出校验后，Worker 附加 `analyzedAt` 和工作区 manifest 中的 `repositories`，将正式报告写入 `output_yaml`。校验耗尽时任务失败并保留工作区。控制面继续兼容读取历史 YAML、字段别名及上下文回执。
 
 ## 配置
 

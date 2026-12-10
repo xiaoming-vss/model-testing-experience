@@ -1,19 +1,29 @@
-"""Run: python3 -m unittest discover -s scripts -p 'test_*.py' -v"""
+"""Run from the Skill root with python3 -m unittest discover -s tests -t tests -v."""
+
 import copy
 import hashlib
 import json
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
-from case_store import ContractError, case_index, current_case_ids, load_request, load_store, read_json
-from query_cases import get_cases, search_cases
-from validate_graph import graph_index, validate_incremental
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = ROOT / "scripts"
+EXAMPLES = ROOT / "references" / "examples"
+sys.path.insert(0, str(SCRIPTS))
 
-HERE = Path(__file__).resolve().parent
-EXAMPLES = HERE.parent / "references" / "examples"
+from case_store import (  # noqa: E402
+    ContractError,
+    case_index,
+    current_case_ids,
+    load_request,
+    load_store,
+    read_json,
+)
+from query_cases import get_cases, search_cases  # noqa: E402
+from validate_graph import graph_index, validate_incremental  # noqa: E402
 
 
 class GraphToolsTests(unittest.TestCase):
@@ -35,13 +45,17 @@ class GraphToolsTests(unittest.TestCase):
         return path
 
     def request(self, round_number=2):
-        data = read_json(EXAMPLES / ("round-%d-input.json" % round_number))
+        data = read_json(EXAMPLES / f"round-{round_number}-input.json")
         data["case_file_path"] = str(self.file)
         return data
 
     def cli(self, script, *args):
-        return subprocess.run([sys.executable, str(HERE / script), *map(str, args)],
-                              capture_output=True, text=True, check=False)
+        return subprocess.run(
+            [sys.executable, str(SCRIPTS / script), *map(str, args)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
 
     def test_two_rounds_cli_and_read_only_store(self):
         before = hashlib.sha256(self.file.read_bytes()).hexdigest()
@@ -49,20 +63,22 @@ class GraphToolsTests(unittest.TestCase):
             request = self.write("request.json", self.request(number))
             check = self.cli("validate_graph.py", "--input", request, "--check-input")
             self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
-            args = ["--input", request, "--graph", EXAMPLES / ("round-%d-output.json" % number)]
+            args = ["--input", request, "--graph", EXAMPLES / f"round-{number}-output.json"]
             if number == 2:
                 args += ["--changes", EXAMPLES / "round-2-change-review.json"]
             result = self.cli("validate_graph.py", *args)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertTrue(json.loads(result.stdout)["valid"])
-        result = self.cli("query_cases.py", "get", "--case-file", self.file, "--case-ids", '["C02"]')
+        result = self.cli(
+            "query_cases.py", "get", "--case-file", self.file, "--case-ids", '["C02"]'
+        )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(json.loads(result.stdout)["cases"], [self.store["C02"]])
         self.assertEqual(hashlib.sha256(self.file.read_bytes()).hexdigest(), before)
         self.assertTrue(self.file.exists())
 
     def test_query_ten_allowed_eleven_rejected(self):
-        records = [dict(self.store["C01"], case_id="T%02d" % i) for i in range(11)]
+        records = [dict(self.store["C01"], case_id=f"T{i:02d}") for i in range(11)]
         store = case_index(records)
         self.assertEqual(len(get_cases(store, list(store)[:10])["cases"]), 10)
         with self.assertRaises(ContractError):
@@ -79,15 +95,23 @@ class GraphToolsTests(unittest.TestCase):
         self.assertEqual(result["not_found_case_ids"], ["c01", "C01 "])
 
     def test_missing_id_cli_retains_found_records(self):
-        result = self.cli("query_cases.py", "get", "--case-file", self.file, "--case-ids", '["C02","missing"]')
+        result = self.cli(
+            "query_cases.py", "get", "--case-file", self.file, "--case-ids", '["C02","missing"]'
+        )
         self.assertEqual(result.returncode, 3)
         data = json.loads(result.stdout)
         self.assertEqual(data["not_found_case_ids"], ["missing"])
         self.assertEqual(data["cases"][0]["case_id"], "C02")
 
     def test_cli_rejects_oversized_query_before_file_read(self):
-        result = self.cli("query_cases.py", "get", "--case-file", self.root / "absent.json",
-                          "--case-ids", json.dumps([str(i) for i in range(11)]))
+        result = self.cli(
+            "query_cases.py",
+            "get",
+            "--case-file",
+            self.root / "absent.json",
+            "--case-ids",
+            json.dumps([str(i) for i in range(11)]),
+        )
         self.assertEqual(result.returncode, 2)
         self.assertIn("at most 10", result.stdout)
         self.assertNotIn("Cannot read", result.stdout)
@@ -95,7 +119,9 @@ class GraphToolsTests(unittest.TestCase):
     def test_opaque_ids_with_shell_characters_are_data(self):
         cid = '--case $() `literal` 空格 " quote'
         self.write("cases.json", {"cases": [dict(self.store["C01"], case_id=cid)]})
-        result = self.cli("query_cases.py", "get", "--case-file", self.file, "--case-ids", json.dumps([cid]))
+        result = self.cli(
+            "query_cases.py", "get", "--case-file", self.file, "--case-ids", json.dumps([cid])
+        )
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertEqual(json.loads(result.stdout)["cases"][0]["case_id"], cid)
 
@@ -106,7 +132,7 @@ class GraphToolsTests(unittest.TestCase):
         self.assertEqual(result["cases"][0], case)
 
     def test_search_limit_compact_results_and_no_listing(self):
-        store = case_index([dict(self.store["C01"], case_id="T%02d" % i) for i in range(20)])
+        store = case_index([dict(self.store["C01"], case_id=f"T{i:02d}") for i in range(20)])
         result = search_cases(store, "提交", limit=10)
         self.assertEqual(len(result["matches"]), 10)
         self.assertTrue(result["has_more"])
@@ -191,9 +217,14 @@ class GraphToolsTests(unittest.TestCase):
                 load_request(self.write("input.json", request))
 
     def test_duplicate_null_groups_and_unknown_unbound_id_rejected(self):
-        for groups in ([{"requirement_id": None, "case_ids": ["C03"]}, {"requirement_id": None, "case_ids": ["C05"]}],
-                       [{"requirement_id": None, "case_ids": ["invented"]}],
-                       [{"requirement_id": None, "case_ids": ["C03", "C03"]}]):
+        for groups in (
+            [
+                {"requirement_id": None, "case_ids": ["C03"]},
+                {"requirement_id": None, "case_ids": ["C05"]},
+            ],
+            [{"requirement_id": None, "case_ids": ["invented"]}],
+            [{"requirement_id": None, "case_ids": ["C03", "C03"]}],
+        ):
             request = self.request()
             request["case_requirement_links"] = groups
             with self.subTest(groups=groups), self.assertRaises(ContractError):
@@ -208,25 +239,40 @@ class GraphToolsTests(unittest.TestCase):
 
     def test_many_to_many_counts_unique_ids_not_mapping_occurrences(self):
         request = self.request()
-        request["requirements"].append({"requirement_id": "R02", "requirement_title": "下载权限", "requirement_content": "有权限方可下载。"})
+        request["requirements"].append(
+            {
+                "requirement_id": "R02",
+                "requirement_title": "下载权限",
+                "requirement_content": "有权限方可下载。",
+            }
+        )
         request["case_requirement_links"] = [
             {"requirement_id": "R01", "case_ids": ["C03", "C06"]},
             {"requirement_id": "R02", "case_ids": ["C06"]},
-            {"requirement_id": None, "case_ids": ["C07"]}]
+            {"requirement_id": None, "case_ids": ["C07"]},
+        ]
         loaded, _ = load_request(self.write("input.json", request))
         self.assertEqual(current_case_ids(loaded), ["C03", "C06", "C07"])
         self.assertEqual(len(loaded["case_requirement_links"]), 3)
 
     def test_thirty_is_advisory_and_uses_deduplicated_count(self):
-        records = [dict(self.store["C01"], case_id="T%02d" % i) for i in range(31)]
+        records = [dict(self.store["C01"], case_id=f"T{i:02d}") for i in range(31)]
         self.write("cases.json", {"cases": records})
         for count in (30, 31):
             request = self.request()
             request["existing_graph"] = self.empty
             ids = [case["case_id"] for case in records[:count]]
-            request["requirements"].append({"requirement_id": "R02", "requirement_title": "附加要求", "requirement_content": "同一用例可以绑定多个需求。"})
-            request["case_requirement_links"] = [{"requirement_id": "R01", "case_ids": ids},
-                                                {"requirement_id": "R02", "case_ids": ids}]
+            request["requirements"].append(
+                {
+                    "requirement_id": "R02",
+                    "requirement_title": "附加要求",
+                    "requirement_content": "同一用例可以绑定多个需求。",
+                }
+            )
+            request["case_requirement_links"] = [
+                {"requirement_id": "R01", "case_ids": ids},
+                {"requirement_id": "R02", "case_ids": ids},
+            ]
             request_path = self.write("input.json", request)
             result = self.cli("validate_graph.py", "--input", request_path, "--check-input")
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -245,14 +291,18 @@ class GraphToolsTests(unittest.TestCase):
         request = self.request()
         request["case_requirement_links"] = []
         loaded, store = load_request(self.write("input.json", request))
-        self.assertEqual(validate_incremental(loaded["existing_graph"], self.first, store)["edge_count"], 1)
+        self.assertEqual(
+            validate_incremental(loaded["existing_graph"], self.first, store)["edge_count"], 1
+        )
         with self.assertRaises(ContractError):
             validate_incremental(loaded["existing_graph"], self.empty, store)
 
     def test_old_cases_outside_current_batch_are_valid(self):
         request, store = load_request(self.write("input.json", self.request()))
         self.assertNotIn("C01", current_case_ids(request))
-        self.assertEqual(validate_incremental(self.first, self.second, store, self.review)["edge_count"], 7)
+        self.assertEqual(
+            validate_incremental(self.first, self.second, store, self.review)["edge_count"], 7
+        )
 
     def test_unknown_graph_ids_rejected(self):
         graph = copy.deepcopy(self.first)
@@ -265,8 +315,15 @@ class GraphToolsTests(unittest.TestCase):
         graph = copy.deepcopy(self.first)
         graph["flows"] = []
         variations.append(graph)
-        for key, value in (("order", True), ("order", 1.0), ("order", 0), ("order", "1"),
-                           ("relation_type", "parallel"), ("to_case_id", "C01"), ("label", "extra")):
+        for key, value in (
+            ("order", True),
+            ("order", 1.0),
+            ("order", 0),
+            ("order", "1"),
+            ("relation_type", "parallel"),
+            ("to_case_id", "C01"),
+            ("label", "extra"),
+        ):
             graph = copy.deepcopy(self.first)
             graph["edges"][0][key] = value
             variations.append(graph)
@@ -294,7 +351,15 @@ class GraphToolsTests(unittest.TestCase):
 
     def test_multiple_parents_and_supported_cycle_not_forced_to_tree(self):
         graph = copy.deepcopy(self.second)
-        graph["edges"].append({"edge_id": "E08", "from_case_id": "C08", "to_case_id": "C04", "relation_type": "next", "order": 1})
+        graph["edges"].append(
+            {
+                "edge_id": "E08",
+                "from_case_id": "C08",
+                "to_case_id": "C04",
+                "relation_type": "next",
+                "order": 1,
+            }
+        )
         self.assertEqual(len(graph_index(graph, self.store)[0]), 8)
 
     def test_path_extension_requires_boundary_review(self):
@@ -304,12 +369,34 @@ class GraphToolsTests(unittest.TestCase):
         bad["path_changes"][0]["checked_case_ids"] = ["C03", "C06"]
         with self.assertRaises(ContractError):
             validate_incremental(self.first, self.second, self.store, bad)
-        self.assertEqual(validate_incremental(self.first, self.second, self.store, self.review)["added_edge_count"], 6)
+        self.assertEqual(
+            validate_incremental(self.first, self.second, self.store, self.review)[
+                "added_edge_count"
+            ],
+            6,
+        )
 
     def test_justified_removal_is_allowed_but_missing_or_stale_review_is_not(self):
-        review = {"edge_changes": [{"edge_id": "E01", "reason": "两端没有实际业务衔接", "checked_case_ids": ["C01", "C02"]}],
-                  "path_changes": [{"path_id": "P01", "reason": "依据不足，撤销该主骨", "checked_case_ids": ["C01", "C02"]}]}
-        self.assertEqual(validate_incremental(self.first, self.empty, self.store, review)["removed_edge_count"], 1)
+        review = {
+            "edge_changes": [
+                {
+                    "edge_id": "E01",
+                    "reason": "两端没有实际业务衔接",
+                    "checked_case_ids": ["C01", "C02"],
+                }
+            ],
+            "path_changes": [
+                {
+                    "path_id": "P01",
+                    "reason": "依据不足，撤销该主骨",
+                    "checked_case_ids": ["C01", "C02"],
+                }
+            ],
+        }
+        self.assertEqual(
+            validate_incremental(self.first, self.empty, self.store, review)["removed_edge_count"],
+            1,
+        )
         with self.assertRaises(ContractError):
             validate_incremental(self.first, self.empty, self.store)
         with self.assertRaises(ContractError):
@@ -318,7 +405,12 @@ class GraphToolsTests(unittest.TestCase):
     def test_unchanged_history_cannot_be_renumbered(self):
         graph = copy.deepcopy(self.first)
         graph["edges"][0]["edge_id"] = "E99"
-        review = {"edge_changes": [{"edge_id": "E01", "reason": "尝试重编号", "checked_case_ids": ["C01", "C02"]}], "path_changes": []}
+        review = {
+            "edge_changes": [
+                {"edge_id": "E01", "reason": "尝试重编号", "checked_case_ids": ["C01", "C02"]}
+            ],
+            "path_changes": [],
+        }
         with self.assertRaises(ContractError):
             validate_incremental(self.first, graph, self.store, review)
 
@@ -332,7 +424,9 @@ class GraphToolsTests(unittest.TestCase):
     def test_display_order_can_change_without_semantic_review(self):
         graph = copy.deepcopy(self.first)
         graph["edges"][0]["order"] = 5
-        self.assertEqual(validate_incremental(self.first, graph, self.store)["removed_edge_count"], 0)
+        self.assertEqual(
+            validate_incremental(self.first, graph, self.store)["removed_edge_count"], 0
+        )
 
 
 if __name__ == "__main__":

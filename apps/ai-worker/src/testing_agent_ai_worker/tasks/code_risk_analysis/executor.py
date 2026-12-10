@@ -205,9 +205,9 @@ class CodeRiskAnalysisExecutor(TaskExecutor):
                 if report is None:
                     raise RiskReportValidationError(errors or [])
             receipt = {
+                **report,
                 "analyzedAt": datetime.now().astimezone().isoformat(),
                 "repositories": prepared.manifest["repositories"],
-                **report,
             }
             output_yaml = yaml.safe_dump(receipt, allow_unicode=True, sort_keys=False)
             result_summary = build_task_result_summary(

@@ -47,7 +47,11 @@ def test_bundled_default_skills_are_publishable():
     root = Path(__file__).resolve().parents[1] / "default-skills"
     folders = sorted(path for path in root.iterdir() if path.is_dir())
     names = {folder.name for folder in folders}
-    assert {"code-risk-analysis", "mtx-organize-requirement-material"} <= names
+    assert {
+        "code-risk-analysis",
+        "mtx-organize-requirement-material",
+        "update-test-case-graph",
+    } <= names
     assert {
         "organize-requirement-material",
         "analyze-functional-requirements",
@@ -56,11 +60,18 @@ def test_bundled_default_skills_are_publishable():
     }.isdisjoint(names)
     for folder in folders:
         entries = inspect_folder(folder, 100 * 1024 * 1024)
-        assert any(path == "SKILL.md" for path, _ in entries), folder.name
+        paths = {path for path, _ in entries}
+        assert "SKILL.md" in paths, folder.name
         assert not any(
             path.startswith("tests/") or "__pycache__" in path or path.endswith(".pyc")
-            for path, _ in entries
+            for path in paths
         )
+        if folder.name == "code-risk-analysis":
+            assert paths == {"SKILL.md"}
+        if folder.name == "update-test-case-graph":
+            assert len(paths) == 14
+            assert "scripts/test_graph_tools.py" not in paths
+            assert (folder / "tests/test_graph_tools.py").is_file()
 
 
 def test_inspect_folder_excludes_tests_and_bytecode(tmp_path):

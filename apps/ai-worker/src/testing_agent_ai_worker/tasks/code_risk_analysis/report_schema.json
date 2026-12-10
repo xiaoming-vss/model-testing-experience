@@ -14,13 +14,13 @@
       "items": {
         "type": "object",
         "additionalProperties": true,
-        "required": ["level", "reason"],
+        "required": ["level", "reason", "evidence"],
         "properties": {
           "level": {"enum": ["high", "medium", "low", "info"]},
           "reason": {"type": "string", "minLength": 1},
           "location": {"type": "string", "minLength": 1},
           "impact": {"type": "string", "minLength": 1},
-          "evidence": {"type": "array", "items": {"type": "string"}}
+          "evidence": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}
         }
       }
     },

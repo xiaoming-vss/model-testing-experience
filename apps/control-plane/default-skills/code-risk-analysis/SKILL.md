@@ -14,20 +14,20 @@ Analyze the pinned code workspace against the approved requirement understanding
 - Read changed files first, then inspect adjacent callers, contracts, tests, configuration, and migrations when the diff indicates they matter.
 - Use the approved requirement material as the business source of truth. In `readable_requirement_material` 0.2, read the relevant `functions` sections and `questions`, following `materialBlockIds` through `materialBlocks` to their sources. Keep examples, conflicts, superseded rules and unanswered questions separate from confirmed behavior.
 - Every risk needs a concrete reason and evidence. Prefer repository-relative paths and quote the relevant symbol or contract in the reason.
-- Reference only repository IDs and test case IDs present in the input. Never create IDs.
+- Reference only repository IDs and test case IDs from the input.
 - Distinguish an observed risk from a coverage gap: a risk describes a likely regression or contract break; a coverage gap describes missing verification.
-- If evidence is insufficient, record a coverage gap or explain the uncertainty instead of assigning a stronger risk.
+- Record concerns with insufficient evidence as coverage gaps.
 
 ## Output
 
-Return exactly one YAML object with exactly these top-level keys:
+Return one YAML object with exactly four required top-level keys. The overview object and each list may be empty.
 
-- `changeOverview`: a concise object describing the changed surface and meaningful affected areas.
-- `risks`: a list of findings. Each finding has `level` (`high`, `medium`, `low`, or `info`), `reason`, `location`, `impact`, and `evidence` when applicable.
-- `affectedCases`: existing cases whose behavior is likely affected. Each item must use an input `caseId` and explain `impact` and `reason`.
-- `coverageGaps`: missing or insufficient verification. Each item has `gap` and `suggestion`.
+- `changeOverview` is an object summarizing the changes and affected areas.
+- `risks` is a list of findings. Each finding requires `level` (`high`, `medium`, `low`, or `info`), a non-empty `reason`, and `evidence`. The `evidence` list must contain at least one item, and each item must be a non-empty string. The optional `location` and `impact` fields must be non-empty strings when included. Use a repository-relative path that exists in the pinned workspace for `location`. Omit `location` when there is no such path, and describe symbols or deleted files in `reason` or `evidence`.
+- `affectedCases` is a list of existing cases likely affected by the changes. Each item requires a `caseId` from the input functional, API, or UI tests and a non-empty `impact`. The optional `caseType`, `title`, and `reason` fields must be non-empty strings when included. Use the existing case title or type when it helps explain the impact.
+- `coverageGaps` is a list of missing or insufficient verification. Each item requires non-empty `gap` and `suggestion` strings.
 
-Do not include `repositories`, `analyzedAt`, commit values, model metadata, or a context receipt. The Worker supplies deterministic repository facts and validates the report.
+Omit `repositories`, `analyzedAt`, commit values, model metadata, and context receipts. The Worker validates the model report and adds the analysis timestamp and pinned repository manifest to the final report.
 
 Return the complete report on every attempt. Do not return a patch, a partial section, Markdown fences, or explanatory prose.
 
