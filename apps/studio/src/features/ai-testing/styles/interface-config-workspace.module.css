@@ -1,140 +1,236 @@
 @reference "../../../shared/styles/tailwind.css";
 
-.workspace {
-  background: var(--app-shell-bg);
-}
-
-.rail {
-  background: var(--app-list-toolbar-bg);
-}
-
-.sceneList {
-  max-height: 54%;
-}
-
-.poolSearch {
-  min-width: 0;
-}
-
 .surface :global(input)::placeholder,
 .surface :global(textarea)::placeholder {
   color: var(--srf-text-secondary);
   opacity: 1;
 }
 
-.surface :global(.ant-btn-variant-text:not(:disabled):not(.ant-btn-dangerous)) {
-  --button-current-text: var(--srf-text-secondary);
-}
-
-.surface :global(.ant-btn-variant-text:not(:disabled):not(.ant-btn-dangerous):hover) {
-  --button-current-text: var(--srf-text);
-}
-
-.surface :global(.ant-btn-dangerous:not(:disabled)) {
-  --button-current-text: color-mix(in srgb, var(--button-danger-text) 72%, var(--srf-text));
-}
-
 .surface :global(.ant-tag-warning) {
-  color: var(--app-review-warning-selected-text);
-  background: var(--app-review-warning-bg);
+  color: var(--app-status-warning-text);
+  background: var(--app-status-warning-bg);
+  border-color: var(--app-status-warning-border);
 }
 
 .surface :global(.ant-tag-success) {
   color: var(--app-status-approved-text);
   background: var(--app-status-approved-bg);
+  border-color: var(--app-status-approved-border);
 }
 
 .surface :global(.ant-tag-processing) {
   color: var(--srf-accent-strong);
   background: var(--srf-accent-soft);
-}
-
-.scene {
-  background: transparent;
-  border-color: transparent;
-  color: var(--srf-text);
-}
-
-.scene:hover {
-  background: var(--srf-hover);
-}
-
-.scene[aria-current='true'] {
-  background: var(--srf-accent-soft);
   border-color: var(--srf-accent-border);
 }
 
-.scene:focus-visible {
-  outline: 2px solid var(--srf-accent);
-  outline-offset: -2px;
-}
-
-.sceneStatus {
-  border-radius: 4px;
-  background-color: var(--srf-chip);
+.captureChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
   color: var(--srf-chip-text);
-  padding: 1px 5px;
-  font-size: 11px;
-  line-height: 1.45;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }
 
-.sceneStatus[data-tone='ready'] {
-  background: var(--app-status-approved-bg);
-  color: var(--app-status-approved-text);
+.captureChip:hover {
+  background: var(--srf-chip);
+  color: var(--srf-text);
 }
 
-.sceneStatus[data-tone='pending'] {
-  background: var(--app-review-warning-bg);
-  color: var(--app-review-warning-selected-text);
+.captureChip[aria-pressed='true'] {
+  background: var(--srf-accent-soft);
+  border-color: var(--srf-accent-border);
+  color: var(--srf-accent-strong);
+  font-weight: 600;
 }
 
-.methodBadge:global(.if-method-get) {
-  color: color-mix(in srgb, var(--app-http-method-get) 54%, var(--srf-text));
+.captureChip:focus-visible,
+.reasonButton:focus-visible {
+  outline: 2px solid var(--srf-accent);
+  outline-offset: 1px;
 }
 
-.methodBadge:global(.if-method-post) {
-  color: color-mix(in srgb, var(--app-http-method-post) 54%, var(--srf-text));
+.captureTable {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: fixed;
 }
 
-.methodBadge:global(.if-method-put) {
-  color: color-mix(in srgb, var(--app-http-method-put) 54%, var(--srf-text));
+.captureTable thead th {
+  height: 40px;
+  padding: 0 12px;
+  text-align: left;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--srf-text-secondary);
+  background: var(--srf-list-header-bg);
+  border-bottom: 1px solid var(--srf-card-border);
+  white-space: nowrap;
 }
 
-.methodBadge:global(.if-method-patch) {
-  color: color-mix(in srgb, var(--app-http-method-patch) 54%, var(--srf-text));
+.captureTable thead th:first-child {
+  border-radius: 8px 0 0 8px;
 }
 
-.methodBadge:global(.if-method-delete) {
-  color: color-mix(in srgb, var(--app-http-method-delete) 54%, var(--srf-text));
+.captureTable thead th:last-child {
+  border-radius: 0 8px 8px 0;
 }
 
-.inspector {
-  animation: inspector-enter 180ms ease-out;
-  box-shadow: -4px 0 12px var(--srf-shadow-color);
+.captureTable thead th.actionHeader {
+  text-align: right;
 }
 
-@keyframes inspector-enter {
-  from { transform: translateX(100%); }
-  to { transform: none; }
+.captureTable tbody tr td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--app-list-row-border);
+  background: var(--srf-list-row-bg);
+  vertical-align: middle;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.captureTable tbody tr:hover td {
+  background: var(--srf-list-row-hover);
+}
+
+.captureRowRestored td {
+  background: var(--srf-accent-soft);
+}
+
+.interfaceName {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--app-list-name);
+  line-height: 20px;
+}
+
+.reasonButton {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--srf-text-secondary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: left;
+  cursor: pointer;
+}
+
+.reasonButton:hover {
+  color: var(--srf-text);
+}
+
+.evidenceBox {
+  margin-top: 6px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border-left: 2px solid var(--srf-accent-border);
+  background: var(--srf-card-meta-bg);
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--srf-text-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.pulseDot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--app-status-running-text);
+  animation: capture-pulse 1.1s ease-in-out infinite;
+}
+
+@keyframes capture-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.28; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .inspector { animation: none; }
+  .pulseDot { animation: none; }
 }
 
-/* 选集短时让阶段侧栏紧接图，保留原画布实例供返回时使用。 */
+.logSurface {
+  background: var(--srf-terminal-bg);
+  color: var(--srf-terminal-text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.libraryRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--srf-card-border);
+  background: var(--srf-card-meta-bg);
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.libraryRow:hover:not(.libraryRowAdded) {
+  border-color: var(--srf-accent-border);
+  background: var(--srf-hover);
+}
+
+.libraryRowAdded {
+  opacity: 0.62;
+  cursor: default;
+}
+
+.methodBadge {
+  flex: 0 0 auto;
+}
+
+.itemHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sourcePill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--srf-card-border);
+  background: var(--srf-chip);
+  color: var(--srf-chip-text);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.sourcePill[data-tone='accent'] {
+  background: var(--srf-accent-soft);
+  border-color: var(--srf-accent-border);
+  color: var(--srf-accent-strong);
+}
+
+.sourcePill[data-tone='ready'] {
+  background: var(--app-status-approved-bg);
+  border-color: var(--app-status-approved-border);
+  color: var(--app-status-approved-text);
+}
+
 @variant max-narrow {
-  :global(.gc-canvas-stage.is-reading):has(> .compact) {
-    height: auto;
-    min-height: 0;
-  }
-  :global(.gc-canvas-stage):has(> .compact) > :global(.gc-canvas-map) {
-    position: absolute;
-    inset: 0;
-    visibility: hidden;
-  }
-  :global(.gc-canvas-stage.is-reading) > .compact:global(.gc-embedded-artifact) {
-    position: relative;
-    height: auto;
+  .captureTable {
+    table-layout: auto;
   }
 }

@@ -1,7 +1,0 @@
-export const matchMetaRowClass = 'flex flex-wrap items-center gap-1.5 text-[10.5px] text-[var(--srf-text-secondary)]'
-export const matchChipRowClass = 'flex min-w-0 flex-wrap items-center gap-1.5'
-export const matchTinyMutedClass = 'text-[10px] text-[var(--srf-text-secondary)]'
-export const matchColumnClass = 'flex flex-col gap-1.5'
-export const matchInlineChipsClass = 'flex flex-wrap gap-x-1 gap-y-1'
-export const matchQuoteTextClass = 'm-0 line-clamp-2 text-[10.5px] leading-[1.6] text-[var(--srf-text-secondary)] [overflow-wrap:anywhere]'
-export const matchCardNoteClass = 'rounded-md border border-[var(--srf-card-border)] bg-[var(--srf-hover)] px-2 py-1.5'

@@ -11,6 +11,7 @@
 
 ## 记录列表
 
+- [2026-12-10 接口配置「纯接口捕获」极简清单前端实施记录](2026-12-10-api-match-pure-capture.md)
 - [2026-12-08 接口配置匹配优先实施与验收](2026-12-08-interface-config-match-summary.md)
 - [2026-12-08 接口配置仅保留依赖图实施与验收](2026-12-08-interface-config-graph-only-implementation.md)
 - [2026-11-23 完整用例正式导入入口核对](2026-11-23-final-cases-import-sidebar.md)
