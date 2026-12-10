@@ -32,7 +32,20 @@ HTTP_ROUTE_MENTION = re.compile(
     r"`?(?:\s*:\s*|\s+)`?(?:https?://|/)",
     re.IGNORECASE,
 )
-BARE_ROUTE_QUOTE = re.compile(r"(?:https?://|/)\S*", re.IGNORECASE)
+ROUTE_MENTION = re.compile(
+    r"https?://[^\s<>`\"']+"
+    r"|(?<![\w./%~-])/+(?=[\w%{~.?-])"
+    r"|(?<=[\u3400-\u9fff])/+(?=[a-z0-9_%{~.?-])"
+    r"|(?<=[`\"'“‘])\s*/\s*(?=[`\"'”’])",
+    re.IGNORECASE,
+)
+# Interface creation and import both use str(uuid4()).
+GLOBAL_INTERFACE_ID = re.compile(
+    r"(?<![a-z0-9_-])(?:"
+    r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
+    r"|[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15})(?![a-z0-9_-])",
+    re.IGNORECASE,
+)
 IDENTIFIER_TOKEN = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*")
 
 
@@ -42,7 +55,9 @@ def literal_reference_evidence(evidence: dict, catalog_ids: set[str]) -> set[str
         key
         for key, item in evidence.items()
         if HTTP_ROUTE_MENTION.search(item["quote"])
-        or BARE_ROUTE_QUOTE.fullmatch(item["quote"].strip().strip("`\"'“”‘’"))
+        or ROUTE_MENTION.search(item["quote"])
+        or item["quote"].strip() == "/"
+        or GLOBAL_INTERFACE_ID.search(item["quote"])
         or not catalog_ids.isdisjoint(IDENTIFIER_TOKEN.findall(item["quote"]))
     }
 

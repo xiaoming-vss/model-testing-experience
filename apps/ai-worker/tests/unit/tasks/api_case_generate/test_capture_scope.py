@@ -176,14 +176,27 @@ class CaptureScopeTests(unittest.TestCase):
                 self.assertTrue(output["actionMatches"][0]["assessments"])
 
     def test_literal_evidence_cannot_enter_semantic_comparison_without_reference(self):
-        for quote in ("POST /orders", "`POST` `/orders`", "/orders", "orders-create"):
+        for quote in (
+            "POST /orders",
+            "`POST` `/orders`",
+            "/orders",
+            "调用 `/orders`。",
+            "调用/orders。",
+            "调用 https://example.test/api/orders。",
+            "调用 /other/{orderId}。",
+            "orders-create",
+            "全局接口 ID：{59FE7C7B-34AF-4CE9-97F3-EFD68ADE5521}。",
+            "接口标识为 59fe7c7b34af4ce997f3efd68ade5521。",
+        ):
             with self.subTest(quote=quote):
                 frozen = frozen_match()
                 frozen["repositories"].append(
                     {"softwareRepositoryId": "other-repo", "status": "failed"}
                 )
-                frozen["materialBlocks"][0]["text"] = f"{quote} 创建订单"
+                business_quote = "创建订单/退款并保留日期 2026/12/10"
+                frozen["materialBlocks"][0]["text"] = f"{quote} {business_quote}"
                 material = material_output(direct=False)
+                material["evidence"][0]["quote"] = business_quote
                 material["evidence"].append(
                     {"evidenceId": "literal", "sourceBlockId": "B1", "quote": quote}
                 )

@@ -7008,7 +7008,11 @@ def test_unified_unresolved_reference_excludes_semantic_substitute(config_ready)
         "interface_id",
         "omitted_route",
         "omitted_path",
+        "omitted_inline_path",
+        "omitted_adjacent_path",
         "omitted_id",
+        "omitted_unknown_id",
+        "omitted_compact_id",
         "business",
     ],
 )
@@ -7023,8 +7027,12 @@ def test_capture_preserves_proved_anchors_with_incomplete_repository_search(
         "interface_id": "orders-create POST /orders",
         "omitted_route": "POST /orders",
         "omitted_path": "/orders",
+        "omitted_inline_path": "调用 `/orders`。",
+        "omitted_adjacent_path": "调用/unlisted/{orderId}。",
         "omitted_id": "orders-create",
-        "business": "创建订单",
+        "omitted_unknown_id": "全局接口 ID：{59FE7C7B-34AF-4CE9-97F3-EFD68ADE5521}。",
+        "omitted_compact_id": "接口标识为 59fe7c7b34af4ce997f3efd68ade5521。",
+        "business": "创建订单/退款并保留日期 2026/12/10",
     }[anchor]
 
     def prepare(frozen):
