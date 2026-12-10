@@ -76,6 +76,16 @@ config:
     perf_worker:
       key: ""
 
+  # 检查点回执、心跳 ACK 与领取证明的滚动发布开关。
+  worker_protocol:
+    advertise_v1: false
+    strict_reads: false
+    strict_checkpoints: false
+    signing_kid: ""
+    # 现有 Secret 的 verification-keys.json 键保存证明和回执共用的私有 JSON 密钥环。
+    # signing_kid 非空时必须引用该 Secret，即使暂时关闭广告。
+    verification_secret: ""
+
   # 独立集成 Worker 的执行开关。
   # enabled=true 时必须同时设置 runtime_generation 和
   # security.integration_worker.key。

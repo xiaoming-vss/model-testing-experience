@@ -553,7 +553,7 @@ def test_worker_credentials_check_current_membership_and_connection_status(api):
     )
     assert api.get(url).status_code == 200  # An already submitted operation survives downgrade.
     api.delete(f"/v1/projects/{pid}/members/{user['userId']}", headers=owner)
-    assert api.get(url).status_code == 403
+    assert api.get(url).status_code == 409
     assert "private-key" not in api.get(url).text
     response = api.get(f"/v1/requirements/{rid}/generation/requirement_analysis", headers=owner)
     assert response.status_code == 200, response.text

@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import json
 import os
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -10,6 +11,7 @@ from typing import Any
 from testing_agent.core.import_limits import ImportLimits
 from testing_agent.core.ldap_config import LdapSettings
 from testing_agent.core.object_storage import ObjectStorageSettings
+from testing_agent.core.worker_protocol import WorkerProtocolSettings
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,6 +130,7 @@ class Settings:
     test_run_redis_url: str = ""
     db_pool_size: int = 20
     db_max_overflow: int = 10
+    worker_protocol: WorkerProtocolSettings = field(default_factory=WorkerProtocolSettings)
 
     def __post_init__(self):
         if type(self.db_pool_size) is not int or not 1 <= self.db_pool_size <= 100:
@@ -143,6 +146,21 @@ class Settings:
             self.integration_worker_key,
         }:
             raise ValueError("Perf Worker credentials must differ from existing Worker credentials")
+        credentials = {
+            value.encode("utf-8").lower()
+            for key in (
+                self.worker_key,
+                self.integration_worker_key,
+                self.perf_worker_key,
+                self.integration_key,
+                self.jwt_key,
+            )
+            for value in (key, key.strip())
+        }
+        for key in self.worker_protocol.verification_keys.values():
+            # Reject both literal reuse and a hex encoding of the credential bytes.
+            if {key.encode("ascii").lower(), bytes.fromhex(key).lower()} & credentials:
+                raise ValueError("Worker protocol keys must differ from authentication credentials")
         if self.integration_execution.enabled and not self.integration_worker_key:
             raise ValueError("Enabled integration execution requires a dedicated Worker key")
         for name in ("jwt_user_expire_hours", "jwt_super_admin_expire_hours"):
@@ -161,6 +179,7 @@ class Settings:
         jwt = security.get("jwt", {})
         db_user = data.get("data", {}).get("db", {}).get("user", {})
         return cls(
+            worker_protocol=WorkerProtocolSettings(**data.get("worker_protocol", {})),
             asset_import=ImportLimits(**data.get("asset_import", {})),
             test_run_redis_url=data.get("test_run_notifications", {}).get("redis_url", ""),
             integration_worker_key=security.get("integration_worker", {}).get("key", ""),
@@ -187,10 +206,17 @@ class Settings:
 
 def load_settings(path: str | os.PathLike[str] | None = None) -> Settings:
     config_path = Path(path or os.getenv("APP_CONF") or "config/local.toml")
+    data: dict[str, Any] = {}
     if config_path.exists():
         with config_path.open("rb") as fh:
-            return Settings.from_mapping(tomllib.load(fh))
-    return Settings.from_mapping({})
+            data = tomllib.load(fh)
+    if (key_ring := os.environ.get("MTX_WORKER_LEASE_VERIFICATION_KEYS")) is not None:
+        try:
+            keys = json.loads(key_ring)
+        except ValueError:
+            raise ValueError("Invalid Worker lease verification key ring") from None
+        data.setdefault("worker_protocol", {})["verification_keys"] = keys
+    return Settings.from_mapping(data)
 
 
 @lru_cache(maxsize=1)

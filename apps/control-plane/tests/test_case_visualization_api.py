@@ -257,7 +257,7 @@ def test_snapshot_changes_hide_old_artifact(api):
     assert view(api, owner, order, entry)["effectiveArtifact"] is None
 
 
-def test_role_revocation_retires_running_visualization(api):
+def test_revoked_visualization_read_is_read_only_and_start_retires_attempt(api):
     from support.project_api import account
 
     owner, order, entry, _, _ = setup(api)
@@ -280,11 +280,18 @@ def test_role_revocation_retires_running_visualization(api):
         ).status_code
         == 200
     )
-    response = api.get(f"/internal/ai-worker/tasks/{claim['taskId']}/snapshot")
+    base = f"/internal/ai-worker/tasks/{claim['taskId']}"
+    response = api.get(base + "/snapshot")
     assert response.status_code == 403
     current = view(api, owner, order, entry)
     assert current["effectiveArtifact"] is None
-    assert current["latestRun"]["status"] == "failed"
+    assert current["latestRun"]["status"] == "claimed"
+
+    denied = api.post(
+        base + "/started", json={"workerId": "worker", "attemptId": claim["attemptId"]}
+    )
+    assert denied.status_code == 403
+    assert view(api, owner, order, entry)["latestRun"]["status"] == "failed"
 
 
 def test_safe_worker_failure_reason_is_shown_and_untrusted_reason_is_not(api):

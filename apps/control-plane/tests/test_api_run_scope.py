@@ -493,7 +493,6 @@ async def test_collection_started_replay_preserves_running_item_during_stop(run_
     start = WorkerTaskEventRequest(workerId="first", runId=run.collection_run_id)
     await workers.started("api", task.task_id, start)
     assert task.started_at is None and run.started_at is not None
-    original = await workers.snapshot("api", task.task_id)
     await workers.start_api_collection_item(task.task_id, item.item_id, start)
     stopped = await stop_run(
         "api-collection",
@@ -512,7 +511,9 @@ async def test_collection_started_replay_preserves_running_item_during_stop(run_
     assert (task.status, run.status, item.status) == ("stopping", "stopping", "running")
     assert task.lease_expires_at == lease and run.started_at == started_at
     assert not (task.finished_at or run.finished_at or item.finished_at)
-    assert await workers.snapshot("api", task.task_id) == original
+    with pytest.raises(AppError) as denied:
+        await workers.snapshot("api", task.task_id)
+    assert denied.value.code == ErrWorkerLeaseLost.code
     assert await workers.control_state("api", task.task_id, "first") == {"stopRequested": True}
 
     completed = await workers.complete(
@@ -612,7 +613,6 @@ async def test_stopped_unfrozen_collection_expires_as_canceled(run_database):
         )
     assert rejected.status_code == 409
     assert rejected.json()["code"] == ErrWorkerLeaseLost.code
-    assert "升级交接" in rejected.json()["message"]
     assert_waiting_for_recovery()
     assert task.lease_expires_at == lease
     task.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)

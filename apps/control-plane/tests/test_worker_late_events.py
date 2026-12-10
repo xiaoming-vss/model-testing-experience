@@ -139,7 +139,15 @@ async def test_direct_stage_late_event_is_acknowledged_for_every_task_type(monke
     result = await getattr(service, event)(task, _event())
 
     expected = {"taskId": "task-1", "workerId": "worker-1"}
-    assert result == ({**expected, "status": "failed"} if event == "complete" else expected)
+    if event == "complete":
+        assert result == {**expected, "status": "failed"}
+    else:
+        assert result.model_dump(by_alias=True) == {
+            **expected,
+            "renewed": False,
+            "terminal": True,
+            "leaseExpiresAt": None,
+        }
     authorize.assert_not_awaited()
 
 

@@ -5,29 +5,24 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from testing_agent.core.errors import ErrForbidden, ErrNotFound
 from testing_agent.models.ai_generation_attempt import AiGenerationAttempt
 from testing_agent.models.ai_generation_stage import AiGenerationStage
+from testing_agent.models.worker_task import WorkerTask
 from testing_agent.services.integration_credentials import IntegrationCredentialCipher
-from testing_agent.services.stage_storage.worker_service import DirectStageWorkerService
-from testing_agent.services.worker import find_task
+from testing_agent.services.stage_storage.authorization import DirectWorkerAuthority
 
 
 async def get_ui_surface_browser(
     session: AsyncSession,
-    task_id: str,
+    task: WorkerTask,
+    authority: DirectWorkerAuthority,
     *,
     cipher: IntegrationCredentialCipher | None,
 ) -> dict:
-    task = await find_task(session, "ai", task_id)
-    expires = task.lease_expires_at
-    if not expires or expires.replace(tzinfo=expires.tzinfo or UTC) <= datetime.now(UTC):
-        raise ErrForbidden()
-    authority = await DirectStageWorkerService(session).authorize(task)
     source = authority.input_snapshot.get("source") or {}
     stage = await session.get(AiGenerationStage, authority.stage_id)
     if (

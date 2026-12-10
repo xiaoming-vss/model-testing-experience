@@ -43,6 +43,12 @@ key = {{ .Values.config.security.integration_worker.key | default "" | toJson }}
 [security.perf_worker]
 key = {{ .Values.config.security.perf_worker.key | default "" | toJson }}
 
+[worker_protocol]
+advertise_v1 = {{ .Values.config.worker_protocol.advertise_v1 | default false }}
+strict_reads = {{ .Values.config.worker_protocol.strict_reads | default false }}
+strict_checkpoints = {{ .Values.config.worker_protocol.strict_checkpoints | default false }}
+signing_kid = {{ .Values.config.worker_protocol.signing_kid | default "" | toJson }}
+
 [integration_execution]
 enabled = {{ .Values.config.integration_execution.enabled | default false }}
 project_ids = [{{ range $i, $id := .Values.config.integration_execution.project_ids }}{{ if $i }}, {{ end }}{{ $id | default "" | toJson }}{{ end }}]
@@ -84,3 +90,13 @@ max_depth = {{ int64 .Values.config.asset_import.max_depth }}
 max_nodes = {{ int64 .Values.config.asset_import.max_nodes }}
 max_concurrent = {{ int64 .Values.config.asset_import.max_concurrent }}
 {{- end -}}
+
+{{- define "control-plane.workerLeaseKeyEnv" -}}
+{{- with .Values.config.worker_protocol.verification_secret }}
+- name: MTX_WORKER_LEASE_VERIFICATION_KEYS
+  valueFrom:
+    secretKeyRef:
+      name: {{ . | quote }}
+      key: verification-keys.json
+{{- end }}
+{{- end }}

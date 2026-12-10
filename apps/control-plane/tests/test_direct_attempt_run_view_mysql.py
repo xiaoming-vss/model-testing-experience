@@ -1,5 +1,6 @@
 """Existing direct-stage run IDs resolve without the old ledger on MySQL."""
 
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 
 import sqlalchemy as sa
@@ -161,6 +162,8 @@ async def test_direct_worker_uses_dispatch_actor_personal_model_connection(mysql
                 "run_id": attempt["id"],
                 "task_type": "test_report_generate",
                 "status": "claimed",
+                "worker_id": "node",
+                "lease_expires_at": datetime.now(UTC) + timedelta(minutes=1),
             },
         )
     engine, sessions = async_sessions(mysql)
@@ -170,7 +173,7 @@ async def test_direct_worker_uses_dispatch_actor_personal_model_connection(mysql
         input_snapshot={"llmConnectionId": "connection"},
     )
     monkeypatch.setattr(
-        DirectStageWorkerService, "authorize", AsyncMock(return_value=authorization)
+        DirectStageWorkerService, "authorize_read", AsyncMock(return_value=authorization)
     )
     connection = SimpleNamespace(
         secret_json={"apiKey": "test-secret"},

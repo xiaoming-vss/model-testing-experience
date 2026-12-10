@@ -38,6 +38,7 @@ spec:
           env:
             - name: APP_CONF
               value: /app/config/local.toml
+            {{- include "control-plane.workerLeaseKeyEnv" . | nindent 12 }}
           volumeMounts:
             - name: config
               mountPath: /app/config/local.toml

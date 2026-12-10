@@ -3,7 +3,9 @@ from __future__ import annotations
 from fastapi import Depends, Response
 
 from testing_agent.api.deps import get_worker_task_service
+from testing_agent.api.worker_read import execution_read_identity
 from testing_agent.schemas.workers import WorkerClaimRequest, WorkerTaskEventRequest
+from testing_agent.services.worker_domains.read_access import ReadIdentity
 from testing_agent.services.worker_task import WorkerTaskService
 
 
@@ -19,9 +21,10 @@ async def claim_task(
 
 async def get_snapshot(
     task_id: str,
+    identity: ReadIdentity | None = Depends(execution_read_identity),
     service: WorkerTaskService = Depends(get_worker_task_service),
 ):
-    return await service.snapshot("ui", task_id)
+    return await service.snapshot("ui", task_id, identity)
 
 
 async def mark_started(

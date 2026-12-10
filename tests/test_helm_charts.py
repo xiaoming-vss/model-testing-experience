@@ -63,6 +63,27 @@ class HelmChartTests(unittest.TestCase):
         self.assertNotIn("kind: ConfigMap", disabled.split("migrate-config-configmap.yaml")[1])
 
     @unittest.skipUnless(shutil.which("helm"), "helm is not installed")
+    def test_control_plane_loads_lease_keys_from_referenced_secret(self):
+        for advertise, kid in ((True, "key-v2"), (False, "key-v2"), (False, "")):
+            with self.subTest(advertise=advertise, kid=kid):
+                enabled = str(advertise).lower()
+                rendered = _template(
+                    "control-plane",
+                    "--set", f"config.worker_protocol.advertise_v1={enabled}",
+                    "--set", f"config.worker_protocol.strict_reads={enabled}",
+                    "--set", f"config.worker_protocol.signing_kid={kid}",
+                    "--set", "config.worker_protocol.verification_secret=shared-lease-keys",
+                    "--set", "config.storage.s3.enabled=true",
+                    "--set", "skillsSync.enabled=true",
+                )
+                self.assertIn(f'signing_kid = "{kid}"', rendered)
+                self.assertIn(f"strict_reads = {enabled}", rendered)
+                self.assertEqual(3, rendered.count("name: MTX_WORKER_LEASE_VERIFICATION_KEYS"))
+                self.assertIn('name: "shared-lease-keys"', rendered)
+                self.assertIn("key: verification-keys.json", rendered)
+                self.assertNotIn("verification_keys =", rendered)
+
+    @unittest.skipUnless(shutil.which("helm"), "helm is not installed")
     def test_ai_worker_config_stays_inside_what_the_worker_reads(self):
         config = _template("ai-worker")
 

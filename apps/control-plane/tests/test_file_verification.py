@@ -19,25 +19,28 @@ from testing_agent.services.file_verification import FileVerificationWorkflow
 from testing_agent.services.stored_file import StoredFileService
 
 
-def blocked_seal(files, monkeypatch):
+def blocked_verification(monkeypatch):
     started, finished = asyncio.Event(), asyncio.Event()
     release = threading.Event()
     loop = asyncio.get_running_loop()
-    original = files.storage.seal
+    verify = FileVerificationWorkflow.verify
     calls = []
 
-    def seal(*args, **kwargs):
-        assert not files.session.in_transaction()
-        calls.append(args[1])
-        if len(calls) == 1:
+    def block(workflow, source, key):
+        assert not workflow.session.in_transaction()
+        calls.append(key)
+        first = len(calls) == 1
+        if first:
             loop.call_soon_threadsafe(started.set)
             assert release.wait(10), "test did not release storage"
         try:
-            return original(*args, **kwargs)
+            return verify(workflow, source, key)
         finally:
-            loop.call_soon_threadsafe(finished.set)
+            # HTML verification can still write after the storage seal returns.
+            if first:
+                loop.call_soon_threadsafe(finished.set)
 
-    monkeypatch.setattr(files.storage, "seal", seal)
+    monkeypatch.setattr(FileVerificationWorkflow, "verify", block)
     return started, finished, release, calls
 
 
@@ -48,7 +51,7 @@ async def test_completion_rechecks_account_after_storage_without_transaction(
 ):
     row, _ = await upload(files)
     file_id = row.file_id
-    started, _, release, _ = blocked_seal(files, monkeypatch)
+    started, _, release, _ = blocked_verification(monkeypatch)
     work = asyncio.create_task(files.complete("owner", file_id))
     try:
         await asyncio.wait_for(started.wait(), 3)
@@ -77,7 +80,7 @@ async def test_completion_rechecks_account_after_storage_without_transaction(
 async def test_expired_writer_cannot_publish_after_new_generation(files, monkeypatch):
     row, _ = await upload(files)
     file_id = row.file_id
-    started, _, release, calls = blocked_seal(files, monkeypatch)
+    started, _, release, calls = blocked_verification(monkeypatch)
     work = asyncio.create_task(files.complete("owner", file_id))
     try:
         await asyncio.wait_for(started.wait(), 3)
@@ -109,7 +112,7 @@ async def test_expired_writer_cannot_publish_after_new_generation(files, monkeyp
 async def test_cancelled_thread_late_write_keeps_reclaimable_tombstone(files, monkeypatch):
     row, _ = await upload(files)
     file_id = row.file_id
-    started, finished, release, calls = blocked_seal(files, monkeypatch)
+    started, finished, release, calls = blocked_verification(monkeypatch)
     work = asyncio.create_task(files.complete("owner", file_id))
     collector = FileVerificationWorkflow(files.session, files.settings, files.storage)
     try:

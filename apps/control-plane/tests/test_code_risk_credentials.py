@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -119,7 +120,14 @@ async def test_gitlab_credentials_payload_raises_on_decrypt_failure():
 @pytest.mark.asyncio
 async def test_worker_task_service_gitlab_credentials_rejects_other_task_types(monkeypatch):
     async def fake_find_task(session, domain, task_id):
-        return SimpleNamespace(task_id=task_id, task_type="api_case_generate", run_id="run-1")
+        return SimpleNamespace(
+            task_id=task_id,
+            task_type="api_case_generate",
+            run_id="run-1",
+            worker_id="worker",
+            status="claimed",
+            lease_expires_at=datetime.now(UTC) + timedelta(minutes=1),
+        )
 
     monkeypatch.setattr(worker_task_service_module, "find_task", fake_find_task)
 
@@ -133,34 +141,42 @@ async def test_worker_requirement_document_allows_code_risk_analysis(monkeypatch
     class FakeRepository:
         session = object()
 
-        async def get_worker_task(self, domain, task_id):
-            assert domain == "ai"
-            return SimpleNamespace(
-                task_id=task_id,
-                task_type="code_risk_analysis",
-                run_id="run-1",
-                generate_task_id="task-1",
-            )
-
-        async def get_ai_run(self, run_id):
-            return SimpleNamespace(run_id="run-1", requirement_id="req-1", task_id="task-1")
-
         async def get_requirement(self, requirement_id):
             return SimpleNamespace(
                 requirement_id="req-1",
                 document_file_id="stored-requirement",
-                document_content="需求正文",
+                document_hash="",
                 document_filename="",
             )
 
+    queue = SimpleNamespace(
+        task_type="code_risk_analysis",
+        worker_id="worker",
+        status="claimed",
+        lease_expires_at=datetime.now(UTC) + timedelta(minutes=1),
+    )
+    monkeypatch.setattr(worker_task_service_module, "find_task", AsyncMock(return_value=queue))
     direct = SimpleNamespace(
-        is_direct=AsyncMock(return_value=True),
-        authorize=AsyncMock(
+        authorize_read=AsyncMock(
             return_value=SimpleNamespace(
-                task=SimpleNamespace(requirement_id="req-1"), input_snapshot={}
+                task=SimpleNamespace(requirement_id="req-1", project_id="project"),
+                input_snapshot={},
             )
         ),
     )
     monkeypatch.setattr(worker_task_service_module, "DirectStageWorkerService", lambda _: direct)
-    requirement = await WorkerTaskService(FakeRepository()).requirement_document("worker-task-1")
-    assert requirement.document_content == "需求正文"
+    row = SimpleNamespace(
+        project_id="project",
+        resource_type="requirement",
+        resource_id="req-1",
+        purpose="requirement",
+        status="attached",
+    )
+    files = SimpleNamespace(
+        get=AsyncMock(return_value=row), ticket=AsyncMock(return_value={"size": 42})
+    )
+    ticket = await WorkerTaskService(FakeRepository()).requirement_document_ticket(
+        "worker-task-1", None, files
+    )
+    files.get.assert_awaited_once_with("stored-requirement")
+    assert ticket["size"] == 42

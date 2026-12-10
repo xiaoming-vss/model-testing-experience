@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Literal
+from datetime import datetime
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, WithJsonSchema, field_validator, model_validator
 from pydantic.alias_generators import to_camel
 
+from testing_agent.core.worker_identity import TASK_ID_LIMIT, WORKER_ID_LIMIT
 from testing_agent.schemas.common import StrictRequest
 from testing_agent.schemas.generation_candidates import FrozenCandidateInput
 
@@ -59,6 +61,7 @@ class WorkerClaimPayload(BaseModel):
     current_stage: str | None = Field(default=None)
     config_json: str | None = Field(default=None)
     lease_seconds: int | None = Field(default=None)
+    lease_proof: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
@@ -255,5 +258,47 @@ class AiWorkerClaimPayload(BaseModel):
     current_stage: str | None = Field(default=None)
     config_json: str | None = Field(default=None)
     lease_seconds: int | None = Field(default=None)
+    lease_proof: str | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    checkpoint_delivery_version: Literal[1] | None = None
+    heartbeat_ack_version: Literal[1] | None = None
+
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+
+class AiHeartbeatAck(BaseModel):
+    task_id: str
+    worker_id: str
+    renewed: bool
+    terminal: bool
+    lease_expires_at: datetime | None
+
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+
+CheckpointJsonObject = Annotated[
+    dict[str, Any], WithJsonSchema({"type": "object", "additionalProperties": {}})
+]
+
+
+class AiCheckpointRequest(StrictRequest):
+    model_config = ConfigDict(populate_by_name=True)
+
+    worker_id: str = Field(alias="workerId", min_length=1, max_length=WORKER_ID_LIMIT)
+    task_id: str = Field(alias="taskId", min_length=1, max_length=TASK_ID_LIMIT)
+    attempt_id: str = Field(alias="attemptId", min_length=1, max_length=TASK_ID_LIMIT)
+    config_json: CheckpointJsonObject = Field(alias="configJson")
+    result_summary_json: CheckpointJsonObject | None = Field(
+        default=None, alias="resultSummaryJson"
+    )
+
+
+class AiCheckpointAck(BaseModel):
+    task_id: str
+    attempt_id: str
+    stage: str
+    payload_digest: str
+    accepted: Literal[True] = True
+    replayed: bool
 
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)

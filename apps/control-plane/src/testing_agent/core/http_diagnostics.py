@@ -20,6 +20,27 @@ _UUID = re.compile(rb"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
 _METHODS = {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "CONNECT", "TRACE"}
 
 
+_PRIVATE_WORKER_ROUTES = {
+    f"/internal/{domain}-worker/tasks/{resource}"
+    for domain, resources in {
+        "ai": (
+            "claim",
+            "{task_id}/snapshot",
+            "{task_id}/llm-credentials",
+            "{task_id}/gitlab-credentials",
+            "{task_id}/requirement-document",
+            "{task_id}/ui-surface-browser",
+            "{task_id}/checkpoints/{stage}",
+            "{task_id}/requirement-images/{file_id}",
+            "{task_id}/revision-attachments/{file_id}",
+        ),
+        "api": ("claim", "claim-next", "{task_id}/snapshot"),
+        "ui": ("claim", "{task_id}/snapshot"),
+    }.items()
+    for resource in resources
+}
+
+
 class ResponseAborted(RuntimeError):
     """The response has started and cannot be replaced with an error envelope."""
 
@@ -100,6 +121,11 @@ class RequestDiagnosticsMiddleware:
                 headers = [
                     (k, v) for k, v in message.get("headers", []) if k.lower() != b"x-request-id"
                 ]
+                if route_template(scope) in _PRIVATE_WORKER_ROUTES:
+                    headers = [
+                        (key, value) for key, value in headers if key.lower() != b"cache-control"
+                    ]
+                    headers.append((b"cache-control", b"no-store"))
                 message = {
                     **message,
                     "headers": [*headers, (b"x-request-id", request_id.encode("ascii"))],

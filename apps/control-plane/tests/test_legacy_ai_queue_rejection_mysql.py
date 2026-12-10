@@ -71,7 +71,7 @@ async def test_legacy_ai_queue_is_rejected_without_mutation(mysql, monkeypatch):
                 service.ai_worker_task(queue["task_id"]),
                 service.llm_credentials(queue["task_id"]),
                 service.gitlab_credentials(queue["task_id"]),
-                service.requirement_document(queue["task_id"]),
+                service.requirement_document_ticket(queue["task_id"], None, None),
             ):
                 with pytest.raises(AppError) as rejected:
                     await action

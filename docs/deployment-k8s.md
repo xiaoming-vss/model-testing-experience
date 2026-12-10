@@ -68,6 +68,7 @@ deploy/helm/charts/
 | 集成 Worker 令牌 | `shared.integration_worker_token` | control-plane `config.security.integration_worker.key`；integration-worker `config.control_plane.worker_token` |
 | JWT 密钥 | `shared.jwt_key` | control-plane `config.security.jwt.key` |
 | 集成接口密钥 | `shared.integration_key` | control-plane `config.security.integration.key` |
+| Worker 领取协议 | `control_plane.worker_protocol` 的三个开关和 `signing_kid` | control-plane `config.worker_protocol` 同名字段 |
 | 超级管理员 | `control_plane.security.super_admin.username` / `email` / `initial_password` | control-plane `config.security.super_admin.username` / `email` / `initial_password` |
 | 集成运行代次 | `shared.integration_runtime_generation`（启用时） | control-plane `config.integration_execution.runtime_generation`（启用时） |
 | 数据库 | `database.url`（非空时） | control-plane `config.data.db.user.dsn` |
@@ -81,6 +82,7 @@ deploy/helm/charts/
 - `database.url` 或 `redis.url` 为空表示 Compose 使用内置服务。此时 K8s 必须显式填写外部数据库地址，Redis 可以留空降级；不拿 Compose 内置地址与 K8s 地址比较。
 - 超级管理员的 `initial_password` 必填：留空、少于 8 个字符或使用示例里的占位值都按未配置处理。规则取自控制面 `core/secrets.py`，`manage.py` 和服务启动校验使用同一份，不会出现检查通过而控制面启动失败的情况。它仅在首次启动 seed 时使用，允许每个集群独立设置，不比较相等性。
 - `agent.backend` 必须一致；ai-worker chart 默认值与平台示例同为 `nanobot`，切换为 `pi` 时两侧同步修改。
+- Worker 领取协议的三项开关默认关闭。`config.worker_protocol` 使用映射，`signing_kid` 和 `verification_secret` 使用字符串。给可能被 YAML 解析为数字或布尔值的名称加引号，例如 `"0x20"` 或 `"on"`。非空签发 ID 始终要求有效的 Kubernetes Secret 名称，包括关闭广告后的回滚。所有控制面副本和 Job 共用 Secret 内的 `verification-keys.json`，控制面启动校验内容。保留历史回执所需的验证密钥和两项遗留流量门禁见 [ADR 0053](control-plane/adr/0053-worker-lease-proof-and-checkpoint-receipt.md)。
 
 ### 明确例外（允许不同）
 
@@ -122,6 +124,7 @@ deploy/helm/charts/
 | key | 说明 |
 | --- | --- |
 | `config` | 结构化控制面配置，chart 渲染为 ConfigMap 的 `local.toml`；包含 `env`、`http`、`security`、`integration_execution`、`data.db.user`、`storage.s3`、`asset_import` |
+| `config.worker_protocol.verification_secret` | 已存在的同命名空间 Secret 名称。仅控制面 Deployment 和 Job 注入其中的密钥环 |
 | `service.type` | Service 类型，默认 `ClusterIP` |
 | `service.port` | Service 端口，默认 `9000` |
 | `migration.enabled` | 是否在 pre-install/pre-upgrade 执行迁移 |

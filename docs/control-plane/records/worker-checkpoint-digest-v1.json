@@ -1,0 +1,35 @@
+[
+  {
+    "configJson": {
+      "步骤": [
+        "登录",
+        {
+          "量": 1.0,
+          "序": 1
+        }
+      ],
+      "a": true
+    },
+    "resultSummaryJson": null,
+    "canonicalUtf8": "{\"configJson\":{\"a\":true,\"步骤\":[\"登录\",{\"序\":1,\"量\":1.0}]},\"resultSummaryJson\":null}",
+    "payloadDigest": "74e9e6b510397625f9f6516578d3546b4919c0271ae6fd08b9a35aa7c92af62b"
+  },
+  {
+    "configJson": {
+      "z": -0.0,
+      "é": "é",
+      "a": 1e-07
+    },
+    "resultSummaryJson": {
+      "项": {
+        "b": null,
+        "a": [
+          false,
+          1
+        ]
+      }
+    },
+    "canonicalUtf8": "{\"configJson\":{\"a\":1e-07,\"é\":\"é\",\"z\":-0.0},\"resultSummaryJson\":{\"项\":{\"a\":[false,1],\"b\":null}}}",
+    "payloadDigest": "03ab440cf2a8216ba5747388c1784766600a169ad3f402aca46c681ecc217d44"
+  }
+]

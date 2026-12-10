@@ -27,7 +27,10 @@ ErrUnauthorized = AppError(401, "未授权或登录失效", HTTPStatus.UNAUTHORI
 ErrForbidden = AppError(403, "无权操作该资源", HTTPStatus.FORBIDDEN)
 ErrNotFound = AppError(404, "资源不存在", HTTPStatus.NOT_FOUND)
 ErrWorkerLeaseLost = AppError(409, "任务租约已失效或任务已结束", HTTPStatus.CONFLICT)
+ErrWorkerAttemptGone = AppError(410, "任务尝试已退役", HTTPStatus.GONE)
+ErrCheckpointConflict = AppError(4191, "检查点摘要与已提交内容不一致", HTTPStatus.CONFLICT)
 ErrInternalServerError = AppError(500, "服务器内部错误", HTTPStatus.INTERNAL_SERVER_ERROR)
+ErrCheckpointUnavailable = AppError(503, "检查点签发暂不可用", HTTPStatus.SERVICE_UNAVAILABLE)
 
 ErrNameAlreadyUse = AppError(1001, "该用户名已被注册", HTTPStatus.CONFLICT)
 ErrEmailAlreadyUse = AppError(1002, "该邮箱已被注册", HTTPStatus.CONFLICT)
