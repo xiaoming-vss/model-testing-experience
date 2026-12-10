@@ -230,6 +230,10 @@
       "classification": "read-only",
       "reason": "Resolve stage-authority rows with SELECTs only; no lock or write in this module."
     },
+    "services/api_interface_config_state.py": {
+      "classification": "types-only",
+      "reason": "Project requirement configuration state from repository results; only the AsyncSession type is imported."
+    },
     "services/stage_storage/chain_view.py": {
       "classification": "types-only",
       "migration": "migrated",

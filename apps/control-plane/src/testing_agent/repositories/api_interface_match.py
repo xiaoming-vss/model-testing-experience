@@ -99,9 +99,18 @@ async def read_extraction_attempt(
 
 
 async def find_confirmation(
-    session: AsyncSession, requirement_id: str, confirmation_id: str
+    session: AsyncSession, requirement_id: str, confirmation_id: str, *, lock: bool = False
 ) -> ApiInterfaceMatchConfirmation | None:
-    return await session.scalar(
+    query = _confirmations(requirement_id).where(
+        ApiInterfaceMatchConfirmation.confirmation_id == confirmation_id
+    )
+    if lock:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    return await session.scalar(query)
+
+
+def _confirmations(requirement_id: str):
+    return (
         select(ApiInterfaceMatchConfirmation)
         .join(
             ApiInterfaceMatchRun,
@@ -109,13 +118,25 @@ async def find_confirmation(
         )
         .where(
             ApiInterfaceMatchRun.requirement_id == requirement_id,
-            ApiInterfaceMatchConfirmation.confirmation_id == confirmation_id,
         )
     )
 
 
+async def find_confirmations(
+    session: AsyncSession, requirement_id: str, identifiers: set[str]
+) -> dict[str, ApiInterfaceMatchConfirmation]:
+    if not identifiers:
+        return {}
+    rows = await session.scalars(
+        _confirmations(requirement_id).where(
+            ApiInterfaceMatchConfirmation.confirmation_id.in_(identifiers)
+        )
+    )
+    return {row.confirmation_id: row for row in rows}
+
+
 async def find_run(
-    session: AsyncSession, requirement_id: str, run_id: str | None = None, *, lock: bool = False
+    session: AsyncSession, requirement_id: str, run_id: str | None = None
 ) -> ApiInterfaceMatchRun | None:
     query = select(ApiInterfaceMatchRun).where(
         ApiInterfaceMatchRun.requirement_id == requirement_id
@@ -128,13 +149,11 @@ async def find_run(
             .order_by(AiGenerationAttempt.attempt_no.desc(), ApiInterfaceMatchRun.run_id.desc())
             .limit(1)
         )
-    if lock:
-        query = query.with_for_update().execution_options(populate_existing=True)
     return await session.scalar(query)
 
 
 async def run_output(
-    session: AsyncSession, run: ApiInterfaceMatchRun, *, lock: bool = False
+    session: AsyncSession, run: ApiInterfaceMatchRun
 ) -> tuple[AiGenerationAttempt, AiGenerationCandidate | None, ApiInterfaceMatchConfirmation | None]:
     # Completion atomically creates the immutable candidate with the attempt state.
     query = (
@@ -149,8 +168,6 @@ async def run_output(
         )
         .where(AiGenerationAttempt.id == run.run_id)
     )
-    if lock:
-        query = query.with_for_update().execution_options(populate_existing=True)
     attempt, candidate, confirmation = (await session.execute(query)).one()
     return attempt, candidate, confirmation
 

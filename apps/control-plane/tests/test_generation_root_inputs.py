@@ -22,7 +22,6 @@ from testing_agent.models.stored_file import StoredFile
 from testing_agent.repositories.ai_generate_task import AiGenerateTaskRepository
 from testing_agent.repositories.generation_root_inputs import (
     lock_api_generation_source,
-    lock_api_interface_root,
     lock_requirement_document_root,
     lock_ui_repository_cases_root,
     lock_ui_repository_cases_source,
@@ -138,10 +137,12 @@ async def test_api_root_ignores_unselected_interfaces(database):  # noqa: F811
         )
     task = sync.query(AiGenerateTask).filter_by(task_id="task").one()
     task.task_type = "api_case_generate"
-    task.interface_ids_json = ["two", "one"]
+    ids = ["two", "one"]
     sync.commit()
     session = AsyncSessionAdapter(sync)
-    root, repositories, interfaces = await lock_api_generation_source(session, task=task)
+    root, repositories, interfaces = await lock_api_generation_source(
+        session, task=task, interface_ids=ids
+    )
     expected = fingerprint_root_input(
         "api_interfaces",
         {
@@ -152,15 +153,18 @@ async def test_api_root_ignores_unselected_interfaces(database):  # noqa: F811
         },
     )
     assert root == expected
-    assert await lock_api_interface_root(session, task=task) == expected
+    assert (await lock_api_generation_source(session, task=task, interface_ids=ids))[0] == expected
     other = sync.query(ApiInterface).filter_by(interface_id="other").one()
     other.description = "unselected changed"
     sync.flush()
-    assert await lock_api_interface_root(session, task=task) == expected
+    assert (await lock_api_generation_source(session, task=task, interface_ids=ids))[0] == expected
     selected = sync.query(ApiInterface).filter_by(interface_id="one").one()
     selected.description = "selected changed"
     sync.flush()
-    assert (await lock_api_interface_root(session, task=task)).content_hash != expected.content_hash
+    assert (
+        ((await lock_api_generation_source(session, task=task, interface_ids=ids))[0]).content_hash
+        != expected.content_hash
+    )
 
 
 async def test_ui_root_tracks_only_selected_cases_and_keeps_frozen_commit(database):  # noqa: F811

@@ -3,9 +3,7 @@
 import asyncio
 from datetime import timedelta
 from unittest.mock import Mock
-from uuid import uuid4
 
-import httpx
 import pytest
 from sqlalchemy import select, text
 from support.function_case_library import make_requirement, make_sprint
@@ -176,68 +174,5 @@ def test_report_reservation_and_generation_use_project_before_sprint(concurrency
                 await generation.commit()
 
             assert reservation.result().sprint_id == sprint_id
-
-    asyncio.run(race())
-
-
-@pytest.mark.parametrize("concurrency_api", ["mysql"], indirect=True)
-def test_requirement_patch_and_legacy_design_rejection_lock_parents_first(
-    concurrency_api, monkeypatch
-):
-    api = concurrency_api
-    owner, headers = account(api, "design-lock-owner")
-    project_id = project(api, headers)
-    sprint_id = make_sprint(api, headers, project_id)
-    requirement_id = make_requirement(api, headers, sprint_id)
-    url = f"/v1/requirements/{requirement_id}"
-    configuration = api.post(f"{url}/design/function/configuration", headers=headers, json={})
-    assert configuration.status_code == 200, configuration.text
-    body = {
-        "taskId": configuration.json()["data"]["taskId"],
-        "requestId": str(uuid4()),
-        "connectionId": "unused",
-    }
-
-    async def race():
-        sessions = api.app.state.test_sessions
-        transport = httpx.ASGITransport(app=api.app, raise_app_exceptions=False)
-        async with (
-            sessions() as writer,
-            sessions() as observer,
-            httpx.AsyncClient(transport=transport, base_url="http://local.test") as client,
-        ):
-            service = get_requirement_service(writer, get_settings())
-            project_locked, resume_patch = asyncio.Event(), asyncio.Event()
-            lock_write_access = service.sprints.lock_write_access
-
-            async def pause_after_project_lock(*args):
-                sprint = await lock_write_access(*args)
-                project_locked.set()
-                await resume_patch.wait()
-                return sprint
-
-            monkeypatch.setattr(service.sprints, "lock_write_access", pause_after_project_lock)
-            connection_id = await writer.scalar(text("SELECT CONNECTION_ID()"))
-            async with asyncio.timeout(10), asyncio.TaskGroup() as group:
-                update = group.create_task(
-                    service.update(
-                        owner["userId"],
-                        requirement_id,
-                        UpdateRequirementRequest(
-                            name="updated",
-                        ),
-                    )
-                )
-                await project_locked.wait()
-                rejected = group.create_task(
-                    client.post(f"{url}/design/function/run", headers=headers, json=body)
-                )
-                await wait_for_lock_wait(observer, blocked_by=connection_id)
-                resume_patch.set()
-
-            assert update.result()["name"] == "updated"
-            response = rejected.result()
-            assert response.status_code == 400, response.text
-            assert "请在需求生成链中启动独立阶段" in response.json()["message"]
 
     asyncio.run(race())

@@ -624,6 +624,22 @@ class Checker:
                 ],
             )
 
+    def check_api_interface_match(self) -> None:
+        platform = lookup(self.platform, "control_plane.api_interface_match", {})
+        chart = lookup(self.values.get("control-plane", {}), "config.api_interface_match", {})
+        if not isinstance(platform, dict) or not isinstance(chart, dict):
+            self._fail("API interface configuration: api_interface_match must be a mapping")
+            return
+        for key in ("unified_config_enabled", "enabled", "generation_enabled"):
+            platform_value = platform.get(key, False)
+            chart_value = chart.get(key, False)
+            if type(platform_value) is not bool or type(chart_value) is not bool:
+                self._fail(f"API interface configuration: {key} must be a boolean")
+            elif platform_value != chart_value:
+                self._fail(f"API interface configuration: {key} differs from platform config")
+        if chart.get("generation_enabled") is True and chart.get("enabled") is not True:
+            self._fail("API interface configuration: generation_enabled requires enabled")
+
     def check_worker_protocol(self) -> None:
         platform_protocol = lookup(self.platform, "control_plane.worker_protocol", {})
         protocol = lookup(self.values.get("control-plane", {}), "config.worker_protocol", {})
@@ -763,6 +779,7 @@ class Checker:
         self.check_worker_tokens()
         self.check_super_admin()
         self.check_integration_execution()
+        self.check_api_interface_match()
         self.check_worker_protocol()
         self.check_database()
         self.check_redis()

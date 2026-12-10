@@ -1,6 +1,7 @@
 """Authorized generation passes only verified server-owned candidate sources."""
 
 import json
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from types import SimpleNamespace
@@ -38,11 +39,13 @@ from testing_agent.models.software_repository import SoftwareRepository
 from testing_agent.models.stored_file import StoredFile
 from testing_agent.models.worker_task import WorkerTask
 from testing_agent.repositories.ai_generate_task import AiGenerateTaskRepository
+from testing_agent.schemas.api_interface_config import ConfigCreate
 from testing_agent.schemas.generation_candidates import (
     CandidateAdoptRequest,
     CandidateRunRequest,
     CurrentImportRequest,
 )
+from testing_agent.services import api_interface_config
 from testing_agent.services.generation_adoption_application import CandidateAdoptionApplication
 from testing_agent.services.generation_candidate_relation_source import (
     lock_candidate_relation_source,
@@ -813,8 +816,8 @@ async def test_the_profile_switches_back_to_an_earlier_candidate(generation):
 
 
 @pytest.fixture
-def api_generation(database):  # noqa: F811
-    """API generation chain with empty slots over one interface of a software repository."""
+async def api_generation(database, monkeypatch):  # noqa: F811
+    """API generation chain with one adopted interface and empty downstream slots."""
     sync, _, _ = database
     sync.add(
         AiGenerateTask(
@@ -827,7 +830,6 @@ def api_generation(database):  # noqa: F811
             creator_user_id="u",
             source_type="text",
             source_content="forged",
-            interface_ids_json=["interface"],
         )
     )
     sync.flush()
@@ -877,12 +879,37 @@ def api_generation(database):  # noqa: F811
     )
     sync.commit()
     session = AsyncSessionAdapter(sync)
+    chain = generation_services(AiGenerateTaskRepository(session)).chain
+    settings = api_interface_config.get_settings()
+    monkeypatch.setattr(
+        api_interface_config,
+        "get_settings",
+        lambda: replace(
+            settings,
+            api_interface_match=replace(settings.api_interface_match, unified_config_enabled=True),
+        ),
+    )
+    config = api_interface_config.ApiInterfaceConfig(chain, "req", "u")
+    receipt = await config.mutate(ConfigCreate(requestId=uuid4(), interfaceIds=["interface"]))
+    current = await config.current()
+    await CandidateAdoptionApplication(chain).adopt(
+        requirement_id="req",
+        kind="api",
+        stage="interface_config",
+        actor_id="u",
+        request=CandidateAdoptRequest(
+            requestId=uuid4(),
+            action="adopt",
+            candidateId=receipt["candidateId"],
+            expectedCandidateToken=receipt["candidateToken"],
+            expectedAttemptId=receipt["currentAttemptId"],
+            expectedCurrentToken=current.current_token,
+        ),
+    )
     return SimpleNamespace(
         sync=sync,
         session=session,
-        app=CandidateDispatchApplication(
-            generation_services(AiGenerateTaskRepository(session)).chain
-        ),
+        app=CandidateDispatchApplication(chain),
     )
 
 
@@ -1001,8 +1028,9 @@ async def test_api_generate_carries_its_selected_sources_and_adopts_nothing(api_
     assert snapshot["config"]["apiDesign"]["schemaVersion"] == "api_test_design/1.0"
     assert all(
         item.source_candidate_id is None
-        for item in api_generation.sync.query(AiGenerationStageContent).filter_by(
-            chain_id="api-chain"
+        for item in api_generation.sync.query(AiGenerationStageContent).filter(
+            AiGenerationStageContent.chain_id == "api-chain",
+            AiGenerationStageContent.stage != "interface_config",
         )
     )
 

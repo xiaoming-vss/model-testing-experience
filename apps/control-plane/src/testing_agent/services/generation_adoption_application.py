@@ -188,7 +188,7 @@ class CandidateAdoptionApplication:
                     requirement_id, kind, stage, request, actor_id, replay
                 )
             if stage == API_INTERFACE_CONFIG:
-                await require_config_write(self.session, requirement_id)
+                require_config_write()
             roots = await lock_adoption_roots(
                 self.session,
                 requirement_id=requirement_id,

@@ -16,7 +16,7 @@ from testing_agent.models import (
     SoftwareRepository,
 )
 from testing_agent.repositories.generation_root_inputs import (
-    lock_api_interface_root,
+    lock_api_generation_source,
     lock_ui_repository_cases_root,
 )
 
@@ -81,7 +81,11 @@ def test_api_interface_moved_during_lock_is_not_mistaken_for_old_source(mysql): 
                     sa.select(AiGenerateTask).where(AiGenerateTask.task_id == task["task_id"])
                 )
                 assert task_row
-                verifying = asyncio.create_task(lock_api_interface_root(reader, task=task_row))
+                verifying = asyncio.create_task(
+                    lock_api_generation_source(
+                        reader, task=task_row, interface_ids=[interface["interface_id"]]
+                    )
+                )
                 await asyncio.wait_for(discovered.wait(), timeout=10)
                 await editor.execute(
                     sa.update(ApiInterface)

@@ -15,9 +15,11 @@ from testing_agent.models.ai_generate_task import AiGenerateTask
 from testing_agent.models.api_interface import ApiInterface
 from testing_agent.models.function_test_case import FunctionTestCase
 from testing_agent.models.function_test_suite import FunctionTestSuite
+from testing_agent.models.generation_candidates import AiGenerationStageContent
 from testing_agent.models.requirement import Requirement
 from testing_agent.models.software_repository import SoftwareRepository
 from testing_agent.models.stored_file import StoredFile
+from testing_agent.repositories.api_generation_snapshot import project_api_generation_snapshot
 from testing_agent.services.generation_document_preparation import (
     PreparedFile,
     PreparedRequirementDocument,
@@ -86,7 +88,7 @@ async def test_function_import_uses_locked_prepared_document(database):  # noqa:
         await lock_import_roots(AsyncSessionAdapter(sync), prepared_document=prepared, **options)
 
 
-async def test_api_import_uses_only_bound_task_interfaces(database):  # noqa: F811
+async def test_api_import_revalidates_frozen_interfaces_without_the_task_column(database):  # noqa: F811
     sync, _, _ = database
     seed_api_or_ui_import_graph(sync, "api", "cases: []")
     sync.add(
@@ -111,20 +113,33 @@ async def test_api_import_uses_only_bound_task_interfaces(database):  # noqa: F8
             path_key=path_key("/x"),
         )
     )
-    task = sync.query(AiGenerateTask).filter_by(task_id="api-task").one()
-    task.interface_ids_json = ["interface"]
+    sync.flush()
+    repositories, interfaces = project_api_generation_snapshot(
+        ["interface"],
+        sync.query(ApiInterface).filter_by(interface_id="interface").all(),
+        sync.query(SoftwareRepository).filter_by(software_repository_id="repository").all(),
+    )
+    slot = sync.query(AiGenerationStageContent).filter_by(stage_id="api-generate").one()
+    slot.source_snapshot_json = {
+        "source": {
+            **slot.source_snapshot_json["source"],
+            "interfaces": interfaces,
+            "softwareRepositories": repositories,
+        },
+        "config": {},
+    }
     sync.commit()
     options = dict(
         requirement_id="req", kind="api", stage="generate", expected_current_token="api-current-2"
     )
     first = await lock_import_roots(AsyncSessionAdapter(sync), **options)
-    sync.query(ApiInterface).filter_by(interface_id="interface").one().description = "changed"
-    sync.flush()
-    second = await lock_import_roots(AsyncSessionAdapter(sync), **options)
-    assert first != second
+    task = sync.query(AiGenerateTask).filter_by(task_id="api-task").one()
     task.interface_ids_json = ["missing"]
     sync.flush()
-    with pytest.raises(SourceClosureError, match="source_unknown"):
+    assert first == await lock_import_roots(AsyncSessionAdapter(sync), **options)
+    sync.query(ApiInterface).filter_by(interface_id="interface").one().description = "changed"
+    sync.flush()
+    with pytest.raises(SourceClosureError, match="source_stale"):
         await lock_import_roots(AsyncSessionAdapter(sync), **options)
 
 

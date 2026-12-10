@@ -17,7 +17,6 @@ from testing_agent.domain.ai_tasks import (
 from testing_agent.domain.generation_chain import initial_stage_names
 from testing_agent.models.ai_generate_task import AiGenerateTask
 from testing_agent.repositories.ai_generate_task import AiGenerateTaskRepository
-from testing_agent.repositories.api_interface import ApiInterfaceRepository
 from testing_agent.repositories.auxiliary_execution import lock_or_create_stage
 from testing_agent.repositories.generation_current_chain import (
     bind_current_chain,
@@ -39,13 +38,11 @@ class GenerationTaskCommands:
         repository: AiGenerateTaskRepository,
         access: GenerationAccess,
         *,
-        interfaces: ApiInterfaceRepository | None = None,
         deletion: ResourceDeletion | None = None,
         id_factory: Callable[[], str] = new_id,
     ) -> None:
         self.repository = repository
         self.access = access
-        self.interfaces = interfaces or ApiInterfaceRepository(repository.session)
         self.deletion = deletion or SqlResourceDeletion()
         self.id_factory = id_factory
 
@@ -83,7 +80,6 @@ class GenerationTaskCommands:
                 project_id=project_id, sprint_id=sprint_id, requirement_id=requirement_id
             )
         )
-        interface_ids = await self._interface_ids(project_id, body) if kind == "api" else None
         task = AiGenerateTask(
             task_id=task_id or self.id_factory(),
             task_type=task_type_for(kind),
@@ -125,7 +121,6 @@ class GenerationTaskCommands:
                 and requirement is not None
                 else body.get("sourceContent") or body.get("source_content") or ""
             ),
-            interface_ids_json=interface_ids,
             instruction=str(body.get("instruction") or ""),
         )
         self.repository.add(task)
@@ -183,8 +178,6 @@ class GenerationTaskCommands:
         elif kind == "api":
             self._reject_document_source(kind, body)
             field_map = {"name": "name", "instruction": "instruction"}
-            if "interfaceIds" in body or "interface_ids" in body:
-                task.interface_ids_json = await self._interface_ids(task.project_id, body)
         else:
             field_map = {
                 "name": "name",
@@ -209,25 +202,6 @@ class GenerationTaskCommands:
             key in body for key in ("sourceType", "source_type", "sourceContent", "source_content")
         ):
             raise dynamic_error(ErrBadRequest, "API 用例生成任务不再接受 OpenAPI/Swagger 文档来源")
-
-    async def _interface_ids(self, project_id: str, body: dict[str, Any]) -> list[str]:
-        raw = body.get("interfaceIds")
-        if raw is None:
-            raw = body.get("interface_ids")
-        if not isinstance(raw, list) or not raw:
-            raise dynamic_error(ErrBadRequest, "请至少选择一个接口")
-        ids = list(dict.fromkeys(str(value).strip() for value in raw if str(value).strip()))
-        if not ids:
-            raise dynamic_error(ErrBadRequest, "请至少选择一个接口")
-        rows = await self.interfaces.list_by_ids_for_project(project_id, ids)
-        found = {row.interface_id for row in rows}
-        missing = [interface_id for interface_id in ids if interface_id not in found]
-        if missing:
-            raise dynamic_error(
-                ErrBadRequest,
-                f"接口不存在或不属于当前项目：{', '.join(missing)}",
-            )
-        return ids
 
     async def delete(self, kind: str, task_id: str, user_id: str) -> dict:
         task = await self.access.owned_task(user_id, task_id, kind, action="write")

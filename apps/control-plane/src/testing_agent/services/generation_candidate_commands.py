@@ -43,6 +43,7 @@ from testing_agent.schemas.generation_candidates import (
     CandidateEditRequest,
 )
 from testing_agent.schemas.requirement_design import DesignKind
+from testing_agent.services.api_interface_config import require_config_write
 from testing_agent.services.generation_artifact_validation import validate_generation_artifact
 from testing_agent.services.generation_candidate_queries import CandidateQueries
 from testing_agent.services.generation_chain import GenerationChainService
@@ -434,6 +435,8 @@ class CandidateCommands:
             decision=decision,
             comment=body.comment,
         )
+        if not replay and stage == "interface_config":
+            require_config_write()
         if replay:
             token = receipt.result_candidate_token
         elif body.action == "reject":

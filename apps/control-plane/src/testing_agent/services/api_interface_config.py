@@ -4,7 +4,7 @@
 
 import json
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,11 +24,11 @@ from testing_agent.domain.generation_chain import API_INTERFACE_CONFIG as STAGE
 from testing_agent.domain.generation_content_hash import generation_content_hash
 from testing_agent.domain.generation_root_fingerprints import fingerprint_generation_basis
 from testing_agent.domain.generation_source_closure import resolve_source_closure
+from testing_agent.domain.project_policy import allows_project_action
 from testing_agent.models.ai_generate_task import AiGenerateTask
+from testing_agent.models.api_interface_match import ApiInterfaceMatchConfirmation
 from testing_agent.models.generation_candidates import AiGenerationCandidate
 from testing_agent.repositories.api_interface_config import (
-    LegacyInterfaceSources,
-    blocks_initial_configuration,
     configuration_adoption,
     configuration_attempt,
     configuration_candidate,
@@ -37,11 +37,14 @@ from testing_agent.repositories.api_interface_config import (
     latest_configuration_adopted_token,
     latest_configuration_extraction,
     legacy_api_task,
-    legacy_interface_sources,
+    legacy_api_task_selections,
+    legacy_interface_source_count,
     local_configuration_attempt,
+    page_legacy_interface_sources,
 )
 from testing_agent.repositories.api_interface_match import (
     find_confirmation,
+    find_confirmations,
     read_dependency_definitions,
     read_interface_summaries,
 )
@@ -71,6 +74,8 @@ from testing_agent.schemas.api_interface_config import (
     InterfaceConfigView,
     InterfaceMatchEvidence,
     LegacySeed,
+    LegacySeedList,
+    LegacySeedSummary,
     LegacySource,
 )
 from testing_agent.schemas.generation_candidates import (
@@ -79,18 +84,69 @@ from testing_agent.schemas.generation_candidates import (
     FrozenRootSource,
 )
 from testing_agent.services.api_dependency_graph import freeze_graph_edit
-from testing_agent.services.api_interface_match import ACTIVE, ApiInterfaceMatch, match_error
+from testing_agent.services.api_interface_config_state import interface_configuration_state
+from testing_agent.services.api_interface_match import ApiInterfaceMatch, match_error
 from testing_agent.services.generation_application_scope import GenerationParentIdentity
 from testing_agent.services.generation_candidate_queries import CandidateQueries
 from testing_agent.services.generation_chain import GenerationChainService
+from testing_agent.services.project_access import project_role
 
 
-async def require_config_write(session: AsyncSession, requirement_id: str) -> None:
-    """Check cutover while the caller holds the requirement's write scope."""
+def require_config_write() -> None:
+    """Check cutover while the caller holds the requirement write scope."""
     if not get_settings().api_interface_match.unified_config_enabled:
         raise match_error("api_interface_config_disabled", conflict=True)
-    if await blocks_initial_configuration(session, requirement_id):
-        raise match_error("ambiguous_legacy_source", conflict=True)
+
+
+def _seed(
+    task_id: str,
+    ids: list[str],
+    automatic: set[str],
+    confirmation_id: str | None = None,
+) -> tuple[LegacySeedSummary, InterfaceConfigSelection]:
+    selection = InterfaceConfigSelection.model_validate(
+        {
+            "interfaceIds": ids,
+            "sources": {
+                identifier: "automatic" if identifier in automatic else "manual"
+                for identifier in ids
+            },
+        }
+    )
+    return LegacySeedSummary(
+        kind="confirmed_match" if confirmation_id else "manual_task",
+        task_id=task_id,
+        confirmation_id=confirmation_id,
+        interface_count=len(ids),
+        seed_token=digest(
+            {
+                "taskId": task_id,
+                "confirmationId": confirmation_id,
+                "selection": selection.model_dump(mode="json", by_alias=True),
+            }
+        ),
+    ), selection
+
+
+def manual_seed(task_id: str, ids: list[str]) -> tuple[LegacySeedSummary, InterfaceConfigSelection]:
+    return _seed(task_id, list(dict.fromkeys(ids)), set())
+
+
+def confirmed_seed(
+    confirmation: ApiInterfaceMatchConfirmation,
+) -> tuple[LegacySeedSummary, InterfaceConfigSelection]:
+    frozen = confirmation.snapshot_json["source"]
+    context = frozen["apiMatchContext"]
+    ids = list(dict.fromkeys(row["interfaceId"] for row in frozen["interfaces"]))
+    automatic = {
+        item["interfaceId"] for item in context["interfaces"].values() if item["automatic"]
+    }
+    explicit = {
+        item["interfaceId"]
+        for item in context.get("selections", {}).values()
+        if item["origin"] != "preselected"
+    }
+    return _seed(frozen["taskId"], ids, automatic - explicit, confirmation.confirmation_id)
 
 
 async def configuration_match_report(
@@ -255,6 +311,7 @@ async def local_candidate(
     edit: bool = False,
     match_attempt_id: str | None = None,
     match_evidence_refs: MatchEvidenceRefs | None = None,
+    legacy_source: LegacySource | None = None,
 ) -> str:
     """Record the local result and candidate version in the caller's transaction."""
     if parent is not None:
@@ -289,6 +346,10 @@ async def local_candidate(
             "projectId": task.project_id,
             "requirementId": task.requirement_id,
         }
+        if legacy_source:
+            source["legacySource"] = legacy_source.model_dump(
+                mode="json", by_alias=True, exclude_none=True
+            )
         if match_attempt_id:
             source["matchAttemptId"] = match_attempt_id
         if match_evidence_refs:
@@ -393,97 +454,89 @@ class ApiInterfaceConfig:
             raise ErrNotFound()
         return sprint.project_id
 
-    async def legacy(
-        self,
-        project_id: str,
-        source: LegacySource | None = None,
-        *,
-        inputs: LegacyInterfaceSources | None = None,
-    ) -> tuple[LegacySeed, InterfaceConfigSelection] | None:
-        confirmation = None
-        task = None
-        if source is None:
-            inputs = inputs or await legacy_interface_sources(self.session, self.requirement_id)
-            if inputs.ambiguous:
-                return None
-            confirmation = inputs.confirmation
-            task = inputs.manual[0] if inputs.manual else None
-        elif source.kind == "confirmed_match":
+    async def _project_role(self, project_id: str) -> str:
+        project = await self.chain.tasks.get_project(project_id)
+        if project is None:
+            raise ErrNotFound()
+        return await project_role(self.session, self.actor_id, project)
+
+    async def legacy_seed_list(self, page: int, page_size: int) -> LegacySeedList:
+        await self.project_id()
+        total = await legacy_interface_source_count(self.session, self.requirement_id)
+        entries = await self._legacy_page(offset=(page - 1) * page_size, limit=page_size)
+        return LegacySeedList(
+            items=[summary for summary, _ in entries],
+            total=total,
+            page=page,
+            page_size=page_size,
+        )
+
+    async def _legacy_page(
+        self, *, offset: int, limit: int
+    ) -> list[tuple[LegacySeedSummary, InterfaceConfigSelection]]:
+        identities = await page_legacy_interface_sources(
+            self.session, self.requirement_id, offset=offset, limit=limit
+        )
+        selections = await legacy_api_task_selections(
+            self.session,
+            self.requirement_id,
+            {identifier for identifier, kind in identities if kind == "manual_task"},
+        )
+        confirmations = await find_confirmations(
+            self.session,
+            self.requirement_id,
+            {identifier for identifier, kind in identities if kind == "confirmed_match"},
+        )
+        return [
+            confirmed_seed(confirmations[identifier])
+            if kind == "confirmed_match"
+            else manual_seed(identifier, selections[identifier])
+            for identifier, kind in identities
+        ]
+
+    async def lock_legacy_seed(self, source: LegacySource) -> InterfaceConfigSelection:
+        """Validate the exact historical identity under the configuration write lock."""
+        if source.kind == "confirmed_match":
             confirmation = await find_confirmation(
-                self.session, self.requirement_id, source.confirmation_id or ""
+                self.session, self.requirement_id, source.confirmation_id or "", lock=True
             )
             if confirmation is None:
                 raise ErrNotFound()
-        elif source.task_id:
-            task = await legacy_api_task(self.session, self.requirement_id, task_id=source.task_id)
-        if task is not None and task.project_id != project_id:
-            raise ErrNotFound()
-        manual = list(dict.fromkeys(task.interface_ids_json or [])) if task else []
-        kind: Literal["manual_task", "confirmed_match"]
-        if confirmation is not None:
-            frozen = confirmation.snapshot_json["source"]
-            task_id = frozen["taskId"]
-            if not await legacy_api_task(self.session, self.requirement_id, task_id=task_id):
-                return None
-            context = frozen["apiMatchContext"]
-            ids = list(dict.fromkeys(row["interfaceId"] for row in frozen["interfaces"]))
-            automatic = {
-                item["interfaceId"] for item in context["interfaces"].values() if item["automatic"]
-            }
-            explicit = {
-                item["interfaceId"]
-                for item in context.get("selections", {}).values()
-                if item["origin"] != "preselected"
-            }
-            sources = {
-                item: "automatic" if item in automatic - explicit else "manual" for item in ids
-            }
-            kind = "confirmed_match"
-        elif task and manual:
-            task_id = task.task_id
-            ids, sources = manual, dict.fromkeys(manual, "manual")
-            kind = "manual_task"
+            summary, selection = confirmed_seed(confirmation)
+            if confirmation.snapshot_json["source"].get(
+                "requirementId"
+            ) != self.requirement_id or not await legacy_api_task(
+                self.session, self.requirement_id, task_id=summary.task_id, lock=True
+            ):
+                raise ErrNotFound()
         else:
-            return None
-        selection = InterfaceConfigSelection.model_validate(
-            {"interfaceIds": ids, "sources": sources}
-        )
-        token = digest(
-            {
-                "taskId": task_id,
-                "confirmationId": confirmation.confirmation_id if confirmation else None,
-                "selection": selection.model_dump(mode="json", by_alias=True),
-            }
-        )
-        if source and source.expected_seed_token != token:
+            task = await legacy_api_task(
+                self.session, self.requirement_id, task_id=source.task_id or "", lock=True
+            )
+            if task is None:
+                raise ErrNotFound()
+            if not task.interface_ids_json:
+                raise match_error("source_stale", conflict=True)
+            summary, selection = manual_seed(task.task_id, task.interface_ids_json)
+        if source.expected_seed_token != summary.seed_token:
             raise match_error("concurrent_change", conflict=True)
-        return LegacySeed(
-            kind=kind,
-            task_id=task_id,
-            confirmation_id=confirmation.confirmation_id if confirmation else None,
-            seed_token=token,
-            interface_count=len(ids),
-            interface_config=await display_configuration(
-                self.session, self.requirement_id, project_id, selection
-            ),
-        ), selection
+        return selection
 
     async def current(self) -> ConfigCurrent:
         project_id = await self.project_id()
+        role = await self._project_role(project_id)
+        can_write = allows_project_action(role, "write")
+        can_execute = allows_project_action(role, "execute")
         scoped = await self.scope()
         current = (
             await self.queries.current(self.requirement_id, "api", STAGE, self.actor_id)
             if scoped
             else CurrentStageView(stage=STAGE, current_token="uninitialized")
         )
-        settings = get_settings().api_interface_match
-        if scoped and (
-            latest := await configuration_attempt(self.session, self.requirement_id, None)
-        ):
-            current.active = latest.status in ACTIVE
+        state = await interface_configuration_state(self.session, self.requirement_id)
+        current.active = current.active or bool(state.active_match_id)
         view = None
         legacy = None
-        unified_enabled = settings.unified_config_enabled
         if current.content:
             source = (
                 await configuration_candidate(
@@ -499,19 +552,29 @@ class ApiInterfaceConfig:
                 InterfaceConfigSelection.model_validate_json(current.content),
                 match_source=source,
             )
-        elif unified_enabled:
-            inputs = await legacy_interface_sources(self.session, self.requirement_id)
-            unified_enabled = not inputs.ambiguous
-            if unified_enabled:
-                legacy = await self.legacy(project_id, inputs=inputs)
+        elif state.legacy_source_state == "unique":
+            entries = await self._legacy_page(offset=0, limit=1)
+            if entries:
+                summary, selection = entries[0]
+                legacy = LegacySeed(
+                    **summary.model_dump(),
+                    interface_config=await display_configuration(
+                        self.session, self.requirement_id, project_id, selection
+                    ),
+                )
+        unified_enabled = state.unified_enabled and can_write
         return ConfigCurrent(
             **current.model_dump(),
             interface_config=view,
-            legacy_seed=legacy[0] if legacy else None,
+            legacy_seed=legacy,
             legacy_match_run_id=await self.match.recoverable_run_id(),
+            legacy_source_state=state.legacy_source_state,
+            auto_capture_blocked_reason=state.auto_capture_blocked(
+                has_current=bool(current.candidate_id), can_execute=can_write and can_execute
+            ),
             capabilities=ConfigCapabilities(
                 unified_enabled=unified_enabled,
-                match_enabled=unified_enabled and settings.enabled,
+                match_enabled=unified_enabled and state.match_enabled and can_execute,
                 dependency_graph_enabled=unified_enabled,
             ),
         )
@@ -606,7 +669,12 @@ class ApiInterfaceConfig:
                 match_source=source,
             ),
             interface_count=len(selection.interface_ids),
-            editable=item.disposition == "available" and not (item.frozen_at or item.is_current),
+            editable=(
+                item.disposition == "available"
+                and not (item.frozen_at or item.is_current)
+                and get_settings().api_interface_match.unified_config_enabled
+                and allows_project_action(await self._project_role(project_id), "write")
+            ),
             adopted_source=ConfigAdoptedSource(
                 candidate_id=candidate_id, content_token=adopted_token
             )
@@ -661,12 +729,10 @@ class ApiInterfaceConfig:
             )
             if replay is not None:
                 return narrow_receipt(replay, str(request.request_id) if derive else None)
-            await require_config_write(self.session, self.requirement_id)
+            require_config_write()
             legacy = None
             if isinstance(request, ConfigCreate) and request.legacy_source:
-                legacy = await self.legacy(parent.project_id, request.legacy_source)
-                if legacy is None:
-                    raise match_error("source_stale", conflict=True)
+                legacy = await self.lock_legacy_seed(request.legacy_source)
             scoped = await self.ensure_scope(parent)
             original = None
             if isinstance(request, ConfigEdit):
@@ -681,7 +747,7 @@ class ApiInterfaceConfig:
                 selection = InterfaceConfigSelection.model_validate_json(original.content)
                 initial = []
             else:
-                selection = legacy[1] if legacy else InterfaceConfigSelection()
+                selection = legacy if legacy is not None else InterfaceConfigSelection()
                 initial = request.interface_ids or []
             add = list(dict.fromkeys([*initial, *request.add_interface_ids]))
             remove = request.remove_interface_ids
@@ -727,6 +793,9 @@ class ApiInterfaceConfig:
                     selection=updated,
                     parent=original,
                     edit=operation == "patch",
+                    legacy_source=request.legacy_source
+                    if isinstance(request, ConfigCreate)
+                    else None,
                 )
             row = await configuration_candidate(self.session, scoped[0], scoped[1], identifier)
             if row is None:

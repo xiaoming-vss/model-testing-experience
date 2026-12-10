@@ -99,10 +99,12 @@ signing_kid = ""
 verification_keys = {}
 
 [control_plane.api_interface_match]
-# 仅在对应 Worker 与技能已经验收后启用；独立部署默认关闭。
+# 自动捕获及旧匹配领取需要已验收的 Worker 和 Skill。
 enabled = false
+# 仅用于已有确认范围的执行和精确恢复。
 generation_enabled = false
-unified_config_enabled = false
+# 关闭后接口配置只读。手工配置不依赖自动捕获。
+unified_config_enabled = true
 
 [control_plane.integration_execution]
 # 默认关闭；完成真实链路和项目验收后，按项目灰度启用。

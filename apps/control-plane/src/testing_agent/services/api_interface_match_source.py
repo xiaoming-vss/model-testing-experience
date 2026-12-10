@@ -334,7 +334,19 @@ async def lock_api_source_root(
         return await lock_frozen_configured_root(session, task=task, source=frozen_source)
     context = frozen_source.get("apiMatchContext")
     if context is None:
-        root, _, _ = await lock_api_generation_source(session, task=task)
+        if (
+            frozen_source.get("taskId") != task.task_id
+            or frozen_source.get("requirementId") != task.requirement_id
+        ):
+            raise SourceClosureError("source_unknown")
+        expected = fingerprint_root_input("api_interfaces", frozen_source)
+        root, _, _ = await lock_api_generation_source(
+            session,
+            task=task,
+            interface_ids=[item["interfaceId"] for item in frozen_source["interfaces"]],
+        )
+        if root != expected:
+            raise SourceClosureError("source_stale")
         return root
     if (
         not isinstance(context, dict)
@@ -393,18 +405,24 @@ async def _selected_api_source(
 
 async def frozen_api_upstream(
     session: AsyncSession, *, task: AiGenerateTask, stage: str, request: CandidateRunRequest
-) -> tuple[RootSnapshot, dict[str, Any]] | None:
+) -> tuple[RootSnapshot, dict[str, Any]]:
     """Select the API branch from the persisted extraction upstream."""
-    if stage == "interface_extract":
-        return None
     source = await _selected_api_source(
         session, task=task, stage="interface_extract", request=request
     )
-    if stage == "generate" and source is not None:
-        design = await _selected_api_source(session, task=task, stage="api_design", request=request)
-        if design is not None and design.get(CONFIG_REF) != source.get(CONFIG_REF):
-            raise SourceClosureError("source_conflict")
-    if source is None or (source.get("apiMatchContext") is None and CONFIG_REF not in source):
-        return None
+    if source is None:
+        raise SourceClosureError("pending_upstream")
     root = await lock_api_source_root(session, task=task, frozen_source=source)
+    if stage == "generate":
+        design = await _selected_api_source(session, task=task, stage="api_design", request=request)
+        if design is not None and (
+            design.get(CONFIG_REF) != source.get(CONFIG_REF)
+            or design.get("apiMatchContext") != source.get("apiMatchContext")
+            or fingerprint_root_input(
+                "api_match_confirmation" if "apiMatchContext" in source else "api_interfaces",
+                design,
+            )
+            != root
+        ):
+            raise SourceClosureError("source_conflict")
     return root, source

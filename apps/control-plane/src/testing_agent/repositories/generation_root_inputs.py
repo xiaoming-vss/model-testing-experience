@@ -155,14 +155,14 @@ async def lock_revision_attachment_hashes(
 
 
 async def lock_api_generation_source(
-    session: AsyncSession, *, task: AiGenerateTask, interface_ids: list[str] | None = None
+    session: AsyncSession, *, task: AiGenerateTask, interface_ids: list[str]
 ) -> tuple[RootSnapshot, list[dict[str, Any]], list[dict[str, Any]]]:
     """Lock and project the API definitions actually selected by a task.
 
     The caller must already authorize and lock the project, requirement and
     task. Repositories are locked before interfaces, matching interface import.
     """
-    ids = list(task.interface_ids_json or []) if interface_ids is None else interface_ids
+    ids = interface_ids
     if (
         task.task_type != "api_case_generate"
         or not task.requirement_id
@@ -224,12 +224,6 @@ async def lock_api_generation_source(
         },
     )
     return root, repository_snapshot, interface_snapshot
-
-
-async def lock_api_interface_root(session: AsyncSession, *, task: AiGenerateTask) -> RootSnapshot:
-    """Lock and fingerprint selected API definitions without returning their contents."""
-    root, _, _ = await lock_api_generation_source(session, task=task)
-    return root
 
 
 async def lock_ui_repository_cases_source(

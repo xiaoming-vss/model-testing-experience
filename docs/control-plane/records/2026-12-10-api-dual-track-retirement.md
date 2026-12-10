@@ -1,0 +1,39 @@
+# 事项 51 A 接口配置切换与旧写入口退役
+
+- 日期：2026-12-10
+- 状态：控制面实施记录
+- 负责人：control-plane maintainer
+- 来源：事项 51 的 BE-11、BE-15，基线 `3200e97f7a848cd730690f9a597198d18afeafa7`
+- 关联：[ADR 0054](../adr/0054-retire-api-dual-track.md)、[统一接口配置](../api-interface-config-contract.md)、[旧匹配与历史恢复](../api-interface-match-contract.md)
+
+## Studio 交接
+
+- API 泳道始终展示 `interface_config`。统一工作台使用 `GET /current` 的 `capabilities`、`legacySourceState`、`autoCaptureBlockedReason` 和 `active`。无任务时 `currentToken=uninitialized`。多历史来源提示选择来源或显式创建空白。已采用清单的继续派发按原采用令牌和尝试身份操作。
+- 在同一阶段前缀 `/v1/requirements/{requirementId}/generation/api/stages/interface_config` 使用 `GET /legacy-sources?page=1&pageSize=20`，结果包含 `items,total,page,pageSize`。手工来源用 `kind=manual_task,taskId`，确认来源用 `kind=confirmed_match,confirmationId`。把该项 `seedToken` 作为 `expectedSeedToken` 提交到 `legacySource`。不存在或跨需求返回 404，权限不足返回 403，令牌失配返回 409 `concurrent_change`。
+- `POST /candidates` 带 `requestId,interfaceIds:[]` 建立空白，或用 `legacySource` 复制来源。用 `POST /candidate-run` 发送本人已选的 `connectionId`、`requestId` 和精确的 `base` 或 `retryAttemptId`。多历史且无采用时，隐式空基准返回 409 `ambiguous_legacy_source`。在途冲突返回 409 `stage_active` 并按匹配类型附 `attemptId` 或 `legacyMatchRunId`。捕获完成按精确尝试和候选身份定位，支持零命中的空清单、冻结命中摘引及重匹配后返回原候选。
+- 去除 `ApiGenerationSourcePanel` 中降级到旧配置页面的逻辑、`RequirementDesignWorkspace` 和配置 modal 的旧 API 接口选择写入、旧匹配 modal 的启动、改选择、确认及场景刷新调用。通用功能、需求分析和 UI 设计配置及历史 GET 仍有效。
+- 保留旧匹配 `GET /runs/latest` 与 `GET /runs/{runId}`、精确提取和导入回执的加载与渲染。保留 `useApiMatchExtraction`、`ApiMatchArtifactSource` 和 `ApiMatchImportHistory` 所用的历史读取。仅已确认且有最近失败、取消或错误提取时提供原范围重试。提交 `confirmationId`、`failedAttemptId`、新请求 UUID 和当前操作者选定的模型连接。重放本次重试使用同一 UUID。
+
+## 响应与消费核对
+
+- 控制面使用响应模型投影新的当前状态和历史分页，已删除路由由 HTTP 路由层处理。通用配置含旧 `interfaceIds` 时请求校验返回 400。普通新提取要求采用过的统一清单，否则返回 400 `pending_upstream`。现存旧手工提取的请求重放早于新写门槛，选中的历史下游依据已保存快照核验。
+- AI Worker 保持 `api_interface_capture/1.0`、`mtx-capture-api-interfaces`、旧 `api_interface_match/1.0`、`mtx-match-api-interfaces` 和 `api_match_context/1.0`。在途 Worker 快照、租约、事件和结果形状继续使用原协议。正式 API/UI Worker 消费的执行协议保持原有契约。
+- 历史回执和产物从原身份读取，旧任务接口列只供历史投影和显式种子使用。已有选择、确认、导入与任务数据留在原结构。没有 Alembic 变更。部署样例打开手工统一配置，两个自动能力开关保持关闭。关闭统一开关时，历史读取、原幂等重放与既有采用下游继续可用。
+
+## 本地验证
+
+工作分支为 `xiaoming-vss/item51-a-retire-api-dual-track`。控制面使用 CPython 3.12.14、uv 0.12.5 和锁定的 dev 依赖，`APP_CONF` 指向隔离配置，常规测试使用 SQLite。CPU 并行使用 12 个 pytest-xdist worker 和 `worksteal`，避免长场景文件独占一个执行槽。真实数据库专项使用一次性 Docker MySQL 8.4.11、`REPEATABLE-READ`、`utf8mb4_0900_ai_ci` 和空的测试库，串行运行。GitLab、模型与对象存储的工作流证据来自夹具。
+
+| 检查 | 结果 |
+| --- | --- |
+| 控制面 `uv run --locked --extra dev python scripts/check.py --static-only` | Ruff lint 和 991 个文件的格式检查通过，mypy 检查 661 个模块无错误 |
+| 控制面定向 `pytest -m 'not mysql'`，包括设计、候选端到端、冻结根及项目写锁模块 | 154 通过 |
+| 控制面快速门禁 `pytest -m 'not mysql and not live'` | 2121 通过，1 跳过，另有 3 个通过的子测试。跳过项需要独立的 S3 验收环境 |
+| 控制面默认全量 `pytest -q -rs` | 2121 通过，270 跳过，另有 3 个通过的子测试。跳过项需要真实 MySQL、对象存储或独立 S3 验收环境 |
+| 控制面真实 MySQL 定向 `pytest -m mysql` | 91 通过、145 筛除。覆盖需求设计与配置、历史确认及冻结下游、配置采用与续跑、生成根、项目锁序、单基线初始化与注释 |
+| 已知的 MySQL 报告并发用例 `test_new_auxiliary_tasks_for_different_objects_run_in_parallel[report]` | 当前分支、独立解包的指定基线各失败 1 项。两次均为一笔提交成功，另一笔在并发屏障返回 `TimeoutError`。本次变更未涉及报告任务锁序 |
+| 根 `python3 -m unittest discover -s tests -v` | 93 项中 88 通过、4 跳过、1 失败。失败为 `traceable_test_points.py` 的 AI Worker 契约副本漂移，独立解包指定基线复现同一项 |
+| `python3 scripts/manage.py compose config --quiet`、`helm lint` 和 `python3 scripts/check_k8s_config.py` | 通过。K8s 示例有四条已有超级管理员占位配置提示 |
+| `python3 scripts/check_docs.py` | 编号、相对链接和 ADR 检查通过。完整检查的四条历史源路径诊断与独立基线输出相同 |
+
+Studio 及共享环境的运行验收由合入方进行。本阶段未对共享控制面、数据库、Worker 或 Skill Store 发布变更。

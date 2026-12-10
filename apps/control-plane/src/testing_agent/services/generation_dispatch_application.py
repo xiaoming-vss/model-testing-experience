@@ -14,7 +14,6 @@ from testing_agent.models.ai_generate_task import AiGenerateTask
 from testing_agent.repositories.auxiliary_execution import lock_or_create_stage
 from testing_agent.repositories.generation_candidate_storage import candidate_stage_scope
 from testing_agent.repositories.generation_current_chain import ensure_empty_slot
-from testing_agent.repositories.generation_root_inputs import lock_api_generation_source
 from testing_agent.schemas.generation_candidates import CandidateRunRequest
 from testing_agent.schemas.requirement_design import DesignKind
 from testing_agent.services.api_interface_config import ApiInterfaceConfig
@@ -78,6 +77,8 @@ class CandidateDispatchApplication:
                 allocated, _ = await lock_or_create_stage(self.session, task.task_id, stage)
                 await ensure_empty_slot(self.session, chain_id=chain_id, stage_id=allocated.id)
         if scoped is None:
+            if (kind, stage) == ("api", "interface_extract"):
+                raise SourceClosureError("pending_upstream")
             raise dynamic_error(ErrBadRequest, "当前生成链尚未初始化")
         return scoped[2]
 
@@ -188,66 +189,53 @@ class CandidateDispatchApplication:
                 else:
                     source["sourceType"] = "requirement"
             elif kind == "api":
-                upstream = await frozen_api_upstream(
-                    self.session, task=task, stage=stage, request=request
-                )
-                if upstream is not None:
-                    root, source = upstream
-                else:
-                    configuration = (
-                        await current_interface_configuration(self.session, task=task)
-                        if stage == "interface_extract"
-                        else None
+                if stage != "interface_extract":
+                    root, source = await frozen_api_upstream(
+                        self.session, task=task, stage=stage, request=request
                     )
-                    if configuration is not None:
-                        if continuation_candidate_id is not None or retry is not None:
-                            guard = request.required_current_source
-                            if (
-                                guard is None
-                                or configuration["contentToken"] != guard.expected_current_token
-                                or (
-                                    continuation_candidate_id is not None
-                                    and configuration["candidateId"] != continuation_candidate_id
-                                )
-                            ):
-                                raise SourceClosureError("concurrent_change")
-                            config = ApiInterfaceConfig(self.chain, requirement_id, actor_id)
-                            recovery = await config.continuation(
-                                configuration["candidateId"], configuration["contentToken"]
-                            )
-                            continuation = recovery.continuation
-                            latest_attempt_id = continuation.attempt_id if continuation else None
-                            if retry is not None:
-                                if (
-                                    continuation is None
-                                    or latest_attempt_id != retry.expected_attempt_id
-                                    or continuation.error_code
-                                    not in {
-                                        "continuation_not_queued",
-                                        "extraction_failed",
-                                        "extraction_canceled",
-                                    }
-                                ):
-                                    raise continuation_changed(latest_attempt_id)
-                            elif latest_attempt_id is not None:
-                                # A user may explicitly retry after the adoption commits.
-                                await self.session.rollback()
-                                return CandidateRunReceipt(
-                                    str(request.request_id), latest_attempt_id, True
-                                )
-                        source[CONFIG_REF] = configuration
-                        root, repositories, interfaces = await lock_configured_definitions(
-                            self.session, task=task, interface_ids=configuration["interfaceIds"]
-                        )
-                    else:
+                else:
+                    configuration = await current_interface_configuration(self.session, task=task)
+                    if configuration is None:
+                        raise SourceClosureError("pending_upstream")
+                    if continuation_candidate_id is not None or retry is not None:
+                        guard = request.required_current_source
                         if (
-                            request.required_current_source
-                            and request.required_current_source.stage == API_INTERFACE_CONFIG
+                            guard is None
+                            or configuration["contentToken"] != guard.expected_current_token
+                            or (
+                                continuation_candidate_id is not None
+                                and configuration["candidateId"] != continuation_candidate_id
+                            )
                         ):
-                            raise SourceClosureError("pending_upstream")
-                        root, repositories, interfaces = await lock_api_generation_source(
-                            self.session, task=task
+                            raise SourceClosureError("concurrent_change")
+                        config = ApiInterfaceConfig(self.chain, requirement_id, actor_id)
+                        recovery = await config.continuation(
+                            configuration["candidateId"], configuration["contentToken"]
                         )
+                        continuation = recovery.continuation
+                        latest_attempt_id = continuation.attempt_id if continuation else None
+                        if retry is not None:
+                            if (
+                                continuation is None
+                                or latest_attempt_id != retry.expected_attempt_id
+                                or continuation.error_code
+                                not in {
+                                    "continuation_not_queued",
+                                    "extraction_failed",
+                                    "extraction_canceled",
+                                }
+                            ):
+                                raise continuation_changed(latest_attempt_id)
+                        elif latest_attempt_id is not None:
+                            # A user may explicitly retry after the adoption commits.
+                            await self.session.rollback()
+                            return CandidateRunReceipt(
+                                str(request.request_id), latest_attempt_id, True
+                            )
+                    source[CONFIG_REF] = configuration
+                    root, repositories, interfaces = await lock_configured_definitions(
+                        self.session, task=task, interface_ids=configuration["interfaceIds"]
+                    )
                     requirement = await self.chain.tasks.get_requirement(requirement_id)
                     if requirement is None:
                         raise SourceClosureError("source_unknown")

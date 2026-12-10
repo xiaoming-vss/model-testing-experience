@@ -5,7 +5,6 @@ from testing_agent.core.errors import success_payload
 from testing_agent.schemas.requirement_design import (
     DesignKind,
     RequirementDesignConfigurationRequest,
-    RequirementDesignRunRequest,
 )
 from testing_agent.services.requirement_design import RequirementDesignService
 
@@ -58,13 +57,3 @@ async def configure_requirement_design(
             user_id,
         )
     )
-
-
-async def start_requirement_design(
-    requirement_id: str,
-    kind: DesignKind,
-    body: RequirementDesignRunRequest,
-    user_id: str = Depends(get_current_user_id),
-    service: RequirementDesignService = Depends(get_requirement_design_service),
-):
-    await service.reject_standalone_run(requirement_id, kind, body.task_id, user_id)

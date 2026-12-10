@@ -113,8 +113,8 @@ class AsyncSessionAdapter:
         with self.sync.begin_nested():
             yield
 
-    async def run_sync(self, fn):
-        return fn(self.sync)
+    async def run_sync(self, fn, *args, **kwargs):
+        return fn(self.sync, *args, **kwargs)
 
     async def execute(self, stmt):
         return self.sync.execute(stmt)
@@ -122,8 +122,8 @@ class AsyncSessionAdapter:
     async def scalar(self, stmt):
         return self.sync.scalar(stmt)
 
-    async def get(self, entity, key):
-        return self.sync.get(entity, key)
+    async def get(self, entity, key, **kwargs):
+        return self.sync.get(entity, key, **kwargs)
 
     async def scalars(self, stmt):
         return self.sync.scalars(stmt)
