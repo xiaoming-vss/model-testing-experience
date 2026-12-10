@@ -189,6 +189,11 @@ async def display_configuration(
             record_version=row.get("recordVersion"),
             definition_digest=row.get("definitionDigest"),
             match_reason=selection.match_reasons.get(identifier),
+            match_evidence=(
+                selection.match_evidence.get(identifier)
+                if selection.sources[identifier] == "automatic"
+                else None
+            ),
         )
         for identifier in selection.interface_ids
         for row in [summaries.get(identifier, {})]

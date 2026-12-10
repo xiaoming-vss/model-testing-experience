@@ -19,6 +19,10 @@
 
 清单结构为 `{schemaVersion:"api_interface_config/1.0",interfaceIds,items}`。每行包括 `interfaceId,source,availability,name,method,path,fullPath,softwareRepositoryId,softwareRepositoryName`，按 ID 去重并同序。来源是 `automatic/manual`。捕获命中的行可附 `matchReason`，为冻结时的简短业务依据。不可用接口保留 ID 并返回空展示字段。库中的手动可选范围为同项目，自动范围仅为该需求有效关联仓。对未经授权的接口 ID 使用相同的不可用响应。
 
+`GET /current` 和 `GET /candidates/{candidateId}` 的自动选中行可附只读 `matchEvidence: {sourceBlockId, locator, quote}`，用于展开同一行的命中原文。`quote` 是该次有效匹配引用的逐字摘引，最多 800 字符；`locator` 从冻结来源块取得。显式命中使用已闭合引用的摘引，语义命中使用给出该行理由的评估所引用的摘引。没有符合长度和来源的摘引、手工行或未记录摘引的旧快照省略该字段。客户端可在字段缺省时只显示 `matchReason`。
+
+保留的自动行随候选编辑、派生和重匹配基准继承已有摘引。重新命中时理由和摘引一起更新，移除或改为手工行时移除该行摘引。采用和历史候选各按自身冻结版本读取；接口定义后续变更不会改写需求摘引。字段沿用需求项目读权限，不接收客户端写入，尝试与写入回执维持原有响应形状。证据按接口 ID 保存在候选内容的可选 `matchEvidence` 对象中，缺省为空。
+
 `base` 支持 `{kind:"current",expectedCurrentToken}`、`{kind:"candidate",candidateId,expectedCandidateToken,expectedAttemptId}` 或 `{kind:"legacy",legacySource}`。手工与确认历史种子用 `legacySeed` 中的精确 `taskId` 或 `confirmationId` 和 `seedToken`（提交字段为 `expectedSeedToken`）。旧动作草稿仍按旧协议精确寻址。尚无统一采用且历史来源有歧义时，需求级 `unifiedEnabled` 和 `matchEnabled` 均为 `false`，`legacySeed` 为空，客户端继续使用旧入口。真正无历史的空槽仍按开关启用。首次统一写入、采用和匹配发布在所属事务内检查历史歧义；已有统一采用时继续按冻结选集消费。读取或生成不产生采用。
 
 `queued/running/succeeded/empty/failed` 是匹配尝试投影。捕获完成后返回 `succeeded` 和可编辑的 `candidateId`，零命中时保留基准选集，基准为空时发布空候选。历史尝试仍可能返回 `empty` 和空 `candidateId`。当前采用由成员单独确认。未收录的仓库、目录版本漂移和已失效的继承项可见于 `warnings`。冻结候选可派生，新修改保存新的尝试和令牌。移除与清单一起保存。重复追加已手工加入的 ID 保留原候选令牌、快照和尝试身份。相同请求 UUID、请求体和发起人重放原回执；明确失败后用新 UUID 和 `retryAttemptId` 重试。权限回读仍生效。

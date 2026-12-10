@@ -14,6 +14,14 @@ from testing_agent.schemas.generation_candidates import (
     Identifier,
 )
 
+MATCH_EVIDENCE_QUOTE_LIMIT = 800
+
+
+class InterfaceMatchEvidence(CandidateContract):
+    source_block_id: Identifier
+    locator: str
+    quote: str = Field(min_length=1, max_length=MATCH_EVIDENCE_QUOTE_LIMIT)
+
 
 class InterfaceConfigItem(CandidateContract):
     interface_id: Identifier
@@ -28,6 +36,9 @@ class InterfaceConfigItem(CandidateContract):
     record_version: int | None = None
     definition_digest: str | None = None
     match_reason: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    match_evidence: InterfaceMatchEvidence | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class MatchReportMaterial(CandidateContract):

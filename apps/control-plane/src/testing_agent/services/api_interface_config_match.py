@@ -16,7 +16,7 @@ from testing_agent.domain.api_interface_config import (
     CONFIG_RUN,
     CONFIG_VERSION,
     InterfaceConfigSelection,
-    capture_match_reasons,
+    capture_match_details,
     interface_support_by_action,
 )
 from testing_agent.domain.api_interface_match import (
@@ -417,12 +417,22 @@ async def publish_interface_configuration(
     )
     merged = base.merge(valid, set(current) | retained_graph_ids)
     if capture:
+        reasons, quotes = capture_match_details(result, support, valid)
         merged = merged.model_copy(
             update={
-                "match_reasons": {
-                    **merged.match_reasons,
-                    **capture_match_reasons(result, support, valid),
-                }
+                "match_reasons": {**merged.match_reasons, **reasons},
+                "match_evidence": {
+                    **{
+                        key: quote
+                        for key, quote in merged.match_evidence.items()
+                        if key not in reasons
+                    },
+                    **{
+                        key: quote
+                        for key, quote in quotes.items()
+                        if merged.sources[key] == "automatic"
+                    },
+                },
             }
         )
     else:
