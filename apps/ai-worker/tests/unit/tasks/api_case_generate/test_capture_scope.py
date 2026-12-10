@@ -219,21 +219,33 @@ class CaptureScopeTests(unittest.TestCase):
                 self.assertTrue(output["actionMatches"][0]["assessments"])
                 self.assertFalse(output["actionMatches"][1]["assessments"])
 
-    def test_business_uuid_can_prove_semantic_match_at_every_catalog_status(self):
-        quote = "查询订单 550e8400-e29b-41d4-a716-446655440000 的退款记录"
+    def test_uuid_evidence_respects_formatted_labels_at_every_catalog_status(self):
+        identifier = "550e8400-e29b-41d4-a716-446655440000"
+        cases = (
+            (f"查询退款时使用 **接口 ID**：{identifier}。", False),
+            (f"调用 `接口`　`ID` ： `{identifier}`。", False),
+            (f"调用 ***接口 `ID`***：　`{identifier}`。", False),
+            (f"Use the __API_ID:__ `{identifier}` to look up refunds.", False),
+            (f"`{identifier}` 是全局 *接口标识*。", False),
+            (f"查询订单 {identifier} 的退款记录", True),
+            (f"查询 **订单 ID**：`{identifier}` 的退款记录", True),
+        )
         for status in ("failed", "limited", "complete"):
-            with self.subTest(status=status):
-                frozen = frozen_match()
-                frozen["repositories"].append(
-                    {"softwareRepositoryId": "other-repo", "status": status}
-                )
-                frozen["materialBlocks"][0]["text"] = quote
-                material = material_output(direct=False)
-                material["evidence"][0]["quote"] = quote
-                model = respond(material)
-                output = match(model, frozen)
-                self.assertEqual(len(model.prompts), 2)
-                self.assertEqual(output["actionMatches"][0]["assessments"][0]["fit"], "semantic")
+            for quote, semantic in cases:
+                with self.subTest(status=status, quote=quote):
+                    frozen = frozen_match()
+                    frozen["repositories"].append(
+                        {"softwareRepositoryId": "other-repo", "status": status}
+                    )
+                    frozen["materialBlocks"][0]["text"] = quote
+                    material = material_output(direct=False)
+                    material["evidence"][0]["quote"] = quote
+                    model = respond(material)
+                    output = match(model, frozen)
+                    self.assertEqual(output["evidence"][0]["quote"], quote)
+                    self.assertEqual(len(model.prompts), 2 if semantic else 1)
+                    fits = [row["fit"] for row in output["actionMatches"][0]["assessments"]]
+                    self.assertEqual(fits, ["semantic"] if semantic else [])
 
     def test_repair_requires_explicit_references_field(self):
         material = material_output(direct=False)

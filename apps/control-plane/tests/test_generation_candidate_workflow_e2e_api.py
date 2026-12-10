@@ -7078,10 +7078,25 @@ def test_capture_preserves_proved_anchors_with_incomplete_repository_search(
 
 
 @pytest.mark.parametrize("repo_status", ["failed", "limited", "complete"])
-def test_capture_uses_business_uuid_evidence_at_every_catalog_status(config_ready, repo_status):
+@pytest.mark.parametrize(
+    ("quote_template", "semantic"),
+    [
+        ("查询退款时使用 **接口 ID**：{identifier}。", False),
+        ("调用 `接口`　`ID` ： `{identifier}`。", False),
+        ("调用 ***接口 `ID`***：　`{identifier}`。", False),
+        ("Use the __API_ID:__ `{identifier}` to look up refunds.", False),
+        ("`{identifier}` 是全局 *接口标识*。", False),
+        ("查询订单 {identifier} 的退款记录", True),
+        ("查询 **订单 ID**：`{identifier}` 的退款记录", True),
+    ],
+    ids=["bold", "split-code", "nested", "english", "suffix", "business", "formatted-business"],
+)
+def test_capture_uuid_evidence_respects_formatted_labels_at_every_catalog_status(
+    config_ready, repo_status, quote_template, semantic
+):
     ready = config_ready
     ready.match_url = ready.config_path
-    quote = "查询订单 550e8400-e29b-41d4-a716-446655440000 的退款记录"
+    quote = quote_template.format(identifier="550e8400-e29b-41d4-a716-446655440000")
 
     def prepare(frozen):
         frozen["repositories"].append(
@@ -7103,10 +7118,11 @@ def test_capture_uses_business_uuid_evidence_at_every_catalog_status(config_read
     )
     assert attempt["status"] == "succeeded"
     selection = config_saved(ready, attempt)["interfaceConfig"]
-    assert selection["interfaceIds"] == ["orders-create"]
-    assert selection["items"][0]["matchReason"] == "查询订单退款记录"
+    assert selection["interfaceIds"] == (["orders-create"] if semantic else [])
+    if semantic:
+        assert selection["items"][0]["matchReason"] == "查询订单退款记录"
     assert ("partial_catalog" in attempt["warnings"]) == (repo_status != "complete")
-    assert "direct_reference_unresolved" not in attempt["warnings"]
+    assert ("direct_reference_unresolved" in attempt["warnings"]) == (not semantic)
 
 
 def test_unified_duplicate_manual_add_keeps_version_and_replays(config_ready):

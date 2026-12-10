@@ -159,6 +159,21 @@ LABELED_INTERFACE_ID = re.compile(
 )
 LITERAL_WRAPPERS = " \t\r\n\u3000`\"'“”‘’{}[]()（）【】<>《》.,，。:：;；!?！？"
 IDENTIFIER_TOKEN = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*")
+INLINE_EMPHASIS = re.compile(
+    r"(?P<marker>\*{1,3}|(?<![A-Za-z0-9_-])_{1,3})(?=\S)"
+    r"(?P<text>[^\r\n]+?)(?<=\S)(?P=marker)"
+)
+INLINE_CODE = re.compile(r"(?P<marker>`+)(?P<text>[^\r\n]+?)(?P=marker)")
+
+
+def _has_uuid_reference(quote: str) -> bool:
+    # Match the displayed label while keeping the original quote for verification.
+    text = INLINE_EMPHASIS.sub(r" \g<text> ", quote)
+    text = INLINE_CODE.sub(r" \g<text> ", text)
+    return bool(
+        STANDALONE_INTERFACE_ID.fullmatch(text.strip(LITERAL_WRAPPERS))
+        or LABELED_INTERFACE_ID.search(text)
+    )
 
 
 def literal_reference_evidence(
@@ -171,8 +186,7 @@ def literal_reference_evidence(
         if HTTP_ROUTE_MENTION.search(item["quote"])
         or ROUTE_MENTION.search(item["quote"])
         or item["quote"].strip() == "/"
-        or STANDALONE_INTERFACE_ID.fullmatch(item["quote"].strip(LITERAL_WRAPPERS))
-        or LABELED_INTERFACE_ID.search(item["quote"])
+        or _has_uuid_reference(item["quote"])
         or not catalog_ids.isdisjoint(IDENTIFIER_TOKEN.findall(item["quote"]))
     }
 
