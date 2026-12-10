@@ -12,8 +12,11 @@ from testing_agent.schemas.api_interface_match import MatchOutput
 MATCH_TYPE = "api_interface_match"
 MATCH_STAGE = "match"
 MATCH_CAPABILITY = "api_interface_match/1.0"
+CAPTURE_CAPABILITY = "api_interface_capture/1.0"
 CONTEXT_VERSION = "api_match_context/1.0"
 INPUT_VERSION = "api_interface_match_input/1.0"
+CAPTURE_MODE = "interface_capture"
+CAPTURE_SKILL = "mtx-capture-api-interfaces"
 POLICY_VERSION = "direct_reference/1.0"
 COMPLETE = {"complete", "empty"}
 COMPARISON_FIELDS = {
@@ -65,51 +68,153 @@ def _quoted_id(identifier: str, quote: str) -> bool:
     return bool(re.search(rf"(?<![a-zA-Z0-9_.-]){re.escape(identifier)}(?![a-zA-Z0-9_.-])", quote))
 
 
+def _direct_reference_matches(
+    ref: dict[str, Any],
+    source_blocks: list[str],
+    evidence: dict[str, dict[str, Any]],
+    catalog: list[dict[str, Any]],
+) -> set[str] | None:
+    item = evidence[ref["evidenceId"]]
+    if item["sourceBlockId"] not in source_blocks:
+        return None
+    quote = item["quote"]
+    if ref.get("softwareRepositoryId") and not _quoted_id(ref["softwareRepositoryId"], quote):
+        return None
+    if ref["kind"] == "interface_id":
+        identifier = ref.get("interfaceId")
+        if not identifier or not _quoted_id(identifier, quote):
+            return None
+        found = {row["interfaceId"] for row in catalog if row["interfaceId"] == identifier}
+    else:
+        method, path = (ref.get("method") or "").upper(), ref.get("path")
+        if (
+            not method
+            or not path
+            or not re.search(
+                rf"(?<![a-zA-Z0-9_])(?i:{re.escape(method)})\s+"
+                rf"{re.escape(path)}(?![a-zA-Z0-9/._~-])",
+                quote,
+            )
+        ):
+            return None
+        try:
+            canonical_path = normalize_path(path)
+        except ValueError:
+            return None
+        found = {
+            row["interfaceId"]
+            for row in catalog
+            if row["method"] == method and canonical_path in {row["path"], row["fullPath"]}
+        }
+    repo = ref.get("softwareRepositoryId")
+    if repo:
+        found &= {row["interfaceId"] for row in catalog if row["softwareRepositoryId"] == repo}
+    return found
+
+
 def direct_matches(
     action: dict[str, Any], evidence: dict[str, dict[str, Any]], catalog: list[dict[str, Any]]
 ) -> set[str] | None:
     """Every positive material reference must resolve to the same unique record."""
-    matches: list[set[str]] = []
-    for ref in action["references"]:
-        item = evidence[ref["evidenceId"]]
-        if item["sourceBlockId"] not in action["sourceBlockIds"]:
-            return None
-        quote = item["quote"]
-        if ref.get("softwareRepositoryId") and not _quoted_id(ref["softwareRepositoryId"], quote):
-            return None
-        if ref["kind"] == "interface_id":
-            identifier = ref.get("interfaceId")
-            if not identifier or not _quoted_id(identifier, quote):
-                return None
-            found = {row["interfaceId"] for row in catalog if row["interfaceId"] == identifier}
-        else:
-            method, path = (ref.get("method") or "").upper(), ref.get("path")
-            if (
-                not method
-                or not path
-                or not re.search(
-                    rf"(?<![a-zA-Z0-9_])(?i:{re.escape(method)})\s+"
-                    rf"{re.escape(path)}(?![a-zA-Z0-9/._~-])",
-                    quote,
-                )
-            ):
-                return None
-            try:
-                canonical_path = normalize_path(path)
-            except ValueError:
-                return None
-            found = {
-                row["interfaceId"]
-                for row in catalog
-                if row["method"] == method and canonical_path in {row["path"], row["fullPath"]}
-            }
-        repo = ref.get("softwareRepositoryId")
-        if repo:
-            found &= {row["interfaceId"] for row in catalog if row["softwareRepositoryId"] == repo}
-        matches.append(found)
+    matches = [
+        _direct_reference_matches(ref, action["sourceBlockIds"], evidence, catalog)
+        for ref in action["references"]
+    ]
     if not matches or any(found != matches[0] for found in matches):
         return None
     return matches[0]
+
+
+HTTP_ROUTE_MENTION = re.compile(
+    r"(?<![a-z0-9_])(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)"
+    r"`?(?:\s*:\s*|\s+)`?(?:https?://|/)",
+    re.IGNORECASE,
+)
+ROUTE_MENTION = re.compile(
+    r"https?://[^\s<>`\"']+"
+    r"|(?<![\w./%~-])/+(?=[\w%{~.?-])"
+    r"|(?<=[\u3400-\u9fff])/+(?=[a-z0-9_%{~.?-])"
+    r"|(?<=[`\"'“‘])\s*/\s*(?=[`\"'”’])",
+    re.IGNORECASE,
+)
+# Interface creation and import both use str(uuid4()).
+UUID4_LITERAL = (
+    r"(?:urn:uuid:)?(?:"
+    r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
+    r"|[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15})"
+)
+INTERFACE_ID_LABEL = (
+    r"(?:接口\s*(?:id|uuid|标识符?|编号)"
+    r"|(?<![a-z0-9_-])(?:interface|api)[\s_-]*(?:id|uuid)(?![a-z0-9_-]))"
+)
+STANDALONE_INTERFACE_ID = re.compile(UUID4_LITERAL, re.IGNORECASE)
+LABELED_INTERFACE_ID = re.compile(
+    rf"(?:{INTERFACE_ID_LABEL}|接口)"
+    r"[\s`\"'”’]*(?:为|是|is\b)?\s*[:：=]?[\s`\"'“‘{\[(（]*"
+    rf"{UUID4_LITERAL}(?![a-z0-9_-])"
+    rf"|(?<![a-z0-9_-]){UUID4_LITERAL}(?![a-z0-9_-])"
+    r"[\s`\"'”’}\])）]*(?:为|是|即|is\b)\s*(?:(?:平台|全局)\s*)?"
+    rf"{INTERFACE_ID_LABEL}",
+    re.IGNORECASE,
+)
+LITERAL_WRAPPERS = " \t\r\n\u3000`\"'“”‘’{}[]()（）【】<>《》.,，。:：;；!?！？"
+IDENTIFIER_TOKEN = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*")
+INLINE_EMPHASIS = re.compile(
+    r"(?P<marker>\*{1,3}|(?<![A-Za-z0-9_-])_{1,3})(?=\S)"
+    r"(?P<text>[^\r\n]+?)(?<=\S)(?P=marker)"
+)
+INLINE_CODE = re.compile(r"(?P<marker>`+)(?P<text>[^\r\n]+?)(?P=marker)")
+
+
+def _has_uuid_reference(quote: str) -> bool:
+    # Match the displayed label while keeping the original quote for verification.
+    text = INLINE_EMPHASIS.sub(r" \g<text> ", quote)
+    text = INLINE_CODE.sub(r" \g<text> ", text)
+    return bool(
+        STANDALONE_INTERFACE_ID.fullmatch(text.strip(LITERAL_WRAPPERS))
+        or LABELED_INTERFACE_ID.search(text)
+    )
+
+
+def literal_reference_evidence(
+    evidence: dict[str, dict[str, Any]], catalog_ids: set[str]
+) -> set[str]:
+    """Identify quotes that need structured references before they can prove a match."""
+    return {
+        key
+        for key, item in evidence.items()
+        if HTTP_ROUTE_MENTION.search(item["quote"])
+        or ROUTE_MENTION.search(item["quote"])
+        or item["quote"].strip() == "/"
+        or _has_uuid_reference(item["quote"])
+        or not catalog_ids.isdisjoint(IDENTIFIER_TOKEN.findall(item["quote"]))
+    }
+
+
+def capture_direct_matches(
+    action: dict[str, Any],
+    evidence: dict[str, dict[str, Any]],
+    catalog: list[dict[str, Any]],
+    repositories: list[dict[str, Any]],
+) -> set[str]:
+    """Require an unambiguous reference in a scope that can establish uniqueness."""
+    complete_repos = {
+        row.get("softwareRepositoryId") for row in repositories if row["status"] in COMPLETE
+    }
+    complete = bool(repositories) and all(row["status"] in COMPLETE for row in repositories)
+    matches = []
+    anchors: set[str] = set()
+    for ref in action["references"]:
+        found = _direct_reference_matches(ref, action["sourceBlockIds"], evidence, catalog)
+        if not found:
+            return set()
+        matches.append(found)
+        repo = ref.get("softwareRepositoryId")
+        if len(found) == 1 and (
+            ref["kind"] == "interface_id" or (repo in complete_repos if repo else complete)
+        ):
+            anchors.update(found)
+    return anchors.intersection(*matches)
 
 
 def _unique(items: list[dict[str, Any]], key: str) -> dict[str, dict[str, Any]]:
@@ -291,12 +396,39 @@ def validate_match_output(raw: Any, frozen: dict[str, Any]) -> dict[str, Any]:
     result = MatchOutput.model_validate(raw).model_dump(
         mode="json", by_alias=True, exclude_none=True
     )
+    capture = frozen.get("matchMode") == CAPTURE_MODE
+    capture_result = result.get("matchMode") == CAPTURE_MODE
+    if (capture_result and not capture) or (
+        frozen.get("skillName") == CAPTURE_SKILL and not (capture and capture_result)
+    ):
+        raise ValueError("match result mode does not match the frozen task")
+    if capture:
+        # A worker finishing during rollout may still return the old graph shape.
+        result["matchMode"] = CAPTURE_MODE
+        result["coverageGaps"] = []
+        for scenario in result["scenarios"]:
+            scenario["dependencies"] = []
+            scenario["unresolved"] = []
+            for action in scenario["actions"]:
+                action["preconditions"] = []
+                action.pop("stateTransition", None)
+        for match in result["actionMatches"]:
+            if any(gap["code"] == "direct_reference_unresolved" for gap in match["unresolved"]):
+                match["assessments"] = []
+            match["unresolved"] = []
+            for assessment in match["assessments"]:
+                for difference in assessment["differences"]:
+                    difference.pop("fieldPath", None)
     blocks = _unique(frozen["materialBlocks"], "sourceBlockId")
     catalog = _unique(frozen["catalog"], "interfaceId")
     evidence = _unique(result["evidence"], "evidenceId")
     for item in evidence.values():
         block = blocks.get(item["sourceBlockId"])
-        if not block or item["quote"] not in block["text"]:
+        if (
+            not block
+            or item["quote"] not in block["text"]
+            or (capture and not item["quote"].strip())
+        ):
             raise ValueError("invalid material quote")
         item["locator"] = block["locator"]
     scenarios = _unique(result["scenarios"], "scenarioId")
@@ -347,7 +479,8 @@ def validate_match_output(raw: Any, frozen: dict[str, Any]) -> dict[str, Any]:
                         and (ref.get("interfaceId") or not ref.get("method") or not ref.get("path"))
                     )
                     or (
-                        ref.get("softwareRepositoryId")
+                        not capture
+                        and ref.get("softwareRepositoryId")
                         and ref["softwareRepositoryId"]
                         not in {repo.get("softwareRepositoryId") for repo in frozen["repositories"]}
                     )
@@ -397,6 +530,17 @@ def validate_match_output(raw: Any, frozen: dict[str, Any]) -> dict[str, Any]:
                 or ref["recordVersion"] != catalog[identifier]["recordVersion"]
                 or identifier in assessed
                 or not set(assessment["evidenceIds"]) <= evidence.keys()
+                or (
+                    capture_result
+                    and (
+                        not assessment["evidenceIds"]
+                        or any(
+                            evidence[key]["sourceBlockId"]
+                            not in actions[action_id]["sourceBlockIds"]
+                            for key in assessment["evidenceIds"]
+                        )
+                    )
+                )
             ):
                 raise ValueError("out-of-scope candidate or evidence")
             if any(

@@ -16,12 +16,15 @@ from testing_agent.domain.api_interface_config import (
     CONFIG_RUN,
     CONFIG_VERSION,
     InterfaceConfigSelection,
+    capture_match_reasons,
     interface_support_by_action,
 )
 from testing_agent.domain.api_interface_match import (
+    CAPTURE_CAPABILITY,
+    CAPTURE_MODE,
+    CAPTURE_SKILL,
     COMPLETE,
     INPUT_VERSION,
-    MATCH_CAPABILITY,
     MATCH_STAGE,
     POLICY_VERSION,
     digest,
@@ -167,7 +170,7 @@ class InterfaceConfigMatch:
             if replay is not None:
                 return replay
             await require_config_write(self.session, self.requirement_id)
-            require_match_capability(MATCH_CAPABILITY)
+            require_match_capability(CAPTURE_CAPABILITY)
         files = self.config.chain.files
         if files is None:
             raise match_error("missing_material")
@@ -187,7 +190,7 @@ class InterfaceConfigMatch:
             if replay is not None:
                 return replay
             await require_config_write(self.session, self.requirement_id)
-            require_match_capability(MATCH_CAPABILITY)
+            require_match_capability(CAPTURE_CAPABILITY)
             await self.match.ensure_task(MATCH_KIND, parent)
             match_scope = await candidate_stage_scope(
                 self.session, requirement_id=self.requirement_id, kind=MATCH_KIND, stage=MATCH_STAGE
@@ -285,13 +288,11 @@ class InterfaceConfigMatch:
             blocks, items = material_projection(material)
             if len(json.dumps([blocks, items], ensure_ascii=False).encode()) > 1_000_000:
                 raise match_error("material_limit_reached")
-            catalog = await read_catalog(
-                self.session, repositories, statuses, dependency_fields=True
-            )
+            catalog = await read_catalog(self.session, repositories, statuses)
             frozen = {
                 "schemaVersion": INPUT_VERSION,
-                "scenarioGraph": True,
-                "skillName": "mtx-match-api-interfaces",
+                "matchMode": CAPTURE_MODE,
+                "skillName": CAPTURE_SKILL,
                 "policyVersion": POLICY_VERSION,
                 "materialRef": material_ref(material),
                 "profileRef": profile,
@@ -373,9 +374,12 @@ async def publish_interface_configuration(
     frozen = source["apiMatchInput"]
     base = InterfaceConfigSelection.model_validate(target["base"])
     catalog = {row["interfaceId"]: row for row in frozen["catalog"]}
-    # One support derivation per request: the same roles decide membership here and
-    # the steps that ``project_match_graph`` writes.
-    support, unresolved_actions = interface_support_by_action(result, frozen["catalog"])
+    capture = result.get("matchMode") == CAPTURE_MODE
+    support, unresolved_actions = interface_support_by_action(
+        result,
+        frozen["catalog"],
+        capture_repositories=frozen["repositories"] if capture else None,
+    )
     related = set().union(*support.values())
     matched = related - set(base.excluded_interface_ids)
     task = scoped[2]
@@ -404,14 +408,25 @@ async def publish_interface_configuration(
         warnings.append("partial_catalog")
     if set(base.interface_ids) - current.keys():
         warnings.append("base_interface_unavailable")
-    candidate_id = None
-    if valid:
-        retained_graph_ids = (
-            {step.interface_id for scenario in base.graph.scenarios for step in scenario.steps}
-            if base.graph
-            else set()
+    if not valid and not capture:
+        return {CONFIG_RUN: {"candidateId": None, "warnings": warnings}}
+    retained_graph_ids = (
+        {step.interface_id for scenario in base.graph.scenarios for step in scenario.steps}
+        if base.graph
+        else set()
+    )
+    merged = base.merge(valid, set(current) | retained_graph_ids)
+    if capture:
+        merged = merged.model_copy(
+            update={
+                "match_reasons": {
+                    **merged.match_reasons,
+                    **capture_match_reasons(result, support, valid),
+                }
+            }
         )
-        merged = base.merge(valid, set(current) | retained_graph_ids)
+    else:
+        # Only completions from old snapshots can still carry an automatic graph.
         definitions = await read_dependency_definitions(
             session, task.project_id, set(merged.interface_ids)
         )
@@ -455,15 +470,15 @@ async def publish_interface_configuration(
                 "unresolved": unresolved,
             }
         )
-        candidate_id = await local_candidate(
-            session,
-            task=task,
-            chain_id=scoped[0],
-            stage_id=scoped[1],
-            actor_id=attempt.requested_by,
-            selection=merged,
-            match_attempt_id=attempt.id,
-        )
+    candidate_id = await local_candidate(
+        session,
+        task=task,
+        chain_id=scoped[0],
+        stage_id=scoped[1],
+        actor_id=attempt.requested_by,
+        selection=merged,
+        match_attempt_id=attempt.id,
+    )
     return {CONFIG_RUN: {"candidateId": candidate_id, "warnings": warnings}}
 
 

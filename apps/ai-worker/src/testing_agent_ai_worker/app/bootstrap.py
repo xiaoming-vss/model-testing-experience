@@ -27,6 +27,7 @@ from testing_agent_ai_worker.platform.skills import SkillPreparer
 from testing_agent_ai_worker.platform.task_source import HttpClaimTaskSource
 from testing_agent_ai_worker.tasks.api_case_generate.executor import ApiCaseExecutor
 from testing_agent_ai_worker.tasks.api_interface_match.contracts import (
+    CAPTURE_CAPABILITY,
     CONTEXT_VERSION,
     MATCH_CAPABILITY,
 )
@@ -76,7 +77,7 @@ def build_task_poller(settings: Settings) -> TaskPoller:
         snapshot_path_template=settings.platform.task_snapshot_path,
         llm_credentials_path_template=settings.platform.task_llm_credentials_path,
         worker_id=settings.worker.worker_id,
-        capabilities=(MATCH_CAPABILITY, CONTEXT_VERSION)
+        capabilities=(MATCH_CAPABILITY, CONTEXT_VERSION, CAPTURE_CAPABILITY)
         if os.getenv("TESTING_AGENT_API_MATCH_CAPABILITIES") == "1"
         else (),
     )

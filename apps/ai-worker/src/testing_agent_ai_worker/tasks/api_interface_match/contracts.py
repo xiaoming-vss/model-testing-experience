@@ -5,10 +5,21 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from pydantic.alias_generators import to_camel
 
+from testing_agent_ai_worker.skill_names import API_CAPTURE_SKILL, API_MATCH_SKILL
+
 INPUT_VERSION = "api_interface_match_input/1.0"
 RESULT_VERSION = "api_interface_match_result/1.0"
 MATCH_CAPABILITY = "api_interface_match/1.0"
+CAPTURE_CAPABILITY = "api_interface_capture/1.0"
+CAPTURE_MODE = "interface_capture"
 CONTEXT_VERSION = "api_match_context/1.0"
+
+
+def match_skill(frozen: dict) -> str:
+    if frozen.get("matchMode") == CAPTURE_MODE and frozen.get("skillName") == API_CAPTURE_SKILL:
+        return API_CAPTURE_SKILL
+    return API_MATCH_SKILL
+
 
 Id = Annotated[str, StringConstraints(min_length=1, max_length=128)]
 Text = Annotated[str, StringConstraints(min_length=1, max_length=4000)]

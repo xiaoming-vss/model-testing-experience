@@ -10,7 +10,7 @@ from functools import partial
 from hashlib import sha256
 from threading import Barrier, Event
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import pytest
@@ -1958,13 +1958,38 @@ def simulated_match(
     start_path="/runs",
     start_data=None,
     unified=False,
+    prepare_frozen=None,
 ):
     params = start_data or {}
-    run = browser_post(
-        ready, start_path, **params, **({"requestId": request_id} if request_id else {})
-    )
+    queue_attempt = ApiInterfaceMatch.queue_attempt
+
+    async def queue_historical_snapshot(service, task, kind, stage, request, root, source):
+        frozen = source["apiMatchInput"]
+        if unified:
+            if getattr(ready, "legacy_match_snapshot", False):
+                del frozen["matchMode"]
+                frozen["scenarioGraph"] = True
+                frozen["skillName"] = "mtx-match-api-interfaces"
+            if getattr(ready, "transition_match_snapshot", False):
+                frozen["skillName"] = "mtx-match-api-interfaces"
+        if prepare_frozen is not None:
+            prepare_frozen(frozen)
+        return await queue_attempt(service, task, kind, stage, request, root, source)
+
+    with patch.object(ApiInterfaceMatch, "queue_attempt", queue_historical_snapshot):
+        run = browser_post(
+            ready, start_path, **params, **({"requestId": request_id} if request_id else {})
+        )
     match_worker_claim(ready, status=204)
-    claim = match_worker_claim(ready, ["api_interface_match/1.0"])
+    capture = unified and not (
+        getattr(ready, "legacy_match_snapshot", False)
+        or getattr(ready, "transition_match_snapshot", False)
+    )
+    if capture:
+        match_worker_claim(ready, ["api_interface_match/1.0"], status=204)
+    claim = match_worker_claim(
+        ready, ["api_interface_capture/1.0" if capture else "api_interface_match/1.0"]
+    )
     assert claim["attemptId"] == run["attemptId"]
     assert claim["currentStage"] == "match"
     response = ready.api.get(
@@ -2019,6 +2044,8 @@ def simulated_match(
             }
         ],
     }
+    if capture:
+        output["matchMode"] = "interface_capture"
     if edit is not None:
         edit(output)
     worker_event(ready, claim, "started")
@@ -2635,6 +2662,39 @@ def test_match_rejects_out_of_catalog_and_semantic_preselection(api_match_ready)
             ready, f"/runs/{run['runId']}/confirm", status=400, **confirmation_request(run)
         )["reason"]
         == "invalid_scenario_scope"
+    )
+
+
+def test_legacy_confirm_rejects_capture_completion_and_keeps_old_publication_readable(
+    api_match_ready,
+):
+    ready = api_match_ready
+    failed, frozen = simulated_match(
+        ready, edit=lambda output: output.update(matchMode="interface_capture")
+    )
+    assert "matchMode" not in frozen and frozen["skillName"] == "mtx-match-api-interfaces"
+    assert failed["status"] == "failed" and "candidateId" not in failed
+
+    run, _ = simulated_match(ready)
+    assert run["eligibleScenarioIds"] == ["order"]
+
+    async def mark_existing_capture(session):
+        candidate = await session.get(AiGenerationCandidate, run["candidateId"])
+        result = json.loads(candidate.content)
+        result["matchMode"] = "interface_capture"
+        candidate.content = json.dumps(result, ensure_ascii=False)
+        await session.commit()
+
+    run_in_app(ready, mark_existing_capture)
+    view = read(ready, ready.match_url + f"/runs/{run['runId']}")["run"]
+    assert view["candidateId"] == run["candidateId"]
+    assert view["scenarios"] == run["scenarios"]
+    assert view["freshness"] == "needs_review" and view["eligibleScenarioIds"] == []
+    assert (
+        browser_post(
+            ready, f"/runs/{run['runId']}/confirm", status=409, **confirmation_request(run)
+        )["reason"]
+        == "draft_unavailable"
     )
 
 
@@ -3821,6 +3881,7 @@ def config_review_body(ready, candidate, **options):
 @pytest.fixture
 def dfmr_candidate(config_ready):
     ready = config_ready
+    ready.legacy_match_snapshot = True
     integer = {"type": "integer"}
     state = {"type": "string"}
     response_properties = {"id": integer, "status": state, "uploaded": {"type": "boolean"}}
@@ -4194,6 +4255,27 @@ def test_unified_config_reads_match_report_and_recomputes_after_removal(dfmr_can
     assert action["coverage"][0]["fit"] == "direct"
     assert action["coverage"][0]["quotes"][0]["quote"] == "POST /orders"
     assert "reasonCode" not in action
+    graph = candidate["interfaceConfig"]["graph"]
+    inferred = graph["scenarios"][0]["steps"][0]
+    assert inferred["source"] == "automatic"
+    assert inferred["evidenceRefs"][-1].startswith("interface:orders-create:")
+    assert any(reference.startswith("material:") for reference in inferred["evidenceRefs"])
+    tampered = deepcopy(graph)
+    tampered["scenarios"][0]["steps"][0]["evidenceRefs"].append("material:other:forged")
+    assert (
+        config_data(
+            config_command(
+                ready,
+                "patch",
+                "/candidates/" + candidate["candidateId"],
+                requestId=str(uuid4()),
+                **config_edit_version(candidate),
+                graph=tampered,
+            ),
+            400,
+        )["reason"]
+        == "invalid_graph_provenance"
+    )
 
     config_data(
         config_command(ready, "post", "/adoption", **config_review_body(ready, candidate)), 200
@@ -4219,6 +4301,21 @@ def test_unified_config_reads_match_report_and_recomputes_after_removal(dfmr_can
     assert removed_action["reasonDetail"] == (
         "命中的接口已从配置中移除，可在图上「＋添加接口」补回后重新覆盖该动作。"
     )
+    ready.legacy_match_snapshot = False
+    ready.transition_match_snapshot = True
+    capture, old_snapshot = simulated_match(
+        ready,
+        unified=True,
+        start_path="/candidate-run",
+        start_data={"base": {"kind": "current", "expectedCurrentToken": current["currentToken"]}},
+    )
+    assert old_snapshot["matchMode"] == "interface_capture"
+    assert old_snapshot["skillName"] == "mtx-match-api-interfaces"
+    captured = config_saved(ready, capture)["interfaceConfig"]
+    assert captured["graph"] == graph
+    assert "matchReport" not in captured
+    assert captured["items"][0]["matchReason"] == "需求材料明确引用此接口"
+    assert read(ready, path)["interfaceConfig"] == candidate["interfaceConfig"]
 
 
 def test_manual_config_has_no_match_report(dfmr_candidate):
@@ -6287,7 +6384,7 @@ def test_unified_empty_manual_replay_and_access(config_ready):
 @pytest.mark.parametrize(
     "api", ["sqlite", pytest.param("mysql", marks=pytest.mark.mysql)], indirect=True
 )
-def test_unified_real_worker_wire_and_matching_without_response_fields(config_ready):
+def test_capture_matches_without_response_fields_and_continues_without_graph(config_ready):
     ready = config_ready
 
     async def prepare(session):
@@ -6315,8 +6412,10 @@ def test_unified_real_worker_wire_and_matching_without_response_fields(config_re
     v1_path, ready.match_url = ready.match_url, ready.config_path
 
     def response_not_in_summary(output):
+        output["matchMode"] = "interface_capture"
         action = output["scenarios"][0]["actions"][0]
         action["references"] = []
+        output["evidence"][0]["quote"] = "创建订单"
         assessment = output["actionMatches"][0]["assessments"][0]
         assessment["fit"] = "possible"
         assessment["differences"] = [
@@ -6328,33 +6427,18 @@ def test_unified_real_worker_wire_and_matching_without_response_fields(config_re
         ready, unified=True, start_path="/candidate-run", edit=response_not_in_summary
     )
     assert not snapshot["profileRef"]
+    assert snapshot["matchMode"] == "interface_capture" and "scenarioGraph" not in snapshot
+    assert snapshot["skillName"] == "mtx-capture-api-interfaces"
     assert first["status"] == "succeeded"
     assert read(ready, v1_path + "/runs/latest")["run"] is None
     candidate_path = "/candidates/" + first["candidateId"]
     automatic = read(ready, ready.config_path + candidate_path)
     assert automatic["interfaceConfig"]["interfaceIds"] == ["orders-create"]
     assert automatic["interfaceConfig"]["items"][0]["source"] == "automatic"
-    graph = automatic["interfaceConfig"]["graph"]
-    inferred = graph["scenarios"][0]["steps"][0]
-    assert inferred["source"] == "automatic"
-    assert inferred["evidenceRefs"][-1].startswith("interface:orders-create:")
-    assert any(reference.startswith("material:") for reference in inferred["evidenceRefs"])
-    tampered = deepcopy(graph)
-    tampered["scenarios"][0]["steps"][0]["evidenceRefs"].append("material:other:forged")
-    assert (
-        config_data(
-            config_command(
-                ready,
-                "patch",
-                candidate_path,
-                requestId=str(uuid4()),
-                **config_edit_version(automatic),
-                graph=tampered,
-            ),
-            400,
-        )["reason"]
-        == "invalid_graph_provenance"
-    )
+    assert automatic["interfaceConfig"]["items"][0]["matchReason"] == "用于创建订单"
+    assert automatic["interfaceConfig"]["graph"] is None
+    assert automatic["interfaceConfig"]["validation"] is None
+    assert "matchReport" not in automatic["interfaceConfig"]
     assert read(ready, ready.config_path + "/current")["candidateId"] is None
     mixed = config_view(
         ready,
@@ -6369,10 +6453,11 @@ def test_unified_real_worker_wire_and_matching_without_response_fields(config_re
         200,
     )
     assert [row["source"] for row in mixed["interfaceConfig"]["items"]] == ["automatic", "manual"]
-    assert mixed["interfaceConfig"]["graph"] == graph
-    adopt = config_review_body(ready, mixed, continueAfter=True, connectionId="llm")
-    adopted = config_data(config_command(ready, "post", "/adoption", **adopt), 200)
-    replay = config_data(config_command(ready, "post", "/adoption", **adopt), 200)
+    assert mixed["interfaceConfig"]["graph"] is None
+    assert "matchReason" not in mixed["interfaceConfig"]["items"][1]
+    adoption_body = config_review_body(ready, mixed, continueAfter=True, connectionId="llm")
+    adopted = config_data(config_command(ready, "post", "/adoption", **adoption_body), 200)
+    replay = config_data(config_command(ready, "post", "/adoption", **adoption_body), 200)
     assert adopted["continuationAttemptId"] == replay["continuationAttemptId"]
     assert adopted["continuationAttemptId"], adopted
     claim = match_worker_claim(ready)
@@ -6393,7 +6478,75 @@ def test_unified_real_worker_wire_and_matching_without_response_fields(config_re
     assert scoped["interfaceConfigRef"]["candidateId"] == mixed["candidateId"]
     assert scoped["confirmationId"] is None
     worker_event(ready, claim, "started")
-    worker_event(ready, claim, "completed", status="failed", errorMessage="fixture stop")
+    extraction = {
+        "orders": {"method": "POST", "path": "/orders"},
+        "manual": {"method": "GET", "path": "/manual"},
+    }
+    worker_event(
+        ready,
+        claim,
+        "progress",
+        patch=True,
+        currentStage="interface_extract",
+        stageStatus="waiting_review",
+        configJson={"apiExtraction": extraction},
+    )
+    extract_path = ready.bases["api"] + "/stages/interface_extract"
+    adopt(ready, read(ready, extract_path + "/candidates")["items"][0], "api", "interface_extract")
+    _, design_run = launch(ready, "api", "api_design")
+    design_claim = match_worker_claim(ready)
+    assert design_claim["attemptId"] == design_run["attemptId"]
+    design = {
+        "schemaVersion": "api_test_design/1.0",
+        "interfaces": {
+            key: {
+                **definition,
+                "cases": [
+                    {"id": key, "title": key, "basis": {}, "expected": {"statusClass": "2xx"}}
+                ],
+            }
+            for key, definition in extraction.items()
+        },
+    }
+    worker_event(ready, design_claim, "started")
+    worker_event(
+        ready,
+        design_claim,
+        "progress",
+        patch=True,
+        currentStage="api_design",
+        stageStatus="waiting_review",
+        configJson={"apiExtraction": extraction, "apiDesign": design},
+    )
+    design_path = ready.bases["api"] + "/stages/api_design"
+    adopt(ready, read(ready, design_path + "/candidates")["items"][0], "api", "api_design")
+    _, generate_run = launch(ready, "api", "generate")
+    generate_claim = match_worker_claim(ready)
+    assert generate_claim["attemptId"] == generate_run["attemptId"]
+    worker_event(ready, generate_claim, "started")
+    cases = {
+        "cases": [
+            {
+                "name": key,
+                "method": row["method"],
+                "urlTemplate": row["path"],
+                "bodyType": "none",
+                "orderNo": order,
+            }
+            for order, (key, row) in enumerate(extraction.items(), start=1)
+        ]
+    }
+    worker_event(
+        ready,
+        generate_claim,
+        "completed",
+        status="success",
+        resultYaml=yaml_module.safe_dump(cases),
+        configJson={"apiExtraction": extraction, "apiDesign": design},
+    )
+    generated = read(ready, ready.bases["api"] + "/stages/generate/candidates")["items"][0]
+    assert generated["currentAttemptId"] == generate_claim["attemptId"]
+    adopt(ready, generated, "api", "generate")
 
     removed = config_data(
         config_command(
@@ -6419,7 +6572,8 @@ def test_unified_real_worker_wire_and_matching_without_response_fields(config_re
         start_data={"base": base},
         edit=response_not_in_summary,
     )
-    assert empty["status"] == "empty" and empty["candidateId"] is None
+    assert empty["status"] == "succeeded"
+    assert config_saved(ready, empty)["interfaceConfig"]["interfaceIds"] == ["orders-manual"]
     assert read(ready, ready.config_path + "/current")["candidateId"] == mixed["candidateId"]
     restored = config_view(
         ready,
@@ -6782,7 +6936,28 @@ def test_unified_resolved_reference_excludes_semantic_substitute(config_ready):
         unified=True,
         start_path="/candidate-run",
     )
-    assert attempt["status"] == "empty" and attempt["candidateId"] is None
+    assert attempt["status"] == "succeeded"
+    empty = config_saved(ready, attempt)
+    assert empty["editable"] and not empty["interfaceConfig"]["items"]
+    checked = config_data(
+        config_command(ready, "post", "/adoption/check", **config_review_body(ready, empty)), 200
+    )
+    assert not checked["canAdopt"]
+    assert [item["reason"] for item in checked["blockingSources"]] == ["empty_interface_selection"]
+    saved = config_view(
+        ready,
+        config_command(
+            ready,
+            "patch",
+            "/candidates/" + empty["candidateId"],
+            requestId=str(uuid4()),
+            **config_edit_version(empty),
+            addInterfaceIds=["orders-other"],
+        ),
+        200,
+    )
+    assert saved["interfaceConfig"]["interfaceIds"] == ["orders-other"]
+    assert saved["interfaceConfig"]["items"][0]["source"] == "manual"
 
 
 @pytest.mark.parametrize(
@@ -6807,19 +6982,9 @@ def test_unified_unresolved_reference_excludes_semantic_substitute(config_ready)
     run_in_app(ready, move)
 
     def edit(output):
-        output["scenarios"][0]["actions"][0]["references"] = []
         match = output["actionMatches"][0]
         match["assessments"][0]["differences"] = [
             {"dimension": "business_identity", "judgment": "supports", "note": "订单"}
-        ]
-        match["unresolved"] = [
-            {
-                "code": "direct_reference_unresolved",
-                "scenarioId": "order",
-                "actionId": "create",
-                "detail": "材料明确引用无可用匹配或指向不同记录",
-                "evidenceIds": ["ev"],
-            }
         ]
 
     ready.match_url = ready.config_path
@@ -6829,8 +6994,135 @@ def test_unified_unresolved_reference_excludes_semantic_substitute(config_ready)
     assert [(row["method"], row["path"]) for row in frozen["catalog"]] == [
         ("PATCH", "/orders/update")
     ]
-    assert attempt["status"] == "empty" and attempt["candidateId"] is None
+    assert attempt["status"] == "succeeded"
+    assert config_saved(ready, attempt)["interfaceConfig"]["interfaceIds"] == []
     assert "direct_reference_unresolved" in attempt["warnings"]
+
+
+@pytest.mark.parametrize("repo_status", ["limited", "failed"])
+@pytest.mark.parametrize(
+    "anchor",
+    [
+        "unscoped",
+        "repository",
+        "interface_id",
+        "omitted_route",
+        "omitted_path",
+        "omitted_inline_path",
+        "omitted_adjacent_path",
+        "omitted_id",
+        "omitted_standalone_uuid",
+        "omitted_unknown_id",
+        "omitted_compact_id",
+        "business",
+    ],
+)
+def test_capture_preserves_proved_anchors_with_incomplete_repository_search(
+    config_ready, repo_status, anchor
+):
+    ready = config_ready
+    ready.match_url = ready.config_path
+    quote = {
+        "unscoped": "POST /orders",
+        "repository": "frontend-binding POST /orders",
+        "interface_id": "orders-create POST /orders",
+        "omitted_route": "POST /orders",
+        "omitted_path": "/orders",
+        "omitted_inline_path": "调用 `/orders`。",
+        "omitted_adjacent_path": "调用/unlisted/{orderId}。",
+        "omitted_id": "orders-create",
+        "omitted_standalone_uuid": "`59fe7c7b-34af-4ce9-97f3-efd68ade5521`。",
+        "omitted_unknown_id": "全局接口 ID：{59FE7C7B-34AF-4CE9-97F3-EFD68ADE5521}。",
+        "omitted_compact_id": "接口标识为 59fe7c7b34af4ce997f3efd68ade5521。",
+        "business": "创建订单/退款并保留日期 2026/12/10",
+    }[anchor]
+
+    def prepare(frozen):
+        frozen["repositories"].append(
+            {"softwareRepositoryId": "other-binding", "status": repo_status}
+        )
+        frozen["materialBlocks"][0]["text"] = quote
+
+    def edit(output):
+        output["evidence"][0]["quote"] = quote
+        refs = output["scenarios"][0]["actions"][0]["references"]
+        if anchor == "repository":
+            refs[0]["softwareRepositoryId"] = "frontend-binding"
+        elif anchor == "interface_id":
+            refs.append(
+                {"kind": "interface_id", "interfaceId": "orders-create", "evidenceId": "ev"}
+            )
+        elif anchor.startswith("omitted") or anchor == "business":
+            refs.clear()
+            assessment = output["actionMatches"][0]["assessments"][0]
+            assessment["fit"] = "semantic"
+            assessment["differences"] = [
+                {"dimension": "business", "judgment": "supports", "note": "支持创建订单"}
+            ]
+
+    attempt, _ = simulated_match(
+        ready, unified=True, start_path="/candidate-run", prepare_frozen=prepare, edit=edit
+    )
+    assert attempt["status"] == "succeeded"
+    selection = config_saved(ready, attempt)["interfaceConfig"]
+    assert "partial_catalog" in attempt["warnings"]
+    if anchor == "unscoped" or anchor.startswith("omitted"):
+        assert selection["interfaceIds"] == []
+        assert "direct_reference_unresolved" in attempt["warnings"]
+    else:
+        assert selection["interfaceIds"] == ["orders-create"]
+        assert selection["items"][0]["matchReason"] == (
+            "支持创建订单" if anchor == "business" else "需求材料明确引用此接口"
+        )
+        assert "direct_reference_unresolved" not in attempt["warnings"]
+
+
+@pytest.mark.parametrize("repo_status", ["failed", "limited", "complete"])
+@pytest.mark.parametrize(
+    ("quote_template", "semantic"),
+    [
+        ("查询退款时使用 **接口 ID**：{identifier}。", False),
+        ("调用 `接口`　`ID` ： `{identifier}`。", False),
+        ("调用 ***接口 `ID`***：　`{identifier}`。", False),
+        ("Use the __API_ID:__ `{identifier}` to look up refunds.", False),
+        ("`{identifier}` 是全局 *接口标识*。", False),
+        ("查询订单 {identifier} 的退款记录", True),
+        ("查询 **订单 ID**：`{identifier}` 的退款记录", True),
+    ],
+    ids=["bold", "split-code", "nested", "english", "suffix", "business", "formatted-business"],
+)
+def test_capture_uuid_evidence_respects_formatted_labels_at_every_catalog_status(
+    config_ready, repo_status, quote_template, semantic
+):
+    ready = config_ready
+    ready.match_url = ready.config_path
+    quote = quote_template.format(identifier="550e8400-e29b-41d4-a716-446655440000")
+
+    def prepare(frozen):
+        frozen["repositories"].append(
+            {"softwareRepositoryId": "other-binding", "status": repo_status}
+        )
+        frozen["materialBlocks"][0]["text"] = quote
+
+    def edit(output):
+        output["evidence"][0]["quote"] = quote
+        output["scenarios"][0]["actions"][0]["references"] = []
+        assessment = output["actionMatches"][0]["assessments"][0]
+        assessment["fit"] = "semantic"
+        assessment["differences"] = [
+            {"dimension": "business", "judgment": "supports", "note": "查询订单退款记录"}
+        ]
+
+    attempt, _ = simulated_match(
+        ready, unified=True, start_path="/candidate-run", prepare_frozen=prepare, edit=edit
+    )
+    assert attempt["status"] == "succeeded"
+    selection = config_saved(ready, attempt)["interfaceConfig"]
+    assert selection["interfaceIds"] == (["orders-create"] if semantic else [])
+    if semantic:
+        assert selection["items"][0]["matchReason"] == "查询订单退款记录"
+    assert ("partial_catalog" in attempt["warnings"]) == (repo_status != "complete")
+    assert ("direct_reference_unresolved" in attempt["warnings"]) == (not semantic)
 
 
 def test_unified_duplicate_manual_add_keeps_version_and_replays(config_ready):

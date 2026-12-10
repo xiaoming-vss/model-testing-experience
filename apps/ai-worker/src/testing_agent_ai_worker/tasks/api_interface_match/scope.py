@@ -88,7 +88,7 @@ def _quoted_id(identifier: str, quote: str) -> bool:
     return bool(re.search(rf"(?<![a-zA-Z0-9_.-]){re.escape(identifier)}(?![a-zA-Z0-9_.-])", quote))
 
 
-def _reference(ref: dict, quote: str) -> tuple:
+def reference_identity(ref: dict, quote: str) -> tuple:
     repo = ref.get("softwareRepositoryId")
     if repo and not _quoted_id(repo, quote):
         raise ModelContractError("直接引用的仓库标识缺少材料依据")
@@ -187,7 +187,7 @@ def analyze_scope(material: dict, blocks: dict) -> tuple[dict, dict, dict]:
                     issues.append(f"{ref_path}/evidenceId 直接引用缺少对应动作证据")
                     continue
                 try:
-                    identity = _reference(ref, evidence[ref["evidenceId"]]["quote"])
+                    identity = reference_identity(ref, evidence[ref["evidenceId"]]["quote"])
                 except ValueError as exc:
                     issues.append(f"{ref_path} {exc}")
                     continue
@@ -257,7 +257,7 @@ def gap_reference_errors(
             issues.append(f"{location}/actionId 必须指向缺口所在动作")
             continue
         actions = {action["actionId"]: action for action in scenario["actions"]}
-        selected = actions.values()
+        selected = list(actions.values())
         effective_action = action_id if action_id is not None else gap.get("actionId")
         if effective_action is not None:
             if effective_action not in actions:
@@ -283,7 +283,7 @@ def gap_reference_errors(
     return issues
 
 
-def _terms(value: str) -> set[str]:
+def search_terms(value: str) -> set[str]:
     value = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", value).casefold()
     latin = re.findall(r"[a-z0-9]+", value)
     han = re.findall(r"[\u3400-\u9fff]+", value)
@@ -291,7 +291,7 @@ def _terms(value: str) -> set[str]:
 
 
 def _action_terms(action: dict) -> set[str]:
-    return _terms(
+    return search_terms(
         " ".join(
             [action["verb"], action["object"], *(rule["text"] for rule in action["preconditions"])]
         )
@@ -299,7 +299,7 @@ def _action_terms(action: dict) -> set[str]:
 
 
 def _resource_terms(value: str) -> set[str]:
-    return {term.removesuffix("s") if len(term) > 3 else term for term in _terms(value)}
+    return {term.removesuffix("s") if len(term) > 3 else term for term in search_terms(value)}
 
 
 def _identifier_stem(name: str) -> str | None:
@@ -313,7 +313,7 @@ class CandidateCatalog:
         self.rows = catalog
         self.repository_ids = {row.get("softwareRepositoryId") for row in repositories}
         self.terms = {
-            key: _terms(
+            key: search_terms(
                 " ".join(
                     str(row.get(field, ""))
                     for field in (
@@ -368,7 +368,7 @@ class CandidateCatalog:
             pool,
             key=lambda key: (
                 key not in explicit,
-                -len(query & _terms(self.rows[key].get("name", ""))) if prefer_names else 0,
+                -len(query & search_terms(self.rows[key].get("name", ""))) if prefer_names else 0,
                 -len(query & self.terms[key]),
                 key,
             ),
@@ -388,7 +388,7 @@ class CandidateCatalog:
             )
             if conflicting:
                 continue
-            terms = _action_terms(action) | _terms(scenario["title"])
+            terms = _action_terms(action) | search_terms(scenario["title"])
             direct_seeds.append(
                 [row["interfaceId"] for row in candidates if row["interfaceId"] in direct]
             )

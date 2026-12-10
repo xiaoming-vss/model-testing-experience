@@ -17,12 +17,14 @@ from testing_agent_ai_worker.config.models import AgentBackendConfig
 from testing_agent_ai_worker.core.errors import UserFacingError
 from testing_agent_ai_worker.models.execution import TaskProgress, TaskResult, TaskStatus
 from testing_agent_ai_worker.models.task import Task
-from testing_agent_ai_worker.skill_names import API_MATCH_SKILL
+from testing_agent_ai_worker.skill_names import API_CAPTURE_SKILL, API_MATCH_SKILL
+from testing_agent_ai_worker.tasks.api_interface_match.capture import capture_interfaces
 from testing_agent_ai_worker.tasks.api_interface_match.contracts import (
     RESULT_VERSION,
     CandidateAnalysis,
     MatchOutput,
     MaterialAnalysis,
+    match_skill,
 )
 from testing_agent_ai_worker.tasks.api_interface_match.scope import (
     CANDIDATE_LIMIT,
@@ -525,7 +527,9 @@ class ApiInterfaceMatchExecutor(TaskExecutor):
         if task.current_stage != "match" or frozen is None:
             raise UserFacingError("接口匹配缺少有效阶段或冻结输入")
         workspace = resolve_task_workspace(self.agent_config, task)
-        skill = (Path(workspace) / "skills" / API_MATCH_SKILL / "SKILL.md").read_bytes()
+        skill_name = match_skill(frozen)
+        skill = (Path(workspace) / "skills" / skill_name / "SKILL.md").read_bytes()
+        match = capture_interfaces if skill_name == API_CAPTURE_SKILL else match_interfaces
 
         def report(_event: dict) -> None:
             progress_callback(
@@ -541,7 +545,7 @@ class ApiInterfaceMatchExecutor(TaskExecutor):
             async with self.agent_factory(
                 config_path=config_path, workspace=str(workspace), tools=()
             ) as agent:
-                return await match_interfaces(
+                return await match(
                     frozen=frozen,
                     skill=skill,
                     agent=agent,

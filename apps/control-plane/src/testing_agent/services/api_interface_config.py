@@ -16,7 +16,7 @@ from testing_agent.domain.api_interface_config import (
     interface_support_by_action,
     match_report,
 )
-from testing_agent.domain.api_interface_match import digest
+from testing_agent.domain.api_interface_match import CAPTURE_MODE, digest
 from testing_agent.domain.generation_chain import API_INTERFACE_CONFIG as STAGE
 from testing_agent.domain.generation_content_hash import generation_content_hash
 from testing_agent.domain.generation_root_fingerprints import fingerprint_generation_basis
@@ -109,6 +109,8 @@ async def configuration_match_report(
         result = json.loads(attempt.output_content)
     except ValueError:
         return None
+    if not isinstance(result, dict) or result.get("matchMode") == CAPTURE_MODE:
+        return None
     snapshot_input = attempt.input_snapshot_json or {}
     match_source_input = snapshot_input.get("source") if isinstance(snapshot_input, dict) else None
     frozen = (
@@ -117,7 +119,7 @@ async def configuration_match_report(
         else None
     ) or {}
     catalog = frozen.get("catalog") if isinstance(frozen, dict) else None
-    if not isinstance(result, dict) or not isinstance(catalog, list):
+    if not isinstance(catalog, list):
         return None
     support, unresolved_actions = interface_support_by_action(result, catalog)
     selected = set(selection.interface_ids)
@@ -186,6 +188,7 @@ async def display_configuration(
             software_repository_name=row.get("softwareRepositoryName", ""),
             record_version=row.get("recordVersion"),
             definition_digest=row.get("definitionDigest"),
+            match_reason=selection.match_reasons.get(identifier),
         )
         for identifier in selection.interface_ids
         for row in [summaries.get(identifier, {})]

@@ -4,7 +4,11 @@ from typing import Any, Literal
 
 from pydantic import Field
 
-from testing_agent.domain.api_interface_match import direct_matches
+from testing_agent.domain.api_interface_match import (
+    capture_direct_matches,
+    direct_matches,
+    literal_reference_evidence,
+)
 from testing_agent.domain.generation_root_fingerprints import fingerprint_root_input
 from testing_agent.schemas.api_dependency_graph import (
     DependencyGraph,
@@ -35,6 +39,9 @@ class InterfaceConfigSelection(CandidateContract):
     interface_ids: list[Identifier] = Field(default_factory=list)
     sources: dict[Identifier, Literal["automatic", "manual"]] = Field(default_factory=dict)
     excluded_interface_ids: list[Identifier] = Field(default_factory=list)
+    match_reasons: dict[Identifier, str] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
     graph: DependencyGraph | None = Field(default=None, exclude_if=lambda value: value is None)
     validation: GraphValidation | None = Field(default=None, exclude_if=lambda value: value is None)
     plans: dict[str, list[ScenarioCollectionItem]] = Field(
@@ -65,6 +72,9 @@ class InterfaceConfigSelection(CandidateContract):
                 "interface_ids": ids,
                 "sources": sources,
                 "excluded_interface_ids": sorted(excluded),
+                "match_reasons": {
+                    item: self.match_reasons[item] for item in ids if item in self.match_reasons
+                },
             }
         )
 
@@ -77,6 +87,9 @@ class InterfaceConfigSelection(CandidateContract):
                 "sources": {
                     **{item: self.sources[item] for item in kept},
                     **dict.fromkeys(added, "automatic"),
+                },
+                "match_reasons": {
+                    item: self.match_reasons[item] for item in kept if item in self.match_reasons
                 },
             }
         )
@@ -102,7 +115,10 @@ NON_BUSINESS_DIMENSIONS = {
 
 
 def interface_support_by_action(
-    result: dict[str, Any], catalog: list[dict[str, Any]]
+    result: dict[str, Any],
+    catalog: list[dict[str, Any]],
+    *,
+    capture_repositories: list[dict[str, Any]] | None = None,
 ) -> tuple[dict[str, dict[str, Fit]], set[str]]:
     """Map each action to the interfaces its verified evidence supports.
 
@@ -113,6 +129,11 @@ def interface_support_by_action(
     reference did not resolve to one library record here.
     """
     evidence = {item["evidenceId"]: item for item in result["evidence"]}
+    literal_evidence = (
+        literal_reference_evidence(evidence, {row["interfaceId"] for row in catalog})
+        if capture_repositories is not None
+        else set()
+    )
     actions = {
         action["actionId"]: action
         for scenario in result["scenarios"]
@@ -127,7 +148,11 @@ def interface_support_by_action(
             # The Worker may have removed an out-of-scope reference from the returned action.
             unresolved_actions.add(match["actionId"])
             continue
-        direct = direct_matches(action, evidence, catalog) or set()
+        direct = (
+            capture_direct_matches(action, evidence, catalog, capture_repositories)
+            if capture_repositories is not None
+            else direct_matches(action, evidence, catalog)
+        ) or set()
         if action["references"] and len(direct) != 1:
             # The Worker resolves references by method and path only; the original text
             # must also carry them before this library record can be called direct.
@@ -146,6 +171,9 @@ def interface_support_by_action(
                 continue
             if assessment["fit"] not in {"semantic", "possible"}:
                 continue
+            if not literal_evidence.isdisjoint(assessment["evidenceIds"]):
+                unresolved_actions.add(match["actionId"])
+                continue
             has_material = any(
                 evidence[key]["sourceBlockId"] in action["sourceBlockIds"]
                 for key in assessment["evidenceIds"]
@@ -158,6 +186,30 @@ def interface_support_by_action(
             if has_material and has_business_evidence:
                 found[identifier] = assessment["fit"]
     return support, unresolved_actions
+
+
+def capture_match_reasons(
+    result: dict[str, Any], support: dict[str, dict[str, Fit]], selected: set[str]
+) -> dict[str, str]:
+    reasons: dict[str, str] = {}
+    for match in result["actionMatches"]:
+        roles = support[match["actionId"]]
+        for assessment in match["assessments"]:
+            identifier = assessment["candidateRef"]["interfaceId"]
+            if identifier not in roles or identifier not in selected or identifier in reasons:
+                continue
+            reason = next(
+                (
+                    row["note"].strip()
+                    for row in assessment["differences"]
+                    if row["judgment"] in {"supports", "matches"} and row["note"].strip()
+                ),
+                "需求材料明确引用此接口"
+                if roles[identifier] == "direct"
+                else "接口摘要支持该需求动作",
+            )
+            reasons[identifier] = reason[:180]
+    return reasons
 
 
 REPORT_FIELD_LIMIT = 6

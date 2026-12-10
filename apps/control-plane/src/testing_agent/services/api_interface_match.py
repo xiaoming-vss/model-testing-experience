@@ -15,6 +15,7 @@ from testing_agent.core.sid import new_id
 from testing_agent.db.savepoint import ensure_outer_transaction
 from testing_agent.domain.ai_tasks import task_type_for
 from testing_agent.domain.api_interface_match import (
+    CAPTURE_MODE,
     COMPLETE,
     CONTEXT_VERSION,
     INPUT_VERSION,
@@ -649,6 +650,9 @@ class ApiInterfaceMatch:
                 )
             if candidate:
                 result = json.loads(candidate.content)
+                if result.pop("matchMode", None) == CAPTURE_MODE and not confirmed:
+                    freshness = view["freshness"] = "needs_review"
+                    view["invalidations"] = [{"reason": "source_stale"}]
                 for match in result["actionMatches"]:
                     if action_status := truncated_action_status(match):
                         match["matchStatus"] = action_status
@@ -777,7 +781,10 @@ class ApiInterfaceMatch:
             raise match_error(
                 "draft_revision_conflict", conflict=True, draftRevision=run.draft_revision
             )
-        return run, candidate, json.loads(candidate.content), frozen_input(attempt)
+        result = json.loads(candidate.content)
+        if result.get("matchMode") == CAPTURE_MODE:
+            raise match_error("draft_unavailable", conflict=True)
+        return run, candidate, result, frozen_input(attempt)
 
     async def update_selection(self, run_id: str, request: UpdateSelection) -> dict[str, Any]:
         require_match_capability(MATCH_CAPABILITY)
