@@ -100,7 +100,7 @@ function fallbackAttemptedReview(
 }
 
 export function useRemovalFlow({
-  actorId, requirementId, list, reviewConfig, shownId, isCurrentView, editable, viewKey, source, canRemove,
+  actorId, requirementId, list, reviewConfig, shownId, isCurrentView, editable, viewKey, source, canRemove, selectionBusy,
   save, replay, selectVersion, pending, error, setLocalError,
 }: {
   actorId?: string
@@ -113,9 +113,10 @@ export function useRemovalFlow({
   viewKey: string
   source?: ConfigSaveSource
   canRemove: boolean
+  selectionBusy: boolean
   save: SaveFn
   replay: () => Promise<unknown>
-  selectVersion: (id?: string) => void
+  selectVersion: (id?: string) => boolean
   pending?: WorkspaceState['pending']
   error?: WorkspaceState['error']
   setLocalError: (value?: string) => void
@@ -238,11 +239,11 @@ export function useRemovalFlow({
     }
   }
 
+  const canReturnToOrigin = Boolean(visibleRemovalNotice?.derived && visibleRemovalNotice.originCandidateId && !selectionBusy)
+
   function returnToOrigin() {
-    if (!visibleRemovalNotice?.derived || !visibleRemovalNotice.originCandidateId) return
-    const { originCandidateId } = visibleRemovalNotice
-    setRemovalNotice(undefined)
-    selectVersion(originCandidateId)
+    if (!canReturnToOrigin || !visibleRemovalNotice?.originCandidateId) return
+    if (selectVersion(visibleRemovalNotice.originCandidateId)) setRemovalNotice(undefined)
   }
 
   return {
@@ -250,7 +251,7 @@ export function useRemovalFlow({
     closeRemoval: () => setRequested(undefined), versionChanged, needsReview, canConfirmRemoval,
     reviewUnavailable: Boolean(openReview && !pendingReview && !currentReview),
     visibleRemovalNotice, setRemovalNotice, noticeVersionChanged, restoredNotice, undoAlreadyPresent,
-    canUndoRemoval, canReAddManual,
+    canUndoRemoval, canReAddManual, canReturnToOrigin,
     removalFailure: Boolean(openReview && !pendingReview && failedReview?.id === openReview.item.interfaceId),
     retryId, visibleRestoredReceipt, requestRemoval, confirmRemoval, retryRemoval,
     replayRemoval: uncertain ? retryRemoval : undefined,

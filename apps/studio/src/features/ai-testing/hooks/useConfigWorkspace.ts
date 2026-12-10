@@ -144,8 +144,9 @@ export function useConfigWorkspace({
     if (mounted.current && target) onOpenExtraction(target)
   }
   const selectVersion = (id?: string) => {
-    if (selectionBusy || saveOpen.current) return
+    if (selectionBusy || saveOpen.current) return false
     setLocalError(undefined); state.setCandidateId(id)
+    return true
   }
 
   async function withConnection(action: (id: string) => Promise<void>) {

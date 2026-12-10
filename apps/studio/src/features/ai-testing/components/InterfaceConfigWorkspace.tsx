@@ -94,7 +94,9 @@ function RemovalNoticeAlert({ removal }: { removal: ReturnType<typeof useRemoval
       <Alert type="info" showIcon closable onClose={() => removal.setRemovalNotice(undefined)}
         title={`已将「${notice.name}」移出配置并派生新候选 ${notice.candidateId.slice(0, 8)}`}
         description="原版本保持不变，保留原来源、命中依据与历史配置。"
-        action={notice.originCandidateId ? <Button size="small" onClick={removal.returnToOrigin}>返回原版本</Button> : undefined} />
+        action={notice.originCandidateId ? (
+          <Button size="small" disabled={!removal.canReturnToOrigin} onClick={removal.returnToOrigin}>返回原版本</Button>
+        ) : undefined} />
     )
   }
   const description = removal.noticeVersionChanged
@@ -239,7 +241,7 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
   const workspace = useConfigWorkspace(props)
   const {
     state, slot, currentId, awaitingCurrent, isCurrentView, list, shownId, selected, seed, editable,
-    canChange, canGenerate, busy, localError, setLocalError, readError, generate, save, replay, selectVersion, viewKey,
+    canChange, canGenerate, busy, selectionBusy, localError, setLocalError, readError, generate, save, replay, selectVersion, viewKey,
   } = workspace
   const { current, candidate, candidates, candidateId, attempt, result, pending, error, running, latest, exact } = state
   const [pickerSession, setPickerSession] = useState<PickerSession>()
@@ -254,7 +256,7 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
   const canMutateVersion = canMutate && candidateReady && (!shownId || Boolean(source))
   const removal = useRemovalFlow({
     actorId, requirementId, list, shownId: shownId ?? undefined, isCurrentView, editable: Boolean(editable),
-    viewKey, source, canRemove: canMutateVersion, save, replay, selectVersion, pending, error, setLocalError,
+    viewKey, source, canRemove: canMutateVersion, selectionBusy, save, replay, selectVersion, pending, error, setLocalError,
     reviewConfig: candidateReady ? (shownId ? sourceDetail?.interfaceConfig : list) : undefined,
   })
   const uncertainAdd = pending?.uncertain ? addCommand(pending.command) : undefined
@@ -341,7 +343,7 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
           {awaitingCurrent || readError ? null
             : showRunningPanel ? (
               <CaptureRunningPanel attempt={attempt} entries={activityEntries} existingCount={items.length}
-                autoOpens={exact.isEnabled} refreshing={latest.isFetching || exact.isFetching}
+                refreshing={latest.isFetching || exact.isFetching}
                 onRefresh={() => { void latest.refetch(); if (exact.isEnabled) void exact.refetch() }}
                 onInspectList={items.length ? () => setInspectListWhileRunningId(attempt?.attemptId ?? 'active') : undefined} />
             ) : current.isPending || (!isCurrentView && candidate.isPending) ? (

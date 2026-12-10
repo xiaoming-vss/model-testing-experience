@@ -61,3 +61,9 @@
   - `InterfaceConfigWorkspace.test.tsx` 补齐跨候选重放后重开无旧勾选残留、其他成员采用 B 后「返回原版本」仍精确打开 A、移出提示不指向重新匹配、以及观察外部 `latest` 尝试不承诺自动打开的回归断言（18/18 通过）；
   - Node `v22.23.1` 执行 `VITEST_MAX_WORKERS=2 npm run verify` 退出码 `0`：**238 个测试文件全部通过，1410 个用例通过，0 个失败**；
   - 无头 Chromium 复验 8 组场景（`1440×900` 深/浅、`900×900` 深/浅、运行中、零命中、失败、含旧图历史候选），其中 `zero-hit-light-1440` 已定位至真实零命中空候选 `cand0hit` 并核实 `hasZeroHit=true`、`hasSplitAdopt=true`、`adoptButtonDisabled=true`，`running-dark-1440` 核实外部观察中性提示；全部 8 组场景 **0 `console.error`、0 Drawer 弃用告警、0 横向溢出**。更新后的原始日志（`verify.log`、`chromium.log`）、8 张截图、`metrics.json` 与夹具脚本（`verify_browser.mjs`）保留在子工作区 `.scratch/step1-match-studio-verify/`（本地忽略目录，不提交）。未实测范围仍为真实控制面/模型连调与 `<760px` 手机视口。
+
+## 终轮复审修复（ctx_5a37aa3c2e05）
+
+- **统一运行中中性提示**：移除 `CaptureRunningPanel` 的 `autoOpens` 属性及基于 `exact.isEnabled` 的自动打开承诺，统一使用中性文案「以上仅展示服务端尝试状态与警告的实时观测记录；完成后可在右侧阶段栏查看新候选。」，避免本页尝试 A 结束后继续观察外部尝试 B 时误承诺自动打开。
+- **忙碌态保留返回原版本提示**：`useConfigWorkspace.selectVersion` 返回是否成功切换的布尔值；`useInterfaceConfigAside` 导出 `canReturnToOrigin`（`selectionBusy` 为真时禁用「返回原版本」按钮），且 `returnToOrigin()` 仅在 `selectVersion(originCandidateId)` 返回成功时清除提示，避免忙碌拒绝切换时丢失返回能力。
+- **回归与复验（2026-12-10）**：`InterfaceConfigWorkspace.test.tsx` 新增 2 条回归用例（共 20 条，分别覆盖本页 A 结束后观察外部 B 的中性文案，以及忙碌态禁用并保留「返回原版本」）；Node `v22.23.1` 执行 `VITEST_MAX_WORKERS=2 npm run verify` 退出码 `0`，**238 个测试文件全部通过，1412 个用例通过，0 个失败**；无头 Chromium 复验 8 组场景全部 **0 `console.error`、0 Drawer 弃用告警、0 横向溢出**，最新原始日志、8 张截图与 `metrics.json` 已更新于 `.scratch/step1-match-studio-verify/`（git 忽略）。

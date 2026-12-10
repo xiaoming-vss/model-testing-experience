@@ -924,3 +924,50 @@ it('preserves removal context across close/reopen during uncertain replay and bl
   expect(writes('/candidates/version-2')).toHaveLength(2)
   second.close()
 })
+
+it('uses neutral running copy when observing external latest run B after local run A finishes', async () => {
+  const { close } = mount()
+  const actions = screen.getByRole('region', { name: '阶段操作' })
+  fireEvent.click(await within(actions).findByRole('button', { name: '重新匹配' }))
+  expect(await screen.findByText('创建采集任务')).toBeVisible()
+
+  // Local run A finished (exact query remains enabled); now external run B starts on latest
+  latestAttempt = { attemptId: 'external-run-b', status: 'running' }
+  fireEvent.click(screen.getByRole('button', { name: '刷新' }))
+
+  expect(await screen.findByText('正在从关联接口库捕获需求接口…')).toBeVisible()
+  expect(screen.getByRole('log')).toHaveTextContent(/external/)
+  expect(screen.getByText(/完成后可在右侧阶段栏查看新候选/)).toBeVisible()
+  expect(screen.queryByText(/自动打开/)).not.toBeInTheDocument()
+  close()
+})
+
+it('disables and preserves return-to-origin while busy instead of clearing the notice', async () => {
+  const adoptedA = { ...makeCandidate([autoWithEvidence, manualItem], 'adopted-v1'), editable: false }
+  slot = { ...slot, candidateId: 'adopted-v1', currentToken: 'adopt-a', interfaceConfig: adoptedA.interfaceConfig }
+  adoptedCandidates.set('adopted-v1', adoptedA)
+  let cancelConnection: ((reason?: unknown) => void) | undefined
+  chooseConnection.mockImplementationOnce(() => new Promise<string>((_, reject) => { cancelConnection = reject }))
+  const { close } = mount()
+  await screen.findByText('创建采集任务')
+
+  fireEvent.click(screen.getByRole('button', { name: '移出接口 创建采集任务' }))
+  const dialog = (await screen.findByText('移出当前接口配置？')).closest('.ant-modal') as HTMLElement
+  fireEvent.click(within(dialog).getByRole('button', { name: '确认移出' }))
+  const returnBtn = await screen.findByRole('button', { name: '返回原版本' })
+  expect(returnBtn).toBeEnabled()
+
+  // Enter selectionBusy via in-flight connection choice for rematch
+  const actions = screen.getByRole('region', { name: '阶段操作' })
+  fireEvent.click(within(actions).getByRole('button', { name: '重新匹配' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: '返回原版本' })).toBeDisabled())
+  fireEvent.click(screen.getByRole('button', { name: '返回原版本' }))
+  expect(screen.getByRole('button', { name: '返回原版本' })).toBeInTheDocument()
+
+  // Cancel connection choice -> idle again -> return-to-origin still works
+  act(() => { cancelConnection?.(new Error('已取消操作')) })
+  await waitFor(() => expect(screen.getByRole('button', { name: '返回原版本' })).toBeEnabled())
+  fireEvent.click(screen.getByRole('button', { name: '返回原版本' }))
+  expect(await screen.findByText('创建采集任务')).toBeVisible()
+  close()
+})
