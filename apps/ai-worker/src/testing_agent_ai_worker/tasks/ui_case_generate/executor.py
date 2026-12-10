@@ -38,6 +38,7 @@ from testing_agent_ai_worker.tasks.ui_case_generate.repository_source import (
 )
 from testing_agent_ai_worker.worker.runner import TaskExecutor
 
+from . import chain
 from .ui_step_extract import normalize_save_to
 from .ui_variable_template import TOKEN_PATTERN, validate_step_variables
 
@@ -114,34 +115,32 @@ class UiCaseExecutor(TaskExecutor):
         repository_source: RepositorySource | None = None
         repository_run_root: Path | None = None
         try:
+            chain.validate_ui_stage_task(task)
             workspace = resolve_task_workspace(self.agent_config, task)
             repository_run_root = task_run_root(self.agent_config, task)
             source_root, repository_source = self._prepare_repository_source(task)
-            if task.payload.metadata.get("uiWorkflowVersion") == "ui_three_stage/1.0":
-                from testing_agent_ai_worker.tasks.ui_case_generate.chain import execute_stage
+            with task_config_path(agent_config=self.agent_config, task=task) as config_path:
+                if task.current_stage == "ui_surface" and task.payload.metadata.get(
+                    "uiSurfaceMaterial"
+                ):
+                    from .surface import execute_surface
 
-                with task_config_path(agent_config=self.agent_config, task=task) as config_path:
-                    if task.current_stage == "ui_surface" and task.payload.metadata.get(
-                        "uiSurfaceMaterial"
-                    ):
-                        from .surface import execute_surface
-
-                        client = self.client
-                        if client is None:
-                            raise UserFacingError("浏览器凭据接口未配置")
-                        execute_surface(
-                            task=task,
-                            source_root=source_root,
-                            workspace=workspace,
-                            config_path=config_path,
-                            progress_callback=progress_callback,
-                            get=lambda path: read_task_input(client, path),
-                            settings=self.ui_generation_config,
-                            skill_runner=self.skill_runner,
-                        )
-                        self._cleanup_repository_source(repository_source, success=True)
-                        return None
-                    result = execute_stage(
+                    client = self.client
+                    if client is None:
+                        raise UserFacingError("浏览器凭据接口未配置")
+                    execute_surface(
+                        task=task,
+                        source_root=source_root,
+                        workspace=workspace,
+                        config_path=config_path,
+                        progress_callback=progress_callback,
+                        get=lambda path: read_task_input(client, path),
+                        settings=self.ui_generation_config,
+                        skill_runner=self.skill_runner,
+                    )
+                    result = None
+                else:
+                    result = chain.execute_stage(
                         task=task,
                         started_at=started_at,
                         progress_callback=progress_callback,
@@ -152,9 +151,8 @@ class UiCaseExecutor(TaskExecutor):
                         validate_yaml=_validate_ui_stage_yaml,
                         source_metadata=repository_source.metadata,
                     )
-                self._cleanup_repository_source(repository_source, success=True)
-                return result
-            raise UserFacingError("不支持的 UI 工作流版本")
+            self._cleanup_repository_source(repository_source, success=True)
+            return result
         except (OSError, ValueError, yaml.YAMLError, RepositorySourceError) as error:
             self._cleanup_failed_source(repository_source, repository_run_root)
             # Our validators write for the user; pydantic's default text repeats the draft.

@@ -1,64 +1,12 @@
 import json
-import tempfile
 import unittest
-from pathlib import Path
-from uuid import UUID
 
 import yaml
 
-from testing_agent_ai_worker.tasks.functional_case_generate.chain import run_functional_chain
 from tests.support.agent import FakeFactory
-from tests.unit.tasks.functional_case_generate.fixtures import (
-    analysis,
-    case,
-    material,
-    traceable_points,
-)
 
 
 class PiChainRunnerTests(unittest.IsolatedAsyncioTestCase):
-    async def test_run_functional_chain_uses_independent_audit_session(self) -> None:
-        workspace = self.enterContext(tempfile.TemporaryDirectory())
-        ref = Path(workspace) / "skills/mtx-generate-traceable-test-points/references"
-        ref.mkdir(parents=True)
-        (ref / "design-audit.md").write_text("审查")
-        (ref / "independent-review.md").write_text("审查协议")
-        value = traceable_points()
-        factory = FakeFactory(
-            [
-                json.dumps(analysis()),
-                json.dumps(value),
-                json.dumps({"issues": []}),
-                json.dumps({"issues": []}),
-                json.dumps({"cases": [{**case("【登录】验证登录"), "case_id": "MODEL-99"}]}),
-            ]
-        )
-        stage_outputs: list[str] = []
-        result = await run_functional_chain(
-            source_text=json.dumps(material()),
-            session_key="demo:functional",
-            workspace=workspace,
-            analysis_skill_name="mtx-analyze-functional-requirements",
-            case_name_skill_name="mtx-generate-traceable-test-points",
-            detailed_case_skill_name="mtx-generate-solution-test-cases",
-            on_requirement_analysis_result=stage_outputs.append,
-            on_case_names_result=stage_outputs.append,
-            from_config=factory,
-        )
-        points_output = json.loads(result.case_names_output)
-        self.assertEqual(points_output["reviewStatus"], "independent_reviewed")
-        self.assertEqual(len(stage_outputs), 2)
-        generated_cases = json.loads(result.detailed_cases_output)["cases"]
-        self.assertEqual(UUID(generated_cases[0]["case_id"]).version, 4)
-        sessions = [call["session_key"] for call in factory.bot.calls]
-        self.assertEqual(len(sessions), 5)
-        self.assertEqual(sessions[:2], ["demo:functional", "demo:functional"])
-        self.assertEqual(len(set(sessions[2:-1])), 2)
-        self.assertTrue(all(":audit-" in session for session in sessions[2:-1]))
-        self.assertTrue(sessions[-1].startswith("demo:functional:module:"))
-        self.assertIn("mtx-generate-traceable-test-points", factory.bot.calls[1]["message"])
-        self.assertIn('"module": "登录"', factory.bot.calls[-1]["message"])
-
     async def test_each_stage_invokes_only_its_own_skill(self):
         from testing_agent_ai_worker.models.task import Task, TaskPayload
         from testing_agent_ai_worker.platform.skills import required_skills

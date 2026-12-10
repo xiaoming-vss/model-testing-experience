@@ -5,9 +5,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from testing_agent_ai_worker.core.errors import UserFacingError
-from testing_agent_ai_worker.tasks.functional_case_generate.chain import (
-    run_functional_chain,
-)
 from testing_agent_ai_worker.tasks.functional_case_generate.detailed_batches import (
     run_functional_detailed_case_batches,
 )
@@ -281,79 +278,6 @@ class RepairTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("duplicate", calls[2])
         self.assertEqual(len(json.loads(result)["cases"]), 2)
         self.assertTrue(all(p[0] == "" for p in progress))
-
-    async def test_full_chain_validates_before_stage_callback(self):
-        calls, outputs = [], []
-
-        class Bot:
-            async def __aenter__(self):
-                return self
-
-            async def __aexit__(self, *args):
-                pass
-
-            async def run(self, prompt, **kwargs):
-                calls.append(prompt)
-                if "本次审查类型" in prompt:
-                    return json.dumps({"issues": []})
-                if "mtx-analyze-functional-requirements" in prompt:
-                    return "bad" if len(calls) == 1 else json.dumps(analysis())
-                if "mtx-generate-traceable-test-points" in prompt:
-                    return json.dumps(traceable_points())
-                return json.dumps({"cases": [case()]})
-
-        with tempfile.TemporaryDirectory() as tmp:
-            ref = Path(tmp) / "skills/mtx-generate-traceable-test-points/references"
-            ref.mkdir(parents=True)
-            (ref / "design-audit.md").write_text("审查")
-            (ref / "independent-review.md").write_text("审查协议")
-            result = await run_functional_chain(
-                source_text=json.dumps(material()),
-                session_key="test",
-                analysis_skill_name="mtx-analyze-functional-requirements",
-                case_name_skill_name="mtx-generate-traceable-test-points",
-                detailed_case_skill_name="mtx-generate-solution-test-cases",
-                workspace=tmp,
-                from_config=lambda **kw: Bot(),
-                on_requirement_analysis_result=outputs.append,
-                on_case_names_result=outputs.append,
-            )
-        self.assertEqual(len(calls), 6)
-        self.assertEqual(len(outputs), 2)
-        self.assertEqual(json.loads(outputs[0]), analysis())
-        self.assertEqual(json.loads(outputs[1])["reviewStatus"], "independent_reviewed")
-        self.assertEqual(len(json.loads(result.detailed_cases_output)["cases"]), 1)
-
-    async def test_noncheckpoint_resume_skips_confirmed_upstream(self):
-        calls, outputs = [], []
-
-        class Bot:
-            async def __aenter__(self):
-                return self
-
-            async def __aexit__(self, *args):
-                pass
-
-            async def run(self, prompt, **kwargs):
-                calls.append(prompt)
-                return json.dumps({"cases": [case()]})
-
-        result = await run_functional_chain(
-            source_text="需求",
-            session_key="retry",
-            analysis_skill_name="mtx-analyze-functional-requirements",
-            case_name_skill_name="mtx-generate-traceable-test-points",
-            detailed_case_skill_name="mtx-generate-solution-test-cases",
-            from_config=lambda **kw: Bot(),
-            resume_stage="detailed_cases",
-            prior_analysis=json.dumps(analysis()),
-            prior_case_names=json.dumps(traceable_points()),
-            on_requirement_analysis_result=outputs.append,
-            on_case_names_result=outputs.append,
-        )
-        self.assertEqual(len(calls), 1)
-        self.assertFalse(outputs)
-        self.assertEqual(len(json.loads(result.detailed_cases_output)["cases"]), 1)
 
     async def test_sdk_errors_do_not_trigger_repairs(self):
         calls = []

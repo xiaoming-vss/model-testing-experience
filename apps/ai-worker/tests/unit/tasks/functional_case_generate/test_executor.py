@@ -3,13 +3,14 @@ import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
+from unittest.mock import Mock
 
-import testing_agent_ai_worker.tasks.functional_case_generate.executor as executor_module
 from testing_agent_ai_worker.agent.paths import resolve_task_workspace
 from testing_agent_ai_worker.config.models import PiConfig
+from testing_agent_ai_worker.core.errors import UserFacingError
 from testing_agent_ai_worker.models.execution import TaskProgress, TaskStatus
 from testing_agent_ai_worker.models.task import LlmCredentials, Task, TaskPayload
-from testing_agent_ai_worker.tasks.functional_case_generate.chain import FunctionalChainRunResult
+from testing_agent_ai_worker.tasks.functional_case_generate.executor import FunctionalCaseExecutor
 from tests.unit.tasks.functional_case_generate.fixtures import analysis, material
 
 
@@ -22,8 +23,8 @@ class FunctionalCaseExecutorTests(unittest.TestCase):
         source_format: str = "requirement_understanding_json",
         source_format_version: str = "0.2",
         source_content: str | None = None,
-        checkpoint_enabled: bool = False,
-        current_stage: str = "",
+        checkpoint_enabled: bool = True,
+        current_stage: str = "requirement_analysis",
         config_json: str = "",
     ) -> Task:
         return Task(
@@ -51,172 +52,10 @@ class FunctionalCaseExecutorTests(unittest.TestCase):
             ),
         )
 
-    def test_execute_runs_three_step_chain_submits_two_progress_events_and_returns_success(
-        self,
-    ) -> None:
-        executor_cls = getattr(executor_module, "FunctionalCaseExecutor", None)
-        chain_result_cls = getattr(executor_module, "FunctionalChainRunResult", None)
-        self.assertIsNotNone(executor_cls)
-        self.assertIsNotNone(chain_result_cls)
-        if executor_cls is None or chain_result_cls is None:
-            return
-
-        task = self._make_task()
-        progress_events: list[TaskProgress] = []
-        captured: dict[str, object] = {}
-        events: list[str] = []
-
-        requirement_analysis_json = json.dumps(analysis(), ensure_ascii=False)
-        case_names_json = json.dumps(
-            {
-                "categories": [
-                    {
-                        "model": "登录",
-                        "data": [
-                            {
-                                "test_model": "功能场景",
-                                "test_points": [{"case_name": "验证登录成功"}],
-                            }
-                        ],
-                    },
-                    {
-                        "model": "项目管理",
-                        "data": [
-                            {
-                                "test_model": "功能场景",
-                                "test_points": [{"case_name": "验证项目新增成功"}],
-                            }
-                        ],
-                    },
-                ]
-            },
-            ensure_ascii=False,
-        )
-        detailed_cases_json = json.dumps(
-            {
-                "cases": [
-                    {
-                        "case_module": "登录",
-                        "case_title": "验证登录成功",
-                        "case_type": "功能测试",
-                        "priority": "1",
-                        "precondition": ["1. 用户已进入登录页"],
-                        "test_steps": ["1. 输入正确账号密码并登录"],
-                        "expected_results": ["1. 登录成功并跳转到首页"],
-                    },
-                    {
-                        "case_module": "项目管理",
-                        "case_title": "验证项目新增成功",
-                        "case_type": "功能测试",
-                        "priority": "1",
-                        "precondition": ["1. 用户已成功登录"],
-                        "test_steps": ["1. 新增项目并提交"],
-                        "expected_results": ["1. 项目新增成功并展示在列表中"],
-                    },
-                ]
-            },
-            ensure_ascii=False,
-        )
-        detailed_cases_after_first_batch = json.dumps(
-            {
-                "cases": [
-                    {
-                        "case_module": "登录",
-                        "case_title": "验证登录成功",
-                        "case_type": "功能测试",
-                        "priority": "1",
-                        "precondition": ["1. 用户已进入登录页"],
-                        "test_steps": ["1. 输入正确账号密码并登录"],
-                        "expected_results": ["1. 登录成功并跳转到首页"],
-                    }
-                ]
-            },
-            ensure_ascii=False,
-        )
-
-        def fake_chain_runner(**kwargs):
-            events.append("chain")
-            captured.update(kwargs)
-            kwargs["on_requirement_analysis_result"](requirement_analysis_json)
-            kwargs["on_case_names_result"](case_names_json)
-            kwargs["on_detailed_cases_progress"](detailed_cases_after_first_batch, "登录", 1, 2)
-            kwargs["on_detailed_cases_progress"](detailed_cases_json, "项目管理", 2, 2)
-            return chain_result_cls(
-                requirement_analysis_output=requirement_analysis_json,
-                case_names_output=case_names_json,
-                detailed_cases_output=detailed_cases_json,
-            )
-
-        runtime_root = self.enterContext(tempfile.TemporaryDirectory())
-        executor = executor_cls(
-            agent_config=PiConfig(
-                runtime_root=runtime_root,
-            ),
-            chain_runner=fake_chain_runner,
-        )
-
-        result = executor.execute(
-            task,
-            datetime.fromisoformat("2026-06-23T10:00:00+08:00"),
-            progress_events.append,
-        )
-
-        self.assertEqual(result.status, TaskStatus.SUCCESS)
-        self.assertEqual(result.output_yaml, detailed_cases_json)
-        self.assertEqual(len(progress_events), 4)
-        self.assertEqual(progress_events[0].current_stage, "requirement_analysis")
-        self.assertEqual(progress_events[1].current_stage, "case_names")
-        self.assertEqual(progress_events[2].current_stage, "detailed_cases")
-        self.assertEqual(progress_events[3].current_stage, "detailed_cases")
-        self.assertEqual(progress_events[0].stage_status, "running")
-        self.assertEqual(progress_events[1].stage_status, "running")
-        self.assertEqual(progress_events[2].stage_status, "running")
-        self.assertEqual(progress_events[3].stage_status, "running")
-        self.assertEqual(captured["session_key"], "run-functional-1")
-        self.assertEqual(
-            Path(str(captured["workspace"])),
-            resolve_task_workspace(executor.agent_config, task),
-        )
-        self.assertEqual(events, ["chain"])
-        self.assertEqual(
-            Path(str(captured["config_path"])).parent,
-            Path(runtime_root).resolve(),
-        )
-        self.assertFalse(Path(str(captured["config_path"])).exists())
-        self.assertEqual(captured["analysis_skill_name"], "mtx-analyze-functional-requirements")
-        self.assertEqual(captured["case_name_skill_name"], "mtx-generate-traceable-test-points")
-        self.assertEqual(captured["detailed_case_skill_name"], "mtx-generate-solution-test-cases")
-
-        first_config = json.loads(progress_events[0].intermediate_json_text)
-        second_config = json.loads(progress_events[1].intermediate_json_text)
-        final_config = json.loads(result.intermediate_json_text)
-        self.assertNotIn("enhancedText", first_config)
-        self.assertIsNotNone(first_config["requirementAnalysis"])
-        self.assertIsNone(first_config["caseNames"])
-        self.assertIsNotNone(second_config["caseNames"])
-        self.assertNotIn("enhancedText", final_config)
-        self.assertEqual(final_config["caseNames"]["categories"][0]["model"], "登录")
-        self.assertEqual(final_config["caseNames"]["categories"][1]["model"], "项目管理")
-
-        summary = json.loads(result.result_summary_json)
-        self.assertEqual(summary["status"], "success")
-        self.assertEqual(summary["taskType"], "functional_case_generate")
-        self.assertEqual(summary["sourceFormat"], "requirement_understanding_json")
-        self.assertEqual(summary["sourceFormatVersion"], "0.2")
-        self.assertEqual(summary["sourceType"], "requirement")
-        self.assertEqual(summary["caseCount"], 2)
-
-    def test_execute_fails_before_chain_when_source_format_is_missing(self) -> None:
-        executor_cls = getattr(executor_module, "FunctionalCaseExecutor", None)
-        self.assertIsNotNone(executor_cls)
-        if executor_cls is None:
-            return
-
+    def test_execute_fails_before_stage_when_source_format_is_missing(self) -> None:
         task = self._make_task(source_format="", source_format_version="")
-        executor = executor_cls(
-            agent_config=PiConfig(),
-            chain_runner=lambda **kwargs: None,
-        )
+        runner = Mock()
+        executor = FunctionalCaseExecutor(agent_config=PiConfig(), skill_runner=runner)
 
         result = executor.execute(
             task,
@@ -225,19 +64,13 @@ class FunctionalCaseExecutorTests(unittest.TestCase):
         )
 
         self.assertEqual(result.status, TaskStatus.FAILED)
+        runner.assert_not_called()
         self.assertIn("source_format", result.error_message or "")
 
-    def test_execute_fails_before_chain_when_source_format_is_unsupported(self) -> None:
-        executor_cls = getattr(executor_module, "FunctionalCaseExecutor", None)
-        self.assertIsNotNone(executor_cls)
-        if executor_cls is None:
-            return
-
+    def test_execute_fails_before_stage_when_source_format_is_unsupported(self) -> None:
         task = self._make_task(source_format="requirement_understanding_markdown")
-        executor = executor_cls(
-            agent_config=PiConfig(),
-            chain_runner=lambda **kwargs: None,
-        )
+        runner = Mock()
+        executor = FunctionalCaseExecutor(agent_config=PiConfig(), skill_runner=runner)
 
         result = executor.execute(
             task,
@@ -246,19 +79,13 @@ class FunctionalCaseExecutorTests(unittest.TestCase):
         )
 
         self.assertEqual(result.status, TaskStatus.FAILED)
+        runner.assert_not_called()
         self.assertIn("requirement_understanding_markdown", result.error_message or "")
 
-    def test_execute_fails_before_chain_when_source_format_version_is_unsupported(self) -> None:
-        executor_cls = getattr(executor_module, "FunctionalCaseExecutor", None)
-        self.assertIsNotNone(executor_cls)
-        if executor_cls is None:
-            return
-
+    def test_execute_fails_before_stage_when_source_format_version_is_unsupported(self) -> None:
         task = self._make_task(source_format_version="1.0")
-        executor = executor_cls(
-            agent_config=PiConfig(),
-            chain_runner=lambda **kwargs: None,
-        )
+        runner = Mock()
+        executor = FunctionalCaseExecutor(agent_config=PiConfig(), skill_runner=runner)
 
         result = executor.execute(
             task,
@@ -267,60 +94,55 @@ class FunctionalCaseExecutorTests(unittest.TestCase):
         )
 
         self.assertEqual(result.status, TaskStatus.FAILED)
+        runner.assert_not_called()
         self.assertIn("source_format_version", result.error_message or "")
 
     def test_execute_accepts_requirement_understanding_json_and_uses_source_content(self) -> None:
-        for checkpoint in (False, True):
-            with self.subTest(checkpoint=checkpoint), tempfile.TemporaryDirectory() as runtime:
+        runtime = self.enterContext(tempfile.TemporaryDirectory())
+        task = self._make_task()
+        runner = Mock(return_value=json.dumps(analysis()))
+        executor = FunctionalCaseExecutor(
+            agent_config=PiConfig(runtime_root=runtime), skill_runner=runner
+        )
+        progress_events = []
+
+        result = executor.execute(task, datetime.now().astimezone(), progress_events.append)
+
+        self.assertIsNone(result)
+        runner.assert_called_once()
+        self.assertEqual(runner.call_args.kwargs["input_text"], task.payload.source_content)
+        checkpoint = progress_events[-1]
+        self.assertEqual(checkpoint.stage_status, "waiting_review")
+        summary = json.loads(checkpoint.result_summary_json)
+        self.assertEqual(summary["sourceFormat"], "requirement_understanding_json")
+        self.assertEqual(summary["sourceFormatVersion"], "0.2")
+        self.assertEqual(summary["sourceType"], "requirement")
+
+    def test_execute_rejects_snapshots_without_checkpoint_or_valid_stage(self) -> None:
+        runner = Mock()
+        executor = FunctionalCaseExecutor(agent_config=PiConfig(), skill_runner=runner)
+        for checkpoint, stage in (
+            (False, "requirement_analysis"),
+            (False, "detailed_cases"),
+            (False, "relation_analysis"),
+            (True, ""),
+            (True, "generate"),
+        ):
+            with self.subTest(checkpoint=checkpoint, stage=stage):
                 task = self._make_task(
                     checkpoint_enabled=checkpoint,
-                    current_stage="requirement_analysis",
+                    current_stage=stage,
+                    config_json='{"revisionInstruction": "更新预期"}',
                 )
-                captured = {}
-                progress_events = []
+                with self.assertRaisesRegex(UserFacingError, "有效阶段及人工审核"):
+                    executor.execute(task, datetime.now().astimezone(), Mock())
 
-                def chain_runner(**kwargs):
-                    captured.update(kwargs)
-                    return FunctionalChainRunResult(
-                        requirement_analysis_output=json.dumps(analysis()),
-                        case_names_output='{"categories": []}',
-                        detailed_cases_output='{"cases": []}',
-                    )
+        runner.assert_not_called()
 
-                def skill_runner(**kwargs):
-                    captured.update(kwargs)
-                    return json.dumps(analysis())
-
-                executor = executor_module.FunctionalCaseExecutor(
-                    agent_config=PiConfig(runtime_root=runtime),
-                    chain_runner=chain_runner,
-                    skill_runner=skill_runner,
-                )
-                result = executor.execute(task, datetime.now().astimezone(), progress_events.append)
-                if checkpoint:
-                    self.assertIsNone(result)
-                    self.assertEqual(progress_events[-1].stage_status, "waiting_review")
-                    self.assertEqual(captured["skill_name"], "mtx-analyze-functional-requirements")
-                    self.assertEqual(captured["input_text"], task.payload.source_content)
-                else:
-                    self.assertEqual(result.status, TaskStatus.SUCCESS, result.error_message)
-                    self.assertEqual(captured["source_text"], task.payload.source_content)
-                    summary = json.loads(result.result_summary_json)
-                    self.assertEqual(summary["sourceFormat"], "requirement_understanding_json")
-                    self.assertEqual(summary["sourceFormatVersion"], "0.2")
-                    self.assertEqual(summary["sourceType"], "requirement")
-
-    def test_execute_fails_before_chain_when_source_content_is_not_json(self) -> None:
-        executor_cls = getattr(executor_module, "FunctionalCaseExecutor", None)
-        self.assertIsNotNone(executor_cls)
-        if executor_cls is None:
-            return
-
+    def test_execute_fails_before_stage_when_source_content_is_not_json(self) -> None:
         task = self._make_task(source_content="登录后可以新增、编辑、删除项目")
-        executor = executor_cls(
-            agent_config=PiConfig(),
-            chain_runner=lambda **kwargs: None,
-        )
+        runner = Mock()
+        executor = FunctionalCaseExecutor(agent_config=PiConfig(), skill_runner=runner)
 
         result = executor.execute(
             task,
@@ -329,21 +151,15 @@ class FunctionalCaseExecutorTests(unittest.TestCase):
         )
 
         self.assertEqual(result.status, TaskStatus.FAILED)
+        runner.assert_not_called()
         self.assertIn("不是合法 JSON", result.error_message or "")
 
-    def test_execute_fails_before_chain_when_source_content_is_not_requirement_material(
+    def test_execute_fails_before_stage_when_source_content_is_not_requirement_material(
         self,
     ) -> None:
-        executor_cls = getattr(executor_module, "FunctionalCaseExecutor", None)
-        self.assertIsNotNone(executor_cls)
-        if executor_cls is None:
-            return
-
         task = self._make_task(source_content=json.dumps({"artifactType": "other"}))
-        executor = executor_cls(
-            agent_config=PiConfig(),
-            chain_runner=lambda **kwargs: None,
-        )
+        runner = Mock()
+        executor = FunctionalCaseExecutor(agent_config=PiConfig(), skill_runner=runner)
 
         result = executor.execute(
             task,
@@ -352,16 +168,12 @@ class FunctionalCaseExecutorTests(unittest.TestCase):
         )
 
         self.assertEqual(result.status, TaskStatus.FAILED)
+        runner.assert_not_called()
         self.assertIn("artifactType", result.error_message or "")
 
     def test_execute_checkpoint_requirement_analysis_ignores_legacy_enhanced_text_and_returns_none(
         self,
     ) -> None:
-        executor_cls = getattr(executor_module, "FunctionalCaseExecutor", None)
-        self.assertIsNotNone(executor_cls)
-        if executor_cls is None:
-            return
-
         progress_events: list[TaskProgress] = []
         captured: dict[str, object] = {}
         requirement_analysis_json = json.dumps(analysis(), ensure_ascii=False)
@@ -383,11 +195,10 @@ class FunctionalCaseExecutorTests(unittest.TestCase):
             ),
         )
         runtime_root = self.enterContext(tempfile.TemporaryDirectory())
-        executor = executor_cls(
+        executor = FunctionalCaseExecutor(
             agent_config=PiConfig(
                 runtime_root=runtime_root,
             ),
-            chain_runner=lambda **kwargs: None,
             skill_runner=fake_skill_runner,
         )
 
@@ -420,20 +231,14 @@ class FunctionalCaseExecutorTests(unittest.TestCase):
         self.assertIsNone(config["caseNames"])
 
     def test_execute_checkpoint_requirement_analysis_ignores_invalid_old_config(self) -> None:
-        executor_cls = getattr(executor_module, "FunctionalCaseExecutor", None)
-        self.assertIsNotNone(executor_cls)
-        if executor_cls is None:
-            return
-
         progress_events: list[TaskProgress] = []
         task = self._make_task(
             checkpoint_enabled=True,
             current_stage="requirement_analysis",
             config_json="not-json",
         )
-        executor = executor_cls(
+        executor = FunctionalCaseExecutor(
             agent_config=PiConfig(),
-            chain_runner=lambda **kwargs: None,
             skill_runner=lambda **kwargs: json.dumps(analysis()),
         )
 
@@ -450,11 +255,6 @@ class FunctionalCaseExecutorTests(unittest.TestCase):
     def test_execute_checkpoint_case_names_uses_saved_requirement_analysis_and_returns_none(
         self,
     ) -> None:
-        executor_cls = getattr(executor_module, "FunctionalCaseExecutor", None)
-        self.assertIsNotNone(executor_cls)
-        if executor_cls is None:
-            return
-
         progress_events: list[TaskProgress] = []
         captured: dict[str, object] = {}
         requirement_analysis = analysis()
@@ -490,9 +290,8 @@ class FunctionalCaseExecutorTests(unittest.TestCase):
                 ensure_ascii=False,
             ),
         )
-        executor = executor_cls(
+        executor = FunctionalCaseExecutor(
             agent_config=PiConfig(),
-            chain_runner=lambda **kwargs: None,
             skill_runner=fake_skill_runner,
         )
 
@@ -517,11 +316,6 @@ class FunctionalCaseExecutorTests(unittest.TestCase):
     def test_execute_checkpoint_detailed_cases_resumes_from_config_and_returns_success(
         self,
     ) -> None:
-        executor_cls = getattr(executor_module, "FunctionalCaseExecutor", None)
-        self.assertIsNotNone(executor_cls)
-        if executor_cls is None:
-            return
-
         progress_events: list[TaskProgress] = []
         captured: dict[str, object] = {}
         requirement_analysis = analysis()
@@ -606,9 +400,8 @@ class FunctionalCaseExecutorTests(unittest.TestCase):
                 ensure_ascii=False,
             ),
         )
-        executor = executor_cls(
+        executor = FunctionalCaseExecutor(
             agent_config=PiConfig(),
-            chain_runner=lambda **kwargs: None,
             detailed_batch_runner=fake_detailed_batch_runner,
         )
 
@@ -635,82 +428,34 @@ class FunctionalCaseExecutorTests(unittest.TestCase):
         self.assertEqual(len(final_config["caseNames"]["categories"]), 2)
 
     def test_execute_uses_task_scoped_agent_config_when_llm_credentials_exist(self) -> None:
-        executor_cls = getattr(executor_module, "FunctionalCaseExecutor", None)
-        self.assertIsNotNone(executor_cls)
-        if executor_cls is None:
-            return
-
         task = self._make_task()
         task.payload.llm_credentials = LlmCredentials(
             model="gpt-5.4-mini",
             api_key="platform-key",
             base_url="https://example.test/v1",
         )
-        captured: dict[str, object] = {}
-        requirement_analysis_json = json.dumps(analysis(), ensure_ascii=False)
-        case_names_json = json.dumps(
-            {
-                "categories": [
-                    {
-                        "model": "登录",
-                        "data": [
-                            {
-                                "test_model": "功能场景",
-                                "test_points": [{"case_name": "验证登录成功"}],
-                            }
-                        ],
-                    }
-                ]
-            },
-            ensure_ascii=False,
-        )
-        detailed_cases_json = json.dumps({"cases": []}, ensure_ascii=False)
+        captured = []
+
+        def fake_skill_runner(**kwargs):
+            config_path = Path(kwargs["config_path"])
+            captured.append(config_path)
+            generated_config = json.loads(config_path.read_text(encoding="utf-8"))
+            self.assertEqual(generated_config["model"], "gpt-5.4-mini")
+            self.assertEqual(generated_config["api_key"], "platform-key")
+            self.assertEqual(generated_config["base_url"], "https://example.test/v1")
+            return json.dumps(analysis())
 
         with tempfile.TemporaryDirectory() as temp_dir:
-            base_config_path = Path(temp_dir) / "pi.json"
-            base_config_path.write_text(
-                json.dumps(
-                    {
-                        "agents": {"defaults": {"provider": "auto", "model": "gpt-4.1"}},
-                        "providers": {"custom": {"apiKey": None, "apiBase": None}},
-                    },
-                    ensure_ascii=False,
-                ),
-                encoding="utf-8",
+            executor = FunctionalCaseExecutor(
+                agent_config=PiConfig(runtime_root=temp_dir),
+                skill_runner=fake_skill_runner,
             )
+            result = executor.execute(task, datetime.now().astimezone(), lambda _: None)
 
-            def fake_chain_runner(**kwargs):
-                captured.update(kwargs)
-                generated_config = json.loads(
-                    Path(str(kwargs["config_path"])).read_text(encoding="utf-8")
-                )
-                self.assertEqual(generated_config["model"], "gpt-5.4-mini")
-                self.assertEqual(generated_config["api_key"], "platform-key")
-                self.assertEqual(
-                    generated_config["base_url"],
-                    "https://example.test/v1",
-                )
-                return FunctionalChainRunResult(
-                    requirement_analysis_output=requirement_analysis_json,
-                    case_names_output=case_names_json,
-                    detailed_cases_output=detailed_cases_json,
-                )
-
-            executor = executor_cls(
-                agent_config=PiConfig(
-                    runtime_root=str(Path(temp_dir) / "runtime-root"),
-                ),
-                chain_runner=fake_chain_runner,
-            )
-
-            result = executor.execute(
-                task,
-                datetime.fromisoformat("2026-06-23T10:00:00+08:00"),
-                lambda progress: None,
-            )
-
-        self.assertEqual(result.status, TaskStatus.SUCCESS)
-        self.assertNotEqual(captured["config_path"], str(base_config_path))
+        self.assertIsNone(result)
+        self.assertEqual(len(captured), 1)
+        self.assertEqual(captured[0].parent, Path(temp_dir))
+        self.assertFalse(captured[0].exists())
 
 
 if __name__ == "__main__":

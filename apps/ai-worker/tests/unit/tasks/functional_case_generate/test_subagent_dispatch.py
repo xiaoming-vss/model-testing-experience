@@ -7,7 +7,6 @@ from types import SimpleNamespace
 from testing_agent_ai_worker.agent.base import AgentResult
 from testing_agent_ai_worker.tasks.functional_case_generate.chain import (
     _run_traceable_phase,
-    run_functional_chain,
 )
 from testing_agent_ai_worker.tasks.functional_case_generate.detailed_batches import (
     run_functional_detailed_case_batches,
@@ -117,7 +116,7 @@ class SubagentDispatchTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn('"id": "P21"', seen["audit-0-basis-2"])
         self.assertNotIn('"id": "P21"', seen["audit-0-basis-0"])
 
-    async def test_detailed_generation_dispatches_modules_in_both_paths_and_keeps_identity(self):
+    async def test_detailed_revision_dispatches_modules_and_keeps_identity(self):
         calls = []
 
         class Bot(RecordingAgent):
@@ -146,20 +145,6 @@ class SubagentDispatchTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("【程序分派的模块】\n登录\n\n", calls[0][0])
         self.assertEqual(calls[0][1]["media"], ["/image.png"])
         self.assertNotIn("delegation_kind", calls[0][1])
-
-        result = await run_functional_chain(
-            source_text="冻结材料",
-            session_key="session",
-            analysis_skill_name="mtx-analyze-functional-requirements",
-            case_name_skill_name="mtx-generate-traceable-test-points",
-            detailed_case_skill_name="mtx-generate-solution-test-cases",
-            resume_stage="detailed_cases",
-            prior_analysis=json.dumps(analysis(), ensure_ascii=False),
-            prior_case_names=names,
-            from_config=factory,
-        )
-        self.assertEqual(len(json.loads(result.detailed_cases_output)["cases"]), 1)
-        self.assertNotIn("delegation_kind", calls[-1][1])
 
     async def test_clarification_from_module_prevents_case_publication(self):
         class Bot(RecordingAgent):

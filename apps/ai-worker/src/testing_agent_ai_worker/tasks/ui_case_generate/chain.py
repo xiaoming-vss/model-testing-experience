@@ -9,6 +9,7 @@ from typing import Any, Callable
 from uuid import uuid4
 
 from testing_agent_ai_worker.agent.cancellation import run_task_async
+from testing_agent_ai_worker.core.errors import UserFacingError
 from testing_agent_ai_worker.models.execution import (
     TaskCheckpoint,
     TaskResult,
@@ -35,6 +36,14 @@ from testing_agent_ai_worker.tasks.ui_case_generate.artifacts import (
 
 from .batches import generate_batches
 from .yaml_batches import generate_yaml_batches
+
+
+def validate_ui_stage_task(task: Task) -> None:
+    """Validate the UI stage snapshot before loading Skills or source code."""
+    if task.payload.metadata.get("uiWorkflowVersion") != UI_WORKFLOW_VERSION:
+        raise UserFacingError("不支持的 UI 工作流版本")
+    if not task.checkpoint_enabled or task.current_stage not in UI_STAGES:
+        raise UserFacingError("UI 三阶段生成需要有效阶段及人工审核")
 
 
 def read_stage_json(raw: str, output_path: Path) -> Any:
@@ -64,11 +73,7 @@ def execute_stage(
     validate_yaml: Callable[[str], int],
     source_metadata: dict[str, Any] | None = None,
 ) -> TaskResult | None:
-    if not task.checkpoint_enabled:
-        raise ValueError("三阶段 UI 生成必须启用人工审核")
     stage = task.current_stage
-    if stage not in UI_STAGES:
-        raise ValueError("不支持的 UI 生成阶段")
     config = json.loads(task.config_json or "{}")
     if not isinstance(config, dict):
         raise ValueError("configJson 必须是对象")

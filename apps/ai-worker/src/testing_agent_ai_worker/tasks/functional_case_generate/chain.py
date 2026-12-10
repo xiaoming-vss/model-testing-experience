@@ -4,28 +4,17 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from dataclasses import dataclass
 from typing import Any
 
 from testing_agent_ai_worker.agent import create_agent
 from testing_agent_ai_worker.agent.prompt import build_skill_message
 from testing_agent_ai_worker.core.errors import UserFacingError
 from testing_agent_ai_worker.skill_names import CASE_RELATIONS_SKILL, SCOPE_SKILL, TEST_POINTS_SKILL
-from testing_agent_ai_worker.tasks.functional_case_generate.detailed_batches import (
-    run_functional_detailed_case_batches,
-)
 
 from .module_execution import module_dispatch, prepare_module_workspace
 from .point_revision import PointRevision
 from .traceable_review import generate_traceable_points
-from .validation import generate_validated, validate_output
-
-
-@dataclass(slots=True)
-class FunctionalChainRunResult:
-    requirement_analysis_output: str
-    case_names_output: str
-    detailed_cases_output: str
+from .validation import generate_validated
 
 
 def _analysis_material(text: str) -> dict[str, Any] | None:
@@ -176,106 +165,3 @@ async def run_functional_skill_step(
             generate=lambda prompt: bot.run(prompt, session_key=session_key, **media_args),
             expected_case_ids=expected_case_ids,
         )
-
-
-async def run_functional_chain(
-    *,
-    source_text: str,
-    session_key: str,
-    analysis_skill_name: str,
-    case_name_skill_name: str,
-    detailed_case_skill_name: str,
-    config_path: str | None = None,
-    workspace: str | None = None,
-    extra_instruction: str = "",
-    on_requirement_analysis_result: Callable[[str], None] | None = None,
-    on_case_names_result: Callable[[str], None] | None = None,
-    on_detailed_cases_progress: Callable[[str, str, int, int], None] | None = None,
-    resume_stage: str = "",
-    prior_analysis: str = "",
-    prior_case_names: str = "",
-    from_config: Callable[..., Any] | None = None,
-) -> FunctionalChainRunResult:
-    """执行功能测试用例生成的完整三段链路。"""
-
-    factory = from_config or create_agent
-
-    async with factory(config_path=config_path, workspace=workspace) as bot:
-        if resume_stage in {"case_names", "detailed_cases"}:
-            if not prior_analysis.strip():
-                raise UserFacingError("阶段重试缺少已确认需求分析")
-            validate_output("requirement_analysis", prior_analysis)
-            analysis_result = prior_analysis
-        else:
-            analysis_result = await generate_validated(
-                stage="requirement_analysis",
-                material=_analysis_material(source_text),
-                generate=lambda prompt: bot.run(prompt, session_key=session_key),
-                inputs=build_skill_message(
-                    skill_name=analysis_skill_name,
-                    body_text=source_text,
-                    extra_instruction=extra_instruction,
-                ),
-            )
-        if on_requirement_analysis_result is not None and resume_stage not in {
-            "case_names",
-            "detailed_cases",
-        }:
-            on_requirement_analysis_result(analysis_result)
-
-        if resume_stage == "detailed_cases":
-            if not prior_case_names.strip():
-                raise UserFacingError("阶段重试缺少已确认测试点")
-            case_names_result = prior_case_names
-        else:
-            case_names_body = _build_functional_case_names_body(
-                source_text=source_text,
-                analysis_json=analysis_result,
-            )
-            if not workspace:
-                raise UserFacingError("测试点生成缺少工作目录")
-            material, scope = _traceable_inputs(case_names_body)
-            case_names_result = await generate_traceable_points(
-                generation_input=build_skill_message(
-                    skill_name=case_name_skill_name,
-                    body_text=case_names_body,
-                    extra_instruction=extra_instruction,
-                ),
-                parallel_draft=True,
-                material=material,
-                scope=scope,
-                workspace=workspace,
-                skill_name=case_name_skill_name,
-                autonomous_review=callable(getattr(bot, "run_with_subagents", None)),
-                generate=lambda prompt, phase: _run_traceable_phase(
-                    factory=factory,
-                    bot=bot,
-                    config_path=config_path,
-                    workspace=workspace,
-                    session_key=session_key,
-                    prompt=prompt,
-                    phase=phase,
-                    media_args={},
-                ),
-            )
-        if on_case_names_result is not None and resume_stage != "detailed_cases":
-            on_case_names_result(case_names_result)
-
-        detailed_cases_result = await run_functional_detailed_case_batches(
-            source_text=source_text,
-            requirement_analysis_json=analysis_result,
-            case_names_json=case_names_result,
-            session_key=session_key,
-            skill_name=detailed_case_skill_name,
-            config_path=config_path,
-            workspace=workspace,
-            extra_instruction=extra_instruction,
-            on_progress=on_detailed_cases_progress,
-            from_config=factory,
-        )
-
-    return FunctionalChainRunResult(
-        requirement_analysis_output=analysis_result,
-        case_names_output=case_names_result,
-        detailed_cases_output=detailed_cases_result,
-    )
