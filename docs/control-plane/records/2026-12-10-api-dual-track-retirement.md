@@ -45,3 +45,15 @@ Studio 及共享环境的运行验收由合入方进行。本阶段未对共享�
 概览和精确尝试共享公开状态投影。Worker 原始诊断保留在执行记录，项目读接口使用固定公开提示。取消状态显示为可重试失败，保留 `failureRunId` 和与精确读取一致的 `errorCode`。回归包含空槽、已有草稿、已采用清单和目录查询失败。Studio 已收到新增可选 `errorCode` 和状态语义通知。[端到端用例](../../../apps/control-plane/tests/test_generation_candidate_workflow_e2e_api.py)
 
 复跑使用 CPython 3.12.14、uv 0.12.5 和锁定依赖。隔离 SQLite 定向 262 通过，含事项 50 的现有工作流。快速门禁用 12 个 pytest-xdist worker 和 `worksteal` 执行，共 2127 通过、1 跳过，另有 3 个子测试通过。跳过项需要独立 S3 端点。真实 MySQL 8.4.11 定向 97 通过、151 筛除，使用一次性测试库，运行结束后清理容器。Ruff lint、991 个文件的格式检查和 661 个模块的 mypy 通过。文档相对链接、ADR 和迁移引用检查通过，完整检查的四条历史路径诊断与原实施基线完全相同。文档核对使用基线归档叠加本轮后端文档，以隔离并行 Studio 改动。
+
+## R2 同秒顺序
+
+基线为 `2ffa057e25549827e447f814464fcca889640c48`。MySQL 将捕获结束与配置写入时间截到秒。修复前的同秒定向复现中，取消后采用与取消后编辑均误报 `failed`，逆序两项通过。修复后同一回归通过 HTTP 配置写入和已领取 Worker 的真实完成事件，覆盖两个数据库、采用和编辑的两种顺序。配置写入在后时清除概览的失败标识，捕获失败在后时概览保持精确失败身份。原尝试始终可精确读取。
+
+成功操作在当前配置槽位已有 JSON 中记录当时最新捕获的失败尝试 ID，捕获仍按已有 `attempt_no` 确定最新身份。配置事务和 Worker 完成使用同一项目父锁。配置写入在原事务内对捕获尝试使用当前锁定读取，以与后台租约截止串行。重复请求无需更新标记。未记录顺序的历史槽位沿用时间比较，同秒保留失败，后续配置写入建立明确次序。协议字段和数据库结构沿用现状。
+
+控制面使用原锁定环境 CPython 3.12.14 和 uv 0.12.5。修复后的聚焦组合 24 通过、171 筛除，包含 R1 三项回归及事项 48/50 的相关接口用例。Ruff lint、991 个文件的格式检查和 661 个模块的 mypy 通过。[HTTP 回归入口](../../../apps/control-plane/tests/test_generation_candidate_workflow_e2e_api.py)
+
+真实 MySQL 8.4.11 专项 101 通过、155 筛除，使用 `REPEATABLE-READ` 和 `utf8mb4_0900_ai_ci` 的一次性测试库。指定隔离 `APP_CONF` 和 `CONTROL_PLANE_TEST_DATABASE_URL` 后，可在控制面目录运行 `uv run --locked --extra dev pytest -q tests/test_generation_candidate_workflow_e2e_api.py -k orders_same_second` 复验两种数据库的八个顺序用例。文档链接、ADR 和迁移引用检查通过，完整文档检查与原基线有相同的四条历史路径诊断。
+
+快速门禁使用 `pytest -q -rs -m 'not mysql and not live' -n 12 --dist worksteal`，2131 通过、1 跳过，另有 3 个子测试通过。跳过项需要独立 S3 端点。一次性 MySQL 容器已清理。

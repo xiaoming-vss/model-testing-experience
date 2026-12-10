@@ -7206,6 +7206,90 @@ def test_config_failure_overview_uses_safe_exact_attempt_projection(
         assert retry["status"] == "queued" and retry["attemptId"] != attempt_id
 
 
+@pytest.mark.parametrize(
+    "api", ["sqlite", pytest.param("mysql", marks=pytest.mark.mysql)], indirect=True
+)
+@pytest.mark.parametrize("write_kind", ["adopt", "edit"])
+@pytest.mark.parametrize("write_after_failure", [True, False])
+def test_config_overview_orders_same_second_capture_failure_and_write(
+    config_ready, write_kind, write_after_failure
+):
+    from testing_agent.repositories import generation_candidate_storage
+    from testing_agent.services.stage_storage import worker
+
+    ready = config_ready
+    draft = config_view(
+        ready,
+        config_command(
+            ready, "post", "/candidates", requestId=str(uuid4()), interfaceIds=["orders-create"]
+        ),
+        201,
+    )
+    receipt = config_data(
+        config_command(ready, "post", "/candidate-run", requestId=str(uuid4()), connectionId="llm"),
+        202,
+    )
+    claim = match_worker_claim(ready, ["api_interface_capture/1.0"])
+    assert claim["attemptId"] == receipt["attemptId"]
+    worker_event(ready, claim, "started")
+    second = (datetime.now(UTC) + timedelta(seconds=1)).replace(microsecond=0)
+
+    def clock(microseconds):
+        class FixedTime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return second.replace(microsecond=microseconds)
+
+        return FixedTime
+
+    def write(microseconds):
+        if write_kind == "adopt":
+            with patch.object(generation_candidate_storage, "datetime", clock(microseconds)):
+                config_data(
+                    config_command(ready, "post", "/adoption", **config_review_body(ready, draft)),
+                    200,
+                )
+        else:
+            with patch.object(api_interface_config, "datetime", clock(microseconds)):
+                config_data(
+                    config_command(
+                        ready,
+                        "patch",
+                        "/candidates/" + draft["candidateId"],
+                        requestId=str(uuid4()),
+                        removeInterfaceIds=["orders-create"],
+                        **config_edit_version(draft),
+                    ),
+                    200,
+                )
+
+    if not write_after_failure:
+        write(100_000)
+    with patch.object(worker, "datetime", clock(100_000 if write_after_failure else 300_000)):
+        worker_event(ready, claim, "completed", status="canceled", errorMessage="synthetic")
+    if write_after_failure:
+        write(300_000)
+
+    exact = read(ready, ready.config_path + "/attempts/" + claim["attemptId"])["attempt"]
+    assert exact["status"] == "failed"
+    stage = next(
+        item
+        for item in read(ready, ready.bases["api"])["stages"]
+        if item["stage"] == "interface_config"
+    )
+    if write_after_failure:
+        assert stage["state"] == ("approved" if write_kind == "adopt" else "draft"), stage
+        assert (
+            stage["failureRunId"] == "" and "errorCode" not in stage and not stage["errorMessage"]
+        )
+    else:
+        assert stage["state"] == "failed" and stage["failureRunId"] == exact["attemptId"]
+        assert (
+            stage["errorCode"] == exact["errorCode"]
+            and stage["errorMessage"] == exact["errorMessage"]
+        )
+
+
 def test_config_overview_keeps_the_stage_and_draft_when_writes_are_disabled(
     config_ready, monkeypatch
 ):

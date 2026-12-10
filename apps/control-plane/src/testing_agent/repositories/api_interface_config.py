@@ -7,7 +7,13 @@ from uuid import uuid4
 from sqlalchemy import Select, and_, func, literal, or_, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from testing_agent.domain.api_interface_config import CONFIG_REF, CONFIG_RUN, CONFIG_VERSION
+from testing_agent.core.errors import ErrNotFound
+from testing_agent.domain.api_interface_config import (
+    CONFIG_REF,
+    CONFIG_RUN,
+    CONFIG_VERSION,
+    OBSERVED_CAPTURE_FAILURE,
+)
 from testing_agent.domain.api_interface_match import MATCH_STAGE, MATCH_TYPE
 from testing_agent.domain.generation_chain import API_INTERFACE_CONFIG
 from testing_agent.models.ai_generate_task import AiGenerateTask
@@ -27,6 +33,7 @@ from testing_agent.repositories.ai_generate_task import AiGenerateTaskRepository
 from testing_agent.repositories.generation_candidate_storage import (
     candidate_stage_scope,
     current_source_candidate_id,
+    lock_stage_content,
 )
 from testing_agent.repositories.requirement_design import requirement_scope
 from testing_agent.schemas.requirement_design import DesignKind
@@ -190,6 +197,32 @@ async def configuration_attempt(
 ) -> AiGenerationAttempt | None:
     query = await _configuration_attempt_query(session, requirement_id, attempt_id)
     return await session.scalar(query) if query is not None else None
+
+
+async def record_configuration_update(session: AsyncSession, requirement_id: str) -> None:
+    """Remember the capture failure already visible to this committed configuration write."""
+    scope = await candidate_stage_scope(
+        session, requirement_id=requirement_id, kind="api", stage=API_INTERFACE_CONFIG
+    )
+    if scope is None:
+        raise ErrNotFound()
+    slot = await lock_stage_content(session, chain_id=scope[0], stage_id=scope[1])
+    if slot is None:
+        raise ErrNotFound()
+    query = await _configuration_attempt_query(session, requirement_id, None)
+    observed = ""
+    if query is not None:
+        attempt = AiGenerationAttempt
+        # The project lock serializes HTTP completion and writes. Read the current attempt
+        # under its row lock so background lease expiry also has a definite order.
+        row = (
+            await session.execute(
+                query.with_only_columns(attempt.id, attempt.status).with_for_update()
+            )
+        ).one_or_none()
+        if row is not None and row.status in {"failed", "error", "canceled"}:
+            observed = row.id
+    slot.context_json = {**(slot.context_json or {}), OBSERVED_CAPTURE_FAILURE: observed}
 
 
 async def configuration_match_outputs(

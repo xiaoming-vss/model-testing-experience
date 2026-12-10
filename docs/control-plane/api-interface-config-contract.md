@@ -34,7 +34,9 @@ API 链概览始终包含 `interface_config`，包括尚无任务、统一写关
 
 `queued/running/succeeded/empty/failed` 是匹配尝试投影。捕获完成后返回 `succeeded` 和可编辑的 `candidateId`，零命中时保留基准选集，基准为空时发布空候选。历史尝试仍可能返回 `empty` 和空 `candidateId`。当前采用由成员单独确认。未收录的仓库、目录版本漂移和已失效的继承项可见于 `warnings`。冻结候选可派生，新修改保存新的尝试和令牌。移除与清单一起保存。重复追加已手工加入的 ID 保留原候选令牌、快照和尝试身份。相同请求 UUID、请求体和发起人重放原回执。明确失败后用新 UUID 和 `retryAttemptId` 重试。权限回读仍生效。
 
-失败、错误和取消均投影为可重试的 `failed`。尝试读取返回固定的服务端错误码与提示。目录查询失败为 `repo_query_failed`（接口目录查询失败，请重试），其余为 `match_failed`（匹配未完成，请重试）。当概览显示该失败时，`interface_config` 的 `state=failed`，`failureRunId` 等于精确尝试的 `attemptId`，`failedAt` 给出结束时间，`errorCode` 和 `errorMessage` 与该尝试相同。概览和尝试接口均使用公开提示。后续编辑或采用按现有时序显示最新阶段状态。
+失败、错误和取消均投影为可重试的 `failed`。尝试读取返回固定的服务端错误码与提示。目录查询失败为 `repo_query_failed`（接口目录查询失败，请重试），其余为 `match_failed`（匹配未完成，请重试）。当概览显示该失败时，`interface_config` 的 `state=failed`，`failureRunId` 等于精确尝试的 `attemptId`，`failedAt` 给出结束时间，`errorCode` 和 `errorMessage` 与该尝试相同。概览和尝试接口均使用公开提示。
+
+配置写入或采用成功提交时记录已观察到的捕获失败身份。后续概览展示该次配置操作，仅在更新的捕获失败后重新显示失败。精确尝试仍可按原 ID 读取和重试。已有记录缺少该顺序标记时沿用时间比较，同一秒内保留捕获失败，下一次配置写入建立明确顺序。原请求重放和无变更编辑沿用原状态。
 
 切换前已入队的隐式捕获沿用旧发布守卫。其绑有历史手工选集的任务按旧规则优先，其余历史记录不会改变该次冻结基准。见 [ADR 0054](adr/0054-retire-api-dual-track.md)。
 

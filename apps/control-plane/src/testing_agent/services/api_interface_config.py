@@ -41,6 +41,7 @@ from testing_agent.repositories.api_interface_config import (
     legacy_interface_source_count,
     local_configuration_attempt,
     page_legacy_interface_sources,
+    record_configuration_update,
 )
 from testing_agent.repositories.api_interface_match import (
     find_confirmation,
@@ -797,6 +798,7 @@ class ApiInterfaceConfig:
                     if isinstance(request, ConfigCreate)
                     else None,
                 )
+                await record_configuration_update(self.session, self.requirement_id)
             row = await configuration_candidate(self.session, scoped[0], scoped[1], identifier)
             if row is None:
                 raise ErrNotFound()

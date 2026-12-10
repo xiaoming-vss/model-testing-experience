@@ -65,6 +65,14 @@ async def build_chain_view(
                 or as_utc(captured_at) >= as_utc(row.last_attempt_at)
             )
         )
+        has_capture_order = bool(
+            capture
+            and capture.status == "failed"
+            and row
+            and row.observed_capture_failure_id is not None
+        )
+        if capture and row and has_capture_order:
+            capture_is_latest = row.observed_capture_failure_id != capture.attempt_id
         attempt_id = row.last_attempt_id if row else None
         attempt_status = row.last_status if row else None
         error = row.last_error if row else None
@@ -77,7 +85,8 @@ async def build_chain_view(
         failed_after_adoption = bool(
             attempt_status in {"failed", "error"}
             and (
-                not row
+                (has_capture_order and capture_is_latest)
+                or not row
                 or not row.confirmed_at
                 or not attempt_at
                 or as_utc(attempt_at) >= as_utc(row.confirmed_at)
