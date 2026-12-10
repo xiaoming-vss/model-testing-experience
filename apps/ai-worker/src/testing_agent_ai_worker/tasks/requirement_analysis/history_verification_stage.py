@@ -1,12 +1,12 @@
 """Verify frozen historical functional cases in independent model batches."""
 
-import asyncio
 import json
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from testing_agent_ai_worker.agent.cancellation import run_task_async
 from testing_agent_ai_worker.core.errors import UserFacingError
 from testing_agent_ai_worker.historical_test_case_artifacts import (
     VERIFICATION_RUN_RESULT,
@@ -80,7 +80,7 @@ def execute_history_verification_stage(
             **({"media": media} if media else {}),
         )
         if hasattr(response, "__await__"):
-            response = asyncio.run(response)
+            response = run_task_async(response)
         try:
             return validate_verification_batch_output(
                 read_history_model_output(response, "历史用例核验"), batch

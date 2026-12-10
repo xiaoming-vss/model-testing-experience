@@ -215,6 +215,10 @@ class Task(BaseModel):
     requirement_id: str = ""
     lease_seconds: int = 30
     lease_deadline_monotonic: float | None = Field(default=None, exclude=True)
+    worker_id: str = Field(default="", exclude=True)
+    lease_proof: str | None = Field(default=None, exclude=True, repr=False)
+    checkpoint_delivery_v1: bool = Field(default=False, exclude=True)
+    heartbeat_ack_v1: bool = Field(default=False, exclude=True)
     checkpoint_enabled: bool = False
     current_stage: str = ""
     config_json: str = ""

@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 from datetime import datetime
 
+from testing_agent_ai_worker.agent.cancellation import run_task_async
 from testing_agent_ai_worker.agent.config_builder import task_config_path
 from testing_agent_ai_worker.agent.paths import resolve_task_workspace
 from testing_agent_ai_worker.config.models import AgentBackendConfig
 from testing_agent_ai_worker.core.errors import UserFacingError
-from testing_agent_ai_worker.models.execution import TaskProgress, TaskResult, TaskStatus
+from testing_agent_ai_worker.models.execution import (
+    TaskCheckpoint,
+    TaskResult,
+    TaskStatus,
+    report_checkpoint,
+)
 from testing_agent_ai_worker.models.task import Task
 from testing_agent_ai_worker.platform.revision_attachments import (
     load_revision_images,
@@ -49,7 +54,7 @@ def _resolve_runner_result(result):
     """兼容同步假实现和真实异步 nanobot 调用。"""
 
     if hasattr(result, "__await__"):
-        return asyncio.run(result)
+        return run_task_async(result)
     return result
 
 
@@ -208,16 +213,16 @@ class ApiCaseExecutor(TaskExecutor):
             parsed = parse_extraction(output)
             if context is not None:
                 validate_matched_extraction(parsed, definitions)
-            progress_callback(
-                TaskProgress(
+            report_checkpoint(
+                progress_callback,
+                TaskCheckpoint(
                     task_id=task.task_id,
                     attempt_id=task.attempt_id,
                     current_stage=stage,
-                    stage_status="waiting_review",
                     intermediate_json_text=json.dumps(
                         {"apiExtraction": parsed}, ensure_ascii=False
                     ),
-                )
+                ),
             )
             return None
         assert extraction is not None
@@ -228,12 +233,12 @@ class ApiCaseExecutor(TaskExecutor):
                 )
             else:
                 design = validate_design_json(output, extraction)
-            progress_callback(
-                TaskProgress(
+            report_checkpoint(
+                progress_callback,
+                TaskCheckpoint(
                     task_id=task.task_id,
                     attempt_id=task.attempt_id,
                     current_stage=stage,
-                    stage_status="waiting_review",
                     intermediate_json_text=json.dumps(
                         {
                             "apiExtraction": config["apiExtraction"]
@@ -248,7 +253,7 @@ class ApiCaseExecutor(TaskExecutor):
                         if coverage is not None
                         else ""
                     ),
-                )
+                ),
             )
             return None
         assert design is not None

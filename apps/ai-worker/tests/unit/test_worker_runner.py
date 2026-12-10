@@ -61,7 +61,7 @@ class _RecordingSink(ResultSink):
         self.first_heartbeat.set()
 
     def submit_progress(
-        self, progress: TaskProgress, *, deadline_monotonic: float | None = None
+        self, progress: TaskProgress, *, deadline_monotonic: float | None = None, stopped=None
     ) -> None:
         self.progress_calls.append(progress)
         self.timeouts.append(("progress", self._remaining(deadline_monotonic)))
@@ -74,7 +74,7 @@ class _RecordingSink(ResultSink):
 
 class _FailingProgressSink(_RecordingSink):
     def submit_progress(
-        self, progress: TaskProgress, *, deadline_monotonic: float | None = None
+        self, progress: TaskProgress, *, deadline_monotonic: float | None = None, stopped=None
     ) -> None:
         raise RuntimeError("progress endpoint unavailable")
 
@@ -115,7 +115,7 @@ class _FailingHeartbeatSink(_RecordingSink):
 
 class _FailingProgressAndHeartbeatSink(_FailingHeartbeatSink):
     def submit_progress(
-        self, progress: TaskProgress, *, deadline_monotonic: float | None = None
+        self, progress: TaskProgress, *, deadline_monotonic: float | None = None, stopped=None
     ) -> None:
         raise RuntimeError("progress endpoint unavailable")
 
@@ -175,7 +175,7 @@ class _RejectingSink(_RecordingSink):
         )
         self._reject("heartbeat")
 
-    def submit_progress(self, progress, *, deadline_monotonic=None) -> None:
+    def submit_progress(self, progress, *, deadline_monotonic=None, stopped=None) -> None:
         super().submit_progress(progress, deadline_monotonic=deadline_monotonic)
         self._reject("progress")
 
@@ -245,7 +245,7 @@ class _SlowAnswerProgressSink(_RecordingSink):
         self.delay = delay
 
     def submit_progress(
-        self, progress: TaskProgress, *, deadline_monotonic: float | None = None
+        self, progress: TaskProgress, *, deadline_monotonic: float | None = None, stopped=None
     ) -> None:
         time.sleep(self.delay)
         super().submit_progress(progress, deadline_monotonic=deadline_monotonic)
@@ -257,7 +257,7 @@ class _SlowProgressHangingHeartbeatSink(_HangingHeartbeatSink):
         self.delay = delay
 
     def submit_progress(
-        self, progress: TaskProgress, *, deadline_monotonic: float | None = None
+        self, progress: TaskProgress, *, deadline_monotonic: float | None = None, stopped=None
     ) -> None:
         time.sleep(self.delay)
         super().submit_progress(progress, deadline_monotonic=deadline_monotonic)

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import inspect
 import json
@@ -14,6 +13,7 @@ from typing import Any
 
 from testing_agent_ai_worker.agent import resolve_task_workspace, task_config_path
 from testing_agent_ai_worker.agent.base import AgentResult
+from testing_agent_ai_worker.agent.cancellation import run_task_async
 from testing_agent_ai_worker.agent.prompt_step import run_agent_prompt
 from testing_agent_ai_worker.config.models import AgentBackendConfig
 from testing_agent_ai_worker.core.errors import AgentOutputError
@@ -98,7 +98,7 @@ class CaseVisualizationExecutor:
                     tools=(),
                 )
                 if inspect.isawaitable(raw):
-                    raw = asyncio.run(raw)
+                    raw = run_task_async(raw)
             if not isinstance(raw, AgentResult):
                 raise ValueError("模型未完整返回图解")
             try:

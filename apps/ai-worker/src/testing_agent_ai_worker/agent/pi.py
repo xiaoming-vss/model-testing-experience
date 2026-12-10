@@ -17,6 +17,7 @@ from typing import Any, Literal
 from uuid import uuid4
 
 from testing_agent_ai_worker.agent.base import AgentResult, incomplete_output_error
+from testing_agent_ai_worker.agent.cancellation import LeaseLostError, ensure_task_active
 from testing_agent_ai_worker.core.errors import UserFacingError
 
 PINNED_VERSION = "1.3.0"
@@ -235,21 +236,40 @@ class Pi:
                         "data": base64.b64encode(path.read_bytes()).decode(),
                     }
                 )
-            process = await asyncio.create_subprocess_exec(
-                *command,
-                cwd=self.workspace,
-                env=env,
-                stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.DEVNULL,
-                start_new_session=True,
-                limit=32 * 1024 * 1024,
-            )
-            with _CHILD_LOCK:
-                _CHILDREN.add(process.pid)
+            ensure_task_active()
+
+            async def spawn_rpc() -> asyncio.subprocess.Process:
+                ensure_task_active()
+                return await asyncio.create_subprocess_exec(
+                    *command,
+                    cwd=self.workspace,
+                    env=env,
+                    stdin=asyncio.subprocess.PIPE,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.DEVNULL,
+                    start_new_session=True,
+                    limit=32 * 1024 * 1024,
+                )
+
+            spawn = asyncio.create_task(spawn_rpc())
+            process: asyncio.subprocess.Process | None = None
+            cancelled = False
             try:
+                process = await asyncio.shield(spawn)
+                with _CHILD_LOCK:
+                    _CHILDREN.add(process.pid)
+                ensure_task_active()
                 async with asyncio.timeout(c["run_timeout_seconds"]):
                     return await self._exchange(process, message, images)
+            except asyncio.CancelledError:
+                cancelled = True
+                if process is None:
+                    # A child may already exist while its pipe transports are being attached.
+                    process = await spawn
+                raise
+            except LeaseLostError:
+                cancelled = True
+                raise
             except TimeoutError as error:
                 # A bare TimeoutError would reach the platform as an empty failure reason.
                 if str(error):
@@ -258,7 +278,8 @@ class Pi:
                     f"模型执行超过 {c['run_timeout_seconds']:g} 秒，执行已终止"
                 ) from error
             finally:
-                await self._close(process)
+                if process is not None:
+                    await self._close(process, kill_group_first=cancelled)
 
     async def _exchange(
         self, process: asyncio.subprocess.Process, message: str, images: list[dict[str, str]]
@@ -342,20 +363,30 @@ class Pi:
             raise incomplete_output_error("empty_final_response")
         return AgentResult(content=content, finish_reason="stop", usage=usage)
 
-    async def _close(self, process: asyncio.subprocess.Process) -> None:
+    async def _close(
+        self, process: asyncio.subprocess.Process, *, kill_group_first: bool = False
+    ) -> None:
         try:
             if process.stdin:
                 process.stdin.close()
-            try:
-                await asyncio.wait_for(process.wait(), timeout=3)
-            except asyncio.TimeoutError:
-                pass
+            if not kill_group_first:
+                try:
+                    await asyncio.wait_for(process.wait(), timeout=3)
+                except TimeoutError:
+                    pass
         finally:
             # Also reap tool subprocesses which survived the main Pi process.
             try:
                 os.killpg(process.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
-            await process.wait()
-            with _CHILD_LOCK:
-                _CHILDREN.discard(process.pid)
+            try:
+                async with asyncio.timeout(3):
+                    # A paused stdout transport must drain before asyncio can reap the child.
+                    if process.stdout is not None:
+                        while await process.stdout.read(65536):
+                            pass
+                    await process.wait()
+            finally:
+                with _CHILD_LOCK:
+                    _CHILDREN.discard(process.pid)

@@ -20,6 +20,9 @@ def setup_logging(
         logger.removeHandler(handler)
     logger.setLevel(getattr(logging, config.level.upper(), logging.INFO))
     logger.propagate = False
+    # HTTPX logs full URLs, including the object store's signed query string.
+    for name in ("httpx", "httpcore"):
+        logging.getLogger(name).setLevel(logging.WARNING)
 
     resolved_base_dir = Path(base_dir or ".")
     log_dir = resolved_base_dir / config.dir

@@ -52,6 +52,7 @@ from testing_agent_ai_worker.tasks.requirement_analysis.source_downloader import
 from testing_agent_ai_worker.tasks.test_order_graph.executor import TestOrderGraphExecutor
 from testing_agent_ai_worker.tasks.test_report_generate.executor import TestReportExecutor
 from testing_agent_ai_worker.tasks.ui_case_generate.executor import UiCaseExecutor
+from testing_agent_ai_worker.worker.checkpoint_outbox import CheckpointOutbox
 from testing_agent_ai_worker.worker.dispatcher import WorkerTaskDispatcherExecutor
 from testing_agent_ai_worker.worker.lifecycle import WorkerLifecycle
 from testing_agent_ai_worker.worker.loop import run_worker_loop
@@ -103,6 +104,13 @@ def build_task_runner(
         heartbeat_path_template=settings.platform.task_heartbeat_path,
         progress_path_template=settings.platform.task_progress_path,
         completed_path_template=settings.platform.task_completed_path,
+    )
+    log_dir = Path(settings.logging.dir)
+    results = ResultOutbox(
+        log_dir / "result-outbox",
+        worker_id=result_sink.worker_id,
+        platform_url=resolved_client.base_url,
+        completed_path=result_sink.completed_path_template,
     )
     return WorkerRunner(
         executor=WorkerTaskDispatcherExecutor(
@@ -166,11 +174,13 @@ def build_task_runner(
             heartbeat_interval_seconds=settings.worker.heartbeat_interval_seconds,
             run_once=settings.worker.run_once,
         ),
-        outbox=ResultOutbox(
-            Path(settings.logging.dir) / "result-outbox",
+        outbox=results,
+        checkpoint_outbox=CheckpointOutbox(
+            log_dir / "checkpoint-outbox",
             worker_id=result_sink.worker_id,
-            platform_url=resolved_client.base_url,
-            completed_path=result_sink.completed_path_template,
+            client=resolved_client,
+            progress_path=result_sink.progress_path_template,
+            results=results,
         ),
     )
 
@@ -237,6 +247,15 @@ def run_worker(
         daemon=True,
     )
     maintenance.start()
+    checkpoint_outbox = getattr(resolved_task_runner, "checkpoint_outbox", None)
+    first_checkpoint_recovery_done = threading.Event()
+    if checkpoint_outbox is not None:
+        threading.Thread(
+            target=_recover_checkpoints,
+            args=(checkpoint_outbox, maintenance_stop, first_checkpoint_recovery_done),
+            name="checkpoint-outbox",
+            daemon=True,
+        ).start()
     artifact_cleanup = threading.Thread(
         target=_sweep_task_artifacts_periodically,
         args=(resolved_settings, maintenance_stop, outbox),
@@ -273,7 +292,12 @@ def run_worker(
         # 正常退出及第一次 Ctrl+C 都排空在途任务；SIGTERM 直接终止进程。
         task_pool.shutdown(wait=True)
         if resolved_settings.worker.run_once:
-            first_recovery_done.wait(resolved_settings.platform.request_timeout_seconds + 1)
+            recovery_timeout = resolved_settings.platform.request_timeout_seconds + 1
+            first_recovery_done.wait(recovery_timeout)
+            if checkpoint_outbox is not None:
+                first_checkpoint_recovery_done.wait(recovery_timeout)
+            if isinstance(outbox, ResultOutbox) and not outbox.wait_for_recovery(recovery_timeout):
+                resolved_logger.warning("result outbox still awaiting a delivery attempt")
         maintenance_stop.set()
 
 
@@ -287,8 +311,33 @@ def _recover_outbox_periodically(
         recover(stopped=stop.is_set)
     finally:
         first_done.set()
-    while not stop.wait(1):
-        recover(stopped=stop.is_set)
+    outbox = getattr(task_runner, "outbox", None)
+    while not stop.is_set():
+        if isinstance(outbox, ResultOutbox):
+            outbox.wait_for_save(1)
+        else:
+            stop.wait(1)
+        if not stop.is_set():
+            recover(stopped=stop.is_set)
+
+
+def _recover_checkpoints(
+    outbox: CheckpointOutbox, stop: threading.Event, first_done: threading.Event
+) -> None:
+    next_sweep = 0.0
+    while not stop.is_set():
+        if time.monotonic() >= next_sweep:
+            next_sweep = time.monotonic() + 60
+            _sweep_outbox(outbox)
+        try:
+            outbox.recover(stopped=stop.is_set)
+        except Exception as exc:
+            logging.getLogger(__name__).warning(
+                "checkpoint outbox maintenance failed: error_type=%s", type(exc).__name__
+            )
+        finally:
+            first_done.set()
+        stop.wait(1)
 
 
 def _sweep_task_artifacts_periodically(
@@ -308,11 +357,11 @@ def _sweep_task_artifacts(settings: Settings) -> None:
         )
 
 
-def _sweep_outbox(outbox: ResultOutbox | None) -> None:
+def _sweep_outbox(outbox: ResultOutbox | CheckpointOutbox | None) -> None:
     if outbox is not None:
         try:
             outbox.sweep()
-        except OSError as exc:
+        except Exception as exc:
             logging.getLogger(__name__).warning(
                 "outbox sweep failed: error_type=%s", type(exc).__name__
             )

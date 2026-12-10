@@ -14,21 +14,33 @@ import logging
 import threading
 import time
 from collections.abc import Callable
+from contextlib import ExitStack
 from datetime import datetime
+from pathlib import Path
 
+from testing_agent_ai_worker.agent.cancellation import LeaseLostError, TaskCancellation
 from testing_agent_ai_worker.core.errors import safe_execution_error, safe_traceback
-from testing_agent_ai_worker.models.execution import TaskProgress, TaskResult, TaskStatus
+from testing_agent_ai_worker.models.execution import (
+    TaskCheckpoint,
+    TaskProgress,
+    TaskReporter,
+    TaskResult,
+    TaskStatus,
+)
 from testing_agent_ai_worker.models.task import Task
 from testing_agent_ai_worker.platform.http_client import RequestStartExpired, lease_rejected
 from testing_agent_ai_worker.platform.result_sink import ResultSink
+from testing_agent_ai_worker.platform.task_reads import TaskReadLease, bind_task_reads
+from testing_agent_ai_worker.worker.checkpoint_outbox import (
+    PERSISTENCE_FAILURE,
+    CheckpointEntry,
+    CheckpointOutbox,
+    CheckpointSaveError,
+)
 from testing_agent_ai_worker.worker.lifecycle import WorkerLifecycle
 from testing_agent_ai_worker.worker.outbox import OutboxDrain, ResultOutbox
 
 LOGGER = logging.getLogger(__name__)
-
-
-class LeaseLostError(RuntimeError):
-    """Raised at a progress checkpoint after the task lease is gone."""
 
 
 class _LeaseState:
@@ -119,11 +131,12 @@ class _LeaseState:
 
 
 def _lose_lease(
-    task: Task, lease_lost_event: threading.Event, lease_state: _LeaseState, reason: str
+    task: Task, cancellation: TaskCancellation, lease_state: _LeaseState, reason: str
 ) -> None:
     lease_state.lose()
-    lease_lost_event.set()
-    LOGGER.error(
+    if not cancellation.cancel():
+        return
+    LOGGER.warning(
         "task lease lost: task_id=%s attempt_id=%s %s",
         task.task_id,
         task.attempt_id,
@@ -139,7 +152,7 @@ class TaskExecutor:
     """执行器协议。
 
     返回 `TaskResult` 表示本轮应提交 completed；
-    返回 `None` 表示任务停在 checkpoint 中间阶段，只提交 progress。
+    中间阶段用检查点回调保存候选后返回 `None`。
     """
 
     def execute(
@@ -160,12 +173,14 @@ class WorkerRunner:
         result_sink: ResultSink,
         lifecycle: WorkerLifecycle,
         outbox: ResultOutbox | None = None,
+        checkpoint_outbox: CheckpointOutbox | None = None,
         heartbeat_max_failures: int = 3,
     ) -> None:
         self.executor = executor
         self.result_sink = result_sink
         self.lifecycle = lifecycle
         self.outbox = outbox
+        self.checkpoint_outbox = checkpoint_outbox
         self.heartbeat_max_failures = max(1, heartbeat_max_failures)
 
     def process_task(self, task: Task) -> TaskResult | None:
@@ -176,38 +191,54 @@ class WorkerRunner:
 
         started_at = datetime.now().astimezone()
         stop_event = threading.Event()
-        lease_lost_event = threading.Event()
         lease_state = _LeaseState(
             lease_seconds=task.lease_seconds,
             max_failures=self.heartbeat_max_failures,
             deadline=task.lease_deadline_monotonic,
         )
-        if lease_state.lost:
-            _lose_lease(task, lease_lost_event, lease_state, "claim_window_expired")
+        cancellation = TaskCancellation(lambda: lease_state.lost)
+
+        def lose(reason: str) -> None:
+            _lose_lease(task, cancellation, lease_state, reason)
+            stop_event.set()
+
+        def stopped() -> bool:
+            return cancellation.is_set() or lease_state.lost
+
+        if stopped():
+            lose("claim_window_expired")
             return None
         heartbeat_thread: threading.Thread | None = None
         latest_progress: TaskProgress | None = None
         result: TaskResult | None
+        checkpoint_outbox = self.checkpoint_outbox
+        checkpoint: tuple[Path, CheckpointEntry] | None = None
+        delivery_cutoff = 0.0
+        locks = ExitStack()
 
         def submit_progress(progress: TaskProgress) -> None:
             nonlocal latest_progress
-            if lease_lost_event.is_set() or lease_state.lost:
+            if stopped():
                 raise LeaseLostError("任务租约已失效")
             if progress.local_only:
                 return
+            if progress.stage_status == "waiting_review" and checkpoint_outbox is not None:
+                raise CheckpointSaveError("Review candidates require the checkpoint callback")
             latest_progress = progress
             requested_at, deadline = lease_state.renewal_request()
             try:
-                self.result_sink.submit_progress(progress, deadline_monotonic=deadline)
+                self.result_sink.submit_progress(
+                    progress,
+                    deadline_monotonic=deadline,
+                    stopped=stopped,
+                )
             except Exception as exc:
+                if stopped():
+                    lose("progress_stopped")
+                    raise LeaseLostError from None
                 if lease_rejected(exc):
                     # The control plane ended this attempt: stop at this checkpoint.
-                    _lose_lease(
-                        task,
-                        lease_lost_event,
-                        lease_state,
-                        f"progress_rejected status={_status_of(exc)}",
-                    )
+                    lose(f"progress_rejected status={_status_of(exc)}")
                     raise LeaseLostError("任务租约已失效") from None
                 LOGGER.warning(
                     "progress submission failed: task_id=%s stage=%s error_type=%s status=%s\n%s",
@@ -221,8 +252,48 @@ class WorkerRunner:
                 # Progress extends the platform lease for every AI queue path.
                 lease_state.record_success(requested_at)
             if lease_state.lost:
-                _lose_lease(task, lease_lost_event, lease_state, "late_progress")
+                lose("late_progress")
                 raise LeaseLostError("任务租约已失效")
+
+        def stage_checkpoint(candidate: TaskCheckpoint) -> None:
+            nonlocal checkpoint, delivery_cutoff
+            if stopped():
+                raise LeaseLostError
+            if checkpoint_outbox is None:
+                raise CheckpointSaveError("Checkpoint outbox is unavailable")
+            if checkpoint is not None:
+                raise CheckpointSaveError("Multiple checkpoints from one task")
+            delivery_cutoff = lease_state.lease_deadline()
+            try:
+                checkpoint = checkpoint_outbox.stage(
+                    task,
+                    candidate,
+                    started_at=started_at,
+                    cutoff=delivery_cutoff,
+                    locks=locks,
+                    stopped=stopped,
+                )
+            except (OSError, ValueError, RecursionError):
+                raise CheckpointSaveError from None
+
+        def execute() -> TaskResult | None:
+            if stopped():
+                raise LeaseLostError
+            lease = TaskReadLease(
+                task.worker_id,
+                task.attempt_id,
+                task.lease_proof,
+                lease_state.lease_deadline,
+                lose,
+                stopped,
+                cancellation.wait,
+            )
+            with cancellation.bind(), bind_task_reads(lease):
+                return self.executor.execute(
+                    task,
+                    started_at,
+                    TaskReporter(submit_progress, stage_checkpoint),
+                )
 
         # 凭证缺失属于执行前失败，直接回传 failed，不进入 started/heartbeat。
         if task.credential_error:
@@ -236,7 +307,7 @@ class WorkerRunner:
                 started_at=started_at,
                 finished_at=started_at,
             )
-            self._submit_result(task, result, lease_state)
+            self._submit_result(task, result, lease_state, stopped)
             return result
 
         try:
@@ -251,44 +322,69 @@ class WorkerRunner:
             if lease_state.lost:
                 # started was accepted after the window it was meant to extend:
                 # never start work the control plane may already have reclaimed.
-                _lose_lease(task, lease_lost_event, lease_state, "late_start")
+                lose("late_start")
                 result = None
             else:
                 heartbeat_thread = threading.Thread(
                     target=self._heartbeat_loop,
-                    args=(task, stop_event, lease_lost_event, lease_state),
+                    args=(task, stop_event, cancellation, lease_state),
                     daemon=True,
                 )
                 heartbeat_thread.start()
 
-                try:
-                    result = self.executor.execute(
-                        task,
-                        started_at,
-                        submit_progress,
-                    )
-                except LeaseLostError:
-                    result = None
+                result = execute()
         except LeaseLostError:
+            lose("execution_lease_lost")
             result = None
+        except CheckpointSaveError:
+            result = self._checkpoint_failure(task, started_at)
         except Exception as exc:
-            if lease_rejected(exc):
+            if stopped():
+                lose("execution_lease_lost")
+                result = None
+            elif lease_rejected(exc):
                 # The attempt was stopped or reclaimed before anything ran.
-                _lose_lease(
-                    task,
-                    lease_lost_event,
-                    lease_state,
-                    f"start_rejected status={_status_of(exc)}",
-                )
+                phase = "start" if heartbeat_thread is None else "execution"
+                lose(f"{phase}_rejected status={_status_of(exc)}")
                 result = None
             else:
                 result = self._execution_error(task, exc, latest_progress, started_at)
         finally:
-            stop_event.set()
-            if heartbeat_thread is not None:
-                heartbeat_thread.join(timeout=1)
+            try:
+                if checkpoint is not None and checkpoint_outbox is not None:
+                    path, entry = checkpoint
+                    try:
+                        checkpoint_outbox.deliver(
+                            path,
+                            entry,
+                            delivery_cutoff,
+                            stopped=stopped,
+                            wait=cancellation.wait,
+                        )
+                    except Exception as exc:
+                        LOGGER.error(
+                            "checkpoint delivery interrupted: task_id=%s attempt_id=%s "
+                            "error_type=%s",
+                            task.task_id,
+                            task.attempt_id,
+                            type(exc).__name__,
+                        )
+            finally:
+                stop_event.set()
+                if checkpoint is not None:
+                    lease_state.lose()
+                locks.close()
+                if (
+                    heartbeat_thread is not None
+                    and checkpoint is None
+                    and not cancellation.is_set()
+                ):
+                    heartbeat_thread.join(timeout=1)
 
-        if lease_lost_event.is_set() or lease_state.lost:
+        if checkpoint is not None:
+            return None
+
+        if stopped():
             # The control plane retires the attempt; a late completion must not
             # race the next attempt or reopen a closed run.
             LOGGER.warning(
@@ -298,10 +394,33 @@ class WorkerRunner:
             )
             return None
 
-        # checkpoint 中间阶段会返回 None，此时只允许平台看到 progress，不提交 completed。
         if result is not None:
-            self._submit_result(task, result, lease_state)
+            self._submit_result(task, result, lease_state, stopped)
+        elif checkpoint_outbox is not None:
+            LOGGER.error(
+                "task returned no result or checkpoint: task_id=%s attempt_id=%s stage=%s",
+                task.task_id,
+                task.attempt_id,
+                task.current_stage,
+            )
         return result
+
+    @staticmethod
+    def _checkpoint_failure(task: Task, started_at: datetime) -> TaskResult:
+        LOGGER.error(
+            "checkpoint could not be saved: task_id=%s attempt_id=%s stage=%s",
+            task.task_id,
+            task.attempt_id,
+            task.current_stage,
+        )
+        return TaskResult(
+            task_id=task.task_id,
+            attempt_id=task.attempt_id,
+            status=TaskStatus.FAILED,
+            error_message=PERSISTENCE_FAILURE,
+            started_at=started_at,
+            finished_at=datetime.now().astimezone(),
+        )
 
     def _execution_error(
         self,
@@ -340,12 +459,17 @@ class WorkerRunner:
         task: Task,
         result: TaskResult,
         lease_state: _LeaseState,
+        stopped: Callable[[], bool],
     ) -> None:
         if lease_state.lost:
             return
         cutoff = lease_state.lease_deadline()
         try:
-            self.result_sink.submit_result(result, start_before_monotonic=cutoff)
+            self.result_sink.submit_result(
+                result,
+                start_before_monotonic=cutoff,
+                **({"stopped": stopped} if task.heartbeat_ack_v1 else {}),
+            )
         except Exception as exc:
             self._preserve_result(
                 task,
@@ -442,7 +566,7 @@ class WorkerRunner:
         self,
         task: Task,
         stop_event: threading.Event,
-        lease_lost_event: threading.Event,
+        cancellation: TaskCancellation,
         lease_state: _LeaseState,
     ) -> None:
         """后台心跳续租循环。"""
@@ -453,16 +577,19 @@ class WorkerRunner:
             try:
                 requested_at, deadline = lease_state.renewal_request()
             except LeaseLostError:
-                _lose_lease(task, lease_lost_event, lease_state, "heartbeat_window_expired")
+                _lose_lease(task, cancellation, lease_state, "heartbeat_window_expired")
                 return
             try:
                 # Give up while half the lease is left, so another beat can still renew it.
-                self.result_sink.send_heartbeat(
+                ack = self.result_sink.send_heartbeat(
                     task.task_id,
                     task.attempt_id,
                     datetime.now().astimezone().isoformat(),
                     deadline_monotonic=deadline,
+                    **({"ack_v1": True} if task.heartbeat_ack_v1 else {}),
                 )
+                if task.heartbeat_ack_v1 and ack is None:
+                    raise ValueError("Missing heartbeat ACK")
             except Exception as exc:
                 rejected = lease_rejected(exc)
                 failures, lost = lease_state.record_failure(rejected=rejected)
@@ -482,10 +609,15 @@ class WorkerRunner:
                         if rejected
                         else f"failures={failures}"
                     )
-                    _lose_lease(task, lease_lost_event, lease_state, reason)
+                    _lose_lease(task, cancellation, lease_state, reason)
                     return
             else:
+                if ack is not None and ack.terminal:
+                    _lose_lease(task, cancellation, lease_state, "terminal_ack")
+                    return
+                if stop_event.is_set():
+                    return
                 lease_state.record_success(requested_at)
                 if lease_state.lost:
-                    _lose_lease(task, lease_lost_event, lease_state, "late_heartbeat")
+                    _lose_lease(task, cancellation, lease_state, "late_heartbeat")
                     return

@@ -19,6 +19,7 @@ from typing import Callable, Protocol, Sequence
 from testing_agent_ai_worker.config.models import AgentBackendConfig, UiGenerationConfig
 from testing_agent_ai_worker.models.task import GitlabCredentials, RepositoryBinding, Task
 from testing_agent_ai_worker.platform.http_client import PlatformHttpClient
+from testing_agent_ai_worker.platform.task_reads import read_task_input
 from testing_agent_ai_worker.platform.task_source import parse_gitlab_credentials
 from testing_agent_ai_worker.tasks.git_workspace import (
     GitRunner,
@@ -169,7 +170,7 @@ def build_credentials_fetcher(
         url = task.gitlab_credentials_url
         if not url:
             raise RepositorySourceError("快照缺少 gitlabCredentialsUrl")
-        payload = client.get(url)
+        payload = read_task_input(client, url)
         return parse_gitlab_credentials(payload)
 
     return _fetch

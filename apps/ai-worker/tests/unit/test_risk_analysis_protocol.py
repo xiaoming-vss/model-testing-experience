@@ -1,13 +1,174 @@
+import time
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
+from urllib.parse import quote
+
+import httpx
+from starlette.applications import Starlette
+from starlette.responses import JSONResponse, RedirectResponse
+from starlette.routing import Route
 
 from testing_agent_ai_worker.config.models import Settings
 from testing_agent_ai_worker.models.task import Task
+from testing_agent_ai_worker.platform.http_client import PlatformHttpClient
+from testing_agent_ai_worker.platform.task_reads import TaskReadLease, bind_task_reads
 from testing_agent_ai_worker.platform.task_source import (
     HttpClaimTaskSource,
     parse_gitlab_credentials,
 )
+from testing_agent_ai_worker.tasks.code_risk_analysis.executor import (
+    _platform_credentials_fetcher as code_risk_credentials,
+)
+from testing_agent_ai_worker.tasks.repository_profile.executor import (
+    _platform_credentials_fetcher as profile_credentials,
+)
+
+
+class GitlabCredentialRouteTests(unittest.TestCase):
+    def test_legacy_hints_and_custom_routes_keep_gitlab_credentials_scoped_to_claim(self):
+        origin = "https://platform.test"
+        prefix = "/internal/ai-worker/tasks"
+        client = PlatformHttpClient(origin, "fixture-token", timeout_seconds=2)
+        original = httpx.AsyncClient
+        requests = []
+        dispatched = []
+
+        async def serve(request):
+            self.assertEqual(request.url.netloc, "platform.test")
+            self.assertEqual(request.headers["X-Worker-Token"], "fixture-token")
+            self.assertEqual(request.headers["X-Worker-Id"], "worker one")
+            self.assertEqual(request.headers["X-Attempt-Id"], "attempt one")
+            self.assertEqual(request.headers["X-Worker-Lease-Proof"], "fixture-proof")
+            requests.append(
+                (
+                    request.path_params.get("task_id"),
+                    request.scope["raw_path"],
+                    request.scope["query_string"],
+                )
+            )
+            return JSONResponse(
+                {
+                    "credentials": [
+                        {"connectionId": "fixture", "accessToken": "fixture-credential"},
+                    ]
+                }
+            )
+
+        async def redirect(_request):
+            return RedirectResponse("https://objects.test/ticket")
+
+        app = Starlette(
+            routes=[
+                Route(prefix + "/{task_id}/gitlab-credentials", serve),
+                Route("/private/credential-proxy", serve),
+                Route("/private/redirect", redirect),
+            ]
+        )
+
+        async def observe(scope, receive, send):
+            dispatched.append((scope["server"][0], scope["path"]))
+            await app(scope, receive, send)
+
+        with (
+            patch.object(
+                httpx,
+                "AsyncClient",
+                side_effect=lambda **kwargs: original(
+                    transport=httpx.ASGITransport(app=observe),
+                    **kwargs,
+                ),
+            ),
+            bind_task_reads(
+                TaskReadLease(
+                    "worker one",
+                    "attempt one",
+                    "fixture-proof",
+                    lambda: time.monotonic() + 5,
+                )
+            ),
+        ):
+            for kind, factory in (
+                ("code_risk_analysis", code_risk_credentials),
+                ("repository_profile", profile_credentials),
+            ):
+                fetch = factory(client)
+                for task_id, absolute in (
+                    ("report-1", False),
+                    ("report-1", True),
+                    ("批次?补发", False),
+                    ("批次?补发", True),
+                    ("批次#二", False),
+                    ("批次#二", True),
+                    ("批次?补发#二", True),
+                ):
+                    with self.subTest(kind=kind, task_id=task_id, absolute=absolute):
+                        raw = f"{prefix}/{task_id}/gitlab-credentials"
+                        task = Task(
+                            task_id=task_id,
+                            attempt_id="attempt one",
+                            task_type=kind,
+                            payload={},
+                            gitlab_credentials_url=(origin if absolute else "") + raw,
+                        )
+                        self.assertEqual(fetch(task)[0].connection_id, "fixture")
+                        self.assertEqual(
+                            requests[-1],
+                            (
+                                task_id,
+                                f"{prefix}/{quote(task_id, safe='')}/gitlab-credentials".encode(),
+                                b"",
+                            ),
+                        )
+
+                encoded = f"{prefix}/{quote(task.task_id, safe='')}/gitlab-credentials"
+                for path in (origin + encoded, encoded.lstrip("/")):
+                    task.gitlab_credentials_url = f"{path}?ref=issued"
+                    self.assertEqual(fetch(task)[0].connection_id, "fixture")
+                    self.assertEqual(requests[-1], (task.task_id, encoded.encode(), b"ref=issued"))
+
+                query = f"ref={prefix}/other?retry/gitlab-credentials"
+                task.gitlab_credentials_url = f"{origin}/private/credential-proxy?{query}"
+                self.assertEqual(fetch(task)[0].access_token, "fixture-credential")
+                self.assertEqual(requests[-1], (None, b"/private/credential-proxy", query.encode()))
+
+                sent = len(dispatched)
+                for url in (
+                    "https://objects.test" + raw,
+                    "//objects.test" + raw,
+                    f"{prefix}/other-task/gitlab-credentials",
+                    f"{prefix}/other?retry/gitlab-credentials",
+                    f"{prefix}/other#retry/gitlab-credentials",
+                    f"{prefix}/other/task?retry/gitlab-credentials",
+                    f"{prefix}/other/task#retry/gitlab-credentials",
+                    f"{origin}{prefix}/other?retry/gitlab-credentials?ref=from-snapshot",
+                    f"{origin}{prefix}/other#retry/gitlab-credentials",
+                    f"{origin}/internal/ai-worker/%74asks/other?retry/gitlab-credentials",
+                    "/internal/ai-worker/./tasks/other#retry/gitlab-credentials",
+                    f"{origin}/{encoded}",
+                    f"{origin}{prefix}/other/../{quote(task.task_id, safe='')}/gitlab-credentials",
+                    f"{encoded}#ambiguous-fragment",
+                ):
+                    with self.subTest(kind=kind, url=url), self.assertRaises(ValueError):
+                        task.gitlab_credentials_url = url
+                        fetch(task)
+                    self.assertEqual(len(dispatched), sent)
+                with self.assertRaises(ValueError):
+                    fetch(
+                        Task(
+                            task_id="batch/retry?2",
+                            attempt_id="attempt one",
+                            task_type=kind,
+                            payload={},
+                            gitlab_credentials_url=f"{prefix}/batch/retry?2/gitlab-credentials",
+                        )
+                    )
+                self.assertEqual(len(dispatched), sent)
+                task.gitlab_credentials_url = "/private/redirect"
+                with self.assertRaises(httpx.HTTPStatusError):
+                    fetch(task)
+                self.assertEqual(dispatched[sent:], [("platform.test", "/private/redirect")])
 
 
 def _snapshot_missing_new_fields() -> dict[str, Any]:
@@ -47,10 +208,15 @@ class FakePlatformHttpClient:
             "llmConnectionId": "conn-1",
         }
 
-    def get(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    def get(self, path: str, **_kwargs: Any) -> dict[str, Any] | None:
+        if "credentials" in path:
+            return self.credentials(path)
+        return self.snapshot(path)
+
+    def snapshot(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any] | None:
         return self._snapshot_payload
 
-    def get_with_retry(
+    def credentials(
         self,
         path: str,
         max_retries: int = 3,

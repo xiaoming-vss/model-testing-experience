@@ -13,6 +13,7 @@ from testing_agent_ai_worker.agent.base import (
     AgentResult,
     incomplete_output_error,
 )
+from testing_agent_ai_worker.agent.cancellation import ensure_task_active
 from testing_agent_ai_worker.agent.paths import resolve_runtime_paths
 from testing_agent_ai_worker.agent.temp_configs import tracked
 from testing_agent_ai_worker.config.models import NanobotConfig
@@ -105,6 +106,7 @@ class NanobotAgent:
     async def run(
         self, message: str, *, session_key: str, media: list[str] | None = None
     ) -> AgentResult:
+        ensure_task_active()
         result = await self._sdk.run(
             message,
             session_key=session_key,

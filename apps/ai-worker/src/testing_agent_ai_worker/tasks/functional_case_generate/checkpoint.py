@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 from datetime import datetime
 
+from testing_agent_ai_worker.agent.cancellation import run_task_async
 from testing_agent_ai_worker.core.errors import UserFacingError
-from testing_agent_ai_worker.models.execution import TaskResult, TaskStatus
+from testing_agent_ai_worker.models.execution import TaskResult, TaskStatus, report_checkpoint
 from testing_agent_ai_worker.models.task import Task
 from testing_agent_ai_worker.platform.revision_attachments import (
     load_revision_images,
@@ -25,6 +25,7 @@ from testing_agent_ai_worker.tasks.functional_case_generate.chain import (
     _build_functional_relation_body,
 )
 from testing_agent_ai_worker.tasks.functional_case_generate.summary import (
+    build_checkpoint,
     build_config_json,
     build_progress,
     build_result_summary_json,
@@ -93,15 +94,15 @@ def execute_checkpoint_task(
                 **({"media": media} if media else {}),
             )
         )
-        progress_callback(
-            build_progress(
+        report_checkpoint(
+            progress_callback,
+            build_checkpoint(
                 task,
                 current_stage=stage,
-                stage_status="waiting_review",
                 requirement_analysis_json=requirement_analysis_json,
                 case_names_json="",
                 detailed_cases_json=EMPTY_CASES_JSON,
-            )
+            ),
         )
         return None
 
@@ -135,15 +136,15 @@ def execute_checkpoint_task(
                 ),
             )
         )
-        progress_callback(
-            build_progress(
+        report_checkpoint(
+            progress_callback,
+            build_checkpoint(
                 task,
                 current_stage=stage,
-                stage_status="waiting_review",
                 requirement_analysis_json=requirement_analysis_json,
                 case_names_json=case_names_json,
                 detailed_cases_json=EMPTY_CASES_JSON,
-            )
+            ),
         )
         return None
 
@@ -268,7 +269,7 @@ def execute_checkpoint_task(
 
 def _resolve_runner_result(result):
     if hasattr(result, "__await__"):
-        return asyncio.run(result)
+        return run_task_async(result)
     return result
 
 

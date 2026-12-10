@@ -7,7 +7,7 @@ from functools import partial
 
 from testing_agent_ai_worker.config.models import PiConfig
 from testing_agent_ai_worker.core.errors import UserFacingError
-from testing_agent_ai_worker.models.execution import TaskStatus
+from testing_agent_ai_worker.models.execution import TaskReporter, TaskStatus
 from testing_agent_ai_worker.models.task import Task, TaskPayload
 from testing_agent_ai_worker.tasks.api_case_generate.chain import run_api_stage
 from testing_agent_ai_worker.tasks.api_case_generate.design_contract import (
@@ -179,28 +179,33 @@ class ApiStageExecutionTests(unittest.TestCase):
             return outputs[len(calls) - 1]
 
         executor = ApiCaseExecutor(agent_config=PiConfig(), stage_runner=stage_runner)
-        events = []
+        events, checkpoints = [], []
+        reporter = TaskReporter(events.append, checkpoints.append)
         start = datetime.fromisoformat("2026-06-23T10:00:00+08:00")
-        self.assertIsNone(executor.execute(task, start, events.append))
-        self.assertEqual(events[-1].stage_status, "waiting_review")
+        self.assertIsNone(executor.execute(task, start, reporter))
+        self.assertEqual(len(checkpoints), 1)
+        self.assertEqual(checkpoints[-1].current_stage, "interface_extract")
         self.assertEqual(calls[0]["stage"], "interface_extract")
-        extracted_config = json.loads(events[-1].intermediate_json_text)
+        extracted_config = json.loads(checkpoints[-1].intermediate_json_text)
         self.assertIn("apiExtraction", extracted_config)
         self.assertNotIn("apiDesign", extracted_config)
 
         task.current_stage = "api_design"
-        task.config_json = events[-1].intermediate_json_text
-        self.assertIsNone(executor.execute(task, start, events.append))
-        self.assertEqual(events[-1].stage_status, "waiting_review")
+        task.config_json = checkpoints[-1].intermediate_json_text
+        self.assertIsNone(executor.execute(task, start, reporter))
+        self.assertEqual(len(checkpoints), 2)
+        self.assertEqual(checkpoints[-1].current_stage, "api_design")
         self.assertEqual(calls[1]["stage"], "api_design")
-        design_config = json.loads(events[-1].intermediate_json_text)
+        design_config = json.loads(checkpoints[-1].intermediate_json_text)
         self.assertIn("apiExtraction", design_config)
         self.assertIn("apiDesign", design_config)
         self.assertIn("read_one", calls[1]["input_text"])
 
         task.current_stage = "generate"
-        task.config_json = events[-1].intermediate_json_text
-        result = executor.execute(task, start, events.append)
+        task.config_json = checkpoints[-1].intermediate_json_text
+        result = executor.execute(task, start, reporter)
+        self.assertEqual(len(checkpoints), 2)
+        self.assertFalse(any(event.stage_status == "waiting_review" for event in events))
         self.assertEqual(result.status, TaskStatus.SUCCESS)
         self.assertEqual(calls[2]["stage"], "generate")
         self.assertIn("/api/read_one", calls[2]["input_text"])

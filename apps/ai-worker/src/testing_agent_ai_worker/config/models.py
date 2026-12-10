@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from typing import Literal, TypeAlias
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+from testing_agent_ai_worker.platform.task_paths import task_path
 
 # Prefix of every control-plane endpoint that addresses the AI queue or one AI task.
 AI_WORKER_TASKS_PATH = "/internal/ai-worker/tasks"
@@ -33,6 +35,19 @@ class PlatformConfig(BaseModel):
     task_completed_path: str = f"{AI_WORKER_TASKS_PATH}/{{task_id}}/completed"
     task_llm_credentials_path: str = f"{AI_WORKER_TASKS_PATH}/{{task_id}}/llm-credentials"
     request_timeout_seconds: float = 60.0
+
+    @field_validator(
+        "task_snapshot_path",
+        "task_started_path",
+        "task_heartbeat_path",
+        "task_progress_path",
+        "task_completed_path",
+        "task_llm_credentials_path",
+    )
+    @classmethod
+    def validate_task_route(cls, value: str) -> str:
+        task_path(value, "task")
+        return value
 
 
 class NanobotConfig(BaseModel):

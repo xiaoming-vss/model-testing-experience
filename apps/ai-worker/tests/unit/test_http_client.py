@@ -283,7 +283,7 @@ class RequestTimeoutTests(unittest.TestCase):
                         "/completed",
                         json={},
                         extensions={
-                            "trace": http_client._completion_trace(time.monotonic() + 5, "POST")
+                            "trace": http_client._request_trace(time.monotonic() + 5, "POST")
                         },
                     )
                     self.assertEqual(response.status_code, 200)
@@ -292,7 +292,7 @@ class RequestTimeoutTests(unittest.TestCase):
                         "/completed",
                         json={},
                         extensions={
-                            "trace": http_client._completion_trace(time.monotonic() - 1, "POST")
+                            "trace": http_client._request_trace(time.monotonic() - 1, "POST")
                         },
                     )
 

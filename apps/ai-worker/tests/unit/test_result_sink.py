@@ -14,13 +14,23 @@ class _FakePlatformClient:
         self.timeouts: list[tuple[str, float | None]] = []
 
     def post(
-        self, path: str, json_body: dict[str, Any], *, deadline_monotonic: float | None = None
+        self,
+        path: str,
+        json_body: dict[str, Any],
+        *,
+        deadline_monotonic: float | None = None,
+        **_kwargs: Any,
     ) -> None:
         self.post_calls.append({"path": path, "json_body": json_body})
         self.timeouts.append((path, deadline_monotonic))
 
     def patch(
-        self, path: str, json_body: dict[str, Any], *, deadline_monotonic: float | None = None
+        self,
+        path: str,
+        json_body: dict[str, Any],
+        *,
+        deadline_monotonic: float | None = None,
+        **_kwargs: Any,
     ) -> None:
         self.patch_calls.append({"path": path, "json_body": json_body})
         self.timeouts.append((path, deadline_monotonic))

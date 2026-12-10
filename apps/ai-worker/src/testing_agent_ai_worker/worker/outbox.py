@@ -61,8 +61,8 @@ class _PendingObservation:
     reclaim_after: float
 
 
-class ResultOutbox:
-    """Persist failed completion results without exposing their contents."""
+class _ScopedOutbox:
+    """Store private files within a worker, platform and monotonic clock domain."""
 
     def __init__(
         self,
@@ -70,11 +70,11 @@ class ResultOutbox:
         *,
         worker_id: str,
         platform_url: str,
-        completed_path: str,
+        endpoint_path: str,
         retention_seconds: float = DEFAULT_RETENTION_SECONDS,
     ) -> None:
         self._worker_id = worker_id
-        endpoint = json.dumps([platform_url.rstrip("/"), completed_path])
+        endpoint = json.dumps([platform_url.rstrip("/"), endpoint_path])
         self._platform_identity = hashlib.sha256(endpoint.encode()).hexdigest()
         self.retention_seconds = max(0.0, retention_seconds)
         self._clock_identity = _clock_identity()
@@ -86,39 +86,6 @@ class ResultOutbox:
         self.directory = self.root / f"v{OUTBOX_VERSION}-{scope}"
         self._sweep_lock = threading.Lock()
         self._pending_observations: dict[Path, _PendingObservation] = {}
-
-    def save(
-        self,
-        result: TaskResult,
-        *,
-        lease_deadline: float,
-        rejected: bool = False,
-        expired: bool = False,
-    ) -> Path:
-        """Write one result atomically with owner-only permissions."""
-
-        self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-        target = self.directory / self._filename(result)
-        if rejected:
-            target = target.with_suffix(".rejected")
-        elif expired or self._clock_identity is None:
-            target = target.with_suffix(".expired")
-        payload = {
-            "version": OUTBOX_VERSION,
-            "workerId": self._worker_id,
-            "platformIdentity": self._platform_identity,
-            "clockIdentity": self._clock_identity,
-            "leaseDeadlineMonotonic": lease_deadline,
-            "leaseExpiresAt": (
-                datetime.now(UTC) + timedelta(seconds=lease_deadline - time.monotonic())
-            ).isoformat(),
-            "result": result.model_dump(mode="json"),
-        }
-        with self._entry_lock(target, blocking=True):
-            self._write_entry(target, payload)
-            if target.suffix != ".json":
-                target.with_suffix(".json").unlink(missing_ok=True)
-        return target
 
     def _write_entry(self, target: Path, payload: dict) -> None:
         file_descriptor, temporary_name = tempfile.mkstemp(
@@ -139,14 +106,16 @@ class ResultOutbox:
             raise
 
     @contextmanager
-    def _entry_lock(self, path: Path, *, blocking: bool = False) -> Iterator[bool]:
+    def _entry_lock(
+        self, path: Path, *, blocking: bool = False, create: bool = False
+    ) -> Iterator[bool]:
         lock = path.with_suffix(".lock")
         pending = path.with_suffix(".json")
         while True:
             try:
                 fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
             except FileNotFoundError:
-                if not blocking:
+                if not blocking and not create:
                     raise
                 # The sweeper may have removed an empty scope before this save opened its lock.
                 path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -170,77 +139,6 @@ class ResultOutbox:
                     if not pending.exists():
                         lock.unlink(missing_ok=True)
                 return
-
-    def drain(
-        self,
-        submit: Callable[[TaskResult, float], None],
-        *,
-        stopped: Callable[[], bool] | None = None,
-    ) -> OutboxDrain:
-        """Retry deliverable entries and retain expired or failed ones."""
-
-        delivered = failed = expired = discarded = rejected = 0
-        for path in sorted(self.directory.glob("*.json")):
-            if stopped is not None and stopped():
-                break
-            try:
-                with self._entry_lock(path) as acquired:
-                    if not acquired:
-                        continue
-                    try:
-                        entry = self._read_entry(path)
-                    except (ValueError, TypeError):
-                        path.unlink()
-                        discarded += 1
-                        continue
-                    if entry is None:
-                        continue
-                    if entry.lease_deadline is None or time.monotonic() >= entry.lease_deadline:
-                        path.replace(path.with_suffix(".expired"))
-                        expired += 1
-                        continue
-                    try:
-                        submit(entry.result, entry.lease_deadline)
-                    except RequestStartExpired:
-                        path.replace(path.with_suffix(".expired"))
-                        expired += 1
-                        continue
-                    except Exception as exc:
-                        if lease_rejected(exc):
-                            path.replace(path.with_suffix(".rejected"))
-                            rejected += 1
-                        else:
-                            failed += 1
-                        continue
-                    path.unlink()
-                    delivered += 1
-            except FileNotFoundError:
-                # A peer already processed this directory snapshot entry.
-                continue
-            except OSError:
-                failed += 1
-        return OutboxDrain(
-            delivered=delivered,
-            failed=failed,
-            expired=expired,
-            discarded=discarded,
-            rejected=rejected,
-        )
-
-    def _read_entry(self, path: Path) -> OutboxEntry | None:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-        if (
-            not isinstance(payload, dict)
-            or payload.get("version") != OUTBOX_VERSION
-            or payload.get("workerId") != self._worker_id
-            or payload.get("platformIdentity") != self._platform_identity
-            or payload.get("clockIdentity") != self._clock_identity
-        ):
-            return None
-        return OutboxEntry(
-            result=TaskResult.model_validate(payload.get("result")),
-            lease_deadline=self._local_lease_deadline(payload),
-        )
 
     def _local_lease_deadline(self, payload: dict) -> float | None:
         deadline = payload.get("leaseDeadlineMonotonic")
@@ -369,6 +267,173 @@ class ResultOutbox:
         if _file_stamp(path.stat(follow_symlinks=False)) == stamp:
             path.unlink(missing_ok=True)
             self._pending_observations.pop(path, None)
+
+
+class ResultOutbox(_ScopedOutbox):
+    """Persist failed completion results without exposing their contents."""
+
+    def __init__(
+        self,
+        directory: str | Path,
+        *,
+        worker_id: str,
+        platform_url: str,
+        completed_path: str,
+        retention_seconds: float = DEFAULT_RETENTION_SECONDS,
+    ) -> None:
+        super().__init__(
+            directory,
+            worker_id=worker_id,
+            platform_url=platform_url,
+            endpoint_path=completed_path,
+            retention_seconds=retention_seconds,
+        )
+        self._recovery = threading.Condition()
+        self._saved = self._polled = 0
+        self._awaiting_attempt: set[Path] = set()
+
+    def wait_for_save(self, timeout: float) -> None:
+        with self._recovery:
+            # Another process may still hold a pending entry's lock.
+            interval = min(0.05, timeout) if self._awaiting_attempt else timeout
+            self._recovery.wait_for(lambda: self._saved > self._polled, interval)
+
+    def wait_for_recovery(self, timeout: float) -> bool:
+        """Wait for current saves to be attempted or retired."""
+        with self._recovery:
+            pending = self._awaiting_attempt.copy()
+            return self._recovery.wait_for(
+                lambda: pending.isdisjoint(self._awaiting_attempt), timeout
+            )
+
+    def _finish_attempt(self, path: Path) -> None:
+        with self._recovery:
+            if path in self._awaiting_attempt:
+                self._awaiting_attempt.remove(path)
+                self._recovery.notify_all()
+
+    def save(
+        self,
+        result: TaskResult,
+        *,
+        lease_deadline: float,
+        rejected: bool = False,
+        expired: bool = False,
+    ) -> Path:
+        """Write one result atomically with owner-only permissions."""
+
+        self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        target = self.directory / self._filename(result)
+        if rejected:
+            target = target.with_suffix(".rejected")
+        elif expired or self._clock_identity is None:
+            target = target.with_suffix(".expired")
+        payload = {
+            "version": OUTBOX_VERSION,
+            "workerId": self._worker_id,
+            "platformIdentity": self._platform_identity,
+            "clockIdentity": self._clock_identity,
+            "leaseDeadlineMonotonic": lease_deadline,
+            "leaseExpiresAt": (
+                datetime.now(UTC) + timedelta(seconds=lease_deadline - time.monotonic())
+            ).isoformat(),
+            "result": result.model_dump(mode="json"),
+        }
+        with self._entry_lock(target, blocking=True):
+            self._write_entry(target, payload)
+            if target.suffix != ".json":
+                pending = target.with_suffix(".json")
+                pending.unlink(missing_ok=True)
+                self._finish_attempt(pending)
+            else:
+                with self._recovery:
+                    self._awaiting_attempt.add(target)
+                    self._saved += 1
+                    self._recovery.notify_all()
+        return target
+
+    def drain(
+        self,
+        submit: Callable[[TaskResult, float], None],
+        *,
+        stopped: Callable[[], bool] | None = None,
+    ) -> OutboxDrain:
+        """Retry deliverable entries and retain expired or failed ones."""
+
+        with self._recovery:
+            self._polled = self._saved
+            paths = sorted(set(self.directory.glob("*.json")) | self._awaiting_attempt)
+        delivered = failed = expired = discarded = rejected = 0
+        for path in paths:
+            if stopped is not None and stopped():
+                break
+            try:
+                with self._entry_lock(path) as acquired:
+                    if not acquired:
+                        continue
+                    try:
+                        entry = self._read_entry(path)
+                    except (ValueError, TypeError):
+                        path.unlink()
+                        self._finish_attempt(path)
+                        discarded += 1
+                        continue
+                    except FileNotFoundError:
+                        # Valid pending files are removed by a peer only after processing.
+                        self._finish_attempt(path)
+                        continue
+                    if entry is None:
+                        continue
+                    if entry.lease_deadline is None or time.monotonic() >= entry.lease_deadline:
+                        path.replace(path.with_suffix(".expired"))
+                        self._finish_attempt(path)
+                        expired += 1
+                        continue
+                    try:
+                        submit(entry.result, entry.lease_deadline)
+                    except RequestStartExpired:
+                        path.replace(path.with_suffix(".expired"))
+                        expired += 1
+                        continue
+                    except Exception as exc:
+                        if lease_rejected(exc):
+                            path.replace(path.with_suffix(".rejected"))
+                            rejected += 1
+                        else:
+                            failed += 1
+                        continue
+                    else:
+                        path.unlink()
+                        delivered += 1
+                    finally:
+                        self._finish_attempt(path)
+            except FileNotFoundError:
+                # A peer already processed this directory snapshot entry.
+                continue
+            except OSError:
+                failed += 1
+        return OutboxDrain(
+            delivered=delivered,
+            failed=failed,
+            expired=expired,
+            discarded=discarded,
+            rejected=rejected,
+        )
+
+    def _read_entry(self, path: Path) -> OutboxEntry | None:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        if (
+            not isinstance(payload, dict)
+            or payload.get("version") != OUTBOX_VERSION
+            or payload.get("workerId") != self._worker_id
+            or payload.get("platformIdentity") != self._platform_identity
+            or payload.get("clockIdentity") != self._clock_identity
+        ):
+            return None
+        return OutboxEntry(
+            result=TaskResult.model_validate(payload.get("result")),
+            lease_deadline=self._local_lease_deadline(payload),
+        )
 
     @staticmethod
     def _filename(result: TaskResult) -> str:

@@ -6,6 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
+from testing_agent_ai_worker.models.execution import TaskReporter
 from testing_agent_ai_worker.models.task import Task, TaskPayload
 from testing_agent_ai_worker.tasks.requirement_analysis.review_stage import (
     execute_review_stage,
@@ -40,7 +41,17 @@ class ReviewStageTests(unittest.TestCase):
             ),
         )
 
-    def run_stage(self, task, runner, progress, *, workspace, downloader=None, attachments=None):
+    def run_stage(
+        self,
+        task,
+        runner,
+        progress,
+        *,
+        workspace,
+        downloader=None,
+        attachments=None,
+        checkpoints=None,
+    ):
         source_downloader = downloader or SimpleNamespace(
             download_source=lambda **kwargs: Path(workspace) / "source.docx",
             download_images=lambda **kwargs: [],
@@ -48,7 +59,11 @@ class ReviewStageTests(unittest.TestCase):
         return execute_review_stage(
             task=task,
             started_at=datetime.now().astimezone(),
-            progress_callback=progress.append,
+            progress_callback=(
+                progress.append
+                if checkpoints is None
+                else TaskReporter(progress.append, checkpoints.append)
+            ),
             config_path=None,
             workspace=Path(workspace),
             skill_runner=runner,
@@ -57,13 +72,14 @@ class ReviewStageTests(unittest.TestCase):
         )
 
     def test_initial_review_stops_for_manual_review_and_returns_none(self):
-        calls, progress = [], []
+        calls, progress, checkpoints = [], [], []
         with tempfile.TemporaryDirectory() as root:
             result = self.run_stage(
                 self.task(),
                 lambda **kwargs: calls.append(kwargs) or json.dumps(example("blocked")),
                 progress,
                 workspace=root,
+                checkpoints=checkpoints,
             )
         self.assertIsNone(result)
         self.assertEqual(len(calls), 1)
@@ -74,14 +90,14 @@ class ReviewStageTests(unittest.TestCase):
         self.assertEqual(body["sourceLocation"], "/v1/files/file-1/download")
         self.assertNotIn("currentArtifact", body)
         self.assertNotIn("revisionInstruction", body)
-        self.assertEqual(len(progress), 1)
-        self.assertEqual(progress[0].current_stage, "requirement_review")
-        self.assertEqual(progress[0].stage_status, "waiting_review")
+        self.assertEqual(progress, [])
+        self.assertEqual(len(checkpoints), 1)
+        self.assertEqual(checkpoints[0].current_stage, "requirement_review")
         self.assertEqual(
-            json.loads(progress[0].intermediate_json_text)["reviewOutput"],
+            json.loads(checkpoints[0].intermediate_json_text)["reviewOutput"],
             example("blocked"),
         )
-        summary = json.loads(progress[0].result_summary_json)
+        summary = json.loads(checkpoints[0].result_summary_json)
         self.assertEqual(summary["reviewStatus"], "blocked")
         self.assertEqual(summary["blockerCount"], 1)
         self.assertEqual(summary["majorCount"], 0)

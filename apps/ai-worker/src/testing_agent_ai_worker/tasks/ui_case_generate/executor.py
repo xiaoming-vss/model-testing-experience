@@ -18,6 +18,7 @@ from testing_agent_ai_worker.core.errors import UserFacingError, validation_erro
 from testing_agent_ai_worker.models.execution import TaskResult, TaskStatus
 from testing_agent_ai_worker.models.task import GitlabCredentials, Task
 from testing_agent_ai_worker.platform.http_client import PlatformHttpClient
+from testing_agent_ai_worker.platform.task_reads import read_task_input
 from testing_agent_ai_worker.tasks.git_workspace import (
     GitWorkspaceError,
     retain_failed_workspace,
@@ -125,7 +126,8 @@ class UiCaseExecutor(TaskExecutor):
                     ):
                         from .surface import execute_surface
 
-                        if self.client is None:
+                        client = self.client
+                        if client is None:
                             raise UserFacingError("浏览器凭据接口未配置")
                         execute_surface(
                             task=task,
@@ -133,7 +135,7 @@ class UiCaseExecutor(TaskExecutor):
                             workspace=workspace,
                             config_path=config_path,
                             progress_callback=progress_callback,
-                            get=self.client.get,
+                            get=lambda path: read_task_input(client, path),
                             settings=self.ui_generation_config,
                             skill_runner=self.skill_runner,
                         )

@@ -4,9 +4,36 @@ from __future__ import annotations
 
 import json
 
-from testing_agent_ai_worker.models.execution import TaskProgress, TaskStatus
+from testing_agent_ai_worker.models.execution import TaskCheckpoint, TaskProgress, TaskStatus
 from testing_agent_ai_worker.models.task import Task
 from testing_agent_ai_worker.tasks.result_summary import build_task_result_summary
+
+
+def build_checkpoint(
+    task: Task,
+    *,
+    current_stage: str,
+    requirement_analysis_json: str,
+    case_names_json: str,
+    detailed_cases_json: str,
+) -> TaskCheckpoint:
+    config = build_config_json(
+        requirement_analysis_json=requirement_analysis_json,
+        case_names_json=case_names_json,
+    )
+    return TaskCheckpoint(
+        task_id=task.task_id,
+        attempt_id=task.attempt_id,
+        current_stage=current_stage,
+        intermediate_json_text=config,
+        result_summary_json=build_result_summary_json(
+            task=task,
+            status="running",
+            config_json=config,
+            detailed_cases_json=detailed_cases_json,
+            error_message=None,
+        ),
+    )
 
 
 def build_progress(

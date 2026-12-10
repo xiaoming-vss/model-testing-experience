@@ -16,10 +16,11 @@ from uuid import uuid4
 import httpx
 from pydantic import ValidationError
 
+from testing_agent_ai_worker.agent.cancellation import run_task_async
 from testing_agent_ai_worker.agent.prompt_step import run_agent_prompt
 from testing_agent_ai_worker.config.models import UiGenerationConfig
 from testing_agent_ai_worker.core.errors import AgentOutputError
-from testing_agent_ai_worker.models.execution import TaskProgress
+from testing_agent_ai_worker.models.execution import TaskCheckpoint, TaskProgress, report_checkpoint
 from testing_agent_ai_worker.models.task import Task
 from testing_agent_ai_worker.skill_names import UI_SURFACE_SKILL, UI_SURFACE_VERIFY_SKILL
 from testing_agent_ai_worker.tasks.runtime_json import extract_first_json_fence, strict_json
@@ -934,15 +935,14 @@ def execute_surface(
     material = task.payload.metadata["uiSurfaceMaterial"]
     verify_prompt = _skill_prompt(workspace, "state-navigation.md", FALLBACK_VERIFY_PROMPT)
 
-    def progress(state: str, artifact: dict | None = None):
-        intermediate = {"uiSurface": artifact} if artifact else {}
+    def progress(state: str):
         progress_callback(
             TaskProgress(
                 task_id=task.task_id,
                 attempt_id=task.attempt_id,
                 current_stage="ui_surface",
-                stage_status="waiting_review" if artifact else "running",
-                intermediate_json_text=json.dumps(intermediate, ensure_ascii=False),
+                stage_status="running",
+                intermediate_json_text="{}",
                 result_summary_json=json.dumps({"outputValidation": {"status": state}}),
             )
         )
@@ -985,6 +985,15 @@ def execute_surface(
             ask=ask,
         )
         validate_surface(artifact, task.payload.metadata["functionalCases"])
-        progress("ready", artifact)
+        report_checkpoint(
+            progress_callback,
+            TaskCheckpoint(
+                task_id=task.task_id,
+                attempt_id=task.attempt_id,
+                current_stage="ui_surface",
+                intermediate_json_text=json.dumps({"uiSurface": artifact}, ensure_ascii=False),
+                result_summary_json=json.dumps({"outputValidation": {"status": "ready"}}),
+            ),
+        )
 
-    asyncio.run(generate())
+    run_task_async(generate())

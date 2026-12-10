@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import asyncio
 import inspect
 import json
 from datetime import datetime
 
 from testing_agent_ai_worker.agent.base import AgentResult
+from testing_agent_ai_worker.agent.cancellation import run_task_async
 from testing_agent_ai_worker.agent.config_builder import task_config_path
 from testing_agent_ai_worker.agent.paths import resolve_task_workspace
 from testing_agent_ai_worker.agent.skill_step import run_skill_step
@@ -25,7 +25,7 @@ TEST_REPORT_SKILL_NAME = TEST_REPORT_SKILL
 def _resolve_report_text(result) -> str:
     """Bridge sync test doubles and the async skill step; a returned result is complete."""
 
-    resolved = asyncio.run(result) if inspect.isawaitable(result) else result
+    resolved = run_task_async(result) if inspect.isawaitable(result) else result
     if not isinstance(resolved, AgentResult):
         raise UserFacingError("测试报告技能没有返回模型结果")
     if not resolved.content.strip():

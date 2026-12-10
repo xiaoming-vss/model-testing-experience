@@ -25,6 +25,19 @@ class PlatformResponseModel(BaseModel):
 class PlatformClaimTask(PlatformResponseModel):
     task_id: str = Field(validation_alias=AliasChoices("taskId", "task_id", "id"))
     attempt_id: str = Field(default="", validation_alias=AliasChoices("attemptId", "attempt_id"))
+    lease_proof: str | None = Field(
+        default=None, validation_alias=AliasChoices("leaseProof", "lease_proof"), repr=False
+    )
+    checkpoint_delivery_version: int | None = Field(
+        default=None,
+        strict=True,
+        validation_alias=AliasChoices("checkpointDeliveryVersion", "checkpoint_delivery_version"),
+    )
+    heartbeat_ack_version: int | None = Field(
+        default=None,
+        strict=True,
+        validation_alias=AliasChoices("heartbeatAckVersion", "heartbeat_ack_version"),
+    )
     generate_task_id: str = Field(
         default="",
         validation_alias=AliasChoices("generateTaskId", "generate_task_id"),

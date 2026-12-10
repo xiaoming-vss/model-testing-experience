@@ -32,7 +32,12 @@ class FakePlatformHttpClient:
             "llmConnectionId": "conn-1",
         }
 
-    def get(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    def get(self, path: str, **_kwargs: Any) -> dict[str, Any] | None:
+        if "credentials" in path:
+            return self.credentials(path)
+        return self.snapshot(path)
+
+    def snapshot(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any] | None:
         self.snapshot_called = True
         self.last_snapshot_path = path
         return {
@@ -59,7 +64,7 @@ class FakePlatformHttpClient:
             "configJson": '{"enhancedText":"审核后文本"}',
         }
 
-    def get_with_retry(
+    def credentials(
         self,
         path: str,
         max_retries: int = 3,
@@ -88,7 +93,7 @@ class TaskSourceTests(unittest.TestCase):
                         payload["taskType"] = kind
                         return payload
 
-                    def get(
+                    def snapshot(
                         self, path: str, params: dict[str, Any] | None = None
                     ) -> dict[str, Any] | None:
                         return {
@@ -224,8 +229,10 @@ class TaskSourceTests(unittest.TestCase):
                 payload["taskType"] = "claim-task-type"
                 return payload
 
-            def get(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any] | None:
-                payload = super().get(path, params)
+            def snapshot(
+                self, path: str, params: dict[str, Any] | None = None
+            ) -> dict[str, Any] | None:
+                payload = super().snapshot(path, params)
                 assert payload is not None
                 payload["taskType"] = "snapshot-task-type"
                 payload["run"]["taskType"] = "snapshot-run-task-type"
@@ -255,8 +262,10 @@ class TaskSourceTests(unittest.TestCase):
                 payload["configJson"] = '{"enhancedText":"来自 claim"}'
                 return payload
 
-            def get(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any] | None:
-                payload = super().get(path, params)
+            def snapshot(
+                self, path: str, params: dict[str, Any] | None = None
+            ) -> dict[str, Any] | None:
+                payload = super().snapshot(path, params)
                 assert payload is not None
                 payload.pop("checkpointEnabled")
                 payload.pop("currentStage")
@@ -287,8 +296,10 @@ class TaskSourceTests(unittest.TestCase):
                 payload["checkpointEnabled"] = True
                 return payload
 
-            def get(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any] | None:
-                payload = super().get(path, params)
+            def snapshot(
+                self, path: str, params: dict[str, Any] | None = None
+            ) -> dict[str, Any] | None:
+                payload = super().snapshot(path, params)
                 assert payload is not None
                 payload["checkpointEnabled"] = False
                 return payload
@@ -328,7 +339,7 @@ class TaskSourceTests(unittest.TestCase):
 
     def test_poll_task_does_not_expose_raw_credential_exception_text(self) -> None:
         class SecretCredentialClient(FakePlatformHttpClient):
-            def get_with_retry(self, *args: Any, **kwargs: Any) -> Any:
+            def credentials(self, *args: Any, **kwargs: Any) -> Any:
                 raise RuntimeError("SECRET-MARKER prompt and token")
 
         task_source = HttpClaimTaskSource(
@@ -372,8 +383,10 @@ class TaskSourceTests(unittest.TestCase):
                 payload["taskType"] = "functional_case_generate"
                 return payload
 
-            def get(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any] | None:
-                payload = super().get(path, params)
+            def snapshot(
+                self, path: str, params: dict[str, Any] | None = None
+            ) -> dict[str, Any] | None:
+                payload = super().snapshot(path, params)
                 assert payload is not None
                 payload["taskType"] = "functional_case_generate"
                 payload["run"]["taskType"] = "functional_case_generate"
@@ -412,8 +425,10 @@ class TaskSourceTests(unittest.TestCase):
                 payload["taskType"] = "ui_case_generate"
                 return payload
 
-            def get(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any] | None:
-                payload = super().get(path, params)
+            def snapshot(
+                self, path: str, params: dict[str, Any] | None = None
+            ) -> dict[str, Any] | None:
+                payload = super().snapshot(path, params)
                 assert payload is not None
                 payload["taskType"] = "ui_case_generate"
                 payload["run"].update(
@@ -475,8 +490,10 @@ class TaskSourceTests(unittest.TestCase):
                 payload["taskType"] = "functional_case_generate"
                 return payload
 
-            def get(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any] | None:
-                payload = super().get(path, params)
+            def snapshot(
+                self, path: str, params: dict[str, Any] | None = None
+            ) -> dict[str, Any] | None:
+                payload = super().snapshot(path, params)
                 assert payload is not None
                 payload["taskType"] = "functional_case_generate"
                 payload["run"]["taskType"] = "functional_case_generate"
@@ -512,8 +529,10 @@ class TaskSourceTests(unittest.TestCase):
                 payload["taskType"] = "functional_case_generate"
                 return payload
 
-            def get(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any] | None:
-                payload = super().get(path, params)
+            def snapshot(
+                self, path: str, params: dict[str, Any] | None = None
+            ) -> dict[str, Any] | None:
+                payload = super().snapshot(path, params)
                 assert payload is not None
                 payload["taskType"] = "functional_case_generate"
                 payload["run"]["taskType"] = "functional_case_generate"
@@ -560,7 +579,9 @@ class TaskSourceTests(unittest.TestCase):
                     "leaseSeconds": 30,
                 }
 
-            def get(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any] | None:
+            def snapshot(
+                self, path: str, params: dict[str, Any] | None = None
+            ) -> dict[str, Any] | None:
                 self.snapshot_called = True
                 self.last_snapshot_path = path
                 return {
@@ -627,7 +648,9 @@ class TaskSourceTests(unittest.TestCase):
                 payload["llmConnectionId"] = ""
                 return payload
 
-            def get(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any] | None:
+            def snapshot(
+                self, path: str, params: dict[str, Any] | None = None
+            ) -> dict[str, Any] | None:
                 return {
                     "taskType": "requirement_analysis",
                     "run": {
@@ -668,8 +691,10 @@ class TaskSourceTests(unittest.TestCase):
                 payload["taskType"] = "requirement_analysis"
                 return payload
 
-            def get(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any] | None:
-                payload = super().get(path, params)
+            def snapshot(
+                self, path: str, params: dict[str, Any] | None = None
+            ) -> dict[str, Any] | None:
+                payload = super().snapshot(path, params)
                 assert payload is not None
                 payload["taskType"] = "requirement_analysis"
                 payload["run"]["taskType"] = "requirement_analysis"
@@ -703,7 +728,9 @@ class TaskSourceTests(unittest.TestCase):
                 payload["llmConnectionId"] = ""
                 return payload
 
-            def get(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any] | None:
+            def snapshot(
+                self, path: str, params: dict[str, Any] | None = None
+            ) -> dict[str, Any] | None:
                 return {
                     "taskType": "requirement_analysis",
                     "run": {

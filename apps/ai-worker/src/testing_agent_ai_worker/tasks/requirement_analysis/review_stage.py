@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from testing_agent_ai_worker.core.errors import UserFacingError
-from testing_agent_ai_worker.models.execution import TaskProgress
+from testing_agent_ai_worker.models.execution import TaskCheckpoint, report_checkpoint
 from testing_agent_ai_worker.platform.revision_attachments import (
     load_revision_images,
     revision_attachment_refs,
@@ -99,14 +99,14 @@ def execute_review_stage(
             "workspace": str(workspace),
         },
     )
-    progress_callback(
-        TaskProgress(
+    report_checkpoint(
+        progress_callback,
+        TaskCheckpoint(
             task_id=task.task_id,
             attempt_id=task.attempt_id,
             current_stage=stage,
-            stage_status="waiting_review",
             intermediate_json_text=build_review_config_json(review_output=artifact),
             result_summary_json=json.dumps(build_review_summary(artifact), ensure_ascii=False),
-        )
+        ),
     )
     return None

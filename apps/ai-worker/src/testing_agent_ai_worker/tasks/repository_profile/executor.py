@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import shutil
 from datetime import datetime
 from typing import Any, Callable
 
+from testing_agent_ai_worker.agent.cancellation import run_task_async
 from testing_agent_ai_worker.agent.config_builder import task_config_path
 from testing_agent_ai_worker.agent.paths import resolve_task_workspace
 from testing_agent_ai_worker.agent.prompt_step import run_agent_prompt
@@ -20,6 +20,7 @@ from testing_agent_ai_worker.core.errors import SafeMessageError, safe_traceback
 from testing_agent_ai_worker.models.execution import TaskProgress, TaskResult, TaskStatus
 from testing_agent_ai_worker.models.task import GitlabCredentials, Task
 from testing_agent_ai_worker.platform.http_client import PlatformHttpClient
+from testing_agent_ai_worker.platform.task_reads import read_gitlab_credentials
 from testing_agent_ai_worker.platform.task_source import parse_gitlab_credentials
 from testing_agent_ai_worker.skill_names import REPOSITORY_PROFILE_SKILL
 from testing_agent_ai_worker.tasks.git_workspace import retain_failed_workspace, task_run_root
@@ -51,7 +52,7 @@ def _platform_credentials_fetcher(client: PlatformHttpClient):
         url = task.gitlab_credentials_url
         if not url:
             raise RuntimeError("快照缺少 gitlabCredentialsUrl")
-        payload = client.get(url)
+        payload = read_gitlab_credentials(client, url, task_id=task.task_id)
         return parse_gitlab_credentials(payload)
 
     return _fetch
@@ -265,7 +266,7 @@ class RepositoryProfileExecutor(TaskExecutor):
     @staticmethod
     def _resolve_runner_result(result: Any) -> str:
         if hasattr(result, "__await__"):
-            resolved = asyncio.run(result)
+            resolved = run_task_async(result)
         else:
             resolved = result
         if hasattr(resolved, "content"):
