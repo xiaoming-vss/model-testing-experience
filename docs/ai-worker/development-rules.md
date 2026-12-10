@@ -29,9 +29,17 @@ Pi 和 git 子进程不得继承完整 `os.environ`。Pi 使用 `agent/pi.py` �
 
 异常日志与最终失败回传统一使用 `core/errors.py` 的安全摘要：只保留异常类型、文件/行号/函数名和任务标识。可能携带提示词、输入材料、模型输出或凭据的异常，不得使用 `LOGGER.exception`、`exc_info=True` 或直接拼接 `str(exc)`。Pydantic 校验摘要必须关闭输入值（`include_input=False`），只输出字段路径和校验消息；配置加载失败只输出配置路径、字段路径和修复提示，不输出配置值。回归测试使用秘密标记断言日志和回传均不含该标记。
 
-心跳间隔取配置值与租约一半的较小者，漏掉一次仍来得及续租。本地租约窗口用 `time.monotonic` 从续租请求发出的时刻起算，因此不会晚于控制面自己的窗口。以下任一情况都判定租约失效：窗口到期、心跳连续失败达到阈值、控制面以 `401/403/404/409/410` 拒绝开始、心跳或进度（见 [ADR 0032](../control-plane/adr/0032-replays-are-idempotent-for-the-original-identity.md)）。租约失效后执行器只能在下一个进度检查点停止，且不得再回传结果；迟到的成功响应不能复活已过期的窗口，`started` 或进度响应迟到且已超出窗口时立即判定租约失效：`started` 未完成续租前不启动执行器，进度在当前检查点停止。`started`、心跳和进度请求的超时不超过剩余租约的一半，挂起的请求不能越过本地截止；完成回传使用配置超时，不能因提前放弃而丢掉已完成的结果。心跳失败必须记录安全 warning、状态码和连续失败次数；`400`/`422` 只说明 Worker 发出的请求有问题，不判定租约失效。
+心跳间隔取配置值与租约一半的较小者。本地默认从领取或续租请求发出的 `time.monotonic` 起算窗口。开始、心跳和普通进度的 HTTP 超时最多为剩余租约的一半。完成回传只在发送请求头前检查租约，已经发出的请求使用配置超时。窗口到期、连续心跳失败达到阈值、心跳确认终态，或开始、心跳、进度及受保护读取收到 `401/403/404/409/410` 时结束租约。任务的异步执行入口会取消本轮模型调用，等待 Pi 进程组或 Nanobot SDK 清理，再归还执行槽。迟到的成功响应无法恢复租约。心跳失败记录安全 warning、状态码和连续失败次数。`400/422` 属于请求错误。
 
-AI 队列没有停止信号，Worker 不产生 `canceled`；`TaskStatus.CANCELED` 仅为协议兼容保留。完成回传失败时，最终结果写入本地 outbox 并在租约内重试，不重新调用模型；租约过期条目只保留诊断，不再投递。该路径由 `test_worker_runner.py`、`test_worker_outbox.py`、`test_result_sink.py`、`test_http_client.py` 和 `test_worker_main.py` 覆盖。
+领取按 [ADR 0053](../control-plane/adr/0053-worker-lease-proof-and-checkpoint-receipt.md) 独立协商领取证明、检查点回执及心跳 ACK。快照、三类凭据和需求文档票据读取携带原始 V1 身份及领取返回的证明。证明只存在于本次领取的内存中。受保护请求发往配置的控制面源，禁用重定向。对象存储使用独立 HTTP 客户端；日志只允许安全状态码及关联标识。未协商心跳 ACK 的领取沿用 204 协议，协商后的续租只接受身份和状态匹配的 200 ACK，以本地单调时钟计算截止。
+
+Worker 配置沿用既有首尾空白处理，领取和结果 outbox 都使用同一个生效 ID。生效 ID 不符合 V1 字符或长度规则的实例在兼容期仍以原 ID 领取，只声明已有的非 V1 能力。严格模式上线前，先排空该实例的领取和待发 outbox，再配置新的合规 ID，按 ADR 0053 验证能力协商。普通任务的路径 ID 使用单个 UTF-8 转义段，回传 JSON 保留原 ID。四类检查点以生产方生成或校验的 UUID 作为队列任务 ID，提交时另按 V1 身份规则校验。
+
+AI 队列没有停止信号，`TaskStatus.CANCELED` 仅为协议兼容保留。完成回传失败时，最终结果写入本地 outbox 并在原租约内重试。非末阶段候选使用检查点回调和独立的 `checkpoint-outbox`。条目锁覆盖原子保存到交付结束，恢复复用原 Worker、平台和单调时钟域。V1 POST 最多发送三次，主动 GET 核对最多一次，发送次数和硬截止随文件保存。只有未协商的领取可以使用旧的 `waiting_review` PATCH，旧回包丢失时保留未知诊断。明确的 `400/422` 在原租约有效时用固定失败事件移交最终结果 outbox。检查点和最终结果各有恢复线程，诊断文件按七天留存。最终阶段继续使用 completed。
+
+结果 outbox 保存待发事件后唤醒原恢复线程。`run_once` 排空任务后有界等待对应新记录完成一次回传尝试或退出待发状态。恢复仍会重查因条目锁跳过的记录，输运失败仍沿用原事件及租约保存和重试。任务路径模板支持 `{task_id}`，配置加载时拒绝其他占位符。运行中遇到不可用的检查点路由，只保留该条目的安全诊断，后续条目仍可独立恢复。
+
+代码风险分析和仓库画像读取 GitLab 凭据时，先核对控制面源，再用未经查询和片段解析的原始提示与本次领取 ID 匹配固定凭据路径，对路径中的任务 ID 单独转义。固定路径中的其他任务身份和歧义提示在发请求前拒绝。同源自定义端点继续使用原 URL。带字面斜杠的旧 ID 受生产方单段路由限制。
 
 ## 验证入口
 
@@ -40,6 +48,7 @@ AI 队列没有停止信号，Worker 不产生 `canceled`；`TaskStatus.CANCELED
 | 变更 | 必须检查的入口 |
 | --- | --- |
 | 领取、分派、运行及回传 | `tests/unit/test_task_source.py`、`test_worker_dispatcher.py`、`test_worker_runner.py`、`test_worker_outbox.py`、`test_result_sink.py` 及 `test_worker_main.py` |
+| V1 领取、检查点和终态心跳 | `tests/unit/test_worker_protocol_v1.py`、`tests/integration/test_task_lease_cancellation.py`，加控制面 `test_worker_protocol_contract.py` |
 | 控制面通信与凭据 | `tests/unit/test_http_client.py`，加控制面 `test_worker_contract.py` 和相应任务协议验证 |
 | 需求分析 | `tests/unit/tasks/requirement_analysis/test_executor.py`、`test_material_stage.py`、`test_review_stage.py`，加控制面的需求分析专项 |
 | 功能用例校验与编号 | `tests/unit/tasks/functional_case_generate/test_validation.py`、`test_case_ids.py`、`test_revision.py` |

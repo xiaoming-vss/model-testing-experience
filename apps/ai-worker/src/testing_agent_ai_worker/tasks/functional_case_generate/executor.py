@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 from datetime import datetime
 from threading import BoundedSemaphore
 from uuid import uuid4
 
+from testing_agent_ai_worker.agent.cancellation import run_task_async
 from testing_agent_ai_worker.agent.config_builder import task_config_path
 from testing_agent_ai_worker.agent.paths import resolve_task_workspace
 from testing_agent_ai_worker.config.models import AgentBackendConfig
@@ -85,7 +85,7 @@ def _resolve_runner_result(result):
     """兼容同步假实现和真实异步 nanobot 调用。"""
 
     if hasattr(result, "__await__"):
-        return asyncio.run(result)
+        return run_task_async(result)
     return result
 
 

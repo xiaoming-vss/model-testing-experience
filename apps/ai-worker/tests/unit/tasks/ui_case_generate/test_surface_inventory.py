@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, patch
 
 from testing_agent_ai_worker.agent.base import AgentResult
 from testing_agent_ai_worker.config.models import UiGenerationConfig
+from testing_agent_ai_worker.models.execution import TaskReporter
 from testing_agent_ai_worker.tasks.ui_case_generate import surface
 from testing_agent_ai_worker.tasks.ui_case_generate.surface_browser import BrowserUnavailable
 
@@ -82,7 +83,7 @@ class SurfaceInventoryTests(TestCase):
     ):
         artifact = surface_artifact or source_surface()
         requests = []
-        progress = []
+        progress, checkpoints = [], []
         task = SimpleNamespace(
             task_id="task",
             attempt_id="attempt",
@@ -170,13 +171,15 @@ class SurfaceInventoryTests(TestCase):
                 source_root=root,
                 workspace=workspace,
                 config_path="cfg",
-                progress_callback=progress.append,
+                progress_callback=TaskReporter(progress.append, checkpoints.append),
                 get=get,
                 settings=settings or UiGenerationConfig(),
                 skill_runner=skill_runner,
             )
-        self.assertEqual(progress[-1].stage_status, "waiting_review")
-        return requests, json.loads(progress[-1].intermediate_json_text)["uiSurface"]
+        self.assertEqual([update.stage_status for update in progress], ["running", "running"])
+        self.assertEqual(len(checkpoints), 1)
+        self.assertEqual(checkpoints[0].current_stage, "ui_surface")
+        return requests, json.loads(checkpoints[0].intermediate_json_text)["uiSurface"]
 
     def test_source_surface_is_verified_and_runtime_controls_are_added(self):
         paths, artifact = self.run_surface()

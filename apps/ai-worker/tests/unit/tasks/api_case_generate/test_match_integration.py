@@ -17,7 +17,7 @@ from testing_agent_ai_worker.config.models import PiConfig, Settings
 from testing_agent_ai_worker.models.execution import TaskStatus
 from testing_agent_ai_worker.platform.result_sink import HttpResultSink
 from testing_agent_ai_worker.platform.skills import SkillPreparer
-from testing_agent_ai_worker.platform.task_source import HttpClaimTaskSource
+from testing_agent_ai_worker.platform.task_source import PROTOCOL_CAPABILITIES, HttpClaimTaskSource
 from testing_agent_ai_worker.skill_names import API_MATCH_SKILL
 from testing_agent_ai_worker.tasks.api_case_generate.executor import ApiCaseExecutor
 from testing_agent_ai_worker.tasks.api_case_generate.generation_contract import (
@@ -163,7 +163,11 @@ def run_captured_stage(wire, stage, responder=None, *, skill_path=SKILL):
         client, "/claim", "/{task_id}/snapshot", "", "match-fixture", CAPABILITIES
     ).poll_task()
     client.post.assert_called_once_with(
-        "/claim", json_body={"workerId": "match-fixture", "capabilities": list(CAPABILITIES)}
+        "/claim",
+        json_body={
+            "workerId": "match-fixture",
+            "capabilities": list((*CAPABILITIES, *PROTOCOL_CAPABILITIES)),
+        },
     )
     client.reset_mock()
     sink = HttpResultSink(
@@ -292,7 +296,9 @@ class CapturedMatchContractTests(unittest.TestCase):
             )
 
     def test_new_capabilities_are_opt_in_for_older_control_plane(self):
-        settings = Settings(platform={"base_url": "http://fixture"})
+        settings = Settings(
+            worker={"worker_id": "match-fixture"}, platform={"base_url": "http://fixture"}
+        )
         for value, expected in (("", ()), ("1", CAPABILITIES)):
             with (
                 self.subTest(value=value),
@@ -303,9 +309,7 @@ class CapturedMatchContractTests(unittest.TestCase):
                 source.client.post.return_value = None
                 source.poll_task()
                 body = source.client.post.call_args.kwargs["json_body"]
-                self.assertEqual(body.get("capabilities", ()), list(expected) if expected else ())
-                if not expected:
-                    self.assertNotIn("capabilities", body)
+                self.assertEqual(body["capabilities"], list((*expected, *PROTOCOL_CAPABILITIES)))
 
     def test_match_returns_skill_digest_and_verified_evidence(self):
         with self.assertLogs("testing_agent_ai_worker", "INFO") as logs:

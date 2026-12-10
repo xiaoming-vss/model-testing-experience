@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 from uuid import uuid4
 
-from testing_agent_ai_worker.models.execution import TaskProgress, TaskResult, TaskStatus
+from testing_agent_ai_worker.agent.cancellation import run_task_async
+from testing_agent_ai_worker.models.execution import (
+    TaskCheckpoint,
+    TaskResult,
+    TaskStatus,
+    report_checkpoint,
+)
 from testing_agent_ai_worker.models.task import Task
 from testing_agent_ai_worker.tasks.batch_progress import check_batch
 from testing_agent_ai_worker.tasks.output_repair import generate_validated
@@ -113,6 +118,7 @@ def execute_stage(
             {"artifactPath": str(output_path), "status": "written"}
         )
     artifact = None
+    yaml_output = ""
     semantic_review: dict[str, Any] = {}
 
     def validate(raw: str) -> None:
@@ -125,7 +131,7 @@ def execute_stage(
 
     report({"status": "generating"})
     if stage == "ui_design":
-        artifact = asyncio.run(
+        artifact = run_task_async(
             generate_batches(
                 body=body,
                 instruction=instruction,
@@ -143,7 +149,7 @@ def execute_stage(
             )
         )
     elif stage == "ui_yaml":
-        artifact = asyncio.run(
+        yaml_output = run_task_async(
             generate_yaml_batches(
                 body=body,
                 user_instruction=task.payload.extra_instruction,
@@ -168,7 +174,7 @@ def execute_stage(
             )
         )
     else:
-        asyncio.run(
+        run_task_async(
             generate_validated(
                 stage=stage,
                 inputs=inputs,
@@ -191,12 +197,12 @@ def execute_stage(
         effective.update(source_metadata)
     if stage in UI_FIELDS:
         effective[UI_FIELDS[stage]] = artifact
-        progress_callback(
-            TaskProgress(
+        report_checkpoint(
+            progress_callback,
+            TaskCheckpoint(
                 task_id=task.task_id,
                 attempt_id=task.attempt_id,
                 current_stage=stage,
-                stage_status="waiting_review",
                 intermediate_json_text=json.dumps(effective, ensure_ascii=False),
                 result_summary_json=json.dumps(
                     {
@@ -206,7 +212,7 @@ def execute_stage(
                     },
                     ensure_ascii=False,
                 ),
-            )
+            ),
         )
         return None
     return TaskResult(
@@ -215,12 +221,12 @@ def execute_stage(
         generate_task_id=task.generate_task_id,
         status=TaskStatus.SUCCESS,
         intermediate_json_text=json.dumps(effective, ensure_ascii=False),
-        output_yaml=artifact,
+        output_yaml=yaml_output,
         result_summary_json=json.dumps(
             {
                 "uiWorkflowVersion": UI_WORKFLOW_VERSION,
                 "stage": stage,
-                "caseCount": validate_yaml(artifact),
+                "caseCount": validate_yaml(yaml_output),
                 "uiSemanticReview": semantic_review,
             },
             ensure_ascii=False,

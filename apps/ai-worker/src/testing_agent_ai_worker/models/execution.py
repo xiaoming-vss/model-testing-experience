@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
 
@@ -38,3 +40,30 @@ class TaskProgress(BaseModel):
     intermediate_json_text: str = ""
     result_summary_json: str = ""
     local_only: bool = Field(default=False, exclude=True)
+
+
+class TaskCheckpoint(BaseModel):
+    task_id: str
+    attempt_id: str
+    current_stage: str
+    intermediate_json_text: str
+    result_summary_json: str = ""
+
+    def legacy_progress(self) -> TaskProgress:
+        return TaskProgress(**self.model_dump(), stage_status="waiting_review")
+
+
+@dataclass(frozen=True)
+class TaskReporter:
+    progress: Callable[[TaskProgress], None]
+    checkpoint: Callable[[TaskCheckpoint], None]
+
+    def __call__(self, event: TaskProgress) -> None:
+        self.progress(event)
+
+
+def report_checkpoint(report: Callable[[TaskProgress], None], checkpoint: TaskCheckpoint) -> None:
+    if isinstance(report, TaskReporter):
+        report.checkpoint(checkpoint)
+    else:
+        report(checkpoint.legacy_progress())

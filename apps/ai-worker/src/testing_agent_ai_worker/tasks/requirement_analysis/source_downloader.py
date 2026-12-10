@@ -11,6 +11,7 @@ from urllib.parse import unquote, urlparse
 from testing_agent_ai_worker.core.errors import UserFacingError
 from testing_agent_ai_worker.models.task import Task
 from testing_agent_ai_worker.platform.http_client import PlatformHttpClient
+from testing_agent_ai_worker.platform.task_reads import read_requirement_document
 
 
 class RequirementSourceDownloader(Protocol):
@@ -42,7 +43,7 @@ class PlatformRequirementSourceDownloader:
         if not document_download_url.strip():
             raise UserFacingError("requirement_analysis documentDownloadUrl 不能为空")
 
-        file_bytes = self.client.get_signed_file_bytes(document_download_url)
+        file_bytes = read_requirement_document(self.client, document_download_url)
         target_dir = workspace / "inputs" / _safe_path_part(task.task_id or "task")
         target_dir.mkdir(parents=True, exist_ok=True)
         target_path = target_dir / _filename_from_url(document_download_url, document_type)

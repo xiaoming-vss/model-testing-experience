@@ -8,6 +8,7 @@ from urllib.parse import quote
 from testing_agent_ai_worker.config.models import AI_WORKER_TASKS_PATH
 from testing_agent_ai_worker.models.task import Task
 from testing_agent_ai_worker.platform.http_client import PlatformHttpClient
+from testing_agent_ai_worker.platform.task_paths import task_segment
 
 
 class ImageReferences(HTMLParser):
@@ -33,7 +34,7 @@ def download_images(
     images = []
     for file_id in parser.file_ids:
         endpoint = (
-            f"{AI_WORKER_TASKS_PATH}/{quote(task.task_id, safe='')}/requirement-images/"
+            f"{AI_WORKER_TASKS_PATH}/{task_segment(task.task_id)}/requirement-images/"
             f"{file_id}?workerId={quote(worker_id, safe='')}"
         )
         data = client.get_signed_file_bytes(endpoint)

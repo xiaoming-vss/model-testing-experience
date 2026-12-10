@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import logging
 import time
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -17,6 +18,7 @@ from typing import Any, Protocol
 import httpx
 from pydantic import ValidationError
 
+from testing_agent_ai_worker.agent.cancellation import LeaseLostError
 from testing_agent_ai_worker.core.errors import (
     safe_credential_error,
     safe_validation_error,
@@ -38,6 +40,16 @@ from testing_agent_ai_worker.platform.schemas import (
     PlatformLlmCredentials,
     PlatformSnapshotResponse,
 )
+from testing_agent_ai_worker.platform.task_paths import task_path
+from testing_agent_ai_worker.platform.task_reads import (
+    TaskReadLease,
+    bind_task_reads,
+    identity_valid,
+    read_task_input,
+)
+
+LOGGER = logging.getLogger(__name__)
+PROTOCOL_CAPABILITIES = ("lease-proof-v1", "checkpoint-receipt-v1", "heartbeat-ack-v1")
 
 
 def parse_gitlab_credentials(payload: dict[str, Any] | None) -> list[GitlabCredentials]:
@@ -96,9 +108,16 @@ class HttpClaimTaskSource:
         """执行一次完整的平台任务获取流程。"""
 
         try:
-            body: dict[str, str | list[str]] = {"workerId": self.worker_id}
-            if self.capabilities:
-                body["capabilities"] = list(self.capabilities)
+            supports_v1 = identity_valid(self.worker_id, 120)
+            capabilities = dict.fromkeys((*self.capabilities, *PROTOCOL_CAPABILITIES))
+            body = {
+                "workerId": self.worker_id,
+                "capabilities": [
+                    value
+                    for value in capabilities
+                    if supports_v1 or value not in PROTOCOL_CAPABILITIES
+                ],
+            }
             requested_at = time.monotonic()
             claim_payload = self.client.post(self.claim_path, json_body=body)
             if not claim_payload:
@@ -115,43 +134,61 @@ class HttpClaimTaskSource:
                     f"任务身份缺失(attemptId): task_id={claimed_task.task_id}; "
                     "请确认控制面与 AI Worker 同为最新版本"
                 )
-            snapshot_payload = self.client.get(
-                self.snapshot_path_template.format(task_id=claimed_task.task_id)
+            if claimed_task.lease_proof is not None and not (
+                identity_valid(self.worker_id, 120) and identity_valid(claimed_task.attempt_id, 64)
+            ):
+                raise TaskSourceError("任务领取响应包含无效的 V1 身份")
+            if claimed_task.lease_proof is not None and not identity_valid(
+                claimed_task.lease_proof, 4096
+            ):
+                raise TaskSourceError("任务领取响应包含无效的领取证明")
+            deadline = requested_at + claimed_task.lease_seconds
+            lease = TaskReadLease(
+                self.worker_id,
+                claimed_task.attempt_id,
+                claimed_task.lease_proof,
+                lambda: deadline,
             )
-            if not snapshot_payload:
-                raise TaskSourceError(f"任务快照为空: task_id={claimed_task.task_id}")
-
-            try:
-                snapshot_response = PlatformSnapshotResponse.model_validate(snapshot_payload)
-            except ValidationError as exc:
-                raise TaskSourceError(
-                    safe_validation_error(exc, subject="任务快照校验失败")
-                ) from None
-            task = self._to_domain_task(
-                claimed_task,
-                snapshot_response,
-                raw_snapshot=snapshot_payload,
-                lease_deadline_monotonic=requested_at + claimed_task.lease_seconds,
-            )
-
-            if claimed_task.llm_connection_id and self.llm_credentials_path_template:
-                try:
-                    credentials = self._fetch_llm_credentials(task.task_id)
-                    task.payload.llm_credentials = credentials
-                except Exception as exc:
-                    task.credential_error = (
-                        str(exc) if isinstance(exc, TaskSourceError) else safe_credential_error(exc)
-                    )
-
-            return task
-        except httpx.TimeoutException as exc:  # pragma: no cover
-            raise TaskSourceError(
-                f"领取任务超时: path={self.claim_path} timeout={self.client.timeout_seconds}s"
-            ) from exc
+            with bind_task_reads(lease):
+                return self._load_task(claimed_task, deadline)
+        except LeaseLostError:
+            LOGGER.warning("claimed task read stopped: worker_id=%s", self.worker_id)
+            return None
+        except httpx.TimeoutException:  # pragma: no cover
+            raise TaskSourceError(f"领取任务超时: timeout={self.client.timeout_seconds}s") from None
         except Exception as exc:
             if isinstance(exc, TaskSourceError):
                 raise
-            raise TaskSourceError(f"领取任务失败: {type(exc).__name__}") from exc
+            raise TaskSourceError(f"领取任务失败: {type(exc).__name__}") from None
+
+    def _load_task(self, claimed_task: PlatformClaimTask, deadline: float) -> Task:
+        snapshot_payload = read_task_input(
+            self.client, task_path(self.snapshot_path_template, claimed_task.task_id)
+        )
+        if not snapshot_payload:
+            raise TaskSourceError(f"任务快照为空: task_id={claimed_task.task_id}")
+
+        try:
+            snapshot_response = PlatformSnapshotResponse.model_validate(snapshot_payload)
+        except ValidationError as exc:
+            raise TaskSourceError(safe_validation_error(exc, subject="任务快照校验失败")) from None
+        task = self._to_domain_task(
+            claimed_task,
+            snapshot_response,
+            raw_snapshot=snapshot_payload,
+            lease_deadline_monotonic=deadline,
+        )
+
+        if claimed_task.llm_connection_id and self.llm_credentials_path_template:
+            try:
+                credentials = self._fetch_llm_credentials(task.task_id)
+                task.payload.llm_credentials = credentials
+            except Exception as exc:
+                task.credential_error = (
+                    str(exc) if isinstance(exc, TaskSourceError) else safe_credential_error(exc)
+                )
+
+        return task
 
     def _fetch_llm_credentials(self, task_id: str) -> LlmCredentials:
         """补拉模型凭证。
@@ -159,8 +196,8 @@ class HttpClaimTaskSource:
         这里和 claim/snapshot 分开调用，是为了继续兼容现有平台的三段式协议。
         """
 
-        path = self.llm_credentials_path_template.format(task_id=task_id)
-        payload = self.client.get_with_retry(path)
+        path = task_path(self.llm_credentials_path_template, task_id)
+        payload = read_task_input(self.client, path)
         if not payload:
             raise TaskSourceError(f"LLM 凭证响应为空: task_id={task_id}")
         try:
@@ -220,6 +257,10 @@ class HttpClaimTaskSource:
             requirement_id=claimed_task.requirement_id or snapshot_task.requirement_id,
             lease_seconds=claimed_task.lease_seconds,
             lease_deadline_monotonic=lease_deadline_monotonic,
+            worker_id=self.worker_id,
+            lease_proof=claimed_task.lease_proof,
+            checkpoint_delivery_v1=claimed_task.checkpoint_delivery_version == 1,
+            heartbeat_ack_v1=claimed_task.heartbeat_ack_version == 1,
             checkpoint_enabled=checkpoint_enabled,
             current_stage=current_stage,
             config_json=config_json,

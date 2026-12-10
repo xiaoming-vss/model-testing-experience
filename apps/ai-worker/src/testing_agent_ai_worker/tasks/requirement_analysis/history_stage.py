@@ -1,12 +1,12 @@
 """Run historical requirement analysis from the Control Plane's compact snapshot."""
 
-import asyncio
 import json
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from testing_agent_ai_worker.agent.cancellation import run_task_async
 from testing_agent_ai_worker.core.errors import UserFacingError
 from testing_agent_ai_worker.historical_requirement_artifacts import (
     validate_historical_input,
@@ -86,7 +86,7 @@ def execute_history_stage(
             **({"media": media} if media else {}),
         )
         if hasattr(response, "__await__"):
-            response = asyncio.run(response)
+            response = run_task_async(response)
         value = read_history_model_output(response, "历史需求关联")
     else:
         value = {

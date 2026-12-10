@@ -8,7 +8,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import inspect
 import json
 import logging
@@ -21,6 +20,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from testing_agent_ai_worker.agent.base import AgentResult
+from testing_agent_ai_worker.agent.cancellation import run_task_async
 from testing_agent_ai_worker.agent.config_builder import task_config_path
 from testing_agent_ai_worker.agent.paths import resolve_task_workspace
 from testing_agent_ai_worker.agent.skill_step import run_skill_step
@@ -91,7 +91,7 @@ def _default_skill_dir_checker(workspace: Path, skill_name: str) -> bool:
 def _resolve_skill_result(result: Any) -> str:
     """兼容同步假实现和真实异步技能调用；适配器返回的结果一定是完整回答。"""
 
-    resolved = asyncio.run(result) if inspect.isawaitable(result) else result
+    resolved = run_task_async(result) if inspect.isawaitable(result) else result
     return resolved.content if isinstance(resolved, AgentResult) else str(resolved)
 
 

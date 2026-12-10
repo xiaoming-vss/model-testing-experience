@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 import logging
@@ -13,6 +12,7 @@ from itertools import zip_longest
 from pathlib import Path
 
 from testing_agent_ai_worker.agent import create_agent, resolve_task_workspace, task_config_path
+from testing_agent_ai_worker.agent.cancellation import run_task_async
 from testing_agent_ai_worker.config.models import AgentBackendConfig
 from testing_agent_ai_worker.core.errors import UserFacingError
 from testing_agent_ai_worker.models.execution import TaskProgress, TaskResult, TaskStatus
@@ -554,7 +554,7 @@ class ApiInterfaceMatchExecutor(TaskExecutor):
                 )
 
         with task_config_path(agent_config=self.agent_config, task=task) as config_path:
-            result = asyncio.run(run(config_path))
+            result = run_task_async(run(config_path))
         return TaskResult(
             task_id=task.task_id,
             attempt_id=task.attempt_id,

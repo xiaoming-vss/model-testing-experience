@@ -377,6 +377,7 @@ class CheckpointValidationTests(unittest.TestCase):
         from unittest.mock import patch
 
         from testing_agent_ai_worker.config.models import PiConfig
+        from testing_agent_ai_worker.models.execution import TaskReporter
         from testing_agent_ai_worker.models.task import Task, TaskPayload
         from testing_agent_ai_worker.tasks.functional_case_generate.executor import (
             FunctionalCaseExecutor,
@@ -386,7 +387,7 @@ class CheckpointValidationTests(unittest.TestCase):
             ("requirement_analysis", analysis(), "requirementAnalysis"),
             ("case_names", traceable_points(), "caseNames"),
         ]:
-            calls, progress = [], []
+            calls, progress, checkpoints = [], [], []
 
             class Bot:
                 async def __aenter__(self):
@@ -444,18 +445,21 @@ class CheckpointValidationTests(unittest.TestCase):
                 (ref / "design-audit.md").write_text("审查")
                 (ref / "independent-review.md").write_text("审查协议")
                 result = FunctionalCaseExecutor(agent_config=PiConfig(runtime_root=tmp)).execute(
-                    task, datetime.now().astimezone(), progress.append
+                    task,
+                    datetime.now().astimezone(),
+                    TaskReporter(progress.append, checkpoints.append),
                 )
                 self.assertIsNone(result)
                 self.assertEqual(len(calls), 4 if stage == "case_names" else 2)
                 self.assertIn("补充异常", calls[1])
-                self.assertEqual(progress[-1].stage_status, "waiting_review")
+                self.assertEqual(len(checkpoints), 1)
+                self.assertEqual(checkpoints[0].current_stage, stage)
                 expected = dict(valid)
                 if stage == "case_names":
                     expected["reviewStatus"] = "independent_reviewed"
-                self.assertEqual(json.loads(progress[-1].intermediate_json_text)[field], expected)
-                self.assertTrue(all(not p.intermediate_json_text for p in progress[:-1]))
-                self.assertNotIn("revisionInstruction", progress[-1].intermediate_json_text)
+                self.assertEqual(json.loads(checkpoints[0].intermediate_json_text)[field], expected)
+                self.assertTrue(all(not p.intermediate_json_text for p in progress))
+                self.assertNotIn("revisionInstruction", checkpoints[0].intermediate_json_text)
                 if stage == "case_names":
                     audit_events = [
                         p

@@ -9,6 +9,7 @@ import threading
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
@@ -55,6 +56,45 @@ def _drain_while_paused(directory, entered, release):
 
 
 class ResultOutboxTests(unittest.TestCase):
+    def test_recovery_waits_for_each_saved_record_to_be_attempted(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            outbox = _outbox(temp_dir)
+            result = _result("a-locked")
+            deadline = time.monotonic() + 10
+            written, release = threading.Event(), threading.Event()
+            lock = outbox._entry_lock
+            delivered = []
+
+            @contextmanager
+            def pause_writer(path, *, blocking=False, create=False):
+                with lock(path, blocking=blocking, create=create) as acquired:
+                    yield acquired
+                    if blocking and path.name == outbox._filename(result):
+                        written.set()
+                        self.assertTrue(release.wait(3), "test writer did not release")
+
+            outbox.save(_result("z-healthy"), lease_deadline=deadline)
+            with patch.object(outbox, "_entry_lock", pause_writer), ThreadPoolExecutor() as pool:
+                writer = pool.submit(outbox.save, result, lease_deadline=deadline)
+                try:
+                    self.assertTrue(written.wait(2))
+                    partial = outbox.drain(lambda event, _: delivered.append(event.task_id))
+                    self.assertEqual(partial.delivered, 1)
+                    self.assertEqual(delivered, ["z-healthy"])
+                    self.assertFalse(outbox.wait_for_recovery(0.02))
+                finally:
+                    release.set()
+                path = writer.result(2)
+
+            def submit(event, cutoff):
+                self.assertEqual(event, result)
+                self.assertEqual(cutoff, deadline)
+                raise httpx.ConnectError("fixture")
+
+            self.assertEqual(outbox.drain(submit).failed, 1)
+            self.assertTrue(outbox.wait_for_recovery(0))
+            self.assertTrue(path.is_file())
+
     def test_save_writes_owner_only_entry_and_drain_delivers_it(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             outbox = _outbox(temp_dir)

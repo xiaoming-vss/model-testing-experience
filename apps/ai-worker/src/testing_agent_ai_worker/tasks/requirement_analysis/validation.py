@@ -1,12 +1,12 @@
 """Bounded output repair for both requirement stages, without publishing invalid artifacts."""
 
-import asyncio
 import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from testing_agent_ai_worker.agent.cancellation import run_task_async
 from testing_agent_ai_worker.core.errors import UserFacingError
 from testing_agent_ai_worker.models.execution import TaskProgress
 from testing_agent_ai_worker.models.task import Task
@@ -130,7 +130,7 @@ def generate_validated(
         return candidate, None
 
     with diagnostic_run(directory, workspace.absolute()) as call_directory:
-        return asyncio.run(
+        return run_task_async(
             repair_output(
                 stage=stage,
                 original=original,
