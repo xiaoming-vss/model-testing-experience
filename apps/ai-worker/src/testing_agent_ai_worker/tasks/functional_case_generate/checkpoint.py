@@ -35,6 +35,19 @@ from testing_agent_ai_worker.tasks.functional_case_generate.validation import va
 from .point_revision import build_point_revision
 
 EMPTY_CASES_JSON = '{"cases":[]}'
+FUNCTIONAL_SKILLS = {
+    "requirement_analysis": SCOPE_SKILL,
+    "case_names": TEST_POINTS_SKILL,
+    "detailed_cases": DETAILED_CASES_SKILL,
+    "relation_analysis": CASE_RELATIONS_SKILL,
+}
+
+
+def functional_stage_skill(task: Task) -> str:
+    """Validate the functional phase snapshot and return its Skill."""
+    if not task.checkpoint_enabled or task.current_stage not in FUNCTIONAL_SKILLS:
+        raise UserFacingError("功能用例生成需要有效阶段及人工审核")
+    return FUNCTIONAL_SKILLS[task.current_stage]
 
 
 def execute_checkpoint_task(
@@ -44,13 +57,14 @@ def execute_checkpoint_task(
     progress_callback,
     config_path: str | None,
     workspace,
+    skill_name: str,
     skill_runner,
     detailed_batch_runner,
     attachment_downloader=None,
 ) -> TaskResult | None:
     """执行 checkpoint 模式的阶段恢复。"""
 
-    stage = task.current_stage.strip()
+    stage = task.current_stage
     try:
         config = _read_checkpoint_config(task)
     except ValueError:
@@ -87,7 +101,7 @@ def execute_checkpoint_task(
             skill_runner(
                 input_text=revision_input(task.payload.source_content, "requirementAnalysis"),
                 session_key=task.session_key,
-                skill_name=SCOPE_SKILL,
+                skill_name=skill_name,
                 config_path=config_path,
                 workspace=str(workspace),
                 extra_instruction=task.payload.extra_instruction,
@@ -124,7 +138,7 @@ def execute_checkpoint_task(
                     "caseNames",
                 ),
                 session_key=task.session_key,
-                skill_name=TEST_POINTS_SKILL,
+                skill_name=skill_name,
                 config_path=config_path,
                 workspace=str(workspace),
                 extra_instruction=task.payload.extra_instruction,
@@ -159,7 +173,7 @@ def execute_checkpoint_task(
                 requirement_analysis_json=requirement_analysis_json,
                 case_names_json=case_names_json,
                 session_key=task.session_key,
-                skill_name=DETAILED_CASES_SKILL,
+                skill_name=skill_name,
                 config_path=config_path,
                 workspace=str(workspace),
                 extra_instruction=task.payload.extra_instruction,
@@ -214,54 +228,44 @@ def execute_checkpoint_task(
             finished_at=datetime.now().astimezone(),
         )
 
-    if stage == "relation_analysis":
-        cases_json = _require_config_json_text(config, "resultYaml", stage)
-        case_ids = _relation_case_ids(cases_json)
-        relation_json = _resolve_text_result(
-            skill_runner(
-                input_text=_build_functional_relation_body(
-                    material_json=task.payload.source_content,
-                    cases_json=cases_json,
-                ),
-                session_key=task.session_key,
-                skill_name=CASE_RELATIONS_SKILL,
-                config_path=config_path,
-                workspace=str(workspace),
-                expected_case_ids=case_ids,
-            )
-        )
-        # 已派发的旧图谱尝试仍需原样回传冻结字段，模型输入只读取材料与用例。
-        config_json = build_config_json(
-            requirement_analysis_json=_optional_config_json_text(config, "requirementAnalysis"),
-            case_names_json=_optional_config_json_text(config, "caseNames"),
-            relations_json=relation_json,
-        )
-        # 关系产物只进 configJson.caseRelations，不写入 resultYaml，避免覆盖已确认用例。
-        return TaskResult(
-            task_id=task.task_id,
-            attempt_id=task.attempt_id,
-            generate_task_id=task.generate_task_id,
-            status=TaskStatus.SUCCESS,
-            intermediate_json_text=config_json,
-            output_yaml="",
-            result_summary_json=build_result_summary_json(
-                task=task,
-                status=TaskStatus.SUCCESS,
-                config_json=config_json,
-                detailed_cases_json=cases_json,
-                relations_json=relation_json,
-                error_message=None,
+    assert stage == "relation_analysis"
+    cases_json = _require_config_json_text(config, "resultYaml", stage)
+    case_ids = _relation_case_ids(cases_json)
+    relation_json = _resolve_text_result(
+        skill_runner(
+            input_text=_build_functional_relation_body(
+                material_json=task.payload.source_content,
+                cases_json=cases_json,
             ),
-            started_at=started_at,
-            finished_at=datetime.now().astimezone(),
+            session_key=task.session_key,
+            skill_name=skill_name,
+            config_path=config_path,
+            workspace=str(workspace),
+            expected_case_ids=case_ids,
         )
-
+    )
+    # 已派发的旧图谱尝试仍需原样回传冻结字段，模型输入只读取材料与用例。
+    config_json = build_config_json(
+        requirement_analysis_json=_optional_config_json_text(config, "requirementAnalysis"),
+        case_names_json=_optional_config_json_text(config, "caseNames"),
+        relations_json=relation_json,
+    )
+    # 关系产物只进 configJson.caseRelations，不写入 resultYaml，避免覆盖已确认用例。
     return TaskResult(
         task_id=task.task_id,
         attempt_id=task.attempt_id,
         generate_task_id=task.generate_task_id,
-        status=TaskStatus.FAILED,
-        error_message=f"不支持的 currentStage: {stage}",
+        status=TaskStatus.SUCCESS,
+        intermediate_json_text=config_json,
+        output_yaml="",
+        result_summary_json=build_result_summary_json(
+            task=task,
+            status=TaskStatus.SUCCESS,
+            config_json=config_json,
+            detailed_cases_json=cases_json,
+            relations_json=relation_json,
+            error_message=None,
+        ),
         started_at=started_at,
         finished_at=datetime.now().astimezone(),
     )

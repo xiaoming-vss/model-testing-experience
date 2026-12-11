@@ -6,12 +6,14 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from testing_agent_ai_worker.config.models import PiConfig
+from testing_agent_ai_worker.core.errors import UserFacingError
 from testing_agent_ai_worker.models.execution import TaskStatus
 from testing_agent_ai_worker.models.task import (
     RepositoryBinding,
     Task,
     TaskPayload,
 )
+from testing_agent_ai_worker.platform.skills import SkillPreparer
 from testing_agent_ai_worker.tasks.git_workspace import task_run_root
 from testing_agent_ai_worker.tasks.ui_case_generate import chain, surface
 from testing_agent_ai_worker.tasks.ui_case_generate.executor import UiCaseExecutor
@@ -19,6 +21,7 @@ from testing_agent_ai_worker.tasks.ui_case_generate.repository_source import (
     RepositorySource,
     RepositorySourceError,
 )
+from testing_agent_ai_worker.worker.dispatcher import WorkerTaskDispatcherExecutor
 from tests.support.git import credentials
 from tests.unit.tasks.ui_case_generate.test_executor import VALID_YAML
 
@@ -42,7 +45,7 @@ def _binding() -> RepositoryBinding:
     )
 
 
-def _task(*, metadata: dict | None = None, three_stage: bool = False) -> Task:
+def _task(*, metadata: dict | None = None) -> Task:
     payload_metadata = {
         "sourceKind": "repository",
         "sourceRepository": {
@@ -54,16 +57,11 @@ def _task(*, metadata: dict | None = None, three_stage: bool = False) -> Task:
             "commitMode": "profile",
         },
         "sourceCommit": COMMIT,
+        "uiWorkflowVersion": "ui_three_stage/1.0",
+        "functionalCases": json.loads((FIXTURES / "cases.json").read_text()),
     }
-    if three_stage:
-        payload_metadata.update(
-            {
-                "uiWorkflowVersion": "ui_three_stage/1.0",
-                "functionalCases": json.loads((FIXTURES / "cases.json").read_text()),
-            }
-        )
     payload_metadata.update(metadata or {})
-    task = Task(
+    return Task(
         task_id="ui-task-1",
         attempt_id="run-1",
         generate_task_id="generate-1",
@@ -71,10 +69,12 @@ def _task(*, metadata: dict | None = None, three_stage: bool = False) -> Task:
         project_id="project-1",
         sprint_id="sprint-1",
         requirement_id="requirement-1",
+        checkpoint_enabled=True,
+        current_stage="ui_surface",
+        config_json="{}",
         bindings=[_binding()],
         payload=TaskPayload(metadata=payload_metadata),
     )
-    return task
 
 
 class _RecordingPreparer:
@@ -100,10 +100,55 @@ class _RecordingPreparer:
 
 
 class UiCaseSourceDispatchTests(unittest.TestCase):
+    def test_invalid_ui_snapshots_fail_before_skill_download_or_source_preparation(self) -> None:
+        root = self.enterContext(tempfile.TemporaryDirectory())
+        config = PiConfig(runtime_root=root)
+        client, preparer, fetch_credentials, runner = Mock(), Mock(), Mock(), Mock()
+        executor = UiCaseExecutor(
+            agent_config=config,
+            repository_source_preparer=preparer,
+            credentials_fetcher=fetch_credentials,
+            skill_runner=runner,
+        )
+        dispatcher = WorkerTaskDispatcherExecutor(
+            api_executor=Mock(),
+            functional_executor=Mock(),
+            requirement_executor=Mock(),
+            ui_executor=executor,
+            skill_preparer=SkillPreparer(client, config, "worker"),
+        )
+        for version, checkpoint, stage, error in (
+            (None, True, "ui_surface", "不支持的 UI 工作流版本"),
+            ("ui_three_stage/2.0", True, "ui_surface", "不支持的 UI 工作流版本"),
+            ("ui_three_stage/1.0", False, "ui_surface", "有效阶段及人工审核"),
+            ("ui_three_stage/1.0", True, "", "有效阶段及人工审核"),
+            ("ui_three_stage/1.0", True, "generate", "有效阶段及人工审核"),
+        ):
+            with self.subTest(version=version, checkpoint=checkpoint, stage=stage):
+                task = _task(metadata={"uiSurfaceMaterial": {"candidateId": "material-1"}})
+                if version is None:
+                    del task.payload.metadata["uiWorkflowVersion"]
+                else:
+                    task.payload.metadata["uiWorkflowVersion"] = version
+                task.checkpoint_enabled = checkpoint
+                task.current_stage = stage
+                started_at = datetime.now().astimezone()
+                with self.assertRaisesRegex(UserFacingError, error):
+                    dispatcher.execute(task, started_at, Mock())
+                result = executor.execute(task, started_at, Mock())
+                self.assertEqual(result.status, TaskStatus.FAILED)
+                self.assertIn(error, result.error_message or "")
+
+        self.assertEqual(client.mock_calls, [])
+        self.assertEqual(preparer.mock_calls, [])
+        fetch_credentials.assert_not_called()
+        runner.assert_not_called()
+        self.assertFalse(task_run_root(config, task).exists())
+
     def test_repository_source_failure_retains_workspace(self) -> None:
         with tempfile.TemporaryDirectory() as root:
             agent_config = PiConfig(runtime_root=root)
-            task = _task(three_stage=True)
+            task = _task()
             run_root = task_run_root(agent_config, task)
             executor = UiCaseExecutor(
                 agent_config=agent_config,
@@ -122,7 +167,7 @@ class UiCaseSourceDispatchTests(unittest.TestCase):
 
     def test_repository_source_without_credentials_fails_before_clone(self) -> None:
         with tempfile.TemporaryDirectory() as root:
-            task = _task(three_stage=True)
+            task = _task()
             preparer = Mock()
             executor = UiCaseExecutor(
                 agent_config=PiConfig(runtime_root=root),
@@ -142,12 +187,9 @@ class UiCaseSourceDispatchTests(unittest.TestCase):
             agent_config = PiConfig(runtime_root=root)
             task = _task(
                 metadata={
-                    "uiWorkflowVersion": "ui_three_stage/1.0",
                     "uiSurfaceMaterial": {"candidateId": "material-1", "content": {}},
                 }
             )
-            task.current_stage = "ui_surface"
-            task.config_json = "{}"
             run_root = task_run_root(agent_config, task)
             executor = UiCaseExecutor(
                 agent_config=agent_config,
@@ -169,10 +211,7 @@ class UiCaseSourceDispatchTests(unittest.TestCase):
     def test_three_stage_repository_surface_reports_source_identity(self) -> None:
         with tempfile.TemporaryDirectory() as root:
             agent_config = PiConfig(runtime_root=root)
-            task = _task(three_stage=True)
-            task.checkpoint_enabled = True
-            task.current_stage = "ui_surface"
-            task.config_json = "{}"
+            task = _task()
             run_root = task_run_root(agent_config, task)
             surface = json.loads((FIXTURES / "surface.json").read_text())
             progress = []

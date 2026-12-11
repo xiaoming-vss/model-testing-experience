@@ -291,7 +291,7 @@ class RelationCheckpointTests(unittest.TestCase):
                 project_id="p",
                 sprint_id="s",
                 requirement_id="req",
-                checkpoint_enabled=False,
+                checkpoint_enabled=True,
                 current_stage="relation_analysis",
                 config_json=json.dumps({**legacy_config, "resultYaml": cases_json}),
                 payload=TaskPayload(
@@ -339,7 +339,7 @@ class RelationCheckpointTests(unittest.TestCase):
                 project_id="p",
                 sprint_id="s",
                 requirement_id="req",
-                checkpoint_enabled=False,
+                checkpoint_enabled=True,
                 current_stage="relation_analysis",
                 config_json=json.dumps(
                     {

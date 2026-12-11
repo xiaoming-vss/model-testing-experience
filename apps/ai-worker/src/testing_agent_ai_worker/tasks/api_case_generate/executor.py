@@ -23,7 +23,7 @@ from testing_agent_ai_worker.platform.revision_attachments import (
 )
 from testing_agent_ai_worker.tasks.api_case_generate.chain import run_api_stage
 from testing_agent_ai_worker.tasks.api_case_generate.contracts import (
-    API_WORKFLOW_VERSION,
+    api_stage_skill,
     parse_extraction,
     validate_extraction_object,
 )
@@ -86,9 +86,8 @@ class ApiCaseExecutor(TaskExecutor):
                 finished_at=datetime.now().astimezone(),
             )
 
+        api_stage_skill(task)
         workspace = resolve_task_workspace(self.agent_config, task)
-        if task.payload.metadata.get("apiWorkflowVersion") != API_WORKFLOW_VERSION:
-            raise UserFacingError("不支持的 API 工作流版本")
         return self._execute_stage(task, started_at, progress_callback, workspace)
 
     def _source_text(self, task: Task) -> str:
@@ -107,12 +106,6 @@ class ApiCaseExecutor(TaskExecutor):
         )
 
     def _execute_stage(self, task: Task, started_at: datetime, progress_callback, workspace):
-        if not task.checkpoint_enabled or task.current_stage not in {
-            "interface_extract",
-            "api_design",
-            "generate",
-        }:
-            raise UserFacingError("API 三阶段生成需要有效阶段及人工审核")
         config = json.loads(task.config_json or "{}")
         if not isinstance(config, dict):
             raise UserFacingError("configJson 必须是对象")

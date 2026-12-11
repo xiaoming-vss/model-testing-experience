@@ -7,7 +7,6 @@ from pathlib import Path
 from testing_agent_ai_worker.skill_names import SCOPE_SKILL, TEST_POINTS_SKILL
 from testing_agent_ai_worker.tasks.functional_case_generate.chain import (
     _build_functional_case_names_body,
-    run_functional_chain,
     run_functional_skill_step,
 )
 from testing_agent_ai_worker.tasks.functional_case_generate.detailed_batches import (
@@ -18,14 +17,12 @@ from tests.unit.tasks.functional_case_generate.fixtures import analysis, materia
 
 
 def _reply(message: str) -> str:
-    """Answer a functional-chain prompt the way the staged skills would."""
+    """Answer the current functional stage or its review."""
     if "本次审查类型" in message:
         return json.dumps({"issues": []})
     if f"请先加载本地 skill：{SCOPE_SKILL}" in message:
         return json.dumps(analysis(), ensure_ascii=False)
-    if f"请先加载本地 skill：{TEST_POINTS_SKILL}" in message:
-        return json.dumps(traceable_points(), ensure_ascii=False)
-    return json.dumps({"cases": []}, ensure_ascii=False)
+    return json.dumps(traceable_points(), ensure_ascii=False)
 
 
 class FunctionalChainPromptTests(unittest.TestCase):
@@ -42,47 +39,41 @@ class FunctionalChainPromptTests(unittest.TestCase):
             cases.split("【测试范围风险分析 JSON】\n\n", 1)[1].split("\n\n", 1)[0], reviewed
         )
 
-    def test_run_functional_chain_routes_traceable_points_through_skill(self) -> None:
+    def test_run_skill_step_routes_traceable_points_with_independent_reviews(self) -> None:
         bot = FakeBot(_reply)
-
-        def fake_from_config(**kwargs):
-            return bot
-
         with tempfile.TemporaryDirectory() as tmp:
             ref = Path(tmp) / "skills/mtx-generate-traceable-test-points/references"
             ref.mkdir(parents=True)
             (ref / "design-audit.md").write_text("审查")
             (ref / "independent-review.md").write_text("审查协议")
             result = asyncio.run(
-                run_functional_chain(
-                    source_text=json.dumps(material(), ensure_ascii=False),
+                run_functional_skill_step(
+                    input_text=_build_functional_case_names_body(
+                        source_text=json.dumps(material(), ensure_ascii=False),
+                        analysis_json=json.dumps(analysis(), ensure_ascii=False),
+                    ),
                     session_key="task:1",
-                    analysis_skill_name="mtx-analyze-functional-requirements",
-                    case_name_skill_name="mtx-generate-traceable-test-points",
-                    detailed_case_skill_name="mtx-generate-solution-test-cases",
+                    skill_name=TEST_POINTS_SKILL,
                     workspace=tmp,
                     extra_instruction="优先覆盖核心业务链路",
-                    from_config=fake_from_config,
+                    from_config=lambda **kwargs: bot,
                 )
             )
-        self.assertEqual(result.detailed_cases_output, '{"cases": []}')
-        self.assertEqual(len(bot.calls), 5)
-        analysis_message, case_names_message = bot.calls[0]["message"], bot.calls[1]["message"]
-        self.assertIn(f"请先加载本地 skill：{SCOPE_SKILL}", analysis_message)
-        self.assertIn("优先覆盖核心业务链路\n\n【输出 JSON Schema】", analysis_message)
-        self.assertIn("请先加载本地 skill：mtx-generate-traceable-test-points", case_names_message)
+
+        self.assertEqual(json.loads(result)["reviewStatus"], "independent_reviewed")
+        self.assertEqual(len(bot.calls), 3)
+        case_names_message = bot.calls[0]["message"]
+        self.assertIn(f"请先加载本地 skill：{TEST_POINTS_SKILL}", case_names_message)
         self.assertIn("test_scope_impact_risk", case_names_message)
         self.assertIn(
             "优先覆盖核心业务链路\n\n【平台生成参数】\n"
             '{"reviewOwner": "platform", "allowConfirmedCriteria": false}',
             case_names_message,
         )
-        self.assertEqual(sum("本次审查类型" in call["message"] for call in bot.calls), 2)
-        detailed_message = bot.calls[-1]["message"]
-        self.assertIn("【程序分派的模块】", detailed_message)
-        self.assertIn("优先覆盖核心业务链路\n\n【输出 JSON Schema】", detailed_message)
-        self.assertIn("【可追溯测试点 JSON】", detailed_message)
-        self.assertNotIn("【测试用例名称 JSON】", detailed_message)
+        self.assertEqual(bot.calls[0]["session_key"], "task:1")
+        review_sessions = {call["session_key"] for call in bot.calls[1:]}
+        self.assertEqual(len(review_sessions), 2)
+        self.assertTrue(all(":audit-" in session for session in review_sessions))
 
     def test_run_skill_step_passes_user_instruction_to_the_scope_skill(self) -> None:
         bot = FakeBot(_reply)

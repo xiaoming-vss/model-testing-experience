@@ -1,6 +1,6 @@
 # UI 元素盘点与 DOM 核验
 
-UI 用例生成首阶段使用控制面冻结的材料整理、正式功能用例和前端仓库 commit。AI Worker 先从源码盘点登录页、页面、容器、控件和交互，再用浏览器逐项核验，并补采源码无法静态确定的运行时元素；结果通过原有阶段候选机制供 Studio 查看。 [控制面阶段协议](../control-plane/ui-three-stage-generation.md)
+UI 用例生成首阶段使用控制面冻结的正式功能用例和前端仓库 commit。AI Worker 从源码盘点登录页、页面、容器、控件和交互。快照有 `uiSurfaceMaterial` 时，Worker 还会用浏览器逐项核验，并补采源码无法静态确定的运行时元素。两条路径均通过阶段候选机制回传盘点结果。Worker 在下载 Skill 和准备仓库前检查 `uiWorkflowVersion`、`checkpointEnabled` 和 `currentStage`。 [控制面阶段协议](../control-plane/ui-three-stage-generation.md)
 
 功能用例只圈定检查范围，不把每个需求目标匹配到具体控件。需求目标与元素的绑定、命名和参数化属于后续元素库阶段，不在本阶段猜测。
 
@@ -15,7 +15,7 @@ AI Worker 镜像构建时按锁定的 Playwright MCP 版本安装对应 Chromium
 - `mtx-extract-ui-test-surface`：源码盘点。读取 `sourceRoot` 和 `functionalCases`，交付 `ui_test_surface/1.0`，包含登录页、页面、容器、控件、反馈、交互、未知项和检查覆盖；每个元素带源码文件和行号。
 - `mtx-verify-ui-surface`：DOM 核验与补采。按源码 `pages`、`containers` 和 `interactions` 到达页面或弹窗，核验源码控件并补采源码未覆盖的运行时元素；定义核验状态和 `runtimeVerification` 契约。
 
-Worker 从任务工作区的 `skills/<name>` 读取 Skill 和提示词，只负责源码准备、浏览器会话、确定性核验和平台发布。登录和导航是盘点内容，不再只是执行动作。
+源码盘点下载 `mtx-extract-ui-test-surface`，带材料的快照额外下载 `mtx-verify-ui-surface`。Worker 从任务工作区的 `skills/<name>` 读取 Skill 和提示词，并负责源码准备、浏览器会话、确定性核验和平台发布。登录和导航属于盘点内容。
 
 ## 源码盘点
 

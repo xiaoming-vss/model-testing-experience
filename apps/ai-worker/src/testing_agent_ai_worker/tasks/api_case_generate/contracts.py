@@ -5,11 +5,32 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from testing_agent_ai_worker.core.errors import UserFacingError
+from testing_agent_ai_worker.models.task import Task
+from testing_agent_ai_worker.skill_names import (
+    API_DESIGN_SKILL,
+    API_EXTRACT_SKILL,
+    API_GENERATE_SKILL,
+)
 from testing_agent_ai_worker.tasks.runtime_json import ModelContractError, strict_json
 
 METHODS = {"GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS", "TRACE"}
 API_WORKFLOW_VERSION = "api_three_stage/1.0"
+API_SKILLS = {
+    "interface_extract": API_EXTRACT_SKILL,
+    "api_design": API_DESIGN_SKILL,
+    "generate": API_GENERATE_SKILL,
+}
 REQUIRED_MARKER = re.compile(r"(?<![非不])必传")
+
+
+def api_stage_skill(task: Task) -> str:
+    """Validate the API stage snapshot and return its Skill."""
+    if task.payload.metadata.get("apiWorkflowVersion") != API_WORKFLOW_VERSION:
+        raise UserFacingError("不支持的 API 工作流版本")
+    if not task.checkpoint_enabled or task.current_stage not in API_SKILLS:
+        raise UserFacingError("API 三阶段生成需要有效阶段及人工审核")
+    return API_SKILLS[task.current_stage]
 
 
 def validate_extraction_object(data: object) -> dict:

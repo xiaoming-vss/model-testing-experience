@@ -1,24 +1,26 @@
 import hashlib
+import json
 import tempfile
 import unittest
 from unittest.mock import Mock
 
 from testing_agent_ai_worker.agent.paths import resolve_task_workspace
 from testing_agent_ai_worker.config.models import PiConfig
+from testing_agent_ai_worker.core.errors import UserFacingError
 from testing_agent_ai_worker.models.task import Task, TaskPayload
 from testing_agent_ai_worker.platform.skills import SkillPreparer, required_skills
 
 
 class SkillTests(unittest.TestCase):
-    def task(self, **kwargs):
+    def task(self, *, metadata=None, **kwargs):
         return Task(
             task_id="task",
             project_id="project",
-            payload=TaskPayload(document_type="word"),
+            payload=TaskPayload(document_type="word", metadata=metadata or {}),
             **kwargs,
         )
 
-    def test_functional_stages_fetch_only_the_matching_mtx_skill(self):
+    def test_requirement_and_functional_stages_fetch_only_the_matching_skill(self):
         stages = (
             ("requirement_analysis", "requirement_review", "mtx-review-requirement"),
             ("requirement_analysis", "extracting_text", "mtx-organize-requirement-material"),
@@ -39,60 +41,51 @@ class SkillTests(unittest.TestCase):
             ),
             ("functional_case_generate", "case_names", "mtx-generate-traceable-test-points"),
             ("functional_case_generate", "detailed_cases", "mtx-generate-solution-test-cases"),
+            ("functional_case_generate", "relation_analysis", "mtx-analyze-test-case-relations"),
         )
         for kind, stage, expected in stages:
             with self.subTest(stage=stage):
                 task = self.task(task_type=kind, checkpoint_enabled=True, current_stage=stage)
                 self.assertEqual(required_skills(task), [expected])
 
-        task = self.task(task_type="functional_case_generate")
-        self.assertEqual(
-            required_skills(task),
-            [
-                "mtx-analyze-functional-requirements",
-                "mtx-generate-traceable-test-points",
-                "mtx-generate-solution-test-cases",
-            ],
-        )
+    def test_invalid_functional_snapshots_do_not_fetch_skills(self):
+        client = Mock()
+        root = self.enterContext(tempfile.TemporaryDirectory())
+        prepare = SkillPreparer(client, PiConfig(runtime_root=root), "worker")
+        for checkpoint, stage in ((False, "relation_analysis"), (True, ""), (True, "generate")):
+            with self.subTest(checkpoint=checkpoint, stage=stage):
+                task = self.task(
+                    task_type="functional_case_generate",
+                    checkpoint_enabled=checkpoint,
+                    current_stage=stage,
+                )
+                with self.assertRaisesRegex(UserFacingError, "有效阶段及人工审核"):
+                    prepare(task)
+        self.assertEqual(client.mock_calls, [])
 
-    def test_maps_active_skills_and_checkpoint_only_fetches_needed_one(self):
-        names = set()
-        for kind in [
-            "requirement_analysis",
-            "functional_case_generate",
-            "api_case_generate",
-            "ui_case_generate",
-            "code_risk_analysis",
-            "test_report_generate",
-            "test_order_graph",
-        ]:
-            if kind == "requirement_analysis":
-                for stage in ["requirement_review", "extracting_text"]:
-                    names.update(
-                        required_skills(
-                            self.task(task_type=kind, checkpoint_enabled=True, current_stage=stage)
-                        )
-                    )
-            else:
-                names.update(required_skills(self.task(task_type=kind)))
+    def test_history_planning_is_loaded_only_for_detailed_generation_without_revision(self):
         task = self.task(
             task_type="functional_case_generate",
             checkpoint_enabled=True,
-            current_stage="relation_analysis",
+            current_stage="detailed_cases",
         )
-        self.assertEqual(required_skills(task), ["mtx-analyze-test-case-relations"])
-        names.update(required_skills(task))
-        self.assertEqual(12, len(names))
-        self.assertEqual(
-            ["mtx-generate-traceable-test-points"],
-            required_skills(
-                self.task(
-                    task_type="functional_case_generate",
-                    checkpoint_enabled=True,
-                    current_stage="case_names",
+        for revision, expected in (
+            ("", ["mtx-plan-functional-case-generation", "mtx-generate-solution-test-cases"]),
+            ("优化覆盖", ["mtx-generate-solution-test-cases"]),
+        ):
+            with self.subTest(revision=revision):
+                task.config_json = json.dumps(
+                    {
+                        "historyCasePlanning": {
+                            "verification": {"findings": []},
+                            "input": {"cases": []},
+                        },
+                        "revisionInstruction": revision,
+                    }
                 )
-            ),
-        )
+                self.assertEqual(required_skills(task), expected)
+
+    def test_auxiliary_task_skills(self):
         self.assertEqual(
             ["code-risk-analysis"], required_skills(self.task(task_type="code_risk_analysis"))
         )
@@ -101,10 +94,18 @@ class SkillTests(unittest.TestCase):
             required_skills(self.task(task_type="repository_profile")),
         )
 
+    def ui_yaml_task(self):
+        return self.task(
+            task_type="ui_case_generate",
+            checkpoint_enabled=True,
+            current_stage="ui_yaml",
+            metadata={"uiWorkflowVersion": "ui_three_stage/1.0"},
+        )
+
     def test_fresh_download_replaces_removed_files_and_preserves_other_task(self):
         with tempfile.TemporaryDirectory() as temp:
             config = PiConfig(runtime_root=temp)
-            task = self.task(task_type="ui_case_generate")
+            task = self.ui_yaml_task()
             client = Mock()
             data = b"# skill"
             entry = {
@@ -132,7 +133,7 @@ class SkillTests(unittest.TestCase):
     def test_bad_download_aborts_before_replacing_skill_directory(self):
         with tempfile.TemporaryDirectory() as temp:
             config = PiConfig(runtime_root=temp)
-            task = self.task(task_type="ui_case_generate")
+            task = self.ui_yaml_task()
             client = Mock()
             client.get.return_value = {
                 "files": [{"path": "SKILL.md", "fileId": "id", "size": 5, "sha256": "0" * 64}]
@@ -147,9 +148,7 @@ class SkillTests(unittest.TestCase):
             client = Mock()
             client.get.return_value = {"files": [{"path": "../escape", "size": 1}]}
             with self.assertRaisesRegex(ValueError, "路径"):
-                SkillPreparer(client, PiConfig(runtime_root=temp), "w")(
-                    self.task(task_type="ui_case_generate")
-                )
+                SkillPreparer(client, PiConfig(runtime_root=temp), "w")(self.ui_yaml_task())
             client.get_signed_file_bytes.assert_not_called()
 
 

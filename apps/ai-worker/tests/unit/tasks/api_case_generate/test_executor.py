@@ -4,11 +4,13 @@ import unittest
 from copy import deepcopy
 from datetime import datetime
 from functools import partial
+from unittest.mock import Mock
 
 from testing_agent_ai_worker.config.models import PiConfig
 from testing_agent_ai_worker.core.errors import UserFacingError
 from testing_agent_ai_worker.models.execution import TaskReporter, TaskStatus
 from testing_agent_ai_worker.models.task import Task, TaskPayload
+from testing_agent_ai_worker.platform.skills import SkillPreparer
 from testing_agent_ai_worker.tasks.api_case_generate.chain import run_api_stage
 from testing_agent_ai_worker.tasks.api_case_generate.design_contract import (
     DESIGN_SCHEMA_VERSION,
@@ -16,6 +18,7 @@ from testing_agent_ai_worker.tasks.api_case_generate.design_contract import (
     validate_design_object,
 )
 from testing_agent_ai_worker.tasks.api_case_generate.executor import ApiCaseExecutor
+from testing_agent_ai_worker.worker.dispatcher import WorkerTaskDispatcherExecutor
 from tests.unit.tasks.api_case_generate.test_api_stages import _Factory
 from tests.unit.tasks.api_case_generate.test_design_contract import (
     missing_case,
@@ -56,18 +59,38 @@ class ApiCaseExecutorTests(unittest.TestCase):
         self.assertEqual(result.status, TaskStatus.FAILED)
         self.assertIn("functional_case_generate", result.error_message or "")
 
-    def test_execute_rejects_unknown_api_workflow_version(self) -> None:
-        task = make_api_case_task()
-        executor = ApiCaseExecutor(agent_config=PiConfig())
+    def test_invalid_api_snapshots_fail_before_skill_download_or_execution(self) -> None:
+        runtime = self.enterContext(tempfile.TemporaryDirectory())
+        config = PiConfig(runtime_root=runtime)
+        client, runner = Mock(), Mock()
+        executor = ApiCaseExecutor(agent_config=config, stage_runner=runner)
+        dispatcher = WorkerTaskDispatcherExecutor(
+            api_executor=executor,
+            functional_executor=Mock(),
+            requirement_executor=Mock(),
+            skill_preparer=SkillPreparer(client, config, "worker"),
+        )
+        for version, checkpoint, stage, error in (
+            (None, True, "interface_extract", "不支持的 API 工作流版本"),
+            ("api_three_stage/2.0", True, "interface_extract", "不支持的 API 工作流版本"),
+            ("api_three_stage/1.0", False, "interface_extract", "有效阶段及人工审核"),
+            ("api_three_stage/1.0", True, "", "有效阶段及人工审核"),
+            ("api_three_stage/1.0", True, "ui_yaml", "有效阶段及人工审核"),
+        ):
+            with self.subTest(version=version, checkpoint=checkpoint, stage=stage):
+                task = make_api_case_task()
+                task.checkpoint_enabled = checkpoint
+                task.current_stage = stage
+                if version is not None:
+                    task.payload.metadata["apiWorkflowVersion"] = version
+                started_at = datetime.now().astimezone()
+                with self.assertRaisesRegex(UserFacingError, error):
+                    dispatcher.execute(task, started_at, Mock())
+                with self.assertRaisesRegex(UserFacingError, error):
+                    executor.execute(task, started_at, Mock())
 
-        with self.assertRaises(UserFacingError) as raised:
-            executor.execute(
-                task,
-                datetime.fromisoformat("2026-06-23T10:00:00+08:00"),
-                lambda progress: None,
-            )
-
-        self.assertIn("不支持的 API 工作流版本", str(raised.exception))
+        self.assertEqual(client.mock_calls, [])
+        runner.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -12,13 +12,10 @@ import httpx
 from testing_agent_ai_worker.agent.paths import resolve_task_workspace
 from testing_agent_ai_worker.config.models import AI_WORKER_TASKS_PATH
 from testing_agent_ai_worker.core.errors import UserFacingError
+from testing_agent_ai_worker.models.task import Task
 from testing_agent_ai_worker.platform.task_paths import task_segment
 from testing_agent_ai_worker.skill_names import (
-    API_DESIGN_SKILL,
-    API_EXTRACT_SKILL,
-    API_GENERATE_SKILL,
     CASE_PLANNING_SKILL,
-    CASE_RELATIONS_SKILL,
     CASE_VISUALIZATION_SKILL,
     CODE_RISK_SKILL,
     DETAILED_CASES_SKILL,
@@ -27,16 +24,17 @@ from testing_agent_ai_worker.skill_names import (
     MATERIAL_SKILL,
     REPOSITORY_PROFILE_SKILL,
     REQUIREMENT_REVIEW_SKILL,
-    SCOPE_SKILL,
     TEST_ORDER_GRAPH_SKILL,
-    TEST_POINTS_SKILL,
     TEST_REPORT_SKILL,
     UI_SURFACE_SKILL,
     UI_SURFACE_VERIFY_SKILL,
-    UI_YAML_SKILL,
 )
+from testing_agent_ai_worker.tasks.api_case_generate.contracts import api_stage_skill
 from testing_agent_ai_worker.tasks.api_interface_match.contracts import match_skill
+from testing_agent_ai_worker.tasks.functional_case_generate.checkpoint import functional_stage_skill
 from testing_agent_ai_worker.tasks.requirement_analysis.document_type import extraction_skill
+from testing_agent_ai_worker.tasks.ui_case_generate.artifacts import UI_SKILLS
+from testing_agent_ai_worker.tasks.ui_case_generate.chain import validate_ui_stage_task
 
 REQUIREMENT_SKILLS = {
     "requirement_review": REQUIREMENT_REVIEW_SKILL,
@@ -44,16 +42,8 @@ REQUIREMENT_SKILLS = {
     "historical_requirement_relations": HISTORICAL_REQUIREMENT_SKILL,
     "historical_test_case_verification": HISTORICAL_TEST_CASE_SKILL,
 }
-FUNCTIONAL_SKILLS = {
-    "requirement_analysis": SCOPE_SKILL,
-    "case_names": TEST_POINTS_SKILL,
-    "detailed_cases": DETAILED_CASES_SKILL,
-    "relation_analysis": CASE_RELATIONS_SKILL,
-}
 TASK_SKILLS = {
     "test_order_case_visualization": [CASE_VISUALIZATION_SKILL],
-    "api_case_generate": [API_EXTRACT_SKILL, API_GENERATE_SKILL],
-    "ui_case_generate": [UI_YAML_SKILL],
     "code_risk_analysis": [CODE_RISK_SKILL],
     "repository_profile": [REPOSITORY_PROFILE_SKILL],
     "test_report_generate": [TEST_REPORT_SKILL],
@@ -61,61 +51,39 @@ TASK_SKILLS = {
 }
 
 
-def required_skills(task):
+def required_skills(task: Task) -> list[str]:
     if task.task_type == "api_interface_match":
         return [match_skill(task.payload.api_match_input or {})]
-    if (
-        task.task_type == "api_case_generate"
-        and task.payload.metadata.get("apiWorkflowVersion") == "api_three_stage/1.0"
-    ):
-        names = {
-            "interface_extract": API_EXTRACT_SKILL,
-            "api_design": API_DESIGN_SKILL,
-            "generate": API_GENERATE_SKILL,
-        }
-        if not task.checkpoint_enabled or task.current_stage not in names:
-            raise UserFacingError("API 三阶段生成需要有效阶段及人工审核")
-        return [names[task.current_stage]]
-    if (
-        task.task_type == "ui_case_generate"
-        and task.payload.metadata.get("uiWorkflowVersion") == "ui_three_stage/1.0"
-    ):
-        from testing_agent_ai_worker.tasks.ui_case_generate.artifacts import UI_SKILLS
-
-        if not task.checkpoint_enabled or task.current_stage not in UI_SKILLS:
-            raise UserFacingError("UI 三阶段生成需要有效阶段及人工审核")
+    if task.task_type == "api_case_generate":
+        return [api_stage_skill(task)]
+    if task.task_type == "ui_case_generate":
+        validate_ui_stage_task(task)
         if task.current_stage == "ui_surface" and task.payload.metadata.get("uiSurfaceMaterial"):
             return [UI_SURFACE_SKILL, UI_SURFACE_VERIFY_SKILL]
         return [UI_SKILLS[task.current_stage]]
-    stages = {
-        "requirement_analysis": REQUIREMENT_SKILLS,
-        "functional_case_generate": FUNCTIONAL_SKILLS,
-    }.get(task.task_type)
-    if stages is not None:
-        if task.task_type == "requirement_analysis":
-            if task.payload.metadata.get("workflowVersion", 2) != 2:
-                raise UserFacingError("不支持的需求分析工作流版本")
-            if not task.checkpoint_enabled:
-                raise UserFacingError("需求分析必须启用材料人工审核")
-            name = stages.get(task.current_stage or "extracting_text")
-            if name is None:
-                raise UserFacingError("不支持的需求分析阶段")
-            if (task.current_stage or "extracting_text") == "extracting_text":
-                name = extraction_skill(task.payload.document_type)
-            return [name]
-        if task.checkpoint_enabled:
-            name = stages.get(task.current_stage)
-            if name == DETAILED_CASES_SKILL and task.config_json:
-                config = json.loads(task.config_json)
-                if (
-                    isinstance(config, dict)
-                    and config.get("historyCasePlanning")
-                    and not config.get("revisionInstruction")
-                ):
-                    return [CASE_PLANNING_SKILL, name]
-            return [name] if name else []
-        names = list(stages.values())
-        return names[:3]  # Non-checkpoint functional generation has no relation-analysis step.
+    if task.task_type == "requirement_analysis":
+        if task.payload.metadata.get("workflowVersion", 2) != 2:
+            raise UserFacingError("不支持的需求分析工作流版本")
+        if not task.checkpoint_enabled:
+            raise UserFacingError("需求分析必须启用材料人工审核")
+        stage = task.current_stage or "extracting_text"
+        name = REQUIREMENT_SKILLS.get(stage)
+        if name is None:
+            raise UserFacingError("不支持的需求分析阶段")
+        if stage == "extracting_text":
+            name = extraction_skill(task.payload.document_type)
+        return [name]
+    if task.task_type == "functional_case_generate":
+        name = functional_stage_skill(task)
+        if name == DETAILED_CASES_SKILL and task.config_json:
+            config = json.loads(task.config_json)
+            if (
+                isinstance(config, dict)
+                and config.get("historyCasePlanning")
+                and not config.get("revisionInstruction")
+            ):
+                return [CASE_PLANNING_SKILL, name]
+        return [name]
     return TASK_SKILLS.get(task.task_type, [])
 
 

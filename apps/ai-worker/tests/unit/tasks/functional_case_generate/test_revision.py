@@ -67,7 +67,7 @@ class FunctionalRevisionTests(unittest.TestCase):
         self.assertEqual(unchanged["case_id"], "live-id")
         self.assertNotIn(replacement["case_id"], {"retired-id", "live-id"})
 
-    def task(self, stage, checkpoint=True):
+    def task(self, stage):
         return Task(
             task_id="task",
             attempt_id="run",
@@ -76,7 +76,7 @@ class FunctionalRevisionTests(unittest.TestCase):
             project_id="project",
             sprint_id="sprint",
             requirement_id="requirement",
-            checkpoint_enabled=checkpoint,
+            checkpoint_enabled=True,
             current_stage=stage,
             config_json=json.dumps(
                 {
@@ -126,7 +126,6 @@ class FunctionalRevisionTests(unittest.TestCase):
         executor = FunctionalCaseExecutor(
             agent_config=PiConfig(),
             skill_runner=skill,
-            chain_runner=lambda **kwargs: self.fail("must not run full chain"),
             attachment_downloader=self.downloader(downloads),
         )
         executor.execute(
@@ -149,7 +148,6 @@ class FunctionalRevisionTests(unittest.TestCase):
         executor = FunctionalCaseExecutor(
             agent_config=PiConfig(),
             detailed_batch_runner=batches,
-            chain_runner=lambda **kwargs: self.fail("must not run full chain"),
             skill_runner=lambda **kwargs: self.fail("must not rerun upstream"),
             attachment_downloader=self.downloader(downloads),
         )
@@ -176,7 +174,6 @@ class FunctionalRevisionTests(unittest.TestCase):
                 executor = FunctionalCaseExecutor(
                     agent_config=PiConfig(),
                     skill_runner=skill,
-                    chain_runner=lambda **kwargs: self.fail("must not run full chain"),
                 )
                 task = self.task(stage)
                 if stage == "case_names":
@@ -206,32 +203,29 @@ class FunctionalRevisionTests(unittest.TestCase):
                     "revisionInstruction", json.loads(progress[0].intermediate_json_text)
                 )
 
-    def test_final_revision_dispatches_without_checkpoint_and_clears_instruction(self):
-        for checkpoint in [False, True]:
-            with self.subTest(checkpoint=checkpoint):
-                calls = []
+    def test_final_revision_uses_current_cases_and_clears_instruction(self):
+        calls = []
 
-                def batches(**kwargs):
-                    calls.append(kwargs)
-                    return '{"cases":[{"name":"revised"}]}'
+        def batches(**kwargs):
+            calls.append(kwargs)
+            return '{"cases":[{"name":"revised"}]}'
 
-                executor = FunctionalCaseExecutor(
-                    agent_config=PiConfig(),
-                    detailed_batch_runner=batches,
-                    chain_runner=lambda **kwargs: self.fail("must not run full chain"),
-                    skill_runner=lambda **kwargs: self.fail("must not rerun upstream"),
-                )
-                result = executor.execute(
-                    self.task("detailed_cases", checkpoint),
-                    datetime.now().astimezone(),
-                    lambda _: None,
-                )
-                self.assertIn("existing case", calls[0]["current_cases_json"])
-                self.assertEqual(calls[0]["revision_instruction"], "add error boundaries")
-                self.assertEqual(result.status, "success")
-                self.assertNotIn("revisionInstruction", json.loads(result.intermediate_json_text))
-                self.assertNotIn("resultYaml", json.loads(result.intermediate_json_text))
-                self.assertIn("revised", result.output_yaml)
+        executor = FunctionalCaseExecutor(
+            agent_config=PiConfig(),
+            detailed_batch_runner=batches,
+            skill_runner=lambda **kwargs: self.fail("must not rerun upstream"),
+        )
+        result = executor.execute(
+            self.task("detailed_cases"),
+            datetime.now().astimezone(),
+            lambda _: None,
+        )
+        self.assertIn("existing case", calls[0]["current_cases_json"])
+        self.assertEqual(calls[0]["revision_instruction"], "add error boundaries")
+        self.assertEqual(result.status, "success")
+        self.assertNotIn("revisionInstruction", json.loads(result.intermediate_json_text))
+        self.assertNotIn("resultYaml", json.loads(result.intermediate_json_text))
+        self.assertIn("revised", result.output_yaml)
 
     def test_detailed_batches_receive_only_their_current_module(self):
         calls = []
@@ -365,7 +359,6 @@ class FunctionalRevisionTests(unittest.TestCase):
         result = FunctionalCaseExecutor(
             agent_config=PiConfig(),
             detailed_batch_runner=batches,
-            chain_runner=lambda **kwargs: self.fail("must not run full chain"),
             skill_runner=lambda **kwargs: self.fail("must not rerun upstream"),
         ).execute(task, datetime.now().astimezone(), lambda _: None)
 
