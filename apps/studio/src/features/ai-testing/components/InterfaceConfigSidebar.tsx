@@ -288,7 +288,7 @@ export function StageActions({
           : !can('write')
     )
     : false
-  const autoZeroHit = Boolean(selected ? selected.emptyFromCapture === true : attempt?.status === 'empty')
+  const autoZeroHit = Boolean(selected?.emptyFromCapture === true)
   const implicitBlocked = isCurrentView && !currentId && !seed && isAmbiguousLegacy
   const rematchDisabled = busy || captureActive || Boolean(readError) || (!isCurrentView && !base) || implicitBlocked
 
@@ -319,7 +319,7 @@ export function StageActions({
 
         {attempt?.status === 'failed' || attempt?.status === 'empty' ? (
           <Alert type={attempt.status === 'empty' ? 'info' : 'warning'} showIcon
-            title={attempt.status === 'empty' ? '未匹配到可加入的接口' : attempt.errorMessage || '自动捕获未完成'}
+            title={attempt.status === 'empty' ? '上次捕获未产生新候选' : attempt.errorMessage || '自动捕获未完成'}
             description={attempt.warnings?.length ? '部分仓库或接口未能纳入捕获范围，请核对清单或手动添加。' : undefined}
             action={canGenerate ? (
               <Button size="small" autoInsertSpace={false} disabled={busy || captureActive} onClick={() => generate({ mode: 'retry', retryAttemptId: attempt.attemptId })}>重试</Button>

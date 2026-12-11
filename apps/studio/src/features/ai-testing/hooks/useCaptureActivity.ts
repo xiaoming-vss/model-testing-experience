@@ -50,7 +50,7 @@ function describeAttemptEvent(attempt?: InterfaceConfigAttempt | null): Omit<Cap
     return { key: `${attempt.attemptId}:succeeded`, tone: 'ok', text: `尝试 ${shortId} 捕获完成${suffix}。` }
   }
   if (attempt.status === 'empty') {
-    return { key: `${attempt.attemptId}:empty`, tone: 'warn', text: `尝试 ${shortId} 已完成，未自动命中关联接口（0 命中）。` }
+    return { key: `${attempt.attemptId}:empty`, tone: 'warn', text: `尝试 ${shortId} 已结束，本次未产生新候选。` }
   }
   return { key: `${attempt.attemptId}:failed:${attempt.errorCode ?? ''}`, tone: 'error', text: `尝试 ${shortId} 未完成：${attempt.errorMessage || '自动捕获失败'}` }
 }

@@ -1111,11 +1111,13 @@ it('requires model selection from empty state, legacy empty attempt, and legacy 
   first.close()
 
   // 2) Legacy empty attempt (zero-hit empty panel) -> sends retryAttemptId with selected connection
-  attempt = { attemptId: 'empty-legacy-1', status: 'empty' }
+  attempt = { attemptId: 'empty-legacy-1', status: 'empty', warnings: ['partial_catalog', 'direct_reference_unresolved'] }
   candidate = null
   const second = mountWithRealLlmPicker()
-  const zeroRegion = await screen.findByLabelText('零命中空态')
-  fireEvent.click(within(zeroRegion).getByRole('button', { name: '重新匹配' }))
+  const emptyAttemptRegion = await screen.findByLabelText('未产出候选空态')
+  expect(within(emptyAttemptRegion).getByText('上次捕获未产生新候选')).toBeVisible()
+  expect(screen.queryByText(/0 命中/)).not.toBeInTheDocument()
+  fireEvent.click(within(emptyAttemptRegion).getByRole('button', { name: '重新匹配' }))
   expect(await screen.findByText('选择本人 LLM 授权')).toBeInTheDocument()
   expect(writes('/candidate-run')).toHaveLength(1)
   fireEvent.click(await screen.findByRole('radio', { name: /本人模型 A/ }))
@@ -1521,9 +1523,9 @@ it('checks fresh GET /current before main-panel historical empty fallback and re
   slot = { ...slot, candidateId: null, currentToken: 'uninitialized', interfaceConfig: undefined }
   attempt = { attemptId: 'empty-legacy-1', status: 'empty' }
   const { close } = mountWithRealLlmPicker()
-  const zeroRegion = await screen.findByLabelText('零命中空态')
+  const emptyAttemptRegion = await screen.findByLabelText('未产出候选空态')
 
-  fireEvent.click(within(zeroRegion).getByRole('button', { name: '重新匹配' }))
+  fireEvent.click(within(emptyAttemptRegion).getByRole('button', { name: '重新匹配' }))
   expect(await screen.findByText('选择本人 LLM 授权')).toBeInTheDocument()
 
   // Another member adopts while picker is open (no focus event)
@@ -2069,12 +2071,13 @@ it('409 stage_active 返回他人尝试 B 时仅跟踪占用，B 完成后不自
   await user.click(within(actions).getByRole('button', { name: '重新匹配' }))
   expect(await screen.findByText('正在从关联接口库捕获需求接口…')).toBeVisible()
 
-  // External attempt B finishes with candidate-b -> must NOT switch away from version-2
+  // External attempt B finishes with candidate-b -> must NOT switch away from version-2 and clears stale stage_active waiting banner
   externalState = { attemptId: 'att-external-b', status: 'succeeded', candidateId: 'candidate-b' }
   latestAttempt = externalState
   await user.click(screen.getByRole('button', { name: '刷新状态' }))
   expect(await screen.findByText('创建采集任务')).toBeVisible()
   expect(screen.queryByText('推送心跳超时告警回调')).not.toBeInTheDocument()
+  expect(screen.queryByText('已有匹配在运行，等待本次运行完成即可。')).not.toBeInTheDocument()
 
   // Now own request receives genuine 202 for att-own-a -> switches to candidate-b when succeeded
   await user.click(within(actions).getByRole('button', { name: '重新匹配' }))
@@ -2171,5 +2174,53 @@ it('采用提交断线后统一写开关关闭但仍具 review 权限时，禁�
     configSnapshotId: 'snapshot-version-2',
     currentToken: 'adopted-replayed',
   }))
+  view.close()
+})
+
+it('同一挂载已有终态自有尝试 X 后，再提交 A 收 409/B 且 latest 滞后时仍精确跟踪 B、不误判旧匹配、结束后清等待提示并保留原选择', async () => {
+  candidate = makeCandidate([autoWithEvidence], 'version-2')
+  extraCandidate = makeCandidate([manualItem], 'candidate-b')
+  let externalB: InterfaceConfigAttempt = { attemptId: 'att-external-b', status: 'running', candidateId: null }
+  let step = 0
+  candidateRunReply = body => {
+    step += 1
+    if (step === 1) {
+      attempt = { attemptId: 'att-own-x', status: 'succeeded', candidateId: 'version-2' }
+      return ok({ requestId: body.requestId, attemptId: 'att-own-x', status: 'queued', replayed: false }, 202)
+    }
+    slot = { ...slot, active: true }
+    return ok({ reason: 'stage_active', attemptId: 'att-external-b' }, 409)
+  }
+  attemptReply = id => {
+    if (id === 'att-own-x') return ok({ attempt: { attemptId: 'att-own-x', status: 'succeeded', candidateId: 'version-2' } })
+    if (id === 'att-external-b') return ok({ attempt: externalB })
+    return ok({ attempt: null })
+  }
+
+  const view = mount()
+  const user = userEvent.setup()
+
+  // 1) Own attempt X runs and succeeds in the same mount
+  const actions = await screen.findByRole('region', { name: '阶段操作' })
+  await user.click(await within(actions).findByRole('button', { name: '重新匹配' }))
+  expect(await screen.findByText('创建采集任务')).toBeVisible()
+
+  // 2) Keep latest stale on att-own-x while next rematch A receives 409 stage_active for external B
+  latestAttempt = { attemptId: 'att-own-x', status: 'succeeded', candidateId: 'version-2' }
+  await user.click(within(actions).getByRole('button', { name: '重新匹配' }))
+  // Must poll exact /attempts/att-external-b despite terminal targetAttempt=att-own-x and stale latest
+  expect(await screen.findByText('正在从关联接口库捕获需求接口…')).toBeVisible()
+  expect(calls.some(c => c.path === '/attempts/att-external-b')).toBe(true)
+  expect(screen.queryByText(/存在在途历史接口匹配任务/)).not.toBeInTheDocument()
+  expect(within(actions).getByRole('button', { name: /匹配中…/ })).toBeDisabled()
+
+  // 3) External B finishes -> clears stale stage_active waiting banner, keeps version-2, does NOT switch to candidate-b
+  slot = { ...slot, active: false }
+  externalB = { attemptId: 'att-external-b', status: 'succeeded', candidateId: 'candidate-b' }
+  await user.click(screen.getByRole('button', { name: '刷新状态' }))
+  expect(await screen.findByText('创建采集任务')).toBeVisible()
+  expect(screen.queryByText('推送心跳超时告警回调')).not.toBeInTheDocument()
+  expect(screen.queryByText('已有匹配在运行，等待本次运行完成即可。')).not.toBeInTheDocument()
+  expect(await within(actions).findByRole('button', { name: '重新匹配' })).toBeEnabled()
   view.close()
 })

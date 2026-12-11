@@ -238,7 +238,7 @@ export function LegacyMatchHistoryModal({
       closable={!locked}
       keyboard={!locked}
       mask={{ closable: false }}
-      footer={<div className="min-h-[34px]" aria-hidden="true" />}
+      footer={<div className="min-h-[38px]" aria-hidden="true" />}
     >
       <div className="tp-surface flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-6 py-4 max-narrow-sm:px-4 [overflow-wrap:anywhere]" aria-busy={locked || (!missingExactRunId && read.isPending)}>
         <Alert

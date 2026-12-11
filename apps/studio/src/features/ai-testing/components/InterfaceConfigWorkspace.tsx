@@ -62,7 +62,7 @@ function WorkspaceBody({
   showRunningPanel: boolean
   showFailedPanel: boolean
   showInlineAmbiguous: boolean
-  emptyKind: 'zero_hit' | 'manual_empty' | 'uninitialized'
+  emptyKind: 'zero_hit' | 'empty_attempt' | 'empty_list' | 'uninitialized'
   emptyRematchRetryId?: string
   activityEntries: ReturnType<typeof useAttemptActivityLog>
   canMutateVersion: boolean
@@ -77,15 +77,19 @@ function WorkspaceBody({
     state, slot, currentId, awaitingCurrent, isCurrentView, list, shownId, readError,
     hasWritePermission, canWrite, canGenerate, legacyMatchActive, busy, generate,
   } = workspace
-  const { current, candidate, attempt, latest, exact } = state
+  const { current, candidate, attempt, latest, exact, externalAttemptQuery } = state
   const items = list?.items ?? []
 
   if (awaitingCurrent || readError) return null
   if (showRunningPanel) {
     return (
       <CaptureRunningPanel attempt={attempt} entries={activityEntries} existingCount={items.length}
-        refreshing={latest.isFetching || exact.isFetching}
-        onRefresh={() => { void latest.refetch(); if (exact.isEnabled) void exact.refetch() }}
+        refreshing={latest.isFetching || exact.isFetching || externalAttemptQuery.isFetching}
+        onRefresh={() => {
+          void latest.refetch()
+          if (exact.isEnabled) void exact.refetch()
+          if (externalAttemptQuery.isEnabled) void externalAttemptQuery.refetch()
+        }}
         onInspectList={items.length ? onInspectRunning : undefined} />
     )
   }
@@ -130,7 +134,7 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
     state, currentId, awaitingCurrent, isCurrentView, list, shownId, selected, seed, editable,
     canChange, isAmbiguousLegacy, busy, selectionBusy, localError, setLocalError, readError, save, replay, selectVersion, viewKey,
   } = workspace
-  const { current, candidate, candidates, candidateId, attempt, result, pending, error, running, latest, exact } = state
+  const { current, candidate, candidates, candidateId, attempt, result, pending, error, running, latest, exact, externalAttemptQuery } = state
   const [pickerSession, setPickerSession] = useState<PickerSession>()
   const [addedNotice, setAddedNotice] = useState<{ candidateId: string; count: number; derived: boolean }>()
   const [dismissedFailureId, setDismissedFailureId] = useState<string>()
@@ -168,10 +172,15 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
   const showRunningPanel = running && inspectListWhileRunningId !== (attempt?.attemptId ?? 'active')
   const showFailedPanel = !running && attempt?.status === 'failed' && dismissedFailureId !== attempt.attemptId
   const autoZeroHit = Boolean(
-    (!list && attempt?.status === 'empty') ||
-    (list && !items.length && Boolean(shownId) && sourceDetail?.candidateId === shownId && sourceDetail?.emptyFromCapture === true),
+    list && !items.length && Boolean(shownId) && sourceDetail?.candidateId === shownId && sourceDetail?.emptyFromCapture === true,
   )
-  const emptyKind = autoZeroHit ? 'zero_hit' : list && !items.length ? 'manual_empty' : 'uninitialized'
+  const emptyKind = autoZeroHit
+    ? 'zero_hit'
+    : list && !items.length
+      ? 'empty_list'
+      : !list && attempt?.status === 'empty'
+        ? 'empty_attempt'
+        : 'uninitialized'
   const emptyRematchRetryId = !shownId && !list && !seed && !isAmbiguousLegacy && attempt?.status === 'empty' ? attempt.attemptId : undefined
 
   const refresh = () => {
@@ -181,6 +190,7 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
     if (legacy.enabled) legacy.refetch()
     void latest.refetch()
     if (exact.isEnabled) void exact.refetch()
+    if (externalAttemptQuery.isEnabled) void externalAttemptQuery.refetch()
   }
   const finishAdd = (receipt: ReturnType<typeof savedReceipt>, count: number) => {
     if (!receipt) return false

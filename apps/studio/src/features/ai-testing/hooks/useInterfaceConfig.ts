@@ -209,6 +209,15 @@ async function executeConfigCommand(requirementId: string, command: Command, rep
   }
 }
 
+function useTrackedAttempt(requirementId: string, enabled: boolean, scope: 'own' | 'external', attemptId?: string) {
+  return useQuery({
+    queryKey: [...rootKey(requirementId), 'attempt', scope, attemptId],
+    queryFn: () => interfaceConfigApi.attempt(requirementId, attemptId),
+    enabled: enabled && Boolean(attemptId), retry: false,
+    refetchInterval: q => !enabled || q.state.error ? false : !q.state.data?.attempt || refreshing(q.state.data.attempt) ? CANDIDATE_ACTIVE_POLL_INTERVAL : false,
+  })
+}
+
 export function useInterfaceConfig(requirementId: string, actorId: string | undefined, enabled: boolean) {
   const client = useQueryClient()
   const paneActive = usePaneActive()
@@ -233,15 +242,10 @@ export function useInterfaceConfig(requirementId: string, actorId: string | unde
     enabled: enabled && paneActive, retry: false,
     refetchInterval: q => !paneActive || q.state.error ? false : refreshing(q.state.data?.attempt) ? CANDIDATE_ACTIVE_POLL_INTERVAL : CANDIDATE_IDLE_POLL_INTERVAL,
   })
-  const trackedAttemptId = targetAttempt ?? externalAttemptId
-  const exact = useQuery({
-    queryKey: [...rootKey(requirementId), 'attempt', trackedAttemptId],
-    queryFn: () => interfaceConfigApi.attempt(requirementId, trackedAttemptId),
-    enabled: enabled && paneActive && Boolean(trackedAttemptId), retry: false,
-    refetchInterval: q => !paneActive || q.state.error ? false : !q.state.data?.attempt || refreshing(q.state.data.attempt) ? CANDIDATE_ACTIVE_POLL_INTERVAL : false,
-  })
+  const exact = useTrackedAttempt(requirementId, enabled && paneActive, 'own', targetAttempt)
+  const externalAttemptQuery = useTrackedAttempt(requirementId, enabled && paneActive, 'external', externalAttemptId)
   const ownAttempt = targetAttempt && exact.data?.attempt?.attemptId === targetAttempt ? exact.data.attempt : undefined
-  const externalAttempt = !targetAttempt && externalAttemptId && exact.data?.attempt?.attemptId === externalAttemptId ? exact.data.attempt : undefined
+  const externalAttempt = externalAttemptId && externalAttemptQuery.data?.attempt?.attemptId === externalAttemptId ? externalAttemptQuery.data.attempt : undefined
   const matchedCandidate = ownAttempt?.status === 'succeeded' && ownAttempt.candidateId &&
     ownAttempt.attemptId !== selection.observedAttemptId ? ownAttempt.candidateId : undefined
   const candidateId = matchedCandidate ?? selection.candidateId
@@ -249,24 +253,25 @@ export function useInterfaceConfig(requirementId: string, actorId: string | unde
   const setCandidateId = (id?: string) => setSelection({ candidateId: id, observedAttemptId: targetAttempt })
   const latestAttempt = latest.data?.attempt
   const waitingForOwn = Boolean(targetAttempt && !exact.isError && (!ownAttempt || refreshing(ownAttempt)))
-  const waitingForExternal = Boolean(!targetAttempt && externalAttemptId && !exact.isError && (!externalAttempt || refreshing(externalAttempt)))
+  const waitingForExternal = Boolean(externalAttemptId && !externalAttemptQuery.isError && (!externalAttempt || refreshing(externalAttempt)))
   const attempt = waitingForOwn ? ownAttempt : waitingForExternal ? externalAttempt : latestAttempt ?? ownAttempt
   const result = ownAttempt?.status === 'succeeded' ? ownAttempt : attempt
-  const ownSucceededId = ownAttempt?.status === 'succeeded' ? ownAttempt.attemptId : undefined
-  const externalSucceededId = externalAttempt?.status === 'succeeded' ? externalAttempt.attemptId : undefined
-  const latestSucceededId = latestAttempt?.status === 'succeeded' ? latestAttempt.attemptId : undefined
+  const succeededKey = [ownAttempt, externalAttempt, latestAttempt].map(a => a?.status === 'succeeded' ? a.attemptId : '').join('|')
   useEffect(() => {
-    if (!ownSucceededId && !externalSucceededId && !latestSucceededId) return
+    if (!succeededKey.replace(/\|/g, '')) return
     void client.invalidateQueries({ queryKey: [...rootKey(requirementId), 'candidates'] })
     void client.invalidateQueries({ queryKey: ['generationChain', requirementId] })
-  }, [client, externalSucceededId, latestSucceededId, ownSucceededId, requirementId])
-  const trackedStatus = (ownAttempt ?? externalAttempt)?.status
+  }, [client, requirementId, succeededKey])
+  const ownStatus = ownAttempt?.status
+  const externalStatus = externalAttempt?.status
   useEffect(() => {
-    if (trackedStatus && !['queued', 'running'].includes(trackedStatus)) {
-      void client.invalidateQueries({ queryKey: [...rootKey(requirementId), 'attempt', 'latest'] })
-      if (!targetAttempt && externalAttemptId) setExternalAttemptId(undefined)
-    }
-  }, [client, externalAttemptId, requirementId, targetAttempt, trackedStatus])
+    const ownDone = Boolean(ownStatus && !['queued', 'running'].includes(ownStatus))
+    const externalDone = Boolean(externalStatus && !['queued', 'running'].includes(externalStatus))
+    if (!ownDone && !externalDone) return
+    void client.invalidateQueries({ queryKey: [...rootKey(requirementId), 'attempt', 'latest'] })
+    void client.invalidateQueries({ queryKey: configCurrentKey(requirementId) })
+    if (externalDone) { setExternalAttemptId(undefined); setError(prev => prev?.message === errorLabels.stage_active ? undefined : prev) }
+  }, [client, externalAttemptId, externalStatus, ownStatus, requirementId, targetAttempt])
 
   async function perform(command: Command, replay = false): Promise<Receipt | undefined> {
     const saved = client.getQueryData<Pending | null>(pendingKey)
@@ -309,7 +314,7 @@ export function useInterfaceConfig(requirementId: string, actorId: string | unde
   const legacyMatchActive = Boolean(current.data?.active && !unifiedRunning)
   const legacyMatchRunId = current.data?.legacyMatchRunId ?? (current.data?.active ? conflictLegacyRunId : undefined) ?? undefined
   return {
-    current, adoption, candidate, candidates, candidateId, setCandidateId, page, setPage, pageSize, latest, exact, attempt, result,
+    current, adoption, candidate, candidates, candidateId, setCandidateId, page, setPage, pageSize, latest, exact, externalAttemptQuery, attempt, result,
     running: unifiedRunning, legacyMatchActive, legacyMatchRunId, pending, error,
     submit: (command: ConfigCommand) => perform({ ...command, body: { ...command.body, requestId: randomId() } } as Command),
     replay: () => pending?.uncertain ? perform(pending.command, true) : Promise.resolve(undefined),
