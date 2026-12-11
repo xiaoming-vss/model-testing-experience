@@ -174,7 +174,13 @@ function refreshConfigWorkflow(client: QueryClient, requirementId: string, comma
 
 async function executeConfigCommand(requirementId: string, command: Command, replay: boolean): Promise<Receipt> {
   switch (command.kind) {
-    case 'run': return { kind: 'run', attemptId: (await interfaceConfigApi.run(requirementId, command.body)).attemptId }
+    case 'run': {
+      const r = await interfaceConfigApi.run(requirementId, command.body)
+      if (r.requestId !== command.body.requestId || typeof r.attemptId !== 'string' || !r.attemptId.trim()) {
+        throw new Error('捕获请求回执缺少有效标识或与原请求不一致，请重试上次请求。')
+      }
+      return { kind: 'run', attemptId: r.attemptId }
+    }
     case 'create': {
       const r = await interfaceConfigApi.create(requirementId, command.body)
       return { kind: 'create', candidateId: r.candidateId, candidateToken: r.candidateToken, currentAttemptId: r.currentAttemptId }
@@ -232,7 +238,7 @@ export function useInterfaceConfig(requirementId: string, actorId: string | unde
     enabled: enabled && paneActive && Boolean(targetAttempt), retry: false,
     refetchInterval: q => !paneActive || q.state.error ? false : !q.state.data?.attempt || refreshing(q.state.data.attempt) ? CANDIDATE_ACTIVE_POLL_INTERVAL : false,
   })
-  const ownAttempt = exact.data?.attempt
+  const ownAttempt = targetAttempt && exact.data?.attempt?.attemptId === targetAttempt ? exact.data.attempt : undefined
   const matchedCandidate = ownAttempt?.status === 'succeeded' && ownAttempt.candidateId &&
     ownAttempt.attemptId !== selection.observedAttemptId ? ownAttempt.candidateId : undefined
   const candidateId = matchedCandidate ?? selection.candidateId

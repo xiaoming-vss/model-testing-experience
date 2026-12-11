@@ -166,7 +166,10 @@ export function CaptureNotices({
     <div className={configStyles.itemHead}>
       {seed.kind === 'confirmed_match' ? (
                 <Button size="small" icon={<HistoryOutlined aria-hidden />}
-                  onClick={() => onOpenLegacyMatch({ expectedConfirmationId: seed.confirmationId ?? undefined })}>
+                  onClick={() => onOpenLegacyMatch({
+                    runId: seed.runId?.trim() || undefined,
+                    expectedConfirmationId: seed.confirmationId?.trim() || undefined,
+                  })}>
                   查看历史匹配
                 </Button>
               ) : null}

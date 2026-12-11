@@ -56,6 +56,7 @@ export type LegacySeedSummary = {
   kind: 'manual_task' | 'confirmed_match'
   taskId: string
   confirmationId?: string | null
+  runId?: string | null
   seedToken: string
   interfaceCount: number
 }
@@ -196,10 +197,25 @@ export const interfaceConfigApi = {
     request<Omit<CandidateList, 'items'> & { items: InterfaceConfigSummary[] }>(`${path(requirementId)}/candidates?page=${page}&pageSize=${pageSize}`),
   detail: (requirementId: string, candidateId: string) =>
     request<InterfaceConfigCandidate>(`${path(requirementId)}/candidates/${encodeURIComponent(candidateId)}`),
-  run: (requirementId: string, body: ConfigRun) =>
-    send<CandidateRunResult & { status: 'queued' | 'failed' }>(`${path(requirementId)}/candidate-run`, body),
-  attempt: (requirementId: string, attemptId?: string) =>
-    request<{ attempt: InterfaceConfigAttempt | null }>(`${path(requirementId)}/attempts/${attemptId ? encodeURIComponent(attemptId) : 'latest'}`),
+  run: async (requirementId: string, body: ConfigRun) => {
+    const raw = await send<unknown>(`${path(requirementId)}/candidate-run`, body)
+    return checked<CandidateRunResult & { status: 'queued' | 'failed' }>(raw, item =>
+      record(item) &&
+      item.requestId === body.requestId &&
+      typeof item.attemptId === 'string' &&
+      Boolean(item.attemptId.trim()) &&
+      (item.status === 'queued' || item.status === 'failed'),
+    )
+  },
+  attempt: async (requirementId: string, attemptId?: string) => {
+    const res = await request<{ attempt: InterfaceConfigAttempt | null }>(
+      `${path(requirementId)}/attempts/${attemptId ? encodeURIComponent(attemptId) : 'latest'}`,
+    )
+    if (attemptId && res.attempt && res.attempt.attemptId !== attemptId) {
+      throw new Error('接口捕获尝试标识不匹配，请刷新后重试。')
+    }
+    return res
+  },
   create: (requirementId: string, body: { requestId: string; interfaceIds?: string[]; legacySource?: LegacySource } & ConfigChanges) =>
     send<CandidateReceipt>(`${path(requirementId)}/candidates`, body),
   edit: (requirementId: string, candidateId: string, body: { requestId: string } & CandidateGuard & ConfigChanges) =>

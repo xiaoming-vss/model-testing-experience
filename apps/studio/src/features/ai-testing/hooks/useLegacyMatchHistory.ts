@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { CANDIDATE_ACTIVE_POLL_INTERVAL } from '@/domain/runs/polling'
 import { ApiError } from '@/shared/api/request'
 import { usePaneActive } from '@/shared/ui/paneActivity'
@@ -49,26 +49,39 @@ export function useLegacyMatchHistory(
   actorId: string | undefined,
   open: boolean,
   runId?: string,
+  expectedConfirmationId?: string,
 ) {
   const paneActive = usePaneActive()
   const client = useQueryClient()
-  const key = ['legacyMatchHistory', actorId, requirementId, runId ?? 'latest'] as const
-  const pendingKey = ['legacyMatchHistory', actorId, requirementId, runId ?? 'latest', 'pending'] as const
-  const pending = useQuery<PendingCommand | null>({
-    queryKey: pendingKey,
-    queryFn: () => null,
-    enabled: false,
-    gcTime: Infinity,
-  }).data
+  const exactRunId = runId?.trim() || undefined
+  const missingExactRunId = Boolean(expectedConfirmationId?.trim() && !exactRunId)
+  const [lockedRunId, setLockedRunId] = useState<string | undefined>(exactRunId)
+  const lockedRunIdRef = useRef<string | undefined>(exactRunId)
+
+  useEffect(() => {
+    lockedRunIdRef.current = exactRunId
+    setLockedRunId(exactRunId)
+  }, [exactRunId, requirementId, open])
+
+  const key = ['legacyMatchHistory', actorId, requirementId, exactRunId ?? 'latest', expectedConfirmationId ?? ''] as const
   const [generationDisabled, setGenerationDisabled] = useState(false)
   const [commandError, setCommandError] = useState<Error>()
 
   const read = useQuery({
     queryKey: key,
-    queryFn: ({ signal }) => runId
-      ? apiInterfaceMatch.read(requirementId, runId, signal)
-      : apiInterfaceMatch.latest(requirementId, signal),
-    enabled: open && paneActive && Boolean(requirementId),
+    queryFn: async ({ signal }) => {
+      const targetRunId = exactRunId ?? lockedRunIdRef.current
+      if (targetRunId) {
+        return apiInterfaceMatch.read(requirementId, targetRunId, signal)
+      }
+      const res = await apiInterfaceMatch.latest(requirementId, signal)
+      if (res.run?.runId) {
+        lockedRunIdRef.current = res.run.runId
+        setLockedRunId(res.run.runId)
+      }
+      return res
+    },
+    enabled: open && paneActive && Boolean(requirementId) && !missingExactRunId,
     retry: false,
     refetchInterval: query => {
       const status = query.state.data?.run?.status
@@ -79,6 +92,18 @@ export function useLegacyMatchHistory(
   })
 
   const run = read.data?.run
+  const resolvedRunId = exactRunId ?? lockedRunId ?? run?.runId
+  const confirmationMismatch = Boolean(
+    expectedConfirmationId?.trim() && run && run.confirmation?.confirmationId !== expectedConfirmationId.trim(),
+  )
+  const pendingKey = ['legacyMatchHistory', actorId, requirementId, resolvedRunId ?? 'latest', 'pending'] as const
+  const pending = useQuery<PendingCommand | null>({
+    queryKey: pendingKey,
+    queryFn: () => null,
+    enabled: false,
+    gcTime: Infinity,
+  }).data
+
   const mutation = useMutation({
     mutationFn: async ({ command, requestId }: { command: RetryExtractionCommand; requestId: string }): Promise<ExtractionTarget | undefined> => {
       const ownsCommand = () => client.getQueryData<PendingCommand>(pendingKey)?.requestId === requestId
@@ -118,10 +143,11 @@ export function useLegacyMatchHistory(
     },
   })
 
-  const ready = Boolean(actorId && read.isSuccess && !read.isFetching && read.data)
+  const ready = Boolean(actorId && read.isSuccess && !read.isFetching && read.data && !missingExactRunId && !confirmationMismatch)
 
   function retryExtraction(connectionId: string, failedAttemptId: string) {
-    if (!run?.candidateId || !run.confirmation) return
+    if (missingExactRunId || confirmationMismatch || !run?.candidateId || !run.confirmation) return
+    if (expectedConfirmationId?.trim() && run.confirmation.confirmationId !== expectedConfirmationId.trim()) return
     if (client.getQueryData(pendingKey)) return
     const latest = client.getQueryState(key)
     if (!ready || latest?.status !== 'success' || latest.fetchStatus !== 'idle' || latest.data !== read.data) {
@@ -143,7 +169,7 @@ export function useLegacyMatchHistory(
 
   function retryCommand() {
     const saved = client.getQueryData<PendingCommand>(pendingKey)
-    if (!actorId || saved?.state !== 'unknown' || read.isFetching) return
+    if (!actorId || saved?.state !== 'unknown' || read.isFetching || missingExactRunId || confirmationMismatch) return
     setCommandError(undefined)
     client.setQueryData(pendingKey, { ...saved, state: 'sending' })
     mutation.mutate({ command: saved.command, requestId: saved.requestId })
@@ -152,6 +178,9 @@ export function useLegacyMatchHistory(
   return {
     read,
     run,
+    resolvedRunId,
+    missingExactRunId,
+    confirmationMismatch,
     mutation,
     ready,
     pending,

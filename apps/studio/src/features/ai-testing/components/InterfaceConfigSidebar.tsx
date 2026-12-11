@@ -21,10 +21,10 @@ function CandidateInfoCard({
   onOpenLegacySources?: () => void
   onOpenLegacyMatch?: (runId?: string) => void
 }) {
-  const { slot, seed, isCurrentView, currentId, canWrite, legacySourceState, isAmbiguousLegacy, autoCaptureBlockedReason, state } = workspace
+  const { slot, isCurrentView, currentId, canWrite, legacySourceState, isAmbiguousLegacy, autoCaptureBlockedReason, state } = workspace
   const { legacyMatchRunId } = state
   const showLegacySourceLink = Boolean(onOpenLegacySources && legacySourceState !== 'none' && !(isCurrentView && !currentId && isAmbiguousLegacy))
-  const showLegacyMatchLink = Boolean(onOpenLegacyMatch && (legacyMatchRunId || seed?.kind === 'confirmed_match' || isAmbiguousLegacy))
+  const showLegacyMatchLink = Boolean(onOpenLegacyMatch)
 
   return (
     <div className="gc-candidate-info-group">
@@ -279,6 +279,16 @@ export function StageActions({
   const adoptDisabledReason = running ? '正在捕获接口，请等待本次完成'
     : !items.length ? '当前已选接口清单为空，至少手动添加 1 个接口后才可采用'
       : hasUnavailable ? '选集包含不可用接口，请先移出后再采用' : '暂不可采用'
+  const replayDisabled = pending?.uncertain
+    ? !replayRemoval && !replayAdd && (
+      pending.command.kind === 'run' || pending.command.kind === 'continueExtraction'
+        ? !can('execute')
+        : pending.command.kind === 'adopt'
+          ? !can('review')
+          : !can('write')
+    )
+    : false
+  const autoZeroHit = Boolean(attempt && (attempt.status === 'empty' || (attempt.status === 'succeeded' && attempt.candidateId === selected?.candidateId)))
   const implicitBlocked = isCurrentView && !currentId && !seed && isAmbiguousLegacy
   const rematchDisabled = busy || captureActive || Boolean(readError) || (!isCurrentView && !base) || implicitBlocked
 
@@ -287,7 +297,7 @@ export function StageActions({
       <div className="gc-candidate-dock">
         {pending?.uncertain ? (
           <Alert type="warning" showIcon title="上次请求的结果尚未确认" action={
-            <Button size="small" disabled={!replayRemoval && !replayAdd && pending.command.kind === 'continueExtraction' && !can('execute')}
+            <Button size="small" disabled={replayDisabled}
               onClick={() => {
                 if (replayRemoval) { void replayRemoval(); return }
                 if (replayAdd) { void replayAdd(); return }
@@ -317,7 +327,7 @@ export function StageActions({
         ) : null}
 
         {showAdoptControl && !running && !items.length ? (
-          <Alert type="warning" showIcon title="未捕获到接口，至少手动添加 1 个接口后才可采用。" />
+          <Alert type="warning" showIcon title={autoZeroHit ? '未捕获到接口，至少手动添加 1 个接口后才可采用。' : '当前已选接口清单为空，至少手动添加 1 个接口后才可采用。'} />
         ) : showAdoptControl && !running && hasUnavailable ? (
           <Alert type="warning" showIcon title="选集包含不可用接口，请移出后再采用。" />
         ) : null}

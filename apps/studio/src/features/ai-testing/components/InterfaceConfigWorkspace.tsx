@@ -54,7 +54,7 @@ function CaptureHeader({
 }
 
 function WorkspaceBody({
-  workspace, showRunningPanel, showFailedPanel, showInlineAmbiguous, zeroHitEmpty, emptyRematchRetryId,
+  workspace, showRunningPanel, showFailedPanel, showInlineAmbiguous, emptyKind, emptyRematchRetryId,
   activityEntries, canMutateVersion, removal, legacyPanelProps,
   onInspectRunning, onDismissFailure, onOpenPicker, onCreateEmpty,
 }: {
@@ -62,7 +62,7 @@ function WorkspaceBody({
   showRunningPanel: boolean
   showFailedPanel: boolean
   showInlineAmbiguous: boolean
-  zeroHitEmpty: boolean
+  emptyKind: 'zero_hit' | 'manual_empty' | 'uninitialized'
   emptyRematchRetryId?: string
   activityEntries: ReturnType<typeof useAttemptActivityLog>
   canMutateVersion: boolean
@@ -102,7 +102,7 @@ function WorkspaceBody({
   if (showInlineAmbiguous) return <LegacySourcesPanel {...legacyPanelProps} />
   if (!list || !items.length) {
     return (
-      <CaptureEmptyPanel zeroHit={zeroHitEmpty} canGenerate={canGenerate} canAdd={canMutateVersion}
+      <CaptureEmptyPanel emptyKind={emptyKind} canGenerate={canGenerate} canAdd={canMutateVersion}
         unifiedEnabled={Boolean(slot?.capabilities?.unifiedEnabled)} matchEnabled={Boolean(slot?.capabilities?.matchEnabled)}
         hasWritePermission={hasWritePermission} legacyMatchActive={legacyMatchActive}
         busy={busy} rematchDisabled={!emptyRematchRetryId && !isCurrentView && !workspace.base}
@@ -167,7 +167,11 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
   const visibleAddedNotice = addedNotice && addedNotice.candidateId === shownId ? addedNotice : undefined
   const showRunningPanel = running && inspectListWhileRunningId !== (attempt?.attemptId ?? 'active')
   const showFailedPanel = !running && attempt?.status === 'failed' && dismissedFailureId !== attempt.attemptId
-  const zeroHitEmpty = Boolean((list && !items.length) || (!list && attempt?.status === 'empty'))
+  const autoZeroHit = Boolean(
+    (!list && attempt?.status === 'empty') ||
+    (list && !items.length && Boolean(shownId) && attempt?.status === 'succeeded' && attempt.candidateId === shownId),
+  )
+  const emptyKind = autoZeroHit ? 'zero_hit' : list && !items.length ? 'manual_empty' : 'uninitialized'
   const emptyRematchRetryId = !shownId && !list && !seed && !isAmbiguousLegacy && attempt?.status === 'empty' ? attempt.attemptId : undefined
 
   const refresh = () => {
@@ -219,7 +223,7 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
             onOpenLegacyMatch={options => legacy.setMatchModal(options ?? {})}
             showInlineAmbiguous={showInlineAmbiguous} />
           <WorkspaceBody workspace={workspace} showRunningPanel={showRunningPanel} showFailedPanel={showFailedPanel}
-            showInlineAmbiguous={showInlineAmbiguous} zeroHitEmpty={zeroHitEmpty} emptyRematchRetryId={emptyRematchRetryId}
+            showInlineAmbiguous={showInlineAmbiguous} emptyKind={emptyKind} emptyRematchRetryId={emptyRematchRetryId}
             activityEntries={activityEntries} canMutateVersion={canMutateVersion} removal={removal}
             legacyPanelProps={legacy.panelProps} onInspectRunning={() => setInspectListWhileRunningId(attempt?.attemptId ?? 'active')}
             onDismissFailure={setDismissedFailureId} onOpenPicker={openPicker} onCreateEmpty={() => void legacy.createEmpty()} />

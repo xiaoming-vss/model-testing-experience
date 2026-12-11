@@ -608,7 +608,7 @@ it('统一配置内可只读查看已确认历史匹配并进入原确认提取�
     invalidatedAt: null, invalidatedReason: null, capabilities: { unifiedEnabled: true, matchEnabled: false },
     legacySourceState: 'unique',
     legacySeed: {
-      kind: 'confirmed_match', taskId: 'legacy-task', confirmationId: 'cf-1', seedToken: 'seed-cf', interfaceCount: 1,
+      kind: 'confirmed_match', taskId: 'legacy-task', confirmationId: 'cf-1', runId: 'run-1', seedToken: 'seed-cf', interfaceCount: 1,
       interfaceConfig: { schemaVersion: 'api_interface_config/1.0', interfaceIds: ['if-create'], items: [
         { interfaceId: 'if-create', source: 'automatic', availability: 'available', name: '创建订单', method: 'POST', path: '/orders' },
       ] },
@@ -617,11 +617,12 @@ it('统一配置内可只读查看已确认历史匹配并进入原确认提取�
   vi.spyOn(interfaceConfigApi, 'list').mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 })
   vi.spyOn(interfaceConfigApi, 'attempt').mockResolvedValue({ attempt: null })
   const run = matchRun({
+    runId: 'run-1',
     status: 'confirmed',
     scenarios: matchRun().scenarios.slice(0, 1),
     confirmation: { confirmationId: 'cf-1', extractionAttemptId: 'attempt-from-confirmation', scopeDigest: 'digest' },
   })
-  const latest = vi.spyOn(apiInterfaceMatch, 'latest').mockResolvedValue({ run })
+  const read = vi.spyOn(apiInterfaceMatch, 'read').mockResolvedValue({ run })
   const current = vi.spyOn(generationCandidatesApi, 'current').mockResolvedValue({
     stage: 'interface_extract', currentToken: 'slot', candidateId: null, content: null, format: null,
     invalidatedAt: null, invalidatedReason: null, active: false,
@@ -647,7 +648,7 @@ it('统一配置内可只读查看已确认历史匹配并进入原确认提取�
     await waitFor(() => expect(detail).toHaveBeenCalledWith('req', 'api', 'interface_extract', 'new-extraction'))
     expect(requirementDesignApi.configure).not.toHaveBeenCalled()
   } finally {
-    profiles.mockRestore(); latest.mockRestore(); current.mockRestore(); list.mockRestore(); detail.mockRestore(); attempt.mockRestore()
+    profiles.mockRestore(); read.mockRestore(); current.mockRestore(); list.mockRestore(); detail.mockRestore(); attempt.mockRestore()
   }
 })
 
@@ -1244,7 +1245,7 @@ it('全景内打开接口配置并点击重新匹配时强制先弹模型确认�
   vi.spyOn(interfaceConfigApi, 'continuation').mockResolvedValue(null)
   vi.spyOn(interfaceConfigApi, 'list').mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 })
   vi.spyOn(interfaceConfigApi, 'attempt').mockResolvedValue({ attempt: null })
-  const run = vi.spyOn(interfaceConfigApi, 'run').mockResolvedValue({ requestId: 'req-1', attemptId: 'att-1', status: 'queued', replayed: false })
+  const run = vi.spyOn(interfaceConfigApi, 'run').mockImplementation(async (_req, body) => ({ requestId: body.requestId, attemptId: 'att-1', status: 'queued', replayed: false }))
   choosePersonalLlm.mockResolvedValueOnce('chosen-llm-2')
   mount()
   const user = userEvent.setup()

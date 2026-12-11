@@ -111,10 +111,10 @@ export function CaptureFailedPanel({
 }
 
 export function CaptureEmptyPanel({
-  zeroHit, canGenerate, canAdd, unifiedEnabled, matchEnabled, hasWritePermission = true, legacyMatchActive = false,
+  emptyKind, canGenerate, canAdd, unifiedEnabled, matchEnabled, hasWritePermission = true, legacyMatchActive = false,
   busy, rematchDisabled = false, onOpenLibrary, onRematch, onCreateEmpty,
 }: {
-  zeroHit: boolean
+  emptyKind: 'zero_hit' | 'manual_empty' | 'uninitialized'
   canGenerate: boolean
   canAdd: boolean
   unifiedEnabled: boolean
@@ -127,23 +127,32 @@ export function CaptureEmptyPanel({
   onRematch: () => void
   onCreateEmpty?: () => void
 }) {
-  const title = zeroHit ? '本次自动捕获未命中关联接口（0 命中）' : '尚未配置需求接口'
+  const zeroHit = emptyKind === 'zero_hit'
+  const manualEmpty = emptyKind === 'manual_empty'
+  const title = zeroHit
+    ? '本次自动捕获未命中关联接口（0 命中）'
+    : manualEmpty
+      ? '当前为手工创建的空白接口清单'
+      : '尚未配置需求接口'
   const description = zeroHit
     ? '当前已选接口清单为空，右侧阶段栏已禁用采用。可从项目接口库手动添加接口，或重新匹配。'
-    : legacyMatchActive
-      ? '存在在途历史接口匹配任务，自动捕获暂不可用；请等待任务完成，或直接从项目接口库手动添加接口。'
-      : canGenerate
-        ? '尚未自动捕获或添加接口。可点击「重新匹配」执行纯接口捕获，或从项目接口库手动添加。'
-        : canAdd
-          ? '自动捕获暂未启用或当前账号无执行权限；可直接从项目接口库手动添加接口。'
-          : !hasWritePermission
-            ? '当前没有可用的接口配置。当前账号仅有只读权限，无法新建或修改接口配置。'
-            : unifiedEnabled && matchEnabled
-              ? '当前没有可用的接口配置。当前账号没有编辑或执行权限，无法在此新建配置。'
-              : '当前没有可用的接口配置。统一接口配置写入已关闭，当前为只读视图；请联系管理员开启。'
+    : manualEmpty
+      ? '当前清单尚未添加接口，右侧阶段栏已禁用采用。请从项目接口库手动添加接口，或点击「重新匹配」执行自动捕获。'
+      : legacyMatchActive
+        ? '存在在途历史接口匹配任务，自动捕获暂不可用；请等待任务完成，或直接从项目接口库手动添加接口。'
+        : canGenerate
+          ? '尚未自动捕获或添加接口。可点击「重新匹配」执行纯接口捕获，或从项目接口库手动添加。'
+          : canAdd
+            ? '自动捕获暂未启用或当前账号无执行权限；可直接从项目接口库手动添加接口。'
+            : !hasWritePermission
+              ? '当前没有可用的接口配置。当前账号仅有只读权限，无法新建或修改接口配置。'
+              : unifiedEnabled && matchEnabled
+                ? '当前没有可用的接口配置。当前账号没有编辑或执行权限，无法在此新建配置。'
+                : '当前没有可用的接口配置。统一接口配置写入已关闭，当前为只读视图；请联系管理员开启。'
 
   return (
-    <div className="flex min-h-[360px] flex-1 items-center justify-center bg-(--app-shell-bg) p-6" aria-label={zeroHit ? '零命中空态' : '空接口配置'}>
+    <div className="flex min-h-[360px] flex-1 items-center justify-center bg-(--app-shell-bg) p-6"
+      aria-label={zeroHit ? '零命中空态' : manualEmpty ? '手工空接口清单' : '空接口配置'}>
       <div className="flex w-full max-w-[460px] flex-col items-center gap-2.5 rounded-[12px] border border-dashed border-(--srf-card-border) bg-(--srf-card) p-6 text-center">
         <strong className="text-sm font-semibold text-(--srf-text)">{title}</strong>
         <p className="m-0 text-xs leading-relaxed text-(--srf-text-secondary)">{description}</p>
@@ -154,7 +163,7 @@ export function CaptureEmptyPanel({
                 从接口库手动添加
               </Button>
             ) : null}
-            {canAdd && onCreateEmpty && !zeroHit ? (
+            {canAdd && onCreateEmpty && emptyKind === 'uninitialized' ? (
               <Button size="small" disabled={busy} onClick={onCreateEmpty}>
                 从空新建清单
               </Button>

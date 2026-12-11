@@ -50,8 +50,8 @@ it.each([null, 'extract-failed'])('passes the exact adopted slot token and obser
 it('paginates legacy sources and builds exact manual_task / confirmed_match copy payloads', async () => {
   const payload = {
     items: [
-      { kind: 'manual_task', taskId: 'task-1', confirmationId: null, seedToken: 'tok-m', interfaceCount: 2 },
-      { kind: 'confirmed_match', taskId: 'task-2', confirmationId: 'cf-2', seedToken: 'tok-c', interfaceCount: 3 },
+      { kind: 'manual_task', taskId: 'task-1', confirmationId: null, runId: null, seedToken: 'tok-m', interfaceCount: 2 },
+      { kind: 'confirmed_match', taskId: 'task-2', confirmationId: 'cf-2', runId: 'run-2', seedToken: 'tok-c', interfaceCount: 3 },
     ],
     total: 25,
     page: 2,
@@ -94,6 +94,23 @@ it('sends explicit empty interfaceIds or legacySource when creating a unified ca
     requestId: 'r2',
     legacySource: { kind: 'confirmed_match', confirmationId: 'cf-2', expectedSeedToken: 'tok-c' },
   })
+})
+
+it('validates candidate-run 202 receipt requestId and attemptId and enforces exact attemptId on attempt reads', async () => {
+  const fetch = vi.fn()
+    .mockImplementationOnce(() => response({ requestId: 'req-ok', attemptId: 'att-1', status: 'queued', replayed: false }))
+    .mockImplementationOnce(() => response({ requestId: 'req-wrong', attemptId: 'att-1', status: 'queued', replayed: false }))
+    .mockImplementationOnce(() => response({ requestId: 'req-empty', attemptId: '   ', status: 'queued', replayed: false }))
+    .mockImplementationOnce(() => response({ attempt: { attemptId: 'att-1', status: 'running' } }))
+    .mockImplementationOnce(() => response({ attempt: { attemptId: 'att-other', status: 'running' } }))
+  vi.stubGlobal('fetch', fetch)
+
+  await expect(interfaceConfigApi.run('req-1', { requestId: 'req-ok', connectionId: 'llm-1' }))
+    .resolves.toMatchObject({ requestId: 'req-ok', attemptId: 'att-1', status: 'queued' })
+  await expect(interfaceConfigApi.run('req-1', { requestId: 'req-expected', connectionId: 'llm-1' })).rejects.toThrow()
+  await expect(interfaceConfigApi.run('req-1', { requestId: 'req-empty', connectionId: 'llm-1' })).rejects.toThrow()
+  await expect(interfaceConfigApi.attempt('req-1', 'att-1')).resolves.toEqual({ attempt: { attemptId: 'att-1', status: 'running' } })
+  await expect(interfaceConfigApi.attempt('req-1', 'att-1')).rejects.toThrow('尝试标识不匹配')
 })
 
 function response(data: unknown) {

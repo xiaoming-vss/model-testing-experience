@@ -12,7 +12,7 @@ import { configCurrentKey, configDetailKey, configErrorLabel } from './useInterf
 
 export type GenerateRequest =
   | { mode: 'rematch' }
-  | { mode: 'legacy'; legacySource: LegacySource }
+  | { mode: 'legacy'; legacySource: LegacySource; legacyPage?: number; legacyPageSize?: number }
   | { mode: 'empty_fallback'; retryAttemptId: string }
   | { mode: 'retry'; retryAttemptId: string }
 
@@ -25,6 +25,8 @@ export type RunSnapshot = {
   shownId?: string | null
   currentToken?: string
   seedToken?: string
+  legacyPage?: number
+  legacyPageSize?: number
   base?: ConfigRunBase
   invalidated: boolean
 }
@@ -56,12 +58,6 @@ function syncBaseFresh(client: QueryClient, latest: LatestViewState, clicked: Ru
     const fresh = Boolean(current) && current?.candidateId === clicked.shownId &&
       current?.currentToken === clicked.base.expectedCurrentToken &&
       Boolean(current?.invalidatedAt) === clicked.invalidated
-    return fresh ? { kind: 'ok', body: { base: clicked.base } } : { kind: 'error', message: '配置版本已变化，请复核后重试。' }
-  }
-  if (clicked.base?.kind === 'legacy') {
-    const fresh = clicked.mode === 'legacy'
-      ? !current?.candidateId
-      : !current?.candidateId && current?.legacySeed?.seedToken === clicked.base.legacySource.expectedSeedToken
     return fresh ? { kind: 'ok', body: { base: clicked.base } } : { kind: 'error', message: '配置版本已变化，请复核后重试。' }
   }
   if (clicked.base?.kind === 'candidate') {
@@ -123,6 +119,74 @@ async function resolveEmptySlotRun(
   return { kind: 'ok', body: token ? { base: { kind: 'current', expectedCurrentToken: token } } : {} }
 }
 
+function matchesLegacyIdentity(
+  item: { kind: 'manual_task' | 'confirmed_match'; taskId: string; confirmationId?: string | null; seedToken: string } | null | undefined,
+  source: LegacySource,
+) {
+  if (!item || item.kind !== source.kind || item.seedToken !== source.expectedSeedToken) return false
+  return source.kind === 'manual_task'
+    ? item.taskId === source.taskId
+    : item.confirmationId === source.confirmationId
+}
+
+async function resolveLegacySourceRun(
+  client: QueryClient,
+  latestRef: RefObject<LatestViewState>,
+  clicked: RunSnapshot,
+  signal: AbortSignal,
+): Promise<RunBodyResolution> {
+  if (clicked.base?.kind !== 'legacy') return { kind: 'error', message: '配置版本已变化，请复核后重试。' }
+  const currentKey = configCurrentKey(clicked.requirementId)
+  const cancelCurrent = () => { void client.cancelQueries({ queryKey: currentKey, exact: true }) }
+  await client.cancelQueries({ queryKey: currentKey, exact: true })
+  if (signal.aborted) return { kind: 'aborted' }
+  signal.addEventListener('abort', cancelCurrent, { once: true })
+  let latestCurrent: InterfaceConfigCurrent
+  try {
+    latestCurrent = await client.fetchQuery({
+      queryKey: currentKey,
+      queryFn: ({ signal: querySignal }) => interfaceConfigApi.current(clicked.requirementId, querySignal),
+      staleTime: 0,
+    })
+  } finally {
+    signal.removeEventListener('abort', cancelCurrent)
+  }
+  if (signal.aborted) return { kind: 'aborted' }
+  const latest = latestRef.current
+  if (latest.requirementId !== clicked.requirementId || latest.readError) {
+    return { kind: 'error', message: '配置版本已变化，请复核后重试。' }
+  }
+  if (latestCurrent.active || latest.running) return { kind: 'error', message: '已有匹配在运行，等待本次运行完成即可。' }
+  if (!latestCurrent.capabilities?.unifiedEnabled || !latestCurrent.capabilities?.matchEnabled) {
+    return { kind: 'error', message: '自动捕获暂未启用；可从项目接口库手动添加，或请联系管理员开启自动捕获。' }
+  }
+  if (clicked.mode === 'rematch') {
+    if (latest.viewKey !== clicked.viewKey || latestCurrent.candidateId || !matchesLegacyIdentity(latestCurrent.legacySeed, clicked.base.legacySource)) {
+      return { kind: 'error', message: '所选历史来源或令牌已变化，请刷新后复核重试。' }
+    }
+    return { kind: 'ok', body: { base: clicked.base } }
+  }
+  const page = clicked.legacyPage ?? 1
+  const pageSize = clicked.legacyPageSize ?? 20
+  const sourcesKey = ['interfaceConfig', clicked.requirementId, 'legacySources', page, pageSize] as const
+  const cancelSources = () => { void client.cancelQueries({ queryKey: sourcesKey, exact: true }) }
+  await client.cancelQueries({ queryKey: sourcesKey, exact: true })
+  if (signal.aborted) return { kind: 'aborted' }
+  signal.addEventListener('abort', cancelSources, { once: true })
+  try {
+    const latestList = await client.fetchQuery({
+      queryKey: sourcesKey,
+      queryFn: ({ signal: querySignal }) => interfaceConfigApi.legacySources(clicked.requirementId, page, pageSize, querySignal),
+      staleTime: 0,
+    })
+    if (signal.aborted) return { kind: 'aborted' }
+    const fresh = latestList.items.some(item => matchesLegacyIdentity(item, clicked.base!.kind === 'legacy' ? clicked.base!.legacySource : clicked.base as never))
+    return fresh ? { kind: 'ok', body: { base: clicked.base } } : { kind: 'error', message: '所选历史来源或令牌已变化，请刷新后复核重试。' }
+  } finally {
+    signal.removeEventListener('abort', cancelSources)
+  }
+}
+
 export async function resolveRunBody(
   client: QueryClient,
   latestRef: RefObject<LatestViewState>,
@@ -139,7 +203,9 @@ export async function resolveRunBody(
     }
     return { kind: 'ok', body: { retryAttemptId: clicked.retryAttemptId! } }
   }
-  if (clicked.mode === 'legacy') return syncBaseFresh(client, latest, clicked)
+  if (clicked.mode === 'legacy' || clicked.base?.kind === 'legacy') {
+    return resolveLegacySourceRun(client, latestRef, clicked, signal)
+  }
   if (clicked.mode === 'empty_fallback' || (clicked.isCurrentView && !clicked.shownId && !clicked.seedToken)) {
     return resolveEmptySlotRun(client, latestRef, clicked, signal)
   }

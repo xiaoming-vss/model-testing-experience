@@ -3,16 +3,15 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { ApiError } from '@/shared/api/request'
 import { usePaneActive } from '@/shared/ui/paneActivity'
 import { useProjectAccess } from '@/domain/projects/hooks/useProjectAccess'
-import type { ExtractionTarget, MatchCandidate, MatchRun } from '../api/apiInterfaceMatch.api'
+import type { ExtractionTarget, MatchRun } from '../api/apiInterfaceMatch.api'
 import {
   describeLegacyMatchError,
   legacyMatchErrorLabel,
   useLegacyMatchHistory,
 } from '../hooks/useLegacyMatchHistory'
 import { usePersonalLlmChoice } from '../hooks/usePersonalLlmChoice'
-import { actionLabel, dependencyLabels, interfaceKey } from '../utils/apiMatchPresentation'
-import { MatchGaps } from './ApiMatchGaps'
-import { matchActionsClass, matchHeadingClass, matchListClass, matchPlainListClass, matchToolbarClass } from './apiMatchLayout'
+import { LegacyMatchScenarioList } from './LegacyMatchScenarioList'
+import { matchActionsClass, matchPlainListClass, matchToolbarClass } from './apiMatchLayout'
 
 const modalClassNames = {
   container: 'flex max-h-[calc(100dvh-64px)] flex-col p-4 max-narrow-sm:max-h-[calc(100dvh-24px)] max-narrow-sm:p-3',
@@ -35,12 +34,6 @@ const runStatus = {
   awaiting_confirmation: '待确认（历史只读）',
   confirmed: '已确认',
   failed: '匹配失败',
-}
-
-const originLabels = {
-  preselected: '预选',
-  candidate: '候选选择',
-  manual_supplement: '人工补选',
 }
 
 function confirmedTarget(confirmed: MatchRun['confirmation'], failureAttemptId?: string) {
@@ -95,88 +88,6 @@ function RepositoryCoverage({ repositories }: { repositories: MatchRun['reposito
           </ul>
         ) : <p className="my-2">服务端未返回仓库检索记录。</p>}
       </div>
-    </section>
-  )
-}
-
-function ReadOnlyScenarioList({ candidate }: { candidate: MatchCandidate }) {
-  const catalog = new Map(candidate.catalog.map(item => [interfaceKey(item.interfaceId, item.recordVersion), item]))
-  const labels = new Map(candidate.scenarios.flatMap(s => s.actions.map(a => [a.actionId, actionLabel(a)])))
-  const invalidated = new Map(candidate.invalidations.filter(item => item.actionId).map(item => [item.actionId, item]))
-
-  if (!candidate.scenarios.length) {
-    return <Alert type="info" showIcon title="该历史匹配记录没有可展示的场景明细。" />
-  }
-
-  return (
-    <section aria-label="历史场景只读明细" className="grid min-w-0 gap-2">
-      <h3 className={matchHeadingClass}>历史场景与已选接口（只读）</h3>
-      <ul className={`${matchPlainListClass} grid gap-2`}>
-        {candidate.scenarios.map(scenario => {
-          const requiredCount = scenario.actions.filter(action => action.required).length
-          const selectedCount = scenario.actions.filter(action => candidate.selections[action.actionId]).length
-          const gaps = [...scenario.unresolved, ...candidate.coverageGaps.filter(gap => gap.scenarioId === scenario.scenarioId)]
-          return (
-            <li key={scenario.scenarioId} className="grid min-w-0 gap-2 rounded-lg border border-(--app-surface-border) bg-(--srf-card) p-3">
-              <div className={matchToolbarClass}>
-                <strong>{scenario.title}</strong>
-                <span className="text-xs text-(--srf-text-secondary) tabular-nums">
-                  已选 {selectedCount}/{scenario.actions.length} 个动作（必需 {requiredCount} 个）
-                </span>
-              </div>
-              <ul className={`${matchPlainListClass} grid gap-1.5`}>
-                {[...scenario.actions].sort((a, b) => a.order - b.order).map(action => {
-                  const selection = candidate.selections[action.actionId]
-                  const entry = selection ? catalog.get(interfaceKey(selection.interfaceId, selection.recordVersion)) : undefined
-                  const stale = invalidated.get(action.actionId)
-                  return (
-                    <li key={action.actionId} className="border-t border-(--app-list-row-border) pt-1.5 text-xs">
-                      <div className={matchActionsClass}>
-                        <span className="font-medium text-(--srf-text)">{actionLabel(action)}</span>
-                        <span className="tp-tone-tag tone-slate">{action.required ? '必需' : '可选'}</span>
-                        {selection ? (
-                          <span className={`tp-tone-tag tone-${stale ? 'amber' : 'slate'}`}>
-                            {stale ? '选择已漂移' : originLabels[selection.origin]}
-                          </span>
-                        ) : (
-                          <span className="text-(--srf-text-muted)">未选择接口</span>
-                        )}
-                      </div>
-                      {selection ? (
-                        <div className="mt-0.5 text-(--srf-text-secondary)">
-                          <span>{entry?.name || selection.interfaceId}</span>
-                          {entry ? <> · <code>{entry.method} {entry.fullPath}</code></> : null}
-                          {' · '}记录 v{selection.recordVersion}
-                        </div>
-                      ) : null}
-                      {stale ? (
-                        <div className="mt-0.5 text-(--app-status-warning-text)">
-                          {legacyMatchErrorLabel(stale.reason) ?? '接口选择需复核'}
-                          {stale.actualVersion ? ` v${stale.expectedVersion} → v${stale.actualVersion}` : ''}
-                        </div>
-                      ) : null}
-                    </li>
-                  )
-                })}
-              </ul>
-              {scenario.dependencies.length ? (
-                <details className="text-xs">
-                  <summary className="cursor-pointer">跨请求依赖（{scenario.dependencies.length}）</summary>
-                  <ul className={matchListClass}>
-                    {scenario.dependencies.map((edge, index) => (
-                      <li key={index}>
-                        {labels.get(edge.fromActionId) ?? edge.fromActionId} → {labels.get(edge.toActionId) ?? edge.toActionId} · {dependencyLabels[edge.kind]}
-                        {edge.binding?.valueName ? `（${edge.binding.valueName}）` : ''}
-                      </li>
-                    ))}
-                  </ul>
-                </details>
-              ) : null}
-              <MatchGaps gaps={gaps} labels={labels} />
-            </li>
-          )
-        })}
-      </ul>
     </section>
   )
 }
@@ -254,7 +165,7 @@ function LegacyRunDetails({
         </div>
       ) : null}
 
-      {selectedRun.candidateId ? <ReadOnlyScenarioList candidate={selectedRun} /> : null}
+      {selectedRun.candidateId ? <LegacyMatchScenarioList candidate={selectedRun} /> : null}
     </>
   )
 }
@@ -286,21 +197,18 @@ export function LegacyMatchHistoryModal({
   const active = open && paneActive
   const access = useProjectAccess(projectId)
   const fallbackLlm = usePersonalLlmChoice(projectId)
-  const history = useLegacyMatchHistory(requirementId, actorId, active, runId)
+  const history = useLegacyMatchHistory(requirementId, actorId, active, runId, expectedConfirmationId)
   const [choosing, setChoosing] = useState(false)
   const [choiceError, setChoiceError] = useState<unknown>()
   const errorRef = useRef<HTMLDivElement>(null)
 
-  const { read, run, mutation } = history
+  const { read, run, resolvedRunId, missingExactRunId, confirmationMismatch, mutation } = history
   const error = read.error ?? choiceError ?? history.commandError ?? mutation.error
   const locked = choosing || mutation.isPending || history.pending?.state === 'sending'
   const notFound = read.error instanceof ApiError && read.error.status === 404
   const unauthorized = read.error instanceof ApiError && (read.error.status === 401 || read.error.status === 403)
-  const selectedRun = unauthorized || notFound ? undefined : run
+  const selectedRun = unauthorized || notFound || missingExactRunId || confirmationMismatch ? undefined : run
   const canExecute = access.can('execute')
-  const confirmationMismatch = Boolean(
-    expectedConfirmationId && selectedRun && selectedRun.confirmation?.confirmationId !== expectedConfirmationId,
-  )
 
   useEffect(() => { if (error) errorRef.current?.focus() }, [error])
   useEffect(() => {
@@ -308,6 +216,7 @@ export function LegacyMatchHistoryModal({
   }, [active, mutation.data, onOpenExtraction])
 
   async function triggerRetryExtraction(failedAttemptId: string) {
+    if (missingExactRunId || confirmationMismatch) return
     setChoosing(true)
     setChoiceError(undefined)
     try {
@@ -328,7 +237,7 @@ export function LegacyMatchHistoryModal({
       open={active}
       centered
       width={920}
-      title={runId ? `历史接口匹配（${runId.slice(0, 8)}）` : '历史接口匹配记录'}
+      title={resolvedRunId ? `历史接口匹配（${resolvedRunId.slice(0, 8)}）` : '历史接口匹配记录'}
       onCancel={locked ? undefined : onClose}
       closable={!locked}
       keyboard={!locked}
@@ -340,7 +249,7 @@ export function LegacyMatchHistoryModal({
         </div>
       }
     >
-      <div className="tp-surface grid min-w-0 gap-3 px-1 py-1 [overflow-wrap:anywhere]" aria-busy={locked || read.isPending}>
+      <div className="tp-surface grid min-w-0 gap-3 px-1 py-1 [overflow-wrap:anywhere]" aria-busy={locked || (!missingExactRunId && read.isPending)}>
         <Alert
           type="info"
           showIcon
@@ -348,7 +257,16 @@ export function LegacyMatchHistoryModal({
           description="旧版场景启动、选择编辑、重匹配与新确认入口已退役；新配置请使用统一接口配置。已确认的历史匹配如最近一次提取失败，仍可按原确认范围重试提取。"
         />
 
-        {read.isPending && !read.error ? <Skeleton paragraph={{ rows: 2 }} /> : null}
+        {!missingExactRunId && read.isPending && !read.error ? <Skeleton paragraph={{ rows: 2 }} /> : null}
+
+        {missingExactRunId ? (
+          <Alert
+            type="warning"
+            showIcon
+            title={`无法定位所选历史确认 ${expectedConfirmationId} 的运行记录`}
+            description="服务端未返回该确认的精确历史运行标识（runId），已阻止读取最新记录或加载提取操作。请返回统一接口配置刷新后重试，或点击「复制为新候选」。"
+          />
+        ) : null}
 
         {error || history.pending?.state === 'unknown' ? (
           <div tabIndex={-1} ref={errorRef}>
@@ -364,10 +282,10 @@ export function LegacyMatchHistoryModal({
               }
             />
             <div className={`${matchActionsClass} mt-2`}>
-              {read.isError && !notFound && !unauthorized ? (
+              {read.isError && !notFound && !unauthorized && !missingExactRunId ? (
                 <Button size="small" onClick={() => void read.refetch()}>重试读取</Button>
               ) : null}
-              {history.pending?.state === 'unknown' ? (
+              {history.pending?.state === 'unknown' && !missingExactRunId && !confirmationMismatch ? (
                 <Button size="small" disabled={locked || !canExecute || read.isFetching || unauthorized}
                   onClick={history.retryCommand}>
                   重试上次请求
@@ -381,12 +299,12 @@ export function LegacyMatchHistoryModal({
           <Alert
             type="warning"
             showIcon
-            title={`当前展示的是最新历史匹配记录，与所选确认 ${expectedConfirmationId} 不同`}
-            description="历史匹配接口仅返回最新记录；如需使用所选确认的接口清单，请返回统一接口配置点击「复制为新候选」。"
+            title={`读取到的历史匹配记录与所选确认 ${expectedConfirmationId} 不一致`}
+            description="为避免误展示或重试其他历史确认，已阻止加载该记录的提取状态与恢复操作。请返回统一接口配置刷新后重试，或点击「复制为新候选」。"
           />
         ) : null}
 
-        {!selectedRun && read.isSuccess ? (
+        {!missingExactRunId && !confirmationMismatch && !selectedRun && read.isSuccess ? (
           <Alert type="info" showIcon title="当前需求没有可读取的历史接口匹配记录。" />
         ) : null}
 

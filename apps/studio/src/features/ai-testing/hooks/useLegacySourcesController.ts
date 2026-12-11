@@ -45,7 +45,7 @@ export function useLegacySourcesController({
   function capture(item: LegacySeedSummary) {
     try {
       setModalOpen(false)
-      workspace.generate({ mode: 'legacy', legacySource: configLegacySource(item) })
+      workspace.generate({ mode: 'legacy', legacySource: configLegacySource(item), legacyPage: page, legacyPageSize: pageSize })
     } catch (reason) {
       workspace.setLocalError(configErrorLabel(reason))
     }
@@ -75,7 +75,10 @@ export function useLegacySourcesController({
     onCapture: capture,
     onCreateEmpty: () => void createEmpty(),
     onOpenLibrary: () => { setModalOpen(false); onOpenPicker() },
-    onViewMatch: item => setMatchModal({ expectedConfirmationId: item.confirmationId ?? undefined }),
+    onViewMatch: item => setMatchModal({
+      runId: item.runId?.trim() || undefined,
+      expectedConfirmationId: item.confirmationId?.trim() || undefined,
+    }),
   }
 
   return {

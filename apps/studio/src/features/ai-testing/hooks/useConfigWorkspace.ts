@@ -94,6 +94,7 @@ export function useConfigWorkspace({
       requirementId, viewKey, isCurrentView, shownId,
       currentToken: slot?.currentToken,
       seedToken: request.mode === 'legacy' ? request.legacySource.expectedSeedToken : seed?.seedToken,
+      ...(request.mode === 'legacy' ? { legacyPage: request.legacyPage, legacyPageSize: request.legacyPageSize } : {}),
       base: runBase, invalidated: Boolean(slot?.invalidatedAt),
     }
     void withConnection(async (connectionId, signal) => {
@@ -182,7 +183,7 @@ export function useConfigWorkspace({
   async function replay() {
     if (saveOpen.current) return
     const kind = pending?.command.kind
-    if (!(kind === 'run' || kind === 'continueExtraction' ? can('execute') : kind === 'adopt' ? canReview : canWrite)) return
+    if (!(kind === 'run' || kind === 'continueExtraction' ? can('execute') : kind === 'adopt' ? canReview : can('write'))) return
     const receipt = await state.replay()
     if (receipt?.kind === 'adopt') await acceptAdoption(receipt)
     if (receipt?.kind === 'continueExtraction' && mounted.current) onOpenExtraction(receipt.target)
