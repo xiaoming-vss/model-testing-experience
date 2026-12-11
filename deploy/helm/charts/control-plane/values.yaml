@@ -86,6 +86,12 @@ config:
     # signing_kid 非空时必须引用该 Secret，即使暂时关闭广告。
     verification_secret: ""
 
+  # 手工配置可用。自动捕获及历史确认派发需要已验收的 Worker 能力。
+  api_interface_match:
+    unified_config_enabled: true
+    enabled: false
+    generation_enabled: false
+
   # 独立集成 Worker 的执行开关。
   # enabled=true 时必须同时设置 runtime_generation 和
   # security.integration_worker.key。

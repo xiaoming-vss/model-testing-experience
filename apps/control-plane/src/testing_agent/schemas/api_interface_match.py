@@ -24,42 +24,9 @@ class StartMatch(MatchCommand):
     connection_id: Id
 
 
-class RetryMatch(StartMatch):
-    reason: Literal["match_failed", "refresh_sources"]
-
-
 class InterfaceRef(MatchModel):
     interface_id: Id
     record_version: int = Field(ge=1, strict=True)
-
-
-class Selection(InterfaceRef):
-    definition_digest: Id
-    origin: Literal["preselected", "candidate", "manual_supplement"]
-
-
-class Change(MatchModel):
-    action_id: Id
-    selection: Selection | None
-
-
-class RepositoryReview(MatchModel):
-    scenario_id: Id
-    coverage_token: Id
-    acknowledged: bool
-
-
-class UpdateSelection(MatchCommand):
-    expected_draft_revision: int = Field(ge=0, strict=True)
-    changes: list[Change] = Field(max_length=150)
-    repository_reviews: list[RepositoryReview] = Field(default_factory=list, max_length=100)
-
-
-class ConfirmMatch(StartMatch):
-    candidate_id: Id
-    expected_draft_revision: int = Field(ge=0, strict=True)
-    scenario_ids: list[Id] = Field(min_length=1, max_length=100)
-    acknowledge_excluded_scenario_ids: list[Id] = Field(max_length=100)
 
 
 class RetryExtraction(StartMatch):
@@ -171,14 +138,6 @@ class MatchOutput(MatchModel):
     coverage_gaps: list[Gap] = Field(default_factory=list, max_length=150)
 
 
-class MatchRunReceipt(MatchModel):
-    run_id: Id
-    attempt_id: Id
-    previous_run_id: Id | None = Field(default=None, exclude_if=lambda value: value is None)
-    status: Literal["queued", "failed"]
-    replayed: bool
-
-
 class MatchConfirmationReceipt(MatchModel):
     confirmation_id: Id
     requirement_id: Id | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -204,12 +163,3 @@ class MatchExtractionAttemptView(MatchModel):
 
 class MatchRunRead(MatchModel):
     run: dict[str, JsonValue] | None
-
-
-class MatchSelectionReceipt(MatchModel):
-    draft_revision: int
-    selections: dict[str, Selection | None]
-    repository_reviews: dict[str, str | None]
-    invalidations: list[dict[str, JsonValue]]
-    eligible_scenario_ids: list[Id]
-    replayed: bool | None = Field(default=None, exclude_if=lambda value: value is None)

@@ -7,6 +7,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from testing_agent.domain.api_interface_config import OBSERVED_CAPTURE_FAILURE
 from testing_agent.models.ai_generation_attempt import AiGenerationAttempt
 from testing_agent.models.ai_generation_stage import AiGenerationStage
 from testing_agent.models.generation_candidates import (
@@ -30,6 +31,7 @@ class CandidateStageStatus:
     last_attempt_at: datetime | None
     confirmed_at: datetime | None
     module_attempt: Any | None
+    observed_capture_failure_id: str | None
 
 
 async def has_adopted_material(session: AsyncSession, requirement_id: str) -> bool:
@@ -108,6 +110,9 @@ async def read_candidate_chain_status(
                 AiGenerationStageContent.source_candidate_id,
                 AiGenerationStageContent.invalidated_at,
                 AiGenerationStageContent.confirmed_at,
+                AiGenerationStageContent.context_json[OBSERVED_CAPTURE_FAILURE]
+                .as_string()
+                .label("observed_capture_failure_id"),
                 latest_status.label("last_status"),
                 latest_error.label("last_error"),
                 latest_attempt_id.label("last_attempt_id"),
@@ -163,6 +168,7 @@ async def read_candidate_chain_status(
             row.last_attempt_at,
             row.confirmed_at,
             progress.get(row.active_attempt_id or row.last_attempt_id),
+            row.observed_capture_failure_id,
         )
         for row in rows
     ]

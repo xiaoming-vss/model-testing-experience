@@ -164,7 +164,7 @@ export function InterfaceCaptureList({
 
 export function CaptureWorkspaceFooter({
   showList, filteredCount, totalCount, hasList, isLoading, awaitingCurrent, hasReadError,
-  isCurrentView, currentId, shownId, hasSeed, zeroHitEmpty,
+  isCurrentView, currentId, shownId, hasSeed, isAmbiguous = false, readOnly = false, zeroHitEmpty,
 }: {
   showList: boolean
   filteredCount: number
@@ -177,35 +177,47 @@ export function CaptureWorkspaceFooter({
   currentId?: string | null
   shownId?: string | null
   hasSeed: boolean
+  isAmbiguous?: boolean
+  readOnly?: boolean
   zeroHitEmpty: boolean
 }) {
+  const writeHint = readOnly ? '' : ' · 手动添加与移出即时写入'
   const versionHint = isCurrentView
     ? currentId
-      ? showList
-        ? `当前查看已采用版本 ${currentId.slice(0, 8)}，修改将自动派生新候选`
-        : `当前查看已采用版本 ${currentId.slice(0, 8)}`
+      ? readOnly
+        ? `当前查看已采用版本 ${currentId.slice(0, 8)} · 当前为只读视图`
+        : showList
+          ? `当前查看已采用版本 ${currentId.slice(0, 8)}，修改将自动派生新候选`
+          : `当前查看已采用版本 ${currentId.slice(0, 8)}`
       : hasSeed
-        ? showList ? '当前查看历史配置，修改将自动创建新候选' : '当前查看历史配置'
-        : '当前尚未采用接口配置'
+        ? readOnly
+          ? '当前查看历史配置 · 当前为只读视图'
+          : showList ? '当前查看历史配置，修改将自动创建新候选' : '当前查看历史配置'
+        : isAmbiguous
+          ? readOnly ? '当前存在多份历史来源 · 当前为只读视图' : '当前存在多份历史来源'
+          : readOnly ? '当前为只读视图' : '当前尚未采用接口配置'
     : shownId
       ? zeroHitEmpty
         ? `当前查看候选 ${shownId.slice(0, 8)} · 0 命中，至少手动添加 1 个接口后才可采用`
-        : showList
-          ? `当前查看候选 ${shownId.slice(0, 8)} · 确认清单后在右侧阶段栏点击「采用并生成接口用例」`
-          : `当前查看候选 ${shownId.slice(0, 8)}`
-      : '当前尚未采用接口配置'
+        : readOnly
+          ? `当前查看候选 ${shownId.slice(0, 8)} · 当前为只读视图`
+          : showList
+            ? `当前查看候选 ${shownId.slice(0, 8)} · 确认清单后在右侧阶段栏点击「采用并生成接口用例」`
+            : `当前查看候选 ${shownId.slice(0, 8)}`
+      : readOnly ? '当前为只读视图' : '当前尚未采用接口配置'
 
   return (
     <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-(--srf-card-border) bg-(--app-list-toolbar-bg) px-4 py-2 text-[11.5px] text-(--srf-text-secondary)">
       <span>
         {showList ? (
-          <>显示 <b className="text-(--srf-text)">{filteredCount}</b> / 共 <b className="text-(--srf-text)">{totalCount}</b> 个已选接口 · 手动添加与移出即时写入</>
+          <>显示 <b className="text-(--srf-text)">{filteredCount}</b> / 共 <b className="text-(--srf-text)">{totalCount}</b> 个已选接口{writeHint}</>
         ) : hasList ? (
-          <>共 <b className="text-(--srf-text)">{totalCount}</b> 个已选接口 · 手动添加与移出即时写入</>
+          <>共 <b className="text-(--srf-text)">{totalCount}</b> 个已选接口{writeHint}</>
         ) : isLoading ? '正在读取接口配置…'
           : awaitingCurrent ? '正在同步当前采用版本…'
             : hasReadError ? '接口配置读取失败'
-              : '尚未生成接口清单'}
+              : isAmbiguous ? '存在多份历史来源'
+                : '尚未生成接口清单'}
       </span>
       <span>{versionHint}</span>
     </footer>

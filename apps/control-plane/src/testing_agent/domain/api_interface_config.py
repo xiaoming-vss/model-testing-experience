@@ -33,6 +33,7 @@ CONFIG_VERSION: Literal["api_interface_config/1.0"] = "api_interface_config/1.0"
 Fit = Literal["direct", "semantic", "possible"]
 CONFIG_RUN = "apiInterfaceConfigRun"
 CONFIG_REF = "apiInterfaceConfigRef"
+OBSERVED_CAPTURE_FAILURE = "observedCaptureFailureId"
 MATCH_EVIDENCE_REFS = "matchEvidenceRefs"
 MatchEvidenceRefs = dict[str, dict[str, str]]
 

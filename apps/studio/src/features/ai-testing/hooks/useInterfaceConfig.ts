@@ -77,7 +77,8 @@ const errorLabels: Record<string, string> = {
   api_interface_config_disabled: '接口配置修改暂未启用，可查看已采用的版本。',
   interface_unavailable: '选集包含不可用接口，请移出不可用接口或联系管理员维护接口定义。',
   empty_interface_selection: '请至少保留一个可用接口后再采用。',
-  ambiguous_legacy_source: '存在多份历史接口配置，请返回 API 测试分组查看原有配置。',
+  ambiguous_legacy_source: '存在多份历史接口配置，请先明确选择一份历史来源，或从空新建候选后再重新匹配。',
+  match_not_failed: '该次匹配状态已变化，请刷新后重试。',
 }
 
 export function configErrorLabel(error: unknown) {
@@ -85,12 +86,15 @@ export function configErrorLabel(error: unknown) {
   return errorLabels[configErrorData(error)?.reason ?? ''] ?? getErrorMessage(error)
 }
 
-export function useInterfaceConfigCurrent(requirementId: string, enabled = true) {
+export function useInterfaceConfigCurrent(requirementId: string, enabled = true, pollWhenActive = false) {
   const active = usePaneActive()
   return useQuery({
     queryKey: configCurrentKey(requirementId),
     queryFn: ({ signal }) => interfaceConfigApi.current(requirementId, signal),
     enabled: enabled && active && Boolean(requirementId), retry: false, refetchOnWindowFocus: true,
+    refetchInterval: pollWhenActive
+      ? query => active && !query.state.error && query.state.data?.active ? CANDIDATE_ACTIVE_POLL_INTERVAL : false
+      : false,
   })
 }
 
@@ -170,7 +174,13 @@ function refreshConfigWorkflow(client: QueryClient, requirementId: string, comma
 
 async function executeConfigCommand(requirementId: string, command: Command, replay: boolean): Promise<Receipt> {
   switch (command.kind) {
-    case 'run': return { kind: 'run', attemptId: (await interfaceConfigApi.run(requirementId, command.body)).attemptId }
+    case 'run': {
+      const r = await interfaceConfigApi.run(requirementId, command.body)
+      if (r.requestId !== command.body.requestId || typeof r.attemptId !== 'string' || !r.attemptId.trim()) {
+        throw new Error('捕获请求回执缺少有效标识或与原请求不一致，请重试上次请求。')
+      }
+      return { kind: 'run', attemptId: r.attemptId }
+    }
     case 'create': {
       const r = await interfaceConfigApi.create(requirementId, command.body)
       return { kind: 'create', candidateId: r.candidateId, candidateToken: r.candidateToken, currentAttemptId: r.currentAttemptId }
@@ -199,13 +209,24 @@ async function executeConfigCommand(requirementId: string, command: Command, rep
   }
 }
 
+function useTrackedAttempt(requirementId: string, enabled: boolean, scope: 'own' | 'external', attemptId?: string) {
+  return useQuery({
+    queryKey: [...rootKey(requirementId), 'attempt', scope, attemptId],
+    queryFn: () => interfaceConfigApi.attempt(requirementId, attemptId),
+    enabled: enabled && Boolean(attemptId), retry: false,
+    refetchInterval: q => !enabled || q.state.error ? false : !q.state.data?.attempt || refreshing(q.state.data.attempt) ? CANDIDATE_ACTIVE_POLL_INTERVAL : false,
+  })
+}
+
 export function useInterfaceConfig(requirementId: string, actorId: string | undefined, enabled: boolean) {
   const client = useQueryClient()
   const paneActive = usePaneActive()
-  const current = useInterfaceConfigCurrent(requirementId, enabled)
+  const current = useInterfaceConfigCurrent(requirementId, enabled, true)
   const adoption = useAdoptionSync(requirementId, current)
   const [selection, setSelection] = useState<{ candidateId?: string; observedAttemptId?: string }>({})
   const [targetAttempt, setTargetAttempt] = useState<string>()
+  const [externalAttemptId, setExternalAttemptId] = useState<string>()
+  const [conflictLegacyRunId, setConflictLegacyRunId] = useState<string>()
   const [page, setPage] = useState(1)
   const [error, setError] = useState<{ message: string; command: Command }>()
   const pendingKey = [...rootKey(requirementId), 'command', actorId]
@@ -221,13 +242,10 @@ export function useInterfaceConfig(requirementId: string, actorId: string | unde
     enabled: enabled && paneActive, retry: false,
     refetchInterval: q => !paneActive || q.state.error ? false : refreshing(q.state.data?.attempt) ? CANDIDATE_ACTIVE_POLL_INTERVAL : CANDIDATE_IDLE_POLL_INTERVAL,
   })
-  const exact = useQuery({
-    queryKey: [...rootKey(requirementId), 'attempt', targetAttempt],
-    queryFn: () => interfaceConfigApi.attempt(requirementId, targetAttempt),
-    enabled: enabled && paneActive && Boolean(targetAttempt), retry: false,
-    refetchInterval: q => !paneActive || q.state.error ? false : !q.state.data?.attempt || refreshing(q.state.data.attempt) ? CANDIDATE_ACTIVE_POLL_INTERVAL : false,
-  })
-  const ownAttempt = exact.data?.attempt
+  const exact = useTrackedAttempt(requirementId, enabled && paneActive, 'own', targetAttempt)
+  const externalAttemptQuery = useTrackedAttempt(requirementId, enabled && paneActive, 'external', externalAttemptId)
+  const ownAttempt = targetAttempt && exact.data?.attempt?.attemptId === targetAttempt ? exact.data.attempt : undefined
+  const externalAttempt = externalAttemptId && externalAttemptQuery.data?.attempt?.attemptId === externalAttemptId ? externalAttemptQuery.data.attempt : undefined
   const matchedCandidate = ownAttempt?.status === 'succeeded' && ownAttempt.candidateId &&
     ownAttempt.attemptId !== selection.observedAttemptId ? ownAttempt.candidateId : undefined
   const candidateId = matchedCandidate ?? selection.candidateId
@@ -235,21 +253,25 @@ export function useInterfaceConfig(requirementId: string, actorId: string | unde
   const setCandidateId = (id?: string) => setSelection({ candidateId: id, observedAttemptId: targetAttempt })
   const latestAttempt = latest.data?.attempt
   const waitingForOwn = Boolean(targetAttempt && !exact.isError && (!ownAttempt || refreshing(ownAttempt)))
-  const attempt = waitingForOwn ? ownAttempt : latestAttempt ?? ownAttempt
+  const waitingForExternal = Boolean(externalAttemptId && !externalAttemptQuery.isError && (!externalAttempt || refreshing(externalAttempt)))
+  const attempt = waitingForOwn ? ownAttempt : waitingForExternal ? externalAttempt : latestAttempt ?? ownAttempt
   const result = ownAttempt?.status === 'succeeded' ? ownAttempt : attempt
-  const ownSucceededId = ownAttempt?.status === 'succeeded' ? ownAttempt.attemptId : undefined
-  const latestSucceededId = latestAttempt?.status === 'succeeded' ? latestAttempt.attemptId : undefined
+  const succeededKey = [ownAttempt, externalAttempt, latestAttempt].map(a => a?.status === 'succeeded' ? a.attemptId : '').join('|')
   useEffect(() => {
-    if (!ownSucceededId && !latestSucceededId) return
+    if (!succeededKey.replace(/\|/g, '')) return
     void client.invalidateQueries({ queryKey: [...rootKey(requirementId), 'candidates'] })
     void client.invalidateQueries({ queryKey: ['generationChain', requirementId] })
-  }, [client, latestSucceededId, ownSucceededId, requirementId])
+  }, [client, requirementId, succeededKey])
   const ownStatus = ownAttempt?.status
+  const externalStatus = externalAttempt?.status
   useEffect(() => {
-    if (ownStatus && !['queued', 'running'].includes(ownStatus)) {
-      void client.invalidateQueries({ queryKey: [...rootKey(requirementId), 'attempt', 'latest'] })
-    }
-  }, [client, ownStatus, requirementId, targetAttempt])
+    const ownDone = Boolean(ownStatus && !['queued', 'running'].includes(ownStatus))
+    const externalDone = Boolean(externalStatus && !['queued', 'running'].includes(externalStatus))
+    if (!ownDone && !externalDone) return
+    void client.invalidateQueries({ queryKey: [...rootKey(requirementId), 'attempt', 'latest'] })
+    void client.invalidateQueries({ queryKey: configCurrentKey(requirementId) })
+    if (externalDone) { setExternalAttemptId(undefined); setError(prev => prev?.message === errorLabels.stage_active ? undefined : prev) }
+  }, [client, externalAttemptId, externalStatus, ownStatus, requirementId, targetAttempt])
 
   async function perform(command: Command, replay = false): Promise<Receipt | undefined> {
     const saved = client.getQueryData<Pending | null>(pendingKey)
@@ -261,7 +283,7 @@ export function useInterfaceConfig(requirementId: string, actorId: string | unde
     try {
       const receipt = await executeConfigCommand(requirementId, command, replay)
       if (!ownsCommand()) return
-      if (receipt.kind === 'run') setTargetAttempt(receipt.attemptId)
+      if (receipt.kind === 'run') { setExternalAttemptId(undefined); setTargetAttempt(receipt.attemptId) }
       else if (receipt.kind === 'create' || receipt.kind === 'edit' || receipt.kind === 'derive') setCandidateId(receipt.candidateId)
       else if (receipt.kind === 'adopt') {
         setCandidateId(undefined)
@@ -271,7 +293,8 @@ export function useInterfaceConfig(requirementId: string, actorId: string | unde
     } catch (failure) {
       if (!ownsCommand()) return
       const data = configErrorData(failure)
-      if (data?.reason === 'stage_active' && data.attemptId) setTargetAttempt(data.attemptId)
+      if (data?.reason === 'stage_active' && data.attemptId) setExternalAttemptId(data.attemptId)
+      if (data?.reason === 'stage_active' && data.legacyMatchRunId) setConflictLegacyRunId(data.legacyMatchRunId)
       uncertain = !(failure instanceof ApiError) || failure.status >= 500 || failure.status === 408
       if (command.kind === 'continueExtraction' && (uncertain || data?.reason === 'continuation_changed' || data?.reason === 'concurrent_change')) {
         const target = await readReplacementExtraction(requirementId, command.body.observed)
@@ -287,9 +310,12 @@ export function useInterfaceConfig(requirementId: string, actorId: string | unde
     }
   }
 
+  const unifiedRunning = refreshing(attempt) || waitingForOwn || waitingForExternal
+  const legacyMatchActive = Boolean(current.data?.active && !unifiedRunning && !externalAttemptId)
+  const legacyMatchRunId = current.data?.legacyMatchRunId ?? (current.data?.active ? conflictLegacyRunId : undefined) ?? undefined
   return {
-    current, adoption, candidate, candidates, candidateId, setCandidateId, page, setPage, pageSize, latest, exact, attempt, result,
-    running: refreshing(attempt) || waitingForOwn, pending, error,
+    current, adoption, candidate, candidates, candidateId, setCandidateId, page, setPage, pageSize, latest, exact, externalAttemptQuery, attempt, result,
+    running: unifiedRunning, legacyMatchActive, legacyMatchRunId, pending, error,
     submit: (command: ConfigCommand) => perform({ ...command, body: { ...command.body, requestId: randomId() } } as Command),
     replay: () => pending?.uncertain ? perform(pending.command, true) : Promise.resolve(undefined),
   }

@@ -69,6 +69,7 @@ deploy/helm/charts/
 | JWT 密钥 | `shared.jwt_key` | control-plane `config.security.jwt.key` |
 | 集成接口密钥 | `shared.integration_key` | control-plane `config.security.integration.key` |
 | Worker 领取协议 | `control_plane.worker_protocol` 的三个开关和 `signing_kid` | control-plane `config.worker_protocol` 同名字段 |
+| API 接口配置 | `control_plane.api_interface_match` 的三个开关 | control-plane `config.api_interface_match` 同名字段 |
 | 超级管理员 | `control_plane.security.super_admin.username` / `email` / `initial_password` | control-plane `config.security.super_admin.username` / `email` / `initial_password` |
 | 集成运行代次 | `shared.integration_runtime_generation`（启用时） | control-plane `config.integration_execution.runtime_generation`（启用时） |
 | 数据库 | `database.url`（非空时） | control-plane `config.data.db.user.dsn` |
@@ -83,6 +84,7 @@ deploy/helm/charts/
 - 超级管理员的 `initial_password` 必填：留空、少于 8 个字符或使用示例里的占位值都按未配置处理。规则取自控制面 `core/secrets.py`，`manage.py` 和服务启动校验使用同一份，不会出现检查通过而控制面启动失败的情况。它仅在首次启动 seed 时使用，允许每个集群独立设置，不比较相等性。
 - `agent.backend` 必须一致；ai-worker chart 默认值与平台示例同为 `nanobot`，切换为 `pi` 时两侧同步修改。
 - Worker 领取协议的三项开关默认关闭。`config.worker_protocol` 使用映射，`signing_kid` 和 `verification_secret` 使用字符串。给可能被 YAML 解析为数字或布尔值的名称加引号，例如 `"0x20"` 或 `"on"`。非空签发 ID 始终要求有效的 Kubernetes Secret 名称，包括关闭广告后的回滚。所有控制面副本和 Job 共用 Secret 内的 `verification-keys.json`，控制面启动校验内容。保留历史回执所需的验证密钥和两项遗留流量门禁见 [ADR 0053](control-plane/adr/0053-worker-lease-proof-and-checkpoint-receipt.md)。
+- API 接口配置的三个开关使用布尔值，样例只启用统一手工配置。关闭 `unified_config_enabled` 时配置只读。自动捕获与历史确认派发的 Worker 能力要求见[接口配置契约](control-plane/api-interface-config-contract.md)。
 
 ### 明确例外（允许不同）
 

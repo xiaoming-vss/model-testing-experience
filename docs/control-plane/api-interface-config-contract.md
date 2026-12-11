@@ -6,10 +6,11 @@
 
 | 路由（相对基址） | 请求 | 响应 data |
 | --- | --- | --- |
-| GET /current | 无 | 常规当前槽位，加 `interfaceConfig`、可空 `legacySeed` 与 `legacyMatchRunId`、`capabilities:{unifiedEnabled,matchEnabled}`。槽位尚未分配时返回 `currentToken:"uninitialized"` |
+| GET /current | 无 | 当前槽位、可空 `interfaceConfig,legacySeed,legacyMatchRunId,autoCaptureBlockedReason`、`legacySourceState` 和 `capabilities:{unifiedEnabled,matchEnabled,dependencyGraphEnabled}`。尚无槽位时 `currentToken="uninitialized"` |
+| GET /legacy-sources | `page` 默认 1，`pageSize` 默认 20，范围 1–100 | `{items,total,page,pageSize}`。每项 `{kind,taskId,confirmationId,runId,seedToken,interfaceCount}`。按时间倒序、同时间按类型和 ID 排列 |
 | GET /continuation | 可选 `candidateId,contentToken`，两者同时传入或省略 | `{continuation:null\|{candidateId,snapshotId,contentToken,attemptId,errorCode,errorMessage}}` |
 | GET /candidates | `page,pageSize` | 通用分页，摘要追加 `interfaceCount` |
-| GET /candidates/{candidateId} | 无 | 通用详情追加 `interfaceConfig,interfaceCount,editable`，有可用采用回执时追加 `adoptedSource` |
+| GET /candidates/{candidateId} | 无 | 通用详情追加 `interfaceConfig,interfaceCount,editable`，有可用采用回执时追加 `adoptedSource`，确认捕获零命中的空版本追加 `emptyFromCapture: true` |
 | POST /candidates | `requestId`，可选 `interfaceIds` 或 `legacySource`，可附 `addInterfaceIds,removeInterfaceIds` | 201，`{candidateId,candidateToken,snapshotId,currentAttemptId,replayed}` |
 | PATCH /candidates/{candidateId} | `requestId,expectedCandidateToken,expectedAttemptId` 及非空增删差量 | `{candidateId,candidateToken,snapshotId,currentAttemptId,replayed}` |
 | POST /candidates/{candidateId}/derive | 同 PATCH，差量可省略 | `{requestId,candidateId,snapshotId,candidateToken}` |
@@ -21,11 +22,27 @@
 
 `GET /current` 和 `GET /candidates/{candidateId}` 的自动选中行可附只读 `matchEvidence: {sourceBlockId, locator, quote}`，用于展开同一行的命中原文。`quote` 是该次有效匹配引用的逐字摘引，最多 800 字符。`locator` 从冻结来源块取得，`sourceBlockId` 沿用匹配证据契约，最长 128 字符。显式命中使用已闭合引用的摘引，语义命中使用给出该行理由的评估所引用的摘引。没有符合长度和来源的摘引、手工行或未记录摘引的旧快照省略该字段。客户端可在字段缺省时只显示 `matchReason`。
 
+精确详情的可选布尔字段 `emptyFromCapture` 缺省为 `false`。当前候选的 `interfaceConfig.interfaceIds` 为空，且该版本有成功捕获的无警告发布回执时，控制面依据冻结目录、仓库查询状态和已验证的捕获产物确认零命中。所有冻结仓库查询必须完整（`complete` 或 `empty`），且关联判定没有未解析引用或有效关联。动作须有可核实的非字面摘引。捕获产物只保留动作的来源块，若块内出现字面摘引，无法确认 Worker 已执行比较，字段省略。缺少完整证据或已有 `partial_catalog` 或 `direct_reference_unresolved` 警告时同样省略字段。命中判定先于手工排除及当前目录变更过滤，后续捕获对旧候选的判定没有影响。字段省略或为 `false` 时，客户端使用中性空清单提示。有独立来源证明时才显示手工空清单提示。
+
 保留的自动行随候选编辑、派生和重匹配基准继承已有摘引引用。重新命中时理由和引用一起更新，移除或改为手工行时停止展示该行摘引。采用和历史候选各按自身冻结版本读取，接口定义后续变更不会改写需求摘引。字段沿用需求项目读权限，不接收客户端写入，尝试与写入回执维持原有响应形状。服务端在候选来源快照中记录匹配尝试和摘引 ID，读取时从该需求已冻结的成功匹配结果投影。候选、采用和重匹配基准继续使用原 v1 正文形状。
 
-`base` 支持 `{kind:"current",expectedCurrentToken}`、`{kind:"candidate",candidateId,expectedCandidateToken,expectedAttemptId}` 或 `{kind:"legacy",legacySource}`。手工与确认历史种子用 `legacySeed` 中的精确 `taskId` 或 `confirmationId` 和 `seedToken`（提交字段为 `expectedSeedToken`）。旧动作草稿仍按旧协议精确寻址。尚无统一采用且历史来源有歧义时，需求级 `unifiedEnabled` 和 `matchEnabled` 均为 `false`，`legacySeed` 为空，客户端继续使用旧入口。真正无历史的空槽仍按开关启用。首次统一写入、采用和匹配发布在所属事务内检查历史歧义；已有统一采用时继续按冻结选集消费。读取或生成不产生采用。
+API 链概览始终包含 `interface_config`，包括尚无任务、统一写关闭、草稿和在途捕获。概览和当前详情使用同一需求的匹配占用和历史来源判定。当前槽位仍表示已采用版本。`active` 反映新捕获或旧匹配在途。旧匹配占用使用 `legacyMatchRunId` 精确读取，统一尝试使用配置尝试 ID。
 
-`queued/running/succeeded/empty/failed` 是匹配尝试投影。捕获完成后返回 `succeeded` 和可编辑的 `candidateId`，零命中时保留基准选集，基准为空时发布空候选。历史尝试仍可能返回 `empty` 和空 `candidateId`。当前采用由成员单独确认。未收录的仓库、目录版本漂移和已失效的继承项可见于 `warnings`。冻结候选可派生，新修改保存新的尝试和令牌。移除与清单一起保存。重复追加已手工加入的 ID 保留原候选令牌、快照和尝试身份。相同请求 UUID、请求体和发起人重放原回执；明确失败后用新 UUID 和 `retryAttemptId` 重试。权限回读仍生效。
+`unifiedEnabled` 和 `dependencyGraphEnabled` 反映开关和操作者的项目写权限。`matchEnabled` 还需要启用自动匹配及项目执行权限，表示可以提交满足条件的捕获。`legacySourceState` 为 `none/unique/ambiguous`，独立于开关和统一写能力。无已采用清单且只有一个来源时，`legacySeed` 附该来源的 `interfaceConfig`，可供只读预览。多来源时 `legacySeed=null`。使用项目读权限的 `GET /legacy-sources` 查同需求所有有接口的手工任务与已有确认，手工项的 `confirmationId=null`。确认项的 `taskId` 仅作归属和显示，确认身份是 `confirmationId`。
+
+分页项和唯一的 `legacySeed` 都提供可空 `runId`。手工项为 `null`，确认项为持久化确认所关联的旧运行 ID，用于 `GET .../interface-match/runs/{runId}` 精确读取。原范围恢复使用该确认的 `confirmationId` 与其最近的失败提取尝试 ID。`GET .../interface-match/runs/latest` 用于独立发现最新历史。
+
+`legacySource` 必须是 `{kind:"manual_task",taskId,expectedSeedToken}` 或 `{kind:"confirmed_match",confirmationId,expectedSeedToken}`，令牌从对应项的 `seedToken` 取得。创建候选和以历史为捕获基准都在需求写锁内重验范围、来源身份和令牌。不存在或跨需求的来源返回 404，权限不足返回 403，令牌失配返回 409 `concurrent_change`。复制只建立新候选，不改旧任务或确认。也可用 `POST /candidates` 的 `interfaceIds:[]` 显式从空新建，编辑、派生和采用统一候选不受历史歧义阻塞。
+
+捕获 `base` 支持 `{kind:"current",expectedCurrentToken}`、`{kind:"candidate",candidateId,expectedCandidateToken,expectedAttemptId}` 或 `{kind:"legacy",legacySource}`，也可用 `retryAttemptId` 按原捕获基准重试，二者互斥。省略 `base` 时优先使用当前采用。多来源且无已采用时，无基准或空当前槽的请求返回 409 `ambiguous_legacy_source`。应选精确历史种子或先建立、选定统一候选。冻结了明确基准的捕获按该基准和目录核验发布。当前视图的 `autoCaptureBlockedReason` 依次反映 `disabled`、`stage_active`、`ambiguous_legacy_source` 或 `null`。最后一种历史歧义仅限制隐式捕获。读取和捕获完成均不产生采用。
+
+`queued/running/succeeded/empty/failed` 是匹配尝试投影。捕获完成后返回 `succeeded` 和可编辑的 `candidateId`，零命中时保留基准选集，基准为空时发布空候选。历史尝试仍可能返回 `empty` 和空 `candidateId`。当前采用由成员单独确认。未收录的仓库、目录版本漂移和已失效的继承项可见于 `warnings`。冻结候选可派生，新修改保存新的尝试和令牌。移除与清单一起保存。重复追加已手工加入的 ID 保留原候选令牌、快照和尝试身份。相同请求 UUID、请求体和发起人重放原回执。明确失败后用新 UUID 和 `retryAttemptId` 重试。权限回读仍生效。
+
+失败、错误和取消均投影为可重试的 `failed`。尝试读取返回固定的服务端错误码与提示。目录查询失败为 `repo_query_failed`（接口目录查询失败，请重试），其余为 `match_failed`（匹配未完成，请重试）。当概览显示该失败时，`interface_config` 的 `state=failed`，`failureRunId` 等于精确尝试的 `attemptId`，`failedAt` 给出结束时间，`errorCode` 和 `errorMessage` 与该尝试相同。概览和尝试接口均使用公开提示。
+
+配置写入或采用成功提交时记录已观察到的捕获失败身份。后续概览展示该次配置操作，仅在更新的捕获失败后重新显示失败。精确尝试仍可按原 ID 读取和重试。已有记录缺少该顺序标记时沿用时间比较，同一秒内保留捕获失败，下一次配置写入建立明确顺序。原请求重放和无变更编辑沿用原状态。
+
+切换前已入队的隐式捕获沿用旧发布守卫。其绑有历史手工选集的任务按旧规则优先，其余历史记录不会改变该次冻结基准。见 [ADR 0054](adr/0054-retire-api-dual-track.md)。
 
 典型 409 原因包括 `concurrent_change`、`request_reused`、`candidate_frozen`、`stage_active`、`interface_unavailable`、`ambiguous_legacy_source`，以及开关状态 `api_interface_config_disabled/api_interface_match_disabled`。统一路径有在途匹配时 `stage_active` 带 `attemptId`；由旧运行阻塞时带 `legacyMatchRunId`。当前视图只投影仍在途或有可用未确认候选的最新旧运行。在旧版路径按该 ID 精确读取，已确认、失败或无可用候选时不提供恢复 ID。未采用或空配置不能推进。采用预检通过 `blockingSources[].reason` 表达 `empty_interface_selection/interface_unavailable`；冲突及下游根错误继续使用通用 `data.reason`。下游派发失败时，用户可在提取阶段按同一个配置当前令牌重试，已有采用不回滚。
 
@@ -35,9 +52,9 @@
 
 ## 版本与 Worker
 
-统一配置捕获使用 `api_interface_capture/1.0` 领取，快照指定 `mtx-capture-api-interfaces`。捕获快照和结果均标记 `matchMode: interface_capture`。旧场景匹配仍使用 `api_interface_match/1.0` 能力和 `mtx-match-api-interfaces`。控制面验证目录版本、绑定、出处与冲突后发布接口清单。无基准图的捕获候选中 `graph` 和 `validation` 为 `null`。显式引用只纳入可确定唯一身份的接口。全局接口 ID 可以定位目录中已读记录；方法路径须在完整检索范围内唯一，明确指定仓库 ID 时以该仓库为范围。部分仓库未查全时返回 `partial_catalog`。引用无法确定、失效或冲突时同时返回 `direct_reference_unresolved`，用户可手工补选。无显式引用的动作可依据独立业务证据匹配。无画像可用时只查有效关联仓。配置采用后显式续跑使用被冻结的候选/快照引用及 `requiredCurrentSource`。对应提取尝试在 `/v1/requirements/{requirementId}/generation/api/stages/interface_extract/attempts/{attemptId}` 返回 `interfaceConfigRef`。Worker 保持 `api_three_stage/1.0` 普通接口库定义形状，配置引用、标签和排除列表留在控制面。统一来源异步任务在领取、快照、凭据读取和活动事件应用时重验发起人的项目执行权限及个人连接。设计、生成、采用、修订和导入按其实际冻结来源解析。
+统一配置捕获使用 `api_interface_capture/1.0` 领取，快照指定 `mtx-capture-api-interfaces`。捕获快照和结果均标记 `matchMode: interface_capture`。在途旧场景匹配仍使用 `api_interface_match/1.0` 能力和 `mtx-match-api-interfaces`。控制面验证目录版本、绑定、出处与冲突后发布接口清单。无基准图的捕获候选中 `graph` 和 `validation` 为 `null`。显式引用只纳入可确定唯一身份的接口。全局接口 ID 可以定位目录中已读记录。方法路径须在完整检索范围内唯一，明确指定仓库 ID 时以该仓库为范围。部分仓库未查全时返回 `partial_catalog`。引用无法确定、失效或冲突时同时返回 `direct_reference_unresolved`，用户可手工补选。无显式引用的动作可依据独立业务证据匹配。无画像可用时只查有效关联仓。配置采用后显式续跑使用被冻结的候选/快照引用及 `requiredCurrentSource`。对应提取尝试在 `/v1/requirements/{requirementId}/generation/api/stages/interface_extract/attempts/{attemptId}` 返回 `interfaceConfigRef`。Worker 保持 `api_three_stage/1.0` 普通接口库定义形状，配置引用、标签和排除列表留在控制面。统一来源异步任务在领取、快照、凭据读取和活动事件应用时重验发起人的项目执行权限及个人连接。设计、生成、采用、修订和导入按其实际冻结来源解析。
 
-旧 `apiMatchContext` 及旧任务 `interfaceIds` 保留原分支。旧记录和导入结果继续读取。首次统一采用后，旧配置写入口及从零开始的旧匹配入口返回 `interface_config_adopted`。旧确认来源的精确重试保留。
+旧手工写入与旧场景启动、选择、重匹配、新确认已退役。普通 `interface_extract` 派发要求已采用接口配置，缺失时返回 400 `pending_upstream`。历史提取、设计、生成和导入以各自已冻结的根继续读取和校验。对应 Worker 可按原租约回传。专用历史恢复只允许原确认范围与最近失败、取消或错误尝试。详见[历史匹配契约](api-interface-match-contract.md)和 [ADR 0054](adr/0054-retire-api-dual-track.md)。
 
 纯捕获使用评估引用的冻结原文核对语义证据。HTTP 方法和路径、单独或句内的路径以及已知目录 ID 都是字面证据。独立出现或明确标注为接口 ID 的 UUIDv4 也属于字面证据，即使对应记录超出可见目录，支持大小写和紧凑写法。UUID 判定识别 Markdown 行内强调和代码标记，摘引逐字保留。业务句子内的订单等业务 UUID 可随业务原文参与语义匹配。省略结构化引用时，字面证据不能作为语义自动选集依据，控制面对这类评估沿用 `direct_reference_unresolved` 警告。直接捕获仍校验引用、目录身份和查询完整性。
 
@@ -100,6 +117,6 @@ MySQL 报告确认可回滚的死锁 `1213` 时，场景导入会在整个事务
 
 ## 启用与迁移
 
-- 新开关 `control_plane.api_interface_match.unified_config_enabled = true` 打开新工作区写入。自动还需要 `enabled = true` 与 AI Worker 配置 `TESTING_AGENT_API_MATCH_CAPABILITIES=1`。旧 `generation_enabled` 仍只用于确认来源。配置变更通过 `config/platform.toml` 和 `python3 scripts/manage.py configure --mode local` 生成，先升级控制面再打开 Worker 能力。关闭统一开关仍可读、可消费已采用状态。
+- 部署样例启用 `control_plane.api_interface_match.unified_config_enabled`，手工建清单无需自动匹配。自动还需要 `enabled=true` 与 AI Worker 的 `TESTING_AGENT_API_MATCH_CAPABILITIES=1`。`generation_enabled` 仅用于已有确认来源及有限恢复。通过 `config/platform.toml` 和 `python3 scripts/manage.py configure --mode local` 生成配置。切换控制面和 Studio 前核对当前部署配置，已有显式值需要运维确认。统一开关关闭时配置工作区只读。保留请求重放、已有采用的继续派发和历史读取。
 - 图保存在现有候选 JSON。集合使用单基线新增的可空列 `api_collections.scenario_plan_json`。早于本变更的已初始化同基线库按[场景集合 schema 准备](api-scenario-collection-schema.md)补列。缺 ADR 0048 表或队列能力列时还需执行[接口匹配契约](api-interface-match-contract.md)的 schema 准备流程。通过隔离需求读 `GET /current` 核对能力，再用隔离 Worker 核对领取、回传及普通提取的定义快照。
 - 默认 `mtx-match-api-interfaces` Skill 和能力版本沿用现行协议及文件。Skill 能用 `possible`、有效原文证据和正面业务差异同时表达相关性、缺字段；控制面的新归一仅使用这些既有信号。验收时应从 Worker 实际配置的技能存储读取文件路径及 SHA-256，并和仓库 Skill 一致后执行隔离需求。若 Skill 源文件另有更新，按[默认技能发布与回读](skills.md#初始化与覆盖更新)同步到 Worker 所用 Skill store，再回读比对。真实本机组件和真实模型验收使用专用隔离需求。

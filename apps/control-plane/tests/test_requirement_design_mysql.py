@@ -27,7 +27,7 @@ from testing_agent.schemas.requirement_design import (
 from testing_agent.services.generation_dispatch_application import CandidateDispatchApplication
 
 
-async def test_concurrent_default_configuration_and_same_request_run(mysql):  # noqa: F811
+async def test_concurrent_default_configuration_and_same_request_run(mysql, monkeypatch):  # noqa: F811
     engine, sessions = async_sessions(mysql)
     uid, pid, sid, rid, llm, repository_id, interface_id = [str(uuid4()) for _ in range(7)]
     request_id = uuid4()
@@ -97,13 +97,56 @@ async def test_concurrent_default_configuration_and_same_request_run(mysql):  # 
             async with sessions() as session:
                 return await generation_services(
                     AiGenerateTaskRepository(session)
-                ).design.configure(rid, "api", Configuration(interfaceIds=[interface_id]), uid)
+                ).design.configure(rid, "api", Configuration(), uid)
 
         configured = await asyncio.gather(
             configure(), configure(), configure(), return_exceptions=True
         )
         assert not any(isinstance(row, BaseException) for row in configured), configured
         assert len({row["taskId"] for row in configured}) == 1
+
+        from dataclasses import replace
+
+        from testing_agent.schemas.api_interface_config import ConfigCreate
+        from testing_agent.schemas.generation_candidates import CandidateAdoptRequest
+        from testing_agent.services import api_interface_config
+        from testing_agent.services.generation_adoption_application import (
+            CandidateAdoptionApplication,
+        )
+
+        settings = api_interface_config.get_settings()
+        monkeypatch.setattr(
+            api_interface_config,
+            "get_settings",
+            lambda: replace(
+                settings,
+                api_interface_match=replace(
+                    settings.api_interface_match,
+                    unified_config_enabled=True,
+                ),
+            ),
+        )
+        async with sessions() as session:
+            bundle = generation_services(AiGenerateTaskRepository(session))
+            config = api_interface_config.ApiInterfaceConfig(bundle.chain, rid, uid)
+            receipt = await config.mutate(
+                ConfigCreate(requestId=uuid4(), interfaceIds=[interface_id])
+            )
+            slot = await config.current()
+            await CandidateAdoptionApplication(bundle.chain).adopt(
+                requirement_id=rid,
+                kind="api",
+                stage="interface_config",
+                actor_id=uid,
+                request=CandidateAdoptRequest(
+                    requestId=uuid4(),
+                    action="adopt",
+                    candidateId=receipt["candidateId"],
+                    expectedCurrentToken=slot.current_token,
+                    expectedCandidateToken=receipt["candidateToken"],
+                    expectedAttemptId=receipt["currentAttemptId"],
+                ),
+            )
 
         async def start():
             async with sessions() as session:
@@ -203,9 +246,7 @@ async def test_member_revoked_after_initial_read_cannot_save_configuration(mysql
 
             monkeypatch.setattr(tasks.access, "ensure_project_access", pause_before_lock)
             operation = asyncio.create_task(
-                tasks.design.configure(
-                    rid, "api", Configuration(interfaceIds=["interface-missing"]), actor
-                )
+                tasks.design.configure(rid, "api", Configuration(), actor)
             )
             await asyncio.wait_for(entered.wait(), 10)
             async with sessions() as revocation:

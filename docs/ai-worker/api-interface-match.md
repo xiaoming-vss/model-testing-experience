@@ -2,7 +2,7 @@
 
 [ADR 0052](../control-plane/adr/0052-api-interface-capture.md) 定义自动接口配置的接口捕获。旧确认及其三阶段来源见 [ADR 0048](../control-plane/adr/0048-api-interface-match-confirmation.md) 和[历史匹配契约](../control-plane/api-interface-match-contract.md)。
 
-- `api_interface_match/match` 读取 `run.apiMatchInput`。捕获快照携带 `matchMode: interface_capture` 和 `skillName: mtx-capture-api-interfaces`，领取能力为 `api_interface_capture/1.0`。旧快照用 `mtx-match-api-interfaces` 和旧场景结果，仍可在旧控制面回传。
+- `api_interface_match/match` 读取 `run.apiMatchInput`。捕获快照携带 `matchMode: interface_capture` 和 `skillName: mtx-capture-api-interfaces`，领取能力为 `api_interface_capture/1.0`。旧快照用 `mtx-match-api-interfaces` 和旧场景结果，仍按原冻结用途、领取身份和租约回传。
 - 材料轮从冻结原文提取最多 100 个待匹配要点及逐字摘引。来源可核对且唯一的明确引用直接捕获。对方法路径要求相应仓库范围完整，带仓库 ID 的引用以该仓为范围。全局接口 ID 可定位已读记录。无明确引用时按业务词项召回，每要点比较最多 20 条精简接口摘要，每批最多 8 个要点。目录为空时直接回传空捕获。
 - 独立会话禁用工具。Worker 检查材料摘引和归属、直接引用、候选 ID 和版本。各轮最多修复一次，修复提示最多列 20 项定位。空匹配是正常结果。显式重试用新请求 UUID 和失败的 `retryAttemptId` 复用基准配置，由控制面重新冻结输入。终态回传继续使用 outbox。
 - 材料输出中的 `points[].references` 必填。纯业务描述使用空数组。HTTP 方法和路径、单独或句内的路径、已知目录 ID、独立出现或明确标注为接口 ID 的 UUIDv4 都属于字面证据。UUID 判定识别 Markdown 行内强调和代码标记，摘引逐字保留。业务句子内的订单等业务 UUID 可随业务摘引进入语义比较。要点含字面证据且引用为空时跳过语义比较，其他要点仍按各自摘引处理。直接捕获仍要求可核对的结构化引用和合格的目录记录。

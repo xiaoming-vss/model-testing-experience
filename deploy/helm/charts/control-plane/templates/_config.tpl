@@ -49,6 +49,11 @@ strict_reads = {{ .Values.config.worker_protocol.strict_reads | default false }}
 strict_checkpoints = {{ .Values.config.worker_protocol.strict_checkpoints | default false }}
 signing_kid = {{ .Values.config.worker_protocol.signing_kid | default "" | toJson }}
 
+[api_interface_match]
+unified_config_enabled = {{ .Values.config.api_interface_match.unified_config_enabled }}
+enabled = {{ .Values.config.api_interface_match.enabled }}
+generation_enabled = {{ .Values.config.api_interface_match.generation_enabled }}
+
 [integration_execution]
 enabled = {{ .Values.config.integration_execution.enabled | default false }}
 project_ids = [{{ range $i, $id := .Values.config.integration_execution.project_ids }}{{ if $i }}, {{ end }}{{ $id | default "" | toJson }}{{ end }}]

@@ -6,6 +6,8 @@ import styles from '../styles/interface-config-workspace.module.css'
 
 const STATUS_PANEL_CLASS = 'flex min-h-0 flex-1 flex-col overflow-y-auto bg-(--app-shell-bg) p-6'
 
+export type CaptureEmptyKind = 'zero_hit' | 'empty_attempt' | 'empty_list' | 'uninitialized'
+
 export function CaptureRunningPanel({
   attempt, entries, existingCount, refreshing, onRefresh, onInspectList,
 }: {
@@ -113,31 +115,53 @@ export function CaptureFailedPanel({
 }
 
 export function CaptureEmptyPanel({
-  zeroHit, canGenerate, canAdd, unifiedEnabled, matchEnabled, busy, rematchDisabled = false, onOpenLibrary, onRematch,
+  emptyKind, canGenerate, canAdd, unifiedEnabled, matchEnabled, hasWritePermission = true, legacyMatchActive = false,
+  busy, rematchDisabled = false, onOpenLibrary, onRematch, onCreateEmpty,
 }: {
-  zeroHit: boolean
+  emptyKind: CaptureEmptyKind
   canGenerate: boolean
   canAdd: boolean
   unifiedEnabled: boolean
   matchEnabled: boolean
+  hasWritePermission?: boolean
+  legacyMatchActive?: boolean
   busy: boolean
   rematchDisabled?: boolean
   onOpenLibrary: () => void
   onRematch: () => void
+  onCreateEmpty?: () => void
 }) {
-  const title = zeroHit ? '本次自动捕获未命中关联接口（0 命中）' : '尚未配置需求接口'
+  const zeroHit = emptyKind === 'zero_hit'
+  const emptyAttempt = emptyKind === 'empty_attempt'
+  const emptyList = emptyKind === 'empty_list'
+  const title = zeroHit
+    ? '本次自动捕获未命中关联接口（0 命中）'
+    : emptyAttempt
+      ? '上次捕获未产生新候选'
+      : emptyList
+        ? '当前接口清单为空'
+        : '尚未配置需求接口'
   const description = zeroHit
     ? '当前已选接口清单为空，右侧阶段栏已禁用采用。可从项目接口库手动添加接口，或重新匹配。'
-    : canGenerate
-      ? '尚未自动捕获或添加接口。可点击「重新匹配」执行纯接口捕获，或从项目接口库手动添加。'
-      : canAdd
-        ? '自动捕获暂未启用或当前账号无执行权限；可直接从项目接口库手动添加接口。'
-        : unifiedEnabled && matchEnabled
-          ? '当前没有可用的接口配置。当前账号没有编辑或执行权限，无法在此新建配置。'
-          : '当前没有可用的接口配置。自动捕获暂未启用，无法在此新建配置；请联系管理员开启。'
+    : emptyAttempt
+      ? '该次捕获未生成可用接口候选（可能因目录漂移、局部查询或接口已排除所致）。可按原尝试重试匹配，或直接从项目接口库手动添加接口。'
+      : emptyList
+        ? '当前已选接口清单为空，右侧阶段栏已禁用采用。请从项目接口库手动添加接口，或点击「重新匹配」执行自动捕获。'
+        : legacyMatchActive
+          ? '存在在途历史接口匹配任务，自动捕获暂不可用；请等待任务完成，或直接从项目接口库手动添加接口。'
+          : canGenerate
+            ? '尚未自动捕获或添加接口。可点击「重新匹配」执行纯接口捕获，或从项目接口库手动添加。'
+            : canAdd
+              ? '自动捕获暂未启用或当前账号无执行权限；可直接从项目接口库手动添加接口。'
+              : !hasWritePermission
+                ? '当前没有可用的接口配置。当前账号仅有只读权限，无法新建或修改接口配置。'
+                : unifiedEnabled && matchEnabled
+                  ? '当前没有可用的接口配置。当前账号没有编辑或执行权限，无法在此新建配置。'
+                  : '当前没有可用的接口配置。统一接口配置写入已关闭，当前为只读视图；请联系管理员开启。'
 
   return (
-    <div className={STATUS_PANEL_CLASS} aria-label={zeroHit ? '零命中空态' : '空接口配置'}>
+    <div className={STATUS_PANEL_CLASS}
+      aria-label={zeroHit ? '零命中空态' : emptyAttempt ? '未产出候选空态' : emptyList ? '空白接口清单' : '空接口配置'}>
       <div className="m-auto flex w-full max-w-[460px] shrink-0 flex-col items-center gap-2.5 rounded-[12px] border border-dashed border-(--srf-card-border) bg-(--srf-card) p-6 text-center">
         <strong className="text-sm font-semibold text-(--srf-text)">{title}</strong>
         <p className="m-0 text-xs leading-relaxed text-(--srf-text-secondary)">{description}</p>
@@ -148,8 +172,13 @@ export function CaptureEmptyPanel({
                 从接口库手动添加
               </Button>
             ) : null}
+            {canAdd && onCreateEmpty && emptyKind === 'uninitialized' ? (
+              <Button size="small" disabled={busy} onClick={onCreateEmpty}>
+                从空新建清单
+              </Button>
+            ) : null}
             {canGenerate ? (
-              <Button size="small" type={canAdd ? 'default' : 'primary'} icon={<ReloadOutlined aria-hidden />} disabled={busy || rematchDisabled} onClick={onRematch}>
+              <Button size="small" type={canAdd ? 'default' : 'primary'} icon={<ReloadOutlined aria-hidden />} disabled={busy || rematchDisabled || legacyMatchActive} onClick={onRematch}>
                 重新匹配
               </Button>
             ) : null}
@@ -162,8 +191,9 @@ export function CaptureEmptyPanel({
 
 export function CaptureStatusSurface({
   awaitingOrError, showRunningPanel, isLoading, showFailedPanel, attempt, activityEntries,
-  existingCount, refreshingAttempt, canGenerate, canAdd, busy, zeroHitEmpty, unifiedEnabled, matchEnabled,
-  rematchDisabled, onRefreshAttempt, onInspectList, onRetryFailed, onOpenPicker, onDismissFailure, onRematch,
+  existingCount, refreshingAttempt, canGenerate, canAdd, busy, emptyKind, unifiedEnabled, matchEnabled,
+  hasWritePermission, legacyMatchActive, rematchDisabled, onRefreshAttempt, onInspectList, onRetryFailed,
+  onOpenPicker, onDismissFailure, onRematch, onCreateEmpty,
 }: {
   awaitingOrError: boolean
   showRunningPanel: boolean
@@ -176,9 +206,11 @@ export function CaptureStatusSurface({
   canGenerate: boolean
   canAdd: boolean
   busy: boolean
-  zeroHitEmpty: boolean
+  emptyKind: CaptureEmptyKind
   unifiedEnabled: boolean
   matchEnabled: boolean
+  hasWritePermission: boolean
+  legacyMatchActive: boolean
   rematchDisabled: boolean
   onRefreshAttempt: () => void
   onInspectList: () => void
@@ -186,6 +218,7 @@ export function CaptureStatusSurface({
   onOpenPicker: () => void
   onDismissFailure: (attemptId: string) => void
   onRematch: () => void
+  onCreateEmpty?: () => void
 }) {
   if (awaitingOrError) return <div className="min-h-0 flex-1" />
   if (showRunningPanel) {
@@ -207,8 +240,9 @@ export function CaptureStatusSurface({
     )
   }
   return (
-    <CaptureEmptyPanel zeroHit={zeroHitEmpty} canGenerate={canGenerate} canAdd={canAdd}
-      unifiedEnabled={unifiedEnabled} matchEnabled={matchEnabled} busy={busy} rematchDisabled={rematchDisabled}
-      onOpenLibrary={onOpenPicker} onRematch={onRematch} />
+    <CaptureEmptyPanel emptyKind={emptyKind} canGenerate={canGenerate} canAdd={canAdd}
+      unifiedEnabled={unifiedEnabled} matchEnabled={matchEnabled} hasWritePermission={hasWritePermission}
+      legacyMatchActive={legacyMatchActive} busy={busy} rematchDisabled={rematchDisabled}
+      onOpenLibrary={onOpenPicker} onRematch={onRematch} onCreateEmpty={onCreateEmpty} />
   )
 }

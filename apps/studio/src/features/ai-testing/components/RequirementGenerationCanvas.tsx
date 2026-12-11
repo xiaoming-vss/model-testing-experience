@@ -32,7 +32,7 @@ type CanvasFlowInstance = ReactFlowInstance<CanvasNode, GenerationFlowEdge>
 
 type CanvasProps = {
   canWrite: boolean
-  sourceSelected: 'ui' | 'api' | null
+  sourceSelected: 'ui' | null
   onSelectSource: (kind: 'ui' | 'api', origin?: HTMLButtonElement) => void
   chains: GenerationChain[]; selected?: { kind: GenerationChainKind; stage: string }; special: 'content' | 'codeRisk' | 'repositoryProfile' | 'relations' | null
   /** 仓库画像位于需求分析分组第二行，复用阶段卡片尺寸与状态动画。 */
@@ -76,7 +76,7 @@ function ChainGroup({ data }: NodeProps<GroupNode>) {
     }}>
     <svg className="gc-flow-group-outline" aria-hidden="true"><rect x="0" y="0" rx="10" /></svg>
     <div className={GROUP_HEADER_CLASS}>{data.onSelect ? <button type="button" className={`${GROUP_SELECT_CLASS} nodrag`} aria-label={`选择${data.label}分组`} aria-pressed={Boolean(data.active)} onClick={event => data.onSelect?.(event.currentTarget)}><strong>{data.label}</strong></button> : <strong>{data.label}</strong>}<small>{data.status}</small></div>
-    {data.unconfigured ? <div className="gc-flow-empty-card relative mt-2.5">{ports}<button type="button" className={`${LANE_EMPTY_CLASS} nodrag w-full min-h-[84px]`} disabled={data.readOnlyUnconfigured} onClick={event => data.onConfigure?.(event.currentTarget)}><span className={NODE_CAPTION_CLASS}>未开始</span><strong className="text-[12px]">开始{data.label}</strong><small className="text-[11px] text-[var(--gc-muted)]">{data.readOnlyUnconfigured ? '等待有编辑权限的成员初始化生成流程' : '先完成生成设置，再运行首阶段'}</small></button></div> : null}
+    {data.unconfigured ? <div className="gc-flow-empty-card relative mt-2.5">{ports}<button type="button" className={`${LANE_EMPTY_CLASS} nodrag w-full min-h-[84px]`} disabled={data.readOnlyUnconfigured} onClick={event => data.onConfigure?.(event.currentTarget)}><span className={NODE_CAPTION_CLASS}>未开始</span><strong className="text-[12px]">开始{data.label}</strong><small className="text-[11px] text-[var(--gc-muted)]">{data.readOnlyUnconfigured ? '等待有编辑权限的成员初始化生成流程' : data.kind === 'api' ? '打开统一接口配置，管理接口清单' : '先完成生成设置，再运行首阶段'}</small></button></div> : null}
   </section>
 }
 function StageCard({ data }: NodeProps<StageNode>) {
@@ -219,7 +219,7 @@ function buildCanvas({ chains, selected, special, profile, relations, canWrite, 
       : chain.kind === 'function' ? functionGroupHeight : staggered ? staggeredGroupHeight : compactGroupHeight
     const kind = chain.kind
     const onSelect: GroupAction | undefined = kind === 'ui' || kind === 'api' ? origin => onSelectSource(kind, origin) : undefined
-    nodes.push({ id: groupId, type: 'chainGroup', position: { x: layout.x, y: layout.y }, style: { width: groupWidth, height: groupHeight }, data: { kind, label: chain.label, status, active: kind === sourceSelected, onSelect, unconfigured: !chain.configured, readOnlyUnconfigured: !canWrite && (kind === 'requirement_analysis' || kind === 'function'), onConfigure: onSelect ?? (() => onOpenTab(kind)) } })
+    nodes.push({ id: groupId, type: 'chainGroup', position: { x: layout.x, y: layout.y }, style: { width: groupWidth, height: groupHeight }, data: { kind, label: chain.label, status, active: kind === sourceSelected || (kind === 'api' && !special && selected?.kind === 'api' && selected.stage === INTERFACE_CONFIG_STAGE), onSelect, unconfigured: !chain.configured, readOnlyUnconfigured: !canWrite && (kind === 'requirement_analysis' || kind === 'function'), onConfigure: onSelect ?? (() => onOpenTab(kind)) } })
     if (!chain.configured) continue
     stages.forEach((entry, index) => {
       const id = `${chain.kind}:${entry.stage}`

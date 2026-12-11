@@ -35,6 +35,14 @@ async def current(config: ApiInterfaceConfig = Depends(configuration)):
     return success_payload(await config.current())
 
 
+async def legacy_sources(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, alias="pageSize", ge=1, le=100),
+    config: ApiInterfaceConfig = Depends(configuration),
+):
+    return success_payload(await config.legacy_seed_list(page, page_size))
+
+
 async def continuation(
     candidate_id: str | None = Query(None, alias="candidateId", min_length=1, max_length=64),
     content_token: str | None = Query(None, alias="contentToken", min_length=1, max_length=64),

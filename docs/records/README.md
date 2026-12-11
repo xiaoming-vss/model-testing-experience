@@ -39,6 +39,7 @@
 
 ### control-plane
 
+- [2026-12-10 事项 51 A 接口配置切换与旧写入口退役](../control-plane/records/2026-12-10-api-dual-track-retirement.md)
 - [2026-12-09 迭代每日指标跳过数单列（候选 D）设计规格](../control-plane/records/2026-12-09-sprint-metrics-skipped-count-spec.md)
 - [2026-11-26 本地开发库元素库补表](../control-plane/records/2026-11-26-ui-element-library-local-db-sync.md)
 - [2026-11-20 生成链候选改造契约与盘点基础](../control-plane/records/2026-11-20-generation-candidate-foundation.md)

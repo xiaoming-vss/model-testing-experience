@@ -84,6 +84,14 @@ class HelmChartTests(unittest.TestCase):
                 self.assertNotIn("verification_keys =", rendered)
 
     @unittest.skipUnless(shutil.which("helm"), "helm is not installed")
+    def test_control_plane_renders_interface_configuration_read_only_override(self):
+        self.assertIn("unified_config_enabled = true", _template("control-plane"))
+        rendered = _template(
+            "control-plane", "--set", "config.api_interface_match.unified_config_enabled=false"
+        )
+        self.assertIn("unified_config_enabled = false", rendered)
+
+    @unittest.skipUnless(shutil.which("helm"), "helm is not installed")
     def test_ai_worker_config_stays_inside_what_the_worker_reads(self):
         config = _template("ai-worker")
 

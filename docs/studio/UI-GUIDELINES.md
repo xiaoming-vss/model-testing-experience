@@ -621,17 +621,15 @@ Bug 列表的 ID 列直接显示数据库 `bugs.id`，数字搜索按同一 ID �
 
 实现：`features/ai-testing/components/ApiDesignDiagramView/`（主视图、接口导航、详情、用例项与语义色映射）、`features/ai-testing/utils/apiDesignDiagram.ts`、`features/ai-testing/styles/api-design.module.css`。验证：`ApiDesignDiagramView/ApiDesignDiagramView.test.tsx` 覆盖覆盖摘要、接口切换与未覆盖定位、搜索空态、分类筛选、展开收起、复制与解析／空态；真实布局需在桌面、窄屏和浅色／深色下检查。
 
-### API 接口匹配
+### API 历史接口匹配（只读）与提取恢复
 
-统一配置关闭且尚无采用，或旧服务返回 404 时，生成全景的 API 测试来源侧栏通过 `ApiGenerationSourcePanel.tsx` 提供接口匹配和手动选择入口。宽版匹配弹窗 `ApiInterfaceMatchModal.tsx` 在顶部展示运行状态、可生成数量、候选来源和可展开的仓库检索结果，检索不完整时直接显示具体原因。弹窗按实际进度展示场景覆盖清单，列为业务场景、必需动作、覆盖状态和操作。清单复用 `tp-list-panel` 的内收结构和公共横向分隔线色，表面样式位于 `features/ai-testing/styles/api-match.module.css`。
+统一接口配置工作区（`InterfaceConfigWorkspace.tsx`）是 API 接口配置的唯一写入口；旧版手工选集、旧版场景匹配启动/选择/重匹配/新确认入口及其专用样式已退役，不再在统一配置关闭、缺能力或 `legacy` 锁存态时回退到旧写面板。多历史来源通过分页面板 `LegacySourcesPanel.tsx`（`GET /interface_config/legacy-sources`）显式复制为新候选、以此来源捕获或从空新建清单；歧义提示与写权限独立解释。
 
-`ApiMatchScenarios.tsx` 按全部、待补齐、待复核、可生成筛选，初始进入和收到新匹配候选时折叠所有场景。用户可展开一行，筛选或保存后只保留仍可见的已展开行。场景详情先显示动作摘要、已选接口或候选数及补选入口，材料依据、跨请求依赖、动作条件、覆盖缺口和字段证据按需展开。同一场景每次展开一组接口候选。弹窗在桌面保留视口边距，正文独立滚动，底部持续显示生成范围。局部检索时在各场景保存覆盖复核。补选复用 `ApiInterfaceSelector.tsx` 的单选模式。筛选与展开只改变展示，底部 `ApiMatchScope.tsx` 根据服务端返回的可确认场景和用户明确选择的依赖闭包展示生成范围，并复用连接选择弹窗确认。确认冲突会重新读取匹配草稿，有效映射由服务端在刷新候选时保留。使用 `ApiInterfaceMatchModal.test.tsx` 验证筛选、依赖闭包、补选复核与提取交接。
-
-匹配读取只在明确收到 `run: null` 时提供首次启动。首次写入前复查，模型连接已选择但复查读到其他成员的运行时回到该草稿。读取或解码失败保留最后有效草稿并暂停写入。网络故障或不完整回执保留同一操作者和需求上的原请求 ID 与请求体，关闭重开可按原请求重试。待重放数据只保存在当前登录会话的内存中。
+历史场景匹配记录通过只读弹窗 `LegacyMatchHistoryModal.tsx` 与 `LegacyMatchScenarioList.tsx` 展示。针对指定历史确认打开时，必须使用精确 `runId` 读取并校验响应中的 `confirmationId`，未命中或缺失精确标识时阻止加载提取与重试操作；通用历史入口通过 `latest` 发现失败/取消等历史记录并锁定精确 `runId`。只读草稿展示服务端仍返回的冻结材料摘引、动作级评估、跨请求依赖、覆盖缺口与仓库检索范围，并仅对已确认且最近一次提取失败的记录提供按原范围重试提取（保留原请求 ID 供断线重放）。
 
 接口配置提取继续使用候选工作区。自动确认优先按 `interface_extract/attempts/{attemptId}` 读取确切尝试，校验 `confirmationId` 后才显示候选或失败。当前采用变化只更新标记，用户主动切换时才改变查看目标。尝试状态为 `pending`、`claimed`、`running`、`success`、`failed`、`canceled` 或 `error`。例如排队响应为 `{"attemptId":"extract-1","status":"pending","candidateId":null,"confirmationId":"confirm-1","errorMessage":""}`。关窗重开读取同一确认的 `latestExtractionAttempt`，只有匹配该确认的最近失败可重试。重试回执需匹配需求、运行、匹配候选、确认和本次请求，并给出新的尝试 ID。无法确认身份的回执保留原请求供重放。
 
-已采用和导入预览展示接口 ID、版本、场景、动作顺序和具体跨请求缺口。导入回执入口按 `generate/imports/{importId}` 读取授权证据，逐用例映射以实际 `caseId` 为键。重开时通过授权用例集的 `effectiveImportId` 找到生效回执，也可输入已知历史回执 ID。场景和动作按回执上的源候选解析，近期查看记录保留在本次会话。确认弹窗正文独立滚动，页脚保留手动选择和关闭操作。场景标题可用空格或 Enter 展开，状态更新使用实时播报，错误将焦点移到恢复提示，关闭补选弹窗回到触发按钮。
+已采用和导入预览展示接口 ID、版本、场景、动作顺序和具体跨请求缺口。导入回执入口按 `generate/imports/{importId}` 读取授权证据，逐用例映射以实际 `caseId` 为键。重开时通过授权用例集的 `effectiveImportId` 找到生效回执，也可输入已知历史回执 ID。场景和动作按回执上的源候选解析，近期查看记录保留在本次会话。状态更新使用实时播报，错误将焦点移到恢复提示。
 
 ### 接口配置提取
 

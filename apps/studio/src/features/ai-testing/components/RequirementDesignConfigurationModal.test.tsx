@@ -1,23 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { TestThemeProvider } from '@/test/TestThemeProvider'
-import { interfaceLibraryApi } from '@/features/interface-library/api/interfaceLibrary.api'
-import { RequirementDesignConfigurationModal } from './RequirementDesignConfigurationModal'
-import { requirementDesignApi } from '../api/requirementDesign.api'
-
-vi.mock('../api/requirementDesign.api', async importOriginal => {
-  const actual = await importOriginal<typeof import('../api/requirementDesign.api')>()
-  return { ...actual, requirementDesignApi: { ...actual.requirementDesignApi, overview: vi.fn() } }
-})
-
-vi.mock('@/features/interface-library/api/interfaceLibrary.api', () => ({
-  interfaceLibraryApi: {
-    getRequirementSoftwareRepositories: vi.fn(),
-    getProjectApiInterfaces: vi.fn(),
-  },
-}))
+import { RequirementDesignConfigurationModal, type GenericRequirementDesignKind } from './RequirementDesignConfigurationModal'
 
 const clients: QueryClient[] = []
 afterEach(() => {
@@ -31,18 +17,14 @@ function response(data: unknown, status = 200) {
   return new Response(
     JSON.stringify({
       code: status === 200 ? 0 : status,
-      message: status === 200 ? 'ok' : '上传失败',
+      message: status === 200 ? 'ok' : '保存失败',
       data,
     }),
     { status, headers: { 'Content-Type': 'application/json' } },
   )
 }
 
-function listResponse<T>(items: T[]) {
-  return Object.assign([...items], { items, total: items.length })
-}
-
-function mount(kind: 'ui' | 'api', onSaved = vi.fn(), initialTaskId?: string) {
+function mount(kind: GenericRequirementDesignKind, onSaved = vi.fn(), initialTaskId?: string) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
@@ -52,7 +34,6 @@ function mount(kind: 'ui' | 'api', onSaved = vi.fn(), initialTaskId?: string) {
       <QueryClientProvider client={client}>
         <RequirementDesignConfigurationModal
           requirementId="req"
-          projectId="project-1"
           kind={kind}
           initialTaskId={initialTaskId}
           onClose={vi.fn()}
@@ -64,34 +45,7 @@ function mount(kind: 'ui' | 'api', onSaved = vi.fn(), initialTaskId?: string) {
   return { ...rendered, onSaved }
 }
 
-beforeEach(() => {
-  vi.mocked(requirementDesignApi.overview).mockResolvedValue({
-    tasks: [],
-    runCounts: { requirement_analysis: 0, function: 0, api: 0, ui: 0 },
-  })
-  vi.mocked(
-    interfaceLibraryApi.getRequirementSoftwareRepositories,
-  ).mockResolvedValue(listResponse([]))
-  vi.mocked(interfaceLibraryApi.getProjectApiInterfaces).mockResolvedValue(
-    listResponse([
-      {
-        interfaceId: 'interface-1',
-        softwareRepositoryId: 'repository-1',
-        softwareRepositoryName: '订单服务',
-        name: '创建订单',
-        method: 'POST',
-        path: '/orders',
-        description: '',
-        tags: [],
-        requirements: [],
-        sourceType: 'manual',
-        updatedAt: '2026-11-12T10:00:00',
-      },
-    ]),
-  )
-})
-
-it('UI 生成设置不再接受源码 ZIP，保存后直接完成配置', async () => {
+it('UI 生成设置不再接受源码 ZIP，保存后直接完成配置且不携带旧 API interfaceIds', async () => {
   const configurations: Record<string, unknown>[] = []
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const path = new URL(String(input), 'http://localhost').pathname
@@ -115,46 +69,26 @@ it('UI 生成设置不再接受源码 ZIP，保存后直接完成配置', async 
   expect(configurations).toHaveLength(1)
   expect(configurations[0]).toMatchObject({ newConfiguration: false })
   expect(configurations[0].requestId).toEqual(expect.any(String))
+  expect(configurations[0]).not.toHaveProperty('interfaceIds')
 })
 
-it('首次 API 配置选择接口后保存，自动使用当前需求', async () => {
-  const submitted = vi.fn()
-  vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
-    submitted(JSON.parse(String(init?.body)))
-    return response({ taskId: 'api-task' })
-  })
+it('通用非 API 生成配置在保存失败后展示错误并允许复用同一请求重试', async () => {
+  const bodies: Record<string, unknown>[] = []
+  vi.spyOn(globalThis, 'fetch')
+    .mockImplementationOnce(async (_input, init) => {
+      bodies.push(JSON.parse(String(init?.body)))
+      return response(null, 400)
+    })
+    .mockImplementationOnce(async (_input, init) => {
+      bodies.push(JSON.parse(String(init?.body)))
+      return response({ taskId: 'fn-task' })
+    })
   const user = userEvent.setup()
-  const { onSaved } = mount('api')
-  await user.click(screen.getByLabelText('选择接口'))
-  await user.click(await screen.findByText('POST /orders · 订单服务'))
+  const { onSaved } = mount('function')
   await user.click(screen.getByRole('button', { name: '保存设置' }))
-  await waitFor(() => expect(onSaved).toHaveBeenCalledWith('api-task'))
-  expect(submitted).toHaveBeenCalledWith(
-    expect.objectContaining({
-      interfaceIds: ['interface-1'],
-      requestId: expect.any(String),
-    }),
-  )
-})
-
-it('未选择接口时禁用保存', async () => {
-  mount('api')
-  expect(screen.getByRole('button', { name: '保存设置' })).toBeDisabled()
-})
-
-it('已有任务回显已选接口', async () => {
-  vi.mocked(requirementDesignApi.overview).mockResolvedValue({
-    tasks: [{
-      taskId: 'api-task',
-      kind: 'api',
-      name: '任务',
-      sourceType: 'interface_library',
-      hasSource: true,
-      sourceFilename: '',
-      interfaceIds: ['interface-1'],
-    }],
-    runCounts: { requirement_analysis: 0, function: 0, api: 1, ui: 0 },
-  })
-  mount('api', vi.fn(), 'api-task')
-  expect(await screen.findByText('POST /orders · 订单服务')).toBeInTheDocument()
+  expect(await screen.findByText('保存失败')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: '保存设置' }))
+  await waitFor(() => expect(onSaved).toHaveBeenCalledWith('fn-task'))
+  expect(bodies).toHaveLength(2)
+  expect(bodies[0].requestId).toBe(bodies[1].requestId)
 })

@@ -52,31 +52,55 @@ export type InterfaceConfig = {
   matchReport?: unknown
 }
 
-export type LegacySeed = {
+export type LegacySeedSummary = {
+  kind: 'manual_task' | 'confirmed_match'
   taskId: string
+  confirmationId?: string | null
+  runId?: string | null
   seedToken: string
   interfaceCount: number
-  interfaceConfig: InterfaceConfig
-} & ({ kind: 'manual_task' } | { kind: 'confirmed_match'; confirmationId: string })
+}
 
-type LegacySource = { expectedSeedToken: string } & (
+export type LegacySeed = LegacySeedSummary & {
+  interfaceConfig: InterfaceConfig
+}
+
+export type LegacySeedList = {
+  items: LegacySeedSummary[]
+  total: number
+  page: number
+  pageSize: number
+}
+
+export type LegacySource = { expectedSeedToken: string } & (
   { kind: 'manual_task'; taskId: string } | { kind: 'confirmed_match'; confirmationId: string }
 )
 
-export function configLegacySource(seed: LegacySeed): LegacySource {
-  return seed.kind === 'manual_task'
-    ? { kind: seed.kind, taskId: seed.taskId, expectedSeedToken: seed.seedToken }
-    : { kind: seed.kind, confirmationId: seed.confirmationId, expectedSeedToken: seed.seedToken }
+export function configLegacySource(seed: LegacySeedSummary): LegacySource {
+  if (seed.kind === 'manual_task') {
+    return { kind: seed.kind, taskId: seed.taskId, expectedSeedToken: seed.seedToken }
+  }
+  if (!seed.confirmationId?.trim()) {
+    throw new Error('缺少历史确认标识，无法复制该来源。')
+  }
+  return { kind: seed.kind, confirmationId: seed.confirmationId, expectedSeedToken: seed.seedToken }
 }
+
+export type LegacySourceState = 'none' | 'unique' | 'ambiguous'
+export type AutoCaptureBlockedReason = 'disabled' | 'stage_active' | 'ambiguous_legacy_source'
 
 export type InterfaceConfigCurrent = CurrentStage & {
   interfaceConfig?: InterfaceConfig | null
   capabilities?: { unifiedEnabled: boolean; matchEnabled: boolean; dependencyGraphEnabled?: boolean }
   legacySeed?: LegacySeed | null
+  legacyMatchRunId?: string | null
+  legacySourceState?: LegacySourceState
+  autoCaptureBlockedReason?: AutoCaptureBlockedReason | null
 }
 
 export type InterfaceConfigCandidate = CandidateDetail & {
   editable: boolean
+  emptyFromCapture?: boolean
   interfaceConfig: InterfaceConfig
   adoptedSource?: ConfigContinuationIdentity | null
 }
@@ -148,6 +172,12 @@ function send<T>(url: string, body: object, method = 'POST') {
 export const interfaceConfigApi = {
   current: (requirementId: string, signal?: AbortSignal) =>
     request<InterfaceConfigCurrent>(`${path(requirementId)}/current`, { signal, cache: 'no-store' }),
+  legacySources: (requirementId: string, page = 1, pageSize = 20, signal?: AbortSignal) =>
+    request<LegacySeedList>(
+      `${path(requirementId)}/legacy-sources?page=${page}&pageSize=${pageSize}`,
+      { signal },
+      { normalizeListResponse: false },
+    ),
   continuation: async (requirementId: string, identity?: ConfigContinuationIdentity, signal?: AbortSignal) => {
     const query = identity ? `?${new URLSearchParams(identity)}` : ''
     const result = checked<{ continuation: ConfigContinuation | null }>(
@@ -168,11 +198,26 @@ export const interfaceConfigApi = {
     request<Omit<CandidateList, 'items'> & { items: InterfaceConfigSummary[] }>(`${path(requirementId)}/candidates?page=${page}&pageSize=${pageSize}`),
   detail: (requirementId: string, candidateId: string) =>
     request<InterfaceConfigCandidate>(`${path(requirementId)}/candidates/${encodeURIComponent(candidateId)}`),
-  run: (requirementId: string, body: ConfigRun) =>
-    send<CandidateRunResult & { status: 'queued' | 'failed' }>(`${path(requirementId)}/candidate-run`, body),
-  attempt: (requirementId: string, attemptId?: string) =>
-    request<{ attempt: InterfaceConfigAttempt | null }>(`${path(requirementId)}/attempts/${attemptId ? encodeURIComponent(attemptId) : 'latest'}`),
-  create: (requirementId: string, body: { requestId: string; legacySource?: LegacySource } & ConfigChanges) =>
+  run: async (requirementId: string, body: ConfigRun) => {
+    const raw = await send<unknown>(`${path(requirementId)}/candidate-run`, body)
+    return checked<CandidateRunResult & { status: 'queued' | 'failed' }>(raw, item =>
+      record(item) &&
+      item.requestId === body.requestId &&
+      typeof item.attemptId === 'string' &&
+      Boolean(item.attemptId.trim()) &&
+      (item.status === 'queued' || item.status === 'failed'),
+    )
+  },
+  attempt: async (requirementId: string, attemptId?: string) => {
+    const res = await request<{ attempt: InterfaceConfigAttempt | null }>(
+      `${path(requirementId)}/attempts/${attemptId ? encodeURIComponent(attemptId) : 'latest'}`,
+    )
+    if (attemptId && res.attempt && res.attempt.attemptId !== attemptId) {
+      throw new Error('接口捕获尝试标识不匹配，请刷新后重试。')
+    }
+    return res
+  },
+  create: (requirementId: string, body: { requestId: string; interfaceIds?: string[]; legacySource?: LegacySource } & ConfigChanges) =>
     send<CandidateReceipt>(`${path(requirementId)}/candidates`, body),
   edit: (requirementId: string, candidateId: string, body: { requestId: string } & CandidateGuard & ConfigChanges) =>
     send<CandidateReceipt>(`${path(requirementId)}/candidates/${encodeURIComponent(candidateId)}`, body, 'PATCH'),
@@ -199,5 +244,7 @@ export const interfaceConfigApi = {
 }
 
 export function configErrorData(error: unknown) {
-  return error instanceof ApiError ? error.data as { reason?: string; attemptId?: string } | null : null
+  return error instanceof ApiError
+    ? error.data as { reason?: string; attemptId?: string; legacyMatchRunId?: string } | null
+    : null
 }

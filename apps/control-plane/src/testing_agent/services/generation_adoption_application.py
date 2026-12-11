@@ -8,6 +8,7 @@ from testing_agent.db.savepoint import ensure_outer_transaction
 from testing_agent.domain.generation_chain import API_INTERFACE_CONFIG, stage_names, upstream_stages
 from testing_agent.domain.generation_root_fingerprints import IncompleteRootInput
 from testing_agent.domain.generation_source_closure import SourceClosureError
+from testing_agent.repositories.api_interface_config import record_configuration_update
 from testing_agent.schemas.generation_candidates import (
     AdoptionCheck,
     CandidateAdoptRequest,
@@ -188,7 +189,7 @@ class CandidateAdoptionApplication:
                     requirement_id, kind, stage, request, actor_id, replay
                 )
             if stage == API_INTERFACE_CONFIG:
-                await require_config_write(self.session, requirement_id)
+                require_config_write()
             roots = await lock_adoption_roots(
                 self.session,
                 requirement_id=requirement_id,
@@ -206,6 +207,8 @@ class CandidateAdoptionApplication:
                 actor_id=actor_id,
                 current_root_hashes=roots,
             )
+            if stage == API_INTERFACE_CONFIG and not result.replayed:
+                await record_configuration_update(self.session, requirement_id)
             await self.session.commit()
             return await self._continue(requirement_id, kind, stage, request, actor_id, result)
         except IncompleteRootInput as exc:

@@ -2,10 +2,9 @@
 
 from typing import Any
 
-from testing_agent.core.errors import AppError, ErrBadRequest, ErrNotFound, dynamic_error
+from testing_agent.core.errors import AppError, ErrBadRequest, ErrNotFound
 from testing_agent.models.requirement import Requirement
 from testing_agent.repositories.ai_generate_task import AiGenerateTaskRepository
-from testing_agent.repositories.api_interface_config import has_adopted_configuration
 from testing_agent.repositories.generation_chain import GenerationChainRepository
 from testing_agent.repositories.generation_schema import candidate_schema_installed
 from testing_agent.repositories.requirement_design import RequirementDesignRepository
@@ -47,16 +46,6 @@ class RequirementDesignService:
         if requirement is None:
             raise ErrNotFound()
         return requirement
-
-    async def reject_standalone_run(
-        self, requirement_id: str, kind: DesignKind, task_id: str, user_id: str
-    ) -> None:
-        """Validate the caller's task scope, then point them at the generation chain."""
-        await self.scope(requirement_id, user_id, action="execute")
-        task = await self.access.owned_task(user_id, task_id, kind, action="read")
-        if task.requirement_id != requirement_id:
-            raise ErrNotFound()
-        raise dynamic_error(ErrBadRequest, "请在需求生成链中启动独立阶段")
 
     async def overview(self, requirement_id: str, user_id: str) -> dict[str, Any]:
         await self.scope(requirement_id, user_id)
@@ -138,24 +127,11 @@ class RequirementDesignService:
             changes: dict[str, Any] = {}
             if body.instruction is not None:
                 changes["instruction"] = body.instruction
-            if kind == "api" and body.interface_ids is not None:
-                if await has_adopted_configuration(self.task_repository.session, requirement_id):
-                    raise AppError(
-                        409,
-                        "请在接口配置阶段修改已采用清单",
-                        409,
-                        {"reason": "interface_config_adopted"},
-                    )
-                if not body.interface_ids:
-                    raise AppError(400, "请至少选择一个接口", 400)
-                changes["interfaceIds"] = body.interface_ids
             if changes:
                 return await self.commands.update(
                     kind, task_id, changes, user_id, current_read=True
                 )
             return dump_task(task)
-        if kind == "api" and not body.interface_ids:
-            raise AppError(400, "请至少选择一个接口", 400)
         return await self.commands.create(
             kind,
             sprint.project_id,
@@ -163,11 +139,7 @@ class RequirementDesignService:
                 "name": f"{requirement.name} · {LABELS[kind]}",
                 "requirementId": requirement_id,
                 "sprintId": requirement.sprint_id,
-                **(
-                    {"interfaceIds": body.interface_ids}
-                    if kind == "api"
-                    else {"sourceType": "requirement", "sourceContent": ""}
-                ),
+                **({"sourceType": "requirement", "sourceContent": ""} if kind != "api" else {}),
                 "instruction": body.instruction or "",
             },
             user_id,

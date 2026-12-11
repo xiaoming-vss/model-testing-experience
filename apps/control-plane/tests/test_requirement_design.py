@@ -1,8 +1,6 @@
 """Requirement-scoped history/configuration and execution reuse the real database paths."""
 
 from datetime import timedelta
-from types import SimpleNamespace
-from uuid import uuid4
 
 import pytest
 from pydantic import ValidationError
@@ -12,48 +10,12 @@ from support.database_read_paths import NOW, database  # noqa: F401
 from support.generation import generation_services
 
 from testing_agent.core.errors import AppError
-from testing_agent.domain.api_interface import path_key
 from testing_agent.models.ai_generate_task import AiGenerateTask as Task
-from testing_agent.models.api_interface import ApiInterface
-from testing_agent.models.software_repository import SoftwareRepository
 from testing_agent.repositories.ai_generate_task import AiGenerateTaskRepository
 from testing_agent.repositories.requirement_design import RequirementDesignRepository
 from testing_agent.schemas.requirement_design import (
     RequirementDesignConfigurationRequest as Configuration,
 )
-from testing_agent.schemas.requirement_design import RequirementDesignRunRequest as Start
-
-
-def seed_api_interface(sync):
-    sync.add(
-        SoftwareRepository(
-            software_repository_id="software-repository-1",
-            project_id="p",
-            name="订单服务",
-            description="",
-            base_path="/api/v2",
-            repository_project_id="repo-1",
-            repository_group_id="group-1",
-            repository_instance_key="",
-            repository_path="commerce/order-service",
-            repository_name="order-service",
-            repository_instance_url="https://gitlab.example.com",
-            version=1,
-            created_by_user_id="u",
-        )
-    )
-    sync.flush()
-    sync.add(
-        ApiInterface(
-            interface_id="interface-1",
-            software_repository_id="software-repository-1",
-            name="创建订单",
-            method="POST",
-            path="/orders",
-            path_key=path_key("/orders"),
-        )
-    )
-    sync.flush()
 
 
 def seed_direct_history(sync, size):
@@ -108,7 +70,7 @@ def test_workspace_requests_are_strict_and_have_no_client_owned_scope():
     with pytest.raises(ValidationError):
         Configuration(projectId="foreign")
     with pytest.raises(ValidationError):
-        Start(taskId="task", requestId="invalid", connectionId="llm")
+        Configuration(interfaceIds=["retired-interface-id"])
 
 
 async def test_default_configuration_ignores_legacy_task_and_reuses_new_chain(database):  # noqa: F811
@@ -122,34 +84,17 @@ async def test_default_configuration_ignores_legacy_task_and_reuses_new_chain(da
         await service.configure("other", "function", Configuration(taskId="task"), "u")
 
 
-async def test_workspace_old_start_rejects_standalone_execution():
-    from unittest.mock import AsyncMock
-
-    from testing_agent.core.errors import ErrBadRequest, dynamic_error
-    from testing_agent.handlers.requirement_design import start_requirement_design
-
-    reject = AsyncMock(side_effect=dynamic_error(ErrBadRequest, "请在需求生成链中启动独立阶段"))
-    service = SimpleNamespace(reject_standalone_run=reject)
-    body = Start(taskId="task", requestId=uuid4(), connectionId="llm")
-    with pytest.raises(AppError, match="请在需求生成链"):
-        await start_requirement_design("req", "function", body, "u", service)
-    reject.assert_awaited_once_with("req", "function", "task", "u")
-
-
 async def test_first_configuration_is_durable_and_reused_on_request_retry(database):  # noqa: F811
     sync, _, _ = database
 
     service = generation_services(AiGenerateTaskRepository(AsyncSessionAdapter(sync))).design
-    seed_api_interface(sync)
-    body = Configuration(interfaceIds=["interface-1"])
+    body = Configuration()
     first = await service.configure("req", "api", body, "u")
     second = await service.configure("req", "api", body, "u")
     assert first["taskId"] == second["taskId"]
     assert sync.query(Task).filter_by(task_type="api_case_generate").count() == 1
     with pytest.raises(AppError, match="已有当前生成链"):
-        await service.configure(
-            "req", "api", Configuration(newConfiguration=True, interfaceIds=["interface-1"]), "u"
-        )
+        await service.configure("req", "api", Configuration(newConfiguration=True), "u")
     from testing_agent.models.generation_candidates import (
         AiGenerationStageContent,
         RequirementGenerationChain,
@@ -161,15 +106,6 @@ async def test_first_configuration_is_durable_and_reused_on_request_retry(databa
         slot.stage
         for slot in sync.query(AiGenerationStageContent).filter_by(chain_id=chain.chain_id)
     } == {"interface_extract", "api_design", "generate"}
-
-
-async def test_api_configuration_requires_interfaces(database):  # noqa: F811
-    sync, _, _ = database
-    service = generation_services(AiGenerateTaskRepository(AsyncSessionAdapter(sync))).design
-    with pytest.raises(AppError):
-        await service.configure("req", "api", Configuration(), "u")
-    with pytest.raises(AppError):
-        await service.configure("req", "api", Configuration(interfaceIds=[]), "u")
 
 
 async def test_api_configuration_rejects_document_source(database):  # noqa: F811

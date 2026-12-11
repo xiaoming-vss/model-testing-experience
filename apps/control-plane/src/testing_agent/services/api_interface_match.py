@@ -18,11 +18,7 @@ from testing_agent.domain.api_interface_match import (
     CAPTURE_MODE,
     COMPLETE,
     CONTEXT_VERSION,
-    INPUT_VERSION,
-    MATCH_CAPABILITY,
-    MATCH_STAGE,
     MATCH_TYPE,
-    POLICY_VERSION,
     action_alignment,
     digest,
     direct_matches,
@@ -32,25 +28,19 @@ from testing_agent.domain.api_interface_match import (
 from testing_agent.domain.generation_chain import initial_stage_names
 from testing_agent.domain.generation_root_fingerprints import (
     IncompleteRootInput,
-    fingerprint_root_input,
 )
 from testing_agent.domain.generation_source_closure import RootSnapshot, SourceClosureError
 from testing_agent.domain.project_policy import ProjectAction
 from testing_agent.models.ai_generate_task import AiGenerateTask
 from testing_agent.models.ai_generation_attempt import AiGenerationAttempt
 from testing_agent.models.api_interface_match import (
-    ApiInterfaceMatchConfirmation,
     ApiInterfaceMatchReceipt,
     ApiInterfaceMatchRun,
 )
-from testing_agent.models.generation_candidates import AiGenerationCandidate
 from testing_agent.models.software_repository import SoftwareRepository
-from testing_agent.models.worker_task import WorkerTask
-from testing_agent.repositories.api_interface_config import has_adopted_configuration
 from testing_agent.repositories.api_interface_match import (
     find_confirmation,
     find_run,
-    read_catalog,
     read_direct_references,
     read_extraction_attempt,
     read_interface_summaries,
@@ -60,32 +50,22 @@ from testing_agent.repositories.api_interface_match import (
 from testing_agent.repositories.auxiliary_execution import lock_or_create_stage
 from testing_agent.repositories.generation_candidate_storage import (
     candidate_stage_scope,
-    lock_stage_content,
-    replace_current_if_unchanged,
 )
 from testing_agent.repositories.generation_current_chain import (
     bind_current_chain,
     ensure_empty_slot,
 )
 from testing_agent.schemas.api_interface_match import (
-    ConfirmMatch,
     MatchCommand,
     RetryExtraction,
-    RetryMatch,
-    Selection,
     StartMatch,
-    UpdateSelection,
 )
 from testing_agent.schemas.generation_candidates import CandidateRunRequest
 from testing_agent.schemas.requirement_design import DesignKind
 from testing_agent.services.api_interface_match_gate import require_match_capability
 from testing_agent.services.api_interface_match_source import (
     MatchInputError,
-    adopted_match_sources,
     lock_confirmed_api_source,
-    lock_selected_interfaces,
-    material_projection,
-    material_ref,
     recheck_match_inputs,
 )
 from testing_agent.services.generation_application_scope import (
@@ -94,12 +74,7 @@ from testing_agent.services.generation_application_scope import (
 )
 from testing_agent.services.generation_candidate_dispatch import dispatch_candidate_stage
 from testing_agent.services.generation_chain import GenerationChainService
-from testing_agent.services.generation_document_preparation import (
-    lock_prepared_requirement_root,
-    prepare_requirement_document,
-)
 from testing_agent.services.personal_authorization import require_personal_connection
-from testing_agent.services.stage_storage.worker import StageWorkerTransitions
 
 MATCH_KIND = cast(DesignKind, MATCH_TYPE)
 ACTIVE = {"pending", "claimed", "running"}
@@ -285,7 +260,7 @@ class ApiInterfaceMatch:
         if row.signature != signature:
             raise match_error(conflict_reason, conflict=True)
         response = {**row.response_json, "replayed": True}
-        if operation in {"confirm", "retry-extraction"} and "runId" not in response:
+        if operation == "retry-extraction" and "runId" not in response:
             confirmation = await find_confirmation(
                 self.session, self.requirement_id, response["confirmationId"]
             )
@@ -353,25 +328,6 @@ class ApiInterfaceMatch:
             await ensure_empty_slot(self.session, chain_id=chain.chain_id, stage_id=stage.id)
         return task
 
-    async def _run(self, run_id: str, *, latest: bool = False) -> ApiInterfaceMatchRun:
-        run = await find_run(self.session, self.requirement_id, run_id, lock=True)
-        if run is None:
-            raise ErrNotFound()
-        if latest:
-            current = await find_run(self.session, self.requirement_id, lock=True)
-            if current is None or current.run_id != run_id:
-                raise match_error("superseded", conflict=True)
-        return run
-
-    @staticmethod
-    def _reject_editable_start(
-        latest: ApiInterfaceMatchRun,
-        candidate: AiGenerationCandidate | None,
-        confirmed: ApiInterfaceMatchConfirmation | None,
-    ) -> None:
-        if confirmed is None and candidate is not None and candidate.disposition == "available":
-            raise match_error("editable_run_exists", conflict=True, runId=latest.run_id)
-
     async def recoverable_run_id(self, active_attempt_id: str | None = None) -> str | None:
         """Read a recoverable old run within an already authorized requirement."""
         state = await read_match_recovery_status(
@@ -385,163 +341,6 @@ class ApiInterfaceMatch:
         ):
             return run_id
         return None
-
-    async def start(self, request: StartMatch, previous_id: str | None = None) -> dict[str, Any]:
-        require_match_capability(MATCH_CAPABILITY)
-        async with self.transaction("execute") as parent:
-            await self.require_connection(request, parent)
-            signature, replay = await self.get_receipt(request, "start", previous_id or "")
-            if replay is not None:
-                return replay
-            if previous_id is None:
-                if await has_adopted_configuration(self.session, self.requirement_id):
-                    raise match_error("interface_config_adopted", conflict=True)
-                latest = await find_run(self.session, self.requirement_id, lock=True)
-                if latest is not None:
-                    _, candidate, confirmed = await run_output(self.session, latest, lock=True)
-                    self._reject_editable_start(latest, candidate, confirmed)
-        if self.chain.files is None:
-            raise match_error("missing_material")
-        try:
-            prepared = await prepare_requirement_document(
-                self.session, requirement_id=self.requirement_id, files=self.chain.files
-            )
-        except IncompleteRootInput as exc:
-            raise match_error("missing_material") from exc
-        finally:
-            await self.session.rollback()
-        async with self.transaction("execute") as parent:
-            await self.require_connection(request, parent)
-            signature, replay = await self.get_receipt(request, "start", previous_id or "")
-            if replay is not None:
-                return replay
-            if previous_id is None and await has_adopted_configuration(
-                self.session, self.requirement_id
-            ):
-                raise match_error("interface_config_adopted", conflict=True)
-            latest = await find_run(self.session, self.requirement_id, lock=True)
-            if previous_id and (latest is None or latest.run_id != previous_id):
-                await self._run(previous_id, latest=True)
-            carry: dict[str, Any] = {}
-            carry_action_ids: dict[str, str | None] = {}
-            if latest is not None:
-                attempt, earlier_candidate, confirmed = await run_output(
-                    self.session, latest, lock=True
-                )
-                if attempt.status in ACTIVE:
-                    raise match_error("stage_active", conflict=True)
-                if previous_id is None:
-                    self._reject_editable_start(latest, earlier_candidate, confirmed)
-                if (
-                    isinstance(request, RetryMatch)
-                    and request.reason == "match_failed"
-                    and attempt.status == "success"
-                ):
-                    raise match_error("match_not_failed", conflict=True)
-                if (
-                    previous_id
-                    and earlier_candidate
-                    and (isinstance(request, RetryMatch) and request.reason == "refresh_sources")
-                ):
-                    earlier = json.loads(earlier_candidate.content)
-                    align = action_alignment(earlier, frozen_input(attempt)["materialBlocks"])
-                    choices = draft(latest, earlier, frozen_input(attempt))["selections"]
-                    choices = {
-                        action_id: selected
-                        for action_id, selected in choices.items()
-                        if selected is None or selected["origin"] != "preselected"
-                    }
-                    carry_action_ids = {action_id: align.get(action_id) for action_id in choices}
-                    carry = {
-                        align[action_id]: selected
-                        for action_id, selected in choices.items()
-                        if action_id in align
-                    }
-            root = await lock_prepared_requirement_root(self.session, prepared=prepared)
-            material, profile, repositories, status = await adopted_match_sources(
-                self.session,
-                requirement_id=self.requirement_id,
-                project_id=parent.project_id,
-                document_root=root,
-                freeze=True,
-            )
-            blocks, items = material_projection(material)
-            if len(json.dumps([blocks, items], ensure_ascii=False).encode()) > 1_000_000:
-                raise match_error("material_limit_reached")
-            catalog = await read_catalog(self.session, repositories, status)
-            if not repositories:
-                raise match_error("empty_repository_scope")
-            failed_catalog = not catalog and all(
-                item["status"] in {"failed", "binding_stale"} for item in status
-            )
-            frozen = {
-                "schemaVersion": INPUT_VERSION,
-                "skillName": "mtx-match-api-interfaces",
-                "policyVersion": POLICY_VERSION,
-                "materialRef": material_ref(material),
-                "profileRef": profile,
-                "documentAttachmentIds": [file.file_id for file in prepared.attachments],
-                "materialBlocks": blocks,
-                "materialItems": items,
-                "repositories": status,
-                "catalog": catalog,
-                "catalogDigest": digest({"repositories": status, "catalog": catalog}),
-                "scopeAnalysisOmittedReason": "optional_input_not_selected",
-            }
-            task = await self.ensure_task(MATCH_KIND, parent)
-            # The browser receipt owns idempotency, while the stage owns the queue identity.
-            dispatched = await self.queue_attempt(
-                task,
-                MATCH_KIND,
-                MATCH_STAGE,
-                request,
-                root,
-                {
-                    "requirementId": self.requirement_id,
-                    "sourceType": MATCH_TYPE,
-                    "apiMatchInput": frozen,
-                },
-            )
-            run_id = dispatched.id
-            if failed_catalog:
-                worker_id = dispatched.worker_task_id
-                assert worker_id is not None
-                message = "接口目录查询失败"
-                await StageWorkerTransitions(self.session).failed(
-                    dispatched.stage_id,
-                    run_id,
-                    worker_id,
-                    error_message=message,
-                )
-                worker = await self.session.scalar(
-                    select(WorkerTask).where(
-                        WorkerTask.domain == "ai", WorkerTask.task_id == worker_id
-                    )
-                )
-                assert worker is not None
-                worker.status = "failed"
-                worker.error_message = message
-                worker.finished_at = dispatched.finished_at
-                worker.lease_expires_at = dispatched.finished_at
-            self.session.add(
-                ApiInterfaceMatchRun(
-                    run_id=run_id,
-                    requirement_id=self.requirement_id,
-                    previous_run_id=previous_id,
-                    draft_json={"carry": carry, "carryActionIds": carry_action_ids}
-                    if carry_action_ids
-                    else {},
-                )
-            )
-            result = {
-                "runId": run_id,
-                "attemptId": run_id,
-                "status": "failed" if failed_catalog else "queued",
-                "replayed": False,
-            }
-            if previous_id:
-                result["previousRunId"] = previous_id
-            return self.record_receipt(request, signature, result)
 
     async def queue_attempt(
         self,
@@ -770,344 +569,15 @@ class ApiInterfaceMatch:
                     stale[action_id] = {"actionId": action_id, "reason": "direct_reference_changed"}
         return stale
 
-    async def _editable(
-        self, run_id: str, expected_revision: int
-    ) -> tuple[ApiInterfaceMatchRun, AiGenerationCandidate, dict[str, Any], dict[str, Any]]:
-        run = await self._run(run_id, latest=True)
-        attempt, candidate, confirmed = await run_output(self.session, run, lock=True)
-        if not candidate or confirmed or candidate.disposition != "available":
-            raise match_error("draft_unavailable", conflict=True)
-        if run.draft_revision != expected_revision:
-            raise match_error(
-                "draft_revision_conflict", conflict=True, draftRevision=run.draft_revision
-            )
-        result = json.loads(candidate.content)
-        if result.get("matchMode") == CAPTURE_MODE:
-            raise match_error("draft_unavailable", conflict=True)
-        return run, candidate, result, frozen_input(attempt)
-
-    async def update_selection(self, run_id: str, request: UpdateSelection) -> dict[str, Any]:
-        require_match_capability(MATCH_CAPABILITY)
-        async with self.transaction("write") as parent:
-            signature, replay = await self.get_receipt(request, "selection", run_id)
-            if replay is not None:
-                return replay
-            run, candidate, result, frozen = await self._editable(
-                run_id, request.expected_draft_revision
-            )
-            repositories, _ = await recheck_match_inputs(
-                self.session,
-                requirement_id=self.requirement_id,
-                project_id=parent.project_id,
-                frozen=frozen,
-            )
-            chosen = draft(run, result, frozen)
-            by_action = matches_by_action(result)
-            ids = [item.action_id for item in request.changes]
-            if len(set(ids)) != len(ids) or not set(ids) <= by_action.keys():
-                raise match_error("unknown_or_duplicate_action")
-            selected_ids = sorted(
-                {item.selection.interface_id for item in request.changes if item.selection}
-            )
-            summaries: dict[str, Any] = {}
-            if selected_ids:
-                task = await self.ensure_task("api", parent)
-                _, _, summaries = await lock_selected_interfaces(
-                    self.session, task=task, interface_ids=selected_ids
-                )
-            for item in request.changes:
-                selection = item.selection
-                if selection is not None:
-                    self._validate_selection(
-                        selection, by_action[item.action_id], summaries[selection.interface_id]
-                    )
-                chosen["selections"][item.action_id] = (
-                    selection.model_dump(mode="json", by_alias=True)
-                    if selection is not None
-                    else None
-                )
-            token = coverage_token(frozen, candidate.candidate_id)
-            valid_scenarios = {item["scenarioId"] for item in result["scenarios"]}
-            review_ids = {review.scenario_id for review in request.repository_reviews}
-            if len(review_ids) != len(request.repository_reviews):
-                raise match_error("duplicate_repository_review")
-            for review in request.repository_reviews:
-                if (
-                    token is None
-                    or review.coverage_token != token
-                    or review.scenario_id not in valid_scenarios
-                ):
-                    raise match_error("invalid_repository_review")
-                chosen["repositoryReviews"][review.scenario_id] = (
-                    token if review.acknowledged else None
-                )
-            stale = await self._selection_invalidations(
-                parent.project_id, chosen, result, repositories
-            )
-            eligible = {
-                **chosen,
-                "selections": {
-                    key: value for key, value in chosen["selections"].items() if key not in stale
-                },
-            }
-            run.draft_json = {
-                **chosen,
-                "updatedBy": self.actor_id,
-                "carryActionIds": run.draft_json.get("carryActionIds", {}),
-            }
-            run.draft_revision += 1
-            return self.record_receipt(
-                request,
-                signature,
-                {
-                    "draftRevision": run.draft_revision,
-                    **chosen,
-                    "invalidations": list(stale.values()),
-                    "eligibleScenarioIds": eligible_scenarios(result, eligible, token),
-                },
-            )
-
-    @staticmethod
-    def _validate_selection(
-        selection: Selection, match: dict[str, Any], actual: dict[str, Any]
-    ) -> None:
-        if (
-            selection.record_version != actual["recordVersion"]
-            or selection.definition_digest != actual["definitionDigest"]
-        ):
-            raise match_error(
-                "interface_version_changed", conflict=True, interfaceId=selection.interface_id
-            )
-        if not actual["generatable"]:
-            raise match_error("unsupported_definition")
-        ref = {"interfaceId": selection.interface_id, "recordVersion": selection.record_version}
-        candidates = [assessment["candidateRef"] for assessment in match["assessments"]]
-        if (
-            selection.origin == "preselected"
-            and match.get("preselectedRef") != ref
-            or selection.origin == "candidate"
-            and not any(item["interfaceId"] == selection.interface_id for item in candidates)
-            or selection.origin == "manual_supplement"
-            and any(item["interfaceId"] == selection.interface_id for item in candidates)
-        ):
-            raise match_error("invalid_selection_origin")
-
-    async def confirm(self, run_id: str, request: ConfirmMatch) -> dict[str, Any]:
-        require_match_capability(CONTEXT_VERSION)
-        async with self.transaction("review") as parent:
-            await self.require_connection(request, parent)
-            signature, replay = await self.get_receipt(request, "confirm", run_id)
-            if replay is not None:
-                return replay
-            run, candidate, result, frozen = await self._editable(
-                run_id, request.expected_draft_revision
-            )
-            if candidate.candidate_id != request.candidate_id:
-                raise match_error("candidate_changed", conflict=True)
-            repositories, status = await recheck_match_inputs(
-                self.session,
-                requirement_id=self.requirement_id,
-                project_id=parent.project_id,
-                frozen=frozen,
-            )
-            chosen = draft(run, result, frozen)
-            token = coverage_token(frozen, candidate.candidate_id)
-            scenario_ids = set(request.scenario_ids)
-            excluded = set(request.acknowledge_excluded_scenario_ids)
-            all_scenarios = {item["scenarioId"] for item in result["scenarios"]}
-            if (
-                len(scenario_ids) != len(request.scenario_ids)
-                or len(excluded) != len(request.acknowledge_excluded_scenario_ids)
-                or excluded != all_scenarios - scenario_ids
-                or not scenario_ids <= set(eligible_scenarios(result, chosen, token))
-            ):
-                raise match_error("invalid_scenario_scope")
-            scenarios = [item for item in result["scenarios"] if item["scenarioId"] in scenario_ids]
-            selected = {
-                action["actionId"]: Selection.model_validate(
-                    chosen["selections"][action["actionId"]]
-                )
-                for item in scenarios
-                for action in item["actions"]
-                if chosen["selections"].get(action["actionId"])
-            }
-            if scenario_ids != set(eligible_scenarios(result, chosen, token, scope=scenario_ids)):
-                raise match_error("incomplete_dependency_scope")
-            all_dependencies = [
-                edge for item in result["scenarios"] for edge in item["dependencies"]
-            ]
-            dependencies = [edge for edge in all_dependencies if edge["toActionId"] in selected]
-            task = await self.ensure_task("api", parent)
-            interface_ids = sorted({item.interface_id for item in selected.values()})
-            repo_snapshots, definitions, summaries = await lock_selected_interfaces(
-                self.session, task=task, interface_ids=interface_ids
-            )
-            actions = actions_by_id(result)
-            scenario_by_action_data = {
-                a["actionId"]: row for row in scenarios for a in row["actions"]
-            }
-            matches = matches_by_action(result)
-            evidence = {item["evidenceId"]: item for item in result["evidence"]}
-            catalog = (
-                await read_catalog(self.session, repositories, status)
-                if any(item.origin == "preselected" for item in selected.values())
-                else []
-            )
-            for action_id, selection in selected.items():
-                actual = summaries[selection.interface_id]
-                self._validate_selection(selection, matches[action_id], actual)
-                if (
-                    selection.origin != "manual_supplement"
-                    and actual["softwareRepositoryId"] not in repositories
-                ):
-                    raise match_error("source_stale", conflict=True)
-                if selection.origin == "preselected" and (
-                    preselection(
-                        actions[action_id],
-                        scenario_by_action_data[action_id],
-                        matches[action_id],
-                        result["coverageGaps"],
-                        evidence,
-                        catalog,
-                        status,
-                    )
-                    != {
-                        "interfaceId": selection.interface_id,
-                        "recordVersion": selection.record_version,
-                    }
-                ):
-                    raise match_error("direct_reference_changed", conflict=True, actionId=action_id)
-            confirmation_id = new_id()
-            inputs = {
-                key: frozen[key]
-                for key in ("materialRef", "profileRef", "documentAttachmentIds", "catalogDigest")
-            }
-            scenario_by_action = {
-                a["actionId"]: item["scenarioId"] for item in scenarios for a in item["actions"]
-            }
-            gaps = [item for item in result["coverageGaps"] if item["scenarioId"] in scenario_ids]
-            gaps.extend(
-                {
-                    "code": {
-                        "data": "cross_request_data",
-                        "state": "cross_request_state",
-                        "sequence": "sequence_not_executed",
-                    }[edge["kind"]],
-                    "scenarioId": scenario_by_action[edge["toActionId"]],
-                    "actionId": edge["toActionId"],
-                    "sourceBlockIds": edge["sourceBlockIds"],
-                    "detail": "单请求用例无法执行此动作依赖",
-                }
-                for edge in dependencies
-            )
-            keys = {}
-            for row in definitions:
-                identifier = row["interfaceId"]
-                interface_key = "if_" + identifier.encode("utf-8").hex()
-                row["interfaceKey"] = interface_key
-                linked = {
-                    aid: item for aid, item in selected.items() if item.interface_id == identifier
-                }
-                keys[interface_key] = {
-                    "interfaceId": identifier,
-                    "recordVersion": summaries[identifier]["recordVersion"],
-                    "definitionDigest": summaries[identifier]["definitionDigest"],
-                    "actionIds": list(linked),
-                    "automatic": any(
-                        item.origin != "manual_supplement" for item in linked.values()
-                    ),
-                }
-            context = {
-                "schemaVersion": CONTEXT_VERSION,
-                "confirmationId": confirmation_id,
-                "inputRefs": inputs,
-                "interfaces": keys,
-                "scenarioIds": sorted(scenario_ids),
-                "excludedScenarioIds": sorted(excluded),
-                "scenarios": scenarios,
-                "evidence": result["evidence"],
-                "coverageGaps": gaps,
-                "dependencies": dependencies,
-                "policyVersion": POLICY_VERSION,
-                "selections": {
-                    aid: item.model_dump(mode="json", by_alias=True)
-                    for aid, item in selected.items()
-                },
-                "repositoryCoverage": frozen["repositories"],
-                "repositoryReviews": chosen["repositoryReviews"],
-            }
-            source = {
-                "taskId": task.task_id,
-                "taskType": task.task_type,
-                "requirementId": self.requirement_id,
-                "sourceType": "interface_library",
-                "apiWorkflowVersion": "api_three_stage/1.0",
-                "softwareRepositories": repo_snapshots,
-                "interfaces": definitions,
-                "apiMatchContext": context,
-                "generationChainManaged": True,
-                "requirement": {
-                    "requirementId": self.requirement_id,
-                    "name": task.name,
-                    "instruction": "",
-                },
-            }
-            root = fingerprint_root_input("api_match_confirmation", source)
-            context["scopeDigest"] = root.content_hash
-            slot = await lock_stage_content(
-                self.session, chain_id=candidate.chain_id, stage_id=candidate.stage_id
-            )
-            if slot is None:
-                raise match_error("source_stale", conflict=True)
-            match_token = await replace_current_if_unchanged(
-                self.session,
-                stage_id=candidate.stage_id,
-                expected_content_token=slot.content_token,
-                candidate_id=candidate.candidate_id,
-                expected_candidate_token=candidate.candidate_token,
-                actor_id=self.actor_id,
-                comment="确认接口匹配范围",
-            )
-            if match_token is None:
-                raise match_error("candidate_changed", conflict=True)
-            extraction = await self.queue_attempt(
-                task, "api", "interface_extract", request, root, source
-            )
-            self.session.add(
-                ApiInterfaceMatchConfirmation(
-                    confirmation_id=confirmation_id,
-                    run_id=run.run_id,
-                    candidate_id=candidate.candidate_id,
-                    confirmed_by=self.actor_id,
-                    first_attempt_id=extraction.id,
-                    scope_digest=root.content_hash,
-                    snapshot_json={"source": source, "inputs": inputs},
-                )
-            )
-            return self.record_receipt(
-                request,
-                signature,
-                {
-                    **self._confirmation_receipt_identity(
-                        request, run.run_id, candidate.candidate_id
-                    ),
-                    "confirmationId": confirmation_id,
-                    "matchCurrentToken": match_token,
-                    "extractionAttemptId": extraction.id,
-                    "status": "extract_queued",
-                    "replayed": False,
-                },
-            )
-
     async def retry_extraction(
         self, confirmation_id: str, request: RetryExtraction
     ) -> dict[str, Any]:
-        require_match_capability(CONTEXT_VERSION)
         async with self.transaction("execute") as parent:
             await self.require_connection(request, parent)
             signature, replay = await self.get_receipt(request, "retry-extraction", confirmation_id)
             if replay is not None:
                 return replay
+            require_match_capability(CONTEXT_VERSION)
             scope = await candidate_stage_scope(
                 self.session,
                 requirement_id=self.requirement_id,

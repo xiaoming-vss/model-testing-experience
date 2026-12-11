@@ -4,7 +4,7 @@
 
 import json
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -40,8 +40,11 @@ from testing_agent.models.software_repository import SoftwareRepository
 from testing_agent.models.worker_task import WorkerTask
 from testing_agent.repositories.api_interface_config import (
     active_match_attempt,
-    blocks_initial_configuration,
     configuration_attempt,
+    configuration_attempt_status,
+    has_adopted_configuration,
+    legacy_interface_source_count,
+    precutover_capture_has_ambiguous_history,
 )
 from testing_agent.repositories.api_interface_match import (
     lock_repository_bindings,
@@ -56,7 +59,6 @@ from testing_agent.repositories.generation_candidate_storage import (
 from testing_agent.schemas.api_dependency_graph import GraphScenario, ScenarioGap
 from testing_agent.schemas.api_interface_config import (
     CandidateBase,
-    ConfigAttempt,
     ConfigAttemptRead,
     ConfigRun,
     CurrentBase,
@@ -66,6 +68,11 @@ from testing_agent.services.api_interface_config import (
     ApiInterfaceConfig,
     local_candidate,
     require_config_write,
+)
+from testing_agent.services.api_interface_config_state import (
+    CATALOG_FAILURE_CODE,
+    CATALOG_FAILURE_MESSAGE,
+    attempt_view,
 )
 from testing_agent.services.api_interface_match import MATCH_KIND, match_error
 from testing_agent.services.api_interface_match_gate import require_match_capability
@@ -83,31 +90,6 @@ from testing_agent.services.generation_document_preparation import (
 from testing_agent.services.stage_storage.worker import StageWorkerTransitions
 
 
-def attempt_view(attempt: AiGenerationAttempt) -> ConfigAttempt:
-    result = (attempt.output_context_json or {}).get(CONFIG_RUN, {})
-    status: Literal["queued", "running", "succeeded", "empty", "failed"] = (
-        "queued"
-        if attempt.status in {"pending", "claimed"}
-        else "running"
-        if attempt.status == "running"
-        else "failed"
-        if attempt.status != "success"
-        else "succeeded"
-        if result.get("candidateId")
-        else "empty"
-    )
-    return ConfigAttempt(
-        attempt_id=attempt.id,
-        status=status,
-        candidate_id=result.get("candidateId"),
-        error_code=result.get("errorCode", "match_failed" if status == "failed" else ""),
-        error_message=result.get(
-            "errorMessage", "匹配未完成，请重试" if status == "failed" else ""
-        ),
-        warnings=result.get("warnings", []),
-    )
-
-
 class InterfaceConfigMatch:
     def __init__(self, configuration: ApiInterfaceConfig) -> None:
         self.config = configuration
@@ -117,33 +99,34 @@ class InterfaceConfigMatch:
 
     async def attempt(self, attempt_id: str | None) -> ConfigAttemptRead:
         await self.config.project_id()
-        row = await configuration_attempt(self.session, self.requirement_id, attempt_id)
+        row = await configuration_attempt_status(self.session, self.requirement_id, attempt_id)
         if attempt_id and row is None:
             raise ErrNotFound()
-        return ConfigAttemptRead(attempt=attempt_view(row) if row else None)
+        return ConfigAttemptRead(attempt=attempt_view(row[0], row[1], row[2]) if row else None)
 
     async def _base(
-        self, request: ConfigRun, scoped: tuple[str, str, Any], project_id: str
-    ) -> tuple[InterfaceConfigSelection, MatchEvidenceRefs]:
+        self, request: ConfigRun, scoped: tuple[str, str, Any]
+    ) -> tuple[InterfaceConfigSelection, MatchEvidenceRefs, bool]:
         if request.retry_attempt_id:
             previous = await configuration_attempt(
                 self.session, self.requirement_id, request.retry_attempt_id
             )
             if previous is None:
                 raise ErrNotFound()
-            if attempt_view(previous).status not in {"failed", "empty"}:
+            status = attempt_view(
+                previous.id, previous.status, (previous.output_context_json or {}).get(CONFIG_RUN)
+            ).status
+            if status not in {"failed", "empty"}:
                 raise match_error("match_not_failed", conflict=True)
             source = (previous.input_snapshot_json or {})["source"][CONFIG_RUN]
             return (
                 InterfaceConfigSelection.model_validate(source["base"]),
                 source.get(MATCH_EVIDENCE_REFS, {}),
+                True,
             )
         base = request.base
         if isinstance(base, LegacyBase):
-            legacy = await self.config.legacy(project_id, base.legacy_source)
-            if legacy is None:
-                raise match_error("source_stale", conflict=True)
-            return legacy[1], {}
+            return await self.config.lock_legacy_seed(base.legacy_source), {}, True
         if isinstance(base, CandidateBase):
             row = await self.config.checked_candidate(
                 scoped, base.candidate_id, base.expected_candidate_token, base.expected_attempt_id
@@ -151,25 +134,29 @@ class InterfaceConfigMatch:
             return (
                 InterfaceConfigSelection.model_validate_json(row.content),
                 capture_evidence_refs(row.source_snapshot_json),
+                True,
             )
+        slot = await lock_stage_content(self.session, chain_id=scoped[0], stage_id=scoped[1])
         if isinstance(base, CurrentBase):
-            slot = await lock_stage_content(self.session, chain_id=scoped[0], stage_id=scoped[1])
-            if (
-                slot
-                and not slot.source_candidate_id
-                and base.expected_current_token == "uninitialized"
+            if slot is None or (
+                slot.content_token != base.expected_current_token
+                and not (
+                    not slot.source_candidate_id and base.expected_current_token == "uninitialized"
+                )
             ):
-                return InterfaceConfigSelection(), {}
-            if slot is None or slot.content_token != base.expected_current_token:
                 raise match_error("concurrent_change", conflict=True)
+        if slot and slot.source_candidate_id:
             if slot.invalidated_at:
                 raise match_error("source_stale", conflict=True)
             if slot.content:
                 return (
                     InterfaceConfigSelection.model_validate_json(slot.content),
                     capture_evidence_refs(slot.source_snapshot_json),
+                    True,
                 )
-        return InterfaceConfigSelection(), {}
+        if await legacy_interface_source_count(self.session, self.requirement_id) > 1:
+            raise match_error("ambiguous_legacy_source", conflict=True)
+        return InterfaceConfigSelection(), {}, False
 
     async def start(self, request: ConfigRun) -> dict[str, Any]:
         operation = "interface-config-match"
@@ -180,7 +167,7 @@ class InterfaceConfigMatch:
             )
             if replay is not None:
                 return replay
-            await require_config_write(self.session, self.requirement_id)
+            require_config_write()
             require_match_capability(CAPTURE_CAPABILITY)
         files = self.config.chain.files
         if files is None:
@@ -200,7 +187,7 @@ class InterfaceConfigMatch:
             )
             if replay is not None:
                 return replay
-            await require_config_write(self.session, self.requirement_id)
+            require_config_write()
             require_match_capability(CAPTURE_CAPABILITY)
             await self.match.ensure_task(MATCH_KIND, parent)
             match_scope = await candidate_stage_scope(
@@ -217,19 +204,8 @@ class InterfaceConfigMatch:
                 ):
                     metadata["legacyMatchRunId"] = legacy_run
                 raise match_error("stage_active", conflict=True, **metadata)
-            # Read any precise legacy seed before allocating the new API task.
-            scoped = await self.config.scope()
-            historical = request.base
-            evidence_refs: MatchEvidenceRefs
-            if isinstance(historical, LegacyBase) and scoped is None:
-                value = await self.config.legacy(parent.project_id, historical.legacy_source)
-                if value is None:
-                    raise match_error("source_stale", conflict=True)
-                base, evidence_refs = value[1], {}
-                scoped = await self.config.ensure_scope(parent)
-            else:
-                scoped = await self.config.ensure_scope(parent)
-                base, evidence_refs = await self._base(request, scoped, parent.project_id)
+            scoped = await self.config.ensure_scope(parent)
+            base, evidence_refs, known_base = await self._base(request, scoped)
             root = await lock_prepared_requirement_root(self.session, prepared=prepared)
             try:
                 material = await lock_current_material(
@@ -330,6 +306,7 @@ class InterfaceConfigMatch:
                         "schemaVersion": CONFIG_VERSION,
                         "taskId": scoped[2].task_id,
                         "base": base.model_dump(mode="json", by_alias=True),
+                        "knownBase": known_base,
                         **({MATCH_EVIDENCE_REFS: evidence_refs} if evidence_refs else {}),
                         "baseRef": request.base.model_dump(mode="json", by_alias=True)
                         if request.base
@@ -342,12 +319,12 @@ class InterfaceConfigMatch:
             failed = not catalog and not any(item["status"] in COMPLETE for item in statuses)
             if failed:
                 assert attempt.worker_task_id is not None
-                message = "接口目录查询失败，请重试"
+                message = CATALOG_FAILURE_MESSAGE
                 await StageWorkerTransitions(self.session).failed(
                     attempt.stage_id, attempt.id, attempt.worker_task_id, error_message=message
                 )
                 attempt.output_context_json = {
-                    CONFIG_RUN: {"errorCode": "repo_query_failed", "errorMessage": message}
+                    CONFIG_RUN: {"errorCode": CATALOG_FAILURE_CODE, "errorMessage": message}
                 }
                 worker = await self.session.scalar(
                     select(WorkerTask).where(
@@ -382,8 +359,24 @@ async def publish_interface_configuration(
     )
     if scoped is None or scoped[2].task_id != target["taskId"] or not attempt.requested_by:
         raise ErrNotFound()
-    if await blocks_initial_configuration(session, source["requirementId"]):
-        return {CONFIG_RUN: {"candidateId": None, "warnings": ["ambiguous_legacy_source"]}}
+    requirement_id = source["requirementId"]
+    base_ref = target.get("baseRef") or {}
+    known_base = target.get(
+        "knownBase",
+        (
+            base_ref.get("kind") in {"candidate", "legacy"}
+            or (base_ref.get("kind") == "current" and bool(target["base"].get("interfaceIds")))
+            or bool(target.get("retryAttemptId"))
+        ),
+    )
+    if not known_base and not await has_adopted_configuration(session, requirement_id):
+        ambiguous = (
+            await legacy_interface_source_count(session, requirement_id) > 1
+            if "knownBase" in target
+            else await precutover_capture_has_ambiguous_history(session, scoped[2])
+        )
+        if ambiguous:
+            return {CONFIG_RUN: {"candidateId": None, "warnings": ["ambiguous_legacy_source"]}}
     frozen = source["apiMatchInput"]
     base = InterfaceConfigSelection.model_validate(target["base"])
     catalog = {row["interfaceId"]: row for row in frozen["catalog"]}
@@ -495,6 +488,11 @@ async def publish_interface_configuration(
         match_evidence_refs={
             key: ref for key, ref in evidence_refs.items() if merged.sources.get(key) == "automatic"
         },
+        legacy_source=(
+            LegacyBase.model_validate(base_ref).legacy_source
+            if base_ref.get("kind") == "legacy"
+            else None
+        ),
     )
     return {CONFIG_RUN: {"candidateId": candidate_id, "warnings": warnings}}
 

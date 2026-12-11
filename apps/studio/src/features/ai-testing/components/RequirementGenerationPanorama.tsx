@@ -20,7 +20,6 @@ import { GenerationChainModal } from './GenerationChainModal'
 import { RequirementRepositoryProfileInspector } from './RequirementRepositoryProfileInspector'
 import { RequirementRepositoryProfileReading } from './RequirementRepositoryProfileReading'
 import { UiGenerationSourcePanel } from './UiGenerationSourcePanel'
-import { ApiConfigurationSource } from './ApiGenerationSourcePanel'
 import { FunctionalCaseRelationsModal } from './FunctionalCaseRelationsModal'
 import { RequirementGenerationCanvas } from './RequirementGenerationCanvas'
 import { animateInspectorContents, animateReadingExit, setReadingOrigin } from './readingTransition'
@@ -67,7 +66,7 @@ export function RequirementGenerationPanorama({ actorId, requirementId, requirem
   const [relationsOpen, setRelationsOpen] = useState(false)
   const [profileReadingOpen, setProfileReadingOpen] = useState(false)
   const [special, setSpecial] = useState<SpecialKind | null>(null)
-  const [sourceSelected, setSourceSelected] = useState<'ui' | 'api' | null>(null)
+  const [sourceSelected, setSourceSelected] = useState<'ui' | null>(null)
   const [inspectorOpen, setInspectorOpen] = useState(false)
   const [inspectorCollapsed, setInspectorCollapsed] = useState(false)
   const inspectorId = useId()
@@ -249,15 +248,24 @@ export function RequirementGenerationPanorama({ actorId, requirementId, requirem
     ? `画像 ${profileSelectedCandidate?.label ?? '未选择'} · 材料整理 ${profileMaterialLabel} · ${profileWorkspace.bindings.length} 个仓库`
     : stageRunning ? '' : activeStage?.blockedReason ?? ''
   const inspectorSelection = sourceSelected ? `${sourceSelected}-source` : special ?? `${selected?.kind}:${selected?.stage}`
+  const configReading = modalOpen && selected?.kind === 'api' && selected.stage === INTERFACE_CONFIG_STAGE
   const extractionReading = modalOpen && selected?.kind === 'api' && selected.stage === 'interface_extract'
+  const apiConfigStage = apiConfigStageEntry(chains)
+  const openApiConfig = (origin?: HTMLElement) => openStageContent('api', apiConfigStage, origin)
   return <div className="gc-panorama gc-canvas-panorama flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-hidden p-0">
     {workspace.personalLlm.dialog}
     <div className="gc-canvas-workspace flex min-h-0 min-w-0 flex-1 gap-3 max-narrow:flex-col max-narrow:overflow-auto"><div ref={stageRef} className={`gc-canvas-stage relative flex min-h-0 min-w-0 flex-1 max-narrow:w-full max-narrow:h-[min(60vh,600px)] max-narrow:min-h-[380px] max-narrow:flex-none${readingOpen ? ' is-reading' : ''}`}><div className="gc-canvas-map flex min-h-0 min-w-0 flex-1" inert={readingOpen}><RequirementGenerationCanvas canWrite={canWrite} chains={visibleChains} selected={inspectorOpen && !sourceSelected ? selected : undefined} special={inspectorOpen ? special : null} profile={profileCard} relations={relations}
-      sourceSelected={inspectorOpen ? sourceSelected : null} onSelectSource={(kind, origin) => { if (!canNavigateAway()) return; originRef.current = origin; setInspectorOpen(true); setSourceSelected(kind); setSpecial(null); setModalOpen(false); setDocumentOpen(false); setRelationsOpen(false) }}
+      sourceSelected={inspectorOpen ? sourceSelected : null} onSelectSource={(kind, origin) => {
+        if (kind === 'api') { openApiConfig(origin); return }
+        if (!canNavigateAway()) return
+        originRef.current = origin; setInspectorOpen(true); setSourceSelected(kind); setSpecial(null); setModalOpen(false); setDocumentOpen(false); setRelationsOpen(false)
+      }}
       onOpenStage={openStageContent} onOpenSpecial={openSpecial} onOpenTab={tab => { if (canNavigateAway()) onOpenTab(tab) }} /></div>      <GenerationArtifactFrame hideHeader open={documentOpen} title="需求文档" onCancel={() => closeReading(() => setDocumentOpen(false))}
         className="generation-chain-document">{documentPreview}</GenerationArtifactFrame>
       <GenerationChainModal inspectorContainer={inspectorContainer} inspectorActionContainer={inspectorActionContainer} workspace={workspace} requirementId={requirementId} requirementName={requirementName} projectId={projectId} actorId={actorId} open={modalOpen}
-        uiSourceOptions={uiSourceOptionsState} onOpenProfile={openProfileGuide} extractionTarget={extractionAttempt} onOpenExtraction={target => openStageContent('api', extractionStageEntry(chains), undefined, target)}
+        uiSourceOptions={uiSourceOptionsState} onOpenProfile={openProfileGuide} extractionTarget={extractionAttempt} extractionFailureRunId={extractionFailureId(chains)}
+        onOpenExtraction={target => openStageContent('api', extractionStageEntry(chains), undefined, target)}
+        onOpenConfig={() => openApiConfig(originRef.current)}
         chooseGitlab={profileWorkspace.personalGitlab.choose} gitlabDialog={profileWorkspace.personalGitlab.dialog}
         onClose={leaveReading} onOpenLegacy={onOpenTab} />
       <GenerationArtifactFrame hideHeader open={profileReadingOpen} title="仓库画像" onCancel={closeProfileReading}
@@ -281,31 +289,9 @@ export function RequirementGenerationPanorama({ actorId, requirementId, requirem
             busy={Boolean(sourceChain?.busy || sourceChain?.stages.some(item => item.state === 'running'))}
             existingSource={showUiSourceSnapshot ? uiSourceSnapshot.data : undefined}
             snapshotLoading={showUiSourceSnapshot && uiSourceSnapshot.isPending}
-            onOpenCandidate={() => { void (async () => {
-              try {
-                if (!sourceChain?.configured) {
-                  await requirementDesignApi.configure(requirementId, 'ui', {
-                    requestId: uiConfigurationRequestId, newConfiguration: false,
-                  })
-                }
-                const result = await overview.refetch()
-                if (result.error) throw result.error
-                const uiChain = result.data?.chains.find(item => item.kind === 'ui')
-                const entry = uiChain?.stages.find(item => item.stage === 'ui_surface')
-                if (!uiChain?.candidateMode || !entry) throw new Error('UI 候选工作区尚未就绪，请刷新后重试')
-                openStageContent('ui', entry)
-              } catch (error) {
-                message.error(getErrorMessage(error))
-              }
-            })() }}
+            onOpenCandidate={() => { void openUiCandidateStage(requirementId, uiConfigurationRequestId, sourceChain, overview.refetch, entry => openStageContent('ui', entry)) }}
             onOpenProfile={openProfileGuide} /> : null}
-          {sourceSelected === 'api' ? <ApiConfigurationSource key={requirementId} actorId={actorId} requirementId={requirementId} projectId={projectId} taskId={sourceChain?.taskId} canWrite={canWrite}
-            onOpenConfig={() => openStageContent('api', interfaceConfigStage, originRef.current)}
-            busy={Boolean(sourceChain?.busy || sourceChain?.stages.some(item => item.state === 'running'))}
-            profileCandidate={profileLatestCandidate} profileLoading={profileWorkspace.candidateViewsLoading} onOpenProfile={openProfileGuide} onSaved={refresh}
-            extractionStage={sourceChain?.stages.find(item => item.stage === 'interface_extract')} onOpenStage={openStageContent}
-            materialStage={chains.find(item => item.kind === 'requirement_analysis')?.stages.find(item => item.stage === 'extracting_text')} /> : null}
-          {!extractionReading && activeChain?.kind === 'api' && activeStage?.blockedReason ? <section className="gc-inspector-section">
+          {!configReading && !extractionReading && activeChain?.kind === 'api' && activeStage?.blockedReason ? <section className="gc-inspector-section">
             <Alert showIcon type="info" title={activeStage.blockedReason} />
           </section> : null}
           {workspace.detail.error && !special && !sourceSelected ? <Alert type="error" showIcon title={getErrorMessage(workspace.detail.error)} action={<Button onClick={() => void workspace.detail.refetch()}>重试</Button>} /> : null}
@@ -316,7 +302,7 @@ export function RequirementGenerationPanorama({ actorId, requirementId, requirem
               <p>可比较多份候选、选择试生成来源，并采用任意基于有效冻结来源的结果。</p>
               <Button onClick={() => openStageContent(activeChain.kind, activeStage)}>打开候选工作区</Button>
             </section> : null}
-            {!extractionReading && activeStage?.state === 'failed' ? <section className="gc-inspector-section" key={`${inspectorSelection}:failure`}><h3>失败详情</h3><Alert showIcon type="error" style={{ whiteSpace: 'pre-line' }} title={activeStage.errorMessage || '阶段执行失败，Worker 未返回具体原因'} /><p className="gc-failure-meta m-0 text-[11px] leading-[1.6] text-[var(--app-surface-text-muted)] [overflow-wrap:anywhere]">{generationFailureMeta(activeStage) || '请重新执行；若持续失败，请查看 Worker 日志。'}</p></section> : null}
+            {!configReading && !extractionReading && activeStage?.state === 'failed' ? <section className="gc-inspector-section" key={`${inspectorSelection}:failure`}><h3>失败详情</h3><Alert showIcon type="error" style={{ whiteSpace: 'pre-line' }} title={activeStage.errorMessage || '阶段执行失败，Worker 未返回具体原因'} /><p className="gc-failure-meta m-0 text-[11px] leading-[1.6] text-[var(--app-surface-text-muted)] [overflow-wrap:anywhere]">{generationFailureMeta(activeStage) || '请重新执行；若持续失败，请查看 Worker 日志。'}</p></section> : null}
 </>}
           <div ref={setInspectorContainer} />
         </div><div className="gc-inspector-footer max-h-[60%] flex-none overflow-auto empty:hidden" ref={setInspectorActionContainer} /></> : <Empty description="选择一个阶段查看详情" image={Empty.PRESENTED_IMAGE_SIMPLE} />}
@@ -324,6 +310,36 @@ export function RequirementGenerationPanorama({ actorId, requirementId, requirem
     {!chains.length ? <Empty description="暂无生成链" /> : null}
 
   </div>
+}
+
+async function openUiCandidateStage(
+  requirementId: string,
+  requestId: string,
+  sourceChain: GenerationChain | undefined,
+  refetchOverview: () => Promise<{ error: unknown; data?: { chains: GenerationChain[] } }>,
+  onOpen: (stage: GenerationChainStage) => void,
+) {
+  try {
+    if (!sourceChain?.configured) {
+      await requirementDesignApi.configure(requirementId, 'ui', { requestId, newConfiguration: false })
+    }
+    const result = await refetchOverview()
+    if (result.error) throw result.error
+    const uiChain = result.data?.chains.find(item => item.kind === 'ui')
+    const entry = uiChain?.stages.find(item => item.stage === 'ui_surface')
+    if (!uiChain?.candidateMode || !entry) throw new Error('UI 候选工作区尚未就绪，请刷新后重试')
+    onOpen(entry)
+  } catch (error) {
+    message.error(getErrorMessage(error))
+  }
+}
+
+function apiConfigStageEntry(chains: GenerationChain[]): GenerationChainStage {
+  return chains.find(item => item.kind === 'api')?.stages.find(item => item.stage === INTERFACE_CONFIG_STAGE) ?? interfaceConfigStage
+}
+
+function extractionFailureId(chains: GenerationChain[]) {
+  return chains.find(item => item.kind === 'api')?.stages.find(item => item.stage === 'interface_extract')?.failureRunId
 }
 
 function extractionStageEntry(chains: GenerationChain[]): GenerationChainStage {

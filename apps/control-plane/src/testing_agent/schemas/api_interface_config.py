@@ -148,13 +148,24 @@ class LegacySource(CandidateContract):
         raise ValueError("请选择明确的历史来源")
 
 
-class LegacySeed(CandidateContract):
+class LegacySeedSummary(CandidateContract):
     kind: Literal["manual_task", "confirmed_match"]
     task_id: Identifier
     confirmation_id: Identifier | None = None
+    run_id: Identifier | None = None
     seed_token: str
     interface_count: int
+
+
+class LegacySeed(LegacySeedSummary):
     interface_config: InterfaceConfigView
+
+
+class LegacySeedList(CandidateContract):
+    items: list[LegacySeedSummary]
+    total: int
+    page: int
+    page_size: int
 
 
 class ConfigCapabilities(CandidateContract):
@@ -168,6 +179,10 @@ class ConfigCurrent(CurrentStageView):
     interface_config: InterfaceConfigView | None = None
     legacy_seed: LegacySeed | None = None
     legacy_match_run_id: Identifier | None = None
+    legacy_source_state: Literal["none", "unique", "ambiguous"]
+    auto_capture_blocked_reason: (
+        Literal["disabled", "stage_active", "ambiguous_legacy_source"] | None
+    ) = None
 
 
 class ConfigContinuation(CandidateContract):
@@ -192,6 +207,7 @@ class ConfigDetail(CandidateDetailView):
     interface_config: InterfaceConfigView
     interface_count: int
     editable: bool
+    empty_from_capture: bool = Field(default=False, exclude_if=lambda value: not value)
     adopted_source: ConfigAdoptedSource | None = Field(
         default=None, exclude_if=lambda value: value is None
     )

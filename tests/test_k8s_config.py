@@ -31,6 +31,9 @@ initial_password = "initial-password-000000000000"
 [control_plane.integration_execution]
 enabled = false
 
+[control_plane.api_interface_match]
+unified_config_enabled = true
+
 [control_plane.storage.s3]
 enabled = false
 
@@ -133,6 +136,21 @@ class K8sConfigCheckTests(unittest.TestCase):
         result = self.run_check()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("0 failure(s)", result.stdout)
+
+    def test_interface_configuration_flags_must_agree(self) -> None:
+        self.write_values(**{
+            "control-plane-values.yaml": CONTROL_PLANE_VALUES
+            + "\n  api_interface_match:\n    unified_config_enabled: false\n"
+        })
+        result = self.run_check()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("unified_config_enabled differs from platform config", result.stdout)
+        self.write_values(**{
+            "control-plane-values.yaml": CONTROL_PLANE_VALUES
+            + "\n  api_interface_match:\n    unified_config_enabled: true\n"
+        })
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_worker_protocol_strict_switches_require_advertisement(self) -> None:
         for name in ("strict_reads", "strict_checkpoints"):

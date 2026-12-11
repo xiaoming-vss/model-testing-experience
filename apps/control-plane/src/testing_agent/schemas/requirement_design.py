@@ -19,19 +19,7 @@ class RequirementDesignConfigurationRequest(DesignModel):
     new_configuration: bool = False
     request_id: UUID | None = None
     source_content: str | None = None
-    interface_ids: list[str] | None = None
     instruction: str | None = None
-
-
-class RequirementDesignRunRequest(DesignModel):
-    task_id: str = Field(min_length=1, max_length=64)
-    request_id: UUID
-    connection_id: str = Field(min_length=1, max_length=64)
-    checkpoint_enabled: bool = False
-    instruction: str | None = None
-    function_case_ids: list[str] | None = Field(
-        default=None, description="UI 生成选中的正式功能用例编号；未传时沿用当前需求全部正式用例"
-    )
 
 
 class RequirementDesignTaskSummary(DesignModel):

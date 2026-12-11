@@ -57,12 +57,10 @@ from testing_agent.handlers.requirement_design import (
     configure_requirement_design,
     get_requirement_design,
     list_requirement_design_runs,
-    start_requirement_design,
 )
 from testing_agent.schemas.ai_generate_task import (
     AiGenerateRunHistoryResponse,
     AiGenerateTaskResponse,
-    AiGenerateTaskRunResponse,
 )
 from testing_agent.schemas.api_dependency_graph import (
     ScenarioCollectionPreview,
@@ -76,13 +74,12 @@ from testing_agent.schemas.api_interface_config import (
     ConfigList,
     ConfigMutationReceipt,
     ConfigRunReceipt,
+    LegacySeedList,
 )
 from testing_agent.schemas.api_interface_match import (
     MatchConfirmationReceipt,
     MatchExtractionAttemptView,
     MatchRunRead,
-    MatchRunReceipt,
-    MatchSelectionReceipt,
 )
 from testing_agent.schemas.common import ApiResponse, EmptyData, ListResponse
 from testing_agent.schemas.generation_candidates import (
@@ -166,10 +163,6 @@ router.post(
     "/requirements/{requirement_id}/design/{kind}/configuration",
     response_model=ApiResponse[AiGenerateTaskResponse],
 )(configure_requirement_design)
-router.post(
-    "/requirements/{requirement_id}/design/{kind}/run",
-    response_model=ApiResponse[AiGenerateTaskRunResponse],
-)(start_requirement_design)
 
 router.get(
     "/requirements/{requirement_id}/repository-profile/candidates",
@@ -231,6 +224,9 @@ router.post(
 )(api_interface_config.scenario_import)
 router.get(_config_path + "/current", response_model=ApiResponse[ConfigCurrent])(
     api_interface_config.current
+)
+router.get(_config_path + "/legacy-sources", response_model=ApiResponse[LegacySeedList])(
+    api_interface_config.legacy_sources
 )
 router.get(_config_path + "/continuation", response_model=ApiResponse[ConfigContinuationRead])(
     api_interface_config.continuation
@@ -332,28 +328,12 @@ router.post(
 
 
 _match_path = "/requirements/{requirement_id}/generation/api/interface-match"
-router.post(_match_path + "/runs", status_code=202, response_model=ApiResponse[MatchRunReceipt])(
-    api_interface_match.start_match
-)
 router.get(_match_path + "/runs/latest", response_model=ApiResponse[MatchRunRead])(
     api_interface_match.latest_match
 )
 router.get(_match_path + "/runs/{run_id}", response_model=ApiResponse[MatchRunRead])(
     api_interface_match.read_match
 )
-router.patch(
-    _match_path + "/runs/{run_id}/selection", response_model=ApiResponse[MatchSelectionReceipt]
-)(api_interface_match.update_match)
-router.post(
-    _match_path + "/runs/{run_id}/confirm",
-    status_code=202,
-    response_model=ApiResponse[MatchConfirmationReceipt],
-)(api_interface_match.confirm_match)
-router.post(
-    _match_path + "/runs/{run_id}/retry",
-    status_code=202,
-    response_model=ApiResponse[MatchRunReceipt],
-)(api_interface_match.retry_match)
 router.post(
     _match_path + "/confirmations/{confirmation_id}/retry-extraction",
     status_code=202,

@@ -1,38 +1,30 @@
-# MTX API 接口匹配 v1 契约
+# API 旧场景匹配与历史确认契约
 
-本文定义旧场景匹配与确认。统一接口配置的捕获能力、Skill 和普通 API 下游见[统一接口配置契约](api-interface-config-contract.md)。
+[ADR 0054](adr/0054-retire-api-dual-track.md) 退役旧场景写入口。新配置、捕获与重匹配统一使用[接口配置契约](api-interface-config-contract.md)。
 
-浏览器基址 `/v1/requirements/{requirementId}/generation/api/interface-match`。成功使用现有 `code/message/data` 信封，冲突 HTTP 409 的 `data.reason` 是机器可读原因。写入请求的 `requestId` 为 UUID，重放须使用原身份及请求体。
+浏览器基址 `/v1/requirements/{requirementId}/generation/api/interface-match`。成功使用 `{code,message,data}` 信封，业务冲突使用 HTTP 409 和 `data.reason`。
 
 | 操作 | 请求 | 响应 data |
 | --- | --- | --- |
-| POST /runs | requestId, connectionId | runId, attemptId, status, replayed |
-| GET /runs/latest 或 /runs/{runId} | | run，可为空；包含状态、来源、候选、草稿、确认 |
-| PATCH /runs/{runId}/selection | requestId, expectedDraftRevision, changes, repositoryReviews | draftRevision, selections, eligibleScenarioIds |
-| POST /runs/{runId}/confirm | requestId, connectionId, candidateId, expectedDraftRevision, scenarioIds, acknowledgeExcludedScenarioIds | confirmationId, matchCurrentToken, extractionAttemptId, status, replayed |
-| POST /runs/{runId}/retry | requestId, connectionId, reason | 新 runId, previousRunId, attemptId, status, replayed |
-| POST /confirmations/{confirmationId}/retry-extraction | requestId, connectionId, failedAttemptId | confirmationId, extractionAttemptId, status, replayed |
+| GET /runs/latest | 项目读权限 | `{run}`，未有旧运行时为 `null` |
+| GET /runs/{runId} | 项目读权限，同需求精确运行 ID | `{run}`，找不到返回 404 |
+| POST /confirmations/{confirmationId}/retry-extraction | 项目执行权限，`{requestId,connectionId,failedAttemptId}` | 202，`{confirmationId,extractionAttemptId,status,replayed,requirementId,requestId,runId,candidateId}` |
 
-首次 `POST /runs` 在锁内发现已有可编辑的最新运行时返回 HTTP 409，`data` 为 `{"reason":"editable_run_exists","runId":"match-run-id"}`。浏览器按该 `runId` 回读草稿。相同请求仍按原回执重放，显式刷新使用 `refresh_sources`。
+在原确认属于当前需求、原冻结范围仍有效、最近同确认提取尝试的 ID 和失败、取消或错误状态匹配时，使用当前操作者的本人模型连接重试。旧失败身份已被后续尝试替代返回 409 `extraction_superseded`。状态或范围不符返回 `extraction_not_failed`。原来源已漂移返回 `source_stale`。原请求 UUID、操作者和请求体重放原回执。回执里的 `runId` 与 `candidateId` 属于被确认的旧匹配，不是提取候选。历史回执可缺少无法从现存确认记录补齐的字段。
 
-旧场景匹配快照指定 `mtx-match-api-interfaces`，结果沿用 v1 场景结构。过渡版本已写入旧入口的捕获候选仍可读取，此时 `freshness=needs_review`、`eligibleScenarioIds=[]`，编辑或确认返回 `draft_unavailable`，可通过 `refresh_sources` 重新匹配。已确认记录继续按原身份读回。
-
-确认与提取重试回执包含 `requirementId`、`requestId`、`runId`、`candidateId`、`confirmationId`、`extractionAttemptId`、`status` 和 `replayed`。其中 `runId` 和 `candidateId` 属于被确认的匹配运行和匹配候选。相同请求重放保持身份一致。历史回执可缺少无法从现存确认记录核对的身份字段。
+旧场景启动、草稿选择、场景重匹配与新确认的路由已删除。需要重用历史接口时，从统一配置读取显式种子。旧运行继续显示原投影，现有 `selections`、`draftRevision`、`repositoryReviews`、`eligibleScenarioIds` 用于回放。过渡版写入旧路径的捕获产物仍可读取，其 `freshness=needs_review`、`eligibleScenarioIds=[]`。
 
 Worker 领取请求可传 `capabilities: string[]`。匹配需 `api_interface_match/1.0`，匹配来源的 API 提取、设计及生成需 `api_match_context/1.0`。未声明能力的 Worker 继续领取原任务。匹配领取的 `taskType` 为 `api_interface_match`，`currentStage` 为 `match`。GET snapshot 的 `run.apiMatchInput` 版本为 `api_interface_match_input/1.0`；最终完成事件用 `configJson.apiInterfaceMatch` 返回 `api_interface_match_result/1.0`。控制面补充 `matchStatus` 与 `preselectedRef`，Worker 不提交这两个派生字段。相关动作、场景或顶层缺口的冲突证据，以及 `needs_confirmation` 前置约束，都需要人工决定。跨请求数据、状态和顺序缺口保留，仍可预选其他条件符合的直接引用。
 
 匹配确认来源的三阶段任务沿用 `api_case_generate` 类型，`run.apiMatchContext.schemaVersion` 为 `api_match_context/1.0`。各接口的 `interfaceKey` 由控制面分配，`run.interfaces[]` 和提取产物使用同一组键。上下文包括 confirmationId、scopeDigest、interfaces（以键索引，含接口 ID、版本、动作 ID）、scenarioIds、excludedScenarioIds、scenarios、evidence 和 coverageGaps。手动任务缺省此字段。
 
-## 浏览器状态与选择
+## 历史运行投影
 
-- `run.status` 为 `queued`、`running`、`awaiting_confirmation`、`confirmed` 或 `failed`。已无可用绑定时返回 `empty_repository_scope`。所有有效仓查询失败仍保存终态 run，`failureReason=repo_query_failed`。完整空目录允许模型提取场景并返回无候选。
-- `run.freshness` 为 `current`、`needs_review` 或 `superseded`。候选包含 `candidateId`、`candidateVersion`、`scenarios`、`actionMatches`、`catalog`、`evidence`、`coverageGaps`。浏览器仍需处理来源失效、版本变化和重复写入返回的 409。正式确认后通过 `confirmation.extractionAttemptId` 衔接现有候选流程。
-- `changes[]` 使用 `{actionId, selection}`。选择对象为 `{interfaceId,recordVersion,definitionDigest,origin}`，也可显式传 `null` 取消。来源为 `preselected`、`candidate` 或 `manual_supplement`。现有接口详情增加 `definitionDigest` 和 `fullPath`，手动补选用详情的 `version` 填 `recordVersion`。
-- 部分查询时 `run.coverageToken` 标识该候选的覆盖情况。`repositoryReviews[]` 使用 `{scenarioId,coverageToken,acknowledged}`。需要覆盖复核的场景先补齐必需动作并保存复核，再在确认请求传入 `scenarioIds`。用 `acknowledgeExcludedScenarioIds` 明确其余场景。当前版本对部分覆盖统一要求逐选入场景复核。
-- 刷新保留证据、动作、约束及依赖能唯一对齐的人工选择或取消状态。匹配新候选时重新派生 `candidate` 或 `manual_supplement`，回传未对齐的原动作和失效原因。可确认场景采用依赖闭包，确认请求的场景子集也必须闭合。浏览器按 `invalidations[]` 提示过期选择，切换接口版本后提交新草稿。重新匹配使用 `reason=match_failed` 或 `refresh_sources`。提取重试针对同一确认来源的最近失败尝试。
-- 预览和草稿保存按接口 ID 或方法和路径查找实时目录中的直接引用。预选引用失去唯一性或已失效时，`invalidations[]` 增加 `{actionId, reason: "direct_reference_changed"}`，`eligibleScenarioIds` 排除受影响的场景及依赖它的场景。冻结候选和草稿选择保留供用户复核。确认仍在事务内重验。若目录在预览后变化，确认可以返回 HTTP 409 `direct_reference_changed`，浏览器据此重新读取并提示用户复核。
+- `run.status` 为 `queued/running/awaiting_confirmation/confirmed/failed`，沿用已保存的尝试和候选状态。早期数据可有 `failureReason=repo_query_failed`。
+- `run.freshness` 为 `current/needs_review/superseded`。旧候选保留 `candidateId,candidateVersion,scenarios,actionMatches,catalog,evidence,coverageGaps`。接口定义与证据漂移通过 `invalidations[]` 表达。预选直接引用失效时，可见 `direct_reference_changed`。
+- `selections` 以动作 ID 记录 `{interfaceId,recordVersion,definitionDigest,origin}` 或 `null`。原来源为 `preselected/candidate/manual_supplement`。已有确认通过原 `confirmation.extractionAttemptId` 或 `confirmation.latestExtractionAttempt` 读取提取。
 
-[浏览器请求与匹配结果模型](../../apps/control-plane/src/testing_agent/schemas/api_interface_match.py)
+[浏览器与 Worker 模型](../../apps/control-plane/src/testing_agent/schemas/api_interface_match.py)
 
 ## 匹配 Worker 负载
 
@@ -82,42 +74,26 @@ Worker 领取请求可传 `capabilities: string[]`。匹配需 `api_interface_ma
 }
 ```
 
-## 本轮实现边界
+## 部署边界
 
-- 预发布基线仍为 `20261103_0001`，已有同版本数据库时执行下方附加式准备。
-- 目录读使用每仓 100 行的有界游标、每仓 1000 条和累计 1.5 MB 摘要上限；材料入口上限为 1 MB。每仓读用独立保存点，在同一个授权和锁定事务中收敛；超限或普通查询失败会阻止预选。死锁、锁超时和连接失效使整次事务失败。保留有效的用户选择，刷新仍重新读取实时目录。
-- 仓关联和换绑先查询 GitLab，再进入项目写事务。锁内用仅存在于进程内的连接指纹核对同秒凭据和安全选项更改。发现仓库、关联版本或 GitLab 连接与验证时不一致，写入返回 HTTP 409 `code=3820`，可刷新后重试。权限或连接失效继续返回对应授权错误。
-- 可选范围分析暂缺省并记录原因；浏览器轮询返回有界结果快照，无场景分页。正式联调前仍需测量大目录锁等待及返回体积。
-- 单请求业务规则的语义一致性和真实技能文件版本由 AI Worker 集成验证。控制面测试通过模拟 Worker 回传验证版本、引用、租约、覆盖旁路及落库。
+此切换复用已安装 [ADR 0048](adr/0048-api-interface-match-confirmation.md) 和 [ADR 0049](adr/0049-unified-api-interface-configuration.md) 结构的数据库，无需迁移。空库由唯一预发布基线初始化。历史安装及结构验证工具见相应 ADR 和[部署指南](../deployment.md)。
 
-## 部署、启用与回滚
+更早的同基线号数据库可用[历史匹配结构检查脚本](../../apps/control-plane/scripts/prepare_api_interface_match_schema.py)核对既有表和能力列。仅在旧环境缺少 ADR 0048 的结构时，才按目标库维护流程使用该脚本的 `--apply`。本次应用切换沿用已经具备对应结构的库。
 
-平台配置使用 `[control_plane.api_interface_match]`，运行文件为 `[api_interface_match]`。两个开关均默认为 `false`。部署控制面和数据库结构后，验收 Worker 领取能力及技能再切换相应开关。
+平台配置使用 `[control_plane.api_interface_match]`。样例默认启用统一手工配置。自动捕获与历史确认派发默认关闭。
 
 | 开关 | 启用条件与行为 |
 | --- | --- |
-| `enabled` | 具备 `api_interface_match/1.0` 的 Worker 与匹配 Skill 已验收。开放新匹配、匹配重试和草稿写入。 |
-| `generation_enabled` | `enabled=true`，且具备 `api_match_context/1.0` 的 Worker 已通过提取、设计和生成回传验收。开放确认、提取重试、自动下游和自动修订派发。 |
+| `enabled` | 对应 Worker 与技能已验收。允许新统一捕获和在途旧场景匹配的后续领取。 |
+| `generation_enabled` | `enabled=true` 且 `api_match_context/1.0` 已验收。允许已有确认范围的提取精确重试及历史下游派发。 |
 
-服务端门控返回 HTTP 409，带 `reason=api_interface_match_disabled` 和对应 `capability`。旧 Worker 继续领取手动任务。停止功能时先关闭两个开关并重新加载全部控制面实例。租约扫描会将对应的待领取任务置失败并释放阶段槽，已经领取的任务可完成或按原租约失效。启用状态下未领取超过五分钟的任务同样释放，待对应 Worker 恢复后可按原流程重试。回退至不认识能力字段的控制面之前，先确认新能力任务均结束或已失效，保留已写入的审计数据。
-
-### 已记录相同基线号的 MySQL
-
-在控制面新版本启动前，从新检出目录使用明确指定的目标控制面 TOML 运行检查。旧应用可在准备期间继续使用原表。MySQL DDL 会取得元数据锁，应用步骤安排在合适的维护窗口；执行账号需在目标库具备相关加列、建表和建索引权限。
-
-```sh
-uv run --locked --no-dev python scripts/prepare_api_interface_match_schema.py --config "$CONTROL_PLANE_CONFIG"
-uv run --locked --no-dev python scripts/prepare_api_interface_match_schema.py --config "$CONTROL_PLANE_CONFIG" --apply
-uv run --locked --no-dev python scripts/prepare_api_interface_match_schema.py --config "$CONTROL_PLANE_CONFIG"
-```
-
-首次检查缺对象时退出 1，成功检查退出 0。脚本在 MySQL 命名锁下从当前单基线复用静态定义，仅添加缺失的空表、索引和可空能力列，已有队列行保持原值和空能力。它检查已有列和匹配表结构，支持中断后重跑，保持基线号和已有记录。异常结构需按检查结果处理；脚本作用范围为此功能的四项结构，其他历史 schema 差异沿用既有运维流程。空库沿用 `alembic upgrade head`。
+派发门控返回 HTTP 409 和 `reason=api_interface_match_disabled` 及 `capability`。开关关闭后，未领取的受限任务由现有扫描路径终止，已领取任务沿原租约完成或失效。由对应 Worker 读取或回传历史快照须保留原协议与 Skill。跨版本回退前停止相关新派发并等待在途任务，保留候选和回执。
 
 ## 兼容核对与验收入口
 
-- Studio 的现有接口选择、配置、阶段候选和导入入口保留原协议。接口详情、候选详情与导入预览按需增加可选字段，手动结果的响应省略匹配字段。自动匹配按钮、草稿状态和覆盖展示由 Studio 集成交付。
-- AI Worker、历史快照及导入文件继续使用原有任务类型、阶段状态和用例 YAML。新控制面先就绪，再启用 Worker 的能力声明。旧控制面使用严格的领取请求模型，会拒绝新增的 `capabilities` 字段。
-- 模拟 Worker HTTP 回传覆盖从匹配到设计、生成和正式导入，并验证同一个 API 链上后续手工配置仍可独立提取。MySQL 专项使用空的临时 `*_test` 库，验证新基线、schema 注释和并发确认。未使用真实 LLM、GitLab、S3 或浏览器。
+- Studio 同版本切换到统一配置。历史面板保留精确运行、提取和导入回执，只提供明确历史种子复制及同范围精确重试。
+- AI Worker 的领取、冻结字段、完成事件和用例 YAML 沿用原协议。API/UI Worker 执行正式资产的协议独立。
+- SQLite HTTP 回归和隔离 MySQL 通过已有匹配及确认夹具验证回传、提取恢复、冻结设计/生成、导入和原身份回执。
 
 在 `apps/control-plane` 下复验，`APP_CONF` 指向隔离测试配置。MySQL 环境变量只可指向空的可丢弃测试数据库。
 
@@ -131,7 +107,7 @@ uv run --locked --no-dev python scripts/prepare_api_interface_match_schema.py --
 uv run --locked --extra dev python scripts/check.py --fast
 uv run --locked --extra dev pytest -q tests/test_api_interface_match_alignment.py \
   tests/test_generation_candidate_workflow_e2e_api.py tests/test_mysql_initialization.py \
-  -k 'match or confirm_detects' --tb=short
+  -k 'match or historical_confirmation or legacy_seed' --tb=short
 uv run --locked --extra dev pytest -q tests/test_generation_*_mysql.py \
   tests/test_worker_expiry_mysql.py tests/test_mysql_initialization.py tests/test_schema_comments.py \
   tests/test_generation_candidate_workflow_e2e_api.py tests/test_api_interface_match_alignment.py \
