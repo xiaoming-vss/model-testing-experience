@@ -83,3 +83,11 @@ HTTP 回归经由真实控制面 Worker 领取和完成处理发布空候选 A�
 端到端回归覆盖排除唯一已命中接口后按精确基准重匹配、历史捕获产物和冻结证据缺失，以及既有真实零命中 A 在捕获 B 后仍可精确读取、命中版本原地清空、派生和手工空建。[HTTP 回归入口](../../../apps/control-plane/tests/test_generation_candidate_workflow_e2e_api.py)
 
 CPython 3.12.14、uv 0.12.5 和锁定依赖下，SQLite 定向 4 通过、199 筛除。一次性 MySQL 8.4.11 定向 15 通过、188 筛除，使用 `REPEATABLE-READ` 和 `utf8mb4_0900_ai_ci`，结束后清理容器。控制面 `pytest -q -rs -m 'not mysql and not live' -n 12 --dist worksteal` 快门禁 2135 通过、1 跳过，另有 3 个子测试通过，耗时 284.39 秒。跳过项需要独立 S3 端点。Ruff lint、991 个文件的格式检查和 661 个模块的 mypy 通过。文档检查仍报告同样的四条基线路径诊断。原始输出位于工作区 `.scratch/item51-a-r5/`。
+
+## R6 区分未解析捕获与确认零命中
+
+基线为 `ff925ad2`。精确详情复用已有冻结捕获尝试、已验证产物和候选发布回执。只有各被冻结的仓库查询均为 `complete` 或 `empty`，发布回执明确无警告，且与发布相同的关联判定既无有效关联也无未解析动作时，空候选详情才返回 `emptyFromCapture: true`。历史 `partial_catalog`、`direct_reference_unresolved` 和缺失证据均按通用空清单处理。已经确认的完整零命中仍可按该候选的版本精确读取。查询、数据库结构及响应形状沿用现状。
+
+HTTP 回归覆盖仓库目录上限截断、完整目录的字面摘引被当成语义依据，以及这两种情况下缺少警告但冻结证据仍能拒绝零命中提示的边界。另以完整真实零命中、历史警告和 R5 的排除后为空作对照。[HTTP 回归入口](../../../apps/control-plane/tests/test_generation_candidate_workflow_e2e_api.py)
+
+在 CPython 3.12.14 和 uv 0.12.5 的锁定环境中，SQLite 定向 17 通过、190 筛除，最终复跑空捕获定向 4 通过、203 筛除。一次性 MySQL 8.4.11 定向 17 通过、190 筛除。MySQL 使用 `REPEATABLE-READ` 和 `utf8mb4_0900_ai_ci`，容器已清理。两组包含事项 48/50 的精确范围与捕获用例，以及切换前在途、终态和同秒顺序回归。快门禁 `pytest -q -rs -m 'not mysql and not live' -n 12 --dist worksteal` 通过 2137 项及 3 个子测试，因缺少隔离 S3 端点跳过 1 项，耗时 268.60 秒。Ruff lint、991 个文件的格式检查和 661 个模块的 mypy 通过。隔离归档的文档检查四条诊断与基线一致。原始日志见工作区 `.scratch/item51-a-r6/`。

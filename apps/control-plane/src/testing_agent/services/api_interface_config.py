@@ -20,7 +20,7 @@ from testing_agent.domain.api_interface_config import (
     interface_support_by_action,
     match_report,
 )
-from testing_agent.domain.api_interface_match import CAPTURE_MODE, digest
+from testing_agent.domain.api_interface_match import CAPTURE_MODE, COMPLETE, digest
 from testing_agent.domain.generation_chain import API_INTERFACE_CONFIG as STAGE
 from testing_agent.domain.generation_content_hash import generation_content_hash
 from testing_agent.domain.generation_root_fingerprints import fingerprint_generation_basis
@@ -198,6 +198,7 @@ async def _empty_version_from_zero_hit_capture(
     if (
         not isinstance(publication, dict)
         or publication.get("candidateId") != candidate.candidate_id
+        or publication.get("warnings") != []
     ):
         return False
     frozen = _frozen_match_input(match)
@@ -213,15 +214,19 @@ async def _empty_version_from_zero_hit_capture(
     ):
         return False
     try:
+        if any(repo["status"] not in COMPLETE for repo in repositories):
+            return False
         result = json.loads(match.output_content)
         if not isinstance(result, dict) or result.get("matchMode") != CAPTURE_MODE:
             return False
         # Use the same evidence as publication, before exclusions and live catalog checks.
-        support, _ = interface_support_by_action(result, catalog, capture_repositories=repositories)
+        support, unresolved = interface_support_by_action(
+            result, catalog, capture_repositories=repositories
+        )
         recorded_actions = {
             action["actionId"] for scenario in result["scenarios"] for action in scenario["actions"]
         }
-        return support.keys() == recorded_actions and not any(support.values())
+        return not unresolved and support.keys() == recorded_actions and not any(support.values())
     except (AttributeError, KeyError, TypeError, ValueError):
         return False
 

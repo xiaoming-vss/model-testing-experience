@@ -5874,29 +5874,108 @@ def test_empty_capture_source_requires_complete_historical_evidence(config_ready
 
     async def original(session):
         attempt = await session.get(AiGenerationAttempt, first["attemptId"])
-        return attempt.input_snapshot_json, attempt.output_content
+        return attempt.input_snapshot_json, attempt.output_content, attempt.output_context_json
 
-    snapshot, output = run_in_app(ready, original)
+    snapshot, output, publication = run_in_app(ready, original)
 
     async def omit_evidence(session, *, missing):
         attempt = await session.get(AiGenerationAttempt, first["attemptId"])
         frozen = deepcopy(snapshot)
         result = json.loads(output)
+        context = deepcopy(publication)
+        receipt = context["apiInterfaceConfigRun"]
         if missing in {"catalog", "repositories"}:
             frozen["source"]["apiMatchInput"].pop(missing)
+        elif missing == "complete_search":
+            frozen["source"]["apiMatchInput"]["repositories"][0]["status"] = "limited"
+        elif missing == "warnings":
+            receipt.pop("warnings")
+        elif missing in {"partial_catalog", "direct_reference_unresolved"}:
+            receipt["warnings"] = [missing]
         elif missing == "actions":
             result["actionMatches"] = []
         elif missing == "mode":
             result.pop("matchMode")
         attempt.input_snapshot_json = frozen
         attempt.output_content = None if missing == "output" else json.dumps(result)
+        attempt.output_context_json = context
         await session.commit()
 
-    for missing in ("output", "mode", "actions", "catalog", "repositories"):
+    for missing in (
+        "output",
+        "mode",
+        "actions",
+        "catalog",
+        "repositories",
+        "complete_search",
+        "warnings",
+        "partial_catalog",
+        "direct_reference_unresolved",
+    ):
         run_in_app(ready, partial(omit_evidence, missing=missing))
         result = config_saved(ready, first)
         assert result["interfaceConfig"]["interfaceIds"] == []
         assert "emptyFromCapture" not in result, missing
+
+
+@pytest.mark.parametrize(
+    "api", ["sqlite", pytest.param("mysql", marks=pytest.mark.mysql)], indirect=True
+)
+@pytest.mark.parametrize("truncated", [True, False], ids=["truncated", "literal-as-semantic"])
+def test_unresolved_capture_does_not_claim_zero_hits(config_ready, monkeypatch, truncated):
+    from testing_agent.repositories import api_interface_match
+
+    ready = config_ready
+    ready.match_url = ready.config_path
+
+    async def another_interface(session):
+        session.add(
+            ApiInterface(
+                interface_id="zz-past-cap",
+                software_repository_id="frontend-binding",
+                name="archive order",
+                method="POST",
+                path="/orders/archive",
+                path_key=path_key("/orders/archive"),
+            )
+        )
+        await session.commit()
+
+    def literal_as_semantic(output):
+        output["scenarios"][0]["actions"][0]["references"] = []
+        assessment = output["actionMatches"][0]["assessments"][0]
+        assessment["fit"] = "semantic"
+        assessment["differences"] = [
+            {"dimension": "business_identity", "judgment": "supports", "note": "fixture"}
+        ]
+
+    if truncated:
+        run_in_app(ready, another_interface)
+        monkeypatch.setattr(api_interface_match, "CATALOG_REPOSITORY_LIMIT", 1)
+    receipt, frozen = simulated_match(
+        ready, unified=True, edit=None if truncated else literal_as_semantic
+    )
+    assert receipt["status"] == "succeeded"
+    assert frozen["repositories"][0]["status"] == ("limited" if truncated else "complete")
+    warnings = (
+        ["direct_reference_unresolved", "partial_catalog"]
+        if truncated
+        else ["direct_reference_unresolved"]
+    )
+    assert receipt["warnings"] == warnings
+    detail = config_saved(ready, receipt)
+    assert detail["interfaceConfig"]["interfaceIds"] == []
+    assert "emptyFromCapture" not in detail
+
+    async def omit_recorded_warning(session):
+        attempt = await session.get(AiGenerationAttempt, receipt["attemptId"])
+        context = deepcopy(attempt.output_context_json)
+        context["apiInterfaceConfigRun"]["warnings"] = []
+        attempt.output_context_json = context
+        await session.commit()
+
+    run_in_app(ready, omit_recorded_warning)
+    assert "emptyFromCapture" not in config_saved(ready, receipt)
 
 
 @pytest.mark.parametrize(
