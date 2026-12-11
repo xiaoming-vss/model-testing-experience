@@ -427,7 +427,17 @@ it('renders pure captured interface list with filters, expandable verbatim evide
   fireEvent.click(await screen.findByRole('button', { name: /候选 version-/ }))
 
   expect(await screen.findByRole('table', { name: '已捕获接口清单' })).toBeVisible()
-  expect(screen.getByLabelText('捕获接口统计')).toHaveTextContent('自动捕获 2 个关联接口·手动添加 1 个·共 3 个已选接口')
+  expect(screen.queryByLabelText('捕获接口统计')).not.toBeInTheDocument()
+  expect(screen.queryByText(/自动捕获 \d+ 个关联接口/)).not.toBeInTheDocument()
+  const toolbar = screen.getByRole('toolbar', { name: '接口清单筛选与操作' })
+  expect(within(toolbar).getByRole('button', { name: '全部 3' })).toBeVisible()
+  expect(within(toolbar).getByRole('button', { name: '自动捕获 2' })).toBeVisible()
+  expect(within(toolbar).getByRole('button', { name: '手动添加 1' })).toBeVisible()
+  expect(within(toolbar).getByLabelText('搜索接口')).toBeVisible()
+  expect(within(toolbar).getByLabelText('HTTP Method 筛选')).toBeVisible()
+  expect(within(toolbar).getByLabelText('所属仓库筛选')).toBeVisible()
+  expect(within(toolbar).getByRole('button', { name: '刷新' })).toBeEnabled()
+  expect(within(toolbar).getByRole('button', { name: /从接口库手动添加/ })).toBeEnabled()
   expect(screen.queryByRole('region', { name: '接口依赖图' })).not.toBeInTheDocument()
   expect(screen.queryByText(/生成前检查|未覆盖原因|动作覆盖率/)).not.toBeInTheDocument()
 
@@ -908,7 +918,8 @@ it('returns to the immutable origin candidate A even after another member adopts
   fireEvent.click(returnBtn)
   expect(await screen.findByText('创建采集任务')).toBeVisible()
   expect(screen.queryByText('分页查询任务列表')).not.toBeInTheDocument()
-  expect(screen.getByText(/候选 adopted-/)).toBeVisible()
+  expect(screen.getByText(/当前查看候选 adopted-/)).toBeVisible()
+  expect(screen.getByLabelText('当前查看')).toHaveTextContent(/候选.*adopted-/)
   close()
 })
 
@@ -1563,4 +1574,91 @@ it('allows explicit sidebar historical retry once with chosen connection even wh
   })
   expect(screen.queryByText('配置版本已变化，请复核后重试。')).not.toBeInTheDocument()
   second.close()
+})
+
+it('removes top summary bar on adopted list while keeping toolbar actions, filter counts, sidebar status, and non-list/disabled feedback', async () => {
+  const adopted = { ...makeCandidate([autoWithEvidence, autoReasonOnly, manualItem], 'adopted-v1'), editable: false }
+  slot = { ...slot, candidateId: 'adopted-v1', currentToken: 'adopt-tok', interfaceConfig: adopted.interfaceConfig }
+  adoptedCandidates.set('adopted-v1', adopted)
+  const first = mount()
+
+  expect(await screen.findByRole('table', { name: '已捕获接口清单' })).toBeVisible()
+  expect(screen.queryByLabelText('捕获接口统计')).not.toBeInTheDocument()
+  expect(screen.queryByText(/自动捕获 \d+ 个关联接口/)).not.toBeInTheDocument()
+  expect(screen.queryByText(/共 \d+ 个已选接口$/)).not.toBeInTheDocument()
+
+  // Filter toolbar holds source counts, filters, refresh, and manual add together
+  const toolbar = screen.getByRole('toolbar', { name: '接口清单筛选与操作' })
+  expect(within(toolbar).getByRole('button', { name: '全部 3' })).toBeVisible()
+  expect(within(toolbar).getByRole('button', { name: '自动捕获 2' })).toBeVisible()
+  expect(within(toolbar).getByRole('button', { name: '手动添加 1' })).toBeVisible()
+  expect(within(toolbar).queryByText('当前采用')).not.toBeInTheDocument()
+  expect(within(toolbar).getByRole('button', { name: '刷新' })).toBeEnabled()
+  expect(within(toolbar).getByRole('button', { name: /从接口库手动添加/ })).toBeEnabled()
+
+  // Right stage sidebar retains current adopted status & counts
+  const focusCard = screen.getByLabelText('当前查看')
+  expect(focusCard).toHaveTextContent('当前采用')
+  expect(focusCard).toHaveTextContent('adopted-')
+  expect(within(focusCard).getByLabelText('内容概况')).toHaveTextContent('2 自动捕获1 手动添加3 个接口')
+
+  // Refresh in toolbar triggers refetch of current & latest
+  const beforeCurrentCalls = calls.filter(c => c.path === '/current').length
+  fireEvent.click(within(toolbar).getByRole('button', { name: '刷新' }))
+  await waitFor(() => expect(calls.filter(c => c.path === '/current').length).toBeGreaterThan(beforeCurrentCalls))
+  first.close()
+
+  // Running state: top action toolbar keeps refresh enabled and disables manual add; inspecting list also disables manual add
+  latestAttempt = { attemptId: 'run-busy-1', status: 'running' }
+  const second = mount()
+  expect(await screen.findByText('正在从关联接口库捕获需求接口…')).toBeVisible()
+  const runningToolbar = screen.getByRole('toolbar', { name: '接口清单操作' })
+  expect(within(runningToolbar).getByRole('button', { name: '刷新' })).toBeEnabled()
+  expect(within(runningToolbar).getByRole('button', { name: /从接口库手动添加/ })).toBeDisabled()
+  fireEvent.click(screen.getByRole('button', { name: '查看已有清单（3）' }))
+  const listWhileRunning = await screen.findByRole('toolbar', { name: '接口清单筛选与操作' })
+  expect(within(listWhileRunning).getByRole('button', { name: '刷新' })).toBeEnabled()
+  expect(within(listWhileRunning).getByRole('button', { name: /从接口库手动添加/ })).toBeDisabled()
+  second.close()
+
+  // Loading state: top action toolbar shows loading refresh and disabled manual add while pending
+  latestAttempt = null
+  let releaseCurrent!: () => void
+  currentReply = () => new Promise<Response>(resolve => { releaseCurrent = () => resolve(ok(slot)) })
+  const third = mount()
+  const loadingToolbar = screen.getByRole('toolbar', { name: '接口清单操作' })
+  expect(within(loadingToolbar).getByRole('button', { name: /刷新/ })).toBeInTheDocument()
+  expect(within(loadingToolbar).queryByRole('button', { name: /从接口库手动添加/ })).not.toBeInTheDocument()
+  act(() => { releaseCurrent() })
+  expect(await screen.findByRole('toolbar', { name: '接口清单筛选与操作' })).toBeVisible()
+  third.close()
+
+  // Current detail failure disables manual add in toolbar while keeping refresh & retry available
+  currentReply = undefined
+  adoptedCandidates.delete('adopted-v1')
+  adoptedDetailReply = async () => ok({ message: 'token fail' }, 500)
+  const fourth = mount()
+  expect(await screen.findByText('读取当前版本编辑令牌失败')).toBeVisible()
+  const degradedToolbar = screen.getByRole('toolbar', { name: '接口清单筛选与操作' })
+  expect(within(degradedToolbar).getByRole('button', { name: '刷新' })).toBeEnabled()
+  expect(within(degradedToolbar).getByRole('button', { name: /从接口库手动添加/ })).toBeDisabled()
+  fourth.close()
+
+  // Legacy seed footer accurately labels historical config instead of adopted version
+  adoptedDetailReply = undefined
+  slot = {
+    ...slot,
+    candidateId: null,
+    interfaceConfig: undefined,
+    legacySeed: {
+      kind: 'manual_task',
+      taskId: 'legacy-seed-1',
+      seedToken: 'seed-tok-1',
+      interfaceCount: 1,
+      interfaceConfig: listing([manualItem]),
+    },
+  }
+  const fifth = mount()
+  expect(await screen.findByText('当前查看历史配置，修改将自动创建新候选')).toBeVisible()
+  fifth.close()
 })

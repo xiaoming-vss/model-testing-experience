@@ -1,5 +1,5 @@
 import { PlusOutlined } from '@ant-design/icons'
-import { Alert, Button, Modal, Spin } from 'antd'
+import { Alert, Button, Modal } from 'antd'
 import { useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ApiError } from '@/shared/api/request'
@@ -13,7 +13,7 @@ import { configSaveSource, useConfigWorkspace, type ConfigSaveSource, type Inter
 import { addCommand, savedReceipt, useRemovalFlow, type RemovalReview } from '../hooks/useInterfaceConfigAside'
 import { GenerationArtifactFrame } from './GenerationArtifactFrame'
 import { InterfaceCaptureList } from './InterfaceCaptureList'
-import { CaptureEmptyPanel, CaptureFailedPanel, CaptureRunningPanel } from './InterfaceCaptureStatusViews'
+import { CaptureStatusSurface } from './InterfaceCaptureStatusViews'
 import { CandidateRail, StageActions } from './InterfaceConfigSidebar'
 import { InterfaceLibraryPickerModal } from './InterfaceLibraryPickerModal'
 import chainStyles from '../styles/generation-chain.module.css'
@@ -205,34 +205,19 @@ function RemovalConfirmModal({ removal, busy, errorMessage }: {
   )
 }
 
-function CaptureHeader({
-  autoCount, manualCount, totalCount, isCurrentView, currentId, shownId, hasSeed, busy, fetching, canChange, canMutate,
-  onRefresh, onOpenPicker,
+function CaptureToolbarActions({
+  busy, fetching, canChange, canMutate, onRefresh, onOpenPicker,
 }: {
-  autoCount: number; manualCount: number; totalCount: number; isCurrentView: boolean; currentId?: string | null
-  shownId?: string | null; hasSeed: boolean; busy: boolean; fetching: boolean; canChange: boolean; canMutate: boolean
-  onRefresh: () => void; onOpenPicker: () => void
+  busy: boolean; fetching: boolean; canChange: boolean; canMutate: boolean; onRefresh: () => void; onOpenPicker: () => void
 }) {
   return (
-    <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-(--srf-divider) bg-(--srf-card) px-4 py-2.5">
-      <div className="inline-flex flex-wrap items-center gap-1.5 text-xs tabular-nums text-(--srf-text-secondary)" aria-label="捕获接口统计">
-        <span>自动捕获 <b className="font-semibold text-(--srf-text)">{autoCount}</b> 个关联接口</span>
-        <span aria-hidden>·</span>
-        <span>手动添加 <b className="font-semibold text-(--srf-text)">{manualCount}</b> 个</span>
-        <span aria-hidden>·</span>
-        <span>共 <b className="font-semibold text-(--srf-text)">{totalCount}</b> 个已选接口</span>
-        {isCurrentView && currentId ? <span className={configStyles.sourcePill} data-tone="ready">当前采用</span>
-          : shownId ? <span className={configStyles.sourcePill} data-tone="accent">候选 {shownId.slice(0, 8)}</span>
-            : hasSeed ? <span className={configStyles.sourcePill}>历史配置</span> : null}
-      </div>
-      <div className="flex shrink-0 flex-wrap items-center gap-2">
-        <ActionButton operation="refresh" size="small" disabled={busy} loading={fetching} onClick={onRefresh} />
-        {canChange ? (
-          <Button type="primary" size="small" icon={<PlusOutlined aria-hidden />} disabled={!canMutate}
-            onClick={onOpenPicker}>从接口库手动添加</Button>
-        ) : null}
-      </div>
-    </header>
+    <>
+      <ActionButton operation="refresh" size="small" disabled={busy} loading={fetching} onClick={onRefresh} />
+      {canChange ? (
+        <Button type="primary" size="small" icon={<PlusOutlined aria-hidden />} disabled={!canMutate}
+          onClick={onOpenPicker}>从接口库手动添加</Button>
+      ) : null}
+    </>
   )
 }
 
@@ -241,7 +226,7 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
   const workspace = useConfigWorkspace(props)
   const {
     state, slot, currentId, awaitingCurrent, isCurrentView, list, shownId, selected, seed, editable,
-    canChange, canGenerate, busy, selectionBusy, localError, setLocalError, readError, generate, save, replay, selectVersion, viewKey,
+    canChange, canGenerate, busy, selectionBusy, localError, setLocalError, readError, base, generate, save, replay, selectVersion, viewKey,
   } = workspace
   const { current, candidate, candidates, candidateId, attempt, result, pending, error, running, latest, exact } = state
   const [pickerSession, setPickerSession] = useState<PickerSession>()
@@ -268,12 +253,12 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
   ))
   const activityEntries = useAttemptActivityLog(attempt, running)
   const items = list?.items ?? []
-  const autoCount = items.filter(item => item.source === 'automatic').length
-  const manualCount = items.length - autoCount
   const warningMessages = attempt?.status === 'succeeded' ? formatAttemptWarnings(attempt.warnings) : []
   const visibleAddedNotice = addedNotice && addedNotice.candidateId === shownId ? addedNotice : undefined
   const showRunningPanel = running && inspectListWhileRunningId !== (attempt?.attemptId ?? 'active')
   const showFailedPanel = !running && attempt?.status === 'failed' && dismissedFailureId !== attempt.attemptId
+  const isLoading = current.isPending || (!isCurrentView && candidate.isPending)
+  const showList = !awaitingCurrent && !readError && !showRunningPanel && !isLoading && !(showFailedPanel && attempt) && Boolean(list && items.length)
   const zeroHitEmpty = Boolean((list && !items.length) || (!list && attempt?.status === 'empty'))
   const emptyRematchRetryId = !shownId && !list && !seed && attempt?.status === 'empty' ? attempt.attemptId : undefined
 
@@ -325,46 +310,51 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
       replayAdd={uncertainAdd ? replayAdd : undefined} />
   )
 
+  const toolbarActions = (
+    <CaptureToolbarActions
+      busy={busy}
+      fetching={isCurrentView ? current.isFetching : candidate.isFetching}
+      canChange={canChange}
+      canMutate={canMutateVersion}
+      onRefresh={refresh}
+      onOpenPicker={openPicker}
+    />
+  )
+  const notices = (
+    <CaptureNotices workspace={workspace} running={running} showRunningPanel={showRunningPanel}
+      onShowRunning={() => setInspectListWhileRunningId(undefined)} warningMessages={warningMessages}
+      visibleAddedNotice={visibleAddedNotice} onDismissAdded={() => setAddedNotice(undefined)}
+      removal={removal} currentDetailError={currentDetail.isError} canChange={canChange}
+      onRetryCurrentDetail={() => void currentDetail.refetch()} />
+  )
+
   return (
     <>
       <GenerationArtifactFrame open={open} hideHeader={Boolean(inspectorContainer)} title={INTERFACE_CONFIG_LABEL} onCancel={onClose}
         className={`${chainStyles.scope} ${canvasStyles.scope} generation-chain-modal`}>
         <div className={`tp-surface ${configStyles.surface} flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-(--srf-card)`}>
-          <CaptureHeader autoCount={autoCount} manualCount={manualCount} totalCount={items.length}
-            isCurrentView={isCurrentView} currentId={currentId} shownId={shownId} hasSeed={Boolean(seed)}
-            busy={busy} fetching={isCurrentView ? current.isFetching : candidate.isFetching}
-            canChange={canChange} canMutate={canMutateVersion} onRefresh={refresh} onOpenPicker={openPicker} />
-
-          <CaptureNotices workspace={workspace} running={running} showRunningPanel={showRunningPanel}
-            onShowRunning={() => setInspectListWhileRunningId(undefined)} warningMessages={warningMessages}
-            visibleAddedNotice={visibleAddedNotice} onDismissAdded={() => setAddedNotice(undefined)}
-            removal={removal} currentDetailError={currentDetail.isError} canChange={canChange}
-            onRetryCurrentDetail={() => void currentDetail.refetch()} />
-
-          {awaitingCurrent || readError ? null
-            : showRunningPanel ? (
-              <CaptureRunningPanel attempt={attempt} entries={activityEntries} existingCount={items.length}
-                refreshing={latest.isFetching || exact.isFetching}
-                onRefresh={() => { void latest.refetch(); if (exact.isEnabled) void exact.refetch() }}
-                onInspectList={items.length ? () => setInspectListWhileRunningId(attempt?.attemptId ?? 'active') : undefined} />
-            ) : current.isPending || (!isCurrentView && candidate.isPending) ? (
-              <div className="flex min-h-[260px] flex-1 items-center justify-center"><Spin /></div>
-            ) : showFailedPanel && attempt ? (
-              <CaptureFailedPanel attempt={attempt} existingCount={items.length} canGenerate={canGenerate} canAdd={canMutateVersion}
-                busy={busy} onRetry={() => generate({ mode: 'retry', retryAttemptId: attempt.attemptId })} onOpenLibrary={openPicker}
-                onViewExisting={items.length ? () => setDismissedFailureId(attempt.attemptId) : undefined} />
-            ) : !list || !items.length ? (
-              <CaptureEmptyPanel zeroHit={zeroHitEmpty} canGenerate={canGenerate} canAdd={canMutateVersion}
-                unifiedEnabled={Boolean(slot?.capabilities?.unifiedEnabled)} matchEnabled={Boolean(slot?.capabilities?.matchEnabled)}
-                busy={busy} rematchDisabled={!emptyRematchRetryId && !isCurrentView && !workspace.base} onOpenLibrary={openPicker}
-                onRematch={() => generate(emptyRematchRetryId ? { mode: 'empty_fallback', retryAttemptId: emptyRematchRetryId } : { mode: 'rematch' })} />
-            ) : (
-              <InterfaceCaptureList key={`${shownId ?? 'root'}:${isCurrentView ? 'current' : 'candidate'}`}
-                items={items} isCurrentView={isCurrentView} canRemove={canMutateVersion}
-                restoredId={removal.visibleRestoredReceipt?.interfaceId}
-                restoredLabel={removal.visibleRestoredReceipt?.mode === 'undo' ? '已恢复' : '已重新添加'}
-                onRemove={removal.requestRemoval} />
-            )}
+          {showList ? (
+            <InterfaceCaptureList key={`${shownId ?? 'root'}:${isCurrentView ? 'current' : 'candidate'}`}
+              items={items} isCurrentView={isCurrentView} currentId={currentId} shownId={shownId} hasSeed={Boolean(seed)}
+              canRemove={canMutateVersion}
+              restoredId={removal.visibleRestoredReceipt?.interfaceId}
+              restoredLabel={removal.visibleRestoredReceipt?.mode === 'undo' ? '已恢复' : '已重新添加'}
+              actions={toolbarActions}
+              notices={notices}
+              onRemove={removal.requestRemoval} />
+          ) : (
+            <CaptureStatusSurface toolbarActions={toolbarActions} notices={notices} awaitingOrError={awaitingCurrent || Boolean(readError)}
+              showRunningPanel={showRunningPanel} isLoading={isLoading} showFailedPanel={showFailedPanel} attempt={attempt}
+              activityEntries={activityEntries} existingCount={items.length} refreshingAttempt={latest.isFetching || exact.isFetching}
+              canGenerate={canGenerate} canAdd={canChange} addDisabled={!canMutateVersion} busy={busy} zeroHitEmpty={zeroHitEmpty}
+              unifiedEnabled={Boolean(slot?.capabilities?.unifiedEnabled)} matchEnabled={Boolean(slot?.capabilities?.matchEnabled)}
+              rematchDisabled={!emptyRematchRetryId && !isCurrentView && !base}
+              onRefreshAttempt={() => { void latest.refetch(); if (exact.isEnabled) void exact.refetch() }}
+              onInspectList={() => setInspectListWhileRunningId(attempt?.attemptId ?? 'active')}
+              onRetryFailed={retryAttemptId => generate({ mode: 'retry', retryAttemptId })}
+              onOpenPicker={openPicker} onDismissFailure={setDismissedFailureId}
+              onRematch={() => generate(emptyRematchRetryId ? { mode: 'empty_fallback', retryAttemptId: emptyRematchRetryId } : { mode: 'rematch' })} />
+          )}
         </div>
         {!inspectorActionContainer ? footer : null}
       </GenerationArtifactFrame>

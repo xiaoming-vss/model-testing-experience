@@ -1,5 +1,6 @@
 import { ExclamationCircleOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons'
-import { Button, Tag } from 'antd'
+import { Button, Spin, Tag } from 'antd'
+import type { ReactNode } from 'react'
 import type { InterfaceConfigAttempt } from '../api/interfaceConfig.api'
 import { formatAttemptWarnings, type CaptureActivityEntry } from '../hooks/useCaptureActivity'
 import styles from '../styles/interface-config-workspace.module.css'
@@ -62,12 +63,13 @@ export function CaptureRunningPanel({
 }
 
 export function CaptureFailedPanel({
-  attempt, existingCount, canGenerate, canAdd, busy, onRetry, onOpenLibrary, onViewExisting,
+  attempt, existingCount, canGenerate, canAdd, addDisabled = false, busy, onRetry, onOpenLibrary, onViewExisting,
 }: {
   attempt: InterfaceConfigAttempt
   existingCount: number
   canGenerate: boolean
   canAdd: boolean
+  addDisabled?: boolean
   busy: boolean
   onRetry: () => void
   onOpenLibrary: () => void
@@ -97,7 +99,7 @@ export function CaptureFailedPanel({
             </Button>
           ) : null}
           {canAdd ? (
-            <Button size="small" icon={<PlusOutlined aria-hidden />} disabled={busy} onClick={onOpenLibrary}>
+            <Button size="small" icon={<PlusOutlined aria-hidden />} disabled={busy || addDisabled} onClick={onOpenLibrary}>
               从接口库手动添加
             </Button>
           ) : null}
@@ -111,11 +113,12 @@ export function CaptureFailedPanel({
 }
 
 export function CaptureEmptyPanel({
-  zeroHit, canGenerate, canAdd, unifiedEnabled, matchEnabled, busy, rematchDisabled = false, onOpenLibrary, onRematch,
+  zeroHit, canGenerate, canAdd, addDisabled = false, unifiedEnabled, matchEnabled, busy, rematchDisabled = false, onOpenLibrary, onRematch,
 }: {
   zeroHit: boolean
   canGenerate: boolean
   canAdd: boolean
+  addDisabled?: boolean
   unifiedEnabled: boolean
   matchEnabled: boolean
   busy: boolean
@@ -142,7 +145,7 @@ export function CaptureEmptyPanel({
         {canAdd || canGenerate ? (
           <div className="mt-1.5 flex flex-wrap items-center justify-center gap-2">
             {canAdd ? (
-              <Button type="primary" size="small" icon={<PlusOutlined aria-hidden />} disabled={busy} onClick={onOpenLibrary}>
+              <Button type="primary" size="small" icon={<PlusOutlined aria-hidden />} disabled={busy || addDisabled} onClick={onOpenLibrary}>
                 从接口库手动添加
               </Button>
             ) : null}
@@ -155,5 +158,66 @@ export function CaptureEmptyPanel({
         ) : null}
       </div>
     </div>
+  )
+}
+
+export function CaptureStatusSurface({
+  toolbarActions, notices, awaitingOrError, showRunningPanel, isLoading, showFailedPanel, attempt, activityEntries,
+  existingCount, refreshingAttempt, canGenerate, canAdd, addDisabled, busy, zeroHitEmpty, unifiedEnabled, matchEnabled,
+  rematchDisabled, onRefreshAttempt, onInspectList, onRetryFailed, onOpenPicker, onDismissFailure, onRematch,
+}: {
+  toolbarActions: ReactNode
+  notices: ReactNode
+  awaitingOrError: boolean
+  showRunningPanel: boolean
+  isLoading: boolean
+  showFailedPanel: boolean
+  attempt?: InterfaceConfigAttempt | null
+  activityEntries: CaptureActivityEntry[]
+  existingCount: number
+  refreshingAttempt: boolean
+  canGenerate: boolean
+  canAdd: boolean
+  addDisabled: boolean
+  busy: boolean
+  zeroHitEmpty: boolean
+  unifiedEnabled: boolean
+  matchEnabled: boolean
+  rematchDisabled: boolean
+  onRefreshAttempt: () => void
+  onInspectList: () => void
+  onRetryFailed: (attemptId: string) => void
+  onOpenPicker: () => void
+  onDismissFailure: (attemptId: string) => void
+  onRematch: () => void
+}) {
+  return (
+    <>
+      <div
+        role="toolbar"
+        aria-label="接口清单操作"
+        className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-b border-(--srf-divider) bg-(--app-list-toolbar-bg) px-4 py-2"
+      >
+        {toolbarActions}
+      </div>
+      {notices}
+      {awaitingOrError ? null
+        : showRunningPanel ? (
+          <CaptureRunningPanel attempt={attempt} entries={activityEntries} existingCount={existingCount}
+            refreshing={refreshingAttempt} onRefresh={onRefreshAttempt}
+            onInspectList={existingCount ? onInspectList : undefined} />
+        ) : isLoading ? (
+          <div className="flex min-h-[260px] flex-1 items-center justify-center"><Spin /></div>
+        ) : showFailedPanel && attempt ? (
+          <CaptureFailedPanel attempt={attempt} existingCount={existingCount} canGenerate={canGenerate}
+            canAdd={canAdd} addDisabled={addDisabled} busy={busy}
+            onRetry={() => onRetryFailed(attempt.attemptId)} onOpenLibrary={onOpenPicker}
+            onViewExisting={existingCount ? () => onDismissFailure(attempt.attemptId) : undefined} />
+        ) : (
+          <CaptureEmptyPanel zeroHit={zeroHitEmpty} canGenerate={canGenerate} canAdd={canAdd} addDisabled={addDisabled}
+            unifiedEnabled={unifiedEnabled} matchEnabled={matchEnabled} busy={busy} rematchDisabled={rematchDisabled}
+            onOpenLibrary={onOpenPicker} onRematch={onRematch} />
+        )}
+    </>
   )
 }
