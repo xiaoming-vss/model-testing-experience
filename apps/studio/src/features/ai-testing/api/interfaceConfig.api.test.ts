@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { interfaceConfigApi } from './interfaceConfig.api'
+import { configLegacySource, interfaceConfigApi } from './interfaceConfig.api'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -44,6 +44,55 @@ it.each([null, 'extract-failed'])('passes the exact adopted slot token and obser
     requestId: 'request', connectionId: 'model',
     requiredCurrentSource: { chainKind: 'api', stage: 'interface_config', sourceKind: 'current', expectedCurrentToken: 'current-a' },
     continuationRetry: { expectedAttemptId: attemptId },
+  })
+})
+
+it('paginates legacy sources and builds exact manual_task / confirmed_match copy payloads', async () => {
+  const payload = {
+    items: [
+      { kind: 'manual_task', taskId: 'task-1', confirmationId: null, seedToken: 'tok-m', interfaceCount: 2 },
+      { kind: 'confirmed_match', taskId: 'task-2', confirmationId: 'cf-2', seedToken: 'tok-c', interfaceCount: 3 },
+    ],
+    total: 25,
+    page: 2,
+    pageSize: 20,
+  }
+  const fetch = vi.fn(async () => response(payload))
+  vi.stubGlobal('fetch', fetch)
+  await expect(interfaceConfigApi.legacySources('req/1', 2, 20)).resolves.toEqual(payload)
+  expect(fetch).toHaveBeenCalledWith(
+    '/v1/requirements/req%2F1/generation/api/stages/interface_config/legacy-sources?page=2&pageSize=20',
+    expect.anything(),
+  )
+  expect(configLegacySource(payload.items[0] as never)).toEqual({
+    kind: 'manual_task',
+    taskId: 'task-1',
+    expectedSeedToken: 'tok-m',
+  })
+  expect(configLegacySource(payload.items[1] as never)).toEqual({
+    kind: 'confirmed_match',
+    confirmationId: 'cf-2',
+    expectedSeedToken: 'tok-c',
+  })
+  expect(() => configLegacySource({ kind: 'confirmed_match', taskId: 'task-2', confirmationId: null, seedToken: 'tok-c', interfaceCount: 1 }))
+    .toThrow('缺少历史确认标识')
+})
+
+it('sends explicit empty interfaceIds or legacySource when creating a unified candidate', async () => {
+  const fetch = vi.fn(async () => response({ candidateId: 'cand-1', candidateToken: 'tok', snapshotId: 'snap', currentAttemptId: 'att', replayed: false }))
+  vi.stubGlobal('fetch', fetch)
+  await interfaceConfigApi.create('req-1', { requestId: 'r1', interfaceIds: [] })
+  await interfaceConfigApi.create('req-1', {
+    requestId: 'r2',
+    legacySource: { kind: 'confirmed_match', confirmationId: 'cf-2', expectedSeedToken: 'tok-c' },
+  })
+  expect(JSON.parse(String((fetch.mock.calls[0] as unknown as [string, RequestInit])[1].body))).toEqual({
+    requestId: 'r1',
+    interfaceIds: [],
+  })
+  expect(JSON.parse(String((fetch.mock.calls[1] as unknown as [string, RequestInit])[1].body))).toEqual({
+    requestId: 'r2',
+    legacySource: { kind: 'confirmed_match', confirmationId: 'cf-2', expectedSeedToken: 'tok-c' },
   })
 })
 

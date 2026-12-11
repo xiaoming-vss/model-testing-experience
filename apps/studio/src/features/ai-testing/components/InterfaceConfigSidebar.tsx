@@ -6,16 +6,93 @@ import type { useConfigWorkspace } from '../hooks/useConfigWorkspace'
 import { AdoptedCard, RunningCandidateTile } from './CandidateProvenance'
 import candidateStyles from '../styles/candidate-workspace.module.css'
 
+const blockedReasonLabels = {
+  disabled: '未启用或无执行权',
+  stage_active: '存在在途任务',
+  ambiguous_legacy_source: '多历史来源需指定基准',
+}
+
+function CandidateInfoCard({
+  workspace, stageStatusText, unavailableCount, onOpenLegacySources, onOpenLegacyMatch,
+}: {
+  workspace: ReturnType<typeof useConfigWorkspace>
+  stageStatusText: string
+  unavailableCount: number
+  onOpenLegacySources?: () => void
+  onOpenLegacyMatch?: (runId?: string) => void
+}) {
+  const { slot, seed, isCurrentView, currentId, canWrite, legacySourceState, isAmbiguousLegacy, autoCaptureBlockedReason, state } = workspace
+  const { legacyMatchRunId } = state
+  const showLegacySourceLink = Boolean(onOpenLegacySources && legacySourceState !== 'none' && !(isCurrentView && !currentId && isAmbiguousLegacy))
+  const showLegacyMatchLink = Boolean(onOpenLegacyMatch && (legacyMatchRunId || seed?.kind === 'confirmed_match' || isAmbiguousLegacy))
+
+  return (
+    <div className="gc-candidate-info-group">
+      <section className="gc-candidate-info-card" aria-label="来源与说明">
+        <div className="gc-candidate-info-head"><InfoCircleOutlined aria-hidden />捕获与状态</div>
+        <div className="gc-candidate-info-row"><span>捕获模式</span><strong>纯接口捕获</strong></div>
+        <div className="gc-candidate-info-row">
+          <span>阶段状态</span>
+          <strong className={stageStatusText === '已采用' ? 'is-ok' : stageStatusText === '失败' || stageStatusText === '旧匹配运行中' ? 'is-warn' : undefined}>{stageStatusText}</strong>
+        </div>
+        {slot && !canWrite ? (
+          <div className="gc-candidate-info-row">
+            <span>写入状态</span>
+            <strong>只读</strong>
+          </div>
+        ) : null}
+        {legacySourceState !== 'none' ? (
+          <div className="gc-candidate-info-row">
+            <span>历史来源</span>
+            <strong className={isAmbiguousLegacy ? 'is-warn' : undefined}>
+              {isAmbiguousLegacy ? '多份来源' : '唯一来源'}
+            </strong>
+          </div>
+        ) : null}
+        {autoCaptureBlockedReason ? (
+          <div className="gc-candidate-info-row">
+            <span>自动捕获</span>
+            <strong className={autoCaptureBlockedReason === 'ambiguous_legacy_source' || autoCaptureBlockedReason === 'stage_active' ? 'is-warn' : undefined}>
+              {blockedReasonLabels[autoCaptureBlockedReason]}
+            </strong>
+          </div>
+        ) : null}
+        {unavailableCount > 0 ? (
+          <div className="gc-candidate-info-row">
+            <span>不可用接口</span>
+            <strong className="is-warn">{unavailableCount} 个（采用前需移出）</strong>
+          </div>
+        ) : null}
+        {showLegacySourceLink || showLegacyMatchLink ? (
+          <div className="mt-1 flex flex-wrap gap-1.5 border-t border-(--app-surface-divider) pt-2">
+            {showLegacySourceLink ? (
+              <Button size="small" onClick={onOpenLegacySources}>查看历史来源</Button>
+            ) : null}
+            {showLegacyMatchLink ? (
+              <Button size="small" onClick={() => onOpenLegacyMatch?.(legacyMatchRunId)}>查看历史匹配</Button>
+            ) : null}
+          </div>
+        ) : null}
+      </section>
+    </div>
+  )
+}
+
 export function CandidateRail({
-  workspace, others, latestCandidate, hasLatestTile, running,
+  workspace, others, latestCandidate, hasLatestTile, running, onOpenLegacySources, onOpenLegacyMatch,
 }: {
   workspace: ReturnType<typeof useConfigWorkspace>
   others: InterfaceConfigSummary[]
   latestCandidate?: string
   hasLatestTile: boolean
   running: boolean
+  onOpenLegacySources?: () => void
+  onOpenLegacyMatch?: (runId?: string) => void
 }) {
-  const { seed, isCurrentView, currentId, shownId, list, selected, selectionBusy, selectVersion, slot, state } = workspace
+  const {
+    seed, isCurrentView, currentId, shownId, list, selected, selectionBusy, selectVersion, slot, state,
+    isAmbiguousLegacy, legacyMatchActive,
+  } = workspace
   const { candidates, latest, exact, attempt } = state
   const items = list?.items ?? []
   const autoCount = items.filter(item => item.source === 'automatic').length
@@ -24,9 +101,10 @@ export function CandidateRail({
   const currentSummary = candidates.data?.items.find(item => item.isCurrent || item.candidateId === currentId)
   const activeSummary = isCurrentView ? currentSummary : selected
   const createdAt = activeSummary?.createdAt ? formatCompactTime(activeSummary.createdAt) : ''
-  const modeLabel = seed ? '历史来源' : activeSummary?.derivedFromCandidateId ? '手动编辑派生'
-    : activeSummary ? '自动捕获' : isCurrentView && currentId ? '当前采用' : '未开始'
-  const stageStatusText = running ? '匹配中' : attempt?.status === 'failed' ? '失败'
+  const modeLabel = seed ? '历史来源' : isCurrentView && !currentId && isAmbiguousLegacy ? '多份历史来源'
+    : activeSummary?.derivedFromCandidateId ? '手动编辑派生'
+      : activeSummary ? '自动捕获' : isCurrentView && currentId ? '当前采用' : '未开始'
+  const stageStatusText = running ? '匹配中' : legacyMatchActive ? '旧匹配运行中' : attempt?.status === 'failed' ? '失败'
     : isCurrentView && currentId ? '已采用' : shownId ? '待采用' : '未开始'
 
   return (
@@ -38,7 +116,8 @@ export function CandidateRail({
             {seed ? '历史选择' : isCurrentView ? '当前采用' : '候选'}
           </span>
           <strong className="gc-candidate-focus-id">
-            {shownId ? <span className="gc-candidate-mono">{shownId.slice(0, 8)}</span> : seed ? '历史配置' : '尚未采用'}
+            {shownId ? <span className="gc-candidate-mono">{shownId.slice(0, 8)}</span>
+              : seed ? '历史配置' : isAmbiguousLegacy ? '多份历史来源' : '尚未采用'}
           </strong>
           {running ? <span className="gc-candidate-pill is-trial">生成中</span> : null}
           {!isCurrentView && selected?.disposition === 'rejected' ? <span className="gc-candidate-pill is-danger">已拒绝</span> : null}
@@ -109,22 +188,13 @@ export function CandidateRail({
         ) : null}
       </section>
 
-      <div className="gc-candidate-info-group">
-        <section className="gc-candidate-info-card" aria-label="来源与说明">
-          <div className="gc-candidate-info-head"><InfoCircleOutlined aria-hidden />捕获与状态</div>
-          <div className="gc-candidate-info-row"><span>捕获模式</span><strong>纯接口捕获</strong></div>
-          <div className="gc-candidate-info-row">
-            <span>阶段状态</span>
-            <strong className={stageStatusText === '已采用' ? 'is-ok' : stageStatusText === '失败' ? 'is-warn' : undefined}>{stageStatusText}</strong>
-          </div>
-          {unavailableCount > 0 ? (
-            <div className="gc-candidate-info-row">
-              <span>不可用接口</span>
-              <strong className="is-warn">{unavailableCount} 个（采用前需移出）</strong>
-            </div>
-          ) : null}
-        </section>
-      </div>
+      <CandidateInfoCard
+        workspace={workspace}
+        stageStatusText={stageStatusText}
+        unavailableCount={unavailableCount}
+        onOpenLegacySources={onOpenLegacySources}
+        onOpenLegacyMatch={onOpenLegacyMatch}
+      />
     </div>
   )
 }
@@ -185,7 +255,7 @@ function AdoptSplitControl({
 }
 
 export function StageActions({
-  workspace, running, readError, onRetryRemoval, replayRemoval, replayAdd, canRetryRemoval,
+  workspace, running, readError, onRetryRemoval, replayRemoval, replayAdd, canRetryRemoval, onOpenLegacyMatch,
 }: {
   workspace: ReturnType<typeof useConfigWorkspace>
   running: boolean
@@ -194,12 +264,14 @@ export function StageActions({
   replayRemoval?: () => Promise<void>
   replayAdd?: () => Promise<void>
   canRetryRemoval: boolean
+  onOpenLegacyMatch?: (runId?: string) => void
 }) {
   const {
-    state, can, localError, busy, canGenerate, isCurrentView, base, generate, list,
-    selected, canReview, canAdopt, adopt, continuation, withConnection, retryExtraction, openExtraction, replay,
+    state, can, localError, busy, canGenerate, isCurrentView, currentId, seed, isAmbiguousLegacy, legacyMatchActive,
+    captureActive, base, generate, list, selected, canReview, canAdopt, adopt, continuation, withConnection,
+    retryExtraction, openExtraction, replay,
   } = workspace
-  const { pending, error, attempt } = state
+  const { pending, error, attempt, legacyMatchRunId } = state
   const items = list?.items ?? []
   const hasUnavailable = items.some(item => item.availability === 'unavailable')
   const showAdoptControl = Boolean(selected && !isCurrentView && canReview && selected.disposition === 'available')
@@ -207,6 +279,8 @@ export function StageActions({
   const adoptDisabledReason = running ? '正在捕获接口，请等待本次完成'
     : !items.length ? '当前已选接口清单为空，至少手动添加 1 个接口后才可采用'
       : hasUnavailable ? '选集包含不可用接口，请先移出后再采用' : '暂不可采用'
+  const implicitBlocked = isCurrentView && !currentId && !seed && isAmbiguousLegacy
+  const rematchDisabled = busy || captureActive || Boolean(readError) || (!isCurrentView && !base) || implicitBlocked
 
   return (
     <section className={candidateStyles.scope} aria-label="阶段操作">
@@ -226,7 +300,11 @@ export function StageActions({
 
         {!pending?.uncertain && (localError || error) ? (
           <Alert type="error" showIcon title={localError ?? error?.message}
-            action={onRetryRemoval ? <Button size="small" disabled={!canRetryRemoval} onClick={onRetryRemoval}>重试移除</Button> : undefined} />
+            action={onRetryRemoval
+              ? <Button size="small" disabled={!canRetryRemoval} onClick={onRetryRemoval}>重试移除</Button>
+              : legacyMatchRunId && onOpenLegacyMatch
+                ? <Button size="small" onClick={() => onOpenLegacyMatch(legacyMatchRunId)}>查看在途旧匹配</Button>
+                : undefined} />
         ) : null}
 
         {attempt?.status === 'failed' || attempt?.status === 'empty' ? (
@@ -234,7 +312,7 @@ export function StageActions({
             title={attempt.status === 'empty' ? '未匹配到可加入的接口' : attempt.errorMessage || '自动捕获未完成'}
             description={attempt.warnings?.length ? '部分仓库或接口未能纳入捕获范围，请核对清单或手动添加。' : undefined}
             action={canGenerate ? (
-              <Button size="small" autoInsertSpace={false} disabled={busy || running} onClick={() => generate({ mode: 'retry', retryAttemptId: attempt.attemptId })}>重试</Button>
+              <Button size="small" autoInsertSpace={false} disabled={busy || captureActive} onClick={() => generate({ mode: 'retry', retryAttemptId: attempt.attemptId })}>重试</Button>
             ) : undefined} />
         ) : null}
 
@@ -249,11 +327,17 @@ export function StageActions({
             <span className="gc-candidate-gen-icon"><ThunderboltOutlined aria-hidden /></span>
             <div className="gc-candidate-gen-copy">
               <strong>生成新版本</strong>
-              <span>重新捕获需求关联接口</span>
+              <span>
+                {implicitBlocked
+                  ? '存在多份历史来源，请先选定来源或新建候选'
+                  : legacyMatchActive
+                    ? '旧版匹配运行中，完成后可发起捕获'
+                    : '重新捕获需求关联接口'}
+              </span>
             </div>
             <Button size="small" type={isCurrentView ? 'primary' : 'default'} loading={running}
-              disabled={busy || Boolean(readError) || (!isCurrentView && !base)} onClick={() => generate({ mode: 'rematch' })}>
-              {running ? '匹配中…' : '重新匹配'}
+              disabled={rematchDisabled} onClick={() => generate({ mode: 'rematch' })}>
+              {running ? '匹配中…' : legacyMatchActive ? '旧匹配中…' : '重新匹配'}
             </Button>
           </div>
         ) : null}

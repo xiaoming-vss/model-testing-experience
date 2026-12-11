@@ -111,28 +111,36 @@ export function CaptureFailedPanel({
 }
 
 export function CaptureEmptyPanel({
-  zeroHit, canGenerate, canAdd, unifiedEnabled, matchEnabled, busy, rematchDisabled = false, onOpenLibrary, onRematch,
+  zeroHit, canGenerate, canAdd, unifiedEnabled, matchEnabled, hasWritePermission = true, legacyMatchActive = false,
+  busy, rematchDisabled = false, onOpenLibrary, onRematch, onCreateEmpty,
 }: {
   zeroHit: boolean
   canGenerate: boolean
   canAdd: boolean
   unifiedEnabled: boolean
   matchEnabled: boolean
+  hasWritePermission?: boolean
+  legacyMatchActive?: boolean
   busy: boolean
   rematchDisabled?: boolean
   onOpenLibrary: () => void
   onRematch: () => void
+  onCreateEmpty?: () => void
 }) {
   const title = zeroHit ? '本次自动捕获未命中关联接口（0 命中）' : '尚未配置需求接口'
   const description = zeroHit
     ? '当前已选接口清单为空，右侧阶段栏已禁用采用。可从项目接口库手动添加接口，或重新匹配。'
-    : canGenerate
-      ? '尚未自动捕获或添加接口。可点击「重新匹配」执行纯接口捕获，或从项目接口库手动添加。'
-      : canAdd
-        ? '自动捕获暂未启用或当前账号无执行权限；可直接从项目接口库手动添加接口。'
-        : unifiedEnabled && matchEnabled
-          ? '当前没有可用的接口配置。当前账号没有编辑或执行权限，无法在此新建配置。'
-          : '当前没有可用的接口配置。自动捕获暂未启用，无法在此新建配置；请联系管理员开启。'
+    : legacyMatchActive
+      ? '存在在途历史接口匹配任务，自动捕获暂不可用；请等待任务完成，或直接从项目接口库手动添加接口。'
+      : canGenerate
+        ? '尚未自动捕获或添加接口。可点击「重新匹配」执行纯接口捕获，或从项目接口库手动添加。'
+        : canAdd
+          ? '自动捕获暂未启用或当前账号无执行权限；可直接从项目接口库手动添加接口。'
+          : !hasWritePermission
+            ? '当前没有可用的接口配置。当前账号仅有只读权限，无法新建或修改接口配置。'
+            : unifiedEnabled && matchEnabled
+              ? '当前没有可用的接口配置。当前账号没有编辑或执行权限，无法在此新建配置。'
+              : '当前没有可用的接口配置。统一接口配置写入已关闭，当前为只读视图；请联系管理员开启。'
 
   return (
     <div className="flex min-h-[360px] flex-1 items-center justify-center bg-(--app-shell-bg) p-6" aria-label={zeroHit ? '零命中空态' : '空接口配置'}>
@@ -146,8 +154,13 @@ export function CaptureEmptyPanel({
                 从接口库手动添加
               </Button>
             ) : null}
+            {canAdd && onCreateEmpty && !zeroHit ? (
+              <Button size="small" disabled={busy} onClick={onCreateEmpty}>
+                从空新建清单
+              </Button>
+            ) : null}
             {canGenerate ? (
-              <Button size="small" type={canAdd ? 'default' : 'primary'} icon={<ReloadOutlined aria-hidden />} disabled={busy || rematchDisabled} onClick={onRematch}>
+              <Button size="small" type={canAdd ? 'default' : 'primary'} icon={<ReloadOutlined aria-hidden />} disabled={busy || rematchDisabled || legacyMatchActive} onClick={onRematch}>
                 重新匹配
               </Button>
             ) : null}

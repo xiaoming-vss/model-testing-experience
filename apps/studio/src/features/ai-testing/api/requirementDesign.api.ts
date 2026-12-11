@@ -8,7 +8,6 @@ export type RequirementDesignTask = {
   sourceType: string
   hasSource: boolean
   sourceFilename: string
-  interfaceIds?: string[]
   createdAt?: string
   updatedAt?: string
 }
@@ -22,7 +21,6 @@ export type RequirementDesignConfiguration = {
   newConfiguration?: boolean
   requestId?: string
   sourceContent?: string
-  interfaceIds?: string[]
   instruction?: string
 }
 export const requirementDesignApi = {

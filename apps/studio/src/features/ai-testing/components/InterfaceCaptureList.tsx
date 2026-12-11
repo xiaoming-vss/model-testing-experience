@@ -11,6 +11,7 @@ type Props = {
   items: InterfaceConfigItem[]
   isCurrentView: boolean
   canRemove: boolean
+  readOnly?: boolean
   restoredId?: string
   restoredLabel?: string
   onRemove: (interfaceId: string) => void
@@ -104,7 +105,7 @@ function CaptureListRow({
   )
 }
 
-export function InterfaceCaptureList({ items, isCurrentView, canRemove, restoredId, restoredLabel, onRemove }: Props) {
+export function InterfaceCaptureList({ items, isCurrentView, canRemove, readOnly = false, restoredId, restoredLabel, onRemove }: Props) {
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all')
   const [query, setQuery] = useState('')
   const [methodFilter, setMethodFilter] = useState('all')
@@ -207,9 +208,9 @@ export function InterfaceCaptureList({ items, isCurrentView, canRemove, restored
 
       <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-(--srf-card-border) bg-(--app-list-toolbar-bg) px-4 py-2 text-[11.5px] text-(--srf-text-secondary)">
         <span>
-          显示 <b className="text-(--srf-text)">{filtered.length}</b> / 共 <b className="text-(--srf-text)">{items.length}</b> 个已选接口 · 手动添加与移出即时写入
+          显示 <b className="text-(--srf-text)">{filtered.length}</b> / 共 <b className="text-(--srf-text)">{items.length}</b> 个已选接口{readOnly ? '' : ' · 手动添加与移出即时写入'}
         </span>
-        <span>{isCurrentView ? '当前查看已采用版本，修改将自动派生新候选' : '确认清单后在右侧阶段栏点击「采用并生成接口用例」'}</span>
+        <span>{readOnly ? '当前为只读视图' : isCurrentView ? '当前查看已采用版本，修改将自动派生新候选' : '确认清单后在右侧阶段栏点击「采用并生成接口用例」'}</span>
       </footer>
     </>
   )

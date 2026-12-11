@@ -6,11 +6,13 @@ import {
   type InterfaceConfigAttempt,
   type InterfaceConfigCandidate,
   type InterfaceConfigCurrent,
+  type LegacySource,
 } from '../api/interfaceConfig.api'
 import { configCurrentKey, configDetailKey, configErrorLabel } from './useInterfaceConfig'
 
 export type GenerateRequest =
   | { mode: 'rematch' }
+  | { mode: 'legacy'; legacySource: LegacySource }
   | { mode: 'empty_fallback'; retryAttemptId: string }
   | { mode: 'retry'; retryAttemptId: string }
 
@@ -57,7 +59,9 @@ function syncBaseFresh(client: QueryClient, latest: LatestViewState, clicked: Ru
     return fresh ? { kind: 'ok', body: { base: clicked.base } } : { kind: 'error', message: '配置版本已变化，请复核后重试。' }
   }
   if (clicked.base?.kind === 'legacy') {
-    const fresh = !current?.candidateId && current?.legacySeed?.seedToken === clicked.base.legacySource.expectedSeedToken
+    const fresh = clicked.mode === 'legacy'
+      ? !current?.candidateId
+      : !current?.candidateId && current?.legacySeed?.seedToken === clicked.base.legacySource.expectedSeedToken
     return fresh ? { kind: 'ok', body: { base: clicked.base } } : { kind: 'error', message: '配置版本已变化，请复核后重试。' }
   }
   if (clicked.base?.kind === 'candidate') {
@@ -100,6 +104,9 @@ async function resolveEmptySlotRun(
   if (!latestCurrent.capabilities?.unifiedEnabled || !latestCurrent.capabilities?.matchEnabled) {
     return { kind: 'error', message: '自动捕获暂未启用；可从项目接口库手动添加，或请联系管理员开启自动捕获。' }
   }
+  if (latestCurrent.legacySourceState === 'ambiguous' || latestCurrent.autoCaptureBlockedReason === 'ambiguous_legacy_source') {
+    return { kind: 'error', message: '存在多份历史接口配置，请先明确选择一份历史来源，或从空新建候选后再重新匹配。' }
+  }
   if (latestCurrent.candidateId || latestCurrent.legacySeed) {
     return { kind: 'error', message: '配置版本已变化，请复核后重试。' }
   }
@@ -132,6 +139,7 @@ export async function resolveRunBody(
     }
     return { kind: 'ok', body: { retryAttemptId: clicked.retryAttemptId! } }
   }
+  if (clicked.mode === 'legacy') return syncBaseFresh(client, latest, clicked)
   if (clicked.mode === 'empty_fallback' || (clicked.isCurrentView && !clicked.shownId && !clicked.seedToken)) {
     return resolveEmptySlotRun(client, latestRef, clicked, signal)
   }

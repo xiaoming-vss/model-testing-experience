@@ -1,4 +1,4 @@
-import type { ExtractionAttempt, MatchCandidate, MatchDraft, MatchRun } from './apiInterfaceMatch.api'
+import type { ExtractionAttempt, MatchCandidate, MatchRun } from './apiInterfaceMatch.api'
 
 type RecordValue = Record<string, unknown>
 type Check = (value: unknown) => boolean
@@ -29,10 +29,6 @@ const draftFields = fields({
   draftRevision: integer, selections: mapping(nullable(selection)), repositoryReviews: mapping(nullable(id)),
   invalidations: list(invalidation), eligibleScenarioIds: list(id), replayed: optional(bool),
 })
-
-export function isMatchDraft(value: unknown): value is MatchDraft {
-  return draftFields(value)
-}
 
 const action = fields({
   actionId: id, order: version, verb: id, object: id, required: bool, sourceBlockIds: list(id),

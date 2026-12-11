@@ -184,6 +184,9 @@ let extractReply: ((body: Record<string, unknown>) => Response) | undefined
 let currentReply: ((signal?: AbortSignal | null) => Promise<Response> | Response) | undefined
 let candidateDetailReply: ((id: string) => Promise<Response> | Response) | undefined
 let candidateRunReply: ((body: Record<string, unknown>) => Promise<Response> | Response) | undefined
+let legacySourcesReply: ((page: number, pageSize: number) => Promise<Response> | Response) | undefined
+let createReply: ((body: Record<string, unknown>) => Promise<Response> | Response) | undefined
+let legacyMatchRunReply: ((pathname: string) => Promise<Response> | Response) | undefined
 let llmConnections: { connectionId: string; name: string; status: 'active' | 'disabled'; modelId?: string }[]
 let calls: { path: string; method: string; body: Record<string, unknown> }[]
 
@@ -205,6 +208,9 @@ beforeEach(() => {
   currentReply = undefined
   candidateDetailReply = undefined
   candidateRunReply = undefined
+  legacySourcesReply = undefined
+  createReply = undefined
+  legacyMatchRunReply = undefined
   slot = {
     stage: 'interface_config',
     currentToken: 'slot-token',
@@ -278,7 +284,15 @@ beforeEach(() => {
       return ok({ items: llmConnections, total: llmConnections.length })
     }
     if (pathname === extractRun && extractReply) return extractReply(body)
+    if (pathname.startsWith('/v1/requirements/req/generation/api/interface-match/runs/') && legacyMatchRunReply) {
+      return legacyMatchRunReply(pathname)
+    }
     if (relPath === '/current') return currentReply ? currentReply(init.signal) : ok(slot)
+    if (relPath === '/legacy-sources') {
+      const page = Number(url.searchParams.get('page') ?? 1)
+      const pageSize = Number(url.searchParams.get('pageSize') ?? 20)
+      return legacySourcesReply ? legacySourcesReply(page, pageSize) : ok({ items: [], total: 0, page, pageSize })
+    }
     if (relPath === '/continuation') return ok({ continuation })
     if (relPath === '/candidates' && method === 'GET') {
       const items = [candidate, extraCandidate].filter((item): item is InterfaceConfigCandidate => Boolean(item))
@@ -357,7 +371,8 @@ beforeEach(() => {
       return ok({ candidateId: candidate.candidateId })
     }
     if (relPath === '/candidates' && method === 'POST') {
-      const baseItems = slot.legacySeed?.interfaceConfig.items ?? []
+      if (createReply) return createReply(body)
+      const baseItems = body.interfaceIds ? [] : (slot.legacySeed?.interfaceConfig.items ?? [])
       const nextItems = [...baseItems]
       for (const id of (body.addInterfaceIds as string[] | undefined) ?? []) {
         if (!nextItems.some(item => item.interfaceId === id)) {
@@ -1563,4 +1578,228 @@ it('allows explicit sidebar historical retry once with chosen connection even wh
   })
   expect(screen.queryByText('配置版本已变化，请复核后重试。')).not.toBeInTheDocument()
   second.close()
+})
+
+it('单一历史种子支持显式复制为新候选与显式从空新建清单', async () => {
+  slot = {
+    ...slot,
+    currentToken: 'uninitialized',
+    legacySourceState: 'unique',
+    legacySeed: {
+      kind: 'manual_task',
+      taskId: 'legacy-manual-1',
+      seedToken: 'tok-unique-1',
+      interfaceCount: 1,
+      interfaceConfig: listing([manualItem]),
+    },
+  }
+  const view = mount()
+  const user = userEvent.setup()
+
+  expect(await screen.findByText(/当前预览历史手工配置（任务 legacy-manual-1，共 1 个接口）/)).toBeVisible()
+  await user.click(screen.getByRole('button', { name: /复制为新候选/ }))
+  await waitFor(() => {
+    expect(calls.some(call =>
+      call.path === '/candidates' && call.method === 'POST' &&
+      JSON.stringify(call.body.legacySource) === JSON.stringify({
+        kind: 'manual_task',
+        taskId: 'legacy-manual-1',
+        expectedSeedToken: 'tok-unique-1',
+      }),
+    )).toBe(true)
+  })
+  view.close()
+
+  const view2 = mount()
+  await user.click(await screen.findByRole('button', { name: /从空新建清单/ }))
+  await waitFor(() => {
+    expect(calls.some(call =>
+      call.path === '/candidates' && call.method === 'POST' &&
+      Array.isArray(call.body.interfaceIds) && call.body.interfaceIds.length === 0 &&
+      call.body.legacySource === undefined,
+    )).toBe(true)
+  })
+  view2.close()
+})
+
+it('多历史来源分页列出精确身份，支持按契约显式复制、从空新建、显式基准捕获（先选模型）且禁用隐式重匹配', async () => {
+  slot = {
+    ...slot,
+    currentToken: 'uninitialized',
+    legacySourceState: 'ambiguous',
+    autoCaptureBlockedReason: 'ambiguous_legacy_source',
+    legacySeed: null,
+  }
+  legacySourcesReply = (page, pageSize) => ok({
+    items: page === 1
+      ? [
+        { kind: 'manual_task', taskId: 'legacy-task-a', confirmationId: null, seedToken: 'seed-token-a', interfaceCount: 2 },
+        { kind: 'confirmed_match', taskId: 'legacy-task-b', confirmationId: 'cf-legacy-b', seedToken: 'seed-token-b', interfaceCount: 3 },
+      ]
+      : [
+        { kind: 'manual_task', taskId: 'legacy-task-c', confirmationId: null, seedToken: 'seed-token-c', interfaceCount: 1 },
+      ],
+    total: 21,
+    page,
+    pageSize,
+  })
+  const view = mount()
+  const user = userEvent.setup()
+
+  expect(await screen.findByText('检测到多份历史接口配置，请显式选择来源或新建清单')).toBeVisible()
+  expect(await screen.findByText('任务 legacy-task-a')).toBeVisible()
+  expect(screen.getByText('确认 cf-legacy-b')).toBeVisible()
+  expect(screen.getByRole('button', { name: '重新匹配' })).toBeDisabled()
+
+  // 先翻到第 2 页核对分页，再返回第 1 页发起显式来源捕获，随后验证显式复制
+  await user.click(screen.getByTitle('2'))
+  expect(await screen.findByText('任务 legacy-task-c')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: /复制为新候选/ }))
+  await waitFor(() => {
+    expect(calls.some(call =>
+      call.path === '/candidates' && call.method === 'POST' &&
+      JSON.stringify(call.body.legacySource) === JSON.stringify({
+        kind: 'manual_task',
+        taskId: 'legacy-task-c',
+        expectedSeedToken: 'seed-token-c',
+      }),
+    )).toBe(true)
+  })
+  view.close()
+
+  // 新开视图验证显式按确认身份发起捕获（强制先选模型）
+  const viewCapture = mount()
+  expect(await screen.findByText('确认 cf-legacy-b')).toBeVisible()
+  chooseConnection.mockResolvedValueOnce('llm-explicit')
+  const captureButtons = screen.getAllByRole('button', { name: /以此来源捕获/ })
+  await user.click(captureButtons[1])
+  await waitFor(() => expect(chooseConnection).toHaveBeenCalledWith(expect.objectContaining({ alwaysConfirm: true })))
+  await waitFor(() => {
+    expect(calls.some(call =>
+      call.path === '/candidate-run' &&
+      call.body.connectionId === 'llm-explicit' &&
+      JSON.stringify(call.body.base) === JSON.stringify({
+        kind: 'legacy',
+        legacySource: { kind: 'confirmed_match', confirmationId: 'cf-legacy-b', expectedSeedToken: 'seed-token-b' },
+      }),
+    )).toBe(true)
+  })
+  viewCapture.close()
+})
+
+it('多历史来源复制令牌失配返回 409 concurrent_change 时展示明确提示', async () => {
+  slot = {
+    ...slot,
+    currentToken: 'uninitialized',
+    legacySourceState: 'ambiguous',
+    autoCaptureBlockedReason: 'ambiguous_legacy_source',
+  }
+  legacySourcesReply = (page, pageSize) => ok({
+    items: [{ kind: 'manual_task', taskId: 'legacy-task-a', confirmationId: null, seedToken: 'stale-tok', interfaceCount: 2 }],
+    total: 1,
+    page,
+    pageSize,
+  })
+  createReply = () => ok({ reason: 'concurrent_change' }, 409)
+  const view = mount()
+  const user = userEvent.setup()
+
+  await user.click(await screen.findByRole('button', { name: /复制为新候选/ }))
+  expect(await screen.findByText('配置已被更新。已刷新最新版本，请复核后重试。')).toBeVisible()
+  view.close()
+})
+
+it.each([
+  { label: '统一写关闭', unifiedEnabled: false, writePerm: true, expected: /统一接口配置写入已关闭/ },
+  { label: '只读权限', unifiedEnabled: true, writePerm: false, expected: /当前账号仅有只读权限/ },
+])('多历史来源在 $label 时保持只读可读，不展示写按钮', async ({ unifiedEnabled, writePerm, expected }) => {
+  allowWrite = writePerm
+  allowExecute = writePerm
+  allowReview = writePerm
+  slot = {
+    ...slot,
+    currentToken: 'uninitialized',
+    legacySourceState: 'ambiguous',
+    autoCaptureBlockedReason: 'disabled',
+    capabilities: { unifiedEnabled, matchEnabled: false },
+  }
+  legacySourcesReply = (page, pageSize) => ok({
+    items: [{ kind: 'manual_task', taskId: 'legacy-ro', confirmationId: null, seedToken: 'tok-ro', interfaceCount: 2 }],
+    total: 1,
+    page,
+    pageSize,
+  })
+  const view = mount()
+
+  expect(await screen.findByText('任务 legacy-ro')).toBeVisible()
+  expect(screen.getByText(expected)).toBeVisible()
+  expect(screen.queryByRole('button', { name: /复制为新候选/ })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /从空新建清单/ })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /以此来源捕获/ })).not.toBeInTheDocument()
+  view.close()
+})
+
+it('存在在途旧匹配时禁用自动捕获，并可按精确 legacyMatchRunId 只读查看旧匹配', async () => {
+  slot = {
+    ...slot,
+    currentToken: 'uninitialized',
+    active: true,
+    legacyMatchRunId: 'legacy-run-9',
+    legacySourceState: 'none',
+    autoCaptureBlockedReason: 'stage_active',
+  }
+  legacyMatchRunReply = pathname => {
+    expect(pathname).toBe('/v1/requirements/req/generation/api/interface-match/runs/legacy-run-9')
+    return ok({
+      run: {
+        runId: 'legacy-run-9',
+        previousRunId: null,
+        attemptId: 'att-legacy-9',
+        status: 'running',
+        freshness: 'current',
+        invalidations: [],
+        repositories: [{ softwareRepositoryId: 'repo-1', name: '订单服务', status: 'complete' }],
+      },
+    })
+  }
+  const view = mount()
+  const user = userEvent.setup()
+
+  expect(await screen.findByText('存在在途历史接口匹配任务，自动捕获暂不可用，请等待任务完成')).toBeVisible()
+  expect(screen.getByRole('button', { name: '旧匹配中…' })).toBeDisabled()
+  await user.click(screen.getByRole('button', { name: '查看在途旧匹配' }))
+  await waitFor(() => expect(screen.getByText('正在匹配接口')).toBeVisible())
+  expect(screen.getByText('旧版场景匹配已切换为历史只读')).toBeVisible()
+  view.close()
+})
+
+it('空槽重匹配在模型弹窗确认期间服务端变为多历史歧义时阻止隐式派发', async () => {
+  slot = {
+    ...slot,
+    currentToken: 'uninitialized',
+    legacySourceState: 'none',
+    autoCaptureBlockedReason: null,
+  }
+  let releaseChoice!: (id: string) => void
+  chooseConnection.mockImplementationOnce(() => new Promise<string>(resolve => { releaseChoice = resolve }))
+  let currentCount = 0
+  currentReply = () => {
+    currentCount += 1
+    if (currentCount === 1) return ok(slot)
+    return ok({
+      ...slot,
+      legacySourceState: 'ambiguous',
+      autoCaptureBlockedReason: 'ambiguous_legacy_source',
+    })
+  }
+  const view = mount()
+  const user = userEvent.setup()
+
+  const actions = await screen.findByRole('region', { name: '阶段操作' })
+  await user.click(await within(actions).findByRole('button', { name: '重新匹配' }))
+  await waitFor(() => expect(releaseChoice).toBeTypeOf('function'))
+  await act(async () => { releaseChoice('llm-race') })
+  expect(await screen.findByText('存在多份历史接口配置，请先明确选择一份历史来源，或从空新建候选后再重新匹配。')).toBeVisible()
+  expect(calls.some(call => call.path === '/candidate-run')).toBe(false)
+  view.close()
 })

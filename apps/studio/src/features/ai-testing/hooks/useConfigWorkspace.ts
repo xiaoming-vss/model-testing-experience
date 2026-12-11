@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { useQueryClient } from '@tanstack/react-query'
 import { useProjectAccess } from '@/domain/projects/hooks/useProjectAccess'
 import {
   configExtractionTarget,
@@ -7,19 +7,12 @@ import {
   interfaceConfigApi,
   type ConfigChanges,
   type ConfigContinuation,
-  type ConfigContinuationIdentity,
-  type ConfigExtractionTarget,
-  type ConfigRunBase,
-  type InterfaceConfigCandidate,
-  type InterfaceConfigCurrent,
+  type LegacySeedSummary,
 } from '../api/interfaceConfig.api'
 import type { CandidateAdoptResult } from '../api/generationCandidates.contract'
 import {
-  configCurrentKey,
   configDetailKey,
   configErrorLabel,
-  isCurrentConfigSource,
-  readyConfigCandidate,
   useConfigContinuation,
   useInterfaceConfig,
 } from './useInterfaceConfig'
@@ -30,87 +23,18 @@ import {
   type LatestViewState,
   type RunSnapshot,
 } from './useConfigConnectionSession'
+import {
+  configSaveSource,
+  configVersionView,
+  deriveRunBase,
+  deriveWorkspaceFlags,
+  resolveContinuation,
+  saveSourceIsCurrent,
+  type ConfigSaveSource,
+  type InterfaceConfigWorkspaceProps,
+} from './configWorkspaceModel'
 
-export type InterfaceConfigWorkspaceProps = {
-  actorId?: string
-  projectId: string
-  requirementId: string
-  open: boolean
-  onClose: () => void
-  chooseConnection: (options?: { alwaysConfirm?: boolean; signal?: AbortSignal }) => Promise<string>
-  onOpenExtraction: (target: ConfigExtractionTarget) => void
-  onRecordExtraction?: (identity: ConfigContinuationIdentity) => void
-  inspectorContainer?: HTMLElement | null
-  inspectorActionContainer?: HTMLElement | null
-}
-
-export type ConfigSaveSource = Extract<ConfigRunBase, { kind: 'candidate' }>
-
-export function configSaveSource(detail?: InterfaceConfigCandidate): ConfigSaveSource | undefined {
-  if (!detail?.currentAttemptId || !detail.candidateToken) return
-  return {
-    kind: 'candidate',
-    candidateId: detail.candidateId,
-    expectedAttemptId: detail.currentAttemptId,
-    expectedCandidateToken: detail.candidateToken,
-  }
-}
-
-function configVersionView({ current, adoption, candidate, candidateId }: ReturnType<typeof useInterfaceConfig>) {
-  const expected = adoption.awaitingAdoption
-  const slot = expected ? undefined : current.data
-  const currentId = expected?.candidateId ?? slot?.candidateId
-  const isCurrentView = !candidateId || currentId === candidateId
-  const seed = isCurrentView && !slot?.candidateId ? slot?.legacySeed : undefined
-  const selected = candidate.data
-  return {
-    slot, currentId, isCurrentView, seed, selected,
-    shownId: isCurrentView ? currentId : candidateId,
-    list: isCurrentView ? slot?.interfaceConfig ?? seed?.interfaceConfig : selected?.interfaceConfig,
-    awaitingCurrent: isCurrentView && Boolean(expected),
-    readError: isCurrentView ? current.error : candidate.error,
-  }
-}
-
-function deriveRunBase({ isCurrentView, selected, slot, seed }: ReturnType<typeof configVersionView>): ConfigRunBase | undefined {
-  if (!isCurrentView) {
-    return selected?.currentAttemptId
-      ? { kind: 'candidate', candidateId: selected.candidateId, expectedAttemptId: selected.currentAttemptId, expectedCandidateToken: selected.candidateToken }
-      : undefined
-  }
-  if (slot?.candidateId) return { kind: 'current', expectedCurrentToken: slot.currentToken }
-  if (seed) return { kind: 'legacy', legacySource: configLegacySource(seed) }
-  return slot?.currentToken?.trim() ? { kind: 'current', expectedCurrentToken: slot.currentToken } : undefined
-}
-
-function resolveContinuation(
-  isCurrentView: boolean,
-  slot: InterfaceConfigCurrent | undefined,
-  serverReceipt: ConfigContinuation | null | undefined,
-  recentReceipt: ConfigContinuation | undefined,
-) {
-  const immediateError = serverReceipt && !serverReceipt.attemptId && recentReceipt?.contentToken === serverReceipt.contentToken
-    ? recentReceipt.errorMessage : undefined
-  const recovered = serverReceipt ? { ...serverReceipt, errorMessage: immediateError ?? serverReceipt.errorMessage } : recentReceipt
-  return isCurrentView && recovered?.candidateId === slot?.candidateId && recovered?.contentToken === slot?.currentToken ? recovered : null
-}
-
-function saveSourceIsCurrent(
-  client: QueryClient,
-  requirementId: string,
-  view: ReturnType<typeof configVersionView>,
-  source?: ConfigSaveSource,
-) {
-  const { isCurrentView, shownId, slot } = view
-  const current = client.getQueryData<InterfaceConfigCurrent>(configCurrentKey(requirementId))
-  if (isCurrentView) {
-    if (shownId && slot && !isCurrentConfigSource(client, requirementId, { candidateId: shownId, contentToken: slot.currentToken })) return false
-    if (!shownId && current !== slot) return false
-  } else if (current?.candidateId === shownId) return false
-  if (!source) return true
-  const detail = readyConfigCandidate(client, requirementId, source.candidateId)
-  return detail?.candidateToken === source.expectedCandidateToken && detail.currentAttemptId === source.expectedAttemptId
-}
+export { configSaveSource, type ConfigSaveSource, type InterfaceConfigWorkspaceProps }
 
 export function useConfigWorkspace({
   actorId, projectId, requirementId, open, chooseConnection, onOpenExtraction, onRecordExtraction,
@@ -129,28 +53,22 @@ export function useConfigWorkspace({
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const { choosing, choiceOpen, withConnection } = useConnectionSession({ open, chooseConnection, saveOpen, mounted, setLocalError })
   const recovery = useConfigContinuation(requirementId, actorId, undefined, open && Boolean(slot?.candidateId))
-  const canWrite = Boolean(slot?.capabilities?.unifiedEnabled) && can('write')
-  const canGenerate = Boolean(slot?.capabilities?.unifiedEnabled && slot.capabilities.matchEnabled) && can('execute')
-  const canReview = Boolean(slot?.capabilities?.unifiedEnabled) && can('review')
-  const editable = !isCurrentView && selected?.editable && selected.disposition === 'available'
   const busy = Boolean(pending || choosing || saving)
-  const selectionBusy = busy && !state.adoption.awaitingAdoption
-  const canChange = canWrite && (isCurrentView || Boolean(selected?.disposition === 'available'))
-  const canAdopt = canReview && !isCurrentView && selected?.disposition === 'available' &&
-    Boolean(list?.items.length && list.items.every(item => item.availability === 'available'))
+  const flags = deriveWorkspaceFlags(version, state, can, busy)
+  const { canWrite, canChange, canGenerate, canReview, canAdopt, legacySourceState, isAmbiguousLegacy, captureActive, editable, selectionBusy } = flags
   const continuation = resolveContinuation(isCurrentView, slot, recovery.data, recentReceipt)
   const base = deriveRunBase(version)
   const viewKey = JSON.stringify([requirementId, isCurrentView, shownId,
-    isCurrentView ? slot?.currentToken : selected?.candidateToken, isCurrentView ? seed?.seedToken : selected?.currentAttemptId])
+    isCurrentView ? slot?.currentToken : selected?.candidateToken, isCurrentView ? (seed?.seedToken ?? legacySourceState) : selected?.currentAttemptId])
   const writable = open && canChange && !running && !version.readError
   const latestView = useRef<LatestViewState>({
-    requirementId, viewKey, isCurrentView, base, attempt: state.attempt, running, readError: version.readError, writable,
+    requirementId, viewKey, isCurrentView, base, attempt: state.attempt, running: captureActive, readError: version.readError, writable,
   })
   useLayoutEffect(() => {
     latestView.current = {
-      requirementId, viewKey, isCurrentView, base, attempt: state.attempt, running, readError: version.readError, writable,
+      requirementId, viewKey, isCurrentView, base, attempt: state.attempt, running: captureActive, readError: version.readError, writable,
     }
-  }, [requirementId, viewKey, isCurrentView, base, state.attempt, running, version.readError, writable])
+  }, [requirementId, viewKey, isCurrentView, base, state.attempt, captureActive, version.readError, writable])
 
   const openExtraction = (result: ConfigContinuation) => {
     const target = configExtractionTarget(result)
@@ -163,14 +81,20 @@ export function useConfigWorkspace({
   }
 
   function generate(request: GenerateRequest = { mode: 'rematch' }) {
-    if (!canGenerate || busy || running || choiceOpen.current) return
-    if (request.mode === 'rematch' && ((candidateId && !isCurrentView && !base) || (isCurrentView && Boolean(version.readError)))) return
+    if (!canGenerate || busy || captureActive || choiceOpen.current) return
+    if (request.mode === 'rematch' && (
+      (candidateId && !isCurrentView && !base) ||
+      (isCurrentView && Boolean(version.readError)) ||
+      (isCurrentView && !version.currentId && !seed && isAmbiguousLegacy)
+    )) return
+    const runBase = request.mode === 'legacy' ? { kind: 'legacy' as const, legacySource: request.legacySource } : base
     const clicked: RunSnapshot = {
       mode: request.mode,
-      retryAttemptId: request.mode === 'rematch' ? undefined : request.retryAttemptId,
+      retryAttemptId: request.mode === 'retry' || request.mode === 'empty_fallback' ? request.retryAttemptId : undefined,
       requirementId, viewKey, isCurrentView, shownId,
-      currentToken: slot?.currentToken, seedToken: seed?.seedToken,
-      base, invalidated: Boolean(slot?.invalidatedAt),
+      currentToken: slot?.currentToken,
+      seedToken: request.mode === 'legacy' ? request.legacySource.expectedSeedToken : seed?.seedToken,
+      base: runBase, invalidated: Boolean(slot?.invalidatedAt),
     }
     void withConnection(async (connectionId, signal) => {
       const resolved = await resolveRunBody(client, latestView, clicked, signal)
@@ -178,6 +102,19 @@ export function useConfigWorkspace({
       if (resolved.kind === 'error') { setLocalError(resolved.message); return }
       await submit({ kind: 'run', body: { connectionId, ...resolved.body } })
     }, { alwaysConfirm: true })
+  }
+
+  async function createCandidate(body: { interfaceIds?: string[]; legacySource?: ReturnType<typeof configLegacySource> }) {
+    if (busy || saveOpen.current || choiceOpen.current || !canWrite || running || version.readError) return
+    saveOpen.current = true; setSaving(true); setLocalError(undefined)
+    try { return await submit({ kind: 'create', body }) }
+    catch (reason) { setLocalError(configErrorLabel(reason)) }
+    finally { saveOpen.current = false; setSaving(false) }
+  }
+
+  function copyLegacySource(source: LegacySeedSummary) {
+    try { return createCandidate({ legacySource: configLegacySource(source) }) }
+    catch (reason) { setLocalError(configErrorLabel(reason)); return Promise.resolve(undefined) }
   }
 
   async function save({ addInterfaceIds, removeInterfaceIds }: ConfigChanges, pinned?: ConfigSaveSource, reviewedView = viewKey) {
@@ -253,8 +190,8 @@ export function useConfigWorkspace({
   }
 
   return {
-    state, ...version, can, canWrite, canChange, canGenerate, canReview, canAdopt,
-    editable, busy, selectionBusy, continuation, recovery, localError, setLocalError, base, viewKey,
-    openExtraction, selectVersion, withConnection, generate, save, adopt, retryExtraction, replay,
+    state, ...version, can, ...flags, busy, continuation, recovery, localError, setLocalError, base, viewKey,
+    openExtraction, selectVersion, withConnection, generate, save, copyLegacySource,
+    createEmptyCandidate: () => createCandidate({ interfaceIds: [] }), adopt, retryExtraction, replay,
   }
 }

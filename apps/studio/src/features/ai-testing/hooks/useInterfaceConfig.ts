@@ -77,7 +77,8 @@ const errorLabels: Record<string, string> = {
   api_interface_config_disabled: '接口配置修改暂未启用，可查看已采用的版本。',
   interface_unavailable: '选集包含不可用接口，请移出不可用接口或联系管理员维护接口定义。',
   empty_interface_selection: '请至少保留一个可用接口后再采用。',
-  ambiguous_legacy_source: '存在多份历史接口配置，请返回 API 测试分组查看原有配置。',
+  ambiguous_legacy_source: '存在多份历史接口配置，请先明确选择一份历史来源，或从空新建候选后再重新匹配。',
+  match_not_failed: '该次匹配状态已变化，请刷新后重试。',
 }
 
 export function configErrorLabel(error: unknown) {
@@ -85,12 +86,15 @@ export function configErrorLabel(error: unknown) {
   return errorLabels[configErrorData(error)?.reason ?? ''] ?? getErrorMessage(error)
 }
 
-export function useInterfaceConfigCurrent(requirementId: string, enabled = true) {
+export function useInterfaceConfigCurrent(requirementId: string, enabled = true, pollWhenActive = false) {
   const active = usePaneActive()
   return useQuery({
     queryKey: configCurrentKey(requirementId),
     queryFn: ({ signal }) => interfaceConfigApi.current(requirementId, signal),
     enabled: enabled && active && Boolean(requirementId), retry: false, refetchOnWindowFocus: true,
+    refetchInterval: pollWhenActive
+      ? query => active && !query.state.error && query.state.data?.active ? CANDIDATE_ACTIVE_POLL_INTERVAL : false
+      : false,
   })
 }
 
@@ -202,10 +206,11 @@ async function executeConfigCommand(requirementId: string, command: Command, rep
 export function useInterfaceConfig(requirementId: string, actorId: string | undefined, enabled: boolean) {
   const client = useQueryClient()
   const paneActive = usePaneActive()
-  const current = useInterfaceConfigCurrent(requirementId, enabled)
+  const current = useInterfaceConfigCurrent(requirementId, enabled, true)
   const adoption = useAdoptionSync(requirementId, current)
   const [selection, setSelection] = useState<{ candidateId?: string; observedAttemptId?: string }>({})
   const [targetAttempt, setTargetAttempt] = useState<string>()
+  const [conflictLegacyRunId, setConflictLegacyRunId] = useState<string>()
   const [page, setPage] = useState(1)
   const [error, setError] = useState<{ message: string; command: Command }>()
   const pendingKey = [...rootKey(requirementId), 'command', actorId]
@@ -272,6 +277,7 @@ export function useInterfaceConfig(requirementId: string, actorId: string | unde
       if (!ownsCommand()) return
       const data = configErrorData(failure)
       if (data?.reason === 'stage_active' && data.attemptId) setTargetAttempt(data.attemptId)
+      if (data?.reason === 'stage_active' && data.legacyMatchRunId) setConflictLegacyRunId(data.legacyMatchRunId)
       uncertain = !(failure instanceof ApiError) || failure.status >= 500 || failure.status === 408
       if (command.kind === 'continueExtraction' && (uncertain || data?.reason === 'continuation_changed' || data?.reason === 'concurrent_change')) {
         const target = await readReplacementExtraction(requirementId, command.body.observed)
@@ -287,9 +293,12 @@ export function useInterfaceConfig(requirementId: string, actorId: string | unde
     }
   }
 
+  const unifiedRunning = refreshing(attempt) || waitingForOwn
+  const legacyMatchActive = Boolean(current.data?.active && !unifiedRunning)
+  const legacyMatchRunId = current.data?.legacyMatchRunId ?? (current.data?.active ? conflictLegacyRunId : undefined) ?? undefined
   return {
     current, adoption, candidate, candidates, candidateId, setCandidateId, page, setPage, pageSize, latest, exact, attempt, result,
-    running: refreshing(attempt) || waitingForOwn, pending, error,
+    running: unifiedRunning, legacyMatchActive, legacyMatchRunId, pending, error,
     submit: (command: ConfigCommand) => perform({ ...command, body: { ...command.body, requestId: randomId() } } as Command),
     replay: () => pending?.uncertain ? perform(pending.command, true) : Promise.resolve(undefined),
   }
