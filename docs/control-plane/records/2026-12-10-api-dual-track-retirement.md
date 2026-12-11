@@ -57,3 +57,11 @@ Studio 及共享环境的运行验收由合入方进行。本阶段未对共享�
 真实 MySQL 8.4.11 专项 101 通过、155 筛除，使用 `REPEATABLE-READ` 和 `utf8mb4_0900_ai_ci` 的一次性测试库。指定隔离 `APP_CONF` 和 `CONTROL_PLANE_TEST_DATABASE_URL` 后，可在控制面目录运行 `uv run --locked --extra dev pytest -q tests/test_generation_candidate_workflow_e2e_api.py -k orders_same_second` 复验两种数据库的八个顺序用例。文档链接、ADR 和迁移引用检查通过，完整文档检查与原基线有相同的四条历史路径诊断。
 
 快速门禁使用 `pytest -q -rs -m 'not mysql and not live' -n 12 --dist worksteal`，2131 通过、1 跳过，另有 3 个子测试通过。跳过项需要独立 S3 端点。一次性 MySQL 容器已清理。
+
+## 历史种子精确运行身份
+
+2026-12-11 从 `a03e60e6` 补充浏览器契约。分页 `items[]` 和唯一 `legacySeed` 均提供 `runId`。手工种子返回 `null`，确认种子返回该确认绑定的持久化运行 ID。Studio 用 `runId` 精确读取所选确认的运行，用 `confirmationId` 与精确运行中对应的失败提取尝试 ID 恢复原范围。现有最新运行查询用于发现历史。`legacyMatchRunId` 保持原有占用和可恢复状态语义。
+
+端到端回归在 SQLite 和 MySQL 上建立已确认的 A 与 B，验证最新指针为 B 时仍可从种子精确读取及重试 A。用例同时覆盖分页、唯一种子、手工空值、项目读权限、跨需求访问、混用 B 的失败尝试以及重试回执重放。种子令牌、写请求及数据库结构保持原样。
+
+隔离定向 10 通过、187 筛除，其中 SQLite 6 项，一次性 MySQL 8.4.11（`REPEATABLE-READ`）4 项。快速门禁 2132 通过、1 跳过，另有 3 个子测试通过。跳过项需要独立 S3 端点。Ruff lint、991 个文件的格式检查及 661 个模块的 mypy 通过。文档结构检查通过，完整文档检查的四条诊断与原基线一致。测试容器已清理。

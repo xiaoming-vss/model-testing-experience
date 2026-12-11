@@ -2903,6 +2903,72 @@ def test_match_mysql_gitlab_revalidation_detects_same_second_change(
         assert "synthetic-old" not in response.text and "synthetic-new" not in response.text
 
 
+@pytest.mark.parametrize(
+    "api", ["sqlite", pytest.param("mysql", marks=pytest.mark.mysql)], indirect=True
+)
+def test_history_seed_locates_its_exact_run_and_retry_scope(config_ready):
+    ready = config_ready
+    viewer = add_viewer(ready)
+    history = ready.config_path + "/legacy-sources"
+
+    def confirmed_failure():
+        run, frozen = simulated_match(ready)
+        confirmed = seed_confirmed_match(ready, run, frozen)
+        claim = match_worker_claim(ready, ["api_match_context/1.0"])
+        assert claim["attemptId"] == confirmed["extractionAttemptId"]
+        worker_event(ready, claim, "started")
+        worker_event(ready, claim, "completed", status="failed", errorMessage="synthetic")
+        return run["runId"], confirmed["confirmationId"], claim["attemptId"]
+
+    run_a, confirmation_a, attempt_a = confirmed_failure()
+    slot = read(ready, ready.config_path + "/current", headers=viewer)
+    assert slot["legacyMatchRunId"] is None
+    assert slot["legacySeed"]["runId"] == run_a
+    assert slot["legacySeed"]["confirmationId"] == confirmation_a
+
+    run_b, confirmation_b, attempt_b = confirmed_failure()
+    assert read(ready, ready.match_url + "/runs/latest", headers=viewer)["run"]["runId"] == run_b
+    expected = {confirmation_a: run_a, confirmation_b: run_b}
+    for page in (1, 2):
+        result = read(ready, f"{history}?page={page}&pageSize=1", headers=viewer)
+        assert result["total"] == 2 and len(result["items"]) == 1
+        item = result["items"][0]
+        assert item["runId"] == expected.pop(item["confirmationId"])
+
+    exact_path = ready.match_url + f"/runs/{run_a}"
+    exact = read(ready, exact_path, headers=viewer)["run"]["confirmation"]
+    assert exact["confirmationId"] == confirmation_a
+    assert exact["latestExtractionAttempt"]["attemptId"] == attempt_a
+    _, outsider = account(ready.api, "history-seed-outsider")
+    for path in (history, exact_path):
+        assert ready.api.get(path, headers=outsider).status_code == 403
+
+    other_project = project(ready.api, ready.headers, "other-history-project")
+    other_req = requirement(ready.api, ready.headers, other_project)
+    assert read(ready, history.replace(ready.rid, other_req))["items"] == []
+    assert (
+        ready.api.get(exact_path.replace(ready.rid, other_req), headers=ready.headers).status_code
+        == 404
+    )
+
+    retry_path = f"/confirmations/{confirmation_a}/retry-extraction"
+    retry_body = {"requestId": str(uuid4()), "connectionId": "llm", "failedAttemptId": attempt_a}
+    assert (
+        ready.api.post(ready.match_url + retry_path, headers=viewer, json=retry_body).status_code
+        == 403
+    )
+    assert (
+        browser_post(ready, retry_path, status=409, **{**retry_body, "failedAttemptId": attempt_b})[
+            "reason"
+        ]
+        == "extraction_not_failed"
+    )
+    retry = browser_post(ready, retry_path, **retry_body)
+    assert retry["runId"] == run_a and retry["confirmationId"] == confirmation_a
+    assert retry["extractionAttemptId"] != attempt_a
+    assert browser_post(ready, retry_path, **retry_body) == {**retry, "replayed": True}
+
+
 def test_match_retry_extract_and_stop_stale_queue(api_match_ready):
     from testing_agent.models.api_interface import ApiInterface
 
@@ -6222,6 +6288,8 @@ def test_legacy_seed_preserves_frozen_attempt_and_all_sources_use_same_definitio
     slot = read(ready, ready.config_path + "/current")
     seed = slot["legacySeed"]
     assert slot["candidateId"] is None and seed["taskId"] == legacy_task_id
+    assert seed["runId"] is None
+    assert read(ready, ready.config_path + "/legacy-sources")["items"][0]["runId"] is None
     manual = config_view(
         ready,
         config_command(

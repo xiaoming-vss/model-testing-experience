@@ -7,7 +7,7 @@
 | 路由（相对基址） | 请求 | 响应 data |
 | --- | --- | --- |
 | GET /current | 无 | 当前槽位、可空 `interfaceConfig,legacySeed,legacyMatchRunId,autoCaptureBlockedReason`、`legacySourceState` 和 `capabilities:{unifiedEnabled,matchEnabled,dependencyGraphEnabled}`。尚无槽位时 `currentToken="uninitialized"` |
-| GET /legacy-sources | `page` 默认 1，`pageSize` 默认 20，范围 1–100 | `{items,total,page,pageSize}`。每项 `{kind,taskId,confirmationId,seedToken,interfaceCount}`。按时间倒序、同时间按类型和 ID 排列 |
+| GET /legacy-sources | `page` 默认 1，`pageSize` 默认 20，范围 1–100 | `{items,total,page,pageSize}`。每项 `{kind,taskId,confirmationId,runId,seedToken,interfaceCount}`。按时间倒序、同时间按类型和 ID 排列 |
 | GET /continuation | 可选 `candidateId,contentToken`，两者同时传入或省略 | `{continuation:null\|{candidateId,snapshotId,contentToken,attemptId,errorCode,errorMessage}}` |
 | GET /candidates | `page,pageSize` | 通用分页，摘要追加 `interfaceCount` |
 | GET /candidates/{candidateId} | 无 | 通用详情追加 `interfaceConfig,interfaceCount,editable`，有可用采用回执时追加 `adoptedSource` |
@@ -27,6 +27,8 @@
 API 链概览始终包含 `interface_config`，包括尚无任务、统一写关闭、草稿和在途捕获。概览和当前详情使用同一需求的匹配占用和历史来源判定。当前槽位仍表示已采用版本。`active` 反映新捕获或旧匹配在途。旧匹配占用使用 `legacyMatchRunId` 精确读取，统一尝试使用配置尝试 ID。
 
 `unifiedEnabled` 和 `dependencyGraphEnabled` 反映开关和操作者的项目写权限。`matchEnabled` 还需要启用自动匹配及项目执行权限，表示可以提交满足条件的捕获。`legacySourceState` 为 `none/unique/ambiguous`，独立于开关和统一写能力。无已采用清单且只有一个来源时，`legacySeed` 附该来源的 `interfaceConfig`，可供只读预览。多来源时 `legacySeed=null`。使用项目读权限的 `GET /legacy-sources` 查同需求所有有接口的手工任务与已有确认，手工项的 `confirmationId=null`。确认项的 `taskId` 仅作归属和显示，确认身份是 `confirmationId`。
+
+分页项和唯一的 `legacySeed` 都提供可空 `runId`。手工项为 `null`，确认项为持久化确认所关联的旧运行 ID，用于 `GET .../interface-match/runs/{runId}` 精确读取。原范围恢复使用该确认的 `confirmationId` 与其最近的失败提取尝试 ID。`GET .../interface-match/runs/latest` 用于独立发现最新历史。
 
 `legacySource` 必须是 `{kind:"manual_task",taskId,expectedSeedToken}` 或 `{kind:"confirmed_match",confirmationId,expectedSeedToken}`，令牌从对应项的 `seedToken` 取得。创建候选和以历史为捕获基准都在需求写锁内重验范围、来源身份和令牌。不存在或跨需求的来源返回 404，权限不足返回 403，令牌失配返回 409 `concurrent_change`。复制只建立新候选，不改旧任务或确认。也可用 `POST /candidates` 的 `interfaceIds:[]` 显式从空新建，编辑、派生和采用统一候选不受历史歧义阻塞。
 

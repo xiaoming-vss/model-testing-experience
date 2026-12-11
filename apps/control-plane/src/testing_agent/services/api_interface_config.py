@@ -104,6 +104,8 @@ def _seed(
     ids: list[str],
     automatic: set[str],
     confirmation_id: str | None = None,
+    *,
+    run_id: str | None = None,
 ) -> tuple[LegacySeedSummary, InterfaceConfigSelection]:
     selection = InterfaceConfigSelection.model_validate(
         {
@@ -118,6 +120,7 @@ def _seed(
         kind="confirmed_match" if confirmation_id else "manual_task",
         task_id=task_id,
         confirmation_id=confirmation_id,
+        run_id=run_id,
         interface_count=len(ids),
         seed_token=digest(
             {
@@ -147,7 +150,13 @@ def confirmed_seed(
         for item in context.get("selections", {}).values()
         if item["origin"] != "preselected"
     }
-    return _seed(frozen["taskId"], ids, automatic - explicit, confirmation.confirmation_id)
+    return _seed(
+        frozen["taskId"],
+        ids,
+        automatic - explicit,
+        confirmation.confirmation_id,
+        run_id=confirmation.run_id,
+    )
 
 
 async def configuration_match_report(

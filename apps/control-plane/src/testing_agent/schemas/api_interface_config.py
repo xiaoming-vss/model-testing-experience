@@ -152,6 +152,7 @@ class LegacySeedSummary(CandidateContract):
     kind: Literal["manual_task", "confirmed_match"]
     task_id: Identifier
     confirmation_id: Identifier | None = None
+    run_id: Identifier | None = None
     seed_token: str
     interface_count: int
 
