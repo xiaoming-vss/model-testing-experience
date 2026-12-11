@@ -119,7 +119,7 @@ export function deriveWorkspaceFlags(
   const isAmbiguousLegacy = legacySourceState === 'ambiguous'
   const autoCaptureBlockedReason = slot?.autoCaptureBlockedReason ?? null
   const legacyMatchActive = state.legacyMatchActive
-  const captureActive = state.running || legacyMatchActive
+  const captureActive = state.running || legacyMatchActive || Boolean(slot?.active)
   const editable = !isCurrentView && selected?.editable && selected.disposition === 'available'
   const selectionBusy = busy && !state.adoption.awaitingAdoption
   const canChange = canWrite && (isCurrentView || Boolean(selected?.disposition === 'available'))

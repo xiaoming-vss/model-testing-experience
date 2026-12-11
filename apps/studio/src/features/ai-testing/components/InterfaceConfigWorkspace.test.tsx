@@ -2224,3 +2224,55 @@ it('同一挂载已有终态自有尝试 X 后，再提交 A 收 409/B 且 lates
   expect(await within(actions).findByRole('button', { name: '重新匹配' })).toBeEnabled()
   view.close()
 })
+
+it('409/B 精确读取瞬时失败时不把统一 B 误判为旧匹配，侧栏展示错误重试并能恢复跟踪至完成', async () => {
+  candidate = makeCandidate([autoWithEvidence], 'version-2')
+  extraCandidate = makeCandidate([manualItem], 'candidate-b')
+  let failExternal = true
+  let externalB: InterfaceConfigAttempt = { attemptId: 'att-external-b', status: 'running', candidateId: null }
+  let step = 0
+  candidateRunReply = body => {
+    step += 1
+    if (step === 1) {
+      attempt = { attemptId: 'att-own-x', status: 'succeeded', candidateId: 'version-2' }
+      return ok({ requestId: body.requestId, attemptId: 'att-own-x', status: 'queued', replayed: false }, 202)
+    }
+    slot = { ...slot, active: true }
+    return ok({ reason: 'stage_active', attemptId: 'att-external-b' }, 409)
+  }
+  attemptReply = id => {
+    if (id === 'att-own-x') return ok({ attempt: { attemptId: 'att-own-x', status: 'succeeded', candidateId: 'version-2' } })
+    if (id === 'att-external-b') {
+      return failExternal
+        ? new Response(JSON.stringify({ code: 500, message: 'temporary error' }), { status: 500 })
+        : ok({ attempt: externalB })
+    }
+    return ok({ attempt: null })
+  }
+
+  const view = mount()
+  const user = userEvent.setup()
+
+  const actions = await screen.findByRole('region', { name: '阶段操作' })
+  await user.click(await within(actions).findByRole('button', { name: '重新匹配' }))
+  expect(await screen.findByText('创建采集任务')).toBeVisible()
+
+  latestAttempt = { attemptId: 'att-own-x', status: 'succeeded', candidateId: 'version-2' }
+  await user.click(within(actions).getByRole('button', { name: '重新匹配' }))
+
+  expect(await screen.findByText('候选或运行记录读取失败')).toBeVisible()
+  expect(screen.queryByText(/存在在途历史接口匹配任务/)).not.toBeInTheDocument()
+  expect(screen.queryByText('旧匹配运行中')).not.toBeInTheDocument()
+  expect(within(actions).getByRole('button', { name: '重新匹配' })).toBeDisabled()
+
+  failExternal = false
+  slot = { ...slot, active: false }
+  externalB = { attemptId: 'att-external-b', status: 'succeeded', candidateId: 'candidate-b' }
+  await user.click(screen.getByRole('button', { name: '重试读取' }))
+
+  expect(await within(actions).findByRole('button', { name: '重新匹配' })).toBeEnabled()
+  expect(screen.queryByText('候选或运行记录读取失败')).not.toBeInTheDocument()
+  expect(screen.getByText('创建采集任务')).toBeVisible()
+  expect(screen.queryByText('推送心跳超时告警回调')).not.toBeInTheDocument()
+  view.close()
+})

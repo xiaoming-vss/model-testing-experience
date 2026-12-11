@@ -93,7 +93,7 @@ export function CandidateRail({
     seed, isCurrentView, currentId, shownId, list, selected, selectionBusy, selectVersion, slot, state,
     isAmbiguousLegacy, legacyMatchActive,
   } = workspace
-  const { candidates, latest, exact, attempt } = state
+  const { candidates, latest, exact, externalAttemptQuery, attempt } = state
   const items = list?.items ?? []
   const autoCount = items.filter(item => item.source === 'automatic').length
   const manualCount = items.length - autoCount
@@ -149,7 +149,7 @@ export function CandidateRail({
             {Math.max(0, (candidates.data?.total ?? 0) - Number(Boolean(currentId)) - Number(!isCurrentView)) + Number(running)} 个
           </span>
         </div>
-        {latest.error || exact.error || candidates.error ? (
+        {latest.error || exact.error || externalAttemptQuery.error || candidates.error ? (
           <Alert
             type="error"
             title="候选或运行记录读取失败"
@@ -157,6 +157,7 @@ export function CandidateRail({
               <Button size="small" onClick={() => {
                 void latest.refetch()
                 if (exact.error) void exact.refetch()
+                if (externalAttemptQuery.error) void externalAttemptQuery.refetch()
                 void candidates.refetch()
               }}>重试读取</Button>
             }

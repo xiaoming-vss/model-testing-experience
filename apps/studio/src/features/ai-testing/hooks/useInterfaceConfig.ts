@@ -311,7 +311,7 @@ export function useInterfaceConfig(requirementId: string, actorId: string | unde
   }
 
   const unifiedRunning = refreshing(attempt) || waitingForOwn || waitingForExternal
-  const legacyMatchActive = Boolean(current.data?.active && !unifiedRunning)
+  const legacyMatchActive = Boolean(current.data?.active && !unifiedRunning && !externalAttemptId)
   const legacyMatchRunId = current.data?.legacyMatchRunId ?? (current.data?.active ? conflictLegacyRunId : undefined) ?? undefined
   return {
     current, adoption, candidate, candidates, candidateId, setCandidateId, page, setPage, pageSize, latest, exact, externalAttemptQuery, attempt, result,
