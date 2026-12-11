@@ -5826,6 +5826,82 @@ def test_empty_capture_source_belongs_to_the_exact_candidate_version(config_read
 @pytest.mark.parametrize(
     "api", ["sqlite", pytest.param("mysql", marks=pytest.mark.mysql)], indirect=True
 )
+def test_capture_with_a_supported_but_excluded_interface_is_not_zero_hits(config_ready):
+    ready = config_ready
+    ready.match_url = ready.config_path
+    matched, _ = simulated_match(ready, unified=True)
+    hit = config_saved(ready, matched)
+    assert hit["interfaceConfig"]["interfaceIds"] == ["orders-create"]
+    cleared = config_view(
+        ready,
+        config_command(
+            ready,
+            "patch",
+            "/candidates/" + hit["candidateId"],
+            requestId=str(uuid4()),
+            **config_edit_version(hit),
+            removeInterfaceIds=["orders-create"],
+        ),
+        200,
+    )
+    base = {
+        "kind": "candidate",
+        "candidateId": cleared["candidateId"],
+        **config_edit_version(cleared),
+    }
+    rematched, _ = simulated_match(ready, unified=True, start_data={"base": base})
+    assert rematched["status"] == "succeeded"
+    assert rematched["warnings"] == []
+    result = config_saved(ready, rematched)
+    assert result["interfaceConfig"]["interfaceIds"] == []
+    assert json.loads(result["content"])["excludedInterfaceIds"] == ["orders-create"]
+    assert "emptyFromCapture" not in result
+
+
+@pytest.mark.parametrize(
+    "api", ["sqlite", pytest.param("mysql", marks=pytest.mark.mysql)], indirect=True
+)
+def test_empty_capture_source_requires_complete_historical_evidence(config_ready):
+    ready = config_ready
+    ready.match_url = ready.config_path
+
+    def no_matches(output):
+        output["scenarios"][0]["actions"][0]["references"] = []
+        output["actionMatches"][0]["assessments"] = []
+
+    first, _ = simulated_match(ready, unified=True, edit=no_matches)
+    assert config_saved(ready, first)["emptyFromCapture"] is True
+
+    async def original(session):
+        attempt = await session.get(AiGenerationAttempt, first["attemptId"])
+        return attempt.input_snapshot_json, attempt.output_content
+
+    snapshot, output = run_in_app(ready, original)
+
+    async def omit_evidence(session, *, missing):
+        attempt = await session.get(AiGenerationAttempt, first["attemptId"])
+        frozen = deepcopy(snapshot)
+        result = json.loads(output)
+        if missing in {"catalog", "repositories"}:
+            frozen["source"]["apiMatchInput"].pop(missing)
+        elif missing == "actions":
+            result["actionMatches"] = []
+        elif missing == "mode":
+            result.pop("matchMode")
+        attempt.input_snapshot_json = frozen
+        attempt.output_content = None if missing == "output" else json.dumps(result)
+        await session.commit()
+
+    for missing in ("output", "mode", "actions", "catalog", "repositories"):
+        run_in_app(ready, partial(omit_evidence, missing=missing))
+        result = config_saved(ready, first)
+        assert result["interfaceConfig"]["interfaceIds"] == []
+        assert "emptyFromCapture" not in result, missing
+
+
+@pytest.mark.parametrize(
+    "api", ["sqlite", pytest.param("mysql", marks=pytest.mark.mysql)], indirect=True
+)
 def test_capture_match_evidence_stays_with_the_frozen_automatic_row(config_ready):
     ready = config_ready
     ready.match_url = ready.config_path

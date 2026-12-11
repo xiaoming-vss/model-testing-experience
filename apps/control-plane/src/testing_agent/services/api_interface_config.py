@@ -27,6 +27,7 @@ from testing_agent.domain.generation_root_fingerprints import fingerprint_genera
 from testing_agent.domain.generation_source_closure import resolve_source_closure
 from testing_agent.domain.project_policy import allows_project_action
 from testing_agent.models.ai_generate_task import AiGenerateTask
+from testing_agent.models.ai_generation_attempt import AiGenerationAttempt
 from testing_agent.models.api_interface_match import ApiInterfaceMatchConfirmation
 from testing_agent.models.generation_candidates import AiGenerationCandidate
 from testing_agent.repositories.api_interface_config import (
@@ -168,7 +169,14 @@ def _frozen_match_attempt_id(candidate: AiGenerationCandidate | None) -> str | N
     return match_attempt_id if isinstance(match_attempt_id, str) and match_attempt_id else None
 
 
-async def _empty_capture_version(
+def _frozen_match_input(attempt: AiGenerationAttempt) -> dict[str, Any]:
+    snapshot = attempt.input_snapshot_json
+    source = snapshot.get("source") if isinstance(snapshot, dict) else None
+    frozen = source.get("apiMatchInput") if isinstance(source, dict) else None
+    return frozen if isinstance(frozen, dict) else {}
+
+
+async def _empty_version_from_zero_hit_capture(
     session: AsyncSession,
     requirement_id: str,
     candidate: AiGenerationCandidate | None,
@@ -192,10 +200,30 @@ async def _empty_capture_version(
         or publication.get("candidateId") != candidate.candidate_id
     ):
         return False
-    snapshot = match.input_snapshot_json
-    source = snapshot.get("source") if isinstance(snapshot, dict) else None
-    frozen = source.get("apiMatchInput") if isinstance(source, dict) else None
-    return isinstance(frozen, dict) and frozen.get("matchMode") == CAPTURE_MODE
+    frozen = _frozen_match_input(match)
+    if frozen.get("matchMode") != CAPTURE_MODE:
+        return False
+    catalog = frozen.get("catalog")
+    repositories = frozen.get("repositories")
+    if (
+        not match.output_content
+        or not isinstance(catalog, list)
+        or not isinstance(repositories, list)
+        or not repositories
+    ):
+        return False
+    try:
+        result = json.loads(match.output_content)
+        if not isinstance(result, dict) or result.get("matchMode") != CAPTURE_MODE:
+            return False
+        # Use the same evidence as publication, before exclusions and live catalog checks.
+        support, _ = interface_support_by_action(result, catalog, capture_repositories=repositories)
+        recorded_actions = {
+            action["actionId"] for scenario in result["scenarios"] for action in scenario["actions"]
+        }
+        return support.keys() == recorded_actions and not any(support.values())
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return False
 
 
 async def configuration_match_report(
@@ -213,20 +241,16 @@ async def configuration_match_report(
     attempt = await configuration_attempt(session, requirement_id, match_attempt_id)
     if attempt is None or not attempt.output_content:
         return None
+    frozen = _frozen_match_input(attempt)
+    if frozen.get("matchMode") == CAPTURE_MODE:
+        return None
     try:
         result = json.loads(attempt.output_content)
     except ValueError:
         return None
     if not isinstance(result, dict) or result.get("matchMode") == CAPTURE_MODE:
         return None
-    snapshot_input = attempt.input_snapshot_json or {}
-    match_source_input = snapshot_input.get("source") if isinstance(snapshot_input, dict) else None
-    frozen = (
-        (match_source_input or {}).get("apiMatchInput")
-        if isinstance(match_source_input, dict)
-        else None
-    ) or {}
-    catalog = frozen.get("catalog") if isinstance(frozen, dict) else None
+    catalog = frozen.get("catalog")
     if not isinstance(catalog, list):
         return None
     support, unresolved_actions = interface_support_by_action(result, catalog)
@@ -718,7 +742,7 @@ class ApiInterfaceConfig:
             interface_count=len(selection.interface_ids),
             empty_from_capture=(
                 not selection.interface_ids
-                and await _empty_capture_version(
+                and await _empty_version_from_zero_hit_capture(
                     self.session, self.requirement_id, source, item.current_attempt_id
                 )
             ),

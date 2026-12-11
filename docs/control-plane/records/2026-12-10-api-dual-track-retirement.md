@@ -75,3 +75,11 @@ HTTP 回归经由真实控制面 Worker 领取和完成处理发布空候选 A�
 锁定环境为 CPython 3.12.14 和 uv 0.12.5。SQLite 定向 2 通过、197 筛除。一次性 MySQL 8.4.11 使用 `REPEATABLE-READ` 与 `utf8mb4_0900_ai_ci`，定向 12 通过、187 筛除，包含新回归及捕获证据、在途兼容、终态和同秒顺序回归。测试容器已清理。在控制面目录对端到端文件执行 `pytest -k empty_capture_source`，并指定隔离 `APP_CONF` 和一次性 `CONTROL_PLANE_TEST_DATABASE_URL` 可复验两个数据库用例。
 
 快速门禁使用 `pytest -q -rs -m 'not mysql and not live' -n 12 --dist worksteal`，2133 通过、1 跳过，另有 3 个子测试通过。跳过项需要独立 S3 端点。Ruff lint、991 个文件的格式检查及 661 个模块的 mypy 通过。文档检查在隔离基线归档中仍报告相同的四条历史路径诊断。原始输出见工作区 `.scratch/item51-a-empty-source/`。
+
+## R5 区分零命中与排除后为空
+
+基线为 `48a2ec86`。精确详情的 `emptyFromCapture` 现只标识真实零命中。控制面保持版本和发布身份校验，读取已验证的捕获产物以及该次冻结的目录和仓库范围，复用捕获发布的命中规则。判定发生在手工排除及当前目录变更过滤之前。原始命中仍在但最终清单为空时，字段省略。历史证据不足和手工空候选也省略该字段。已通知 Studio 在这些情况下使用中性提示，手工提示需要独立证据。数据库结构和已存记录无需改动。
+
+端到端回归覆盖排除唯一已命中接口后按精确基准重匹配、历史捕获产物和冻结证据缺失，以及既有真实零命中 A 在捕获 B 后仍可精确读取、命中版本原地清空、派生和手工空建。[HTTP 回归入口](../../../apps/control-plane/tests/test_generation_candidate_workflow_e2e_api.py)
+
+CPython 3.12.14、uv 0.12.5 和锁定依赖下，SQLite 定向 4 通过、199 筛除。一次性 MySQL 8.4.11 定向 15 通过、188 筛除，使用 `REPEATABLE-READ` 和 `utf8mb4_0900_ai_ci`，结束后清理容器。控制面 `pytest -q -rs -m 'not mysql and not live' -n 12 --dist worksteal` 快门禁 2135 通过、1 跳过，另有 3 个子测试通过，耗时 284.39 秒。跳过项需要独立 S3 端点。Ruff lint、991 个文件的格式检查和 661 个模块的 mypy 通过。文档检查仍报告同样的四条基线路径诊断。原始输出位于工作区 `.scratch/item51-a-r5/`。

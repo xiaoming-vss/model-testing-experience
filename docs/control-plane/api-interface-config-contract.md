@@ -10,7 +10,7 @@
 | GET /legacy-sources | `page` 默认 1，`pageSize` 默认 20，范围 1–100 | `{items,total,page,pageSize}`。每项 `{kind,taskId,confirmationId,runId,seedToken,interfaceCount}`。按时间倒序、同时间按类型和 ID 排列 |
 | GET /continuation | 可选 `candidateId,contentToken`，两者同时传入或省略 | `{continuation:null\|{candidateId,snapshotId,contentToken,attemptId,errorCode,errorMessage}}` |
 | GET /candidates | `page,pageSize` | 通用分页，摘要追加 `interfaceCount` |
-| GET /candidates/{candidateId} | 无 | 通用详情追加 `interfaceConfig,interfaceCount,editable`，有可用采用回执时追加 `adoptedSource`，捕获产出的空版本追加 `emptyFromCapture: true` |
+| GET /candidates/{candidateId} | 无 | 通用详情追加 `interfaceConfig,interfaceCount,editable`，有可用采用回执时追加 `adoptedSource`，确认捕获零命中的空版本追加 `emptyFromCapture: true` |
 | POST /candidates | `requestId`，可选 `interfaceIds` 或 `legacySource`，可附 `addInterfaceIds,removeInterfaceIds` | 201，`{candidateId,candidateToken,snapshotId,currentAttemptId,replayed}` |
 | PATCH /candidates/{candidateId} | `requestId,expectedCandidateToken,expectedAttemptId` 及非空增删差量 | `{candidateId,candidateToken,snapshotId,currentAttemptId,replayed}` |
 | POST /candidates/{candidateId}/derive | 同 PATCH，差量可省略 | `{requestId,candidateId,snapshotId,candidateToken}` |
@@ -22,7 +22,7 @@
 
 `GET /current` 和 `GET /candidates/{candidateId}` 的自动选中行可附只读 `matchEvidence: {sourceBlockId, locator, quote}`，用于展开同一行的命中原文。`quote` 是该次有效匹配引用的逐字摘引，最多 800 字符。`locator` 从冻结来源块取得，`sourceBlockId` 沿用匹配证据契约，最长 128 字符。显式命中使用已闭合引用的摘引，语义命中使用给出该行理由的评估所引用的摘引。没有符合长度和来源的摘引、手工行或未记录摘引的旧快照省略该字段。客户端可在字段缺省时只显示 `matchReason`。
 
-精确详情的可选布尔字段 `emptyFromCapture` 缺省为 `false`。只有当前候选版本的 `interfaceConfig.interfaceIds` 为空，且持久化记录能证明该版本直接由成功的接口捕获发布时，响应才返回 `true`。原地手工清空、手工空建、派生和来源无法核实的历史版本均省略该字段。后续捕获对已保存候选的判定没有影响。
+精确详情的可选布尔字段 `emptyFromCapture` 缺省为 `false`。响应返回 `true` 须同时满足三个条件。当前候选版本的 `interfaceConfig.interfaceIds` 为空，该版本直接由成功的接口捕获发布，而且已验证的捕获产物在冻结目录与仓库范围内确实零命中。命中判定先于手工排除及当前目录变更过滤，后续捕获对旧候选的判定没有影响。字段省略或为 `false` 时，客户端使用中性空清单提示。有独立来源证明时才显示手工空清单提示。
 
 保留的自动行随候选编辑、派生和重匹配基准继承已有摘引引用。重新命中时理由和引用一起更新，移除或改为手工行时停止展示该行摘引。采用和历史候选各按自身冻结版本读取，接口定义后续变更不会改写需求摘引。字段沿用需求项目读权限，不接收客户端写入，尝试与写入回执维持原有响应形状。服务端在候选来源快照中记录匹配尝试和摘引 ID，读取时从该需求已冻结的成功匹配结果投影。候选、采用和重匹配基准继续使用原 v1 正文形状。
 
