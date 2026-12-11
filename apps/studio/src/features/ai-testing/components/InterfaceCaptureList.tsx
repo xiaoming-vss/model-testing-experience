@@ -1,30 +1,15 @@
 import { SearchOutlined } from '@ant-design/icons'
 import { Button, Input, Select, Tag } from 'antd'
-import { useMemo, useState } from 'react'
 import { MethodBadge } from '@/shared/components/MethodBadge'
 import type { InterfaceConfigItem } from '../api/interfaceConfig.api'
+import {
+  captureNormalizedMethod,
+  captureRepositoryLabel,
+  type InterfaceCaptureFiltersState,
+} from '../hooks/useInterfaceCaptureFilters'
 import styles from '../styles/interface-config-workspace.module.css'
 
-const STANDARD_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const
-
-type Props = {
-  items: InterfaceConfigItem[]
-  isCurrentView: boolean
-  canRemove: boolean
-  restoredId?: string
-  restoredLabel?: string
-  onRemove: (interfaceId: string) => void
-}
-
-type SourceFilter = 'all' | 'automatic' | 'manual'
-
-function repositoryLabel(item: InterfaceConfigItem) {
-  return item.softwareRepositoryName?.trim() || '未关联仓库'
-}
-
-function normalizedMethod(item: InterfaceConfigItem) {
-  return item.method?.trim().toUpperCase() || ''
-}
+const CHIP_CLASS = `${styles.captureChip} whitespace-nowrap`
 
 function reasonSummary(item: InterfaceConfigItem) {
   const reason = item.matchReason?.trim()
@@ -46,7 +31,7 @@ function CaptureListRow({
   const name = item.name?.trim() || '不可用接口'
   const pathText = item.fullPath?.trim() || item.path?.trim() || item.interfaceId
   const expandable = Boolean(item.matchEvidence?.quote?.trim())
-  const method = normalizedMethod(item)
+  const method = captureNormalizedMethod(item)
 
   return (
     <tr className={restored ? styles.captureRowRestored : undefined}>
@@ -59,7 +44,7 @@ function CaptureListRow({
         </div>
         <code className="mt-0.5 block font-mono text-[11px] text-(--srf-text-secondary)">{pathText}</code>
       </td>
-      <td><span className="text-xs text-(--srf-text)">{repositoryLabel(item)}</span></td>
+      <td><span className="text-xs text-(--srf-text)">{captureRepositoryLabel(item)}</span></td>
       <td>
         <span className={styles.sourcePill} data-tone={item.source === 'automatic' ? 'accent' : 'ready'}>
           {item.source === 'automatic' ? '自动捕获' : '手动添加'}
@@ -104,113 +89,125 @@ function CaptureListRow({
   )
 }
 
-export function InterfaceCaptureList({ items, isCurrentView, canRemove, restoredId, restoredLabel, onRemove }: Props) {
-  const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all')
-  const [query, setQuery] = useState('')
-  const [methodFilter, setMethodFilter] = useState('all')
-  const [repositoryFilter, setRepositoryFilter] = useState('all')
-  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({})
-
-  const autoCount = useMemo(() => items.filter(item => item.source === 'automatic').length, [items])
-  const manualCount = items.length - autoCount
-  const methodOptions = useMemo(() => {
-    const seen = new Set<string>(STANDARD_METHODS)
-    for (const item of items) {
-      const method = normalizedMethod(item)
-      if (method) seen.add(method)
-    }
-    return [{ value: 'all', label: '全部方法' }, ...[...seen].map(value => ({ value, label: value }))]
-  }, [items])
-  const repositoryOptions = useMemo(() => {
-    const names = [...new Set(items.map(repositoryLabel))].sort((a, b) => a.localeCompare(b, 'zh-CN'))
-    return [{ value: 'all', label: '全部仓库' }, ...names.map(value => ({ value, label: value }))]
-  }, [items])
-  const activeRepositoryFilter = repositoryFilter !== 'all' && !repositoryOptions.some(opt => opt.value === repositoryFilter)
-    ? 'all' : repositoryFilter
-
-  const filtered = useMemo(() => {
-    const needle = query.trim().toLocaleLowerCase()
-    return items.filter(item => {
-      if (sourceFilter !== 'all' && item.source !== sourceFilter) return false
-      if (methodFilter !== 'all' && normalizedMethod(item) !== methodFilter) return false
-      if (activeRepositoryFilter !== 'all' && repositoryLabel(item) !== activeRepositoryFilter) return false
-      if (!needle) return true
-      return [
-        item.name, item.fullPath, item.path, item.method, item.softwareRepositoryName,
-        item.matchReason, item.matchEvidence?.locator, item.matchEvidence?.quote, item.interfaceId,
-      ].some(field => field?.toLocaleLowerCase().includes(needle))
-    })
-  }, [items, sourceFilter, methodFilter, activeRepositoryFilter, query])
-
-  const hasFilters = sourceFilter !== 'all' || methodFilter !== 'all' || activeRepositoryFilter !== 'all' || Boolean(query.trim())
-
+export function InterfaceCaptureFilterControls({ filters }: { filters: InterfaceCaptureFiltersState }) {
   return (
     <>
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-(--srf-divider) bg-(--app-list-toolbar-bg) px-4 py-2">
-        <div className="inline-flex flex-wrap items-center gap-1" role="group" aria-label="按来源筛选">
-          <button type="button" className={styles.captureChip} aria-pressed={sourceFilter === 'all'}
-            onClick={() => setSourceFilter('all')}>全部 {items.length}</button>
-          <button type="button" className={styles.captureChip} aria-pressed={sourceFilter === 'automatic'}
-            onClick={() => setSourceFilter('automatic')}>自动捕获 {autoCount}</button>
-          <button type="button" className={styles.captureChip} aria-pressed={sourceFilter === 'manual'}
-            onClick={() => setSourceFilter('manual')}>手动添加 {manualCount}</button>
-        </div>
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-          <Input type="search" size="small" allowClear prefix={<SearchOutlined aria-hidden />} aria-label="搜索接口"
-            placeholder="搜索接口名称、路径、仓库或理由" value={query} onChange={event => setQuery(event.target.value)}
-            className="min-w-[160px] max-w-[260px] flex-1" />
-          <Select size="small" aria-label="HTTP Method 筛选" value={methodFilter} onChange={setMethodFilter}
-            options={methodOptions} className="w-[104px]" />
-          <Select size="small" aria-label="所属仓库筛选" value={activeRepositoryFilter} onChange={setRepositoryFilter}
-            options={repositoryOptions} className="w-[152px]" />
-        </div>
+      <div className="inline-flex max-w-full shrink-0 flex-wrap items-center gap-1" role="group" aria-label="按来源筛选">
+        <button type="button" className={CHIP_CLASS} aria-pressed={filters.sourceFilter === 'all'}
+          onClick={() => filters.setSourceFilter('all')}>全部 {filters.totalCount}</button>
+        <button type="button" className={CHIP_CLASS} aria-pressed={filters.sourceFilter === 'automatic'}
+          onClick={() => filters.setSourceFilter('automatic')}>自动捕获 {filters.autoCount}</button>
+        <button type="button" className={CHIP_CLASS} aria-pressed={filters.sourceFilter === 'manual'}
+          onClick={() => filters.setSourceFilter('manual')}>手动添加 {filters.manualCount}</button>
       </div>
-
-      <div className="min-h-0 flex-1 overflow-auto px-3.5 py-2.5">
-        {filtered.length ? (
-          <table className={styles.captureTable} aria-label="已捕获接口清单">
-            <thead>
-              <tr>
-                <th className={canRemove ? 'w-[35%]' : 'w-[39%]'}>接口名称与路径</th>
-                <th className="w-[17%]">所属仓库</th>
-                <th className="w-[11%]">来源</th>
-                <th className={canRemove ? 'w-[28%]' : 'w-[33%]'}>命中理由（点击原文）</th>
-                {canRemove ? <th className={`w-[9%] ${styles.actionHeader}`}>操作</th> : null}
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.map(item => (
-                <CaptureListRow
-                  key={item.interfaceId}
-                  item={item}
-                  expanded={Boolean(expandedIds[item.interfaceId])}
-                  restored={restoredId === item.interfaceId}
-                  restoredLabel={restoredLabel}
-                  canRemove={canRemove}
-                  onToggleEvidence={id => setExpandedIds(prev => ({ ...prev, [id]: !prev[id] }))}
-                  onRemove={onRemove}
-                />
-              ))}
-            </tbody>
-          </table>
-        ) : (
-          <div className="py-10 text-center text-xs text-(--srf-text-secondary)">
-            <span>没有符合当前筛选条件的接口。</span>
-            {hasFilters ? (
-              <Button type="link" size="small" onClick={() => {
-                setSourceFilter('all'); setQuery(''); setMethodFilter('all'); setRepositoryFilter('all')
-              }}>清空筛选</Button>
-            ) : null}
-          </div>
-        )}
-      </div>
-
-      <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-(--srf-card-border) bg-(--app-list-toolbar-bg) px-4 py-2 text-[11.5px] text-(--srf-text-secondary)">
-        <span>
-          显示 <b className="text-(--srf-text)">{filtered.length}</b> / 共 <b className="text-(--srf-text)">{items.length}</b> 个已选接口 · 手动添加与移出即时写入
-        </span>
-        <span>{isCurrentView ? '当前查看已采用版本，修改将自动派生新候选' : '确认清单后在右侧阶段栏点击「采用并生成接口用例」'}</span>
-      </footer>
+      <Input type="search" size="small" allowClear prefix={<SearchOutlined aria-hidden />} aria-label="搜索接口"
+        placeholder="搜索接口名称、路径、仓库或理由" value={filters.query} onChange={event => filters.setQuery(event.target.value)}
+        className="w-auto min-w-[160px] max-w-[260px] flex-[1_1_180px]" />
+      <Select size="small" aria-label="HTTP Method 筛选" value={filters.methodFilter} onChange={filters.setMethodFilter}
+        options={filters.methodOptions} className="w-[104px] shrink-0" />
+      <Select size="small" aria-label="所属仓库筛选" value={filters.activeRepositoryFilter} onChange={filters.setRepositoryFilter}
+        options={filters.repositoryOptions} className="w-[152px] max-w-full shrink-0" />
     </>
+  )
+}
+
+export function InterfaceCaptureList({
+  items, hasFilters, expandedIds, canRemove, restoredId, restoredLabel, onToggleEvidence, onResetFilters, onRemove,
+}: {
+  items: InterfaceConfigItem[]
+  hasFilters: boolean
+  expandedIds: Record<string, boolean>
+  canRemove: boolean
+  restoredId?: string
+  restoredLabel?: string
+  onToggleEvidence: (interfaceId: string) => void
+  onResetFilters: () => void
+  onRemove: (interfaceId: string) => void
+}) {
+  return (
+    <div className="min-h-0 flex-1 overflow-auto px-3.5 py-2.5">
+      {items.length ? (
+        <table className={styles.captureTable} aria-label="已捕获接口清单">
+          <thead>
+            <tr>
+              <th className={canRemove ? 'w-[35%]' : 'w-[39%]'}>接口名称与路径</th>
+              <th className="w-[17%]">所属仓库</th>
+              <th className="w-[11%]">来源</th>
+              <th className={canRemove ? 'w-[28%]' : 'w-[33%]'}>命中理由（点击原文）</th>
+              {canRemove ? <th className={`w-[9%] ${styles.actionHeader}`}>操作</th> : null}
+            </tr>
+          </thead>
+          <tbody>
+            {items.map(item => (
+              <CaptureListRow
+                key={item.interfaceId}
+                item={item}
+                expanded={Boolean(expandedIds[item.interfaceId])}
+                restored={restoredId === item.interfaceId}
+                restoredLabel={restoredLabel}
+                canRemove={canRemove}
+                onToggleEvidence={onToggleEvidence}
+                onRemove={onRemove}
+              />
+            ))}
+          </tbody>
+        </table>
+      ) : (
+        <div className="py-10 text-center text-xs text-(--srf-text-secondary)">
+          <span>没有符合当前筛选条件的接口。</span>
+          {hasFilters ? <Button type="link" size="small" onClick={onResetFilters}>清空筛选</Button> : null}
+        </div>
+      )}
+    </div>
+  )
+}
+
+export function CaptureWorkspaceFooter({
+  showList, filteredCount, totalCount, hasList, isLoading, awaitingCurrent, hasReadError,
+  isCurrentView, currentId, shownId, hasSeed, zeroHitEmpty,
+}: {
+  showList: boolean
+  filteredCount: number
+  totalCount: number
+  hasList: boolean
+  isLoading: boolean
+  awaitingCurrent: boolean
+  hasReadError: boolean
+  isCurrentView: boolean
+  currentId?: string | null
+  shownId?: string | null
+  hasSeed: boolean
+  zeroHitEmpty: boolean
+}) {
+  const versionHint = isCurrentView
+    ? currentId
+      ? showList
+        ? `当前查看已采用版本 ${currentId.slice(0, 8)}，修改将自动派生新候选`
+        : `当前查看已采用版本 ${currentId.slice(0, 8)}`
+      : hasSeed
+        ? showList ? '当前查看历史配置，修改将自动创建新候选' : '当前查看历史配置'
+        : '当前尚未采用接口配置'
+    : shownId
+      ? zeroHitEmpty
+        ? `当前查看候选 ${shownId.slice(0, 8)} · 0 命中，至少手动添加 1 个接口后才可采用`
+        : showList
+          ? `当前查看候选 ${shownId.slice(0, 8)} · 确认清单后在右侧阶段栏点击「采用并生成接口用例」`
+          : `当前查看候选 ${shownId.slice(0, 8)}`
+      : '当前尚未采用接口配置'
+
+  return (
+    <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-(--srf-card-border) bg-(--app-list-toolbar-bg) px-4 py-2 text-[11.5px] text-(--srf-text-secondary)">
+      <span>
+        {showList ? (
+          <>显示 <b className="text-(--srf-text)">{filteredCount}</b> / 共 <b className="text-(--srf-text)">{totalCount}</b> 个已选接口 · 手动添加与移出即时写入</>
+        ) : hasList ? (
+          <>共 <b className="text-(--srf-text)">{totalCount}</b> 个已选接口 · 手动添加与移出即时写入</>
+        ) : isLoading ? '正在读取接口配置…'
+          : awaitingCurrent ? '正在同步当前采用版本…'
+            : hasReadError ? '接口配置读取失败'
+              : '尚未生成接口清单'}
+      </span>
+      <span>{versionHint}</span>
+    </footer>
   )
 }

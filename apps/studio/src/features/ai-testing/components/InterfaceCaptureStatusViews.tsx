@@ -1,8 +1,10 @@
 import { ExclamationCircleOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons'
-import { Button, Tag } from 'antd'
+import { Button, Spin, Tag } from 'antd'
 import type { InterfaceConfigAttempt } from '../api/interfaceConfig.api'
 import { formatAttemptWarnings, type CaptureActivityEntry } from '../hooks/useCaptureActivity'
 import styles from '../styles/interface-config-workspace.module.css'
+
+const STATUS_PANEL_CLASS = 'flex min-h-0 flex-1 flex-col overflow-y-auto bg-(--app-shell-bg) p-6'
 
 export function CaptureRunningPanel({
   attempt, entries, existingCount, refreshing, onRefresh, onInspectList,
@@ -19,8 +21,8 @@ export function CaptureRunningPanel({
   const heading = queued ? '接口捕获任务已排队，等待 Worker 领取…' : '正在从关联接口库捕获需求接口…'
 
   return (
-    <div className="flex min-h-[360px] flex-1 flex-col gap-3 bg-(--app-shell-bg) p-4" aria-label="接口捕获进度">
-      <div className="overflow-hidden rounded-[12px] border border-(--srf-card-border) bg-(--srf-card)">
+    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto bg-(--app-shell-bg) p-4" aria-label="接口捕获进度">
+      <div className="shrink-0 overflow-hidden rounded-[12px] border border-(--srf-card-border) bg-(--srf-card)">
         <header className="flex flex-wrap items-center justify-between gap-2 border-b border-(--srf-card-border) bg-(--app-list-toolbar-bg) px-4 py-3">
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
             <span className={styles.pulseDot} aria-hidden />
@@ -39,7 +41,7 @@ export function CaptureRunningPanel({
             </Button>
           </div>
         </header>
-        <div className={`${styles.logSurface} max-h-[300px] min-h-[180px] overflow-y-auto px-4 py-3`} role="log" aria-live="polite" aria-label="捕获尝试状态记录">
+        <div className={`${styles.logSurface} max-h-[300px] min-h-[160px] overflow-y-auto px-4 py-3`} role="log" aria-live="polite" aria-label="捕获尝试状态记录">
           {entries.map(entry => (
             <div key={entry.key} className="flex gap-2.5">
               <span className="shrink-0 text-(--srf-terminal-muted)">[{entry.time}]</span>
@@ -75,8 +77,8 @@ export function CaptureFailedPanel({
 }) {
   const warnings = formatAttemptWarnings(attempt.warnings)
   return (
-    <div className="flex min-h-[360px] flex-1 items-center justify-center bg-(--app-shell-bg) p-6" aria-label="匹配失败状态">
-      <div className="flex w-full max-w-[460px] flex-col items-center gap-2.5 rounded-[12px] border border-(--app-status-failed-border) bg-(--srf-card) p-6 text-center">
+    <div className={STATUS_PANEL_CLASS} aria-label="匹配失败状态">
+      <div className="m-auto flex w-full max-w-[460px] shrink-0 flex-col items-center gap-2.5 rounded-[12px] border border-(--app-status-failed-border) bg-(--srf-card) p-6 text-center">
         <ExclamationCircleOutlined className="text-xl text-(--app-status-failed-text)" aria-hidden />
         <strong className="text-sm font-semibold text-(--srf-text)">自动捕获接口未完成</strong>
         <p className="m-0 text-xs leading-relaxed text-(--srf-text-secondary) [overflow-wrap:anywhere]">
@@ -135,8 +137,8 @@ export function CaptureEmptyPanel({
           : '当前没有可用的接口配置。自动捕获暂未启用，无法在此新建配置；请联系管理员开启。'
 
   return (
-    <div className="flex min-h-[360px] flex-1 items-center justify-center bg-(--app-shell-bg) p-6" aria-label={zeroHit ? '零命中空态' : '空接口配置'}>
-      <div className="flex w-full max-w-[460px] flex-col items-center gap-2.5 rounded-[12px] border border-dashed border-(--srf-card-border) bg-(--srf-card) p-6 text-center">
+    <div className={STATUS_PANEL_CLASS} aria-label={zeroHit ? '零命中空态' : '空接口配置'}>
+      <div className="m-auto flex w-full max-w-[460px] shrink-0 flex-col items-center gap-2.5 rounded-[12px] border border-dashed border-(--srf-card-border) bg-(--srf-card) p-6 text-center">
         <strong className="text-sm font-semibold text-(--srf-text)">{title}</strong>
         <p className="m-0 text-xs leading-relaxed text-(--srf-text-secondary)">{description}</p>
         {canAdd || canGenerate ? (
@@ -155,5 +157,58 @@ export function CaptureEmptyPanel({
         ) : null}
       </div>
     </div>
+  )
+}
+
+export function CaptureStatusSurface({
+  awaitingOrError, showRunningPanel, isLoading, showFailedPanel, attempt, activityEntries,
+  existingCount, refreshingAttempt, canGenerate, canAdd, busy, zeroHitEmpty, unifiedEnabled, matchEnabled,
+  rematchDisabled, onRefreshAttempt, onInspectList, onRetryFailed, onOpenPicker, onDismissFailure, onRematch,
+}: {
+  awaitingOrError: boolean
+  showRunningPanel: boolean
+  isLoading: boolean
+  showFailedPanel: boolean
+  attempt?: InterfaceConfigAttempt | null
+  activityEntries: CaptureActivityEntry[]
+  existingCount: number
+  refreshingAttempt: boolean
+  canGenerate: boolean
+  canAdd: boolean
+  busy: boolean
+  zeroHitEmpty: boolean
+  unifiedEnabled: boolean
+  matchEnabled: boolean
+  rematchDisabled: boolean
+  onRefreshAttempt: () => void
+  onInspectList: () => void
+  onRetryFailed: (attemptId: string) => void
+  onOpenPicker: () => void
+  onDismissFailure: (attemptId: string) => void
+  onRematch: () => void
+}) {
+  if (awaitingOrError) return <div className="min-h-0 flex-1" />
+  if (showRunningPanel) {
+    return (
+      <CaptureRunningPanel attempt={attempt} entries={activityEntries} existingCount={existingCount}
+        refreshing={refreshingAttempt} onRefresh={onRefreshAttempt}
+        onInspectList={existingCount ? onInspectList : undefined} />
+    )
+  }
+  if (isLoading) {
+    return <div className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto p-6" aria-label="接口配置加载中"><Spin /></div>
+  }
+  if (showFailedPanel && attempt) {
+    return (
+      <CaptureFailedPanel attempt={attempt} existingCount={existingCount} canGenerate={canGenerate}
+        canAdd={canAdd} busy={busy}
+        onRetry={() => onRetryFailed(attempt.attemptId)} onOpenLibrary={onOpenPicker}
+        onViewExisting={existingCount ? () => onDismissFailure(attempt.attemptId) : undefined} />
+    )
+  }
+  return (
+    <CaptureEmptyPanel zeroHit={zeroHitEmpty} canGenerate={canGenerate} canAdd={canAdd}
+      unifiedEnabled={unifiedEnabled} matchEnabled={matchEnabled} busy={busy} rematchDisabled={rematchDisabled}
+      onOpenLibrary={onOpenPicker} onRematch={onRematch} />
   )
 }

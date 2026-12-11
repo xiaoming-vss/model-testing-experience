@@ -635,13 +635,13 @@ Bug 列表的 ID 列直接显示数据库 `bugs.id`，数字搜索按同一 ID �
 
 ### 接口配置提取
 
-接口配置工作区承载第一步「纯接口捕获」极简清单，复用需求详情双栏壳层、顶部面包屑（「需求列表 › 需求名 › 接口配置」）与右侧 304px 阶段侧边栏（含 30×68 折叠手柄与底部粘性「重新匹配 + 采用并生成接口用例」分体主按钮）。主区采用 MTX 原生 12px 单外框，顶栏展示自动捕获数、手动添加数、共已选接口数、刷新与「+ 从接口库手动添加」入口；不渲染调用关系图画布、场景清单、连线检查器、动作覆盖率进度条、未覆盖原因三页签或生成前检查。
+接口配置工作区承载第一步「纯接口捕获」极简清单，复用需求详情双栏壳层、顶部面包屑（「需求列表 › 需求名 › 接口配置」）与右侧 304px 阶段侧边栏（含 30×68 折叠手柄与底部粘性「重新匹配 + 采用并生成接口用例」分体主按钮）。主区采用 MTX 原生 12px 单外框，不再渲染顶部整行摘要条（自动捕获数、手动添加数与共已选接口数由筛选标签与底栏承载，当前采用及候选标识由右侧阶段侧边栏与常驻底栏共同承载，即使折叠侧栏在零命中、失败或匹配中等非清单态仍可见当前版本身份）；刷新图标按钮与「+ 从接口库手动添加」入口常驻顶部工具栏右侧（清单态与非清单态共享同一操作区挂载，切换状态不丢失刷新按钮焦点），宽屏与来源标签、搜索、方法及仓库筛选同行右对齐，窄屏（含 304px 侧栏展开）按需换行，失败/空态卡片内辅助手动添加入口仅在当前可写时展示、不与工具栏重复显示禁用按钮；不渲染调用关系图画布、场景清单、连线检查器、动作覆盖率进度条、未覆盖原因三页签或生成前检查。
 
 「已捕获接口清单」支持搜索以及来源（全部 / 自动捕获 / 手动添加）、HTTP Method 与所属仓库筛选；每行展示 Method 色标、接口名称与路径、所属仓库、来源标签（蓝底「自动捕获」/ 绿底「手动添加」）、冻结的一句话命中理由（`matchReason`）及移出操作。行内存在非空只读 `matchEvidence`（`{sourceBlockId, locator, quote}`，正文最长 800 字符）时点击命中理由可展开原文引文，缺省时不渲染多余空块。历史旧候选（无论是否携带 `graph`、`validation` 或 `matchReport`）统一以干净接口清单呈现。
 
 「+ 从接口库手动添加」弹窗默认按需求关联仓库加载并支持切换到项目全部接口，已选接口标记「已在清单」且禁用防重复；打开时锁定当前候选标识与版本令牌，若期间切换候选、变更当前采用或发生外部刷新，锁定提交并提示关闭重核；写入结果不明时通过原请求重放，不向其他候选误写。移出确认仅在必要时提示操作后果：采用/冻结候选移出后自动派生新候选并提供「返回原版本」无损切回；可编辑候选上仅无旧图的手动可用行提供版本锁定的「撤销移出」，自动捕获行或含旧版关联配置的历史候选移出时说明无法无损恢复自动依据或旧步骤连线，不提供误导性撤销承诺，且关窗重开与重放期间在查询缓存保留操作上下文。匹配进行中仅展示来自 `attempts/latest` 与 `attempts/{attemptId}` 的真实状态与警告观测记录，不伪造逐批日志；零命中态允许直接从接口库手动添加并禁用空选集采用；失败态展示错误信息与一键重试。
 
-实现见 `InterfaceConfigWorkspace.tsx`、`InterfaceCaptureList.tsx`、`InterfaceLibraryPickerModal.tsx`、`InterfaceCaptureStatusViews.tsx`、`InterfaceConfigSidebar.tsx`、`useCaptureActivity.ts`、`useConfigWorkspace.ts`、`useInterfaceConfig.ts` 与 `useInterfaceConfigAside.ts`，样式位于 `interface-config-workspace.module.css`。
+实现见 `InterfaceConfigWorkspace.tsx`、`InterfaceCaptureList.tsx`、`InterfaceLibraryPickerModal.tsx`、`InterfaceCaptureStatusViews.tsx`、`InterfaceConfigSidebar.tsx`、`useCaptureActivity.ts`、`useConfigWorkspace.ts`、`useInterfaceCaptureFilters.ts`、`useInterfaceConfig.ts` 与 `useInterfaceConfigAside.ts`，样式位于 `interface-config-workspace.module.css`。
 
 接口配置提取产物使用左侧接口导航 + 右侧接口契约详情的单页布局。左侧显示接口数、请求／响应字段、认证头、关键提取与变量依赖，支持按名称／路径／方法搜索；接口项展示方法、名称、路径、字段数及认证头／关键提取标记，1200px 以下改为顶部横向列表。右侧展示方法、名称、路径与请求／响应字段数，契约摘要条展示变量依赖、关键提取与认证头；请求按请求头、Path、Query、Body／Form 分表，响应使用字段树。
 
