@@ -150,7 +150,7 @@ function CaptureNotices({
 }) {
   const { state, awaitingCurrent, isCurrentView, continuation, recovery, readError } = workspace
   return (
-    <div className="shrink-0 space-y-2 border-b border-(--srf-card-border) bg-(--app-shell-bg) px-4 py-2 empty:hidden">
+    <div className="max-h-[45%] shrink-0 space-y-2 overflow-y-auto border-b border-(--srf-card-border) bg-(--app-shell-bg) px-4 py-2 empty:hidden">
       {running && !showRunningPanel ? (
         <Alert type="info" showIcon title="后台正在执行接口捕获…"
           action={<Button size="small" onClick={onShowRunning}>查看捕获进度</Button>} />

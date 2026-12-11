@@ -1737,3 +1737,39 @@ it('preserves version identity in non-list states (including succeeded zero-hit 
   expect(within(emptyRegion).queryByRole('button', { name: /从接口库手动添加/ })).not.toBeInTheDocument()
   fourth.close()
 })
+
+it('uses shrinkable overflow-y-auto containers for running, failed, empty, and loading status panels so short viewports never clip the version footer', async () => {
+  const assertScrollableStatusPanel = (panel: HTMLElement) => {
+    expect(panel).toHaveClass('min-h-0', 'flex-1', 'overflow-y-auto')
+    expect(panel.className).not.toMatch(/min-h-\[(260|360)px\]/)
+    expect(within(screen.getByRole('dialog', { name: '接口配置' })).getByRole('contentinfo')).toBeVisible()
+  }
+
+  // 1) Failed panel
+  attempt = { attemptId: 'att-short-fail', status: 'failed', errorMessage: '短视口失败验证' }
+  const first = mount()
+  assertScrollableStatusPanel(await screen.findByLabelText('匹配失败状态'))
+  first.close()
+
+  // 2) Succeeded zero-hit candidate panel
+  attempt = { attemptId: 'att-short-zero', status: 'succeeded', candidateId: 'version-2' }
+  candidate = makeCandidate([], 'version-2')
+  const second = mount()
+  fireEvent.click(await screen.findByRole('button', { name: /候选 version-/ }))
+  assertScrollableStatusPanel(await screen.findByLabelText('零命中空态'))
+  second.close()
+
+  // 3) Running panel
+  candidate = null
+  latestAttempt = { attemptId: 'att-short-run', status: 'running' }
+  const third = mount()
+  assertScrollableStatusPanel(await screen.findByLabelText('接口捕获进度'))
+  third.close()
+
+  // 4) Loading panel
+  latestAttempt = null
+  currentReply = () => new Promise<Response>(() => {})
+  const fourth = mount()
+  assertScrollableStatusPanel(await screen.findByLabelText('接口配置加载中'))
+  fourth.close()
+})
