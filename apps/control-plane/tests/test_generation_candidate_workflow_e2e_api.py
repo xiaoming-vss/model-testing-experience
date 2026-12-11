@@ -5760,6 +5760,72 @@ def test_unified_empty_manual_replay_and_access(config_ready):
 @pytest.mark.parametrize(
     "api", ["sqlite", pytest.param("mysql", marks=pytest.mark.mysql)], indirect=True
 )
+def test_empty_capture_source_belongs_to_the_exact_candidate_version(config_ready):
+    ready = config_ready
+    ready.match_url = ready.config_path
+
+    def no_matches(output):
+        output["scenarios"][0]["actions"][0]["references"] = []
+        output["actionMatches"][0]["assessments"] = []
+
+    first, _ = simulated_match(ready, unified=True, edit=no_matches)
+    empty = config_saved(ready, first)
+    assert empty["interfaceConfig"]["interfaceIds"] == []
+    assert empty["emptyFromCapture"] is True
+
+    second, _ = simulated_match(ready, unified=True)
+    assert second["candidateId"] != first["candidateId"]
+    latest = read(ready, ready.config_path + "/attempts/latest")["attempt"]
+    assert latest["candidateId"] == second["candidateId"]
+    assert config_saved(ready, first)["emptyFromCapture"] is True
+
+    hit = config_saved(ready, second)
+    assert hit["interfaceConfig"]["interfaceIds"] == ["orders-create"]
+    assert "emptyFromCapture" not in hit
+    cleared = config_view(
+        ready,
+        config_command(
+            ready,
+            "patch",
+            "/candidates/" + hit["candidateId"],
+            requestId=str(uuid4()),
+            **config_edit_version(hit),
+            removeInterfaceIds=["orders-create"],
+        ),
+        200,
+    )
+    assert cleared["candidateId"] == hit["candidateId"]
+    assert cleared["currentAttemptId"] != hit["currentAttemptId"]
+    assert cleared["interfaceConfig"]["interfaceIds"] == []
+    assert "emptyFromCapture" not in cleared
+
+    derived = config_view(
+        ready,
+        config_command(
+            ready,
+            "post",
+            f"/candidates/{empty['candidateId']}/derive",
+            requestId=str(uuid4()),
+            **config_edit_version(empty),
+        ),
+        200,
+    )
+    assert derived["candidateId"] != empty["candidateId"]
+    assert derived["interfaceConfig"]["interfaceIds"] == []
+    assert "emptyFromCapture" not in derived
+
+    manual = config_view(
+        ready,
+        config_command(ready, "post", "/candidates", requestId=str(uuid4()), interfaceIds=[]),
+        201,
+    )
+    assert manual["interfaceConfig"]["interfaceIds"] == []
+    assert "emptyFromCapture" not in manual
+
+
+@pytest.mark.parametrize(
+    "api", ["sqlite", pytest.param("mysql", marks=pytest.mark.mysql)], indirect=True
+)
 def test_capture_match_evidence_stays_with_the_frozen_automatic_row(config_ready):
     ready = config_ready
     ready.match_url = ready.config_path

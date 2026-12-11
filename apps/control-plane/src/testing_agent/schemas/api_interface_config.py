@@ -207,6 +207,7 @@ class ConfigDetail(CandidateDetailView):
     interface_config: InterfaceConfigView
     interface_count: int
     editable: bool
+    empty_from_capture: bool = Field(default=False, exclude_if=lambda value: not value)
     adopted_source: ConfigAdoptedSource | None = Field(
         default=None, exclude_if=lambda value: value is None
     )

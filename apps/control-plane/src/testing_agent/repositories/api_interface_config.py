@@ -199,6 +199,23 @@ async def configuration_attempt(
     return await session.scalar(query) if query is not None else None
 
 
+async def is_generated_configuration_version(
+    session: AsyncSession, stage_id: str, attempt_id: str
+) -> bool:
+    attempt = AiGenerationAttempt
+    return (
+        await session.scalar(
+            select(attempt.id).where(
+                attempt.id == attempt_id,
+                attempt.stage_id == stage_id,
+                attempt.operation == "generate",
+                attempt.status == "success",
+            )
+        )
+        is not None
+    )
+
+
 async def record_configuration_update(session: AsyncSession, requirement_id: str) -> None:
     """Remember the capture failure already visible to this committed configuration write."""
     scope = await candidate_stage_scope(

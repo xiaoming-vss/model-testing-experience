@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from testing_agent.core.config import get_settings
 from testing_agent.core.errors import ErrBadRequest, ErrNotFound
 from testing_agent.domain.api_interface_config import (
+    CONFIG_RUN,
     MATCH_EVIDENCE_REFS,
     InterfaceConfigSelection,
     MatchEvidenceRefs,
@@ -34,6 +35,7 @@ from testing_agent.repositories.api_interface_config import (
     configuration_candidate,
     configuration_contents,
     configuration_match_outputs,
+    is_generated_configuration_version,
     latest_configuration_adopted_token,
     latest_configuration_extraction,
     legacy_api_task,
@@ -159,6 +161,43 @@ def confirmed_seed(
     )
 
 
+def _frozen_match_attempt_id(candidate: AiGenerationCandidate | None) -> str | None:
+    snapshot = candidate.source_snapshot_json if candidate is not None else None
+    source = snapshot.get("source") if isinstance(snapshot, dict) else None
+    match_attempt_id = source.get("matchAttemptId") if isinstance(source, dict) else None
+    return match_attempt_id if isinstance(match_attempt_id, str) and match_attempt_id else None
+
+
+async def _empty_capture_version(
+    session: AsyncSession,
+    requirement_id: str,
+    candidate: AiGenerationCandidate | None,
+    version_id: str | None,
+) -> bool:
+    # An edit can keep the frozen capture source while replacing the generated version.
+    if candidate is None or version_id is None or version_id != candidate.origin_attempt_id:
+        return False
+    match_attempt_id = _frozen_match_attempt_id(candidate)
+    if not match_attempt_id or not await is_generated_configuration_version(
+        session, candidate.stage_id, version_id
+    ):
+        return False
+    match = await configuration_attempt(session, requirement_id, match_attempt_id)
+    if match is None or match.status != "success":
+        return False
+    context = match.output_context_json
+    publication = context.get(CONFIG_RUN) if isinstance(context, dict) else None
+    if (
+        not isinstance(publication, dict)
+        or publication.get("candidateId") != candidate.candidate_id
+    ):
+        return False
+    snapshot = match.input_snapshot_json
+    source = snapshot.get("source") if isinstance(snapshot, dict) else None
+    frozen = source.get("apiMatchInput") if isinstance(source, dict) else None
+    return isinstance(frozen, dict) and frozen.get("matchMode") == CAPTURE_MODE
+
+
 async def configuration_match_report(
     session: AsyncSession,
     requirement_id: str,
@@ -168,10 +207,8 @@ async def configuration_match_report(
     candidate: AiGenerationCandidate | None,
 ) -> InterfaceConfigMatchReport | None:
     """Project the frozen match of a generated candidate onto its live selection."""
-    snapshot = candidate.source_snapshot_json if candidate is not None else None
-    source = snapshot.get("source") if isinstance(snapshot, dict) else None
-    match_attempt_id = source.get("matchAttemptId") if isinstance(source, dict) else None
-    if not isinstance(match_attempt_id, str) or not match_attempt_id:
+    match_attempt_id = _frozen_match_attempt_id(candidate)
+    if not match_attempt_id:
         return None
     attempt = await configuration_attempt(session, requirement_id, match_attempt_id)
     if attempt is None or not attempt.output_content:
@@ -679,6 +716,12 @@ class ApiInterfaceConfig:
                 match_source=source,
             ),
             interface_count=len(selection.interface_ids),
+            empty_from_capture=(
+                not selection.interface_ids
+                and await _empty_capture_version(
+                    self.session, self.requirement_id, source, item.current_attempt_id
+                )
+            ),
             editable=(
                 item.disposition == "available"
                 and not (item.frozen_at or item.is_current)
