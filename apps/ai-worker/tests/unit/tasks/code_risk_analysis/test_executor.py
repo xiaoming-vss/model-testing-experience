@@ -213,8 +213,9 @@ class CodeRiskAnalysisExecutorTests(unittest.TestCase):
 
         executor = self._executor(prompt_runner=check_skill_and_run)
         progresses = []
+        started_at = datetime.now().astimezone()
 
-        result = executor.execute(self.task, datetime.now().astimezone(), progresses.append)
+        result = executor.execute(self.task, started_at, progresses.append)
 
         self.assertEqual(TaskStatus.SUCCESS, result.status)
         self.assertIn("fetching_diff", [p.current_stage for p in progresses])
@@ -225,7 +226,10 @@ class CodeRiskAnalysisExecutorTests(unittest.TestCase):
         self.assertIn("需求理解记录正文", call["input_text"])
         self.assertNotIn("secret-token-1", call["input_text"])
         data = yaml.safe_load(result.output_yaml)
-        self.assertEqual("def456", data["repositories"][0]["headCommit"])
+        self.assertEqual(self.workspace.manifest["repositories"], data["repositories"])
+        analyzed_at = datetime.fromisoformat(data["analyzedAt"])
+        self.assertLessEqual(started_at, analyzed_at)
+        self.assertLessEqual(analyzed_at, datetime.now().astimezone())
         self.assertEqual("high", data["risks"][0]["level"])
         self.assertIn('"repositoryCount": 1', result.result_summary_json)
         self.assertFalse(self.run_root.exists())
@@ -253,10 +257,11 @@ class CodeRiskAnalysisExecutorTests(unittest.TestCase):
         self.assertEqual(1, len(runner.calls))
 
     def test_execute_repairs_invalid_report_at_most_twice(self) -> None:
+        valid_report = _RecordingPromptRunner()()
         runner = ScriptedPromptRunner(
             [
-                "changeOverview: {}\nrisks: []\naffectedCases:\n  - caseId: bad\n    impact: bad\ncoverageGaps: []\n",
-                "changeOverview: {}\nrisks: []\naffectedCases: []\ncoverageGaps: []\n",
+                valid_report.replace("evidence: [src/login.py]", "evidence: []"),
+                valid_report,
             ]
         )
         executor = self._executor(prompt_runner=runner)
@@ -267,6 +272,7 @@ class CodeRiskAnalysisExecutorTests(unittest.TestCase):
         self.assertEqual(TaskStatus.SUCCESS, result.status)
         self.assertEqual(2, len(runner.calls))
         self.assertIn("校验问题", runner.calls[1]["input_text"])
+        self.assertIn('"code": "minItems"', runner.calls[1]["input_text"])
         self.assertTrue(all(item.stage_status == "running" for item in progress))
         repair = json.loads(progress[-1].result_summary_json)["outputValidation"]
         self.assertEqual(repair["repairAttempt"], 1)
@@ -338,7 +344,7 @@ class CodeRiskAnalysisExecutorTests(unittest.TestCase):
         self.assertEqual(["fetching_diff"], [p.current_stage for p in progresses])
         self.assertEqual([], runner.calls)
 
-    def test_execute_rejects_incomplete_receipt_and_retains_workspace(self) -> None:
+    def test_execute_rejects_unknown_case_after_two_repairs_and_retains_workspace(self) -> None:
         runner = _RecordingPromptRunner(
             output=(
                 "changeOverview: {}\n"
@@ -360,6 +366,7 @@ class CodeRiskAnalysisExecutorTests(unittest.TestCase):
 
         self.assertEqual(TaskStatus.FAILED, result.status)
         self.assertIn("unknown_case_id", result.error_message or "")
+        self.assertEqual(3, len(runner.calls))
         self.assertTrue(self.run_root.exists())
         self.assertTrue((self.run_root / ".retain-until").is_file())
         self.assertFalse((self.run_root / ".active").exists())
