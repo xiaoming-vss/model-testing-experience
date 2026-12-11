@@ -20,7 +20,12 @@ from testing_agent.domain.api_interface_config import (
     interface_support_by_action,
     match_report,
 )
-from testing_agent.domain.api_interface_match import CAPTURE_MODE, COMPLETE, digest
+from testing_agent.domain.api_interface_match import (
+    CAPTURE_MODE,
+    COMPLETE,
+    digest,
+    literal_reference_evidence,
+)
 from testing_agent.domain.generation_chain import API_INTERFACE_CONFIG as STAGE
 from testing_agent.domain.generation_content_hash import generation_content_hash
 from testing_agent.domain.generation_root_fingerprints import fingerprint_generation_basis
@@ -223,10 +228,26 @@ async def _empty_version_from_zero_hit_capture(
         support, unresolved = interface_support_by_action(
             result, catalog, capture_repositories=repositories
         )
-        recorded_actions = {
-            action["actionId"] for scenario in result["scenarios"] for action in scenario["actions"]
-        }
-        return not unresolved and support.keys() == recorded_actions and not any(support.values())
+        actions = [action for scenario in result["scenarios"] for action in scenario["actions"]]
+        if (
+            unresolved
+            or any(support.values())
+            or support.keys() != {action["actionId"] for action in actions}
+        ):
+            return False
+        evidence = {item["evidenceId"]: item for item in result["evidence"]}
+        literals = literal_reference_evidence(evidence, {row["interfaceId"] for row in catalog})
+        evidence_blocks = {item["sourceBlockId"] for item in evidence.values()}
+        literal_blocks = {evidence[key]["sourceBlockId"] for key in literals}
+        # The output retains action source blocks, but drops the action's evidence IDs.
+        # A literal in any of its blocks can mean that the Worker skipped comparison.
+        return bool(actions) and all(
+            not action["references"]
+            and evidence_blocks.issuperset(action["sourceBlockIds"])
+            and bool(action["sourceBlockIds"])
+            and literal_blocks.isdisjoint(action["sourceBlockIds"])
+            for action in actions
+        )
     except (AttributeError, KeyError, TypeError, ValueError):
         return False
 

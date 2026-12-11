@@ -5765,6 +5765,7 @@ def test_empty_capture_source_belongs_to_the_exact_candidate_version(config_read
     ready.match_url = ready.config_path
 
     def no_matches(output):
+        output["evidence"][0]["quote"] = "创建订单"
         output["scenarios"][0]["actions"][0]["references"] = []
         output["actionMatches"][0]["assessments"] = []
 
@@ -5866,6 +5867,7 @@ def test_empty_capture_source_requires_complete_historical_evidence(config_ready
     ready.match_url = ready.config_path
 
     def no_matches(output):
+        output["evidence"][0]["quote"] = "创建订单"
         output["scenarios"][0]["actions"][0]["references"] = []
         output["actionMatches"][0]["assessments"] = []
 
@@ -5896,6 +5898,12 @@ def test_empty_capture_source_requires_complete_historical_evidence(config_ready
             result["actionMatches"] = []
         elif missing == "mode":
             result.pop("matchMode")
+        elif missing == "evidence":
+            result["evidence"] = []
+        elif missing == "literal_evidence":
+            result["evidence"].append(
+                {"evidenceId": "literal", "sourceBlockId": "B1", "quote": "POST /orders"}
+            )
         attempt.input_snapshot_json = frozen
         attempt.output_content = None if missing == "output" else json.dumps(result)
         attempt.output_context_json = context
@@ -5905,6 +5913,8 @@ def test_empty_capture_source_requires_complete_historical_evidence(config_ready
         "output",
         "mode",
         "actions",
+        "evidence",
+        "literal_evidence",
         "catalog",
         "repositories",
         "complete_search",
