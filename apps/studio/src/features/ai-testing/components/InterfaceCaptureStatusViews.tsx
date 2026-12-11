@@ -132,12 +132,12 @@ export function CaptureEmptyPanel({
   const title = zeroHit
     ? '本次自动捕获未命中关联接口（0 命中）'
     : manualEmpty
-      ? '当前为手工创建的空白接口清单'
+      ? '当前接口清单为空'
       : '尚未配置需求接口'
   const description = zeroHit
     ? '当前已选接口清单为空，右侧阶段栏已禁用采用。可从项目接口库手动添加接口，或重新匹配。'
     : manualEmpty
-      ? '当前清单尚未添加接口，右侧阶段栏已禁用采用。请从项目接口库手动添加接口，或点击「重新匹配」执行自动捕获。'
+      ? '当前已选接口清单为空，右侧阶段栏已禁用采用。请从项目接口库手动添加接口，或点击「重新匹配」执行自动捕获。'
       : legacyMatchActive
         ? '存在在途历史接口匹配任务，自动捕获暂不可用；请等待任务完成，或直接从项目接口库手动添加接口。'
         : canGenerate
@@ -152,7 +152,7 @@ export function CaptureEmptyPanel({
 
   return (
     <div className="flex min-h-[360px] flex-1 items-center justify-center bg-(--app-shell-bg) p-6"
-      aria-label={zeroHit ? '零命中空态' : manualEmpty ? '手工空接口清单' : '空接口配置'}>
+      aria-label={zeroHit ? '零命中空态' : manualEmpty ? '空白接口清单' : '空接口配置'}>
       <div className="flex w-full max-w-[460px] flex-col items-center gap-2.5 rounded-[12px] border border-dashed border-(--srf-card-border) bg-(--srf-card) p-6 text-center">
         <strong className="text-sm font-semibold text-(--srf-text)">{title}</strong>
         <p className="m-0 text-xs leading-relaxed text-(--srf-text-secondary)">{description}</p>

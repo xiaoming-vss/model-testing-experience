@@ -100,6 +100,7 @@ export type InterfaceConfigCurrent = CurrentStage & {
 
 export type InterfaceConfigCandidate = CandidateDetail & {
   editable: boolean
+  emptyFromCapture?: boolean
   interfaceConfig: InterfaceConfig
   adoptedSource?: ConfigContinuationIdentity | null
 }

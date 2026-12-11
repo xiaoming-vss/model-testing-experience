@@ -55,7 +55,7 @@ export function useConfigWorkspace({
   const recovery = useConfigContinuation(requirementId, actorId, undefined, open && Boolean(slot?.candidateId))
   const busy = Boolean(pending || choosing || saving)
   const flags = deriveWorkspaceFlags(version, state, can, busy)
-  const { canWrite, canChange, canGenerate, canReview, canAdopt, legacySourceState, isAmbiguousLegacy, captureActive, editable, selectionBusy } = flags
+  const { canWrite, canChange, canGenerate, canAdopt, legacySourceState, isAmbiguousLegacy, captureActive, editable, selectionBusy } = flags
   const continuation = resolveContinuation(isCurrentView, slot, recovery.data, recentReceipt)
   const base = deriveRunBase(version)
   const viewKey = JSON.stringify([requirementId, isCurrentView, shownId,
@@ -183,7 +183,7 @@ export function useConfigWorkspace({
   async function replay() {
     if (saveOpen.current) return
     const kind = pending?.command.kind
-    if (!(kind === 'run' || kind === 'continueExtraction' ? can('execute') : kind === 'adopt' ? canReview : can('write'))) return
+    if (!(kind === 'run' || kind === 'continueExtraction' ? can('execute') : kind === 'adopt' ? can('review') : can('write'))) return
     const receipt = await state.replay()
     if (receipt?.kind === 'adopt') await acceptAdoption(receipt)
     if (receipt?.kind === 'continueExtraction' && mounted.current) onOpenExtraction(receipt.target)

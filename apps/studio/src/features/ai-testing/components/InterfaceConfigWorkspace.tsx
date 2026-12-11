@@ -169,7 +169,7 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
   const showFailedPanel = !running && attempt?.status === 'failed' && dismissedFailureId !== attempt.attemptId
   const autoZeroHit = Boolean(
     (!list && attempt?.status === 'empty') ||
-    (list && !items.length && Boolean(shownId) && attempt?.status === 'succeeded' && attempt.candidateId === shownId),
+    (list && !items.length && Boolean(shownId) && sourceDetail?.candidateId === shownId && sourceDetail?.emptyFromCapture === true),
   )
   const emptyKind = autoZeroHit ? 'zero_hit' : list && !items.length ? 'manual_empty' : 'uninitialized'
   const emptyRematchRetryId = !shownId && !list && !seed && !isAmbiguousLegacy && attempt?.status === 'empty' ? attempt.attemptId : undefined

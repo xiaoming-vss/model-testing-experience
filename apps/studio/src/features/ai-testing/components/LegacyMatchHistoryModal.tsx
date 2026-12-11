@@ -12,13 +12,7 @@ import {
 import { usePersonalLlmChoice } from '../hooks/usePersonalLlmChoice'
 import { LegacyMatchScenarioList } from './LegacyMatchScenarioList'
 import { matchActionsClass, matchPlainListClass, matchToolbarClass } from './apiMatchLayout'
-
-const modalClassNames = {
-  container: 'flex max-h-[calc(100dvh-64px)] flex-col p-4 max-narrow-sm:max-h-[calc(100dvh-24px)] max-narrow-sm:p-3',
-  header: 'shrink-0',
-  body: 'min-h-0 overflow-y-auto',
-  footer: 'shrink-0',
-}
+import chainStyles from '../styles/generation-chain.module.css'
 
 const repositoryStatus = {
   complete: '已查询',
@@ -236,20 +230,17 @@ export function LegacyMatchHistoryModal({
     <Modal
       open={active}
       centered
-      width={920}
+      width="min(1200px, calc(100vw - 56px))"
+      rootClassName={chainStyles.scope}
+      className="generation-chain-modal"
       title={resolvedRunId ? `历史接口匹配（${resolvedRunId.slice(0, 8)}）` : '历史接口匹配记录'}
       onCancel={locked ? undefined : onClose}
       closable={!locked}
       keyboard={!locked}
       mask={{ closable: false }}
-      classNames={modalClassNames}
-      footer={
-        <div className="flex flex-wrap justify-end gap-2">
-          <Button disabled={locked} onClick={onClose}>关闭</Button>
-        </div>
-      }
+      footer={<div className="min-h-[34px]" aria-hidden="true" />}
     >
-      <div className="tp-surface grid min-w-0 gap-3 px-1 py-1 [overflow-wrap:anywhere]" aria-busy={locked || (!missingExactRunId && read.isPending)}>
+      <div className="tp-surface flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-6 py-4 max-narrow-sm:px-4 [overflow-wrap:anywhere]" aria-busy={locked || (!missingExactRunId && read.isPending)}>
         <Alert
           type="info"
           showIcon

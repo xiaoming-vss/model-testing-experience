@@ -288,7 +288,7 @@ export function StageActions({
           : !can('write')
     )
     : false
-  const autoZeroHit = Boolean(attempt && (attempt.status === 'empty' || (attempt.status === 'succeeded' && attempt.candidateId === selected?.candidateId)))
+  const autoZeroHit = Boolean(selected ? selected.emptyFromCapture === true : attempt?.status === 'empty')
   const implicitBlocked = isCurrentView && !currentId && !seed && isAmbiguousLegacy
   const rematchDisabled = busy || captureActive || Boolean(readError) || (!isCurrentView && !base) || implicitBlocked
 

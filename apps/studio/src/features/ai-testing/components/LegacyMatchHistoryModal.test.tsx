@@ -70,6 +70,9 @@ it('按精确 runId 只读展示未确认历史运行，不提供任何启动、
   await waitFor(() => expect(screen.getByText('待确认（历史只读）')).toBeVisible())
   expect(screen.getByText('旧版场景匹配已切换为历史只读')).toBeVisible()
   expect(screen.getAllByText('创建订单').length).toBeGreaterThan(0)
+  // Reuses shared generation-chain-modal shell with single top-right close control (no duplicate footer close button)
+  expect(document.querySelector('.generation-chain-modal')).not.toBeNull()
+  expect(screen.queryByRole('button', { name: '关闭' })).not.toBeInTheDocument()
   for (const label of ['开始匹配', '重试匹配', '刷新匹配', '确认并提取配置', '从接口库补选', '手动选择接口', '取消选择', '重试原范围配置提取']) {
     expect(screen.queryByRole('button', { name: label })).not.toBeInTheDocument()
   }
