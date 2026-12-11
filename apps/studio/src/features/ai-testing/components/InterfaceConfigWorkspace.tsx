@@ -11,8 +11,13 @@ import { formatAttemptWarnings, useAttemptActivityLog } from '../hooks/useCaptur
 import { configErrorLabel, useConfigCandidate, useConfigCandidateReady } from '../hooks/useInterfaceConfig'
 import { configSaveSource, useConfigWorkspace, type ConfigSaveSource, type InterfaceConfigWorkspaceProps } from '../hooks/useConfigWorkspace'
 import { addCommand, savedReceipt, useRemovalFlow, type RemovalReview } from '../hooks/useInterfaceConfigAside'
+import { useInterfaceCaptureFilters } from '../hooks/useInterfaceCaptureFilters'
 import { GenerationArtifactFrame } from './GenerationArtifactFrame'
-import { InterfaceCaptureList } from './InterfaceCaptureList'
+import {
+  CaptureWorkspaceFooter,
+  InterfaceCaptureFilterControls,
+  InterfaceCaptureList,
+} from './InterfaceCaptureList'
 import { CaptureStatusSurface } from './InterfaceCaptureStatusViews'
 import { CandidateRail, StageActions } from './InterfaceConfigSidebar'
 import { InterfaceLibraryPickerModal } from './InterfaceLibraryPickerModal'
@@ -211,13 +216,13 @@ function CaptureToolbarActions({
   busy: boolean; fetching: boolean; canChange: boolean; canMutate: boolean; onRefresh: () => void; onOpenPicker: () => void
 }) {
   return (
-    <>
+    <div className="ms-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-2">
       <ActionButton operation="refresh" size="small" disabled={busy} loading={fetching} onClick={onRefresh} />
       {canChange ? (
         <Button type="primary" size="small" icon={<PlusOutlined aria-hidden />} disabled={!canMutate}
           onClick={onOpenPicker}>从接口库手动添加</Button>
       ) : null}
-    </>
+    </div>
   )
 }
 
@@ -253,6 +258,7 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
   ))
   const activityEntries = useAttemptActivityLog(attempt, running)
   const items = list?.items ?? []
+  const filters = useInterfaceCaptureFilters(items, `${shownId ?? 'root'}:${isCurrentView ? 'current' : 'candidate'}`)
   const warningMessages = attempt?.status === 'succeeded' ? formatAttemptWarnings(attempt.warnings) : []
   const visibleAddedNotice = addedNotice && addedNotice.candidateId === shownId ? addedNotice : undefined
   const showRunningPanel = running && inspectListWhileRunningId !== (attempt?.attemptId ?? 'active')
@@ -310,43 +316,37 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
       replayAdd={uncertainAdd ? replayAdd : undefined} />
   )
 
-  const toolbarActions = (
-    <CaptureToolbarActions
-      busy={busy}
-      fetching={isCurrentView ? current.isFetching : candidate.isFetching}
-      canChange={canChange}
-      canMutate={canMutateVersion}
-      onRefresh={refresh}
-      onOpenPicker={openPicker}
-    />
-  )
-  const notices = (
-    <CaptureNotices workspace={workspace} running={running} showRunningPanel={showRunningPanel}
-      onShowRunning={() => setInspectListWhileRunningId(undefined)} warningMessages={warningMessages}
-      visibleAddedNotice={visibleAddedNotice} onDismissAdded={() => setAddedNotice(undefined)}
-      removal={removal} currentDetailError={currentDetail.isError} canChange={canChange}
-      onRetryCurrentDetail={() => void currentDetail.refetch()} />
-  )
-
   return (
     <>
       <GenerationArtifactFrame open={open} hideHeader={Boolean(inspectorContainer)} title={INTERFACE_CONFIG_LABEL} onCancel={onClose}
         className={`${chainStyles.scope} ${canvasStyles.scope} generation-chain-modal`}>
         <div className={`tp-surface ${configStyles.surface} flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-(--srf-card)`}>
+          <div role="toolbar" aria-label={showList ? '接口清单筛选与操作' : '接口清单操作'}
+            className="flex shrink-0 flex-wrap items-center gap-2 border-b border-(--srf-divider) bg-(--app-list-toolbar-bg) px-4 py-2">
+            {showList ? <InterfaceCaptureFilterControls filters={filters} /> : null}
+            <CaptureToolbarActions key="capture-toolbar-actions" busy={busy}
+              fetching={isCurrentView ? current.isFetching : candidate.isFetching}
+              canChange={canChange} canMutate={canMutateVersion} onRefresh={refresh} onOpenPicker={openPicker} />
+          </div>
+
+          <CaptureNotices workspace={workspace} running={running} showRunningPanel={showRunningPanel}
+            onShowRunning={() => setInspectListWhileRunningId(undefined)} warningMessages={warningMessages}
+            visibleAddedNotice={visibleAddedNotice} onDismissAdded={() => setAddedNotice(undefined)}
+            removal={removal} currentDetailError={currentDetail.isError} canChange={canChange}
+            onRetryCurrentDetail={() => void currentDetail.refetch()} />
+
           {showList ? (
-            <InterfaceCaptureList key={`${shownId ?? 'root'}:${isCurrentView ? 'current' : 'candidate'}`}
-              items={items} isCurrentView={isCurrentView} currentId={currentId} shownId={shownId} hasSeed={Boolean(seed)}
-              canRemove={canMutateVersion}
+            <InterfaceCaptureList items={filters.filtered} hasFilters={filters.hasFilters}
+              expandedIds={filters.expandedIds} canRemove={canMutateVersion}
               restoredId={removal.visibleRestoredReceipt?.interfaceId}
               restoredLabel={removal.visibleRestoredReceipt?.mode === 'undo' ? '已恢复' : '已重新添加'}
-              actions={toolbarActions}
-              notices={notices}
+              onToggleEvidence={filters.toggleEvidence} onResetFilters={filters.resetFilters}
               onRemove={removal.requestRemoval} />
           ) : (
-            <CaptureStatusSurface toolbarActions={toolbarActions} notices={notices} awaitingOrError={awaitingCurrent || Boolean(readError)}
+            <CaptureStatusSurface awaitingOrError={awaitingCurrent || Boolean(readError)}
               showRunningPanel={showRunningPanel} isLoading={isLoading} showFailedPanel={showFailedPanel} attempt={attempt}
               activityEntries={activityEntries} existingCount={items.length} refreshingAttempt={latest.isFetching || exact.isFetching}
-              canGenerate={canGenerate} canAdd={canChange} addDisabled={!canMutateVersion} busy={busy} zeroHitEmpty={zeroHitEmpty}
+              canGenerate={canGenerate} canAdd={canMutateVersion} busy={busy} zeroHitEmpty={zeroHitEmpty}
               unifiedEnabled={Boolean(slot?.capabilities?.unifiedEnabled)} matchEnabled={Boolean(slot?.capabilities?.matchEnabled)}
               rematchDisabled={!emptyRematchRetryId && !isCurrentView && !base}
               onRefreshAttempt={() => { void latest.refetch(); if (exact.isEnabled) void exact.refetch() }}
@@ -355,6 +355,11 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
               onOpenPicker={openPicker} onDismissFailure={setDismissedFailureId}
               onRematch={() => generate(emptyRematchRetryId ? { mode: 'empty_fallback', retryAttemptId: emptyRematchRetryId } : { mode: 'rematch' })} />
           )}
+
+          <CaptureWorkspaceFooter showList={showList} filteredCount={filters.filtered.length} totalCount={items.length}
+            hasList={Boolean(list)} isLoading={isLoading} awaitingCurrent={awaitingCurrent} hasReadError={Boolean(readError)}
+            isCurrentView={isCurrentView} currentId={currentId} shownId={shownId} hasSeed={Boolean(seed)}
+            zeroHitEmpty={zeroHitEmpty} />
         </div>
         {!inspectorActionContainer ? footer : null}
       </GenerationArtifactFrame>

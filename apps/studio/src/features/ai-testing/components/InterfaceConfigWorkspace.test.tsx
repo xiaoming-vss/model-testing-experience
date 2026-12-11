@@ -1662,3 +1662,78 @@ it('removes top summary bar on adopted list while keeping toolbar actions, filte
   expect(await screen.findByText('当前查看历史配置，修改将自动创建新候选')).toBeVisible()
   fifth.close()
 })
+
+it('preserves version identity in non-list states (including succeeded zero-hit candidate), keeps refresh focus across list/status switches, and avoids duplicate disabled auxiliary add buttons', async () => {
+  const user = userEvent.setup()
+
+  // 1) Succeeded zero-hit candidate keeps its candidate identity in the main workspace footer (visible even when sidebar is collapsed)
+  candidate = makeCandidate([], 'version-2')
+  attempt = { attemptId: 'att-zero-88', status: 'succeeded', candidateId: 'version-2' }
+  const first = mount()
+  fireEvent.click(await screen.findByRole('button', { name: /候选 version-/ }))
+  expect(await screen.findByLabelText('零命中空态')).toBeVisible()
+  const dialog = screen.getByRole('dialog', { name: '接口配置' })
+  const zeroFooter = within(dialog).getByRole('contentinfo')
+  expect(zeroFooter).toHaveTextContent(/当前查看候选 version-/)
+  expect(zeroFooter).toHaveTextContent(/共 0 个已选接口/)
+  // Writable zero-hit candidate exposes enabled add buttons in both toolbar and empty card
+  expect(within(screen.getByLabelText('零命中空态')).getByRole('button', { name: /从接口库手动添加/ })).toBeEnabled()
+  first.close()
+
+  // 2) Refresh button stays mounted and retains keyboard focus across list -> running -> list transitions
+  candidate = null
+  attempt = { attemptId: 'att-ok-1', status: 'succeeded', candidateId: 'adopted-v1' }
+  latestAttempt = undefined
+  const adopted = { ...makeCandidate([autoWithEvidence, manualItem], 'adopted-v1'), editable: false }
+  slot = { ...slot, candidateId: 'adopted-v1', currentToken: 'adopt-focus', interfaceConfig: adopted.interfaceConfig }
+  adoptedCandidates.set('adopted-v1', adopted)
+  const second = mount()
+  expect(await screen.findByRole('table', { name: '已捕获接口清单' })).toBeVisible()
+  const listToolbar = screen.getByRole('toolbar', { name: '接口清单筛选与操作' })
+  const refreshBtn = within(listToolbar).getByRole('button', { name: '刷新' })
+  refreshBtn.focus()
+  expect(refreshBtn).toHaveFocus()
+
+  // Switch server to running and press Enter on focused refresh button -> list unmounts, status mounts, focus stays on refreshBtn
+  latestAttempt = { attemptId: 'att-run-focus', status: 'running' }
+  await user.keyboard('{Enter}')
+  expect(await screen.findByText('正在从关联接口库捕获需求接口…')).toBeVisible()
+  expect(screen.getByRole('toolbar', { name: '接口清单操作' })).toContainElement(refreshBtn)
+  expect(refreshBtn.isConnected).toBe(true)
+  expect(refreshBtn).toHaveFocus()
+  // Adopted version identity remains visible in the main dialog footer during running state
+  expect(within(screen.getByRole('dialog', { name: '接口配置' })).getByText(/当前查看已采用版本 adopted-/)).toBeVisible()
+
+  // Switch server back to succeeded and press Enter again -> list mounts back, focus STILL stays on refreshBtn
+  latestAttempt = { attemptId: 'att-ok-2', status: 'succeeded', candidateId: 'adopted-v1' }
+  await user.keyboard('{Enter}')
+  expect(await screen.findByRole('table', { name: '已捕获接口清单' })).toBeVisible()
+  expect(screen.getByRole('toolbar', { name: '接口清单筛选与操作' })).toContainElement(refreshBtn)
+  expect(refreshBtn.isConnected).toBe(true)
+  expect(refreshBtn).toHaveFocus()
+  second.close()
+
+  // 3) Non-writable failed state hides auxiliary add button inside failed panel (no duplicate disabled button alongside toolbar)
+  latestAttempt = undefined
+  attempt = { attemptId: 'att-fail-aux', status: 'failed', errorMessage: '捕获失败测试' }
+  adoptedCandidates.delete('adopted-v1')
+  adoptedDetailReply = async () => ok({ message: 'token fail' }, 500)
+  const third = mount()
+  const failedRegion = await screen.findByLabelText('匹配失败状态')
+  const failedToolbar = screen.getByRole('toolbar', { name: '接口清单操作' })
+  expect(within(failedToolbar).getByRole('button', { name: /从接口库手动添加/ })).toBeDisabled()
+  expect(within(failedRegion).queryByRole('button', { name: /从接口库手动添加/ })).not.toBeInTheDocument()
+  expect(within(screen.getByRole('dialog', { name: '接口配置' })).getByText(/当前查看已采用版本 adopted-/)).toBeVisible()
+  third.close()
+
+  // 4) Non-writable zero-hit state (currentDetail fails on empty adopted version) also hides auxiliary add button in empty panel
+  attempt = null
+  const emptyAdopted = { ...makeCandidate([], 'adopted-v1'), editable: false }
+  slot = { ...slot, candidateId: 'adopted-v1', currentToken: 'adopt-empty', interfaceConfig: emptyAdopted.interfaceConfig }
+  const fourth = mount()
+  const emptyRegion = await screen.findByLabelText('零命中空态')
+  const emptyToolbar = screen.getByRole('toolbar', { name: '接口清单操作' })
+  expect(within(emptyToolbar).getByRole('button', { name: /从接口库手动添加/ })).toBeDisabled()
+  expect(within(emptyRegion).queryByRole('button', { name: /从接口库手动添加/ })).not.toBeInTheDocument()
+  fourth.close()
+})
