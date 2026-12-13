@@ -68,6 +68,8 @@ export type PerfMonitoringSnapshot = {
 }
 
 export type PerfRunSummary = {
+  sprintId?: string | null
+  sprintName?: string
   runId: string
   caseId: string
   projectId: string
@@ -139,7 +141,6 @@ export type PerfSuiteRunItemStatus =
   | 'running'
   | 'completed'
   | 'failed'
-  | 'stopped'
   | 'canceled'
   | 'skipped'
 

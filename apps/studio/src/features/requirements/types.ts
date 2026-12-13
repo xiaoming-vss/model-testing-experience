@@ -1,12 +1,10 @@
 export type RequirementDocumentType = 'word' | 'docx' | 'richtext'
 
-export type Requirement = {
-  codeBindings?: { repository: string; branch: string; baselineBranch?: string }[]
+export type RequirementMetadata = {
   requirementId?: string
   sprintId?: string
   name: string
   documentType?: RequirementDocumentType
-  documentContent?: string
   documentFilename?: string
   documentHash?: string
   documentFileId?: string
@@ -15,7 +13,12 @@ export type Requirement = {
   updatedAt?: string
 }
 
-export type RequirementListItem = Requirement & { sprintName: string }
+export type Requirement = RequirementMetadata & { documentContent?: string }
+
+export type RequirementListItem = RequirementMetadata & {
+  sprintName: string
+  codeBindings?: { repository: string; branch: string; baselineBranch?: string }[]
+}
 
 export type { RequirementOption } from '@/domain/requirements/types'
 

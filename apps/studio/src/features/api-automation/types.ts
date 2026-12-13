@@ -53,9 +53,7 @@ export type ApiCase = {
   bodyText?: string
   bodyType?: 'json' | 'form' | 'multipart' | 'raw' | 'none'
   headersJson?: string
-  headers?: unknown
   queryJson?: string
-  query?: unknown
   files?: ApiCaseFile[]
   enabled?: boolean
   continueOnFailure?: boolean
@@ -131,7 +129,7 @@ export type CreateApiEnvironmentPayload = {
   isDefault?: boolean
 }
 
-export type UpdateApiEnvironmentPayload = Partial<CreateApiEnvironmentPayload>
+export type UpdateApiEnvironmentPayload = Partial<Omit<CreateApiEnvironmentPayload, 'kind'>>
 
 export type CreateApiEnvironmentVarPayload = {
   varKey: string
@@ -238,7 +236,6 @@ export type ApiCaseRunAssertResult = {
 
 export type ApiCaseRunResult = {
   runId?: string
-  caseRunId?: string
   status?: ApiCaseRunStatus
   caseId?: string
   environmentId?: string

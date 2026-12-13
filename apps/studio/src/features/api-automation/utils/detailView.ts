@@ -18,7 +18,7 @@ export function isApiRunTerminalStatus(status?: string) {
 }
 
 export function getApiCaseRunId(run?: ApiCaseRunResult | null) {
-  return run?.runId ?? run?.caseRunId ?? ''
+  return run?.runId ?? ''
 }
 
 export function validateJsonText(value?: string) {

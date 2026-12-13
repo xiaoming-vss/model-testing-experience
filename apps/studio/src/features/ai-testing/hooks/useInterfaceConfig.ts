@@ -76,6 +76,7 @@ const errorLabels: Record<string, string> = {
   api_interface_match_disabled: '自动捕获暂未启用；可从项目接口库手动添加，或请联系管理员开启自动捕获。',
   api_interface_config_disabled: '接口配置修改暂未启用，可查看已采用的版本。',
   interface_unavailable: '选集包含不可用接口，请移出不可用接口或联系管理员维护接口定义。',
+  dependency_definition_changed: '依赖接口定义已变更，请刷新并复核配置后再采用。',
   empty_interface_selection: '请至少保留一个可用接口后再采用。',
   ambiguous_legacy_source: '存在多份历史接口配置，请先明确选择一份历史来源，或从空新建候选后再重新匹配。',
   match_not_failed: '该次匹配状态已变化，请刷新后重试。',

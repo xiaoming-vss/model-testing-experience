@@ -4,6 +4,7 @@ import type {
   UiGenerationSourceOptions,
 } from '../api/generationChain.api'
 import {
+  isFrontendRepository,
   resolveUiGenerationSource,
   type UiGenerationSourceSelection,
 } from '../utils/uiGenerationSource'
@@ -17,7 +18,7 @@ export function useUiGenerationSourceSelection(options?: UiGenerationSourceOptio
   const frontendRepositoryIds = useMemo(
     () =>
       (profile?.repositories ?? [])
-        .filter(item => item.isFrontend || item.role === 'frontend' || item.role === 'fullstack')
+        .filter(isFrontendRepository)
         .map(item => item.repositoryId)
         .join('|'),
     [profile],

@@ -3,6 +3,7 @@ import type {
   CreateRepositoryProfileTaskPayload,
   RepositoryProfileTask,
   RepositoryProfileTaskRun,
+  RepositoryProfileTaskRunSummary,
   RunHistoryResponse,
   RunRepositoryProfileTaskPayload,
 } from '../types'
@@ -33,7 +34,7 @@ export const repositoryProfileApi = {
     taskId: string,
     params: { page?: number; pageSize?: number } = {},
   ) =>
-    request<RunHistoryResponse<RepositoryProfileTaskRun>>(
+    request<RunHistoryResponse<RepositoryProfileTaskRunSummary>>(
       `/v1/repository-profile-tasks/${taskId}/runs${buildQuery(params)}`,
     ),
 }

@@ -13,9 +13,8 @@ import { UiSuiteCardActions } from './UiSuiteCardActions'
 import { UiSuiteRunConfigCell } from './UiSuiteRunConfigCell'
 import { UiTestSuiteDrawer, type UiTestSuiteFormValues } from './UiTestSuiteDrawer'
 import { DEFAULT_UI_TEST_SUITE_RUN_CONFIG } from '../constants/defaultRunConfig'
-import { buildUiSuiteRunPayload } from '../utils/runHelpers'
 import { api, ApiError, listItems, type UiTestSuite, type UiTestSuiteRunSummary } from '@/services/api'
-import { formatTime, getErrorMessage, normalizeUiTestSuiteId, pickCreatedAt, pickUpdatedAt } from '@/utils/format'
+import { formatTime, getErrorMessage, normalizeUiTestSuiteId } from '@/utils/format'
 import { message } from '@/shared/utils/feedback'
 import { entityCardBadgesClass, entityCardDescClass, entityCardDescEmptyClass, entityCardGridClass, tableFooterClass } from '@/shared/utils/surfaceClasses'
 import { buildUiTestSuiteUpdatePayload } from '@/utils/updatePayload'
@@ -98,8 +97,8 @@ export const UiTestSuiteSection = forwardRef<
   const orderedSuites = useMemo(
     () =>
       [...suites].sort((left, right) => {
-        const leftTime = new Date(pickCreatedAt(left) ?? '').getTime()
-        const rightTime = new Date(pickCreatedAt(right) ?? '').getTime()
+        const leftTime = new Date(left.createdAt ?? '').getTime()
+        const rightTime = new Date(right.createdAt ?? '').getTime()
         return (Number.isNaN(leftTime) ? 0 : leftTime) - (Number.isNaN(rightTime) ? 0 : rightTime)
       }),
     [suites],
@@ -169,7 +168,7 @@ export const UiTestSuiteSection = forwardRef<
       const suiteId = normalizeUiTestSuiteId(suite)
       if (!suiteId) throw new Error('未找到可运行的 UI测试集')
       if (!environmentId) throw new Error('请先选择 UI 环境')
-      return api.runUiTestSuite(suiteId, buildUiSuiteRunPayload(environmentId, suite))
+      return api.runUiTestSuite(suiteId, { environmentId })
     },
     onError: (error) => {
       if (error instanceof ApiError) {
@@ -259,7 +258,7 @@ export const UiTestSuiteSection = forwardRef<
           { label: '所属需求', value: suiteRequirementName },
           { label: '范围', value: suiteRequirementId ? '需求关联' : '项目级' },
         ]}
-        footerNote={<>最近更新 {formatTime(pickUpdatedAt(suite))}</>}
+        footerNote={<>最近更新 {formatTime(suite.updatedAt)}</>}
         actions={
           <UiSuiteCardActions
             running={runSuiteMutation.isPending && runSuiteMutation.variables === suite}

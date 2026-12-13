@@ -1,7 +1,7 @@
 import type { CreateUiTestCasePayload, UiStepSaveRule, UiTestCase } from '@/services/api'
 import { compareByOrderNo } from '@/shared/utils/order'
 import { formatOptionalValue, prettyPrintValue } from '@/shared/utils/value'
-import { normalizeUiTestCaseId, pickCreatedAt } from '@/utils/format'
+import { normalizeUiTestCaseId } from '@/utils/format'
 import { requiresUiStepLocator, usesUiStepComparator, usesUiStepOperation } from '../config/stepConfig'
 
 export const DRAFT_CASE_ID = '__draft_ui_test_case__'
@@ -168,7 +168,7 @@ export function buildUiTestCaseFormValues(uiTestCase: UiTestCase): UiTestCaseFor
 }
 
 function getUiTestCaseCreatedTime(uiTestCase: UiTestCase) {
-  const createdAt = pickCreatedAt(uiTestCase)
+  const createdAt = uiTestCase.createdAt
   const timestamp = createdAt ? new Date(createdAt).getTime() : 0
   return Number.isNaN(timestamp) ? 0 : timestamp
 }

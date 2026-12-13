@@ -55,12 +55,10 @@ export function resolveUiGenerationSource(
   const repository =
     frontendRepositories.find(item => item.repositoryId === selection.repositoryId) ??
     (frontendRepositories.length === 1 ? frontendRepositories[0] : undefined)
-  const availableRepositories = frontendRepositories.filter(
-    item => item.available && !item.profileError,
-  )
-  const recommendedRepositoryId = [...(availableRepositories.length ? availableRepositories : frontendRepositories)].sort(
-    (left, right) => (right.confidence || 0) - (left.confidence || 0),
-  )[0]?.repositoryId
+  const defaultId = options?.defaultRepositoryId ?? profile?.defaultRepositoryId
+  const recommendedRepositoryId = frontendRepositories.find(
+    item => item.repositoryId === defaultId && item.available && !item.profileError,
+  )?.repositoryId
 
   const blocker = (() => {
     if (!profile) {

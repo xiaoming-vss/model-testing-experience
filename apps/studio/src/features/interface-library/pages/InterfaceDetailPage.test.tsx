@@ -83,14 +83,17 @@ const apiInterface: ApiInterface = {
   security: null,
   securitySchemes: null,
   version: 2,
-  sourceType: 'manual',
   requirements: [{ requirementId: 'req-1', name: '下单流程', sprintId: 'sprint-1', sprintName: 'V1.0.0' }],
   source: { type: 'manual', name: '', url: '', version: '', importedAt: null },
   updatedAt: '2026-11-12T10:00:00',
 }
 
-const list = Object.assign([apiInterface as ApiInterfaceListItem], {
-  items: [apiInterface as ApiInterfaceListItem],
+function listItem(detail: ApiInterface): ApiInterfaceListItem {
+  return { ...detail, sourceType: detail.source.type }
+}
+
+const list = Object.assign([listItem(apiInterface)], {
+  items: [listItem(apiInterface)],
   total: 1,
 })
 
@@ -335,7 +338,7 @@ describe('InterfaceDetailPage', () => {
       name: '更新订单',
       method: 'PUT',
     }
-    const treeItems = [apiInterface as ApiInterfaceListItem, updatedInterface as ApiInterfaceListItem]
+    const treeItems = [listItem(apiInterface), listItem(updatedInterface)]
     vi.mocked(interfaceLibraryApi.getSoftwareRepositoryApiInterfaces).mockResolvedValue(
       Object.assign([...treeItems], { items: treeItems, total: treeItems.length }),
     )
@@ -566,7 +569,7 @@ describe('InterfaceDetailPage', () => {
       version: 3,
       updatedAt: '2026-11-12T10:05:00',
     }
-    const treeItems = [apiInterface as ApiInterfaceListItem, secondInterface as ApiInterfaceListItem]
+    const treeItems = [listItem(apiInterface), listItem(secondInterface)]
     vi.mocked(interfaceLibraryApi.getSoftwareRepositoryApiInterfaces).mockResolvedValue(
       Object.assign([...treeItems], { items: treeItems, total: treeItems.length }),
     )
@@ -686,7 +689,7 @@ describe('InterfaceDetailPage', () => {
       name: '查询订单-离线提交',
       version: 3,
     }
-    const treeItems = [apiInterface as ApiInterfaceListItem, secondInterface as ApiInterfaceListItem]
+    const treeItems = [listItem(apiInterface), listItem(secondInterface)]
     vi.mocked(interfaceLibraryApi.getSoftwareRepositoryApiInterfaces).mockResolvedValue(
       Object.assign([...treeItems], { items: treeItems, total: treeItems.length }),
     )
@@ -828,7 +831,7 @@ describe('InterfaceDetailPage', () => {
     const savedA1: ApiInterface = { ...apiInterface, name: '查询订单-一', version: 3 }
     const savedA2: ApiInterface = { ...apiInterface, name: '查询订单-二', version: 4 }
     const savedB: ApiInterface = { ...secondInterface, name: '更新订单-并行', version: 3 }
-    const treeItems = [apiInterface as ApiInterfaceListItem, secondInterface as ApiInterfaceListItem]
+    const treeItems = [listItem(apiInterface), listItem(secondInterface)]
     vi.mocked(interfaceLibraryApi.getSoftwareRepositoryApiInterfaces).mockResolvedValue(
       Object.assign([...treeItems], { items: treeItems, total: treeItems.length }),
     )
@@ -1052,7 +1055,7 @@ describe('InterfaceDetailPage', () => {
       version: 4,
       updatedAt: '2026-11-12T10:10:00',
     }
-    const treeItems = [apiInterface as ApiInterfaceListItem, secondInterface as ApiInterfaceListItem]
+    const treeItems = [listItem(apiInterface), listItem(secondInterface)]
     vi.mocked(interfaceLibraryApi.getSoftwareRepositoryApiInterfaces).mockResolvedValue(
       Object.assign([...treeItems], { items: treeItems, total: treeItems.length }),
     )

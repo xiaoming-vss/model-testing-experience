@@ -34,8 +34,6 @@ export function UiSuiteCaseOverlays({ page }: { page: UiTestSuiteCasePageModel }
     handleRefreshSuiteRunReport,
     refreshingSuiteRunReport,
     selectedSuiteRunId,
-    suiteRunReportView,
-    setSuiteRunReportView,
     orderedSuiteRunItems,
     selectedSuiteRunSummary,
     expandedSuiteRunItemIds,
@@ -69,7 +67,7 @@ export function UiSuiteCaseOverlays({ page }: { page: UiTestSuiteCasePageModel }
 
     <UiSuiteRunHistory suiteRunHistoryOpen={suiteRunHistoryOpen} setSuiteRunHistoryOpen={setSuiteRunHistoryOpen} suiteRunHistoryQuery={suiteRunHistoryQuery} suiteRunHistory={suiteRunHistory} suiteRunHistoryTotal={suiteRunHistoryTotal} loadingSuiteRunHistoryId={loadingSuiteRunHistoryId} handleOpenSuiteRunHistoryItem={handleOpenSuiteRunHistoryItem} />
 
-    <UiSuiteRunReport canStop={can('execute')} suiteRunReportOpen={suiteRunReportOpen} closeSuiteRunReport={closeSuiteRunReport} suiteRunReportQuery={suiteRunReportQuery} suiteRunReport={suiteRunReport} handleRefreshSuiteRunReport={handleRefreshSuiteRunReport} refreshingSuiteRunReport={refreshingSuiteRunReport} selectedSuiteRunId={selectedSuiteRunId} suiteRunReportView={suiteRunReportView} setSuiteRunReportView={setSuiteRunReportView} orderedSuiteRunItems={orderedSuiteRunItems} selectedSuiteRunSummary={selectedSuiteRunSummary} expandedSuiteRunItemIds={expandedSuiteRunItemIds} toggleSuiteRunItem={toggleSuiteRunItem} />
+    <UiSuiteRunReport canStop={can('execute')} suiteRunReportOpen={suiteRunReportOpen} closeSuiteRunReport={closeSuiteRunReport} suiteRunReportQuery={suiteRunReportQuery} suiteRunReport={suiteRunReport} handleRefreshSuiteRunReport={handleRefreshSuiteRunReport} refreshingSuiteRunReport={refreshingSuiteRunReport} selectedSuiteRunId={selectedSuiteRunId} orderedSuiteRunItems={orderedSuiteRunItems} selectedSuiteRunSummary={selectedSuiteRunSummary} expandedSuiteRunItemIds={expandedSuiteRunItemIds} toggleSuiteRunItem={toggleSuiteRunItem} />
 
     <EnvironmentDrawer
       open={environmentDrawerOpen}

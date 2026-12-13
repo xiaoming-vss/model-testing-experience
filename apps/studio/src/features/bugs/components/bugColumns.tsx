@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom'
 import { AppIcon } from '@/shared/icons'
 import { DeletedAccountLabel } from '@/shared/components/UserReference/UserReference'
 import { ProjectActionButton } from '@/domain/projects/components/ProjectActionButton'
-import { pickCreatedAt, formatTime, pickUpdatedAt } from '@/utils/format'
+import { formatTime } from '@/utils/format'
 import type { Bug, BugAction, BugSortField } from '../types'
 import { BUG_PRIORITY_LABELS, BUG_SEVERITY_LABELS, BUG_ACTION_ICONS, getBugStateLabel, getBugActions,
   getBugPriorityTone, getBugStatusTone, getBugActionLabel } from '../utils/bugMeta'
@@ -63,13 +63,13 @@ export function bugColumns({ memberNameMap, membersLoaded = true, sprintNameMap,
     { title: '计划修复迭代', key: 'plannedFixSprint', width: 130, ellipsis: true,
       render: (_, bug) => bug.plannedFixSprintId ? sprintNameMap.get(bug.plannedFixSprintId) ?? '未关联' : '未安排' },
     { title: '创建时间', key: 'createdAt', width: 160, ...sorter('createdAt', ['descend', 'ascend']),
-      render: (_, bug) => <Text className="bug-time-cell whitespace-nowrap font-sans text-xs text-[var(--srf-text-muted)]" type="secondary" title={formatTime(pickCreatedAt(bug))}>{formatTime(pickCreatedAt(bug)).replace(/:\d{2}$/, '')}</Text> },
+      render: (_, bug) => <Text className="bug-time-cell whitespace-nowrap font-sans text-xs text-[var(--srf-text-muted)]" type="secondary" title={formatTime(bug.createdAt)}>{formatTime(bug.createdAt).replace(/:\d{2}$/, '')}</Text> },
   ]
   const optional: NonNullable<TableProps<Bug>['columns']> = [
     { key: 'requirement', title: '所属需求', width: 180, ellipsis: true,
       render: (_, bug) => bug.requirementName || '未关联需求' },
     { key: 'updatedAt', title: '更新时间', width: 160, ...sorter('updatedAt', ['descend', 'ascend']),
-      render: (_, bug) => <Text className="bug-time-cell whitespace-nowrap font-sans text-xs text-[var(--srf-text-muted)]" type="secondary">{formatTime(pickUpdatedAt(bug))}</Text> },
+      render: (_, bug) => <Text className="bug-time-cell whitespace-nowrap font-sans text-xs text-[var(--srf-text-muted)]" type="secondary">{formatTime(bug.updatedAt)}</Text> },
     { key: 'order', title: '关联测试单', width: 180, ellipsis: true,
       render: (_, bug) => bug.sourceOrderName || '未关联测试单' },
     { key: 'case', title: '关联用例', width: 180, ellipsis: true,

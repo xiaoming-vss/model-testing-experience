@@ -7,6 +7,7 @@ import type {
   PerfCase,
   PerfRun,
   PerfRunSummary,
+  PerfRunStatus,
   PerfSuite,
   PerfSuiteRun,
   PerfSuiteRunSummary,
@@ -53,7 +54,7 @@ export const performanceApi = {
   ) => request<ListResponse<PerfRunSummary>>(`/v1/projects/${projectId}/perf-runs${buildQuery(params)}`),
   getPerfRun: (runId: string) => request<PerfRun>(`/v1/perf-runs/${runId}`),
   stopPerfRun: (runId: string) =>
-    request<Record<string, never>>(`/v1/perf-runs/${runId}/stop`, { method: 'POST' }),
+    request<{ status: PerfRunStatus }>(`/v1/perf-runs/${runId}/stop`, { method: 'POST' }),
   listPerfSuites: (projectId: string) =>
     request<ListResponse<PerfSuiteSummary>>(`/v1/projects/${projectId}/perf-suites`),
   getPerfSuite: (suiteId: string, options?: Pick<RequestInit, 'signal' | 'cache'>) =>
@@ -74,7 +75,7 @@ export const performanceApi = {
     request<PerfSuiteRun>(`/v1/perf-suites/${suiteId}/runs`, {
       method: 'POST',
       body: JSON.stringify(body),
-    }),
+    }, { normalizeListResponse: false }),
   listPerfSuiteRuns: (
     projectId: string,
     params: { suiteId?: string; status?: string; page?: number; pageSize?: number } = {},
@@ -83,9 +84,9 @@ export const performanceApi = {
       `/v1/projects/${projectId}/perf-suite-runs${buildQuery(params)}`,
     ),
   getPerfSuiteRun: (suiteRunId: string) =>
-    request<PerfSuiteRun>(`/v1/perf-suite-runs/${suiteRunId}`),
+    request<PerfSuiteRun>(`/v1/perf-suite-runs/${suiteRunId}`, {}, { normalizeListResponse: false }),
   stopPerfSuiteRun: (suiteRunId: string) =>
-    request<Record<string, never>>(`/v1/perf-suite-runs/${suiteRunId}/stop`, { method: 'POST' }),
+    request<{ status: PerfRunStatus }>(`/v1/perf-suite-runs/${suiteRunId}/stop`, { method: 'POST' }),
   listMonitoringConnections: (projectId: string) =>
     request<ListResponse<MonitoringConnection>>(`/v1/projects/${projectId}/monitoring-connections`),
   createMonitoringConnection: (projectId: string, body: CreateMonitoringConnectionPayload) =>

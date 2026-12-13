@@ -4,7 +4,7 @@ import { Button, Form, Input, Select } from 'antd'
 import { RichTextEditor } from '@/shared/components/RichTextEditor'
 import { extractRichTextFileIds } from '@/shared/components/RichTextEditor/utils'
 import { UNSAVED_NAVIGATION_EVENT } from '@/shared/utils/unsavedChanges'
-import { pickCreatedAt, formatTime } from '@/utils/format'
+import { formatTime } from '@/utils/format'
 import { useBugForm } from '../hooks/useBugForm'
 import { BUG_PRIORITY_LABELS, BUG_SEVERITY_LABELS, formatBugNo } from '../utils/bugMeta'
 import type { Bug } from '../types'
@@ -84,7 +84,7 @@ export function BugInlineEditor({ bug, projectName, sprintNames, resolveUserName
           <Form.Item name="title" label="标题" rules={[{ required: true, whitespace: true, message: '请输入 Bug 标题' }]}>
             <Input maxLength={200} disabled={saveMutation.isPending} />
           </Form.Item>
-          <div className="bug-detail-subtitle text-xs text-[var(--srf-text-muted)]"><UserDisplayName name={resolveUserName(snapshot.reporterUserId)} /> 提交于 {formatTime(pickCreatedAt(snapshot))}</div>
+          <div className="bug-detail-subtitle text-xs text-[var(--srf-text-muted)]"><UserDisplayName name={resolveUserName(snapshot.reporterUserId)} /> 提交于 {formatTime(snapshot.createdAt)}</div>
         </BugDetailPanel>
         <BugDetailPanel>
           <div className="bug-description-heading mb-1.5 flex flex-wrap items-center justify-between gap-2"><h2 className="bug-panel-title m-0 flex items-center gap-2 border-0 p-0 text-[14px] font-semibold text-[var(--srf-text)]">编辑问题描述</h2>

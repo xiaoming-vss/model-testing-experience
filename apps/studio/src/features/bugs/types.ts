@@ -42,9 +42,7 @@ export type Bug = {
   sourceCaseTitle: string
   attachments?: BugAttachment[]
   createdAt?: string
-  created_at?: string
   updatedAt?: string
-  updated_at?: string
 }
 
 export type BugActivity = {
@@ -72,7 +70,6 @@ export type BugActivity = {
     addedFiles?: Array<{ fileId: string; filename: string }>
   }
   createdAt?: string
-  created_at?: string
 }
 
 export type BugListFilters = {

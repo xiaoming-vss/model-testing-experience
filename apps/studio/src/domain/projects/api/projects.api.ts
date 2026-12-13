@@ -9,6 +9,7 @@ import type {
   SprintDailyMetricsSnapshot,
   SprintUpdatePayload,
   TestReportGenerateRun,
+  TestReportGenerateRunSummary,
 } from '../types'
 
 export const projectsApi = {
@@ -52,7 +53,7 @@ export const projectsApi = {
       body: JSON.stringify(body),
     }),
   getTestReportGenerateRuns: (projectId: string, params: { sprintId: string; page?: number; pageSize?: number }) =>
-    request<ListResponse<TestReportGenerateRun>>(
+    request<ListResponse<TestReportGenerateRunSummary>>(
       `/v1/projects/${projectId}/test-report-generate-runs${buildQuery(params)}`,
     ),
   getTestReportGenerateRun: (runId: string) => request<TestReportGenerateRun>(`/v1/test-report-generate-runs/${runId}`),

@@ -3,6 +3,7 @@ import { storageCapabilities, uploadStoredFile } from '@/shared/api/files'
 import type {
   Requirement,
   RequirementListItem,
+  RequirementMetadata,
   RequirementOption,
   RequirementCreatePayload,
   RequirementDocumentUploadPayload,
@@ -27,7 +28,7 @@ export const requirementsApi = {
   getProjectRequirements: (projectId: string, params: { page: number; pageSize: number; sprintId?: string }) =>
     request<ListResponse<RequirementListItem>>(`/v1/projects/${projectId}/requirements${buildQuery(params)}`),
   getRequirements: (sprintId: string, params: { page?: number; pageSize?: number } = {}) =>
-    request<ListResponse<Requirement>>(`/v1/sprints/${sprintId}/requirements${buildQuery(params)}`),
+    request<ListResponse<RequirementMetadata>>(`/v1/sprints/${sprintId}/requirements${buildQuery(params)}`),
   createRequirement: async (sprintId: string, body: RequirementCreatePayload) => {
     const capabilities = await storageCapabilities()
     if (!capabilities.enabled) throw new Error('S3 文件存储未启用，请联系管理员配置')

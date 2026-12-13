@@ -19,7 +19,6 @@ import {
   formatTime,
   getErrorMessage,
   normalizeEnvironmentId,
-  pickUpdatedAt,
 } from '@/utils/format'
 import {
   EMPTY_API_CASES,
@@ -244,7 +243,7 @@ export function useApiCollectionDetailPage() {
     isApiCaseRunInProgress,
     postOperationCount,
     isSelectedCaseReady,
-    updatedAtText: data.collectionQuery.data ? formatTime(pickUpdatedAt(data.collectionQuery.data)) : '-',
+    updatedAtText: data.collectionQuery.data ? formatTime(data.collectionQuery.data.updatedAt) : '-',
     onBack: () => goBackOrFallback(navigate, '/testing?tab=api'),
   } as const
 }

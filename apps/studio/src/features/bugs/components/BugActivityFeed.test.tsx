@@ -20,13 +20,13 @@ it('信息修改仅显示一次，转派显示前后责任人', () => {
   expect(screen.getByText('将责任人从 小明 转派给 小李')).toBeInTheDocument()
 })
 
-it('处理记录和评论展示接口返回的创建时间，并兼容旧字段', () => {
+it('处理记录和评论展示接口返回的创建时间', () => {
   const createdAt = '2026-09-28T06:01:17Z'
-  const legacyTime = '2026-09-28T06:03:20Z'
+  const commentTime = '2026-09-28T06:03:20Z'
   render(<BugActivityFeed items={[
     { ...activity, createdAt },
-    { ...activity, activityId: 'comment', kind: 'comment', action: 'comment', content: '已复现', detail: {}, created_at: legacyTime },
+    { ...activity, activityId: 'comment', kind: 'comment', action: 'comment', content: '已复现', detail: {}, createdAt: commentTime },
   ]} resolveUserName={() => '小明'} />)
   expect(screen.getByText(formatTime(createdAt))).toBeInTheDocument()
-  expect(screen.getByText(formatTime(legacyTime))).toBeInTheDocument()
+  expect(screen.getByText(formatTime(commentTime))).toBeInTheDocument()
 })

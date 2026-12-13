@@ -1,7 +1,7 @@
 import { FlagOutlined, ProfileOutlined } from '@ant-design/icons'
 import { AutoComplete, Form, Input, Select } from 'antd'
 import type { FormInstance } from 'antd'
-import { formatTime, pickCreatedAt, pickUpdatedAt } from '@/utils/format'
+import { formatTime } from '@/utils/format'
 import type { FunctionCaseLibraryItem } from '../types'
 import type { FunctionCaseFormValues } from '../utils/caseForm'
 import { CASE_TYPE_PRESETS } from '../utils/caseTone'
@@ -50,9 +50,9 @@ export function FunctionCaseEditor({
             </span>
             {isCreate ? null : (
               <span className="case-editor-name-meta text-[11px] leading-[16px] text-[var(--srf-text-muted)]">
-                创建时间: {formatTime(pickCreatedAt(item ?? undefined)) || '-'}
+                创建时间: {formatTime(item?.createdAt) || '-'}
                 <span className="case-editor-name-meta-sep mx-1.5 text-[var(--srf-card-border)]">・</span>
-                更新时间: {formatTime(pickUpdatedAt(item ?? undefined)) || '-'}
+                更新时间: {formatTime(item?.updatedAt) || '-'}
               </span>
             )}
           </div>

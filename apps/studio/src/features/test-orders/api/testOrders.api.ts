@@ -12,6 +12,7 @@ import type {
   TestOrderGraph,
   TestOrderGraphInput,
   TestOrderGraphRun,
+  TestOrderGraphRunSummary,
   UpdateTestOrderEntryPayload,
   UpdateTestOrderPayload,
 } from '../types'
@@ -76,7 +77,7 @@ export const testOrdersApi = {
       body: JSON.stringify(body),
     }),
   getTestOrderGraphRuns: (orderId: string, params: { page: number; pageSize: number }) =>
-    request<ListResponse<TestOrderGraphRun>>(`/v1/test-orders/${orderId}/graph-analysis/runs${buildQuery(params)}`),
+    request<ListResponse<TestOrderGraphRunSummary>>(`/v1/test-orders/${orderId}/graph-analysis/runs${buildQuery(params)}`),
   getTestOrderGraphRun: (runId: string) => request<TestOrderGraphRun>(`/v1/test-order-graph-runs/${runId}`),
   deleteTestOrderGraphRun: (runId: string) => request<Record<string, never>>(`/v1/test-order-graph-runs/${runId}`, { method: 'DELETE' }),
   getTestOrderGraph: (orderId: string) =>

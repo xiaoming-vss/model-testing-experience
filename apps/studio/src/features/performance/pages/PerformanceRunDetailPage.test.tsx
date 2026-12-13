@@ -100,7 +100,7 @@ it('渲染运行状态、用例执行数据和 k6 日志', async () => {
 
 it('运行中可发送停止请求', async () => {
   vi.spyOn(api, 'getPerfSuiteRun').mockResolvedValue(run)
-  const stopRun = vi.spyOn(api, 'stopPerfSuiteRun').mockResolvedValue({})
+  const stopRun = vi.spyOn(api, 'stopPerfSuiteRun').mockResolvedValue({ status: 'stopping' })
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   seedOwnerProject(client)
   renderPage(client)

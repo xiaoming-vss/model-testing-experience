@@ -13,7 +13,6 @@ export type GitlabConnection = {
   status: IntegrationConnectionStatus
   hasAccessToken: boolean
   modelId?: string
-  tokenExpiresAt?: string | null
   lastAuthAt?: string
   lastAuthError?: string
   createdAt?: string

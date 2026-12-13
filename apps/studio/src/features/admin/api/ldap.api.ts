@@ -30,7 +30,7 @@ export type LdapSettings = {
   generation: number
   source: 'database'
   passwordConfigured: boolean
-  config: LdapConfig
+  config: Omit<LdapConfig, 'bind_password'>
 }
 export type LdapTest = { connected: boolean; message: string; userFound?: boolean; eligible?: boolean; emailPresent?: boolean }
 export const ldapApi = {

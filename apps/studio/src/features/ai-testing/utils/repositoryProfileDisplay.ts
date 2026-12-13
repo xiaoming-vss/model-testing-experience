@@ -15,8 +15,8 @@ export function repositoryRoleMeta(role: string) {
   return roleMeta[role as RepositoryProfileRole] ?? { label: role || '未知', color: 'default', tone: 'slate' as const }
 }
 
-export function formatProfileConfidence(value: number) {
-  if (!Number.isFinite(value)) return '-'
+export function formatProfileConfidence(value: number | null) {
+  if (value === null || !Number.isFinite(value)) return '-'
   return `${Math.round(value * 100)}%`
 }
 

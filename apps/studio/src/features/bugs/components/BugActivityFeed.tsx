@@ -3,7 +3,7 @@ import type { BugActivity } from '../types'
 import { BUG_ACTIVITY_ACTION_LABELS, BUG_REJECT_REASON_LABELS, BUG_SEVERITY_LABELS, BUG_PRIORITY_LABELS, getBugStatusLabel, getBugStateLabel, BUG_RESOLUTION_LABELS } from '../utils/bugMeta'
 import { RichTextViewer } from '@/shared/components/RichTextEditor'
 import { UserDisplayName } from '@/shared/components/UserReference/UserReference'
-import { pickCreatedAt, formatTime } from '@/utils/format'
+import { formatTime } from '@/utils/format'
 
 const { Text } = Typography
 
@@ -64,7 +64,7 @@ export function BugActivityFeed({
             {activity.kind === 'status_change' && activity.toStatus ? (
               <span className="bug-activity-status rounded-full bg-[var(--srf-chip)] px-2 text-xs text-[var(--srf-chip-text)]">{activity.fromStatus ? `${activity.detail.fromConfirmed === undefined ? getBugStatusLabel(activity.fromStatus) : getBugStateLabel({ status: activity.fromStatus, confirmed: activity.detail.fromConfirmed, resolution: activity.detail.fromResolution })} → ` : ''}{activity.detail.toConfirmed === undefined ? getBugStatusLabel(activity.toStatus) : getBugStateLabel({ status: activity.toStatus, confirmed: activity.detail.toConfirmed, resolution: activity.detail.toResolution })}</span>
             ) : null}
-            <span className="bug-activity-time ml-auto whitespace-nowrap text-xs text-[var(--srf-text-muted)]">{formatTime(pickCreatedAt(activity))}</span>
+            <span className="bug-activity-time ml-auto whitespace-nowrap text-xs text-[var(--srf-text-muted)]">{formatTime(activity.createdAt)}</span>
           </div>
           {activity.detail.rejectReason && <p className="bug-activity-content mt-1.5 whitespace-pre-wrap break-words rounded-[var(--srf-radius-control)] bg-[var(--srf-hover)] px-2.5 py-2 text-[var(--srf-text)]">拒绝原因：{BUG_REJECT_REASON_LABELS[activity.detail.rejectReason] ?? activity.detail.rejectReasonLabel}</p>}
           {activity.detail.toResolution && <p className="bug-activity-content mt-1.5 whitespace-pre-wrap break-words rounded-[var(--srf-radius-control)] bg-[var(--srf-hover)] px-2.5 py-2 text-[var(--srf-text)]">解决方案：{BUG_RESOLUTION_LABELS[activity.detail.toResolution] ?? activity.detail.toResolution}{activity.detail.resolvedBuild ? `；解决版本：${activity.detail.resolvedBuild}` : ''}{activity.detail.duplicateBug ? `；重复 Bug ID：${activity.detail.duplicateBug}` : ''}</p>}

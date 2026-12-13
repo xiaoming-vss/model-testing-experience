@@ -25,7 +25,7 @@ import { DEFAULT_PAGE_SIZE } from '@/shared/utils/pagination'
 import { ListPagination } from '@/shared/components/ListPagination'
 import { message } from '@/shared/utils/feedback'
 import { entityCardGridClass } from '@/shared/utils/surfaceClasses'
-import { formatTime, getErrorMessage, normalizeSprintId, pickUpdatedAt } from '@/utils/format'
+import { formatTime, getErrorMessage, normalizeSprintId } from '@/utils/format'
 import { TestOrderDrawer } from '../components/TestOrderDrawer'
 import {
   formatEntryProgress,
@@ -152,7 +152,7 @@ export function TestOrderPage() {
           },
           { label: '被测版本', value: order.testedVersion || '-' },
         ]}
-        footerNote={<>最近更新 {formatTime(pickUpdatedAt(order))}</>}
+        footerNote={<>最近更新 {formatTime(order.updatedAt)}</>}
         actions={
           <>
             <Tooltip title="编辑测试单">

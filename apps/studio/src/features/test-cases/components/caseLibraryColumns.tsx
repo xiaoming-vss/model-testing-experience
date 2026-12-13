@@ -7,7 +7,7 @@ import { formatCasePriority } from '../utils/casePriority'
 import { caseTypeTone } from '../utils/caseTone'
 import { priorityTone } from '@/shared/utils/priorityTone'
 import { normalizeFunctionTestCaseId } from '@/utils/format'
-import { formatTime, pickUpdatedAt } from '@/utils/format'
+import { formatTime } from '@/utils/format'
 import type { FunctionCaseLibraryItem } from '@/services/api'
 import type { CaseLibraryPageModel } from '../hooks/useCaseLibraryPage'
 
@@ -89,7 +89,7 @@ export function useCaseLibraryColumns(page: CaseLibraryPageModel) {
         width: 180,
         render: (_, item) => (
           <Text className="functional-suite-list-time case-library-time-cell font-mono text-[11px] text-[var(--srf-text-muted)]" type="secondary">
-            {formatTime(pickUpdatedAt(item))}
+            {formatTime(item.updatedAt)}
           </Text>
         ),
       },

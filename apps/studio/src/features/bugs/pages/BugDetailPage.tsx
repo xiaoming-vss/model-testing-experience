@@ -3,7 +3,7 @@ import { ArrowLeftOutlined, SendOutlined } from '@ant-design/icons'
 import { Alert, Button, Input } from 'antd'
 import { BugDescriptionView } from '../components/BugDescriptionView'
 import { BugEvidencePanel } from '../components/BugEvidencePanel'
-import { pickCreatedAt, formatTime } from '@/utils/format'
+import { formatTime } from '@/utils/format'
 import { formatBugNo } from '../utils/bugMeta'
 import { getErrorMessage } from '@/utils/format'
 import { BugActivityFeed } from '../components/BugActivityFeed'
@@ -107,7 +107,7 @@ export function BugDetailPage() {
             <BugDetailPanel className="bug-detail-summary">
               <div className="bug-detail-breadcrumb flex items-center gap-2.5 break-words font-mono text-[11px] text-[var(--srf-text-muted)]">{project?.name || bug.projectId} <span>/</span> {formatBugNo(bug.bugNo)}</div>
               <h1 className="mb-2.5 mt-3.5 break-words text-[22px] font-semibold leading-normal text-[var(--srf-text)] max-[720.01px]:text-[18px]">{bug.title}</h1>
-              <div className="bug-detail-subtitle text-xs text-[var(--srf-text-muted)]"><UserDisplayName name={resolveUserName(bug.reporterUserId)} /> 提交于 {formatTime(pickCreatedAt(bug))}</div>
+              <div className="bug-detail-subtitle text-xs text-[var(--srf-text-muted)]"><UserDisplayName name={resolveUserName(bug.reporterUserId)} /> 提交于 {formatTime(bug.createdAt)}</div>
             </BugDetailPanel>
             <BugDescriptionView html={bug.descriptionHtml} />
             {canRead && <BugZentaoPushPanel key={`zentao:${bug.bugId}`} bugId={bug.bugId} projectId={bug.projectId} canWrite={canWrite} attachments={bug.attachments ?? []} />}

@@ -100,7 +100,7 @@ it('渲染单用例运行指标、日志、监控快照和数据文件', async (
 
 it('触发人可以停止运行', async () => {
   vi.spyOn(api, 'getPerfRun').mockResolvedValue(run)
-  const stopRun = vi.spyOn(api, 'stopPerfRun').mockResolvedValue({})
+  const stopRun = vi.spyOn(api, 'stopPerfRun').mockResolvedValue({ status: 'stopping' })
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   seedOwnerProject(client)
   renderPage(client)

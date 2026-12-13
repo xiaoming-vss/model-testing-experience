@@ -55,8 +55,8 @@ export function UiRunReplayStage({ run, snapshots, activeIndex, viewportText, vi
             <span className="h-2 w-2 rounded-full bg-[var(--srf-track-pending)]" />
             <span className="h-2 w-2 rounded-full bg-[var(--srf-track-pending)]" />
           </span>
-          <span className="ui-wb-replay-chrome-url min-w-0 flex-[1_1_auto] overflow-hidden text-ellipsis whitespace-nowrap" title={run?.currentUrl || ''}>
-            {run?.currentUrl || '尚未产生运行地址'}
+          <span className="min-w-0 flex-[1_1_auto] overflow-hidden text-ellipsis whitespace-nowrap">
+            {run?.runId}
           </span>
           <span className={`ui-wb-replay-chrome-state flex-none font-bold tracking-[0.02em] text-[var(--srf-terminal-accent)]${run && !isRunPollingStatus(run.status) ? ' is-done text-[var(--srf-terminal-info)]' : ''}`}>
             {run ? (isRunPollingStatus(run.status) ? 'AUT RUNNING' : 'AUT DONE') : 'AUT IDLE'}

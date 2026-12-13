@@ -2,7 +2,7 @@ import { BugDetailPanel } from './BugDetailPanel'
 import type { ReactNode } from 'react'
 import { Typography } from 'antd'
 import { Link } from 'react-router-dom'
-import { pickCreatedAt, formatTime, pickUpdatedAt } from '@/utils/format'
+import { formatTime } from '@/utils/format'
 import { UserDisplayName } from '@/shared/components/UserReference/UserReference'
 import type { Bug } from '../types'
 import { BUG_PRIORITY_LABELS, BUG_SEVERITY_LABELS, getBugPriorityTone, BUG_RESOLUTION_LABELS } from '../utils/bugMeta'
@@ -41,9 +41,9 @@ export function BugDetailSidebar({ bug, projectName, sprintNames, resolveUserNam
                   {editors?.plannedFixSprint ?? (bug.plannedFixSprintId ? sprintNames.get(bug.plannedFixSprintId) ?? '-' : '未安排')}
                 </dd>
                 <dt>创建时间</dt>
-                <dd>{formatTime(pickCreatedAt(bug))}</dd>
+                <dd>{formatTime(bug.createdAt)}</dd>
                 <dt>更新时间</dt>
-                <dd>{formatTime(pickUpdatedAt(bug))}</dd>
+                <dd>{formatTime(bug.updatedAt)}</dd>
               </dl>
             </BugDetailPanel>
 

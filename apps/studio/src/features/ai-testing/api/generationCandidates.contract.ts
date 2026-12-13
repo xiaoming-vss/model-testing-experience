@@ -48,7 +48,11 @@ export type CandidateDetail = CandidateSummary & {
   sourceTrace?: CandidateSourceTrace[]
   basisSources?: CandidateBasisSource[]
 }
-export type AdoptionBlockReason = 'concurrent_change'
+export type AdoptionBlockReason =
+  | 'concurrent_change'
+  | 'empty_interface_selection'
+  | 'interface_unavailable'
+  | 'dependency_definition_changed'
 
 type SourceNode = { chainKind: CandidateChainKind; stage: string }
 export type CandidateSourceSelection = SourceNode & {
@@ -71,8 +75,6 @@ export type CandidateRunBody = {
   uiSurfaceBrowser?: import('./generationChain.api').UiSurfaceBrowserInput
   connectionId: string
   requestId?: string
-  refreshInputs?: boolean
-  functionCaseIds?: string[] | null
   instruction?: string | null
   configJson?: unknown
   sourceRepositoryId?: string | null

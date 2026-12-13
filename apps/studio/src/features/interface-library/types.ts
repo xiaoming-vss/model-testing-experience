@@ -99,8 +99,6 @@ export type ApiInterfaceListItem = {
 }
 
 export type ApiInterface = Omit<ApiInterfaceListItem, 'sourceType'> & {
-  /** 列表接口返回来源类型；详情接口只返回 source 对象，字段可能缺省。 */
-  sourceType?: string
   headers: InterfaceRow[]
   pathParams: InterfaceRow[]
   queryParams: InterfaceRow[]

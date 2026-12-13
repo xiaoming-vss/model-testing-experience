@@ -1,14 +1,14 @@
 import type { ReactNode } from 'react'
 import { FileTextOutlined } from '@ant-design/icons'
 import { Link, useNavigate } from 'react-router-dom'
-import type { Requirement } from '@/features/requirements/types'
+import type { RequirementListItem } from '@/features/requirements/types'
 import { getRequirementDocumentSummary, getRequirementDocumentTypeLabel, hasRequirementDocument } from '@/features/requirements/utils/requirementDocument'
 import { normalizeRequirementId } from '@/utils/format'
 import { RequirementCodeSummary, RequirementCreatedTime } from './RequirementMetadata'
 import { EntityCard } from '@/shared/components/EntityCard'
 import { entityCardGridClass } from '@/shared/utils/surfaceClasses'
 
-export function RequirementCards<T extends Requirement & { sprintName: string }>({ requirements, renderActions }: {
+export function RequirementCards<T extends RequirementListItem>({ requirements, renderActions }: {
   requirements: T[]
   renderActions: (requirement: T) => ReactNode
 }) {
@@ -30,7 +30,7 @@ export function RequirementCards<T extends Requirement & { sprintName: string }>
           },
           { label: '创建时间', value: <RequirementCreatedTime requirement={requirement} /> },
         ]}
-        footerNote={<RequirementCodeSummary requirement={requirement} variant="status" />}
+        footerNote={<RequirementCodeSummary requirement={requirement} />}
         footerNoteClassName="requirements-card-bindings flex min-w-0 flex-[1_1_auto] flex-wrap items-center gap-2.5 whitespace-normal text-[12px] leading-[18px] text-[var(--srf-text-secondary)] max-[680.01px]:flex-[1_1_100%]"
         actions={renderActions(requirement)}
         actionsClassName="requirements-card-actions flex flex-none items-center justify-end max-[680.01px]:ml-auto"

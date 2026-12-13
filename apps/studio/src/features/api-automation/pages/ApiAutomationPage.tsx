@@ -31,7 +31,6 @@ import {
   getErrorMessage,
   normalizeEnvironmentId,
   normalizeRequirementId,
-  pickUpdatedAt,
 } from '@/utils/format'
 import { buildApiCollectionUpdatePayload } from '@/utils/updatePayload'
 import { message } from '@/shared/utils/feedback'
@@ -277,7 +276,7 @@ export function ApiAutomationPage({ scope }: { scope?: ApiAutomationPageScope })
           { label: '所属需求', value: requirementName },
           { label: '范围', value: requirementId ? '需求关联' : '项目级' },
         ]}
-        footerNote={<>最近更新 {formatTime(pickUpdatedAt(collection))}</>}
+        footerNote={<>最近更新 {formatTime(collection.updatedAt)}</>}
         actions={
           <>
             <Tooltip title={resolvedEnvironmentId ? '运行API测试集' : '请先选择环境'}>

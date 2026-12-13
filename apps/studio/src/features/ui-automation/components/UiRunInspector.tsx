@@ -28,7 +28,7 @@ export function UiRunInspector({ run, viewportText, viewportWidth, viewportHeigh
   const [activeIndex, setActiveIndex] = useState(0)
   const [activeTab, setActiveTab] = useState<'replay' | 'logs' | 'variables'>('replay')
   const snapshots = useMemo(() => buildUiStepSnapshots(run?.stepResults ?? []), [run?.stepResults])
-  const runKey = run?.runId ?? run?.uiTestCaseRunId ?? ''
+  const runKey = run?.runId ?? ''
 
   useEffect(() => {
     setActiveIndex(0)

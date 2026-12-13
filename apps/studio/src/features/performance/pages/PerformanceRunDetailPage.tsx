@@ -42,7 +42,6 @@ const ITEM_STATUS_LABELS: Record<PerfSuiteRunItemStatus, string> = {
   running: '运行中',
   completed: '已完成',
   failed: '失败',
-  stopped: '已停止',
   canceled: '已取消',
   skipped: '已跳过',
 }
@@ -51,7 +50,7 @@ function itemStatusColor(status: PerfSuiteRunItemStatus) {
   if (status === 'completed') return 'success'
   if (status === 'failed') return 'error'
   if (status === 'running' || status === 'queued') return 'processing'
-  if (status === 'stopped' || status === 'canceled') return 'warning'
+  if (status === 'canceled') return 'warning'
   return 'default'
 }
 
@@ -80,7 +79,7 @@ function runLoadLabel(load: Record<string, unknown> | null | undefined) {
 
 function settledText(item: PerfSuiteRunItem) {
   if (item.status === 'pending' || item.status === 'queued' || item.status === 'skipped') return '-'
-  return item.summary ? '' : ''
+  return ''
 }
 
 export function PerformanceRunDetailPage() {
@@ -95,27 +94,27 @@ export function PerformanceRunDetailPage() {
     refetchInterval: (query) => isPerfRunActive(query.state.data?.status) ? PERF_RUN_POLL_INTERVAL : false,
   })
   const run = runQuery.data
-  const items = useMemo(() => run?.items ?? [], [run])
+  const items = useMemo(() => (run?.items ?? []).map(item => ({
+    ...item, metrics: perfMetricsFromSummary(item.summary),
+  })), [run])
   const active = isPerfRunActive(run?.status)
-  const metrics = useMemo(() => items.map((item) => perfMetricsFromSummary(item.summary)), [items])
   const summary = useMemo(() => {
+    const metrics = items.map(item => item.metrics)
     const requests = metrics.reduce((total, item) => total + (item.requests ?? 0), 0)
     const iterations = metrics.reduce((total, item) => total + (item.iterations ?? 0), 0)
     const rps = metrics.reduce((total, item) => total + (item.rps ?? 0), 0)
     const p95 = metrics.reduce<number | null>((max, item) => item.p95 === null ? max : Math.max(max ?? 0, item.p95), null)
-    const p99 = metrics.reduce<number | null>((max, item) => item.p99 === null ? max : Math.max(max ?? 0, item.p99), null)
     const failedRequests = metrics.reduce((total, item) => total + (item.failureRate ?? 0) * (item.requests ?? 0), 0)
     return {
       requests,
       iterations,
       rps,
       p95,
-      p99,
       failureRate: requests > 0 ? failedRequests / requests : null,
-      finished: items.filter((item) => ['completed', 'failed', 'canceled', 'stopped', 'skipped'].includes(item.status)).length,
+      finished: items.filter((item) => ['completed', 'failed', 'canceled', 'skipped'].includes(item.status)).length,
       total: items.length,
     }
-  }, [items, metrics])
+  }, [items])
 
   const stopMutation = useMutation({
     mutationFn: () => api.stopPerfSuiteRun(runId),
@@ -137,7 +136,7 @@ export function PerformanceRunDetailPage() {
     { label: '失败率', value: formatPerfPercent(summary.failureRate), note: 'http_req_failed' },
   ]
 
-  const columns: TableProps<PerfSuiteRunItem>['columns'] = [
+  const columns: TableProps<(typeof items)[number]>['columns'] = [
     {
       title: '用例',
       width: 240,
@@ -148,12 +147,12 @@ export function PerformanceRunDetailPage() {
     },
     { title: '负载模型', width: 170, render: (_, item) => <Tag color="blue">{runLoadLabel(item.load)}</Tag> },
     { title: '状态', width: 95, render: (_, item) => <Tag color={itemStatusColor(item.status)}>{ITEM_STATUS_LABELS[item.status]}</Tag> },
-    { title: '请求数', width: 90, align: 'right', render: (_, item) => settledText(item) || (perfMetricsFromSummary(item.summary).requests ?? 0).toLocaleString('zh-CN') },
-    { title: '迭代数', width: 90, align: 'right', render: (_, item) => settledText(item) || (perfMetricsFromSummary(item.summary).iterations ?? 0).toLocaleString('zh-CN') },
-    { title: 'RPS', width: 85, align: 'right', render: (_, item) => settledText(item) || formatPerfMetric(perfMetricsFromSummary(item.summary).rps, 1) },
-    { title: 'P95', width: 95, align: 'right', render: (_, item) => settledText(item) || formatPerfMetric(perfMetricsFromSummary(item.summary).p95, 1, ' ms') },
-    { title: 'P99', width: 95, align: 'right', render: (_, item) => settledText(item) || formatPerfMetric(perfMetricsFromSummary(item.summary).p99, 1, ' ms') },
-    { title: '失败率', width: 100, align: 'right', render: (_, item) => settledText(item) || formatPerfPercent(perfMetricsFromSummary(item.summary).failureRate) },
+    { title: '请求数', width: 90, align: 'right', render: (_, item) => settledText(item) || (item.metrics.requests ?? 0).toLocaleString('zh-CN') },
+    { title: '迭代数', width: 90, align: 'right', render: (_, item) => settledText(item) || (item.metrics.iterations ?? 0).toLocaleString('zh-CN') },
+    { title: 'RPS', width: 85, align: 'right', render: (_, item) => settledText(item) || formatPerfMetric(item.metrics.rps, 1) },
+    { title: 'P95', width: 95, align: 'right', render: (_, item) => settledText(item) || formatPerfMetric(item.metrics.p95, 1, ' ms') },
+    { title: 'P99', width: 95, align: 'right', render: (_, item) => settledText(item) || formatPerfMetric(item.metrics.p99, 1, ' ms') },
+    { title: '失败率', width: 100, align: 'right', render: (_, item) => settledText(item) || formatPerfPercent(item.metrics.failureRate) },
   ]
 
   const selectedLogItem = items.find((item) => item.caseId === logCaseId)
@@ -229,7 +228,7 @@ export function PerformanceRunDetailPage() {
                 </Card>
 
                 <Card size="small" title="用例执行数据" extra={<span className="text-xs text-app-surface-text-muted">仅执行事实，不做达标判定</span>}>
-                  <Table<PerfSuiteRunItem>
+                  <Table<(typeof items)[number]>
                     rowKey="itemId"
                     size="small"
                     columns={columns}
