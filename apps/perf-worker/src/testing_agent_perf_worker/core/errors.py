@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pydantic import ValidationError
+
 
 class PerfWorkerError(Exception):
     """Base error for expected worker failures."""
@@ -37,3 +39,11 @@ class LeaseLostError(ControlPlaneError):
 
 class DataFileError(PerfWorkerError):
     """A frozen data file could not be downloaded or verified."""
+
+
+def format_validation_error(exc: ValidationError) -> str:
+    parts: list[str] = []
+    for error in exc.errors(include_url=False, include_input=False):
+        location = ".".join(str(item) for item in error["loc"])
+        parts.append(f"{location}: {error['msg']}")
+    return "; ".join(parts) or "unknown"

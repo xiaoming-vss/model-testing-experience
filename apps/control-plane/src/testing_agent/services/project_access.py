@@ -35,6 +35,21 @@ class RequirementAccessRepository(Protocol):
     async def get_project(self, project_id: str) -> Project | None: ...
 
 
+async def resolve_suite_requirement(
+    repository: RequirementAccessRepository, requirement_id: str | None, project_id: str
+) -> tuple[Requirement | None, Sprint | None]:
+    """Resolve an optional source requirement after authorizing the suite's project."""
+    if requirement_id is None:
+        return None, None
+    requirement = await repository.get_requirement(requirement_id)
+    if requirement is None:
+        raise ErrNotFound()
+    sprint = await repository.get_sprint(requirement.sprint_id)
+    if sprint is None or sprint.project_id != project_id:
+        raise ErrNotFound()
+    return requirement, sprint
+
+
 async def is_super_admin(session: AsyncSession, user_id: str) -> bool:
     return await ProjectAccessRepository(session).is_super_admin(user_id)
 

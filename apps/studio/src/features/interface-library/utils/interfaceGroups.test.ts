@@ -5,7 +5,6 @@ import {
   groupItemsByTag,
   groupLabel,
   replaceFirstTag,
-  setFirstTag,
   withEmptyGroups,
 } from './interfaceGroups'
 
@@ -24,12 +23,6 @@ describe('interface group helpers', () => {
     ])
     expect(replaceFirstTag([], '订单管理')).toEqual(['订单管理'])
     expect(replaceFirstTag(['订单', '查询'], '')).toEqual([])
-  })
-
-  it('puts the target tag first without losing the remaining tags', () => {
-    expect(setFirstTag(['订单', '查询'], '账户')).toEqual(['账户', '订单', '查询'])
-    expect(setFirstTag(['订单'], '订单')).toEqual(['订单'])
-    expect(setFirstTag(['订单'], '')).toEqual([])
   })
 
   it('sorts named groups alphabetically, untagged last, and interfaces by path then method', () => {

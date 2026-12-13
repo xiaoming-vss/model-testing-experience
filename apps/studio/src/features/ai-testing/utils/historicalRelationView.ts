@@ -14,7 +14,6 @@ export const RELATION_TYPE = {
   changes: { label: '规则变更', tone: 'warn' },
   replaces: { label: '替代规则', tone: 'review' },
 } as const
-export type RelationType = keyof typeof RELATION_TYPE
 
 export const RULE_EFFECT = {
   still_applies: { label: '仍然适用', tone: 'ok' },
@@ -29,7 +28,6 @@ export const REVIEW_STATUS = {
   proposed: { label: '依据充分', tone: 'ok' },
   needs_confirmation: { label: '待确认', tone: 'warn' },
 } as const
-export type ReviewStatus = keyof typeof REVIEW_STATUS
 
 /** 与材料整理条目的状态用语保持一致。 */
 const ITEM_STATUS = {

@@ -21,7 +21,7 @@ from pydantic import (
 )
 from pydantic.alias_generators import to_camel
 
-from ..core.errors import SpecError
+from ..core.errors import SpecError, format_validation_error
 
 SUPPORTED_SPEC_VERSIONS = frozenset({"1.0"})
 
@@ -564,12 +564,4 @@ def load_run_spec(path: str | Path) -> RunSpec:
     try:
         return RunSpec.model_validate(data)
     except ValidationError as exc:
-        raise SpecError(f"运行规格校验失败: {_format_validation_error(exc)}") from None
-
-
-def _format_validation_error(exc: ValidationError) -> str:
-    parts: list[str] = []
-    for error in exc.errors(include_url=False, include_input=False):
-        location = ".".join(str(item) for item in error["loc"])
-        parts.append(f"{location}: {error['msg']}")
-    return "; ".join(parts) or "unknown"
+        raise SpecError(f"运行规格校验失败: {format_validation_error(exc)}") from None

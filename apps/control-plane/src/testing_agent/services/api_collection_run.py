@@ -34,7 +34,11 @@ from testing_agent.services.api_request_render import (
 from testing_agent.services.common import dump, paged_payload
 from testing_agent.services.environment_access import authorized_environment_vars
 from testing_agent.services.execution_secrets import protect_run
-from testing_agent.services.project_access import ProjectAction, require_project_id
+from testing_agent.services.project_access import (
+    ProjectAction,
+    require_project_id,
+    resolve_suite_requirement,
+)
 
 
 class ApiCollectionRunContext:
@@ -138,19 +142,6 @@ class ApiCollectionRunService:
     def __init__(self, repository: ApiCollectionRunRepository):
         self.repository = repository
 
-    async def _resolve_requirement_scope(
-        self, collection: ApiCollection, project_id: str
-    ) -> tuple[Requirement | None, Sprint | None]:
-        if collection.requirement_id is None:
-            return None, None
-        requirement = await self.repository.get_requirement(collection.requirement_id)
-        if requirement is None:
-            raise ErrNotFound()
-        sprint = await self.repository.get_sprint(requirement.sprint_id)
-        if sprint is None or sprint.project_id != project_id:
-            raise ErrNotFound()
-        return requirement, sprint
-
     async def get_accessible_context(
         self, user_id: str, collection_id: str, *, action: ProjectAction = "read"
     ) -> ApiCollectionRunContext:
@@ -160,7 +151,9 @@ class ApiCollectionRunService:
         project = await require_project_id(
             self.repository.session, user_id, collection.project_id, action=action
         )
-        requirement, sprint = await self._resolve_requirement_scope(collection, project.project_id)
+        requirement, sprint = await resolve_suite_requirement(
+            self.repository, collection.requirement_id, project.project_id
+        )
         return ApiCollectionRunContext(collection, requirement, sprint, project)
 
     async def ensure_owned_run(self, user_id: str, collection_run_id: str) -> ApiCollectionRun:
