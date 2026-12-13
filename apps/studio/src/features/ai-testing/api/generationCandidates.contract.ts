@@ -137,7 +137,6 @@ export type CurrentImportBody = {
   targetId?: string
   confirmOverwrite?: boolean
 }
-export type CandidateChain = { chainId: string; taskId: string; created: boolean }
 export type CandidateRunResult = { requestId: string; attemptId: string; replayed: boolean }
 export type CurrentStage = {
   stage: string

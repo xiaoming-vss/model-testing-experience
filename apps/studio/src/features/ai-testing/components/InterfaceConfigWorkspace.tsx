@@ -103,7 +103,6 @@ function CaptureMainContent({
 export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
   const {
     actorId, projectId, requirementId, open, onClose, inspectorContainer, inspectorActionContainer,
-    chooseConnection, onOpenLegacyExtraction, extractionFailureRunId,
   } = props
   const workspace = useConfigWorkspace(props)
   const {
@@ -192,8 +191,7 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
     <StageActions workspace={workspace} running={running} readError={readError}
       onRetryRemoval={removal.retryId ? () => removal.requestRemoval(removal.retryId!) : undefined}
       canRetryRemoval={canMutateVersion} replayRemoval={removal.replayRemoval}
-      replayAdd={uncertainAdd ? replayAdd : undefined}
-      onOpenLegacyMatch={runId => legacy.setMatchModal({ runId })} />
+      replayAdd={uncertainAdd ? replayAdd : undefined} />
   )
 
   return (
@@ -214,7 +212,6 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
             visibleAddedNotice={visibleAddedNotice} onDismissAdded={() => setAddedNotice(undefined)}
             removal={removal} currentDetailError={currentDetail.isError} canChange={canChange}
             onRetryCurrentDetail={() => void currentDetail.refetch()}
-            onOpenLegacyMatch={options => legacy.setMatchModal(options ?? {})}
             showInlineAmbiguous={showInlineAmbiguous} />
 
           <CaptureMainContent workspace={workspace} filters={filters} removal={removal} legacyPanelProps={legacy.panelProps}
@@ -223,7 +220,7 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
             emptyRematchRetryId={emptyRematchRetryId} activityEntries={activityEntries} canMutateVersion={canMutateVersion}
             onInspectRunning={() => setInspectListWhileRunningId(attempt?.attemptId ?? 'active')}
             onDismissFailure={setDismissedFailureId} onOpenPicker={openPicker}
-            onCreateEmpty={isCurrentView && !currentId && canWrite ? () => void legacy.createEmpty() : undefined} />
+            onCreateEmpty={isCurrentView && !currentId && canWrite ? () => void workspace.createEmptyCandidate() : undefined} />
 
           <CaptureWorkspaceFooter showList={showList} filteredCount={filters.filtered.length} totalCount={items.length}
             hasList={Boolean(list)} isLoading={isLoading} awaitingCurrent={awaitingCurrent} hasReadError={Boolean(readError)}
@@ -233,16 +230,14 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
         {!inspectorActionContainer ? footer : null}
       </GenerationArtifactFrame>
       {open && inspectorContainer ? createPortal(
-        <CandidateRail workspace={workspace} others={others} latestCandidate={latestCandidate} hasLatestTile={hasLatestTile} running={running}
-          onOpenLegacySources={() => legacy.setModalOpen(true)} onOpenLegacyMatch={runId => legacy.setMatchModal({ runId })} />,
+        <CandidateRail workspace={workspace} others={others} latestCandidate={latestCandidate} hasLatestTile={hasLatestTile} running={running} />,
         inspectorContainer,
       ) : null}
       {open && inspectorActionContainer ? createPortal(footer, inspectorActionContainer) : null}
-      <WorkspaceModals projectId={projectId} requirementId={requirementId} actorId={actorId} listIds={list?.interfaceIds ?? []}
+      <WorkspaceModals projectId={projectId} requirementId={requirementId} listIds={list?.interfaceIds ?? []}
         pickerSession={pickerSession} pickerVersionChanged={pickerVersionChanged} uncertainAdd={uncertainAdd} busy={busy}
-        errorMessage={localError ?? error?.message} removal={removal} legacy={legacy} extractionFailureRunId={extractionFailureRunId}
-        chooseConnection={chooseConnection} onReplayAdd={replayAdd} onClosePicker={() => setPickerSession(undefined)}
-        onAddInterfaces={handleAddInterfaces} onOpenLegacyExtraction={onOpenLegacyExtraction} />
+        errorMessage={localError ?? error?.message} removal={removal}
+        onReplayAdd={replayAdd} onClosePicker={() => setPickerSession(undefined)} onAddInterfaces={handleAddInterfaces} />
     </>
   )
 }

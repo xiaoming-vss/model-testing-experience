@@ -1,4 +1,4 @@
-import { CopyOutlined, FileAddOutlined, HistoryOutlined } from '@ant-design/icons'
+import { CopyOutlined, FileAddOutlined } from '@ant-design/icons'
 import { Alert, Button, Modal } from 'antd'
 import { ApiError } from '@/shared/api/request'
 import { MethodBadge } from '@/shared/components/MethodBadge'
@@ -107,7 +107,7 @@ function RemovalNoticeAlert({ removal }: { removal: ReturnType<typeof useRemoval
 
 export function CaptureNotices({
   workspace, running, showRunningPanel, onShowRunning, warningMessages, visibleAddedNotice, onDismissAdded,
-  removal, currentDetailError, canChange, onRetryCurrentDetail, onOpenLegacyMatch, showInlineAmbiguous,
+  removal, currentDetailError, canChange, onRetryCurrentDetail, showInlineAmbiguous,
 }: {
   workspace: ReturnType<typeof useConfigWorkspace>
   running: boolean
@@ -120,14 +120,12 @@ export function CaptureNotices({
   currentDetailError: boolean
   canChange: boolean
   onRetryCurrentDetail: () => void
-  onOpenLegacyMatch: (options?: { runId?: string; expectedConfirmationId?: string }) => void
   showInlineAmbiguous: boolean
 }) {
   const {
     state, slot, seed, list, awaitingCurrent, isCurrentView, continuation, recovery, readError,
     canWrite, hasWritePermission, legacyMatchActive, busy, copyLegacySource, createEmptyCandidate,
   } = workspace
-  const { legacyMatchRunId } = state
   const showReadOnlyNotice = Boolean(slot && !canWrite && !showInlineAmbiguous && list?.items.length)
   const seedActionDisabled = busy || running || Boolean(readError)
 
@@ -139,19 +137,12 @@ export function CaptureNotices({
       ) : null}
       {legacyMatchActive ? (
         <Alert type="info" showIcon
-          title="存在在途历史接口匹配任务，自动捕获暂不可用，请等待任务完成"
-          action={legacyMatchRunId ? (
-            <Button size="small" onClick={() => onOpenLegacyMatch({ runId: legacyMatchRunId })}>查看在途旧匹配</Button>
-          ) : undefined} />
-      ) : legacyMatchRunId ? (
-        <Alert type="info" showIcon
-          title="检测到未确认的历史场景匹配记录（只读）"
-          action={<Button size="small" onClick={() => onOpenLegacyMatch({ runId: legacyMatchRunId })}>查看历史匹配</Button>} />
+          title="存在在途历史接口匹配任务，自动捕获暂不可用，请等待任务完成" />
       ) : null}
       {showReadOnlyNotice ? (
         <Alert type="info" showIcon
           title={hasWritePermission
-            ? '统一接口配置写入已关闭，当前为只读视图；可继续查看已采用版本、历史来源与既有提取记录。'
+            ? '统一接口配置写入已关闭，当前为只读视图。'
             : '当前账号仅有只读权限，无法修改接口配置或发起自动捕获。'} />
       ) : null}
       {isCurrentView && seed && !awaitingCurrent && !readError ? (
@@ -162,31 +153,18 @@ export function CaptureNotices({
           description={canWrite
             ? '历史来源仅作只读预览，不会改写原记录。可显式复制为新候选、从空新建清单，或直接从接口库添加/移出接口。'
             : '当前为只读预览，不会改写原历史记录。'}
-          action={
-    <div className={configStyles.itemHead}>
-      {seed.kind === 'confirmed_match' ? (
-                <Button size="small" icon={<HistoryOutlined aria-hidden />}
-                  onClick={() => onOpenLegacyMatch({
-                    runId: seed.runId?.trim() || undefined,
-                    expectedConfirmationId: seed.confirmationId?.trim() || undefined,
-                  })}>
-                  查看历史匹配
-                </Button>
-              ) : null}
-              {canWrite ? (
-                <>
-                  <Button size="small" icon={<FileAddOutlined aria-hidden />} disabled={seedActionDisabled}
-                    onClick={() => void createEmptyCandidate()}>
-                    从空新建清单
-                  </Button>
-                  <Button type="primary" size="small" icon={<CopyOutlined aria-hidden />} disabled={seedActionDisabled}
-                    onClick={() => void copyLegacySource(seed)}>
-                    复制为新候选
-                  </Button>
-                </>
-              ) : null}
+          action={canWrite ? (
+            <div className={configStyles.itemHead}>
+              <Button size="small" icon={<FileAddOutlined aria-hidden />} disabled={seedActionDisabled}
+                onClick={() => void createEmptyCandidate()}>
+                从空新建清单
+              </Button>
+              <Button type="primary" size="small" icon={<CopyOutlined aria-hidden />} disabled={seedActionDisabled}
+                onClick={() => void copyLegacySource(seed)}>
+                复制为新候选
+              </Button>
             </div>
-          } />
+          ) : undefined} />
       ) : null}
       {continuation ? (
         <Alert showIcon type={continuation.errorCode || continuation.errorMessage ? 'warning' : 'success'}

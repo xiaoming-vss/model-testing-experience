@@ -3,10 +3,10 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { TestThemeProvider } from '@/test/TestThemeProvider'
+import type { ApiMatchContext } from '../api/apiInterfaceMatch.api'
 import type { CurrentImportRecord } from '../api/generationCandidates.contract'
 import { rememberApiMatchImportRefs } from '../hooks/apiMatchImportHistory'
 import { ApiMatchImportHistory } from './ApiMatchImportHistory'
-import { matchRun } from './apiInterfaceMatch.fixture'
 
 const returned: CurrentImportRecord = {
   importId: 'import-1', targetType: 'api_collection', targetId: 'collection-1',
@@ -19,9 +19,21 @@ const returned: CurrentImportRecord = {
   },
   apiMatchCoverageGaps: [{ code: 'constraint_not_covered', interfaceKey: 'if_1', actionId: 'create', constraintId: 'requires-ready' }],
 }
-const candidate = matchRun()
-const context = { confirmationId: 'confirmation-1', scenarios: candidate.scenarios, coverageGaps: candidate.coverageGaps,
-  scenarioIds: ['sc-create', 'sc-cancel'], excludedScenarioIds: [], evidence: candidate.evidence }
+const context: ApiMatchContext = {
+  confirmationId: 'confirmation-1',
+  scenarioIds: ['sc-create', 'sc-cancel'],
+  excludedScenarioIds: [],
+  scenarios: [
+    { scenarioId: 'sc-create', title: '创建待支付订单', dependencies: [], unresolved: [], actions: [
+      { actionId: 'create', order: 1, verb: '创建', object: '订单', required: true, sourceBlockIds: [], preconditions: [] },
+    ] },
+    { scenarioId: 'sc-cancel', title: '取消待支付订单', dependencies: [], unresolved: [], actions: [
+      { actionId: 'cancel', order: 1, verb: '取消', object: '订单', required: true, sourceBlockIds: [], preconditions: [] },
+    ] },
+  ],
+  coverageGaps: [{ code: 'cross_request_data', scenarioId: 'sc-cancel', actionId: 'cancel', detail: '创建结果的订单 ID 需传入取消请求' }],
+  evidence: [],
+}
 const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
 function mount() {
   return render(<TestThemeProvider><QueryClientProvider client={client}>

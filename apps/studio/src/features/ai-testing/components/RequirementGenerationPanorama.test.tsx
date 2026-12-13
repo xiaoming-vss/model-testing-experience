@@ -9,8 +9,6 @@ import { api } from '@/services/api'
 import { canNavigateAway } from '@/shared/utils/unsavedChanges'
 import { ApiError } from '@/shared/api/request'
 import { requirementDesignApi } from '../api/requirementDesign.api'
-import { apiInterfaceMatch } from '../api/apiInterfaceMatch.api'
-import { matchRun } from './apiInterfaceMatch.fixture'
 import { generationChainApi } from '../api/generationChain.api'
 import { generationCandidatesApi } from '../api/generationCandidates.api'
 import { interfaceConfigApi } from '../api/interfaceConfig.api'
@@ -595,61 +593,6 @@ it('API 分组在统一写关闭且无采用时直接打开只读统一配置，
   expect(screen.queryByText('disabled')).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '接口匹配' })).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '从接口库手动添加' })).not.toBeInTheDocument()
-})
-
-it('统一配置内可只读查看已确认历史匹配并进入原确认提取候选', async () => {
-  const extract: GenerationChainStage = { stage: 'interface_extract', label: '接口配置提取', order: 1, state: 'draft', upstreamStages: ['interface_config'] }
-  const chain = { ...emptyChain('api', 'API 测试'), configured: true, candidateMode: true, stages: [extract] }
-  vi.mocked(generationChainApi.overview).mockResolvedValue({ chains: [chain] })
-  vi.mocked(generationChainApi.chain).mockResolvedValue(chain)
-  const profiles = vi.spyOn(profileCandidatesApi, 'list').mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 })
-  vi.spyOn(interfaceConfigApi, 'current').mockResolvedValue({
-    stage: 'interface_config', currentToken: 'uninitialized', candidateId: null, active: false, format: null, content: null,
-    invalidatedAt: null, invalidatedReason: null, capabilities: { unifiedEnabled: true, matchEnabled: false },
-    legacySourceState: 'unique',
-    legacySeed: {
-      kind: 'confirmed_match', taskId: 'legacy-task', confirmationId: 'cf-1', runId: 'run-1', seedToken: 'seed-cf', interfaceCount: 1,
-      interfaceConfig: { schemaVersion: 'api_interface_config/1.0', interfaceIds: ['if-create'], items: [
-        { interfaceId: 'if-create', source: 'automatic', availability: 'available', name: '创建订单', method: 'POST', path: '/orders' },
-      ] },
-    },
-  })
-  vi.spyOn(interfaceConfigApi, 'list').mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 })
-  vi.spyOn(interfaceConfigApi, 'attempt').mockResolvedValue({ attempt: null })
-  const run = matchRun({
-    runId: 'run-1',
-    status: 'confirmed',
-    scenarios: matchRun().scenarios.slice(0, 1),
-    confirmation: { confirmationId: 'cf-1', extractionAttemptId: 'attempt-from-confirmation', scopeDigest: 'digest' },
-  })
-  const read = vi.spyOn(apiInterfaceMatch, 'read').mockResolvedValue({ run })
-  const current = vi.spyOn(generationCandidatesApi, 'current').mockResolvedValue({
-    stage: 'interface_extract', currentToken: 'slot', candidateId: null, content: null, format: null,
-    invalidatedAt: null, invalidatedReason: null, active: false,
-  })
-  const candidate = { candidateId: 'new-extraction', snapshotId: 'snapshot-extraction', candidateToken: 'token-extraction',
-    currentAttemptId: 'attempt-from-confirmation', derivedFromCandidateId: null, disposition: 'available' as const,
-    generationMode: 'current' as const, frozenAt: null, createdBy: 'user', createdAt: '2026-11-19T10:00:00Z', isCurrent: false }
-  const list = vi.spyOn(generationCandidatesApi, 'list').mockResolvedValue({ items: [candidate], total: 1, page: 1, pageSize: 20 })
-  const detail = vi.spyOn(generationCandidatesApi, 'detail').mockResolvedValue({ ...candidate, content: '{}', format: 'json',
-    apiMatchContext: { confirmationId: 'cf-1', scenarioIds: ['sc-create'], excludedScenarioIds: [], coverageGaps: [], scenarios: [], evidence: [] } })
-  const attempt = vi.spyOn(apiInterfaceMatch, 'attempt').mockResolvedValue({
-    attemptId: candidate.currentAttemptId, confirmationId: 'cf-1', candidateId: candidate.candidateId, status: 'success', errorMessage: '',
-  })
-  try {
-    mount()
-    const user = userEvent.setup()
-    await user.click(await screen.findByRole('button', { name: '选择API 测试分组' }))
-    await user.click((await screen.findAllByRole('button', { name: /查看历史匹配/ }))[0])
-    const viewExtraction = await screen.findByRole('button', { name: '查看接口配置提取' })
-    expect(screen.getByText('旧版场景匹配已切换为历史只读')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '确认并提取配置' })).not.toBeInTheDocument()
-    await user.click(viewExtraction)
-    await waitFor(() => expect(detail).toHaveBeenCalledWith('req', 'api', 'interface_extract', 'new-extraction'))
-    expect(requirementDesignApi.configure).not.toHaveBeenCalled()
-  } finally {
-    profiles.mockRestore(); read.mockRestore(); current.mockRestore(); list.mockRestore(); detail.mockRestore(); attempt.mockRestore()
-  }
 })
 
 it('测试点复核失败时展示每条具体问题', async () => {

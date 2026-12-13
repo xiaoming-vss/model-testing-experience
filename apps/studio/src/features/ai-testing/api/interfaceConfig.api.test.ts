@@ -50,8 +50,8 @@ it.each([null, 'extract-failed'])('passes the exact adopted slot token and obser
 it('paginates legacy sources and builds exact manual_task / confirmed_match copy payloads', async () => {
   const payload = {
     items: [
-      { kind: 'manual_task', taskId: 'task-1', confirmationId: null, runId: null, seedToken: 'tok-m', interfaceCount: 2 },
-      { kind: 'confirmed_match', taskId: 'task-2', confirmationId: 'cf-2', runId: 'run-2', seedToken: 'tok-c', interfaceCount: 3 },
+      { kind: 'manual_task', taskId: 'task-1', confirmationId: null, seedToken: 'tok-m', interfaceCount: 2 },
+      { kind: 'confirmed_match', taskId: 'task-2', confirmationId: 'cf-2', seedToken: 'tok-c', interfaceCount: 3 },
     ],
     total: 25,
     page: 2,

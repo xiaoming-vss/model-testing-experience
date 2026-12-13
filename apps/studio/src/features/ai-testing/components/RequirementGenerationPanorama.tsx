@@ -7,7 +7,6 @@ import { getErrorMessage } from '@/utils/format'
 import { randomId } from '@/shared/utils/crypto'
 import { message } from '@/shared/utils/feedback'
 import { canNavigateAway } from '@/shared/utils/unsavedChanges'
-import type { ExtractionTarget } from '../api/apiInterfaceMatch.api'
 import { INTERFACE_CONFIG_LABEL, INTERFACE_CONFIG_STAGE, type ConfigExtractionTarget } from '../api/interfaceConfig.api'
 import { requirementDesignApi } from '../api/requirementDesign.api'
 import { generationCandidatesApi } from '../api/generationCandidates.api'
@@ -62,7 +61,7 @@ export function RequirementGenerationPanorama({ actorId, requirementId, requirem
   const [inspectorContainer, setInspectorContainer] = useState<HTMLDivElement | null>(null)
   const [documentOpen, setDocumentOpen] = useState(false)
   const [modalOpen, setModalOpen] = useState(false)
-  const [extractionAttempt, setExtractionAttempt] = useState<ExtractionTarget | ConfigExtractionTarget>()
+  const [extractionAttempt, setExtractionAttempt] = useState<ConfigExtractionTarget>()
   const [relationsOpen, setRelationsOpen] = useState(false)
   const [profileReadingOpen, setProfileReadingOpen] = useState(false)
   const [special, setSpecial] = useState<SpecialKind | null>(null)
@@ -129,7 +128,7 @@ export function RequirementGenerationPanorama({ actorId, requirementId, requirem
     if (special || selected?.kind !== kind || selected.stage !== entry.stage) openStage(kind, entry.stage)
     return true
   }
-  const openStageContent = (kind: GenerationChainKind, entry: GenerationChainStage, origin?: HTMLElement, target?: ExtractionTarget | ConfigExtractionTarget) => {
+  const openStageContent = (kind: GenerationChainKind, entry: GenerationChainStage, origin?: HTMLElement, target?: ConfigExtractionTarget) => {
     originRef.current = origin
     setReadingOrigin(stageRef.current, origin)
     if (!selectStage(kind, entry)) return
@@ -263,7 +262,7 @@ export function RequirementGenerationPanorama({ actorId, requirementId, requirem
       onOpenStage={openStageContent} onOpenSpecial={openSpecial} onOpenTab={tab => { if (canNavigateAway()) onOpenTab(tab) }} /></div>      <GenerationArtifactFrame hideHeader open={documentOpen} title="需求文档" onCancel={() => closeReading(() => setDocumentOpen(false))}
         className="generation-chain-document">{documentPreview}</GenerationArtifactFrame>
       <GenerationChainModal inspectorContainer={inspectorContainer} inspectorActionContainer={inspectorActionContainer} workspace={workspace} requirementId={requirementId} requirementName={requirementName} projectId={projectId} actorId={actorId} open={modalOpen}
-        uiSourceOptions={uiSourceOptionsState} onOpenProfile={openProfileGuide} extractionTarget={extractionAttempt} extractionFailureRunId={extractionFailureId(chains)}
+        uiSourceOptions={uiSourceOptionsState} onOpenProfile={openProfileGuide} extractionTarget={extractionAttempt}
         onOpenExtraction={target => openStageContent('api', extractionStageEntry(chains), undefined, target)}
         onOpenConfig={() => openApiConfig(originRef.current)}
         chooseGitlab={profileWorkspace.personalGitlab.choose} gitlabDialog={profileWorkspace.personalGitlab.dialog}
@@ -336,10 +335,6 @@ async function openUiCandidateStage(
 
 function apiConfigStageEntry(chains: GenerationChain[]): GenerationChainStage {
   return chains.find(item => item.kind === 'api')?.stages.find(item => item.stage === INTERFACE_CONFIG_STAGE) ?? interfaceConfigStage
-}
-
-function extractionFailureId(chains: GenerationChain[]) {
-  return chains.find(item => item.kind === 'api')?.stages.find(item => item.stage === 'interface_extract')?.failureRunId
 }
 
 function extractionStageEntry(chains: GenerationChain[]): GenerationChainStage {

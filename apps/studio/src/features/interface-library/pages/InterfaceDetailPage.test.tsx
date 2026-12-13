@@ -197,6 +197,33 @@ describe('InterfaceDetailPage', () => {
     vi.clearAllMocks()
   })
 
+  it('keeps a dirty interface draft when canceling a tab switch or close', async () => {
+    const other = { ...apiInterface, interfaceId: 'api-tabs-other', name: '另一个接口' }
+    vi.mocked(interfaceLibraryApi.getApiInterface).mockImplementation(async id =>
+      id === other.interfaceId ? other : apiInterface,
+    )
+    const user = userEvent.setup()
+    renderPage('/asset-library/interfaces/api-tabs-other')
+    expect(await screen.findByLabelText('接口名称')).toHaveValue(other.name)
+    await user.click(screen.getByRole('button', { name: '回到接口A' }))
+    const name = await screen.findByLabelText('接口名称')
+    await user.clear(name)
+    await user.type(name, '未保存草稿')
+
+    const tabBar = await screen.findByRole('tablist', { name: '已打开的接口标签' })
+    await user.click(within(tabBar).getByRole('tab', { name: /另一个接口/ }))
+    await user.click(await screen.findByRole('button', { name: '继续编辑' }))
+    expect(name).toHaveValue('未保存草稿')
+
+    await user.click(within(tabBar).getByRole('button', { name: '关闭标签 未保存草稿' }))
+    await user.click(await screen.findByRole('button', { name: '继续编辑' }))
+    expect(name).toHaveValue('未保存草稿')
+
+    await user.click(within(tabBar).getByRole('tab', { name: /另一个接口/ }))
+    await user.click(await screen.findByRole('button', { name: '放弃修改' }))
+    await waitFor(() => expect(screen.getByLabelText('接口名称')).toHaveValue(other.name))
+  })
+
   it('loads an interface definition and saves edited library fields', async () => {
     const user = userEvent.setup()
     renderPage('/asset-library/interfaces/api-1')

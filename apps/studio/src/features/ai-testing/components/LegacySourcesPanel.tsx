@@ -1,4 +1,4 @@
-import { CopyOutlined, FileAddOutlined, HistoryOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons'
+import { CopyOutlined, FileAddOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons'
 import { Alert, Button, Spin, Tag } from 'antd'
 import { ListPagination } from '@/shared/components/ListPagination'
 import { getErrorMessage } from '@/utils/format'
@@ -18,14 +18,12 @@ type Props = {
   matchEnabled: boolean
   busy: boolean
   running: boolean
-  compact?: boolean
   onPageChange: (page: number, pageSize: number) => void
   onRetry: () => void
   onCopy: (item: LegacySeedSummary) => void
   onCapture: (item: LegacySeedSummary) => void
   onCreateEmpty: () => void
   onOpenLibrary: () => void
-  onViewMatch?: (item: LegacySeedSummary) => void
 }
 
 function LegacyRow({
@@ -35,7 +33,6 @@ function LegacyRow({
   disabled,
   onCopy,
   onCapture,
-  onViewMatch,
 }: {
   item: LegacySeedSummary
   canWrite: boolean
@@ -43,7 +40,6 @@ function LegacyRow({
   disabled: boolean
   onCopy: (item: LegacySeedSummary) => void
   onCapture: (item: LegacySeedSummary) => void
-  onViewMatch?: (item: LegacySeedSummary) => void
 }) {
   const isConfirmed = item.kind === 'confirmed_match'
   const label = isConfirmed ? `确认 ${item.confirmationId ?? ''}` : `任务 ${item.taskId}`
@@ -63,12 +59,6 @@ function LegacyRow({
         </div>
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-        {isConfirmed && onViewMatch ? (
-          <Button size="small" icon={<HistoryOutlined aria-hidden />} disabled={disabled}
-            onClick={() => onViewMatch(item)}>
-            查看历史匹配
-          </Button>
-        ) : null}
         {canGenerate ? (
           <Button size="small" icon={<ReloadOutlined aria-hidden />} disabled={disabled}
             onClick={() => onCapture(item)}>
@@ -99,14 +89,12 @@ export function LegacySourcesPanel({
   matchEnabled,
   busy,
   running,
-  compact = false,
   onPageChange,
   onRetry,
   onCopy,
   onCapture,
   onCreateEmpty,
   onOpenLibrary,
-  onViewMatch,
 }: Props) {
   const items = data?.items ?? []
   const total = data?.total ?? 0
@@ -131,7 +119,7 @@ export function LegacySourcesPanel({
         }
       />
 
-      {!compact && canWrite ? (
+      {canWrite ? (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-(--srf-card-border) bg-(--srf-card) px-3.5 py-2.5">
           <div className="text-xs text-(--srf-text-secondary)">
             不沿用历史来源时，可直接建立空白统一清单或从项目接口库挑选接口：
@@ -169,7 +157,6 @@ export function LegacySourcesPanel({
               disabled={actionDisabled}
               onCopy={onCopy}
               onCapture={onCapture}
-              onViewMatch={onViewMatch}
             />
           ))}
         </ul>
@@ -186,7 +173,6 @@ export function LegacySourcesPanel({
             pageSize={pageSize}
             total={total}
             loading={loading}
-            compact={compact}
             onChange={onPageChange}
           />
         </div>

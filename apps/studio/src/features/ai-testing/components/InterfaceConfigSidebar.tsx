@@ -13,18 +13,13 @@ const blockedReasonLabels = {
 }
 
 function CandidateInfoCard({
-  workspace, stageStatusText, unavailableCount, onOpenLegacySources, onOpenLegacyMatch,
+  workspace, stageStatusText, unavailableCount,
 }: {
   workspace: ReturnType<typeof useConfigWorkspace>
   stageStatusText: string
   unavailableCount: number
-  onOpenLegacySources?: () => void
-  onOpenLegacyMatch?: (runId?: string) => void
 }) {
-  const { slot, isCurrentView, currentId, canWrite, legacySourceState, isAmbiguousLegacy, autoCaptureBlockedReason, state } = workspace
-  const { legacyMatchRunId } = state
-  const showLegacySourceLink = Boolean(onOpenLegacySources && legacySourceState !== 'none' && !(isCurrentView && !currentId && isAmbiguousLegacy))
-  const showLegacyMatchLink = Boolean(onOpenLegacyMatch)
+  const { slot, canWrite, legacySourceState, isAmbiguousLegacy, autoCaptureBlockedReason } = workspace
 
   return (
     <div className="gc-candidate-info-group">
@@ -63,31 +58,19 @@ function CandidateInfoCard({
             <strong className="is-warn">{unavailableCount} 个（采用前需移出）</strong>
           </div>
         ) : null}
-        {showLegacySourceLink || showLegacyMatchLink ? (
-          <div className="mt-1 flex flex-wrap gap-1.5 border-t border-(--app-surface-divider) pt-2">
-            {showLegacySourceLink ? (
-              <Button size="small" onClick={onOpenLegacySources}>查看历史来源</Button>
-            ) : null}
-            {showLegacyMatchLink ? (
-              <Button size="small" onClick={() => onOpenLegacyMatch?.(legacyMatchRunId)}>查看历史匹配</Button>
-            ) : null}
-          </div>
-        ) : null}
       </section>
     </div>
   )
 }
 
 export function CandidateRail({
-  workspace, others, latestCandidate, hasLatestTile, running, onOpenLegacySources, onOpenLegacyMatch,
+  workspace, others, latestCandidate, hasLatestTile, running,
 }: {
   workspace: ReturnType<typeof useConfigWorkspace>
   others: InterfaceConfigSummary[]
   latestCandidate?: string
   hasLatestTile: boolean
   running: boolean
-  onOpenLegacySources?: () => void
-  onOpenLegacyMatch?: (runId?: string) => void
 }) {
   const {
     seed, isCurrentView, currentId, shownId, list, selected, selectionBusy, selectVersion, slot, state,
@@ -193,8 +176,6 @@ export function CandidateRail({
         workspace={workspace}
         stageStatusText={stageStatusText}
         unavailableCount={unavailableCount}
-        onOpenLegacySources={onOpenLegacySources}
-        onOpenLegacyMatch={onOpenLegacyMatch}
       />
     </div>
   )
@@ -256,7 +237,7 @@ function AdoptSplitControl({
 }
 
 export function StageActions({
-  workspace, running, readError, onRetryRemoval, replayRemoval, replayAdd, canRetryRemoval, onOpenLegacyMatch,
+  workspace, running, readError, onRetryRemoval, replayRemoval, replayAdd, canRetryRemoval,
 }: {
   workspace: ReturnType<typeof useConfigWorkspace>
   running: boolean
@@ -265,14 +246,13 @@ export function StageActions({
   replayRemoval?: () => Promise<void>
   replayAdd?: () => Promise<void>
   canRetryRemoval: boolean
-  onOpenLegacyMatch?: (runId?: string) => void
 }) {
   const {
     state, can, localError, busy, canGenerate, isCurrentView, currentId, seed, isAmbiguousLegacy, legacyMatchActive,
     captureActive, base, generate, list, selected, canReview, canAdopt, adopt, continuation, withConnection,
     retryExtraction, openExtraction, replay,
   } = workspace
-  const { pending, error, attempt, legacyMatchRunId } = state
+  const { pending, error, attempt } = state
   const items = list?.items ?? []
   const hasUnavailable = items.some(item => item.availability === 'unavailable')
   const showAdoptControl = Boolean(selected && !isCurrentView && canReview && selected.disposition === 'available')
@@ -313,9 +293,7 @@ export function StageActions({
           <Alert type="error" showIcon title={localError ?? error?.message}
             action={onRetryRemoval
               ? <Button size="small" disabled={!canRetryRemoval} onClick={onRetryRemoval}>重试移除</Button>
-              : legacyMatchRunId && onOpenLegacyMatch
-                ? <Button size="small" onClick={() => onOpenLegacyMatch(legacyMatchRunId)}>查看在途旧匹配</Button>
-                : undefined} />
+              : undefined} />
         ) : null}
 
         {attempt?.status === 'failed' || attempt?.status === 'empty' ? (

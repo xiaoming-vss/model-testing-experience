@@ -6,11 +6,6 @@ import { configErrorLabel } from './useInterfaceConfig'
 import type { useConfigWorkspace } from './useConfigWorkspace'
 import type { LegacySourcesPanel } from '../components/LegacySourcesPanel'
 
-export type LegacyMatchModalState = {
-  runId?: string
-  expectedConfirmationId?: string
-}
-
 export function useLegacySourcesController({
   requirementId,
   open,
@@ -27,9 +22,7 @@ export function useLegacySourcesController({
   const paneActive = usePaneActive()
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(20)
-  const [modalOpen, setModalOpen] = useState(false)
-  const [matchModal, setMatchModal] = useState<LegacyMatchModalState>()
-  const enabled = open && paneActive && (showInlineAmbiguous || modalOpen)
+  const enabled = open && paneActive && showInlineAmbiguous
   const query = useQuery({
     queryKey: ['interfaceConfig', requirementId, 'legacySources', page, pageSize],
     queryFn: ({ signal }) => interfaceConfigApi.legacySources(requirementId, page, pageSize, signal),
@@ -37,23 +30,12 @@ export function useLegacySourcesController({
     retry: false,
   })
 
-  async function copy(item: LegacySeedSummary) {
-    const receipt = await workspace.copyLegacySource(item)
-    if (receipt) setModalOpen(false)
-  }
-
   function capture(item: LegacySeedSummary) {
     try {
-      setModalOpen(false)
       workspace.generate({ mode: 'legacy', legacySource: configLegacySource(item), legacyPage: page, legacyPageSize: pageSize })
     } catch (reason) {
       workspace.setLocalError(configErrorLabel(reason))
     }
-  }
-
-  async function createEmpty() {
-    const receipt = await workspace.createEmptyCandidate()
-    if (receipt) setModalOpen(false)
   }
 
   const panelProps: Parameters<typeof LegacySourcesPanel>[0] = {
@@ -71,24 +53,15 @@ export function useLegacySourcesController({
     running: workspace.captureActive,
     onPageChange: (nextPage, nextSize) => { setPage(nextPage); setPageSize(nextSize) },
     onRetry: () => void query.refetch(),
-    onCopy: item => void copy(item),
+    onCopy: item => void workspace.copyLegacySource(item),
     onCapture: capture,
-    onCreateEmpty: () => void createEmpty(),
-    onOpenLibrary: () => { setModalOpen(false); onOpenPicker() },
-    onViewMatch: item => setMatchModal({
-      runId: item.runId?.trim() || undefined,
-      expectedConfirmationId: item.confirmationId?.trim() || undefined,
-    }),
+    onCreateEmpty: () => void workspace.createEmptyCandidate(),
+    onOpenLibrary: onOpenPicker,
   }
 
   return {
     enabled,
     refetch: () => void query.refetch(),
-    modalOpen,
-    setModalOpen,
-    matchModal,
-    setMatchModal,
-    createEmpty,
     panelProps,
   }
 }

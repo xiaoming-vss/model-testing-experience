@@ -3,7 +3,6 @@ import { lazy, Suspense, type ReactNode } from 'react'
 import type { GenerationChainKind } from '../api/generationChain.api'
 import type { GenerationChainWorkspace } from '../hooks/useRequirementGenerationChain'
 import { getErrorMessage } from '@/utils/format'
-import type { ExtractionTarget } from '../api/apiInterfaceMatch.api'
 import { INTERFACE_CONFIG_STAGE, type ConfigExtractionTarget } from '../api/interfaceConfig.api'
 import { configExtractionSelection } from '../utils/configExtractionSelection'
 import { GenerationArtifactFrame } from './GenerationArtifactFrame'
@@ -11,21 +10,19 @@ import type { CandidateRunSourceGuard } from './CandidateStageWorkspace'
 import type { UiGenerationSourceOptionsState } from './UiGenerationSourceConfig'
 
 const CandidateStageWorkspace = lazy(() => import('./CandidateStageWorkspace').then(module => ({ default: module.CandidateStageWorkspace })))
-const ApiMatchExtractionWorkspace = lazy(() => import('./ApiMatchExtractionWorkspace').then(module => ({ default: module.ApiMatchExtractionWorkspace })))
 const ConfigExtractionRecovery = lazy(() => import('./ApiMatchExtractionWorkspace').then(module => ({ default: module.ConfigExtractionRecovery })))
 const InterfaceConfigWorkspace = lazy(() => import('./InterfaceConfigWorkspace').then(module => ({ default: module.InterfaceConfigWorkspace })))
 
 /** Present the current stage through the candidate workflow. */
-export function GenerationChainModal({ workspace, requirementId, requirementName, projectId, actorId, open, onClose, onOpenLegacy, onOpenConfig, inspectorContainer, inspectorActionContainer, uiSourceOptions, onOpenProfile, chooseGitlab, gitlabDialog, extractionTarget, extractionFailureRunId, onOpenExtraction }: {
+export function GenerationChainModal({ workspace, requirementId, requirementName, projectId, actorId, open, onClose, onOpenLegacy, onOpenConfig, inspectorContainer, inspectorActionContainer, uiSourceOptions, onOpenProfile, chooseGitlab, gitlabDialog, extractionTarget, onOpenExtraction }: {
   workspace: GenerationChainWorkspace
   requirementId: string
   requirementName: string
   projectId: string
   open: boolean
   actorId?: string
-  extractionTarget?: ExtractionTarget | ConfigExtractionTarget
-  extractionFailureRunId?: string
-  onOpenExtraction: (target: ExtractionTarget | ConfigExtractionTarget) => void
+  extractionTarget?: ConfigExtractionTarget
+  onOpenExtraction: (target: ConfigExtractionTarget) => void
   onOpenConfig?: () => void
   onClose: () => void
   onOpenLegacy: (kind: GenerationChainKind) => void
@@ -49,7 +46,6 @@ export function GenerationChainModal({ workspace, requirementId, requirementName
       requirementId={requirementId} projectId={projectId} actorId={actorId} open={open} onClose={onClose}
       inspectorContainer={inspectorContainer} inspectorActionContainer={inspectorActionContainer}
       chooseConnection={workspace.personalLlm.choose} onOpenExtraction={openConfigExtraction}
-      onOpenLegacyExtraction={onOpenExtraction} extractionFailureRunId={extractionFailureRunId}
       onRecordExtraction={selection.remember} /></Suspense>
   }
   const generic = (runSourceGuard?: CandidateRunSourceGuard) => stage && chain?.candidateMode
@@ -73,9 +69,7 @@ export function GenerationChainModal({ workspace, requirementId, requirementName
   const extractionProps = { stage, open, onClose, actorId, requirementId, requirementName, projectId, inspectorContainer,
     inspectorActionContainer, chooseConnection: () => workspace.personalLlm.chooseRun(false) }
   return <Suspense fallback={<Spin />}>
-    {extractionTarget && extractionTarget.confirmationId !== null
-      ? <ApiMatchExtractionWorkspace key={extractionTarget.attemptId} {...extractionProps} target={extractionTarget} />
-      : <ConfigExtractionRecovery key={`${actorId}:${projectId}:${requirementId}:${extractionTarget?.attemptId ?? 'open'}`} {...extractionProps}
-        target={extractionTarget} fallback={generic} onRetryConfig={openConfigExtraction} />}
+    <ConfigExtractionRecovery key={`${actorId}:${projectId}:${requirementId}:${extractionTarget?.attemptId ?? 'open'}`} {...extractionProps}
+      target={extractionTarget} fallback={generic} onRetryConfig={openConfigExtraction} />
   </Suspense>
 }

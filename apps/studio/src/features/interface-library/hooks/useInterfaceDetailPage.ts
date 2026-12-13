@@ -25,6 +25,7 @@ import {
   pickNewerInterfaceSnapshot,
 } from '../utils/interfaceWriteCoordinator'
 import { useInterfaceGroupActions } from './useInterfaceGroupActions'
+import { useOpenInterfaceTabs } from './useOpenInterfaceTabs'
 import { useSoftwareRepositoryTreeView } from './useSoftwareRepositoryTreeView'
 
 export type InterfaceDetailTab = 'params' | 'headers' | 'body' | 'response' | 'settings'
@@ -263,13 +264,25 @@ export function useInterfaceDetailPage() {
   const updateTagsText: typeof setTagsText = value => { if (!isEditBlocked()) { setTagsText(value); markDirty() } }
   const updateJsonTexts: typeof setJsonTexts = value => { if (!isEditBlocked()) { setJsonTexts(value); markDirty() } }
 
+  const { removeTabSilently, ...tabNavigation } = useOpenInterfaceTabs({
+    projectId,
+    draft,
+    isCreate,
+    activeInterfaceId: interfaceId,
+    navigate, dirty,
+  })
+
   function confirmDelete() {
     if (!draft || isCreate) return
     if (draft.interfaceId !== interfaceId) { message.info('接口正在切换，请稍候再操作'); return }
     requestInterfaceDelete({
       queryClient, draft, mountId, routeKey, projectId,
       sessionId: activeSessionRef.current.sessionId,
-      onDelete: target => deleteMutation.mutateAsync(target),
+      onDelete: async target => {
+        const result = await deleteMutation.mutateAsync(target)
+        removeTabSilently(target.interfaceId)
+        return result
+      },
     })
   }
 
@@ -280,7 +293,7 @@ export function useInterfaceDetailPage() {
     draft, dirty, tagsText, setTagsText: updateTagsText, jsonTexts, setJsonTexts: updateJsonTexts,
     activeTab, setActiveTab, importOpen, setImportOpen, interfaceQuery, selectedRepository, interfaceInActiveProject,
     editLocked, isSaving, isDeleting, isTargetBusy, saveLocked, saveMutation, submitSave, deleteMutation,
-    patch, changePath, changeRepository, confirmDelete, tabs, treeView, ...groupActions,
+    patch, changePath, changeRepository, confirmDelete, tabs, treeView, ...tabNavigation, ...groupActions,
   } as const
 }
 

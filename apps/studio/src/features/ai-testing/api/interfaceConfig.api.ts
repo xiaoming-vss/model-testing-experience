@@ -56,7 +56,6 @@ export type LegacySeedSummary = {
   kind: 'manual_task' | 'confirmed_match'
   taskId: string
   confirmationId?: string | null
-  runId?: string | null
   seedToken: string
   interfaceCount: number
 }
@@ -93,7 +92,6 @@ export type InterfaceConfigCurrent = CurrentStage & {
   interfaceConfig?: InterfaceConfig | null
   capabilities?: { unifiedEnabled: boolean; matchEnabled: boolean; dependencyGraphEnabled?: boolean }
   legacySeed?: LegacySeed | null
-  legacyMatchRunId?: string | null
   legacySourceState?: LegacySourceState
   autoCaptureBlockedReason?: AutoCaptureBlockedReason | null
 }
@@ -245,6 +243,6 @@ export const interfaceConfigApi = {
 
 export function configErrorData(error: unknown) {
   return error instanceof ApiError
-    ? error.data as { reason?: string; attemptId?: string; legacyMatchRunId?: string } | null
+    ? error.data as { reason?: string; attemptId?: string } | null
     : null
 }
