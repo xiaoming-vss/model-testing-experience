@@ -12,6 +12,7 @@ class WorkerTask(Base):
     __tablename__ = "worker_tasks"
     __table_args__ = (
         UniqueConstraint("domain", "task_id", name="uk_worker_domain_task"),
+        UniqueConstraint("domain", "worker_id", "claim_request_id", name="uk_worker_claim_request"),
         Index("idx_worker_domain_status_created", "domain", "status", "created_at"),
         Index("idx_worker_status_created_domain", "status", "created_at", "id", "domain"),
         Index("idx_worker_domain_lease", "domain", "status", "lease_expires_at", "id"),
@@ -52,6 +53,9 @@ class WorkerTask(Base):
     )
     worker_id: Mapped[str] = mapped_column(
         String(120), nullable=False, default="", comment="领取或执行任务的 Worker 标识"
+    )
+    claim_request_id: Mapped[str | None] = mapped_column(
+        String(36), comment="性能 Worker 领取请求 UUID，用于在原租约内重放"
     )
     lease_expires_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), index=True, nullable=True, comment="当前执行租约到期时间（UTC）"

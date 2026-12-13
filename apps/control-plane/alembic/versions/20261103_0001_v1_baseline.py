@@ -1159,6 +1159,12 @@ def upgrade() -> None:
             comment="领取或执行任务的 Worker 标识",
         ),
         sa.Column(
+            "claim_request_id",
+            sa.String(length=36),
+            nullable=True,
+            comment="性能 Worker 领取请求 UUID，用于在原租约内重放",
+        ),
+        sa.Column(
             "lease_expires_at",
             sa.DateTime(timezone=True),
             nullable=True,
@@ -1182,6 +1188,9 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_worker_tasks")),
         sa.UniqueConstraint("domain", "task_id", name="uk_worker_domain_task"),
+        sa.UniqueConstraint(
+            "domain", "worker_id", "claim_request_id", name="uk_worker_claim_request"
+        ),
         comment="AI/API/UI/PERF Worker 执行队列及领取租约；集成任务使用独立队列",
     )
     op.create_index(

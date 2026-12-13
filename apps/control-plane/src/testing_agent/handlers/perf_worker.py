@@ -9,11 +9,11 @@ from fastapi.responses import StreamingResponse
 from testing_agent.api.deps import get_perf_worker_service
 from testing_agent.core.object_storage import download_disposition
 from testing_agent.schemas.perf_worker import (
+    PerfClaimRequest,
     PerfHeartbeatRequest,
     PerfResultEvent,
     PerfStartedRequest,
 )
-from testing_agent.schemas.workers import WorkerClaimRequest
 
 
 def no_store(response: Response) -> None:
@@ -21,10 +21,11 @@ def no_store(response: Response) -> None:
 
 
 async def claim(
-    body: WorkerClaimRequest,
+    body: PerfClaimRequest,
     service=Depends(get_perf_worker_service),
 ):
-    payload = await service.claim(body.worker_id)
+    request_id = str(body.claim_request_id) if body.claim_request_id else None
+    payload = await service.claim(body.worker_id, claim_request_id=request_id)
     if payload is None:
         return Response(status_code=204, headers={"Cache-Control": "no-store"})
     return payload

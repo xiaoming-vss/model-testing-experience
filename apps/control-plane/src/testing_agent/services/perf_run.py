@@ -400,9 +400,6 @@ class PerfRunService:
     async def get(self, user_id: str, run_id: str) -> dict[str, Any]:
         return self._detail(await self._accessible_run(user_id, run_id, action="read"))
 
-    def private_spec(self, run: PerfRun) -> tuple[dict[str, Any], list[str]]:
-        return read_private_spec(run, self.credential_cipher)
-
     async def stop(self, user_id: str, run_id: str) -> dict[str, Any]:
         from testing_agent.services.perf_suite_run import suite_run_service
 

@@ -355,11 +355,16 @@ class PerfPoller:
             1,
         )
         while True:
-            await asyncio.sleep(interval)
+            await asyncio.sleep(min(interval, window.remaining_seconds()))
+            if not window.alive():
+                window.lose()
+                self._request_stop(StopReason.LEASE_LOST, force=True)
+                return
             started = time.monotonic()
             try:
-                response = await self.client.heartbeat(task_id, self.worker_id)
-            except LeaseLostError:
+                async with asyncio.timeout(window.remaining_seconds()):
+                    response = await self.client.heartbeat(task_id, self.worker_id)
+            except (LeaseLostError, TimeoutError):
                 window.lose()
                 self._request_stop(StopReason.LEASE_LOST, force=True)
                 return
@@ -402,9 +407,13 @@ class PerfPoller:
         payload = result.model_dump(by_alias=True, mode="json")
         payload["workerId"] = self.worker_id
         attempt = 0
-        while True:
+        while window.alive():
             try:
-                await self.client.complete(claim.task_id, payload)
+                async with asyncio.timeout(window.remaining_seconds()):
+                    await self.client.complete(claim.task_id, payload)
+                return
+            except TimeoutError:
+                logger.error("completion abandoned after lease loss task_id=%s", claim.task_id)
                 return
             except LeaseLostError as exc:
                 # The control plane has already rejected this attempt; retrying

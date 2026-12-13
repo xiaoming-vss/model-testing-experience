@@ -170,8 +170,17 @@ class WorkerTaskRepository(BaseRepository):
                 tasks.append(task)
         return tasks
 
+    async def find_perf_claim(self, worker_id: str, request_id: str) -> WorkerTask | None:
+        return await self.session.scalar(
+            select(WorkerTask).where(
+                WorkerTask.domain == "perf",
+                WorkerTask.worker_id == worker_id,
+                WorkerTask.claim_request_id == request_id,
+            )
+        )
+
     async def claim_pending(
-        self, domain: str, capabilities: tuple[str, ...] = ()
+        self, domain: str, capabilities: tuple[str, ...] = (), *, skip_locked: bool = True
     ) -> WorkerTask | None:
         # Match the API/UI claim path: READ COMMITTED avoids next-key/gap locks
         # when the row leaves the pending index under MySQL REPEATABLE READ.
@@ -198,7 +207,7 @@ class WorkerTaskRepository(BaseRepository):
                 WorkerTask, "FORCE INDEX (idx_worker_status_created_domain)", dialect_name="mysql"
             )
             .limit(1)
-            .with_for_update(skip_locked=True)
+            .with_for_update(skip_locked=skip_locked)
             .execution_options(populate_existing=True)
         )
 

@@ -77,7 +77,7 @@ ORDER BY TABLE_NAME, ORDINAL_POSITION;
 - `perf_runs`：单条用例的子运行。冻结用例、环境、监控接入和数据文件；`monitoring_snapshot_json` 保存发起时的接入名称和 Remote Write 地址，不含凭据，接入后续修改或删除不影响历史运行；`spec_json` 是脱敏公开规格，`private_payload` 是加密的完整 RunSpec（含环境秘密和 Remote Write 写凭据），`summary_json`/`result_json`/`log_tail` 保存 Worker 回传事实。状态为 `queued/running/stopping/completed/failed/stopped/canceled`，`outcome` 为 `passed/threshold_failed/inconclusive/execution_error/stopped`。索引覆盖用例最近运行、项目最近运行和按状态回收。
 - `monitoring_connections`：项目级 Prometheus Remote Write 接入，保存写入地址、认证类型、加密的写入凭据和启用状态。`(project_id, name)` 唯一；响应只暴露认证类型和“是否已配置凭据”。本期不保存查询地址、查询凭据或外部看板配置。
 - `stored_files` 新增代码级用途 `perf_case_data`，对象目录 `perf-case-data`，只允许 CSV/JSON，单文件上限 50 MiB。文件正文只存在 S3；`perf_runs.data_files_json` 与 `perf_cases.data_files_json` 只保存 `fileId/filename/size/sha256`。
-- `worker_tasks.domain` 扩展 `perf`；子运行使用 `task_type="perf_run"` 和 60 秒租约。通用状态列仍为 `pending/claimed/running/stopping/success/failed/canceled`。
+- `worker_tasks.domain` 扩展 `perf`；子运行使用 `task_type="perf_run"` 和 60 秒租约。性能领取的可空 `claim_request_id` 与任务域、Worker 标识组成唯一约束，见 [ADR 0055](adr/0055-perf-claim-request-replay.md)。通用状态列仍为 `pending/claimed/running/stopping/success/failed/canceled`。
 
 测试集运行时，控制面在同一事务中预创建所有用例的子 `perf_runs`、父 `perf_suite_runs` 和有序条目，但只给第一条子运行写入 `worker_tasks`。子运行完成后在同一/后续事务中推进下一条，失败继续，用户停止则跳过剩余条目并把尚未开始的子运行记为 `canceled`。父运行推进有租约扫描兜底，避免完成事件丢失导致长期挂起。停止只允许触发人操作；停止单条子运行等同停止整个测试集：活动子运行收到停止请求，其余条目跳过。Worker 结果映射、停止优先和终态幂等见 [ADR 0002](../perf-worker/adr/0002-control-plane-poll-mode.md)。项目删除前必须没有性能测试集和监控接入；删除测试集会级联删除用例、子运行、父运行和任务，并把当前及历史数据文件标记为 `deleting` 交给统一存储清理。
 

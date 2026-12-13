@@ -30,6 +30,7 @@ class DataFileRef(WireModel):
 
 class ClaimRequest(WireModel):
     worker_id: str
+    claim_request_id: str
 
 
 class ClaimResponse(WireModel):

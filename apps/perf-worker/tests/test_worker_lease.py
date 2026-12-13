@@ -4,7 +4,7 @@ from testing_agent_perf_worker.worker.lease import ExecutionWindow
 def test_late_renewal_cannot_resurrect_expired_lease():
     window = ExecutionWindow.start(60, 5, started_monotonic=100.0)
     assert window.active(now=154.0)
-    assert window.renew(60, started_monotonic=90.0, now=160.0) is False
+    assert window.renew(60, started_monotonic=150.0, now=160.0) is False
     assert window.lost is True
     assert window.active(now=161.0) is False
 

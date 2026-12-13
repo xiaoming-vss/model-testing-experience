@@ -415,8 +415,7 @@ async def test_completion_stops_at_lease_deadline_and_keeps_result(tmp_path: Pat
 
     await poller._report(_CLAIM, result, workspace, window)
 
-    assert client.attempts >= 2
-    assert client.attempts < 5
+    assert client.attempts == 1
     saved = json.loads(workspace.result_path.read_text(encoding="utf-8"))
     assert saved["status"] == "stopped"
 

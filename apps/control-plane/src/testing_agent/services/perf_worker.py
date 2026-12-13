@@ -5,11 +5,20 @@ import json
 from datetime import UTC, datetime
 from typing import Any
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from testing_agent.core.enums import RUN_TERMINAL_STATUSES, PerfRunStatus
-from testing_agent.core.errors import AppError, ErrBadRequest, ErrForbidden, ErrNotFound
+from testing_agent.core.errors import (
+    AppError,
+    ErrBadRequest,
+    ErrForbidden,
+    ErrNotFound,
+    ErrWorkerLeaseLost,
+)
+from testing_agent.core.utc import as_utc
 from testing_agent.models.stored_file import StoredFile
+from testing_agent.models.worker_task import WorkerTask
 from testing_agent.repositories.worker_task import WorkerTaskRepository
 from testing_agent.schemas.perf_worker import (
     PerfClaimResponse,
@@ -56,10 +65,18 @@ class PerfWorkerService:
         self.credential_cipher = credential_cipher
         self.repository = WorkerTaskRepository(session)
 
-    async def claim(self, worker_id: str) -> dict[str, Any] | None:
+    async def claim(
+        self, worker_id: str, *, claim_request_id: str | None = None
+    ) -> dict[str, Any] | None:
         if not worker_id or not worker_id.strip():
             raise ErrBadRequest()
-        task = await self.repository.claim_pending("perf")
+        # Wait for the queue head so a concurrent replay cannot report an empty
+        # queue while its original claim is still assigning the only task.
+        task = await self.repository.claim_pending("perf", skip_locked=claim_request_id is None)
+        if claim_request_id is not None:
+            existing = await self.repository.find_perf_claim(worker_id, claim_request_id)
+            if existing is not None:
+                return await self._replay_claim(existing, worker_id)
         if task is None:
             return None
         try:
@@ -73,15 +90,36 @@ class PerfWorkerService:
             WorkerClaimRequest(worker_id=worker_id),
             lease_seconds=PERF_LEASE_SECONDS,
         )
-        await self.repository.commit()
-        response = PerfClaimResponse(
+        task.claim_request_id = claim_request_id
+        try:
+            await self.repository.commit()
+        except IntegrityError:
+            await self.session.rollback()
+            if claim_request_id is not None:
+                existing = await self.repository.find_perf_claim(worker_id, claim_request_id)
+                if existing is not None:
+                    return await self._replay_claim(existing, worker_id)
+            raise
+        return self._claim_payload(task, PERF_LEASE_SECONDS)
+
+    async def _replay_claim(self, task: WorkerTask, worker_id: str) -> dict[str, Any]:
+        ensure_worker_match(task, worker_id)
+        lease = as_utc(task.lease_expires_at)
+        remaining = int((lease - datetime.now(UTC)).total_seconds()) if lease else 0
+        if task.status != "claimed" or remaining < 1:
+            raise ErrWorkerLeaseLost()
+        await authorize_execution(self.session, task)
+        return self._claim_payload(task, min(PERF_LEASE_SECONDS, remaining))
+
+    @staticmethod
+    def _claim_payload(task: WorkerTask, lease_seconds: int) -> dict[str, Any]:
+        return PerfClaimResponse(
             task_id=task.task_id,
             task_type=task.task_type,
             run_id=task.run_id,
             status=task.status,
-            lease_seconds=PERF_LEASE_SECONDS,
-        )
-        return response.model_dump(by_alias=True)
+            lease_seconds=lease_seconds,
+        ).model_dump(by_alias=True)
 
     async def snapshot(self, task_id: str, worker_id: str) -> dict[str, Any]:
         task = await find_task(self.session, "perf", task_id)
