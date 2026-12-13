@@ -2,12 +2,15 @@
 
 import json
 import unittest
+from unittest.mock import AsyncMock, patch
 
 from testing_agent_ai_worker.tasks.functional_case_generate.detailed_batches import (
     _build_model_batches,
 )
+from testing_agent_ai_worker.tasks.functional_case_generate.point_drafts import merge_drafts
 from testing_agent_ai_worker.tasks.functional_case_generate.validation import validate_output
 from testing_agent_ai_worker.tasks.runtime_json import ModelContractError
+from testing_agent_ai_worker.traceable_test_points import TraceableTestPointsError
 
 
 class TraceablePointTest(unittest.TestCase):
@@ -29,8 +32,48 @@ class TraceablePointTest(unittest.TestCase):
             self.assertEqual(batch["payload"]["testPoints"], [point])
             self.assertEqual(batch["payload"]["coverageGaps"], artifact["coverageGaps"])
             self.assertNotIn("categories", batch["payload"])
-        with self.assertRaises(ValueError):
-            _build_model_batches(json.dumps({"categories": []}))
+        with self.assertRaisesRegex(
+            ModelContractError,
+            r"测试点格式错误: \$ 不符合 (?:additionalProperties|required) 规则",
+        ) as exc:
+            _build_model_batches(json.dumps({"categories": ["SECRET-CATEGORY-VAL"]}))
+        self.assertNotIn("SECRET-CATEGORY-VAL", str(exc.exception))
+        self.assertIsInstance(exc.exception.__cause__, TraceableTestPointsError)
+
+    def test_detailed_batches_and_point_drafts_raise_model_contract_error(self):
+        from tests.unit.tasks.functional_case_generate.fixtures import (
+            analysis,
+            material,
+            traceable_points,
+        )
+
+        bad_name = traceable_points()
+        bad_name["testPoints"][0]["name"] = "【登录】非法名称SECRET-NAME"
+        with self.assertRaisesRegex(
+            ModelContractError, r"testPoints\[0\] 名称与功能项不一致"
+        ) as batch_exc:
+            _build_model_batches(json.dumps(bad_name))
+        self.assertNotIn("SECRET-NAME", str(batch_exc.exception))
+        self.assertIsInstance(batch_exc.exception.__cause__, TraceableTestPointsError)
+
+        bad_ref = traceable_points()
+        bad_ref["testPoints"][0]["materialBlockIds"] = ["SECRET-BLOCK-ID"]
+        with self.assertRaisesRegex(
+            ModelContractError, r"testPoints\[0\]\.materialBlockIds 引用了不存在的标识"
+        ) as ref_exc:
+            merge_drafts([json.dumps(bad_ref)], material(), analysis())
+        self.assertNotIn("SECRET-BLOCK-ID", str(ref_exc.exception))
+        self.assertNotIn("tp-1", str(ref_exc.exception))
+        self.assertIsInstance(ref_exc.exception.__cause__, TraceableTestPointsError)
+
+        bad_schema = traceable_points()
+        bad_schema["testPoints"][0]["dimension"] = "SECRET-DIM"
+        with self.assertRaisesRegex(
+            ModelContractError, r"测试点格式错误: testPoints\.0\.dimension 不符合 enum 规则"
+        ) as schema_exc:
+            merge_drafts([json.dumps(bad_schema)], material(), analysis())
+        self.assertNotIn("SECRET-DIM", str(schema_exc.exception))
+        self.assertIsInstance(schema_exc.exception.__cause__, TraceableTestPointsError)
 
     def test_material_with_marker_does_not_override_frozen_analysis(self):
         from testing_agent_ai_worker.tasks.functional_case_generate.chain import (
@@ -98,6 +141,7 @@ class TraceablePointTest(unittest.TestCase):
             )
         self.assertNotIn("P1", str(exc.exception))
         self.assertNotIn("unknown", str(exc.exception))
+        self.assertIsInstance(exc.exception.__cause__, TraceableTestPointsError)
 
 
 if __name__ == "__main__":
@@ -460,3 +504,57 @@ class TraceableReviewTest(unittest.IsolatedAsyncioTestCase):
         issue.update(kind="missing", targetType="missing", targetId=None, materialBlockIds=[])
         with self.assertRaisesRegex(OutputValidationError, "遗漏测试点缺少材料依据"):
             _validate_review({"issues": [issue]}, "coverage", [], material, scope)
+
+    async def test_traceable_review_raises_model_contract_error_on_invalid_candidate(self):
+        import tempfile
+        from pathlib import Path
+
+        from testing_agent_ai_worker.tasks.functional_case_generate.traceable_review import (
+            generate_traceable_points,
+        )
+        from tests.unit.tasks.functional_case_generate.fixtures import (
+            analysis,
+            material,
+            traceable_points,
+        )
+
+        bad_ref = traceable_points()
+        bad_ref["testPoints"][0]["materialBlockIds"] = ["SECRET-BLOCK-ID"]
+        bad_schema = traceable_points()
+        bad_schema["testPoints"][0]["dimension"] = "SECRET-DIM"
+        cases = [
+            (bad_ref, r"testPoints\[0\]\.materialBlockIds 引用了不存在的标识", "SECRET-BLOCK-ID"),
+            (
+                bad_schema,
+                r"测试点格式错误: testPoints\.0\.dimension 不符合 enum 规则",
+                "SECRET-DIM",
+            ),
+        ]
+
+        async def unused_generate(_prompt, _phase):
+            raise AssertionError("generate should not be invoked when generate_validated is mocked")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ref = Path(tmp) / "skills/test/references"
+            ref.mkdir(parents=True)
+            for name in ("design-audit.md", "independent-review.md"):
+                (ref / name).write_text("review rules")
+            for payload, expected_pattern, secret in cases:
+                with (
+                    self.subTest(secret=secret),
+                    patch(
+                        "testing_agent_ai_worker.tasks.functional_case_generate.traceable_review.generate_validated",
+                        new=AsyncMock(return_value=json.dumps(payload)),
+                    ),
+                    self.assertRaisesRegex(ModelContractError, expected_pattern) as exc,
+                ):
+                    await generate_traceable_points(
+                        generation_input="input",
+                        material=material(),
+                        scope=analysis(),
+                        workspace=tmp,
+                        generate=unused_generate,
+                        skill_name="test",
+                    )
+                self.assertNotIn(secret, str(exc.exception))
+                self.assertIsInstance(exc.exception.__cause__, TraceableTestPointsError)

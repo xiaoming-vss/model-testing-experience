@@ -64,6 +64,18 @@ class CaseRetentionError(ValueError):
     """A revision dropped current cases that it did not declare in ``removedCases``."""
 
 
+def validate_traceable_points(
+    value: Any,
+    material: dict[str, Any] | None = None,
+    analysis: dict[str, Any] | None = None,
+) -> None:
+    """Validate traceable test points and translate contract errors to ``ModelContractError``."""
+    try:
+        validate_traceable_test_points(value, material, analysis)
+    except TraceableTestPointsError as exc:
+        raise ModelContractError(str(exc)) from exc
+
+
 def validate_output(
     stage: str,
     raw: str,
@@ -89,10 +101,7 @@ def validate_output(
                 for point in parsed["testPoints"]:
                     if isinstance(point, dict):
                         point.pop("confirmedCriteria", None)
-        try:
-            validate_traceable_test_points(parsed, material, analysis)
-        except TraceableTestPointsError as exc:
-            raise ModelContractError(str(exc)) from None
+        validate_traceable_points(parsed, material, analysis)
         if point_revision is not None:
             retain_point_confirmations(parsed, point_revision)
         return json.dumps(parsed, ensure_ascii=False)
