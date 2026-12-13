@@ -77,7 +77,7 @@ def test_browser_start_timeout_or_stop_exits_driver(monkeypatch, tmp_path, kind,
             snapshot = UiCaseRunSnapshot(
                 task_id="task",
                 run_id="run",
-                case=UiCaseSnapshot(case_id="case", name="case"),
+                case=UiCaseSnapshot(case_id="case"),
             )
         else:
             monkeypatch.setattr(suite_runner, "async_playwright", Driver)
@@ -191,7 +191,7 @@ def test_stopping_runner_closes_browser_after_context_and_trace_stall(
             snapshot = UiCaseRunSnapshot(
                 task_id="task",
                 run_id="run",
-                case=UiCaseSnapshot(case_id="case", name="case"),
+                case=UiCaseSnapshot(case_id="case"),
             )
         else:
             monkeypatch.setattr(suite_runner, "async_playwright", Driver)

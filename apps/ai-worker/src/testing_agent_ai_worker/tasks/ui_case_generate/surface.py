@@ -30,7 +30,6 @@ from .completion import xpath_literal
 from .surface_browser import BrowserUnavailable, SurfaceBrowser
 from .surface_models import Action, Locator, SurfaceScope, Verification
 
-SCHEMA = "ui_test_surface/1.0"
 logger = logging.getLogger(__name__)
 MAX_NAVIGATION_ROUNDS = 14
 OVERLAY_CONTAINER_KINDS = {"drawer", "modal", "dialog", "popover", "message", "notification"}

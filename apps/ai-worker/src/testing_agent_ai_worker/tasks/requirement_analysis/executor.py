@@ -6,7 +6,7 @@ from testing_agent_ai_worker.agent.config_builder import task_config_path
 from testing_agent_ai_worker.agent.paths import resolve_task_workspace
 from testing_agent_ai_worker.agent.skill_step import run_skill_step
 from testing_agent_ai_worker.config.models import AgentBackendConfig
-from testing_agent_ai_worker.models.execution import TaskResult, TaskStatus
+from testing_agent_ai_worker.models.execution import TaskResult
 from testing_agent_ai_worker.models.task import Task
 from testing_agent_ai_worker.tasks.requirement_analysis.document_type import extraction_skill
 from testing_agent_ai_worker.tasks.requirement_analysis.history_stage import execute_history_stage
@@ -46,15 +46,7 @@ class RequirementAnalysisExecutor(TaskExecutor):
 
     def execute(self, task: Task, started_at: datetime, progress_callback) -> TaskResult | None:
         if task.task_type != "requirement_analysis":
-            return TaskResult(
-                task_id=task.task_id,
-                attempt_id=task.attempt_id,
-                generate_task_id=task.generate_task_id,
-                status=TaskStatus.FAILED,
-                error_message=f"不支持的任务类型: {task.task_type}",
-                started_at=started_at,
-                finished_at=datetime.now().astimezone(),
-            )
+            return TaskResult.failed(task, started_at, f"不支持的任务类型: {task.task_type}")
         stage = task.current_stage or "extracting_text"
         if stage == "historical_test_case_verification":
             with task_config_path(agent_config=self.agent_config, task=task) as config_path:
@@ -81,14 +73,8 @@ class RequirementAnalysisExecutor(TaskExecutor):
             task.payload.document_type
         )
         if task.payload.document_type not in SUPPORTED_REQUIREMENT_ANALYSIS_DOCUMENT_TYPES:
-            return TaskResult(
-                task_id=task.task_id,
-                attempt_id=task.attempt_id,
-                generate_task_id=task.generate_task_id,
-                status=TaskStatus.FAILED,
-                error_message=f"不支持的 document_type: {task.payload.document_type}",
-                started_at=started_at,
-                finished_at=datetime.now().astimezone(),
+            return TaskResult.failed(
+                task, started_at, f"不支持的 document_type: {task.payload.document_type}"
             )
         workspace = resolve_task_workspace(self.agent_config, task)
         with task_config_path(agent_config=self.agent_config, task=task) as config_path:

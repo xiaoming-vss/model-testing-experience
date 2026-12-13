@@ -60,6 +60,22 @@ class OutputRepairTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("SECRET-MARKER", str(error.exception))
         self.assertEqual({"value": 1e12}, strict_json('{"value":1e12}'))
 
+    async def test_repair_returns_only_the_successful_parsed_result(self):
+        calls = []
+
+        async def validate(text):
+            calls.append(text)
+            return json.loads(text)
+
+        raw, parsed = await generate_validated(
+            stage="example",
+            inputs="input",
+            generate=Mock(side_effect=["invalid", "[1]"]),
+            validate=validate,
+        )
+        self.assertEqual(calls, ["invalid", "[1]"])
+        self.assertEqual((raw, parsed), ("[1]", [1]))
+
     async def test_backend_truncation_is_terminal_and_retained(self):
         generate = Mock(side_effect=incomplete_output_error("max_output_tokens"))
         validate = Mock()

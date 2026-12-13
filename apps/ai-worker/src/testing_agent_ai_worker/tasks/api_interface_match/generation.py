@@ -71,22 +71,16 @@ async def generate_phase[T](
         repair_attempt = event["repairAttempt"]
         log_call("repairing", logging.WARNING)
 
-    result: T
-
-    def validate_response(raw: str) -> None:
-        nonlocal result
-        result = validate(strip_json_fence(raw))
-
     log_call("started")
     status = "failed"
     try:
-        await generate_validated(
+        _, result = await generate_validated(
             stage="match",
             inputs=prompt,
             generate=lambda message: agent.run(
                 message, session_key=f"{task.session_key}:match:{suffix}"
             ),
-            validate=validate_response,
+            validate=lambda raw: validate(strip_json_fence(raw)),
             report=report_repair,
             repair_instruction=repair_instruction,
             max_repairs=max_repairs,

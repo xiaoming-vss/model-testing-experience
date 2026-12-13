@@ -3,7 +3,7 @@ import unittest
 
 import yaml
 
-from testing_agent_ai_worker.tasks.ui_case_generate.executor import _validate_ui_cases_yaml
+from testing_agent_ai_worker.tasks.ui_case_generate.executor import _validate_ui_stage_yaml
 
 
 def draft():
@@ -40,27 +40,27 @@ class MissingFieldsTests(unittest.TestCase):
     def test_draft_accepted_without_mutation(self):
         data = draft()
         before = copy.deepcopy(data)
-        self.assertEqual(_validate_ui_cases_yaml(yaml.safe_dump(data)), 1)
+        self.assertEqual(_validate_ui_stage_yaml(yaml.safe_dump(data)), 1)
         self.assertEqual(data, before)
 
     def test_missing_metadata_is_not_a_general_bypass(self):
         data = draft()
         data[0]["stepsJson"][0]["keyword"] = "hover"
         with self.assertRaises(ValueError):
-            _validate_ui_cases_yaml(yaml.safe_dump(data))
+            _validate_ui_stage_yaml(yaml.safe_dump(data))
 
     def test_missing_null_without_metadata_rejected(self):
         data = draft()
         data[0]["stepsJson"][0].pop("missingFields")
         with self.assertRaises(ValueError):
-            _validate_ui_cases_yaml(yaml.safe_dump(data))
+            _validate_ui_stage_yaml(yaml.safe_dump(data))
 
     def test_completed_file_accepted(self):
         data = draft()
         data[0]["stepsJson"][0].update(
             locatorType="test_id", locatorValue="format", missingFields=[]
         )
-        self.assertEqual(_validate_ui_cases_yaml(yaml.safe_dump(data)), 1)
+        self.assertEqual(_validate_ui_stage_yaml(yaml.safe_dump(data)), 1)
 
     def test_wrong_metadata_rejected(self):
         for invalid in [None, {}, "pending", [{}]]:
@@ -68,13 +68,13 @@ class MissingFieldsTests(unittest.TestCase):
                 data = draft()
                 data[0]["stepsJson"][0]["missingFields"] = invalid
                 with self.assertRaises(ValueError):
-                    _validate_ui_cases_yaml(yaml.safe_dump(data))
+                    _validate_ui_stage_yaml(yaml.safe_dump(data))
 
     def test_stale_pending_field_rejected(self):
         data = draft()
         data[0]["stepsJson"][0]["locatorType"] = "test_id"
         with self.assertRaises(ValueError):
-            _validate_ui_cases_yaml(yaml.safe_dump(data))
+            _validate_ui_stage_yaml(yaml.safe_dump(data))
 
     def test_assert_timeout_is_not_a_missing_business_expectation(self):
         for keyword, locator_value in [
@@ -92,12 +92,12 @@ class MissingFieldsTests(unittest.TestCase):
                 )
                 step["missingFields"][0].update(fields=["operationValue"], reason="缺少基线清单")
                 with self.assertRaisesRegex(ValueError, "第 1 条.*第 1 个步骤.*milliseconds"):
-                    _validate_ui_cases_yaml(yaml.safe_dump(data))
+                    _validate_ui_stage_yaml(yaml.safe_dump(data))
                 step.update(operationValue="5000", missingFields=[])
-                self.assertEqual(_validate_ui_cases_yaml(yaml.safe_dump(data)), 1)
+                self.assertEqual(_validate_ui_stage_yaml(yaml.safe_dump(data)), 1)
 
     def test_no_candidates_is_an_empty_result_not_fabricated_test(self):
-        self.assertEqual(_validate_ui_cases_yaml("[]"), 0)
+        self.assertEqual(_validate_ui_stage_yaml("[]"), 0)
 
 
 if __name__ == "__main__":

@@ -253,7 +253,7 @@ class RepairTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(json.loads(output), traceable_points())
 
     async def test_batch_duplicate_repairs_later_batch_no_partial_publish(self):
-        calls, progress = [], []
+        calls = []
 
         class Bot:
             async def __aenter__(self):
@@ -272,12 +272,10 @@ class RepairTests(unittest.IsolatedAsyncioTestCase):
             session_key="test",
             skill_name="mtx-generate-solution-test-cases",
             from_config=lambda **kw: Bot(),
-            on_progress=lambda *args: progress.append(args),
         )
         self.assertEqual(len(calls), 3)
         self.assertIn("duplicate", calls[2])
         self.assertEqual(len(json.loads(result)["cases"]), 2)
-        self.assertTrue(all(p[0] == "" for p in progress))
 
     async def test_sdk_errors_do_not_trigger_repairs(self):
         calls = []

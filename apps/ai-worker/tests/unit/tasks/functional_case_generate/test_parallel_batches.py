@@ -76,6 +76,10 @@ class ParallelBatchesTests(unittest.IsolatedAsyncioTestCase):
             any(sum(m["status"] == "running" for m in p["modules"]) == 2 for p in snapshots)
         )
         self.assertEqual(snapshots[-1]["status"], "completed")
+        self.assertEqual([m["caseCount"] for m in snapshots[-1]["modules"]], [1, 1, 1])
+        self.assertTrue(
+            all("cases" not in module for event in snapshots for module in event["modules"])
+        )
         self.assertEqual([p["sequence"] for p in snapshots], list(range(1, len(snapshots) + 1)))
         self.assertTrue(all(m["status"] == "queued" for m in snapshots[0]["modules"]))
 

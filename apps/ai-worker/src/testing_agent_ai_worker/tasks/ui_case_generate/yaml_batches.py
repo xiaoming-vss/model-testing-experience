@@ -152,11 +152,11 @@ async def generate_yaml_batches(
         if user_instruction.strip():
             prompt += "\n用户生成指令：\n" + user_instruction.strip()
 
-        def validate_candidate(text: str) -> None:
-            validate_module(text, batch_designs, validate_yaml, require_legacy=True)
+        def validate_candidate(text: str) -> list[dict[str, Any]]:
+            return validate_module(text, batch_designs, validate_yaml, require_legacy=True)
 
         progress(dict(status="generating"))
-        raw = await generate_validated(
+        raw, rows = await generate_validated(
             stage="ui_yaml",
             inputs=prompt,
             generate=lambda text: generate(text, index),
@@ -166,7 +166,6 @@ async def generate_yaml_batches(
             repair_instruction="按 Skill 的生成修订规则返回本模块产物。",
         )
         review_inputs.append((index, inputs, raw, keep))
-        rows = parse_yaml(raw)
         results.update({case["caseId"]: row for case, row in zip(keep, rows, strict=True)})
         metadata["completedCases"] = len(results)
         progress(dict(status="validated", batchCaseCount=len(rows)))

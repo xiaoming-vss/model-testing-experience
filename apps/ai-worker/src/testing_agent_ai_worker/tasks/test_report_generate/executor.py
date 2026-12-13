@@ -51,27 +51,11 @@ class TestReportExecutor(TaskExecutor):
         """执行测试报告生成。"""
 
         if task.task_type != "test_report_generate":
-            return TaskResult(
-                task_id=task.task_id,
-                attempt_id=task.attempt_id,
-                generate_task_id=task.generate_task_id,
-                status=TaskStatus.FAILED,
-                error_message=f"不支持的任务类型: {task.task_type}",
-                started_at=started_at,
-                finished_at=datetime.now().astimezone(),
-            )
+            return TaskResult.failed(task, started_at, f"不支持的任务类型: {task.task_type}")
 
         daily_metrics = self._resolve_daily_metrics(task)
         if not daily_metrics:
-            return TaskResult(
-                task_id=task.task_id,
-                attempt_id=task.attempt_id,
-                generate_task_id=task.generate_task_id,
-                status=TaskStatus.FAILED,
-                error_message="test_report_generate 缺少 dailyMetrics",
-                started_at=started_at,
-                finished_at=datetime.now().astimezone(),
-            )
+            return TaskResult.failed(task, started_at, "test_report_generate 缺少 dailyMetrics")
 
         workspace = resolve_task_workspace(self.agent_config, task)
 

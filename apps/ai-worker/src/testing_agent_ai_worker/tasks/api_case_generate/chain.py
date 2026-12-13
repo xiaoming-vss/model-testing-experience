@@ -185,7 +185,7 @@ async def run_api_stage(
         raise UserFacingError("不支持的 API 生成阶段")
     factory = from_config or create_agent
     async with factory(config_path=config_path, workspace=workspace) as bot:
-        return await generate_validated(
+        raw, _ = await generate_validated(
             stage=stage,
             inputs=build_skill_message(
                 skill_name=skill, body_text=input_text, extra_instruction=extra_instruction
@@ -197,3 +197,4 @@ async def run_api_stage(
             diagnostic_dir=Path(workspace) / "diagnostics" / "api-output" if workspace else None,
             report=on_validation_progress,
         )
+        return raw

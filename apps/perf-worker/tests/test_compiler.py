@@ -114,10 +114,11 @@ def test_vus_ramp_scenario(tmp_path: Path) -> None:
     assert [stage["target"] for stage in scenario["stages"]] == [3, 3, 0]
 
 
-def test_request_rate_scenario(tmp_path: Path) -> None:
+@pytest.mark.parametrize("model", ["arrival_rate", "request_rate"])
+def test_rate_scenario(tmp_path: Path, model: str) -> None:
     data = base_spec_dict()
     data["case"]["load"] = {
-        "model": "request_rate",
+        "model": model,
         "rate": 10,
         "timeUnit": "1s",
         "duration": "2s",

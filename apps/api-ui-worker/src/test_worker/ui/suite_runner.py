@@ -15,6 +15,7 @@ from ..contracts.types import (
     UiStepRunResult,
     UiSuiteItemRunResult,
     UiSuiteItemRunStatus,
+    UiSuiteItemStartedPayload,
     UiSuiteRunItemSnapshot,
     UiSuiteRunResult,
     UiSuiteRunStatus,
@@ -23,7 +24,7 @@ from ..contracts.types import (
 )
 from ..control_plane.client import ControlPlaneClient, ExecutionLeaseLost
 from ..core import logger
-from ..core.reporting import ReportDeliveryError, deliver
+from ..core.reporting import ReportDeliveryError, deliver, now_iso
 from .browser_cancellation import (
     await_browser_start,
     close_browser_resource,
@@ -35,7 +36,7 @@ from .browser_options import (
     screenshot_policy_from_suite,
 )
 from .playwright_session import playwright_session
-from .step_executor import StepExecutionContext, StepExecutor, now_iso
+from .step_executor import StepExecutionContext, StepExecutor
 from .step_normalizer import enabled_case_steps
 from .step_sequence import execute_steps
 from .variables import StepVariableResolver
@@ -178,11 +179,11 @@ class UiSuiteRunner:
                     await self._report_suite_item_started(
                         snapshot.task_id,
                         item.item_id,
-                        {
-                            "runId": snapshot.run_id,
-                            "caseId": item.case.case_id,
-                            "startedAt": case_started_at,
-                        },
+                        UiSuiteItemStartedPayload(
+                            run_id=snapshot.run_id,
+                            case_id=item.case.case_id,
+                            started_at=case_started_at,
+                        ),
                     )
 
                     # 执行用例
@@ -344,23 +345,18 @@ class UiSuiteRunner:
         )
 
     async def _report_suite_item_started(
-        self, task_id: str, item_id: str, payload: dict
+        self, task_id: str, item_id: str, payload: UiSuiteItemStartedPayload
     ) -> None:
         """上报测试集项开始"""
         if not self._control_plane_client:
             return
-        from ..contracts.types import UiSuiteItemStartedPayload
 
         await deliver(
             task_id,
             self._control_plane_client.report_suite_item_started,
             task_id,
             item_id,
-            UiSuiteItemStartedPayload(
-                run_id=payload.get("runId", ""),
-                case_id=payload.get("caseId", ""),
-                started_at=payload.get("startedAt", ""),
-            ),
+            payload,
         )
 
     async def _report_suite_item_completed(

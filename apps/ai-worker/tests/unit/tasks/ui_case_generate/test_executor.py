@@ -5,7 +5,6 @@ from testing_agent_ai_worker.config.models import PiConfig
 from testing_agent_ai_worker.models.task import RepositoryBinding, Task, TaskPayload
 from testing_agent_ai_worker.tasks.ui_case_generate.executor import (
     UiCaseExecutor,
-    _validate_ui_cases_yaml,
     _validate_ui_stage_yaml,
 )
 from testing_agent_ai_worker.tasks.ui_case_generate.repository_source import (
@@ -125,7 +124,7 @@ class UiCaseExecutorTests(unittest.TestCase):
 
     def test_validator_rejects_single_mapping(self) -> None:
         with self.assertRaisesRegex(ValueError, "顶层必须是 YAML list"):
-            _validate_ui_cases_yaml(VALID_YAML.removeprefix("- ").replace("\n  ", "\n"))
+            _validate_ui_stage_yaml(VALID_YAML.removeprefix("- ").replace("\n  ", "\n"))
 
     def test_validator_accepts_multiple_cases_with_empty_steps_and_incrementing_order(self) -> None:
         output = """- name: 登录成功
@@ -137,33 +136,32 @@ class UiCaseExecutorTests(unittest.TestCase):
   stepsJson: []
   orderNo: 2
 """
-        self.assertEqual(2, _validate_ui_cases_yaml(output))
+        self.assertEqual(2, _validate_ui_stage_yaml(output))
 
     def test_validator_accepts_all_supported_keyword_contracts(self) -> None:
-        self.assertEqual(1, _validate_ui_cases_yaml(ALL_KEYWORDS_YAML))
         self.assertEqual(1, _validate_ui_stage_yaml(ALL_KEYWORDS_YAML))
 
     def test_validator_rejects_invalid_case_and_step_order(self) -> None:
         with self.assertRaisesRegex(ValueError, "跨用例连续递增"):
-            _validate_ui_cases_yaml(VALID_YAML.rsplit("orderNo: 1", 1)[0] + "orderNo: 2\n")
+            _validate_ui_stage_yaml(VALID_YAML.rsplit("orderNo: 1", 1)[0] + "orderNo: 2\n")
         with self.assertRaisesRegex(ValueError, "从 1 开始连续递增"):
-            _validate_ui_cases_yaml(VALID_YAML.replace("- orderNo: 1", "- orderNo: 2", 1))
+            _validate_ui_stage_yaml(VALID_YAML.replace("- orderNo: 1", "- orderNo: 2", 1))
 
     def test_validator_rejects_unsupported_keyword_and_locator_type(self) -> None:
         with self.assertRaisesRegex(ValueError, "keyword 不受支持"):
-            _validate_ui_cases_yaml(
+            _validate_ui_stage_yaml(
                 ALL_KEYWORDS_YAML.replace("keyword: reload", "keyword: wait_visible")
             )
         with self.assertRaisesRegex(ValueError, "locatorType 不受支持"):
-            _validate_ui_cases_yaml(
+            _validate_ui_stage_yaml(
                 ALL_KEYWORDS_YAML.replace("locatorType: css", "locatorType: id", 1)
             )
 
     def test_validator_enforces_locator_rules(self) -> None:
         with self.assertRaisesRegex(ValueError, "locatorType 不受支持或缺失"):
-            _validate_ui_cases_yaml(ALL_KEYWORDS_YAML.replace("locatorType: css, ", "", 1))
+            _validate_ui_stage_yaml(ALL_KEYWORDS_YAML.replace("locatorType: css, ", "", 1))
         with self.assertRaisesRegex(ValueError, "不应包含 locatorType/locatorValue"):
-            _validate_ui_cases_yaml(
+            _validate_ui_stage_yaml(
                 ALL_KEYWORDS_YAML.replace(
                     "keyword: reload, ",
                     "keyword: reload, locatorType: css, locatorValue: body, ",
@@ -173,9 +171,9 @@ class UiCaseExecutorTests(unittest.TestCase):
 
     def test_validator_enforces_operation_value_rules(self) -> None:
         with self.assertRaisesRegex(ValueError, "必须包含 operationValue"):
-            _validate_ui_cases_yaml(ALL_KEYWORDS_YAML.replace("operationValue: /login, ", "", 1))
+            _validate_ui_stage_yaml(ALL_KEYWORDS_YAML.replace("operationValue: /login, ", "", 1))
         with self.assertRaisesRegex(ValueError, "不应包含 operationValue"):
-            _validate_ui_cases_yaml(
+            _validate_ui_stage_yaml(
                 ALL_KEYWORDS_YAML.replace(
                     "keyword: clear, ", "keyword: clear, operationValue: value, ", 1
                 )
@@ -183,19 +181,19 @@ class UiCaseExecutorTests(unittest.TestCase):
 
     def test_validator_enforces_comparator_rules(self) -> None:
         with self.assertRaisesRegex(ValueError, "comparator 必须是 eq 或 contains"):
-            _validate_ui_cases_yaml(
+            _validate_ui_stage_yaml(
                 ALL_KEYWORDS_YAML.replace("comparator: contains", "comparator: ne")
             )
         with self.assertRaisesRegex(ValueError, "不应包含 comparator"):
-            _validate_ui_cases_yaml(
+            _validate_ui_stage_yaml(
                 ALL_KEYWORDS_YAML.replace("keyword: click, ", "keyword: click, comparator: eq, ", 1)
             )
 
     def test_validator_requires_step_default_fields(self) -> None:
         with self.assertRaisesRegex(ValueError, "缺少必填字段"):
-            _validate_ui_cases_yaml(VALID_YAML.replace("      continueOnFailure: false\n", "", 1))
+            _validate_ui_stage_yaml(VALID_YAML.replace("      continueOnFailure: false\n", "", 1))
         with self.assertRaisesRegex(ValueError, "缺少必填字段"):
-            _validate_ui_cases_yaml(VALID_YAML.replace("      enabled: true\n", "", 1))
+            _validate_ui_stage_yaml(VALID_YAML.replace("      enabled: true\n", "", 1))
 
 
 if __name__ == "__main__":

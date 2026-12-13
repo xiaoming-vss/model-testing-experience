@@ -9,9 +9,8 @@ import asyncio
 import random
 import time
 from collections.abc import Awaitable, Callable
-from datetime import datetime, timezone
-from typing import Any, Literal, TypeVar
 from contextlib import suppress
+from typing import Any, Literal, TypeVar
 
 from ..api.case_runner import ApiCaseRunner
 from ..api.collection_runner import ApiCollectionRunner
@@ -33,15 +32,10 @@ from ..control_plane.client import (
     raise_if_lease_lost,
 )
 from ..core import logger
-from ..core.reporting import ReportDeliveryError, deliver
+from ..core.reporting import ReportDeliveryError, deliver, now_iso
 from ..ui.case_runner import UiCaseRunner
 from ..ui.suite_runner import UiSuiteRunner
 from .task_notifications import listen_for_tasks, publish_worker_presence, wait_for_task
-
-
-def _now_iso() -> str:
-    """获取当前时间的 ISO 格式字符串"""
-    return datetime.now(timezone.utc).isoformat()
 
 
 def _fallback_wait_seconds(interval_ms: int) -> float:
@@ -491,7 +485,7 @@ class TaskPoller:
                     task.task_id,
                     UiTaskStartedPayload(
                         worker_id=self._config.worker_id,
-                        started_at=_now_iso(),
+                        started_at=now_iso(),
                     ),
                 )
             )
@@ -502,7 +496,9 @@ class TaskPoller:
         lease.renew()
 
         # 启动心跳定时器
-        heartbeat_task = asyncio.create_task(self._heartbeat_loop(task.task_id, lease))
+        heartbeat_task = asyncio.create_task(
+            self._heartbeat_loop("ui", task.task_id, lease)
+        )
 
         try:
             # 获取任务快照
@@ -622,27 +618,29 @@ class TaskPoller:
             except asyncio.CancelledError:
                 pass
 
-    async def _heartbeat_loop(self, task_id: str, lease: TaskLease) -> None:
-        """
-        心跳循环
-
-        Args:
-            task_id: 任务 ID
-            lease: 本地租约窗口
-        """
+    async def _heartbeat_loop(
+        self, domain: Literal["api", "ui"], task_id: str, lease: TaskLease
+    ) -> None:
+        prefix = "api " if domain == "api" else ""
         while True:
             try:
                 await asyncio.sleep(self._config.heartbeat_interval_ms / 1000)
                 if task_id in self._finishing_tasks:
                     break
-                await asyncio.to_thread(
-                    self._control_plane_client.report_task_heartbeat,
-                    task_id,
-                    UiTaskHeartbeatPayload(
-                        worker_id=self._config.worker_id,
-                        heartbeat_at=_now_iso(),
-                    ),
-                )
+                if domain == "api":
+                    await asyncio.to_thread(
+                        self._control_plane_client.report_api_task_heartbeat,
+                        task_id,
+                        now_iso(),
+                    )
+                else:
+                    await asyncio.to_thread(
+                        self._control_plane_client.report_task_heartbeat,
+                        task_id,
+                        UiTaskHeartbeatPayload(
+                            worker_id=self._config.worker_id, heartbeat_at=now_iso()
+                        ),
+                    )
                 lease.renew()
             except asyncio.CancelledError:
                 break
@@ -650,13 +648,14 @@ class TaskPoller:
                 rejected = lease_rejection_status(e)
                 if rejected is None:
                     logger.warn(
-                        "heartbeat error", {"taskId": task_id, **_error_fields(e)}
+                        f"{prefix}heartbeat error",
+                        {"taskId": task_id, **_error_fields(e)},
                     )
                 else:
                     lease.expire()
                     if task_id not in self._finishing_tasks:
                         logger.warn(
-                            "task lease rejected",
+                            f"{prefix}task lease rejected",
                             {"taskId": task_id, "statusCode": rejected},
                         )
                     break
@@ -686,8 +685,8 @@ class TaskPoller:
                     run_id=task.run_id,
                     status=status,
                     success=False,
-                    started_at=_now_iso(),
-                    finished_at=_now_iso(),
+                    started_at=now_iso(),
+                    finished_at=now_iso(),
                     duration_ms=0,
                     error_message=error_message,
                 )
@@ -698,8 +697,8 @@ class TaskPoller:
                     case_id=task.case_id,
                     status=status,
                     success=False,
-                    started_at=_now_iso(),
-                    finished_at=_now_iso(),
+                    started_at=now_iso(),
+                    finished_at=now_iso(),
                     duration_ms=0,
                     error_message=error_message,
                     step_results=[],
@@ -728,7 +727,7 @@ class TaskPoller:
             },
         )
 
-        started_at = _now_iso()
+        started_at = now_iso()
         lease = TaskLease(task.get("leaseSeconds", 0) or DEFAULT_LEASE_SECONDS)
         snapshot_window = lease.snapshot_window()
         try:
@@ -744,7 +743,9 @@ class TaskPoller:
             self._log_lease_lost("api", task_id, error)
             return
         lease.renew()
-        heartbeat_task = asyncio.create_task(self._api_heartbeat_loop(task_id, lease))
+        heartbeat_task = asyncio.create_task(
+            self._heartbeat_loop("api", task_id, lease)
+        )
 
         try:
             snapshot = await _read_snapshot(
@@ -851,36 +852,6 @@ class TaskPoller:
             except asyncio.CancelledError:
                 pass
 
-    async def _api_heartbeat_loop(self, task_id: str, lease: TaskLease) -> None:
-        """API 任务心跳循环。"""
-        while True:
-            try:
-                await asyncio.sleep(self._config.heartbeat_interval_ms / 1000)
-                if task_id in self._finishing_tasks:
-                    break
-                await asyncio.to_thread(
-                    self._control_plane_client.report_api_task_heartbeat,
-                    task_id,
-                    _now_iso(),
-                )
-                lease.renew()
-            except asyncio.CancelledError:
-                break
-            except Exception as e:
-                rejected = lease_rejection_status(e)
-                if rejected is None:
-                    logger.warn(
-                        "api heartbeat error", {"taskId": task_id, **_error_fields(e)}
-                    )
-                else:
-                    lease.expire()
-                    if task_id not in self._finishing_tasks:
-                        logger.warn(
-                            "api task lease rejected",
-                            {"taskId": task_id, "statusCode": rejected},
-                        )
-                    break
-
     async def _report_api_task_error(
         self,
         task: dict,
@@ -894,7 +865,7 @@ class TaskPoller:
         if lease.is_expired():
             return
         try:
-            finished_at = _now_iso()
+            finished_at = now_iso()
             await self._report_completion(
                 "api",
                 task.get("taskId", ""),

@@ -11,18 +11,14 @@ import signal
 import sys
 from pathlib import Path
 
-from .core import logger
 from .api.case_runner import ApiCaseRunner
 from .api.collection_runner import ApiCollectionRunner
-from .core.config import load_config
+from .contracts.parsing import parse_snapshot_response
+from .contracts.types import UiCaseRunResult, UiSuiteRunResult, WorkerConfig
 from .control_plane.client import ControlPlaneClient
+from .core import logger
+from .core.config import load_config
 from .health import HealthServer, health_port_from_env
-from .contracts.parsing import (
-    parse_case_run_snapshot,
-    parse_snapshot_response,
-    parse_suite_run_snapshot,
-)
-from .contracts.types import WorkerConfig
 from .ui.case_runner import UiCaseRunner
 from .ui.suite_runner import UiSuiteRunner
 
@@ -50,118 +46,50 @@ async def _run_once(
     content = Path(snapshot_file).resolve().read_text(encoding="utf-8")
     parsed = json.loads(content)
 
-    # 解析快照
-    if "taskType" in parsed:
-        if parsed.get("taskType") == "api_case_debug" and parsed.get("caseRun"):
-            api_case_result = await ApiCaseRunner().run(parsed["caseRun"])
-            logger.info(
-                "once mode api case result",
-                {
-                    "taskId": api_case_result.get("taskId"),
-                    "status": api_case_result.get("status"),
-                    "success": api_case_result.get("success"),
-                },
-            )
-            return
-
-        if parsed.get("taskType") == "api_collection_run" and parsed.get(
-            "collectionRun"
-        ):
-            api_collection_result = await ApiCollectionRunner(
-                _NoopControlPlaneClient()
-            ).run(parsed["collectionRun"])
-            logger.info(
-                "once mode api collection result",
-                {
-                    "taskId": api_collection_result.get("taskId"),
-                    "status": api_collection_result.get("status"),
-                    "success": api_collection_result.get("success"),
-                },
-            )
-            return
-
-        snapshot = parse_snapshot_response(parsed)
-        if snapshot.task_type == "suite_run" and snapshot.suite_run:
-            suite_result = await suite_runner.run(snapshot.suite_run)
-            logger.info(
-                "once mode suite result",
-                {
-                    "taskId": suite_result.task_id,
-                    "status": suite_result.status,
-                    "success": suite_result.success,
-                },
-            )
-            return
-
-        if snapshot.task_type == "case_debug" and snapshot.case_run:
-            case_result = await case_runner.run(snapshot.case_run)
-            logger.info(
-                "once mode case result",
-                {
-                    "taskId": case_result.task_id,
-                    "status": case_result.status,
-                    "success": case_result.success,
-                },
-            )
-            return
-
+    if not isinstance(parsed, dict) or not parsed:
         raise ValueError("once 模式快照缺少可执行内容")
+    if "taskType" not in parsed:
+        if "items" in parsed:
+            if "collectionRunId" in parsed:
+                parsed = {"taskType": "api_collection_run", "collectionRun": parsed}
+            else:
+                parsed = {"taskType": "suite_run", "suiteRun": parsed}
+        elif "request" in parsed and "caseId" in parsed:
+            parsed = {"taskType": "api_case_debug", "caseRun": parsed}
+        else:
+            parsed = {"taskType": "case_debug", "caseRun": parsed}
 
-    if "collectionRunId" in parsed and "items" in parsed:
-        api_collection_result = await ApiCollectionRunner(
-            _NoopControlPlaneClient()
-        ).run(parsed)
-        logger.info(
-            "once mode api collection result",
-            {
-                "taskId": api_collection_result.get("taskId"),
-                "status": api_collection_result.get("status"),
-                "success": api_collection_result.get("success"),
-            },
+    kind = parsed["taskType"]
+    if kind in ("api_case_debug", "api_collection_run"):
+        collection = kind == "api_collection_run"
+        payload = parsed.get("collectionRun" if collection else "caseRun")
+        if not isinstance(payload, dict) or not payload:
+            raise ValueError("once 模式快照缺少可执行内容")
+        runner = (
+            ApiCollectionRunner(_NoopControlPlaneClient())
+            if collection
+            else ApiCaseRunner()
         )
-        return
-
-    # 直接是测试集快照
-    if "items" in parsed:
-        suite_snapshot = parse_suite_run_snapshot(parsed)
-        if suite_snapshot is None:
-            raise ValueError("once 模式测试集快照为空")
-        suite_result = await suite_runner.run(suite_snapshot)
-        logger.info(
-            "once mode suite result",
-            {
-                "taskId": suite_result.task_id,
-                "status": suite_result.status,
-                "success": suite_result.success,
-            },
-        )
-        return
-
-    if "request" in parsed and "caseId" in parsed:
-        api_case_result = await ApiCaseRunner().run(parsed)
-        logger.info(
-            "once mode api case result",
-            {
-                "taskId": api_case_result.get("taskId"),
-                "status": api_case_result.get("status"),
-                "success": api_case_result.get("success"),
-            },
-        )
-        return
-
-    # 直接是用例快照
-    case_snapshot = parse_case_run_snapshot(parsed)
-    if case_snapshot is None:
-        raise ValueError("once 模式用例快照为空")
-    case_result = await case_runner.run(case_snapshot)
-    logger.info(
-        "once mode case result",
-        {
-            "taskId": case_result.task_id,
-            "status": case_result.status,
-            "success": case_result.success,
-        },
-    )
+        result = await runner.run(payload)
+        label = "api collection" if collection else "api case"
+        summary = {key: result.get(key) for key in ("taskId", "status", "success")}
+    else:
+        ui_result: UiCaseRunResult | UiSuiteRunResult
+        snapshot = parse_snapshot_response(parsed)
+        if snapshot.suite_run:
+            ui_result = await suite_runner.run(snapshot.suite_run)
+            label = "suite"
+        elif snapshot.case_run:
+            ui_result = await case_runner.run(snapshot.case_run)
+            label = "case"
+        else:
+            raise ValueError("once 模式快照缺少可执行内容")
+        summary = {
+            "taskId": ui_result.task_id,
+            "status": ui_result.status,
+            "success": ui_result.success,
+        }
+    logger.info(f"once mode {label} result", summary)
 
 
 async def _run_poll(config: WorkerConfig) -> None:

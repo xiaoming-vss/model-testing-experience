@@ -224,48 +224,33 @@ class VusLoad(WireModel):
         return self
 
 
-class ArrivalRateLoad(WireModel):
+class _RateLoad(WireModel):
+    rate: int = Field(ge=1)
+    time_unit: str = "1s"
+    duration: str
+    pre_allocated_vus: int = Field(default=1, ge=1, alias="preAllocatedVUs")
+    max_vus: int = Field(default=10, ge=1, alias="maxVUs")
+
+    @field_validator("time_unit", "duration")
+    @classmethod
+    def _non_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("不能为空")
+        return value
+
+    @model_validator(mode="after")
+    def _max_vus(self) -> Self:
+        if self.max_vus < self.pre_allocated_vus:
+            raise ValueError("max_vus 不能小于 pre_allocated_vus")
+        return self
+
+
+class ArrivalRateLoad(_RateLoad):
     model: Literal["arrival_rate"] = "arrival_rate"
-    rate: int = Field(ge=1)
-    time_unit: str = "1s"
-    duration: str
-    pre_allocated_vus: int = Field(default=1, ge=1, alias="preAllocatedVUs")
-    max_vus: int = Field(default=10, ge=1, alias="maxVUs")
-
-    @field_validator("time_unit", "duration")
-    @classmethod
-    def _non_blank(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError("不能为空")
-        return value
-
-    @model_validator(mode="after")
-    def _max_vus(self) -> Self:
-        if self.max_vus < self.pre_allocated_vus:
-            raise ValueError("max_vus 不能小于 pre_allocated_vus")
-        return self
 
 
-class RequestRateLoad(WireModel):
+class RequestRateLoad(_RateLoad):
     model: Literal["request_rate"] = "request_rate"
-    rate: int = Field(ge=1)
-    time_unit: str = "1s"
-    duration: str
-    pre_allocated_vus: int = Field(default=1, ge=1, alias="preAllocatedVUs")
-    max_vus: int = Field(default=10, ge=1, alias="maxVUs")
-
-    @field_validator("time_unit", "duration")
-    @classmethod
-    def _non_blank(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError("不能为空")
-        return value
-
-    @model_validator(mode="after")
-    def _max_vus(self) -> Self:
-        if self.max_vus < self.pre_allocated_vus:
-            raise ValueError("max_vus 不能小于 pre_allocated_vus")
-        return self
 
 
 class StagedVusStage(WireModel):

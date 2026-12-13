@@ -140,3 +140,20 @@ def test_malformed_function_arguments_are_rejected():
         api_render("{{$randomInt low high}}", {})
     with pytest.raises(ValueError):
         api_render("{{$randomString many}}", {})
+
+
+@pytest.mark.parametrize("body_type", ["json", "form", "multipart", "raw"])
+def test_template_and_saved_request_render_variables_only_once(body_type):
+    body = '{"value":"{{first}}"}'
+    common = {"method": "post", "bodyType": body_type}
+    template = {
+        **common,
+        "baseUrl": "https://example.test",
+        "urlTemplate": "/items",
+        "bodyText" if body_type == "raw" else "bodyJson": body,
+    }
+    saved = {**common, "url": "https://example.test/items", "body": body}
+    variables = {"first": "{{second}}", "second": "must-not-expand"}
+    current = build_request({"requestTemplate": template}, variables)
+    assert current == build_request({"request": saved}, variables)
+    assert current[0]["body"] == '{"value":"{{second}}"}'

@@ -14,7 +14,7 @@ CLEANUP_TIMEOUT_SECONDS = 3.0
 BROWSER_START_TIMEOUT_SECONDS = 45.0
 
 
-def _consume_driver_result(task: asyncio.Future[Any]) -> None:
+def consume_driver_result(task: asyncio.Future[Any]) -> None:
     """A timed-out driver call can still finish while the browser closes."""
     with suppress(Exception, asyncio.CancelledError):
         task.result()
@@ -32,10 +32,10 @@ async def await_browser_start(operation: Awaitable[T]) -> T:
             asyncio.shield(pending), BROWSER_START_TIMEOUT_SECONDS
         )
     except TimeoutError:
-        pending.add_done_callback(_consume_driver_result)
+        pending.add_done_callback(consume_driver_result)
         raise TimeoutError("浏览器启动超时，请检查 Worker 资源后手动重试") from None
     except asyncio.CancelledError:
-        pending.add_done_callback(_consume_driver_result)
+        pending.add_done_callback(consume_driver_result)
         raise
 
 
@@ -53,13 +53,13 @@ async def close_browser_resource(
         await asyncio.wait_for(asyncio.shield(pending), CLEANUP_TIMEOUT_SECONDS)
         return True
     except TimeoutError:
-        pending.add_done_callback(_consume_driver_result)
+        pending.add_done_callback(consume_driver_result)
         logger.warn(
             "browser cleanup timed out", {"taskId": task_id, "resource": resource}
         )
         return False
     except asyncio.CancelledError:
-        pending.add_done_callback(_consume_driver_result)
+        pending.add_done_callback(consume_driver_result)
         raise
     except Exception as error:
         logger.warn(

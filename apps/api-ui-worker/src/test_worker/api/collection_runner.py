@@ -5,8 +5,8 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from ..core.reporting import deliver
-from .case_runner import ApiCaseRunner, now_iso
+from ..core.reporting import deliver, now_iso
+from .case_runner import ApiCaseRunner
 from .template_runtime import dump_runtime_vars, load_runtime_vars
 
 
@@ -36,47 +36,28 @@ class ApiCollectionRunner:
 
             if not item.get("enabled", True):
                 result = _skipped_item_result(case_run, "用例未启用", runtime_vars)
-                status_counts["skipped"] += 1
-                await deliver(
-                    snapshot["taskId"],
-                    self._control_plane_client.report_api_collection_item_completed,
-                    snapshot["taskId"],
-                    item_id,
-                    result,
-                )
-                continue
-
-            if halted:
+            elif halted:
                 result = _skipped_item_result(
                     case_run, "前置用例失败且未开启 continueOnFailure", runtime_vars
                 )
-                status_counts["skipped"] += 1
+            else:
+                item_started_at = now_iso()
                 await deliver(
                     snapshot["taskId"],
-                    self._control_plane_client.report_api_collection_item_completed,
+                    self._control_plane_client.report_api_collection_item_started,
                     snapshot["taskId"],
                     item_id,
-                    result,
+                    {
+                        "runId": case_run.get("runId", ""),
+                        "caseId": case_run.get("caseId", ""),
+                        "startedAt": item_started_at,
+                    },
                 )
-                continue
-
-            item_started_at = now_iso()
-            await deliver(
-                snapshot["taskId"],
-                self._control_plane_client.report_api_collection_item_started,
-                snapshot["taskId"],
-                item_id,
-                {
-                    "runId": case_run.get("runId", ""),
-                    "caseId": case_run.get("caseId", ""),
-                    "startedAt": item_started_at,
-                },
-            )
-            result = await self._case_runner.run(
-                case_run, runtime_vars, file_cache=file_cache
-            )
-            result["startedAt"] = item_started_at
-            runtime_vars.update(load_runtime_vars(result.get("runtimeVarsJson")))
+                result = await self._case_runner.run(
+                    case_run, runtime_vars, file_cache=file_cache
+                )
+                result["startedAt"] = item_started_at
+                runtime_vars.update(load_runtime_vars(result.get("runtimeVarsJson")))
             await deliver(
                 snapshot["taskId"],
                 self._control_plane_client.report_api_collection_item_completed,

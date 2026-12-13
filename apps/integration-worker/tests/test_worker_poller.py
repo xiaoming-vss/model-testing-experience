@@ -102,7 +102,7 @@ async def test_exhausted_shutdown_grace_is_a_warning_without_traceback(caplog):
     poller.stop_event.set()
     with caplog.at_level(logging.DEBUG, logger=LOGGER):
         await run
-    await cancel_remaining_tasks()
+    assert poller.execution is None
 
     (record,) = job_records(caplog)
     assert record.levelno == logging.WARNING
@@ -125,11 +125,49 @@ async def test_unknown_job_error_keeps_the_error_level_and_traceback(caplog):
     assert "private-marker" not in caplog.text
 
 
-async def cancel_remaining_tasks():
-    pending = [task for task in asyncio.all_tasks() if task is not asyncio.current_task()]
-    for task in pending:
-        task.cancel()
-    await asyncio.gather(*pending, return_exceptions=True)
+async def test_cancel_polling_waits_for_workflow_and_heartbeat():
+    started = asyncio.Event()
+    finished = asyncio.Event()
+
+    async def block(execution):
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            finished.set()
+
+    poller = build_poller(block)
+    run = asyncio.create_task(poller.run())
+    await started.wait()
+    run.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await run
+    assert finished.is_set()
+    assert poller.execution is None
+
+
+@pytest.mark.parametrize("phase", ["replay", "claim"])
+async def test_stop_during_recovery_or_claim_never_starts_workflow(phase):
+    async def unexpected(execution):
+        pytest.fail("workflow started after shutdown")
+
+    poller = build_poller(unexpected)
+    if phase == "replay":
+
+        async def replay():
+            poller.stop()
+
+        poller.steps.replay_evidence = replay
+    else:
+        claim = poller.control_plane.claim
+
+        async def stop_on_claim(*args):
+            poller.stop()
+            return await claim(*args)
+
+        poller.control_plane.claim = stop_on_claim
+    await poller.run()
+    assert poller.control_plane.claims == int(phase == "claim")
 
 
 @pytest.mark.parametrize(

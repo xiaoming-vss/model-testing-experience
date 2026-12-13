@@ -21,7 +21,6 @@ from test_worker.ui.step_sequence import execute_steps
 def test_runner_filters_and_stably_sorts_json_steps():
     case = UiCaseSnapshot(
         "case",
-        "Login",
         steps_json=[
             {"orderNo": 2, "keyword": "click"},
             {"orderNo": 1, "keyword": "open"},
@@ -45,14 +44,12 @@ def test_runner_filters_and_stably_sorts_json_steps():
 )
 def test_runner_rejects_invalid_json_steps(raw, message):
     with pytest.raises(ValueError, match=message):
-        enabled_case_steps(UiCaseSnapshot("case", "Login", steps_json=raw))
+        enabled_case_steps(UiCaseSnapshot("case", steps_json=raw))
 
 
 def test_runner_prefers_explicit_steps_before_validating_legacy_steps_json():
     step = UiStepDefinition(keyword="click", order_no=1)
-    case = UiCaseSnapshot(
-        "case", "Login", steps=[step], steps_json='[{"keyword":"open"}]'
-    )
+    case = UiCaseSnapshot("case", steps=[step], steps_json='[{"keyword":"open"}]')
     assert enabled_case_steps(case) == [step]
 
 

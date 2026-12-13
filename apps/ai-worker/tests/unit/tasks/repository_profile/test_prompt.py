@@ -8,8 +8,9 @@ from testing_agent_ai_worker.models.task import (
     Task,
     TaskPayload,
 )
+from testing_agent_ai_worker.skill_names import REPOSITORY_PROFILE_SKILL
+from testing_agent_ai_worker.tasks.repository_agent import build_repository_prompt
 from testing_agent_ai_worker.tasks.repository_profile.context import build_profile_context
-from testing_agent_ai_worker.tasks.repository_profile.prompt import build_profile_prompt
 from testing_agent_ai_worker.tasks.repository_profile.workspace import (
     ProfileRepoWorkspace,
     ProfileWorkspace,
@@ -79,8 +80,12 @@ class RepositoryProfilePromptTests(unittest.TestCase):
 
     def test_prompt_passes_frozen_context_and_repair_feedback_to_skill(self) -> None:
         context = build_profile_context(self.task, self.workspace)
-        prompt = build_profile_prompt(
-            context, self.workspace, previous_output="旧画像", errors=[{"path": "repositories"}]
+        prompt = build_repository_prompt(
+            skill_name=REPOSITORY_PROFILE_SKILL,
+            context=context.text,
+            code_root=self.workspace.code_root,
+            previous_output="旧画像",
+            errors=[{"path": "repositories"}],
         )
         self.assertIn("请先加载本地 skill：mtx-repository-profile-analysis", prompt)
         self.assertIn(str(self.root), prompt)

@@ -126,9 +126,6 @@ def parse_suite_run_snapshot(
 def _parse_case(case_data: Mapping[str, Any]) -> UiCaseSnapshot:
     return UiCaseSnapshot(
         case_id=str(case_data.get("caseId", "")),
-        name=str(case_data.get("name", "")),
-        suite_id=case_data.get("suiteId"),
-        description=case_data.get("description"),
         enabled=case_data.get("enabled"),
         order_no=case_data.get("orderNo"),
         steps_json=case_data.get("stepsJson"),
@@ -165,7 +162,6 @@ def parse_step_definition(raw: Mapping[str, Any], index: int) -> UiStepDefinitio
         timeout_ms=raw.get("timeoutMs"),
         continue_on_failure=raw.get("continueOnFailure"),
         enabled=raw.get("enabled"),
-        description=raw.get("description"),
         comparator=raw.get("comparator"),
         save_to=save_to,
         test_data_file=raw.get("testDataFile"),
@@ -192,8 +188,6 @@ def _parse_suite(
     if not suite_data:
         return None
     return UiSuiteSnapshot(
-        suite_id=str(suite_data.get("suiteId", "")),
-        name=str(suite_data.get("name", "")),
         headless=suite_data.get("headless"),
         slow_mo_ms=suite_data.get("slowMoMs"),
         viewport_width=suite_data.get("viewportWidth"),

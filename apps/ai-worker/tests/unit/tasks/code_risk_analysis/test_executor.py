@@ -27,7 +27,6 @@ from testing_agent_ai_worker.models.task import (
 from testing_agent_ai_worker.skill_names import CODE_RISK_SKILL
 from testing_agent_ai_worker.tasks.code_risk_analysis.context import ContextPackage
 from testing_agent_ai_worker.tasks.code_risk_analysis.executor import (
-    READ_ONLY_TOOLS,
     CodeRiskAnalysisExecutor,
 )
 from testing_agent_ai_worker.tasks.code_risk_analysis.workspace import (
@@ -220,7 +219,7 @@ class CodeRiskAnalysisExecutorTests(unittest.TestCase):
         self.assertEqual(TaskStatus.SUCCESS, result.status)
         self.assertIn("fetching_diff", [p.current_stage for p in progresses])
         call = runner.calls[0]
-        self.assertEqual(READ_ONLY_TOOLS, call["tools"])
+        self.assertEqual(("read", "grep", "find", "ls"), call["tools"])
         self.assertEqual(str(self.workspace.code_root), call["workspace"])
         self.assertIn(CODE_RISK_SKILL, call["input_text"])
         self.assertIn("需求理解记录正文", call["input_text"])

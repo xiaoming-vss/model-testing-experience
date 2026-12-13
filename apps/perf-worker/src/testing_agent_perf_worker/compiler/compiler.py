@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -57,44 +58,25 @@ def compile_run_spec(
     env_refs: set[str] = set()
     steps: list[dict[str, Any]] = []
 
+    env_names = set(spec.environment.variables)
     for step in spec.case.steps:
         _validate_step(step)
-        _check_value(
-            step.path,
+        check_value = partial(
+            _check_value,
             step_name=step.name,
             known_vars=known_vars,
             data_columns=data_columns,
-            env_names=set(spec.environment.variables),
+            env_names=env_names,
             env_refs=env_refs,
         )
+        check_value(step.path)
         for header_name, header_value in step.headers.items():
             if "{{" in header_name:
                 raise CompileError(f"步骤 {step.name} 的请求头名称不支持模板占位符")
-            _check_value(
-                header_value,
-                step_name=step.name,
-                known_vars=known_vars,
-                data_columns=data_columns,
-                env_names=set(spec.environment.variables),
-                env_refs=env_refs,
-            )
-        _check_value(
-            step.body,
-            step_name=step.name,
-            known_vars=known_vars,
-            data_columns=data_columns,
-            env_names=set(spec.environment.variables),
-            env_refs=env_refs,
-        )
+            check_value(header_value)
+        check_value(step.body)
         for check in step.checks:
-            _check_value(
-                check.value,
-                step_name=step.name,
-                known_vars=known_vars,
-                data_columns=data_columns,
-                env_names=set(spec.environment.variables),
-                env_refs=env_refs,
-            )
+            check_value(check.value)
 
         steps.append(step.model_dump(mode="json", by_alias=True))
         for rule in step.extract:
@@ -283,17 +265,7 @@ def _build_scenario(load: LoadSpec, stop_grace_seconds: int) -> dict[str, Any]:
             "duration": load.duration,
             "gracefulStop": graceful_stop,
         }
-    if isinstance(load, ArrivalRateLoad):
-        return {
-            "executor": "constant-arrival-rate",
-            "rate": load.rate,
-            "timeUnit": load.time_unit,
-            "duration": load.duration,
-            "preAllocatedVUs": load.pre_allocated_vus,
-            "maxVUs": load.max_vus,
-            "gracefulStop": graceful_stop,
-        }
-    if isinstance(load, RequestRateLoad):
+    if isinstance(load, (ArrivalRateLoad, RequestRateLoad)):
         return {
             "executor": "constant-arrival-rate",
             "rate": load.rate,

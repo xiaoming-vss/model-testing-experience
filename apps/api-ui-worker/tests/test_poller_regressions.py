@@ -165,7 +165,9 @@ def test_slow_heartbeat_http_does_not_block_async_browser_work():
             None,
             None,
         )
-        task = asyncio.create_task(poller._heartbeat_loop("fixture", TaskLease(5)))
+        task = asyncio.create_task(
+            poller._heartbeat_loop("ui", "fixture", TaskLease(5))
+        )
         try:
             assert await asyncio.wait_for(
                 asyncio.to_thread(started.wait, 1), timeout=1.5
@@ -261,7 +263,6 @@ def test_ui_snapshot_logging_does_not_disclose_step_credentials():
                     run_id="run",
                     case=UiCaseSnapshot(
                         case_id="case",
-                        name="case",
                         steps_json=[{"action": "fill", "value": marker}],
                     ),
                 ),
@@ -592,12 +593,12 @@ def test_ui_suite_item_delivery_failure_is_not_turned_into_an_error_result(
             UiSuiteRunItemSnapshot(
                 item_id="item-1",
                 continue_on_failure=False,
-                case=UiCaseSnapshot(case_id="case-1", name="用例一"),
+                case=UiCaseSnapshot(case_id="case-1"),
             ),
             UiSuiteRunItemSnapshot(
                 item_id="item-2",
                 continue_on_failure=False,
-                case=UiCaseSnapshot(case_id="case-2", name="用例二"),
+                case=UiCaseSnapshot(case_id="case-2"),
             ),
         ],
     )
@@ -1019,7 +1020,7 @@ def test_heartbeat_request_problem_does_not_end_the_lease():
             None,
             None,
         )
-        heartbeat = asyncio.create_task(poller._heartbeat_loop("task-1", lease))
+        heartbeat = asyncio.create_task(poller._heartbeat_loop("ui", "task-1", lease))
         await asyncio.sleep(0.05)
         alive = not heartbeat.done()
         heartbeat.cancel()

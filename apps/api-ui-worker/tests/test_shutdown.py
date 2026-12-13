@@ -12,8 +12,6 @@ import httpx
 import pytest
 
 from test_worker import __main__ as worker_main
-from test_worker.control_plane import client as control_plane
-from test_worker.poller import task_poller
 from test_worker.contracts.types import (
     UiCaseRunSnapshot,
     UiCaseSnapshot,
@@ -21,12 +19,14 @@ from test_worker.contracts.types import (
     UiWorkerTaskSnapshotResponse,
     WorkerConfig,
 )
+from test_worker.control_plane import client as control_plane
 from test_worker.control_plane.client import (
     ClaimedTask,
     ControlPlaneClient,
     ControlPlaneRequestError,
     ExecutionLeaseLost,
 )
+from test_worker.poller import task_poller
 from test_worker.poller.task_poller import TaskLease, TaskPoller
 
 
@@ -80,7 +80,7 @@ def test_canceling_claimed_task_reports_shutdown_canceled() -> None:
                 case_run=UiCaseRunSnapshot(
                     task_id=task_id,
                     run_id="run-1",
-                    case=UiCaseSnapshot(case_id="case-1", name="Case"),
+                    case=UiCaseSnapshot(case_id="case-1"),
                 ),
             )
 
@@ -197,14 +197,22 @@ def test_heartbeat_rejection_releases_a_task_waiting_for_its_snapshot():
         ("api_collection_run", "collectionRun", "ApiCollectionRunner"),
     ],
 )
+@pytest.mark.parametrize("wrapped", [True, False])
 def test_once_executes_a_local_snapshot_without_a_platform_claim(
-    monkeypatch, tmp_path, task_type, snapshot_key, runner_name
+    monkeypatch, tmp_path, task_type, snapshot_key, runner_name, wrapped
 ):
     path = tmp_path / "snapshot.json"
-    path.write_text(
-        json.dumps({"taskType": task_type, snapshot_key: {"runId": "local-run"}}),
-        encoding="utf-8",
-    )
+    payload = {"runId": "local-run"}
+    if task_type == "api_case_debug":
+        payload.update(caseId="case", request={})
+    elif task_type == "api_collection_run":
+        payload.update(collectionRunId="collection", items=[])
+    elif task_type == "suite_run":
+        payload.update(items=[])
+    else:
+        payload.update(case={"caseId": "case"})
+    content = {"taskType": task_type, snapshot_key: payload} if wrapped else payload
+    path.write_text(json.dumps(content), encoding="utf-8")
     monkeypatch.setattr(
         worker_main,
         "load_config",
@@ -257,7 +265,7 @@ def test_control_plane_disconnect_stops_operation_after_lease_window() -> None:
             finally:
                 effects.append("canceled")
 
-        heartbeat = asyncio.create_task(poller._heartbeat_loop("task-1", lease))
+        heartbeat = asyncio.create_task(poller._heartbeat_loop("ui", "task-1", lease))
         try:
             with pytest.raises(ExecutionLeaseLost):
                 await asyncio.wait_for(
@@ -289,7 +297,7 @@ def test_heartbeat_rejection_expires_local_lease() -> None:
             None,
             None,
         )
-        await asyncio.wait_for(poller._heartbeat_loop("task-1", lease), timeout=1)
+        await asyncio.wait_for(poller._heartbeat_loop("ui", "task-1", lease), timeout=1)
         return lease
 
     lease = asyncio.run(run())
@@ -342,7 +350,9 @@ def test_runner_rechecks_authority_when_it_gets_scheduled(monkeypatch, cause):
         poller = TaskPoller(SimpleConfig(heartbeat_interval_ms=1), client, None, None)
         if cause == "heartbeat":
             monkeypatch.setattr(asyncio, "to_thread", send)
-            heartbeat = asyncio.create_task(poller._api_heartbeat_loop("task", lease))
+            heartbeat = asyncio.create_task(
+                poller._heartbeat_loop("api", "task", lease)
+            )
             await asyncio.wait_for(heartbeating.wait(), 1)
             # Queue the actual 409 response ahead of the runner, after snapshot handoff.
             response.set_exception(ControlPlaneRequestError("POST", "/heartbeat", 409))

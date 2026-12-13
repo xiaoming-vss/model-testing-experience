@@ -8,10 +8,10 @@ import json
 import logging
 import time
 import traceback
-from datetime import datetime, timezone
 from typing import Any
 
 from ..control_plane.client import ControlPlaneRequestError, raise_if_lease_lost
+from ..core.reporting import now_iso
 from .http_client import execute_request
 from .multipart import encode_multipart
 from .rule_runtime import run_assert_rules, run_extract_rules
@@ -29,10 +29,6 @@ MAX_CASE_FILES_TOTAL_BYTES = 100 * 1024 * 1024
 # One collection run keeps a file cache; cap it so repeated large cases cannot grow memory without bound.
 MAX_FILE_CACHE_BYTES = 200 * 1024 * 1024
 LOGGER = logging.getLogger(__name__)
-
-
-def now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 class ApiCaseRunner:
@@ -212,28 +208,23 @@ def build_request(
     snapshot_request: dict[str, Any], runtime_vars: dict[str, str]
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     request_template = snapshot_request.get("requestTemplate")
+    builtins: dict[str, str] = {}
     if isinstance(request_template, dict):
         if "scenarioStepId" in request_template:
             return build_scenario_request(request_template, runtime_vars)
-        return build_request_from_template(request_template, runtime_vars)
+        template = request_template
+        base_url = render_template(template.get("baseUrl", ""), runtime_vars, builtins)
+        path = render_template(template.get("urlTemplate", ""), runtime_vars, builtins)
+        url = join_base_url(base_url, path)
+        body_field = "bodyText" if template.get("bodyType") == "raw" else "bodyJson"
+    else:
+        template = snapshot_request.get("request", snapshot_request)
+        url = render_template(template.get("url", ""), runtime_vars, builtins)
+        body_field = "body"
 
-    return build_request_from_rendered_snapshot(
-        snapshot_request.get("request", snapshot_request), runtime_vars
-    )
-
-
-def build_request_from_template(
-    template: dict[str, Any], runtime_vars: dict[str, str]
-) -> tuple[dict[str, Any], dict[str, Any]]:
-    # One cache per request: the same built-in function (for example a uuid in the
-    # path and in the body) resolves to one value.
-    builtins: dict[str, str] = {}
+    # Render each field once, sharing built-in values across the entire request.
     method = (template.get("method") or "GET").upper()
-    base_url = render_template(template.get("baseUrl", ""), runtime_vars, builtins)
-    url_template = render_template(
-        template.get("urlTemplate", ""), runtime_vars, builtins
-    )
-    url = join_base_url(base_url, url_template)
+    raw_body = template.get(body_field)
     headers = render_json_map(template.get("headersJson", "{}"), runtime_vars, builtins)
     query = render_json_map(template.get("queryJson", "{}"), runtime_vars, builtins)
     body_type = template.get("bodyType") or "none"
@@ -249,70 +240,16 @@ def build_request_from_template(
         "timeoutMs": template.get("timeoutMs", 30000),
     }
 
-    if body_type == "json" and template.get("bodyJson"):
-        json_body, rendered_body = render_json_body(
-            template.get("bodyJson"), runtime_vars, builtins
-        )
+    if body_type == "json" and raw_body:
+        json_body, rendered_body = render_json_body(raw_body, runtime_vars, builtins)
         request["json"] = json_body
         body = rendered_body
-    elif body_type in {"form", "multipart"} and template.get("bodyJson"):
-        form_body = render_json_map(template.get("bodyJson"), runtime_vars, builtins)
+    elif body_type in {"form", "multipart"} and raw_body:
+        form_body = render_json_map(raw_body, runtime_vars, builtins)
         request["data"] = form_body
         body = json.dumps(form_body, ensure_ascii=False, separators=(",", ":"))
-    elif body_type == "raw" and template.get("bodyText"):
-        body = render_template(template.get("bodyText"), runtime_vars, builtins)
-        request["content"] = body
-    if body_type == "multipart":
-        request["multipart"] = True
-        request["files"] = files
-
-    request_snapshot = {
-        "method": method,
-        "url": url,
-        "headersJson": json.dumps(headers, ensure_ascii=False, separators=(",", ":")),
-        "queryJson": json.dumps(query, ensure_ascii=False, separators=(",", ":")),
-        "bodyType": body_type,
-        "body": body,
-    }
-    if body_type == "multipart":
-        request_snapshot["files"] = files
-    return request_snapshot, request
-
-
-def build_request_from_rendered_snapshot(
-    snapshot_request: dict[str, Any], runtime_vars: dict[str, str]
-) -> tuple[dict[str, Any], dict[str, Any]]:
-    builtins: dict[str, str] = {}
-    method = (snapshot_request.get("method") or "GET").upper()
-    url = render_template(snapshot_request.get("url", ""), runtime_vars, builtins)
-    headers = render_json_map(
-        snapshot_request.get("headersJson", "{}"), runtime_vars, builtins
-    )
-    query = render_json_map(
-        snapshot_request.get("queryJson", "{}"), runtime_vars, builtins
-    )
-    body_type = snapshot_request.get("bodyType") or "none"
-    body = render_template(snapshot_request.get("body", ""), runtime_vars, builtins)
-    files = normalize_files(snapshot_request.get("files"))
-    if body_type == "multipart":
-        headers = without_content_type(headers)
-    request: dict[str, Any] = {
-        "method": method,
-        "url": url,
-        "headers": headers,
-        "query": query,
-        "timeoutMs": snapshot_request.get("timeoutMs", 30000),
-    }
-
-    if body_type == "json" and body:
-        json_body, rendered_body = render_json_body(body, runtime_vars, builtins)
-        request["json"] = json_body
-        body = rendered_body
-    elif body_type in {"form", "multipart"} and body:
-        form_body = render_json_map(body, runtime_vars, builtins)
-        request["data"] = form_body
-        body = json.dumps(form_body, ensure_ascii=False, separators=(",", ":"))
-    elif body_type == "raw" and body:
+    elif body_type == "raw" and raw_body:
+        body = render_template(raw_body, runtime_vars, builtins)
         request["content"] = body
     if body_type == "multipart":
         request["multipart"] = True

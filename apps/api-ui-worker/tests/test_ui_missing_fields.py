@@ -18,7 +18,6 @@ from test_worker.ui.step_normalizer import normalize_case_steps
 def test_pending_raw_steps_never_disappear_during_normalization(enabled, explicit):
     case = UiCaseSnapshot(
         case_id="c",
-        name="draft",
         steps_json=[
             {
                 "keyword": "click",
@@ -35,7 +34,6 @@ def test_pending_raw_steps_never_disappear_during_normalization(enabled, explici
 def test_completed_steps_normalize_normally():
     case = UiCaseSnapshot(
         case_id="c",
-        name="complete",
         steps_json=[
             {
                 "keyword": "click",
@@ -50,7 +48,7 @@ def test_completed_steps_normalize_normally():
 
 def test_explicit_pending_step_rejected_before_page_access():
     step = UiStepDefinition(keyword="click", missing_fields=[{"reason": "pending"}])
-    case = UiCaseSnapshot(case_id="c", name="draft", steps=[step])
+    case = UiCaseSnapshot(case_id="c", steps=[step])
     with pytest.raises(ValueError, match="missingFields"):
         normalize_case_steps(case)
     context = StepExecutionContext(
@@ -65,7 +63,6 @@ def test_explicit_pending_step_rejected_before_page_access():
 def test_authoring_metadata_cannot_disappear_at_execution_boundary(field, enabled):
     case = UiCaseSnapshot(
         case_id="c",
-        name="draft",
         steps_json=[{"keyword": "click", "enabled": enabled, field: {}}],
         steps=[UiStepDefinition(keyword="click")],
     )
@@ -76,7 +73,6 @@ def test_authoring_metadata_cannot_disappear_at_execution_boundary(field, enable
 def test_legacy_descriptive_purpose_alone_is_not_a_completion_binding():
     case = UiCaseSnapshot(
         case_id="c",
-        name="legacy",
         steps_json=[
             {
                 "keyword": "click",

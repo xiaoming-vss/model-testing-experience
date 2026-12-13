@@ -65,24 +65,22 @@ def _extraction_subset(
     return {name: deepcopy(extraction[name]) for name in names}
 
 
-def _current_cases(
-    current_yaml: str,
-    rows: list[tuple[str, dict[str, Any], dict[str, Any]]],
-    start_order_no: int,
-) -> list[dict[str, Any]]:
+def _revision_batches(current_yaml: str, total: int) -> dict[int, list[dict[str, Any]]]:
     if not current_yaml.strip():
-        return []
+        return {}
     try:
         parsed = parse_yaml(current_yaml)
     except ValueError:
-        return []
+        return {}
     cases = parsed.get("cases") if isinstance(parsed, dict) else None
     if not isinstance(cases, list):
-        return []
-    wanted = {start_order_no + index for index in range(len(rows))}
-    return [
-        deepcopy(case) for case in cases if isinstance(case, dict) and case.get("orderNo") in wanted
-    ]
+        return {}
+    grouped: dict[int, list[dict[str, Any]]] = {}
+    for case in cases:
+        order = case.get("orderNo") if isinstance(case, dict) else None
+        if type(order) is int and 1 <= order <= total:
+            grouped.setdefault((order - 1) // GENERATION_BATCH_SIZE + 1, []).append(case)
+    return grouped
 
 
 async def generate_cases_batches(
@@ -102,6 +100,9 @@ async def generate_cases_batches(
     """按设计顺序每 10 条一批生成 YAML，合并后再次全量校验。"""
 
     batches = generation_case_batches(design)
+    revisions = (
+        _revision_batches(current_yaml, sum(map(len, batches))) if revision_instruction else {}
+    )
     merged_cases: list[Any] = []
     offset = 0
     for index, rows in enumerate(batches, 1):
@@ -130,9 +131,7 @@ async def generate_cases_batches(
                 name: request_requirements(item) for name, item in batch_definitions.items()
             }
         if revision_instruction:
-            payload["currentYaml"] = dump_case_dicts(
-                _current_cases(current_yaml, rows, start_order_no)
-            )
+            payload["currentYaml"] = dump_case_dicts(revisions.get(index, []))
             payload["revisionInstruction"] = revision_instruction
         metadata = {
             "batchIndex": index,
@@ -147,15 +146,15 @@ async def generate_cases_batches(
 
         progress({"stage": "api_case_generating", "status": "generating"})
         try:
-            raw = await generate_validated(
+            _, batch_cases = await generate_validated(
                 stage="api_case_generating",
                 inputs=json.dumps(payload, ensure_ascii=False),
                 generate=lambda text, index=index: generate(text, index),
-                validate=lambda text, rows=rows, start_order_no=start_order_no: (
+                validate=lambda text, payload=payload, start_order_no=start_order_no: (
                     validate_generated_cases_json(
                         text,
-                        _extraction_subset(extraction, rows),
-                        _design_subset(rows),
+                        payload["apiExtraction"],
+                        payload["apiDesign"],
                         start_order_no=start_order_no,
                         definitions=batch_definitions,
                     )
@@ -169,13 +168,6 @@ async def generate_cases_batches(
                 f"API 用例生成第 {index}/{len(batches)} 批"
                 f"（用例 {start_order_no}-{start_order_no + len(rows) - 1}）失败：{exc}"
             ) from exc
-        batch_cases = validate_generated_cases_json(
-            raw,
-            _extraction_subset(extraction, rows),
-            _design_subset(rows),
-            start_order_no=start_order_no,
-            definitions=batch_definitions,
-        )
         merged_cases.extend(batch_cases.cases)
         offset += len(rows)
         metadata["completedCases"] = offset

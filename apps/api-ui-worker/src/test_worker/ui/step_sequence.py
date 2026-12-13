@@ -5,8 +5,9 @@ from datetime import datetime
 from ..contracts.types import ScreenshotPolicy, UiStepDefinition, UiStepRunResult
 from ..control_plane.client import ExecutionLeaseLost
 from ..core import logger
+from ..core.reporting import now_iso
 from .browser_cancellation import await_browser_operation
-from .step_executor import StepExecutionContext, StepExecutor, now_iso
+from .step_executor import StepExecutionContext, StepExecutor
 from .step_progress import report_steps
 from .step_results import build_failed_step_result
 

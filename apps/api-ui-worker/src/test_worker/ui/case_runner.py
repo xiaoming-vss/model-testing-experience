@@ -19,8 +19,9 @@ from ..contracts.types import (
     UiStepRunResult,
     WorkerConfig,
 )
-from ..core import logger
 from ..control_plane.client import ExecutionLeaseLost
+from ..core import logger
+from ..core.reporting import now_iso
 from .browser_cancellation import (
     await_browser_start,
     close_browser_resource,
@@ -32,7 +33,7 @@ from .browser_options import (
     screenshot_policy_from_suite,
 )
 from .playwright_session import playwright_session
-from .step_executor import StepExecutionContext, StepExecutor, now_iso
+from .step_executor import StepExecutionContext, StepExecutor
 from .step_normalizer import enabled_case_steps
 from .step_sequence import execute_steps
 from .variables import StepVariableResolver

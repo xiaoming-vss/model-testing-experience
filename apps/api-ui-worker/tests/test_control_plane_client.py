@@ -18,8 +18,8 @@ from test_worker.contracts.types import (
     UiCaseRunResult,
     UiCaseSnapshot,
     UiSuiteItemRunResult,
-    UiSuiteRunResult,
     UiSuiteItemStartedPayload,
+    UiSuiteRunResult,
     UiTaskHeartbeatPayload,
     UiTaskStartedPayload,
     WorkerConfig,
@@ -215,9 +215,7 @@ def test_explicit_steps_and_steps_json_read_a_step_the_same_way() -> None:
     from_steps = parse_case_run_snapshot(
         {"case": {"caseId": "c", "name": "n", "steps": [step]}}
     )
-    from_json = normalize_case_steps(
-        UiCaseSnapshot(case_id="c", name="n", steps_json=[step])
-    )
+    from_json = normalize_case_steps(UiCaseSnapshot(case_id="c", steps_json=[step]))
 
     # The explicit path used to drop saveTo, so its extractions silently never ran.
     assert from_steps is not None and from_steps.case.steps == from_json
@@ -231,7 +229,7 @@ def test_a_step_whose_save_to_is_not_an_object_array_is_refused(save_to) -> None
     with pytest.raises(ValueError, match="步骤 1 的 saveTo 必须是对象数组"):
         parse_case_run_snapshot({"case": {"caseId": "c", "name": "n", "steps": [step]}})
     with pytest.raises(ValueError, match="步骤 1 的 saveTo 必须是对象数组"):
-        normalize_case_steps(UiCaseSnapshot(case_id="c", name="n", steps_json=[step]))
+        normalize_case_steps(UiCaseSnapshot(case_id="c", steps_json=[step]))
 
 
 def test_serialization_keeps_local_path_until_artifact_publication(tmp_path) -> None:
