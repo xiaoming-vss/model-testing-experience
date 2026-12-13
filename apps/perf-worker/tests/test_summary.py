@@ -63,7 +63,7 @@ def test_read_summary_rejects_a_non_object(tmp_path: Path) -> None:
     assert (summary, missing, reason) == (None, True, "k6 摘要不是 JSON 对象，已忽略")
 
 
-def test_unusable_summary_reason_reaches_the_result(tmp_path: Path) -> None:
+def test_unusable_summary_reason_reaches_the_result() -> None:
     from datetime import UTC, datetime
 
     from support import base_spec_dict, make_compiled_plan
@@ -72,9 +72,7 @@ def test_unusable_summary_reason_reaches_the_result(tmp_path: Path) -> None:
     from testing_agent_perf_worker.contracts.result import ResultFlag
     from testing_agent_perf_worker.contracts.spec import RunSpec
     from testing_agent_perf_worker.runner.k6 import K6Execution
-    from testing_agent_perf_worker.runner.workspace import Workspace
 
-    workspace = Workspace.create(tmp_path / "runs", "run-001")
     now = datetime.now(UTC)
     execution = K6Execution(
         exit_code=0,
@@ -91,9 +89,7 @@ def test_unusable_summary_reason_reaches_the_result(tmp_path: Path) -> None:
         log_truncated=False,
     )
 
-    result = build_result(
-        RunSpec.model_validate(base_spec_dict()), make_compiled_plan(workspace), execution
-    )
+    result = build_result(RunSpec.model_validate(base_spec_dict()), make_compiled_plan(), execution)
 
     # A passed run keeps its status; the user learns why the summary is absent.
     assert result.status.value == "completed"

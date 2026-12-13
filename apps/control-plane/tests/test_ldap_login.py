@@ -2,7 +2,7 @@ from unittest.mock import AsyncMock
 
 import jwt
 import pytest
-from support.ldap_cutover import ldap_settings, session  # noqa: F401
+from support.ldap_cutover import apply_test_mode, ldap_settings, session  # noqa: F401
 
 from testing_agent.core.errors import AppError
 from testing_agent.domain.ldap_identity import (
@@ -35,7 +35,7 @@ async def service(session):  # noqa: F811
     await session.commit()
     settings = ldap_settings()
     mode = AuthModeService(AuthRuntimeRepository(session), settings)
-    await mode.switch()
+    await apply_test_mode(mode)
     directory = AsyncMock()
     directory.lookup.return_value = IDENTITY
     users = UserRepository(session)

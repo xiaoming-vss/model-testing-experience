@@ -3,8 +3,8 @@
 from typing import Protocol
 
 from testing_agent.models.ai_generate_task import AiGenerateTask
+from testing_agent.models.requirement import Requirement
 from testing_agent.repositories.ai_generate_task import AiGenerateTaskRepository
-from testing_agent.services.ai_task_scope import GenerationAccess
 from testing_agent.services.project_access import ProjectAction
 
 
@@ -25,7 +25,7 @@ class CandidateImportContext(Protocol):
 
     async def ensure_requirement_access(
         self, user_id: str, requirement_id: str, *, action: ProjectAction = "read"
-    ) -> None: ...
+    ) -> Requirement: ...
 
 
 class RunLaunchAccess(Protocol):
@@ -45,18 +45,6 @@ class RunLaunchAccess(Protocol):
 
     async def ensure_requirement_access(
         self, user_id: str, requirement_id: str, *, action: ProjectAction = "read"
-    ) -> None: ...
+    ) -> Requirement: ...
 
     async def validate_task_scope(self, task: AiGenerateTask) -> None: ...
-
-
-class GenerationImportContext:
-    """Dependencies for candidate-to-asset transactions, with no task management facade."""
-
-    def __init__(
-        self,
-        repository: AiGenerateTaskRepository,
-        access: GenerationAccess,
-    ) -> None:
-        self.repository = repository
-        self.ensure_requirement_access = access.ensure_requirement_access

@@ -56,10 +56,11 @@ class ResourceBindingService:
     ) -> str:
         if resource_type != "project":
             raise ErrNotFound()
-        project_getter = self.repository.get_project
-        if action != "read":
-            project_getter = getattr(self.repository, "get_project_for_update", project_getter)
-        project = await project_getter(resource_id)
+        project = (
+            await self.repository.get_project(resource_id)
+            if action == "read"
+            else await self.repository.get_project_for_update(resource_id)
+        )
         if project is None:
             raise ErrNotFound()
         await require_project_access(self.repository.session, user_id, project, action)
@@ -81,13 +82,7 @@ class ResourceBindingService:
 
     async def list(self, resource_type: str, resource_id: str, user_id: str) -> dict[str, Any]:
         await self.ensure_local_access(user_id, resource_type, resource_id, action="read")
-        return await self._list_project_bindings(resource_id, user_id)
-
-    async def _list_project_bindings(self, project_id: str, user_id: str) -> dict[str, Any]:
-        project = await self.repository.get_project(project_id)
-        if project is None:
-            raise ErrNotFound()
-        rows = await self.repository.list_project_bindings(user_id, project_id)
+        rows = await self.repository.list_project_bindings(resource_id)
         return list_payload([dump_binding(row) for row in rows])
 
     async def update(

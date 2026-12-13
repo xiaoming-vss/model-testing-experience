@@ -42,8 +42,8 @@ async def lock_or_create_stage(
         return existing, False
 
 
-def _ranked_attempts(task_id: str):
-    """Select summaries only, choosing the newest attempt in each execution."""
+def _attempt_summaries():
+    """Join each attempt to its own execution and project task without returning payloads."""
     return (
         select(
             AiExecution.execution_id,
@@ -64,13 +64,8 @@ def _ranked_attempts(task_id: str):
             AiGenerationAttempt.input_snapshot_json["triggerType"]
             .as_string()
             .label("trigger_type"),
-            func.row_number()
-            .over(
-                partition_by=AiExecution.execution_id,
-                order_by=(AiGenerationAttempt.attempt_no.desc(), AiGenerationAttempt.id.desc()),
-            )
-            .label("rank"),
         )
+        .select_from(AiExecution)
         .join(AiGenerateTask, AiGenerateTask.task_id == AiExecution.task_id)
         .join(AiGenerationStage, AiGenerationStage.task_id == AiGenerateTask.task_id)
         .join(
@@ -78,48 +73,37 @@ def _ranked_attempts(task_id: str):
             (AiGenerationAttempt.stage_id == AiGenerationStage.id)
             & (AiGenerationAttempt.execution_id == AiExecution.execution_id),
         )
+        .where(AiGenerationStage.stage == "generate")
+    )
+
+
+def _ranked_attempts(task_id: str):
+    """Choose the newest attempt within each execution for the history page."""
+    return (
+        _attempt_summaries()
+        .add_columns(
+            func.row_number()
+            .over(
+                partition_by=AiExecution.execution_id,
+                order_by=(AiGenerationAttempt.attempt_no.desc(), AiGenerationAttempt.id.desc()),
+            )
+            .label("rank")
+        )
         .where(
             AiExecution.task_id == task_id,
-            AiGenerationStage.stage == "generate",
             AiGenerateTask.task_type.in_(AUXILIARY_EXECUTION_TYPES),
         )
         .subquery()
     )
 
 
-def _ranked_project_attempts(project_id: str, task_type: str):
-    """Newest attempt of the newest execution for every auxiliary task in a project.
-
-    Window ranking keeps the batch read bounded to one row per task even when the
-    project accumulated many executions. Attempt rank picks the newest attempt in
-    an execution; task rank picks the newest execution for the task.
-    """
+def _ranked_project_attempts(project_id: str, task_type: str, *, status_only: bool = False):
+    """Order by execution first, then attempt. One rank per task suffices for both."""
+    query = _attempt_summaries()
+    if status_only:
+        query = query.with_only_columns(AiExecution.task_id, AiGenerationAttempt.status)
     return (
-        select(
-            AiExecution.execution_id,
-            AiExecution.task_id,
-            AiExecution.requested_by,
-            AiExecution.created_at,
-            AiGenerateTask.project_id,
-            AiGenerateTask.sprint_id,
-            AiGenerateTask.requirement_id,
-            AiGenerateTask.task_type,
-            AiGenerationAttempt.status,
-            AiGenerationAttempt.started_at,
-            AiGenerationAttempt.finished_at,
-            AiGenerationAttempt.error_message,
-            func.coalesce(func.length(AiGenerationAttempt.output_content), 0).label(
-                "output_length"
-            ),
-            AiGenerationAttempt.input_snapshot_json["triggerType"]
-            .as_string()
-            .label("trigger_type"),
-            func.row_number()
-            .over(
-                partition_by=AiExecution.execution_id,
-                order_by=(AiGenerationAttempt.attempt_no.desc(), AiGenerationAttempt.id.desc()),
-            )
-            .label("attempt_rank"),
+        query.add_columns(
             func.row_number()
             .over(
                 partition_by=AiGenerateTask.task_id,
@@ -130,30 +114,19 @@ def _ranked_project_attempts(project_id: str, task_type: str):
                     AiGenerationAttempt.id.desc(),
                 ),
             )
-            .label("task_rank"),
+            .label("task_rank")
         )
-        .join(AiGenerateTask, AiGenerateTask.task_id == AiExecution.task_id)
-        .join(AiGenerationStage, AiGenerationStage.task_id == AiGenerateTask.task_id)
-        .join(
-            AiGenerationAttempt,
-            (AiGenerationAttempt.stage_id == AiGenerationStage.id)
-            & (AiGenerationAttempt.execution_id == AiExecution.execution_id),
-        )
-        .where(
-            AiGenerateTask.project_id == project_id,
-            AiGenerationStage.stage == "generate",
-            AiGenerateTask.task_type == task_type,
-        )
+        .where(AiGenerateTask.project_id == project_id, AiGenerateTask.task_type == task_type)
         .subquery()
     )
 
 
 def latest_task_status_subquery(project_id: str, task_type: str):
     """One latest attempt status per auxiliary task, for list filtering/counts."""
-    ranked = _ranked_project_attempts(project_id, task_type)
+    ranked = _ranked_project_attempts(project_id, task_type, status_only=True)
     return (
         select(ranked.c.task_id, ranked.c.status.label("latest_run_status"))
-        .where(ranked.c.attempt_rank == 1, ranked.c.task_rank == 1)
+        .where(ranked.c.task_rank == 1)
         .subquery()
     )
 
@@ -162,18 +135,8 @@ async def latest_rows_for_project(
     session: AsyncSession, project_id: str, task_type: str
 ) -> list[RowMapping]:
     ranked = _ranked_project_attempts(project_id, task_type)
-    return list(
-        (
-            await session.execute(
-                select(ranked).where(
-                    ranked.c.attempt_rank == 1,
-                    ranked.c.task_rank == 1,
-                )
-            )
-        )
-        .mappings()
-        .all()
-    )
+    rows = await session.execute(select(ranked).where(ranked.c.task_rank == 1))
+    return list(rows.mappings().all())
 
 
 async def history_rows(

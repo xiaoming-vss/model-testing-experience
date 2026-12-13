@@ -128,13 +128,8 @@ def dump_metric(metric: SprintDailyMetrics) -> dict[str, Any]:
 
 
 class SprintDailyMetricsService:
-    def __init__(
-        self,
-        repository: SprintDailyMetricsRepository,
-        integration_connection_service: Any | None = None,
-    ):
+    def __init__(self, repository: SprintDailyMetricsRepository) -> None:
         self.repository = repository
-        self.integration_connection_service = integration_connection_service
 
     async def get_accessible_sprint(
         self, user_id: str, sprint_id: str, *, action: ProjectAction = "read"
@@ -169,13 +164,12 @@ class SprintDailyMetricsService:
         metric = await self.repository.get(sprint_id, snapshot_date)
         if metric is None:
             raise ErrSprintDailyMetricsNotFound()
-        return await self.dump_metric_detail(user_id, metric, sprint)
+        return await self.dump_metric_detail(metric, sprint)
 
     async def upsert(
         self,
         sprint_id: str,
         snapshot_date: str,
-        connection_id: str | None,
         user_id: str,
     ) -> dict:
         validate_sprint_daily_metrics_date(snapshot_date)
@@ -192,15 +186,10 @@ class SprintDailyMetricsService:
             )
             self.repository.add(metric)
 
-        await self.apply_snapshot_metrics(
-            user_id,
-            sprint,
-            metric,
-            connection_id=connection_id or "",
-        )
+        await self.apply_snapshot_metrics(sprint, metric)
         await self.repository.commit()
         await self.repository.refresh(metric)
-        return await self.dump_metric_detail(user_id, metric, sprint)
+        return await self.dump_metric_detail(metric, sprint)
 
     async def collect_scheduled(self, sprint_id: str, now: datetime, due: datetime) -> bool:
         """Internal local-only collection; no actor credentials or remote integrations."""
@@ -218,14 +207,13 @@ class SprintDailyMetricsService:
                 project_id=sprint.project_id, sprint_id=sprint_id, snapshot_date=due.date()
             )
             self.repository.add(metric)
-        await self.apply_snapshot_metrics("", sprint, metric)
+        await self.apply_snapshot_metrics(sprint, metric)
         metric.updated_at = now
         await self.repository.commit()
         return True
 
     async def dump_metric_detail(
         self,
-        user_id: str,
         metric: SprintDailyMetrics,
         sprint: Sprint,
     ) -> dict[str, Any]:
@@ -257,9 +245,7 @@ class SprintDailyMetricsService:
         )
         return result
 
-    async def apply_snapshot_metrics(
-        self, user_id: str, sprint: Sprint, metric: SprintDailyMetrics, *, connection_id: str = ""
-    ) -> None:
+    async def apply_snapshot_metrics(self, sprint: Sprint, metric: SprintDailyMetrics) -> None:
         function_metrics = await self.load_function_metrics_from_local_runs(sprint.sprint_id)
         api_metrics = await self.load_api_metrics_from_local_runs(sprint.sprint_id)
         ui_metrics = await self.load_ui_metrics_from_local_runs(sprint.sprint_id)

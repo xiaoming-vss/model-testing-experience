@@ -77,7 +77,7 @@ async def test_progress_visible_after_poll_and_older_snapshots_are_ignored(db):
     )
     db.commit()
     task = db.scalar(select(AiGenerateTask).where(AiGenerateTask.task_id == "task"))
-    view = await build_chain_view(AsyncSessionAdapter(db), "r", "function", task, detail=True)
+    view = await build_chain_view(AsyncSessionAdapter(db), "r", "function", task)
     progress = next(s for s in view.stages if s.stage == "detailed_cases").module_generation
     assert progress.attempt_id == attempt.id
     assert progress.sequence == 2
@@ -98,7 +98,7 @@ async def test_candidate_chain_shows_only_active_attempt_progress(db):
     await worker.progress(stage.id, attempt.id, "modules-worker", {"summary": snapshot(2)})
     db.commit()
     task = db.scalar(select(AiGenerateTask).where(AiGenerateTask.task_id == "task"))
-    view = await build_chain_view(AsyncSessionAdapter(db), "r", "function", task, detail=True)
+    view = await build_chain_view(AsyncSessionAdapter(db), "r", "function", task)
     progress = next(
         item for item in view.stages if item.stage == "detailed_cases"
     ).module_generation
@@ -108,7 +108,7 @@ async def test_candidate_chain_shows_only_active_attempt_progress(db):
     await storage.prepare(
         stage.id, worker_task_id="next-worker", requested_by="u", input_snapshot={}
     )
-    view = await build_chain_view(AsyncSessionAdapter(db), "r", "function", task, detail=True)
+    view = await build_chain_view(AsyncSessionAdapter(db), "r", "function", task)
     assert (
         next(item for item in view.stages if item.stage == "detailed_cases").module_generation
         is None
@@ -121,7 +121,7 @@ async def test_unbound_legacy_task_does_not_use_version_fallback(db):
     await setup(db)
     task = db.scalar(select(AiGenerateTask).where(AiGenerateTask.task_id == "task"))
     with pytest.raises(AppError, match="未绑定候选工作区"):
-        await build_chain_view(AsyncSessionAdapter(db), "r", "function", task, detail=True)
+        await build_chain_view(AsyncSessionAdapter(db), "r", "function", task)
 
 
 async def test_failed_rerun_keeps_current_and_reports_failure(db):
@@ -163,14 +163,14 @@ async def test_failed_rerun_keeps_current_and_reports_failure(db):
     await worker.failed(stage.id, attempt.id, "modules-worker", error_message="模型不可用")
     db.commit()
     task = db.scalar(select(AiGenerateTask).where(AiGenerateTask.task_id == "task"))
-    view = await build_chain_view(AsyncSessionAdapter(db), "r", "function", task, detail=True)
+    view = await build_chain_view(AsyncSessionAdapter(db), "r", "function", task)
     failed = next(item for item in view.stages if item.stage == "detailed_cases")
     assert failed.state == "failed" and failed.error_message == "模型不可用"
     assert failed.failure_run_id == attempt.id and failed.failed_at is not None
     assert slot.content == "existing" and slot.source_candidate_id == "adopted"
     slot.confirmed_at = datetime.now(UTC) + timedelta(seconds=1)
     db.commit()
-    view = await build_chain_view(AsyncSessionAdapter(db), "r", "function", task, detail=True)
+    view = await build_chain_view(AsyncSessionAdapter(db), "r", "function", task)
     assert next(item for item in view.stages if item.stage == "detailed_cases").state == "approved"
 
 
@@ -204,14 +204,14 @@ async def test_failure_stops_progress_and_next_attempt_does_not_reuse_it(db):
     await worker.progress(stage.id, attempt.id, "modules-worker", {"summary": snapshot()})
     await worker.failed(stage.id, attempt.id, "modules-worker", error_message="failed")
     task = db.scalar(select(AiGenerateTask).where(AiGenerateTask.task_id == "task"))
-    view = await build_chain_view(AsyncSessionAdapter(db), "r", "function", task, detail=True)
+    view = await build_chain_view(AsyncSessionAdapter(db), "r", "function", task)
     progress = next(s for s in view.stages if s.stage == "detailed_cases").module_generation
     assert progress.status == "failed"
     assert progress.modules[0].status == "canceled"
     next_attempt = await storage.prepare(
         stage.id, worker_task_id="next-worker", requested_by="u", input_snapshot={}
     )
-    view = await build_chain_view(AsyncSessionAdapter(db), "r", "function", task, detail=True)
+    view = await build_chain_view(AsyncSessionAdapter(db), "r", "function", task)
     assert next(s for s in view.stages if s.stage == "detailed_cases").module_generation is None
     with pytest.raises(AppError):
         await worker.progress(stage.id, attempt.id, "modules-worker", {"summary": snapshot(2)})
@@ -290,7 +290,7 @@ async def test_point_review_progress_is_persisted_and_projected_on_its_stage(db)
     value["moduleGeneration"].update(sequence=2, status="review_failed", issueCount=3)
     await worker.progress(stage.id, attempt.id, "modules-worker", {"summary": value})
     task = db.scalar(select(AiGenerateTask).where(AiGenerateTask.task_id == "task"))
-    view = await build_chain_view(AsyncSessionAdapter(db), "r", "function", task, detail=True)
+    view = await build_chain_view(AsyncSessionAdapter(db), "r", "function", task)
     progress = next(s for s in view.stages if s.stage == "case_names").module_generation
     assert progress.stage == "case_names"
     assert progress.status == "review_failed"

@@ -28,8 +28,6 @@ async def build_chain_view(
     requirement_id: str,
     kind: DesignKind,
     task: AiGenerateTask | None,
-    *,
-    detail: bool,
 ) -> GenerationChainView:
     """Caller validates requirement and task access before calling this function."""
     stages = stage_names(kind)

@@ -9,6 +9,21 @@ from testing_agent.core.config import Settings
 from testing_agent.core.ldap_config import LdapSettings
 from testing_agent.models.auth_runtime import AuthRuntime
 from testing_agent.models.user import User
+from testing_agent.services.auth_mode import AuthModeService
+
+
+async def apply_test_mode(service: AuthModeService) -> bool:
+    """Seed the runtime state through the same locked transition as the admin service."""
+    runtime = service.runtime
+    try:
+        row = await runtime.get(for_update=True)
+        assert row is not None
+        changed = await service.apply_locked(row)
+        await runtime.commit()
+        return changed
+    except Exception:
+        await runtime.rollback()
+        raise
 
 
 @pytest.fixture

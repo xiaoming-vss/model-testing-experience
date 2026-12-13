@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +21,7 @@ def _compile(
     *,
     spec_dir: Path | None = None,
     files: dict[str, str] | None = None,
-) -> tuple[Any, Workspace]:
+) -> tuple[dict[str, Any], Workspace]:
     base = spec_dir or tmp_path
     for name, content in (files or {}).items():
         (base / name).write_text(content, encoding="utf-8")
@@ -28,7 +29,8 @@ def _compile(
     settings = Settings()
     settings.runner.workspace_root = str(tmp_path / "runs")
     workspace = Workspace.create(Path(settings.runner.workspace_root), spec.run_id)
-    return compile_run_spec(spec, base, workspace.root, settings), workspace
+    compile_run_spec(spec, base, workspace.root, settings)
+    return json.loads((workspace.root / "plan.json").read_text(encoding="utf-8")), workspace
 
 
 def test_compile_fixture(tmp_path: Path) -> None:
@@ -38,20 +40,21 @@ def test_compile_fixture(tmp_path: Path) -> None:
     workspace = Workspace.create(Path(settings.runner.workspace_root), spec.run_id)
 
     compiled = compile_run_spec(spec, FIXTURES, workspace.root, settings)
+    plan_text = (workspace.root / "plan.json").read_text(encoding="utf-8")
+    plan = json.loads(plan_text)
 
-    scenario = compiled.plan["options"]["scenarios"]["main"]
+    scenario = plan["options"]["scenarios"]["main"]
     assert scenario["executor"] == "constant-arrival-rate"
     assert scenario["rate"] == 2
     assert scenario["preAllocatedVUs"] == 2
-    assert compiled.plan["envKeys"] == ["tenant"]
+    assert plan["envKeys"] == ["tenant"]
     assert compiled.env_values == {"tenant": "perf-tenant"}
-    assert compiled.plan["steps"][0]["extract"][0]["from"] == "json"
-    assert compiled.plan["data"][0]["rowCount"] == 2
+    assert plan["steps"][0]["extract"][0]["from"] == "json"
+    assert plan["data"][0]["rowCount"] == 2
 
-    plan_text = compiled.plan_path.read_text(encoding="utf-8")
     assert "perf-tenant" not in plan_text
     assert "secret-001" not in plan_text
-    data_text = (workspace.data_dir / "users.json").read_text(encoding="utf-8")
+    data_text = (workspace.root / "data" / "users.json").read_text(encoding="utf-8")
     assert "secret-001" in data_text
 
     script = (workspace.root / "main.js").read_bytes()
@@ -62,9 +65,9 @@ def test_vus_constant_scenario(tmp_path: Path) -> None:
     data = base_spec_dict()
     data["case"]["load"] = {"model": "vus", "vus": 3, "duration": "2s"}
 
-    compiled, _ = _compile(tmp_path, data)
+    plan, _ = _compile(tmp_path, data)
 
-    scenario = compiled.plan["options"]["scenarios"]["main"]
+    scenario = plan["options"]["scenarios"]["main"]
     assert scenario["executor"] == "constant-vus"
     assert scenario["vus"] == 3
 
@@ -72,8 +75,8 @@ def test_vus_constant_scenario(tmp_path: Path) -> None:
 def test_run_identity_is_emitted_as_global_tags(tmp_path: Path) -> None:
     data = base_spec_dict()
     data.update(projectId="p1", sprintId="s1", suiteId="t1", suiteRunId="r1", caseId="c1")
-    compiled, _ = _compile(tmp_path, data)
-    assert compiled.plan["options"]["tags"] == {
+    plan, _ = _compile(tmp_path, data)
+    assert plan["options"]["tags"] == {
         "run_id": data["runId"],
         "project_id": "p1",
         "sprint_id": "s1",
@@ -86,8 +89,8 @@ def test_run_identity_is_emitted_as_global_tags(tmp_path: Path) -> None:
 def test_expected_statuses_are_validated(tmp_path: Path) -> None:
     data = base_spec_dict()
     data["case"]["steps"][0]["expectedStatuses"] = [200, 404]
-    compiled, _ = _compile(tmp_path, data)
-    assert compiled.plan["steps"][0]["expectedStatuses"] == [200, 404]
+    plan, _ = _compile(tmp_path, data)
+    assert plan["steps"][0]["expectedStatuses"] == [200, 404]
     data["case"]["steps"][0]["expectedStatuses"] = []
     with pytest.raises(ValueError):
         RunSpec.model_validate(data)
@@ -103,9 +106,9 @@ def test_vus_ramp_scenario(tmp_path: Path) -> None:
         "rampDown": "1s",
     }
 
-    compiled, _ = _compile(tmp_path, data)
+    plan, _ = _compile(tmp_path, data)
 
-    scenario = compiled.plan["options"]["scenarios"]["main"]
+    scenario = plan["options"]["scenarios"]["main"]
     assert scenario["executor"] == "ramping-vus"
     assert scenario["startVUs"] == 0
     assert [stage["target"] for stage in scenario["stages"]] == [3, 3, 0]
@@ -122,9 +125,9 @@ def test_request_rate_scenario(tmp_path: Path) -> None:
         "maxVUs": 3,
     }
 
-    compiled, _ = _compile(tmp_path, data)
+    plan, _ = _compile(tmp_path, data)
 
-    scenario = compiled.plan["options"]["scenarios"]["main"]
+    scenario = plan["options"]["scenarios"]["main"]
     assert scenario["executor"] == "constant-arrival-rate"
     assert scenario["rate"] == 10
 
@@ -142,9 +145,9 @@ def test_staged_vus_step_scenario(tmp_path: Path) -> None:
         "finalDown": "10s",
     }
 
-    compiled, _ = _compile(tmp_path, data)
+    plan, _ = _compile(tmp_path, data)
 
-    scenario = compiled.plan["options"]["scenarios"]["main"]
+    scenario = plan["options"]["scenarios"]["main"]
     assert scenario["executor"] == "ramping-vus"
     assert scenario["startVUs"] == 0
     assert scenario["stages"] == [
@@ -173,9 +176,9 @@ def test_staged_vus_spike_scenario_keeps_baseline_and_zero_hold_is_skipped(
         "finalDown": "0s",
     }
 
-    compiled, _ = _compile(tmp_path, data)
+    plan, _ = _compile(tmp_path, data)
 
-    scenario = compiled.plan["options"]["scenarios"]["main"]
+    scenario = plan["options"]["scenarios"]["main"]
     assert scenario["executor"] == "ramping-vus"
     assert scenario["startVUs"] == 0
     assert scenario["stages"] == [
@@ -195,9 +198,9 @@ def test_staged_vus_zero_hold_is_skipped(tmp_path: Path) -> None:
         "stages": [{"target": 10, "ramp": "1s", "hold": "0s"}],
     }
 
-    compiled, _ = _compile(tmp_path, data)
+    plan, _ = _compile(tmp_path, data)
 
-    scenario = compiled.plan["options"]["scenarios"]["main"]
+    scenario = plan["options"]["scenarios"]["main"]
     assert scenario["stages"] == [{"duration": "1s", "target": 10}]
 
 
@@ -248,9 +251,9 @@ def test_builtin_placeholders_are_allowed(tmp_path: Path) -> None:
         "vu": "{{vu}}",
     }
 
-    compiled, _ = _compile(tmp_path, data)
+    plan, _ = _compile(tmp_path, data)
 
-    assert compiled.plan["steps"][0]["body"]["id"] == "{{uuid}}"
+    assert plan["steps"][0]["body"]["id"] == "{{uuid}}"
 
 
 def test_data_path_traversal_is_rejected(tmp_path: Path) -> None:
@@ -302,8 +305,8 @@ def test_inline_data_rows_are_written(tmp_path: Path) -> None:
     ]
     data["case"]["steps"][0]["body"] = {"username": "{{data.username}}"}
 
-    compiled, workspace = _compile(tmp_path, data)
+    plan, workspace = _compile(tmp_path, data)
 
-    assert compiled.plan["data"][0]["rowCount"] == 2
-    payload = (workspace.data_dir / "users.json").read_text(encoding="utf-8")
+    assert plan["data"][0]["rowCount"] == 2
+    payload = (workspace.root / "data" / "users.json").read_text(encoding="utf-8")
     assert "u-1" in payload and "u-2" in payload

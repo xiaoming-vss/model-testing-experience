@@ -28,7 +28,7 @@ async def get_generation_chain_view(
     user_id: str = Depends(get_current_user_id),
     service: GenerationChainService = Depends(get_generation_chain),
 ):
-    return success_payload(await service.chain_view(requirement_id, kind, user_id, detail=True))
+    return success_payload(await service.chain_view(requirement_id, kind, user_id))
 
 
 async def get_ui_generation_source_options(

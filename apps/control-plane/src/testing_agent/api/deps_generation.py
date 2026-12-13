@@ -4,6 +4,7 @@ from fastapi import Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from testing_agent.api.deps_common import get_file_service
+from testing_agent.api.deps_projects import get_sprint_daily_metrics_service
 from testing_agent.core.config import Settings, get_settings
 from testing_agent.db.session import get_session
 from testing_agent.repositories.ai_generate_task import AiGenerateTaskRepository
@@ -13,11 +14,9 @@ from testing_agent.repositories.requirement_design import RequirementDesignRepos
 from testing_agent.repositories.requirement_software_repository import (
     RequirementSoftwareRepositoryRepository,
 )
-from testing_agent.repositories.sprint_daily_metrics import SprintDailyMetricsRepository
 from testing_agent.repositories.worker_task import WorkerTaskRepository
 from testing_agent.services.ai_report import TestReportWorkflow
 from testing_agent.services.ai_run_launcher import GenerationRunLauncher
-from testing_agent.services.ai_task_access import GenerationImportContext
 from testing_agent.services.ai_task_commands import GenerationTaskCommands
 from testing_agent.services.ai_task_queries import GenerationQueries
 from testing_agent.services.ai_task_scope import GenerationAccess
@@ -51,15 +50,8 @@ def get_generation_task_commands(
     return GenerationTaskCommands(access.repository, access)
 
 
-def get_generation_metrics(
-    access: GenerationAccess = Depends(get_generation_access),
-) -> SprintDailyMetricsService:
-    return SprintDailyMetricsService(SprintDailyMetricsRepository(access.repository.session))
-
-
 def get_generation_launcher(
     access: GenerationAccess = Depends(get_generation_access),
-    metrics: SprintDailyMetricsService = Depends(get_generation_metrics),
     settings: Settings = Depends(get_settings),
     files=Depends(get_file_service),
 ) -> GenerationRunLauncher:
@@ -72,7 +64,6 @@ def get_generation_launcher(
     return GenerationRunLauncher(
         repository=access.repository,
         access=access,
-        sprint_daily_metrics_service=metrics,
         code_risk_analysis_service=CodeRiskAnalysisService(
             access.repository,
             requirements,
@@ -91,7 +82,7 @@ def get_generation_launcher(
 
 def get_generation_reports(
     access: GenerationAccess = Depends(get_generation_access),
-    metrics: SprintDailyMetricsService = Depends(get_generation_metrics),
+    metrics: SprintDailyMetricsService = Depends(get_sprint_daily_metrics_service),
 ) -> TestReportWorkflow:
     return TestReportWorkflow(
         repository=access.repository,
@@ -109,19 +100,12 @@ def get_generation_api_importer(
     )
 
 
-def get_generation_import_context(
-    access: GenerationAccess = Depends(get_generation_access),
-) -> GenerationImportContext:
-    return GenerationImportContext(access.repository, access)
-
-
 def get_requirement_design_service(
     access: GenerationAccess = Depends(get_generation_access),
     commands: GenerationTaskCommands = Depends(get_generation_task_commands),
 ) -> RequirementDesignService:
     return RequirementDesignService(
         RequirementDesignRepository(access.repository.session),
-        access.repository,
         access,
         commands,
     )
@@ -164,16 +148,13 @@ def get_ui_generation_sources(
 def get_generation_chain(
     access: GenerationAccess = Depends(get_generation_access),
     files=Depends(get_file_service),
-    imports: GenerationImportContext = Depends(get_generation_import_context),
     api_importer: ApiCandidateImporter = Depends(get_generation_api_importer),
     ui_sources: UiGenerationSourceService = Depends(get_ui_generation_sources),
 ) -> GenerationChainService:
     return GenerationChainService(
         repository=GenerationChainRepository(access.repository.session),
-        tasks=access.repository,
         access=access,
         files=files,
-        imports=imports,
         api_importer=api_importer,
         ui_sources=ui_sources,
     )

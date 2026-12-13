@@ -12,7 +12,6 @@ from testing_agent.repositories.requirement_design import RequirementDesignRepos
 from testing_agent.repositories.sprint_daily_metrics import SprintDailyMetricsRepository
 from testing_agent.services.ai_report import TestReportWorkflow
 from testing_agent.services.ai_run_launcher import GenerationRunLauncher
-from testing_agent.services.ai_task_access import GenerationImportContext
 from testing_agent.services.ai_task_commands import GenerationTaskCommands
 from testing_agent.services.ai_task_queries import GenerationQueries
 from testing_agent.services.ai_task_scope import GenerationAccess
@@ -53,7 +52,6 @@ def generation_services(
     launcher = GenerationRunLauncher(
         repository=repository,
         access=access,
-        sprint_daily_metrics_service=metrics,
         code_risk_analysis_service=code_risk_analysis_service,
         repository_profile_service=repository_profile_service,
         files=files,
@@ -77,7 +75,6 @@ def generation_services(
             ensure_collection_access=access.ensure_collection_access,
             id_factory=identifiers,
         ),
-        imports=GenerationImportContext(repository, access),
     )
     if hasattr(repository, "session"):
         ui_sources = UiGenerationSourceService(
@@ -87,17 +84,14 @@ def generation_services(
         )
         bundle.chain = GenerationChainService(
             repository=GenerationChainRepository(repository.session),
-            tasks=repository,
             access=access,
             files=files,
-            imports=bundle.imports,
             api_importer=bundle.api_importer,
             ui_sources=ui_sources,
             id_factory=identifiers,
         )
         bundle.design = RequirementDesignService(
             RequirementDesignRepository(repository.session),
-            repository,
             access,
             commands,
         )
@@ -120,7 +114,6 @@ def install_generation_services(app, services):
         (deps.get_generation_launcher, services.launcher),
         (deps.get_generation_reports, services.reports),
         (deps.get_generation_api_importer, services.api_importer),
-        (deps.get_generation_import_context, services.imports),
     ):
         app.dependency_overrides[dependency] = provide(capability)
     if hasattr(services, "design"):

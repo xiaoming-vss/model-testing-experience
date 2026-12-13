@@ -29,7 +29,7 @@ class CurrentImportApplication:
     def __init__(self, chain: GenerationChainService, *, secret: str) -> None:
         self.chain = chain
         self.session = chain.tasks.session
-        self.coordinator = CurrentImportCoordinator(chain.imports, chain.api_importer)
+        self.coordinator = CurrentImportCoordinator(chain.access, chain.api_importer)
         self.secret = secret
         self.scope = GenerationApplicationScope(chain, action="execute")
 

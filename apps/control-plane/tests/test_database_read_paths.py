@@ -118,6 +118,28 @@ async def test_write_scope_requires_parent_first_locking_getters(scope, monkeypa
         await ensure("u", "id", action="write")
 
 
+@pytest.mark.parametrize("action", ["read", "write"])
+async def test_requirement_access_returns_the_authorized_row(action):
+    from unittest.mock import AsyncMock
+
+    original = SimpleNamespace(sprint_id="s")
+    locked = SimpleNamespace(sprint_id="s")
+    repository = SimpleNamespace(
+        get_requirement=AsyncMock(return_value=original),
+        get_requirement_for_update=AsyncMock(return_value=locked),
+    )
+    access = GenerationAccess(repository)
+    access.ensure_sprint_access = AsyncMock()
+    result = await access.ensure_requirement_access("user", "req", action=action)
+    assert result is (original if action == "read" else locked)
+    repository.get_requirement.assert_awaited_once_with("req")
+    access.ensure_sprint_access.assert_awaited_once_with("user", "s", action=action)
+    if action == "write":
+        repository.get_requirement_for_update.assert_awaited_once_with("req")
+    else:
+        repository.get_requirement_for_update.assert_not_awaited()
+
+
 @pytest.mark.parametrize("size", [1, 100])
 async def test_code_risk_case_query_count_does_not_grow_with_cases(database, size):
     sync, session, sql = database

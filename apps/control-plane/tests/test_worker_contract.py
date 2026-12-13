@@ -26,7 +26,7 @@ from testing_agent.schemas.workers import (
 )
 from testing_agent.services import worker as worker_service_module
 from testing_agent.services import worker_task as worker_task_service_module
-from testing_agent.services.worker_domains.ui import ui_case_payload, ui_suite_payload
+from testing_agent.services.ui_execution_payload import ui_case_payload, ui_suite_payload
 from testing_agent.services.worker_task import WorkerTaskService
 
 
@@ -998,20 +998,17 @@ def test_internal_ui_worker_heartbeat_without_a_live_lease_is_a_409():
     assert response.json()["code"] == 409
 
 
-@pytest.mark.asyncio
-async def test_ui_case_payload_keeps_steps_json_array_for_worker():
-    class FakeSession:
-        async def scalar(self, statement):
-            return SimpleNamespace(
-                case_id="case-1",
-                suite_id="suite-1",
-                name="Login",
-                enabled=True,
-                order_no=1,
-                steps_json=[{"keyword": "goto", "url": "https://example.test"}],
-            )
-
-    payload = await ui_case_payload(FakeSession(), "case-1")
+def test_ui_case_payload_keeps_steps_json_array_for_worker():
+    case = SimpleNamespace(
+        case_id="case-1",
+        suite_id="suite-1",
+        name="Login",
+        enabled=True,
+        order_no=1,
+        steps_json=[{"keyword": "goto", "url": "https://example.test"}],
+    )
+    payload = ui_case_payload(case)
+    case.steps_json[0]["url"] = "changed"
 
     assert payload["stepsJson"] == [{"keyword": "goto", "url": "https://example.test"}]
 

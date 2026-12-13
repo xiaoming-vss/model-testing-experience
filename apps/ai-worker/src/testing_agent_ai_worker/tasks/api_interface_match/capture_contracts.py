@@ -1,38 +1,23 @@
 """Model output for the two capture phases and shared wire versions."""
 
-from typing import Annotated, Literal
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
-from pydantic.alias_generators import to_camel
+from pydantic import Field, StringConstraints
+
+from testing_agent_ai_worker.tasks.api_interface_match.contracts import (
+    Id,
+    InterfaceRef,
+    MatchModel,
+    Reference,
+)
 
 ASSESSMENT_BATCH_SIZE = 8
-
-Id = Annotated[str, StringConstraints(min_length=1, max_length=128)]
-Text = Annotated[str, StringConstraints(min_length=1, max_length=4000)]
-
-
-class MatchModel(BaseModel):
-    model_config = ConfigDict(alias_generator=to_camel, extra="forbid", strict=True)
-
-
-class InterfaceRef(MatchModel):
-    interface_id: Id
-    record_version: int = Field(ge=1, strict=True)
 
 
 class Evidence(MatchModel):
     evidence_id: Id
     source_block_id: Id
     quote: Annotated[str, StringConstraints(min_length=1, max_length=800)]
-
-
-class Reference(MatchModel):
-    kind: Literal["interface_id", "method_path"]
-    interface_id: Id | None = None
-    method: Id | None = None
-    path: Text | None = None
-    software_repository_id: Id | None = None
-    evidence_id: Id
 
 
 class MaterialPoint(MatchModel):

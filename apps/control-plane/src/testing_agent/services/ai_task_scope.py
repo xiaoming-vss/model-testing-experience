@@ -11,6 +11,7 @@ from testing_agent.domain.ai_tasks import (
     task_type_for,
 )
 from testing_agent.models.ai_generate_task import AiGenerateTask
+from testing_agent.models.requirement import Requirement
 from testing_agent.repositories.ai_generate_task import AiGenerateTaskRepository
 from testing_agent.services.project_access import ProjectAction, require_project_access
 
@@ -78,7 +79,7 @@ class GenerationAccess:
 
     async def ensure_requirement_access(
         self, user_id: str, requirement_id: str, *, action: ProjectAction = "read"
-    ) -> None:
+    ) -> Requirement:
         requirement = await self.repository.get_requirement(requirement_id)
         if requirement is None:
             raise ErrNotFound()
@@ -88,6 +89,8 @@ class GenerationAccess:
             current = await self.repository.get_requirement_for_update(requirement_id)
             if current is None or current.sprint_id != sprint_id:
                 raise ErrNotFound()
+            return current
+        return requirement
 
     async def ensure_collection_access(
         self, user_id: str, collection_id: str, *, action: ProjectAction = "read"

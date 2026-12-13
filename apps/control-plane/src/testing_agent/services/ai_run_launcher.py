@@ -35,7 +35,6 @@ from testing_agent.services.generation_document_preparation import (
 from testing_agent.services.generation_source_errors import closure_error, source_error
 from testing_agent.services.personal_authorization import require_personal_connection
 from testing_agent.services.project_access import require_project_access
-from testing_agent.services.sprint_daily_metrics import SprintDailyMetricsService
 
 if TYPE_CHECKING:
     from testing_agent.services.code_risk_analysis import CodeRiskAnalysisService
@@ -49,7 +48,6 @@ class GenerationRunLauncher:
         *,
         repository: AiGenerateTaskRepository,
         access: RunLaunchAccess,
-        sprint_daily_metrics_service: SprintDailyMetricsService | None = None,
         code_risk_analysis_service: CodeRiskAnalysisService | None = None,
         repository_profile_service: RepositoryProfileService | None = None,
         files: StoredFileService | None = None,
@@ -57,7 +55,6 @@ class GenerationRunLauncher:
     ) -> None:
         self.repository = repository
         self.access = access
-        self.sprint_daily_metrics_service = sprint_daily_metrics_service
         self.code_risk_analysis_service = code_risk_analysis_service
         self.repository_profile_service = repository_profile_service
         self.files = files

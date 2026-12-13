@@ -56,7 +56,7 @@ async def test_collects_only_running_sprints_once_and_preserves_manual_history(
         await session.commit()
     failed = False
 
-    async def apply_metrics(actor, sprint, metric):
+    async def apply_metrics(sprint, metric):
         nonlocal failed
         if fail_first and sprint.sprint_id == "running" and not failed:
             failed = True

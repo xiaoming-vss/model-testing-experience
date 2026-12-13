@@ -219,7 +219,7 @@ async def confirmed_request(sessions, owner):
     """Coordinator preview as ``owner``; returns the request that confirms that preview."""
     async with sessions() as session:
         bundle = generation_services(AiGenerateTaskRepository(session))
-        preview = await CurrentImportCoordinator(bundle.imports, bundle.api_importer).preview(
+        preview = await CurrentImportCoordinator(bundle.access, bundle.api_importer).preview(
             **COORDINATOR, current_token="current-d", target_id="", actor_id=owner, now=100
         )
         assert preview.requires_confirmation
@@ -237,7 +237,7 @@ async def execute(sessions, request, owner):
     """Coordinator execute as ``owner``; returns the result."""
     async with sessions() as session:
         bundle = generation_services(AiGenerateTaskRepository(session))
-        result = await CurrentImportCoordinator(bundle.imports, bundle.api_importer).execute(
+        result = await CurrentImportCoordinator(bundle.access, bundle.api_importer).execute(
             **COORDINATOR, request=request, actor_id=owner, now=101
         )
         await session.commit()
@@ -343,7 +343,7 @@ async def test_execute_leaves_nothing_behind_when_recording_receipts_fails(
     async with sessions() as session:
         bundle = generation_services(AiGenerateTaskRepository(session))
         with pytest.raises(RuntimeError, match="simulated"):
-            await CurrentImportCoordinator(bundle.imports, bundle.api_importer).execute(
+            await CurrentImportCoordinator(bundle.access, bundle.api_importer).execute(
                 **COORDINATOR, request=request, actor_id=owner, now=101
             )
         await session.commit()

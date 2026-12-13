@@ -2,7 +2,6 @@ import json
 import re
 import tempfile
 import unittest
-from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -58,7 +57,6 @@ class ReviewStageTests(unittest.TestCase):
         )
         return execute_review_stage(
             task=task,
-            started_at=datetime.now().astimezone(),
             progress_callback=(
                 progress.append
                 if checkpoints is None

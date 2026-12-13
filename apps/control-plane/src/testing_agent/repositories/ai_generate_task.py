@@ -390,11 +390,6 @@ class AiGenerateTaskRepository(ResourceRepository):
             .execution_options(populate_existing=True)
         )
 
-    async def get_function_suite(self, suite_id: str) -> FunctionTestSuite | None:
-        return await self.session.scalar(
-            select(FunctionTestSuite).where(FunctionTestSuite.suite_id == suite_id)
-        )
-
     async def get_case(self, case_id: str, *, for_update: bool = False) -> FunctionTestCase | None:
         """Look up a fixed case ID across suites before adopting a candidate ID."""
         query = select(FunctionTestCase).where(FunctionTestCase.case_id == case_id)
@@ -498,17 +493,5 @@ class AiGenerateTaskRepository(ResourceRepository):
         )
         return {row.case_id: row for row in rows.all()}
 
-    def add(self, row: object) -> None:
-        self.session.add(row)
-
-    def add_all(self, rows: list[object]) -> None:
-        self.session.add_all(rows)
-
     async def delete(self, row: object) -> None:
         await self.session.delete(row)
-
-    async def rollback(self) -> None:
-        await self.session.rollback()
-
-    async def refresh(self, row: object) -> None:
-        await self.session.refresh(row)

@@ -95,7 +95,7 @@ class ZentaoBindings:
         )
         connection_id = connection.connection_id
 
-        existing_local = await self.repository.get_active_by_local_resource("project", project_id)
+        existing_local = await self.repository.active_project_binding(project_id)
         if existing_local is not None:
             raise ErrResourceBindingAlreadyExists()
 

@@ -10,7 +10,6 @@ from typing import Any
 from testing_agent_perf_worker.compiler.compiler import CompiledPlan
 from testing_agent_perf_worker.contracts.spec import RemoteWriteAuth, RemoteWriteSpec
 from testing_agent_perf_worker.core.config import Settings
-from testing_agent_perf_worker.runner.workspace import Workspace
 
 FAKE_VERSION = "2.3.0"
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -125,12 +124,8 @@ sys.exit(0)
 """
 
 
-def make_compiled_plan(workspace: Workspace, **overrides: Any) -> CompiledPlan:
+def make_compiled_plan(**overrides: Any) -> CompiledPlan:
     plan = CompiledPlan(
-        run_id="run-001",
-        plan_path=workspace.plan_path,
-        script_path=workspace.script_path,
-        plan={},
         env_values={"tenant": "tenant-secret"},
         remote_write=RemoteWriteSpec(
             url="http://127.0.0.1:19090/api/v1/write",

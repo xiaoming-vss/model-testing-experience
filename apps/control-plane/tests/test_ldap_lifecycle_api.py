@@ -2,7 +2,7 @@ import asyncio
 from dataclasses import replace
 
 from sqlalchemy import select
-from support.ldap_cutover import ldap_settings
+from support.ldap_cutover import apply_test_mode, ldap_settings
 from support.local_account_management import super_admin
 from support.project_api import account, api, project  # noqa: F401
 
@@ -34,7 +34,7 @@ def test_cutover_link_and_explicit_local_recovery_preserve_resources_and_revoke_
 
     async def enable_and_link():
         async with api.app.state.test_sessions() as session:
-            await AuthModeService(AuthRuntimeRepository(session), settings).switch()
+            await apply_test_mode(AuthModeService(AuthRuntimeRepository(session), settings))
             users = UserRepository(session)
             identity = DirectoryIdentity(
                 "550e8400-e29b-41d4-a716-446655440009",
@@ -66,9 +66,9 @@ def test_cutover_link_and_explicit_local_recovery_preserve_resources_and_revoke_
 
     async def turn_off():
         async with api.app.state.test_sessions() as session:
-            await AuthModeService(
-                AuthRuntimeRepository(session), Settings.from_mapping({})
-            ).switch()
+            await apply_test_mode(
+                AuthModeService(AuthRuntimeRepository(session), Settings.from_mapping({}))
+            )
             assert (
                 await UserRepository(session).get_by_user_id(member["userId"])
             ).status == "pending_ldap"

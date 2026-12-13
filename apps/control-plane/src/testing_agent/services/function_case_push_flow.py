@@ -94,7 +94,6 @@ class FunctionCasePushFlow:
         credentials: PersonalCredentialAccess,
         settings: Settings,
     ) -> None:
-        self.repository = repository
         self.session = repository.session
         self.access = FunctionCaseAccess(repository)
         self.journal_repository = FunctionCasePushRepository(self.session)

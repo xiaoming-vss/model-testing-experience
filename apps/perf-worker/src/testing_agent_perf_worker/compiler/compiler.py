@@ -35,10 +35,6 @@ _DURATION_PART_RE = re.compile(r"(\d+(?:\.\d+)?)(ms|s|m|h)")
 
 @dataclass(frozen=True)
 class CompiledPlan:
-    run_id: str
-    plan_path: Path
-    script_path: Path
-    plan: dict[str, Any]
     env_values: dict[str, str]
     remote_write: RemoteWriteSpec
     max_duration_seconds: int
@@ -143,10 +139,6 @@ def compile_run_spec(
         stop_grace = min(stop_grace, settings.runner.stop_grace_seconds)
 
     return CompiledPlan(
-        run_id=spec.run_id,
-        plan_path=output_dir / "plan.json",
-        script_path=output_dir / "main.js",
-        plan=plan,
         env_values=env_values,
         remote_write=spec.remote_write,
         max_duration_seconds=max_duration,

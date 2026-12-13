@@ -73,7 +73,7 @@ def setup(sync, *, conflict):
     sync.commit()
     session = AsyncSessionAdapter(sync)
     bundle = generation_services(AiGenerateTaskRepository(session))
-    return session, CurrentImportCoordinator(bundle.imports, bundle.api_importer)
+    return session, CurrentImportCoordinator(bundle.access, bundle.api_importer)
 
 
 async def preview(coordinator):
@@ -262,7 +262,7 @@ async def test_api_and_ui_import_use_current_without_attempt_dependency(
     sync.commit()
     session = AsyncSessionAdapter(sync)
     bundle = generation_services(AiGenerateTaskRepository(session))
-    coordinator = CurrentImportCoordinator(bundle.imports, bundle.api_importer)
+    coordinator = CurrentImportCoordinator(bundle.access, bundle.api_importer)
     view = await coordinator.preview(
         requirement_id="req",
         kind=kind,

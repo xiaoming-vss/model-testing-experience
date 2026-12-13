@@ -41,9 +41,7 @@ def _find_file(metadata: Any, file_id: str) -> dict[str, Any] | None:
     return None
 
 
-async def _single_run_metadata(
-    session: AsyncSession, run: ApiCaseRun, row: StoredFile
-) -> dict[str, Any]:
+def _single_run_metadata(run: ApiCaseRun, row: StoredFile) -> dict[str, Any]:
     if run.project_id != row.project_id or (
         not is_shared_file(row, run.project_id) and run.case_id != row.resource_id
     ):
@@ -103,7 +101,7 @@ async def _api_task_file(
         run = await session.scalar(select(ApiCaseRun).where(ApiCaseRun.run_id == task.run_id))
         if run is None:
             raise ErrNotFound()
-        metadata = await _single_run_metadata(session, run, row)
+        metadata = _single_run_metadata(run, row)
     elif task.task_type == "api_collection_run":
         run = await session.scalar(
             select(ApiCollectionRun).where(ApiCollectionRun.collection_run_id == task.run_id)
