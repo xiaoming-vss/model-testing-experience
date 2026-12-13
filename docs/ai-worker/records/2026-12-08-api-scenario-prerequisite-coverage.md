@@ -43,7 +43,7 @@
 
 - 私有记录仅在内存回放。逐一比较五个场景的 80 条实际提示与完整目录重算结果，校验原依赖输出没有数据边，并核对上表字段与替代候选。没有保存会话、材料原文或目录副本。
 - 控制面投影与编译的 4 组内存夹具通过。明确绑定的详情场景生成两步计划。同一动作有两个匹配接口时保留 `ambiguous_interface`，仅有详情动作时保留外部 ID 的 `missing_input`。采集切片场景投影了全部 4 条数据边，样本缺失及清洗核验约束同时阻止生成计划。
-- 控制面隔离 SQLite 上的 `tests/test_generation_candidate_workflow_e2e_api.py` 定向通过 12 项。筛选 `dfmr_shapes or automatic_bindings or projects_state or matched_readiness or only_resolves or unrelated_http_step or previously_frozen`，并排除 MySQL 和外部服务用例。
+- 控制面隔离 SQLite 上的 `apps/control-plane/tests/test_generation_candidate_workflow_e2e_api.py` 定向通过 12 项。筛选 `dfmr_shapes or automatic_bindings or projects_state or matched_readiness or only_resolves or unrelated_http_step or previously_frozen`，并排除 MySQL 和外部服务用例。
 - AI Worker 的 `python -m unittest -q tests.unit.tasks.api_case_generate.test_match_scope` 通过 16 项。API/UI Worker 的 `python -m pytest -q tests/test_api_dependency_scenario.py` 在隔离环回夹具通过 7 项，覆盖类型绑定与失败短路。
 
 ## 目录提示调整与显式验收回放

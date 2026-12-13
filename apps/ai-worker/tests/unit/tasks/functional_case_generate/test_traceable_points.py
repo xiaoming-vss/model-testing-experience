@@ -7,6 +7,7 @@ from testing_agent_ai_worker.tasks.functional_case_generate.detailed_batches imp
     _build_model_batches,
 )
 from testing_agent_ai_worker.tasks.functional_case_generate.validation import validate_output
+from testing_agent_ai_worker.tasks.runtime_json import ModelContractError
 
 
 class TraceablePointTest(unittest.TestCase):
@@ -84,7 +85,9 @@ class TraceablePointTest(unittest.TestCase):
             value["testPoints"],
         )
         value["testPoints"][0]["materialBlockIds"] = ["unknown"]
-        with self.assertRaisesRegex(ValueError, "materialBlockIds"):
+        with self.assertRaisesRegex(
+            ModelContractError, "testPoints\\[0\\]\\.materialBlockIds"
+        ) as exc:
             validate_output(
                 "traceable_case_names",
                 json.dumps(value),
@@ -93,6 +96,8 @@ class TraceablePointTest(unittest.TestCase):
                     "questions": [],
                 },
             )
+        self.assertNotIn("P1", str(exc.exception))
+        self.assertNotIn("unknown", str(exc.exception))
 
 
 if __name__ == "__main__":

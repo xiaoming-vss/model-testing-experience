@@ -89,7 +89,7 @@
 ## 8. 变更范围
 
 - 后端：`apps/control-plane/src/testing_agent/{schemas,domain,services}/api_interface_config.py`、`apps/control-plane/tests/test_api_interface_config_report.py`。
-- 前端：`apps/studio/src/features/ai-testing/api/interfaceConfig.api.ts`、`apps/studio/src/features/ai-testing/components/InterfaceConfigMatchSummary.tsx`、`apps/studio/src/features/ai-testing/components/ApiDependencyWorkspace.tsx`（D1）、`apps/studio/src/features/ai-testing/components/InterfaceConfigWorkspace.test.tsx`。
+- 前端：`apps/studio/src/features/ai-testing/api/interfaceConfig.api.ts`、`3d2238a5:apps/studio/src/features/ai-testing/components/InterfaceConfigMatchSummary.tsx`（后已从代码库移除）、`3d2238a5:apps/studio/src/features/ai-testing/components/ApiDependencyWorkspace.tsx`（D1，后已从代码库移除）、`apps/studio/src/features/ai-testing/components/InterfaceConfigWorkspace.test.tsx`。
 - 文档：`docs/control-plane/api-interface-config-contract.md`、`docs/studio/UI-GUIDELINES.md`、`docs/records/README.md`、本记录。
 
 ## 9. 附加缺陷 D1：窄屏检查器 Drawer 弃用属性

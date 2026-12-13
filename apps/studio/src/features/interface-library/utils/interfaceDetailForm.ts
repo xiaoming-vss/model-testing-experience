@@ -134,4 +134,3 @@ function parseEditorJson(text: string, label: string): unknown {
   if (!parsed.valid) throw new Error(`${label}格式错误：${parsed.error}`)
   return parsed.value
 }
-
