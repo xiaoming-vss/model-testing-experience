@@ -58,7 +58,6 @@ def _build_skipped_item_result(
         测试集项运行结果
     """
     return UiSuiteItemRunResult(
-        item_id=item.item_id,
         run_id=run_id,
         case_id=item.case.case_id,
         status="skipped",
@@ -125,7 +124,6 @@ class UiSuiteRunner:
 
             trace_path = ""
             error_message = ""
-            current_url = ""
             context = None
             trace_stopped = False
             has_failed = False
@@ -203,9 +201,6 @@ class UiSuiteRunner:
                         has_error = True
                         halted = not item.continue_on_failure
 
-                # 获取当前 URL
-                current_url = page.url
-
                 # 保存 trace
                 if self._config.trace_enabled:
                     trace_path = str(Path(artifact_dir) / "trace.zip")
@@ -256,13 +251,11 @@ class UiSuiteRunner:
         return UiSuiteRunResult(
             task_id=snapshot.task_id,
             run_id=snapshot.run_id,
-            suite_id=snapshot.suite.suite_id if snapshot.suite else "",
             status=status,
             success=status == "success",
             started_at=started_at_iso,
             finished_at=now_iso(),
             duration_ms=int((datetime.now().timestamp() - started_at) * 1000),
-            current_url=current_url or None,
             trace_path=trace_path or None,
             error_message=error_message or None,
         )
@@ -316,7 +309,6 @@ class UiSuiteRunner:
         error_message = ""
         status: UiSuiteItemRunStatus = "success"
         success = True
-        current_url = ""
 
         try:
             failure = await execute_steps(
@@ -332,9 +324,6 @@ class UiSuiteRunner:
                 status = "failed"
                 error_message = failure
 
-            # 获取当前 URL
-            current_url = execution_context.page.url
-
         except ExecutionLeaseLost:
             raise
         except Exception as e:
@@ -343,7 +332,6 @@ class UiSuiteRunner:
             error_message = str(e)
 
         return UiSuiteItemRunResult(
-            item_id=item.item_id,
             run_id=snapshot.run_id,
             case_id=item.case.case_id,
             status=status,
@@ -352,7 +340,6 @@ class UiSuiteRunner:
             finished_at=now_iso(),
             duration_ms=int((datetime.now().timestamp() - case_started_at) * 1000),
             step_results=step_results,
-            current_url=current_url or None,
             error_message=error_message or None,
         )
 

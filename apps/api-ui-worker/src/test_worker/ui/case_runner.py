@@ -93,7 +93,6 @@ class UiCaseRunner:
             error_message = ""
             status: UiCaseRunStatus = "success"
             success = True
-            current_url = ""
             context = None
             trace_stopped = False
 
@@ -136,9 +135,6 @@ class UiCaseRunner:
                     success = False
                     status = "failed"
                     error_message = failure
-
-                # 获取当前 URL
-                current_url = page.url
 
                 # 保存 trace
                 if self._config.trace_enabled:
@@ -185,7 +181,6 @@ class UiCaseRunner:
             finished_at=now_iso(),
             duration_ms=int((datetime.now().timestamp() - started_at) * 1000),
             step_results=step_results,
-            current_url=current_url or None,
             trace_path=trace_path or None,
             error_message=error_message or None,
         )

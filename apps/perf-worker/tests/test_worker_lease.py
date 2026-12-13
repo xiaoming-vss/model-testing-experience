@@ -21,3 +21,10 @@ def test_stop_blocks_new_work_but_not_lease_liveness():
     window.stop()
     assert window.active(now=110.0) is False
     assert window.alive(now=110.0) is True
+
+
+def test_terminal_heartbeat_cannot_extend_execution():
+    window = ExecutionWindow.start(60, 5, started_monotonic=100)
+    assert not window.renew(0, started_monotonic=101, now=101.1)
+    assert window.lost
+    assert not window.alive(now=101.1)

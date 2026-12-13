@@ -221,36 +221,38 @@ class TaskSourceTests(unittest.TestCase):
         self.assertEqual("https://test-llm.example.com/v1", task.payload.llm_credentials.base_url)
         self.assertIsNone(task.credential_error)
 
-    def test_poll_task_reads_task_type_from_snapshot_top_level(self) -> None:
-        class SnapshotTaskTypeClient(FakePlatformHttpClient):
-            def post(self, path: str, json_body: dict[str, Any]) -> dict[str, Any] | None:
-                payload = super().post(path, json_body)
-                assert payload is not None
-                payload["taskType"] = "claim-task-type"
-                return payload
+    def test_conflicting_snapshot_rejected_before_reading_credentials(self) -> None:
+        for field in ("taskType", "attemptId"):
+            with self.subTest(field=field):
+                client = FakePlatformHttpClient()
+                snapshot = client.snapshot("/snapshot")
+                assert snapshot is not None
+                target = snapshot if field == "taskType" else snapshot["run"]
+                target[field] = "other"
+                source = HttpClaimTaskSource(
+                    client,
+                    "/claim",
+                    "/snapshot/{task_id}",
+                    "/credentials/{task_id}",
+                    "worker-local",
+                )
+                with patch.object(client, "snapshot", return_value=snapshot):
+                    with self.assertRaisesRegex(TaskSourceError, field):
+                        source.poll_task()
+                self.assertFalse(client.credentials_called)
 
-            def snapshot(
-                self, path: str, params: dict[str, Any] | None = None
-            ) -> dict[str, Any] | None:
-                payload = super().snapshot(path, params)
-                assert payload is not None
-                payload["taskType"] = "snapshot-task-type"
-                payload["run"]["taskType"] = "snapshot-run-task-type"
-                return payload
-
-        task_source = HttpClaimTaskSource(
-            client=SnapshotTaskTypeClient(),
-            claim_path="/internal/ai-worker/tasks/claim",
-            snapshot_path_template="/internal/ai-worker/tasks/{task_id}/snapshot",
-            llm_credentials_path_template="/internal/ai-worker/tasks/{task_id}/llm-credentials",
-            worker_id="worker-local",
-        )
-
-        task = task_source.poll_task()
-
-        self.assertIsNotNone(task)
+    def test_older_snapshot_without_attempt_uses_claim_identity(self) -> None:
+        client = FakePlatformHttpClient()
+        snapshot = client.snapshot("/snapshot")
+        assert snapshot is not None
+        snapshot["run"].pop("attemptId")
+        snapshot["run"]["taskId"] = "generate-task-1"
+        source = HttpClaimTaskSource(client, "/claim", "/snapshot/{task_id}", "", "worker-local")
+        with patch.object(client, "snapshot", return_value=snapshot):
+            task = source.poll_task()
         assert task is not None
-        self.assertEqual("snapshot-task-type", task.task_type)
+        self.assertEqual(task.attempt_id, "run-1")
+        self.assertEqual(task.task_id, "worker-task-1")
 
     def test_poll_task_uses_claim_checkpoint_fields_when_snapshot_omits_them(self) -> None:
         class ClaimCheckpointClient(FakePlatformHttpClient):
@@ -294,6 +296,8 @@ class TaskSourceTests(unittest.TestCase):
                 payload = super().post(path, json_body)
                 assert payload is not None
                 payload["checkpointEnabled"] = True
+                payload["currentStage"] = "previous"
+                payload["configJson"] = "previous"
                 return payload
 
             def snapshot(
@@ -302,6 +306,8 @@ class TaskSourceTests(unittest.TestCase):
                 payload = super().snapshot(path, params)
                 assert payload is not None
                 payload["checkpointEnabled"] = False
+                payload["currentStage"] = ""
+                payload["configJson"] = ""
                 return payload
 
         task_source = HttpClaimTaskSource(
@@ -317,6 +323,20 @@ class TaskSourceTests(unittest.TestCase):
         self.assertIsNotNone(task)
         assert task is not None
         self.assertFalse(task.checkpoint_enabled)
+        self.assertEqual(task.current_stage, "")
+        self.assertEqual(task.config_json, "")
+
+    def test_other_task_credentials_are_never_used(self) -> None:
+        client = FakePlatformHttpClient()
+        source = HttpClaimTaskSource(
+            client, "/claim", "/snapshot/{task_id}", "/credentials/{task_id}", "worker-local"
+        )
+        credentials = {**client.credentials("/credentials"), "taskId": "other"}
+        with patch.object(client, "credentials", return_value=credentials):
+            task = source.poll_task()
+        assert task is not None
+        self.assertIsNone(task.payload.llm_credentials)
+        self.assertIn("taskId", task.credential_error or "")
 
     def test_poll_task_sets_credential_error_on_failure(self) -> None:
         client = FakePlatformHttpClient()

@@ -684,7 +684,6 @@ class TaskPoller:
                 result = UiSuiteRunResult(
                     task_id=task.task_id,
                     run_id=task.run_id,
-                    suite_id=task.suite_id,
                     status=status,
                     success=False,
                     started_at=_now_iso(),
@@ -763,6 +762,8 @@ class TaskPoller:
                     "taskType": task_type,
                 },
             )
+            if snapshot.get("taskType", task_type) != task_type:
+                raise ValueError("API 快照类型与领取任务不一致")
             if task_type == "api_case_debug":
                 case_run = snapshot.get("caseRun")
                 if not case_run:

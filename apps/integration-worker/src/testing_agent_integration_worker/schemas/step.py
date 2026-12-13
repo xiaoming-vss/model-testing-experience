@@ -44,8 +44,8 @@ class Operation(WireModel):
 class Permit(WireModel):
     operation_id: str
     status: str
-    write_allowed: bool
-    permit_seconds: float | None = None
+    write_allowed: bool = Field(strict=True)
+    permit_seconds: float | None = Field(default=None, strict=True, allow_inf_nan=False)
     access: Access | None = Field(default=None, repr=False)
     operation: Operation | None = Field(default=None, repr=False)
     mapping: dict[str, Any] | None = Field(default=None, repr=False)

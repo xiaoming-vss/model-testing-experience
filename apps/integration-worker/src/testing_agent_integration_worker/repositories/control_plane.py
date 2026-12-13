@@ -3,11 +3,25 @@ from typing import Any
 from urllib.parse import quote
 
 import httpx
+from pydantic import BaseModel, ValidationError
 
 from testing_agent_integration_worker.core.config import ControlPlaneSettings
 from testing_agent_integration_worker.core.errors import ControlPlaneError
-from testing_agent_integration_worker.schemas.job import Access, ClaimResponse, Identity, JobInput
+from testing_agent_integration_worker.schemas.job import (
+    Access,
+    ClaimResponse,
+    HeartbeatResponse,
+    Identity,
+    JobInput,
+)
 from testing_agent_integration_worker.schemas.step import Permit, ResultEvent
+
+
+def _parse[T: BaseModel](model: type[T], data: dict[str, Any]) -> T:
+    try:
+        return model.model_validate(data)
+    except ValidationError:
+        raise ControlPlaneError(502) from None
 
 
 class ControlPlaneRepository:
@@ -51,7 +65,8 @@ class ControlPlaneRepository:
         return "jobs/" + quote(job_id, safe="")
 
     async def claim(self, worker_id: str, request_id: str) -> ClaimResponse:
-        return ClaimResponse.model_validate(
+        response = _parse(
+            ClaimResponse,
             await self.request(
                 "POST",
                 "jobs/claim",
@@ -61,35 +76,44 @@ class ControlPlaneRepository:
                     "protocolVersions": [1],
                     "taskTypes": ["zentao_bug_sync", "zentao_bug_fields_update"],
                 },
-            )
+            ),
         )
 
+        if response.job is not None and response.job.worker_id != worker_id:
+            raise ControlPlaneError(502)
+        return response
+
     async def input(self, job_id: str, identity: Identity) -> JobInput:
-        return JobInput.model_validate(
+        return _parse(
+            JobInput,
             await self.request(
                 "GET", self.root(job_id) + "/input", params=identity.model_dump(by_alias=True)
-            )
+            ),
         )
 
     async def access(self, job_id: str, identity: Identity) -> Access:
-        return Access.model_validate(
+        return _parse(
+            Access,
             await self.request(
                 "POST", self.root(job_id) + "/access", body=identity.model_dump(by_alias=True)
-            )
+            ),
         )
 
     async def heartbeat(self, job_id: str, identity: Identity) -> float:
         data = await self.request(
             "POST", self.root(job_id) + "/heartbeat", body=identity.model_dump(by_alias=True)
         )
-        seconds = data.get("leaseSeconds")
-        if not isinstance(seconds, (int, float)) or isinstance(seconds, bool) or seconds <= 0:
+        response = _parse(HeartbeatResponse, data)
+        if response.job_id != job_id:
             raise ControlPlaneError(502)
-        return float(seconds)
+        return response.lease_seconds
 
     async def prepare(self, job_id: str, step_key: str, body: dict[str, Any]) -> Permit:
         path = self.root(job_id) + "/steps/" + quote(step_key, safe="") + "/prepare"
-        return Permit.model_validate(await self.request("POST", path, body=body))
+        permit = _parse(Permit, await self.request("POST", path, body=body))
+        if permit.job_id is not None and permit.job_id != job_id:
+            raise ControlPlaneError(502)
+        return permit
 
     async def result(
         self, job_id: str, step_key: str, event: ResultEvent, *, evidence=False

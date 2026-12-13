@@ -4,6 +4,10 @@ import asyncio
 
 import pytest
 
+from test_worker.contracts.parsing import (
+    parse_case_run_snapshot,
+    parse_suite_run_snapshot,
+)
 from test_worker.contracts.types import UiCaseSnapshot, UiStepDefinition
 from test_worker.ui.step_executor import StepExecutionContext, StepExecutor
 from test_worker.ui.step_normalizer import normalize_case_steps
@@ -83,3 +87,29 @@ def test_legacy_descriptive_purpose_alone_is_not_a_completion_binding():
         ],
     )
     assert normalize_case_steps(case)[0].locator_value == "#ok"
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [
+        [{"keyword": "open", "missingFields": [{"field": "url"}]}],
+        [{"keyword": "click", "enabled": False, "sourceRefs": []}],
+        [{"keyword": "click", "dataBindings": {}}],
+        [{"keyword": "open"}, "invalid"],
+        "invalid",
+    ],
+)
+def test_explicit_steps_rejected_before_metadata_is_lost(steps):
+    case = {"steps": steps}
+    with pytest.raises(ValueError, match="missingFields|补全草稿|对象数组"):
+        parse_case_run_snapshot({"case": case})
+    with pytest.raises(ValueError, match="missingFields|补全草稿|对象数组"):
+        parse_suite_run_snapshot({"items": [{"case": case}]})
+
+
+def test_explicit_completed_steps_are_executable():
+    snapshot = parse_case_run_snapshot(
+        {"case": {"steps": [{"keyword": "open", "missingFields": []}]}}
+    )
+    assert snapshot is not None
+    assert normalize_case_steps(snapshot.case)[0].keyword == "open"

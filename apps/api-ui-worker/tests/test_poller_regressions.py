@@ -850,7 +850,7 @@ def test_poll_claim_snapshot_protocol(
     )
     result = {
         "api": {"taskId": "task", "runId": parent_run_id, "status": "success"},
-        "ui": UiSuiteRunResult(suite_id="suite", **outcome)
+        "ui": UiSuiteRunResult(**outcome)
         if task_type == "suite_run"
         else UiCaseRunResult(case_id="case", **outcome),
     }[domain]

@@ -38,7 +38,7 @@ class ClaimResponse(WireModel):
     task_type: str
     run_id: str
     status: str
-    lease_seconds: int = Field(ge=1)
+    lease_seconds: int = Field(strict=True, ge=1)
 
 
 class SnapshotResponse(WireModel):
@@ -47,7 +47,7 @@ class SnapshotResponse(WireModel):
     case_name: str
     run_spec: RunSpec
     data_files: list[DataFileRef] = Field(default_factory=list)
-    lease_seconds: int = Field(ge=1)
+    lease_seconds: int = Field(strict=True, ge=1)
 
 
 class StartedRequest(WireModel):
@@ -60,9 +60,9 @@ class HeartbeatRequest(WireModel):
 
 
 class HeartbeatResponse(WireModel):
-    stop_requested: bool
-    lease_seconds: int = Field(ge=0)
+    stop_requested: bool = Field(strict=True)
+    lease_seconds: int = Field(strict=True, ge=0)
 
 
 class ControlResponse(WireModel):
-    stop_requested: bool
+    stop_requested: bool = Field(strict=True)

@@ -281,3 +281,25 @@ async def test_complete_leaves_retry_to_lease_aware_poller(tmp_path: Path):
         await client.close()
 
     assert request_count == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "operation,payload",
+    [
+        ("snapshot", {"runId": "private-input"}),
+        ("control", {"stopRequested": "false"}),
+        ("heartbeat", {}),
+        ("heartbeat", {"stopRequested": False, "leaseSeconds": True}),
+    ],
+)
+async def test_malformed_response_is_a_safe_protocol_error(tmp_path, operation, payload):
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, json=payload))
+    client = ControlPlaneClient(_settings(tmp_path), transport=transport)
+    try:
+        with pytest.raises(ControlPlaneError) as caught:
+            await getattr(client, operation)("task-1", "worker-1")
+        assert caught.value.status_code == 502
+        assert "private-input" not in str(caught.value)
+    finally:
+        await client.close()

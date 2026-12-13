@@ -31,7 +31,7 @@ from testing_agent.services.worker_task import WorkerTaskService
 
 
 @pytest.mark.asyncio
-async def test_worker_claim_service_returns_go_style_task_payload(monkeypatch):
+async def test_worker_claim_service_returns_go_style_task_payload():
     task = SimpleNamespace(
         task_id="task-1",
         task_type="case_debug",
@@ -48,15 +48,6 @@ async def test_worker_claim_service_returns_go_style_task_payload(monkeypatch):
         heartbeat_at=None,
         lease_expires_at=None,
     )
-
-    async def fake_snapshot(session, domain, claimed_task):
-        return {
-            "taskId": claimed_task.task_id,
-            "taskType": claimed_task.task_type,
-            "runId": claimed_task.run_id,
-        }
-
-    monkeypatch.setattr(worker_task_service_module, "build_snapshot", fake_snapshot)
 
     service = WorkerTaskService(FakeWorkerRepository(task))
 
@@ -487,26 +478,29 @@ def direct_stage_snapshot(run, worker, stage):
 
 
 @pytest.mark.asyncio
-async def test_generic_worker_dispatch_rejects_ai_ledger_fallback():
-    task = SimpleNamespace(task_id="old", run_id="old")
+@pytest.mark.parametrize("domain", ["ai", "perf"])
+async def test_api_ui_dispatch_rejects_domains_with_separate_protocols(domain):
+    task = SimpleNamespace(task_id="task", run_id="run")
+    service = WorkerTaskService(SimpleNamespace(session=None))
     with pytest.raises(AppError) as snapshot:
-        await worker_service_module.build_snapshot(None, "ai", task)
+        await worker_service_module.build_snapshot(None, domain, task)
     assert snapshot.value.http_code == 404
     with pytest.raises(AppError) as completion:
         await worker_service_module.complete_domain_run(
-            None, "ai", task, WorkerTaskEventRequest(workerId="node")
+            None, domain, task, WorkerTaskEventRequest(workerId="node")
         )
     assert completion.value.http_code == 404
+    with pytest.raises(AppError) as control:
+        await service.control_state(domain, "task", "node")
+    assert control.value.http_code == 404
 
 
 @pytest.mark.asyncio
-async def test_generic_worker_dispatch_rejects_perf_completion():
-    task = SimpleNamespace(task_id="perf", run_id="perf-run")
-    with pytest.raises(AppError) as completion:
-        await worker_service_module.complete_domain_run(
-            None, "perf", task, WorkerTaskEventRequest(workerId="node")
-        )
-    assert completion.value.http_code == 404
+async def test_perf_claim_requires_dedicated_service():
+    service = WorkerTaskService(SimpleNamespace(session=None))
+    with pytest.raises(AppError) as claim:
+        await service.claim("perf", WorkerClaimRequest(workerId="node"))
+    assert claim.value.http_code == 404
 
 
 @pytest.mark.asyncio

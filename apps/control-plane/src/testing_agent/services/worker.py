@@ -20,7 +20,6 @@ from testing_agent.schemas.workers import (
     WorkerTaskEventRequest,
 )
 from testing_agent.services.worker_domains import api, ui
-from testing_agent.services.worker_domains.events import task_payload
 
 
 def llm_credentials_payload(
@@ -77,19 +76,15 @@ async def build_snapshot(
     *,
     context: WorkerExecutionContext | None = None,
 ) -> dict[str, Any]:
-    if domain == "ai":
+    if domain not in {"api", "ui"}:
         raise ErrNotFound()
-    if context is None and domain in {"api", "ui"}:
+    if context is None:
         context = await session.run_sync(lambda sync: read_worker_context(sync, task))
-    if domain == "api":
-        if not isinstance(context, ApiWorkerContext):
-            raise ErrBadRequest()
+    if domain == "api" and isinstance(context, ApiWorkerContext):
         return await api.build_snapshot(session, task, context)
-    if domain == "ui":
-        if not isinstance(context, UiWorkerContext):
-            raise ErrBadRequest()
+    if domain == "ui" and isinstance(context, UiWorkerContext):
         return await ui.build_snapshot(session, task, context)
-    return task_payload(task, context)
+    raise ErrBadRequest()
 
 
 async def complete_domain_run(

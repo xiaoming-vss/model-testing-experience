@@ -197,10 +197,9 @@ class FakePlatformHttpClient:
 
     def post(self, path: str, json_body: dict[str, Any]) -> dict[str, Any] | None:
         return {
-            "id": "claim-lease-1",
             "taskId": "worker-task-1",
             "attemptId": "run-1",
-            "taskType": "code_risk_analysis",
+            "taskType": self._snapshot_payload["taskType"],
             "projectId": "project-1",
             "sprintId": "sprint-1",
             "requirementId": "req-1",

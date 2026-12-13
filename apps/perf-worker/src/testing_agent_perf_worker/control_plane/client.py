@@ -6,11 +6,11 @@ import asyncio
 import hashlib
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 from uuid import uuid4
 
 import httpx
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from ..contracts.worker import (
     ClaimRequest,
@@ -33,6 +33,9 @@ from ..core.errors import (
 # Statuses that mean the control plane ended this attempt. A malformed request
 # (400/422) is a protocol error, not a lease decision.
 _LEASE_REJECTION_STATUSES = {401, 403, 404, 409}
+
+
+_Response = TypeVar("_Response", bound=BaseModel)
 
 
 class ControlPlaneClient:
@@ -69,13 +72,7 @@ class ControlPlaneClient:
             response = await self._request(
                 "POST", "tasks/claim", json=body.model_dump(by_alias=True)
             )
-            claim = (
-                None
-                if response.status_code == 204
-                else ClaimResponse.model_validate(self._json(response))
-            )
-        except ValidationError:
-            raise ControlPlaneError("控制面返回了无效的领取响应", 502) from None
+            claim = None if response.status_code == 204 else self._parse(response, ClaimResponse)
         except ControlPlaneError as error:
             if error.status_code and not _retryable(error.status_code):
                 self._claim_request_id = None
@@ -89,7 +86,7 @@ class ControlPlaneClient:
             f"tasks/{task_id}/snapshot",
             params={"workerId": worker_id},
         )
-        return SnapshotResponse.model_validate(self._json(response))
+        return self._parse(response, SnapshotResponse)
 
     async def started(self, task_id: str, worker_id: str, started_at: str) -> None:
         await self._request(
@@ -106,7 +103,7 @@ class ControlPlaneClient:
             f"tasks/{task_id}/heartbeat",
             json=HeartbeatRequest(worker_id=worker_id).model_dump(by_alias=True),
         )
-        return HeartbeatResponse.model_validate(self._json(response))
+        return self._parse(response, HeartbeatResponse)
 
     async def control(self, task_id: str, worker_id: str) -> ControlResponse:
         response = await self._request(
@@ -114,7 +111,7 @@ class ControlPlaneClient:
             f"tasks/{task_id}/control",
             params={"workerId": worker_id},
         )
-        return ControlResponse.model_validate(self._json(response))
+        return self._parse(response, ControlResponse)
 
     async def complete(self, task_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         response = await self._request(
@@ -223,6 +220,12 @@ class ControlPlaneClient:
         if status_code in _LEASE_REJECTION_STATUSES:
             raise LeaseLostError("控制面已拒绝当前执行租约", status_code)
         raise ControlPlaneError("控制面请求失败", status_code)
+
+    def _parse(self, response: httpx.Response, model: type[_Response]) -> _Response:
+        try:
+            return model.model_validate(self._json(response))
+        except ValidationError:
+            raise ControlPlaneError("控制面返回的响应不符合协议", 502) from None
 
     @staticmethod
     def _json(response: httpx.Response) -> dict[str, Any]:

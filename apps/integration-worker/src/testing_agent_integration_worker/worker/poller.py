@@ -6,7 +6,11 @@ import time
 from contextlib import suppress
 from uuid import uuid4
 
-from testing_agent_integration_worker.core.errors import ControlPlaneError, LeaseLost
+from testing_agent_integration_worker.core.errors import (
+    ControlPlaneError,
+    LeaseLost,
+    safe_traceback,
+)
 from testing_agent_integration_worker.domain.execution import Execution, ExecutionWindow
 from testing_agent_integration_worker.worker.lease import maintain_lease
 
@@ -112,8 +116,11 @@ class Poller:
                     backoff = min(30, backoff * 2)
                 except Exception as error:
                     self.health.progress()
-                    logger.exception(
-                        "Job stopped worker=%s error=%s", self.worker_id, type(error).__name__
+                    logger.error(
+                        "Job stopped worker=%s error=%s\n%s",
+                        self.worker_id,
+                        type(error).__name__,
+                        safe_traceback(error),
                     )
                     await self.pause(backoff)
                     backoff = min(30, backoff * 2)

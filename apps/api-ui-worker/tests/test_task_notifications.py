@@ -433,7 +433,6 @@ def test_shared_fifo_ui_task_is_parsed_like_a_domain_claim():
                 task_id="old",
                 task_type="suite_run",
                 run_id="r",
-                suite_id="s",
                 lease_seconds=45,
             )
             raise asyncio.CancelledError()

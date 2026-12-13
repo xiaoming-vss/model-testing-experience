@@ -194,11 +194,10 @@ async def _run_poll(config: WorkerConfig) -> None:
 async def _main() -> None:
     """主函数"""
     config = load_config()
-    case_runner = UiCaseRunner(config)
-    suite_runner = UiSuiteRunner(config)
-
     if config.mode == "once":
-        await _run_once(config.snapshot_file, case_runner, suite_runner)
+        await _run_once(
+            config.snapshot_file, UiCaseRunner(config), UiSuiteRunner(config)
+        )
         return
 
     await _run_poll(config)

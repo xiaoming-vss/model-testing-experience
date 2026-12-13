@@ -2,27 +2,17 @@
 
 from __future__ import annotations
 
-from ..contracts.parsing import parse_step_definition
+from ..contracts.parsing import parse_step_definition, validate_step_metadata
 from ..contracts.types import UiCaseSnapshot, UiStepDefinition
 
 
 def normalize_case_steps(case: UiCaseSnapshot) -> list[UiStepDefinition]:
     """Prefer explicit steps and fall back to the camelCase stepsJson payload."""
-    # Check raw metadata before normalization can discard it, even when explicit steps win.
-    raw_steps = case.steps_json if isinstance(case.steps_json, list) else []
-    for index, raw in enumerate(raw_steps, 1):
-        if isinstance(raw, dict) and {
-            "dataBindings",
-            "sourceRefs",
-        }.intersection(raw):
-            raise ValueError(
-                f"步骤 {index} 仍含补全草稿元数据，请先补齐并导入，禁止直接执行"
-            )
-        if isinstance(raw, dict) and "missingFields" in raw:
-            pending = raw["missingFields"]
-            if not isinstance(pending, list) or pending:
-                raise ValueError(f"步骤 {index} 的 missingFields 尚未补齐，禁止执行")
     if case.steps:
+        if isinstance(case.steps_json, list):
+            for index, raw in enumerate(case.steps_json, 1):
+                if isinstance(raw, dict):
+                    validate_step_metadata(raw, index)
         for index, step in enumerate(case.steps, 1):
             if step.missing_fields:
                 raise ValueError(f"步骤 {index} 的 missingFields 尚未补齐，禁止执行")
