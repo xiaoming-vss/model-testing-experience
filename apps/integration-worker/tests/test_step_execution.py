@@ -161,3 +161,16 @@ def test_description_error_is_a_preflight_error_with_a_code(status, code):
     assert isinstance(error, PreflightError)
     assert error.code == code
     assert error.http_status == status
+
+
+async def test_instance_change_after_permit_preserves_error_code(tmp_path):
+    class ChangedGateway(Gateway):
+        async def verify_instance(self, target):
+            raise PreflightError("baseline_changed", "instance changed")
+
+    def unexpected_write():
+        pytest.fail("write must not start when the instance changed")
+
+    event, _ = await _run(_permit(), ChangedGateway(write=unexpected_write), tmp_path)
+    assert event.status == "failed"
+    assert event.result.error_code == "baseline_changed"

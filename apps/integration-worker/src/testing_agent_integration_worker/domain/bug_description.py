@@ -3,14 +3,17 @@
 import hashlib
 import re
 from html.parser import HTMLParser
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import parse_qs, unquote, urlencode, urljoin, urlsplit, urlunsplit
 
 from testing_agent_integration_worker.core.errors import PreflightError
 
 # A native image has no safe read route. 409 means the remote file no longer matches
 # what was frozen; 400 means the image itself cannot be used.
-_DESCRIPTION_ERROR_CODES = {409: "baseline_changed", 400: "input_changed"}
+_DESCRIPTION_ERROR_CODES: dict[int, Literal["baseline_changed", "input_changed"]] = {
+    409: "baseline_changed",
+    400: "input_changed",
+}
 
 
 class DescriptionError(PreflightError):

@@ -2,7 +2,7 @@
 
 - 状态：现行
 - 负责人：api-ui-worker maintainer
-- 最近复核：2026-11-26
+- 最近复核：2026-12-13
 - 复核周期：每季度
 - 适用范围：`apps/api-ui-worker/`
 - 变更/废弃：按[规范变更检查清单](../agents/domain.md#规范变更检查清单)执行；影响跨项目契约时先记录 ADR 并通知消费方。
@@ -13,7 +13,7 @@
 
 - 沿用本项目 Python 3.12、独立依赖、锁文件、Dockerfile 和启动入口，保留 `requirements.txt` 作为兼容导出。依赖以 `pyproject.toml` + `uv.lock` 为权威来源，修改时同步 `requirements.txt`，并由根目录 `tests.test_api_ui_dependencies` 校验一致。升级 Playwright 时同步验证镜像标签、digest 及浏览器版本约束。
 - `poller/` 管理领取、心跳与回传，`control_plane/` 封装控制面通信及文件授权，`api/` 执行请求、模板、提取与断言，`ui/` 管理浏览器、定位与步骤执行，`contracts/` 维护载荷和结果类型。
-- 保留每个 Worker 同时执行一个任务及 API/UI 队列交替优先的已确认语义。修改调度时必须验证两类任务的公平性、心跳和停止，不直接沿用 AI Worker 的并发数量。
+- 每个 Worker 同时执行一个任务，统一领取按入队时间排序。旧控制面缺少统一领取接口时，分域领取继续交替检查 API/UI 队列。修改调度时必须验证两类任务的公平性、心跳和停止，不直接沿用 AI Worker 的并发数量。
 - 同步控制面调用和上传通过已有线程委托方式执行，不能阻塞异步 HTTP 或浏览器运行。业务数据仍由控制面通过协议管理。
 
 ## 执行与产物

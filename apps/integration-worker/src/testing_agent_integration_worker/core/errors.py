@@ -1,4 +1,5 @@
 import traceback
+from typing import Literal
 
 
 class ControlPlaneError(Exception):
@@ -12,7 +13,17 @@ class LeaseLost(Exception):
 
 
 class PreflightError(Exception):
-    def __init__(self, code: str, message: str):
+    def __init__(
+        self,
+        code: Literal[
+            "remote_rejected",
+            "remote_unavailable",
+            "baseline_changed",
+            "input_changed",
+            "dependency_failed",
+        ],
+        message: str,
+    ):
         super().__init__(message)
         self.code = code
 
