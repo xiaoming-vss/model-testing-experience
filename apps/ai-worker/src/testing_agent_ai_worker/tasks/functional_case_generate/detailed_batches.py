@@ -14,12 +14,16 @@ from uuid import uuid4
 from testing_agent_ai_worker.agent import create_agent
 from testing_agent_ai_worker.agent.prompt import build_skill_message
 from testing_agent_ai_worker.tasks.runtime_json import strip_json_fence
-from testing_agent_ai_worker.traceable_test_points import validate_traceable_test_points
 
 from .case_ids import assign_case_ids
 from .case_planning import CasePlan, plan_case_generation
 from .module_execution import ModuleProgress, module_dispatch, prepare_module_workspace
-from .validation import CaseRetentionError, context, generate_validated
+from .validation import (
+    CaseRetentionError,
+    context,
+    generate_validated,
+    validate_traceable_points,
+)
 
 LOGGER = logging.getLogger("testing_agent_ai_worker")
 
@@ -124,7 +128,7 @@ def _build_model_batches(
 ) -> list[dict[str, Any]]:
     """按功能项拆分，保留测试点及其来源、覆盖缺口和相关审查问题。"""
     artifact = json.loads(_normalize_json_text(case_names_json))
-    validate_traceable_test_points(artifact)
+    validate_traceable_points(artifact)
     groups: dict[str, list[dict[str, Any]]] = {}
     targets: dict[str, list[dict[str, Any]]] = {}
     if plan is None:

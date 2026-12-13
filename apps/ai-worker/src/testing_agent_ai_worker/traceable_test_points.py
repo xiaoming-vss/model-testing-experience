@@ -7,7 +7,9 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
-from testing_agent_ai_worker.tasks.runtime_json import ModelContractError
+
+class TraceableTestPointsError(ValueError):
+    """A traceable test-points contract violation with safe path/rule wording."""
 
 
 @lru_cache(maxsize=1)
@@ -26,22 +28,22 @@ def validate_traceable_test_points(
     if errors:
         error = errors[0]
         path = ".".join(str(part) for part in error.absolute_path) or "$"
-        raise ModelContractError(f"测试点格式错误: {path} 不符合 {error.validator} 规则")
+        raise TraceableTestPointsError(f"测试点格式错误: {path} 不符合 {error.validator} 规则")
     for group in ("testPoints", "coverageGaps"):
         ids = [entry["id"] for entry in value[group]]
         if len(ids) != len(set(ids)):
-            raise ModelContractError(f"{group} 标识重复")
+            raise TraceableTestPointsError(f"{group} 标识重复")
     for index, point in enumerate(value["testPoints"]):
         prefix = f"【{point['module']}】"
         if not any(point["name"].startswith(prefix + verb) for verb in ("验证", "测量", "观察")):
-            raise ModelContractError(f"testPoints[{index}] 名称与功能项不一致")
+            raise TraceableTestPointsError(f"testPoints[{index}] 名称与功能项不一致")
         if point["name"].startswith((prefix + "测量", prefix + "观察")) and point[
             "dimension"
         ] not in ("性能场景", "长稳场景"):
-            raise ModelContractError(f"testPoints[{index}] 测量场景无效")
+            raise TraceableTestPointsError(f"testPoints[{index}] 测量场景无效")
     issues = value.get("reviewIssues", [])
     if value["reviewStatus"] == "independent_reviewed" and issues:
-        raise ModelContractError("独立审查通过的产物不能包含未解决问题")
+        raise TraceableTestPointsError("独立审查通过的产物不能包含未解决问题")
     point_ids = {entry["id"] for entry in value["testPoints"]}
     gap_ids = {entry["id"] for entry in value["coverageGaps"]}
     for issue in issues:
@@ -49,9 +51,9 @@ def validate_traceable_test_points(
         target = issue["targetId"]
         if target_type == "missing":
             if target is not None or issue["kind"] != "missing":
-                raise ModelContractError("审查遗漏问题目标无效")
+                raise TraceableTestPointsError("审查遗漏问题目标无效")
         elif target not in (point_ids if target_type == "testPoint" else gap_ids):
-            raise ModelContractError("审查问题引用了不存在的目标")
+            raise TraceableTestPointsError("审查问题引用了不存在的目标")
         if not any(
             issue[field]
             for field in (
@@ -63,7 +65,7 @@ def validate_traceable_test_points(
                 "scopeQuestionIds",
             )
         ):
-            raise ModelContractError("审查问题至少引用一个输入")
+            raise TraceableTestPointsError("审查问题至少引用一个输入")
     targets = {
         "materialBlockIds": (material, "materialBlocks"),
         "materialQuestionIds": (material, "questions"),
@@ -78,4 +80,6 @@ def validate_traceable_test_points(
                 if source is not None:
                     valid = {item["id"] for item in source.get(collection, [])}
                     if not set(entry[field]) <= valid:
-                        raise ModelContractError(f"{group}[{index}].{field} 引用了不存在的标识")
+                        raise TraceableTestPointsError(
+                            f"{group}[{index}].{field} 引用了不存在的标识"
+                        )

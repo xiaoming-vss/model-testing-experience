@@ -9,10 +9,9 @@ from typing import Any
 from uuid import uuid4
 
 from testing_agent_ai_worker.tasks.runtime_json import ModelContractError
-from testing_agent_ai_worker.traceable_test_points import validate_traceable_test_points
 
 from .module_execution import ModuleProgress
-from .validation import context, generate_validated
+from .validation import context, generate_validated, validate_traceable_points
 
 
 @dataclass(frozen=True)
@@ -77,7 +76,7 @@ def merge_drafts(outputs: list[str], material: dict[str, Any], scope: dict[str, 
                 continue
             seen.add(signature)
             result["testPoints"].append({**point, "id": f"tp-{len(result['testPoints']) + 1}"})
-    validate_traceable_test_points(result, material, scope)
+    validate_traceable_points(result, material, scope)
     return json.dumps(result, ensure_ascii=False)
 
 

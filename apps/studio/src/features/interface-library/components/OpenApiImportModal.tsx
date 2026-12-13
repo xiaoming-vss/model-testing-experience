@@ -763,4 +763,3 @@ function targetGroupLabel(item: ImportItem) {
 function isNewGroup(group: string, libraryGroups: Set<string>) {
   return group !== UNTAGGED_GROUP && !libraryGroups.has(group)
 }
-

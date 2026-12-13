@@ -8,13 +8,16 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
-from testing_agent_ai_worker.traceable_test_points import validate_traceable_test_points
-
 from .module_execution import ModuleProgress
 from .point_drafts import PointDraftGroup, draft_groups, generate_point_drafts
 from .point_revision import PointRevision, build_point_revision
 from .review_scope import revision_scope
-from .validation import OutputValidationError, context, generate_validated
+from .validation import (
+    OutputValidationError,
+    context,
+    generate_validated,
+    validate_traceable_points,
+)
 
 MAX_CORRECTIONS = 3
 BATCH_SIZE = 10
@@ -186,7 +189,7 @@ async def _generate_reviewed_points(
         candidate = json.loads(raw)
         candidate["reviewStatus"] = "self_review_only"
         candidate.pop("reviewIssues", None)
-        validate_traceable_test_points(candidate, material, scope)
+        validate_traceable_points(candidate, material, scope)
         points = candidate["testPoints"]
         basis_points = points
         coverage_points = points
