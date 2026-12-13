@@ -6,6 +6,7 @@ from threading import Barrier
 
 import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError
+from support.candidate_freeze import freeze_candidate_for_reference
 from support.mysql_initialization import async_sessions, mysql, seed_row  # noqa: F401
 
 from testing_agent.models import AiGenerationCandidate, AiGenerationStage, Base
@@ -17,7 +18,6 @@ from testing_agent.repositories.generation_candidate_storage import (
     CandidateEditSnapshot,
     delete_candidate_if_unchanged,
     edit_unfrozen_candidate_if_unchanged,
-    freeze_candidate_for_reference,
     reject_candidate_if_unchanged,
     replace_current_if_unchanged,
 )

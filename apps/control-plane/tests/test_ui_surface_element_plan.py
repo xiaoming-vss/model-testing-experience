@@ -76,6 +76,19 @@ def test_skips_duplicate_locator_inside_a_group() -> None:
     )
 
 
+def test_static_locator_precedes_duplicate_runtime_control() -> None:
+    data = surface()
+    data["runtimeVerification"]["controls"].append(
+        {**data["controls"][1], "runtimeControlId": "runtime-copy"}
+    )
+    records = build_import_plan(data).groups[0]
+    assert not next(item for item in records.elements if item.name == "搜索记录").verified
+    assert any(
+        item.control_id == "runtime-copy" and item.reason == SKIP_DUPLICATE
+        for item in records.skipped
+    )
+
+
 def test_invalid_route_is_skipped_without_a_group() -> None:
     data = surface()
     data["pages"][0]["route"] = "records"

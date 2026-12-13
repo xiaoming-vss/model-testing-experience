@@ -174,41 +174,6 @@ async def get_stage_candidate(
     )
 
 
-async def freeze_candidate_for_reference(
-    session: AsyncSession,
-    *,
-    chain_id: str,
-    stage_id: str,
-    candidate_id: str,
-    expected_candidate_token: str,
-    expected_snapshot_id: str,
-) -> AiGenerationCandidate | None:
-    """Lock a selected candidate and make its snapshot immutable in this transaction.
-
-    Callers validate access and the complete source graph and persist the
-    dependent attempt before committing. A rollback also rolls back the freeze.
-    """
-    candidate = await session.scalar(
-        select(AiGenerationCandidate)
-        .where(
-            AiGenerationCandidate.candidate_id == candidate_id,
-            AiGenerationCandidate.chain_id == chain_id,
-            AiGenerationCandidate.stage_id == stage_id,
-            AiGenerationCandidate.candidate_token == expected_candidate_token,
-            AiGenerationCandidate.snapshot_id == expected_snapshot_id,
-            AiGenerationCandidate.disposition == "available",
-        )
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
-    if candidate is None:
-        return None
-    if candidate.frozen_at is None:
-        candidate.frozen_at = datetime.now(UTC)
-        await session.flush()
-    return candidate
-
-
 async def edit_unfrozen_candidate_if_unchanged(
     session: AsyncSession,
     *,

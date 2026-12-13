@@ -190,7 +190,10 @@ class ApiCollectionService:
         if collection.scenario_plan_json is not None:
             raise dynamic_error(ErrBadRequest, "依赖场景集合须由采用的配置单独导入")
         cases = await validate_api_collection_import_payload(
-            self.repository, collection.collection_id, parsed
+            parsed,
+            case_exists=lambda name: self.repository.exists_case_by_collection_and_name(
+                collection.collection_id, name
+            ),
         )
         imported_case_count = 0
         imported_extract_rule_count = 0

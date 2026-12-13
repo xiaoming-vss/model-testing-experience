@@ -5,13 +5,13 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from support.candidate_freeze import freeze_candidate_for_reference
 from support.generation import generation_services
 from support.mysql_initialization import async_sessions, mysql, seed_row  # noqa: F401
 
 from testing_agent.core.errors import AppError
 from testing_agent.models import AiGenerationAttempt, AiGenerationStage, Base
 from testing_agent.repositories.ai_generate_task import AiGenerateTaskRepository
-from testing_agent.repositories.generation_candidate_storage import freeze_candidate_for_reference
 from testing_agent.schemas.generation_candidates import (
     CandidateDeriveRequest,
     CandidateDispositionRequest,

@@ -414,7 +414,7 @@ async def test_final_stage_validation_reads_the_frozen_planning_config(db, monke
     )
     seen: dict = {}
 
-    async def validate(_repository, _kind, _stage, content, source_snapshot):
+    async def validate(_kind, _stage, content, source_snapshot):
         seen.update(source_snapshot)
         return content, "yaml"
 

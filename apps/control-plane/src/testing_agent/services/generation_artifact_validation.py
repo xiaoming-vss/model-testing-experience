@@ -13,7 +13,6 @@ from testing_agent.domain.historical_requirement_artifacts import validate_histo
 from testing_agent.domain.historical_test_case_artifacts import validate_verification_run_output
 from testing_agent.domain.test_scope_analysis import validate_test_scope
 from testing_agent.domain.traceable_test_points import validate_traceable_test_points
-from testing_agent.repositories.ai_generate_task import AiGenerateTaskRepository
 from testing_agent.schemas.requirement_design import DesignKind
 from testing_agent.services.ai_task_output import (
     generated_function_cases,
@@ -165,7 +164,6 @@ def _validate_detailed_history(content: str, history: dict) -> None:
 
 
 async def validate_generation_artifact(
-    repository: AiGenerateTaskRepository,
     kind: DesignKind,
     stage: str,
     content: str,
@@ -257,6 +255,6 @@ async def validate_generation_artifact(
         return content, "yaml"
     if kind == "api" and stage == "generate":
         payload = parse_import_payload(content)
-        await validate_api_collection_import_payload(repository, "", payload, check_existing=False)
+        await validate_api_collection_import_payload(payload)
         return content, "yaml"
     raise ErrBadRequest()

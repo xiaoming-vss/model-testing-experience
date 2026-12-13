@@ -159,12 +159,7 @@ class ApiCandidateImporter:
         preview_only: bool = False,
     ) -> dict[str, Any]:
         await self.ensure_collection_access(user_id, collection_id, action="execute")
-        raw_cases = await validate_api_collection_import_payload(
-            self.repository,
-            collection_id,
-            generated_payload(source.content),
-            check_existing=False,
-        )
+        raw_cases = await validate_api_collection_import_payload(generated_payload(source.content))
         generated_cases = [normalize_api_case(item, index) for index, item in enumerate(raw_cases)]
         existing_cases = await self.repository.list_api_cases(collection_id, for_update=True)
         existing_by_name: dict[str, ApiCase] = {}

@@ -2,7 +2,6 @@ from testing_agent.services.mcp_client import McpCallError, McpClient
 from testing_agent.services.zentao_mcp import normalize_list, read_all_pages
 
 PAGE_LIMIT = 100
-PAGE_COUNT_LIMIT = 100
 
 
 async def fetch_detail(client: McpClient, remote_bug_id: int) -> dict:

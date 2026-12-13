@@ -216,85 +216,50 @@ def build_import_plan(surface: dict[str, Any]) -> SurfaceImportPlan:
         )
 
     skipped: list[SkippedElement] = []
-    for control in surface.get("controls", []):
-        if not isinstance(control, dict):
-            continue
-        page_id = _text(control.get("pageId"), MAX_NAME)
-        control_id = _text(control.get("controlId"), MAX_NAME)
-        page_row = page_by_id.get(page_id)
-        route = _route(page_row) if page_row is not None else ""
-        name = _element_name(control, control_id)
-        if page_row is None or route not in groups:
-            skipped.append(
-                SkippedElement(
-                    control_id=control_id,
-                    name=name,
-                    page_id=page_id,
-                    route_template=route,
-                    reason=SKIP_INVALID_ROUTE,
-                )
-            )
-            continue
-        result = _element_spec(
-            control,
-            control_id=control_id,
-            page=page_row,
-            container_names=containers,
-            verified=False,
-        )
-        if isinstance(result, tuple):
-            groups[route]["skipped"].append(
-                SkippedElement(
-                    control_id=control_id,
-                    name=result[0],
-                    page_id=page_id,
-                    route_template=route,
-                    reason=result[1],
-                )
-            )
-        else:
-            groups[route]["elements"].append((result, control_id, page_id))
-
     runtime = surface.get("runtimeVerification")
     runtime_controls = runtime.get("controls", []) if isinstance(runtime, dict) else []
-    for control in runtime_controls:
-        if not isinstance(control, dict):
-            continue
-        page_id = _text(control.get("pageId"), MAX_NAME)
-        control_id = _text(control.get("runtimeControlId"), MAX_NAME)
-        page_row = page_by_id.get(page_id)
-        route = _route(page_row) if page_row is not None else ""
-        name = _element_name(control, control_id)
-        if page_row is None or route not in groups:
-            skipped.append(
-                SkippedElement(
-                    control_id=control_id,
-                    name=name,
-                    page_id=page_id,
-                    route_template=route,
-                    reason=SKIP_INVALID_ROUTE,
+    # Static controls take precedence when both sources use the same locator.
+    for controls, id_field, verified in (
+        (surface.get("controls", []), "controlId", False),
+        (runtime_controls, "runtimeControlId", True),
+    ):
+        for control in controls:
+            if not isinstance(control, dict):
+                continue
+            page_id = _text(control.get("pageId"), MAX_NAME)
+            control_id = _text(control.get(id_field), MAX_NAME)
+            page_row = page_by_id.get(page_id)
+            route = _route(page_row) if page_row is not None else ""
+            if page_row is None or route not in groups:
+                skipped.append(
+                    SkippedElement(
+                        control_id=control_id,
+                        name=_element_name(control, control_id),
+                        page_id=page_id,
+                        route_template=route,
+                        reason=SKIP_INVALID_ROUTE,
+                    )
                 )
+                continue
+            result = _element_spec(
+                control,
+                control_id=control_id,
+                page=page_row,
+                container_names=containers,
+                verified=verified,
             )
-            continue
-        result = _element_spec(
-            control,
-            control_id=control_id,
-            page=page_row,
-            container_names=containers,
-            verified=True,
-        )
-        if isinstance(result, tuple):
-            groups[route]["skipped"].append(
-                SkippedElement(
-                    control_id=control_id,
-                    name=result[0],
-                    page_id=page_id,
-                    route_template=route,
-                    reason=result[1],
+            if isinstance(result, tuple):
+                groups[route]["skipped"].append(
+                    SkippedElement(
+                        control_id=control_id,
+                        name=result[0],
+                        page_id=page_id,
+                        route_template=route,
+                        reason=result[1],
+                    )
                 )
-            )
-        else:
-            groups[route]["elements"].append((result, control_id, page_id))
+            else:
+                groups[route]["elements"].append((result, control_id, page_id))
 
     planned_groups: list[PageGroupPlan] = []
     for route, bucket in groups.items():

@@ -14,7 +14,7 @@ def build_failed_step_result(
     *,
     save_results: list[dict[str, Any]] | None = None,
     used_variables: list[dict[str, Any]] | None = None,
-) -> "UiStepRunResult":
+) -> UiStepRunResult:
     """
     构建失败的步骤结果
 
@@ -30,8 +30,6 @@ def build_failed_step_result(
     Returns:
         步骤运行结果
     """
-    from ..contracts.types import UiStepRunResult
-
     step_name = step.step_name
     if not step_name or not step_name.strip():
         step_name = f"Step {fallback_order}"

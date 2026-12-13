@@ -16,14 +16,12 @@ from ..contracts.types import (
     UiCaseRunResult,
     UiCaseRunSnapshot,
     UiCaseRunStatus,
-    UiStepDefinition,
     UiStepRunResult,
     WorkerConfig,
 )
 from ..core import logger
 from ..control_plane.client import ExecutionLeaseLost
 from .browser_cancellation import (
-    await_browser_operation,
     await_browser_start,
     close_browser_resource,
 )
@@ -35,40 +33,9 @@ from .browser_options import (
 )
 from .playwright_session import playwright_session
 from .step_executor import StepExecutionContext, StepExecutor, now_iso
-from .step_normalizer import normalize_case_steps
-from .step_results import build_failed_step_result
-from .step_progress import report_steps
+from .step_normalizer import enabled_case_steps
+from .step_sequence import execute_steps
 from .variables import StepVariableResolver
-
-
-def _normalize_steps(snapshot: UiCaseRunSnapshot) -> list[UiStepDefinition]:
-    """
-    规范化步骤列表
-
-    Args:
-        snapshot: 用例运行快照
-
-    Returns:
-        步骤定义列表
-
-    Raises:
-        ValueError: stepsJson 格式错误时抛出
-    """
-    return normalize_case_steps(snapshot.case)
-
-
-def _build_artifact_dir(config: WorkerConfig, snapshot: UiCaseRunSnapshot) -> str:
-    """
-    构建产物目录
-
-    Args:
-        config: 工作配置
-        snapshot: 用例运行快照
-
-    Returns:
-        产物目录路径
-    """
-    return str(Path(config.artifacts_root_dir) / snapshot.run_id)
 
 
 class UiCaseRunner:
@@ -102,14 +69,10 @@ class UiCaseRunner:
         started_at = datetime.now().timestamp()
 
         # 创建产物目录
-        artifact_dir = _build_artifact_dir(self._config, snapshot)
+        artifact_dir = str(Path(self._config.artifacts_root_dir) / snapshot.run_id)
         Path(artifact_dir).mkdir(parents=True, exist_ok=True)
 
-        # 规范化步骤
-        steps = [
-            step for step in _normalize_steps(snapshot) if step.enabled is not False
-        ]
-        steps.sort(key=lambda s: s.order_no or 0)
+        steps = enabled_case_steps(snapshot.case)
 
         # 启动浏览器
         async with playwright_session(async_playwright, snapshot.task_id) as p:
@@ -121,7 +84,6 @@ class UiCaseRunner:
                     "taskId": snapshot.task_id,
                     "runId": snapshot.run_id,
                     "headless": launch_options.get("headless"),
-                    "ignoreHTTPSErrors": context_options.get("ignore_https_errors"),
                 },
             )
             browser = await await_browser_start(p.chromium.launch(**launch_options))
@@ -137,7 +99,6 @@ class UiCaseRunner:
 
             try:
                 # 创建浏览器上下文
-                context_options = context_options_from_suite(snapshot.suite)
                 context = await browser.new_context(**context_options)
 
                 # 开启 trace
@@ -164,106 +125,17 @@ class UiCaseRunner:
                 )
                 screenshot_policy = screenshot_policy_from_suite(snapshot.suite)
 
-                # 执行步骤
-                for index, step in enumerate(steps):
-                    fallback_order = step.order_no or index + 1
-                    step_started_at_iso = now_iso()
-                    step_started_at = datetime.now().timestamp()
-                    await report_steps(
-                        self._control_plane_client,
-                        snapshot.task_id,
-                        None,
-                        step_results,
-                        step,
-                        fallback_order,
-                        step_started_at_iso,
-                    )
-
-                    try:
-                        result = await await_browser_operation(
-                            self._step_executor.execute(
-                                step, fallback_order, execution_context
-                            ),
-                            page,
-                        )
-                        if screenshot_policy == "after_each_step":
-                            screenshot_path = await await_browser_operation(
-                                self._step_executor.capture_step_screenshot(
-                                    page,
-                                    artifact_dir,
-                                    fallback_order,
-                                    execution_context.masked_locators,
-                                ),
-                                page,
-                            )
-                            result = result.__class__(
-                                **{
-                                    **result.__dict__,
-                                    "screenshot_path": screenshot_path,
-                                }
-                            )
-                        step_results.append(result)
-                        await report_steps(
-                            self._control_plane_client,
-                            snapshot.task_id,
-                            None,
-                            step_results,
-                        )
-                    except ExecutionLeaseLost:
-                        raise
-                    except Exception as e:
-                        message = str(e)
-                        failed_result = build_failed_step_result(
-                            step,
-                            fallback_order,
-                            step_started_at_iso,
-                            step_started_at,
-                            message,
-                            save_results=getattr(e, "save_results", None),
-                            used_variables=getattr(e, "used_variables", None),
-                        )
-
-                        # 捕获失败截图
-                        if screenshot_policy in ("on_failure", "after_each_step"):
-                            try:
-                                screenshot_path = await await_browser_operation(
-                                    self._step_executor.capture_failure_screenshot(
-                                        page,
-                                        artifact_dir,
-                                        fallback_order,
-                                        execution_context.masked_locators,
-                                    ),
-                                    page,
-                                )
-                                failed_result = failed_result.__class__(
-                                    **{
-                                        **failed_result.__dict__,
-                                        "screenshot_path": screenshot_path,
-                                    }
-                                )
-                            except Exception as capture_error:
-                                logger.warn(
-                                    "capture failure screenshot error",
-                                    {
-                                        "taskId": snapshot.task_id,
-                                        "stepOrderNo": fallback_order,
-                                        "error": str(capture_error),
-                                    },
-                                )
-
-                        step_results.append(failed_result)
-                        await report_steps(
-                            self._control_plane_client,
-                            snapshot.task_id,
-                            None,
-                            step_results,
-                        )
-                        success = False
-                        status = "failed"
-                        error_message = message
-
-                        if not step.continue_on_failure:
-                            break
+                failure = await execute_steps(
+                    self._step_executor,
+                    execution_context,
+                    steps,
+                    step_results,
+                    screenshot_policy,
+                )
+                if failure is not None:
+                    success = False
+                    status = "failed"
+                    error_message = failure
 
                 # 获取当前 URL
                 current_url = page.url

@@ -95,9 +95,6 @@ class AiGenerateTaskRepository(ResourceRepository):
     async def get_sprint(self, sprint_id: str) -> Sprint | None:
         return await self.session.scalar(select(Sprint).where(Sprint.sprint_id == sprint_id))
 
-    async def get_test_order(self, order_id: str) -> TestOrder | None:
-        return await self.session.scalar(select(TestOrder).where(TestOrder.order_id == order_id))
-
     async def get_sprint_for_update(self, sprint_id: str) -> Sprint | None:
         return await self.session.scalar(
             select(Sprint)
@@ -125,15 +122,6 @@ class AiGenerateTaskRepository(ResourceRepository):
                 ApiCollection.collection_id == collection_id,
             )
         )
-
-    async def exists_case_by_collection_and_name(self, collection_id: str, name: str) -> bool:
-        row = await self.session.scalar(
-            select(ApiCase.case_id).where(
-                ApiCase.collection_id == collection_id,
-                ApiCase.name == name,
-            )
-        )
-        return row is not None
 
     async def list_api_cases(
         self, collection_id: str, *, for_update: bool = False

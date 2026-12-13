@@ -79,10 +79,7 @@ class GenerationQueries:
             page=page,
             page_size=page_size,
         )
-        scope_loader = getattr(self.repository, "task_scope_resources", None)
-        scopes = (
-            await scope_loader([task for task, _ in rows]) if scope_loader is not None else None
-        )
+        scopes = await self.repository.task_scope_resources([task for task, _ in rows])
         payloads = []
         for task, latest_run_status in rows:
             await self.access.validate_task_scope(task, scopes)

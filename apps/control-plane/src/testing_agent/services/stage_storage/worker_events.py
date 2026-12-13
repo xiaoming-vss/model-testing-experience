@@ -16,7 +16,6 @@ from testing_agent.domain.api_interface_match import MATCH_TYPE, validate_match_
 from testing_agent.domain.checkpoint_receipt import CHECKPOINT_RECEIPT_KEY
 from testing_agent.domain.generation_chain import STAGE_CONFIG_FIELDS, is_final_stage
 from testing_agent.models.worker_task import WorkerTask
-from testing_agent.repositories.ai_generate_task import AiGenerateTaskRepository
 from testing_agent.schemas.requirement_design import DesignKind
 from testing_agent.schemas.workers import WorkerProgressRequest, WorkerTaskEventRequest
 from testing_agent.services.api_interface_match_outputs import (
@@ -91,7 +90,6 @@ def validate_relation_output(frozen: dict[str, Any], supplied: Any) -> str:
 
 
 async def _artifact(
-    session: AsyncSession,
     kind: DesignKind,
     stage: str,
     source: dict[str, Any],
@@ -110,9 +108,7 @@ async def _artifact(
     validation_source = (
         {"source": source, "config": frozen_config} if kind in {"function", "api"} else source
     )
-    return await validate_generation_artifact(
-        AiGenerateTaskRepository(session), kind, stage, content, validation_source
-    )
+    return await validate_generation_artifact(kind, stage, content, validation_source)
 
 
 def _check_inputs(stage: str, frozen: dict[str, Any], supplied: Any) -> dict[str, Any]:
@@ -264,9 +260,7 @@ async def apply_stage_progress(
             raise ErrBadRequest()
         # 只有等待审核的进展会落产物，需要核对上游输入；running 心跳不读取 config。
         supplied = _check_inputs(stage, frozen_config, body.config_json)
-        content, output_format = await _artifact(
-            session, kind, stage, source, supplied, frozen_config, None
-        )
+        content, output_format = await _artifact(kind, stage, source, supplied, frozen_config, None)
         output_context = (
             body.result_summary_json if isinstance(body.result_summary_json, dict) else None
         )
@@ -362,7 +356,6 @@ async def apply_stage_completion(
                 raise ErrBadRequest()
             supplied = _check_inputs(stage, frozen_config, body.config_json)
             content, output_format = await _artifact(
-                session,
                 kind,
                 stage,
                 source,

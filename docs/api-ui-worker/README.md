@@ -21,7 +21,7 @@
 | 路径 | 作用 |
 | --- | --- |
 | `__main__.py` | 入口与主循环，含 `poll` 与 `once` 两种模式 |
-| `ui/` | UI 执行：`case_runner.py`、`suite_runner.py`、`step_executor.py`、`step_normalizer.py`、`locator.py`、`browser_options.py`、`templates.py` |
+| `ui/` | UI 执行：`case_runner.py`、`suite_runner.py`、`step_sequence.py`、`step_executor.py`、`step_normalizer.py`、`locator.py`、`browser_options.py`、`templates.py` |
 | `api/` | API 执行：`case_runner.py`、`collection_runner.py`、`multipart.py`、`http_client.py`、`rule_runtime.py`、`template_runtime.py` |
 | `control_plane/client.py`、`control_plane/artifacts.py` | 控制面客户端及 S3 产物上传 |
 | `poller/task_poller.py` | 任务轮询 |

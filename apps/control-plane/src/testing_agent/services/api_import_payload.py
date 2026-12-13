@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from testing_agent.core.errors import ErrApiCollectionImportInvalid, dynamic_error
@@ -153,19 +154,10 @@ def validate_import_files(case_index: int, body_type: str, files: Any) -> None:
             raise import_error(f"{path}.fileId 不能直接引用文件，请在用例中上传绑定")
 
 
-async def repository_case_exists(repository: Any, collection_id: str, name: str) -> bool:
-    exists = getattr(repository, "exists_case_by_collection_and_name", None)
-    if exists is None:
-        return False
-    return bool(await exists(collection_id, name))
-
-
 async def validate_api_collection_import_payload(
-    repository: Any,
-    collection_id: str,
     payload: dict[str, Any],
     *,
-    check_existing: bool = True,
+    case_exists: Callable[[str], Awaitable[bool]] | None = None,
 ) -> list[dict[str, Any]]:
     if set(payload) - {"cases"}:
         unknown = sorted(set(payload) - {"cases"})[0]
@@ -189,7 +181,7 @@ async def validate_api_collection_import_payload(
         if normalized_name in case_names:
             raise import_error(f"cases[{case_index}].name 与文件内其他用例重复: {name}")
         case_names.add(normalized_name)
-        if check_existing and await repository_case_exists(repository, collection_id, name):
+        if case_exists is not None and await case_exists(name):
             raise import_error(f"集合内已存在同名用例: {name}")
 
         if len(str(item.get("description") or "")) > 512:

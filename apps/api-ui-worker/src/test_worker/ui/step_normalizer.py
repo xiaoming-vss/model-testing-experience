@@ -40,3 +40,11 @@ def normalize_case_steps(case: UiCaseSnapshot) -> list[UiStepDefinition]:
     return [
         parse_step_definition(step, index) for index, step in enumerate(steps_json, 1)
     ]
+
+
+def enabled_case_steps(case: UiCaseSnapshot) -> list[UiStepDefinition]:
+    """Validate before filtering and preserve input order for equal step numbers."""
+    return sorted(
+        (step for step in normalize_case_steps(case) if step.enabled is not False),
+        key=lambda step: step.order_no or 0,
+    )
