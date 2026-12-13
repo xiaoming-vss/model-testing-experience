@@ -72,19 +72,6 @@ class AiGenerationAttempt(Base):
         JSON(none_as_null=True), comment="候选正文及来源的扩展上下文"
     )
     error_message: Mapped[str | None] = mapped_column(Text, comment="执行失败时的错误信息")
-    review_status: Mapped[str | None] = mapped_column(
-        String(20),
-        comment="历史独立执行审核状态：pending/approved/rejected；候选链不再写入，需求链和无需审核时为空",
-    )
-    reviewer_user_id: Mapped[str | None] = mapped_column(
-        String(64), comment="独立执行此候选的审核人业务标识；未审核为空"
-    )
-    reviewed_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), comment="独立执行此候选的审核时间（UTC）；未审核为空"
-    )
-    review_comment: Mapped[str | None] = mapped_column(
-        Text, comment="独立执行此候选的审核意见；未审核为空"
-    )
     invalidated_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), comment="候选因依赖失效的时间（UTC）"
     )

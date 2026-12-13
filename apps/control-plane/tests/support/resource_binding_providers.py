@@ -84,7 +84,7 @@ class FakeRepository:
             instance_key=instance_key("https://example.test"),
         )
 
-    async def exists_active_by_remote_resource(self, *args, **kwargs):
+    async def has_active_zentao_project(self, instance, remote_id):
         return False
 
     def add(self, binding) -> None:

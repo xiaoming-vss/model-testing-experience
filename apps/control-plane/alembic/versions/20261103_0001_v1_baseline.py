@@ -763,15 +763,6 @@ def upgrade() -> None:
         comment="本地与外部资源的共享绑定；调用使用操作者本人授权",
     )
     op.create_index(
-        "idx_binding_connection", "resource_bindings", ["connection_id", "status"], unique=False
-    )
-    op.create_index(
-        "idx_binding_local",
-        "resource_bindings",
-        ["user_id", "local_resource_type", "local_resource_id", "status"],
-        unique=False,
-    )
-    op.create_index(
         "idx_binding_remote",
         "resource_bindings",
         ["provider", "remote_resource_type", "remote_resource_id", "status"],
@@ -782,9 +773,6 @@ def upgrade() -> None:
         "resource_bindings",
         ["local_resource_type", "local_resource_id", "created_at", "id"],
         unique=False,
-    )
-    op.create_index(
-        op.f("ix_resource_bindings_user_id"), "resource_bindings", ["user_id"], unique=False
     )
     op.create_table(
         "sprint_daily_metrics",
@@ -918,25 +906,7 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_sprint_daily_metrics")),
         sa.UniqueConstraint("sprint_id", "snapshot_date", name="uk_sprint_date"),
-        comment="迭代每日指标快照；功能执行指标来自平台，缺陷指标来自禅道",
-    )
-    op.create_index(
-        op.f("ix_sprint_daily_metrics_project_id"),
-        "sprint_daily_metrics",
-        ["project_id"],
-        unique=False,
-    )
-    op.create_index(
-        op.f("ix_sprint_daily_metrics_snapshot_date"),
-        "sprint_daily_metrics",
-        ["snapshot_date"],
-        unique=False,
-    )
-    op.create_index(
-        op.f("ix_sprint_daily_metrics_sprint_id"),
-        "sprint_daily_metrics",
-        ["sprint_id"],
-        unique=False,
+        comment="迭代每日指标快照；执行和缺陷指标均来自平台本地记录",
     )
     op.create_table(
         "stored_files",
@@ -2043,12 +2013,6 @@ def upgrade() -> None:
         ),
         comment="项目级软件仓库：固定对应一个 Git 仓库、base path 与接口定义",
     )
-    op.create_index(
-        "idx_software_repository_project_name",
-        "software_repositories",
-        ["project_id", "name"],
-        unique=False,
-    )
     op.create_table(
         "ui_element_groups",
         sa.Column("id", sa.Integer(), autoincrement=True, nullable=False, comment="数据库内部主键"),
@@ -2923,30 +2887,6 @@ def upgrade() -> None:
             comment="候选正文及来源的扩展上下文",
         ),
         sa.Column("error_message", sa.Text(), nullable=True, comment="执行失败时的错误信息"),
-        sa.Column(
-            "review_status",
-            sa.String(length=20),
-            nullable=True,
-            comment="历史独立执行审核状态：pending/approved/rejected；候选链不再写入，需求链和无需审核时为空",
-        ),
-        sa.Column(
-            "reviewer_user_id",
-            sa.String(length=64),
-            nullable=True,
-            comment="独立执行此候选的审核人业务标识；未审核为空",
-        ),
-        sa.Column(
-            "reviewed_at",
-            sa.DateTime(timezone=True),
-            nullable=True,
-            comment="独立执行此候选的审核时间（UTC）；未审核为空",
-        ),
-        sa.Column(
-            "review_comment",
-            sa.Text(),
-            nullable=True,
-            comment="独立执行此候选的审核意见；未审核为空",
-        ),
         sa.Column(
             "invalidated_at",
             sa.DateTime(timezone=True),
@@ -4454,12 +4394,6 @@ def upgrade() -> None:
         unique=False,
     )
     op.create_index(
-        op.f("ix_perf_suite_run_items_suite_run_id"),
-        "perf_suite_run_items",
-        ["suite_run_id"],
-        unique=False,
-    )
-    op.create_index(
         op.f("ix_perf_suite_run_items_case_id"),
         "perf_suite_run_items",
         ["case_id"],
@@ -4944,12 +4878,6 @@ def upgrade() -> None:
         ["status"],
         unique=False,
     )
-    op.create_index(
-        op.f("ix_ui_test_suite_run_items_suite_run_id"),
-        "ui_test_suite_run_items",
-        ["suite_run_id"],
-        unique=False,
-    )
     op.create_table(
         "api_collection_run_items",
         sa.Column("id", sa.Integer(), autoincrement=True, nullable=False, comment="数据库内部主键"),
@@ -5030,12 +4958,6 @@ def upgrade() -> None:
         op.f("ix_api_collection_run_items_case_run_id"),
         "api_collection_run_items",
         ["case_run_id"],
-        unique=False,
-    )
-    op.create_index(
-        op.f("ix_api_collection_run_items_collection_run_id"),
-        "api_collection_run_items",
-        ["collection_run_id"],
         unique=False,
     )
     op.create_index(
@@ -5646,7 +5568,7 @@ def create_api_match_tables(op, *, if_not_exists=False):
             nullable=True,
             comment="刷新或重试前的匹配运行标识，首次运行为空",
         ),
-        sa.Column("draft_revision", sa.Integer(), nullable=False, comment="选择草稿的乐观并发版本"),
+        sa.Column("draft_revision", sa.Integer(), nullable=False, comment="历史选择草稿的版本号，供回放使用"),
         sa.Column(
             "draft_json",
             sa.JSON(),
@@ -5673,7 +5595,7 @@ def create_api_match_tables(op, *, if_not_exists=False):
         ),
         sa.PrimaryKeyConstraint("run_id", name=op.f("pk_api_interface_match_runs")),
         if_not_exists=if_not_exists,
-        comment="需求接口匹配运行索引与可编辑选择草稿",
+        comment="历史接口匹配运行及其只读选择草稿",
     )
     op.create_table(
         "api_interface_match_confirmations",

@@ -122,7 +122,6 @@ class PerfSuiteRunItem(Base):
             name="fk_perf_suite_run_items_suite_run_id",
             ondelete="CASCADE",
         ),
-        index=True,
         nullable=False,
         comment="性能测试集运行业务标识",
     )

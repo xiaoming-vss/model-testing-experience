@@ -12,7 +12,7 @@ class ApiInterfaceMatchRun(Base):
     __tablename__ = "api_interface_match_runs"
     __table_args__ = (
         Index("idx_api_match_requirement_created", "requirement_id", "created_at", "run_id"),
-        {"comment": "需求接口匹配运行索引与可编辑选择草稿"},
+        {"comment": "历史接口匹配运行及其只读选择草稿"},
     )
 
     run_id: Mapped[str] = mapped_column(
@@ -30,7 +30,9 @@ class ApiInterfaceMatchRun(Base):
         String(64),
         comment="刷新或重试前的匹配运行标识，首次运行为空",
     )
-    draft_revision: Mapped[int] = mapped_column(default=0, comment="选择草稿的乐观并发版本")
+    draft_revision: Mapped[int] = mapped_column(
+        default=0, comment="历史选择草稿的版本号，供回放使用"
+    )
     draft_json: Mapped[dict[str, Any]] = mapped_column(
         JSON,
         default=dict,

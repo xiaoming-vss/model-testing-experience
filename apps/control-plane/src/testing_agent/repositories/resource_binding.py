@@ -37,26 +37,15 @@ class ResourceBindingRepository(ResourceRepository):
             .limit(1)
         )
 
-    async def exists_active_by_remote_resource(
-        self,
-        provider: str,
-        connection_id: str,
-        remote_resource_type: str,
-        remote_resource_id: str,
-        *,
-        instance: str | None = None,
-    ) -> bool:
+    async def has_active_zentao_project(self, instance: str, remote_id: str) -> bool:
         row = await self.session.scalar(
             select(ResourceBinding.binding_id)
             .where(
-                ResourceBinding.provider == provider,
-                (
-                    ResourceBinding.instance_key == instance
-                    if instance is not None
-                    else ResourceBinding.connection_id == connection_id
-                ),
-                ResourceBinding.remote_resource_type == remote_resource_type,
-                ResourceBinding.remote_resource_id == remote_resource_id,
+                ResourceBinding.provider == "zentao",
+                ResourceBinding.instance_key == instance,
+                ResourceBinding.local_resource_type == "project",
+                ResourceBinding.remote_resource_type == "project",
+                ResourceBinding.remote_resource_id == remote_id,
                 ResourceBinding.status == "active",
             )
             .limit(1)

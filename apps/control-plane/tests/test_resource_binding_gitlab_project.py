@@ -131,7 +131,7 @@ class FakeRepository:
     async def active_project_binding(self, project_id):
         return None
 
-    async def exists_active_by_remote_resource(self, *args, **kwargs):
+    async def has_active_zentao_project(self, instance, remote_id):
         return False
 
     async def list_project_bindings(self, project_id):

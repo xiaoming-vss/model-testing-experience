@@ -138,7 +138,6 @@ class UiTestSuiteRunItem(Base):
             name="fk_ui_test_suite_run_items_suite_run_id",
             ondelete="CASCADE",
         ),
-        index=True,
         nullable=False,
         comment="UI 套件运行业务标识",
     )

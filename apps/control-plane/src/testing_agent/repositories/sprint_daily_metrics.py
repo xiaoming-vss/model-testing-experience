@@ -12,7 +12,6 @@ from testing_agent.models.api_collection import ApiCollection
 from testing_agent.models.bug import Bug
 from testing_agent.models.project import Project
 from testing_agent.models.requirement import Requirement
-from testing_agent.models.resource_binding import ResourceBinding
 from testing_agent.models.sprint import Sprint
 from testing_agent.models.sprint_daily_metrics import SprintDailyMetrics
 from testing_agent.models.test_order import TestOrder
@@ -182,22 +181,6 @@ class SprintDailyMetricsRepository(BaseRepository):
             )
         )
         return list(rows.all())
-
-    async def get_active_binding(
-        self,
-        resource_type: str,
-        resource_id: str,
-    ) -> ResourceBinding | None:
-        return await self.session.scalar(
-            select(ResourceBinding)
-            .where(
-                ResourceBinding.local_resource_type == resource_type,
-                ResourceBinding.local_resource_id == resource_id,
-                ResourceBinding.status == "active",
-                ResourceBinding.provider == "zentao",
-            )
-            .order_by(ResourceBinding.id.asc())
-        )
 
     def add(self, metric: SprintDailyMetrics) -> None:
         self.session.add(metric)

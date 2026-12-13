@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from testing_agent.core.enums import BindingStatus
 from testing_agent.core.errors import (
     ErrBadRequest,
     ErrNotFound,
@@ -111,7 +110,6 @@ class ResourceBindingService:
         binding = await self.repository.get("project", resource_id, binding_id)
         if binding is None:
             raise ErrNotFound()
-        binding.status = BindingStatus.UNBOUND.value
         await self.deletion.delete(self.repository.session, binding)
         await self.repository.commit()
         return {}

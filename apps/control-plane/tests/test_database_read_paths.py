@@ -29,6 +29,7 @@ from testing_agent.models.api_case_run import ApiCaseRun
 from testing_agent.models.api_collection_run import ApiCollectionRun
 from testing_agent.models.project import Project
 from testing_agent.models.requirement import Requirement
+from testing_agent.models.resource_binding import ResourceBinding
 from testing_agent.models.sprint import Sprint
 from testing_agent.models.test_order import TestOrder as OrderModel
 from testing_agent.models.ui_test_case_run import UiTestCaseRun
@@ -709,3 +710,26 @@ async def test_export_manifest_bounds_bodies_and_defers_late_batch_failures(data
     with pytest.raises(AppError, match="测试步骤不能为空"):
         await exporter.prepare_manifest(scope, identifiers)
     assert writes == identifiers[:501]
+
+
+async def test_remote_project_lookup_is_shared_and_scoped_to_instance(database):
+    sync, session, _ = database
+    binding = ResourceBinding(
+        binding_id="binding",
+        user_id="original-owner",
+        connection_id="previous-connection",
+        provider="zentao",
+        local_resource_type="project",
+        local_resource_id="p",
+        remote_resource_type="project",
+        remote_resource_id="101",
+        instance_key="first",
+    )
+    sync.add(binding)
+    sync.flush()
+    repository = ResourceBindingRepository(session)
+    assert await repository.has_active_zentao_project("first", "101")
+    assert not await repository.has_active_zentao_project("second", "101")
+    binding.status = "unbound"
+    sync.flush()
+    assert not await repository.has_active_zentao_project("first", "101")

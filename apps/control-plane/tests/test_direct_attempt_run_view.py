@@ -76,7 +76,7 @@ async def test_direct_history_filters_pages_and_keeps_latest_unfiltered(db):  # 
     event.listen(db.bind, "before_cursor_execute", listener)
     try:
         first = await direct_history(session, "task", 1, 2)
-        assert listener.call_count <= 5
+        assert listener.call_count == 2  # One grouped count and one page without imports.
         older = await direct_history(session, "task", 2, 2)
         filtered = await direct_history(session, "task", 1, 20, "failed")
     finally:
@@ -88,5 +88,6 @@ async def test_direct_history_filters_pages_and_keeps_latest_unfiltered(db):  # 
     )
     assert [item["runId"] for item in first["items"]] == ["attempt-3", "attempt-2"]
     assert older["items"][0]["runId"] == "attempt-1" and older["latestRun"]["runId"] == "attempt-3"
+    assert filtered["reviewPendingCount"] == 0
     assert filtered["total"] == 1 and filtered["items"][0]["errorMessage"] == "failure"
     assert filtered["latestRun"]["runId"] == "attempt-3"

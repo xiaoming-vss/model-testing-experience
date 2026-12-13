@@ -123,7 +123,7 @@ async def candidate_history_rows(
                 Candidate.current_attempt_id == Attempt.id,
             ),
         )
-        .outerjoin(Review, Review.receipt_id == review_id)
+        .outerjoin(Review, and_(Review.stage_id == Stage.id, Review.receipt_id == review_id))
         .where(Task.requirement_id != "", *task_conditions)
     )
     if task_id is not None:
@@ -135,16 +135,14 @@ async def candidate_history_rows(
             if pipeline_filter == "approved"
             else pipeline == pipeline_filter
         )
-    sub = filtered.subquery()
-    counts = {
-        str(key): int(value)
-        for key, value in (
-            await session.execute(select(sub.c.status, func.count()).group_by(sub.c.status))
-        ).all()
-    }
-    pending_count = await session.scalar(
-        select(func.count()).select_from(filtered.where(pending).subquery())
-    )
+    totals = filtered.with_only_columns(
+        Attempt.status, func.count(), func.count(case((pending, 1)))
+    ).group_by(Attempt.status)
+    counts: dict[str, int] = {}
+    pending_count = 0
+    for status, count, pending_in_status in await session.execute(totals):
+        counts[str(status)] = count
+        pending_count += pending_in_status
     ordering = (Attempt.created_at.desc(), Attempt.id.desc())
     rows = (
         await session.execute(
@@ -177,4 +175,4 @@ async def candidate_history_rows(
         if ids
         else []
     )
-    return rows, counts, int(pending_count or 0), latest, imports
+    return rows, counts, pending_count, latest, imports

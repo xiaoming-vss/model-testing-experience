@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import ForeignKey, Index, Integer, String, UniqueConstraint
+from sqlalchemy import ForeignKey, Integer, String, UniqueConstraint
 from sqlalchemy.dialects.mysql import JSON
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -17,7 +17,6 @@ class SoftwareRepository(Base):
     __tablename__ = "software_repositories"
     __table_args__ = (
         UniqueConstraint("project_id", "name", name="uk_software_repository_project_name"),
-        Index("idx_software_repository_project_name", "project_id", "name"),
         {"comment": "项目级软件仓库：固定对应一个 Git 仓库、base path 与接口定义"},
     )
     id: Mapped[IdPk] = mapped_column(comment="数据库内部主键")
