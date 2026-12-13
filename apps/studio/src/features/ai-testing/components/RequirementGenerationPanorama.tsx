@@ -10,7 +10,7 @@ import { canNavigateAway } from '@/shared/utils/unsavedChanges'
 import { INTERFACE_CONFIG_LABEL, INTERFACE_CONFIG_STAGE, type ConfigExtractionTarget } from '../api/interfaceConfig.api'
 import { requirementDesignApi } from '../api/requirementDesign.api'
 import { generationCandidatesApi } from '../api/generationCandidates.api'
-import { useRequirementGenerationChain } from '../hooks/useRequirementGenerationChain'
+import { useGenerationInitialization, useRequirementGenerationChain } from '../hooks/useRequirementGenerationChain'
 import { useRequirementRepositoryProfileWorkspace } from '../hooks/useRequirementRepositoryProfileWorkspace'
 import { useUiGenerationSourceOptions, useUiGenerationSourceSnapshot } from '../hooks/useUiGenerationSourceOptions'
 import type { GenerationChain, GenerationChainKind, GenerationChainStage } from '../api/generationChain.api'
@@ -41,11 +41,12 @@ type SpecialKind = 'content' | 'codeRisk' | 'repositoryProfile' | 'relations'
 export type RequirementReadingNodeKind = 'document' | 'stage' | 'relations'
 /** 阅读态交给页面标题栏的面包屑末项；leave 用于点上级需求名时退回生成流程。 */
 export type RequirementReadingNode = { label: string; leave?: () => void; kind?: RequirementReadingNodeKind }
-export function RequirementGenerationPanorama({ actorId, requirementId, requirementName, projectId, canWrite, onOpenTab, documentPreview, onReadingNodeChange, inspectorHost }: {
+export function RequirementGenerationPanorama({ actorId, requirementId, requirementName, projectId, canWrite, onOpenDocument, onOpenCodeRisk, documentPreview, onReadingNodeChange, inspectorHost }: {
   actorId?: string; canWrite: boolean
   documentPreview?: ReactNode
   requirementId: string; requirementName: string; projectId: string
-  onOpenTab: (tab: 'content' | GenerationChainKind | 'codeRisk') => void
+  onOpenDocument?: () => void
+  onOpenCodeRisk: () => void
   onReadingNodeChange?: (node: RequirementReadingNode | null) => void
   inspectorHost?: HTMLElement | null
 }) {
@@ -92,33 +93,7 @@ export function RequirementGenerationPanorama({ actorId, requirementId, requirem
   const sourceChain = chains.find(item => item.kind === sourceSelected)
   const showUiSourceSnapshot = inspectorOpen && sourceSelected === 'ui' && Boolean(sourceChain?.runId)
   const uiSourceSnapshot = useUiGenerationSourceSnapshot(requirementId, showUiSourceSnapshot)
-  const [initializing, setInitializing] = useState(false)
-  const [initializationError, setInitializationError] = useState<unknown>()
-  const [initializationAttempt, setInitializationAttempt] = useState(0)
-  const initializingRef = useRef(false)
-  useEffect(() => {
-    if (!canWrite || !overview.data || initializingRef.current) return
-    const missing = overview.data.chains.filter(item =>
-      !item.configured && (item.kind === 'requirement_analysis' || item.kind === 'function'))
-    if (!missing.length) return
-    initializingRef.current = true
-    setInitializing(true)
-    setInitializationError(undefined)
-    void (async () => {
-      try {
-        for (const item of missing) await requirementDesignApi.configure(requirementId, item.kind, { newConfiguration: false })
-        const result = await overview.refetch()
-        if (result.error) throw result.error
-      } catch (error) {
-        setInitializationError(error)
-      } finally {
-        initializingRef.current = false
-        setInitializing(false)
-      }
-    })()
-  // The overview data may update during refetch; retries are initiated explicitly.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [requirementId, canWrite, Boolean(overview.data), initializationAttempt])
+  const { initializing, initializationError, retryInitialization } = useGenerationInitialization(requirementId, canWrite, overview)
   const visibleChains = laneOrder.map(kind => chains.find(item => item.kind === kind)).filter(Boolean) as GenerationChain[]
   const selectStage = (kind: GenerationChainKind, entry: GenerationChainStage) => {
     if (!canNavigateAway()) return false
@@ -174,10 +149,10 @@ export function RequirementGenerationPanorama({ actorId, requirementId, requirem
     if (!selectSpecial(value)) return
     if (value === 'content') {
       if (documentPreview) setDocumentOpen(true)
-      else onOpenTab('content')
+      else onOpenDocument?.()
     }
     if (value === 'relations') setRelationsOpen(true)
-    if (value === 'codeRisk') onOpenTab(value)
+    if (value === 'codeRisk') onOpenCodeRisk()
     if (value === 'repositoryProfile') setProfileReadingOpen(true)
   }
   // 没有画像时的引导：收起当前生成设置，打开仓库画像阅读区与运行操作。
@@ -233,7 +208,7 @@ export function RequirementGenerationPanorama({ actorId, requirementId, requirem
     }),
     [profileLatestCandidate, profileModel?.statusTone, profileRunning, profileWorkspace.profileCandidateMode, profileWorkspace.currentProfile?.candidateId],
   )
-  if (initializationError) return <div className="gc-panorama flex min-h-0 min-w-0 flex-1 flex-col gap-3.5 overflow-auto p-4"><Alert type="error" showIcon title={`初始化生成流程失败：${getErrorMessage(initializationError)}`} action={<Button onClick={() => setInitializationAttempt(value => value + 1)}>重试</Button>} /></div>
+  if (initializationError) return <div className="gc-panorama flex min-h-0 min-w-0 flex-1 flex-col gap-3.5 overflow-auto p-4"><Alert type="error" showIcon title={`初始化生成流程失败：${getErrorMessage(initializationError)}`} action={<Button onClick={retryInitialization}>重试</Button>} /></div>
   if (overview.isPending || initializing) return <div className="gc-panorama gc-loading flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-3.5 overflow-auto p-4"><Spin /></div>
   if (overview.error) return <div className="gc-panorama flex min-h-0 min-w-0 flex-1 flex-col gap-3.5 overflow-auto p-4"><Alert type="error" showIcon title={getErrorMessage(overview.error)} action={<Button onClick={refresh}>重试读取</Button>} /></div>
   const activeStage = special || sourceSelected ? undefined : stage
@@ -249,24 +224,31 @@ export function RequirementGenerationPanorama({ actorId, requirementId, requirem
   const inspectorSelection = sourceSelected ? `${sourceSelected}-source` : special ?? `${selected?.kind}:${selected?.stage}`
   const configReading = modalOpen && selected?.kind === 'api' && selected.stage === INTERFACE_CONFIG_STAGE
   const extractionReading = modalOpen && selected?.kind === 'api' && selected.stage === 'interface_extract'
-  const apiConfigStage = apiConfigStageEntry(chains)
-  const openApiConfig = (origin?: HTMLElement) => openStageContent('api', apiConfigStage, origin)
+  const selectSource = (kind: 'api' | 'ui', origin?: HTMLElement) => {
+    if (kind === 'api') { openStageContent('api', apiConfigStageEntry(chains), origin); return }
+    if (!canNavigateAway()) return
+    workspace.clearStage()
+    if (modalOpen) void overview.refetch()
+    originRef.current = origin
+    setInspectorOpen(true)
+    setSourceSelected(kind)
+    setSpecial(null)
+    setModalOpen(false)
+    setDocumentOpen(false)
+    setRelationsOpen(false)
+  }
   return <div className="gc-panorama gc-canvas-panorama flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-hidden p-0">
     {workspace.personalLlm.dialog}
     <div className="gc-canvas-workspace flex min-h-0 min-w-0 flex-1 gap-3 max-narrow:flex-col max-narrow:overflow-auto"><div ref={stageRef} className={`gc-canvas-stage relative flex min-h-0 min-w-0 flex-1 max-narrow:w-full max-narrow:h-[min(60vh,600px)] max-narrow:min-h-[380px] max-narrow:flex-none${readingOpen ? ' is-reading' : ''}`}><div className="gc-canvas-map flex min-h-0 min-w-0 flex-1" inert={readingOpen}><RequirementGenerationCanvas canWrite={canWrite} chains={visibleChains} selected={inspectorOpen && !sourceSelected ? selected : undefined} special={inspectorOpen ? special : null} profile={profileCard} relations={relations}
-      sourceSelected={inspectorOpen ? sourceSelected : null} onSelectSource={(kind, origin) => {
-        if (kind === 'api') { openApiConfig(origin); return }
-        if (!canNavigateAway()) return
-        originRef.current = origin; setInspectorOpen(true); setSourceSelected(kind); setSpecial(null); setModalOpen(false); setDocumentOpen(false); setRelationsOpen(false)
-      }}
-      onOpenStage={openStageContent} onOpenSpecial={openSpecial} onOpenTab={tab => { if (canNavigateAway()) onOpenTab(tab) }} /></div>      <GenerationArtifactFrame hideHeader open={documentOpen} title="需求文档" onCancel={() => closeReading(() => setDocumentOpen(false))}
+      sourceSelected={inspectorOpen ? sourceSelected : null} onSelectSource={selectSource}
+      onOpenStage={openStageContent} onOpenSpecial={openSpecial} onInitialize={() => { if (canNavigateAway()) retryInitialization() }} /></div>      <GenerationArtifactFrame hideHeader open={documentOpen} title="需求文档" onCancel={() => closeReading(() => setDocumentOpen(false))}
         className="generation-chain-document">{documentPreview}</GenerationArtifactFrame>
       <GenerationChainModal inspectorContainer={inspectorContainer} inspectorActionContainer={inspectorActionContainer} workspace={workspace} requirementId={requirementId} requirementName={requirementName} projectId={projectId} actorId={actorId} open={modalOpen}
         uiSourceOptions={uiSourceOptionsState} onOpenProfile={openProfileGuide} extractionTarget={extractionAttempt}
         onOpenExtraction={target => openStageContent('api', extractionStageEntry(chains), undefined, target)}
-        onOpenConfig={() => openApiConfig(originRef.current)}
+        onSelectSource={kind => selectSource(kind, originRef.current)}
         chooseGitlab={profileWorkspace.personalGitlab.choose} gitlabDialog={profileWorkspace.personalGitlab.dialog}
-        onClose={leaveReading} onOpenLegacy={onOpenTab} />
+        onClose={leaveReading} />
       <GenerationArtifactFrame hideHeader open={profileReadingOpen} title="仓库画像" onCancel={closeProfileReading}
         className="generation-chain-modal generation-profile-reading">
         <RequirementRepositoryProfileReading workspace={profileWorkspace} />

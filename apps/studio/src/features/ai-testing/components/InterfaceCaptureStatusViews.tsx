@@ -8,7 +8,7 @@ const STATUS_PANEL_CLASS = 'flex min-h-0 flex-1 flex-col overflow-y-auto bg-(--a
 
 export type CaptureEmptyKind = 'zero_hit' | 'empty_attempt' | 'empty_list' | 'uninitialized'
 
-export function CaptureRunningPanel({
+function CaptureRunningPanel({
   attempt, entries, existingCount, refreshing, onRefresh, onInspectList,
 }: {
   attempt?: InterfaceConfigAttempt | null
@@ -65,7 +65,7 @@ export function CaptureRunningPanel({
   )
 }
 
-export function CaptureFailedPanel({
+function CaptureFailedPanel({
   attempt, existingCount, canGenerate, canAdd, busy, onRetry, onOpenLibrary, onViewExisting,
 }: {
   attempt: InterfaceConfigAttempt
@@ -114,7 +114,7 @@ export function CaptureFailedPanel({
   )
 }
 
-export function CaptureEmptyPanel({
+function CaptureEmptyPanel({
   emptyKind, canGenerate, canAdd, unifiedEnabled, matchEnabled, hasWritePermission = true, legacyMatchActive = false,
   busy, rematchDisabled = false, onOpenLibrary, onRematch, onCreateEmpty,
 }: {

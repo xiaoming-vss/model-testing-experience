@@ -1,4 +1,4 @@
-import { toRecord, toRecordArray } from '@/shared/utils/value'
+import { parseJsonRecord, toRecord, toRecordArray } from '@/shared/utils/value'
 import { toDisplayText } from './functionalOutput'
 
 export type HistoricalTone = 'ok' | 'info' | 'warn' | 'review' | 'danger'
@@ -89,11 +89,6 @@ function meta(table: Record<string, EnumMeta>, value: unknown): HistoricalEnum {
 
 /** 规则效果的文案与色调；历史需求关联和历史用例核验共用。 */
 export const ruleEffectMeta = (value: unknown) => meta(RULE_EFFECT, value)
-
-/** 解析 JSON 文本；无法解析或不是对象时返回 null。 */
-export function parseJsonRecord(text?: string | null) {
-  try { return toRecord(JSON.parse(text || '')) } catch { return null }
-}
 
 export function textList(value: unknown) {
   return Array.isArray(value) ? value.map(toDisplayText).filter(Boolean) : []

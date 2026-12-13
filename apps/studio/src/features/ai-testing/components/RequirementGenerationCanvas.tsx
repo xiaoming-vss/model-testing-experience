@@ -41,7 +41,7 @@ type CanvasProps = {
   relations?: { active: boolean } & CardActions
   onOpenStage: (kind: GenerationChainKind, stage: GenerationChainStage, origin?: HTMLElement) => void
   onOpenSpecial: (kind: 'content' | 'codeRisk' | 'repositoryProfile' | 'relations', origin?: HTMLElement) => void
-  onOpenTab: (kind: 'content' | GenerationChainKind) => void
+  onInitialize: () => void
 }
 const ports = <><Handle type="target" position={Position.Left} className="gc-flow-handle" /><Handle type="target" position={Position.Top} id="top" className="gc-flow-handle" /><Handle type="source" position={Position.Right} className="gc-flow-handle" /><Handle type="source" position={Position.Bottom} id="bottom" className="gc-flow-handle" /></>
 const historyInputHandle = 'history-input'
@@ -76,7 +76,7 @@ function ChainGroup({ data }: NodeProps<GroupNode>) {
     }}>
     <svg className="gc-flow-group-outline" aria-hidden="true"><rect x="0" y="0" rx="10" /></svg>
     <div className={GROUP_HEADER_CLASS}>{data.onSelect ? <button type="button" className={`${GROUP_SELECT_CLASS} nodrag`} aria-label={`选择${data.label}分组`} aria-pressed={Boolean(data.active)} onClick={event => data.onSelect?.(event.currentTarget)}><strong>{data.label}</strong></button> : <strong>{data.label}</strong>}<small>{data.status}</small></div>
-    {data.unconfigured ? <div className="gc-flow-empty-card relative mt-2.5">{ports}<button type="button" className={`${LANE_EMPTY_CLASS} nodrag w-full min-h-[84px]`} disabled={data.readOnlyUnconfigured} onClick={event => data.onConfigure?.(event.currentTarget)}><span className={NODE_CAPTION_CLASS}>未开始</span><strong className="text-[12px]">开始{data.label}</strong><small className="text-[11px] text-[var(--gc-muted)]">{data.readOnlyUnconfigured ? '等待有编辑权限的成员初始化生成流程' : data.kind === 'api' ? '打开统一接口配置，管理接口清单' : '先完成生成设置，再运行首阶段'}</small></button></div> : null}
+    {data.unconfigured ? <div className="gc-flow-empty-card relative mt-2.5">{ports}<button type="button" className={`${LANE_EMPTY_CLASS} nodrag w-full min-h-[84px]`} disabled={data.readOnlyUnconfigured} onClick={event => data.onConfigure?.(event.currentTarget)}><span className={NODE_CAPTION_CLASS}>未开始</span><strong className="text-[12px]">开始{data.label}</strong><small className="text-[11px] text-[var(--gc-muted)]">{data.readOnlyUnconfigured ? '等待有编辑权限的成员初始化生成流程' : data.kind === 'api' ? '打开统一接口配置，管理接口清单' : data.kind === 'ui' ? '查看生成来源，打开候选工作区' : '初始化生成流程'}</small></button></div> : null}
   </section>
 }
 function StageCard({ data }: NodeProps<StageNode>) {
@@ -193,7 +193,7 @@ function FlowEdge(props: EdgeProps<GenerationFlowEdge>) {
 }
 const edgeTypes = { generationFlow: FlowEdge }
 const isStaggeredGroup = (node: CanvasNode) => node.type === 'chainGroup' && isStaggered(node.data.kind)
-function buildCanvas({ chains, selected, special, profile, relations, canWrite, sourceSelected, onSelectSource, onOpenStage, onOpenSpecial, onOpenTab }: CanvasProps) {
+function buildCanvas({ chains, selected, special, profile, relations, canWrite, sourceSelected, onSelectSource, onOpenStage, onOpenSpecial, onInitialize }: CanvasProps) {
   const nodes: CanvasNode[] = [
     { id: 'document', type: 'special', position: { x: 35, y: 327 }, style: { width: 184 }, data: { kind: 'content', active: special === 'content', onOpen: (origin) => onOpenSpecial('content', origin) } },
     { id: 'risk', type: 'special', position: { x: 300, y: 600 }, style: { width: 300 }, data: { kind: 'codeRisk', active: special === 'codeRisk', onOpen: (origin) => onOpenSpecial('codeRisk', origin) } },
@@ -219,7 +219,7 @@ function buildCanvas({ chains, selected, special, profile, relations, canWrite, 
       : chain.kind === 'function' ? functionGroupHeight : staggered ? staggeredGroupHeight : compactGroupHeight
     const kind = chain.kind
     const onSelect: GroupAction | undefined = kind === 'ui' || kind === 'api' ? origin => onSelectSource(kind, origin) : undefined
-    nodes.push({ id: groupId, type: 'chainGroup', position: { x: layout.x, y: layout.y }, style: { width: groupWidth, height: groupHeight }, data: { kind, label: chain.label, status, active: kind === sourceSelected || (kind === 'api' && !special && selected?.kind === 'api' && selected.stage === INTERFACE_CONFIG_STAGE), onSelect, unconfigured: !chain.configured, readOnlyUnconfigured: !canWrite && (kind === 'requirement_analysis' || kind === 'function'), onConfigure: onSelect ?? (() => onOpenTab(kind)) } })
+    nodes.push({ id: groupId, type: 'chainGroup', position: { x: layout.x, y: layout.y }, style: { width: groupWidth, height: groupHeight }, data: { kind, label: chain.label, status, active: kind === sourceSelected || (kind === 'api' && !special && selected?.kind === 'api' && selected.stage === INTERFACE_CONFIG_STAGE), onSelect, unconfigured: !chain.configured, readOnlyUnconfigured: !canWrite && (kind === 'requirement_analysis' || kind === 'function'), onConfigure: onSelect ?? onInitialize } })
     if (!chain.configured) continue
     stages.forEach((entry, index) => {
       const id = `${chain.kind}:${entry.stage}`
@@ -321,8 +321,8 @@ function buildCanvas({ chains, selected, special, profile, relations, canWrite, 
   return { nodes, edges: edges.map((edge): GenerationFlowEdge => ({ ...edge, type: 'generationFlow', data: { ...edge.data, running: runningStages.has(edge.source) }, markerEnd: { type: MarkerType.ArrowClosed }, style: { stroke: 'var(--app-accent)', strokeWidth: 1.5, ...edge.style } })) }
 }
 function CanvasInner(props: CanvasProps) {
-  const { chains, selected, special, profile, relations, canWrite, sourceSelected, onSelectSource, onOpenStage, onOpenSpecial, onOpenTab } = props
-  const graph = useMemo(() => buildCanvas({ chains, selected, special, profile, relations, canWrite, sourceSelected, onSelectSource, onOpenStage, onOpenSpecial, onOpenTab }), [chains, selected, special, profile, relations, canWrite, sourceSelected, onSelectSource, onOpenStage, onOpenSpecial, onOpenTab])
+  const { chains, selected, special, profile, relations, canWrite, sourceSelected, onSelectSource, onOpenStage, onOpenSpecial, onInitialize } = props
+  const graph = useMemo(() => buildCanvas({ chains, selected, special, profile, relations, canWrite, sourceSelected, onSelectSource, onOpenStage, onOpenSpecial, onInitialize }), [chains, selected, special, profile, relations, canWrite, sourceSelected, onSelectSource, onOpenStage, onOpenSpecial, onInitialize])
   const [nodes, setNodes, onNodesChange] = useNodesState<CanvasNode>(graph.nodes)
   const [edges, setEdges, onEdgesChange] = useEdgesState(graph.edges)
   const frameRef = useRef<HTMLDivElement>(null)

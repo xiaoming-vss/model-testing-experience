@@ -49,18 +49,13 @@ describe('运行结果弹框布局', () => {
   })
 
 
-  it('暗色主题覆盖可视化面板、表格与原文编辑器', () => {
+  it('暗色主题覆盖可视化面板、表格与导航统计区', () => {
     document.documentElement.dataset.theme = 'dark'
     document.head.innerHTML = `<style>${uiStageVisualResolvedCss}</style>`
     document.body.innerHTML = `
       <div class="scope">
-        <div class="ui-generation-stage-editor">
-          <div class="json-editor-shell"><div class="json-editor-codemirror">
-            <div class="cm-editor"><div class="cm-scroller"></div></div>
-          </div></div>
-        </div>
         <div class="uisv">
-          <aside class="uisv-pane uisv-nav"><button class="uisv-page-item active"></button></aside>
+          <aside class="uisv-pane uisv-nav"><button class="uisv-page-item active"></button><div class="uisv-nav-foot"></div></aside>
           <main class="uisv-pane uisv-main">
             <div class="uisv-table-wrap"><div class="uisv-thead"></div><div class="uisv-row selected"></div></div>
           </main>
@@ -76,8 +71,7 @@ describe('运行结果弹框布局', () => {
       expect(style('.uisv-row.selected').backgroundColor).toBe('rgba(56, 139, 253, 0.15)')
       expect(style('.uisv-row.selected').color).toBe('rgb(201, 209, 217)')
       expect(style('.uisv-missing-box').backgroundColor).toBe('rgba(210, 153, 34, 0.08)')
-      expect(style('.cm-editor').backgroundColor).toBe('rgb(13, 17, 23)')
-      expect(style('.json-editor-shell').backgroundColor).toBe('rgb(13, 17, 23)')
+      expect(style('.uisv-nav-foot').backgroundColor).toBe('rgb(13, 17, 23)')
     } finally {
       delete document.documentElement.dataset.theme
     }

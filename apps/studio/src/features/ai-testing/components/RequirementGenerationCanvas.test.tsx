@@ -42,7 +42,7 @@ function renderCanvas() {
     <TestThemeProvider>
       <div style={{ width: 1200, height: 700 }}>
         <RequirementGenerationCanvas canWrite chains={[chain]} special={null} sourceSelected={null}
-          onSelectSource={() => {}} onOpenStage={() => {}} onOpenSpecial={() => {}} onOpenTab={() => {}} />
+          onSelectSource={() => {}} onOpenStage={() => {}} onOpenSpecial={() => {}} onInitialize={() => {}} />
       </div>
     </TestThemeProvider>,
   )

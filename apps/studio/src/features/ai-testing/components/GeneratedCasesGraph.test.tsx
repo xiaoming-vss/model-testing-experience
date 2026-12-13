@@ -53,6 +53,18 @@ afterAll(() => vi.unstubAllGlobals())
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
 describe('GeneratedCasesGraph', () => {
+  it('用例类型节点支持键盘和点击切换，保留当前展开状态', async () => {
+    const onSceneSelect = vi.fn()
+    setup({ onSceneSelect })
+    const scene = await screen.findByRole('button', { name: /用例类型：.*，1 个用例/ })
+    expect(scene).toHaveAttribute('aria-expanded', 'true')
+    fireEvent.keyDown(scene, { key: 'Enter' })
+    fireEvent.keyDown(scene, { key: ' ' })
+    fireEvent.click(scene)
+    expect(onSceneSelect).toHaveBeenCalledTimes(3)
+    expect(onSceneSelect).toHaveBeenCalledWith(buildGeneratedCasesModel(content)!.modules[0].scenes[0].id)
+  })
+
   it('在图内展示用例详情、完整编号与字段', async () => {
     setup()
     expect(await screen.findByRole('article', { name: '用例详情' })).toBeInTheDocument()

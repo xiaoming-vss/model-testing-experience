@@ -88,7 +88,7 @@ it('需求详情正文只渲染生成全景，不再包含页签、页头、汇�
   expect(document.querySelector('.ai-requirement-design-history')).toBeNull()
 })
 
-it('文档与代码风险从泳道入口打开，未配置链打开生成设置', async () => {
+it('文档与代码风险从泳道入口打开，未配置 API 链打开统一接口配置', async () => {
   const { onOpenDocument } = mount()
   const user = userEvent.setup()
   await screen.findByRole('button', { name: '材料整理 · 有候选' })

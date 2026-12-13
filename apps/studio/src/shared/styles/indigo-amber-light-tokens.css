@@ -286,23 +286,6 @@
   --srf-track-pending: #cbd2e7;
 }
 
-/* Navigation aliases remain local to the sidebar. */
-:root:not([data-theme='dark']) .app-sidebar {
-  --app-accent: #4774ce;
-  --app-accent-hover: #3261bd;
-  --app-accent-surface: #eef4ff;
-  --app-accent-selection: rgba(71, 116, 206, 0.08);
-  --mac-glass-text: #46566e;
-  --mac-glass-muted: #586889;
-  --mac-glass-blue: #2563c9;
-  --mac-glass-border: #c7d0e3;
-  --mac-glass-border-soft: #c7d0e3;
-  --srf-list-row-hover: #f0f6ff;
-  --app-glass-highlight-72: transparent;
-  --app-glass-surface-46: transparent;
-  --app-glass-surface-10: transparent;
-}
-
 :root:not([data-theme='dark']) .tp-surface .tone-blue {
   --srf-tone-text: var(--app-accent);
   --srf-tone-bg: var(--app-accent-surface);
@@ -313,12 +296,4 @@
   --srf-tone-text: var(--srf-text-secondary);
   --srf-tone-bg: var(--srf-chip);
   --srf-tone-border: var(--srf-card-border);
-}
-
-/* Compact navigation follows the light outline-icon reference. */
-:root:not([data-theme='dark']) .app-sidebar.app-sidebar-collapsed {
-  --mac-glass-text: #68788d;
-  --sidebar-icon-color: #6082a3;
-  --app-accent: #2476c4;
-  --app-accent-surface: #e8f4ff;
 }

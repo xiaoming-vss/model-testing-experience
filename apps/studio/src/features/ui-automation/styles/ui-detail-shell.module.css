@@ -117,12 +117,10 @@
 }
 
 .scope :global(.ui-wb-inspector-unified .ui-wb-replay-placeholder .ant-empty-image),
-.scope :global(.ui-wb-inspector-unified .ui-wb-strip-empty .ant-empty-image),
 .scope :global(.ui-wb-inspector-unified .ui-wb-console-empty .ant-empty-image) {
   display: none;
 }
 
-.scope :global(.ui-wb-inspector-unified .ui-wb-strip-empty .ant-empty),
 .scope :global(.ui-wb-inspector-unified .ui-wb-console-empty.ant-empty) {
   margin: 0;
 }

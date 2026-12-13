@@ -1,6 +1,5 @@
-import { toRecordArray } from '@/shared/utils/value'
+import { parseJsonRecord, toRecordArray } from '@/shared/utils/value'
 import { parseGeneratedCases, toDisplayText, type GeneratedTestCase } from './functionalOutput'
-import { parseJsonRecord } from './historicalRelationView'
 
 export function readGeneratedCaseHistory(content: string) {
   const value = parseJsonRecord(content)?.historicalCaseFindings

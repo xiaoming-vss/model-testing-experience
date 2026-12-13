@@ -2,9 +2,11 @@ import { Background, BackgroundVariant, Handle, Position, ReactFlow, type NodePr
 import '@xyflow/react/dist/style.css'
 import { CheckCircleFilled, CloseOutlined, DeleteOutlined, FileTextOutlined, PlayCircleOutlined, SnippetsOutlined } from '@ant-design/icons'
 import { Button, Input } from 'antd'
-import { createContext, forwardRef, useContext, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createContext, forwardRef, useContext, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import { saveFlowImage } from '@/shared/utils/flowImage'
 import { cx } from '@/shared/utils/cx'
+import { useGraphCanvas } from '../hooks/useGraphCanvas'
+import { CaseTreeNode } from './CaseTreeNode'
 import { getGeneratedCaseEditableFields, type GeneratedTestCase } from '../utils/functionalOutput'
 import {
   buildGeneratedCasesGraph,
@@ -156,34 +158,22 @@ function useGraphActions() {
 
 function TreeNode({ data }: { data: Extract<GeneratedCasesNodeData, { kind: 'root' | 'module' | 'scene' }> }) {
   const actions = useGraphActions()
-  const className = data.kind === 'root'
-    ? 'ai-case-name-tree-root'
-    : `ai-case-name-tree-node ${data.kind === 'module' ? 'model' : 'test-model'}`
   const activate = () => {
     if (data.kind === 'root') actions.onRootSelect()
     else if (data.kind === 'module') actions.onModuleSelect(data.id)
     else actions.onSceneSelect(data.id)
   }
-  return <>
-    {data.kind !== 'root' ? <Handle type="target" position={Position.Left} className={workbenchStyles.handle} /> : null}
-    <div className={cx(styles.treeNodeWrap, data.selected && styles.treeNodeWrapSelected)}>
-      <div
-        className={cx(className, 'cursor-pointer')}
-        role="button"
-        tabIndex={0}
-        aria-pressed={data.selected}
-        aria-expanded={data.kind === 'scene' ? data.expanded : undefined}
-        aria-label={data.kind === 'root' ? `全部用例，${data.count} 个` : data.kind === 'module' ? `模块：${data.title}` : `用例类型：${data.title}，${data.count} 个用例`}
-        title={data.kind === 'scene' ? `${data.title} · ${data.count} 个用例 · ${data.expanded ? '点击收起用例' : '点击展开用例'}` : `${data.title} · ${data.count} 个用例`}
-        onClick={(event) => { event.stopPropagation(); activate() }}
-        onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); activate() } }}
-      >
-        <span className="ai-case-name-tree-node-label">{data.title}</span>
-        {data.kind === 'scene' ? <span className="ml-1.5 inline-flex h-[17px] min-w-[17px] flex-none items-center justify-center rounded-full bg-app-surface px-1 text-[10px] font-semibold text-app-surface-text-muted">{data.count}</span> : null}
-      </div>
-    </div>
-    <Handle type="source" position={Position.Right} className={workbenchStyles.handle} />
-  </>
+  return <CaseTreeNode
+    kind={data.kind}
+    selected={data.selected}
+    expanded={data.kind === 'scene' ? data.expanded : undefined}
+    onActivate={activate}
+    label={data.kind === 'root' ? `全部用例，${data.count} 个` : data.kind === 'module' ? `模块：${data.title}` : `用例类型：${data.title}，${data.count} 个用例`}
+    title={data.kind === 'scene' ? `${data.title} · ${data.count} 个用例 · ${data.expanded ? '点击收起用例' : '点击展开用例'}` : `${data.title} · ${data.count} 个用例`}
+  >
+    <span className="ai-case-name-tree-node-label">{data.title}</span>
+    {data.kind === 'scene' ? <span className="ml-1.5 inline-flex h-[17px] min-w-[17px] flex-none items-center justify-center rounded-full bg-app-surface px-1 text-[10px] font-semibold text-app-surface-text-muted">{data.count}</span> : null}
+  </CaseTreeNode>
 }
 
 function CaseNode({ entry }: { entry: GeneratedCaseEntry }) {
@@ -266,39 +256,14 @@ type GeneratedCasesGraphProps = {
 
 export const GeneratedCasesGraph = forwardRef<GeneratedCasesGraphHandle, GeneratedCasesGraphProps>(function GeneratedCasesGraph({ model, selection, expandedSceneIds, rootTitle, focusKey, focusTick = 0, canEdit, canDelete, onChangeCase, onDeleteCase, onSelect, onSceneSelect, onModuleSelect, onCloseDetail }, ref) {
   const graph = useMemo(() => buildGeneratedCasesGraph({ model, rootTitle, expandedSceneIds, selection }), [expandedSceneIds, model, rootTitle, selection])
-  const canvasRef = useRef<HTMLDivElement | null>(null)
+  const { canvasRef, canvasSize } = useGraphCanvas()
   const flowRef = useRef<ReactFlowInstance<GeneratedCasesFlowNode, GeneratedCasesFlowEdge> | null>(null)
-  const [canvasSize, setCanvasSize] = useState<{ width: number; height: number } | null>(null)
   const [fitTick, setFitTick] = useState(0)
-
-  useLayoutEffect(() => {
-    const element = canvasRef.current
-    if (!element) return
-    const measure = () => {
-      const width = element.clientWidth || Math.round(element.getBoundingClientRect().width) || 1200
-      const height = element.clientHeight || Math.round(element.getBoundingClientRect().height) || 800
-      setCanvasSize(current => current?.width === width && current.height === height ? current : { width, height })
-    }
-    measure()
-    if (typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(measure)
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [])
 
   const defaultViewport = useMemo(() => {
     if (!canvasSize) return undefined
     const stageHeight = Math.max(graph.stageHeight, 1)
-    const fit = fitTick > 0
-    if (fit) {
-      const zoom = Math.min(1, Math.max(0.25, Math.min((canvasSize.width - 32) / GENERATED_CASES_STAGE_WIDTH, (canvasSize.height - 32) / stageHeight)))
-      return {
-        x: Math.max(16, (canvasSize.width - GENERATED_CASES_STAGE_WIDTH * zoom) / 2),
-        y: Math.max(16, (canvasSize.height - stageHeight * zoom) / 2),
-        zoom,
-      }
-    }
-    const focusEntry = focusKey ? model.entryByKey.get(focusKey) : undefined
+    const focusEntry = fitTick === 0 && focusKey ? model.entryByKey.get(focusKey) : undefined
     const focusNode = focusEntry ? graph.nodes.find(node => node.id === generatedCaseNodeId(focusEntry)) : undefined
     if (focusNode) {
       // 详情态优先保证用例卡可读；画布足够宽时再回退到整图居中，保留左侧树形上下文。
@@ -339,7 +304,7 @@ export const GeneratedCasesGraph = forwardRef<GeneratedCasesGraphHandle, Generat
       await saveFlowImage(canvas, flow.getNodes(), `${rootTitle || '完整用例'}-用例图谱.png`)
     },
     fitView: () => setFitTick(tick => tick + 1),
-  }), [rootTitle])
+  }), [canvasRef, rootTitle])
 
   return <GraphActionsContext.Provider value={actions}>
     <div ref={canvasRef} className={workbenchStyles.canvas}>

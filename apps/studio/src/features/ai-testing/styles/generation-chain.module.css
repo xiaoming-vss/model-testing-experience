@@ -61,10 +61,6 @@
 /* 阶段操作挂在标题栏：标题保持原样，版本/上游/历史和显示模式开关同排。 */
 .scope :global(.generation-chain-modal .ant-modal-header.ai-artifact-mode-heading) { flex-wrap: wrap; gap: 8px 16px; }
 .scope :global(.generation-chain-modal .ant-modal-header > .ai-artifact-mode-slot) { order: 2; }
-.scope :global(.gc-state.is-ok) { border-color: color-mix(in srgb, var(--app-result-success) 32%, var(--app-surface-border)); background: var(--app-testing-success-tag-bg); color: var(--app-result-success-text); }
-.scope :global(.gc-state.is-warn) { border-color: var(--app-review-warning-border); background: var(--app-status-warning-bg); color: var(--app-status-warning-text); }
-.scope :global(.gc-state.is-danger) { border-color: var(--app-danger-border); background: var(--app-danger-surface-soft); color: var(--app-profile-danger-text); }
-.scope :global(.gc-state.is-muted) { background: var(--app-surface-chip); }
 
 .scope :global(.gc-artifact-scroll) { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 2px 0 10px; border-top: 1px solid var(--app-surface-divider); }
 /* 阶段弹框沿用对应页签产物弹窗的尺寸与内部滚动规则。 */
@@ -79,32 +75,9 @@
 @media (max-width: 640px), (max-height: 700px) {
   .scope :global(.generation-chain-modal :is(.ant-modal-container, .ant-modal-content)) { height: calc(100dvh - 32px); }
 }
-.scope :global(.gc-artifact-scroll:is(.is-material-comparison, .is-requirement-analysis, .is-case-names, .is-detailed-cases, .is-api-cases, .is-api-design, .is-ui-stage)) {
-  margin: 0 -24px;
-  padding: 0;
-  border-top: 0;
-}
-.scope :global(.gc-artifact-scroll:is(.is-material-comparison, .is-detailed-cases, .is-ui-stage)) { overflow: hidden; }
-.scope :global(.gc-artifact-scroll:is(.is-requirement-analysis, .is-case-names, .is-api-cases, .is-api-design)) { overflow: auto; padding: 12px 24px; }
-.scope :global(.gc-artifact-scroll.is-case-names) { display: flex; flex-direction: column; overflow: hidden; }
-.scope :global(.gc-artifact-scroll.is-case-names .ai-case-name-tree) { flex: 1 1 0%; min-height: 0; }
-.scope :global(.gc-artifact-scroll.is-ui-stage) { display: flex; flex-direction: column; padding: 12px 24px; }
-/* UI 阶段视觉工作台在页签弹窗里由 ui-generation.css 提供高度链，这里补齐同样的伸缩规则。 */
-.scope :global(.gc-artifact-scroll.is-ui-stage > .ui-generation-stage-visual) {
-  flex: 1 1 0%;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  overflow: hidden;
-}
-.scope :global(.gc-artifact-scroll.is-ui-stage > .ui-generation-stage-visual > *) { min-height: 0; }
-
-.scope :global(.gc-trace) { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
-.scope :global(.gc-trace > span:first-child) { color: var(--app-surface-text-muted); font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; }
 .scope :global(.gc-trace-chip) { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border: 1px solid var(--app-surface-border); border-radius: 999px; background: var(--app-surface); color: var(--app-surface-text-muted); font-size: 10px; }
 .scope :global(.gc-trace-chip b) { color: var(--app-surface-text); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 600; }
 .scope :global(.gc-trace-chip.is-danger) { border-color: var(--app-danger-border); background: var(--app-danger-surface-soft); color: var(--app-profile-danger-text); }
-.scope :global(.gc-trace-chip.is-ok) { border-color: color-mix(in srgb, var(--app-result-success) 32%, var(--app-surface-border)); background: var(--app-testing-success-tag-bg); color: var(--app-result-success-text); }
 
 @media (max-width: 1024px) {
   /* 标题栏放不下时，显示模式开关留在第一行。 */
@@ -119,7 +92,6 @@
   .scope :global(.generation-chain-modal .ant-modal-body) { padding: 0; }
   .scope :global(.generation-chain-modal .ant-modal-header) { padding: 12px 56px 12px 16px; }
   .scope :global(.generation-chain-modal .ant-modal-footer) { padding: 10px 16px; }
-  .scope :global(.gc-artifact-scroll:is(.is-material-comparison, .is-requirement-analysis, .is-case-names, .is-detailed-cases, .is-api-cases, .is-api-design, .is-ui-stage)) { margin: 0 -16px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -139,5 +111,3 @@
 
 .scope :global(.revision-question-nav button.is-current) { border-color: var(--ant-color-primary); color: var(--ant-color-primary); }
 .scope :global(.revision-question-nav button.is-answered) { font-weight: 700; }
-
-

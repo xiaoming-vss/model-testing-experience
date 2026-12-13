@@ -166,8 +166,8 @@ export function useRequirementCodeRiskWorkspace(requirementId: string, projectId
     : undefined
 
   return {
-    busy, page, pageSize, setPage, setPageSize,
-    pagedRows, total, count: tasksQuery.isPending ? undefined : total, countError: Boolean(tasksQuery.error),
+    page, pageSize, setPage, setPageSize,
+    pagedRows, total,
     selectedRunId, setSelectedRunId, runsLoading, runsFetching, runsError,
     runDisabledReason, start, remove, refresh, personalLlm, personalGitlab,
   }

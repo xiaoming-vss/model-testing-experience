@@ -13,17 +13,12 @@
   --ai-popover-surface:
     linear-gradient(180deg, var(--app-glass-surface-98), var(--app-task-card-gradient-end)),
     var(--app-glass-surface-98);
-}
-
-.scope:global(.ai-testing-page) {
   --ai-border: var(--app-glass-border-emphasis);
   --ai-border-strong: var(--app-glass-border-emphasis-strong);
   --ai-panel: var(--app-glass-surface-62);
   --ai-panel-soft: var(--app-glass-surface-48);
-  --ai-panel-hover: var(--app-glass-surface-78);
   --ai-accent: var(--app-glass-accent);
   --ai-accent-soft: var(--app-glass-accent-tint);
-  --ai-blue: var(--app-glass-accent);
   --ai-text: var(--app-glass-text);
   --ai-text-secondary: var(--app-glass-text-description);
   --ai-text-muted: var(--app-glass-text-caption);
@@ -42,10 +37,8 @@
   --ai-border-strong: var(--app-glass-border-emphasis-strong);
   --ai-panel: var(--app-glass-surface-68);
   --ai-panel-soft: var(--app-glass-surface-56);
-  --ai-panel-hover: var(--app-glass-surface-82);
   --ai-accent: var(--app-glass-link);
   --ai-accent-soft: var(--app-glass-accent-soft);
-  --ai-blue: var(--app-glass-link);
   --ai-text: var(--app-glass-text);
   --ai-text-secondary: var(--app-glass-text-description);
   --ai-text-muted: var(--app-glass-text-caption);
@@ -175,44 +168,7 @@
   width: 96px;
 }
 
-/* ===== 运行记录：AntD table 深层结构 ===== */
-
-.scope :global(.ai-task-run-table .ant-table) {
-  background: transparent;
-}
-
-.scope :global(.ai-task-run-table .ant-table-thead > tr > th) {
-  background: var(--ai-panel-soft);
-  color: var(--ai-text-secondary);
-  font-size: 12px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-.scope :global(.ai-task-run-table .ant-table-tbody > tr > td) {
-  border-bottom: 1px solid var(--ai-border);
-  padding-top: 10px;
-  padding-bottom: 10px;
-  vertical-align: middle;
-}
-
-.scope :global(.ai-task-run-table .ant-table-tbody > tr) {
-  cursor: pointer;
-}
-
-.scope :global(.ai-task-run-table .ant-table-tbody > tr:hover > td) {
-  background: var(--ai-panel-hover);
-}
-
-.scope :global(.ai-task-run-table .ant-table-tbody > tr.ai-task-run-table-row-active > td) {
-  background: var(--ai-accent-soft);
-}
-
-.scope :global(.ai-task-run-table .ant-table-tbody > tr.ai-task-run-table-row-active > td:first-child) {
-  box-shadow: inset 3px 0 0 var(--ai-accent);
-}
-
-/* 运行记录的公共列表皮肤；不继承旧任务详情表格的表面与选中竖线。 */
+/* 运行记录的公共列表皮肤。 */
 .scope :global(.ai-task-run-list .ai-task-run-table-index) { color: var(--srf-text-muted); font-size: 12px; font-weight: 400; }
 .scope :global(.ai-task-run-list .ai-task-run-table-id-text) { color: var(--app-list-name); font-size: 13px; font-weight: 500; }
 .scope :global(.ai-task-run-list .ai-task-run-artifacts) { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 12px; }
@@ -222,11 +178,6 @@
 .scope :global(.ai-task-run-list .ai-task-run-table-actions) { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 
 .scope :global(.ai-task-run-list .ai-task-run-table-time) { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 11px; line-height: 20px; color: var(--srf-text-muted); white-space: nowrap; }
-
-/* 阶段标签较长时在列内换行，避免溢出到相邻的「产物」列造成挤压。 */
-.scope :global(.ai-task-run-pipeline-label.ant-tag) {
-  margin-inline-end: 0;
-}
 
 /* ===== 需求详情里的生成工作区 ===== */
 

@@ -27,7 +27,7 @@
       "maxLinesPerFunction": 167
     },
     "src/features/ai-testing/components/RequirementGenerationPanorama.tsx": {
-      "maxLinesPerFunction": 263
+      "maxLinesPerFunction": 247
     },
     "src/features/ai-testing/components/RequirementMaterialReader.tsx": {
       "maxLinesPerFunction": 355,
@@ -43,8 +43,7 @@
       "maxLinesPerFunction": 278
     },
     "src/features/ai-testing/hooks/useRequirementRepositoryProfileWorkspace.ts": {
-      "maxLinesPerFunction": 274,
-      "maxLines": 308
+      "maxLinesPerFunction": 264
     },
     "src/features/ai-testing/pages/AiSkillLibraryPage.tsx": {
       "maxLinesPerFunction": 206

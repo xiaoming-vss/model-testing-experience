@@ -11,11 +11,6 @@ export function useTestOrderWindow(orderId: string | undefined, initialEntryId: 
   const [pageSize, setPageSize] = useState(20)
   const [selectedEntryId, setSelectedEntryId] = useState<string | null>(initialEntryId)
   const [focus, setFocus] = useState(initialEntryId ?? '')
-  /**
-   * 列表优先：没有 entryId 时进入测试单只展示清单，不再自动打开「首条待执行」。
-   * resume 只用于自动前进和跨页定位，初始列表请求必须为 false。
-   */
-  const [resume, setResume] = useState(false)
   const scope = JSON.stringify([orderId, filters.keyword, filters.status, filters.onlyMine, filters.actor])
   const scopeRef = useRef(scope)
   const selectedRef = useRef(selectedEntryId)
@@ -23,18 +18,18 @@ export function useTestOrderWindow(orderId: string | undefined, initialEntryId: 
   useEffect(() => {
     if (scopeRef.current === scope) return
     scopeRef.current = scope
-    setPage(1); setFocus(''); setResume(false); setSelectedEntryId(null)
+    setPage(1); setFocus(''); setSelectedEntryId(null)
   }, [scope])
   const link = JSON.stringify([orderId, initialEntryId])
   const linkRef = useRef(link)
   useEffect(() => {
     if (linkRef.current === link) return
     linkRef.current = link
-    setPage(1); setFocus(initialEntryId ?? ''); setResume(false); setSelectedEntryId(initialEntryId)
+    setPage(1); setFocus(initialEntryId ?? ''); setSelectedEntryId(initialEntryId)
   }, [link, initialEntryId])
   const params: TestOrderEntryFilters = {
     page, pageSize, keyword: filters.keyword, status: filters.status,
-    onlyMine: filters.onlyMine, focusEntryId: focus, resume,
+    onlyMine: filters.onlyMine, focusEntryId: focus, resume: false,
   }
   const entriesQuery = useQuery({
     queryKey: ['testOrderEntries', orderId, 'page', filters.actor, params],
@@ -52,10 +47,10 @@ export function useTestOrderWindow(orderId: string | undefined, initialEntryId: 
   const currentPage = entriesQuery.data?.page ?? page
   const total = entriesQuery.data?.total ?? 0
   useEffect(() => {
-    if (entriesQuery.isSuccess && !entriesQuery.isPlaceholderData && !focus && !resume && currentPage !== page) {
+    if (entriesQuery.isSuccess && !entriesQuery.isPlaceholderData && !focus && currentPage !== page) {
       setPage(currentPage)
     }
-  }, [entriesQuery.isSuccess, entriesQuery.isPlaceholderData, focus, resume, currentPage, page])
+  }, [entriesQuery.isSuccess, entriesQuery.isPlaceholderData, focus, currentPage, page])
   const detailQuery = useQuery({
     queryKey: ['testOrderEntry', orderId, selectedEntryId],
     queryFn: () => api.getTestOrderEntry(orderId!, selectedEntryId!),
@@ -63,19 +58,15 @@ export function useTestOrderWindow(orderId: string | undefined, initialEntryId: 
     refetchOnWindowFocus: true,
   })
   function selectEntry(id: string | null) {
-    setSelectedEntryId(id); setPage(currentPage); setFocus(''); setResume(false)
+    setSelectedEntryId(id); setPage(currentPage); setFocus('')
   }
   function clearDeletedSelection(id: string) {
     if (selectedRef.current !== id) return
-    setSelectedEntryId(null); setFocus(''); setResume(false)
+    setSelectedEntryId(null); setFocus('')
   }
   function changePage(next: number, size = pageSize) {
     setPage(size === pageSize ? next : 1); setPageSize(size)
-    setFocus(''); setResume(false); setSelectedEntryId(null)
-  }
-  /** 继续执行 / 深链定位：后端按 focusEntryId 反查条目所在页，不要求它当前在列表页上。 */
-  function focusEntry(id: string) {
-    setPage(1); setFocus(id); setResume(false); setSelectedEntryId(id)
+    setFocus(''); setSelectedEntryId(null)
   }
   /** 详情上下条跨页时按页取首/末条，保持全量列表顺序，而不是只找下一条待执行。 */
   async function moveToPageEntry(direction: 1 | -1) {
@@ -93,7 +84,7 @@ export function useTestOrderWindow(orderId: string | undefined, initialEntryId: 
       const items = listItems(data)
       const target = direction > 0 ? items[0] : items.at(-1)
       if (!target?.entryId) return false
-      setPage(data.page ?? targetPage); setFocus(''); setResume(false); setSelectedEntryId(target.entryId)
+      setPage(data.page ?? targetPage); setFocus(''); setSelectedEntryId(target.entryId)
       return true
     } catch (error) {
       if (before === scopeRef.current && selectedRef.current === from) throw error
@@ -109,12 +100,12 @@ export function useTestOrderWindow(orderId: string | undefined, initialEntryId: 
         onlyMine: filters.onlyMine, resume: true, afterEntryId: fromEntryId,
       })
       if (before !== scopeRef.current || selectedRef.current !== fromEntryId || !next.preferredEntryId) return
-      setPage(next.page); setFocus(next.preferredEntryId); setResume(false); setSelectedEntryId(next.preferredEntryId)
+      setPage(next.page); setFocus(next.preferredEntryId); setSelectedEntryId(next.preferredEntryId)
     } catch (error) {
       if (before === scopeRef.current && selectedRef.current === fromEntryId) throw error
     }
   }
   return { entriesQuery, detailQuery, entries, currentPage, pageSize, total, selectedEntryId,
-    selected: detailQuery.data, selectEntry, focusEntry, clearDeletedSelection, changePage,
+    selected: detailQuery.data, selectEntry, clearDeletedSelection, changePage,
     moveToPageEntry, advance }
 }

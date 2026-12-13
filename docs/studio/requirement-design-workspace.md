@@ -1,5 +1,18 @@
 # 需求详情的测试设计工作区
 
+## 当前入口
+
+需求详情 `/requirements/:requirementId` 直接展示生成全景。阶段状态由 `generationChainApi.overview` 读取。替换需求文档后重置生成链、候选和当前画像缓存。编辑名称保留已有产物。
+
+- 需求分析与功能测试缺少配置时，有写权限的成员进入全景后自动初始化。初始化失败可重试，只读成员不会触发写入。
+- API 测试使用[统一接口配置](../control-plane/api-interface-config-contract.md)。历史来源仍可读取，配置提取使用已采用的清单。
+- UI 测试从分组进入来源侧栏，点击“打开候选工作区”时按需创建 UI 链。失败重试复用本次请求 ID。阶段详情缺少候选链时可返回来源侧栏，不再弹出通用设置窗口。
+- 阅读需求文档时，顶栏提供下载与编辑。代码风险分析从画布打开，按需求查看运行记录。
+
+当前交互见[界面规范](UI-GUIDELINES.md)。`RequirementGenerationPanorama.test.tsx` 和 `RequirementDesignWorkspace.test.tsx` 覆盖来源恢复、请求重试与权限检查。
+
+## 旧版设计记录
+
 > 本文记录旧版工作区设计，其中关于阶段业务版本、历史版本选择、版本级导入及旧页面的描述已被[多候选与唯一当前内容方案](../records/2026-11-20-generation-candidates-spec.md)取代。当前每阶段保留多个候选、至多一份当前采用内容；默认使用当前内容，可选择候选试生成，采用和导入时校验来源。UI 源码使用当前画像而不是选择历史画像版本。
 
 需求列表点击名称进入 `/requirements/:requirementId`，默认显示“需求文档”。需求标题下方采用同级 Tab：需求文档、生成全景、需求分析、功能测试、API 测试、UI 测试、代码风险；每个视图占满内容区。生成全景不显示运行次数角标，其余五类计数表示本需求的同类型运行总数，切换不会触发生成。URL 的 `tab` 分别为 `content`、`generation`、`requirement_analysis`、`function`、`api`、`ui`、`codeRisk`，支持刷新和前进后退；旧 `tab=design` 兼容为生成全景。页面不展示数据模型中不存在的负责人、需求序号或版本字段。
@@ -60,11 +73,11 @@ Tab 的数量提示明确为本需求、当前类型、所有状态的历史运�
 
 增强文本非空显示“已有内容”，不据此推断已提取、已审核或与当前文档同步；空态说明通过需求分析生成、审核与导入的路径。材料更新提示根据当前类型区分重新分析与重新生成用例。
 
-## 验证
+## 旧版验证入口
 
 - `RequirementDesignWorkspace.test.tsx`：类型与历史切换、未采纳输入禁用、拒绝只读、只读权限和网络重试 UUID。
 - `RequirementDetailPage.test.tsx`：默认阅读、真实需求绑定、Tab 切换保持文档节点、旧链接及权限。
-- `RequirementDesignConfigurationModal.test.tsx`：首次文档保存及 ZIP 失败后复用配置、保留输入。
+- 通用设置弹窗及其测试已退役。
 - `RequirementDesignWorkspace.dialogs.test.tsx`：在 StrictMode 中加载真实控制器，连续查看两次并确认可切换类型，旧页面布局不进入工作区。
 - 四类任务详情的直接打开工作区用例，以及既有审核/导入回归。
 - `AppSidebar.test.tsx`：侧栏入口、选中状态与项目范围参数。
