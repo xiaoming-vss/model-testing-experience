@@ -34,7 +34,7 @@ export function rebasePerfCaseDraft(draft: PerfCaseDraft, server: PerfCaseBaseli
 
   const name = mergeValue(base.name, draft.form.name, server.form.name)
   const load = mergeLoad(base.load, draft.form.load, server.form.load)
-  const steps = mergeValue(base.steps, draft.form.steps, server.form.steps, items => items.map(stepToYaml))
+  const steps = mergeValue(base.steps, draft.form.steps, server.form.steps, items => items.map(step => ({...stepToYaml(step), chainId:step.chainId})))
   const data = mergeValue(base.data, draft.form.data, server.form.data, items => items.map(dataToYaml))
   if (name === undefined || !load || !steps || !data) return undefined
 

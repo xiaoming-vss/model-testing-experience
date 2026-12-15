@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildDefaultPerfYaml, isPerfRunActive, perfMetricsFromSummary } from './perf'
+import { buildDefaultPerfYaml, isPerfRunActive, performanceChains, perfMetricsFromSummary } from './perf'
 
 describe('performance utilities', () => {
   it('builds a valid starter YAML with the case name', () => {
@@ -43,4 +43,15 @@ describe('performance utilities', () => {
     expect(isPerfRunActive('completed')).toBe(false)
     expect(isPerfRunActive(undefined)).toBe(false)
   })
+})
+
+it('使用业务启动数计算实际占比，缺失的失败数保持未知', () => {
+  const rows = performanceChains({metrics:{
+    'mtx_started{scenario:a}':{ values:{count:3} },
+    'mtx_started{scenario:b}':{ values:{count:1} },
+    'mtx_planned{scenario:a}':{ values:{count:4} },
+    'mtx_failed{scenario:b}':{ values:{count:1} },
+  }})
+  expect(rows[0]).toMatchObject({planned:4,started:3,share:0.75,failed:null})
+  expect(rows[1]).toMatchObject({share:0.25,failed:1})
 })

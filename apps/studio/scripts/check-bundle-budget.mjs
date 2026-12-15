@@ -15,7 +15,7 @@ const ROUTE_BUDGETS = {
   uiSuiteCase: { entries: ['index.html', 'src/features/ui-automation/pages/UiTestSuiteCasePage.tsx'], js: 715, css: 55 },
   apiCollectionDetail: { entries: ['index.html', 'src/features/api-automation/pages/ApiCollectionDetailPage.tsx'], js: 585, css: 50 },
   bugDetail: { entries: ['index.html', 'src/features/bugs/pages/BugDetailPage.tsx'], js: 605, css: 50 },
-  perfRunDetail: { entries: ['index.html', 'src/features/performance/pages/PerformanceRunDetailPage.tsx'], js: 425, css: 45 },
+  perfSuiteDetail: { entries: ['index.html', 'src/features/performance/pages/PerformanceSuiteDetailPage.tsx'], js: 780, css: 55 },
 }
 
 const html = await readFile(join(DIST, 'index.html'), 'utf8')

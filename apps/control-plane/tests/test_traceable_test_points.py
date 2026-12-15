@@ -102,3 +102,31 @@ async def test_worker_event_uses_frozen_analysis_for_reference_validation() -> N
     scope["testObjects"] = []
     with pytest.raises(AppError):
         await _artifact(None, "function", "case_names", source, config, config, None)
+
+
+def test_condition_ledger_rejects_stale_sources_and_ambiguous_coverage() -> None:
+    value = artifact()
+    criterion = {
+        "id": "G1",
+        "context": "新配置",
+        "action": "提交",
+        "expected": "保存成功",
+        "materialBlockIds": ["B1"],
+        "pointIds": ["P1"],
+    }
+    value["acceptanceCriteria"] = [criterion]
+    validate_traceable_test_points(value, *sources())
+    for change in (
+        {"pointIds": ["old"]},
+        {"materialBlockIds": ["missing"]},
+        {"exclusionReason": "无依据"},
+        {"pointIds": []},
+    ):
+        with pytest.raises(ValueError):
+            validate_traceable_test_points(
+                {**value, "acceptanceCriteria": [{**criterion, **change}]}, *sources()
+            )
+    with pytest.raises(ValueError):
+        validate_traceable_test_points(
+            {**value, "acceptanceCriteria": [criterion, criterion]}, *sources()
+        )

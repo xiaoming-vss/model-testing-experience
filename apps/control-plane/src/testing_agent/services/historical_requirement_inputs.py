@@ -5,7 +5,8 @@
 import json
 import re
 from collections import defaultdict
-from typing import Any
+from itertools import islice
+from typing import Any, NamedTuple
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,7 +20,17 @@ from testing_agent.repositories.historical_requirement_materials import (
 from testing_agent.services.generation_source_selection import ResolvedRunSources
 
 MATCHES_PER_FUNCTION = 5
-PRIMARY_SECTIONS = {"功能使用与业务规则", "完整业务流程"}
+CONTEXT_SECTIONS = ("页面入口", "功能目标与背景")
+CONTEXT_PER_SECTION = 3
+
+
+class _Match(NamedTuple):
+    score: int
+    requirement_id: str
+    snapshot_id: str
+    evidence: list[dict[str, Any]]
+
+
 RULE_RELATIONS = {
     "still_applies": "depends_on",
     "supplemented": "supplements",
@@ -33,10 +44,7 @@ def _items(functions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     result = []
     for f_index, function in enumerate(functions, 1):
         sections = function["sections"]
-        primary = any(section["title"] in PRIMARY_SECTIONS for section in sections)
         for s_index, section in enumerate(sections, 1):
-            if primary and section["title"] not in PRIMARY_SECTIONS:
-                continue
             for i_index, item in enumerate(section["items"], 1):
                 result.append(
                     {
@@ -52,12 +60,12 @@ def _items(functions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return result
 
 
-def historical_search_terms(text: str) -> set[str]:
-    """Build comparable words and Chinese bigrams for historical retrieval."""
+def historical_search_terms(text: str, *, width: int = 2) -> set[str]:
+    """Build comparable words and Chinese n-grams for historical retrieval."""
     terms: set[str] = set()
     for word in re.findall(r"[a-z0-9]+|[\u3400-\u9fff]+", text.casefold()):
         if "\u3400" <= word[0] <= "\u9fff":
-            terms.update(word[i : i + 2] for i in range(len(word) - 1))
+            terms.update(word[i : i + width] for i in range(len(word) - width + 1))
         else:
             terms.add(word)
     return terms
@@ -156,7 +164,7 @@ async def _shortlist(
         session, project_id=project_id, requirement_ids={requirement_id}
     )
     preferred = {edge["toRequirementId"] for edge in _confirmed_edges(prior)}
-    matches: list[list[tuple[int, str, str, dict[str, Any]]]] = [[] for _ in queries]
+    matches: list[list[_Match]] = [[] for _ in queries]
     async for row in iter_project_materials(
         session, project_id=project_id, current_requirement_id=requirement_id
     ):
@@ -171,27 +179,79 @@ async def _shortlist(
             # Adopted legacy material that is not readable-material 0.2 cannot supply
             # evidence; skip it instead of blocking the whole stage.
             continue
+        by_function: dict[str, list[dict[str, Any]]] = defaultdict(list)
         for item in historical_items:
-            item_terms = historical_search_terms(f"{item['functionName']} {item['text']}")
+            by_function[item["functionId"]].append(item)
+        for items in by_function.values():
+            function_name = items[0]["functionName"]
+            fields = [historical_search_terms(item["text"]) for item in items]
+            title = historical_search_terms(function_name)
             for index, (name, body) in enumerate(queries):
-                overlap = len(terms[index] & item_terms)
                 explicit = row.requirement_id in body
-                if not overlap and not explicit:
-                    continue
-                score = overlap + 8 * (item["functionName"] == name)
-                score += 1000 * explicit + 100 * (row.requirement_id in preferred)
+                known = row.requirement_id in preferred
+                same = function_name == name
+                query = terms[index]
                 bucket = matches[index]
-                bucket.append((score, row.requirement_id, row.snapshot_id, item))
-                bucket.sort(key=lambda match: match[0], reverse=True)
+                for score, bundle in _rank_function(
+                    items,
+                    fields,
+                    len(query & title),
+                    query,
+                    explicit=explicit,
+                    known=known,
+                    same=same,
+                ):
+                    bucket.append(_Match(score, row.requirement_id, row.snapshot_id, bundle))
+                bucket.sort(key=lambda match: match.score, reverse=True)
                 del bucket[MATCHES_PER_FUNCTION:]
 
     history: dict[str, dict[str, Any]] = {}
     for bucket in matches:
-        for _, requirement_id, snapshot_id, item in bucket:
+        for _, requirement_id, snapshot_id, evidence_items in bucket:
             entry = history.setdefault(
                 requirement_id,
                 {"requirementId": requirement_id, "materialSnapshotId": snapshot_id, "items": []},
             )
-            if item not in entry["items"]:
-                entry["items"].append(item)
+            for evidence in evidence_items:
+                if evidence not in entry["items"]:
+                    entry["items"].append(evidence)
     return list(history.values())
+
+
+def _rank_function(
+    items: list[dict[str, Any]],
+    fields: list[set[str]],
+    title_overlap: int,
+    query: set[str],
+    *,
+    explicit: bool,
+    known: bool,
+    same: bool,
+) -> list[tuple[int, list[dict[str, Any]]]]:
+    """Give the strongest rule the function's context score without consuming rule slots."""
+    ranked = sorted(
+        ((len(query & field), item) for field, item in zip(fields, items, strict=True)),
+        key=lambda pair: pair[0],
+        reverse=True,
+    )
+    best = ranked[0][0]
+    if not (explicit or same):
+        minimum = 1 if known else 2
+        if title_overlap + best < minimum:
+            return []
+    extra: list[dict[str, Any]] = []
+    for section in CONTEXT_SECTIONS:
+        candidates = (item for _, item in ranked if item["sectionTitle"] == section)
+        extra.extend(islice(candidates, CONTEXT_PER_SECTION))
+    rules = [
+        (score, item) for score, item in ranked if item["sectionTitle"] not in CONTEXT_SECTIONS
+    ]
+    bonus = 1000 * explicit + 100 * known + 8 * same + title_overlap
+    if not rules:
+        return [(best + bonus, extra)]
+    result = []
+    for position, (score, item) in enumerate(rules[:MATCHES_PER_FUNCTION]):
+        weight = (score if position else best) + bonus
+        if weight:
+            result.append((weight, [item, *extra]))
+    return result

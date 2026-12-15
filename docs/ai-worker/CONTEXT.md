@@ -4,6 +4,11 @@
 
 ## Language
 
+**性能生成候选**：
+`perf_case_generate` 按阶段分别运行 `mtx-analyze-performance-scenarios`、`mtx-design-performance-test-plan` 或 `mtx-generate-performance-test-case`。前两阶段通过检查点回传，末阶段以 JSON 文本回传。每次只处理冻结的 perfInput，校验版本、来源、负载、业务链及变量。选择源码时使用发起人授权分别检出所选后端或全栈仓库的冻结提交，按绑定 ID 校验证据归属、相对路径及行号。执行器不发起压测。独立审查按 [ADR 0059](../control-plane/adr/0059-performance-independent-review.md) 使用分离的模型会话，结果随检查点或最终结果的摘要回传。
+_Avoid_: k6 脚本生成
+
+
 **仓库源码**：
 `ui_case_generate` 任务首阶段快照携带的单个前端仓库 pin（仓库、分支、冻结 commit）和 `gitlabCredentialsUrl`。Worker 使用本次 UI 发起人的个人 GitLab 凭据克隆该 commit，检出后的整个仓库目录是三阶段共用的源码根，`.git` 在交给模型前删除。
 _Avoid_: 源码归档、源码 ZIP、源码包
@@ -83,7 +88,7 @@ _Avoid_: 需求材料图片、富文本图片
 
 **历史用例核验**
 
-`requirement_analysis` 的 `historical_test_case_verification` 阶段。读取当前采用的历史需求关联产生的冻结规则批次，以独立会话调用 `mtx-verify-historical-test-cases`。先发送命中片段，再按核验请求补读指定的冻结用例全文。各批结构与引用通过校验后，随阶段终态回传核验结论和补测测试点。
+`requirement_analysis` 的 `historical_test_case_verification` 阶段。读取当前采用的历史需求关联产生的冻结规则批次，以独立会话调用 `mtx-verify-historical-test-cases`。首轮按条校验命中片段或完整用例，只有片段可以补读。仅在完整快照证明原验证目标已全部取消时建议失效，保留原目标的操作或预期变化按需修改。见 [ADR 0063](../control-plane/adr/0063-history-goal-continuity.md)。0.2 运行输入按用例归集影响项，并提供已确认规则与明确排除项。每条用例形成一个最终结论。失效建议另开独立会话核对当前已确认的取消依据，存疑时退回待确认。各批通过校验后，在两个独立会话中统一规划、复核补测点，跨规则去重，随阶段终态回传。见 [ADR 0061](../control-plane/adr/0061-history-case-review.md)。0.3 运行对每条最终需修改结论编写完整草稿，并独立复核原验证目标、正反方向和步骤条件。只有人工逐条采用才能更新正式用例，见 [ADR 0064](../control-plane/adr/0064-history-case-drafts.md)。
 
 **待维护用例**：
 因本次规则影响而需要修改或建议失效的正式历史功能用例。证据不足的用例进入待确认。

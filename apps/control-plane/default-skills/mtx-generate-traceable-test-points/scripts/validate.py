@@ -41,7 +41,16 @@ def validate_artifacts(material, scope, output):
     impacts = collect(scope, 'impactAreas', '影响范围')
     risks = collect(scope, 'risks', '风险')
     sq = collect(scope, 'openQuestions', '分析问题')
-    collect(output, 'testPoints', '测试点')
+    point_ids = collect(output, 'testPoints', '测试点')
+    if 'acceptanceCriteria' in output:
+        collect(output, 'acceptanceCriteria', '验收条件')
+        for row in output['acceptanceCriteria']:
+            if not set(row['materialBlockIds']) <= blocks or not set(row['pointIds']) <= point_ids:
+                errors.append('验收条件引用无效')
+            if row['pointIds'] and 'exclusionReason' in row:
+                errors.append('排除条件不可声明已覆盖')
+            if not row['pointIds'] and 'exclusionReason' not in row and output['reviewStatus'] != 'independent_review_failed':
+                errors.append('未覆盖条件不能通过审查')
     if output['coverageGaps']:
         errors.append('新生成或修订的 coverageGaps 必须为空数组')
     def refs(entry, field, allowed, label):

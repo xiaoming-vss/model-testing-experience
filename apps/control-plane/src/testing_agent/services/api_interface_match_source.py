@@ -3,7 +3,7 @@
 # transaction-bound: recheck source ownership, bindings and versions under the same locks.
 
 import json
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -367,11 +367,16 @@ async def lock_api_source_root(
     return root
 
 
-async def _selected_api_source(
-    session: AsyncSession, *, task: AiGenerateTask, stage: str, request: CandidateRunRequest
+async def selected_stage_source(
+    session: AsyncSession,
+    *,
+    task: AiGenerateTask,
+    stage: str,
+    request: CandidateRunRequest,
+    kind: Literal["api", "perf"] = "api",
 ) -> dict[str, Any] | None:
     scope = await candidate_stage_scope(
-        session, requirement_id=task.requirement_id, kind="api", stage=stage
+        session, requirement_id=task.requirement_id, kind=kind, stage=stage
     )
     if scope is None:
         raise SourceClosureError("pending_upstream")
@@ -380,7 +385,7 @@ async def _selected_api_source(
         (
             item
             for item in request.source_selections
-            if item.chain_kind == "api" and item.stage == stage
+            if item.chain_kind == kind and item.stage == stage
         ),
         None,
     )
@@ -407,14 +412,16 @@ async def frozen_api_upstream(
     session: AsyncSession, *, task: AiGenerateTask, stage: str, request: CandidateRunRequest
 ) -> tuple[RootSnapshot, dict[str, Any]]:
     """Select the API branch from the persisted extraction upstream."""
-    source = await _selected_api_source(
+    source = await selected_stage_source(
         session, task=task, stage="interface_extract", request=request
     )
     if source is None:
         raise SourceClosureError("pending_upstream")
     root = await lock_api_source_root(session, task=task, frozen_source=source)
     if stage == "generate":
-        design = await _selected_api_source(session, task=task, stage="api_design", request=request)
+        design = await selected_stage_source(
+            session, task=task, stage="api_design", request=request
+        )
         if design is not None and (
             design.get(CONFIG_REF) != source.get(CONFIG_REF)
             or design.get("apiMatchContext") != source.get("apiMatchContext")

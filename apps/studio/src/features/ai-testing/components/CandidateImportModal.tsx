@@ -1,3 +1,4 @@
+import { TestDataPickerButton } from '@/shared/components/files/TestDataPicker'
 import { Alert, Button, Modal, Select } from 'antd'
 import type { ApiMatchContext } from '../api/apiInterfaceMatch.api'
 import { ApiMatchArtifactSource, ApiMatchCaseSourceList, ApiMatchOutputCoverage } from './ApiMatchArtifactSource'
@@ -9,6 +10,7 @@ const STACK = 'flex flex-col gap-2'
 const STRONG_LABEL = 'font-semibold text-app-surface-text'
 
 type Props = {
+  projectId?: string; datasets?: string[]; files?: Record<string,string>; bindFile?: (key:string,id:string)=>void
   open: boolean
   kind: CandidateChainKind
   candidateId?: string
@@ -47,10 +49,10 @@ function ConflictCard({ conflict, index }: { conflict: Record<string, unknown>; 
 
 /** 最终阶段的正式导入：侧栏或底栏只放入口，预览、冲突对比和确认都在弹窗内完成。 */
 export function CandidateImportModal({
-  open, kind, candidateId, matchContext, targetId, targetOptions, targetsLoading, targetsError, preview, loading,
+  projectId, datasets, files, bindFile, open, kind, candidateId, matchContext, targetId, targetOptions, targetsLoading, targetsError, preview, loading,
   onTargetChange, onPreview, onImport, onClose,
 }: Props) {
-  const targetReady = kind === 'function' || Boolean(targetId)
+  const targetReady = kind === 'function' || (Boolean(targetId) && (datasets ?? []).every(key => files?.[key]))
   const needsTarget = kind !== 'function'
 
   return <Modal
@@ -91,6 +93,13 @@ export function CandidateImportModal({
             loading={targetsLoading}
             onChange={onTargetChange}
           />
+          {kind === 'perf' && projectId && datasets?.map(key => <div className={ROW_WRAP} key={key}>
+            <span>{key}</span>
+            <TestDataPickerButton projectId={projectId} label={files?.[key] ? '切换数据版本' : '绑定测试数据'} currentFileId={files?.[key]}
+              accepts={file => /^[A-Za-z0-9][A-Za-z0-9._-]*\.(csv|json)$/.test(file.filename)}
+              onSelect={file => bindFile?.(key,file.fileId)} />
+            <code>{files?.[key]}</code>
+          </div>)}
           {targetsError ? <Alert showIcon type="error" title={targetsError} /> : null}
           {!targetsLoading && !targetsError && targetOptions.length === 0 ? <Alert showIcon type="warning" title="暂无可导入的正式目标" /> : null}
         </> : <div className="flex flex-wrap items-center gap-2 rounded-[7px] border border-app-surface-border bg-app-surface px-3 py-2 text-[11px]">

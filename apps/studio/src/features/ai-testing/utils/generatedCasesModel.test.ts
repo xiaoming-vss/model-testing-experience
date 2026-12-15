@@ -22,6 +22,14 @@ describe('generatedCasesModel', () => {
     expect(model.moduleByEntryKey.get('数据切片:3')?.title).toBe('数据切片')
   })
 
+  it('只投影标准详情字段，保留来源对象供候选编辑保存', () => {
+    const data = JSON.parse(content)
+    Object.assign(data.cases[0], { sourcePoints: [{ pointId: 'P1' }], test_steps: ['1. 保存'], extra: '隐藏' })
+    const model = buildGeneratedCasesModel(JSON.stringify(data))!
+    expect(model.entries[0].testCase.raw).toEqual(data.cases[0])
+    expect(model.entries[0].testCase.detailFields.map(field => field.key)).toEqual(['test_steps'])
+  })
+
   it('无效或空产物返回空模型', () => {
     expect(buildGeneratedCasesModel('')).toBeNull()
     expect(buildGeneratedCasesModel('{}')).toBeNull()

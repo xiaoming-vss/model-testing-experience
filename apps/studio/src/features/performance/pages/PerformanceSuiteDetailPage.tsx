@@ -1,3 +1,4 @@
+import { downloadFile } from '../utils/downloadPerfFile'
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -18,7 +19,6 @@ import {
   Empty,
   Form,
   Input,
-  Modal,
   Popconfirm,
   Select,
   Space,
@@ -38,12 +38,10 @@ import { ProjectActionButton } from '@/domain/projects/components/ProjectActionB
 import { useProjectAccess } from '@/domain/projects/hooks/useProjectAccess'
 import { EnvironmentDrawer } from '@/domain/projects/components/EnvironmentDrawer'
 import { api, listItems } from '@/services/api'
-import { downloadStoredFile } from '@/shared/api/files'
 import { MethodBadge } from '@/shared/components/MethodBadge'
-import { saveBlob } from '@/shared/utils/download'
 import { message } from '@/shared/utils/feedback'
 import { formatTime, getErrorMessage, normalizeEnvironmentId } from '@/utils/format'
-import type { PerfDataFile, PerfSuite, PerfSuiteCase } from '../types'
+import type { PerfSuite, PerfSuiteCase } from '../types'
 import { buildDefaultPerfYaml } from '../utils/perf'
 import { formatPerfLoadSummary } from '../utils/perfLoadModel'
 import {
@@ -54,13 +52,19 @@ import {
   type PerfCaseFormValues,
   type PerfStepFormValues,
 } from '../utils/perfCaseForm'
+import { PerfCaseConsoleDock } from '../components/PerfCaseConsoleDock'
 import { PerfCaseDataSection } from '../components/PerfCaseWorkbench'
 import { PerfContractToggle, type PerfContractView } from '../components/PerfContractToggle'
+import { PerfMixedEditor } from '../components/PerfMixedEditor'
 import { PerfLoadModelForm } from '../components/PerfLoadModelForm'
 import { PerfStepEditor } from '../components/PerfStepsEditor'
-import { StartPerfRunModal } from '../components/StartPerfRunModal'
+import { PerfSuiteRunOverlays } from '../components/PerfSuiteRunOverlays'
 import { usePerfCaseEditor } from '../hooks/usePerfCaseEditor'
+import { usePerfCaseRuns } from '../hooks/usePerfCaseRuns'
+import { usePerfSuiteRunModals } from '../hooks/usePerfSuiteRunModals'
 import { PerfCaseEditorAlerts } from '../components/PerfCaseEditorAlerts'
+import editorTitleStyles from '@/shared/styles/editor-title-input.module.css'
+import workbenchStyles from '../styles/perf-workbench.module.css'
 
 const { Text } = Typography
 
@@ -78,9 +82,11 @@ export function PerformanceSuiteDetailPage() {
   const projectId = suite?.projectId
   const { can } = useProjectAccess(projectId ?? '')
   const canWrite = can('write')
+  const canExecute = can('execute')
   const [invalidatedFilter, setInvalidatedFilter] = useState<CaseInvalidationFilter>('all')
   const [caseStatusOpen, setCaseStatusOpen] = useState(false)
   const requestedCaseId = searchParams.get('case') ?? ''
+  const requestedSuiteRunId = searchParams.get('suiteRunId') ?? ''
   const visibleCases = useMemo(
     () =>
       (suite?.cases ?? []).filter((item) => {
@@ -114,6 +120,21 @@ export function PerformanceSuiteDetailPage() {
   const [selectedEnvironmentId, setSelectedEnvironmentId] = useState<string | undefined>(undefined)
   const [createCaseOpen, setCreateCaseOpen] = useState(false)
   const [createCaseForm] = Form.useForm<{ name: string }>()
+  const suiteRuns = usePerfSuiteRunModals({
+    projectId,
+    suiteId,
+    initialSuiteRunId: requestedSuiteRunId,
+    onClearInitialSuiteRunId: () => {
+      const next = new URLSearchParams(searchParams)
+      next.delete('suiteRunId')
+      setSearchParams(next, { replace: true })
+    },
+  })
+  const caseRuns = usePerfCaseRuns({
+    projectId,
+    activeCaseId,
+    onSelectCase: selectCase,
+  })
 
   const batchInvalidateCasesMutation = useMutation({
     mutationFn: ({ caseIds, invalidated }: { caseIds: string[]; invalidated: boolean }) =>
@@ -233,7 +254,7 @@ export function PerformanceSuiteDetailPage() {
   function moveSelectedStep(offset: -1 | 1) {
     if (!activeForm || selectedStepIndex === null) return
     const target = selectedStepIndex + offset
-    if (target < 0 || target >= activeForm.steps.length) return
+    if (target < 0 || target >= activeForm.steps.length || activeForm.steps[target].chainId !== activeForm.steps[selectedStepIndex].chainId) return
     const steps = [...activeForm.steps]
     const [step] = steps.splice(selectedStepIndex, 1)
     steps.splice(target, 0, step)
@@ -305,15 +326,6 @@ export function PerformanceSuiteDetailPage() {
     onError: (error) => message.error(getErrorMessage(error)),
   })
 
-  async function downloadFile(file: PerfDataFile) {
-    try {
-      const { blob, filename } = await downloadStoredFile(file.fileId)
-      saveBlob(blob, filename || file.filename)
-    } catch (error) {
-      message.error(getErrorMessage(error))
-    }
-  }
-
   const runBlockedReason = !suite
     ? '测试集加载中'
     : suite.cases.length === 0
@@ -334,13 +346,14 @@ export function PerformanceSuiteDetailPage() {
       <div className="api-automation-content">
         <section className="tp-board flex min-h-0 flex-1 flex-col">
           <div className="tp-list-toolbar lg:flex-nowrap">
-            <div className="flex min-w-0 flex-1 items-center gap-3">
+            <div className="flex min-w-0 flex-1 items-center gap-2.5">
               <Button type="text" icon={<ArrowLeftOutlined />} aria-label="返回性能测试" className="shrink-0" onClick={() => navigate('/testing?tab=perf')} />
-              <div className="flex min-w-0 flex-1 items-center gap-2">
+              <div className="flex min-w-0 flex-1 items-center gap-2.5">
                 <h1 className="tp-list-title max-w-[280px] shrink-0 truncate" title={suite?.name ?? '性能测试集'}>
                   {suite?.name ?? '性能测试集'}
                 </h1>
-                {suite ? <Tag className="m-0 shrink-0">{suite.cases.length} 个用例{invalidatedCount > 0 ? ` · ${invalidatedCount} 已失效` : ''}</Tag> : null}
+                {suite ? <Tag color="blue" className="m-0 shrink-0 rounded-full px-2 text-[11px]">{suite.cases.length} 个用例{invalidatedCount > 0 ? ` · ${invalidatedCount} 已失效` : ''}</Tag> : null}
+                <span className="hidden h-4 w-px shrink-0 bg-app-surface-border sm:inline-block" aria-hidden="true" />
                 <span
                   className="min-w-0 truncate text-xs text-app-surface-text-muted"
                   title={suite ? `${suite.description || '暂无测试集描述'} · 最近更新 ${formatTime(suite.updatedAt)}` : undefined}
@@ -371,8 +384,8 @@ export function PerformanceSuiteDetailPage() {
                 环境
               </Button>
               <Space size={8} className="shrink-0">
-                <Button icon={<HistoryOutlined />} onClick={() => navigate(`/performance/runs?suiteId=${suiteId}`)}>
-                  运行记录
+                <Button icon={<HistoryOutlined />} onClick={() => suiteRuns.setHistoryOpen(true)}>
+                  运行记录{suiteRuns.runCount > 0 ? ` (${suiteRuns.runCount})` : ''}
                 </Button>
                 <Tooltip title={runBlockedReason}>
                   <ProjectActionButton
@@ -391,20 +404,21 @@ export function PerformanceSuiteDetailPage() {
           </div>
 
           {suiteQuery.isPending ? <div className="grid min-h-[220px] flex-1 place-items-center"><Empty description="性能测试集加载中..." /></div> : suite ? <>
-            <div className="grid min-h-0 flex-1 grid-cols-1 items-stretch gap-3 xl:grid-cols-[304px_minmax(0,1fr)]">
-              <Card
-                size="small"
-                className="flex h-full min-h-0 flex-col"
-                styles={{ body: { display: 'flex', flexDirection: 'column', minHeight: 0, flex: 1 } }}
-                title={<span className="inline-flex items-center gap-2"><AppstoreOutlined />用例与接口</span>}
-                extra={<Space size={4}>
-                  <Tooltip title="管理用例状态"><Button type="text" size="small" disabled={!canWrite || !projectId} onClick={() => setCaseStatusOpen(true)}>用例状态</Button></Tooltip>
-                  <Tooltip title="新增用例"><Button type="text" size="small" icon={<PlusOutlined />} aria-label="新增用例" disabled={!canWrite} onClick={() => setCreateCaseOpen(true)} /></Tooltip>
-                </Space>}
-              >
-                <div className="min-h-0 flex-1 overflow-auto pr-1">
-                <div className="mb-2 flex flex-wrap items-center gap-2 px-1 text-[12px] text-app-surface-text-muted">
-                  <span>状态:</span>
+            <div className="grid min-h-0 flex-1 grid-cols-1 items-stretch gap-3 xl:grid-cols-[300px_minmax(0,1fr)]">
+              <aside className={`${workbenchStyles.workbenchPanel} flex h-full min-h-0 flex-col overflow-hidden`}>
+                <div className="flex flex-none items-center justify-between border-b border-[var(--srf-divider)] px-3.5 py-2.5">
+                  <span className="inline-flex items-center gap-2 text-[13px] font-semibold text-app-surface-text">
+                    <AppstoreOutlined className="text-app-surface-text-muted" />
+                    用例与接口
+                  </span>
+                  <Space size={4}>
+                    <Tooltip title="管理用例状态"><Button type="text" size="small" disabled={!canWrite || !projectId} onClick={() => setCaseStatusOpen(true)}>用例状态</Button></Tooltip>
+                    <Tooltip title="新增用例"><Button type="text" size="small" icon={<PlusOutlined />} aria-label="新增用例" disabled={!canWrite} onClick={() => setCreateCaseOpen(true)} /></Tooltip>
+                  </Space>
+                </div>
+
+                <div className={`${workbenchStyles.filterStrip} flex flex-none flex-wrap items-center gap-1.5 px-3 py-2 text-xs text-app-surface-text-muted`}>
+                  <span className="mr-1 text-[11px]">状态</span>
                   {([
                     ['all', '全部'],
                     ['valid', '有效'],
@@ -421,6 +435,8 @@ export function PerformanceSuiteDetailPage() {
                     </button>
                   ))}
                 </div>
+
+                <div className="min-h-0 flex-1 overflow-auto p-2">
                 <div className="grid gap-2">
                   {visibleCases.map((item) => {
                     const index = suite.cases.findIndex((entry) => entry.caseId === item.caseId)
@@ -430,16 +446,10 @@ export function PerformanceSuiteDetailPage() {
                     const selected = item.caseId === activeCaseId
                     const context = selected && selectedStepIndex !== null
                     return <div key={item.caseId} className="min-w-0">
-                      <div className={`flex min-w-0 items-center gap-1 rounded-lg border px-1 py-1 transition-colors ${
-                        selected
-                          ? context
-                            ? 'border-transparent'
-                            : 'border-app-accent-border bg-app-accent-surface'
-                          : 'border-transparent hover:bg-app-surface-hover'
-                      }`}>
+                      <div className={`${workbenchStyles.caseRow} ${selected && !context ? workbenchStyles.caseRowSelected : ''} flex min-w-0 items-start gap-1.5 px-1.5 py-2`}>
                         <button
                           type="button"
-                          className="grid h-6 w-5 shrink-0 place-items-center rounded border-0 bg-transparent p-0 text-app-surface-text-muted hover:bg-app-surface-hover"
+                          className="mt-0.5 grid h-5 w-4 shrink-0 place-items-center rounded border-0 bg-transparent p-0 text-app-surface-text-muted hover:bg-app-surface-hover"
                           aria-label={`${collapsed ? '展开' : '收起'} ${item.name}`}
                           onClick={() => toggleCase(item.caseId)}
                         >
@@ -447,18 +457,19 @@ export function PerformanceSuiteDetailPage() {
                         </button>
                         <button
                           type="button"
-                          className="flex min-w-0 flex-1 items-center gap-2 rounded-md border-0 bg-transparent px-1 py-1 text-left"
+                          className="flex min-w-0 flex-1 flex-col border-0 bg-transparent p-0 text-left"
                           onClick={() => selectCase(item.caseId)}
                         >
-                          <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-app-surface-border bg-app-surface text-[11px] font-semibold text-app-surface-text">{index + 1}</span>
-                          <span className="min-w-0 flex-1">
-                            <span className={`block truncate text-xs font-semibold ${selected ? 'text-app-accent' : 'text-app-surface-text'}`}>{item.name}</span>
-                            <span className="mt-0.5 block truncate text-[11px] text-app-surface-text-muted">{form ? formatPerfLoadSummary(form.load) : '未配置负载'} · {steps.length} 个接口</span>
+                          <span className={`flex w-full min-w-0 items-center gap-2 ${selected ? 'pr-[76px]' : 'pr-6'}`}>
+                            <span className={workbenchStyles.caseIndex}>{index + 1}</span>
+                            <span className={`min-w-0 flex-1 truncate text-[13px] font-semibold ${selected ? 'text-app-accent' : 'text-app-surface-text'}`}>{item.name}</span>
+                            <CaseInvalidatedTag invalidatedAt={item.invalidatedAt} className="flex-none" />
                           </span>
-                          <CaseInvalidatedTag invalidatedAt={item.invalidatedAt} className="flex-none" />
-                          <span className="inline-flex min-w-[18px] items-center justify-center rounded-full bg-app-surface-hover px-1.5 text-[10px] text-app-surface-text-muted">{steps.length}</span>
+                          <span className="mt-1 block w-full truncate pl-7 text-[11px] text-app-surface-text-muted">
+                            {form ? formatPerfLoadSummary(form.load) : '未配置负载'} · {steps.length} 个接口
+                          </span>
                         </button>
-                        {selected ? <>
+                        {selected ? <div className="absolute right-1.5 top-1.5 flex shrink-0 items-center gap-0.5">
                           <Tooltip title={isCaseInvalidated(item) ? '失效用例不能运行' : '运行用例'}>
                             <ProjectActionButton
                               action="execute"
@@ -487,7 +498,7 @@ export function PerformanceSuiteDetailPage() {
                               size="small"
                               icon={<HistoryOutlined />}
                               aria-label={`查看用例 ${item.name} 的运行记录`}
-                              onClick={() => navigate(`/performance/runs?kind=case&caseId=${item.caseId}`)}
+                              onClick={() => caseRuns.openHistory(item.caseId)}
                             />
                           </Tooltip>
                           <Popconfirm
@@ -516,9 +527,9 @@ export function PerformanceSuiteDetailPage() {
                               />
                             </Tooltip>
                           </Popconfirm>
-                        </> : null}
+                        </div> : <span className="pointer-events-none absolute right-2 top-2 inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-app-surface-hover px-1.5 font-mono text-[10px] text-app-surface-text-muted">{steps.length}</span>}
                       </div>
-                      {collapsed ? null : <div className="ml-4 mt-1 grid min-w-0 gap-0.5 border-l border-app-surface-border pl-2">
+                      {collapsed ? null : <div className="ml-4 mt-1 grid min-w-0 gap-0.5 border-l border-app-surface-border pl-2.5">
                         {steps.length === 0 ? <div className="px-2 py-1.5 text-[11px] text-app-surface-text-muted">还没有步骤</div> : steps.map((step, stepIndex) => {
                           const activeStep = selected && selectedStepIndex === stepIndex
                           return <button
@@ -526,24 +537,21 @@ export function PerformanceSuiteDetailPage() {
                             type="button"
                             disabled={contractView === 'yaml'}
                             onClick={() => selectStep(item.caseId, stepIndex)}
-                            className={`flex w-full min-w-0 items-center gap-2 rounded-md border px-2 py-1.5 text-left transition-colors disabled:cursor-default disabled:opacity-60 ${
-                              activeStep
-                                ? 'border-app-accent-border bg-app-accent-surface'
-                                : 'border-transparent bg-transparent hover:bg-app-surface-hover disabled:hover:bg-transparent'
-                            }`}
+                            className={`${workbenchStyles.stepRow} ${activeStep ? workbenchStyles.stepRowActive : ''} flex w-full min-w-0 items-center gap-2 bg-transparent px-2 py-1.5 text-left disabled:cursor-default disabled:opacity-60`}
                           >
+                            {step.chainId && <span className="truncate text-xs text-app-surface-text-muted">{step.chainId}</span>}
                             <MethodBadge method={step.method} className="shrink-0" />
                             <span className="min-w-0 flex-1">
                               <span className={`block truncate text-xs ${activeStep ? 'font-semibold text-app-accent' : 'text-app-surface-text'}`}>{step.name || '未命名接口'}</span>
-                              <span className="block truncate font-mono text-[10px] text-app-surface-text-muted">{step.path || '/'}</span>
+                              <span className="block truncate font-mono text-[10.5px] text-app-surface-text-muted">{step.path || '/'}</span>
                             </span>
                           </button>
                         })}
-                        {selected ? <button
+                        {selected && !form?.load.chains ? <button
                           type="button"
                           disabled={!canWrite || contractView === 'yaml'}
                           onClick={addStep}
-                          className="mt-0.5 inline-flex items-center gap-1 rounded-md border-0 bg-transparent px-2 py-1 text-left text-[11px] text-app-surface-text-muted transition-colors hover:bg-app-surface-hover hover:text-app-accent disabled:cursor-not-allowed disabled:opacity-50"
+                          className="mt-0.5 inline-flex items-center gap-1 rounded-md border-0 bg-transparent px-2 py-1 text-left text-[11.5px] text-app-surface-text-muted transition-colors hover:bg-app-surface-hover hover:text-app-accent disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           <PlusOutlined className="text-[10px]" /> 添加步骤
                         </button> : null}
@@ -553,17 +561,19 @@ export function PerformanceSuiteDetailPage() {
                   {visibleCases.length === 0 ? <div className="rounded-lg border border-dashed border-app-surface-border px-3 py-5 text-center text-xs text-app-surface-text-muted">{suite.cases.length === 0 ? '还没有用例。' : '没有匹配的用例。'}</div> : null}
                 </div>
                 </div>
-                <ProjectActionButton
-                  action="write"
-                  projectId={projectId}
-                  className="mt-3 w-full"
-                  size="small"
-                  operation="create"
-                  onClick={() => setCreateCaseOpen(true)}
-                >
-                  添加用例
-                </ProjectActionButton>
-              </Card>
+                <div className={`${workbenchStyles.treeFooter} flex-none p-2.5`}>
+                  <ProjectActionButton
+                    action="write"
+                    projectId={projectId}
+                    className={`${workbenchStyles.addCaseButton} w-full`}
+                    size="small"
+                    operation="create"
+                    onClick={() => setCreateCaseOpen(true)}
+                  >
+                    添加用例
+                  </ProjectActionButton>
+                </div>
+              </aside>
 
               <div className="flex min-h-0 min-w-0 flex-col">
                 {!activeCase ? <Card size="small">
@@ -578,142 +588,121 @@ export function PerformanceSuiteDetailPage() {
                       新增用例
                     </ProjectActionButton>
                   </Empty>
-                </Card> : !current ? <Card size="small"><Empty description="用例加载中..." /></Card> : contractView === 'yaml' ? <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[var(--app-panel-radius)] border border-app-surface-border bg-app-surface">
-                  <div className="flex flex-none flex-wrap items-center justify-between gap-3 border-b border-[var(--app-surface-divider)] px-4 py-3">
-                    <span className="inline-flex min-w-0 items-center gap-2 text-xs">
-                      <span className="font-semibold text-app-surface-text">运行契约</span>
-                      <span className="truncate text-app-surface-text-muted">{activeCase.name} · 只读，用于排查与 Worker 契约对照</span>
-                    </span>
-                    <PerfContractToggle value={contractView} onChange={setContractView} />
-                  </div>
-                  <div className="min-h-0 flex-1 p-4 [&_.json-editor-shell]:h-full [&_.json-editor-shell]:rounded-none [&_.json-editor-shell]:border-0 [&_.json-editor-shell]:bg-transparent [&_.json-editor-shell]:focus-within:shadow-none [&_.json-editor-wrap]:h-full">
-                    <TextCodeEditor value={current.yaml} readOnly language="yaml" height="100%" ariaLabel="内部运行契约" />
-                  </div>
-                </div> : activeForm && selectedStep && selectedStepIndex !== null ? <>
-                  <PerfStepEditor
-                    step={selectedStep}
-                    stepIndex={selectedStepIndex}
-                    stepCount={activeForm.steps.length}
-                    variables={variablesBeforeStep(activeForm.steps, selectedStepIndex)}
-                    projectId={projectId}
-                    environmentName={selectedEnvironment?.name}
-                    environmentBaseUrl={selectedEnvironment?.baseUrl}
-                    canWrite={canWrite}
-                    dirty={dirty}
-                    saving={writeBlocked}
-                    errors={errors}
-                    errorsAlert={formErrorsAlert}
-                    onBack={backToCase}
-                    onMove={moveSelectedStep}
-                    onDelete={removeSelectedStep}
-                    onCancel={resetCase}
-                    onSave={saveCase}
-                    onChange={updateSelectedStep}
-                  />
-                </> : activeForm ? <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[var(--app-panel-radius)] border border-app-surface-border bg-app-surface">
-                  <div className="flex flex-none flex-wrap items-center justify-between gap-3 border-b border-[var(--app-surface-divider)] px-4 py-3">
-                      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-3">
-                        <label className="flex min-w-0 flex-1 items-center gap-2 text-xs text-app-surface-text-muted">
-                          <span className="shrink-0 whitespace-nowrap">用例名称<span className="text-app-request-error-text"> *</span></span>
+                </Card> : <div className={`${workbenchStyles.workbenchPanel} flex min-h-0 flex-1 flex-col overflow-hidden`}>
+                  <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                    {!current ? <div className="grid flex-1 place-items-center p-6"><Empty description="用例加载中..." /></div> : contractView === 'yaml' ? <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                      <div className="flex flex-none flex-wrap items-center justify-between gap-3 border-b border-[var(--app-surface-divider)] px-4 py-3">
+                        <span className="inline-flex min-w-0 items-center gap-2 text-xs">
+                          <span className="font-semibold text-app-surface-text">运行契约</span>
+                          <span className="truncate text-app-surface-text-muted">{activeCase.name} · 只读，用于排查与 Worker 契约对照</span>
+                        </span>
+                        <PerfContractToggle value={contractView} onChange={setContractView} />
+                      </div>
+                      <div className="min-h-0 flex-1 p-4 [&_.json-editor-shell]:h-full [&_.json-editor-shell]:rounded-none [&_.json-editor-shell]:border-0 [&_.json-editor-shell]:bg-transparent [&_.json-editor-shell]:focus-within:shadow-none [&_.json-editor-wrap]:h-full">
+                        <TextCodeEditor value={current.yaml} readOnly language="yaml" height="100%" ariaLabel="内部运行契约" />
+                      </div>
+                    </div> : activeForm && selectedStep && selectedStepIndex !== null ? <PerfStepEditor
+                      className="flex-1 rounded-none border-0"
+                      step={selectedStep}
+                      stepIndex={selectedStepIndex}
+                      stepCount={activeForm.steps.length}
+                      chainBounds={[activeForm.steps[selectedStepIndex-1]?.chainId !== selectedStep.chainId, activeForm.steps[selectedStepIndex+1]?.chainId !== selectedStep.chainId]}
+                      variables={variablesBeforeStep(activeForm.steps, selectedStepIndex)}
+                      projectId={projectId}
+                      environmentName={selectedEnvironment?.name}
+                      environmentBaseUrl={selectedEnvironment?.baseUrl}
+                      canWrite={canWrite}
+                      dirty={dirty}
+                      saving={writeBlocked}
+                      errors={errors}
+                      errorsAlert={formErrorsAlert}
+                      onBack={backToCase}
+                      onMove={moveSelectedStep}
+                      onDelete={removeSelectedStep}
+                      onCancel={resetCase}
+                      onSave={saveCase}
+                      onChange={updateSelectedStep}
+                    /> : activeForm ? <>
+                      <div className="flex flex-none flex-wrap items-center justify-between gap-3 border-b border-[var(--srf-divider)] px-4 py-2.5">
+                        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5">
                           <Input
-                            className="min-w-[240px] flex-1"
+                            className={`${editorTitleStyles.titleInput} max-w-[360px] flex-1`}
                             aria-label="用例名称"
+                            placeholder="输入用例名称"
                             value={activeForm.name}
                             status={activeForm.name.trim() ? undefined : 'error'}
                             disabled={!canWrite}
                             onChange={(event) => applyForm({ ...activeForm, name: event.target.value })}
                           />
-                        </label>
-                        {dirty ? <Tag color="warning" className="m-0">有未保存修改</Tag> : null}
+                          {dirty ? <Tag color="warning" className="m-0">有未保存修改</Tag> : null}
+                        </div>
+                        <Space size={6} wrap>
+                          <PerfContractToggle value={contractView} onChange={setContractView} />
+                          <Button
+                            size="small"
+                            onClick={resetCase}
+                            disabled={!dirty}
+                          >
+                            取消
+                          </Button>
+                          <ProjectActionButton
+                            action="write"
+                            projectId={projectId}
+                            size="small"
+                            type="primary"
+                            operation="save"
+                            icon={<SaveOutlined />}
+                            disabled={!dirty || errors.length > 0 || writeBlocked}
+                            loading={saving}
+                            onClick={saveCase}
+                          >
+                            保存用例
+                          </ProjectActionButton>
+                        </Space>
                       </div>
-                      <Space size={6} wrap>
-                        <PerfContractToggle value={contractView} onChange={setContractView} />
-                        <Button
-                          size="small"
-                          onClick={resetCase}
-                          disabled={!dirty}
-                        >
-                          取消
-                        </Button>
-                        <ProjectActionButton
-                          action="write"
-                          projectId={projectId}
-                          size="small"
-                          type="primary"
-                          operation="save"
-                          icon={<SaveOutlined />}
-                          disabled={!dirty || errors.length > 0 || writeBlocked}
-                          loading={saving}
-                          onClick={saveCase}
-                        >
-                          保存用例
-                        </ProjectActionButton>
-                      </Space>
-                    </div>
-                  {formErrorsAlert ? <div className="flex-none border-b border-[var(--app-surface-divider)] px-4 py-3">{formErrorsAlert}</div> : null}
-                  <div className="min-h-0 flex-1 overflow-auto">
-                    <PerfLoadModelForm
-                      value={activeForm.load}
-                      stepCount={activeForm.steps.length}
-                      disabled={!canWrite}
-                      onChange={load => applyForm({ ...activeForm, load })}
-                    />
-                    <div className="border-t border-[var(--app-surface-divider)]" />
-                    <PerfCaseDataSection
-                      projectId={projectId ?? ''}
-                      value={activeForm}
-                      dataFiles={activeCase.dataFiles}
-                      disabled={!canWrite}
-                      uploading={uploading}
-                      uploadProps={uploadProps}
-                      removingFileId={write?.type === 'remove' ? write.fileId : undefined}
-                      onChange={applyForm}
-                      onDownload={file => void downloadFile(file)}
-                      onRemoveFile={file => removeFile(file.fileId)}
-                      onSelectVersion={(file, replaceFileId) => void attach(file, replaceFileId)}
-                    />
+                      {formErrorsAlert ? <div className="flex-none border-b border-[var(--app-surface-divider)] px-4 py-3">{formErrorsAlert}</div> : null}
+                      <div className="min-h-0 flex-1 overflow-auto">
+                        {!activeForm.load.chains && <PerfLoadModelForm
+                          value={activeForm.load}
+                          stepCount={activeForm.steps.length}
+                          disabled={!canWrite}
+                          onChange={load => applyForm({ ...activeForm, load })}
+                        />}
+                        <PerfMixedEditor form={activeForm} disabled={!canWrite} onChange={applyForm} />
+                        <div className="border-t border-[var(--app-surface-divider)]" />
+                        <PerfCaseDataSection
+                          projectId={projectId ?? ''}
+                          value={activeForm}
+                          dataFiles={activeCase.dataFiles}
+                          disabled={!canWrite}
+                          uploading={uploading}
+                          uploadProps={uploadProps}
+                          removingFileId={write?.type === 'remove' ? write.fileId : undefined}
+                          onChange={applyForm}
+                          onDownload={file => void downloadFile(file)}
+                          onRemoveFile={file => removeFile(file.fileId)}
+                          onSelectVersion={(file, replaceFileId) => void attach(file, replaceFileId)}
+                        />
+                      </div>
+                    </> : <div className="p-4">
+                      <Alert
+                        showIcon
+                        type="error"
+                        title="当前性能用例 YAML 无法解析"
+                        description="表单无法读取 steps / load / data。请切换到 YAML 查看运行契约。"
+                        className="mb-3"
+                      />
+                      <PerfContractToggle value={contractView} onChange={setContractView} />
+                    </div>}
                   </div>
-                </div> : <Card size="small" title="无法进入表单编辑">
-                  <Alert
-                    showIcon
-                    type="error"
-                    title="当前性能用例 YAML 无法解析"
-                    description="表单无法读取 steps / load / data。请切换到 YAML 查看运行契约。"
-                    className="mb-3"
-                  />
-                  <PerfContractToggle value={contractView} onChange={setContractView} />
-                </Card>}
+                  <PerfCaseConsoleDock caseId={activeCaseId} canExecute={canExecute} caseRuns={caseRuns} />
+                </div>}
               </div>
 
             </div>
           </> : null}
         </section>
       </div>
-
-      <Modal
-        title="新增性能用例"
-        open={createCaseOpen}
-        onCancel={() => { setCreateCaseOpen(false); createCaseForm.resetFields() }}
-        destroyOnHidden
-        width={520}
-        footer={<Space className="flex justify-end">
-          <Button onClick={() => { setCreateCaseOpen(false); createCaseForm.resetFields() }}>取消</Button>
-          <Button type="primary" loading={createCaseMutation.isPending} onClick={() => createCaseForm.submit()}>创建并编辑</Button>
-        </Space>}
-      >
-        <Alert
-          type="info"
-          showIcon
-          title="新用例会加入当前测试集的执行顺序末尾"
-          description="创建后可在工作台直接编辑负载模型、API 步骤和数据文件。"
-          className="mb-3"
-        />
-        <Form form={createCaseForm} layout="vertical" onFinish={(values) => createCaseMutation.mutate(values)}>
-          <Form.Item label="用例名称" name="name" rules={[{ required: true, whitespace: true, message: '请填写用例名称' }]}>
-            <Input maxLength={120} placeholder="例如：登录后查询订单" />
-          </Form.Item>
-        </Form>
-      </Modal>
 
       <CaseInvalidationModal
         open={caseStatusOpen}
@@ -730,31 +719,25 @@ export function PerformanceSuiteDetailPage() {
           batchInvalidateCasesMutation.mutate({ caseIds, invalidated })
         }
       />
-      <StartPerfRunModal
-        open={runOpen}
+      <PerfSuiteRunOverlays
         projectId={projectId}
-        target={suite ? { kind: 'suite', suite } : null}
-        defaultEnvironmentId={resolvedEnvironmentId}
-        onClose={() => setRunOpen(false)}
-        onStarted={(run) => {
-          setRunOpen(false)
-          if ('suiteRunId' in run) navigate(`/performance/runs/${run.suiteRunId}`)
-        }}
-        onManageEnvironments={() => { setRunOpen(false); setEnvironmentDrawerOpen(true) }}
-        onManageMonitoring={() => { setRunOpen(false); navigate('/base-services?tab=monitoring') }}
-      />
-      <StartPerfRunModal
-        open={caseRunOpen}
-        projectId={projectId}
-        target={activeCase ? { kind: 'case', caseItem: activeCase } : null}
-        defaultEnvironmentId={resolvedEnvironmentId}
-        onClose={() => setCaseRunOpen(false)}
-        onStarted={(run) => {
-          setCaseRunOpen(false)
-          if ('runId' in run) navigate(`/performance/case-runs/${run.runId}`)
-        }}
-        onManageEnvironments={() => { setCaseRunOpen(false); setEnvironmentDrawerOpen(true) }}
-        onManageMonitoring={() => { setCaseRunOpen(false); navigate('/base-services?tab=monitoring') }}
+        suite={suite}
+        activeCase={activeCase}
+        resolvedEnvironmentId={resolvedEnvironmentId}
+        canExecute={canExecute}
+        runOpen={runOpen}
+        caseRunOpen={caseRunOpen}
+        createCaseOpen={createCaseOpen}
+        createCasePending={createCaseMutation.isPending}
+        createCaseForm={createCaseForm}
+        onCloseRun={() => setRunOpen(false)}
+        onCloseCaseRun={() => setCaseRunOpen(false)}
+        onCloseCreateCase={() => { setCreateCaseOpen(false); createCaseForm.resetFields() }}
+        onSubmitCreateCase={(values) => createCaseMutation.mutate(values)}
+        onManageEnvironments={() => setEnvironmentDrawerOpen(true)}
+        onManageMonitoring={() => navigate('/base-services?tab=monitoring')}
+        suiteRuns={suiteRuns}
+        caseRuns={caseRuns}
       />
       <EnvironmentDrawer
         open={environmentDrawerOpen}

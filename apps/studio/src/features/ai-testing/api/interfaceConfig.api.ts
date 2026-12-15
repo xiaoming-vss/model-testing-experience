@@ -56,7 +56,6 @@ export type LegacySeedSummary = {
   kind: 'manual_task' | 'confirmed_match'
   taskId: string
   confirmationId?: string | null
-  runId?: string | null
   seedToken: string
   interfaceCount: number
 }
@@ -89,13 +88,26 @@ export function configLegacySource(seed: LegacySeedSummary): LegacySource {
 export type LegacySourceState = 'none' | 'unique' | 'ambiguous'
 export type AutoCaptureBlockedReason = 'disabled' | 'stage_active' | 'ambiguous_legacy_source'
 
+export type ProfileContextRepository = {
+  softwareRepositoryId: string
+  name: string
+  role: 'backend' | 'fullstack'
+}
+
+export type InterfaceConfigProfileContext = {
+  hasAdoptedProfile: boolean
+  profileCandidateId?: string | null
+  invalidated?: boolean
+  backendRepositories: ProfileContextRepository[]
+}
+
 export type InterfaceConfigCurrent = CurrentStage & {
   interfaceConfig?: InterfaceConfig | null
   capabilities?: { unifiedEnabled: boolean; matchEnabled: boolean; dependencyGraphEnabled?: boolean }
   legacySeed?: LegacySeed | null
-  legacyMatchRunId?: string | null
   legacySourceState?: LegacySourceState
   autoCaptureBlockedReason?: AutoCaptureBlockedReason | null
+  profileContext?: InterfaceConfigProfileContext | null
 }
 
 export type InterfaceConfigCandidate = CandidateDetail & {
@@ -245,6 +257,6 @@ export const interfaceConfigApi = {
 
 export function configErrorData(error: unknown) {
   return error instanceof ApiError
-    ? error.data as { reason?: string; attemptId?: string; legacyMatchRunId?: string } | null
+    ? error.data as { reason?: string; attemptId?: string } | null
     : null
 }

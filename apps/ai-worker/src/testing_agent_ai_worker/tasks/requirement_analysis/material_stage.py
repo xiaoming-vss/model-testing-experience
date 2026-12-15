@@ -12,6 +12,7 @@ from testing_agent_ai_worker.platform.revision_attachments import (
     revision_image_paths,
 )
 from testing_agent_ai_worker.requirement_artifacts import validate_artifact
+from testing_agent_ai_worker.tasks.adopted_feedback import feedback_digest, resolve_for_task
 from testing_agent_ai_worker.tasks.requirement_analysis.confirmation_coverage import (
     collect_confirmation_references,
 )
@@ -76,6 +77,22 @@ def execute_material_stage(
             )
         if "currentArtifact" in body:
             confirmation_references = collect_confirmation_references(body["currentArtifact"])
+        feedback = config.get("adoptedFeedback", [])
+        decisions = resolve_for_task(
+            feedback, workspace=workspace, config_path=config_path, session_key=task.session_key
+        )
+        if decisions:
+            source_id = "confirmed-" + feedback_digest(feedback)
+            for n, decision in enumerate(decisions, 1):
+                ref = {
+                    "sourceId": source_id,
+                    "locator": f"确认 {n}",
+                    "inputStatements": [decision["statement"]],
+                }
+                if not revision:
+                    confirmation_references.append(ref)
+                decision.update(sourceId=source_id, locator=ref["locator"])
+            body["effectiveDecisions"] = decisions
         body["confirmationReferences"] = confirmation_references
         name, kind = first_skill_name, "document_extraction"
     else:

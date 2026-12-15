@@ -188,6 +188,7 @@ class FunctionalRevisionTests(unittest.TestCase):
                 self.assertIn(expected, calls[0]["input_text"])
                 if stage == "case_names":
                     self.assertTrue(calls[0]["is_revision"])
+                    self.assertEqual(calls[0]["previous_points"], config["caseNames"]["testPoints"])
                     self.assertEqual(
                         calls[0]["point_revision"],
                         {

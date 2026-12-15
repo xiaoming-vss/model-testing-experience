@@ -68,6 +68,7 @@ export type PerfMonitoringSnapshot = {
 }
 
 export type PerfRunSummary = {
+  sprintName?: string
   runId: string
   caseId: string
   projectId: string
@@ -224,3 +225,47 @@ export type CreateMonitoringConnectionPayload = {
 }
 
 export type UpdateMonitoringConnectionPayload = Partial<CreateMonitoringConnectionPayload>
+
+export type ReportStep = {
+  stepId: string
+  scenario: string
+  name: string
+  method: string
+  pathTemplate: string
+  values: Record<string, number | null>
+}
+
+export type PerfReport = {
+  runId: string
+  startedAt: string | null
+  finishedAt: string | null
+  liveError?: string
+  live: Partial<Record<"iterations" | "requests" | "failed" | "qps" | "avg" | "p95" | "p99", number>>
+  asOf: string | null
+  archiveStatus: string
+  archiveError: string
+  steps: ReportStep[]
+  criteria: { metric: string; expression: string; passed: boolean | null; actual: number | null }[]
+  confirmed: boolean
+  load: string
+}
+
+export type ReportTrend = {
+  metric: string
+  unit: string
+  scenario: string
+  stepId: string
+  points: [number, number | null][]
+}
+
+export type ReportMetrics = {
+  runId: string
+  from: number
+  to: number
+  source: 'prometheus' | 'archive' | 'none'
+  quality: string
+  resolutionSec: number
+  warnings: string[]
+  series: ReportTrend[]
+  totals: { requests?: number; failed?: number }
+}

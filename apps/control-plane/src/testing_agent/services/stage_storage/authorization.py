@@ -132,7 +132,7 @@ async def authorize_worker_actor(
         actor,
         task.project_id,
         action="execute"
-        if task.task_type in {"test_order_case_visualization", MATCH_TYPE}
+        if task.task_type in {"test_order_case_visualization", MATCH_TYPE, "perf_case_generate"}
         or source.get("apiMatchContext")
         or (task.task_type == "api_case_generate" and CONFIG_REF in source)
         else "read",

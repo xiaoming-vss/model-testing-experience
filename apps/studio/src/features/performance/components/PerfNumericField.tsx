@@ -19,7 +19,7 @@ export function PerfNumericField({
 }) {
   return <label className={`grid gap-1 text-xs text-app-surface-text-muted ${className}`}>
     <span>{label}{required ? <span className="text-app-request-error-text"> *</span> : null}</span>
-    <InputNumber
+    <InputNumber aria-label={label}
       className="w-full"
       min={min}
       precision={0}

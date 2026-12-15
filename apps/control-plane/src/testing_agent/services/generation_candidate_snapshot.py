@@ -41,6 +41,10 @@ def candidate_request_signature(
     body = request.model_dump(mode="json", by_alias=True, exclude={"request_id"})
     # Existing requests were signed before this optional concurrency guard was
     # introduced. Preserve their replay signature when no guard was supplied.
+    if not request.perf_repository_ids:
+        body.pop("perfRepositoryIds", None)
+    if not request.include_perf_reference:
+        body.pop("includePerfReference", None)
     body.pop("uiSurfaceBrowser", None)
     if request.ui_surface_browser is not None:
         # Bind replays without storing credentials or a bare password hash.
@@ -73,6 +77,7 @@ def build_candidate_input_snapshot(
     sources: ResolvedRunSources,
     source: dict[str, Any],
     attachment_hashes: dict[str, str],
+    feedback: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
     """Build the exact immutable snapshot for an already-authorized dispatch.
 
@@ -123,6 +128,8 @@ def build_candidate_input_snapshot(
             "revisionInstruction",
             "revisionAttachments",
             "historyCasePlanning",
+            "adoptedFeedback",
+            "perfInput",
             "apiMatchContext",
             "apiMatchInput",
             "apiMatchDesignCoverage",
@@ -131,6 +138,8 @@ def build_candidate_input_snapshot(
         }
     ):
         raise SourceClosureError("source_conflict")
+    if feedback:
+        config["adoptedFeedback"] = feedback
     source["instruction"] = request.instruction or ""
     roots = tuple(
         RootSnapshot(
@@ -202,6 +211,52 @@ def build_candidate_input_snapshot(
             parse_test_scope(analysis.content)
         except ValueError as exc:
             raise SourceClosureError("source_unknown") from exc
+    if kind == "perf":
+        from testing_agent.domain.perf_generation import build_input
+
+        if stage == "perf_scenarios" and ("function", "detailed_cases") in selected:
+            from testing_agent.services.ai_task_output import generated_function_cases
+
+            rows = generated_function_cases(selected["function", "detailed_cases"].content)
+            source["functionalCases"] = [
+                {
+                    "caseId": f"functional_{i}",
+                    **{
+                        k: r[k]
+                        for k in (
+                            "title",
+                            "name",
+                            "case_module",
+                            "precondition",
+                            "steps",
+                            "expected",
+                        )
+                        if k in r
+                    },
+                }
+                for i, r in enumerate(rows, 1)
+            ]
+        if stage == "perf_cases" and ("api", "generate") in selected:
+            from testing_agent.services.import_payload import import_items
+
+            rows = import_items(selected["api", "generate"].content, "cases")
+            source["apiCases"] = [
+                {
+                    k: r[k]
+                    for k in ("name", "method", "urlTemplate", "bodyType", "orderNo")
+                    if k in r
+                }
+                for r in rows
+                if isinstance(r, dict)
+            ]
+        config["perfInput"] = build_input(
+            stage,
+            source,
+            {
+                item.stage: artifact_value(item.stage, item.content, item.format)
+                for item in sources.closure_content
+            },
+        )
     snapshot: dict[str, Any] = {
         "source": source,
         "config": config,

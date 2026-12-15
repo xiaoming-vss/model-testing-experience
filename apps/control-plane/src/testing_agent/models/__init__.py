@@ -55,6 +55,7 @@ from testing_agent.models.integration_job import (
 from testing_agent.models.login_rate_limit import LoginRateLimit
 from testing_agent.models.monitoring_connection import MonitoringConnection
 from testing_agent.models.perf_case import PerfCase
+from testing_agent.models.perf_report import PerfReport
 from testing_agent.models.perf_run import PerfRun
 from testing_agent.models.perf_suite import PerfSuite
 from testing_agent.models.perf_suite_run import PerfSuiteRun, PerfSuiteRunItem
@@ -138,6 +139,7 @@ __all__ = [
     "LoginRateLimit",
     "MonitoringConnection",
     "PerfCase",
+    "PerfReport",
     "PerfRun",
     "PerfSuite",
     "PerfSuiteRun",

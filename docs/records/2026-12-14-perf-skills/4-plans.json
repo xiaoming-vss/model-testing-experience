@@ -1,0 +1,101 @@
+{
+  "schemaVersion": "perf_plans/1.0",
+  "plans": [
+    {
+      "id": "base",
+      "name": "浏览基准",
+      "scenarioIds": [
+        "browse"
+      ],
+      "load": {
+        "model": "vus",
+        "vus": 1,
+        "durationSec": 60
+      },
+      "origins": {
+        "/load": {
+          "origin": "suggestion",
+          "basis": "短时验证，VU 上限按环境预算预留"
+        }
+      },
+      "targets": [
+        {
+          "scope": "detail",
+          "metric": "p95_ms",
+          "op": "lte",
+          "value": 500,
+          "origin": "requirement",
+          "basis": "g2"
+        }
+      ],
+      "stopConditions": [
+        "出现非预期写操作时人工停止"
+      ],
+      "datasets": []
+    },
+    {
+      "id": "mix",
+      "name": "混合读取",
+      "scenarioIds": [
+        "browse",
+        "category"
+      ],
+      "load": {
+        "model": "mixed_arrival",
+        "ratePerSecond": 10,
+        "durationSec": 60,
+        "allocations": [
+          {
+            "scenarioId": "browse",
+            "weightPct": 70,
+            "preAllocatedVUs": 3,
+            "maxVUs": 12
+          },
+          {
+            "scenarioId": "category",
+            "weightPct": 30,
+            "preAllocatedVUs": 3,
+            "maxVUs": 12
+          }
+        ]
+      },
+      "origins": {
+        "/load": {
+          "origin": "suggestion",
+          "basis": "短时验证，VU 上限按环境预算预留"
+        },
+        "/load/ratePerSecond": {
+          "origin": "user",
+          "basis": "g1"
+        },
+        "/load/durationSec": {
+          "origin": "user",
+          "basis": "g1"
+        },
+        "/load/allocations/0/weightPct": {
+          "origin": "user",
+          "basis": "g1"
+        },
+        "/load/allocations/1/weightPct": {
+          "origin": "user",
+          "basis": "g1"
+        }
+      },
+      "targets": [
+        {
+          "scope": "detail",
+          "metric": "p95_ms",
+          "op": "lte",
+          "value": 500,
+          "origin": "requirement",
+          "basis": "g2"
+        }
+      ],
+      "stopConditions": [
+        "出现非预期写操作时人工停止"
+      ],
+      "datasets": []
+    }
+  ],
+  "gaps": []
+}

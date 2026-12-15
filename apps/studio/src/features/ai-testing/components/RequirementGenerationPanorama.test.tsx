@@ -9,8 +9,6 @@ import { api } from '@/services/api'
 import { canNavigateAway } from '@/shared/utils/unsavedChanges'
 import { ApiError } from '@/shared/api/request'
 import { requirementDesignApi } from '../api/requirementDesign.api'
-import { apiInterfaceMatch } from '../api/apiInterfaceMatch.api'
-import { matchRun } from './apiInterfaceMatch.fixture'
 import { generationChainApi } from '../api/generationChain.api'
 import { generationCandidatesApi } from '../api/generationCandidates.api'
 import { interfaceConfigApi } from '../api/interfaceConfig.api'
@@ -134,7 +132,7 @@ beforeEach(() => {
     return new Response(JSON.stringify({ code: 0, data: { items: rows, total: rows.length } }), { headers: { 'Content-Type': 'application/json' } })
   })
   vi.mocked(requirementDesignApi.overview).mockResolvedValue({
-    tasks: [], runCounts: { requirement_analysis: 0, function: 0, api: 0, ui: 0 },
+    tasks: [], runCounts: { requirement_analysis: 0, function: 0, api: 0, ui: 0, perf: 0 },
   })
   vi.mocked(generationChainApi.overview).mockResolvedValue({
     chains: [emptyChain('requirement_analysis', '需求分析'), emptyChain('function', '功能测试'), emptyChain('api', 'API 测试'), chain()],
@@ -424,7 +422,7 @@ it('以可选依赖虚线连接历史用例核验与完整用例', async () => {
   vi.mocked(generationChainApi.overview).mockResolvedValue({ chains: [analysis, functional] })
   mount()
   const edge = await screen.findByLabelText('历史用例核验到完整用例的可选输入')
-  expect(document.querySelector('[data-id="function:detailed_cases"] [data-handleid="history-input"]')).toHaveClass('react-flow__handle-left')
+  expect(document.querySelector('[data-id="function:detailed_cases"] [data-handleid="history-input"]')).toHaveClass('react-flow__handle-bottom')
   expect(edge.querySelector('.gc-flow-edge-track')).toHaveStyle({ strokeDasharray: '6 4' })
   expect(edge.querySelector('.gc-flow-edge-stream')).toBeNull()
   expect(document.querySelector('[data-testid="rf__edge-function:1"]')).not.toBeNull()
@@ -538,13 +536,13 @@ it.each([true, false])('API 分组在统一能力=%s 且已有采用时直接打
     trigger.focus()
     await user.keyboard('{Enter}')
   }
-  expect(await screen.findByRole('dialog', { name: '接口配置' })).toBeVisible()
+  expect(await screen.findByRole('dialog', { name: '仓库画像 · 接口匹配' })).toBeVisible()
   expect(await screen.findByText('已采用订单接口')).toBeVisible()
   expect(screen.queryByRole('button', { name: /^接口配置（/ })).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '接口匹配' })).not.toBeInTheDocument()
   expect(Boolean(screen.queryByRole('button', { name: '重新匹配' }))).toBe(unifiedEnabled)
   leave()
-  expect(screen.queryByRole('dialog', { name: '接口配置' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('dialog', { name: '仓库画像 · 接口匹配' })).not.toBeInTheDocument()
   expect(trigger).toHaveFocus()
   profiles.mockRestore()
 })
@@ -564,7 +562,7 @@ it.each([404, 500])('API 分组在 /current 返回 %s 时保持统一入口并�
   mount()
   const user = userEvent.setup()
   await user.click(await screen.findByRole('button', { name: '选择API 测试分组' }))
-  expect(await screen.findByRole('dialog', { name: '接口配置' })).toBeVisible()
+  expect(await screen.findByRole('dialog', { name: '仓库画像 · 接口匹配' })).toBeVisible()
   expect(screen.queryByRole('button', { name: '接口匹配' })).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '选择接口' })).not.toBeInTheDocument()
   await user.click(await screen.findByRole('button', { name: '重试读取' }))
@@ -590,66 +588,11 @@ it('API 分组在统一写关闭且无采用时直接打开只读统一配置，
   mount()
   const user = userEvent.setup()
   await user.click(await screen.findByRole('button', { name: /开始API 测试/ }))
-  expect(await screen.findByRole('dialog', { name: '接口配置' })).toBeVisible()
+  expect(await screen.findByRole('dialog', { name: '仓库画像 · 接口匹配' })).toBeVisible()
   expect(await screen.findByText(/统一接口配置写入已关闭/)).toBeVisible()
   expect(screen.queryByText('disabled')).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '接口匹配' })).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '从接口库手动添加' })).not.toBeInTheDocument()
-})
-
-it('统一配置内可只读查看已确认历史匹配并进入原确认提取候选', async () => {
-  const extract: GenerationChainStage = { stage: 'interface_extract', label: '接口配置提取', order: 1, state: 'draft', upstreamStages: ['interface_config'] }
-  const chain = { ...emptyChain('api', 'API 测试'), configured: true, candidateMode: true, stages: [extract] }
-  vi.mocked(generationChainApi.overview).mockResolvedValue({ chains: [chain] })
-  vi.mocked(generationChainApi.chain).mockResolvedValue(chain)
-  const profiles = vi.spyOn(profileCandidatesApi, 'list').mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 })
-  vi.spyOn(interfaceConfigApi, 'current').mockResolvedValue({
-    stage: 'interface_config', currentToken: 'uninitialized', candidateId: null, active: false, format: null, content: null,
-    invalidatedAt: null, invalidatedReason: null, capabilities: { unifiedEnabled: true, matchEnabled: false },
-    legacySourceState: 'unique',
-    legacySeed: {
-      kind: 'confirmed_match', taskId: 'legacy-task', confirmationId: 'cf-1', runId: 'run-1', seedToken: 'seed-cf', interfaceCount: 1,
-      interfaceConfig: { schemaVersion: 'api_interface_config/1.0', interfaceIds: ['if-create'], items: [
-        { interfaceId: 'if-create', source: 'automatic', availability: 'available', name: '创建订单', method: 'POST', path: '/orders' },
-      ] },
-    },
-  })
-  vi.spyOn(interfaceConfigApi, 'list').mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 })
-  vi.spyOn(interfaceConfigApi, 'attempt').mockResolvedValue({ attempt: null })
-  const run = matchRun({
-    runId: 'run-1',
-    status: 'confirmed',
-    scenarios: matchRun().scenarios.slice(0, 1),
-    confirmation: { confirmationId: 'cf-1', extractionAttemptId: 'attempt-from-confirmation', scopeDigest: 'digest' },
-  })
-  const read = vi.spyOn(apiInterfaceMatch, 'read').mockResolvedValue({ run })
-  const current = vi.spyOn(generationCandidatesApi, 'current').mockResolvedValue({
-    stage: 'interface_extract', currentToken: 'slot', candidateId: null, content: null, format: null,
-    invalidatedAt: null, invalidatedReason: null, active: false,
-  })
-  const candidate = { candidateId: 'new-extraction', snapshotId: 'snapshot-extraction', candidateToken: 'token-extraction',
-    currentAttemptId: 'attempt-from-confirmation', derivedFromCandidateId: null, disposition: 'available' as const,
-    generationMode: 'current' as const, frozenAt: null, createdBy: 'user', createdAt: '2026-11-19T10:00:00Z', isCurrent: false }
-  const list = vi.spyOn(generationCandidatesApi, 'list').mockResolvedValue({ items: [candidate], total: 1, page: 1, pageSize: 20 })
-  const detail = vi.spyOn(generationCandidatesApi, 'detail').mockResolvedValue({ ...candidate, content: '{}', format: 'json',
-    apiMatchContext: { confirmationId: 'cf-1', scenarioIds: ['sc-create'], excludedScenarioIds: [], coverageGaps: [], scenarios: [], evidence: [] } })
-  const attempt = vi.spyOn(apiInterfaceMatch, 'attempt').mockResolvedValue({
-    attemptId: candidate.currentAttemptId, confirmationId: 'cf-1', candidateId: candidate.candidateId, status: 'success', errorMessage: '',
-  })
-  try {
-    mount()
-    const user = userEvent.setup()
-    await user.click(await screen.findByRole('button', { name: '选择API 测试分组' }))
-    await user.click((await screen.findAllByRole('button', { name: /查看历史匹配/ }))[0])
-    const viewExtraction = await screen.findByRole('button', { name: '查看接口配置提取' })
-    expect(screen.getByText('旧版场景匹配已切换为历史只读')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '确认并提取配置' })).not.toBeInTheDocument()
-    await user.click(viewExtraction)
-    await waitFor(() => expect(detail).toHaveBeenCalledWith('req', 'api', 'interface_extract', 'new-extraction'))
-    expect(requirementDesignApi.configure).not.toHaveBeenCalled()
-  } finally {
-    profiles.mockRestore(); read.mockRestore(); current.mockRestore(); list.mockRestore(); detail.mockRestore(); attempt.mockRestore()
-  }
 })
 
 it('测试点复核失败时展示每条具体问题', async () => {
@@ -836,10 +779,10 @@ it('需求分析分组内提供仓库画像候选，进入阅读区后在侧栏�
   })
 
   await user.click(screen.getByRole('button', { name: '选择API 测试分组' }))
-  expect(await screen.findByRole('dialog', { name: '接口配置' })).toBeVisible()
+  expect(await screen.findByRole('dialog', { name: '仓库画像 · 接口匹配' })).toBeVisible()
   expect(screen.queryByRole('region', { name: 'API 测试建议后端仓库' })).not.toBeInTheDocument()
   leave()
-  await waitFor(() => expect(screen.queryByRole('dialog', { name: '接口配置' })).not.toBeInTheDocument())
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '仓库画像 · 接口匹配' })).not.toBeInTheDocument())
 
   await user.click(card)
   const inspector = screen.getByRole('complementary', { name: '阶段详情' })
@@ -851,7 +794,7 @@ it('需求分析分组内提供仓库画像候选，进入阅读区后在侧栏�
   expect(within(inspector).queryByText('需求理解版本')).not.toBeInTheDocument()
   expect(within(inspector).queryByText('阶段操作')).not.toBeInTheDocument()
   expect(within(inspector).queryByText('最近结果')).not.toBeInTheDocument()
-  const reading = await screen.findByRole('dialog', { name: '仓库画像' })
+  const reading = await screen.findByRole('dialog', { name: '仓库画像 · 仓库角色' })
   expect(within(reading).getByText('整体画像')).toBeInTheDocument()
   expect(within(reading).getByText('team/repo-1')).toBeInTheDocument()
   expect(within(reading).queryByRole('button', { name: '重新生成画像' })).not.toBeInTheDocument()
@@ -1250,7 +1193,7 @@ it('全景内打开接口配置并点击重新匹配时强制先弹模型确认�
   mount()
   const user = userEvent.setup()
   await user.click(await screen.findByRole('button', { name: '选择API 测试分组' }))
-  expect(await screen.findByRole('dialog', { name: '接口配置' })).toBeVisible()
+  expect(await screen.findByRole('dialog', { name: '仓库画像 · 接口匹配' })).toBeVisible()
   const inspector = screen.getByRole('complementary', { name: '阶段详情' })
   await user.click(await within(inspector).findByRole('button', { name: '重新匹配' }))
   await waitFor(() => expect(choosePersonalLlm).toHaveBeenCalledWith(expect.objectContaining({ alwaysConfirm: true, signal: expect.any(AbortSignal) })))
@@ -1259,4 +1202,98 @@ it('全景内打开接口配置并点击重新匹配时强制先弹模型确认�
     base: { kind: 'current', expectedCurrentToken: 'adopt-tok' },
   })))
   run.mockRestore()
+})
+
+it('仓库画像统一工作区支持顶部视图分段切换、动态侧栏与面包屑、以及采用后无缝进入接口配置提取', async () => {
+  const analysis = {
+    ...emptyChain('requirement_analysis', '需求分析'),
+    configured: true,
+    candidateMode: true,
+    stages: [{ stage: 'extracting_text', label: '材料整理', order: 0, state: 'approved' as const, upstreamStages: [] }],
+  }
+  const apiChain: GenerationChain = {
+    ...emptyChain('api', 'API 测试'),
+    configured: true,
+    candidateMode: true,
+    stages: [
+      { stage: 'interface_config', label: '接口配置', order: 0, state: 'draft', upstreamStages: [], interfaceCount: 2 },
+      { stage: 'interface_extract', label: '接口配置提取', order: 1, state: 'not_started', upstreamStages: ['interface_config'] },
+    ],
+  }
+  vi.mocked(generationChainApi.overview).mockResolvedValue({ chains: [analysis, apiChain] })
+  vi.mocked(generationChainApi.chain).mockImplementation(async (_req, kind) => kind === 'api' ? apiChain : analysis)
+  vi.mocked(repositoryProfileApi.getRepositoryProfileTasks).mockResolvedValue([] as never)
+  const profiles = vi.spyOn(profileCandidatesApi, 'list').mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 } as never)
+  const candItem = {
+    candidateId: 'cfg-cand-1', snapshotId: 'snap-cfg-1', candidateToken: 'tok-cfg-1', currentAttemptId: 'att-cfg-1',
+    derivedFromCandidateId: null, disposition: 'available' as const, generationMode: 'current' as const, frozenAt: null,
+    createdBy: 'actor-1', createdAt: '2026-12-12T10:00:00Z', isCurrent: false, interfaceCount: 1,
+  }
+  const candDetail = {
+    ...candItem, format: 'json' as const, content: '{}', editable: true,
+    interfaceConfig: {
+      schemaVersion: 'api_interface_config/1.0' as const,
+      interfaceIds: ['if-1'],
+      items: [{ interfaceId: 'if-1', name: '提交订单', method: 'POST', path: '/api/orders', source: 'automatic' as const, availability: 'available' as const }],
+    },
+  }
+  const currentSpy = vi.spyOn(interfaceConfigApi, 'current').mockResolvedValue({
+    stage: 'interface_config', currentToken: 'tok-cur', candidateId: null, active: false, format: null, content: null,
+    invalidatedAt: null, invalidatedReason: null, capabilities: { unifiedEnabled: true, matchEnabled: true },
+    legacySourceState: 'none',
+  })
+  const listSpy = vi.spyOn(interfaceConfigApi, 'list').mockResolvedValue({ items: [candItem], total: 1, page: 1, pageSize: 20 })
+  const detailSpy = vi.spyOn(interfaceConfigApi, 'detail').mockResolvedValue(candDetail)
+  const attemptSpy = vi.spyOn(interfaceConfigApi, 'attempt').mockResolvedValue({ attempt: null })
+  const continuationSpy = vi.spyOn(interfaceConfigApi, 'continuation').mockResolvedValue(null)
+  const checkAdoptSpy = vi.spyOn(interfaceConfigApi, 'checkAdoption').mockResolvedValue({ canAdopt: true, lineageHash: 'hash', blockingSources: [] })
+  const adoptSpy = vi.spyOn(generationCandidatesApi, 'adopt').mockResolvedValue({
+    requestId: 'req-adopt', candidateId: 'cfg-cand-1', contentToken: 'tok-next', replayed: false,
+    continuationAttemptId: 'att-extract-1',
+  })
+  const extractSpy = vi.spyOn(interfaceConfigApi, 'extraction').mockResolvedValue({
+    attemptId: 'att-extract-1', status: 'running', candidateId: null, confirmationId: null, errorMessage: '',
+    interfaceConfigRef: { candidateId: 'cfg-cand-1', snapshotId: 'snap-cfg-1' },
+  } as never)
+  const onReadingNodeChange = vi.fn()
+
+  mount(undefined, onReadingNodeChange)
+  const user = userEvent.setup()
+
+  // 点击 API 分组头部徽标直接进入「接口匹配」页签
+  const apiChip = await screen.findByRole('button', { name: /管理接口匹配 · 接口待采用 · 管理/ })
+  await user.click(apiChip)
+
+  const matchDialog = await screen.findByRole('dialog', { name: '仓库画像 · 接口匹配' })
+  expect(matchDialog).toBeVisible()
+  expect(onReadingNodeChange).toHaveBeenLastCalledWith(expect.objectContaining({ label: '仓库画像' }))
+  const inspector = screen.getByRole('complementary', { name: '阶段详情' })
+  expect(within(inspector).getByRole('heading', { name: '仓库画像 · 接口匹配' })).toBeInTheDocument()
+  expect(within(matchDialog).queryByRole('region', { name: '仓库画像上下文' })).not.toBeInTheDocument()
+
+  // 通过紧凑分段控件切换至「仓库角色」视图
+  await user.click(within(screen.getByLabelText('仓库画像视图')).getByText('仓库角色'))
+
+  const profileDialog = await screen.findByRole('dialog', { name: '仓库画像 · 仓库角色' })
+  expect(profileDialog).toBeVisible()
+  expect(onReadingNodeChange).toHaveBeenLastCalledWith(expect.objectContaining({ label: '仓库画像' }))
+  expect(within(inspector).getByRole('heading', { name: '仓库画像 · 仓库角色' })).toBeInTheDocument()
+  // 仓库角色空态提供直达接口匹配按钮
+  await user.click(await within(profileDialog).findByRole('button', { name: '前往接口匹配' }))
+  expect(await screen.findByRole('dialog', { name: '仓库画像 · 接口匹配' })).toBeVisible()
+
+  // 选中候选并点击「采用并生成接口用例」，无缝关闭统一工作区并进入接口配置提取
+  await user.click(await within(inspector).findByRole('button', { name: /候选 cfg-cand/ }))
+  expect(await screen.findByText('提交订单')).toBeVisible()
+  const adoptBtn = await within(inspector).findByRole('button', { name: '采用并生成接口用例' })
+  await waitFor(() => expect(adoptBtn).toBeEnabled())
+  await user.click(adoptBtn)
+  await waitFor(() => expect(adoptSpy).toHaveBeenCalledWith('req', 'api', 'interface_config', expect.objectContaining({
+    candidateId: 'cfg-cand-1', continueAfter: true,
+  })))
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '仓库画像 · 接口匹配' })).not.toBeInTheDocument())
+  expect(await screen.findByRole('dialog', { name: /接口配置提取/ })).toBeVisible()
+
+  profiles.mockRestore(); currentSpy.mockRestore(); listSpy.mockRestore(); detailSpy.mockRestore()
+  attemptSpy.mockRestore(); continuationSpy.mockRestore(); checkAdoptSpy.mockRestore(); adoptSpy.mockRestore(); extractSpy.mockRestore()
 })

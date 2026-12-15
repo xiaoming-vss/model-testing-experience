@@ -47,9 +47,21 @@ export function PerfLoadCurve({
   const data = buildCurveData(points, totalX)
   const yTicks = [...new Set([0, 0.25, 0.5, 0.75, 1].map(ratio => Math.round(maxY * ratio)))]
 
-  return <div className="rounded-lg border border-app-surface-border bg-app-surface-hover px-2 pt-2" role="img" aria-label="负载曲线预览">
+  return <div className="rounded-[10px] border border-app-surface-border bg-[var(--srf-card-meta-bg)] px-3 pb-2 pt-3" role="img" aria-label="负载曲线预览">
+    <div className="mb-2 flex items-center justify-between gap-2 px-1 text-xs">
+      <span className="font-semibold leading-4 text-app-surface-text">负载曲线预览</span>
+      <span className="font-mono text-[11px] text-app-surface-text-muted">
+        峰值 <strong className="text-app-accent">{maxY} VU</strong> · 总时长 <strong className="text-app-surface-text">{formatPerfLoadDuration(totalX)}</strong>
+      </span>
+    </div>
     <ResponsiveContainer width="100%" aspect={680 / 150}>
       <AreaChart data={data} margin={{ top: 14, right: 18, left: 0, bottom: 4 }}>
+        <defs>
+          <linearGradient id="perfLoadCurveArea" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="var(--app-accent)" stopOpacity={0.24} />
+            <stop offset="100%" stopColor="var(--app-accent)" stopOpacity={0.02} />
+          </linearGradient>
+        </defs>
         <CartesianGrid stroke="var(--chart-grid)" strokeDasharray="3 5" vertical={false} />
         <XAxis
           dataKey="t"
@@ -84,11 +96,10 @@ export function PerfLoadCurve({
           type="linear"
           dataKey="v"
           stroke="var(--app-accent)"
-          strokeWidth={1.6}
-          fill="var(--app-accent)"
-          fillOpacity={0.1}
+          strokeWidth={1.8}
+          fill="url(#perfLoadCurveArea)"
           dot={false}
-          activeDot={{ r: 3, strokeWidth: 1.5 }}
+          activeDot={{ r: 3.5, strokeWidth: 1.5 }}
         />
       </AreaChart>
     </ResponsiveContainer>

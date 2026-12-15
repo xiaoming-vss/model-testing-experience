@@ -1,11 +1,11 @@
 import { Background, BackgroundVariant, Handle, Position, ReactFlow, type NodeProps, type ReactFlowInstance } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
-import { CheckCircleFilled, CloseOutlined, DeleteOutlined, FileTextOutlined, PlayCircleOutlined, SnippetsOutlined } from '@ant-design/icons'
+import { CheckCircleFilled, CloseOutlined, DeleteOutlined, PlayCircleOutlined, SnippetsOutlined } from '@ant-design/icons'
 import { Button, Input } from 'antd'
 import { createContext, forwardRef, useContext, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { saveFlowImage } from '@/shared/utils/flowImage'
 import { cx } from '@/shared/utils/cx'
-import { getGeneratedCaseEditableFields, type GeneratedTestCase } from '../utils/functionalOutput'
+import { getGeneratedCaseEditableFields, toDisplayText, type GeneratedTestCase } from '../utils/functionalOutput'
 import {
   buildGeneratedCasesGraph,
   generatedCaseNodeId,
@@ -19,53 +19,38 @@ import type { GeneratedCaseEntry, GeneratedCasesModel } from '../utils/generated
 import styles from '../styles/generated-cases.module.css'
 import workbenchStyles from '../styles/traceable-points.module.css'
 
-const CASE_ID_FIELDS = ['case_id', 'caseId']
-
-function getTagKind(key: string): 'id' | 'type' | 'priority' | 'default' {
-  if (CASE_ID_FIELDS.includes(key)) return 'id'
-  if (['case_type', 'caseType', 'type'].includes(key)) return 'type'
-  if (key === 'priority') return 'priority'
-  return 'default'
-}
-
 function fieldLines(value: string): string[] {
   try {
     const parsed = JSON.parse(value)
-    if (Array.isArray(parsed)) return parsed.map(item => String(item)).filter(Boolean)
+    if (Array.isArray(parsed)) return parsed.map(toDisplayText).filter(Boolean)
   } catch {
     // 普通文本按换行展示，避免在预览中暴露 JSON 字符串形式。
   }
   return value.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
 }
 
-function isPreconditionField(key: string) {
-  return ['precondition', 'preconditions', 'preCondition'].includes(key)
-}
-
-function isStepField(key: string) {
-  return ['steps', 'test_steps', 'testSteps', 'operation'].includes(key)
-}
-
-function isExpectedField(key: string) {
-  return ['expected_results', 'expectedResult', 'expectedResults', 'expected_result'].includes(key)
-}
-
 function FieldList({ lines, tone = 'default' }: { lines: string[]; tone?: 'default' | 'expected' }) {
   if (lines.length > 1) {
     return <ol className={cx(styles.fieldList, tone === 'expected' && styles.fieldListExpected)}>
-      {lines.map((line, index) => <li key={`${index}-${line.slice(0, 8)}`}><span className={styles.fieldIndex}>{index + 1}.</span><span>{line}</span></li>)}
+      {lines.map((line, index) => {
+        const prefix = `${index + 1}. `
+        const text = line.startsWith(prefix) ? line.slice(prefix.length) : line
+        return <li key={`${index}-${line.slice(0, 8)}`}>
+          <span className={styles.fieldIndex}>{index + 1}.</span>
+          <span>{text}</span>
+        </li>
+      })}
     </ol>
   }
   return <p className="m-0 whitespace-pre-wrap break-words text-[11px] leading-[1.65] text-app-surface-text-muted">{lines[0] || '-'}</p>
 }
 
 function DetailField({ field }: { field: GeneratedTestCase['detailFields'][number] }) {
-  const expected = isExpectedField(field.key)
-  const steps = isStepField(field.key)
-  const precondition = isPreconditionField(field.key)
+  const expected = field.kind === 'expected'
+  const steps = field.kind === 'steps'
   return <section className={styles.cardSection}>
     <div className={cx(styles.sectionTitle, expected && styles.sectionTitleExpected)}>
-      {expected ? <CheckCircleFilled aria-hidden /> : steps ? <PlayCircleOutlined aria-hidden /> : precondition ? <SnippetsOutlined aria-hidden /> : <FileTextOutlined aria-hidden />}
+      {expected ? <CheckCircleFilled aria-hidden /> : steps ? <PlayCircleOutlined aria-hidden /> : <SnippetsOutlined aria-hidden />}
       <strong>{field.label}</strong>
     </div>
     <FieldList lines={fieldLines(field.value)} tone={expected ? 'expected' : 'default'} />
@@ -101,20 +86,12 @@ function CaseDetailCard({ entry, editable, canDelete, onChangeCase, onDelete, on
   onClose: () => void
 }) {
   const { testCase } = entry
-  const tagFields = testCase.tagFields.filter(field => field.value)
-  const hasTypeTag = tagFields.some(field => getTagKind(field.key) === 'type')
-  const detailFields = testCase.detailFields.filter(field => !['test_model', 'testModel'].includes(field.key))
+  const priority = toDisplayText(testCase.raw.priority)
   return <article className={cx(styles.detailCard, 'nowheel', 'nodrag')} aria-label="用例详情">
     <div className={styles.detailHead}>
       <div className={styles.detailTags}>
-        {tagFields.map((field) => {
-          const kind = getTagKind(field.key)
-          const toneClass = kind === 'id' ? styles.tagId : kind === 'type' ? styles.tagType : kind === 'priority' ? styles.tagPriority : undefined
-      return <span key={field.key} title={kind === 'id' ? field.value : undefined} className={cx(styles.tag, toneClass)}>
-            {kind === 'priority' && /^\d+$/.test(field.value) ? `P${field.value}` : field.value}
-          </span>
-        })}
-        {!hasTypeTag ? <span className={cx(styles.tag, styles.tagType)}>{entry.caseType}</span> : null}
+        <span className={cx(styles.tag, styles.tagType)}>{entry.caseType}</span>
+        {priority && <span className={cx(styles.tag, styles.tagPriority)}>{/^\d+$/.test(priority) ? `P${priority}` : priority}</span>}
       </div>
       <span className="ml-auto inline-flex flex-none items-center gap-1">
         {editable ? <>
@@ -123,14 +100,11 @@ function CaseDetailCard({ entry, editable, canDelete, onChangeCase, onDelete, on
         </> : <Button type="text" size="small" className={styles.detailAction} icon={<CloseOutlined aria-hidden />} title="关闭用例详情" aria-label="关闭用例详情" onClick={onClose} />}
       </span>
     </div>
-    <p className={styles.breadcrumb}>{entry.moduleName} / {entry.caseType}</p>
+    <p className={styles.breadcrumb}>{entry.moduleName}</p>
     <h3 className={styles.detailTitle}>{testCase.displayName}</h3>
     {editable && onChangeCase
       ? <CaseEditor testCase={testCase} onChange={patch => onChangeCase(entry, patch)} />
-      : <>
-        {detailFields.map(field => <DetailField key={field.key} field={field} />)}
-        <div className={styles.detailNote}><FileTextOutlined aria-hidden /><span>用例来自候选产物，采用前仍建议人工复核业务前提。</span></div>
-      </>}
+      : testCase.detailFields.map(field => <DetailField key={field.key} field={field} />)}
   </article>
 }
 

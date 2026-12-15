@@ -116,6 +116,7 @@ class Settings:
     integration_key: str
     worker_key: str
     database_url: str
+    perf_report_urls: tuple[str, ...] = ()
     s3: ObjectStorageSettings = ObjectStorageSettings()
     integration_worker_key: str = ""
     perf_worker_key: str = ""
@@ -176,6 +177,15 @@ class Settings:
         if not isinstance(project_ids, (list, tuple)):
             raise ValueError("integration_execution.project_ids must be a list")
         execution["project_ids"] = tuple(project_ids)
+        urls = data.get("perf_reports", {}).get("trusted_write_urls")
+        if urls is None:
+            urls = (
+                ["http://127.0.0.1:19091/api/v1/write", "http://localhost:19091/api/v1/write"]
+                if data.get("env", "local") == "local"
+                else []
+            )
+        if not isinstance(urls, list) or not all(isinstance(url, str) for url in urls):
+            raise ValueError("perf_reports.trusted_write_urls must be a list of URLs")
         jwt = security.get("jwt", {})
         db_user = data.get("data", {}).get("db", {}).get("user", {})
         return cls(
@@ -186,6 +196,7 @@ class Settings:
             perf_worker_key=security.get("perf_worker", {}).get("key", ""),
             integration_execution=IntegrationExecutionSettings(**execution),
             api_interface_match=ApiInterfaceMatchSettings(**data.get("api_interface_match", {})),
+            perf_report_urls=tuple(urls),
             s3=ObjectStorageSettings(**data.get("storage", {}).get("s3", {})),
             env=data.get("env", "local"),
             http_host=data.get("http", {}).get("host", "127.0.0.1"),

@@ -5,17 +5,45 @@
 ## 领域结构
 
 - 项目级资产是**性能测试集**（suite）。一个测试集按顺序组织多条性能用例，运行时逐条串行执行：前一条用例结束后才启动下一条，类似 JMeter Thread Group 的顺序执行。
-- 每条性能用例包含一个 k6 负载模型（固定并发 / 固定到达率 / 固定请求速率 / 阶段负载）和多个按顺序执行的 API 步骤。
+- 单业务用例包含一个 k6 负载模型（固定并发 / 固定到达率 / 固定请求速率 / 阶段负载）和按顺序执行的 API 步骤。混合业务用例按比例并发启动独立业务链，每条链内部串行执行。
 - 提取变量只在同一条用例的当前 VU / 当前迭代内共享，供后续步骤使用；不同用例之间不共享，测试集只负责排序。
 - 平台本期不做验收判定：运行与用例统一展示执行事实，结果记为「未判定」。
+
+## 从需求生成性能用例
+
+1. 在需求全景中准备材料整理。在仓库画像的「接口匹配」中采用非空清单，可自动匹配或从接口库手动添加。性能场景分析会显示清单版本、数量及材料版本，可改选材料候选试生成。无需运行 API 测试的接口配置提取。
+2. 打开「性能场景分析」。可参考当前采用的完整功能用例，也可从已采用的仓库画像中选择多个后端或全栈仓库，授权读取冻结提交。未选仓库时仅使用材料及测试资产。检查源码证据、实验建议、写入风险与缺口。
+3. 在「压测方案设计」补充目标，例如“每秒 10 次业务启动，浏览与分类按 70/30，持续 60 秒”。编辑候选时调整配比并核对曲线。需求指标、用户指定与 AI 建议分别展示。停止条件是人工提示。
+4. 在「性能用例生成」可选当前已采用的 API 用例作为参考。检查链内步骤，采用后通过右侧「预览并导入」选择同项目性能测试集，为逻辑数据集绑定 CSV 或 JSON 版本，确认同名差异。跨测试集重名或已失效同名用例需要改名。导入不自动启动运行。
+5. 工作台可将单业务转为混合业务，原步骤归到第一条链。为其他链补全接口、权重、VU 与数据引用，权重总和必须为 100%。跨链不共享提取变量。合并为串行步骤前核对步骤名和变量依赖。运行报告按链对照计划和实际启动数、实际占比、成功、失败、丢弃迭代及业务 P95。缺失指标显示短横线。
+
+### 逐条阅读
+
+从阶段卡片进入后，在左侧按名称、已有优先级或待确认状态筛选。选中条目后，按上下方向键或使用上一条、下一条浏览筛选结果。正文先显示风险与验证方法、负载与指标或请求步骤与业务断言。长文可展开，原始内容可从右侧聚焦卡切换至 JSON。旧候选保留原始措辞，新生成内容使用简短的业务名称。
+
+展开「关联方案」或「关联用例」按下游候选分页查找同一来源快照的关联项，可从下游返回对应的来源版本。每页核对四个候选，某页无匹配时可继续翻页。审核、编辑和生成继续使用右侧操作区。方案编辑时不显示跨版本跳转和旧审查结论。
+
+### AI 审查与修正
+
+场景、方案和用例生成后自动独立审查。对已存在的候选，在侧栏选中版本，点击「AI 审查与修正」并选择自己的模型。系统沿用候选冻结来源生成新版本，不替换当前采用内容，不导入或执行。
+
+- 「首轮模型意见」保留定位依据。「修正前后对比」展示经过校验的修改路径、修正原因和脱敏差异。
+- 通过、已自动修正、待人工确认、未完成审查按候选条目统计。修正记录与待人工确认可以同时存在，部分修正后仍有问题时优先计入待人工确认。未生成审查报告的历史记录只显示静态检查。
+- 待环境准备单独统计，如写入隔离、外部故障注入和造数条件。全局环境变量和数据绑定在执行前核对区单列，不能据此判定真实运行结果。
+- 若审查提示上游方案不一致，修订上游后再选择新上游生成下游。手动修改候选会使旧审查失效。
+
+### 候选评审
+
+- 在性能场景分析弹窗中多选当前画像的仓库。每个选项展示仓库路径和冻结提交。需使用本人有权读取所有所选仓库的 GitLab 连接。
+- “逐接口覆盖与取舍”以冻结清单为分母。场景和方案展示关联范围，用例按步骤中的接口 ID 去重，分开标记间接覆盖、无需压测、待补充。未提供理由时保留为待补充。
+- “一致性与执行检查”标出方案中明确写出的读写配比、批量规模及响应时间依据疑点，并列出缺失的必填参数、鉴权、数据列与写入隔离提示。自然语言规则为辅助检查，仍需复核。编辑完成后保存再查看。
+- 执行前核对仅计算本人可用的同项目性能环境中全部引用变量非空的环境数量，不展示变量值，不检测凭据是否有效。Bearer 接口预留 `PERF_BEARER_TOKEN`。文件版本在导入时绑定；前置业务状态、实际样本量与清理条件须另外确认。
+
 
 ## 导航与路由
 
 - 顶部「测试」悬停浮层：测试单 → API 测试 → UI 测试 → 性能测试；选中性能测试落在 `/testing?tab=perf`。
-- 性能测试集详情（工作台）：`/performance/suites/:suiteId`，支持 `?case=<caseId>` 定位当前用例、`?step=<stepIndex>` 定位该用例内的接口。
-- 运行记录：`/performance/runs`，支持 `?suiteId=` 过滤测试集运行；`?kind=case` 切换单用例运行视图，`?caseId=` 按用例过滤。
-- 测试集运行详情：`/performance/runs/:runId`。
-- 单用例运行详情：`/performance/case-runs/:runId`。
+- 性能测试集详情（工作台）：`/performance/suites/:suiteId`，支持 `?case=<caseId>` 定位当前用例、`?step=<stepIndex>` 定位该用例内的接口、`?suiteRunId=<suiteRunId>` 打开指定测试集运行报告弹窗。
 - 顶部「基础服务」悬停浮层新增「性能监控」，落在 `/base-services?tab=monitoring`。
 
 性能监控属于项目级共享基础服务，不放在测试集页面内。发起测试集运行时在对话框中同时选择性能环境和监控接入，所有用例共用本次选择并冻结快照。
@@ -23,8 +51,8 @@
 ## 测试集列表
 
 - 使用公共 `tp-list-panel`、`tp-list-toolbar`、`tp-list-body`、`tp-list-scroll` 与 `EntityCard`。
-- 工具栏包含性能环境、名称/描述搜索、环境管理、运行记录和新建测试集。
-- 卡片展示名称、用例数、API 步骤数、数据文件数、负载模型、最近更新和最近一次运行状态；操作包括运行、编辑信息和删除。
+- 工具栏包含性能环境、名称/描述搜索、环境管理和新建测试集。
+- 卡片展示名称、用例数、API 步骤数、数据文件数、负载模型、最近更新和最近一次运行状态；操作包括运行（发起后进入测试集工作台并弹出测试集运行报告）、编辑信息和删除。
 - 新建/编辑基础信息使用右侧 Drawer。新建后进入测试集工作台；删除测试集会连同测试集内的用例、运行记录和关联数据文件一起删除。
 
 ## 测试集工作台（默认视图）
@@ -54,13 +82,12 @@
 - 发起测试集运行必须选择 `kind="perf"` 的环境和已启用的监控接入；工作台工具栏已选的环境会带入运行对话框，对话框中仍可调整。没有环境或接入时给出跳转入口。测试集没有用例时禁止运行；有用例但全部失效时同样禁止，并提示“测试集没有有效用例”。
 - 运行对话框只列出有效用例，并提示已排除的失效用例数量。控制面为本次测试集运行创建父运行和有序运行条目，并为每条有效用例预创建冻结的单用例运行。Worker 同一时间只领取一个子运行任务，从而保证串行执行。
 - 单条用例失败不会中断后续用例；用户停止测试集时，当前用例收到停止请求，剩余用例标记为已跳过，父运行最终记为已取消 / 已停止。
-- 运行记录使用服务端分页与筛选，列包括测试集、环境、进度、状态、结果、开始时间和耗时。
-- 运行详情轮询排队/运行/停止中的状态；展示用例进度、总请求数、总迭代数、总耗时、平均请求速率、最高 P95、加权失败率、逐用例执行顺序与指标表、运行信息和按用例筛选的 k6 日志。
-- 平台不在页面内查询 Prometheus、绘制时序图或提供外部看板入口；本期只展示执行事实和 k6 摘要。父运行结果统一为「未判定」，不做达标判定。
+- 测试集运行记录与报告在工作台内以弹窗呈现（与 API / UI 测试一致）：工具栏「运行记录 (N)」打开测试集运行记录弹窗，支持状态筛选与「显示更多」分页加载；点击记录进入测试集运行报告弹窗，轮询排队 / 运行 / 停止中的状态，顶部固定运行汇总与停止/刷新操作，下方以可展开串行用例手风琴条目展示请求数、RPS、P95、失败率、耗时，并在展开项内切换「指标数据 / k6 日志 / 数据与快照」；支持切换「运行信息与快照」视图。
+- 测试集报告只展示执行事实和 k6 摘要。父运行结果统一为「未判定」，不做达标判定。
 - 监控快照由控制面在创建子运行时写入 `perf_runs.monitoring_snapshot_json`，冻结接入名称和 Remote Write 地址，不包含凭据；之后修改或删除接入不影响历史运行。
-- 单用例运行从选中用例行发起：对话框必须选择 `kind="perf"` 的环境和已启用的监控接入，迭代可选（默认不关联）。用例有未保存修改时先提示保存；失效用例的运行入口禁用。运行创建后进入 `/performance/case-runs/:runId`，页面轮询排队 / 运行 / 停止中的状态并提供停止；控制面只允许触发人停止。
-- 单用例运行详情展示该次运行的请求数、迭代数、耗时、速率、P95/P99 和失败率，以及运行信息、监控快照、数据文件、执行器信息和 k6 日志；结果同样统一为「未判定」。
-- 运行记录页提供「测试集运行 / 单用例运行」切换。单用例视图只列手动发起的运行（`triggerType=manual`），不含测试集派生的子运行；从用例行「运行记录」进入时按该用例过滤，可关闭过滤查看全部手动运行。
+- 单用例运行从选中用例行发起：对话框必须选择 `kind="perf"` 的环境和已启用的监控接入，迭代可选（默认不关联）。用例有未保存修改时先提示保存；失效用例的运行入口禁用。运行创建后不跳转页面，直接在编辑区底部的可拖拽单用例运行控制台展示与轮询状态、k6 指标概览、日志和数据快照，并提供停止与在新标签页「查看报告」；控制面只允许触发人停止。
+- 单用例运行记录弹窗（仅列出 `triggerType=manual` 的手动运行）由用例行历史入口或底部控制台「历史记录」打开；点击历史记录默认回填到底部控制台对照编辑（并提示「查看历史记录 / 回到最新」），也支持点「查看报告」在新标签页打开受保护的 `/performance/runs/:runId/report`。
+- 单用例报告支持全程、最近时间、绝对时间、拖选放大和双击复位。接口下拉支持按链、步骤、方法和路径搜索并同时选择最多八个步骤。时间筛选影响趋势图及图例，接口筛选仅作用于接口趋势。全程汇总、验收与接口明细独立于筛选。缺失数据显示为空。见[查询和归档](../control-plane/perf-report.md)。
 
 ## 监控接入管理
 
@@ -72,7 +99,7 @@
 
 ## 相关代码
 
-- 页面：`pages/PerformancePage.tsx`、`PerformanceSuiteDetailPage.tsx`、`PerformanceRunsPage.tsx`、`PerformanceRunDetailPage.tsx`、`PerformanceCaseRunDetailPage.tsx`。
-- 组件：`components/PerfSuiteDrawer.tsx`、`StartPerfRunModal.tsx`、`PerfLoadModelForm.tsx`、`PerfStagedLoadFields.tsx`、`PerfLoadCurve.tsx`、`PerfNumericField.tsx`、`PerfStepsEditor.tsx`、`PerfCaseWorkbench.tsx`、`PerfMonitoringPanel.tsx`、`PerfMonitoringDrawer.tsx`。
-- API 与工具：`api/performance.api.ts`、`utils/perf.ts`、`utils/perfLoadModel.ts`、`utils/perfCaseForm.ts`、`utils/perfDraftStore.ts`、`utils/monitoringConnection.ts`。
+- 页面：`pages/PerformancePage.tsx`、`PerformanceSuiteDetailPage.tsx`。
+- 组件：`components/PerfSuiteDrawer.tsx`、`StartPerfRunModal.tsx`、`PerfSuiteRunHistoryModal.tsx`、`PerfSuiteRunReportModal.tsx`、`PerfSuiteRunReportItem.tsx`、`PerfCaseRunHistoryModal.tsx`、`PerfCaseRunConsole.tsx`、`PerfCaseConsoleDock.tsx`、`PerfCaseRunDetailContent.tsx`、`pages/PerfReportPage.tsx`、`PerfReportChart.tsx`、`PerfReportFacts.tsx`、`ReportTimePicker.tsx`、`PerfSuiteRunOverlays.tsx`、`PerfLoadModelForm.tsx`、`PerfStagedLoadFields.tsx`、`PerfLoadCurve.tsx`、`PerfNumericField.tsx`、`PerfStepsEditor.tsx`、`PerfCaseWorkbench.tsx`、`PerfMonitoringPanel.tsx`、`PerfMonitoringDrawer.tsx`。
+- API 与工具：`api/performance.api.ts`、`hooks/usePerfSuiteRunModals.ts`、`hooks/usePerfCaseRuns.ts`、`utils/perf.ts`、`utils/perfRunView.ts`、`utils/perfLoadModel.ts`、`utils/perfCaseForm.ts`、`utils/perfDraftStore.ts`、`utils/monitoringConnection.ts`。
 - 控制面：`services/perf_suite.py`、`services/perf_suite_run.py`、`services/perf_run.py`、`services/perf_run_halt.py`（单用例与测试集共用的停止原语）、`schemas/perf_suite.py`、`schemas/perf_suite_run.py`。

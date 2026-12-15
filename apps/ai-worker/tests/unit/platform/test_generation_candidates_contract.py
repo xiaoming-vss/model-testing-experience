@@ -20,6 +20,15 @@ class CandidateContractTests(unittest.TestCase):
         self.assertEqual(value.sources[0].source_kind, "candidate")
         self.assertEqual(value.model_dump(by_alias=True), fixture["frozenTrialInput"])
 
+    def test_performance_stages_can_consume_frozen_performance_sources(self):
+        for stage in ("perf_scenarios", "perf_plans"):
+            fixture = json.loads(FIXTURE.read_text())["frozenTrialInput"]
+            for key in ("sources", "selectedSources"):
+                fixture[key][0].update(chainKind="perf", stage=stage)
+            value = FrozenCandidateInput.model_validate(fixture)
+            self.assertEqual(value.selected_sources[0].chain_kind, "perf")
+            self.assertEqual(value.sources[0].stage, stage)
+
     def test_unknown_mode_does_not_become_approved_input(self):
         fixture = json.loads(FIXTURE.read_text())["frozenTrialInput"]
         fixture["generationMode"] = "approved"

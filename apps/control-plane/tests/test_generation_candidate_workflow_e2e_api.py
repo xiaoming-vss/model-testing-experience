@@ -8009,3 +8009,129 @@ def test_unified_sqlite_continuation_observes_state_under_write_lock(config_read
         200,
     )
     assert match_worker_claim(ready)["attemptId"] == adoption["continuationAttemptId"]
+
+
+@pytest.mark.parametrize(
+    "api", ["sqlite", pytest.param("mysql", marks=pytest.mark.mysql)], indirect=True
+)
+def test_perf_candidate_flow(config_ready):
+    w = config_ready
+    candidate = config_view(
+        w,
+        config_command(
+            w, "post", "/candidates", requestId=str(uuid4()), interfaceIds=["orders-create"]
+        ),
+        201,
+    )
+    w.bases["perf"] = f"/v1/requirements/{w.rid}/generation/perf"
+    resp = w.api.post(
+        f"/v1/requirements/{w.rid}/design/perf/configuration", headers=w.headers, json={}
+    )
+    assert resp.status_code == 200, resp.text
+    chain = read(w, w.bases["perf"])
+    assert len(chain["stages"]) == 3
+    assert chain["stages"][0]["upstreamStages"] == ["extracting_text", "interface_config"]
+    blocked = w.api.post(
+        w.bases["perf"] + "/stages/perf_scenarios/candidate-run",
+        headers=w.headers,
+        json={"requestId": str(uuid4()), "connectionId": "llm"},
+    )
+    assert config_data(blocked, 400)["reason"] == "pending_upstream"
+    config_data(config_command(w, "post", "/adoption", **config_review_body(w, candidate)), 200)
+    scenario = dict(
+        id="order",
+        name="下单",
+        priority="P0",
+        interfaceIds=["orders-create"],
+        evidence=[dict(kind="interface", sourceRef="orders-create", fact="创建订单")],
+        hypothesis="库存竞争",
+        experiment="隔离环境",
+        observations=["P95"],
+        dataNeeds=[],
+        risks=["写入"],
+    )
+    plan = dict(
+        id="base",
+        name="基准",
+        scenarioIds=["order"],
+        load=dict(model="vus", vus=1, durationSec=2),
+        origins={"/load": dict(origin="suggestion", basis="基准")},
+        targets=[],
+        stopConditions=[],
+        datasets=[],
+    )
+    step = dict(
+        interfaceId="orders-create",
+        name="订单",
+        path="/orders",
+        headers={},
+        contentType="none",
+        body=None,
+        expectedStatuses=[200],
+        checks=[],
+        extract=[],
+        onFailure="abort_iteration",
+        thinkTimeMs=0,
+    )
+    case = dict(planId="base", name="基准", chains=[dict(scenarioId="order", steps=[step])])
+    for key, artifact, field in (
+        ("scenarios", scenario, "perfScenarios"),
+        ("plans", plan, "perfPlans"),
+        ("cases", case, None),
+    ):
+        stage = "perf_" + key
+        launch(w, "perf", stage)
+        claim = match_worker_claim(w)
+        assert claim["taskType"] == "perf_case_generate"
+        cfg = json.loads(claim["configJson"])
+        assert cfg["perfInput"]["schemaVersion"].startswith("perf_")
+        if key != "plans":
+            api = cfg["perfInput"]["interfaces"][0]
+            assert api["interfaceId"] == api["configKey"] == "orders-create"
+            assert api["fullPath"] == "/orders"
+            assert "bodyType" in api["config"]
+        assert "apiExtraction" not in cfg
+        worker_event(w, claim, "started")
+        output = {"schemaVersion": stage + "/1.0", key: [artifact], "gaps": []}
+        if field:
+            worker_event(
+                w,
+                claim,
+                "progress",
+                patch=True,
+                currentStage=stage,
+                stageStatus="waiting_review",
+                configJson={**cfg, field: output},
+            )
+        else:
+            worker_event(
+                w,
+                claim,
+                "completed",
+                status="success",
+                resultYaml=json.dumps(output),
+                configJson=cfg,
+            )
+        url = w.bases["perf"] + "/stages/" + stage
+        token = adopt(w, read(w, url + "/candidates")["items"][0], "perf", stage)
+        assessment = read(w, url + "/current")["perfReview"]
+        assert assessment["interfaces"][0]["status"] == (
+            "直接请求" if key == "cases" else "场景关联"
+        )
+    suite = w.api.post(
+        f"/v1/projects/{w.pid}/perf-suites", headers=w.headers, json={"name": "性能测试"}
+    ).json()["data"]["suiteId"]
+    body = {"targetId": suite, "expectedCurrentToken": token}
+    preview = w.api.post(url + "/current/import-preview", headers=w.headers, json=body)
+    assert preview.status_code == 200, preview.text
+    data = preview.json()["data"]
+    body.update(
+        expectedLineageHash=data["fullLineageHash"],
+        previewToken=data["previewToken"],
+        requestId=str(uuid4()),
+    )
+    for replay in (False, True):
+        resp = w.api.post(url + "/current/import", headers=w.headers, json=body)
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["data"]["replayed"] is replay
+    assert len(read(w, "/v1/perf-suites/" + suite)["cases"]) == 1

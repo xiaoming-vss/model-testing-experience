@@ -7,7 +7,7 @@ from copy import deepcopy
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from testing_agent.domain.generation_chain import is_final_stage
+from testing_agent.domain.generation_chain import HISTORICAL_TEST_STAGE, is_final_stage
 from testing_agent.domain.generation_content_hash import generation_content_hash
 from testing_agent.domain.generation_import_source import CurrentImportSource
 from testing_agent.domain.generation_source_closure import RootKey, SourceClosureError
@@ -46,8 +46,47 @@ async def lock_current_import_source(
     and keep all locks until the target and receipt are committed. No candidate
     is frozen or changed merely by running this source check.
     """
-    if kind not in {"function", "api", "ui"} or not is_final_stage(kind, stage):
+    if kind not in {"function", "api", "ui", "perf"} or not is_final_stage(kind, stage):
         raise SourceClosureError("source_unknown")
+    return await _lock_current_source(
+        session,
+        requirement_id=requirement_id,
+        kind=kind,
+        stage=stage,
+        expected_current_token=expected_current_token,
+        current_root_hashes=current_root_hashes,
+        expected_lineage_hash=expected_lineage_hash,
+    )
+
+
+async def lock_history_review_source(
+    session: AsyncSession,
+    *,
+    requirement_id: str,
+    expected_current_token: str,
+    current_root_hashes: dict[RootKey, str],
+) -> CurrentImportSource:
+    return await _lock_current_source(
+        session,
+        requirement_id=requirement_id,
+        kind="requirement_analysis",
+        stage=HISTORICAL_TEST_STAGE,
+        expected_current_token=expected_current_token,
+        current_root_hashes=current_root_hashes,
+        expected_lineage_hash=None,
+    )
+
+
+async def _lock_current_source(
+    session: AsyncSession,
+    *,
+    requirement_id: str,
+    kind: DesignKind,
+    stage: str,
+    expected_current_token: str,
+    current_root_hashes: dict[RootKey, str],
+    expected_lineage_hash: str | None,
+) -> CurrentImportSource:
     scope = await candidate_stage_scope(
         session, requirement_id=requirement_id, kind=kind, stage=stage
     )

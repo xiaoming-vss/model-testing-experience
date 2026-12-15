@@ -61,3 +61,7 @@
 - [0051 API 依赖场景集合](adr/0051-api-scenario-collections.md)
 - [0052 API 接口配置先捕获接口](adr/0052-api-interface-capture.md)
 - [0053 Worker 领取证明与 AI 检查点回执](adr/0053-worker-lease-proof-and-checkpoint-receipt.md)
+- [0060 历史关联补全入口证据，历史用例按规则相关性分级](adr/0060-history-retrieval.md)
+- [0061 按用例综合核验与跨规则补测复核](adr/0061-history-case-review.md)
+- [0063 历史用例按原验证目标区分修改与失效](adr/0063-history-goal-continuity.md)
+- [0064 历史用例修改草稿与逐条审核](adr/0064-history-case-drafts.md)

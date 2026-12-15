@@ -92,8 +92,8 @@ describe('dark palette contract', () => {
 
   it('resolves every dark alias without missing references or cycles', () => {
     for (const name of colors.keys()) resolve(name)
-    expect(resolve('--graph-export-background')).toBe('#0d1117')
-    expect(resolve('--graph-export-border')).toBe('1px solid #30363d')
+    expect(resolve('--graph-export-background')).toBe('#0b0f14')
+    expect(resolve('--graph-export-border')).toBe('1px solid #262e39')
   })
 
   it('keeps list rows on the same surface as their panel', () => {

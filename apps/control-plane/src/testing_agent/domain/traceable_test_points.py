@@ -45,6 +45,22 @@ def validate_traceable_test_points(
     if value["reviewStatus"] == "independent_reviewed" and issues:
         raise TraceableTestPointsError("独立审查通过的产物不能包含未解决问题")
     point_ids = {entry["id"] for entry in value["testPoints"]}
+    criterion_ids = set()
+    blocks = {row["id"] for row in material["materialBlocks"]} if material is not None else set()
+    for row in value.get("acceptanceCriteria", []):
+        if row["id"] in criterion_ids or not set(row["pointIds"]) <= point_ids:
+            raise TraceableTestPointsError("验收条件编号重复或引用无效测试点")
+        criterion_ids.add(row["id"])
+        if material is not None and not set(row["materialBlockIds"]) <= blocks:
+            raise TraceableTestPointsError("验收条件材料引用无效")
+        if row["pointIds"] and "exclusionReason" in row:
+            raise TraceableTestPointsError("已排除的条件不得声明覆盖")
+        if (
+            not row["pointIds"]
+            and "exclusionReason" not in row
+            and value["reviewStatus"] != "independent_review_failed"
+        ):
+            raise TraceableTestPointsError("未覆盖的验收条件不能通过审查")
     gap_ids = {entry["id"] for entry in value["coverageGaps"]}
     for issue in issues:
         target_type = issue["targetType"]

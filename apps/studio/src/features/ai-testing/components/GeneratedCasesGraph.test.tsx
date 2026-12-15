@@ -10,10 +10,13 @@ const content = JSON.stringify({
     case_type: '功能测试',
     case_title: '验证保存',
     priority: 'P1',
-    precondition: ['已登录'],
+    precondition: ['1. 已登录', '2. 已授权'],
+    sourcePoints: [{ pointId: 'P1' }],
+    internalNote: '内部备注',
     steps: ['打开页面', '点击保存'],
     expected_results: ['保存成功'],
   }],
+  acceptanceEvidence: [{ evidence: [{ caseId: '0a8f76e9-5f2c-4b1e-9a3d-0123456789ab', step: 1, assertionId: 'G1.1' }] }],
 })
 
 function setup(overrides: Partial<Parameters<typeof GeneratedCasesGraph>[0]> = {}) {
@@ -53,11 +56,12 @@ afterAll(() => vi.unstubAllGlobals())
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
 describe('GeneratedCasesGraph', () => {
-  it('在图内展示用例详情、完整编号与字段', async () => {
+  it('只展示标准字段且不重复编号', async () => {
     setup()
     expect(await screen.findByRole('article', { name: '用例详情' })).toBeInTheDocument()
     expect(screen.getByText('验证保存')).toBeInTheDocument()
-    expect(screen.getByText('0a8f76e9-5f2c-4b1e-9a3d-0123456789ab')).toBeInTheDocument()
+    expect(screen.queryByText(/0a8f76e9|Source Points|object Object|验收条件|内部备注|用例来自候选产物/)).not.toBeInTheDocument()
+    expect(screen.getAllByRole('listitem').map(item => item.textContent)).toEqual(['1.已登录', '2.已授权', '1.打开页面', '2.点击保存'])
     expect(screen.getByText('前置条件')).toBeInTheDocument()
     expect(screen.getByText('测试步骤')).toBeInTheDocument()
     expect(screen.getByText('预期结果')).toBeInTheDocument()
@@ -68,6 +72,8 @@ describe('GeneratedCasesGraph', () => {
     const onChangeCase = vi.fn()
     setup({ canEdit: true, onChangeCase })
     const name = await screen.findByRole('textbox', { name: '用例名称' })
+    expect(screen.getAllByRole('textbox')).toHaveLength(6)
+    expect(screen.queryByText(/验收条件/)).not.toBeInTheDocument()
     fireEvent.change(name, { target: { value: '验证更新' } })
     expect(onChangeCase).toHaveBeenCalledWith(expect.objectContaining({ key: '清洗核验:0' }), { case_title: '验证更新' })
     expect(screen.queryByRole('textbox', { name: '用例编号' })).not.toBeInTheDocument()

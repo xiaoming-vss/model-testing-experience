@@ -21,10 +21,12 @@ from testing_agent.core.errors import (
     ErrPerfRunNotFound,
 )
 from testing_agent.core.sid import new_id
+from testing_agent.core.utc import naive_utcnow
 from testing_agent.domain.perf_run_context import PerfRunContext
 from testing_agent.domain.project_policy import ProjectAction
 from testing_agent.models.monitoring_connection import MonitoringConnection
 from testing_agent.models.perf_case import PerfCase
+from testing_agent.models.perf_report import PerfReport
 from testing_agent.models.perf_run import PerfRun
 from testing_agent.models.worker_task import WorkerTask
 from testing_agent.repositories.api_environment import ApiEnvironmentRepository
@@ -258,6 +260,8 @@ class PerfRunService:
             run_id=run.run_id,
             case_id=run.case_id,
             project_id=run.project_id,
+            sprint_id=run.sprint_id,
+            sprint_name=run.sprint_name,
             case_version=run.case_version,
             case_name=run.case_name,
             environment_id=run.environment_id,
@@ -295,10 +299,11 @@ class PerfRunService:
         """Freeze one case run without queueing its Worker task."""
         if case.project_id != context.project_id:
             raise ErrPerfRunEnvironmentMismatch()
-        case_spec = parse_case_yaml(case.yaml)["case"]
+        parsed_case = parse_case_yaml(case.yaml)
+        case_spec = parsed_case["case"]
         data_files = await self._data_files(case)
         spec = {
-            "specVersion": "1.0",
+            "specVersion": parsed_case["specVersion"],
             "runId": run_id,
             "projectId": context.project_id,
             "caseId": case.case_id,
@@ -366,6 +371,8 @@ class PerfRunService:
         context = await self.prepare_context(user_id, case.project_id, body)
         run = await self.prepare(case, context, new_id())
         self.repository.add(run)
+        if self.files.settings.enabled:
+            self.repository.session.add(PerfReport(run_id=run.run_id, due_at=naive_utcnow()))
         self.enqueue(run.run_id)
         await self.repository.commit()
         await self.repository.refresh(run)
@@ -396,6 +403,12 @@ class PerfRunService:
             page_size=min(max(page_size, 1), 100),
         )
         return {"total": total, "items": [self._summary(row) for row in rows]}
+
+    async def report_run(self, user_id: str, run_id: str) -> PerfRun:
+        run = await self._accessible_run(user_id, run_id, action="read")
+        if run.trigger_type != "manual":
+            raise ErrPerfRunNotFound()
+        return run
 
     async def get(self, user_id: str, run_id: str) -> dict[str, Any]:
         return self._detail(await self._accessible_run(user_id, run_id, action="read"))

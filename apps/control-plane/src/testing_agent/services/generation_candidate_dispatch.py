@@ -19,6 +19,7 @@ from testing_agent.domain.generation_source_closure import RootKey, RootSnapshot
 from testing_agent.models.ai_generate_task import AiGenerateTask
 from testing_agent.models.ai_generation_attempt import AiGenerationAttempt
 from testing_agent.models.worker_task import WorkerTask
+from testing_agent.repositories.functional_feedback import adopted_feedback
 from testing_agent.repositories.generation_candidate_storage import candidate_stage_scope
 from testing_agent.schemas.generation_candidates import CandidateRunRequest
 from testing_agent.schemas.requirement_design import DesignKind
@@ -103,19 +104,32 @@ async def dispatch_candidate_stage(
     """
     if not task.requirement_id or not actor_id:
         raise ErrBadRequest()
+    if request.include_perf_reference and stage not in ("perf_scenarios", "perf_cases"):
+        raise ErrBadRequest()
     if stage in HISTORICAL_STAGES and request.generation_mode != "current":
         raise SourceClosureError("source_conflict")
     if (request.refresh_inputs or request.function_case_ids is not None) and (
         kind != "ui" or stage != "ui_surface"
     ):
         raise ErrBadRequest()
-    if (request.source_repository_id or request.source_profile_candidate_id) and (
-        kind != "ui" or stage != "ui_surface"
+    if (
+        (request.perf_repository_ids and stage != "perf_scenarios")
+        or (
+            stage == "perf_scenarios"
+            and bool(request.perf_repository_ids) != bool(request.source_profile_candidate_id)
+        )
+        or (
+            (
+                request.source_repository_id
+                or (stage != "perf_scenarios" and request.source_profile_candidate_id)
+            )
+            and (kind != "ui" or stage != "ui_surface")
+        )
     ):
         raise ErrBadRequest()
     if request.ui_surface_browser is not None and (kind, stage) != ("ui", "ui_surface"):
         raise ErrBadRequest()
-    if request.gitlab_connection_id and kind != "ui":
+    if request.gitlab_connection_id and kind != "ui" and stage != "perf_scenarios":
         raise ErrBadRequest()
     if request.source_commit_mode != "profile" and (kind != "ui" or stage != "ui_surface"):
         raise ErrBadRequest()
@@ -176,6 +190,12 @@ async def dispatch_candidate_stage(
             stage=stage,
             request=request,
             sources=sources,
+            feedback=await adopted_feedback(
+                session,
+                requirement_id=task.requirement_id,
+                stage=stage,
+                roots=[r.model_dump(by_alias=True) for r in sources.manifest.root_sources],
+            ),
             source=source,
             attachment_hashes={},
         )

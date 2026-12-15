@@ -132,6 +132,7 @@ async def preview_current_import(
         stage=stage,
         current_token=body.expected_current_token,
         target_id=body.target_id,
+        perf_files=body.perf_files,
         actor_id=user_id,
     )
     return success_payload(asdict(result))

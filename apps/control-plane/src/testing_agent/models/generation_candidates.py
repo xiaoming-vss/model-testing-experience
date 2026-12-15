@@ -39,7 +39,7 @@ class RequirementGenerationChain(Base):
         String(40),
         nullable=False,
         comment=(
-            "需求生成链类型：requirement_analysis/function/api/ui；"
+            "需求生成链类型：requirement_analysis/function/api/ui/perf；"
             "需求级辅助链：repository_profile/api_interface_match"
         ),
     )
@@ -144,7 +144,8 @@ class AiGenerationStageContent(Base):
             "当前内容所属阶段类型：requirement_review/extracting_text/historical_req"
             "uirement_relations/historical_test_case_verification/require"
             "ment_analysis/case_names/detailed_cases/interface_extract/ap"
-            "i_design/generate/ui_surface/ui_design/ui_yaml"
+            "i_design/generate/ui_surface/ui_design/ui_yaml/"
+            "perf_scenarios/perf_plans/perf_cases"
         ),
     )
     content: Mapped[str | None] = mapped_column(CONTENT, comment="当前确认正文；空槽时为空")
@@ -216,7 +217,10 @@ class AiGenerationReviewReceipt(Base):
     decision: Mapped[str] = mapped_column(
         String(20),
         nullable=False,
-        comment=("本次审核操作结论：adopted/profile_adopted/cleared/derived/rejected/deleted"),
+        comment=(
+            "审核结论：adopted/profile_adopted/cleared/derived/rejected/deleted/"
+            "case_applied/case_kept"
+        ),
     )
     result_content_token: Mapped[str | None] = mapped_column(
         String(64), comment="审核完成时当前内容令牌"
@@ -228,9 +232,11 @@ class AiGenerationReviewReceipt(Base):
         String(64), comment="候选派生操作生成的候选标识"
     )
     result_snapshot_id: Mapped[str | None] = mapped_column(
-        String(64), comment="候选派生操作生成的快照标识"
+        String(64), comment="派生候选快照标识或审核后正式用例内容指纹"
     )
-    comment: Mapped[str | None] = mapped_column(Text, comment="审核或候选处置意见")
+    comment: Mapped[str | None] = mapped_column(
+        Text, comment="审核或候选处置意见；历史草稿审核记录正式用例编号"
+    )
     actor_id: Mapped[str] = mapped_column(
         String(64), nullable=False, comment="审核操作者用户业务标识；空字符串表示历史审核人未知"
     )

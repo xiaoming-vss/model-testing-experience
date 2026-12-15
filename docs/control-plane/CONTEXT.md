@@ -17,7 +17,7 @@ _Avoid_: 服务全局授权
 _Avoid_: 并行场景、性能分组
 
 **性能用例**：
-性能测试集内以 YAML 描述业务步骤、数据参数、负载模型和验收标准的正式性能测试资产；运行时由控制面补充环境、Remote Write 和限制后冻结为运行规格。用例属于一个测试集，测试集内以 `order_no` 排序。
+性能测试集内以 YAML 描述业务步骤、数据参数、负载模型和验收标准的正式性能测试资产；运行时由控制面补充环境、Remote Write 和限制后冻结为运行规格。用例属于一个测试集，测试集内以 `order_no` 排序。混合业务链仅在同一条用例内并发，详见[生成与执行决策](adr/0056-performance-generation-and-mixed-runs.md)。
 _Avoid_: 压测脚本、k6 脚本
 
 **性能运行**：
@@ -25,7 +25,7 @@ _Avoid_: 压测脚本、k6 脚本
 _Avoid_: Worker 任务、测试报告
 
 **监控接入**：
-项目级的 Prometheus Remote Write 连接配置，包含写入地址、加密的写入凭据和启用状态；发起运行时选择一个，并在运行上冻结不含凭据的名称和写入地址快照。本期平台不保存查询配置，也不提供 Prometheus 查询或外部看板入口。
+项目级的 Prometheus Remote Write 连接配置，包含写入地址、加密的写入凭据和启用状态；发起运行时选择一个，并在运行上冻结不含凭据的名称和写入地址快照。手动单用例报告可通过控制面读取受信同源接入，见[报告查询](perf-report.md)。
 _Avoid_: 监控配置（指全局配置时）、监控看板连接
 
 **性能数据文件**：
@@ -194,3 +194,5 @@ _Avoid_: 拒绝原因（作为所有非修复结论的统称）
 **处理记录与动态**：
 Bug 生命周期里每次流转、转派、编辑、补充附件与评论的完整历史（`bug_activities`），多轮记录全部保留、不覆盖。
 _Avoid_: 操作日志（专指系统层日志）、审计日志
+
+统一工作区读取：overview 仅在 interface_config 阶段有可解析的当前采用选集时返回可选 interfaceCount（去重接口数），其余情况省略。GET interface_config/current 返回只读 profileContext：hasAdoptedProfile、可选 profileCandidateId、invalidated 和 backendRepositories；列表仅含当前需求在同项目绑定的 backend/fullstack 软件仓库的 softwareRepositoryId、name、role，不返回连接、克隆地址或凭据。缺失或损坏的角色内容按未采用返回，失效槽返回 invalidated=true；此提示无需文件存储，不改变两个任务的独立性。

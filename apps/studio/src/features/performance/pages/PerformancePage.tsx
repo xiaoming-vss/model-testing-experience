@@ -236,7 +236,6 @@ export function PerformancePage() {
                   <Button icon={<SettingOutlined />} disabled={!activeProjectId} onClick={() => setEnvironmentDrawerOpen(true)}>
                     环境管理
                   </Button>
-                  <Button onClick={() => navigate('/performance/runs')}>运行记录</Button>
                   <ProjectActionButton
                     action="write"
                     projectId={activeProjectId}
@@ -308,7 +307,8 @@ export function PerformancePage() {
         defaultEnvironmentId={resolvedEnvironmentId}
         onClose={() => setRunSuite(null)}
         onStarted={(run) => {
-          if ('suiteRunId' in run) navigate(`/performance/runs/${run.suiteRunId}`)
+          setRunSuite(null)
+          if ('suiteRunId' in run) navigate(`/performance/suites/${run.suiteId}?suiteRunId=${run.suiteRunId}`)
         }}
         onManageEnvironments={() => { setRunSuite(null); setEnvironmentDrawerOpen(true) }}
         onManageMonitoring={() => { setRunSuite(null); navigate('/base-services?tab=monitoring') }}

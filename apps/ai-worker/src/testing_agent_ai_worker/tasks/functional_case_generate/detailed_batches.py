@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import time
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
@@ -16,8 +17,13 @@ from testing_agent_ai_worker.agent.prompt import build_skill_message
 from testing_agent_ai_worker.tasks.runtime_json import strip_json_fence
 
 from .case_ids import assign_case_ids
-from .case_planning import CasePlan, plan_case_generation
+from .case_planning import CasePlan, plan_case_generation, target_check
+from .case_review import review_cases
+from .execution_groups import share_execution
+from .expectation_basis import check_expectations
 from .module_execution import ModuleProgress, module_dispatch, prepare_module_workspace
+from .step_evidence import build_evidence, check_steps, refine_evidence
+from .target_audit import audit_targets
 from .validation import (
     CaseRetentionError,
     context,
@@ -66,18 +72,6 @@ def _retention_check(previous: list[Any]) -> Callable[[dict[str, Any]], None]:
                 f"未保留也未声明删除的当前用例：{listing}。"
                 "未涉及修改的用例必须保留；确需删除的用例请把 caseId 与原因写入 removedCases。"
             )
-
-    return check
-
-
-def _target_check(targets: list[dict[str, Any]], module: str) -> Callable[[dict[str, Any]], None]:
-    """A planned batch covers exactly its targets, each case filed under its target and module."""
-
-    def check(output: dict[str, Any]) -> None:
-        expected = {target["id"] for target in targets}
-        actual = {case.get("generationTargetId") for case in output["cases"]}
-        if actual != expected or any(case["case_module"] != module for case in output["cases"]):
-            raise ValueError("用例与本模块待生成目标不一致，须覆盖全部目标并使用清单 ID")
 
     return check
 
@@ -140,17 +134,18 @@ def _build_model_batches(
             module = target["module"]
             targets.setdefault(module, []).append(target)
             points = groups.setdefault(module, [])
-            for index, ref in enumerate(target["pointRefs"]):
+            for ref in target["pointRefs"]:
                 if ref["stage"] == "case_names":
                     point = by_id[ref["pointId"]]
-                    if index == 0 or "confirmedCriteria" in point:
-                        points.append(point)
+                    points.append(point)
     if plan is None and not groups:
         groups["空测试点分组"] = []
     batches = []
     for module, points in groups.items():
         point_ids = {point["id"] for point in points}
         payload = {**artifact, "testPoints": points}
+        # Conditions travel with the owning target, not every module.
+        payload.pop("acceptanceCriteria", None)
         if "reviewIssues" in payload:
             payload["reviewIssues"] = [
                 issue
@@ -221,7 +216,10 @@ async def run_functional_detailed_case_batches(
     merged_cases: list[Any] = []
     plan = None
     previous_findings = None
-    if history_planning is not None:
+    point_set = json.loads(_normalize_json_text(case_names_json))
+    criteria = point_set.get("acceptanceCriteria", [])
+    revision_owners: dict[str, str] = {}
+    if not revision_instruction:
         plan = await plan_case_generation(
             case_names_json=case_names_json,
             material=source_text,
@@ -238,6 +236,11 @@ async def run_functional_detailed_case_batches(
         previous_result = json.loads(_normalize_json_text(current_cases_json))
         previous_findings = previous_result.get("historicalCaseFindings")
         current_cases = _extract_cases(current_cases_json, "当前候选结果")
+        modules = {c["case_id"]: _module_of(c) for c in current_cases if c.get("case_id")}
+        for row in previous_result.get("acceptanceEvidence", []):
+            for link in row["evidence"]:
+                if link["caseId"] in modules:
+                    revision_owners.setdefault(row["id"], modules[link["caseId"]])
         # Edited candidates may contain modules absent from the original test points.
         known_modules = {batch["model_name"] for batch in batches}
         for case in current_cases:
@@ -273,7 +276,21 @@ async def run_functional_detailed_case_batches(
         targets = batch.get("targets")
         if targets is not None:
             body += "\n\n【本批生成目标】\n" + json.dumps(targets, ensure_ascii=False)
+            if any(t.get("criteria") for t in targets):
+                body += (
+                    "\n执行深度：若目标描述改变数据、提交、被拒后回查或向另一入口传播，在同条用例中实际执行源操作并记录同一对象的下游证据。"
+                    "前置只保留真实初态和权限，不把可执行的目标变化写成前置。比对沿用行为需取得对应基线。静态检查不凑步骤。"
+                )
+                body += "\n逐个核对目标的 criteria。每个 G 编号必须绑定到所属目标用例的实际步骤，写入该用例 criterionSteps 对象，值为从 1 开始的整数，指向同号操作和预期。每个条件必须可独立判断。"
         if revision_instruction:
+            batch["criteria"] = [
+                row for row in criteria if revision_owners.get(row["id"]) == batch["model_name"]
+            ]
+            if batch["criteria"]:
+                body += (
+                    "\n【本模块验收条件 criteria】按修订后步骤重新提交 criterionSteps，不能遗漏。\n"
+                    + json.dumps(batch["criteria"], ensure_ascii=False)
+                )
             body += (
                 "\n\n【当前模块候选用例】\n"
                 + json.dumps({"cases": module_previous[batch["model_name"]]}, ensure_ascii=False)
@@ -303,11 +320,20 @@ async def run_functional_detailed_case_batches(
         previous = module_previous.get(module, [])
         if revision_instruction:
             checks.append(_retention_check(previous))
+            if criteria:
+
+                def check_revision(out: dict) -> None:
+                    check_steps(
+                        [{**c, "generationTargetId": module} for c in out["cases"]],
+                        {module: {g["id"] for g in batch["criteria"]}},
+                    )
+
+                checks.append(check_revision)
         else:
             checks.append(_disallow_removals)
         targets = batch.get("targets")
         if targets is not None:
-            checks.append(_target_check(targets, batch["model_name"]))
+            checks.append(target_check(targets, batch["model_name"]))
         async with slots:
             if stopping:
                 raise asyncio.CancelledError()
@@ -386,16 +412,71 @@ async def run_functional_detailed_case_batches(
                 if case.get("case_id") and case.get("sourcePoints")
             }
             for case in cases:
-                point_refs = refs.get(case.pop("generationTargetId", None)) or previous_refs.get(
-                    case["case_id"]
-                )
+                point_refs = refs.get(
+                    case.get("generationTargetId") if plan else None
+                ) or previous_refs.get(case["case_id"])
                 if point_refs:
                     case["sourcePoints"] = point_refs
+            if revision_instruction and criteria:
+                by_key = {g["id"]: g for g in criteria}
+                for case in cases:
+                    for key in case.get("criterionSteps", {}):
+                        ref = {"stage": "case_names", "pointId": by_key[key]["pointIds"][0]}
+                        if ref not in case.setdefault("sourcePoints", []):
+                            case["sourcePoints"].append(ref)
+            issues = []
+            if plan and cases:
+                cases, issues = await review_cases(
+                    cases=cases,
+                    batches=batches,
+                    material=json.loads(source_text),
+                    scope=json.loads(requirement_analysis_json),
+                    factory=factory,
+                    config_path=config_path,
+                    directory=directory,
+                    session_key=session_key,
+                    skill_name=skill_name,
+                    progress=progress,
+                    media=media,
+                )
+            for case in cases:
+                case.pop("generationTargetId", None)
             content: dict[str, Any] = {"cases": cases}
-            if plan is not None or previous_findings is not None:
+            if issues:
+                content["reviewIssues"] = issues
+            if history_planning is not None or previous_findings is not None:
                 content["historicalCaseFindings"] = plan.findings if plan else previous_findings
+            if criteria:
+                content["acceptanceEvidence"] = build_evidence(
+                    criteria, cases, content.get("historicalCaseFindings", []), issues
+                )
+
+                async def judge(text: str, index: int) -> Any:
+                    key = uuid4()
+                    folder = prepare_module_workspace(directory, key.int)
+                    async with factory(config_path=config_path, workspace=folder) as reviewer:
+                        return await reviewer.run(
+                            text, session_key=f"{session_key}:assertions:{index}:{key.hex}"
+                        )
+
+                await refine_evidence(content["acceptanceEvidence"], cases, judge)
+                if plan:
+                    await share_execution(content, judge)
+                    await check_expectations(
+                        content,
+                        json.loads(source_text),
+                        json.loads(requirement_analysis_json),
+                        judge,
+                    )
+                    await audit_targets(content, point_set["testPoints"], judge)
+            else:
+                for case in cases:
+                    case.pop("criterionSteps", None)
+            counts = Counter(c["case_module"] for c in content["cases"])
+            for module, batch in zip(progress.modules, batches, strict=True):
+                module["caseCount"] = counts[batch["model_name"]]
             result = json.dumps(content, ensure_ascii=False)
-            await progress.emit(status="completed")
+            await progress.emit(status="completed", issueCount=len(content.get("reviewIssues", [])))
             return result
         except BaseException as error:
             stopping = True

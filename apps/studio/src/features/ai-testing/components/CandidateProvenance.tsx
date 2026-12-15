@@ -1,5 +1,5 @@
 import { CheckOutlined, ClockCircleOutlined, InfoCircleOutlined, LoadingOutlined } from '@ant-design/icons'
-import { Tag } from 'antd'
+import { Button, Tag } from 'antd'
 import { candidateModeLabel } from './candidateMeta'
 import { formatCompactTime } from '@/utils/format'
 import type { GenerationChainStage } from '../api/generationChain.api'
@@ -22,11 +22,45 @@ export function SourceTraceCard({ sourceTrace, stage, kind, selectedIsCurrent, d
   </div>
 }
 
-export function RunningCandidateTile() {
+export function RunningCandidateTile({ onSelect }: { onSelect?: () => void }) {
+  if (onSelect) {
+    return <button type="button" className="gc-candidate-tile" aria-label="查看正在生成的新候选" onClick={onSelect}>
+      <span className="gc-candidate-tile-name"><LoadingOutlined spin aria-hidden />生成中</span>
+      <span className="gc-candidate-tile-meta">本次运行 · 完成后显示为候选</span>
+    </button>
+  }
   return <div className="gc-candidate-tile pointer-events-none" role="status" aria-label="正在生成新候选">
     <span className="gc-candidate-tile-name"><LoadingOutlined spin aria-hidden />生成中</span>
     <span className="gc-candidate-tile-meta">本次运行 · 完成后显示为候选</span>
   </div>
+}
+
+export function RunningFocusCard({ activeRunId }: { activeRunId?: string }) {
+  return <section className="gc-candidate-focus" aria-label="当前查看">
+    <div className="gc-candidate-focus-head">
+      <span className="gc-candidate-focus-kind"><span aria-hidden="true" />生成中</span>
+      <span className="gc-candidate-focus-id">
+        {activeRunId ? <span className="gc-candidate-mono">{activeRunId.slice(0, 8)}</span> : '本次运行'}
+      </span>
+      <span className="gc-candidate-pill is-trial">运行中</span>
+    </div>
+    <div className="gc-candidate-focus-meta">本次运行正在生成新候选，完成后自动显示为候选。</div>
+  </section>
+}
+
+export function CandidateImportDock({ kind, loading, onOpenImport }: {
+  kind: CandidateChainKind
+  loading: boolean
+  onOpenImport: () => void
+}) {
+  return <section className="gc-candidate-dock" aria-label="导入正式用例">
+    <div className="gc-candidate-dock-head">
+      <span className="gc-candidate-dock-label">导入正式用例</span>
+      <span className="gc-candidate-dock-hint">最终阶段</span>
+    </div>
+    <p className="m-0 text-[11px] leading-[1.55] text-app-surface-text-muted">{kind === 'function' ? '按模块归入功能测试集' : '导入到所选正式目标'}；先预览同名冲突，确认后写入正式用例库。</p>
+    <Button className="gc-candidate-primary" type="primary" block loading={loading} onClick={onOpenImport}>预览并导入</Button>
+  </section>
 }
 
 export function AdoptedCard({ current, summary, selectedIsCurrent, disabled, onSelect }: {

@@ -1,0 +1,1030 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "api": {
+      "type": "object",
+      "properties": {
+        "interfaceId": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "softwareRepositoryId": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "configKey": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "method": {
+          "enum": [
+            "GET",
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE",
+            "HEAD",
+            "OPTIONS"
+          ]
+        },
+        "fullPath": {
+          "type": "string",
+          "pattern": "^/($|[^/])"
+        },
+        "config": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "interfaceId",
+        "softwareRepositoryId",
+        "configKey",
+        "method",
+        "fullPath",
+        "config"
+      ],
+      "additionalProperties": false
+    },
+    "pin": {
+      "type": "object",
+      "properties": {
+        "softwareRepositoryId": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "branch": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "commit": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        }
+      },
+      "required": [
+        "softwareRepositoryId",
+        "branch",
+        "commit"
+      ],
+      "additionalProperties": false
+    },
+    "evidence": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "code"
+              ]
+            },
+            "pin": {
+              "$ref": "#/$defs/pin"
+            },
+            "path": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "startLine": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "endLine": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "symbol": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "fact": {
+              "type": "string",
+              "pattern": "\\S"
+            }
+          },
+          "required": [
+            "kind",
+            "pin",
+            "path",
+            "startLine",
+            "endLine",
+            "symbol",
+            "fact"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "material",
+                "interface",
+                "functional"
+              ]
+            },
+            "sourceRef": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "fact": {
+              "type": "string",
+              "pattern": "\\S"
+            }
+          },
+          "required": [
+            "kind",
+            "sourceRef",
+            "fact"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "scenario": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "priority": {
+          "enum": [
+            "P0",
+            "P1",
+            "P2"
+          ]
+        },
+        "interfaceIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "minItems": 1
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/evidence"
+          },
+          "minItems": 1
+        },
+        "hypothesis": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "experiment": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "observations": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "minItems": 1
+        },
+        "dataNeeds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "minItems": 0
+        },
+        "risks": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "minItems": 0
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "priority",
+        "interfaceIds",
+        "evidence",
+        "hypothesis",
+        "experiment",
+        "observations",
+        "dataNeeds",
+        "risks"
+      ],
+      "additionalProperties": false
+    },
+    "gap": {
+      "type": "object",
+      "properties": {
+        "subject": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "reason": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "action": {
+          "type": "string",
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "subject",
+        "reason",
+        "action"
+      ],
+      "additionalProperties": false
+    },
+    "target": {
+      "type": "object",
+      "properties": {
+        "scope": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "metric": {
+          "enum": [
+            "p95_ms",
+            "error_ratio",
+            "success_per_second"
+          ]
+        },
+        "op": {
+          "enum": [
+            "lte",
+            "gte"
+          ]
+        },
+        "value": {
+          "type": "number",
+          "minimum": 0
+        },
+        "origin": {
+          "enum": [
+            "requirement",
+            "user",
+            "suggestion"
+          ]
+        },
+        "basis": {
+          "type": "string",
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "scope",
+        "metric",
+        "op",
+        "value",
+        "origin",
+        "basis"
+      ],
+      "additionalProperties": false
+    },
+    "allocation": {
+      "type": "object",
+      "properties": {
+        "scenarioId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
+        },
+        "weightPct": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "preAllocatedVUs": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "maxVUs": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "scenarioId",
+        "weightPct",
+        "preAllocatedVUs",
+        "maxVUs"
+      ],
+      "additionalProperties": false
+    },
+    "load": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "model": {
+              "enum": [
+                "vus"
+              ]
+            },
+            "vus": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "durationSec": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "model",
+            "vus",
+            "durationSec"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "model": {
+              "enum": [
+                "arrival_rate",
+                "request_rate"
+              ]
+            },
+            "ratePerSecond": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "durationSec": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "preAllocatedVUs": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "maxVUs": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "model",
+            "ratePerSecond",
+            "durationSec",
+            "preAllocatedVUs",
+            "maxVUs"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "model": {
+              "enum": [
+                "staged_vus"
+              ]
+            },
+            "stages": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "target": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "rampSec": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "holdSec": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "target",
+                  "rampSec",
+                  "holdSec"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 1
+            },
+            "finalDownSec": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "model",
+            "stages",
+            "finalDownSec"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "model": {
+              "enum": [
+                "mixed_arrival"
+              ]
+            },
+            "ratePerSecond": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "durationSec": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "allocations": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/allocation"
+              },
+              "minItems": 2
+            }
+          },
+          "required": [
+            "model",
+            "ratePerSecond",
+            "durationSec",
+            "allocations"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "plan": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "scenarioIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
+          },
+          "minItems": 1
+        },
+        "load": {
+          "$ref": "#/$defs/load"
+        },
+        "origins": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "origin": {
+                "enum": [
+                  "requirement",
+                  "user",
+                  "suggestion"
+                ]
+              },
+              "basis": {
+                "type": "string",
+                "pattern": "\\S"
+              }
+            },
+            "required": [
+              "origin",
+              "basis"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/target"
+          },
+          "minItems": 0
+        },
+        "stopConditions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "minItems": 0
+        },
+        "datasets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "scenarioId": {
+                "type": "string",
+                "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
+              },
+              "key": {
+                "type": "string",
+                "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
+              },
+              "columns": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
+                },
+                "minItems": 1
+              },
+              "strategy": {
+                "enum": [
+                  "unique_per_iteration",
+                  "per_vu",
+                  "random",
+                  "cycle"
+                ]
+              },
+              "onExhausted": {
+                "enum": [
+                  "cycle",
+                  "fail"
+                ]
+              },
+              "exclusive": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "scenarioId",
+              "key",
+              "columns",
+              "strategy",
+              "onExhausted",
+              "exclusive"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "scenarioIds",
+        "load",
+        "origins",
+        "targets",
+        "stopConditions",
+        "datasets"
+      ],
+      "additionalProperties": false
+    },
+    "step": {
+      "type": "object",
+      "properties": {
+        "interfaceId": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "path": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "contentType": {
+          "enum": [
+            "none",
+            "json",
+            "text"
+          ]
+        },
+        "body": {},
+        "expectedStatuses": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 599
+          },
+          "minItems": 1
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "enum": [
+                  "json"
+                ]
+              },
+              "path": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "op": {
+                "enum": [
+                  "eq",
+                  "exists"
+                ]
+              },
+              "value": {}
+            },
+            "required": [
+              "type",
+              "path",
+              "op",
+              "value"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0
+        },
+        "extract": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
+              },
+              "from": {
+                "enum": [
+                  "json"
+                ]
+              },
+              "path": {
+                "type": "string",
+                "pattern": "\\S"
+              }
+            },
+            "required": [
+              "name",
+              "from",
+              "path"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0
+        },
+        "onFailure": {
+          "enum": [
+            "abort_iteration",
+            "continue",
+            "abort_test"
+          ]
+        },
+        "thinkTimeMs": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "interfaceId",
+        "name",
+        "path",
+        "headers",
+        "contentType",
+        "body",
+        "expectedStatuses",
+        "checks",
+        "extract",
+        "onFailure",
+        "thinkTimeMs"
+      ],
+      "additionalProperties": false
+    },
+    "case": {
+      "type": "object",
+      "properties": {
+        "planId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "chains": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "scenarioId": {
+                "type": "string",
+                "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
+              },
+              "steps": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/step"
+                },
+                "minItems": 1
+              }
+            },
+            "required": [
+              "scenarioId",
+              "steps"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "planId",
+        "name",
+        "chains"
+      ],
+      "additionalProperties": false
+    },
+    "scenarios": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "enum": [
+            "perf_scenarios/1.0"
+          ]
+        },
+        "scenarios": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/scenario"
+          },
+          "minItems": 0
+        },
+        "gaps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/gap"
+          },
+          "minItems": 0
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "scenarios",
+        "gaps"
+      ],
+      "additionalProperties": false
+    },
+    "plans": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "enum": [
+            "perf_plans/1.0"
+          ]
+        },
+        "plans": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/plan"
+          },
+          "minItems": 0
+        },
+        "gaps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/gap"
+          },
+          "minItems": 0
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "plans",
+        "gaps"
+      ],
+      "additionalProperties": false
+    },
+    "cases": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "enum": [
+            "perf_cases/1.0"
+          ]
+        },
+        "cases": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/case"
+          },
+          "minItems": 0
+        },
+        "gaps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/gap"
+          },
+          "minItems": 0
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "cases",
+        "gaps"
+      ],
+      "additionalProperties": false
+    },
+    "analysisInput": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "enum": [
+            "perf_analysis_input/1.0"
+          ]
+        },
+        "material": {
+          "type": "object"
+        },
+        "interfaces": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/api"
+          },
+          "minItems": 1
+        },
+        "pins": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/pin"
+          },
+          "minItems": 0
+        },
+        "functionalCases": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "minItems": 0
+        },
+        "instructions": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "material",
+        "interfaces",
+        "pins",
+        "functionalCases",
+        "instructions"
+      ],
+      "additionalProperties": false
+    },
+    "planInput": {
+      "type": "object",
+      "properties": {
+        "interfaces": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/api"
+          },
+          "minItems": 1
+        },
+        "schemaVersion": {
+          "enum": [
+            "perf_plan_input/1.0"
+          ]
+        },
+        "analysis": {
+          "$ref": "#/$defs/scenarios"
+        },
+        "goals": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "origin": {
+                "enum": [
+                  "requirement",
+                  "user"
+                ]
+              },
+              "text": {
+                "type": "string",
+                "pattern": "\\S"
+              }
+            },
+            "required": [
+              "id",
+              "origin",
+              "text"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0
+        },
+        "limits": {
+          "type": "object"
+        },
+        "instructions": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "analysis",
+        "goals",
+        "limits",
+        "instructions"
+      ],
+      "additionalProperties": false
+    },
+    "caseInput": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "enum": [
+            "perf_case_input/1.0"
+          ]
+        },
+        "analysis": {
+          "$ref": "#/$defs/scenarios"
+        },
+        "design": {
+          "$ref": "#/$defs/plans"
+        },
+        "interfaces": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/api"
+          },
+          "minItems": 1
+        },
+        "apiCases": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "minItems": 0
+        },
+        "envNames": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
+          },
+          "minItems": 0
+        },
+        "instructions": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "analysis",
+        "design",
+        "interfaces",
+        "apiCases",
+        "envNames",
+        "instructions"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/analysisInput"
+    },
+    {
+      "$ref": "#/$defs/scenarios"
+    },
+    {
+      "$ref": "#/$defs/planInput"
+    },
+    {
+      "$ref": "#/$defs/plans"
+    },
+    {
+      "$ref": "#/$defs/caseInput"
+    },
+    {
+      "$ref": "#/$defs/cases"
+    }
+  ]
+}

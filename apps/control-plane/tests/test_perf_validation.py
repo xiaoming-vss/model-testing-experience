@@ -375,3 +375,30 @@ def test_lease_expiry_marks_perf_run_failed(api):
     assert refreshed is not None
     assert refreshed.status == "failed"
     assert refreshed.outcome == "execution_error"
+
+
+def test_mixed_case_validates_version_and_weights():
+    spec = {
+        "specVersion": "1.1",
+        "case": {
+            "name": "mix",
+            "acceptance": {"source": "missing"},
+            "load": {"model": "mixed_arrival", "ratePerSecond": 5, "durationSec": 2},
+            "chains": [
+                {
+                    "scenarioId": key,
+                    "weightPct": pct,
+                    "maxVUs": 3,
+                    "preAllocatedVUs": 2,
+                    "steps": [{"name": "ping", "method": "GET", "path": "/" + key}],
+                }
+                for key, pct in (("browse", 70), ("orders", 30))
+            ],
+        },
+    }
+    assert parse_case_yaml(json.dumps(spec)) == spec
+    with pytest.raises(AppError):
+        parse_case_yaml(json.dumps({**spec, "specVersion": "1.0"}))
+    spec["case"]["chains"][0]["weightPct"] = 50
+    with pytest.raises(AppError):
+        parse_case_yaml(json.dumps(spec))

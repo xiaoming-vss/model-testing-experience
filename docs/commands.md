@@ -2,7 +2,7 @@
 
 - 状态：现行
 - 负责人：platform maintainers
-- 最近复核：2026-12-02
+- 最近复核：2026-12-14
 - 复核周期：每季度
 - 适用范围：全仓库检查、测试、构建与部署校验命令
 - 变更/废弃：按[规范变更检查清单](agents/domain.md#规范变更检查清单)执行；影响跨项目契约时先记录 ADR 并通知消费方。
@@ -79,6 +79,7 @@ scripts/build_images.sh control-plane studio
 | Ruff 检查 | `uv run --locked --extra dev ruff check <修改的源码及测试路径>` | — |
 | Ruff 格式检查 | `uv run --locked --extra dev ruff format --check <修改的源码及测试路径>` | — |
 | mypy | `uv run --locked --extra dev mypy --python-version 3.12 --check-untyped-defs <修改的业务模块路径>` | — |
+| 本地单用例报告表 | `uv run --locked python scripts/prepare_perf_report_schema.py --config config/local.toml` | 只检查本机开发库。确认当前基线且缺表时追加 `--apply`，仅创建报告表和索引，随后再次只读检查 |
 | 数据库迁移 | `uv run --locked python -m testing_agent.db.schema` | 明确 `APP_CONF`；应用基线并检查测试数据结构 |
 
 真实 MySQL、对象存储和并发锁行为需要单独验收：

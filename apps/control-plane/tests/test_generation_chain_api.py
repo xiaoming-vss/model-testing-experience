@@ -88,6 +88,7 @@ def test_generation_panorama_scope_and_empty_chain_contract(api):  # noqa: F811
         "function",
         "api",
         "ui",
+        "perf",
     ]
     function = next(chain for chain in data["chains"] if chain["kind"] == "function")
     assert function["configured"] is False

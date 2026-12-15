@@ -613,6 +613,22 @@ class WorkerWireTests(unittest.TestCase):
                     else:
                         self.assertIsNone(ack)
 
+    def test_performance_intermediate_stages_are_persisted(self):
+        for stage in ("perf_scenarios", "perf_plans"):
+            with self.subTest(stage=stage), ExitStack() as locks:
+                task = self.task(task_type="perf_case_generate", current_stage=stage)
+                checkpoint = candidate(task).model_copy(update={"current_stage": stage})
+                path, entry = self.checkpoints.stage(
+                    task,
+                    checkpoint,
+                    started_at=START,
+                    cutoff=time.monotonic() + 10,
+                    locks=locks,
+                    stopped=lambda: False,
+                )
+                self.assertTrue(path.is_file())
+                self.assertEqual(entry.stage, stage)
+
     def test_checkpoint_digest_matches_production_golden_vectors(self):
         fixture = (
             Path(__file__).resolve().parents[4]

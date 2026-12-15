@@ -55,6 +55,10 @@
         "expected_results"
       ],
       "properties": {
+        "criterionSteps": {
+          "type": "object",
+          "additionalProperties": {"type": "integer", "minimum": 1}
+        },
         "generationTargetId": {
           "type": "string",
           "pattern": "\\S"

@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-CHAIN_KINDS = ("requirement_analysis", "function", "api", "ui")
+CHAIN_KINDS = ("requirement_analysis", "function", "api", "ui", "perf")
 HISTORICAL_REQUIREMENT_STAGE = "historical_requirement_relations"
 HISTORICAL_TEST_STAGE = "historical_test_case_verification"
 HISTORICAL_STAGES = {HISTORICAL_REQUIREMENT_STAGE, HISTORICAL_TEST_STAGE}
@@ -21,6 +21,7 @@ CHAIN_LABELS = {
     "function": "功能测试",
     "api": "API 测试",
     "ui": "UI 测试",
+    "perf": "性能测试",
 }
 
 STAGE_DEFINITIONS: dict[str, tuple[tuple[str, str], ...]] = {
@@ -40,6 +41,11 @@ STAGE_DEFINITIONS: dict[str, tuple[tuple[str, str], ...]] = {
         ("interface_extract", "接口配置提取"),
         ("api_design", "接口用例设计"),
         ("generate", "API 用例生成"),
+    ),
+    "perf": (
+        ("perf_scenarios", "性能场景分析"),
+        ("perf_plans", "压测方案设计"),
+        ("perf_cases", "性能用例生成"),
     ),
     "ui": (
         ("ui_surface", "UI 元素盘点"),
@@ -64,6 +70,9 @@ STAGE_UPSTREAMS: dict[str, tuple[str, ...]] = {
     "requirement_analysis": ("extracting_text",),
     "case_names": ("requirement_analysis",),
     "detailed_cases": ("requirement_analysis", "case_names"),
+    "perf_scenarios": ("extracting_text", API_INTERFACE_CONFIG),
+    "perf_plans": ("perf_scenarios",),
+    "perf_cases": ("perf_plans",),
     "ui_surface": (),
     "ui_design": ("ui_surface",),
     "ui_yaml": ("ui_surface", "ui_design"),
@@ -81,6 +90,9 @@ STAGE_CONFIG_FIELDS = {
     HISTORICAL_TEST_STAGE: "historicalTestCaseVerification",
     "requirement_analysis": "requirementAnalysis",
     "case_names": "caseNames",
+    "perf_scenarios": "perfScenarios",
+    "perf_plans": "perfPlans",
+    "perf_cases": "resultYaml",
     "ui_surface": "uiSurface",
     "ui_design": "uiDesign",
     "detailed_cases": "resultYaml",
@@ -92,6 +104,9 @@ STAGE_CONFIG_FIELDS = {
 }
 
 JSON_ARTIFACT_STAGES = {
+    "perf_scenarios",
+    "perf_plans",
+    "perf_cases",
     "requirement_review",
     "extracting_text",
     HISTORICAL_REQUIREMENT_STAGE,
@@ -141,6 +156,8 @@ def upstream_stages(kind: str, stage: str) -> tuple[str, ...]:
 
 
 def optional_upstream_stages(kind: str, stage: str) -> tuple[str, ...]:
+    if kind == "perf":
+        return {"perf_scenarios": ("detailed_cases",), "perf_cases": ("generate",)}.get(stage, ())
     if (kind, stage) == ("api", "interface_extract"):
         return (API_INTERFACE_CONFIG,)
     return (HISTORICAL_TEST_STAGE,) if (kind, stage) == ("function", "detailed_cases") else ()

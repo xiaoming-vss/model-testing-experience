@@ -94,6 +94,8 @@ def validate_output(
     )
     if stage == "traceable_case_names":
         if isinstance(parsed, dict):
+            # The ledger belongs to the platform and cannot be authored by a draft.
+            parsed.pop("acceptanceCriteria", None)
             # Historical candidates use the shared validator without generation-time defaults.
             if isinstance(parsed.get("coverageGaps"), list):
                 parsed["coverageGaps"] = []
@@ -109,14 +111,28 @@ def validate_output(
     if stage == "requirement_analysis" and material is not None:
         blocks = {item["id"] for item in material.get("materialBlocks", [])}
         questions = {item["id"] for item in material.get("questions", [])}
+        confirmed = {
+            s["id"]
+            for s in material.get("sources", [])
+            if s.get("type") == "user_confirmation" and s["id"].startswith("confirmed-")
+        }
+        required = {
+            b["id"] for b in material.get("materialBlocks", []) if b.get("sourceId") in confirmed
+        }
         for group in (model.testObjects, model.impactAreas, model.risks, model.openQuestions):
             for entry in group:
+                required.difference_update(entry.sourceBlockIds)
                 if not set(entry.sourceBlockIds) <= blocks:
                     raise ModelContractError("sourceBlockIds contains an unknown material block ID")
                 if not set(getattr(entry, "sourceQuestionIds", [])) <= questions:
                     raise ModelContractError(
                         "sourceQuestionIds contains an unknown source question ID"
                     )
+        if required:
+            raise ModelContractError(
+                "分析遗漏已确认来源，请落实到适用对象、排除范围或问题并引用："
+                + "、".join(sorted(required))
+            )
     if stage == "detailed_cases" and previous_cases:
         DetailedCasesOutput.model_validate(
             {"cases": [*previous_cases, *model.model_dump()["cases"]]}
@@ -192,8 +208,29 @@ async def generate_validated(
     async def report(attempt: int) -> None:
         if ctx is None:
             return
+        reported_stage = stage
+        if stage in {
+            "case_review",
+            "case_planning",
+            "duplicate_review",
+            "evidence_review",
+            "assertion_review",
+            "target_audit",
+            "basis_audit",
+            "basis_review",
+            "execution_plan",
+            "execution_review",
+        }:
+            reported_stage = "detailed_cases"
+        elif stage in {
+            "source_inventory",
+            "coverage_inventory",
+            "coverage_review",
+            "risk_coverage",
+        }:
+            reported_stage = "traceable_case_audit"
         event = {
-            "stage": stage,
+            "stage": reported_stage,
             "module": module,
             "batch": batch,
             "repairAttempt": attempt,

@@ -1,0 +1,64 @@
+.emptyPlot {
+  background-color: var(--app-shell-bg);
+  background-image: repeating-linear-gradient(
+    0deg,
+    transparent,
+    transparent 31px,
+    var(--srf-divider) 31px,
+    var(--srf-divider) 32px
+  );
+  border: 1px dashed var(--srf-card-border);
+  border-radius: 6px;
+}
+
+.navLink {
+  color: var(--srf-text-secondary);
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.navLink:hover {
+  background-color: var(--srf-hover);
+  color: var(--srf-text);
+}
+
+.navLinkActive {
+  background-color: var(--srf-accent-soft);
+  color: var(--srf-accent);
+  font-weight: 600;
+}
+
+.rawTab {
+  border-bottom: 2px solid transparent;
+  color: var(--srf-text-secondary);
+  transition: color 150ms ease, border-color 150ms ease;
+}
+
+.rawTab:hover {
+  color: var(--srf-text);
+}
+
+.rawTabActive {
+  border-bottom-color: var(--srf-accent);
+  color: var(--srf-accent);
+  font-weight: 600;
+}
+
+.runIdButton {
+  border: 1px solid var(--srf-divider);
+  background-color: var(--srf-card-meta-bg);
+  color: var(--srf-text-secondary);
+  transition: border-color 150ms ease, color 150ms ease;
+}
+
+.runIdButton:hover {
+  border-color: var(--srf-card-border);
+  color: var(--srf-text);
+}
+
+.chartCard {
+  transition: border-color 150ms ease;
+}
+
+.chartCard:hover {
+  border-color: var(--srf-accent-border);
+}

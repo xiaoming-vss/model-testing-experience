@@ -187,3 +187,68 @@ class IncrementalReviewTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["reviewStatus"], "independent_review_failed")
         self.assertEqual(result["reviewIssues"][0]["targetId"], "P1")
         self.assertFalse(any(key.startswith("audit-1-") for key in seen))
+
+    async def test_rewording_same_finding_stops_without_second_correction(self):
+        def revise(value):
+            value["testPoints"][0]["name"] += "边界"
+            return value
+
+        def followup(prompt, phase):
+            if "-basis-" not in phase:
+                return {"issues": []}
+            refs = {
+                k: v
+                for k, v in traceable_modules("模块0")["testPoints"][0].items()
+                if k.endswith("Ids")
+            }
+            return {
+                "issues": [
+                    dict(
+                        refs,
+                        kind="unsupported",
+                        targetType="testPoint",
+                        targetId="P1",
+                        issue="边界仍无依据",
+                        suggestion="核对条件",
+                    )
+                ]
+            }
+
+        result, seen = await self.run_review(revise, followup=followup)
+        self.assertEqual(result["reviewStatus"], "independent_review_failed")
+        self.assertNotIn("correct-1", seen)
+
+    async def test_local_basis_cannot_report_missing_and_retries_only_that_call(self):
+        counts = {}
+
+        def revise(value):
+            value["testPoints"][0]["name"] += "修改"
+            return value
+
+        def followup(prompt, phase):
+            counts[phase] = counts.get(phase, 0) + 1
+            if "-basis-" in phase and counts[phase] == 1:
+                refs = {
+                    k: v
+                    for k, v in traceable_modules("模块0")["testPoints"][0].items()
+                    if k.endswith("Ids")
+                }
+                return {
+                    "issues": [
+                        dict(
+                            refs,
+                            kind="missing",
+                            targetType="missing",
+                            targetId=None,
+                            issue="未见其他模块",
+                            suggestion="误报覆盖缺口",
+                        )
+                    ]
+                }
+            if "-basis-" in phase:
+                self.assertIn("独立审查的问题类型与审查阶段不符", prompt)
+            return {"issues": []}
+
+        result, _ = await self.run_review(revise, followup=followup)
+        self.assertEqual(sorted(counts.values()), [1, 2])
+        self.assertEqual(result["reviewStatus"], "independent_reviewed")

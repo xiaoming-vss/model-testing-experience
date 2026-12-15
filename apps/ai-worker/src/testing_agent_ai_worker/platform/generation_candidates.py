@@ -10,6 +10,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic.alias_generators import to_camel
 
+ChainKind = Literal["requirement_analysis", "function", "api", "ui", "perf"]
 Identifier = Annotated[str, Field(min_length=1, max_length=64)]
 
 
@@ -17,7 +18,7 @@ class FrozenCandidateSource(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, extra="ignore")
 
     requirement_id: Identifier
-    chain_kind: Literal["requirement_analysis", "function", "api", "ui"]
+    chain_kind: ChainKind
     stage: Identifier
     source_kind: Literal["current", "candidate"] | None = None
     candidate_id: Identifier | None = None
@@ -48,7 +49,7 @@ class FrozenRootSource(BaseModel):
 class FrozenSelectedSource(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, extra="ignore")
 
-    chain_kind: Literal["requirement_analysis", "function", "api", "ui"]
+    chain_kind: ChainKind
     stage: Identifier
     source_kind: Literal["current", "candidate"]
     candidate_id: Identifier

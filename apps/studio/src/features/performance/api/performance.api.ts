@@ -6,6 +6,8 @@ import type {
   MonitoringConnection,
   PerfCase,
   PerfRun,
+  PerfReport,
+  ReportMetrics,
   PerfRunSummary,
   PerfSuite,
   PerfSuiteRun,
@@ -52,6 +54,9 @@ export const performanceApi = {
     } = {},
   ) => request<ListResponse<PerfRunSummary>>(`/v1/projects/${projectId}/perf-runs${buildQuery(params)}`),
   getPerfRun: (runId: string) => request<PerfRun>(`/v1/perf-runs/${runId}`),
+  getPerfReport: (id: string, signal: AbortSignal) => request<PerfReport>(`/v1/perf-runs/${encodeURIComponent(id)}/report`, { signal }),
+  getPerfMetrics: (id: string, params: URLSearchParams, signal: AbortSignal) =>
+    request<ReportMetrics>(`/v1/perf-runs/${encodeURIComponent(id)}/metrics?${params}`, { signal }),
   stopPerfRun: (runId: string) =>
     request<Record<string, never>>(`/v1/perf-runs/${runId}/stop`, { method: 'POST' }),
   listPerfSuites: (projectId: string) =>

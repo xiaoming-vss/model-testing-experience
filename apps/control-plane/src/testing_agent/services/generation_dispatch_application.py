@@ -139,8 +139,37 @@ class CandidateDispatchApplication:
                 await self.session.rollback()
                 return replay
             await self.session.rollback()
+            perf_profile = None
+            resolved = []
+            if stage == "perf_scenarios" and request.perf_repository_ids:
+                from testing_agent.services.repository_profile_current import (
+                    RepositoryProfileCurrent,
+                )
+
+                if not self.chain.ui_sources:
+                    raise ErrBadRequest()
+                perf_profile = await RepositoryProfileCurrent(self.chain).read(
+                    requirement_id=requirement_id, actor_id=actor_id
+                )
+                if (
+                    not perf_profile
+                    or perf_profile.candidate_id != request.source_profile_candidate_id
+                ):
+                    raise SourceClosureError("concurrent_change")
+                resolved = [
+                    await self.chain.ui_sources.resolve_current(
+                        current=perf_profile,
+                        project_id=parent.project_id,
+                        user_id=actor_id,
+                        repository_id=repository_id,
+                        gitlab_connection_id=request.gitlab_connection_id,
+                        performance=True,
+                    )
+                    for repository_id in request.perf_repository_ids
+                ]
+                await self.session.rollback()
             prepared: PreparedRequirementDocument | None = None
-            if kind in {"requirement_analysis", "function"}:
+            if kind in {"requirement_analysis", "function", "perf"}:
                 if self.chain.files is None:
                     raise dynamic_error(ErrBadRequest, "需求文件存储不可用")
                 prepared = await prepare_requirement_document(
@@ -170,7 +199,7 @@ class CandidateDispatchApplication:
                 "instruction": request.instruction or "",
                 "generationChainManaged": True,
             }
-            if kind in {"requirement_analysis", "function"}:
+            if kind in {"requirement_analysis", "function", "perf"}:
                 assert prepared is not None
                 root = await lock_prepared_requirement_root(self.session, prepared=prepared)
                 if kind == "requirement_analysis":
@@ -256,6 +285,29 @@ class CandidateDispatchApplication:
             else:
                 raise SourceClosureError("source_unknown")
             roots = configured_source_roots(task, source, root)
+            if kind == "perf":
+                if resolved and perf_profile:
+                    await RepositoryProfileCurrent(self.chain).lock_verified(
+                        requirement_id=requirement_id,
+                        document_root=root,
+                        source_id=perf_profile.candidate_id,
+                        expected=perf_profile,
+                    )
+                    source.update(
+                        bindings=[item.binding for item in resolved],
+                        sourceProfileCandidateId=perf_profile.candidate_id,
+                        perfPins=[
+                            {
+                                "softwareRepositoryId": repo["bindingId"],
+                                "branch": repo["branch"],
+                                "commit": repo["commit"],
+                            }
+                            for repo in (item.repository for item in resolved)
+                        ],
+                    )
+                from testing_agent.services.perf_generation_sources import prepare_perf_sources
+
+                roots = await prepare_perf_sources(self.session, task, source, root, stage, request)
             result = await dispatch_candidate_stage(
                 self.session,
                 task=task,

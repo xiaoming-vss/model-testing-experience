@@ -271,7 +271,30 @@ function requestBody(step, ctx, headers) {
   return asString(resolved);
 }
 
+const started = new Counter('mtx_started');
+const succeeded = new Counter('mtx_succeeded');
+const failed = new Counter('mtx_failed');
+const duration = new Trend('mtx_business_duration', true);
+
 export default function () {
+  if (!plan.chains) return runSteps(plan.steps, plan.data);
+  const chain = plan.chains[exec.scenario.name];
+  // k6 may schedule an extra iteration at the duration boundary. Guard before consuming data.
+  if (exec.scenario.iterationInTest >= chain.planned) return;
+  const begin = Date.now();
+  started.add(1);
+  let ok = false;
+  try {
+    ok = runSteps(chain.steps, plan.data.filter(meta => chain.dataNames.includes(meta.name)));
+  } finally {
+    succeeded.add(ok ? 1 : 0);
+    failed.add(ok ? 0 : 1);
+    duration.add(Date.now() - begin);
+  }
+}
+
+function runSteps(steps, data) {
+  let ok = true;
   const ctx = {
     vars: {},
     data: {},
@@ -280,19 +303,21 @@ export default function () {
   for (const key of plan.envKeys) {
     ctx.env[key] = __ENV[key] === undefined ? '' : __ENV[key];
   }
-  for (const meta of plan.data) {
+  for (const meta of data) {
     const row = pickRow(meta);
     for (const key in row) {
       ctx.data[key] = row[key];
     }
   }
 
-  for (const step of plan.steps) {
+  for (const step of steps) {
     const headers = resolveValue(step.headers || {}, ctx);
     const body = requestBody(step, ctx, headers);
+    const tags = { step: step.name };
+    if (step.reportStep) tags.report_step = step.reportStep;
     const res = http.request(step.method, requestUrl(step, ctx), body, {
       headers: headers,
-      tags: { step: step.name },
+      tags: tags,
     });
     if (res && res.timings && (res.status !== 0 || res.timings.duration > 0)) {
       caseDuration.add(res.timings.duration);
@@ -317,11 +342,12 @@ export default function () {
     }
     stepResults.add(1, { step: step.name, outcome: reason ? 'failed' : 'success' });
     if (reason) {
-      stepFailures.add(1, { step: step.name, reason: reason });
+      ok = false;
+      stepFailures.add(1, Object.assign({ reason: reason }, tags));
       if (step.onFailure === 'abort_test') {
         exec.test.abort('step ' + step.name + ' failed: ' + reason);
       }
-      if (step.onFailure === 'abort_iteration') return;
+      if (step.onFailure === 'abort_iteration') return false;
       continue;
     }
 
@@ -329,9 +355,17 @@ export default function () {
       sleep(step.thinkTimeMs / 1000);
     }
   }
+  return ok;
 }
 
 export function handleSummary(data) {
+  if (plan.chains) {
+    for (const [name, chain] of Object.entries(plan.chains)) {
+      data.metrics['mtx_planned{scenario:' + name + '}'] = {
+        type: 'counter', values: { count: chain.planned },
+      };
+    }
+  }
   return {
     'summary.json': JSON.stringify(data),
   };

@@ -55,6 +55,13 @@ async def direct_attempt_view(
         public_source = {
             key: value for key, value in public_source.items() if key != "sourceContent"
         }
+    if task.task_type == "perf_case_generate":
+        public_source = {
+            key: public_source[key]
+            for key in ("perfPins", "sourceProfileCandidateId", "instruction")
+            if key in public_source
+        }
+        config.pop("perfInput", None)
     if task.task_type == "ui_case_generate":
         public_source = public_ui_source_snapshot(public_source)
     return {

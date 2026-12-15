@@ -69,14 +69,12 @@ function mockRunOptions() {
   vi.spyOn(api, 'getSprints').mockResolvedValue(listResponse([]))
 }
 
-function renderPage(client: QueryClient) {
+function renderPage(client: QueryClient, path = '/performance/suites/suite-1') {
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={['/performance/suites/suite-1']}>
+      <MemoryRouter initialEntries={[path]}>
         <Routes>
           <Route path="/performance/suites/:suiteId" element={<PerformanceSuiteDetailPage />} />
-          <Route path="/performance/runs" element={<div>运行记录占位</div>} />
-          <Route path="/performance/case-runs/:runId" element={<div>单用例运行详情占位</div>} />
           <Route path="/testing" element={<div>性能测试占位</div>} />
         </Routes>
       </MemoryRouter>
@@ -250,9 +248,48 @@ it('选中用例提供运行与运行记录入口，失效时禁用运行', asyn
   client.clear()
 })
 
-it('运行记录入口按当前用例跳转', async () => {
+it('单用例运行记录弹窗按当前用例加载，点击回填到底部控制台', async () => {
+  const caseRunSummary = {
+    runId: 'case-run-1',
+    caseId: 'case-1',
+    projectId: 'project-1',
+    caseVersion: 1,
+    caseName: '登录下单',
+    environmentId: 'env-1',
+    environmentName: '性能环境',
+    monitoringConnectionId: 'monitoring-1',
+    monitoringConnectionName: 'Prometheus',
+    triggerUserId: 'user-1',
+    triggerType: 'manual',
+    status: 'completed' as const,
+    outcome: '' as const,
+    flags: [],
+    errorMessage: '',
+    k6Version: 'v0.54.0',
+    templateVersion: '1.0',
+    scriptSha256: 'abc123',
+    durationMs: 12000,
+    startedAt: '2026-09-27T10:00:00Z',
+    finishedAt: '2026-09-27T10:00:12Z',
+  }
+  const caseRunDetail: PerfRun = {
+    ...caseRunSummary,
+    summary: {
+      metrics: {
+        http_reqs: { values: { count: 1200, rate: 100 } },
+        iterations: { values: { count: 600 } },
+        http_req_duration: { values: { 'p(95)': 42.5, 'p(99)': 88.0 } },
+        http_req_failed: { values: { rate: 0.01 } },
+      },
+    },
+    logTail: 'k6 done',
+    dataFiles: [],
+    monitoring: { connectionId: 'monitoring-1', name: 'Prometheus', remoteWriteUrl: 'http://prom.local/api/v1/write' },
+  }
   vi.spyOn(api, 'getPerfSuite').mockResolvedValue(suite)
   vi.spyOn(api, 'getApiEnvironments').mockResolvedValue(listResponse([environment]))
+  const listRuns = vi.spyOn(api, 'listPerfRuns').mockResolvedValue(listResponse([caseRunSummary], 1))
+  vi.spyOn(api, 'getPerfRun').mockResolvedValue(caseRunDetail)
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   seedOwnerProject(client)
   renderPage(client)
@@ -260,15 +297,52 @@ it('运行记录入口按当前用例跳转', async () => {
   await screen.findByLabelText('用例名称')
   await userEvent.click(screen.getByRole('button', { name: '查看用例 登录下单 的运行记录' }))
 
-  expect(await screen.findByText('运行记录占位')).toBeInTheDocument()
+  const dialog = await screen.findByRole('dialog')
+  expect(within(dialog).getByText(/单用例运行记录/)).toBeInTheDocument()
+  expect(await within(dialog).findByText('case-run-1')).toBeInTheDocument()
+  expect(listRuns).toHaveBeenCalledWith('project-1', expect.objectContaining({
+    caseId: 'case-1',
+    triggerType: 'manual',
+  }))
+
+  expect(within(dialog).getByRole('link', { name: /查看报告/ })).toHaveAttribute('target', '_blank')
+  await userEvent.click(within(dialog).getByText('case-run-1'))
+  expect(await screen.findByText('单用例运行结果')).toBeInTheDocument()
+  expect(await screen.findByText('1,200')).toBeInTheDocument()
+  await waitFor(() => expect(screen.getByRole('link', { name: '查看报告（新标签页）' })).toHaveAttribute('href', '/performance/runs/case-run-1/report'))
   client.clear()
 })
 
-it('单用例运行提交环境与监控接入并进入运行详情', async () => {
+it('单用例运行提交环境与监控接入并在底部控制台展示结果', async () => {
+  const startedRun: PerfRun = {
+    runId: 'case-run-1',
+    caseId: 'case-1',
+    projectId: 'project-1',
+    caseVersion: 1,
+    caseName: '登录下单',
+    environmentId: 'env-1',
+    environmentName: '性能环境',
+    monitoringConnectionId: 'monitoring-1',
+    monitoringConnectionName: 'Prometheus',
+    triggerUserId: 'user-1',
+    triggerType: 'manual',
+    status: 'queued',
+    outcome: '',
+    flags: [],
+    errorMessage: '',
+    k6Version: '',
+    templateVersion: '',
+    scriptSha256: '',
+    durationMs: 0,
+    logTail: '',
+    dataFiles: [],
+  }
   vi.spyOn(api, 'getPerfSuite').mockResolvedValue(suite)
   vi.spyOn(api, 'getApiEnvironments').mockResolvedValue(listResponse([environment]))
+  vi.spyOn(api, 'listPerfRuns').mockResolvedValue(listResponse([], 0))
+  vi.spyOn(api, 'getPerfRun').mockResolvedValue(startedRun)
   mockRunOptions()
-  const startRun = vi.spyOn(api, 'startPerfRun').mockResolvedValue({ runId: 'case-run-1' } as unknown as PerfRun)
+  const startRun = vi.spyOn(api, 'startPerfRun').mockResolvedValue(startedRun)
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   seedOwnerProject(client)
   renderPage(client)
@@ -286,7 +360,83 @@ it('单用例运行提交环境与监控接入并进入运行详情', async () =
     environmentId: 'env-1',
     monitoringConnectionId: 'monitoring-1',
   }))
-  expect(await screen.findByText('单用例运行详情占位')).toBeInTheDocument()
+  expect(await screen.findByText('单用例运行结果')).toBeInTheDocument()
+  expect(screen.getByText('case-run-1')).toBeInTheDocument()
+  client.clear()
+})
+
+it('测试集运行记录弹窗进入测试集报告弹窗并展开用例明细', async () => {
+  const suiteRunSummary = {
+    suiteRunId: 'suite-run-1',
+    suiteId: 'suite-1',
+    projectId: 'project-1',
+    sprintName: '2026-S12',
+    suiteName: '订单压测',
+    environmentId: 'env-1',
+    environmentName: '性能环境',
+    monitoringConnectionId: 'monitoring-1',
+    monitoringConnectionName: 'Prometheus',
+    triggerUserId: 'user-1',
+    triggerType: 'manual',
+    status: 'completed' as const,
+    outcome: '' as const,
+    totalCount: 1,
+    completedCount: 1,
+    failedCount: 0,
+    skippedCount: 0,
+    errorMessage: '',
+    durationMs: 18000,
+    startedAt: '2026-09-27T10:00:00Z',
+    finishedAt: '2026-09-27T10:00:18Z',
+  }
+  vi.spyOn(api, 'getPerfSuite').mockResolvedValue(suite)
+  vi.spyOn(api, 'getApiEnvironments').mockResolvedValue(listResponse([environment]))
+  vi.spyOn(api, 'listPerfSuiteRuns').mockResolvedValue(listResponse([suiteRunSummary], 1))
+  vi.spyOn(api, 'getPerfSuiteRun').mockResolvedValue({
+    ...suiteRunSummary,
+    items: [{
+      itemId: 'item-1',
+      caseId: 'case-1',
+      caseName: '登录下单',
+      orderNo: 1,
+      status: 'completed',
+      outcome: '',
+      childRunId: 'child-run-1',
+      errorMessage: '',
+      startedAt: '2026-09-27T10:00:00Z',
+      finishedAt: '2026-09-27T10:00:18Z',
+      durationMs: 18000,
+      load: { model: 'vus', vus: 10, duration: '18s' },
+      summary: {
+        metrics: {
+          http_reqs: { values: { count: 900, rate: 50 } },
+          iterations: { values: { count: 450 } },
+          http_req_duration: { values: { 'p(95)': 35.2, 'p(99)': 61.8 } },
+          http_req_failed: { values: { rate: 0 } },
+        },
+      },
+      logTail: 'suite item k6 log',
+      flags: [],
+      k6Version: 'v0.54.0',
+    }],
+  })
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  seedOwnerProject(client)
+  renderPage(client)
+
+  await screen.findByLabelText('用例名称')
+  await userEvent.click(await screen.findByRole('button', { name: /运行记录 \(1\)/ }))
+
+  const historyDialog = await screen.findByRole('dialog')
+  expect(await within(historyDialog).findByText('suite-run-1')).toBeInTheDocument()
+  await userEvent.click(within(historyDialog).getByText('suite-run-1'))
+
+  const reportHeading = await screen.findByText(/性能测试集报告/)
+  const reportDialog = reportHeading.closest('[role="dialog"]') as HTMLElement
+  expect(within(reportDialog).getByText('10 VUs · 18s')).toBeInTheDocument()
+  await userEvent.click(within(reportDialog).getByRole('button', { name: /#1.*登录下单/ }))
+  expect(await within(reportDialog).findByText('childRunId：child-run-1')).toBeInTheDocument()
+  expect(within(reportDialog).getByText('35.2 ms')).toBeInTheDocument()
   client.clear()
 })
 

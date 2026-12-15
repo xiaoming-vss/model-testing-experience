@@ -1,6 +1,7 @@
 """Match frozen functional targets before ordinary module generation."""
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -10,15 +11,29 @@ from testing_agent_ai_worker.historical_test_case_artifacts import (
     validate_verification_run_output,
 )
 from testing_agent_ai_worker.skill_names import CASE_PLANNING_SKILL
-from testing_agent_ai_worker.tasks.runtime_json import strip_json_fence
+from testing_agent_ai_worker.tasks.runtime_json import ModelContractError, strip_json_fence
 
-from .validation import generate_validated
+from .step_evidence import check_steps, target_criteria
+from .validation import generate_validated, validate_traceable_points
 
 
 @dataclass(frozen=True)
 class CasePlan:
     targets: list[dict[str, Any]]
     findings: list[dict[str, Any]]
+
+
+def target_check(targets: list[dict[str, Any]], module: str) -> Callable[[dict[str, Any]], None]:
+    """A planned batch covers exactly its targets, each case filed under its target and module."""
+
+    def check(output: dict[str, Any]) -> None:
+        expected = {target["id"] for target in targets}
+        actual = {case.get("generationTargetId") for case in output["cases"]}
+        if actual != expected or any(case["case_module"] != module for case in output["cases"]):
+            raise ModelContractError("用例与本模块待生成目标不一致，须覆盖全部目标并使用清单 ID")
+        check_steps(output["cases"], target_criteria(targets))
+
+    return check
 
 
 def _history_inputs(history: dict) -> tuple[list[dict], list[dict]]:
@@ -92,14 +107,14 @@ def _materialize_plan(
             or seen.intersection(ids)
             or len(set(ids)) != len(ids)
         ):
-            raise ValueError("生成规划包含未知或重复的测试点")
+            raise ModelContractError("生成规划包含未知或重复的测试点")
         seen.update(ids)
         sources = [points[point_id] for point_id in ids]
         primary = sources[0]
         if primary["module"] and primary["module"] != group["module"]:
-            raise ValueError("生成规划必须沿用代表测试点的模块")
+            raise ModelContractError("生成规划必须沿用代表测试点的模块")
         if "impact" in primary and any("impact" not in point for point in sources):
-            raise ValueError("功能测试点必须优先作为合并代表")
+            raise ModelContractError("功能测试点必须优先作为合并代表")
         refs = [point["ref"] for point in sources]
         finding_id = group["findingId"]
         if finding_id is not None:
@@ -109,20 +124,22 @@ def _materialize_plan(
                 or finding["decision"] not in {"reuse", "modify"}
                 or finding["caseId"] in invalidated
             ):
-                raise ValueError("生成规划只能匹配已有的可复用或需修改结论")
+                raise ModelContractError("生成规划只能匹配已有的可复用或需修改结论")
             finding["pointRefs"].extend(refs)
             continue
+        criteria = [g for point in sources for g in point.get("criteria", [])]
         targets.append(
             {
                 "id": ids[0],
                 "module": group["module"],
                 "title": primary["title"],
+                **({"criteria": criteria} if criteria else {}),
                 "pointRefs": refs,
                 "ruleImpacts": [point["impact"] for point in sources if "impact" in point],
             }
         )
     if seen != points.keys():
-        raise ValueError("生成规划遗漏测试点")
+        raise ModelContractError("生成规划遗漏测试点")
     return CasePlan(targets, list(history.values()))
 
 
@@ -130,18 +147,30 @@ async def plan_case_generation(
     *,
     case_names_json: str,
     material: str,
-    history: dict,
+    history: dict | None,
     factory,
     config_path: str | None,
     workspace: str | None,
     session_key: str,
 ) -> CasePlan:
     """Return checked module targets and the original historical conclusions."""
-    supplemental, historical_findings = _history_inputs(history)
+    supplemental, historical_findings = (
+        _history_inputs(history) if history is not None else ([], [])
+    )
+    artifact = json.loads(strip_json_fence(case_names_json))
+    validate_traceable_points(artifact)
+    assigned: dict[str, list[dict]] = {}
+    for item in artifact.get("acceptanceCriteria", []):
+        if "exclusionReason" in item:
+            continue
+        if not item["pointIds"]:
+            raise ModelContractError("有未覆盖的验收条件，请先补充测试点")
+        assigned.setdefault(item["pointIds"][0], []).append(item)
     functional = [
         {
             "module": point["module"],
             "title": point["name"],
+            **({"criteria": assigned[point["id"]]} if point["id"] in assigned else {}),
             "ref": {"stage": "case_names", "pointId": point["id"]},
             **(
                 {"confirmedCriteria": point["confirmedCriteria"]}
@@ -149,7 +178,7 @@ async def plan_case_generation(
                 else {}
             ),
         }
-        for point in json.loads(strip_json_fence(case_names_json))["testPoints"]
+        for point in artifact["testPoints"]
     ]
     points = {
         f"P{index}": point for index, point in enumerate([*functional, *supplemental], start=1)

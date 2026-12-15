@@ -226,7 +226,6 @@ export function useInterfaceConfig(requirementId: string, actorId: string | unde
   const [selection, setSelection] = useState<{ candidateId?: string; observedAttemptId?: string }>({})
   const [targetAttempt, setTargetAttempt] = useState<string>()
   const [externalAttemptId, setExternalAttemptId] = useState<string>()
-  const [conflictLegacyRunId, setConflictLegacyRunId] = useState<string>()
   const [page, setPage] = useState(1)
   const [error, setError] = useState<{ message: string; command: Command }>()
   const pendingKey = [...rootKey(requirementId), 'command', actorId]
@@ -294,7 +293,6 @@ export function useInterfaceConfig(requirementId: string, actorId: string | unde
       if (!ownsCommand()) return
       const data = configErrorData(failure)
       if (data?.reason === 'stage_active' && data.attemptId) setExternalAttemptId(data.attemptId)
-      if (data?.reason === 'stage_active' && data.legacyMatchRunId) setConflictLegacyRunId(data.legacyMatchRunId)
       uncertain = !(failure instanceof ApiError) || failure.status >= 500 || failure.status === 408
       if (command.kind === 'continueExtraction' && (uncertain || data?.reason === 'continuation_changed' || data?.reason === 'concurrent_change')) {
         const target = await readReplacementExtraction(requirementId, command.body.observed)
@@ -312,10 +310,9 @@ export function useInterfaceConfig(requirementId: string, actorId: string | unde
 
   const unifiedRunning = refreshing(attempt) || waitingForOwn || waitingForExternal
   const legacyMatchActive = Boolean(current.data?.active && !unifiedRunning && !externalAttemptId)
-  const legacyMatchRunId = current.data?.legacyMatchRunId ?? (current.data?.active ? conflictLegacyRunId : undefined) ?? undefined
   return {
     current, adoption, candidate, candidates, candidateId, setCandidateId, page, setPage, pageSize, latest, exact, externalAttemptQuery, attempt, result,
-    running: unifiedRunning, legacyMatchActive, legacyMatchRunId, pending, error,
+    running: unifiedRunning, legacyMatchActive, pending, error,
     submit: (command: ConfigCommand) => perform({ ...command, body: { ...command.body, requestId: randomId() } } as Command),
     replay: () => pending?.uncertain ? perform(pending.command, true) : Promise.resolve(undefined),
   }

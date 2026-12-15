@@ -248,7 +248,7 @@ async def lock_candidate_source_closure(
         snapshot = item.source_snapshot
         if not isinstance(snapshot, dict):
             raise SourceClosureError("source_unknown")
-        if item.record.stage == "interface_extract":
+        if item.record.stage in {"interface_extract", "perf_scenarios"}:
             manifest = FrozenCandidateInput.model_validate(item.record.source_manifest)
             configuration = next(
                 (
@@ -258,7 +258,12 @@ async def lock_candidate_source_closure(
                 ),
                 None,
             )
-            ref = (snapshot.get("source") or {}).get(CONFIG_REF)
+            source = snapshot.get("source") or {}
+            if item.record.stage == "perf_scenarios":
+                source = source.get("perfApiSource") or {}
+                if configuration is None:
+                    raise SourceClosureError("source_stale")
+            ref = source.get(CONFIG_REF)
             if (ref is None) != (configuration is None):
                 raise SourceClosureError("source_conflict")
             if configuration is not None:

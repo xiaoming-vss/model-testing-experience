@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from testing_agent.domain.generation_chain import (
     API_INTERFACE_CONFIG,
+    HISTORICAL_REQUIREMENT_STAGE,
     HISTORICAL_TEST_STAGE,
     kind_for_stage,
     optional_upstream_stages,
@@ -189,6 +190,15 @@ async def resolve_run_sources(
             stage=source_stage,
         )
         choice = requested.get(key)
+        if (
+            kind == "perf"
+            and key in optional
+            and not request.include_perf_reference
+            and choice is None
+        ):
+            continue
+        if kind == "perf" and key in optional and request.include_perf_reference and scope is None:
+            raise SourceClosureError("pending_upstream")
         if scope is None and key in optional and choice is None:
             continue
         if scope is None:
@@ -230,7 +240,7 @@ async def resolve_run_sources(
                 )
             )
         ).one_or_none()
-        if row is None and key in optional and choice is None:
+        if row is None and key in optional and choice is None and kind != "perf":
             continue
         if row is None:
             raise SourceClosureError("pending_upstream")
@@ -312,7 +322,7 @@ async def resolve_run_sources(
                 candidates[item.candidate_id].format,
                 (
                     _frozen_material(candidates[item.candidate_id])
-                    if item.stage == HISTORICAL_TEST_STAGE
+                    if item.stage in (HISTORICAL_REQUIREMENT_STAGE, HISTORICAL_TEST_STAGE)
                     else None
                 ),
                 candidates[item.candidate_id].context_json,

@@ -2,7 +2,7 @@
 
 - 状态：现行
 - 负责人：perf-worker maintainer
-- 最近复核：2026-11-19
+- 最近复核：2026-12-14
 - 复核周期：每季度
 - 适用范围：`apps/perf-worker/`
 - 变更/废弃：按[规范变更检查清单](../agents/domain.md#规范变更检查清单)执行；影响跨项目契约时先记录 ADR 并通知消费方。
@@ -21,7 +21,8 @@
 
 - Pydantic 模型使用 `extra="forbid"` 和 camelCase alias；未知字段必须拒绝。
 - `specVersion` 只接受已声明版本；新增版本时同步更新编译器和模板版本。
-- 负载模型只允许 `vus`、`arrival_rate`、`request_rate`、`staged_vus` 之一；`request_rate` 只支持单步骤迭代。`staged_vus` 按 `stages[{target, ramp, hold}]` 编译为 `ramping-vus`，`profile` 仅作展示元数据，不参与执行。
+- 1.1 混合用例使用 `mixed_arrival`，按业务迭代率与权重转换为多个同步启动的独立场景。变量、步骤与数据按链隔离，[运行边界见 ADR 0056](../control-plane/adr/0056-performance-generation-and-mixed-runs.md)。
+- 1.0 负载模型只允许 `vus`、`arrival_rate`、`request_rate`、`staged_vus` 之一；`request_rate` 只支持单步骤迭代。`staged_vus` 按 `stages[{target, ramp, hold}]` 编译为 `ramping-vus`，`profile` 仅作展示元数据，不参与执行。
 - 验收标准来源为 `user_confirmed | model_suggested | missing`；模型建议不能 `confirmed=true`，缺少标准时不能携带 criteria。
 - 模板引用在编译期静态校验：数据列、已提取变量、环境变量和内置生成器之外的占位符一律拒绝。
 - 数据文件必须位于运行规格目录内；拒绝路径穿越、重复列名、空数据和超过上限的文件。

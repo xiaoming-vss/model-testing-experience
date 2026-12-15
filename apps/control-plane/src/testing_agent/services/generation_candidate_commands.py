@@ -170,7 +170,12 @@ class CandidateCommands:
             except ValueError:
                 pass
         content, output_format = await validate_generation_artifact(
-            self.chain.tasks, kind, stage, content, candidate.source_snapshot_json or {}
+            self.chain.tasks,
+            kind,
+            stage,
+            content,
+            candidate.source_snapshot_json or {},
+            editing=True,
         )
         content_hash = generation_content_hash(content, output_format)
         maximum = await self.session.scalar(
@@ -184,6 +189,7 @@ class CandidateCommands:
         context = deepcopy(candidate.context_json) if candidate.context_json is not None else None
         if context is not None:
             context.pop("moduleGeneration", None)
+            context.pop("perfAudit", None)
         attempt = AiGenerationAttempt(
             id=uuid4().hex,
             stage_id=stage_id,

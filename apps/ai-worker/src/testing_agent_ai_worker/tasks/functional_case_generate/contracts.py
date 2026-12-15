@@ -114,10 +114,7 @@ class TestScopeAnalysisOutput(Contract):
         return self
 
 
-class TraceableReviewIssue(Contract):
-    kind: Literal["unsupported", "missing", "granularity", "classification"]
-    targetType: Literal["testPoint", "missing"]
-    targetId: str | None
+class EvidenceRefs(Contract):
     issue: Text
     suggestion: Text
     materialBlockIds: list[Text]
@@ -128,14 +125,160 @@ class TraceableReviewIssue(Contract):
     scopeQuestionIds: list[Text]
 
 
+class TraceableReviewIssue(EvidenceRefs):
+    kind: Literal["unsupported", "missing", "granularity", "classification"]
+    targetType: Literal["testPoint", "missing"]
+    targetId: str | None
+
+
+class CaseReviewIssue(EvidenceRefs):
+    kind: Literal[
+        "unsupported_expectation",
+        "unmet_target",
+        "unreachable_step",
+        "missing_preparation",
+        "duplicate_candidate",
+        "readability",
+        "clarification",
+    ]
+    testPointIds: list[Text]
+    caseIds: list[Text]
+    impact: Text
+
+
+class DuplicateDecision(Contract):
+    groupId: Text
+    relation: Literal["equivalent", "partial", "distinct", "uncertain"]
+    caseIds: list[Text]
+    reason: Text
+
+
+class DuplicateReview(Contract):
+    decisions: list[DuplicateDecision]
+
+
+class CaseReview(Contract):
+    issues: list[CaseReviewIssue]
+
+
+class EvidenceReview(CaseReview):
+    verifiedCriteria: list[Text]
+    triggerSteps: list[Annotated[int, Field(ge=0)]]
+
+
 class TraceableReview(Contract):
     issues: list[TraceableReviewIssue]
+
+
+class AtomicCheck(Contract):
+    action: Text
+    expected: Text
+
+
+class CoverageGoal(Contract):
+    context: Text
+    checks: Annotated[list[AtomicCheck], Field(min_length=1)]
+    materialBlockIds: Annotated[list[Text], Field(min_length=1)]
+
+
+class CoverageInventory(Contract):
+    goals: list[CoverageGoal]
+
+
+class SourceInventory(CoverageInventory):
+    nonGoals: dict[Text, Text] = Field(default_factory=dict)
+
+
+class CoverageReview(TraceableReview):
+    matches: dict[Text, list[Text]]
+    excluded: dict[Text, Text]
+
+
+class RiskCoverageReview(CoverageReview):
+    riskMatches: dict[Text, list[Text]]
+    riskExclusions: dict[Text, Text]
+
+
+class TargetAudit(Contract):
+    verified: list[Text]
+    gaps: dict[Text, Text]
+
+
+class FeedbackItem(Contract):
+    kind: Literal["fact", "scope", "superseded", "ignore", "conflict"]
+    quote: Text
+    statement: Text
+
+
+class FeedbackDecisions(Contract):
+    items: dict[Text, Annotated[list[FeedbackItem], Field(min_length=1)]]
+
+
+class ExpectationChange(Contract):
+    reason: Text
+    action: Text | None
+    expected: Text | None
+
+
+class BasisAudit(Contract):
+    sources: dict[Text, list[Text]]
+    changes: dict[Text, ExpectationChange]
+
+
+class BasisDecision(Contract):
+    quote: Text | None
+    verdict: Literal["apply", "dismiss", "review"]
+    reason: Text
+
+
+class BasisReview(Contract):
+    decisions: dict[Text, BasisDecision]
+
+
+class SharedStep(Contract):
+    action: Text
+    sources: Annotated[list[Text], Field(min_length=1)]
+
+
+class SharedPath(Contract):
+    groupId: Text
+    title: Text
+    members: Annotated[list[Text], Field(min_length=2, max_length=4)]
+    steps: Annotated[list[SharedStep], Field(min_length=1, max_length=6)]
+
+
+class ExecutionPlan(Contract):
+    plans: list[SharedPath]
+
+
+class PathDecision(Contract):
+    planId: Text
+    approve: bool
+    reason: Text
+
+
+class ExecutionReview(Contract):
+    decisions: list[PathDecision]
+
+
+class AssertionStep(Contract):
+    assertion: Text
+    step: Annotated[int, Field(gt=0)]
+
+
+class AssertionReview(Contract):
+    unchanged: list[Text]
+    revised: dict[Text, Annotated[list[AssertionStep], Field(min_length=1)]]
+    unresolved: dict[Text, Text]
 
 
 class GeneratedCase(Contract):
     # Accepted so a model that echoes an ID is not repaired, but never kept: identity is
     # issued by `case_ids.assign_case_ids` after validation.
     case_id: str | None = Field(default=None, exclude=True)
+    criterionSteps: dict[Text, Annotated[int, Field(gt=0)]] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
     generationTargetId: Text | None = Field(default=None, exclude_if=lambda value: value is None)
     case_module: Text
     case_title: Text
@@ -315,7 +458,21 @@ class RelationAnalysisOutput(Contract):
 CONTRACTS = {
     "requirement_analysis": TestScopeAnalysisOutput,
     "traceable_case_audit": TraceableReview,
+    "coverage_inventory": CoverageInventory,
+    "source_inventory": SourceInventory,
+    "coverage_review": CoverageReview,
+    "risk_coverage": RiskCoverageReview,
     "detailed_cases": DetailedCasesOutput,
     "case_planning": CasePlanningOutput,
+    "case_review": CaseReview,
+    "evidence_review": EvidenceReview,
+    "assertion_review": AssertionReview,
+    "target_audit": TargetAudit,
+    "feedback_decisions": FeedbackDecisions,
+    "basis_audit": BasisAudit,
+    "basis_review": BasisReview,
+    "execution_plan": ExecutionPlan,
+    "execution_review": ExecutionReview,
+    "duplicate_review": DuplicateReview,
     "relation_analysis": RelationAnalysisOutput,
 }

@@ -148,3 +148,24 @@ def test_request_identity_binds_mode_selection_and_instruction():
     injected = request.model_copy(update={"config_json": {"caseNames": {"forged": True}}})
     with pytest.raises(SourceClosureError, match="source_conflict"):
         build(injected, sources)
+
+
+def test_adopted_feedback_is_bound_to_basis_and_cannot_be_supplied_by_client():
+    request, sources = source_fixture()
+    feedback = [{"id": "abc", "stage": "case_names", "text": "取消后无效"}]
+    enriched = build_candidate_input_snapshot(
+        requirement_id="req",
+        kind="function",
+        stage="detailed_cases",
+        request=request,
+        sources=sources,
+        source={"requirementId": "req", "name": "task"},
+        attachment_hashes={},
+        feedback=feedback,
+    )
+    assert enriched["config"]["adoptedFeedback"] == feedback
+    assert enriched["candidateBasisHash"] != build(request, sources)["candidateBasisHash"]
+    assert enriched["currentOutput"] == ""
+    forged = request.model_copy(update={"config_json": {"adoptedFeedback": feedback}})
+    with pytest.raises(SourceClosureError, match="source_conflict"):
+        build(forged, sources)

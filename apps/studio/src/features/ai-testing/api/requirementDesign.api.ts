@@ -1,6 +1,6 @@
 import { request } from '@/shared/api/request'
 
-export type RequirementDesignKind = 'requirement_analysis' | 'function' | 'api' | 'ui'
+export type RequirementDesignKind = 'requirement_analysis' | 'function' | 'api' | 'ui' | 'perf'
 export type RequirementDesignTask = {
   taskId: string
   kind: RequirementDesignKind

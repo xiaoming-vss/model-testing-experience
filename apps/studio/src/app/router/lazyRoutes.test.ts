@@ -19,8 +19,6 @@ describe('route-level lazy loading', () => {
     'BaseServicesPage',
     'BugDetailPage',
     'PerformanceSuiteDetailPage',
-    'PerformanceRunDetailPage',
-    'PerformanceCaseRunDetailPage',
   ])('lazy-loads the %s route', (page) => {
     expect(appShellSource).toContain(`const ${page} = lazy(() => import(`)
   })

@@ -15,8 +15,10 @@ vi.mock('./CandidateStageWorkspace', () => ({
 vi.mock('@/domain/projects/hooks/useProjectAccess', () => ({ useProjectAccess: () => ({ can: () => true }) }))
 
 const url = '/v1/requirements/req/generation/api/stages/interface_extract/attempts/extract-1'
-const target = { attemptId: 'extract-1', confirmationId: 'confirmation-1' }
-const queued = { ...target, status: 'pending', candidateId: null, errorMessage: '' }
+const target: ConfigExtractionTarget = { attemptId: 'extract-1', confirmationId: null,
+  configCandidateId: 'config-1', configSnapshotId: 'snapshot-1', currentToken: 'token-1' }
+const queued = { attemptId: target.attemptId, confirmationId: null, status: 'pending', candidateId: null, errorMessage: '',
+  interfaceConfigRef: { candidateId: target.configCandidateId, snapshotId: target.configSnapshotId } }
 const reply = (data: unknown, status = 200) => Response.json({ code: status === 200 ? 0 : status, data }, { status })
 const fetcher = vi.fn<typeof fetch>()
 const clients: QueryClient[] = []
@@ -184,7 +186,7 @@ it('按尝试定位指定候选，当前已采用或候选分页不参与定位'
   const current = vi.spyOn(generationCandidatesApi, 'current')
   const list = vi.spyOn(generationCandidatesApi, 'list')
   const detail = vi.spyOn(generationCandidatesApi, 'detail').mockResolvedValue({
-    candidateId: 'exact-candidate', currentAttemptId: target.attemptId, apiMatchContext: { confirmationId: target.confirmationId },
+    candidateId: 'exact-candidate', currentAttemptId: target.attemptId,
   } as never)
   mount()
   expect(await screen.findByText('提取候选 exact-candidate')).toBeVisible()
@@ -193,25 +195,12 @@ it('按尝试定位指定候选，当前已采用或候选分页不参与定位'
   expect(list).not.toHaveBeenCalled()
 })
 
-it('旧接口下扫描第二页，且未核对之前不展示其他已采用结果', async () => {
-  fetcher.mockResolvedValue(reply(null, 404))
-  const list = vi.spyOn(generationCandidatesApi, 'list')
-    .mockResolvedValueOnce({ items: [{ candidateId: 'other-adopted', currentAttemptId: 'other-attempt' } as never], total: 21, page: 1, pageSize: 20 })
-    .mockResolvedValueOnce({ items: [{ candidateId: 'second-page', currentAttemptId: target.attemptId } as never], total: 21, page: 2, pageSize: 20 })
-  const detail = vi.spyOn(generationCandidatesApi, 'detail').mockResolvedValue({
-    candidateId: 'second-page', currentAttemptId: target.attemptId, apiMatchContext: { confirmationId: target.confirmationId },
-  } as never)
-  mount()
-  expect(await screen.findByText('提取候选 second-page')).toBeVisible()
-  expect(list.mock.calls.map(call => call[3])).toEqual([1, 2])
-  expect(detail).toHaveBeenCalledTimes(1)
-})
-
 it.each([
   [{ ...queued, status: 'failed', errorMessage: '提取执行失败' }, 200, '本次配置提取未完成'],
   [queued, 200, '本次配置提取正在排队'],
   [{ ...queued, status: 'success' }, 200, '此次提取的候选暂不可用'],
   [{ ...queued, confirmationId: 'another-confirmation' }, 200, '无法读取此次配置提取'],
+  [{ ...queued, interfaceConfigRef: { ...queued.interfaceConfigRef, snapshotId: 'other-snapshot' } }, 200, '无法读取此次配置提取'],
   [null, 403, '无法读取此次配置提取'],
 ])('排队、失败、缺少候选及授权错误保持在本次尝试', async (data, status, message) => {
   fetcher.mockResolvedValue(reply(data, status))

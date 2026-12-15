@@ -1,0 +1,219 @@
+{
+  "schemaVersion": "perf_case_input/1.0",
+  "analysis": {
+    "schemaVersion": "perf_scenarios/1.0",
+    "scenarios": [
+      {
+        "id": "browse",
+        "name": "列表到详情",
+        "priority": "P0",
+        "interfaceIds": [
+          "products",
+          "detail"
+        ],
+        "evidence": [
+          {
+            "kind": "code",
+            "pin": {
+              "softwareRepositoryId": "catalog",
+              "branch": "release/demo",
+              "commit": "abcdef12abcdef12abcdef12abcdef12abcdef12"
+            },
+            "path": "src/ProductService.java",
+            "startLine": 62,
+            "endLine": 64,
+            "symbol": "list",
+            "fact": "逐条查询价格"
+          }
+        ],
+        "hypothesis": "列表变长可能放大查询次数",
+        "experiment": "固定速率，比较两种目录规模，另查 SQL 数",
+        "observations": [
+          "P95",
+          "错误率"
+        ],
+        "dataNeeds": [],
+        "risks": []
+      },
+      {
+        "id": "category",
+        "name": "分类读取",
+        "priority": "P0",
+        "interfaceIds": [
+          "categories"
+        ],
+        "evidence": [
+          {
+            "kind": "interface",
+            "sourceRef": "categories",
+            "fact": "分类接口返回数组"
+          }
+        ],
+        "hypothesis": "目录规模可能影响响应",
+        "experiment": "比较小目录与大目录的响应时间",
+        "observations": [
+          "P95",
+          "错误率"
+        ],
+        "dataNeeds": [],
+        "risks": []
+      }
+    ],
+    "gaps": []
+  },
+  "design": {
+    "schemaVersion": "perf_plans/1.0",
+    "plans": [
+      {
+        "id": "base",
+        "name": "浏览基准",
+        "scenarioIds": [
+          "browse"
+        ],
+        "load": {
+          "model": "vus",
+          "vus": 1,
+          "durationSec": 60
+        },
+        "origins": {
+          "/load": {
+            "origin": "suggestion",
+            "basis": "短时验证，VU 上限按环境预算预留"
+          }
+        },
+        "targets": [
+          {
+            "scope": "detail",
+            "metric": "p95_ms",
+            "op": "lte",
+            "value": 500,
+            "origin": "requirement",
+            "basis": "g2"
+          }
+        ],
+        "stopConditions": [
+          "出现非预期写操作时人工停止"
+        ],
+        "datasets": []
+      },
+      {
+        "id": "mix",
+        "name": "混合读取",
+        "scenarioIds": [
+          "browse",
+          "category"
+        ],
+        "load": {
+          "model": "mixed_arrival",
+          "ratePerSecond": 10,
+          "durationSec": 60,
+          "allocations": [
+            {
+              "scenarioId": "browse",
+              "weightPct": 70,
+              "preAllocatedVUs": 3,
+              "maxVUs": 12
+            },
+            {
+              "scenarioId": "category",
+              "weightPct": 30,
+              "preAllocatedVUs": 3,
+              "maxVUs": 12
+            }
+          ]
+        },
+        "origins": {
+          "/load": {
+            "origin": "suggestion",
+            "basis": "短时验证，VU 上限按环境预算预留"
+          },
+          "/load/ratePerSecond": {
+            "origin": "user",
+            "basis": "g1"
+          },
+          "/load/durationSec": {
+            "origin": "user",
+            "basis": "g1"
+          },
+          "/load/allocations/0/weightPct": {
+            "origin": "user",
+            "basis": "g1"
+          },
+          "/load/allocations/1/weightPct": {
+            "origin": "user",
+            "basis": "g1"
+          }
+        },
+        "targets": [
+          {
+            "scope": "detail",
+            "metric": "p95_ms",
+            "op": "lte",
+            "value": 500,
+            "origin": "requirement",
+            "basis": "g2"
+          }
+        ],
+        "stopConditions": [
+          "出现非预期写操作时人工停止"
+        ],
+        "datasets": []
+      }
+    ],
+    "gaps": []
+  },
+  "interfaces": [
+    {
+      "interfaceId": "products",
+      "softwareRepositoryId": "catalog",
+      "configKey": "products",
+      "method": "GET",
+      "fullPath": "/products",
+      "config": {
+        "method": "GET",
+        "path": "/products",
+        "response": [
+          {
+            "id": "string"
+          }
+        ]
+      }
+    },
+    {
+      "interfaceId": "detail",
+      "softwareRepositoryId": "catalog",
+      "configKey": "detail",
+      "method": "GET",
+      "fullPath": "/products/{id}",
+      "config": {
+        "method": "GET",
+        "path": "/products/{id}",
+        "response": {
+          "id": "string"
+        },
+        "path_params": {
+          "id": "string (必传)"
+        }
+      }
+    },
+    {
+      "interfaceId": "categories",
+      "softwareRepositoryId": "catalog",
+      "configKey": "categories",
+      "method": "GET",
+      "fullPath": "/categories",
+      "config": {
+        "method": "GET",
+        "path": "/categories",
+        "response": [
+          {
+            "name": "string"
+          }
+        ]
+      }
+    }
+  ],
+  "apiCases": [],
+  "envNames": [],
+  "instructions": "失败结束本次迭代"
+}

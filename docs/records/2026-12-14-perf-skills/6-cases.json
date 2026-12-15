@@ -1,0 +1,155 @@
+{
+  "schemaVersion": "perf_cases/1.0",
+  "cases": [
+    {
+      "planId": "base",
+      "name": "浏览基准",
+      "chains": [
+        {
+          "scenarioId": "browse",
+          "steps": [
+            {
+              "interfaceId": "products",
+              "name": "列表",
+              "path": "/products",
+              "headers": {},
+              "contentType": "none",
+              "body": null,
+              "expectedStatuses": [
+                200
+              ],
+              "checks": [
+                {
+                  "type": "json",
+                  "path": "0.id",
+                  "op": "exists",
+                  "value": null
+                }
+              ],
+              "extract": [
+                {
+                  "name": "productId",
+                  "from": "json",
+                  "path": "0.id"
+                }
+              ],
+              "onFailure": "abort_iteration",
+              "thinkTimeMs": 0
+            },
+            {
+              "interfaceId": "detail",
+              "name": "详情",
+              "path": "/products/{{var.productId}}",
+              "headers": {},
+              "contentType": "none",
+              "body": null,
+              "expectedStatuses": [
+                200
+              ],
+              "checks": [
+                {
+                  "type": "json",
+                  "path": "id",
+                  "op": "exists",
+                  "value": null
+                }
+              ],
+              "extract": [],
+              "onFailure": "abort_iteration",
+              "thinkTimeMs": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "planId": "mix",
+      "name": "混合读取",
+      "chains": [
+        {
+          "scenarioId": "browse",
+          "steps": [
+            {
+              "interfaceId": "products",
+              "name": "列表",
+              "path": "/products",
+              "headers": {},
+              "contentType": "none",
+              "body": null,
+              "expectedStatuses": [
+                200
+              ],
+              "checks": [
+                {
+                  "type": "json",
+                  "path": "0.id",
+                  "op": "exists",
+                  "value": null
+                }
+              ],
+              "extract": [
+                {
+                  "name": "productId",
+                  "from": "json",
+                  "path": "0.id"
+                }
+              ],
+              "onFailure": "abort_iteration",
+              "thinkTimeMs": 0
+            },
+            {
+              "interfaceId": "detail",
+              "name": "详情",
+              "path": "/products/{{var.productId}}",
+              "headers": {},
+              "contentType": "none",
+              "body": null,
+              "expectedStatuses": [
+                200
+              ],
+              "checks": [
+                {
+                  "type": "json",
+                  "path": "id",
+                  "op": "exists",
+                  "value": null
+                }
+              ],
+              "extract": [],
+              "onFailure": "abort_iteration",
+              "thinkTimeMs": 0
+            }
+          ]
+        },
+        {
+          "scenarioId": "category",
+          "steps": [
+            {
+              "interfaceId": "categories",
+              "name": "分类",
+              "path": "/categories",
+              "headers": {},
+              "contentType": "none",
+              "body": null,
+              "expectedStatuses": [
+                200
+              ],
+              "checks": [
+                {
+                  "type": "json",
+                  "path": "0.name",
+                  "op": "exists",
+                  "value": null
+                }
+              ],
+              "extract": [],
+              "onFailure": "abort_iteration",
+              "thinkTimeMs": 0
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "gaps": []
+}

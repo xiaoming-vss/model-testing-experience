@@ -26,7 +26,8 @@ class AiGenerationStage(Base):
             "生成链阶段标识：requirement_review/extracting_text/historical_requir"
             "ement_relations/historical_test_case_verification/requiremen"
             "t_analysis/case_names/detailed_cases/interface_extract/api_d"
-            "esign/generate/ui_surface/ui_design/ui_yaml"
+            "esign/generate/ui_surface/ui_design/ui_yaml/"
+            "perf_scenarios/perf_plans/perf_cases"
         ),
     )
     review_status: Mapped[str] = mapped_column(

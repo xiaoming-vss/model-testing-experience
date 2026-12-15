@@ -65,7 +65,11 @@ def current_import_signature(
             "kind": kind,
             "stage": stage,
             "actorId": actor_id,
-            "request": request.model_dump(mode="json", by_alias=True, exclude={"request_id"}),
+            "request": request.model_dump(
+                mode="json",
+                by_alias=True,
+                exclude={"request_id"} if request.perf_files else {"request_id", "perf_files"},
+            ),
         },
     )
 
@@ -117,6 +121,7 @@ class CurrentImportCoordinator:
         actor_id: str,
         confirm_overwrite: bool,
         preview_only: bool,
+        perf_files: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         if source.kind == "function":
             return await import_function_run(
@@ -133,6 +138,18 @@ class CurrentImportCoordinator:
                 confirm_overwrite,
                 actor_id,
                 preview_only=preview_only,
+            )
+        if source.kind == "perf":
+            from testing_agent.services.perf_candidate_import import apply_performance_import
+
+            return await apply_performance_import(
+                self.session,
+                source,
+                target_id,
+                actor_id,
+                confirm_overwrite,
+                preview_only,
+                perf_files or {},
             )
         if source.kind == "ui":
             return await import_ui_run(
@@ -152,6 +169,7 @@ class CurrentImportCoordinator:
         kind: DesignKind,
         stage: str,
         current_token: str,
+        perf_files: dict[str, str] | None = None,
         target_id: str,
         actor_id: str,
         current_root_hashes: dict[RootKey, str],
@@ -165,6 +183,7 @@ class CurrentImportCoordinator:
             kind=kind,
             stage=stage,
             current_token=current_token,
+            perf_files=perf_files,
             target_id=target_id,
             actor_id=actor_id,
             current_root_hashes=current_root_hashes,
@@ -177,6 +196,7 @@ class CurrentImportCoordinator:
             actor_id=actor_id,
             confirm_overwrite=False,
             preview_only=True,
+            perf_files=perf_files,
         )
         conflicts = result.get("conflicts") or []
         if not isinstance(conflicts, list) or any(not isinstance(item, dict) for item in conflicts):
@@ -255,6 +275,7 @@ class CurrentImportCoordinator:
                     actor_id=actor_id,
                     confirm_overwrite=request.confirm_overwrite,
                     preview_only=False,
+                    perf_files=request.perf_files,
                 )
                 if result.get("requiresConfirmation"):
                     conflicts = result.get("conflicts") or []

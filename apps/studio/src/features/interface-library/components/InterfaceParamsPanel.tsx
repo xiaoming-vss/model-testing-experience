@@ -76,6 +76,8 @@ export function InterfaceParamsPanel({ title, hint, location, rows, readOnly, on
                   </td>
                   <td className={KV_BODY_CELL_CLASS}>
                     <Input
+                      variant="borderless"
+                      className="rounded-md border border-transparent font-mono hover:border-[var(--srf-divider)] hover:bg-[var(--srf-card-meta-bg)] focus:border-[var(--srf-accent-border)] focus:bg-[var(--srf-card)]"
                       value={row.name}
                       disabled={readOnly}
                       placeholder="参数名"
@@ -85,6 +87,8 @@ export function InterfaceParamsPanel({ title, hint, location, rows, readOnly, on
                   </td>
                   <td className={KV_BODY_CELL_CLASS}>
                     <Select
+                      variant="borderless"
+                      className="w-full rounded-md hover:bg-[var(--srf-card-meta-bg)]"
                       value={row.type}
                       disabled={readOnly}
                       aria-label={`参数类型${index + 1}`}
@@ -102,6 +106,8 @@ export function InterfaceParamsPanel({ title, hint, location, rows, readOnly, on
                   </td>
                   <td className={KV_BODY_CELL_CLASS}>
                     <Input
+                      variant="borderless"
+                      className="rounded-md border border-transparent font-mono hover:border-[var(--srf-divider)] hover:bg-[var(--srf-card-meta-bg)] focus:border-[var(--srf-accent-border)] focus:bg-[var(--srf-card)]"
                       value={row.example}
                       disabled={readOnly}
                       placeholder="示例值"
@@ -111,6 +117,8 @@ export function InterfaceParamsPanel({ title, hint, location, rows, readOnly, on
                   </td>
                   <td className={KV_BODY_CELL_CLASS}>
                     <Input
+                      variant="borderless"
+                      className="rounded-md border border-transparent hover:border-[var(--srf-divider)] hover:bg-[var(--srf-card-meta-bg)] focus:border-[var(--srf-accent-border)] focus:bg-[var(--srf-card)]"
                       value={row.description}
                       disabled={readOnly}
                       placeholder="说明"

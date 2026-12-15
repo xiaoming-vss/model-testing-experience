@@ -88,7 +88,9 @@ class PerfSuiteService:
             steps = case_spec.get("steps") or []
             data = case_spec.get("data") or []
             load = case_spec.get("load") or {}
-            step_count += len(steps)
+            step_count += len(steps) + sum(
+                len(chain["steps"]) for chain in case_spec.get("chains", [])
+            )
             data_file_count += len(data)
             model = str(load.get("model") or "")
             if model and model not in load_models:

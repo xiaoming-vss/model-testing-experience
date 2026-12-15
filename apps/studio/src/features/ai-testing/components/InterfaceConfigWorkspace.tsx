@@ -103,7 +103,7 @@ function CaptureMainContent({
 export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
   const {
     actorId, projectId, requirementId, open, onClose, inspectorContainer, inspectorActionContainer,
-    chooseConnection, onOpenLegacyExtraction, extractionFailureRunId,
+    embedded = false,
   } = props
   const workspace = useConfigWorkspace(props)
   const {
@@ -184,7 +184,7 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
       : finishAdd(savedReceipt(await save({ addInterfaceIds: interfaceIds }, pickerSession.source, pickerSession.viewKey)), interfaceIds.length)
   const replayAdd = async () => { if (uncertainAdd) finishAdd(savedReceipt(await replay()), uncertainAdd.ids.length) }
 
-  const others = candidates.data?.items.filter(item => item.candidateId !== currentId && item.candidateId !== candidateId) ?? []
+  const others = candidates.data?.items?.filter(item => item.candidateId !== currentId && item.candidateId !== candidateId) ?? []
   const latestCandidate = (result?.status === 'succeeded' ? result.candidateId : undefined) ?? undefined
   const hasLatestTile = Boolean(latestCandidate && !others.some(item => item.candidateId === latestCandidate) &&
     latestCandidate !== currentId && latestCandidate !== candidateId)
@@ -192,57 +192,65 @@ export function InterfaceConfigWorkspace(props: InterfaceConfigWorkspaceProps) {
     <StageActions workspace={workspace} running={running} readError={readError}
       onRetryRemoval={removal.retryId ? () => removal.requestRemoval(removal.retryId!) : undefined}
       canRetryRemoval={canMutateVersion} replayRemoval={removal.replayRemoval}
-      replayAdd={uncertainAdd ? replayAdd : undefined}
-      onOpenLegacyMatch={runId => legacy.setMatchModal({ runId })} />
+      replayAdd={uncertainAdd ? replayAdd : undefined} />
+  )
+
+  const innerSurface = (
+    <>
+      <div className={`tp-surface ${configStyles.surface} flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-(--srf-card)`}>
+        <div role="toolbar" aria-label={showList ? '接口清单筛选与操作' : '接口清单操作'}
+          className="flex shrink-0 flex-wrap items-center gap-2 border-b border-(--srf-divider) bg-(--app-list-toolbar-bg) px-4 py-2">
+          {showList ? <InterfaceCaptureFilterControls filters={filters} /> : null}
+          <CaptureToolbarActions key="capture-toolbar-actions" busy={busy}
+            fetching={isCurrentView ? current.isFetching : candidate.isFetching}
+            canChange={canChange} canMutate={canMutateVersion} onRefresh={refresh} onOpenPicker={openPicker} />
+        </div>
+
+        <CaptureNotices workspace={workspace} running={running} showRunningPanel={showRunningPanel}
+          onShowRunning={() => setInspectListWhileRunningId(undefined)} warningMessages={warningMessages}
+          visibleAddedNotice={visibleAddedNotice} onDismissAdded={() => setAddedNotice(undefined)}
+          removal={removal} currentDetailError={currentDetail.isError} canChange={canChange}
+          onRetryCurrentDetail={() => void currentDetail.refetch()}
+          showInlineAmbiguous={showInlineAmbiguous} />
+
+        <CaptureMainContent workspace={workspace} filters={filters} removal={removal} legacyPanelProps={legacy.panelProps}
+          showList={showList} showAmbiguousBody={showAmbiguousBody} showRunningPanel={showRunningPanel}
+          showFailedPanel={showFailedPanel} isLoading={isLoading} emptyKind={emptyKind}
+          emptyRematchRetryId={emptyRematchRetryId} activityEntries={activityEntries} canMutateVersion={canMutateVersion}
+          onInspectRunning={() => setInspectListWhileRunningId(attempt?.attemptId ?? 'active')}
+          onDismissFailure={setDismissedFailureId} onOpenPicker={openPicker}
+          onCreateEmpty={isCurrentView && !currentId && canWrite ? () => void workspace.createEmptyCandidate() : undefined} />
+
+        <CaptureWorkspaceFooter showList={showList} filteredCount={filters.filtered.length} totalCount={items.length}
+          hasList={Boolean(list)} isLoading={isLoading} awaitingCurrent={awaitingCurrent} hasReadError={Boolean(readError)}
+          isCurrentView={isCurrentView} currentId={currentId} shownId={shownId} hasSeed={Boolean(seed)}
+          isAmbiguous={showInlineAmbiguous} readOnly={!canChange} zeroHitEmpty={autoZeroHit} />
+      </div>
+      {!inspectorActionContainer ? footer : null}
+    </>
   )
 
   return (
     <>
-      <GenerationArtifactFrame open={open} hideHeader={Boolean(inspectorContainer)} title={INTERFACE_CONFIG_LABEL} onCancel={onClose}
-        className={`${chainStyles.scope} ${canvasStyles.scope} generation-chain-modal`}>
-        <div className={`tp-surface ${configStyles.surface} flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-(--srf-card)`}>
-          <div role="toolbar" aria-label={showList ? '接口清单筛选与操作' : '接口清单操作'}
-            className="flex shrink-0 flex-wrap items-center gap-2 border-b border-(--srf-divider) bg-(--app-list-toolbar-bg) px-4 py-2">
-            {showList ? <InterfaceCaptureFilterControls filters={filters} /> : null}
-            <CaptureToolbarActions key="capture-toolbar-actions" busy={busy}
-              fetching={isCurrentView ? current.isFetching : candidate.isFetching}
-              canChange={canChange} canMutate={canMutateVersion} onRefresh={refresh} onOpenPicker={openPicker} />
-          </div>
-
-          <CaptureNotices workspace={workspace} running={running} showRunningPanel={showRunningPanel}
-            onShowRunning={() => setInspectListWhileRunningId(undefined)} warningMessages={warningMessages}
-            visibleAddedNotice={visibleAddedNotice} onDismissAdded={() => setAddedNotice(undefined)}
-            removal={removal} currentDetailError={currentDetail.isError} canChange={canChange}
-            onRetryCurrentDetail={() => void currentDetail.refetch()}
-            onOpenLegacyMatch={options => legacy.setMatchModal(options ?? {})}
-            showInlineAmbiguous={showInlineAmbiguous} />
-
-          <CaptureMainContent workspace={workspace} filters={filters} removal={removal} legacyPanelProps={legacy.panelProps}
-            showList={showList} showAmbiguousBody={showAmbiguousBody} showRunningPanel={showRunningPanel}
-            showFailedPanel={showFailedPanel} isLoading={isLoading} emptyKind={emptyKind}
-            emptyRematchRetryId={emptyRematchRetryId} activityEntries={activityEntries} canMutateVersion={canMutateVersion}
-            onInspectRunning={() => setInspectListWhileRunningId(attempt?.attemptId ?? 'active')}
-            onDismissFailure={setDismissedFailureId} onOpenPicker={openPicker}
-            onCreateEmpty={isCurrentView && !currentId && canWrite ? () => void legacy.createEmpty() : undefined} />
-
-          <CaptureWorkspaceFooter showList={showList} filteredCount={filters.filtered.length} totalCount={items.length}
-            hasList={Boolean(list)} isLoading={isLoading} awaitingCurrent={awaitingCurrent} hasReadError={Boolean(readError)}
-            isCurrentView={isCurrentView} currentId={currentId} shownId={shownId} hasSeed={Boolean(seed)}
-            isAmbiguous={showInlineAmbiguous} readOnly={!canChange} zeroHitEmpty={autoZeroHit} />
+      {embedded ? (
+        <div className={`${chainStyles.scope} ${canvasStyles.scope} flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden`}>
+          {innerSurface}
         </div>
-        {!inspectorActionContainer ? footer : null}
-      </GenerationArtifactFrame>
+      ) : (
+        <GenerationArtifactFrame open={open} hideHeader={Boolean(inspectorContainer)} title={INTERFACE_CONFIG_LABEL} onCancel={onClose}
+          className={`${chainStyles.scope} ${canvasStyles.scope} generation-chain-modal`}>
+          {innerSurface}
+        </GenerationArtifactFrame>
+      )}
       {open && inspectorContainer ? createPortal(
-        <CandidateRail workspace={workspace} others={others} latestCandidate={latestCandidate} hasLatestTile={hasLatestTile} running={running}
-          onOpenLegacySources={() => legacy.setModalOpen(true)} onOpenLegacyMatch={runId => legacy.setMatchModal({ runId })} />,
+        <CandidateRail workspace={workspace} others={others} latestCandidate={latestCandidate} hasLatestTile={hasLatestTile} running={running} />,
         inspectorContainer,
       ) : null}
       {open && inspectorActionContainer ? createPortal(footer, inspectorActionContainer) : null}
-      <WorkspaceModals projectId={projectId} requirementId={requirementId} actorId={actorId} listIds={list?.interfaceIds ?? []}
+      <WorkspaceModals projectId={projectId} requirementId={requirementId} listIds={list?.interfaceIds ?? []}
         pickerSession={pickerSession} pickerVersionChanged={pickerVersionChanged} uncertainAdd={uncertainAdd} busy={busy}
-        errorMessage={localError ?? error?.message} removal={removal} legacy={legacy} extractionFailureRunId={extractionFailureRunId}
-        chooseConnection={chooseConnection} onReplayAdd={replayAdd} onClosePicker={() => setPickerSession(undefined)}
-        onAddInterfaces={handleAddInterfaces} onOpenLegacyExtraction={onOpenLegacyExtraction} />
+        errorMessage={localError ?? error?.message} removal={removal}
+        onReplayAdd={replayAdd} onClosePicker={() => setPickerSession(undefined)} onAddInterfaces={handleAddInterfaces} />
     </>
   )
 }

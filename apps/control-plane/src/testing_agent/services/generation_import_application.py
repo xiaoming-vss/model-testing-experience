@@ -46,7 +46,7 @@ class CurrentImportApplication:
         # transaction reauthorizes and verifies all identities under row locks.
         await self.session.rollback()
         prepared = None
-        if kind == "function":
+        if kind in ("function", "perf"):
             if self.chain.files is None:
                 raise dynamic_error(ErrBadRequest, "需求文件存储不可用")
             prepared = await prepare_requirement_document(
@@ -71,6 +71,7 @@ class CurrentImportApplication:
         stage: str,
         current_token: str,
         target_id: str,
+        perf_files: dict[str, str] | None = None,
         actor_id: str,
         now: int | None = None,
     ) -> CurrentImportPreview:
@@ -83,6 +84,7 @@ class CurrentImportApplication:
                 stage=stage,
                 current_token=current_token,
                 target_id=target_id,
+                perf_files=perf_files,
                 actor_id=actor_id,
                 current_root_hashes=roots,
                 secret=self.secret,

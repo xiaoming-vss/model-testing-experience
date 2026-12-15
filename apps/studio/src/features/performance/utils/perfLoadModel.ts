@@ -1,7 +1,7 @@
 import { parseDocument } from 'yaml'
 import { toRecord } from '@/shared/utils/value'
 
-export type PerfLoadModel = 'vus' | 'arrival_rate' | 'request_rate' | 'staged_vus'
+export type PerfLoadModel = 'vus' | 'arrival_rate' | 'request_rate' | 'staged_vus' | 'mixed_arrival'
 export type PerfLoadTimeUnit = '1s' | '1m'
 export type PerfLoadProfile = 'step' | 'spike' | 'custom'
 
@@ -11,7 +11,9 @@ export type PerfLoadStage = {
   holdSeconds: number
 }
 
+export type PerfChain = { scenarioId: string; weightPct: number; preAllocatedVUs: number; maxVUs: number; dataNames: string[] }
 export type PerfLoadFormValues = {
+  chains?: PerfChain[]
   model: PerfLoadModel
   vus: number
   durationSeconds: number
@@ -32,6 +34,7 @@ export type PerfLoadCurvePoint = {
 }
 
 export const PERF_LOAD_MODEL_LABELS: Record<PerfLoadModel, string> = {
+  mixed_arrival: '混合业务',
   vus: '固定并发',
   arrival_rate: '固定到达率',
   request_rate: '固定请求速率',
@@ -147,6 +150,10 @@ export function readPerfLoadFromYaml(yamlText: string): PerfLoadFormValues | nul
   const load = toRecord(caseNode?.load)
   if (!load) return null
 
+  if (load.model === 'mixed_arrival' && root?.specVersion === '1.1' && Array.isArray(caseNode?.chains)) {
+    const chains = caseNode.chains.map(({scenarioId,weightPct,preAllocatedVUs,maxVUs,dataNames}) => ({scenarioId,weightPct,preAllocatedVUs,maxVUs,dataNames:dataNames ?? []}))
+    return { ...DEFAULT_LOAD, model:'mixed_arrival', rate:Number(load.ratePerSecond), durationSeconds:Number(load.durationSec), chains }
+  }
   const model = load.model === 'arrival_rate'
     || load.model === 'request_rate'
     || load.model === 'staged_vus'
@@ -176,6 +183,7 @@ export function readPerfLoadFromYaml(yamlText: string): PerfLoadFormValues | nul
 }
 
 export function serializePerfLoad(values: PerfLoadFormValues): Record<string, unknown> {
+  if (values.model === 'mixed_arrival') return { model: values.model, ratePerSecond: values.rate, durationSec: values.durationSeconds }
   if (values.model === 'staged_vus') {
     return {
       model: 'staged_vus',
@@ -239,6 +247,7 @@ export function stagedLoadPoints(values: PerfLoadFormValues): PerfLoadCurvePoint
 }
 
 export function formatPerfLoadSummary(values: PerfLoadFormValues): string {
+  if (values.chains) return '混合业务 · '+values.chains.length+' 条链 · '+values.rate+' 次/秒'
   if (values.model === 'staged_vus') {
     return `${PERF_LOAD_PROFILE_LABELS[values.profile]} · ${values.stages.length} 个阶段，峰值 ${stagedLoadPeakVus(values)} 个 VU，总时长 ${formatPerfLoadDuration(stagedLoadTotalSeconds(values))}`
   }
@@ -263,6 +272,10 @@ export function perfLoadFormError(values: PerfLoadFormValues, stepCount: number)
     }
     if (values.finalDownSeconds < 0) return '结束下降时间不能为负数'
     return ''
+  }
+  if (values.chains) {
+    if (values.chains.reduce((n, c) => n + c.weightPct, 0) !== 100) return '业务链配比之和必须为 100%'
+    if (values.rate <= 0 || values.chains.some(c => c.weightPct <= 0 || c.maxVUs < c.preAllocatedVUs || values.rate * c.weightPct * values.durationSeconds % 100 !== 0)) return '请检查业务链配比、最大 VU 和计划启动次数'
   }
   if (values.durationSeconds <= 0) return '持续时间必须大于 0'
   if (values.model === 'vus' && values.vus <= 0) return 'VUs 必须大于 0'

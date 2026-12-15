@@ -75,6 +75,7 @@ ORDER BY TABLE_NAME, ORDINAL_POSITION;
 - `perf_suite_runs`：一次性能测试集运行的父记录。冻结测试集名称、环境、监控接入快照和 `total/completed/failed/skipped` 计数；状态与 `perf_runs` 一致，本期父运行 `outcome` 固定为 `inconclusive`，不合并子运行结果做验收判定。
 - `perf_suite_run_items`：父运行中的有序用例条目，保存冻结用例名称、`order_no`、条目状态和 `child_run_id`。条目状态为 `pending/queued/running/completed/failed/stopped/canceled/skipped`。
 - `perf_runs`：单条用例的子运行。冻结用例、环境、监控接入和数据文件；`monitoring_snapshot_json` 保存发起时的接入名称和 Remote Write 地址，不含凭据，接入后续修改或删除不影响历史运行；`spec_json` 是脱敏公开规格，`private_payload` 是加密的完整 RunSpec（含环境秘密和 Remote Write 写凭据），`summary_json`/`result_json`/`log_tail` 保存 Worker 回传事实。状态为 `queued/running/stopping/completed/failed/stopped/canceled`，`outcome` 为 `passed/threshold_failed/inconclusive/execution_error/stopped`。索引覆盖用例最近运行、项目最近运行和按状态回收。
+- `perf_run_reports`：手动运行归档队列。run_id 主键，status 和 due_at 联合索引。generation 隔离过期认领。manifest 保存不可变分片索引。运行删除后需保留清理线索，故不级联删除索引。见[报告归档](perf-report.md)。
 - `monitoring_connections`：项目级 Prometheus Remote Write 接入，保存写入地址、认证类型、加密的写入凭据和启用状态。`(project_id, name)` 唯一；响应只暴露认证类型和“是否已配置凭据”。本期不保存查询地址、查询凭据或外部看板配置。
 - `stored_files` 新增代码级用途 `perf_case_data`，对象目录 `perf-case-data`，只允许 CSV/JSON，单文件上限 50 MiB。文件正文只存在 S3；`perf_runs.data_files_json` 与 `perf_cases.data_files_json` 只保存 `fileId/filename/size/sha256`。
 - `worker_tasks.domain` 扩展 `perf`；子运行使用 `task_type="perf_run"` 和 60 秒租约。通用状态列仍为 `pending/claimed/running/stopping/success/failed/canceled`。
@@ -111,6 +112,8 @@ ORDER BY TABLE_NAME, ORDINAL_POSITION;
 - `ai_generation_stages`：任务的稳定阶段，保存当前尝试和活动尝试；输入来源由候选内容的快照保存，不保存业务版本计数。
 - `ai_generation_attempts`：阶段内的生成、修订或人工编辑尝试，保存冻结输入、输出、错误和可选执行关联；人工编辑可以没有 Worker 队列。UI 元素采集尝试可有独立的 `ui_browser_credentials` 加密字段，终止时清除。
 - `ai_generate_imports` 和 `ai_generate_import_requests`：正式资产导入的自包含来源回执及幂等请求，不依赖生成任务或尝试继续存在。
+
+历史草稿处理复用 `ai_generation_review_receipts`。case_applied 和 case_kept 分别记录采用和保留，comment 存放正式用例编号，result_snapshot_id 保存处理后的用例快照指纹。见 [ADR 0064](adr/0064-history-case-drafts.md)。
 
 预发布单基线包含 `requirement_generation_chains`、`ai_generation_candidates`、`ai_generation_stage_contents` 和 `ai_generation_review_receipts`，用于多候选和唯一当前内容。候选以 `(stage_id, origin_attempt_id)` 防止同一尝试重复入池，当前内容以阶段及 `(chain_id, stage)` 保证唯一，并保留空槽令牌；`source_candidate_id` 是阶段本地采用指针，采用和导入只校验该内容自身的冻结来源闭包，不要求上游阶段当前指针一致。材料、功能、API、UI 和画像候选的公开读取、派发、采用及清空入口已接入。
 

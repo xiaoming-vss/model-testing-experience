@@ -15,6 +15,8 @@ AUXILIARY_EXECUTION_TYPES = frozenset(
 def task_type_for(kind: str) -> str:
     if kind in {"test_order_case_visualization", "api_interface_match"}:
         return kind
+    if kind == "perf":
+        return "perf_case_generate"
     if kind == "ui":
         return "ui_case_generate"
     if kind == "function":

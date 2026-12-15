@@ -22,6 +22,7 @@ LABELS = {
     "function": "功能测试",
     "api": "API 测试",
     "ui": "UI 测试",
+    "perf": "性能测试",
 }
 
 

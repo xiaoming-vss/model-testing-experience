@@ -24,6 +24,7 @@ async def revision_attachment_ticket(
         "requirement_analysis",
         "functional_case_generate",
         "api_case_generate",
+        "perf_case_generate",
     }:
         raise ErrNotFound()
     if task.worker_id != worker_id:

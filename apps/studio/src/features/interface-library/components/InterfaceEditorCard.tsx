@@ -1,7 +1,8 @@
-import { CopyOutlined } from '@ant-design/icons'
+import { CopyOutlined, DeleteOutlined, SaveOutlined } from '@ant-design/icons'
 import { Button, Input, Select, Tag, Tooltip } from 'antd'
 import { InterfaceBodyPanel } from './InterfaceBodyPanel'
 import { InterfaceHeadersPanel } from './InterfaceHeadersPanel'
+import { InterfaceOpenTabsBar } from './InterfaceOpenTabsBar'
 import { InterfaceParamsPanel } from './InterfaceParamsPanel'
 import { InterfaceResponsePanel } from './InterfaceResponsePanel'
 import { InterfaceSettingsPanel } from './InterfaceSettingsPanel'
@@ -21,13 +22,20 @@ function requestAddress(basePath: string, path: string) {
 function InterfaceEditorHeader({ page }: { page: InterfaceDetailPageModel }) {
   const {
     draft,
+    interfaceId,
     isCreate,
     canWrite,
     editLocked,
     dirty,
     repositories,
     selectedRepository,
+    interfaceInActiveProject,
     isSaving,
+    isDeleting,
+    isTargetBusy,
+    saveLocked,
+    submitSave,
+    confirmDelete,
     patch,
     changeRepository,
   } = page
@@ -35,6 +43,12 @@ function InterfaceEditorHeader({ page }: { page: InterfaceDetailPageModel }) {
 
   const repositoryName =
     draft.softwareRepositoryName || selectedRepository?.name || ''
+  const saveDisabled =
+    !draft.name.trim() ||
+    !draft.path.trim() ||
+    !draft.softwareRepositoryId ||
+    !interfaceInActiveProject ||
+    (!isCreate && draft.interfaceId !== interfaceId)
   const stateLabel = isSaving
     ? '保存中…'
     : isCreate
@@ -52,13 +66,24 @@ function InterfaceEditorHeader({ page }: { page: InterfaceDetailPageModel }) {
         ? 'bg-[var(--app-status-warning-text)]'
         : 'bg-[var(--srf-result-passed)]'
 
+  const estimatedTitleWidth = Math.min(
+    440,
+    Math.max(
+      140,
+      Array.from(draft.name || '').reduce(
+        (sum, char) => sum + (char.charCodeAt(0) > 127 ? 20 : 11),
+        28,
+      ),
+    ),
+  )
+
   return (
     <div className="if-editor-head flex flex-none flex-col gap-1 px-4 pb-2 pt-3">
       <div className="if-editor-title-row flex min-w-0 flex-wrap items-center gap-2">
-        <div className="flex min-w-0 flex-auto flex-wrap items-center gap-2">
+        <div className="flex min-w-0 flex-auto flex-wrap items-center gap-2.5">
           <div
             className="min-w-0 max-w-full flex-none"
-            style={{ width: `${Math.min(520, Math.max(220, draft.name.length * 24 + 56))}px` }}
+            style={{ width: `${estimatedTitleWidth}px` }}
           >
             <Input
               className={titleStyles.titleInput}
@@ -72,15 +97,46 @@ function InterfaceEditorHeader({ page }: { page: InterfaceDetailPageModel }) {
           </div>
           {isCreate ? <Tag className="m-0">草稿</Tag> : null}
           {!canWrite ? <Tag className="m-0">只读成员 · 不可编辑</Tag> : null}
+          <span
+            className="if-editor-save-state inline-flex flex-none items-center gap-1.5 whitespace-nowrap text-[11px] text-[var(--srf-text-muted)]"
+            role="status"
+            aria-live="polite"
+          >
+            <i className={`h-1.5 w-1.5 flex-none rounded-full ${stateDot}`} aria-hidden />
+            {stateLabel}
+          </span>
         </div>
-        <span
-          className="if-editor-save-state ml-auto inline-flex flex-none items-center gap-1.5 whitespace-nowrap text-[11px] text-[var(--srf-text-muted)]"
-          role="status"
-          aria-live="polite"
-        >
-          <i className={`h-1.5 w-1.5 flex-none rounded-full ${stateDot}`} aria-hidden />
-          {stateLabel}
-        </span>
+
+        <div className="ml-auto flex flex-none items-center gap-1.5">
+          {canWrite && !isCreate ? (
+            <Button
+              type="text"
+              danger
+              size="small"
+              aria-label="删除接口"
+              icon={<DeleteOutlined />}
+              loading={isDeleting}
+              disabled={draft.interfaceId !== interfaceId || isTargetBusy}
+              onClick={confirmDelete}
+            >
+              删除
+            </Button>
+          ) : null}
+          {canWrite ? (
+            <Button
+              type="primary"
+              size="small"
+              aria-label={isCreate ? '创建接口' : '保存接口'}
+              className="if-save-button"
+              icon={<SaveOutlined />}
+              loading={isSaving}
+              disabled={saveDisabled || saveLocked}
+              onClick={submitSave}
+            >
+              {isCreate ? '创建接口' : dirty ? '保存更改' : '保存'}
+            </Button>
+          ) : null}
+        </div>
       </div>
       <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[11px] leading-5 text-[var(--srf-text-muted)]">
         {isCreate ? (
@@ -135,18 +191,30 @@ function InterfaceRequestBar({ page }: { page: InterfaceDetailPageModel }) {
     }
   }
 
+  const methodColorClass =
+    methodKey === 'get'
+      ? '[&_.ant-select-content]:text-[var(--srf-result-passed)] [&_.ant-select-selection-item]:text-[var(--srf-result-passed)]'
+      : methodKey === 'post'
+        ? '[&_.ant-select-content]:text-[var(--srf-accent)] [&_.ant-select-selection-item]:text-[var(--srf-accent)]'
+        : methodKey === 'delete'
+          ? '[&_.ant-select-content]:text-[var(--srf-result-failed)] [&_.ant-select-selection-item]:text-[var(--srf-result-failed)]'
+          : methodKey === 'put' || methodKey === 'patch'
+            ? '[&_.ant-select-content]:text-[var(--srf-result-blocked)] [&_.ant-select-selection-item]:text-[var(--srf-result-blocked)]'
+            : ''
+
   return (
-    <div className="if-request-bar flex flex-none items-center gap-2 border-b border-[var(--srf-divider)] px-4 pb-[13px] pt-1 max-[760.01px]:flex-wrap max-[760.01px]:items-stretch">
-      <Select
-        className={`if-method-select if-method-${methodKey} w-[104px] flex-none max-[760.01px]:w-[96px]`}
-        aria-label="请求方法"
-        value={draft.method}
-        disabled={editLocked}
-        options={INTERFACE_METHODS.map(method => ({ label: method, value: method }))}
-        onChange={method => patch({ method })}
-      />
-      <div className="if-path-input-wrap flex min-w-0 flex-auto items-stretch overflow-hidden rounded-[var(--srf-radius-control)] border border-[var(--srf-card-border)] bg-[var(--srf-card)] focus-within:border-[var(--srf-accent-border)] focus-within:shadow-[0_0_0_3px_var(--srf-accent-soft)] max-[760.01px]:order-3 max-[760.01px]:basis-full">
-        <span className="if-base-prefix flex max-w-[170px] flex-none items-center overflow-hidden text-ellipsis whitespace-nowrap border-r border-[var(--srf-divider)] bg-[var(--srf-chip)] px-2.5 font-[ui-monospace,SFMono-Regular,Menlo,Consolas,monospace] text-[11px] text-[var(--srf-text-secondary)]" title={repositoryBasePath || '软件仓库未设置 base path'}>
+    <div className="if-request-bar flex flex-none items-center border-b border-[var(--srf-divider)] px-4 pb-[13px] pt-1">
+      <div className="if-path-input-wrap flex min-h-9 min-w-0 flex-auto items-stretch overflow-hidden rounded-[9px] border border-[var(--srf-card-border)] bg-[var(--srf-card)] focus-within:border-[var(--srf-accent-border)] focus-within:shadow-[0_0_0_3px_var(--srf-accent-soft)]">
+        <Select
+          variant="borderless"
+          className={`if-method-select if-method-${methodKey} ${methodColorClass} [&_.ant-select-content]:font-mono [&_.ant-select-content]:font-bold w-[96px] flex-none border-r border-[var(--srf-divider)] bg-[var(--srf-card-meta-bg)]`}
+          aria-label="请求方法"
+          value={draft.method}
+          disabled={editLocked}
+          options={INTERFACE_METHODS.map(method => ({ label: method, value: method }))}
+          onChange={method => patch({ method })}
+        />
+        <span className="if-base-prefix flex max-w-[170px] flex-none items-center overflow-hidden text-ellipsis whitespace-nowrap border-r border-[var(--srf-divider)] bg-[var(--srf-card-meta-bg)] px-2.5 font-[ui-monospace,SFMono-Regular,Menlo,Consolas,monospace] text-[11px] text-[var(--srf-text-secondary)]" title={repositoryBasePath || '软件仓库未设置 base path'}>
           {repositoryBasePath || '/…'}
         </span>
         <Input
@@ -158,17 +226,20 @@ function InterfaceRequestBar({ page }: { page: InterfaceDetailPageModel }) {
           onChange={event => changePath(event.target.value)}
           onBlur={() => changePath(draft.path.trim())}
         />
+        <div className="flex flex-none items-center border-l border-[var(--srf-divider)] px-1">
+          <Tooltip title="复制请求地址">
+            <Button
+              type="text"
+              className="if-copy-address flex-none"
+              size="small"
+              aria-label="复制请求地址"
+              icon={<CopyOutlined />}
+              disabled={!address.trim()}
+              onClick={() => void copyAddress()}
+            />
+          </Tooltip>
+        </div>
       </div>
-      <Tooltip title="复制请求地址">
-        <Button
-          className="if-copy-address flex-none"
-          size="small"
-          aria-label="复制请求地址"
-          icon={<CopyOutlined />}
-          disabled={!address.trim()}
-          onClick={() => void copyAddress()}
-        />
-      </Tooltip>
     </div>
   )
 }
@@ -177,7 +248,7 @@ function InterfaceEditorTabs({ page }: { page: InterfaceDetailPageModel }) {
   const { tabs, activeTab, setActiveTab } = page
 
   return (
-    <div className="if-editor-tabs flex flex-none items-stretch gap-0.5 overflow-x-auto border-b border-[var(--srf-card-border)] px-4" role="tablist" aria-label="接口编辑分区">
+    <div className="if-editor-tabs flex flex-none items-stretch gap-1 overflow-x-auto border-b border-[var(--srf-card-border)] px-4 [&>.shared-tab-motion-indicator]:hidden" role="tablist" aria-label="接口编辑分区">
       {tabs.map(tab => (
         <button
           key={tab.key}
@@ -288,8 +359,26 @@ function InterfaceEditorPanels({ page }: { page: InterfaceDetailPageModel }) {
 }
 
 export function InterfaceEditorCard({ page }: { page: InterfaceDetailPageModel }) {
+  const { draft, interfaceId, isCreate, dirty, canWrite, openTabs, closeTab, navigate } = page
+
   return (
     <section className="if-editor-card flex min-h-0 min-w-0 flex-auto flex-col overflow-hidden rounded-[var(--srf-radius-card)] border border-[var(--srf-card-border)] bg-[var(--srf-card)]">
+      <InterfaceOpenTabsBar
+        tabs={openTabs}
+        activeId={interfaceId ?? draft?.interfaceId}
+        isCreate={isCreate}
+        dirty={dirty}
+        canWrite={canWrite}
+        onSelect={id => navigate(`/asset-library/interfaces/${id}`)}
+        onClose={closeTab}
+        onCreate={() =>
+          navigate(
+            draft?.softwareRepositoryId
+              ? `/asset-library/interfaces/new?softwareRepositoryId=${encodeURIComponent(draft.softwareRepositoryId)}`
+              : '/asset-library/interfaces/new',
+          )
+        }
+      />
       <InterfaceEditorHeader page={page} />
       <InterfaceRequestBar page={page} />
       <InterfaceEditorTabs page={page} />

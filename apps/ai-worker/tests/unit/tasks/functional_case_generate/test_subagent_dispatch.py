@@ -149,10 +149,24 @@ class SubagentDispatchTest(unittest.IsolatedAsyncioTestCase):
     async def test_clarification_from_module_prevents_case_publication(self):
         class Bot(RecordingAgent):
             async def run(self, prompt, **kwargs):
+                if kwargs["session_key"].endswith(":case_planning"):
+                    return json.dumps(
+                        {
+                            "groups": [
+                                {
+                                    "pointIds": ["P1"],
+                                    "module": "登录",
+                                    "findingId": None,
+                                    "reason": "单点",
+                                }
+                            ]
+                        }
+                    )
                 return SimpleNamespace(content="CLARIFICATION_REQUIRED: 缺少审批结果")
 
         with self.assertRaisesRegex(OutputValidationError, "缺少审批结果"):
             await run_functional_detailed_case_batches(
+                source_text="{}",
                 requirement_analysis_json=json.dumps(analysis()),
                 case_names_json=json.dumps(traceable_modules("登录")),
                 session_key="session",

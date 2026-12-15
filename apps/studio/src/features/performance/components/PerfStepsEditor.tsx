@@ -1,3 +1,4 @@
+import { PerfNumericField } from './PerfNumericField'
 import { useMemo, useRef, useState } from 'react'
 import { isJsonText } from '@/shared/utils/value'
 import {
@@ -15,6 +16,8 @@ import { Button, Dropdown, Input, InputNumber, Modal, Popconfirm, Select, Space,
 import { ProjectActionButton } from '@/domain/projects/components/ProjectActionButton'
 import { message } from '@/shared/utils/feedback'
 import requestStyles from '@/shared/components/request-editor/request-editor.module.css'
+import editorTitleStyles from '@/shared/styles/editor-title-input.module.css'
+import workbenchStyles from '../styles/perf-workbench.module.css'
 import { RequestJsonValidity } from '@/shared/components/request-editor/RequestJsonValidity'
 import { RequestBodyStatus } from '@/shared/components/request-editor/RequestBodyStatus'
 import { RequestHeaderToolbar } from '@/shared/components/request-editor/RequestHeaderToolbar'
@@ -66,33 +69,6 @@ function updateAt<T>(items: T[], index: number, next: T): T[] {
   return items.map((item, itemIndex) => itemIndex === index ? next : item)
 }
 
-function NumericInput({
-  label,
-  value,
-  min = 0,
-  disabled,
-  onChange,
-}: {
-  label: string
-  value: number
-  min?: number
-  disabled?: boolean
-  onChange: (value: number) => void
-}) {
-  return <label className={fieldLabelClass}>
-    <span>{label}</span>
-    <InputNumber
-      aria-label={label}
-      className="w-full"
-      min={min}
-      precision={0}
-      value={value}
-      disabled={disabled}
-      onChange={next => onChange(typeof next === 'number' ? next : value)}
-    />
-  </label>
-}
-
 function CountBadge({ count }: { count: number }) {
   return <span className="inline-grid h-4 min-w-4 place-items-center rounded-full bg-app-surface-hover px-1 font-mono text-[9px] text-app-surface-text-muted">{count}</span>
 }
@@ -128,7 +104,7 @@ function RequestHeadersPanel({
     onChange([...rows, { ...createPerfHeaderRow(), ...preset }])
   }
 
-  return <div className="flex min-w-0 flex-col">
+  return <div className="flex min-w-0 flex-col gap-3 px-4 py-3.5">
     <RequestHeaderToolbar presets={requestHeaderPresets} disabled={disabled}
       onAdd={preset => addHeader({ name: preset.key, value: preset.value })}
       actions={<button type="button" disabled={disabled} className="inline-flex cursor-pointer items-center gap-1 rounded-[4px] border-0 bg-transparent px-2 py-1 text-[11px] leading-4 text-[var(--srf-text-secondary)] transition-colors hover:bg-[var(--srf-card)] hover:text-[var(--srf-accent-strong)] disabled:cursor-not-allowed disabled:opacity-45" onClick={() => {
@@ -136,6 +112,7 @@ function RequestHeadersPanel({
         setRawOpen(true)
       }}><CodeOutlined aria-hidden="true" />批量编辑 / 格式转换 (RAW)</button>} />
 
+    <div className={workbenchStyles.kvCard}>
     <table className={`${requestStyles.headerTable} w-full table-fixed border-collapse`}>
       <colgroup>
         <col className="w-[26%]" />
@@ -202,6 +179,7 @@ function RequestHeadersPanel({
         </tr>
       </tbody>
     </table>
+    </div>
 
     <Modal title="批量编辑请求头" open={rawOpen} okText="应用" cancelText="取消" onCancel={() => setRawOpen(false)} onOk={() => {
       if (!rawText.trim()) { message.warning('批量编辑内容为空，已保留原有请求头'); setRawOpen(false); return }
@@ -412,11 +390,19 @@ function ExtractRows({
   </div>
 }
 
+function rewriteBody(text: string, pretty: boolean, change: (patch: Partial<PerfStepFormValues>) => void) {
+  try {
+    change({ bodyText: JSON.stringify(JSON.parse(text || '{}'), null, pretty ? 2 : undefined) })
+  } catch {
+    message.warning(pretty ? '当前请求体不是合法 JSON，无法格式化' : '当前请求体不是合法 JSON，无法压缩')
+  }
+}
+
 export function PerfStepEditor({
   className,
   step,
   stepIndex,
-  stepCount,
+  stepCount, chainBounds,
   variables,
   projectId,
   environmentName,
@@ -437,6 +423,7 @@ export function PerfStepEditor({
   step: PerfStepFormValues
   stepIndex: number
   stepCount: number
+  chainBounds?: [boolean,boolean]
   variables: string[]
   projectId?: string
   environmentName?: string
@@ -463,22 +450,6 @@ export function PerfStepEditor({
     [step.bodyMode, step.bodyText],
   )
 
-  function formatBody() {
-    try {
-      onChange({ bodyText: JSON.stringify(JSON.parse(step.bodyText || '{}'), null, 2) })
-    } catch {
-      message.warning('当前请求体不是合法 JSON，无法格式化')
-    }
-  }
-
-  function compressBody() {
-    try {
-      onChange({ bodyText: JSON.stringify(JSON.parse(step.bodyText || '{}')) })
-    } catch {
-      message.warning('当前请求体不是合法 JSON，无法压缩')
-    }
-  }
-
   const tabs = [
     {
       key: 'headers',
@@ -496,7 +467,7 @@ export function PerfStepEditor({
       label: <TabLabel label="请求体" dot={bodyHasContent} />,
       children: <div className={`${requestStyles.body} flex min-w-0 flex-col`} data-tab-motion-scope>
         <RequestBodyToolbar options={BODY_MODES} value={step.bodyMode} onChange={bodyMode => onChange({ bodyMode })}
-          disabled={!canWrite} json={step.bodyMode === 'json'} onFormat={formatBody} onCompress={compressBody}
+          disabled={!canWrite} json={step.bodyMode === 'json'} onFormat={() => rewriteBody(step.bodyText,true,onChange)} onCompress={() => rewriteBody(step.bodyText,false,onChange)}
           variableControl={step.bodyMode === 'json' ? <Dropdown disabled={!canWrite || variables.length === 0} trigger={['click']} menu={{
             items: variables.map(name => ({ key: name, label: `{{var.${name}}}` })),
             onClick: ({ key }) => bodyEditorRef.current?.insertText(`{{var.${key}}}`),
@@ -558,7 +529,7 @@ export function PerfStepEditor({
             onChange={onFailure => onChange({ onFailure })}
           />
         </label>
-        <NumericInput
+        <PerfNumericField min={0}
           label="思考时间（ms）"
           value={step.thinkTimeMs}
           disabled={!canWrite}
@@ -579,28 +550,36 @@ export function PerfStepEditor({
         ? <span className="text-[11px] text-app-surface-text-muted">断言 {step.checks.length} · 提取 {step.extract.length}</span>
         : null
 
-  return <div className={`flex h-full min-h-0 flex-col overflow-hidden rounded-[var(--app-panel-radius)] border border-app-surface-border bg-app-surface ${className ?? ''}`}>
-    <div className="flex-none">
-      <div className="flex flex-wrap items-center gap-3 px-4 py-2.5">
+  const methodToneClass = step.method === 'GET'
+    ? workbenchStyles.methodGET
+    : step.method === 'POST'
+      ? workbenchStyles.methodPOST
+      : step.method === 'DELETE'
+        ? workbenchStyles.methodDELETE
+        : step.method === 'PUT' || step.method === 'PATCH'
+          ? workbenchStyles.methodPUT
+          : ''
+
+  return <div className={`${workbenchStyles.workbenchPanel} flex h-full min-h-0 flex-col overflow-hidden ${className ?? ''}`}>
+    <div className="flex-none border-b border-[var(--srf-divider)] px-4 pb-3 pt-3">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
         <Button type="text" size="small" icon={<ArrowLeftOutlined />} aria-label="返回用例" onClick={onBack} />
-        <label className="flex items-center gap-2 text-xs text-app-surface-text-muted">
-          <span className="shrink-0 whitespace-nowrap">步骤名称<span className="text-app-request-error-text"> *</span></span>
-          <Input
-            className="w-[260px]"
-            aria-label={`步骤 ${stepIndex + 1} 名称`}
-            value={step.name}
-            status={step.name.trim() ? undefined : 'error'}
-            disabled={!canWrite}
-            onChange={event => onChange({ name: event.target.value })}
-          />
-        </label>
+        <Input
+          className={`${editorTitleStyles.titleInput} max-w-[320px] flex-1`}
+          aria-label={`步骤 ${stepIndex + 1} 名称`}
+          placeholder="输入步骤名称"
+          value={step.name}
+          status={step.name.trim() ? undefined : 'error'}
+          disabled={!canWrite}
+          onChange={event => onChange({ name: event.target.value })}
+        />
         {dirty ? <Tag color="warning" className="m-0">有未保存修改</Tag> : null}
         <Space size={4} className="ml-auto" wrap>
           <Tooltip title="上移接口">
-            <Button size="small" type="text" icon={<ArrowUpOutlined />} aria-label="上移接口" disabled={!canWrite || stepIndex === 0} onClick={() => onMove(-1)} />
+            <Button size="small" type="text" icon={<ArrowUpOutlined />} aria-label="上移接口" disabled={!canWrite || stepIndex === 0 || chainBounds?.[0]} onClick={() => onMove(-1)} />
           </Tooltip>
           <Tooltip title="下移接口">
-            <Button size="small" type="text" icon={<ArrowDownOutlined />} aria-label="下移接口" disabled={!canWrite || stepIndex === stepCount - 1} onClick={() => onMove(1)} />
+            <Button size="small" type="text" icon={<ArrowDownOutlined />} aria-label="下移接口" disabled={!canWrite || stepIndex === stepCount - 1 || chainBounds?.[1]} onClick={() => onMove(1)} />
           </Tooltip>
           <Popconfirm
             title="删除这个接口？"
@@ -613,37 +592,53 @@ export function PerfStepEditor({
               <Button size="small" type="text" danger icon={<DeleteOutlined />} aria-label="删除接口" disabled={!canWrite} />
             </Tooltip>
           </Popconfirm>
+          <span className="mx-1 inline-block h-4 w-px bg-app-surface-border" aria-hidden="true" />
           <Button size="small" onClick={onCancel} disabled={!dirty}>取消</Button>
+          <ProjectActionButton
+            action="write"
+            projectId={projectId}
+            size="small"
+            type="primary"
+            className="shrink-0"
+            operation="save"
+            icon={<SaveOutlined />}
+            disabled={!dirty || errors.length > 0 || saving || !canWrite}
+            loading={saving}
+            onClick={onSave}
+          >
+            保存用例
+          </ProjectActionButton>
         </Space>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2 bg-app-surface-hover px-4 py-2.5">
+      <div className={`${workbenchStyles.requestBar} mt-2.5`}>
         <Select
+          variant="borderless"
           aria-label={`步骤 ${stepIndex + 1} 请求方法`}
-          className="w-[108px] shrink-0"
+          className={`${workbenchStyles.methodSelect} ${methodToneClass}`}
           value={step.method}
           disabled={!canWrite}
           options={METHOD_OPTIONS}
           onChange={method => onChange({ method })}
         />
-        <div className="flex min-w-0 flex-1 items-stretch overflow-hidden rounded-lg border border-app-surface-border bg-app-surface focus-within:border-app-accent-border focus-within:shadow-[0_0_0_3px_var(--app-accent-surface)]">
-          <span
-            className="inline-flex max-w-[240px] shrink-0 items-center gap-1.5 border-r border-app-surface-border bg-app-surface-hover px-2.5 font-mono text-[11px] text-app-surface-text-muted"
-            title={environmentBaseUrl ? `运行环境：${environmentName ?? ''} ${environmentBaseUrl}` : '未选择运行环境'}
-          >
-            <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${environmentBaseUrl ? 'bg-[var(--srf-result-passed)]' : 'bg-[var(--srf-result-skipped)]'}`} aria-hidden="true" />
-            <span className="truncate">{environmentBaseUrl || '未选择运行环境'}</span>
-          </span>
-          <Input
-            variant="borderless"
-            aria-label={`步骤 ${stepIndex + 1} 请求路径`}
-            className="min-w-0 flex-1 font-mono text-[11.5px]"
-            value={step.path}
-            disabled={!canWrite}
-            onChange={event => onChange({ path: event.target.value })}
-          />
+        <span
+          className={workbenchStyles.baseUrlPrefix}
+          title={environmentBaseUrl ? `运行环境：${environmentName ?? ''} ${environmentBaseUrl}` : '未选择运行环境'}
+        >
+          <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${environmentBaseUrl ? 'bg-[var(--srf-result-passed)]' : 'bg-[var(--srf-result-skipped)]'}`} aria-hidden="true" />
+          <span className="truncate">{environmentBaseUrl || '未选择运行环境'}</span>
+        </span>
+        <Input
+          variant="borderless"
+          aria-label={`步骤 ${stepIndex + 1} 请求路径`}
+          className="min-w-0 flex-1 font-mono text-[12px]"
+          value={step.path}
+          disabled={!canWrite}
+          onChange={event => onChange({ path: event.target.value })}
+        />
+        <div className="flex shrink-0 items-center border-l border-[var(--srf-divider)] px-1">
           <Tooltip title="相对路径会拼接运行环境的 baseUrl；支持 {{env.变量}} 和 {{var.变量}} 占位符">
-            <span className="grid w-8 shrink-0 cursor-help place-items-center text-app-surface-text-muted"><InfoCircleOutlined /></span>
+            <span className="grid h-7 w-7 shrink-0 cursor-help place-items-center text-app-surface-text-muted"><InfoCircleOutlined /></span>
           </Tooltip>
           <Dropdown
             disabled={!canWrite || variables.length === 0}
@@ -661,32 +656,19 @@ export function PerfStepEditor({
                 ? '插入前序步骤提取的变量；仅当前用例 / 当前 VU / 当前迭代内有效'
                 : '前面步骤还没有提取变量'}
               disabled={!canWrite || variables.length === 0}
-              className="mx-1 shrink-0 px-1 font-mono text-[10px] text-app-surface-text-muted"
+              className="shrink-0 px-1.5 font-mono text-[11px] text-app-surface-text-muted"
             >
               {'{ }'}
             </Button>
           </Dropdown>
         </div>
-        <ProjectActionButton
-          action="write"
-          projectId={projectId}
-          type="primary"
-          className="shrink-0"
-          operation="save"
-          icon={<SaveOutlined />}
-          disabled={!dirty || errors.length > 0 || saving || !canWrite}
-          loading={saving}
-          onClick={onSave}
-        >
-          保存用例
-        </ProjectActionButton>
       </div>
     </div>
 
     {errorsAlert ? <div className="flex-none border-b border-[var(--app-surface-divider)] px-4 py-3">{errorsAlert}</div> : null}
 
     <Tabs
-      className="flex min-h-0 flex-1 flex-col pt-1 [&>.ant-tabs-nav]:px-4 [&>.ant-tabs-nav_.ant-tabs-tab]:px-2 [&>.ant-tabs-nav_.ant-tabs-tab+.ant-tabs-tab]:ml-1 [&_.ant-tabs-content-holder]:min-h-0 [&_.ant-tabs-content-holder]:flex-1 [&_.ant-tabs-content-holder]:overflow-auto [&_.ant-tabs-nav]:mb-0 [&_.ant-tabs-nav]:flex-none [&>.ant-tabs-nav_.shared-tab-motion-indicator]:[clip-path:inset(7px_0_round_8px)]"
+      className={workbenchStyles.editorTabs}
       activeKey={activeTab}
       onChange={setActiveTab}
       tabBarExtraContent={tabBarExtraContent}

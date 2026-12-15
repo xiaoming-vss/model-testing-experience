@@ -252,7 +252,7 @@ class RepairTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("riskIds 引用了不存在的标识", calls[1])
         self.assertEqual(json.loads(output), traceable_points())
 
-    async def test_batch_duplicate_repairs_later_batch_no_partial_publish(self):
+    async def test_wrong_module_repairs_later_batch_no_partial_publish(self):
         calls, progress = [], []
 
         class Bot:
@@ -263,11 +263,38 @@ class RepairTests(unittest.IsolatedAsyncioTestCase):
                 pass
 
             async def run(self, prompt, **kwargs):
+                if kwargs["session_key"].endswith(":case_planning"):
+                    return json.dumps(
+                        {
+                            "groups": [
+                                {
+                                    "pointIds": [f"P{i}"],
+                                    "module": m,
+                                    "findingId": None,
+                                    "reason": "独立",
+                                }
+                                for i, m in enumerate("AB", 1)
+                            ]
+                        }
+                    )
+                if ":case_review:" in kwargs["session_key"]:
+                    return '{"issues":[]}'
                 calls.append(prompt)
-                return json.dumps({"cases": [case("first" if len(calls) < 3 else "second")]})
+                i = 1 if '"module": "A"' in prompt else 2
+                return json.dumps(
+                    {
+                        "cases": [
+                            dict(
+                                case("first", module="A" if len(calls) < 3 else "B"),
+                                generationTargetId=f"P{i}",
+                            )
+                        ]
+                    }
+                )
 
         result = await run_functional_detailed_case_batches(
-            requirement_analysis_json="{}",
+            source_text=json.dumps(material()),
+            requirement_analysis_json=json.dumps(analysis()),
             case_names_json=json.dumps(traceable_modules("A", "B")),
             session_key="test",
             skill_name="mtx-generate-solution-test-cases",
@@ -275,7 +302,7 @@ class RepairTests(unittest.IsolatedAsyncioTestCase):
             on_progress=lambda *args: progress.append(args),
         )
         self.assertEqual(len(calls), 3)
-        self.assertIn("duplicate", calls[2])
+        self.assertIn("校验问题", calls[2])
         self.assertEqual(len(json.loads(result)["cases"]), 2)
         self.assertTrue(all(p[0] == "" for p in progress))
 
@@ -322,6 +349,12 @@ class CheckpointValidationTests(unittest.TestCase):
 
                 async def run(self, prompt, **kwargs):
                     calls.append(prompt)
+                    if "本次审查类型：coverage" in prompt:
+                        return SimpleNamespace(
+                            content=json.dumps(
+                                {"issues": [], "matches": {"G1": ["P1"]}, "excluded": {}}
+                            )
+                        )
                     if "本次审查类型" in prompt:
                         return SimpleNamespace(content=json.dumps({"issues": []}))
                     return SimpleNamespace(
@@ -348,7 +381,19 @@ class CheckpointValidationTests(unittest.TestCase):
                     config_json=json.dumps(
                         {
                             "requirementAnalysis": analysis(),
-                            "caseNames": traceable_points(),
+                            "caseNames": {
+                                **traceable_points(),
+                                "acceptanceCriteria": [
+                                    {
+                                        "id": "G1",
+                                        "context": "访客",
+                                        "action": "提交",
+                                        "expected": "展示首页",
+                                        "materialBlockIds": ["B1"],
+                                        "pointIds": ["P1"],
+                                    }
+                                ],
+                            },
                             "revisionInstruction": "补充异常",
                         }
                     ),
@@ -381,6 +426,9 @@ class CheckpointValidationTests(unittest.TestCase):
                 expected = dict(valid)
                 if stage == "case_names":
                     expected["reviewStatus"] = "independent_reviewed"
+                    expected["acceptanceCriteria"] = json.loads(task.config_json)["caseNames"][
+                        "acceptanceCriteria"
+                    ]
                 self.assertEqual(json.loads(checkpoints[0].intermediate_json_text)[field], expected)
                 self.assertTrue(all(not p.intermediate_json_text for p in progress))
                 self.assertNotIn("revisionInstruction", checkpoints[0].intermediate_json_text)

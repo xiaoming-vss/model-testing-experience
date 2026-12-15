@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from testing_agent.core.errors import ErrBadRequest, dynamic_error
+from testing_agent.domain.acceptance_evidence import validate_evidence
 from testing_agent.domain.generation_chain import (
     HISTORICAL_REQUIREMENT_STAGE,
     HISTORICAL_TEST_STAGE,
@@ -170,10 +171,19 @@ async def validate_generation_artifact(
     stage: str,
     content: str,
     source_snapshot: dict,
+    *,
+    editing: bool = False,
 ) -> tuple[str, str]:
     """Return validated content and format without consulting mutable current inputs."""
     if not content.strip():
         raise dynamic_error(ErrBadRequest, "阶段产物不能为空")
+    if kind == "perf":
+        from testing_agent.domain.perf_generation import validate_output
+
+        _, config = _frozen_inputs(source_snapshot)
+        value = _strict_json_object(content)
+        validate_output(stage, config.get("perfInput") or {}, value, editing=editing)
+        return json.dumps(value, ensure_ascii=False), "json"
     if (kind, stage) == ("requirement_analysis", HISTORICAL_TEST_STAGE):
         source, _ = _frozen_inputs(source_snapshot)
         try:
@@ -247,7 +257,19 @@ async def validate_generation_artifact(
         return json.dumps(value, ensure_ascii=False), "json"
     if kind == "function" and stage == "detailed_cases":
         cases = generated_function_cases(content)
-        _, config = _frozen_inputs(source_snapshot)
+        source, config = _frozen_inputs(source_snapshot)
+        upstream = _json_object(config.get("caseNames", source.get("caseNames"))) or {}
+        criteria = upstream.get("acceptanceCriteria")
+        if criteria:
+            result = _strict_json_object(content)
+            try:
+                validate_evidence(result, criteria, editing=editing)
+            except (ValueError, TypeError, KeyError, AttributeError, IndexError) as exc:
+                raise dynamic_error(
+                    ErrBadRequest, "验收条件与用例步骤不匹配，请检查来源和步骤序号"
+                ) from exc
+            if editing:
+                content = json.dumps(result, ensure_ascii=False)
         history = config.get("historyCasePlanning")
         if isinstance(history, dict):
             _validate_detailed_history(content, history)

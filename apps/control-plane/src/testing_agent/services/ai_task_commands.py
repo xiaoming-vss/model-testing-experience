@@ -125,7 +125,13 @@ class GenerationTaskCommands:
         )
         self.repository.add(task)
         if initialize_candidate_chain:
-            if not requirement_id or kind not in {"requirement_analysis", "function", "api", "ui"}:
+            if not requirement_id or kind not in {
+                "requirement_analysis",
+                "function",
+                "api",
+                "ui",
+                "perf",
+            }:
                 raise ErrBadRequest()
             await self.repository.flush()
             chain = await bind_current_chain(

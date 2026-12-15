@@ -1,6 +1,5 @@
 import type { QueryClient } from '@tanstack/react-query'
 import type { useProjectAccess } from '@/domain/projects/hooks/useProjectAccess'
-import type { ExtractionTarget } from '../api/apiInterfaceMatch.api'
 import {
   configLegacySource,
   type ConfigContinuation,
@@ -26,11 +25,10 @@ export type InterfaceConfigWorkspaceProps = {
   onClose: () => void
   chooseConnection: (options?: { alwaysConfirm?: boolean; signal?: AbortSignal }) => Promise<string>
   onOpenExtraction: (target: ConfigExtractionTarget) => void
-  onOpenLegacyExtraction?: (target: ExtractionTarget) => void
-  extractionFailureRunId?: string
   onRecordExtraction?: (identity: ConfigContinuationIdentity) => void
   inspectorContainer?: HTMLElement | null
   inspectorActionContainer?: HTMLElement | null
+  embedded?: boolean
 }
 
 export type ConfigSaveSource = Extract<ConfigRunBase, { kind: 'candidate' }>

@@ -188,7 +188,6 @@ let legacySourcesReply: ((page: number, pageSize: number) => Promise<Response> |
 let createReply: ((body: Record<string, unknown>) => Promise<Response> | Response) | undefined
 let adoptReply: ((body: Record<string, unknown>) => Promise<Response> | Response) | undefined
 let attemptReply: ((id: string) => Promise<Response> | Response) | undefined
-let legacyMatchRunReply: ((pathname: string) => Promise<Response> | Response) | undefined
 let llmConnections: { connectionId: string; name: string; status: 'active' | 'disabled'; modelId?: string }[]
 let calls: { path: string; method: string; body: Record<string, unknown> }[]
 
@@ -214,7 +213,6 @@ beforeEach(() => {
   createReply = undefined
   adoptReply = undefined
   attemptReply = undefined
-  legacyMatchRunReply = undefined
   slot = {
     stage: 'interface_config',
     currentToken: 'slot-token',
@@ -288,9 +286,6 @@ beforeEach(() => {
       return ok({ items: llmConnections, total: llmConnections.length })
     }
     if (pathname === extractRun && extractReply) return extractReply(body)
-    if (pathname.startsWith('/v1/requirements/req/generation/api/interface-match/runs/') && legacyMatchRunReply) {
-      return legacyMatchRunReply(pathname)
-    }
     if (relPath === '/current') return currentReply ? currentReply(init.signal) : ok(slot)
     if (relPath === '/legacy-sources') {
       const page = Number(url.searchParams.get('page') ?? 1)
@@ -1960,37 +1955,19 @@ it.each([
   view.close()
 })
 
-it('存在在途旧匹配时禁用自动捕获，并可按精确 legacyMatchRunId 只读查看旧匹配', async () => {
+it('存在在途旧匹配时提示等待并禁用自动捕获', async () => {
   slot = {
     ...slot,
     currentToken: 'uninitialized',
     active: true,
-    legacyMatchRunId: 'legacy-run-9',
     legacySourceState: 'none',
     autoCaptureBlockedReason: 'stage_active',
   }
-  legacyMatchRunReply = pathname => {
-    expect(pathname).toBe('/v1/requirements/req/generation/api/interface-match/runs/legacy-run-9')
-    return ok({
-      run: {
-        runId: 'legacy-run-9',
-        previousRunId: null,
-        attemptId: 'att-legacy-9',
-        status: 'running',
-        freshness: 'current',
-        invalidations: [],
-        repositories: [{ softwareRepositoryId: 'repo-1', name: '订单服务', status: 'complete' }],
-      },
-    })
-  }
   const view = mount()
-  const user = userEvent.setup()
 
   expect(await screen.findByText('存在在途历史接口匹配任务，自动捕获暂不可用，请等待任务完成')).toBeVisible()
   expect(screen.getByRole('button', { name: '旧匹配中…' })).toBeDisabled()
-  await user.click(screen.getByRole('button', { name: '查看在途旧匹配' }))
-  await waitFor(() => expect(screen.getByText('正在匹配接口')).toBeVisible())
-  expect(screen.getByText('旧版场景匹配已切换为历史只读')).toBeVisible()
+  expect(screen.queryByRole('button', { name: '查看在途旧匹配' })).not.toBeInTheDocument()
   view.close()
 })
 
@@ -2025,111 +2002,7 @@ it('空槽重匹配在模型弹窗确认期间服务端变为多历史歧义时�
   view.close()
 })
 
-it('多历史面板两份确认 A/B 时，查看确认 A 仅按精确 runId 读取且不会退化到 latest', async () => {
-  const matchPaths: string[] = []
-  slot = {
-    ...slot,
-    currentToken: 'uninitialized',
-    legacySourceState: 'ambiguous',
-    autoCaptureBlockedReason: 'ambiguous_legacy_source',
-  }
-  legacySourcesReply = (page, pageSize) => ok({
-    items: [
-      { kind: 'confirmed_match', taskId: 'task-a', confirmationId: 'cf-A', runId: 'run-A', seedToken: 'tok-A', interfaceCount: 2 },
-      { kind: 'confirmed_match', taskId: 'task-b', confirmationId: 'cf-B', runId: 'run-B', seedToken: 'tok-B', interfaceCount: 1 },
-    ],
-    total: 2,
-    page,
-    pageSize,
-  })
-  legacyMatchRunReply = pathname => {
-    matchPaths.push(pathname)
-    return ok({
-      run: {
-        runId: 'run-A',
-        previousRunId: null,
-        attemptId: 'att-A',
-        status: 'confirmed',
-        freshness: 'current',
-        invalidations: [],
-        repositories: [{ softwareRepositoryId: 'repo-1', name: '订单服务', status: 'complete' }],
-        candidateId: 'cand-A',
-        candidateVersion: 'v1',
-        coverageToken: null,
-        draftRevision: 1,
-        selections: {},
-        repositoryReviews: {},
-        eligibleScenarioIds: [],
-        scenarios: [],
-        actionMatches: [],
-        catalog: [],
-        evidence: [],
-        coverageGaps: [],
-        confirmation: {
-          confirmationId: 'cf-A',
-          extractionAttemptId: 'ext-A-1',
-          scopeDigest: 'dig-A',
-          latestExtractionAttempt: {
-            attemptId: 'ext-A-failed',
-            confirmationId: 'cf-A',
-            status: 'failed',
-            candidateId: null,
-            errorMessage: 'A 提取失败',
-          },
-        },
-      },
-    })
-  }
-  const view = mount()
-  const user = userEvent.setup()
-
-  expect(await screen.findByText('确认 cf-A')).toBeVisible()
-  const rowA = screen.getByText('确认 cf-A').closest('li') as HTMLElement
-  await user.click(within(rowA).getByRole('button', { name: /查看历史匹配/ }))
-  await waitFor(() => expect(screen.getByRole('button', { name: '重试原范围配置提取' })).toBeVisible())
-  expect(matchPaths).toEqual(['/v1/requirements/req/generation/api/interface-match/runs/run-A'])
-  view.close()
-})
-
-it('仅有失败旧匹配且无 legacySeed/legacyMatchRunId 时，侧栏仍提供历史匹配入口并锁定精确 runId', async () => {
-  const matchPaths: string[] = []
-  slot = {
-    ...slot,
-    currentToken: 'uninitialized',
-    legacySourceState: 'none',
-    legacyMatchRunId: null,
-    legacySeed: null,
-  }
-  legacyMatchRunReply = pathname => {
-    matchPaths.push(pathname)
-    return ok({
-      run: {
-        runId: 'run-failed-only',
-        previousRunId: null,
-        attemptId: 'att-fail',
-        status: 'failed',
-        freshness: 'current',
-        failureReason: 'repo_query_failed',
-        invalidations: [],
-        repositories: [],
-      },
-    })
-  }
-  const view = mount()
-  const user = userEvent.setup()
-
-  const infoCard = await screen.findByRole('region', { name: '来源与说明' })
-  await user.click(within(infoCard).getByRole('button', { name: '查看历史匹配' }))
-  await waitFor(() => expect(screen.getByText('所有有效软件仓库的接口查询均失败。')).toBeVisible())
-  await user.click(screen.getByRole('button', { name: '刷新状态' }))
-  await waitFor(() => expect(matchPaths).toEqual([
-    '/v1/requirements/req/generation/api/interface-match/runs/latest',
-    '/v1/requirements/req/generation/api/interface-match/runs/run-failed-only',
-  ]))
-  view.close()
-})
-
-it('已采用状态下从历史来源面板显式捕获可成功派发，且打开模型弹窗期间令牌变更时阻止提交', async () => {
+it('已采用接口清单只使用当前配置，不展示或加载历史查看入口', async () => {
   slot = {
     ...slot,
     currentToken: 'adopted-tok',
@@ -2137,51 +2010,48 @@ it('已采用状态下从历史来源面板显式捕获可成功派发，且打�
     legacySourceState: 'unique',
     interfaceConfig: listing([autoWithEvidence]),
   }
+  currentReply = () => ok({ ...slot, legacyMatchRunId: 'old-unconfirmed-run' })
+  const { close } = mount()
+
+  expect(await screen.findByText('创建采集任务')).toBeVisible()
+  const infoCard = screen.getByRole('region', { name: '来源与说明' })
+  expect(within(infoCard).queryByRole('button')).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '查看历史匹配' })).not.toBeInTheDocument()
+  expect(screen.queryByText('检测到未确认的历史场景匹配记录（只读）')).not.toBeInTheDocument()
+  expect(calls.some(call => call.path === '/legacy-sources' || call.path.includes('/interface-match/'))).toBe(false)
+  close()
+})
+
+it('从多历史来源显式捕获时重新核对模型选择期间的令牌变化', async () => {
+  slot = {
+    ...slot,
+    currentToken: 'uninitialized',
+    legacySourceState: 'ambiguous',
+    autoCaptureBlockedReason: 'ambiguous_legacy_source',
+  }
   let currentLegacyToken = 'seed-tok-v1'
   legacySourcesReply = (page, pageSize) => ok({
     items: [
-      { kind: 'confirmed_match', taskId: 'task-leg', confirmationId: 'cf-leg', runId: 'run-leg', seedToken: currentLegacyToken, interfaceCount: 2 },
+      { kind: 'confirmed_match', taskId: 'task-leg', confirmationId: 'cf-leg', seedToken: currentLegacyToken, interfaceCount: 2 },
+      { kind: 'manual_task', taskId: 'task-other', confirmationId: null, seedToken: 'seed-other', interfaceCount: 1 },
     ],
-    total: 1,
+    total: 2,
     page,
     pageSize,
   })
-  const view = mount()
-  const user = userEvent.setup()
-
-  // Case 1: Adopted state + fresh token -> succeeds
-  adoptedCandidates.set('version-1', makeCandidate([autoWithEvidence], 'version-1'))
-  const infoCard = await screen.findByRole('region', { name: '来源与说明' })
-  await user.click(await within(infoCard).findByRole('button', { name: '查看历史来源' }))
-  const modal = (await screen.findByText('确认 cf-leg')).closest('.ant-modal') as HTMLElement
-  chooseConnection.mockResolvedValueOnce('llm-adopted-legacy')
-  await user.click(within(modal).getByRole('button', { name: /以此来源捕获/ }))
-  await waitFor(() => expect(calls.some(call =>
-    call.path === '/candidate-run' &&
-    call.body.connectionId === 'llm-adopted-legacy' &&
-    JSON.stringify(call.body.base) === JSON.stringify({
-      kind: 'legacy',
-      legacySource: { kind: 'confirmed_match', confirmationId: 'cf-leg', expectedSeedToken: 'seed-tok-v1' },
-    }),
-  )).toBe(true))
-  view.close()
-
-  // Case 2: Token changes while model picker is open -> aborted without POST
-  calls.length = 0
-  attempt = null
   let releaseChoice!: (id: string) => void
   chooseConnection.mockImplementationOnce(() => new Promise<string>(resolve => { releaseChoice = resolve }))
-  const view2 = mount()
-  const infoCard2 = await screen.findByRole('region', { name: '来源与说明' })
-  await user.click(await within(infoCard2).findByRole('button', { name: '查看历史来源' }))
-  const modal2 = (await screen.findByText('确认 cf-leg')).closest('.ant-modal') as HTMLElement
-  await user.click(within(modal2).getByRole('button', { name: /以此来源捕获/ }))
+  const { close } = mount()
+  const user = userEvent.setup()
+
+  const source = (await screen.findByText('确认 cf-leg')).closest('li')!
+  await user.click(within(source).getByRole('button', { name: '以此来源捕获' }))
   await waitFor(() => expect(releaseChoice).toBeTypeOf('function'))
   currentLegacyToken = 'seed-tok-v2-changed'
-  await act(async () => { releaseChoice('llm-adopted-legacy') })
+  await act(async () => { releaseChoice('llm-legacy') })
   expect(await screen.findByText('所选历史来源或令牌已变化，请刷新后复核重试。')).toBeVisible()
   expect(calls.some(call => call.path === '/candidate-run')).toBe(false)
-  view2.close()
+  close()
 })
 
 it('202 捕获回执 requestId 不匹配或缺少 attemptId 时保留原 UUID 并允许按原请求重放', async () => {
@@ -2484,4 +2354,52 @@ it('409/B 精确读取瞬时失败时不把统一 B 误判为旧匹配，侧栏�
   expect(screen.getByText('创建采集任务')).toBeVisible()
   expect(screen.queryByText('推送心跳超时告警回调')).not.toBeInTheDocument()
   view.close()
+})
+
+it('embedded mode renders without a nested dialog frame or profile context banner', async () => {
+  slot = {
+    ...slot,
+    profileContext: {
+      hasAdoptedProfile: true,
+      profileCandidateId: 'prof-1',
+      invalidated: false,
+      backendRepositories: [
+        { softwareRepositoryId: 'repo-order', name: 'order-service', role: 'backend' },
+        { softwareRepositoryId: 'repo-bff', name: 'web-bff', role: 'fullstack' },
+      ],
+    },
+  }
+  const body = document.createElement('div')
+  const footer = document.createElement('div')
+  document.body.append(body, footer)
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const view = render(
+    <TestThemeProvider>
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <InterfaceConfigWorkspace
+            open
+            embedded
+            projectId="project"
+            requirementId="req"
+            actorId="actor"
+            onClose={() => undefined}
+            chooseConnection={chooseConnection}
+            onOpenExtraction={onOpenExtraction}
+            inspectorContainer={body}
+            inspectorActionContainer={footer}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>
+    </TestThemeProvider>,
+  )
+  try {
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(await screen.findByRole('toolbar', { name: '接口清单操作' })).toBeVisible()
+    expect(screen.queryByRole('region', { name: '仓库画像上下文' })).not.toBeInTheDocument()
+  } finally {
+    view.unmount()
+    body.remove()
+    footer.remove()
+  }
 })

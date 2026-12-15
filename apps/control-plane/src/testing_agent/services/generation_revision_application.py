@@ -17,6 +17,7 @@ from testing_agent.models.ai_generation_stage import AiGenerationStage
 from testing_agent.models.generation_candidates import AiGenerationCandidate
 from testing_agent.models.software_repository import SoftwareRepository
 from testing_agent.models.worker_task import WorkerTask
+from testing_agent.repositories.functional_feedback import adopted_feedback
 from testing_agent.repositories.generation_candidate_storage import candidate_stage_scope
 from testing_agent.schemas.generation_candidates import (
     CandidateAdoptRequest,
@@ -79,7 +80,9 @@ class CandidateRevisionApplication:
             raise ErrBadRequest()
         try:
             self.chain.validate_stage(kind, stage)
-            if kind != "ui" and request.gitlab_connection_id:
+            if request.perf_review_only and (kind != "perf" or request.attachment_file_ids):
+                raise ErrBadRequest()
+            if kind not in {"ui", "perf"} and request.gitlab_connection_id:
                 raise ErrBadRequest()
             if kind == "ui" and request.attachment_file_ids:
                 raise dynamic_error(ErrBadRequest, "UI 阶段暂不支持附加优化图片，请移除后重试")
@@ -121,7 +124,7 @@ class CandidateRevisionApplication:
             frozen_source = deepcopy(candidate.source_snapshot_json.get("source"))
             await self.session.rollback()
             prepared_document = None
-            if kind in {"requirement_analysis", "function"}:
+            if kind in {"requirement_analysis", "function", "perf"}:
                 if self.chain.files is None:
                     raise dynamic_error(ErrBadRequest, "需求文件存储不可用")
                 prepared_document = await prepare_requirement_document(
@@ -140,26 +143,38 @@ class CandidateRevisionApplication:
                     file_ids=request.attachment_file_ids,
                 )
                 await self.session.rollback()
-            rebound = None
-            if kind == "ui":
+            rebound = []
+            if kind == "ui" or (
+                kind == "perf" and isinstance(frozen_source, dict) and frozen_source.get("bindings")
+            ):
                 if self.chain.ui_sources is None or not isinstance(frozen_source, dict):
                     raise SourceClosureError("source_unknown")
-                repository = frozen_source.get("sourceRepository")
                 bindings = frozen_source.get("bindings")
                 if (
-                    not isinstance(repository, dict)
-                    or not isinstance(bindings, list)
-                    or len(bindings) != 1
-                    or not isinstance(bindings[0], dict)
+                    not isinstance(bindings, list)
+                    or not bindings
+                    or (kind == "ui" and len(bindings) != 1)
                 ):
                     raise SourceClosureError("source_unknown")
-                rebound = await self.chain.ui_sources.rebind_frozen(
-                    repository=repository,
-                    binding=bindings[0],
-                    project_id=parent_scope.project_id,
-                    user_id=actor_id,
-                    gitlab_connection_id=request.gitlab_connection_id,
-                )
+                for binding in bindings:
+                    if not isinstance(binding, dict):
+                        raise SourceClosureError("source_unknown")
+                    repository = (
+                        frozen_source.get("sourceRepository")
+                        if kind == "ui"
+                        else {**binding, "commit": binding.get("headCommit")}
+                    )
+                    if not isinstance(repository, dict):
+                        raise SourceClosureError("source_unknown")
+                    rebound.append(
+                        await self.chain.ui_sources.rebind_frozen(
+                            repository=repository,
+                            binding=binding,
+                            project_id=parent_scope.project_id,
+                            user_id=actor_id,
+                            gitlab_connection_id=request.gitlab_connection_id,
+                        )
+                    )
                 await self.session.rollback()
 
             await self.scope.lock_parents(requirement_id, actor_id, parent_scope)
@@ -238,9 +253,12 @@ class CandidateRevisionApplication:
                 or candidate.source_snapshot_json.get("source") != frozen_source
             ):
                 raise SourceClosureError("concurrent_change")
-            if rebound is not None:
+            for binding in sorted(rebound, key=lambda item: item.get("bindingId", "")):
                 await self._verify_ui_access(
-                    parent_scope.project_id, actor_id, frozen_source, rebound
+                    parent_scope.project_id,
+                    actor_id,
+                    frozen_source if kind == "ui" else {"sourceRepository": binding},
+                    binding,
                 )
             attachments: tuple[dict[str, str], ...] = ()
             hashes: dict[str, str] = {}
@@ -264,7 +282,13 @@ class CandidateRevisionApplication:
                 actor_id=actor_id,
                 attachments=attachments,
                 attachment_hashes=hashes,
-                verified_ui_binding=rebound,
+                verified_bindings=rebound,
+                feedback=await adopted_feedback(
+                    self.session,
+                    requirement_id=requirement_id,
+                    stage=stage,
+                    roots=(candidate.source_manifest_json or {}).get("rootSources", []),
+                ),
             )
             attempt, replayed = await dispatch_stage_attempt(
                 self.session,

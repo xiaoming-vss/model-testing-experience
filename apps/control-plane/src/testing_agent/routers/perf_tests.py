@@ -8,6 +8,7 @@ from testing_agent.handlers.perf_case import (
     delete_perf_case,
     update_perf_case,
 )
+from testing_agent.handlers.perf_report import get_metrics, get_report
 from testing_agent.handlers.perf_run import (
     create_perf_run,
     get_perf_run,
@@ -30,6 +31,7 @@ from testing_agent.handlers.perf_suite_run import (
 from testing_agent.schemas.case_lifecycle import CaseInvalidationResponse
 from testing_agent.schemas.common import ApiResponse, EmptyData, ListResponse, StatusData
 from testing_agent.schemas.perf_case import PerfCaseResponse
+from testing_agent.schemas.perf_report import Metrics, Report
 from testing_agent.schemas.perf_run import PerfRunResponse, PerfRunSummaryResponse
 from testing_agent.schemas.perf_suite import PerfSuiteResponse, PerfSuiteSummaryResponse
 from testing_agent.schemas.perf_suite_run import (
@@ -108,3 +110,6 @@ router.post(
     "/perf-suite-runs/{suite_run_id}/stop",
     response_model=ApiResponse[StatusData],
 )(stop_perf_suite_run)
+
+router.get("/perf-runs/{run_id}/report", response_model=ApiResponse[Report])(get_report)
+router.get("/perf-runs/{run_id}/metrics", response_model=ApiResponse[Metrics])(get_metrics)

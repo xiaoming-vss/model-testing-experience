@@ -1,0 +1,61 @@
+{
+  "schemaVersion": "perf_scenarios/1.0",
+  "scenarios": [
+    {
+      "id": "browse",
+      "name": "列表到详情",
+      "priority": "P0",
+      "interfaceIds": [
+        "products",
+        "detail"
+      ],
+      "evidence": [
+        {
+          "kind": "code",
+          "pin": {
+            "softwareRepositoryId": "catalog",
+            "branch": "release/demo",
+            "commit": "abcdef12abcdef12abcdef12abcdef12abcdef12"
+          },
+          "path": "src/ProductService.java",
+          "startLine": 62,
+          "endLine": 64,
+          "symbol": "list",
+          "fact": "逐条查询价格"
+        }
+      ],
+      "hypothesis": "列表变长可能放大查询次数",
+      "experiment": "固定速率，比较两种目录规模，另查 SQL 数",
+      "observations": [
+        "P95",
+        "错误率"
+      ],
+      "dataNeeds": [],
+      "risks": []
+    },
+    {
+      "id": "category",
+      "name": "分类读取",
+      "priority": "P0",
+      "interfaceIds": [
+        "categories"
+      ],
+      "evidence": [
+        {
+          "kind": "interface",
+          "sourceRef": "categories",
+          "fact": "分类接口返回数组"
+        }
+      ],
+      "hypothesis": "目录规模可能影响响应",
+      "experiment": "比较小目录与大目录的响应时间",
+      "observations": [
+        "P95",
+        "错误率"
+      ],
+      "dataNeeds": [],
+      "risks": []
+    }
+  ],
+  "gaps": []
+}

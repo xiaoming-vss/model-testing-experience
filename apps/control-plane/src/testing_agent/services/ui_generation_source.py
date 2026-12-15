@@ -115,14 +115,18 @@ class UiGenerationSourceService:
         repository_id: str,
         commit_mode: str = "profile",
         gitlab_connection_id: str = "",
+        performance: bool = False,
     ) -> ResolvedUiSource:
         """Resolve a verified current profile using the UI initiator's GitLab access.
 
         The caller must revalidate the current profile after remote GitLab reads
         and under the dispatch locks before using this pin.
         """
-        repository, binding = self._current_repository(current, repository_id)
+        repository, binding = self._current_repository(
+            current, repository_id, performance=performance
+        )
         return await self._resolve_selected(
+            performance=performance,
             repository=repository,
             binding=binding,
             project_id=project_id,
@@ -135,6 +139,7 @@ class UiGenerationSourceService:
     async def _resolve_selected(
         self,
         *,
+        performance: bool,
         repository: dict[str, Any],
         binding: dict[str, Any],
         project_id: str,
@@ -145,7 +150,9 @@ class UiGenerationSourceService:
     ) -> ResolvedUiSource:
         if commit_mode not in COMMIT_MODES:
             raise dynamic_error(ErrBadRequest, "不支持的源码 commit 模式")
-        if not _frontend(repository.get("role")):
+        if performance and repository.get("role") not in {"backend", "fullstack"}:
+            raise dynamic_error(ErrBadRequest, "性能分析请选择后端或全栈仓库")
+        if not performance and not _frontend(repository.get("role")):
             raise dynamic_error(
                 ErrBadRequest,
                 "所选仓库不是前端或全栈仓库，请重新选择",
@@ -288,7 +295,7 @@ class UiGenerationSourceService:
 
     @staticmethod
     def _current_repository(
-        current: Any, repository_id: str
+        current: Any, repository_id: str, *, performance: bool = False
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         repository = next(
             (
@@ -301,7 +308,11 @@ class UiGenerationSourceService:
         binding = next(
             (item for item in current.bindings if item.get("repositoryId") == repository_id), None
         )
-        if not repository or not _frontend(repository.get("role")) or not binding:
+        if (
+            not repository
+            or (not performance and not _frontend(repository.get("role")))
+            or not binding
+        ):
             raise dynamic_error(ErrBadRequest, "所选仓库不属于当前画像")
         if binding.get("profileError"):
             raise dynamic_error(ErrBadRequest, "当前画像中的仓库不可用，请重新生成画像")

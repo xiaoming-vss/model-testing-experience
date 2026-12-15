@@ -13,7 +13,7 @@ from testing_agent.models.requirement import Requirement
 from testing_agent.models.sprint import Sprint
 from testing_agent.schemas.requirement_design import DesignKind
 
-KINDS: tuple[DesignKind, ...] = ("requirement_analysis", "function", "api", "ui")
+KINDS: tuple[DesignKind, ...] = ("requirement_analysis", "function", "api", "ui", "perf")
 TYPE_KINDS = {task_type_for(kind): kind for kind in KINDS}
 
 

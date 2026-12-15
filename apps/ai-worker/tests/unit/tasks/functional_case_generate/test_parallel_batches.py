@@ -5,7 +5,9 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+from testing_agent_ai_worker.tasks.functional_case_generate.case_planning import CasePlan
 from testing_agent_ai_worker.tasks.functional_case_generate.detailed_batches import (
     run_functional_detailed_case_batches,
 )
@@ -17,6 +19,31 @@ from tests.unit.tasks.functional_case_generate.fixtures import case, traceable_m
 
 
 class ParallelBatchesTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        plan = CasePlan(
+            [
+                {"id": m, "module": m, "pointRefs": [{"stage": "case_names", "pointId": f"P{i}"}]}
+                for i, m in enumerate("ABC", 1)
+            ],
+            [],
+        )
+        self.enterContext(
+            patch(
+                "testing_agent_ai_worker.tasks.functional_case_generate.detailed_batches.plan_case_generation",
+                return_value=plan,
+            )
+        )
+
+        async def reviewed(**kwargs):
+            return kwargs["cases"], []
+
+        self.enterContext(
+            patch(
+                "testing_agent_ai_worker.tasks.functional_case_generate.detailed_batches.review_cases",
+                new=reviewed,
+            )
+        )
+
     async def test_modules_overlap_with_distinct_agents_sessions_and_workspaces(self):
         active = peak = 0
         sessions, workspaces, progress = [], [], []
@@ -48,7 +75,9 @@ class ParallelBatchesTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.wait_for(both_started.wait(), 1)
                 await asyncio.sleep(0.02 if module == "A" else 0)
                 active -= 1
-                return json.dumps({"cases": [case(module, module=module)]})
+                return json.dumps(
+                    {"cases": [dict(case(module, module=module), generationTargetId=module)]}
+                )
 
         with tempfile.TemporaryDirectory() as tmp:
             skills = Path(tmp) / "skills"
@@ -57,6 +86,7 @@ class ParallelBatchesTests(unittest.IsolatedAsyncioTestCase):
             token = context.set(ValidationContext(Path(tmp) / "diagnostics", progress.append))
             try:
                 result = await run_functional_detailed_case_batches(
+                    source_text="{}",
                     requirement_analysis_json="{}",
                     case_names_json=json.dumps(traceable_modules("A", "B", "C")),
                     session_key="run",
@@ -103,6 +133,7 @@ class ParallelBatchesTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaisesRegex(RuntimeError, "model unavailable"):
                     await asyncio.wait_for(
                         run_functional_detailed_case_batches(
+                            source_text="{}",
                             requirement_analysis_json="{}",
                             case_names_json=json.dumps(traceable_modules("A", "B", "C")),
                             session_key="run",
@@ -142,6 +173,7 @@ class ParallelBatchesTests(unittest.IsolatedAsyncioTestCase):
             try:
                 task = asyncio.create_task(
                     run_functional_detailed_case_batches(
+                        source_text="{}",
                         requirement_analysis_json="{}",
                         case_names_json=json.dumps(traceable_modules("A", "B", "C")),
                         session_key="run",

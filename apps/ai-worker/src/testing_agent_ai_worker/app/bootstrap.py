@@ -40,6 +40,7 @@ from testing_agent_ai_worker.tasks.functional_case_generate.executor import (
     FunctionalCaseExecutor,
 )
 from testing_agent_ai_worker.tasks.git_workspace import sweep_task_artifacts
+from testing_agent_ai_worker.tasks.perf_generation import PerfGenerationExecutor
 from testing_agent_ai_worker.tasks.repository_profile.executor import (
     RepositoryProfileExecutor,
 )
@@ -116,6 +117,14 @@ def build_task_runner(
         executor=WorkerTaskDispatcherExecutor(
             skill_preparer=SkillPreparer(
                 resolved_client, settings.agent.active, settings.worker.worker_id
+            ),
+            perf_executor=PerfGenerationExecutor(
+                agent_config=settings.agent.active,
+                client=resolved_client,
+                checkout_config=settings.ui_generation,
+                attachment_downloader=PlatformRevisionAttachmentDownloader(
+                    resolved_client, settings.worker.worker_id
+                ),
             ),
             api_executor=ApiCaseExecutor(
                 agent_config=settings.agent.active,

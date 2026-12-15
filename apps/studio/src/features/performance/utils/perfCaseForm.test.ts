@@ -152,3 +152,19 @@ describe('performance case form', () => {
     expect(createPerfDataEntry()).toMatchObject({ strategy: 'unique_per_iteration', onExhausted: 'cycle' })
   })
 })
+
+it('混合业务保留链身份，提取变量仅在当前链可用', () => {
+  const yaml = JSON.stringify({specVersion:'1.1',case:{
+    name:'混合', load:{model:'mixed_arrival',ratePerSecond:10,durationSec:30},
+    chains:['browse','pay'].map(scenarioId => ({scenarioId,weightPct:50,preAllocatedVUs:1,maxVUs:5,
+      steps:[{name:'查询',method:'GET',path:'/items',extract:[{name:'id',from:'json',path:'id'}]}]})),
+    acceptance:{source:'missing'},
+  }})
+  const form = readPerfCaseForm(yaml,{name:'混合'})!
+  expect(variablesBeforeStep(form.steps,1)).toEqual([])
+  expect(perfCaseFormErrors(form)).toEqual([])
+  const roundtrip=readPerfCaseForm(updatePerfCaseInYaml(yaml,form),{name:'混合'})!
+  expect(roundtrip.steps.map(s=>s.chainId)).toEqual(['browse','pay'])
+  roundtrip.load.chains![0].weightPct=40
+  expect(perfCaseFormErrors(roundtrip)).toContain('业务链配比之和必须为 100%')
+})

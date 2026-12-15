@@ -6,7 +6,6 @@ import { ApiError } from '@/shared/api/request'
 import { usePaneActive } from '@/shared/ui/paneActivity'
 import { getErrorMessage } from '@/utils/format'
 import { useProjectAccess } from '@/domain/projects/hooks/useProjectAccess'
-import type { ExtractionTarget } from '../api/apiInterfaceMatch.api'
 import { configErrorData, configExtractionTarget, interfaceConfigCurrentSource, type ConfigContinuation, type ConfigExtractionTarget } from '../api/interfaceConfig.api'
 import type { GenerationChainStage } from '../api/generationChain.api'
 import { activeExtraction, useApiMatchExtraction } from '../hooks/useApiMatchExtraction'
@@ -23,14 +22,14 @@ type ExtractionProps = Omit<ComponentProps<typeof CandidateStageWorkspace>, 'kin
   onRetryConfig?: (target: ConfigExtractionTarget) => void
 }
 type Props = ExtractionProps & {
-  target: ExtractionTarget | ConfigExtractionTarget
+  target: ConfigExtractionTarget
   readOnly?: boolean
   onShowCurrent?: () => void
   onObservedRetry?: (receipt: ConfigContinuation) => void
 }
 
 export function ApiMatchExtractionWorkspace({ stage, target, actorId, onRetryConfig, readOnly, onShowCurrent, onObservedRetry, ...props }: Props) {
-  const { attempt, candidate, exactCandidate } = useApiMatchExtraction(props.requirementId, target, stage, props.open)
+  const { attempt, candidate, exactCandidate } = useApiMatchExtraction(props.requirementId, target, props.open)
   if (exactCandidate && readOnly) return <ExtractionReading {...props} title="提取产物只读" pending={false} warning={false}
     version={`提取尝试 ${target.attemptId}`} artifact={exactCandidate.content}
     actions={onShowCurrent && <Button onClick={onShowCurrent}>查看当前版本的提取</Button>} />
@@ -56,7 +55,7 @@ export function ApiMatchExtractionWorkspace({ stage, target, actorId, onRetryCon
     description={denied ? getErrorMessage(attempt.error ?? candidate.error) : failed ? info?.errorMessage : undefined}
     version={`提取尝试 ${target.attemptId}`} actions={<>
       {!pending && <Button onClick={refresh}>刷新本次提取</Button>}
-      {failed && target.confirmationId === null && onRetryConfig ? <RetryConfigExtraction
+      {failed && onRetryConfig ? <RetryConfigExtraction
         {...props} actorId={actorId} receipt={{ candidateId: target.configCandidateId, snapshotId: target.configSnapshotId,
           contentToken: target.currentToken, attemptId: target.attemptId, errorMessage: info?.errorMessage }}
         onObservedRetry={onObservedRetry} onRetry={onRetryConfig} /> : null}

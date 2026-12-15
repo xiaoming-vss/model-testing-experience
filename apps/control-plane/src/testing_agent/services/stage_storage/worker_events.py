@@ -108,7 +108,9 @@ async def _artifact(
     # Validate against the frozen snapshot, never the Worker-supplied config: the
     # Worker cannot know server-injected fields such as historyCasePlanning.
     validation_source = (
-        {"source": source, "config": frozen_config} if kind in {"function", "api"} else source
+        {"source": source, "config": frozen_config}
+        if kind in {"function", "api", "perf"}
+        else source
     )
     return await validate_generation_artifact(
         AiGenerateTaskRepository(session), kind, stage, content, validation_source

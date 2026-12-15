@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from testing_agent_ai_worker.agent import create_agent
@@ -11,6 +12,7 @@ from testing_agent_ai_worker.agent.prompt import build_skill_message
 from testing_agent_ai_worker.core.errors import UserFacingError
 from testing_agent_ai_worker.skill_names import CASE_RELATIONS_SKILL, SCOPE_SKILL, TEST_POINTS_SKILL
 
+from .coverage import build_inventory
 from .module_execution import module_dispatch, prepare_module_workspace
 from .point_revision import PointRevision
 from .traceable_review import generate_traceable_points
@@ -114,6 +116,8 @@ async def run_functional_skill_step(
     is_revision: bool = False,
     media: list[str] | None = None,
     point_revision: PointRevision | None = None,
+    previous_points: list[dict] | None = None,
+    previous_criteria: list[dict] | None = None,
     from_config: Callable[..., Any] | None = None,
 ) -> str:
     """执行单步 skill。"""
@@ -138,7 +142,34 @@ async def run_functional_skill_step(
             material, scope = _traceable_inputs(input_text)
             if not workspace:
                 raise UserFacingError("测试点生成缺少工作目录")
+            goals = {}
+            if is_revision:
+                # Prior goals are regression checks, never evidence overriding the user's change.
+                goals = {
+                    row["id"]: {
+                        k: row[k] for k in ("context", "action", "expected", "materialBlockIds")
+                    }
+                    for row in previous_criteria or []
+                }
+                message += "\n【上轮测试点回归范围】" + json.dumps(
+                    previous_points or [], ensure_ascii=False
+                )
+                message += "\n上轮候选仅用于检查覆盖退化。按用户本轮明确修改或删除的范围更新目标，不恢复已排除内容。"
+            if not goals:
+                rules = (
+                    Path(workspace) / "skills" / skill_name / "references" / "coverage-inventory.md"
+                )
+                inventory_rules = rules.read_text(encoding="utf-8")
+
+                async def analyze(phase: str, prompt: str) -> Any:
+                    async with factory(config_path=config_path, workspace=workspace) as analyst:
+                        return await analyst.run(
+                            prompt, session_key=f"{session_key}:coverage-{phase}", **media_args
+                        )
+
+                goals = await build_inventory(inventory_rules, material, scope, analyze)
             return await generate_traceable_points(
+                goals=goals,
                 generation_input=message,
                 parallel_draft=not is_revision,
                 point_revision=point_revision,
@@ -158,10 +189,15 @@ async def run_functional_skill_step(
                     media_args=media_args,
                 ),
             )
+        analysis_material = (
+            _analysis_material(input_text) if stage == "requirement_analysis" else None
+        )
+        if analysis_material:
+            message += "\n核对每个 user_confirmation 材料块的实际含义，必须在对应对象、影响、风险或未决问题的 sourceBlockIds 引用。排除项写入对应对象说明。"
         return await generate_validated(
             stage=stage,
             inputs=message,
-            material=_analysis_material(input_text) if stage == "requirement_analysis" else None,
+            material=analysis_material,
             generate=lambda prompt: bot.run(prompt, session_key=session_key, **media_args),
             expected_case_ids=expected_case_ids,
         )

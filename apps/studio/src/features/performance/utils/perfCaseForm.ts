@@ -1,7 +1,6 @@
 import { parseDocument } from 'yaml'
 import { toRecord } from '@/shared/utils/value'
 import {
-  perfLoadFormError,
   readPerfLoadFromYaml,
   serializePerfLoad,
   type PerfLoadFormValues,
@@ -36,6 +35,7 @@ export type PerfExtractRow = {
   group: number
 }
 export type PerfStepFormValues = {
+  chainId?: string
   id: string
   name: string
   method: PerfHttpMethod
@@ -247,7 +247,9 @@ export function readPerfCaseForm(
   return {
     name: stringValue(caseNode.name).trim() || summary.name,
     load,
-    steps: readSteps(caseNode.steps),
+    steps: load.chains && Array.isArray(caseNode.chains)
+      ? caseNode.chains.flatMap(c => readSteps(c.steps).map(step => ({ ...step, chainId: c.scenarioId })))
+      : readSteps(caseNode.steps),
     data: readData(caseNode.data),
   }
 }
@@ -338,7 +340,17 @@ export function updatePerfCaseInYaml(yamlText: string, form: PerfCaseFormValues)
     if (document.errors.length > 0) return yamlText
     document.setIn(['case', 'name'], form.name.trim())
     document.setIn(['case', 'load'], serializePerfLoad(form.load))
-    document.setIn(['case', 'steps'], form.steps.map(stepToYaml))
+    if (form.load.chains) {
+      document.setIn(['specVersion'], '1.1')
+      document.deleteIn(['case','steps'])
+      document.setIn(['case','chains'], form.load.chains.map(c => ({...c, steps:form.steps.filter(s => s.chainId === c.scenarioId).map(stepToYaml)})))
+    } else {
+      if (document.hasIn(['case','chains'])) {
+        document.setIn(['specVersion'], '1.0')
+        document.deleteIn(['case','chains'])
+      }
+      document.setIn(['case', 'steps'], form.steps.map(stepToYaml))
+    }
     if (form.data.length > 0) {
       document.setIn(['case', 'data'], form.data.map(dataToYaml))
     } else {
@@ -352,68 +364,10 @@ export function updatePerfCaseInYaml(yamlText: string, form: PerfCaseFormValues)
 
 export function variablesBeforeStep(steps: PerfStepFormValues[], stepIndex: number): string[] {
   const names = new Set<string>()
-  steps.slice(0, stepIndex).forEach(step => {
+  steps.slice(0, stepIndex).filter(step => step.chainId === steps[stepIndex]?.chainId).forEach(step => {
     step.extract.forEach(item => { if (item.name.trim()) names.add(item.name.trim()) })
   })
   return Array.from(names)
 }
 
-export function perfCaseFormErrors(form: PerfCaseFormValues): string[] {
-  const errors: string[] = []
-  if (!form.name.trim()) errors.push('用例名称不能为空')
-  const loadError = perfLoadFormError(form.load, form.steps.length)
-  if (loadError) errors.push(loadError)
-  if (form.steps.length === 0) errors.push('至少需要一个 API 步骤')
-
-  const stepNames = new Set<string>()
-  form.steps.forEach((step, index) => {
-    const label = `步骤 ${index + 1}`
-    if (!step.name.trim()) errors.push(`${label}：步骤名称不能为空`)
-    if (stepNames.has(step.name.trim())) errors.push(`${label}：步骤名称重复`)
-    stepNames.add(step.name.trim())
-    if (!step.path.trim()) errors.push(`${label}：请求路径不能为空`)
-    if (step.expectedStatuses.some((status) => !Number.isInteger(status) || status < 100 || status > 599)
-      || new Set(step.expectedStatuses).size !== step.expectedStatuses.length) {
-      errors.push(`${label}：预期状态码须为不重复的 100 至 599 整数`)
-    }
-    if (step.bodyMode === 'json' && step.bodyText.trim()) {
-      try {
-        JSON.parse(step.bodyText)
-      } catch {
-        errors.push(`${label}：请求体不是合法 JSON`)
-      }
-    }
-    const headerNames = new Set<string>()
-    step.headers.forEach(header => {
-      const name = header.name.trim()
-      if (!name) return
-      if (headerNames.has(name)) errors.push(`${label}：请求头 ${name} 重复`)
-      headerNames.add(name)
-    })
-    step.extract.forEach(item => {
-      if (!item.name.trim()) errors.push(`${label}：提取变量名不能为空`)
-      if (item.source !== 'regex' && !item.path.trim()) errors.push(`${label}：提取变量 ${item.name || '未命名'} 缺少路径`)
-      if (item.source === 'regex' && !item.pattern.trim()) errors.push(`${label}：提取变量 ${item.name || '未命名'} 缺少正则`)
-    })
-    step.checks.forEach((check, checkIndex) => {
-      const checkLabel = `${label} 校验 ${checkIndex + 1}`
-      if (check.type === 'json' && !check.path.trim()) errors.push(`${checkLabel}：JSON 路径不能为空`)
-      if (check.type === 'header' && !check.name.trim()) errors.push(`${checkLabel}：响应头名称不能为空`)
-      if ((check.op === 'regex' || check.op === 'contains') && !check.pattern.trim()) errors.push(`${checkLabel}：匹配内容不能为空`)
-      if ((check.type === 'status' || check.op === 'gte' || check.op === 'lte') && !Number.isFinite(Number(check.value))) {
-        errors.push(`${checkLabel}：校验值必须是数字`)
-      }
-    })
-  })
-
-  const dataNames = new Set<string>()
-  form.data.forEach((entry, index) => {
-    const label = `数据 ${index + 1}`
-    if (!entry.name.trim()) errors.push(`${label}：数据名不能为空`)
-    if (dataNames.has(entry.name.trim())) errors.push(`${label}：数据名重复`)
-    dataNames.add(entry.name.trim())
-    if (!entry.source.trim() && (!entry.rows || entry.rows.length === 0)) errors.push(`${label}：需要选择数据文件或提供内嵌数据`)
-  })
-
-  return errors
-}
+export { perfCaseFormErrors } from './perfCaseValidation'

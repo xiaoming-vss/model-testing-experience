@@ -7,7 +7,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
-DesignKind = Literal["requirement_analysis", "function", "api", "ui"]
+DesignKind = Literal["requirement_analysis", "function", "api", "ui", "perf"]
 
 
 class DesignModel(BaseModel):

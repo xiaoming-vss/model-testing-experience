@@ -1,9 +1,11 @@
 """Read the current requirement-chain candidate overview."""
 
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from testing_agent.core.errors import ErrBadRequest, dynamic_error
 from testing_agent.core.utc import as_utc
+from testing_agent.domain.api_interface_config import InterfaceConfigSelection
 from testing_agent.domain.generation_chain import (
     API_INTERFACE_CONFIG,
     CHAIN_LABELS,
@@ -102,9 +104,22 @@ async def build_chain_view(
             state = "draft"
         else:
             state = "not_started"
+        interface_count = None
+        if (
+            name == API_INTERFACE_CONFIG
+            and row
+            and row.current_candidate_id
+            and row.interface_content
+        ):
+            try:
+                selection = InterfaceConfigSelection.model_validate_json(row.interface_content)
+                interface_count = len(set(selection.interface_ids))
+            except ValidationError:
+                pass
         candidate_stages.append(
             ChainStageView(
                 stage=name,
+                interface_count=interface_count,
                 label=stage_label(kind, name),
                 order=index,
                 state=state,

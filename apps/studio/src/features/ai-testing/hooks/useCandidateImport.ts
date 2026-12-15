@@ -1,0 +1,78 @@
+import { useRef, useState, type RefObject } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import { notify } from '@/shared/utils/toast'
+import { generationCandidatesApi } from '../api/generationCandidates.api'
+import type { CandidateChainKind, CurrentImportPreview, CurrentStage } from '../api/generationCandidates.contract'
+import { rememberApiMatchImportRefs } from './apiMatchImportHistory'
+
+export function useCandidateImport({requirementId,projectId,kind,stage,current,perform,idFor,pendingIds}: {
+  requirementId: string; projectId: string; kind: CandidateChainKind; stage: string; current?: CurrentStage
+  perform: (action: () => Promise<void>) => void
+  idFor: (action:string, body:unknown) => string
+  pendingIds: RefObject<Record<string,{key:string; id:string}>>
+}) {
+  const client = useQueryClient()
+  const [files, setFiles] = useState<Record<string,string>>({})
+  const binding = kind === 'perf' ? {perfFiles: files} : {}
+  const [targetId, setTargetId] = useState('')
+  const [preview, setPreview] = useState<CurrentImportPreview | null>(null)
+  const [importOpen, setImportOpen] = useState(false)
+  const importPreviewRequest = useRef(0)
+  function openImport() {
+    setPreview(null)
+    setImportOpen(true)
+    if (kind === 'function') previewImport()
+  }
+  function closeImport() {
+    importPreviewRequest.current += 1
+    setImportOpen(false)
+    setFiles({})
+    setPreview(null)
+  }
+  function changeImportTarget(value: string) {
+    importPreviewRequest.current += 1
+    setTargetId(value)
+    setPreview(null)
+  }
+  function previewImport() {
+    if (kind !== 'function' && !targetId) return
+    const request = ++importPreviewRequest.current
+    setPreview(null)
+    perform(async () => {
+      if (!current?.candidateId) throw new Error('请先采用要导入的内容')
+      if (kind !== 'function' && !targetId) throw new Error('请先选择正式导入目标')
+      const result = await generationCandidatesApi.previewImport(requirementId, kind, stage,
+        { expectedCurrentToken: current.currentToken, targetId, ...binding })
+      if (request === importPreviewRequest.current) setPreview(result)
+    })
+  }
+  function importCurrent() {
+    perform(async () => {
+      if (!preview || preview.previewExpiresAt <= Math.floor(Date.now() / 1000) || preview.currentToken !== current?.currentToken) throw new Error('当前内容或预览已变化，请重新预览')
+      const body = { expectedCurrentToken: preview.currentToken, expectedLineageHash: preview.fullLineageHash,
+        previewToken: preview.previewToken, targetId, ...binding, confirmOverwrite: preview.requiresConfirmation }
+      try {
+        const result = await generationCandidatesApi.importCurrent(requirementId, kind, stage, { ...body, requestId: idFor('import', body) })
+        if (result.requiresConfirmation) throw new Error('导入目标已发生冲突，请重新预览')
+        if (kind === 'api' && result.imported) rememberApiMatchImportRefs(client, requirementId, result.importRecords ?? [])
+        if (kind === 'perf') {
+          void client.invalidateQueries({queryKey:['perfSuites',projectId]})
+          void client.invalidateQueries({queryKey:['perfSuite',targetId]})
+        }
+        delete pendingIds.current.import
+        importPreviewRequest.current += 1
+        setPreview(null)
+        setImportOpen(false)
+        notify.success({ title: '已导入正式用例', description: `共 ${result.changedCaseIds.length} 条。` })
+      } catch (error) {
+        setPreview(null)
+        throw error
+      }
+    })
+  }
+  function bindFile(key:string,id:string) {
+    changeImportTarget(targetId)
+    setFiles(old => ({...old,[key]:id}))
+  }
+  return {openImport,closeImport,changeImportTarget,previewImport,importCurrent,importOpen,targetId,preview,setPreview,files,bindFile}
+}

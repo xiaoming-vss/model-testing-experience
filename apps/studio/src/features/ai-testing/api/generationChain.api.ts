@@ -119,6 +119,7 @@ export type GenerationChainStage = {
   failedAt?: string | null
   activeRunId?: string
   moduleGeneration?: ModuleGenerationProgress | null
+  interfaceCount?: number | null
 }
 
 export type GenerationChain = {

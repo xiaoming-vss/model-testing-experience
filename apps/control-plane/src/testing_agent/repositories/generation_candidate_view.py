@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from testing_agent.domain.api_interface_config import OBSERVED_CAPTURE_FAILURE
@@ -32,6 +32,7 @@ class CandidateStageStatus:
     confirmed_at: datetime | None
     module_attempt: Any | None
     observed_capture_failure_id: str | None
+    interface_content: str | None = None
 
 
 async def has_adopted_material(session: AsyncSession, requirement_id: str) -> bool:
@@ -57,7 +58,7 @@ async def has_adopted_material(session: AsyncSession, requirement_id: str) -> bo
 async def read_candidate_chain_status(
     session: AsyncSession, *, requirement_id: str, kind: str, task_id: str
 ) -> list[CandidateStageStatus] | None:
-    """Read stage status without loading generated or source bodies."""
+    """Read status and the adopted interface selection in one bounded projection."""
     if not await candidate_schema_installed(session):
         return None
     chain_id = await session.scalar(
@@ -105,6 +106,13 @@ async def read_candidate_chain_status(
         await session.execute(
             select(
                 AiGenerationStage.stage,
+                case(
+                    (
+                        AiGenerationStage.stage == "interface_config",
+                        AiGenerationStageContent.content,
+                    ),
+                    else_=None,
+                ).label("interface_content"),
                 AiGenerationStage.id,
                 AiGenerationStage.active_attempt_id,
                 AiGenerationStageContent.source_candidate_id,
@@ -169,6 +177,7 @@ async def read_candidate_chain_status(
             row.confirmed_at,
             progress.get(row.active_attempt_id or row.last_attempt_id),
             row.observed_capture_failure_id,
+            row.interface_content,
         )
         for row in rows
     ]

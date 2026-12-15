@@ -206,6 +206,29 @@ class CandidateQueries:
             raise ErrNotFound()
         return CurrentImportRecordView.model_validate(view)
 
+    async def _perf_review(self, stage, chain_id, user_id, snapshot, content, context):
+        if stage not in {"perf_scenarios", "perf_plans", "perf_cases"} or not content:
+            return None
+        import json
+
+        from testing_agent.domain.perf_review import review
+        from testing_agent.repositories.api_environment_var import performance_variable_keys
+
+        src = ((snapshot or {}).get("config") or {}).get("perfInput")
+        if not src or not src.get("interfaces"):
+            return None
+        envs = (
+            await performance_variable_keys(self.session, chain_id, user_id)
+            if stage == "perf_cases"
+            else []
+        )
+        from testing_agent.domain.perf_audit import assessment
+
+        artifact = json.loads(content)
+        result = review(stage, src, artifact, envs)
+        result["audit"] = assessment(stage, artifact, result, (context or {}).get("perfAudit"))
+        return result
+
     async def detail(
         self, requirement_id: str, kind: DesignKind, stage: str, candidate_id: str, user_id: str
     ) -> CandidateDetailView:
@@ -239,6 +262,14 @@ class CandidateQueries:
                 "api_match_case_sources": (candidate.context_json or {}).get("apiMatchCaseSources"),
                 "api_match_design_coverage": (candidate.context_json or {}).get(
                     "apiMatchDesignCoverage"
+                ),
+                "perf_review": await self._perf_review(
+                    stage,
+                    scope[0],
+                    user_id,
+                    candidate.source_snapshot_json,
+                    candidate.content,
+                    candidate.context_json,
                 ),
                 "content": candidate.content,
                 "format": candidate.format,
@@ -276,6 +307,20 @@ class CandidateQueries:
             invalidated_at=slot.invalidated_at,
             invalidated_reason=slot.invalidated_reason,
             active=active,
+            perf_review=await self._perf_review(
+                stage, scope[0], user_id, slot.source_snapshot_json, slot.content, slot.context_json
+            ),
+            perf_datasets=[
+                plan["id"] + ":" + d["key"]
+                for plan in (
+                    ((slot.source_snapshot_json or {}).get("config") or {}).get("perfInput") or {}
+                )
+                .get("design", {})
+                .get("plans", [])
+                for d in plan["datasets"]
+            ]
+            if stage == "perf_cases"
+            else [],
             source_inputs=_ui_source(kind, slot.source_snapshot_json),
             material_content=_material_content(kind, stage, slot.source_snapshot_json),
             source_trace=_source_trace(slot.source_manifest_json),

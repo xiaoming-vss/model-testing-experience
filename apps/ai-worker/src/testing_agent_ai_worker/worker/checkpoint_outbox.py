@@ -39,6 +39,8 @@ CHECKPOINT_STAGES = {
     "case_names",
     "interface_extract",
     "api_design",
+    "perf_scenarios",
+    "perf_plans",
     "ui_surface",
     "ui_design",
 }

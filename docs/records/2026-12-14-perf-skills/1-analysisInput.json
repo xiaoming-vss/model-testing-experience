@@ -1,0 +1,66 @@
+{
+  "schemaVersion": "perf_analysis_input/1.0",
+  "material": {
+    "summary": "商城列表与分类浏览。详情 P95 不超过 500 ms。"
+  },
+  "interfaces": [
+    {
+      "interfaceId": "products",
+      "softwareRepositoryId": "catalog",
+      "configKey": "products",
+      "method": "GET",
+      "fullPath": "/products",
+      "config": {
+        "method": "GET",
+        "path": "/products",
+        "response": [
+          {
+            "id": "string"
+          }
+        ]
+      }
+    },
+    {
+      "interfaceId": "detail",
+      "softwareRepositoryId": "catalog",
+      "configKey": "detail",
+      "method": "GET",
+      "fullPath": "/products/{id}",
+      "config": {
+        "method": "GET",
+        "path": "/products/{id}",
+        "response": {
+          "id": "string"
+        },
+        "path_params": {
+          "id": "string (必传)"
+        }
+      }
+    },
+    {
+      "interfaceId": "categories",
+      "softwareRepositoryId": "catalog",
+      "configKey": "categories",
+      "method": "GET",
+      "fullPath": "/categories",
+      "config": {
+        "method": "GET",
+        "path": "/categories",
+        "response": [
+          {
+            "name": "string"
+          }
+        ]
+      }
+    }
+  ],
+  "pins": [
+    {
+      "softwareRepositoryId": "catalog",
+      "branch": "release/demo",
+      "commit": "abcdef12abcdef12abcdef12abcdef12abcdef12"
+    }
+  ],
+  "functionalCases": [],
+  "instructions": "分析读路径"
+}

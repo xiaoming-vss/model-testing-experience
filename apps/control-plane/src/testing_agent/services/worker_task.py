@@ -655,7 +655,12 @@ class WorkerTaskService:
     async def gitlab_credentials(self, task_id: str, identity: ReadIdentity | None = None) -> dict:
         """Read and decrypt the frozen GitLab bindings for this active attempt."""
         task = await self._read_task("ai", task_id, identity)
-        if task.task_type not in {"code_risk_analysis", "repository_profile", "ui_case_generate"}:
+        if task.task_type not in {
+            "code_risk_analysis",
+            "repository_profile",
+            "ui_case_generate",
+            "perf_case_generate",
+        }:
             raise ErrNotFound()
         authority = await DirectStageWorkerService(self.repository.session).authorize_read(
             task, allow_attempt_gone=identity is not None

@@ -12,7 +12,7 @@ from pydantic.alias_generators import to_camel
 
 from testing_agent.schemas.generation_chain import ChainSourceInputsView
 
-ChainKind = Literal["requirement_analysis", "function", "api", "ui"]
+ChainKind = Literal["requirement_analysis", "function", "api", "ui", "perf"]
 CandidateDisposition = Literal["available", "rejected"]
 AdoptionBlockReason = Literal[
     "concurrent_change",
@@ -89,6 +89,8 @@ class ContinuationRetry(CandidateContract):
 
 
 class CandidateRunRequest(CandidateContract):
+    perf_repository_ids: list[Identifier] = Field(default_factory=list, max_length=20)
+    include_perf_reference: bool = False
     connection_id: Identifier
     generation_mode: Literal["current", "trial"] = "current"
     request_id: UUID | None = None
@@ -107,6 +109,8 @@ class CandidateRunRequest(CandidateContract):
 
     @model_validator(mode="after")
     def validate_selections(self) -> CandidateRunRequest:
+        if len(set(self.perf_repository_ids)) != len(self.perf_repository_ids):
+            raise ValueError("性能分析仓库不可重复")
         if self.generation_mode == "current" and self.source_selections:
             raise ValueError("current mode resolves its upstream inputs on the server")
         if self.required_current_source is not None and (
@@ -172,6 +176,7 @@ class CandidateListView(CandidateContract):
 
 
 class CandidateDetailView(CandidateSummaryView):
+    perf_review: dict[str, JsonValue] | None = Field(default=None, exclude_if=lambda v: v is None)
     content: str
     format: str
     source_inputs: ChainSourceInputsView | None = None
@@ -304,6 +309,7 @@ class CandidateDeriveRequest(CandidateEditRequest):
 
 
 class CandidateRevisionRequest(CandidateContract):
+    perf_review_only: bool = Field(default=False, exclude_if=lambda v: not v)
     expected_candidate_token: Identifier
     expected_attempt_id: Identifier
     connection_id: Identifier
@@ -348,6 +354,9 @@ class CurrentClearRequest(CandidateContract):
 
 
 class CurrentImportRequest(CandidateContract):
+    perf_files: dict[Annotated[str, Field(max_length=129)], Identifier] = Field(
+        default_factory=dict, max_length=200
+    )
     expected_current_token: Identifier
     expected_lineage_hash: str = Field(min_length=1, max_length=128)
     preview_token: str = Field(min_length=1, max_length=512)
@@ -373,6 +382,8 @@ class CandidateRunResult(CandidateContract):
 
 
 class CurrentStageView(CandidateContract):
+    perf_review: dict[str, JsonValue] | None = Field(default=None, exclude_if=lambda v: v is None)
+    perf_datasets: list[str] = Field(default_factory=list)
     stage: Identifier
     current_token: Identifier
     candidate_id: Identifier | None = None
@@ -404,6 +415,9 @@ class CurrentClearResult(CandidateContract):
 
 
 class CurrentImportPreviewRequest(CandidateContract):
+    perf_files: dict[Annotated[str, Field(max_length=129)], Identifier] = Field(
+        default_factory=dict, max_length=200
+    )
     expected_current_token: Identifier
     target_id: str = Field(default="", max_length=64)
 
@@ -466,3 +480,29 @@ class AdoptionCheck(CandidateContract):
         if self.can_adopt == bool(self.blocking_sources):
             raise ValueError("canAdopt must be false exactly when blocking sources exist")
         return self
+
+
+class HistoryDraftStep(CandidateContract):
+    action: str
+    expected: str
+
+
+class HistoryDraftBody(CandidateContract):
+    title: str = Field(min_length=1, max_length=255)
+    module: str = Field(max_length=120)
+    preconditions: list[str]
+    steps: list[HistoryDraftStep] = Field(min_length=1)
+
+
+class HistoryDraftDecision(CandidateContract):
+    current_token: Identifier
+    case_id: Identifier
+    case_snapshot_id: Identifier
+    action: Literal["apply", "keep"]
+    edited: HistoryDraftBody | None = None
+
+
+class HistoryDraftReceipt(CandidateContract):
+    case_id: Identifier
+    action: Literal["apply", "keep"]
+    result_snapshot_id: Identifier

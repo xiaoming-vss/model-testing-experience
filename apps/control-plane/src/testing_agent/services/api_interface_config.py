@@ -58,6 +58,7 @@ from testing_agent.repositories.api_interface_match import (
     read_interface_summaries,
 )
 from testing_agent.repositories.auxiliary_execution import lock_or_create_stage
+from testing_agent.repositories.config_profile_context import read_config_profile_context
 from testing_agent.repositories.generation_candidate_creation import (
     CandidateProvenance,
     create_candidate_from_successful_attempt,
@@ -662,6 +663,9 @@ class ApiInterfaceConfig:
         unified_enabled = state.unified_enabled and can_write
         return ConfigCurrent(
             **current.model_dump(),
+            profile_context=await read_config_profile_context(
+                self.session, self.requirement_id, project_id
+            ),
             interface_config=view,
             legacy_seed=legacy,
             legacy_match_run_id=await self.match.recoverable_run_id(),

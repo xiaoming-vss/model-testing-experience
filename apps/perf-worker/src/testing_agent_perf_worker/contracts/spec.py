@@ -23,7 +23,7 @@ from pydantic.alias_generators import to_camel
 
 from ..core.errors import SpecError
 
-SUPPORTED_SPEC_VERSIONS = frozenset({"1.0"})
+SUPPORTED_SPEC_VERSIONS = frozenset({"1.0", "1.1"})
 
 _RESERVED_ENV_NAMES = frozenset(
     {
@@ -477,6 +477,56 @@ class CaseSpec(WireModel):
         return self
 
 
+class MixedLoad(WireModel):
+    model: Literal["mixed_arrival"]
+    rate_per_second: int = Field(strict=True, ge=1)
+    duration_sec: int = Field(strict=True, ge=1)
+
+
+class BusinessChain(WireModel):
+    scenario_id: str = Field(pattern=r"^[a-zA-Z][a-zA-Z0-9_-]{0,63}$")
+    weight_pct: int = Field(strict=True, ge=1, le=100)
+    pre_allocated_vus: int = Field(strict=True, ge=1, alias="preAllocatedVUs")
+    max_vus: int = Field(strict=True, ge=1, alias="maxVUs")
+    steps: list[StepSpec] = Field(min_length=1)
+    data_names: list[str] = Field(default_factory=list)
+
+
+class MixedCase(WireModel):
+    name: str = Field(pattern=r"\S")
+    chains: list[BusinessChain] = Field(min_length=2, max_length=100)
+    load: MixedLoad
+    acceptance: AcceptanceSpec
+    data: list[DataSpec] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_mix(self) -> Self:
+        if (
+            len({c.scenario_id for c in self.chains}) != len(self.chains)
+            or sum(c.weight_pct for c in self.chains) != 100
+        ):
+            raise ValueError("业务链标识必须唯一，配比总和必须为 100")
+        used = [name for c in self.chains for name in c.data_names]
+        sources = [d.source for d in self.data if d.source]
+        if (
+            len(set(used)) != len(used)
+            or sorted(used) != sorted(d.name for d in self.data)
+            or len(set(sources)) != len(sources)
+        ):
+            raise ValueError("混合业务数据必须分别绑定到唯一业务链")
+        for chain in self.chains:
+            if (
+                chain.max_vus < chain.pre_allocated_vus
+                or self.load.rate_per_second * self.load.duration_sec * chain.weight_pct % 100
+            ):
+                raise ValueError("业务链 VU 或计划迭代数不合法")
+            if len(set(s.name for s in chain.steps)) != len(chain.steps) or any(
+                len(set(r.name for r in s.extract)) != len(s.extract) for s in chain.steps
+            ):
+                raise ValueError("同链步骤名称及同一步骤提取名称必须唯一")
+        return self
+
+
 class RunSpec(WireModel):
     spec_version: str
     run_id: str
@@ -485,10 +535,21 @@ class RunSpec(WireModel):
     suite_id: str = ""
     suite_run_id: str = ""
     case_id: str = ""
-    case: CaseSpec
+    case: CaseSpec | MixedCase
     environment: EnvironmentSpec
     remote_write: RemoteWriteSpec
     limits: Limits = Field(default_factory=Limits)
+
+    @model_validator(mode="after")
+    def validate_version(self) -> Self:
+        if (self.spec_version == "1.1") != isinstance(self.case, MixedCase):
+            raise ValueError("混合用例仅支持 specVersion 1.1，单业务用例仅支持 1.0")
+        if (
+            isinstance(self.case, MixedCase)
+            and self.case.load.duration_sec > self.limits.max_duration_seconds
+        ):
+            raise ValueError("混合用例时长超过运行限制")
+        return self
 
     @field_validator("spec_version")
     @classmethod

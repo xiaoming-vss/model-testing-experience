@@ -1,4 +1,4 @@
-import type { PerfRunOutcome, PerfRunStatus } from '../types'
+import type { ReportStep, PerfRunOutcome, PerfRunStatus } from '../types'
 import { formatBytes } from '@/shared/utils/value'
 
 export const PERF_STATUS_LABELS: Record<PerfRunStatus, string> = {
@@ -17,6 +17,12 @@ export const PERF_OUTCOME_LABELS: Record<PerfRunOutcome, string> = {
   inconclusive: '未判定',
   execution_error: '执行异常',
   stopped: '已停止',
+}
+
+export function workerOutcomeLabel(outcome: PerfRunOutcome) {
+  if (outcome === 'passed') return 'k6 阈值通过'
+  if (outcome === 'threshold_failed') return 'k6 阈值未通过'
+  return PERF_OUTCOME_LABELS[outcome]
 }
 
 export function isPerfRunActive(status: PerfRunStatus | undefined) {
@@ -63,7 +69,7 @@ function metricValues(summary: Record<string, unknown> | null | undefined, name:
   return values && typeof values === 'object' ? values as Record<string, unknown> : null
 }
 
-function metricNumber(summary: Record<string, unknown> | null | undefined, name: string, key: string) {
+export function metricNumber(summary: Record<string, unknown> | null | undefined, name: string, key: string) {
   const value = metricValues(summary, name)?.[key]
   return typeof value === 'number' && Number.isFinite(value) ? value : null
 }
@@ -118,4 +124,28 @@ export function perfOutcomeColor(outcome: PerfRunOutcome | '' | undefined) {
   if (outcome === 'threshold_failed') return 'warning'
   if (outcome === 'execution_error') return 'error'
   return 'default'
+}
+
+export function performanceChains(summary: Record<string, unknown> | null | undefined) {
+  const metrics = summary?.metrics
+  if (!metrics || typeof metrics !== 'object') return []
+  const ids = new Set(Object.keys(metrics).flatMap(key => {
+    const match = /^mtx_(?:planned|started)\{scenario:([\w-]+)\}$/.exec(key)
+    return match ? [match[1]] : []
+  }))
+  const chains = Array.from(ids).map(id => {
+    const metric = (name: string, field = 'count') => metricNumber(summary, name+'{scenario:'+id+'}', field)
+    return { id, planned: metric('mtx_planned'), started: metric('mtx_started'), succeeded: metric('mtx_succeeded'), failed: metric('mtx_failed'),
+      dropped: metric('dropped_iterations'), p95: metric('mtx_business_duration', 'p(95)') }
+  })
+  const total = chains.reduce((sum,c) => sum + (c.started ?? 0),0)
+  return chains.map(c => ({...c, share: total && c.started !== null ? c.started/total : null}))
+}
+
+export function reportPath(runId: string) {
+  return `/performance/runs/${encodeURIComponent(runId)}/report`
+}
+
+export function stepTitle(step: ReportStep) {
+  return [step.scenario === 'main' ? '' : step.scenario, step.name].filter(Boolean).join(' / ')
 }

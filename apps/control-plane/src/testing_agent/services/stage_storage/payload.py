@@ -79,7 +79,11 @@ def worker_payloads(
         run["documentDownloadUrl"] = url
         if document_type in {"word", "docx"} and not run.get("sourceContent"):
             run["sourceContent"] = url
-    if task.task_type == "ui_case_generate":
+    if task.task_type == "perf_case_generate":
+        run.pop("perfApiSource", None)
+    if task.task_type == "ui_case_generate" or (
+        task.task_type == "perf_case_generate" and run.get("bindings")
+    ):
         run["gitlabCredentialsUrl"] = (
             f"/internal/ai-worker/tasks/{worker_task.task_id}/gitlab-credentials"
         )

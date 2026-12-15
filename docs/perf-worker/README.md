@@ -100,15 +100,44 @@ POST /tasks/{taskId}/completed            回传状态、outcome、summary、日
 
 参考 [tests/fixtures/case.yaml](../../apps/perf-worker/tests/fixtures/case.yaml) 和 [snapshot.json](../../apps/perf-worker/tests/fixtures/snapshot.json)。要点：
 
-- `specVersion` 当前支持 `"1.0"`，必须显式加引号。
-- `load.model` 只允许 `vus`、`arrival_rate`、`request_rate`、`staged_vus` 之一；`request_rate` 只支持单步骤迭代。
+- `specVersion` 支持单业务 `"1.0"` 与混合业务 `"1.1"`，必须显式加引号。
+- 单业务 `load.model` 只允许 `vus`、`arrival_rate`、`request_rate`、`staged_vus` 之一；`request_rate` 只支持单步骤迭代。
 - `staged_vus` 使用 `stages` 列表（`target`、`ramp`、`hold`）和可选 `finalDown` 编译为 k6 `ramping-vus`；`profile` 仅为模板标记，不参与执行。
 - `acceptance.source` 为 `user_confirmed | model_suggested | missing`；模型建议不能标记 `confirmed=true`。
-- `data` 支持 `source` 文件或内联 `rows`；列名跨数据集必须唯一。
+- `data` 支持 `source` 文件或内联 `rows`；在同一条业务链内，列名跨数据集必须唯一。
 - 模板占位符支持 `{{data.x}}`、`{{var.x}}`、`{{env.x}}` 以及 `{{uuid}}`、`{{timestamp}}`、`{{iteration}}`、`{{vu}}`。
 - 步骤的 `expectedStatuses` 可列出可接受的 HTTP 状态码；省略时接受 2xx。按请求状态、响应检查、变量提取的顺序判定，第一个失败阶段决定失败原因。
 - 运行规格可选 `projectId`、`sprintId`、`suiteId`、`suiteRunId` 和 `caseId`；非空身份随 `run_id` 加入指标标签。
 - 环境变量名不能以 `K6_` 开头，也不能使用 `PATH`、`HOME` 等保留名。
+
+### 混合业务规格
+
+`load.model=mixed_arrival`。总到达率为每秒业务启动次数，分配给各链后约分成 k6 的整数 rate 和 timeUnit。每条链的计划次数必须为整数。下例仅展示用例，环境、监控与身份由控制面注入。每个数据名只分给一条链。按 VU 取数时使用全局编号，失败策略下需准备至少各链最大 VU 之和的行数。
+
+```yaml
+specVersion: "1.1"
+case:
+  name: 商城混合读取
+  load: {model: mixed_arrival, ratePerSecond: 10, durationSec: 60}
+  acceptance: {source: missing, confirmed: false}
+  chains:
+    - scenarioId: browse
+      weightPct: 70
+      preAllocatedVUs: 2
+      maxVUs: 10
+      steps: [{name: 浏览, method: GET, path: /products}]
+    - scenarioId: category
+      weightPct: 30
+      preAllocatedVUs: 2
+      maxVUs: 10
+      steps: [{name: 分类, method: GET, path: /categories}]
+```
+
+总结文件按 `scenario` 区分 `mtx_planned`、`mtx_started`、`mtx_succeeded`、`mtx_failed`、`dropped_iterations` 和 `mtx_business_duration`。计划量由模板在汇总时补充；业务耗时包含当前迭代中的思考时间。见[执行决策](../control-plane/adr/0056-performance-generation-and-mixed-runs.md)。
+
+## 单用例步骤统计
+
+模板 1.3.0 对没有 suiteRunId 的运行按冻结顺序生成 report_step（s1 起），与展示名及原有 step 标签并存。用空阈值请求 http_reqs、http_req_failed、http_req_duration 以及按 request、check、extract 分类的 mtx_step_failures 子指标。业务阈值仍由 acceptance.criteria 决定。测试集子运行保持原有标签及统计。见[控制面报告](../control-plane/perf-report.md)。
 
 ## 执行结果
 

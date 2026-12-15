@@ -29,6 +29,12 @@
 
 ### 跨项目
 
+- [2026-12-14 性能生成本机联调](2026-12-14-perf-local-acceptance.md)
+
+- [2026-12-14 性能生成与混合运行验证](2026-12-14-performance-generation-verification.md)
+
+- [2026-12-14 需求驱动的性能用例生成实施计划](2026-12-14-performance-generation-plan.md)
+
 - [2026-12-07 项目测试数据版本化验收](2026-12-07-project-test-data-verification.md)
 
 - [2026-11-20 生成链多候选与唯一当前内容实施规格](2026-11-20-generation-candidates-spec.md)

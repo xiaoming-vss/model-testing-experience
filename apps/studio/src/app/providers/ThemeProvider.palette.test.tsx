@@ -35,10 +35,10 @@ it('aligns the inset base and raised containers with their respective light CSS 
   expect([palette.container, palette.elevated]).toEqual([surface, surface])
 })
 
-it('keeps the existing GitHub Dark controls and popup palette', () => {
+it('keeps the obsidian-slate dark controls and popup palette', () => {
   useThemeStore.setState({ preference: 'dark', resolvedTheme: 'dark' })
   render(<ThemeProvider><PaletteProbe /></ThemeProvider>)
   expect(JSON.parse(screen.getByTestId('palette').textContent!)).toEqual({
-    base: '#0d1117', container: '#161b22', elevated: '#1c2128', border: '#30363d',
+    base: '#0b0f14', container: '#11161d', elevated: '#171d26', border: '#262e39',
   })
 })

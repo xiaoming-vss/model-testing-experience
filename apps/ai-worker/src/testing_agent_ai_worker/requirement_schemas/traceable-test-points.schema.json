@@ -30,6 +30,23 @@
         "$ref": "#/$defs/gap"
       }
     },
+    "acceptanceCriteria": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "context", "action", "expected", "materialBlockIds", "pointIds"],
+        "properties": {
+          "id": {"$ref": "#/$defs/text"},
+          "context": {"$ref": "#/$defs/text"},
+          "action": {"$ref": "#/$defs/text"},
+          "expected": {"$ref": "#/$defs/text"},
+          "materialBlockIds": {"$ref": "#/$defs/ids", "minItems": 1},
+          "pointIds": {"$ref": "#/$defs/ids"},
+          "exclusionReason": {"$ref": "#/$defs/text"}
+        }
+      }
+    },
     "reviewStatus": {
       "enum": [
         "independent_reviewed",

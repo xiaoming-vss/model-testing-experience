@@ -5,7 +5,7 @@ import logging
 from contextlib import asynccontextmanager, suppress
 
 from testing_agent.core.http_diagnostics import safe_exception_trace
-from testing_agent.db.session import AsyncSessionLocal
+from testing_agent.db.session import AsyncSessionLocal, get_session
 from testing_agent.repositories.worker_task import WorkerTaskRepository
 from testing_agent.services.worker_task import WorkerTaskService
 
@@ -96,8 +96,16 @@ def _log_failure(exc: Exception, domain: str | None = None) -> None:
 async def lifespan(app):
     from testing_agent.services.file_cleanup import monitor_files
     from testing_agent.services.ldap_reconcile import monitor_ldap
+    from testing_agent.services.perf_archive import monitor_reports
     from testing_agent.services.sprint_metrics_scheduler import monitor_daily_metrics
 
+    settings = getattr(getattr(app, "state", None), "settings", None)
+    # An embedded app with an overridden session must never archive from the default DB.
+    reports = (
+        asyncio.create_task(monitor_reports(AsyncSessionLocal, settings))
+        if settings and settings.s3.enabled and get_session not in app.dependency_overrides
+        else None
+    )
     ldap_task = asyncio.create_task(monitor_ldap(AsyncSessionLocal))
     metrics_task = asyncio.create_task(monitor_daily_metrics())
     files_task = asyncio.create_task(monitor_files())
@@ -106,6 +114,10 @@ async def lifespan(app):
     try:
         yield
     finally:
+        if reports:
+            reports.cancel()
+            with suppress(asyncio.CancelledError):
+                await reports
         ldap_task.cancel()
         with suppress(asyncio.CancelledError):
             await ldap_task

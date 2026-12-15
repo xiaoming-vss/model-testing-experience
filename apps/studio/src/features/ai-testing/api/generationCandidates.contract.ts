@@ -1,7 +1,7 @@
 /** Candidate read contracts and target contracts for subsequent write flows. */
 import type { ApiMatchCaseSource, ApiMatchContext, ApiMatchOutputSources, MatchCoverage } from './apiInterfaceMatch.api'
 import type { UiGenerationSourceInputs } from './generationChain.api'
-export type CandidateChainKind = 'requirement_analysis' | 'function' | 'api' | 'ui'
+export type CandidateChainKind = 'requirement_analysis' | 'function' | 'api' | 'ui' | 'perf'
 export type CandidateDisposition = 'available' | 'rejected'
 export type CandidateSourceTrace = {
   chainKind: CandidateChainKind
@@ -37,7 +37,25 @@ export type CandidateList = {
   page: number
   pageSize: number
 }
+type PerfIssue = {index:number; kind:'prepare'|'fix'|'human'|'upstream';reason:string;action:string}
+export type PerfAudit = {
+  status:'verified'|'incomplete'|'unreviewed'
+  initial: PerfIssue[]
+  items: {id:string; name:string; state:'fixed'|'human'|'pass'|'unreviewed'; issues:PerfIssue[]
+    changes:{path:string;before:string;after:string;reason:string}[]}[]
+}
+export type PerfReview = {
+  audit?: PerfAudit
+  interfaces: {id: string; method: string; path: string; repository: string; status: string; reason: string}[]
+  checks: {plan: string; issues: string[]}[]
+  variables: string[]
+  datasets: string[]
+  prerequisites: string[]
+  matchingEnvironments: number
+}
+
 export type CandidateDetail = CandidateSummary & {
+  perfReview?: PerfReview
   apiMatchContext?: ApiMatchContext
   apiMatchCaseSources?: ApiMatchOutputSources
   apiMatchDesignCoverage?: { coverageGaps: MatchCoverage[] }
@@ -66,6 +84,8 @@ export type CurrentSourceSelection = SourceNode & {
   expectedCandidateToken?: never
 }
 export type CandidateRunBody = {
+  perfRepositoryIds?: string[]
+  includePerfReference?: boolean
   continuationRetry?: { expectedAttemptId: string | null }
   requiredCurrentSource?: CurrentSourceSelection
   uiSurfaceBrowser?: import('./generationChain.api').UiSurfaceBrowserInput
@@ -103,6 +123,7 @@ export type CandidateEditBody = {
 }
 export type CandidateDeriveBody = CandidateEditBody & { requestId: string }
 export type CandidateRevisionBody = {
+  perfReviewOnly?: boolean
   expectedCandidateToken: string
   expectedAttemptId: string
   connectionId: string
@@ -130,6 +151,7 @@ export type CandidateDispositionResult = {
   candidateToken: string | null
 }
 export type CurrentImportBody = {
+  perfFiles?: Record<string,string>
   expectedCurrentToken: string
   expectedLineageHash: string
   previewToken: string
@@ -140,6 +162,8 @@ export type CurrentImportBody = {
 export type CandidateChain = { chainId: string; taskId: string; created: boolean }
 export type CandidateRunResult = { requestId: string; attemptId: string; replayed: boolean }
 export type CurrentStage = {
+  perfReview?: PerfReview
+  perfDatasets?: string[]
   stage: string
   currentToken: string
   candidateId: string | null

@@ -20,6 +20,7 @@ from testing_agent_ai_worker.skill_names import (
     SCOPE_SKILL,
     TEST_POINTS_SKILL,
 )
+from testing_agent_ai_worker.tasks.adopted_feedback import functional_material
 from testing_agent_ai_worker.tasks.functional_case_generate.chain import (
     _build_functional_case_names_body,
     _build_functional_relation_body,
@@ -87,6 +88,16 @@ def execute_checkpoint_task(
         media = revision_image_paths(images)
         attachment_note = revision_attachment_note(images)
 
+    source_text = task.payload.source_content
+    if stage != "relation_analysis":
+        source_text = functional_material(
+            source_text,
+            config.get("adoptedFeedback", []),
+            workspace=workspace,
+            config_path=config_path,
+            session_key=task.session_key,
+        )
+
     def revision_input(source: str, field: str) -> str:
         if not revision:
             return source
@@ -99,7 +110,7 @@ def execute_checkpoint_task(
     if stage == "requirement_analysis":
         requirement_analysis_json = _resolve_text_result(
             skill_runner(
-                input_text=revision_input(task.payload.source_content, "requirementAnalysis"),
+                input_text=revision_input(source_text, "requirementAnalysis"),
                 session_key=task.session_key,
                 skill_name=skill_name,
                 config_path=config_path,
@@ -132,7 +143,7 @@ def execute_checkpoint_task(
             skill_runner(
                 input_text=revision_input(
                     _build_functional_case_names_body(
-                        source_text=task.payload.source_content,
+                        source_text=source_text,
                         analysis_json=requirement_analysis_json,
                     ),
                     "caseNames",
@@ -144,7 +155,12 @@ def execute_checkpoint_task(
                 extra_instruction=task.payload.extra_instruction,
                 **({"media": media} if media else {}),
                 **(
-                    {"is_revision": True, "point_revision": point_revision}
+                    {
+                        "is_revision": True,
+                        "point_revision": point_revision,
+                        "previous_points": previous["testPoints"],
+                        "previous_criteria": previous.get("acceptanceCriteria"),
+                    }
                     if point_revision
                     else {}
                 ),
@@ -169,7 +185,7 @@ def execute_checkpoint_task(
         )
         detailed_cases_json = _resolve_text_result(
             detailed_batch_runner(
-                source_text=task.payload.source_content,
+                source_text=source_text,
                 requirement_analysis_json=requirement_analysis_json,
                 case_names_json=case_names_json,
                 session_key=task.session_key,

@@ -1,3 +1,4 @@
+import type { DraftBody } from '../api/historyDrafts.api'
 import { toRecord, toRecordArray } from '@/shared/utils/value'
 import { toDisplayText } from './functionalOutput'
 import { parseJsonRecord, ruleEffectMeta, textList, type HistoricalEnum, type HistoricalTone, type RuleScope } from './historicalRelationView'
@@ -61,6 +62,8 @@ export type CaseFindingView = {
   decision: DecisionMeta
   evidence: EvidenceView[]
   reason: string
+  draft?: DraftBody
+  relatedRules?: VerificationRuleView[]
   modificationHint: string | null
   /** 结论来自补读全文后的结果。 */
   fullCase: boolean
@@ -95,6 +98,7 @@ export type CaseVerificationData = {
 type FrozenInput = {
   batches: Array<{ id: string; effect: unknown; rule: VerificationRuleView | null; historyRequirementId: string }>
   cases: Map<string, CaseSnapshotView>
+  caseImpacts?: Record<string, unknown> | null
 }
 
 function snapshotOf(caseId: string, value: unknown): CaseSnapshotView | null {
@@ -116,6 +120,7 @@ function frozenInput(materialContent?: string | null): FrozenInput | null {
   const input = parseJsonRecord(materialContent)
   if (!input || toDisplayText(input.artifactType) !== 'historical_test_case_verification_run_input') return null
   return {
+    caseImpacts: toRecord(toRecord(input.reviewContext)?.caseImpacts),
     batches: toRecordArray(input.batches).map((batch) => {
       const impact = toRecord(batch.impact)
       const scope = toRecord(impact?.scope)
@@ -163,6 +168,14 @@ export function buildCaseVerification(content: string, materialContent?: string 
   const findings: CaseFindingView[] = []
   const points: SupplementalPointView[] = []
   const pointKeys = new Set<string>()
+  const drafts = new Map<string, DraftBody>()
+  for (const row of toRecordArray(output.drafts)) {
+    const steps = toRecordArray(row.steps).map(step => ({ action: toDisplayText(step.action), expected: toDisplayText(step.expected) }))
+    const title = toDisplayText(row.title)
+    if (title && steps.length && steps.every(s => s.action && s.expected)) {
+      drafts.set(toDisplayText(row.caseId), { title, module: toDisplayText(row.module), preconditions: textList(row.preconditions), steps })
+    }
+  }
   const caseById = new Map<string, VerificationCaseView>()
   const batches: VerificationBatchView[] = []
   toRecordArray(output.batches).forEach((entry, index) => {
@@ -194,6 +207,7 @@ export function buildCaseVerification(content: string, materialContent?: string 
         decision: decisionMeta(item.decision),
         evidence,
         reason: toDisplayText(item.reason),
+        draft: item.decision === 'modify' ? drafts.get(caseId) : undefined,
         modificationHint: toDisplayText(item.modificationHint) || null,
         fullCase: passIndex > 0,
         snapshot: frozen.cases.get(caseId) ?? null,
@@ -232,6 +246,15 @@ export function buildCaseVerification(content: string, materialContent?: string 
       }
     })
   })
+  const byImpact = new Map(batches.map(batch => [batch.impactId, batch.rule]))
+  for (const finding of findings) {
+    if (!finding.draft) continue
+    const ids = textList(frozen.caseImpacts?.[finding.caseId])
+    finding.relatedRules = (ids.length ? ids : [finding.batch.impactId]).flatMap(id => {
+      const rule = byImpact.get(id)
+      return rule ? [rule] : []
+    })
+  }
   const decisions: Record<string, number> = {}
   findings.forEach((finding) => { decisions[finding.decision.key] = (decisions[finding.decision.key] ?? 0) + 1 })
   return { frozen: input !== null, batches, findings, points, cases: [...caseById.values()], decisions }

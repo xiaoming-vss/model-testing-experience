@@ -29,8 +29,7 @@ export type GeneratedTestCase = {
   raw: Record<string, unknown>
   moduleName: string
   displayName: string
-  tagFields: Array<{ key: string; label: string; value: string }>
-  detailFields: Array<{ key: string; label: string; value: string }>
+  detailFields: Array<{ kind: string; key: string; label: string; value: string }>
 }
 
 type GeneratedCaseModuleGroup = {
@@ -42,51 +41,14 @@ const MODULE_FIELD_CANDIDATES = ['case_module', 'module', 'module_name', 'module
 
 const NAME_FIELD_CANDIDATES = ['Case Title', 'case_title', 'case_name', 'name', 'title', 'caseName', 'test_point', 'testPoint', 'scenario', 'description']
 
-const TAG_FIELD_CANDIDATES = ['case_id', 'caseId', 'priority', 'case_type', 'caseType', 'type', 'level', 'severity']
-
-export const CASE_ID_FIELDS = ['case_id', 'caseId']
-
-const FIELD_LABEL_MAP: Record<string, string> = {
-  case_id: '用例编号',
-  caseId: '用例编号',
-  case_name: '用例名称',
-  case_title: '用例名称',
-  'Case Title': '用例名称',
-  name: '用例名称',
-  title: '用例名称',
-  caseName: '用例名称',
-  test_point: '测试点',
-  testPoint: '测试点',
-  scenario: '场景',
-  description: '描述',
-  preconditions: '前置条件',
-  precondition: '前置条件',
-  preCondition: '前置条件',
-  steps: '测试步骤',
-  test_steps: '测试步骤',
-  testSteps: '测试步骤',
-  operation: '操作步骤',
-  expected_results: '预期结果',
-  expectedResult: '预期结果',
-  expectedResults: '预期结果',
-  expected_result: '预期结果',
-  priority: '优先级',
-  case_type: '用例类型',
-  caseType: '用例类型',
-  type: '类型',
-  level: '级别',
-  severity: '严重程度',
-  case_module: '模块',
-  module: '模块',
-  module_name: '模块',
-  moduleName: '模块',
-  group: '分组',
-  category: '分类',
-  order: '序号',
-  orderNo: '序号',
-  remark: '备注',
-  note: '备注',
-}
+const CASE_FIELDS = [
+  { keys: NAME_FIELD_CANDIDATES, label: '用例名称' },
+  { keys: ['case_type', 'caseType', 'type'], label: '用例类型' },
+  { keys: ['priority'], label: '优先级' },
+  { kind: 'precondition', keys: ['precondition', 'preconditions', 'preCondition'], label: '前置条件' },
+  { kind: 'steps', keys: ['test_steps', 'steps', 'testSteps', 'operation'], label: '测试步骤' },
+  { kind: 'expected', keys: ['expected_results', 'expectedResult', 'expectedResults', 'expected_result'], label: '预期结果' },
+]
 
 function pickFirstField(record: Record<string, unknown>, candidates: string[]): string {
   for (const key of candidates) {
@@ -96,23 +58,18 @@ function pickFirstField(record: Record<string, unknown>, candidates: string[]): 
   return ''
 }
 
-function isTagField(key: string, value: string): boolean {
-  if (TAG_FIELD_CANDIDATES.includes(key)) return true
-  if (value.length <= 12 && /^P[1-4]$/.test(value)) return true
-  if (value.length <= 8 && /^\d+$/.test(value)) return true
-  return false
-}
-
-function formatFieldLabel(key: string): string {
-  if (FIELD_LABEL_MAP[key]) return FIELD_LABEL_MAP[key]
-  return key.replace(/[_-]/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/\b\w/g, (c) => c.toUpperCase())
+function caseFields(record: Record<string, unknown>) {
+  return CASE_FIELDS.flatMap(({ keys, label, kind }) => {
+    const key = keys.find(k => toDisplayText(record[k])) ?? keys.find(k => k in record)
+    return key ? [{ key, label, kind }] : []
+  })
 }
 
 export function getGeneratedCaseEditableFields(testCase: GeneratedTestCase) {
-  return Object.entries(testCase.raw)
-    .filter(([key, value]) => !CASE_ID_FIELDS.includes(key) && !MODULE_FIELD_CANDIDATES.includes(key)
-      && (typeof value === 'string' || (Array.isArray(value) && value.every((item) => typeof item === 'string'))))
-    .map(([key]) => ({ key, label: formatFieldLabel(key) }))
+  return caseFields(testCase.raw).filter(({ key }) => {
+    const value = testCase.raw[key]
+    return typeof value === 'string' || (Array.isArray(value) && value.every(item => typeof item === 'string'))
+  })
 }
 
 export function parseGeneratedCases(content?: string): GeneratedCaseModuleGroup[] {
@@ -130,7 +87,7 @@ export function parseGeneratedCases(content?: string): GeneratedCaseModuleGroup[
     rawCases.forEach((item, sourceIndex) => {
       if (!item || typeof item !== 'object') {
         const group = moduleMap.get('未分组') ?? []
-        group.push({ sourceIndex, raw: {}, moduleName: '未分组', displayName: toDisplayText(item) || '未命名用例', tagFields: [], detailFields: [] })
+        group.push({ sourceIndex, raw: {}, moduleName: '未分组', displayName: toDisplayText(item) || '未命名用例', detailFields: [] })
         moduleMap.set('未分组', group)
         return
       }
@@ -138,23 +95,11 @@ export function parseGeneratedCases(content?: string): GeneratedCaseModuleGroup[
       const moduleName = pickFirstField(record, MODULE_FIELD_CANDIDATES) || '未分组'
       const displayName = pickFirstField(record, NAME_FIELD_CANDIDATES) || '未命名用例'
 
-      const tagFields: Array<{ key: string; label: string; value: string }> = []
-      const detailFields: Array<{ key: string; label: string; value: string }> = []
-      const nameKey = NAME_FIELD_CANDIDATES.find((k) => toDisplayText(record[k]))
-      const moduleKey = MODULE_FIELD_CANDIDATES.find((k) => toDisplayText(record[k]))
+      const detailFields = caseFields(record).flatMap(({ kind, key, label }) =>
+        kind ? [{ kind, key, label, value: toDisplayText(record[key]) }] : [],
+      )
 
-      Object.entries(record).forEach(([key, rawValue]) => {
-        if (key === nameKey || key === moduleKey) return
-        const value = toDisplayText(rawValue)
-        if (!value) return
-        if (isTagField(key, value)) {
-          tagFields.push({ key, label: formatFieldLabel(key), value })
-        } else {
-          detailFields.push({ key, label: formatFieldLabel(key), value })
-        }
-      })
-
-      const testCase: GeneratedTestCase = { sourceIndex, raw: record, moduleName, displayName, tagFields, detailFields }
+      const testCase: GeneratedTestCase = { sourceIndex, raw: record, moduleName, displayName, detailFields }
       const group = moduleMap.get(moduleName) ?? []
       group.push(testCase)
       moduleMap.set(moduleName, group)

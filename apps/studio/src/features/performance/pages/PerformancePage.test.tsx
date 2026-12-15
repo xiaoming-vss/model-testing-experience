@@ -52,7 +52,6 @@ function renderPage(client: QueryClient) {
       <MemoryRouter initialEntries={['/testing?tab=perf']}>
         <Routes>
           <Route path="/testing" element={<PerformancePage />} />
-          <Route path="/performance/runs" element={<div>运行记录占位</div>} />
           <Route path="/performance/suites/:suiteId" element={<div>测试集详情占位</div>} />
         </Routes>
       </MemoryRouter>
@@ -78,6 +77,7 @@ it('渲染性能测试集清单和环境', async () => {
   renderPage(client)
 
   expect(await screen.findByText('核心链路压测')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '运行记录' })).not.toBeInTheDocument()
   expect(screen.getByText('3 个')).toBeInTheDocument()
   expect(screen.getByText('6 个')).toBeInTheDocument()
   expect(screen.getByText('已完成')).toBeInTheDocument()

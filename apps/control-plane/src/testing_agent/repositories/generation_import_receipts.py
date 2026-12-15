@@ -188,9 +188,12 @@ async def record_current_import(
         or not changes
     ):
         raise ErrBadRequest()
-    expected_type = {"function": "function_suite", "api": "api_collection", "ui": "ui_suite"}.get(
-        source.kind
-    )
+    expected_type = {
+        "function": "function_suite",
+        "api": "api_collection",
+        "ui": "ui_suite",
+        "perf": "perf_suite",
+    }.get(source.kind)
     if expected_type is None:
         raise ErrBadRequest()
     evidence = import_source_evidence(source.source_snapshot)
@@ -199,6 +202,8 @@ async def record_current_import(
     records = []
     changed_ids: set[str] = set()
     seen_targets: set[str] = set()
+    target: Any
+    parent: Any
     for change in changes:
         identifier = change.get("targetId")
         ids = change.get("changedCaseIds")
@@ -239,6 +244,13 @@ async def record_current_import(
             )
             case_model = ApiCase
             parent = ApiCase.collection_id
+        elif source.kind == "perf":
+            from testing_agent.models.perf_case import PerfCase
+            from testing_agent.repositories.perf_candidate_import import lock_performance_target
+
+            target, _ = await lock_performance_target(session, source.requirement_id, identifier)
+            case_model = PerfCase
+            parent = PerfCase.suite_id
         else:
             target = await session.scalar(
                 select(UiTestSuite)

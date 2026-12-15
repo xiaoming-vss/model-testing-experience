@@ -60,6 +60,10 @@ Kubernetes 由 control-plane chart 的 `skillsSync` Job 在 post-install/post-up
 
 任务／阶段映射保持 Worker 原有技能名称。每次执行先完整拉取到临时目录并验证内容，再提供给执行器；任务之间目录隔离。默认技能缺失、网络或校验失败均中止准备，不静默使用过期技能。自定义技能本期仅管理，不改变任务选择。
 
+### 性能生成技能
+
+性能生成使用 `mtx-analyze-performance-scenarios`、`mtx-design-performance-test-plan`、`mtx-generate-performance-test-case`。每个目录包含技能说明和输出 Schema。按上文同步并核对相对路径及 SHA-256 后，再发起真实生成。输入、输出和引用规则见[性能生成契约](../records/2026-12-14-perf-skills/README.md)。
+
 ### API 用例设计技能发布校验
 
 发布 `api-case-designer` 时，使用目标 AI Worker 所连接的控制面及其默认 Skill Store。同步以同名技能整个目录为单位。只发布此技能时，将合入版本的 `api-case-designer/` 完整复制到独立临时源目录，在控制面目录使用该环境的既有配置执行 `uv run --locked python -m testing_agent.cli.skills "$skill_source"`，其中 `skill_source` 是包含该技能子目录的临时源目录。

@@ -8,9 +8,13 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
+from testing_agent_ai_worker.tasks.runtime_json import ModelContractError
+
+from .coverage import account_for_goals, criterion_rows, preserve_unaffected, risk_findings
 from .module_execution import ModuleProgress
 from .point_drafts import PointDraftGroup, draft_groups, generate_point_drafts
 from .point_revision import PointRevision, build_point_revision
+from .remaining_goals import complete_missing_goals
 from .review_scope import revision_scope
 from .validation import (
     OutputValidationError,
@@ -19,7 +23,7 @@ from .validation import (
     validate_traceable_points,
 )
 
-MAX_CORRECTIONS = 3
+MAX_CORRECTIONS = 2
 BATCH_SIZE = 10
 LOGGER = logging.getLogger("testing_agent_ai_worker")
 
@@ -53,13 +57,24 @@ def _validate_review(
                 raise OutputValidationError("独立审查的遗漏目标无效")
             if not issue["materialBlockIds"]:
                 raise OutputValidationError("独立审查的遗漏测试点缺少材料依据")
-        elif target not in point_ids:
+        elif target not in point_ids or issue["kind"] == "missing":
             raise OutputValidationError("独立审查引用了不存在的目标")
         if not any(issue[key] for key in refs):
             raise OutputValidationError("独立审查缺少材料或范围分析引用")
         for key, valid in refs.items():
             if len(issue[key]) != len(set(issue[key])) or not set(issue[key]) <= valid:
                 raise OutputValidationError(f"独立审查包含无效引用：{key}")
+
+
+def _finding_key(issue: dict) -> tuple:
+    """Compare affected targets and typed evidence independently of wording."""
+    return (
+        issue["kind"],
+        issue["targetType"],
+        issue["targetId"],
+        tuple((key, tuple(sorted(issue[key]))) for key in sorted(issue) if key.endswith("Ids")),
+        issue["issue"] if issue["targetType"] == "missing" else "",
+    )
 
 
 async def generate_traceable_points(
@@ -72,6 +87,7 @@ async def generate_traceable_points(
     skill_name: str,
     autonomous_review: bool = False,
     parallel_draft: bool = False,
+    goals: dict[str, dict] | None = None,
     point_revision: PointRevision | None = None,
 ) -> str:
     """Generate bounded groups and retain global review before publishing a candidate."""
@@ -92,8 +108,14 @@ async def generate_traceable_points(
             autonomous_review=autonomous_review,
             point_revision=point_revision,
             groups=groups,
+            goals=goals or {},
             progress=progress,
         )
+        if goals and point_revision is None:
+            artifact = json.loads(result)
+            repaired = await complete_missing_goals(artifact, material, scope, generate)
+            if repaired is not artifact:
+                result = json.dumps(repaired, ensure_ascii=False)
         if progress:
             artifact = json.loads(result)
             await progress.emit(
@@ -121,6 +143,7 @@ async def _generate_reviewed_points(
     skill_name: str,
     autonomous_review: bool = False,
     point_revision: PointRevision | None,
+    goals: dict[str, dict],
     groups: list[PointDraftGroup],
     progress: ModuleProgress | None,
 ) -> str:
@@ -167,6 +190,23 @@ async def _generate_reviewed_points(
                 usage.get("subagent_output", 0),
             )
 
+    mapping: dict = {}
+
+    def finish(candidate: dict) -> str:
+        if goals and mapping:
+            candidate["acceptanceCriteria"] = criterion_rows(goals, mapping)
+        for risk, ids in mapping.get("riskMatches", {}).items():
+            for point in candidate["testPoints"]:
+                if point["id"] in ids and risk not in point["riskIds"]:
+                    point["riskIds"].append(risk)
+        validate_traceable_points(candidate, material, scope)
+        return json.dumps(candidate, ensure_ascii=False)
+
+    if goals:
+        generation_input += (
+            "\n【独立推导的覆盖清单，仅用于核对场景，以原材料为准，G 编号不写入产物】\n"
+            + json.dumps(goals, ensure_ascii=False)
+        )
     if groups and progress:
         raw = await generate_point_drafts(
             prompt=generation_input,
@@ -204,9 +244,10 @@ async def _generate_reviewed_points(
                 )
                 candidate["reviewStatus"] = "independent_review_failed"
                 candidate["reviewIssues"] = issues
-                return json.dumps(candidate, ensure_ascii=False)
+                return finish(candidate)
             basis_points = selected["basis"]
-            coverage_points = selected["testPoints"]
+            # Check the entire inventory against the current set, including renamed or removed witnesses.
+            coverage_points = points if goals else selected["testPoints"]
             revision_context = "【平台限定的增量复核范围】\n" + json.dumps(
                 {"changes": selected["changes"]}, ensure_ascii=False
             )
@@ -220,16 +261,32 @@ async def _generate_reviewed_points(
 
         async def review_one(index: int, phase: str, entries: list[dict]) -> list[dict]:
             async with slots:
+                ledger = goals if phase == "coverage" else {}
+                risks = scope.get("risks", []) if ledger else []
                 review_prompt = "\n\n".join(
                     [
                         f"本次审查类型：{phase}\n本次审查模式：{review_mode}",
+                        "平台已提供完整审查输入并负责结构与引用校验。直接返回 JSON，不运行命令或重建文件。",
+                        "核对本轮每个风险。riskMatches 以风险 ID 为键，列出能实际检出它的测试点 ID，遗漏填 []；确实不可判定、失效或范围外的放 riskExclusions 并给出依据。部分遗漏通过 issues 报告。"
+                        if risks
+                        else "",
+                        "已采用决定优先于冲突旧描述。保存后重读、拒绝后验证原数据不变属于检查手段，不因原文未指定检查手段就排除。不得预设待验证结果。",
                         audit_rules,
                         review_rules,
                         delegation_rules,
+                        (
+                            "【独立覆盖清单】"
+                            + json.dumps(ledger, ensure_ascii=False)
+                            + "\n逐个 G 编号对照当前全部点，首次及复核均返回完整映射。matches 中每项值为能实际验证该场景的测试点 ID 数组，缺失填 []，平台据此生成遗漏意见。无材料依据、不可达或明确排除者放入 excluded 并说明依据。每个条件单独核对入口、动作和观察结果。优先仅给出最直接负责该判据的一个点。操作可达不能证明提交成功，展示控件不能证明交互结果，不同入口不能互相抵扣。清单外遗漏和其他问题用 issues，勿重复上报清单缺失。"
+                            if ledger
+                            else ""
+                        ),
                         "【冻结输入】\n" + evidence,
                         "【待审内容】\n" + json.dumps(entries, ensure_ascii=False),
                         "【历史意见，仅供重新核验】\n" + json.dumps(history, ensure_ascii=False),
-                        revision_context if phase == "coverage" else "",
+                        revision_context
+                        if phase == "coverage"
+                        else "本次仅做依据审查。只检查给出的局部条目自身是否有依据，禁止报告遗漏、覆盖或跨批问题。targetType 只能是 testPoint，targetId 必须来自本批，kind 禁止 missing。无问题返回空 issues。",
                     ]
                 )
                 limiter = execution.review_limiter if execution else None
@@ -241,17 +298,37 @@ async def _generate_reviewed_points(
                     async def review_generate(prompt: str) -> Any:
                         return await timed_generate(prompt, f"audit-{round_no}-{phase}-{index}")
 
+                    def check_scope(output: dict) -> None:
+                        try:
+                            _validate_review(output, phase, entries, material, scope)
+                            if ledger:
+                                account_for_goals(output, ledger, entries)
+                            if risks:
+                                risk_findings(output, risks, entries)
+                        except OutputValidationError as exc:
+                            raise ModelContractError(str(exc)) from exc
+
                     text = await generate_validated(
-                        stage="traceable_case_audit",
+                        stage="risk_coverage"
+                        if risks
+                        else "coverage_review"
+                        if ledger
+                        else "traceable_case_audit",
                         inputs=review_prompt,
                         generate=review_generate,
+                        post_validate=check_scope,
                     )
                 finally:
                     if limiter:
                         limiter.release()
-                review = json.loads(text)
-                _validate_review(review, phase, entries, material, scope)
-                return review["issues"]
+                result = json.loads(text)
+                if ledger:
+                    mapping.update(result)
+                return (
+                    result["issues"]
+                    + (risk_findings(result, risks, entries) if risks else [])
+                    + (account_for_goals(result, ledger, entries) if ledger else [])
+                )
 
         if progress:
             await progress.emit(
@@ -267,11 +344,17 @@ async def _generate_reviewed_points(
                 task.cancel()
             await asyncio.gather(*review_tasks, return_exceptions=True)
             raise
-        unique: dict[str, dict] = {}
+        prior_keys = {_finding_key(item) for item in issues}
+        unique: dict[tuple, dict] = {}
         for result in results:
             for issue in result:
-                key = json.dumps(issue, sort_keys=True, ensure_ascii=False)
-                unique.setdefault(key, issue)
+                key = _finding_key(issue)
+                if key not in unique:
+                    unique[key] = issue.copy()
+                else:
+                    for field in ("issue", "suggestion"):
+                        if issue[field] not in unique[key][field].split("\n"):
+                            unique[key][field] += "\n" + issue[field]
         issues = list(unique.values())
         LOGGER.info(
             "traceable_review_round task_id=%s run_id=%s round=%d points=%d calls=%d issues=%d incremental=%s basis_points=%d coverage_points=%d",
@@ -287,17 +370,18 @@ async def _generate_reviewed_points(
         )
         if not issues:
             candidate["reviewStatus"] = "independent_reviewed"
-            return json.dumps(candidate, ensure_ascii=False)
-        if round_no == MAX_CORRECTIONS:
+            return finish(candidate)
+        if round_no == MAX_CORRECTIONS or prior_keys == {_finding_key(item) for item in issues}:
             candidate["reviewStatus"] = "independent_review_failed"
             candidate["reviewIssues"] = issues
-            return json.dumps(candidate, ensure_ascii=False)
+            return finish(candidate)
         # Resolved findings are not reintroduced into later review prompts.
         history = [{"round": round_no + 1, "issues": issues}]
         previous = candidate
         correction = "\n\n".join(
             [
                 generation_input,
+                "仅允许修改或删除有明确 targetId 的点。遗漏用新 ID 补充。分类意见明确列出的同义模块可统一到已有模块，仅改模块与名称前缀。其余点连同引用原样保留，不得重新编号。",
                 "【当前候选】\n" + json.dumps(candidate, ensure_ascii=False),
                 "【尚未解决的审查意见】\n" + json.dumps(history, ensure_ascii=False),
             ]
@@ -312,6 +396,7 @@ async def _generate_reviewed_points(
             material=material,
             analysis=scope,
             point_revision=point_revision,
+            post_validate=lambda revised: preserve_unaffected(candidate, revised, issues),
             generate=lambda text: timed_generate(text, f"correct-{round_no}"),
         )
     raise AssertionError("unreachable")

@@ -1,4 +1,5 @@
-import { act, cleanup, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { TestThemeProvider } from '@/test/TestThemeProvider'
 import type { GenerationChain } from '../api/generationChain.api'
@@ -76,4 +77,87 @@ describe('RequirementGenerationCanvas', () => {
     await act(async () => { observer?.([{ target: frame as Element, contentRect: { width, height } } as ResizeObserverEntry], {} as ResizeObserver) })
     expect(transformOf()).toBe(narrow)
   })
+
+  it('仓库画像卡片展示角色与接口双微标，API 分组头徽标直达接口匹配', async () => {
+    const onSelectSource = vi.fn()
+    const onOpenProfileTab = vi.fn()
+    const analysisChain: GenerationChain = {
+      kind: 'requirement_analysis', label: '需求分析', configured: true, taskId: 'analysis-task',
+      pendingCandidateCount: 0,
+      stages: [{ stage: 'extracting_text', label: '材料整理', order: 0, state: 'approved', upstreamStages: [] }],
+    }
+    const { container } = render(
+      <TestThemeProvider>
+        <div style={{ width: 1200, height: 700 }}>
+          <RequirementGenerationCanvas
+            canWrite
+            chains={[analysisChain, chain]}
+            special={null}
+            sourceSelected={null}
+            apiMatchChip={{ label: '接口清单 5 · 管理', running: false }}
+            profile={{
+              statusLabel: '运行中',
+              statusClass: 'is-running',
+              running: true,
+              meta: '3 个仓库',
+              roleSummary: '3 仓',
+              matchSummary: '5 接口',
+              matchRunning: true,
+            }}
+            onSelectSource={onSelectSource}
+            onOpenStage={() => {}}
+            onOpenSpecial={() => {}}
+            onOpenProfileTab={onOpenProfileTab}
+            onOpenTab={() => {}}
+          />
+        </div>
+      </TestThemeProvider>,
+    )
+
+    await act(async () => {
+      const nodes = Array.from(container.querySelectorAll('.react-flow__node'))
+      for (const observer of observers) {
+        observer(
+          nodes.map(target => ({ target, contentRect: { width: 180, height: 100 } } as ResizeObserverEntry)),
+          {} as ResizeObserver,
+        )
+      }
+    })
+
+    const user = userEvent.setup()
+    const profileCard = await screen.findByRole('button', { name: '仓库画像 · 运行中' })
+    expect(profileCard).toHaveClass('is-running')
+    expect(profileCard).toHaveAttribute('aria-busy', 'true')
+
+    const roleChip = screen.getByRole('button', { name: '仓库角色 · 3 仓' })
+    const matchChip = screen.getByRole('button', { name: '接口匹配 · 5 接口' })
+    await user.click(roleChip)
+    expect(onOpenProfileTab).toHaveBeenCalledWith('profile', roleChip)
+    await user.click(matchChip)
+    expect(onOpenProfileTab).toHaveBeenCalledWith('match', matchChip)
+
+    const apiChip = screen.getByRole('button', { name: '管理接口匹配 · 接口清单 5 · 管理' })
+    await user.click(apiChip)
+    expect(onSelectSource).toHaveBeenCalledWith('api', apiChip)
+
+    // React Flow 省略 sourceHandle/targetHandle 时会取 DOM 中首个对应类型的句柄，主出入口必须保持右出左进。
+    const materialNode = container.querySelector('[data-id="requirement_analysis:extracting_text"]')
+    expect(materialNode?.querySelector('.react-flow__handle.source')).toHaveClass('react-flow__handle-right')
+    expect(materialNode?.querySelector('.react-flow__handle.target')).toHaveClass('react-flow__handle-left')
+  })
+})
+
+it('性能测试作为独立三阶段分组，单击进入公共阅读区', async () => {
+  const open = vi.fn()
+  const perf: GenerationChain = { ...chain, kind:'perf', label:'性能测试', stages:[
+    { stage:'perf_scenarios', label:'性能场景分析', order:0, state:'not_started', upstreamStages:['extracting_text','interface_config'] },
+    { stage:'perf_plans', label:'压测方案设计', order:1, state:'not_started', upstreamStages:['perf_scenarios'] },
+    { stage:'perf_cases', label:'性能用例生成', order:2, state:'not_started', upstreamStages:['perf_plans'] },
+  ] }
+  render(<TestThemeProvider><RequirementGenerationCanvas canWrite chains={[chain, perf]} special={null} sourceSelected={null}
+    onSelectSource={() => {}} onOpenStage={open} onOpenSpecial={() => {}} onOpenTab={() => {}} /></TestThemeProvider>)
+  for (const stage of perf.stages) {
+    fireEvent.click(await screen.findByText(stage.label))
+    expect(open).toHaveBeenLastCalledWith('perf',stage,expect.any(HTMLElement))
+  }
 })

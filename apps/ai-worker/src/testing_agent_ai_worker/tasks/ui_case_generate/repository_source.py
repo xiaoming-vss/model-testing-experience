@@ -106,6 +106,23 @@ def prepare_repository_source(
 
     binding = _selected_binding(task)
     commit = _pinned_commit(task, binding)
+    run_root = prepare_task_run_root(agent_config, task, now=now)
+    source_root = run_root / "source"
+    checkout_binding(binding, commit, credentials, source_root, config, runner)
+    return RepositorySource(
+        binding=binding, run_root=run_root, source_root=source_root, commit=commit
+    )
+
+
+def checkout_binding(
+    binding: RepositoryBinding,
+    commit: str,
+    credentials: Sequence[GitlabCredentials],
+    source_root: Path,
+    config: UiGenerationConfig,
+    runner: GitRunner | None = None,
+) -> None:
+    """Verify a detached checkout in a separate directory for each frozen binding."""
     if not binding.branch:
         raise RepositorySourceError(f"仓库 {binding.repository_id} 缺少工作分支")
     if not binding.clone_url:
@@ -115,11 +132,8 @@ def prepare_repository_source(
     if credential is None:
         raise RepositorySourceError(f"仓库 {binding.repository_id} 未匹配到 GitLab 凭据")
 
-    run_root = prepare_task_run_root(agent_config, task, now=now)
-    source_root = run_root / "source"
-
     git = runner or SubprocessGitRunner()
-    auth_root = Path(tempfile.mkdtemp(prefix=".git-auth-", dir=run_root))
+    auth_root = Path(tempfile.mkdtemp(prefix=".git-auth-", dir=source_root.parent))
     try:
         env = git_env(auth_root / "repo-0", credential)
         clone_repository(binding, source_root, env, git, timeout=config.git_timeout_seconds)
@@ -134,12 +148,6 @@ def prepare_repository_source(
         checkout_head(git, source_root, binding, commit, env, timeout=config.git_timeout_seconds)
         _check_checkout_limits(source_root, config)
         _remove_git_dir(source_root)
-        return RepositorySource(
-            binding=binding,
-            run_root=run_root,
-            source_root=source_root,
-            commit=commit,
-        )
     except GitWorkspaceError as error:
         raise RepositorySourceError(str(error)) from error
     finally:
@@ -246,6 +254,7 @@ __all__ = [
     "RepositorySourcePreparer",
     "SOURCE_KIND_REPOSITORY",
     "build_credentials_fetcher",
+    "checkout_binding",
     "cleanup_repository_source",
     "prepare_repository_source",
 ]

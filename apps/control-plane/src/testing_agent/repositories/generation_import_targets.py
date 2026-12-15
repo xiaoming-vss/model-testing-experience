@@ -39,7 +39,12 @@ def _row(row: Any) -> dict[str, Any]:
 
 
 async def lock_import_target_state(
-    session: AsyncSession, *, requirement_id: str, kind: DesignKind, target_id: str
+    session: AsyncSession,
+    *,
+    requirement_id: str,
+    kind: DesignKind,
+    target_id: str,
+    perf_files: dict[str, str] | None = None,
 ) -> ImportTargetState:
     """Lock every affected target and return its opaque deterministic fingerprint.
 
@@ -54,6 +59,8 @@ async def lock_import_target_state(
         .with_for_update()
         .execution_options(populate_existing=True)
     )
+    if perf_files and kind != "perf":
+        raise SourceClosureError("source_conflict")
     if requirement is None:
         raise SourceClosureError("source_unknown")
     tables: dict[str, list[dict[str, Any]]] = {}
@@ -129,6 +136,13 @@ async def lock_import_target_state(
             "extractRules": [_row(item) for item in extracts],
             "assertRules": [_row(item) for item in assertions],
         }
+    elif kind == "perf":
+        from testing_agent.repositories.perf_candidate_import import lock_performance_target
+
+        perf_suite, perf_cases = await lock_performance_target(session, requirement_id, target_id)
+        tables = {"target": [_row(perf_suite)], "cases": [_row(item) for item in perf_cases]}
+        if perf_files:
+            tables["perfFiles"] = [dict(sorted(perf_files.items()))]
     elif kind == "ui":
         target = await session.scalar(
             select(UiTestSuite)

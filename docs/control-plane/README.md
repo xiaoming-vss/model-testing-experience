@@ -247,6 +247,7 @@ Control Plane 启动时注册每日统计任务，每分钟检查一次，在北
 - [Bug 手动推送到禅道](bug-zentao-push.md)
 - [禅道 Bug 同步到平台：需求草案](bug-zentao-reverse-sync-requirements.md)：已关联 Bug 的反向更新与禅道新建 Bug 导入。
 
+- [单用例报告查询、授权与归档](perf-report.md)
 - [统一 S3 文件存储与迁移](file-storage.md)
 
 - [Skill 文件夹与默认技能维护](../control-plane/skills.md)

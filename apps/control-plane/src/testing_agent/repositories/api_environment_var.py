@@ -43,3 +43,28 @@ class ApiEnvironmentVarRepository(BaseRepository):
 
     async def refresh(self, var: ApiEnvironmentVar) -> None:
         await self.session.refresh(var)
+
+
+async def performance_variable_keys(session, chain_id: str, user_id: str) -> list[set[str]]:
+    """Only count variables from usable environments. Never fetch values."""
+    from testing_agent.models.ai_generate_task import AiGenerateTask
+    from testing_agent.models.generation_candidates import RequirementGenerationChain
+
+    env, var = ApiEnvironment, ApiEnvironmentVar
+    rows = await session.execute(
+        select(env.environment_id, var.var_key, var.is_secret, var.secret_user_id, var.value != "")
+        .select_from(RequirementGenerationChain)
+        .join(AiGenerateTask, AiGenerateTask.task_id == RequirementGenerationChain.task_id)
+        .join(env, env.project_id == AiGenerateTask.project_id)
+        .outerjoin(var, var.environment_id == env.environment_id)
+        .where(RequirementGenerationChain.chain_id == chain_id, env.kind == "perf")
+    )
+    keys: dict[str, set[str]] = {}
+    denied = set()
+    for eid, key, secret, owner, present in rows:
+        keys.setdefault(eid, set())
+        if secret and owner != user_id:
+            denied.add(eid)
+        elif key and present:
+            keys[eid].add(key)
+    return [v for k, v in keys.items() if k not in denied]

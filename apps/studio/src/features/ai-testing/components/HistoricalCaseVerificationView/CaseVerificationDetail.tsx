@@ -3,6 +3,7 @@ import { cx } from '@/shared/utils/cx'
 import { DETAIL_FOOT, DETAIL_TITLE, ID_CHIP, META_ROW, SECTION, SECTION_HEAD, SECTION_TITLE, TYPE_CHIP } from '../TestScopeAnalysisView/testScopeClasses'
 import { HistoricalTag } from '../HistoricalRelationView/HistoricalTag'
 import { RuleCompare } from '../HistoricalRelationView/RuleCompare'
+import { RevisionDraft, type DraftReview } from './RevisionDraft'
 import { AnnotatedCase, NoSnapshotNote, Provenance } from './AnnotatedCase'
 import { EvidenceLines, RuleVerificationArchive, type VerificationLookup } from './RuleVerificationDetail'
 import type { VerificationCategory } from './verificationListing'
@@ -17,7 +18,7 @@ const contextOf = (finding: CaseFindingView, lookup: VerificationLookup) => (
 )
 
 /** 一条历史用例的档案：先列它在每条规则下的结论，再给带行内批注的完整用例。 */
-function CaseArchive({ item, lookup }: { item: VerificationCaseView; lookup: VerificationLookup }) {
+function CaseArchive({ item, lookup, review }: { item: VerificationCaseView; lookup: VerificationLookup; review: DraftReview }) {
   const [first] = item.findings
   const snapshot = first.snapshot
   const decisions = decisionTags(item.findings)
@@ -38,16 +39,25 @@ function CaseArchive({ item, lookup }: { item: VerificationCaseView; lookup: Ver
           <button type="button" className={JUMP_LINK} onClick={() => lookup.openRule(finding.batch.id, finding.id)}>在规则档案中查看</button>
         </div>
         <p className={ANNOTATION_TEXT}>{finding.reason}</p>
+        {finding.draft && snapshot ? <details className="mt-2">
+          <summary className="cursor-pointer text-app-accent">查看修改依据</summary>
+          <EvidenceLines finding={finding} />
+          {finding.relatedRules?.map((rule, i) => <div key={i} className="mt-3">
+            <p className={ANNOTATION_TEXT}>{rule.changeSummary}</p>
+            <RuleCompare rule={rule} />
+          </div>)}
+        </details> : null}
         {finding.modificationHint || !snapshot ? <div className="mt-2 flex flex-col gap-2">
           {finding.modificationHint ? <div className={HINT}><span className={HINT_LABEL}>建议改为</span><span>{finding.modificationHint}</span></div> : null}
           {snapshot ? null : <EvidenceLines finding={finding} />}
         </div> : null}
       </div>)}
     </div>
-    {snapshot ? <AnnotatedCase snapshot={snapshot} findings={item.findings} standalone /> : <NoSnapshotNote />}
+    {snapshot && first.draft ? <RevisionDraft finding={first} original={snapshot} draft={first.draft} review={review} />
+      : snapshot ? <AnnotatedCase snapshot={snapshot} findings={item.findings} standalone /> : <NoSnapshotNote />}
     <div className={DETAIL_FOOT}>
       <LockOutlined aria-hidden="true" />
-      只读 · 核验基于用例快照 <code className={ID_CHIP}>{first.caseSnapshotId}</code>；采用只保存分析结果，用例的修改与失效在用例库处理。
+      核验基于用例快照 <code className={ID_CHIP}>{first.caseSnapshotId}</code> {first.draft ? null : '采用核验结果只保存分析，用例的修改与失效在用例库处理。'}
     </div>
   </section>
 }
@@ -96,7 +106,8 @@ function RelatedRule({ batch, lookup, findingId }: { batch: VerificationBatchVie
 }
 
 /** 按当前分类给出用例档案、补测测试点档案、待确认档案或规则核验档案；没有选中项时返回 null。 */
-export function HistoricalCaseVerificationDetail({ category, batch, item, point, pending, lookup }: {
+export function HistoricalCaseVerificationDetail({ category, batch, item, point, pending, lookup, review }: {
+  review: DraftReview
   category: VerificationCategory
   batch?: VerificationBatchView
   item?: VerificationCaseView
@@ -104,7 +115,7 @@ export function HistoricalCaseVerificationDetail({ category, batch, item, point,
   pending?: CaseFindingView
   lookup: VerificationLookup
 }) {
-  if (category === 'cases') return item ? <CaseArchive item={item} lookup={lookup} /> : null
+  if (category === 'cases') return item ? <CaseArchive item={item} lookup={lookup} review={review} /> : null
   if (category === 'points') return point ? <SupplementalPointArchive point={point} lookup={lookup} /> : null
   if (category === 'pending') return pending ? <PendingArchive finding={pending} lookup={lookup} /> : null
   return batch ? <RuleVerificationArchive lookup={lookup} batch={batch} /> : null

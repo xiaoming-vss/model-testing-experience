@@ -31,7 +31,8 @@ def build_revision_snapshot(
     actor_id: str,
     attachments: tuple[dict[str, str], ...],
     attachment_hashes: dict[str, str],
-    verified_ui_binding: dict[str, Any] | None = None,
+    feedback: list[dict[str, str]] | None = None,
+    verified_bindings: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Preserve the exact upstream branch; the caller verifies and locks it first.
 
@@ -56,8 +57,8 @@ def build_revision_snapshot(
         or not attempt_id
         or not actor_id
         or stage not in STAGE_CONFIG_FIELDS
-        or (kind == "ui" and not isinstance(verified_ui_binding, dict))
-        or (kind != "ui" and verified_ui_binding is not None)
+        or (kind == "ui" and len(verified_bindings or []) != 1)
+        or (kind not in ("ui", "perf") and verified_bindings)
     ):
         raise SourceClosureError("source_unknown")
     try:
@@ -85,7 +86,13 @@ def build_revision_snapshot(
         ):
             raise SourceClosureError("source_unknown")
         config = snapshot["config"]
+        config.pop("adoptedFeedback", None)
+        if feedback:
+            config["adoptedFeedback"] = feedback
         config.pop("revisionInstruction", None)
+        config.pop("perfReviewOnly", None)
+        if request.perf_review_only:
+            config["perfReviewOnly"] = True
         config.pop("revisionAttachments", None)
         config[STAGE_CONFIG_FIELDS[stage]] = artifact_value(
             stage, candidate.content, candidate.format
@@ -93,8 +100,8 @@ def build_revision_snapshot(
         if attachments:
             config["revisionAttachments"] = [dict(item) for item in attachments]
         snapshot["source"]["instruction"] = request.instruction
-        if verified_ui_binding is not None:
-            snapshot["source"]["bindings"] = [deepcopy(verified_ui_binding)]
+        if verified_bindings:
+            snapshot["source"]["bindings"] = deepcopy(verified_bindings)
         snapshot.update(
             {
                 "currentOutput": candidate.content,

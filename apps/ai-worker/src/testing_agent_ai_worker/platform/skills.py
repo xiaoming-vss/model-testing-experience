@@ -54,6 +54,12 @@ TASK_SKILLS = {
 def required_skills(task: Task) -> list[str]:
     if task.task_type == "api_interface_match":
         return [match_skill(task.payload.api_match_input or {})]
+    if task.task_type == "perf_case_generate":
+        from testing_agent_ai_worker.tasks.perf_generation import SKILLS
+
+        if task.current_stage not in SKILLS:
+            raise UserFacingError("不支持的性能生成阶段")
+        return [SKILLS[task.current_stage]]
     if task.task_type == "api_case_generate":
         return [api_stage_skill(task)]
     if task.task_type == "ui_case_generate":
@@ -75,13 +81,9 @@ def required_skills(task: Task) -> list[str]:
         return [name]
     if task.task_type == "functional_case_generate":
         name = functional_stage_skill(task)
-        if name == DETAILED_CASES_SKILL and task.config_json:
-            config = json.loads(task.config_json)
-            if (
-                isinstance(config, dict)
-                and config.get("historyCasePlanning")
-                and not config.get("revisionInstruction")
-            ):
+        if name == DETAILED_CASES_SKILL:
+            config = json.loads(task.config_json or "{}")
+            if isinstance(config, dict) and not config.get("revisionInstruction"):
                 return [CASE_PLANNING_SKILL, name]
         return [name]
     return TASK_SKILLS.get(task.task_type, [])

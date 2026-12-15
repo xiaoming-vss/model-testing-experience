@@ -1,6 +1,8 @@
 """AI execution artifact fields, independent of persistence."""
 
 FIELDS = {
+    "perf_scenarios": "perfScenarios",
+    "perf_plans": "perfPlans",
     "requirement_review": "reviewOutput",
     "requirement_analysis": "requirementAnalysis",
     "case_names": "caseNames",

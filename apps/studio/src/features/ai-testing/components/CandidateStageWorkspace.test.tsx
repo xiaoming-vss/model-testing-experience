@@ -1,3 +1,4 @@
+import { interfaceConfigApi } from '../api/interfaceConfig.api'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -995,4 +996,98 @@ it('在其他已采用候选旁可冷重开目标的授权生效回执', async (
   expect(await screen.findByText('source-1')).toBeInTheDocument()
   expect(await screen.findByText('case-8')).toBeInTheDocument()
   expect(fetcher).toHaveBeenCalledWith('/v1/requirements/req/generation/api/stages/generate/imports/receipt-1', expect.anything())
+})
+
+it('性能场景直接显示已采用清单和数量，不请求 API 提取结果', async () => {
+  vi.spyOn(interfaceConfigApi, 'current').mockResolvedValue({
+    ...current, stage: 'interface_config', candidateId: 'abcdefgh-1',
+    interfaceConfig: { schemaVersion: 'api_interface_config/1.0', interfaceIds: ['a', 'b'], items: [] },
+  })
+  setup({ content: '', candidateId: null }, {
+    ...stage, stage: 'perf_scenarios', label: '性能场景分析', upstreamStages: ['extracting_text', 'interface_config'],
+  }, 'perf')
+  const start = screen.getByRole('button', { name: '开始生成' })
+  await waitFor(() => expect(start).toBeEnabled())
+  fireEvent.click(start)
+  const dialog = await findGenerateDialog()
+  expect(await within(dialog).findByText('当前采用 abcdefgh · 2 个接口')).toBeInTheDocument()
+  expect(generationCandidatesApi.current).not.toHaveBeenCalledWith('req', 'api', 'interface_extract')
+})
+
+it('已有采用内容时运行中不叠加子 Agent 进度，点击生成中卡片后才展示并可切回当前采用', async () => {
+  const runningStage: GenerationChainStage = {
+    stage: 'detailed_cases',
+    label: '完整用例',
+    order: 2,
+    state: 'running',
+    upstreamStages: [],
+    activeRunId: 'modules-run-99',
+    moduleGeneration: {
+      attemptId: 'modules-run-99',
+      sequence: 3,
+      concurrency: 2,
+      status: 'merging',
+      modules: [
+        { id: '0', module: '作业标签管理', status: 'completed', caseCount: 34, elapsedMs: 49000, repairAttempt: 0 },
+      ],
+    },
+  }
+  setup({
+    stage: 'detailed_cases',
+    candidateId: '453414ef-0001',
+    active: true,
+    content: JSON.stringify({ cases: [{ case_module: '作业标签管理', case_name: '新建标签', priority: 'P0', steps: '1. 创建', expected: '成功' }] }),
+    format: 'json',
+  }, runningStage, 'function')
+
+  expect(await screen.findByText('453414ef')).toBeInTheDocument()
+  expect(screen.queryByRole('region', { name: '模块生成进度' })).not.toBeInTheDocument()
+
+  const runningCard = await screen.findByRole('button', { name: '查看正在生成的新候选' })
+  fireEvent.click(runningCard)
+
+  const panel = await screen.findByRole('region', { name: '模块生成进度' })
+  expect(within(panel).getByText('子 Agent 执行进度')).toBeVisible()
+  expect(within(panel).getByText('作业标签管理')).toBeVisible()
+
+  fireEvent.click(screen.getByRole('button', { name: '查看当前内容' }))
+  await waitFor(() => expect(screen.queryByRole('region', { name: '模块生成进度' })).not.toBeInTheDocument())
+  expect(await screen.findByRole('button', { name: '查看正在生成的新候选' })).toBeInTheDocument()
+})
+
+it('测试点已有采用内容时运行中同样不叠加进度，点击生成中卡片后才展示', async () => {
+  const pointsStage: GenerationChainStage = {
+    stage: 'case_names',
+    label: '测试点',
+    order: 1,
+    state: 'running',
+    upstreamStages: [],
+    activeRunId: 'points-run-1',
+    moduleGeneration: {
+      attemptId: 'points-run-1',
+      stage: 'case_names',
+      sequence: 2,
+      concurrency: 2,
+      status: 'reviewing',
+      reviewRound: 1,
+      modules: [
+        { id: '0', module: '作业标签管理', status: 'completed', caseCount: 0, pointCount: 12, elapsedMs: 18000, repairAttempt: 0 },
+      ],
+    },
+  }
+  setup({
+    stage: 'case_names',
+    candidateId: 'points-adopted-1',
+    active: true,
+    content: JSON.stringify({ groups: [{ group_name: '作业标签管理', points: [{ point_id: 'TP-1', title: '创建标签' }] }] }),
+    format: 'json',
+  }, pointsStage, 'function')
+
+  expect(await screen.findByText('points-a')).toBeInTheDocument()
+  expect(screen.queryByRole('region', { name: '测试点分组进度' })).not.toBeInTheDocument()
+
+  fireEvent.click(await screen.findByRole('button', { name: '查看正在生成的新候选' }))
+  const panel = await screen.findByRole('region', { name: '测试点分组进度' })
+  expect(within(panel).getByText('子 Agent 执行进度')).toBeVisible()
+  expect(within(panel).getByText('作业标签管理')).toBeVisible()
 })

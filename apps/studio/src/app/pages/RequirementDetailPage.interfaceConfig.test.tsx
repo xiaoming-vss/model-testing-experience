@@ -272,8 +272,14 @@ it('真实详情页链路进入未初始化 API 接口配置时正常渲染空�
   const user = userEvent.setup()
   await user.click(await screen.findByRole('button', { name: /开始\s*API 测试/ }))
 
-  const dialog = await screen.findByRole('dialog', { name: '接口配置' })
+  const dialog = await screen.findByRole('dialog', { name: '仓库画像 · 接口匹配' })
   expect(dialog).toBeVisible()
+  const header = document.querySelector('.requirement-detail-header')
+  expect(header).not.toBeNull()
+  expect(within(header as HTMLElement).getByRole('heading', { name: '仓库画像' })).toBeInTheDocument()
+  expect(within(header as HTMLElement).getByRole('radio', { name: '接口匹配' })).toBeChecked()
+  expect(within(header as HTMLElement).getByRole('radio', { name: '仓库角色' })).not.toBeChecked()
+  expect(within(dialog).queryByRole('region', { name: '仓库画像上下文' })).not.toBeInTheDocument()
   const emptyPanel = await within(dialog).findByLabelText('空接口配置')
   expect(within(emptyPanel).getByText('尚未配置需求接口')).toBeVisible()
   expect(within(emptyPanel).getByRole('button', { name: '重新匹配' })).toBeEnabled()
@@ -312,7 +318,7 @@ it('真实详情页链路切换至 0 命中空白候选时正常渲染空清单�
 
   const user = userEvent.setup()
   await user.click(await screen.findByRole('button', { name: '选择API 测试分组' }))
-  const dialog = await screen.findByRole('dialog', { name: '接口配置' })
+  const dialog = await screen.findByRole('dialog', { name: '仓库画像 · 接口匹配' })
   await user.click(await screen.findByRole('button', { name: /候选 cand-zer/ }))
 
   const zeroPanel = await within(dialog).findByLabelText('零命中空态')
@@ -353,7 +359,7 @@ it('真实详情页链路打开空白清单候选时正常渲染空白清单视�
 
   const user = userEvent.setup()
   await user.click(await screen.findByRole('button', { name: '选择API 测试分组' }))
-  const dialog = await screen.findByRole('dialog', { name: '接口配置' })
+  const dialog = await screen.findByRole('dialog', { name: '仓库画像 · 接口匹配' })
   await user.click(await screen.findByRole('button', { name: /候选 cand-emp/ }))
 
   const emptyListPanel = await within(dialog).findByLabelText('空白接口清单')
@@ -394,7 +400,7 @@ it('真实详情页链路遇到捕获失败态时正常渲染失败面板与重�
   const user = userEvent.setup()
   await user.click(await screen.findByRole('button', { name: '选择API 测试分组' }))
 
-  const dialog = await screen.findByRole('dialog', { name: '接口配置' })
+  const dialog = await screen.findByRole('dialog', { name: '仓库画像 · 接口匹配' })
   const failedPanel = await within(dialog).findByLabelText('匹配失败状态')
   expect(within(failedPanel).getByText('自动捕获接口未完成')).toBeVisible()
   expect(within(failedPanel).getByText('关联仓库接口查询超时')).toBeVisible()
@@ -468,7 +474,7 @@ it('真实详情页链路打开已采用接口清单时正常渲染清单表格�
   const user = userEvent.setup()
   await user.click(await screen.findByRole('button', { name: '选择API 测试分组' }))
 
-  const dialog = await screen.findByRole('dialog', { name: '接口配置' })
+  const dialog = await screen.findByRole('dialog', { name: '仓库画像 · 接口匹配' })
   const table = await within(dialog).findByRole('table', { name: '已捕获接口清单' })
   expect(within(table).getByText('创建订单')).toBeVisible()
   expect(within(table).getByText('发送结果通知')).toBeVisible()

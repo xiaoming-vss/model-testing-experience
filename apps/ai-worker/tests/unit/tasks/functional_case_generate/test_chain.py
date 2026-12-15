@@ -18,6 +18,20 @@ from tests.unit.tasks.functional_case_generate.fixtures import analysis, materia
 
 def _reply(message: str) -> str:
     """Answer the current functional stage or its review."""
+    if "【冻结材料和范围】" in message:
+        return json.dumps(
+            {
+                "goals": [
+                    {
+                        "context": "访客",
+                        "checks": [{"action": "核对登录", "expected": "展示首页"}],
+                        "materialBlockIds": ["B1"],
+                    }
+                ]
+            }
+        )
+    if "本次审查类型：coverage" in message:
+        return json.dumps({"issues": [], "matches": {"G1": ["P1"]}, "excluded": {}})
     if "本次审查类型" in message:
         return json.dumps({"issues": []})
     if f"请先加载本地 skill：{SCOPE_SKILL}" in message:
@@ -44,6 +58,7 @@ class FunctionalChainPromptTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             ref = Path(tmp) / "skills/mtx-generate-traceable-test-points/references"
             ref.mkdir(parents=True)
+            (ref / "coverage-inventory.md").write_text("推导范围")
             (ref / "design-audit.md").write_text("审查")
             (ref / "independent-review.md").write_text("审查协议")
             result = asyncio.run(
@@ -61,19 +76,61 @@ class FunctionalChainPromptTests(unittest.TestCase):
             )
 
         self.assertEqual(json.loads(result)["reviewStatus"], "independent_reviewed")
-        self.assertEqual(len(bot.calls), 3)
-        case_names_message = bot.calls[0]["message"]
+        self.assertEqual(len(bot.calls), 5)
+        self.assertEqual(bot.calls[0]["session_key"], "task:1:coverage-inventory")
+        self.assertNotIn("核对登录", bot.calls[0]["message"])
+        self.assertEqual(bot.calls[1]["session_key"], "task:1:coverage-gaps")
+        case_names_message = bot.calls[2]["message"]
         self.assertIn(f"请先加载本地 skill：{TEST_POINTS_SKILL}", case_names_message)
         self.assertIn("test_scope_impact_risk", case_names_message)
+        self.assertIn("优先覆盖核心业务链路", case_names_message)
+        self.assertIn("核对登录", case_names_message)
         self.assertIn(
-            "优先覆盖核心业务链路\n\n【平台生成参数】\n"
-            '{"reviewOwner": "platform", "allowConfirmedCriteria": false}',
-            case_names_message,
+            '{"reviewOwner": "platform", "allowConfirmedCriteria": false}', case_names_message
         )
-        self.assertEqual(bot.calls[0]["session_key"], "task:1")
-        review_sessions = {call["session_key"] for call in bot.calls[1:]}
+        self.assertEqual(bot.calls[2]["session_key"], "task:1")
+        review_sessions = {call["session_key"] for call in bot.calls[3:]}
         self.assertEqual(len(review_sessions), 2)
         self.assertTrue(all(":audit-" in session for session in review_sessions))
+
+    def test_revision_checks_prior_coverage_without_starting_a_new_inventory(self):
+        bot = FakeBot(_reply)
+        with tempfile.TemporaryDirectory() as tmp:
+            ref = Path(tmp) / "skills" / TEST_POINTS_SKILL / "references"
+            ref.mkdir(parents=True)
+            for name in ("design-audit.md", "independent-review.md"):
+                (ref / name).write_text("rules")
+            previous = traceable_points()["testPoints"]
+            previous[0]["name"] = "【登录】验证原有交互"
+            raw = asyncio.run(
+                run_functional_skill_step(
+                    input_text=_build_functional_case_names_body(
+                        source_text=json.dumps(material()), analysis_json=json.dumps(analysis())
+                    ),
+                    session_key="existing",
+                    skill_name=TEST_POINTS_SKILL,
+                    workspace=tmp,
+                    is_revision=True,
+                    point_revision={"instruction": "更新措辞", "previousCriteria": {}},
+                    previous_points=previous,
+                    previous_criteria=[
+                        {
+                            "id": "G1",
+                            "context": "访客",
+                            "action": "验证原有交互",
+                            "expected": "展示首页",
+                            "materialBlockIds": ["B1"],
+                            "pointIds": ["P1"],
+                        }
+                    ],
+                    from_config=lambda **_: bot,
+                )
+            )
+        self.assertEqual(json.loads(raw)["reviewStatus"], "independent_reviewed")
+        self.assertEqual(len(bot.calls), 3)
+        coverage = next(c["message"] for c in bot.calls if ":audit-0-coverage" in c["session_key"])
+        self.assertIn("验证原有交互", coverage)
+        self.assertEqual(json.loads(raw)["acceptanceCriteria"][0]["pointIds"], ["P1"])
 
     def test_run_skill_step_passes_user_instruction_to_the_scope_skill(self) -> None:
         bot = FakeBot(_reply)

@@ -4,7 +4,8 @@ import { RUN_HISTORY_POLL_INTERVAL } from '@/domain/runs/polling'
 import { generationChainApi, type GenerationChainKind } from '../api/generationChain.api'
 import { usePersonalLlmChoice } from './usePersonalLlmChoice'
 
-export type SelectedChainStage = { kind: GenerationChainKind; stage: string }
+export type PerfTarget = {stage:string;candidateId:string;snapshotId:string;itemId:string}
+export type SelectedChainStage = { perfTarget?:PerfTarget; kind: GenerationChainKind; stage: string }
 
 const OVERVIEW_KEY = (requirementId: string) => ['generationChain', requirementId, 'overview'] as const
 
@@ -51,8 +52,8 @@ export function useRequirementGenerationChain({ requirementId, projectId, enable
   const refresh = useCallback(() => {
     void client.invalidateQueries({ queryKey: ['generationChain', requirementId] })
   }, [client, requirementId])
-  const openStage = useCallback((kind: GenerationChainKind, stageName: string) => {
-    setSelected({ kind, stage: stageName })
+  const openStage = useCallback((kind: GenerationChainKind, stageName: string, perfTarget?: PerfTarget) => {
+    setSelected({ kind, stage: stageName, perfTarget })
   }, [])
   const clearStage = useCallback(() => setSelected(undefined), [])
   return { overview, detail, chain, stage, selected, refresh, openStage, clearStage, personalLlm }

@@ -1,14 +1,15 @@
-/* Adapted from Primer Dark: https://primer.style/product/getting-started/react/theme-reference/ */
+/* Obsidian-slate dark palette (refined from Primer Dark): deeper #0b0f14 canvas,
+ * #11161d panels, #171d26 raised surfaces, and quieter #262e39 hairline borders. */
 :root[data-theme="dark"] {
-  --gh-bg: #0d1117;
-  --gh-inset: #010409;
-  --gh-surface: #161b22;
-  --gh-raised: #1c2128;
-  --gh-subtle: #21262d;
-  --gh-border: #30363d;
+  --gh-bg: #0b0f14;
+  --gh-inset: #080b10;
+  --gh-surface: #11161d;
+  --gh-raised: #171d26;
+  --gh-subtle: #1d242f;
+  --gh-border: #262e39;
   --gh-fg: #e6edf3;
-  --gh-muted: #8b949e;
-  --gh-disabled: #6e7681;
+  --gh-muted: #7d8590;
+  --gh-disabled: #58606b;
   --gh-on-emphasis: #ffffff;
   --gh-blue: #58a6ff;
   --gh-blue-hover: #79c0ff;
@@ -18,22 +19,22 @@
   --gh-red: #f85149;
   --gh-purple: #bc8cff;
   --gh-cyan: #76e3ea;
-  --gh-blue-soft: rgba(56, 139, 253, 0.15);
-  --gh-green-soft: rgba(46, 160, 67, 0.15);
-  --gh-yellow-soft: rgba(187, 128, 9, 0.15);
-  --gh-orange-soft: rgba(219, 109, 40, 0.15);
-  --gh-red-soft: rgba(248, 81, 73, 0.15);
-  --gh-purple-soft: rgba(163, 113, 247, 0.15);
-  --gh-cyan-soft: rgba(57, 197, 207, 0.15);
-  --gh-blue-border: rgba(56, 139, 253, 0.4);
-  --gh-green-border: rgba(46, 160, 67, 0.4);
-  --gh-yellow-border: rgba(187, 128, 9, 0.4);
-  --gh-orange-border: rgba(219, 109, 40, 0.4);
-  --gh-red-border: rgba(248, 81, 73, 0.4);
-  --gh-purple-border: rgba(163, 113, 247, 0.4);
-  --gh-cyan-border: rgba(57, 197, 207, 0.4);
-  --gh-shadow: rgba(1, 4, 9, 0.4);
-  --gh-selection: rgba(56, 139, 253, 0.4);
+  --gh-blue-soft: rgba(56, 139, 253, 0.13);
+  --gh-green-soft: rgba(46, 160, 67, 0.14);
+  --gh-yellow-soft: rgba(210, 153, 34, 0.14);
+  --gh-orange-soft: rgba(219, 109, 40, 0.14);
+  --gh-red-soft: rgba(248, 81, 73, 0.12);
+  --gh-purple-soft: rgba(163, 113, 247, 0.14);
+  --gh-cyan-soft: rgba(57, 197, 207, 0.14);
+  --gh-blue-border: rgba(88, 166, 255, 0.45);
+  --gh-green-border: rgba(63, 185, 80, 0.35);
+  --gh-yellow-border: rgba(210, 153, 34, 0.35);
+  --gh-orange-border: rgba(219, 109, 40, 0.38);
+  --gh-red-border: rgba(248, 81, 73, 0.35);
+  --gh-purple-border: rgba(163, 113, 247, 0.38);
+  --gh-cyan-border: rgba(57, 197, 207, 0.38);
+  --gh-shadow: rgba(1, 4, 9, 0.45);
+  --gh-selection: rgba(56, 139, 253, 0.35);
   --gh-string: #a5d6ff;
   --gh-constant: #79c0ff;
   --gh-primary-bg: #238636;
@@ -48,7 +49,7 @@
 
   --description-border: var(--gh-border);
   --srf-list-header-text: var(--gh-muted);
-  --srf-list-header-bg: var(--gh-surface);
+  --srf-list-header-bg: var(--gh-raised);
   --srf-list-row-bg: var(--gh-surface);
   --srf-list-row-hover: var(--gh-subtle);
   --tp-border: var(--gh-border);

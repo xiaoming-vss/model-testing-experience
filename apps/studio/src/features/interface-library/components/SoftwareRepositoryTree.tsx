@@ -5,13 +5,12 @@ import {
   FolderOutlined,
   MoreOutlined,
   PlusOutlined,
+  SearchOutlined,
 } from '@ant-design/icons'
-import { useQueries } from '@tanstack/react-query'
-import { Dropdown, Empty, Spin } from 'antd'
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
-import { listItems, listTotal } from '@/services/api'
+import { useRepositoryInterfaces, useTreeScroll } from '../hooks/useRepositoryInterfaces'
+import { Dropdown, Empty, Input, Spin } from 'antd'
+import { useState } from 'react'
 import { httpMethodKey } from '@/shared/utils/httpMethod'
-import { interfaceLibraryApi } from '../api/interfaceLibrary.api'
 import type { SoftwareRepositoryTreeView } from '../hooks/useSoftwareRepositoryTreeView'
 import type { ApiInterfaceListItem, SoftwareRepository } from '../types'
 import {
@@ -44,40 +43,18 @@ type Props = {
   ) => void
 }
 
-const ALL_PAGE_SIZE = 200
-const ALL_MAX_PAGES = 50
+const TREE_METHOD_FILTERS = ['ALL', 'GET', 'POST', 'PUT', 'DELETE'] as const
 
-const METHOD_TEXT_TONE: Record<string, string> = {
-  get: 'text-[var(--app-http-method-get)]',
-  post: 'text-[var(--app-http-method-post)]',
-  put: 'text-[var(--app-http-method-put)]',
-  patch: 'text-[var(--app-http-method-patch)]',
-  delete: 'text-[var(--app-http-method-delete)]',
+const METHOD_PILL_TONE: Record<string, string> = {
+  get: 'bg-[var(--app-status-approved-bg)] text-[var(--app-http-method-get)]',
+  post: 'bg-[var(--srf-accent-soft)] text-[var(--app-http-method-post)]',
+  put: 'bg-[var(--app-status-warning-bg)] text-[var(--app-http-method-put)]',
+  patch: 'bg-[var(--app-status-review-bg)] text-[var(--app-http-method-patch)]',
+  delete: 'bg-[var(--app-danger-surface-soft)] text-[var(--app-http-method-delete)]',
 }
 
-function methodTextTone(method: string) {
-  return METHOD_TEXT_TONE[httpMethodKey(method)] ?? 'text-[var(--srf-text-secondary)]'
-}
-
-async function loadAllRepositoryInterfaces(softwareRepositoryId: string) {
-  const all: ApiInterfaceListItem[] = []
-  let total: number
-  let page = 1
-  do {
-    const response = await interfaceLibraryApi.getSoftwareRepositoryApiInterfaces(
-      softwareRepositoryId,
-      {
-        page,
-        pageSize: ALL_PAGE_SIZE,
-      },
-    )
-    const items = listItems(response) as ApiInterfaceListItem[]
-    all.push(...items)
-    total = listTotal(response) || all.length
-    if (!items.length) break
-    page += 1
-  } while (all.length < total && page <= ALL_MAX_PAGES)
-  return Object.assign(all, { items: all, total })
+function methodPillTone(method: string) {
+  return METHOD_PILL_TONE[httpMethodKey(method)] ?? 'bg-[var(--srf-chip)] text-[var(--srf-text-secondary)]'
 }
 
 /** 接口库左侧软件仓库树：仓库即一级分组，仓库内按 OpenAPI 标签分组。 */
@@ -104,66 +81,12 @@ export function SoftwareRepositoryTree({
     toggleRepository,
     toggleGroup,
   } = view
-  const scrollAreaRef = useRef<HTMLDivElement>(null)
-  const scrollIdleTimerRef = useRef<number | null>(null)
-  // The tree is rebuilt whenever another interface loads; put the list back where the user left it.
-  useLayoutEffect(() => {
-    if (scrollAreaRef.current) scrollAreaRef.current.scrollTop = scrollTopRef.current
-  }, [scrollTopRef])
-  useEffect(() => () => {
-    if (scrollIdleTimerRef.current !== null) {
-      window.clearTimeout(scrollIdleTimerRef.current)
-    }
-  }, [])
-
-  function handleTreeScroll(event: React.UIEvent<HTMLDivElement>) {
-    scrollTopRef.current = event.currentTarget.scrollTop
-    const node = event.currentTarget
-    node.dataset.scrolling = 'true'
-    if (scrollIdleTimerRef.current !== null) {
-      window.clearTimeout(scrollIdleTimerRef.current)
-    }
-    scrollIdleTimerRef.current = window.setTimeout(() => {
-      delete node.dataset.scrolling
-      scrollIdleTimerRef.current = null
-    }, 900)
-  }
-
-  const expandedRepositories = useMemo(
-    () =>
-      repositories.filter(
-        repository =>
-          !collapsedRepositories.has(repository.softwareRepositoryId),
-      ),
-    [collapsedRepositories, repositories],
-  )
-  const childQueries = useQueries({
-    queries: expandedRepositories.map(repository => ({
-      queryKey: ['apiInterfaces', 'tree', repository.softwareRepositoryId, 'all'],
-      queryFn: () => loadAllRepositoryInterfaces(repository.softwareRepositoryId),
-      staleTime: 30_000,
-    })),
-  })
-  const childrenByRepository = useMemo(() => {
-    const result = new Map<
-      string,
-      {
-        items: ApiInterfaceListItem[]
-        loading: boolean
-        failed: boolean
-      }
-    >()
-    expandedRepositories.forEach((repository, index) => {
-      const query = childQueries[index]
-      result.set(repository.softwareRepositoryId, {
-        items: listItems(query?.data) as ApiInterfaceListItem[],
-        loading: Boolean(query?.isLoading),
-        failed: Boolean(query?.isError),
-      })
-    })
-    return result
-  }, [childQueries, expandedRepositories])
-
+  const { scrollAreaRef, handleTreeScroll } = useTreeScroll(scrollTopRef)
+  const childrenByRepository = useRepositoryInterfaces(repositories, collapsedRepositories)
+  const [searchText, setSearchText] = useState('')
+  const [methodFilter, setMethodFilter] = useState<(typeof TREE_METHOD_FILTERS)[number]>('ALL')
+  const normalizedSearch = searchText.trim().toLowerCase()
+  const isFiltering = Boolean(normalizedSearch || methodFilter !== 'ALL')
   const totalInterfaces = repositories.reduce(
     (sum, repository) => sum + repository.interfaceCount,
     0,
@@ -192,11 +115,44 @@ export function SoftwareRepositoryTree({
           <FolderOpenOutlined className="text-[var(--srf-accent)]" aria-hidden />
           <span>接口导航</span>
         </div>
-        <span className="if-app-tree-total flex-none text-[10px] font-normal tabular-nums text-[var(--srf-text-muted)]">{repositories.length} 个仓库</span>
+        <span className="if-app-tree-total flex-none rounded-full border border-[var(--srf-card-border)] bg-[var(--srf-card-meta-bg)] px-2 py-0.5 text-[10px] font-normal tabular-nums text-[var(--srf-text-muted)]">{repositories.length} 个仓库</span>
       </div>
+
+      <div className="-mx-3 mt-2.5 flex flex-none flex-col gap-1.5 border-y border-[var(--srf-divider)] bg-[var(--srf-card-meta-bg)] px-2.5 py-2">
+        <Input
+          size="small"
+          allowClear
+          prefix={<SearchOutlined className="text-[var(--srf-text-muted)]" />}
+          placeholder="搜索接口名称、路径或分组..."
+          aria-label="搜索接口导航"
+          value={searchText}
+          onChange={event => setSearchText(event.target.value)}
+        />
+        <div className="flex flex-wrap items-center gap-1 pt-0.5">
+          {TREE_METHOD_FILTERS.map(method => {
+            const active = methodFilter === method
+            return (
+              <button
+                key={method}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setMethodFilter(method)}
+                className={`h-5 cursor-pointer rounded border px-1.5 font-mono text-[10px] font-semibold transition-colors ${
+                  active
+                    ? 'border-[var(--srf-accent-border)] bg-[var(--srf-accent-soft)] text-[var(--srf-accent)]'
+                    : 'border-transparent bg-transparent text-[var(--srf-text-muted)] hover:bg-[var(--srf-hover)] hover:text-[var(--srf-text)]'
+                }`}
+              >
+                {method === 'ALL' ? '全部' : method}
+              </button>
+            )
+          })}
+        </div>
+      </div>
+
       <div
         ref={scrollAreaRef}
-        className={`if-app-tree-scroll app-scrollbar-overlay -mr-3 mt-1.5 flex min-h-0 flex-auto flex-col overflow-auto pr-[14px] max-[760.01px]:max-h-[150px]`}
+        className="if-app-tree-scroll app-scrollbar-overlay -mr-3 mt-2 flex min-h-0 flex-auto flex-col overflow-auto pr-[14px] max-[760.01px]:max-h-[150px]"
         onScroll={handleTreeScroll}
       >
         <button
@@ -230,10 +186,22 @@ export function SoftwareRepositoryTree({
           const selected =
             selectedSoftwareRepositoryId === repository.softwareRepositoryId
           const childState = childrenByRepository.get(repository.softwareRepositoryId)
-          const groups = withEmptyGroups(
-            groupItemsByTag(childState?.items ?? []),
-            repository.interfaceGroups,
-          )
+          const rawItems = childState?.items ?? []
+          const filteredItems = isFiltering
+            ? rawItems.filter(item => {
+                if (methodFilter !== 'ALL' && item.method.toUpperCase() !== methodFilter) return false
+                if (!normalizedSearch) return true
+                const tagMatch = item.tags.some(tag => tag.toLowerCase().includes(normalizedSearch))
+                return (
+                  item.name.toLowerCase().includes(normalizedSearch) ||
+                  item.path.toLowerCase().includes(normalizedSearch) ||
+                  tagMatch
+                )
+              })
+            : rawItems
+          const groups = isFiltering
+            ? groupItemsByTag(filteredItems)
+            : withEmptyGroups(groupItemsByTag(rawItems), repository.interfaceGroups)
           const groupNames = groups
             .map(group => group.tag)
             .filter(tag => tag !== UNTAGGED_GROUP)
@@ -291,7 +259,7 @@ export function SoftwareRepositoryTree({
                     <div className="if-app-children-note px-1.5 py-[3px] text-[11px] leading-[18px] text-[var(--srf-text-muted)]">还没有接口</div>
                   ) : null}
                   {groups.map(group => {
-                    const collapsed = !expandedGroups.has(
+                    const collapsed = !isFiltering && !expandedGroups.has(
                       interfaceGroupKey(repository.softwareRepositoryId, group.tag),
                     )
                     const canManageGroup =
@@ -341,18 +309,22 @@ export function SoftwareRepositoryTree({
                           ) : null}
                         </div>
                         {collapsed ? null : group.items.length ? (
-                          <div className="flex min-w-0 flex-col gap-px pb-[5px] pt-px">
+                          <div className="ml-3 flex min-w-0 flex-col gap-0.5 border-l border-[var(--srf-divider)] pb-[5px] pl-2 pt-0.5">
                             {group.items.map(item => {
-                              const methodTextClass = methodTextTone(item.method)
+                              const active = item.interfaceId === selectedInterfaceId
                               return (
                                 <div className="if-app-child-row group relative flex min-w-0 items-center" key={item.interfaceId}>
                                   <button
                                     type="button"
-                                    className={`if-app-child flex h-[30px] min-w-0 flex-auto cursor-pointer items-center gap-2 rounded-[var(--srf-radius-control)] border-0 py-0 pl-2 pr-1.5 text-left font-[inherit] text-[13px] ${item.interfaceId === selectedInterfaceId ? ' is-active bg-[var(--srf-accent-soft)] font-semibold text-[var(--srf-accent-strong)]' : ' bg-transparent text-[var(--srf-text-secondary)] hover:bg-[var(--srf-hover)] hover:text-[var(--srf-text)]'}`}
+                                    className={`if-app-child relative flex h-[30px] min-w-0 flex-auto cursor-pointer items-center gap-2 rounded-[7px] border py-0 pl-2 pr-1.5 text-left font-[inherit] text-[12.5px] transition-colors ${
+                                      active
+                                        ? 'is-active border-[var(--srf-accent-border)] bg-[var(--srf-accent-soft)] font-semibold text-[var(--srf-accent-strong)] before:absolute before:-left-[9px] before:bottom-1 before:top-1 before:w-0.5 before:rounded-sm before:bg-[var(--srf-accent)] before:content-[""]'
+                                        : 'border-transparent bg-transparent text-[var(--srf-text-secondary)] hover:bg-[var(--srf-hover)] hover:text-[var(--srf-text)]'
+                                    }`}
                                     title={`${item.name} ${item.path}`}
                                     onClick={() => onOpenInterface(item.interfaceId)}
                                   >
-                                    <span className={`if-app-method w-[42px] flex-[0_0_42px] shrink-0 font-[ui-monospace,SFMono-Regular,Menlo,Consolas,monospace] text-[10px] font-bold tracking-[0.02em] ${methodTextClass}`}>{item.method}</span>
+                                    <span className={`if-app-method inline-flex h-[18px] w-[42px] flex-[0_0_42px] shrink-0 items-center justify-center rounded-[4px] font-mono text-[9.5px] font-bold tracking-[0.02em] ${methodPillTone(item.method)}`}>{item.method}</span>
                                     <span className="if-app-child-name min-w-0 flex-auto overflow-hidden text-ellipsis whitespace-nowrap">{item.name}</span>
                                   </button>
                                   {canManageInterfaces ? (

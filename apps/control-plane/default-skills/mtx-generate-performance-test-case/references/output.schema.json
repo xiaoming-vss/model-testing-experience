@@ -1,0 +1,228 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/cases",
+  "$defs": {
+    "cases": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "enum": [
+            "perf_cases/1.0"
+          ]
+        },
+        "cases": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/case"
+          },
+          "minItems": 0
+        },
+        "gaps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/gap"
+          },
+          "minItems": 0
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "cases",
+        "gaps"
+      ],
+      "additionalProperties": false
+    },
+    "case": {
+      "type": "object",
+      "properties": {
+        "planId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "chains": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "scenarioId": {
+                "type": "string",
+                "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
+              },
+              "steps": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/step"
+                },
+                "minItems": 1
+              }
+            },
+            "required": [
+              "scenarioId",
+              "steps"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "planId",
+        "name",
+        "chains"
+      ],
+      "additionalProperties": false
+    },
+    "step": {
+      "type": "object",
+      "properties": {
+        "interfaceId": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "path": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "contentType": {
+          "enum": [
+            "none",
+            "json",
+            "text"
+          ]
+        },
+        "body": {},
+        "expectedStatuses": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 599
+          },
+          "minItems": 1
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "enum": [
+                  "json"
+                ]
+              },
+              "path": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "op": {
+                "enum": [
+                  "eq",
+                  "exists"
+                ]
+              },
+              "value": {}
+            },
+            "required": [
+              "type",
+              "path",
+              "op",
+              "value"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0
+        },
+        "extract": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
+              },
+              "from": {
+                "enum": [
+                  "json"
+                ]
+              },
+              "path": {
+                "type": "string",
+                "pattern": "\\S"
+              }
+            },
+            "required": [
+              "name",
+              "from",
+              "path"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0
+        },
+        "onFailure": {
+          "enum": [
+            "abort_iteration",
+            "continue",
+            "abort_test"
+          ]
+        },
+        "thinkTimeMs": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "interfaceId",
+        "name",
+        "path",
+        "headers",
+        "contentType",
+        "body",
+        "expectedStatuses",
+        "checks",
+        "extract",
+        "onFailure",
+        "thinkTimeMs"
+      ],
+      "additionalProperties": false
+    },
+    "gap": {
+      "type": "object",
+      "properties": {
+        "subject": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "reason": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "action": {
+          "type": "string",
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "subject",
+        "reason",
+        "action"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

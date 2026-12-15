@@ -1,6 +1,14 @@
 # 需求生成链
 
-需求生成链把需求材料、历史需求关联、功能用例、API 用例和 UI 用例拆成独立阶段。每个阶段可以保留多个候选，但最多只有一份当前采用内容。候选不设数量上限，也不会自动删除；拥有项目写权限的用户可以物理删除未拒绝或已拒绝的非当前候选，当前采用内容不能删除，已派生的候选保留但不再指向被删候选。详见 [ADR 0031](adr/0031-candidate-removal-is-physical-delete.md) 和 [ADR 0037](adr/0037-rejected-candidate-deletion.md)。
+需求生成链把需求材料、历史需求关联、功能用例、API、UI 和性能用例拆成独立阶段。每个阶段可以保留多个候选，但最多只有一份当前采用内容。候选不设数量上限，也不会自动删除；拥有项目写权限的用户可以物理删除未拒绝或已拒绝的非当前候选，当前采用内容不能删除，已派生的候选保留但不再指向被删候选。详见 [ADR 0031](adr/0031-candidate-removal-is-physical-delete.md) 和 [ADR 0037](adr/0037-rejected-candidate-deletion.md)。
+
+## 性能生成链
+
+`perf` 链使用 `perf_case_generate` 任务。首阶段 `perf_scenarios` 读取材料整理与当前已采用的非空接口清单（`api.interface_config`），按接口 ID 和清单顺序冻结项目内的接口库定义，随后 `perf_plans` 和 `perf_cases` 分别直接依赖前一阶段，复用其冻结来源。首阶段可选择当前画像中的多个后端或全栈仓库。首末阶段可用 `includePerfReference` 额外引用当前完整功能用例或 API 用例。跨需求引用、清单版本或接口定义变化、提交不一致、配比和数据引用错误时拒绝使用相应输入。
+
+复审通过候选修订入口传 `perfReviewOnly=true`，按原版本权威来源校验权限与冻结提交。读取当前内容和候选时，仅展示与正文摘要一致的 `perfReview.audit`。审查报告独立于业务正文，不能改变正式导入内容。详见 [ADR 0059](adr/0059-performance-independent-review.md)。
+
+最终采用内容通过 `perfDatasets` 列出计划与数据集键。预览和导入传相同的 `perfFiles` 映射，键为 `planId:key`，值为项目测试数据版本文件 ID。预览令牌绑定目标和选定版本，导入事务重验归属、冻结来源和当前令牌。结构定义见 [ADR 0056](adr/0056-performance-generation-and-mixed-runs.md)。部署时先更新两个 Worker 与技能库，再启用控制面和 Studio。
 
 ## 生成、试用与采用
 
@@ -29,9 +37,9 @@
 
 ## 输入与运行
 
-历史需求关联阶段 `historical_requirement_relations` 位于 `requirement_analysis` 链，只接受已采用的材料整理作为本次需求上游。控制面按项目流式查询各迭代的已采用整理条目，按功能取最多五条匹配，业务相关性、明确的需求 ID 和已采用的历史关联提供排序依据。每次派发冻结条目和可引用的已确认关系。Worker 以独立尝试运行关联 Skill，回传结果进入候选和采用。候选与当前内容读取通过 `materialContent` 返回同一份冻结输入，供 Studio 还原条目原文。功能测试范围分析及测试点各自使用既有来源。详见 [ADR 0028](adr/0028-historical-requirement-relations-stage.md)。
+历史需求关联阶段 `historical_requirement_relations` 位于 `requirement_analysis` 链，只接受已采用的材料整理作为本次需求上游。控制面按项目流式查询各迭代的已采用整理条目，每个本次功能最多取五个匹配项，另补命中功能的页面入口和功能目标与背景，每类最多三条。业务相关性、明确的需求 ID 和已采用的历史关联提供排序依据。每次派发冻结条目和可引用的已确认关系。Worker 以独立尝试运行关联 Skill，回传结果进入候选和采用。候选与当前内容读取通过 `materialContent` 返回同一份冻结输入，供 Studio 还原条目原文。功能测试范围分析及测试点各自使用既有来源。详见 [ADR 0028](adr/0028-historical-requirement-relations-stage.md)。
 
-历史用例核验阶段 `historical_test_case_verification` 读取当前采用的关联结果。可从关联候选使用「采用并核验历史用例」继续，也可在关联采用后单独发起。沿用规则保留在历史需求关联；纯补充只生成新增行为的补测测试点；变更、替代和取消才匹配历史功能用例。每条补测测试点用一句话表达验证目标和必要条件，依据取自关联规则影响项。控制面冻结匹配的有效功能用例和正文快照，每批最多六条。Worker 分批提供命中片段，仅针对请求补读的用例再提供完整快照。通过核验的整批结果作为该阶段候选保存。候选与当前内容读取通过 `materialContent` 返回同一份冻结输入，供 Studio 还原规则原文和用例全文。详见 [ADR 0029](adr/0029-historical-test-case-verification-stage.md) 与 [ADR 0030](adr/0030-historical-supplemental-test-points.md)。
+历史用例核验阶段 `historical_test_case_verification` 读取当前采用的关联结果。可从关联候选使用「采用并核验历史用例」继续，也可在关联采用后单独发起。沿用规则保留在历史需求关联；纯补充只生成新增行为的补测测试点；变更、替代和取消才匹配历史功能用例。每条补测测试点用一句话表达验证目标和必要条件，依据取自关联规则影响项。控制面按新旧规则短语和同一字段的多词证据分级筛选，冻结入选的有效功能用例和正文快照，每批最多六条。检索策略见 [ADR 0060](adr/0060-history-retrieval.md)。同一用例合并全部匹配规则和命中步骤，只进入一个批次。命中内容与完整快照一致时首轮直接提供全文，其他片段按需补读。Worker 根据原验证目标能否保留区分修改和失效，仅允许对全文建议失效，并在独立复核中检查取消依据。见 [ADR 0063](adr/0063-history-goal-continuity.md)。补测在所有批次完成后统一规划及独立复核，按规则挂回首批。见 [ADR 0061](adr/0061-history-case-review.md)。新运行对最终需修改项生成完整草稿，独立复核后与核验结果一起保存。采用核验不会更新正式库，逐条审核及并发保护见 [ADR 0064](adr/0064-history-case-drafts.md)。候选与当前内容读取通过 `materialContent` 返回同一份冻结输入，供 Studio 还原规则原文和用例全文。详见 [ADR 0029](adr/0029-historical-test-case-verification-stage.md) 与 [ADR 0030](adr/0030-historical-supplemental-test-points.md)。
 
 功能链使用材料整理的当前内容或显式选择的候选。测试点和完整用例沿用对应来源快照。API 新提取输入来自已采用接口清单的锁定定义，已有提取和设计的下游按所选产物冻结的来源核验。UI 输入冻结仓库画像、提交和选中的正式功能用例。运行开始后，上游变化不会修改本次输入。再次采用或导入时也只校验该内容自身的冻结来源，不追随当前上游。多上游同时参与生成时，若各来源不属于同一完整分支，服务拒绝并提示用试生成选择一致的一组候选。功能关系图使用当前完整用例来源，独立任务保留原有关系图流程。
 

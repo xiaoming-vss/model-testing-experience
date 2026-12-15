@@ -1,0 +1,235 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/scenarios",
+  "$defs": {
+    "scenarios": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "enum": [
+            "perf_scenarios/1.0"
+          ]
+        },
+        "scenarios": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/scenario"
+          },
+          "minItems": 0
+        },
+        "gaps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/gap"
+          },
+          "minItems": 0
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "scenarios",
+        "gaps"
+      ],
+      "additionalProperties": false
+    },
+    "scenario": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "priority": {
+          "enum": [
+            "P0",
+            "P1",
+            "P2"
+          ]
+        },
+        "interfaceIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "minItems": 1
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/evidence"
+          },
+          "minItems": 1
+        },
+        "hypothesis": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "experiment": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "observations": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "minItems": 1
+        },
+        "dataNeeds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "minItems": 0
+        },
+        "risks": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "minItems": 0
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "priority",
+        "interfaceIds",
+        "evidence",
+        "hypothesis",
+        "experiment",
+        "observations",
+        "dataNeeds",
+        "risks"
+      ],
+      "additionalProperties": false
+    },
+    "evidence": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "code"
+              ]
+            },
+            "pin": {
+              "$ref": "#/$defs/pin"
+            },
+            "path": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "startLine": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "endLine": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "symbol": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "fact": {
+              "type": "string",
+              "pattern": "\\S"
+            }
+          },
+          "required": [
+            "kind",
+            "pin",
+            "path",
+            "startLine",
+            "endLine",
+            "symbol",
+            "fact"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "material",
+                "interface",
+                "functional"
+              ]
+            },
+            "sourceRef": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "fact": {
+              "type": "string",
+              "pattern": "\\S"
+            }
+          },
+          "required": [
+            "kind",
+            "sourceRef",
+            "fact"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "pin": {
+      "type": "object",
+      "properties": {
+        "softwareRepositoryId": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "branch": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "commit": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        }
+      },
+      "required": [
+        "softwareRepositoryId",
+        "branch",
+        "commit"
+      ],
+      "additionalProperties": false
+    },
+    "gap": {
+      "type": "object",
+      "properties": {
+        "subject": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "reason": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "action": {
+          "type": "string",
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "subject",
+        "reason",
+        "action"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

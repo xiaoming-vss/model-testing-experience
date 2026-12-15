@@ -1,3 +1,4 @@
+import { statCardLabelClass } from '@/shared/utils/surfaceClasses'
 import {
   DatabaseOutlined,
   DeleteOutlined,
@@ -191,7 +192,7 @@ export function PerfCaseDataSection({
       <div className="grid gap-2">
         <span className="text-xs font-semibold text-app-surface-text">已上传文件</span>
         {dataFiles.length === 0
-          ? <div className="text-xs text-app-surface-text-muted">暂无数据文件，仅支持 CSV / JSON。</div>
+          ? <div className={statCardLabelClass}>暂无数据文件，仅支持 CSV / JSON。</div>
           : dataFiles.map(file => {
             const referenced = referencedFiles.has(file.filename)
             return <div key={file.fileId} className="flex flex-wrap items-center gap-2 rounded-lg border border-app-surface-border px-2.5 py-2">

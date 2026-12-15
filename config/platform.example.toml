@@ -48,6 +48,11 @@ root_password = "GENERATE"
 # docker 模式为 "production"，本地模式为 "local"。
 env = "local"
 
+# 仅允许控制面从明确受信的同源 Prometheus 写入地址推导查询端点。
+# 生产部署按需列出受信的完整 URL。未配置时仅 local 模式支持本机 19091。
+# [control_plane.perf_reports]
+# trusted_write_urls = ["http://127.0.0.1:19091/api/v1/write"]
+
 [control_plane.http]
 # docker 模式固定 0.0.0.0:9000；本地模式取 shared.local_host 与 shared.control_plane_port。
 host = "127.0.0.1"

@@ -113,3 +113,89 @@ def test_downstream_rejects_old_analysis_and_accepts_current_contract():
     assert parse_test_scope(json.dumps(current)) == current
     with pytest.raises(ValueError, match="重新生成并审核"):
         parse_test_scope(json.dumps({"functionalOverview": {}}))
+
+
+async def test_function_review_metadata_stays_in_candidate_only(db):  # noqa: F811
+    from testing_agent.services.ai_task_output import (
+        generated_function_cases,
+        validate_function_candidate_cases,
+    )
+
+    repository = AiGenerateTaskRepository(AsyncSessionAdapter(db))
+    case = {"case_id": "C1", "case_title": "保存", "case_module": "编辑"}
+    baseline = validate_function_candidate_cases([case])
+    data = {
+        "cases": [{**case, "sourcePoints": [{"stage": "case_names", "pointId": "P1"}]}],
+        "reviewIssues": [{"kind": "unmet_target", "caseIds": ["C1"], "testPointIds": ["P1"]}],
+    }
+    content, format_ = await validate_generation_artifact(
+        repository, "function", "detailed_cases", json.dumps(data), {}
+    )
+    assert format_ == "yaml"
+    assert json.loads(content) == data
+    assert validate_function_candidate_cases(generated_function_cases(content)) == baseline
+
+
+async def test_condition_links_are_bound_to_frozen_points_and_paired_steps(db):  # noqa: F811
+    repository = AiGenerateTaskRepository(AsyncSessionAdapter(db))
+    goal = {
+        "id": "G1",
+        "context": "会员",
+        "action": "续费",
+        "expected": "有效期增加",
+        "pointIds": ["P1"],
+        "materialBlockIds": ["A"],
+    }
+    snapshot = {"source": {}, "config": {"caseNames": json.dumps({"acceptanceCriteria": [goal]})}}
+    case = {
+        "case_id": "C1",
+        "case_module": "会员",
+        "case_title": "续费",
+        "sourcePoints": [{"stage": "case_names", "pointId": "P1"}],
+        "test_steps": ["1. 续费"],
+        "expected_results": ["1. 有效期增加"],
+    }
+    link = {
+        "assertionId": "G1.1",
+        "assertion": "有效期增加",
+        "caseId": "C1",
+        "step": 1,
+        "action": "1. 续费",
+        "expected": "1. 有效期增加",
+    }
+    evidence = {**goal, "status": "mapped", "evidence": [link]}
+
+    async def verify(rows, editing=False):
+        return await validate_generation_artifact(
+            repository,
+            "function",
+            "detailed_cases",
+            json.dumps({"cases": [case], "acceptanceEvidence": rows}),
+            snapshot,
+            editing=editing,
+        )
+
+    await verify([evidence])
+    for rows in (
+        [],
+        [dict(evidence, expected="通过")],
+        [dict(evidence, evidence=[])],
+        [dict(evidence, evidence=[link, link])],
+    ):
+        with pytest.raises(AppError):
+            await verify(rows)
+    for change in (
+        {"step": 0},
+        {"step": True},
+        {"step": 2},
+        {"caseId": "C2"},
+        {"action": "旧步骤"},
+        {"expected": "旧结果"},
+    ):
+        with pytest.raises(AppError):
+            await verify([dict(evidence, evidence=[{**link, **change}])])
+    case["expected_results"][0] = "1. 有效期延长一个月"
+    updated, _ = await verify([evidence], editing=True)
+    row = json.loads(updated)["acceptanceEvidence"][0]
+    assert row["status"] == "needs_review"
+    assert row["evidence"][0]["expected"] == case["expected_results"][0]

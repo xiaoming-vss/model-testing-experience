@@ -103,7 +103,7 @@ it('文档与代码风险从泳道入口打开，未配置链打开生成设置'
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
 
   await user.click(screen.getByRole('button', { name: /开始\s*API 测试/ }))
-  expect(await screen.findByRole('dialog', { name: '接口配置' })).toBeVisible()
+  expect(await screen.findByRole('dialog', { name: '仓库画像 · 接口匹配' })).toBeVisible()
   expect(screen.queryByRole('region', { name: 'API 测试接口' })).not.toBeInTheDocument()
 })
 

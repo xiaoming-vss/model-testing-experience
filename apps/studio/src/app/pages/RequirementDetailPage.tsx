@@ -37,6 +37,7 @@ export function RequirementDetailPage() {
   const [documentError, setDocumentError] = useState<string | undefined>()
   const [editing, setEditing] = useState(false)
   const [refreshingGeneration, setRefreshingGeneration] = useState(false)
+  const [headerActionHost, setHeaderActionHost] = useState<HTMLDivElement | null>(null)
   const [inspectorHost, setInspectorHost] = useState<HTMLDivElement | null>(null)
   const [readingNode, setReadingNode] = useState<RequirementReadingNode | null>(null)
   // 阅读态的「退回流程」动作由生成全景提供，用 ref 保存，避免函数身份变化触发重渲染。
@@ -133,6 +134,7 @@ export function RequirementDetailPage() {
         {/* 标题栏与画布共用左侧容器：标题栏是容器内的工具栏，画布紧贴其下。 */}
         <section className="requirement-detail-main flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[12px] border border-[var(--app-surface-border)] bg-[var(--srf-card)] max-narrow:flex-none">
           <RequirementDetailHeader showDownload={readingDocument} showEdit={readingDocument} requirement={requirement} requirementId={requirementId} readingNode={readingNode} onLeaveReading={handleLeaveReading}
+            actionSlotRef={setHeaderActionHost}
             canWrite={access.can('write')} onRefresh={sprint.data ? refreshGeneration : undefined} refreshing={refreshingGeneration} onBack={back} onEdit={() => {
               originalDocumentContent.current = undefined
               setDocumentError(undefined)
@@ -144,7 +146,7 @@ export function RequirementDetailPage() {
                 file: undefined }); setEditing(true)
             }} />
           {sprint.data ? <RequirementDesignWorkspace key={requirementId} actorId={actorId} requirementId={requirementId} requirementName={requirement.name} projectId={sprint.data.projectId ?? ''}
-            canWrite={access.can('write')} onReadingNodeChange={handleReadingNode} inspectorHost={inspectorHost}
+            canWrite={access.can('write')} onReadingNodeChange={handleReadingNode} headerActionHost={headerActionHost} inspectorHost={inspectorHost}
             documentPreview={<RequirementDocumentPreviewContent embedded {...documentProps} />} /> : <Spin />}
         </section>
         {/* 阶段侧栏独立成卡片，挂在画布大容器外侧。 */}

@@ -1,9 +1,7 @@
 import {
   ArrowLeftOutlined,
-  DeleteOutlined,
   PlusOutlined,
   ReloadOutlined,
-  SaveOutlined,
   UploadOutlined,
 } from '@ant-design/icons'
 import { useQueryClient } from '@tanstack/react-query'
@@ -18,19 +16,11 @@ export function InterfaceDetailTopbar({ page }: { page: InterfaceDetailPageModel
     interfaceId,
     isCreate,
     canWrite,
-    dirty,
     navigate,
     interfaceQuery,
     repositories,
     selectedRepository,
-    interfaceInActiveProject,
-    isSaving,
-    isDeleting,
-    isTargetBusy,
-    saveLocked,
-    submitSave,
     setImportOpen,
-    confirmDelete,
   } = page
   const queryClient = useQueryClient()
 
@@ -39,15 +29,9 @@ export function InterfaceDetailTopbar({ page }: { page: InterfaceDetailPageModel
   const repositoryName =
     draft.softwareRepositoryName || selectedRepository?.name || ''
   const firstTag = draft.tags[0] ?? ''
-  const saveDisabled =
-    !draft.name.trim() ||
-    !draft.path.trim() ||
-    !draft.softwareRepositoryId ||
-    !interfaceInActiveProject ||
-    (!isCreate && draft.interfaceId !== interfaceId)
 
   return (
-    <header className="if-detail-topbar flex min-h-14 flex-none flex-wrap items-center justify-between gap-2.5 rounded-[var(--srf-radius-card)] border border-[var(--srf-card-border)] bg-[var(--srf-card)] px-4 py-2 max-[760.01px]:items-stretch">
+    <header className="if-detail-topbar flex min-h-13 flex-none flex-wrap items-center justify-between gap-2.5 rounded-[var(--srf-radius-card)] border border-[var(--srf-card-border)] bg-[var(--srf-card)] px-4 py-2 max-[760.01px]:items-stretch">
       <div className="if-detail-topbar-main flex min-w-0 flex-auto items-center gap-2">
         <Tooltip title="返回接口库">
           <Button
@@ -85,6 +69,7 @@ export function InterfaceDetailTopbar({ page }: { page: InterfaceDetailPageModel
       <div className="if-detail-topbar-actions flex flex-none flex-wrap items-center justify-end gap-1.5 max-[760.01px]:w-full max-[760.01px]:justify-start">
         <Tooltip title="刷新">
           <Button
+            type="text"
             aria-label="刷新接口"
             icon={<ReloadOutlined />}
             onClick={() => {
@@ -114,33 +99,6 @@ export function InterfaceDetailTopbar({ page }: { page: InterfaceDetailPageModel
             onClick={() => setImportOpen(true)}
           >
             <span className={MOBILE_ACTION_LABEL}>导入 OpenAPI</span>
-          </Button>
-        ) : null}
-        {canWrite && !isCreate ? (
-          <Button
-            danger
-            aria-label="删除接口"
-            icon={<DeleteOutlined />}
-            loading={isDeleting}
-            disabled={draft.interfaceId !== interfaceId || isTargetBusy}
-            onClick={confirmDelete}
-          >
-            <span className={MOBILE_ACTION_LABEL}>删除</span>
-          </Button>
-        ) : null}
-        {canWrite ? (
-          <Button
-            type="primary"
-            aria-label={isCreate ? '创建接口' : '保存接口'}
-            className="if-save-button"
-            icon={<SaveOutlined />}
-            loading={isSaving}
-            disabled={saveDisabled || saveLocked}
-            onClick={submitSave}
-          >
-            <span className={MOBILE_ACTION_LABEL}>
-              {isCreate ? '创建接口' : dirty ? '保存更改' : '保存'}
-            </span>
           </Button>
         ) : null}
       </div>

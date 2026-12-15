@@ -55,7 +55,7 @@ class CandidateAdoptionApplication:
         self, requirement_id: str, kind: DesignKind
     ) -> PreparedRequirementDocument | None:
         await self.session.rollback()
-        if kind not in {"requirement_analysis", "function"}:
+        if kind not in {"requirement_analysis", "function", "perf"}:
             return None
         if self.chain.files is None:
             raise dynamic_error(ErrBadRequest, "需求文件存储不可用")

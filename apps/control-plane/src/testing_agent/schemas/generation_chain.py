@@ -84,6 +84,7 @@ class UiGenerationSourceCheck(ChainModel):
 
 
 class ChainStageView(ChainModel):
+    interface_count: int | None = Field(default=None, exclude_if=lambda value: value is None)
     stage: str
     label: str
     order: int

@@ -144,9 +144,14 @@ describe('GeneratedCasesReviewView', () => {
 
   it('编辑用例名称更新内容并保留其他字段', async () => {
     const change = vi.fn()
-    render(<GeneratedCasesReviewView content={content} onChange={change} />)
+    const data = JSON.parse(content)
+    data.cases[0].sourcePoints = [{ stage: 'case_names', pointId: 'P1' }]
+    data.acceptanceEvidence = [{ id: 'G1', evidence: [{ caseId: 'case-a', step: 1 }] }]
+    render(<GeneratedCasesReviewView content={JSON.stringify(data)} onChange={change} />)
     fireEvent.click(screen.getByRole('button', { name: '编辑第一' }))
     const output = JSON.parse(change.mock.calls[0][0])
+    expect(output.cases[0].sourcePoints).toEqual(data.cases[0].sourcePoints)
+    expect(output.acceptanceEvidence).toEqual(data.acceptanceEvidence)
     expect(output.cases[0]).toMatchObject({ case_title: '新名称', case_id: 'case-a', case_type: '功能测试' })
   })
 

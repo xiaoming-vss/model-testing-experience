@@ -46,7 +46,12 @@ class SkillTests(unittest.TestCase):
         for kind, stage, expected in stages:
             with self.subTest(stage=stage):
                 task = self.task(task_type=kind, checkpoint_enabled=True, current_stage=stage)
-                self.assertEqual(required_skills(task), [expected])
+                self.assertEqual(
+                    required_skills(task),
+                    ["mtx-plan-functional-case-generation", expected]
+                    if stage == "detailed_cases"
+                    else [expected],
+                )
 
     def test_invalid_functional_snapshots_do_not_fetch_skills(self):
         client = Mock()

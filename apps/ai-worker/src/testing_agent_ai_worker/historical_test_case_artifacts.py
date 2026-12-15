@@ -1,5 +1,6 @@
 """Historical use case verification and frozen batch handoff contract."""
 
+import unicodedata
 from typing import Any
 
 from .historical_requirement_artifacts import parse_historical_json, validate_historical_json
@@ -23,10 +24,19 @@ def verification_run_header(artifact_type: str, source: dict[str, Any]) -> dict[
 def _run_document(value: object, artifact_type: str, *fields: str) -> dict[str, Any]:
     value = parse_historical_json(value)
     required = {"schemaVersion", "artifactType", "batches", *IDENTITY_FIELDS, *fields}
-    if not isinstance(value, dict) or set(value) != required:
+    if not isinstance(value, dict):
+        raise ValueError("历史用例核验运行结构无效")
+    version = value.get("schemaVersion")
+    grouped = artifact_type == VERIFICATION_RUN_INPUT and version in ("0.2", "0.3")
+    drafted = artifact_type == VERIFICATION_RUN_RESULT and version == "0.3"
+    if drafted:
+        required.add("drafts")
+    if grouped:
+        required.add("reviewContext")
+    if set(value) != required:
         raise ValueError("历史用例核验运行结构无效")
     if (
-        value["schemaVersion"] != "0.1"
+        (not grouped and not drafted and version != "0.1")
         or value["artifactType"] != artifact_type
         or not isinstance(value["batches"], list)
         or any(not isinstance(value[key], str) or not value[key] for key in IDENTITY_FIELDS)
@@ -67,6 +77,8 @@ def validate_verification_run_input(value: object) -> dict[str, Any]:
     batch_ids: set[str] = set()
     selected: set[str] = set()
     seen: set[tuple[str, str]] = set()
+    impacts: dict[str, dict[str, Any]] = {}
+    owners: dict[str, str] = {}
     for batch in source["batches"]:
         batch = validate_historical_json(batch, "historical-test-case-verification-input")
         if any(batch[key] != source[key] for key in IDENTITY_FIELDS):
@@ -74,6 +86,10 @@ def validate_verification_run_input(value: object) -> dict[str, Any]:
         if batch["batchId"] in batch_ids:
             raise ValueError("历史用例核验输入批次重复")
         batch_ids.add(batch["batchId"])
+        impact = batch["impact"]
+        impact_id = impact["impactId"]
+        if impacts.setdefault(impact_id, impact) != impact:
+            raise ValueError("同一影响项的批次规则不一致")
         originals = []
         for case in batch["candidateCases"]:
             case_id = case["caseId"]
@@ -81,15 +97,45 @@ def validate_verification_run_input(value: object) -> dict[str, Any]:
             if key in seen or case_id not in full_cases:
                 raise ValueError("规则影响项中的候选重复或缺少完整快照")
             seen.add(key)
+            if "reviewContext" in source and case_id in selected:
+                raise ValueError("综合核验用例重复")
+            owners[case_id] = impact_id
             selected.add(case_id)
             originals.append(full_cases[case_id])
         validate_historical_json(
             {**batch, "candidateCases": originals}, "historical-test-case-verification-input"
         )
         for case, full in zip(batch["candidateCases"], originals, strict=True):
-            _validate_excerpt(case, full)
+            if "reviewContext" in source and case["contentScope"] == "full_case":
+                if case != full:
+                    raise ValueError("首轮全文与冻结完整快照不一致")
+                for field in EVIDENCE_FIELDS.values():
+                    _positions(full, field)
+            else:
+                _validate_excerpt(case, full)
     if selected != set(full_cases):
         raise ValueError("历史用例完整快照包含无关联用例")
+    if "reviewContext" in source:
+        context = source["reviewContext"]
+        if not isinstance(context, dict) or set(context) != {"confirmedItems", "caseImpacts"}:
+            raise ValueError("综合核验上下文无效")
+        confirmed = context["confirmedItems"]
+        if not isinstance(confirmed, dict) or not all(
+            isinstance(s, str) and s.strip() for pair in confirmed.items() for s in pair
+        ):
+            raise ValueError("综合核验材料无效")
+        links = context["caseImpacts"]
+        if not isinstance(links, dict) or set(links) != selected:
+            raise ValueError("综合核验用例范围无效")
+        for case_id, ids in links.items():
+            if (
+                not isinstance(ids, list)
+                or not ids
+                or ids[0] != owners[case_id]
+                or not all(isinstance(i, str) and i in impacts for i in ids)
+                or len(ids) != len(set(ids))
+            ):
+                raise ValueError("综合核验规则引用无效")
     return source
 
 
@@ -140,6 +186,78 @@ def full_case_batch(
     return {**batch, "candidateCases": originals} if originals else None
 
 
+def point_key(title: str) -> str:
+    return "".join(unicodedata.normalize("NFKC", title).casefold().split()).rstrip("。.!！")
+
+
+def effective_findings(batches: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """In a grouped run a full reading replaces the same case's preliminary finding."""
+    return {
+        item["caseId"]: item
+        for pair in batches
+        for key in ("firstPass", "fullCasePass")
+        if (output := pair[key])
+        for item in output["caseFindings"]
+    }
+
+
+def validate_drafts(value: object, originals: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    def nonblank(text: object) -> bool:
+        return isinstance(text, str) and bool(text.strip())
+
+    if not isinstance(value, list):
+        raise ValueError("历史用例修改草稿必须是列表")
+    pending = set(originals)
+    for draft in value:
+        if not isinstance(draft, dict) or set(draft) != {
+            "caseId",
+            "module",
+            "title",
+            "preconditions",
+            "steps",
+        }:
+            raise ValueError("历史用例修改草稿字段无效")
+        key = draft["caseId"]
+        if not isinstance(key, str) or key not in pending:
+            raise ValueError("草稿重复或不属于需修改用例")
+        pending.remove(key)
+        old = originals[key]
+        title, module = draft["title"], draft["module"]
+        if (
+            not nonblank(title)
+            or len(title) > 255
+            or not isinstance(module, str)
+            or len(module) > 120
+            or (old["module"] and not module.strip())
+        ):
+            raise ValueError("草稿标题或模块无效")
+        pre, steps = draft["preconditions"], draft["steps"]
+        if not isinstance(pre, list) or not all(nonblank(item) for item in pre):
+            raise ValueError("草稿前置条件无效")
+        if (
+            not isinstance(steps, list)
+            or not steps
+            or not all(
+                isinstance(step, dict)
+                and set(step) == {"action", "expected"}
+                and all(nonblank(t) for t in step.values())
+                for step in steps
+            )
+        ):
+            raise ValueError("草稿必须包含完整的操作和预期")
+        if (
+            title.strip() == old["title"].strip()
+            and module.strip() == old["module"].strip()
+            and [t.strip() for t in pre] == [t["text"].strip() for t in old["preconditions"]]
+            and [(t["action"].strip(), t["expected"].strip()) for t in steps]
+            == [(t["action"].strip(), t["expected"].strip()) for t in old["steps"]]
+        ):
+            raise ValueError("草稿没有实际修改")
+    if pending:
+        raise ValueError("需修改的历史用例缺少草稿")
+    return value
+
+
 def validate_verification_run_output(value: object, frozen: object) -> dict[str, Any]:
     source = validate_verification_run_input(frozen)
     result = _run_document(value, VERIFICATION_RUN_RESULT)
@@ -147,6 +265,8 @@ def validate_verification_run_output(value: object, frozen: object) -> dict[str,
         source["batches"]
     ):
         raise ValueError("历史用例核验结果与运行快照或批次数不一致")
+    titles: set[str] = set()
+    covered: set[str] = set()
     for item, batch in zip(result["batches"], source["batches"], strict=True):
         if not isinstance(item, dict) or set(item) != {"firstPass", "fullCasePass"}:
             raise ValueError("历史用例核验的批次回传结构无效")
@@ -156,4 +276,32 @@ def validate_verification_run_output(value: object, frozen: object) -> dict[str,
             validate_verification_batch_output(item["fullCasePass"], follow_up)
         elif item["fullCasePass"] is not None:
             raise ValueError("历史用例核验回传了未请求的补读结果")
+        if "reviewContext" in source:
+            impact = first_pass["impactId"]
+            for name in ("firstPass", "fullCasePass"):
+                output = item[name]
+                if not output:
+                    continue
+                points = output.get("supplementalPoints", output.get("supplementalScenarios", []))
+                if points and (
+                    name != "firstPass" or impact in covered or "supplementalPoints" not in output
+                ):
+                    raise ValueError("补测点必须统一归入规则首批")
+                for point in points:
+                    key = point_key(point["title"])
+                    if not key or key in titles:
+                        raise ValueError("跨规则补测点重复或为空")
+                    titles.add(key)
+            covered.add(impact)
+    if (source["schemaVersion"] == "0.3") != ("drafts" in result):
+        raise ValueError("核验草稿与运行版本不一致")
+    if "drafts" in result:
+        validate_drafts(
+            result["drafts"],
+            {
+                key: source["fullCases"][key]
+                for key, item in effective_findings(result["batches"]).items()
+                if item["decision"] == "modify"
+            },
+        )
     return result

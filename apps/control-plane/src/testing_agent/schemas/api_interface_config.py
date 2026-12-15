@@ -174,7 +174,25 @@ class ConfigCapabilities(CandidateContract):
     dependency_graph_enabled: bool = False
 
 
+class ConfigProfileRepositoryRef(CandidateContract):
+    software_repository_id: Identifier
+    name: str = ""
+    role: Literal["backend", "fullstack"]
+
+
+class ConfigProfileContext(CandidateContract):
+    has_adopted_profile: bool
+    profile_candidate_id: Identifier | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    invalidated: bool = False
+    backend_repositories: list[ConfigProfileRepositoryRef] = Field(default_factory=list)
+
+
 class ConfigCurrent(CurrentStageView):
+    profile_context: ConfigProfileContext | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     capabilities: ConfigCapabilities
     interface_config: InterfaceConfigView | None = None
     legacy_seed: LegacySeed | None = None

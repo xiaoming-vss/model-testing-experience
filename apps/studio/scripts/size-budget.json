@@ -1,7 +1,7 @@
 {
   "files": {
     "src/app/layouts/AppShell.tsx": {
-      "maxLinesPerFunction": 166
+      "maxLinesPerFunction": 163
     },
     "src/domain/projects/components/DynamicValuePickerModal.tsx": {
       "maxLinesPerFunction": 193
@@ -17,8 +17,8 @@
       "maxLinesPerFunction": 248
     },
     "src/features/ai-testing/components/CandidateStageWorkspace.tsx": {
-      "maxLinesPerFunction": 584,
-      "maxLines": 656
+      "maxLinesPerFunction": 538,
+      "maxLines": 612
     },
     "src/features/ai-testing/components/GeneratedCasesReviewView.tsx": {
       "maxLinesPerFunction": 228
@@ -27,7 +27,7 @@
       "maxLinesPerFunction": 167
     },
     "src/features/ai-testing/components/RequirementGenerationPanorama.tsx": {
-      "maxLinesPerFunction": 263
+      "maxLinesPerFunction": 251
     },
     "src/features/ai-testing/components/RequirementMaterialReader.tsx": {
       "maxLinesPerFunction": 355,
@@ -115,7 +115,7 @@
       "maxLinesPerFunction": 241
     },
     "src/features/interface-library/components/SoftwareRepositoryTree.tsx": {
-      "maxLinesPerFunction": 302
+      "maxLinesPerFunction": 299
     },
     "src/features/interface-library/hooks/useInterfaceGroupActions.ts": {
       "maxLinesPerFunction": 252
@@ -130,8 +130,8 @@
       "maxLinesPerFunction": 171
     },
     "src/features/performance/components/PerfStepsEditor.tsx": {
-      "maxLinesPerFunction": 274,
-      "maxLines": 670
+      "maxLinesPerFunction": 271,
+      "maxLines": 653
     },
     "src/features/performance/components/StartPerfRunModal.tsx": {
       "maxLinesPerFunction": 189
@@ -139,18 +139,12 @@
     "src/features/performance/pages/PerformancePage.tsx": {
       "maxLinesPerFunction": 288
     },
-    "src/features/performance/pages/PerformanceRunDetailPage.tsx": {
-      "maxLinesPerFunction": 197
-    },
-    "src/features/performance/pages/PerformanceRunsPage.tsx": {
-      "maxLinesPerFunction": 244
-    },
     "src/features/performance/pages/PerformanceSuiteDetailPage.tsx": {
-      "maxLinesPerFunction": 681,
-      "maxLines": 745
+      "maxLinesPerFunction": 660,
+      "maxLines": 728
     },
     "src/features/performance/utils/perfCaseForm.ts": {
-      "maxLines": 389
+      "maxLines": 346
     },
     "src/features/projects/pages/ProjectsPage.tsx": {
       "maxLinesPerFunction": 442,

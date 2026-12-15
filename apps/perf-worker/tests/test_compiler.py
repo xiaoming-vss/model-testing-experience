@@ -307,3 +307,17 @@ def test_inline_data_rows_are_written(tmp_path: Path) -> None:
     assert compiled.plan["data"][0]["rowCount"] == 2
     payload = (workspace.data_dir / "users.json").read_text(encoding="utf-8")
     assert "u-1" in payload and "u-2" in payload
+
+
+def test_report_ordinals_do_not_change_suite_or_interpolate_step_names(tmp_path: Path) -> None:
+    data = base_spec_dict()
+    data["case"]["steps"][0]["name"] = "查,询: {编号}"
+    compiled, _ = _compile(tmp_path, data)
+    assert compiled.plan["steps"][0]["reportStep"] == "s1"
+    assert compiled.plan["options"]["thresholds"]["http_reqs{report_step:s1}"] == []
+    assert "查" not in str(compiled.plan["options"]["thresholds"])
+    data["runId"] = "another"
+    data["suiteRunId"] = "suite"
+    suite, _ = _compile(tmp_path, data)
+    assert "reportStep" not in suite.plan["steps"][0]
+    assert suite.plan["options"]["thresholds"] == data["case"]["acceptance"]["criteria"]

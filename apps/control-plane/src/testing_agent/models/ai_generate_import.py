@@ -85,7 +85,7 @@ class AiGenerateImport(Base):
         String(40),
         nullable=False,
         comment=(
-            "来源生成链或独立任务类型：requirement_analysis/function/api/ui 或 reposito"
+            "来源生成链或独立任务类型：requirement_analysis/function/api/ui/perf 或 reposito"
             "ry_profile/test_report_generate/code_risk_analysis/test_orde"
             "r_graph/test_order_case_visualization"
         ),
@@ -97,7 +97,8 @@ class AiGenerateImport(Base):
             "被导入内容所属阶段：requirement_review/extracting_text/historical_requ"
             "irement_relations/historical_test_case_verification/requirem"
             "ent_analysis/case_names/detailed_cases/interface_extract/api"
-            "_design/generate/ui_surface/ui_design/ui_yaml"
+            "_design/generate/ui_surface/ui_design/ui_yaml/"
+            "perf_scenarios/perf_plans/perf_cases"
         ),
     )
     source_attempt_id: Mapped[str | None] = mapped_column(
@@ -141,7 +142,9 @@ class AiGenerateImport(Base):
     )
     review_comment: Mapped[str | None] = mapped_column(Text, comment="采用或审核意见")
     target_type: Mapped[str] = mapped_column(
-        String(30), nullable=False, comment="正式目标类型：function_suite/api_collection/ui_suite"
+        String(30),
+        nullable=False,
+        comment=("正式目标类型：function_suite/api_collection/ui_suite/perf_suite"),
     )
     target_id: Mapped[str] = mapped_column(String(64), nullable=False, comment="正式目标审计标识")
     changed_case_ids_json: Mapped[list[str]] = mapped_column(

@@ -8,13 +8,15 @@ import { ActionButton } from '@/shared/components/ActionButton'
 import { getErrorMessage } from '@/utils/format'
 import type { Requirement } from '../types'
 
-export function RequirementDetailHeader({ requirement, requirementId, canWrite, onBack, onEdit, onRefresh, refreshing, showDownload, showEdit = true, readingNode, onLeaveReading }: {
+export function RequirementDetailHeader({ requirement, requirementId, canWrite, onBack, onEdit, onRefresh, refreshing, showDownload, showEdit = true, readingNode, onLeaveReading, actionSlotRef }: {
   requirement: Requirement; requirementId: string; canWrite: boolean; showDownload: boolean; showEdit?: boolean;
   onBack: () => void; onEdit: () => void; onRefresh?: () => void; refreshing?: boolean
   /** 画布内正在阅读的产物；有值时面包屑追加一级「需求 / 当前产物」。状态由阶段侧栏展示。 */
   readingNode?: { label: string } | null
   /** 阅读态点「需求名」一级退回生成流程。 */
   onLeaveReading?: () => void
+  /** 标题栏右侧动作插槽（刷新按钮之前），供当前阅读态挂载紧凑视图切换。 */
+  actionSlotRef?: (node: HTMLDivElement | null) => void
 }) {
   const download = useMutation({
     mutationFn: () => requirementsApi.downloadRequirementDocument(requirementId),
@@ -35,6 +37,7 @@ export function RequirementDetailHeader({ requirement, requirementId, canWrite, 
       </>}
     </nav>
     <div className="requirement-detail-actions flex min-w-0 flex-wrap items-center gap-2 max-[840.01px]:ml-auto">
+      {actionSlotRef ? <div ref={actionSlotRef} className="flex items-center empty:hidden" /> : null}
       {onRefresh ? <ActionButton operation="refresh" loading={refreshing} onClick={onRefresh}>刷新</ActionButton> : null}
       {showDownload ? <ActionButton operation="download" loading={download.isPending} onClick={() => download.mutate()}>下载原文件</ActionButton> : null}
       {canWrite && showEdit ? <ActionButton operation="edit" onClick={onEdit}>编辑需求</ActionButton> : null}

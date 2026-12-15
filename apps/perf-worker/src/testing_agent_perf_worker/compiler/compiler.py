@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +14,7 @@ from ..contracts.spec import (
     ArrivalRateLoad,
     ContentType,
     LoadSpec,
+    MixedCase,
     RemoteWriteSpec,
     RequestRateLoad,
     RunSpec,
@@ -26,7 +28,7 @@ from ..core.io import write_secure_bytes, write_secure_text
 from .data import Dataset, load_datasets, write_datasets
 
 PLAN_VERSION = "1.0"
-TEMPLATE_VERSION = "1.1.0"
+TEMPLATE_VERSION = "1.3.0"
 
 _TEMPLATE_RE = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}")
 _BUILTINS = frozenset({"uuid", "timestamp", "iteration", "vu"})
@@ -54,56 +56,28 @@ def compile_run_spec(
     settings: Settings,
 ) -> CompiledPlan:
     datasets = load_datasets(spec.case.data, spec_dir, settings.runner.max_data_file_mb)
-    _validate_data_columns(datasets)
-
-    data_columns = {column for dataset in datasets for column in dataset.columns}
-    known_vars: set[str] = set()
     env_refs: set[str] = set()
+    chains: dict[str, Any] = {}
     steps: list[dict[str, Any]] = []
-
-    for step in spec.case.steps:
-        _validate_step(step)
-        _check_value(
-            step.path,
-            step_name=step.name,
-            known_vars=known_vars,
-            data_columns=data_columns,
-            env_names=set(spec.environment.variables),
-            env_refs=env_refs,
-        )
-        for header_name, header_value in step.headers.items():
-            if "{{" in header_name:
-                raise CompileError(f"步骤 {step.name} 的请求头名称不支持模板占位符")
-            _check_value(
-                header_value,
-                step_name=step.name,
-                known_vars=known_vars,
-                data_columns=data_columns,
-                env_names=set(spec.environment.variables),
-                env_refs=env_refs,
-            )
-        _check_value(
-            step.body,
-            step_name=step.name,
-            known_vars=known_vars,
-            data_columns=data_columns,
-            env_names=set(spec.environment.variables),
-            env_refs=env_refs,
-        )
-        for check in step.checks:
-            _check_value(
-                check.value,
-                step_name=step.name,
-                known_vars=known_vars,
-                data_columns=data_columns,
-                env_names=set(spec.environment.variables),
-                env_refs=env_refs,
-            )
-
-        steps.append(step.model_dump(mode="json", by_alias=True))
-        for rule in step.extract:
-            known_vars.add(rule.name)
-
+    if isinstance(spec.case, MixedCase):
+        load = spec.case.load
+        total_vus = sum(chain.max_vus for chain in spec.case.chains)
+        for chain in spec.case.chains:
+            local = [d for d in datasets if d.name in chain.data_names]
+            planned = load.rate_per_second * chain.weight_pct * load.duration_sec // 100
+            for dataset in local:
+                needed = {"per_vu": total_vus, "unique_per_iteration": planned}.get(
+                    dataset.strategy.value, 0
+                )
+                if dataset.on_exhausted.value == "fail" and len(dataset.rows) < needed:
+                    raise CompileError(f"业务链 {chain.scenario_id} 的数据 {dataset.name} 数量不足")
+            chains[chain.scenario_id] = {
+                "steps": _compile_steps(spec, chain.steps, local, env_refs),
+                "dataNames": chain.data_names,
+                "planned": planned,
+            }
+    else:
+        steps = _compile_steps(spec, spec.case.steps, datasets, env_refs)
     env_values = {name: spec.environment.variables[name] for name in sorted(env_refs)}
     options = _build_options(spec, spec.limits.stop_grace_seconds)
     plan: dict[str, Any] = {
@@ -126,6 +100,21 @@ def compile_run_spec(
         "templateVersion": TEMPLATE_VERSION,
     }
 
+    if chains:
+        del plan["steps"]
+        plan["planVersion"] = "1.1"
+        plan["chains"] = chains
+    if not spec.suite_run_id:
+        # Global ordinal is stable even when two chains use the same display name.
+        groups = [chain["steps"] for chain in chains.values()] if chains else [steps]
+        thresholds = options.setdefault("thresholds", {})
+        for index, step in enumerate((item for group in groups for item in group), 1):
+            key = f"s{index}"
+            step["reportStep"] = key
+            for metric in ("http_reqs", "http_req_failed", "http_req_duration"):
+                thresholds.setdefault(f"{metric}{{report_step:{key}}}", [])
+            for reason in ("request", "check", "extract"):
+                thresholds.setdefault(f"mtx_step_failures{{report_step:{key},reason:{reason}}}", [])
     template_bytes = _template_path().read_bytes()
     script_sha256 = hashlib.sha256(template_bytes).hexdigest()
     write_secure_bytes(output_dir / "main.js", template_bytes)
@@ -243,10 +232,81 @@ def _check_value(
             )
 
 
+def _compile_steps(
+    spec: RunSpec, source_steps: list[StepSpec], datasets: list[Dataset], env_refs: set[str]
+) -> list[dict[str, Any]]:
+    _validate_data_columns(datasets)
+
+    data_columns = {column for dataset in datasets for column in dataset.columns}
+    known_vars: set[str] = set()
+
+    steps: list[dict[str, Any]] = []
+
+    for step in source_steps:
+        _validate_step(step)
+        _check_value(
+            step.path,
+            step_name=step.name,
+            known_vars=known_vars,
+            data_columns=data_columns,
+            env_names=set(spec.environment.variables),
+            env_refs=env_refs,
+        )
+        for header_name, header_value in step.headers.items():
+            if "{{" in header_name:
+                raise CompileError(f"步骤 {step.name} 的请求头名称不支持模板占位符")
+            _check_value(
+                header_value,
+                step_name=step.name,
+                known_vars=known_vars,
+                data_columns=data_columns,
+                env_names=set(spec.environment.variables),
+                env_refs=env_refs,
+            )
+        _check_value(
+            step.body,
+            step_name=step.name,
+            known_vars=known_vars,
+            data_columns=data_columns,
+            env_names=set(spec.environment.variables),
+            env_refs=env_refs,
+        )
+        for check in step.checks:
+            _check_value(
+                check.value,
+                step_name=step.name,
+                known_vars=known_vars,
+                data_columns=data_columns,
+                env_names=set(spec.environment.variables),
+                env_refs=env_refs,
+            )
+
+        steps.append(step.model_dump(mode="json", by_alias=True))
+        for rule in step.extract:
+            known_vars.add(rule.name)
+
+    return steps
+
+
 def _build_options(spec: RunSpec, stop_grace_seconds: int) -> dict[str, Any]:
-    scenario = _build_scenario(spec.case.load, stop_grace_seconds)
+    scenarios = {}
+    if isinstance(spec.case, MixedCase):
+        for chain in spec.case.chains:
+            rate = Fraction(spec.case.load.rate_per_second * chain.weight_pct, 100)
+            scenarios[chain.scenario_id] = _build_scenario(
+                ArrivalRateLoad(
+                    rate=rate.numerator,
+                    time_unit=f"{rate.denominator}s",
+                    duration=f"{spec.case.load.duration_sec}s",
+                    preAllocatedVUs=chain.pre_allocated_vus,
+                    maxVUs=chain.max_vus,
+                ),
+                stop_grace_seconds,
+            )
+    else:
+        scenarios["main"] = _build_scenario(spec.case.load, stop_grace_seconds)
     options: dict[str, Any] = {
-        "scenarios": {"main": scenario},
+        "scenarios": scenarios,
         "tags": {"run_id": spec.run_id},
         "systemTags": [
             "status",
@@ -268,6 +328,18 @@ def _build_options(spec: RunSpec, stop_grace_seconds: int) -> dict[str, Any]:
             metric: list(expressions)
             for metric, expressions in spec.case.acceptance.criteria.items()
         }
+    if isinstance(spec.case, MixedCase):
+        # Empty thresholds ask k6 for submetrics without setting pass/fail rules.
+        thresholds = options.setdefault("thresholds", {})
+        for name in scenarios:
+            for metric in (
+                "mtx_started",
+                "mtx_succeeded",
+                "mtx_failed",
+                "mtx_business_duration",
+                "dropped_iterations",
+            ):
+                thresholds.setdefault(f"{metric}{{scenario:{name}}}", [])
     return options
 
 

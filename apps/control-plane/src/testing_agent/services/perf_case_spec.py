@@ -156,6 +156,60 @@ def _validate_staged_load(load: dict[str, Any]) -> None:
             raise _invalid("case.load.finalDown 必须是非空字符串")
 
 
+def _validate_mixed(case: dict[str, Any], load: dict[str, Any]) -> None:
+    rate, seconds = load.get("ratePerSecond", 0), load.get("durationSec", 0)
+    if (
+        set(load) != {"model", "ratePerSecond", "durationSec"}
+        or load["model"] != "mixed_arrival"
+        or any(type(x) is not int or x < 1 for x in (rate, seconds))
+    ):
+        raise _invalid("混合负载需提供正整数启动率和持续秒数")
+    chains = case.get("chains")
+    if not isinstance(chains, list) or not 2 <= len(chains) <= 100:
+        raise _invalid("至少需要两条混合业务链")
+    ids: set[str] = set()
+    used: list[str] = []
+    total = 0
+    for value in chains:
+        chain = _require_mapping(value, "业务链")
+        if set(chain) - {
+            "scenarioId",
+            "weightPct",
+            "maxVUs",
+            "preAllocatedVUs",
+            "steps",
+            "dataNames",
+        }:
+            raise _invalid("存在未知业务链字段")
+        key = chain.get("scenarioId")
+        if (
+            not isinstance(key, str)
+            or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,63}", key)
+            or key in ids
+        ):
+            raise _invalid("业务链标识无效或重复")
+        ids.add(key)
+        weight, pre, cap = (chain.get(k, 0) for k in ("weightPct", "preAllocatedVUs", "maxVUs"))
+        if (
+            any(type(x) is not int or x < 1 for x in (weight, pre, cap))
+            or pre > cap
+            or rate * seconds * weight % 100
+        ):
+            raise _invalid("业务链配比、计划量或 VU 限制不合法")
+        total += weight
+        names = chain.get("dataNames", [])
+        if not isinstance(names, list) or any(not isinstance(n, str) for n in names):
+            raise _invalid("业务链数据引用必须是名称列表")
+        used.extend(names)
+        _validate_steps(chain.get("steps"))
+    datasets = _validate_data(case.get("data"))
+    files = [d["source"] for d in datasets if d.get("source")]
+    if len(set(files)) != len(files) or sorted(used) != sorted(d["name"] for d in datasets):
+        raise _invalid("数据必须绑定唯一业务链")
+    if total != 100:
+        raise _invalid("混合业务配比之和必须为 100")
+
+
 def parse_case_yaml(raw: str) -> dict[str, Any]:
     if not isinstance(raw, str) or not raw.strip():
         raise _invalid("内容不能为空")
@@ -174,17 +228,21 @@ def parse_case_yaml(raw: str) -> dict[str, Any]:
     unknown = sorted(set(root) - _ALLOWED_TOP_LEVEL)
     if unknown:
         raise _invalid(f"不支持的顶层字段: {', '.join(unknown)}")
-    if root.get("specVersion") != "1.0":
-        raise _invalid('specVersion 必须是字符串 "1.0"')
+    if root.get("specVersion") not in ("1.0", "1.1"):
+        raise _invalid('specVersion 必须是字符串 "1.0" 或 "1.1"')
     case = _require_mapping(root.get("case"), "case")
-    unknown_case = sorted(set(case) - _ALLOWED_CASE_KEYS)
+    mixed = root["specVersion"] == "1.1"
+    allowed = (_ALLOWED_CASE_KEYS - {"steps"}) | {"chains"} if mixed else _ALLOWED_CASE_KEYS
+    unknown_case = sorted(set(case) - allowed)
     if unknown_case:
         raise _invalid(f"不支持的 case 字段: {', '.join(unknown_case)}")
     _require_name(case.get("name"), "case.name")
-    steps = _validate_steps(case.get("steps"))
+    steps = [] if mixed else _validate_steps(case.get("steps"))
     load = _require_mapping(case.get("load"), "case.load")
     model = load.get("model")
-    if model not in _LOAD_MODELS:
+    if mixed:
+        _validate_mixed(case, load)
+    elif model not in _LOAD_MODELS:
         raise _invalid(f"case.load.model 必须是 {_LOAD_MODEL_NAMES} 之一")
     if model == "staged_vus":
         _validate_staged_load(load)

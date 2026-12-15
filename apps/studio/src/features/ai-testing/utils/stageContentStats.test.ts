@@ -32,3 +32,9 @@ describe('stageContentStats', () => {
     expect(stageContentStats('extracting_text', 'not json')).toBeNull()
   })
 })
+
+it('性能候选侧栏按当前版本区分场景、方案和用例数量',()=>{
+  expect(stageContentStats('perf_scenarios','{"scenarios":[{},{}]}')).toEqual([[2,'个场景']])
+  expect(stageContentStats('perf_plans','{"plans":[{}]}')).toEqual([[1,'份方案']])
+  expect(stageContentStats('perf_cases','{"cases":[]}')).toEqual([[0,'条用例']])
+})

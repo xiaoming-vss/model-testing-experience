@@ -51,7 +51,7 @@ async def lock_import_roots(
             if prepared_document is None or prepared_document.requirement_id != requirement_id:
                 raise SourceClosureError("source_unknown")
             root = await lock_prepared_requirement_root(session, prepared=prepared_document)
-        elif kind in {"api", "ui"}:
+        elif kind in {"api", "ui", "perf"}:
             row = (
                 await session.execute(
                     select(
@@ -72,6 +72,14 @@ async def lock_import_roots(
             source = snapshot.get("source") if isinstance(snapshot, dict) else None
             if not isinstance(source, dict):
                 raise SourceClosureError("source_unknown")
+            if kind == "perf":
+                from testing_agent.services.perf_generation_sources import perf_roots
+
+                if prepared_document is None or prepared_document.requirement_id != requirement_id:
+                    raise SourceClosureError("source_unknown")
+                document = await lock_prepared_requirement_root(session, prepared=prepared_document)
+                verified = await perf_roots(session, task, source, document)
+                return {r.key: r.content_hash for r in verified}
             if kind == "api":
                 api_source = source
                 root = await lock_api_source_root(session, task=task, frozen_source=source)

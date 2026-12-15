@@ -58,6 +58,7 @@ def _design_kind(task_type: str) -> DesignKind:
         "functional_case_generate": "function",
         "api_case_generate": "api",
         "ui_case_generate": "ui",
+        "perf_case_generate": "perf",
     }
     if task_type not in mapping:
         raise ErrBadRequest()
