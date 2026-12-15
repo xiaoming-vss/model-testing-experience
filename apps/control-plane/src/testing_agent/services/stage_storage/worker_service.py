@@ -47,6 +47,7 @@ from testing_agent.services.stage_storage.worker_events import (
 from testing_agent.services.worker_domains.events import (
     LEASE_SECONDS,
     apply_event_to_task,
+    record_queue_wait,
     update_task_claimed,
 )
 from testing_agent.services.worker_domains.read_access import ensure_read_lease, lease_binding
@@ -190,6 +191,7 @@ class DirectStageWorkerService:
         if protocol is not None and protocol.advertise_v1:
             claim.update(protocol.claim_fields(body.capabilities, lease_binding(task)))
         await self.session.commit()
+        record_queue_wait(task)
         return claim
 
     async def authorize_read(

@@ -107,3 +107,23 @@ def test_historical_verification_contract_copies_match_the_skill() -> None:
         ).read_bytes()
     contract = "historical_test_case_artifacts.py"
     assert (control / contract).read_bytes() == (worker / contract).read_bytes()
+
+
+def test_stage_registry_has_unique_names_and_valid_edges():
+    from testing_agent.domain.generation_chain import CHAIN_KINDS, continuation_stage
+
+    names = [name for stages in STAGE_DEFINITIONS.values() for name in stages]
+    assert len(names) == len(set(names))
+    assert set(CHAIN_KINDS) == set(STAGE_DEFINITIONS)
+    for kind, stages in STAGE_DEFINITIONS.items():
+        for name, rule in stages.items():
+            assert set(rule.required + rule.optional) <= set(names)
+            assert not set(rule.required).intersection(rule.optional)
+            target = continuation_stage(kind, name)
+            if target:
+                assert list(stages).index(target) > list(stages).index(name)
+                assert name == "requirement_review" or name in (
+                    stages[target].required + stages[target].optional
+                )
+    assert continuation_stage("api", "generate") is None
+    assert continuation_stage("repository_profile", "generate") is None

@@ -44,8 +44,8 @@
 | --- | --- |
 | `main.py` | 启动入口，调用 uvicorn 加载 `app.py` 的工厂函数 |
 | `app.py` | 应用装配、异常处理、OpenAPI 契约改写 |
-| `routers/` | 路由注册，由 `app.py` 挂载 |
-| `handlers/` | 薄 HTTP 处理层，被 router 调用 |
+| `modules/<业务域>/routers/` | 路由注册，由 `app.py` 挂载 |
+| `modules/<业务域>/handlers/` | 薄 HTTP 处理层，被 router 调用 |
 | `services/` | 业务服务；AI 执行、Worker 分域处理、Bug 导入分别组织为子包 |
 | `repositories/` | 数据访问 |
 | `models/`、`schemas/` | ORM 模型与请求/响应模型 |
@@ -105,6 +105,7 @@ API 导入的专用校验与实体转换继续由 `api_import_payload.py` 和 `a
 | `services/auth_session.py` 的 SessionService、本地/LDAP 登录模块 | 验证当前账号和会话；项目授权仍使用 `project_access` 与 `domain/project_policy.py`，资源归属不能由角色替代 |
 | `services/stage_storage/dispatch.py` 的 `dispatch_stage_attempt` | 显式接收阶段派发参数；查询投影在 `repositories/auxiliary_execution.py`，普通 repository.commit 不推进执行状态 |
 | `repositories/worker_task.py` 的 execution_context | 返回 `domain/worker_context.py` 的明确上下文；不向 WorkerTask ORM 临时附加业务字段 |
+| `services/worker_lease_recovery.py` | 批量锁定过期领取，更新队列与业务记录后提交；事务成功后才通知订阅者、清理调试记录或推进性能测试集。集成写入沿独立恢复协议 |
 | `services/worker_task.py` 的 ai_worker_task | 查找任务并检查当前执行授权；文档及技能入口复用它，调用方仍检查所需租约/资源条件 |
 | `services/worker_domains/` | AI、API、UI 各自维护快照和结果规则；公共协调层管理领取、租约与事件身份，集成写入使用独立协议 |
 | `services/personal_credentials.py` 的 PersonalCredentialAccess | 先检查本人归属、供应方、范围和状态，再解密；供应方查询与绑定不依赖连接管理的私有方法 |
@@ -332,3 +333,31 @@ AI旧attempt不能终止新attempt。集成任务沿用原领取代次和未知�
 的过期状态。回退应用时可保留0049索引；降级0049只删除索引，不修改任务、回执或业务状态。
 
 - [单用例执行图解实现](test-order-case-visualization-design.md)。
+
+## 控制面进程角色
+
+默认启动为 `combined`，HTTP 和后台任务在同一进程内运行。现有 Compose 和 Helm 不传角色时行为不变。多副本部署可用同一镜像和配置分开启动，先完成数据库初始化，再启动以下两种进程。
+
+```bash
+mtx-control-plane --config config/local.toml --role scheduler
+mtx-control-plane --config config/local.toml --role api
+```
+
+- `api` 初始化管理员并服务 HTTP，可按访问量扩容。它不运行定时任务。
+- `scheduler` 不监听 HTTP。它负责 LDAP 同步、每日指标、文件清理、租约回收、调试恢复，以及启用 S3 时的性能报告归档。使用独立进程监督和自动重启，MySQL 可部署多个候选副本，禁用镜像默认 HTTP 探针。SIGTERM 会取消并等待后台循环退出。
+- 切换时先启动调度进程并检查启动日志中的任务名单，再将所有 Web 副本改为 `api`。回滚先恢复 `combined`，再停止调度进程。切换期间可能短时重叠，现有锁和租约仍生效。只有独立调度进程参加选主，长期混用会重复扫描。只运行 `api` 会失去后台回收与归档。
+
+AI、API、UI 和性能任务首次领取提交后，`testing_agent.worker_protocol` 输出 `worker_queue_wait_ms` JSON 日志。按 `domain` 聚合 `value` 计算等待时间分位数，单位为毫秒。`task_id` 和 `run_id` 只用于排障检索，不作为指标标签。领取重放不重复采样。该指标不含尚未领取的积压任务，也不含独立集成队列。
+
+
+## 运行治理
+
+HTTP 入口放在 `modules/<业务域>/`，每个目录包含路由和处理器。身份与项目归属 `identity`、`projects`，需求与生成归属 `requirements`、`generation`，资产和外部连接归属 `assets`、`connections`。测试执行按 `api_testing`、`ui_testing`、`performance`、`execution` 组织，集成、报告、Worker 协议和管理员运行中心分别归属 `integration`、`reporting`、`workers`、`operations`。领域规则、服务、数据访问、模型、协议及装配依赖仍在各自独立目录，跨域调用不能依赖另一个处理器。
+
+管理员从 Studio 头像菜单进入「运行中心」。`GET /v1/admin/runtime` 展示五个任务域的排队和在途数量、未知结果、最近 100 个任务和最近登记的 500 条节点记录。在线表示最近 90 秒内有轮询或在途任务心跳，重复轮询的登记时间最多每 15 秒写一次。节点按域和 Worker ID 定位，统一 API/UI 领取会登记两行。更换节点标识需要重新设置标签。排空仅阻止新领取，原领取仍须按协议心跳、回传和核对。
+
+`PUT /v1/admin/runtime/nodes` 修改标签与排空状态，`PUT /v1/admin/runtime/policies` 按项目和任务域设置所需标签及同时在途任务数。默认不限。标签须精确匹配，无匹配节点的任务继续等待。上限为零且标签为空时移除规则。节点登记、标签和配额均不替代任务授权。见 [ADR 0067](adr/0067-runtime-control.md)。
+
+独立调度进程在同一 MySQL 主库按库名持有命名锁，锁连接不进入连接池。候选每 3 秒尝试一次，主实例每 3 秒检查持有权，检查超时 5 秒。连接失效时停止本地循环并重新参选。故障发现期间可能短暂重叠，业务行锁、归档代次和集成写入许可仍生效。SQLite 只支持单实例。不能使用按语句切换后端连接的数据库代理。
+
+设置 `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` 为完整 OTLP HTTP traces 地址后，通过控制面启动命令启用导出。入口接受 W3C traceparent，入队保存追踪上下文。领取、快照和结果请求关联原任务追踪，使用链接定位对应 HTTP 请求。运行中心显示追踪编号，采集不包括原始请求体、文件内容、凭据、模型提示词或外部执行器内部调用。未配置时不发送追踪数据。

@@ -5,7 +5,7 @@ from uuid import uuid5
 
 from testing_agent.core.errors import AppError, ErrBadRequest, dynamic_error
 from testing_agent.db.savepoint import ensure_outer_transaction
-from testing_agent.domain.generation_chain import API_INTERFACE_CONFIG, stage_names, upstream_stages
+from testing_agent.domain.generation_chain import API_INTERFACE_CONFIG, continuation_stage
 from testing_agent.domain.generation_root_fingerprints import IncompleteRootInput
 from testing_agent.domain.generation_source_closure import SourceClosureError
 from testing_agent.repositories.api_interface_config import record_configuration_update
@@ -266,15 +266,8 @@ class CandidateAdoptionApplication:
         """Dispatch separately, guarded by the token from this adoption receipt."""
         if not request.continue_after:
             return receipt
-        stages = stage_names(kind)
-        index = stages.index(stage)
-        can_continue = (kind, stage) in {
-            ("requirement_analysis", "requirement_review"),
-            ("api", API_INTERFACE_CONFIG),
-        }
-        if index + 1 >= len(stages) or (
-            stage not in upstream_stages(kind, stages[index + 1]) and not can_continue
-        ):
+        target = continuation_stage(kind, stage)
+        if target is None:
             return replace(receipt, continuation_error="当前阶段没有可继续的依赖阶段")
         if not request.connection_id:
             return replace(receipt, continuation_error="请选择模型连接")
@@ -286,7 +279,7 @@ class CandidateAdoptionApplication:
             result = await CandidateDispatchApplication(self.chain).run(
                 requirement_id=requirement_id,
                 kind=kind,
-                stage=stages[index + 1],
+                stage=target,
                 request=CandidateRunRequest(
                     connection_id=request.connection_id,
                     instruction=request.instruction,

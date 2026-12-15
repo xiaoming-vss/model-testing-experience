@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from testing_agent.core.errors import ErrBadRequest, ErrNotFound
+from testing_agent.core.tracing import bind_task
 from testing_agent.domain.worker_context import (
     ApiWorkerContext,
     UiWorkerContext,
@@ -66,6 +67,7 @@ async def find_task(session: AsyncSession, domain: str, task_id: str) -> WorkerT
     )
     if task is None:
         raise ErrNotFound()
+    bind_task(task)
     return task
 
 

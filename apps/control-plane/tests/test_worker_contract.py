@@ -18,7 +18,7 @@ from testing_agent.api.deps import get_worker_task_service
 from testing_agent.app import create_app
 from testing_agent.core.config import get_settings
 from testing_agent.core.errors import AppError, ErrWorkerLeaseLost
-from testing_agent.handlers.ai_worker import claim_task
+from testing_agent.modules.workers.handlers.ai_worker import claim_task
 from testing_agent.schemas.workers import (
     WorkerClaimRequest,
     WorkerProgressRequest,
@@ -391,7 +391,7 @@ async def test_ai_worker_claim_rejects_legacy_run_without_changing_it():
     )
 
     class FakeAiWorkerRepository(FakeWorkerRepository):
-        async def claim_pending(self, domain: str):
+        async def claim_pending(self, domain: str, capabilities=(), *, worker_id="", offered=()):
             return task if domain == "ai" else None
 
         async def get_ai_run(self, run_id: str):
@@ -932,7 +932,7 @@ async def test_api_worker_claim_queues_owner_run_and_uses_go_lease_seconds():
     run = SimpleNamespace(run_id="run-1", status="pending")
 
     class FakeApiWorkerRepository(FakeWorkerRepository):
-        async def claim_pending(self, domain: str):
+        async def claim_pending(self, domain: str, capabilities=(), *, worker_id="", offered=()):
             return task if domain == "api" else None
 
         async def get_api_run(self, run_id: str):

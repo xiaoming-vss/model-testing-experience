@@ -246,11 +246,11 @@ async def test_repair_legacy_names_preserves_bytes_id_and_old_object(files):
 async def test_worker_artifact_gateway_binds_only_authorized_execution(files):
     from types import SimpleNamespace
 
-    from testing_agent.handlers import worker_files
     from testing_agent.models.ui_test_case import UiTestCase
     from testing_agent.models.ui_test_case_run import UiTestCaseRun
     from testing_agent.models.ui_test_suite import UiTestSuite
     from testing_agent.models.worker_task import WorkerTask
+    from testing_agent.modules.workers.handlers import worker_files
     from testing_agent.schemas.workers import WorkerTaskEventRequest
     from testing_agent.services.ui_worker_artifacts import UiWorkerArtifactService
     from testing_agent.services.worker_task import WorkerTaskService

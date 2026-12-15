@@ -175,22 +175,27 @@ class IntegrationHistoryMaintenance:
     async def prune_claim_receipts(self):
         """Drop claim receipts past the retention window or pointing at archived jobs."""
         cutoff = self.clock() - timedelta(days=self.settings.claim_receipt_retention_days)
-        archived_job = exists(
-            select(IntegrationJob.job_id).where(
-                IntegrationJob.job_id == IntegrationClaimReceipt.job_id,
-                IntegrationJob.archived_at.is_not(None),
+        receipt = IntegrationClaimReceipt
+        limit = self.settings.maintenance_batch_size
+        # Keep the common empty-claim path a bounded range scan. Only look up
+        # archived jobs when the expiry window did not already fill the batch.
+        keys = select(receipt.claim_key)
+        identifiers = list(
+            await self.session.scalars(
+                keys.where(receipt.created_at < cutoff)
+                .order_by(receipt.created_at, receipt.claim_key)
+                .limit(limit)
             )
         )
-        identifiers = (
-            await self.session.scalars(
-                select(IntegrationClaimReceipt.claim_key)
-                .where(
-                    or_(IntegrationClaimReceipt.created_at < cutoff, archived_job),
+        if len(identifiers) < limit:
+            identifiers.extend(
+                await self.session.scalars(
+                    keys.join(IntegrationJob, IntegrationJob.job_id == receipt.job_id)
+                    .where(IntegrationJob.archived_at.is_not(None), receipt.created_at >= cutoff)
+                    .order_by(receipt.job_id, receipt.claim_key)
+                    .limit(limit - len(identifiers))
                 )
-                .order_by(IntegrationClaimReceipt.created_at, IntegrationClaimReceipt.claim_key)
-                .limit(self.settings.maintenance_batch_size)
             )
-        ).all()
         if identifiers:
             await self.session.execute(
                 delete(IntegrationClaimReceipt).where(

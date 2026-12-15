@@ -567,7 +567,7 @@ it('keeps an unfinished revision when navigation is canceled', async () => {
 })
 
 it('reports adoption separately when starting the next stage fails', async () => {
-  const pointStage: GenerationChainStage = { ...stage, stage: 'case_names', label: '测试点', upstreamStages: ['requirement_analysis'] }
+  const pointStage: GenerationChainStage = { ...stage, stage: 'case_names', label: '测试点', continuationStage: 'detailed_cases', upstreamStages: ['requirement_analysis'] }
   vi.mocked(generationCandidatesApi.current).mockResolvedValue({ ...current, stage: 'case_names' })
   vi.mocked(generationCandidatesApi.list).mockResolvedValue({ items: [candidate], total: 1, page: 1, pageSize: 20 })
   vi.mocked(generationCandidatesApi.detail).mockResolvedValue({ ...candidate, content: 'candidate body', format: 'text' })
@@ -588,7 +588,7 @@ it.each([
   ['interface_extract', '接口配置提取'],
   ['api_design', '接口用例设计'],
 ])('adopts API stage %s before starting the next stage', async (stageName, label) => {
-  const apiStage: GenerationChainStage = { ...stage, stage: stageName, label, upstreamStages: [] }
+  const apiStage: GenerationChainStage = { ...stage, stage: stageName, label, continuationStage: stageName === 'api_design' ? 'generate' : 'api_design', upstreamStages: [] }
   vi.mocked(generationCandidatesApi.current).mockResolvedValue({ ...current, stage: stageName })
   vi.mocked(generationCandidatesApi.list).mockResolvedValue({ items: [candidate], total: 1, page: 1, pageSize: 20 })
   vi.mocked(generationCandidatesApi.detail).mockResolvedValue({ ...candidate, content: 'candidate body', format: 'text' })

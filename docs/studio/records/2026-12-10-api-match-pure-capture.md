@@ -33,7 +33,7 @@
 ## 独立评审修复（ctx_f0748f0aeb31）
 
 - **手动补选弹窗锁定版本与重放**：`InterfaceConfigWorkspace.tsx` 打开补选弹窗时锁定当时的 `requirementId`、`viewKey`、候选 ID、`expectedCandidateToken`、`expectedAttemptId` 与 `existingInterfaceIds`；期间发生候选切换、当前采用变更或外部刷新时，弹窗提示版本变化并禁用提交，`useConfigWorkspace.save` 亦同步拦截，防止误写到新候选。网络超时或 5xx 导致结果不明时，弹窗与侧栏均保留原请求体与 `requestId`，通过「重试上次请求」精确重放，写回执后才关闭并清空勾选。
-- **诚实移出后果与无损恢复边界**：核查后端契约（`apps/control-plane/src/testing_agent/routers/requirements.py`、`services/api_interface_config.py`、`domain/api_interface_config.py`）确认现有接口仅提供 `POST /candidates`、`PATCH /candidates/{candidateId}` 与 `POST /candidates/{candidateId}/derive`，无尝试回滚或无损撤销接口；`InterfaceConfigSelection.apply()` 在移出后删除 `match_reasons`、重加 ID 时强制置 `source="manual"`（导致 `_configuration_match_evidence()` 不再投影 `matchEvidence`），且含旧图候选会由 `freeze_graph_edit()` 清理关联步骤与连线。据此改造：
+- **诚实移出后果与无损恢复边界**：核查后端契约（`apps/control-plane/src/testing_agent/modules/requirements/routers/requirements.py`、`services/api_interface_config.py`、`domain/api_interface_config.py`）确认现有接口仅提供 `POST /candidates`、`PATCH /candidates/{candidateId}` 与 `POST /candidates/{candidateId}/derive`，无尝试回滚或无损撤销接口；`InterfaceConfigSelection.apply()` 在移出后删除 `match_reasons`、重加 ID 时强制置 `source="manual"`（导致 `_configuration_match_evidence()` 不再投影 `matchEvidence`），且含旧图候选会由 `freeze_graph_edit()` 清理关联步骤与连线。据此改造：
   - 从已采用或冻结候选移出（`derive`）时，原版本完好保留，移出后提示提供「返回原版本」无损切回；
   - 仅在可编辑且无旧版关联图的候选上移出「手动添加且可用」接口时，提供锁定写后 `candidateToken`/`currentAttemptId` 的「撤销移出」；
   - 可编辑候选移出自动捕获项或含旧图历史候选时，确认弹窗如实提示无法无损恢复自动来源/理由/原文引文或旧步骤连线，移出后不标作「撤销」，仅在接口可用时提供明确标注的「重新手动添加」（同样受写后版本令牌保护）。

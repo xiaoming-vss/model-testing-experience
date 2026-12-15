@@ -55,6 +55,7 @@ async def reserve_worker_identity(
     reserved = None
     if worker is None:
         reserved = WorkerTask(
+            project_id=task.project_id,
             domain="ai",
             task_id=request_id,
             task_type=task.task_type,

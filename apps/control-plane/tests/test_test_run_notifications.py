@@ -325,6 +325,10 @@ def test_database_pool_configuration_is_bounded():
         {"data": {"db": {"user": {"pool_size": 12, "max_overflow": 3}}}}
     )
     assert (configured.db_pool_size, configured.db_max_overflow) == (12, 3)
+    for key, cap in (("pool_timeout_seconds", 120), ("pool_recycle_seconds", 86400)):
+        for bad in (0, True, cap + 1):
+            with pytest.raises(ValueError):
+                Settings.from_mapping({"data": {"db": {"user": {key: bad}}}})
     for invalid in (0, -1, 101, True, "20"):
         with pytest.raises(ValueError):
             Settings.from_mapping({"data": {"db": {"user": {"pool_size": invalid}}}})

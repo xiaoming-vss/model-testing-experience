@@ -15,7 +15,7 @@ export function ProjectRouteGuard({ children }: { children: ReactNode }) {
     () => projectId ? { projectId, project, can, loading, error } : null,
     [can, error, loading, project, projectId],
   )
-  if (['/profile', '/change-password', '/admin/users', '/admin/ldap'].some((path) => pathname.startsWith(path)) || !projectId) return children
+  if (['/profile', '/change-password', '/admin/'].some((path) => pathname.startsWith(path)) || !projectId) return children
   if (loading) return <Spin aria-label="项目权限加载中" />
   if (error) return <Alert type="error" title="无法获取项目权限，请重新选择项目" />
   // Check the current project role before mounting requirement detail: developer

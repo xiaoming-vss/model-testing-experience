@@ -12,11 +12,11 @@ from testing_agent.models.perf_case import PerfCase
 from testing_agent.models.perf_run import PerfRun
 from testing_agent.models.perf_suite import PerfSuite
 from testing_agent.models.perf_suite_run import PerfSuiteRun, PerfSuiteRunItem
-from testing_agent.models.worker_task import WorkerTask
 from testing_agent.repositories.perf_case import PerfCaseRepository
 from testing_agent.repositories.perf_run import PerfRunRepository
 from testing_agent.repositories.perf_suite import PerfSuiteRepository
 from testing_agent.repositories.perf_suite_run import ACTIVE_ITEM_STATUSES, PerfSuiteRunRepository
+from testing_agent.repositories.run_archive import hydrate
 from testing_agent.schemas.perf_suite_run import (
     PerfSuiteItemStatus,
     PerfSuiteRunCreate,
@@ -24,6 +24,7 @@ from testing_agent.schemas.perf_suite_run import (
     PerfSuiteRunResponse,
     PerfSuiteRunSummaryResponse,
 )
+from testing_agent.services.perf_queue import perf_task
 from testing_agent.services.perf_run_halt import STOP_MESSAGE, halt_perf_run
 from testing_agent.services.project_access import ProjectAction, require_project_id
 
@@ -72,17 +73,6 @@ class PerfSuiteRunService:
         self.cases = cases
         self.runs = runs
         self.perf_runs = perf_runs
-
-    def _enqueue(self, run_id: str) -> None:
-        self.repository.session.add(
-            WorkerTask(
-                domain="perf",
-                task_id=new_id(),
-                task_type="perf_run",
-                run_id=run_id,
-                status="pending",
-            )
-        )
 
     async def _accessible_suite(
         self, user_id: str, suite_id: str, *, action: ProjectAction, for_update: bool = False
@@ -185,6 +175,7 @@ class PerfSuiteRunService:
         children = await self.runs.list_by_ids(
             [item.child_run_id for item in items if item.child_run_id]
         )
+        await hydrate(self.repository.session, children.values())
         data = self._summary(run)
         data["items"] = [
             self._item_payload(item, children.get(item.child_run_id)) for item in items
@@ -318,7 +309,7 @@ class PerfSuiteRunService:
             item.status = "queued"
             run.status = PerfRunStatus.RUNNING.value
             run.started_at = run.started_at or datetime.now(UTC)
-            self._enqueue(child.run_id)
+            self.repository.session.add(perf_task(child))
             self._refresh_counts(run, items)
             return True
 

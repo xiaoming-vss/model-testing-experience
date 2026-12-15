@@ -4,7 +4,13 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 from sqlalchemy import select
 from support.mysql_initialization import mysql as mysql
-from support.perf_api import PERF_YAML, environment, worker_headers, worker_settings
+from support.perf_api import (
+    PERF_YAML,
+    environment,
+    mixed_case_yaml,
+    worker_headers,
+    worker_settings,
+)
 from support.project_api import account, project
 from support.project_api import api as api
 from support.project_api import concurrency_api as concurrency_api
@@ -483,7 +489,15 @@ def test_perf_claim_retry_replays_original_task(concurrency_api, request):
     assert original.status_code == replay.status_code == 200
     assert original.json()["runId"] == run_ids[0]
     assert original.json()["taskId"] == replay.json()["taskId"]
-    assert 1 <= replay.json()["leaseSeconds"] <= original.json()["leaseSeconds"]
+    from testing_agent.services.worker_domains.events import PERF_LEASE_SECONDS
+
+    # Either concurrent request can acquire the row first. Retry after both have returned.
+    leases = [original.json()["leaseSeconds"], replay.json()["leaseSeconds"]]
+    assert max(leases) == PERF_LEASE_SECONDS
+    later = submit_claim()
+    assert later.status_code == 200
+    assert later.json()["taskId"] == original.json()["taskId"]
+    assert 1 <= later.json()["leaseSeconds"] <= min(leases)
     started = api.post(
         f"/internal/perf-worker/tasks/{original.json()['taskId']}/started",
         headers=worker_headers(),
@@ -494,3 +508,50 @@ def test_perf_claim_retry_replays_original_task(concurrency_api, request):
     next_task = api.post(path, headers=worker_headers(), json={"workerId": "worker-2"})
     assert next_task.status_code == 200, next_task.text
     assert next_task.json()["runId"] == run_ids[1]
+
+
+def test_legacy_worker_skips_mixed_run_without_blocking_ordinary_run(api, caplog):
+    import json
+    import logging
+
+    worker_settings(api)
+    caplog.set_level(logging.INFO, logger="testing_agent.worker_protocol")
+    _, headers = account(api, "perf-routing")
+    pid = project(api, headers, "routing")
+    context = {
+        "environmentId": environment(api, headers, pid),
+        "monitoringConnectionId": _connection(api, headers, pid),
+    }
+    case = api.post(
+        f"/v1/projects/{pid}/perf-cases",
+        headers=headers,
+        json={"name": "mixed", "yaml": mixed_case_yaml()},
+    ).json()["data"]
+
+    def start(item):
+        return api.post(
+            f"/v1/perf-cases/{item['caseId']}/runs", headers=headers, json=context
+        ).json()["data"]["runId"]
+
+    first = start(case)
+    second = start(_case(api, headers, pid))
+    path = "/internal/perf-worker/tasks/claim"
+    legacy = {"workerId": "legacy"}
+    assert api.post(path, headers=worker_headers(), json=legacy).json()["runId"] == second
+    assert api.post(path, headers=worker_headers(), json=legacy).status_code == 204
+    claim = {
+        "workerId": "new",
+        "capabilities": ["perf-spec-1.1"],
+        "claimRequestId": "dcaf0833-178d-4bc6-ae08-9f04486603a9",
+    }
+    for _ in range(2):
+        assert api.post(path, headers=worker_headers(), json=claim).json()["runId"] == first
+
+    samples = [
+        json.loads(record.getMessage())
+        for record in caplog.records
+        if record.name == "testing_agent.worker_protocol"
+        and "worker_queue_wait_ms" in record.getMessage()
+    ]
+    assert [sample["run_id"] for sample in samples] == [second, first]
+    assert all(sample["value"] >= 0 for sample in samples)

@@ -5,7 +5,6 @@ import json
 import os
 import tempfile
 import threading
-import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -128,6 +127,7 @@ class PiSubagentSmoke(unittest.IsolatedAsyncioTestCase):
                 lock = threading.Lock()
                 active = 0
                 max_active = 0
+                overlap = threading.Event()
 
                 class Handler(BaseHTTPRequestHandler):
                     def log_message(self, *_):
@@ -145,7 +145,11 @@ class PiSubagentSmoke(unittest.IsolatedAsyncioTestCase):
                             with lock:
                                 active += 1
                                 max_active = max(max_active, active)
-                            time.sleep(0.2)
+                                if active == 2:
+                                    overlap.set()
+                            # Wait for the peer, independent of Pi process startup skew.
+                            if not fail and not clarify:
+                                overlap.wait(timeout=5)
                             with lock:
                                 active -= 1
                         if is_child and fail:

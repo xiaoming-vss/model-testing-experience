@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily local MTX database maintenance
+
+[Timer]
+OnCalendar=*-*-* 03:30:00 Asia/Shanghai
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

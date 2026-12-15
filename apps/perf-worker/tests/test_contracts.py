@@ -214,3 +214,18 @@ def test_spec_json_round_trip() -> None:
 
     assert payload["specVersion"] == "1.0"
     assert payload["case"]["load"]["model"] == "vus"
+
+
+@pytest.mark.parametrize("method", [" GET ", "get", "Get"])
+def test_normalizes_case_method(method: str) -> None:
+    payload = base_spec_dict()
+    payload["case"]["steps"][0]["method"] = method
+    assert RunSpec.model_validate(payload).model_dump()["case"]["steps"][0]["method"] == "GET"
+
+
+@pytest.mark.parametrize("method", [None, "", "not-a-method", 1, "poſt"])
+def test_rejects_non_http_methods(method: object) -> None:
+    payload = base_spec_dict()
+    payload["case"]["steps"][0]["method"] = method
+    with pytest.raises(ValidationError):
+        RunSpec.model_validate(payload)

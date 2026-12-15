@@ -8,6 +8,7 @@ from support.mysql_initialization import wait_for_lock_wait
 from support.perf_api import (
     PERF_YAML,
     environment,
+    mixed_case_yaml,
     monitoring_connection,
     worker_headers,
     worker_settings,
@@ -717,3 +718,34 @@ def test_perf_suite_authorizes_common_context_once(api, monkeypatch):
     for field in ("suiteRunId", "environment", "remoteWrite", "sprintId"):
         assert first[field] == second[field]
     assert first["sprintId"] == run["sprintId"]
+
+
+def test_serial_dispatch_uses_frozen_mixed_child_capability(api):
+    worker_settings(api)
+    _, headers = account(api, "mixed-suite")
+    pid = project(api, headers, "mixed-suite")
+    suite_id = _suite(api, headers, pid)["suiteId"]
+    _case(api, headers, pid, suite_id)
+    created = api.post(
+        f"/v1/projects/{pid}/perf-cases",
+        headers=headers,
+        json={"name": "mixed", "suiteId": suite_id, "yaml": mixed_case_yaml()},
+    )
+    assert created.status_code == 200
+    run = _run_suite(
+        api,
+        headers,
+        suite_id,
+        environment(api, headers, pid),
+        monitoring_connection(api, headers, pid),
+    )
+    first = _claim(api)
+    _start(api, first["taskId"])
+    _complete(api, first["taskId"], first["runId"])
+    assert _claim(api) is None
+    claim = api.post(
+        "/internal/perf-worker/tasks/claim",
+        headers=worker_headers(),
+        json={"workerId": "new", "capabilities": ["perf-spec-1.1"]},
+    )
+    assert claim.json()["runId"] == run["items"][1]["childRunId"]

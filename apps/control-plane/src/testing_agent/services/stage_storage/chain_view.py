@@ -9,6 +9,7 @@ from testing_agent.domain.api_interface_config import InterfaceConfigSelection
 from testing_agent.domain.generation_chain import (
     API_INTERFACE_CONFIG,
     CHAIN_LABELS,
+    continuation_stage,
     stage_label,
     stage_names,
     upstream_stages,
@@ -135,6 +136,7 @@ async def build_chain_view(
                     else ""
                 ),
                 module_generation=module_progress_view(row.module_attempt) if row else None,
+                continuation_stage=continuation_stage(kind, name),
                 upstream_stages=list(upstream_stages(kind, name)),
             )
         )

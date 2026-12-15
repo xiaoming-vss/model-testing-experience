@@ -542,6 +542,11 @@ class Checker:
             ],
         )
         self.compare_series(
+            "Performance worker token",
+            "shared.perf_worker_token",
+            [("control-plane", "config.security.perf_worker.key")],
+        )
+        self.compare_series(
             "JWT key",
             "shared.jwt_key",
             [("control-plane", "config.security.jwt.key")],

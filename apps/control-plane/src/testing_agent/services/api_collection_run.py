@@ -23,6 +23,7 @@ from testing_agent.models.sprint import Sprint
 from testing_agent.models.worker_task import WorkerTask
 from testing_agent.repositories.api_collection_run import ApiCollectionRunRepository
 from testing_agent.repositories.api_execution_rules import api_execution_rules
+from testing_agent.repositories.run_archive import hydrate
 from testing_agent.schemas.api_run import ApiCollectionRunResponse, RunApiCollectionRequest
 from testing_agent.services.api_case_files import ensure_case_files_bound
 from testing_agent.services.api_interface_match import match_error
@@ -238,6 +239,7 @@ class ApiCollectionRunService:
             duration_ms=0,
         )
         task = WorkerTask(
+            project_id=run.project_id,
             domain="api",
             task_id=new_id(),
             task_type="api_collection_run",
@@ -313,6 +315,7 @@ class ApiCollectionRunService:
         case_runs = await self.repository.report_case_runs(
             list({item.case_run_id for item in items if item.case_run_id})
         )
+        await hydrate(self.repository.session, case_runs.values())
         report_items = []
         for item in items:
             api_case = cases.get(item.case_id)

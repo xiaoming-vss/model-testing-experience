@@ -2,7 +2,7 @@
 
 - 状态：现行
 - 负责人：control-plane maintainer
-- 最近复核：2026-11-20
+- 最近复核：2026-12-15
 - 复核周期：每季度
 - 适用范围：`apps/control-plane/` 及控制面与各 Worker 的接口协作
 - 变更/废弃：按[规范变更检查清单](../agents/domain.md#规范变更检查清单)执行；影响跨项目契约时先记录 ADR 并通知消费方。
@@ -33,15 +33,15 @@
 
 | 模块 | 职责 |
 | --- | --- |
-| `routers/` | 注册路径、HTTP 方法和响应模型 |
-| `handlers/` | 接收请求、通过依赖注入获取当前用户与服务、包装响应 |
+| `modules/<业务域>/routers/` | 注册路径、HTTP 方法和响应模型 |
+| `modules/<业务域>/handlers/` | 接收请求、通过依赖注入获取当前用户与服务、包装响应 |
 | `services/` | 权限与归属校验、业务规则、状态迁移、事务协调和任务编排 |
 | `repositories/` | 数据查询、持久化操作和明确命名的加锁查询 |
 | `models/` | 表、字段、约束、索引及数据库注释 |
 | `schemas/` | 请求、响应与 Worker 协议模型 |
 | `domain/` | 领域值对象、状态规则及适合独立验证的计算逻辑 |
 | `core/`、`db/` | 配置、错误、身份工具、数据库会话及基础设施 |
-| `api/deps.py`、`api/deps_*.py` | 鉴权依赖和服务装配；`deps.py` 只作兼容门面，按 auth/common/projects/testing/integration/perf/generation 分域实现；业务路由仍放在 `routers/` |
+| `api/deps.py`、`api/deps_*.py` | 鉴权依赖和服务装配；`deps.py` 只作兼容门面，按 auth/common/projects/testing/integration/perf/generation 分域实现；业务路由仍放在 `modules/<业务域>/routers/` |
 
 Router 和 handler 必须保持轻量，业务判断集中在 service 或 domain，两层不得直接访问 ORM 模型或数据库 session。通用查询、筛选、分页、聚合与持久化默认放在 repository，service 负责业务规则及事务协调。
 

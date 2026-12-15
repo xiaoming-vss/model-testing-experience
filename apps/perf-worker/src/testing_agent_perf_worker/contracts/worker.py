@@ -31,6 +31,7 @@ class DataFileRef(WireModel):
 class ClaimRequest(WireModel):
     worker_id: str
     claim_request_id: str
+    capabilities: list[str] = Field(default_factory=lambda: ["perf-spec-1.1"])
 
 
 class ClaimResponse(WireModel):

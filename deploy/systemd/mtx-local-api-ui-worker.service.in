@@ -1,0 +1,10 @@
+[Unit]
+Description=MTX local api-ui-worker
+
+[Service]
+WorkingDirectory=@ROOT@/apps/api-ui-worker
+UMask=0077
+ExecStart="@ROOT@/apps/api-ui-worker/.venv/bin/mtx-api-ui-worker"
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=240

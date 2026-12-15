@@ -1,4 +1,4 @@
-"""The five charts carry one copy of the shared helpers; these checks keep that true."""
+"""The six charts carry one copy of the shared helpers; these checks keep that true."""
 
 import re
 import shutil
@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CHARTS = ROOT / "deploy" / "helm" / "charts"
-CHART_NAMES = ("ai-worker", "api-ui-worker", "control-plane", "integration-worker", "studio")
+CHART_NAMES = ("ai-worker", "api-ui-worker", "control-plane", "integration-worker", "perf-worker", "studio")
 
 
 def _template(chart: str, *set_values: str) -> str:
@@ -25,7 +25,7 @@ def _template(chart: str, *set_values: str) -> str:
 
 class HelmChartTests(unittest.TestCase):
     def test_every_chart_carries_the_same_helpers(self):
-        # Only the chart's own name may differ between the five copies.
+        # Only the chart's own name may differ between the six copies.
         helpers = {
             chart: (CHARTS / chart / "templates" / "_helpers.tpl")
             .read_text(encoding="utf-8")
@@ -48,7 +48,7 @@ class HelmChartTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("helm"), "helm is not installed")
     def test_every_chart_renders_with_its_defaults(self):
         # ai-worker keeps a stable per-replica identity, so it is a StatefulSet.
-        workload = {"ai-worker": "StatefulSet"}
+        workload = {"ai-worker": "StatefulSet", "perf-worker": "StatefulSet"}
         for chart in CHART_NAMES:
             with self.subTest(chart=chart):
                 self.assertIn(f"kind: {workload.get(chart, 'Deployment')}", _template(chart))
@@ -104,3 +104,26 @@ class HelmChartTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(shutil.which("helm"), "Helm is required")
+class SchedulerDeploymentTests(unittest.TestCase):
+    def test_independent_scheduler_is_not_selected_by_api_service(self):
+        chart = _template("control-plane", "--set", "scheduler.enabled=true",
+                          "--set", "scheduler.replicaCount=3")
+        web, scheduler = [doc for doc in chart.split("---") if "kind: Deployment" in doc]
+        self.assertIn('"--role", "api"', web)
+        self.assertIn('"--role", "scheduler"', scheduler)
+        self.assertIn("replicas: 3", scheduler)
+        self.assertNotIn("containerPort:", scheduler)
+        self.assertIn("app.kubernetes.io/name: control-plane-scheduler", scheduler)
+        self.assertNotIn("app.kubernetes.io/name: control-plane-scheduler", web)
+        self.assertNotIn('"--role"', _template("control-plane"))
+
+    def test_performance_nodes_use_separate_volumes_and_external_config(self):
+        rendered = _template("perf-worker", "--set", "configSecret=mtx-perf-test",
+                             "--set", "replicaCount=2")
+        self.assertIn('secretName: "mtx-perf-test"', rendered)
+        self.assertIn("replicas: 2", rendered)
+        self.assertIn("volumeClaimTemplates:", rendered)
+        self.assertNotIn("worker_token", rendered)

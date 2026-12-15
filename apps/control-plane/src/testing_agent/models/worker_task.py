@@ -5,6 +5,7 @@ from datetime import datetime
 from sqlalchemy import DateTime, Index, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
+from testing_agent.core.tracing import traceparent as current_traceparent
 from testing_agent.db.base import Base, CreatedAt, IdPk
 
 
@@ -15,12 +16,19 @@ class WorkerTask(Base):
         UniqueConstraint("domain", "worker_id", "claim_request_id", name="uk_worker_claim_request"),
         Index("idx_worker_domain_status_created", "domain", "status", "created_at"),
         Index("idx_worker_status_created_domain", "status", "created_at", "id", "domain"),
+        Index("idx_worker_project_active", "domain", "project_id", "status"),
         Index("idx_worker_domain_lease", "domain", "status", "lease_expires_at", "id"),
         {"comment": "AI/API/UI/PERF Worker 执行队列及领取租约；集成任务使用独立队列"},
     )
     id: Mapped[IdPk] = mapped_column(comment="数据库内部主键")
+    project_id: Mapped[str | None] = mapped_column(
+        String(64), comment="派发项目业务标识，旧队列未记录时为空"
+    )
     domain: Mapped[str] = mapped_column(
         String(10), nullable=False, comment="Worker 任务域，用于区分 AI/API/UI/PERF 队列"
+    )
+    traceparent: Mapped[str | None] = mapped_column(
+        String(55), default=current_traceparent, comment="入队请求的 W3C 追踪上下文，未采集时为空"
     )
     task_id: Mapped[str] = mapped_column(
         String(64), nullable=False, comment="所属任务业务标识；与任务域组成唯一键"
@@ -38,7 +46,7 @@ class WorkerTask(Base):
         ),
     )
     required_capability: Mapped[str | None] = mapped_column(
-        String(64), comment="AI 任务需要的 Worker 协议能力；空值可由旧 Worker 领取"
+        String(64), comment="AI 或性能任务需要的 Worker 协议能力；空值可由旧 Worker 领取"
     )
     run_id: Mapped[str] = mapped_column(
         String(64), index=True, nullable=False, comment="运行业务标识"

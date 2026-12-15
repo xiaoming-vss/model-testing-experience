@@ -13,7 +13,11 @@ from testing_agent.domain.ai_tasks import (
 from testing_agent.models.ai_generate_task import AiGenerateTask
 from testing_agent.models.requirement import Requirement
 from testing_agent.repositories.ai_generate_task import AiGenerateTaskRepository
-from testing_agent.services.project_access import ProjectAction, require_project_access
+from testing_agent.services.project_access import (
+    ProjectAction,
+    lock_project_access,
+    require_project_access,
+)
 
 
 class RequirementScope(Protocol):
@@ -63,6 +67,16 @@ class GenerationAccess:
         if project is None:
             raise ErrNotFound()
         await require_project_access(self.repository.session, user_id, project, action)
+
+    async def ensure_report_access(
+        self, user_id: str, project_id: str, *, action: ProjectAction = "read"
+    ) -> None:
+        # Reports mutate the sprint's task, never the project. Shared locks protect
+        # membership and ownership while allowing independent sprints to proceed.
+        if action == "execute":
+            await lock_project_access(self.repository.session, user_id, project_id, action)
+        else:
+            await self.ensure_project_access(user_id, project_id, action=action)
 
     async def ensure_sprint_access(
         self, user_id: str, sprint_id: str, *, action: ProjectAction = "read"

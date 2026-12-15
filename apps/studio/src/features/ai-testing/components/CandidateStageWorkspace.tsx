@@ -60,7 +60,6 @@ import uiStageStyles from '../styles/ui-stage-visual.module.css'
 type SourceChoice = CandidateSourceSelection | CurrentSourceSelection
 export type CandidateRunSourceGuard = { source: CurrentSourceSelection; onStart: () => void; onError: (error: unknown) => never }
 const PAGE_SIZE = 20
-const CONTINUATION_STAGES = new Set(['requirement_review', 'requirement_analysis', 'case_names', 'interface_extract', 'api_design', 'ui_surface', 'ui_design', 'perf_scenarios', 'perf_plans', 'historical_requirement_relations'])
 
 function label(candidate: CandidateSummary) {
   return `候选 ${candidate.candidateId.slice(0, 8)} · ${formatCompactTime(candidate.createdAt)}`
@@ -485,7 +484,7 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
     </div>
   </>
   const canAdopt = Boolean(!isUiCollection && candidate && access.can('review') && candidate.disposition === 'available' && !selectedIsAdopted)
-  const canContinue = Boolean(!isUiCollection && candidate && access.can('review') && access.can('execute') && CONTINUATION_STAGES.has(stage.stage) && candidate.disposition === 'available' && !selectedIsAdopted)
+  const canContinue = Boolean(!isUiCollection && candidate && access.can('review') && access.can('execute') && stage.continuationStage && candidate.disposition === 'available' && !selectedIsAdopted)
   const canEdit = Boolean(!isUiCollection && candidate && !candidate.apiMatchContext && access.can('write') && candidate.currentAttemptId)
   const canRevise = Boolean(!isUiCollection && candidate && access.can('execute') && candidate.disposition === 'available' && candidate.currentAttemptId)
   const canDispose = Boolean(candidate && access.can('write') && !selectedIsAdopted)

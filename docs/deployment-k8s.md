@@ -4,22 +4,23 @@
 
 - `deploy/helm/charts/<service>/`：每个服务的完整 chart，包含工作负载、Service、ConfigMap、PVC 等资源，以及该 chart 自己的 `values.yaml`。
 - 每个 chart 都可以单独 `helm install`，不依赖其他 chart 的发布。
-- 当前只覆盖平台本身，不包含性能 Worker；性能 Worker 已支持 Compose `poll` 模式，Helm 待后续补充。
+- 六个项目独立发布，性能节点从现有配置 Secret 读取运行设置。
 
 ## 前置条件
 
 - Kubernetes 1.30+，自建 kubeadm 集群或等价环境
 - Helm 3.16+
 - 外部 MySQL、Redis、S3 兼容存储；本仓库不部署这些有状态服务
-- 已构建并推送到镜像仓库的五个镜像：
+- 已构建并推送到镜像仓库的六个镜像：
   - `mtx/control-plane`
   - `mtx/studio`
   - `mtx/ai-worker`
   - `mtx/api-ui-worker`
   - `mtx/integration-worker`
+  - `mtx/perf-worker`
 - 一个可用 namespace；平台服务全部部署在同一 namespace
 
-性能 Worker 当前未提供 Helm chart；已支持控制面 `poll` 模式和 Compose，后续按压测节点池补充镜像、chart 和 values。
+
 - Studio 使用 NodePort，默认 `30080`；不需要 Ingress
 
 ## 目录结构
@@ -34,6 +35,7 @@ deploy/helm/charts/
   ai-worker/
   api-ui-worker/
   integration-worker/
+  perf-worker/
 ```
 
 每个 chart 的 `values.yaml` 就是该服务唯一的部署 values。不存在全局 values 文件；多个服务共享的关键配置必须与 `config/platform.toml` 保持一致，字段清单、校验规则和允许差异见[配置事实源与一致性策略](#配置事实源与一致性策略)。
@@ -66,6 +68,7 @@ deploy/helm/charts/
 | --- | --- | --- |
 | Worker 令牌 | `shared.worker_token` | control-plane `config.security.worker.key`；ai-worker `config.platform.worker_token`；api-ui-worker `config.control_plane.worker_token` |
 | 集成 Worker 令牌 | `shared.integration_worker_token` | control-plane `config.security.integration_worker.key`；integration-worker `config.control_plane.worker_token` |
+| 性能 Worker 令牌 | `shared.perf_worker_token` | control-plane `config.security.perf_worker.key`；perf-worker 从生成配置的 Secret 读取相同值 |
 | JWT 密钥 | `shared.jwt_key` | control-plane `config.security.jwt.key` |
 | 集成接口密钥 | `shared.integration_key` | control-plane `config.security.integration.key` |
 | Worker 领取协议 | `control_plane.worker_protocol` 的三个开关和 `signing_kid` | control-plane `config.worker_protocol` 同名字段 |
@@ -95,10 +98,9 @@ deploy/helm/charts/
 | `config.apiUpstream`、各 Worker 的 `base_url` | K8s 内使用 Service DNS（`http://control-plane:9000`），不是浏览器或 Compose 地址 |
 | `/data/runtime`、`/app/logs`、`/app/artifacts`、`/app/runtime` 等容器路径 | chart 挂载约定 |
 | control-plane `config.http.host` | K8s 固定为 `0.0.0.0` |
-| 性能 Worker 的 `shared.perf_worker_token` | 控制面 chart 已渲染 `security.perf_worker.key`；perf-worker 自身暂无 Helm chart |
 | 非安全、非连通性的调优字段（连接池、超时、保留天数、导入预算等） | 允许按集群容量覆盖 |
 
-性能 Worker 自身没有 chart，检查脚本不要求其 values；后续新增 chart 时把对应关键字段补入清单。
+预检比较平台值和控制面性能令牌，不读取集群 Secret。更新令牌时同步重新生成性能节点配置并滚动发布。
 
 ## Values 的 key
 
@@ -381,6 +383,7 @@ control-plane 只创建 ClusterIP Service，不对外暴露；Studio 通过 `API
 | studio | `GET /healthz` | nginx 静态健康响应 |
 | ai-worker | `GET /healthz:8080` | 进程级健康；端口由 `TESTING_AGENT_HEALTH_PORT` 控制，未设置时不启动（本地开发） |
 | api-ui-worker | `GET /healthz:8080` | 进程级健康；端口由 `TEST_WORKER_HEALTH_PORT` 控制，未设置时不启动（本地开发） |
+| perf-worker | readiness exec `--healthcheck` | 每 15 秒检查本地进度文件 |
 | integration-worker | exec `--healthcheck` | 读取 `/app/runtime/health.json`，检查进程和进度年龄 |
 
 ## 存储
@@ -393,7 +396,8 @@ control-plane 只创建 ClusterIP Service，不对外暴露；Studio 通过 `API
 | api-ui-worker | `/dev/shm` | emptyDir，`medium: Memory`，默认 1Gi |
 | integration-worker | `/app/runtime` | 单块 RWO PVC，Deployment `strategy: Recreate` |
 | control-plane | `/tmp` | emptyDir |
-| 所有服务 | 配置 | ConfigMap `subPath` 只读挂载；Studio 使用 ConfigMap 注入 `API_UPSTREAM` |
+| perf-worker | 运行数据与配置 | 每个副本独享 RWO PVC，配置只读挂载自专用 Secret |
+| 其余服务 | 配置 | ConfigMap `subPath` 只读挂载；Studio 使用 ConfigMap 注入 `API_UPSTREAM` |
 
 PVC 的 `storageClassName` 为空时使用集群默认 StorageClass。
 
@@ -462,3 +466,19 @@ helm rollback control-plane <revision> -n mtx-dev
 **PVC Pending**
 
 检查 `persistence.storageClass` 是否存在、是否支持 RWO；ai-worker 每个副本会各创建 runtime/logs 两块 PVC。
+
+## 独立调度与链路追踪
+
+控制面 chart 默认 `scheduler.enabled=false`，保持原合并模式。开启后原 Deployment 使用 `--role api`，另一个 Deployment 使用 `--role scheduler`，`scheduler.replicaCount` 默认 2，最少 1。两者复用配置和密钥，Service 只选择 API。调度进程需连接同一个 MySQL 主库，选主连接独占。观察调度日志和过期任务恢复，再确认旧合并进程已退出。切换或回滚时注意短暂重叠。可填 `tracing.endpoint` 指向受信任的 OTLP HTTP 接收端完整路径，禁止在地址中放凭据。
+
+### perf-worker
+
+先确认平台性能令牌与控制面一致，`worker.id` 留空，生成的配置使用 `poll`、集群可访问的控制面地址和 `/app/runtime` 路径。在目标命名空间创建专用 Secret 并安装 chart。
+
+```bash
+python3 scripts/manage.py configure --mode docker
+kubectl create secret generic perf-worker-config --from-file=local.toml=.runtime/docker/perf-worker.toml
+helm upgrade --install perf-worker deploy/helm/charts/perf-worker --set replicaCount=2
+```
+
+按集群覆盖镜像、存储类和 `nodeSelector`。StatefulSet 每个副本分配独立 RWO 卷，不开放入站端口。更新 Secret 后排空并滚动重启。缩容前先确认已回传结果，保留 PVC 以便核对。终止宽限期应覆盖 Worker 关闭和 k6 进程组停止时长。

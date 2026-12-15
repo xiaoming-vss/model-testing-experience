@@ -13,6 +13,7 @@ PLATFORM_TOML = """
 [shared]
 worker_token = "worker-token-000000000000000000"
 integration_worker_token = "integration-token-000000000000"
+perf_worker_token = "perf-token-0000000000000000000"
 jwt_key = "jwt-key-0000000000000000000000"
 integration_key = "integration-key-00000000000000"
 integration_runtime_generation = "runtime-generation-000000000"
@@ -52,6 +53,8 @@ config:
       key: "integration-key-00000000000000"
     integration_worker:
       key: "integration-token-000000000000"
+    perf_worker:
+      key: "perf-token-0000000000000000000"
     super_admin:
       username: "admin"
       email: "admin@example.com"
@@ -320,6 +323,14 @@ class K8sConfigCheckTests(unittest.TestCase):
         self.assertIn("Worker token", result.stdout)
         self.assertNotIn(token, result.stdout)
         self.assertNotIn(token, result.stderr)
+
+    def test_performance_token_drift_is_reported_without_values(self):
+        token = "perf-token-0000000000000000000"
+        self.write_values(**{"control-plane-values.yaml": CONTROL_PLANE_VALUES.replace(token, "other-token")})
+        result = self.run_check()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Performance worker token", result.stdout)
+        self.assertNotIn(token, result.stdout + result.stderr)
 
     def test_agent_backend_drift_fails(self) -> None:
         self.write_values(

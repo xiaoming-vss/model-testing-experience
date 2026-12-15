@@ -28,6 +28,7 @@ from testing_agent.models.ui_test_case_run import UiTestCaseRun
 from testing_agent.models.ui_test_suite import UiTestSuite
 from testing_agent.models.ui_test_suite_run import UiTestSuiteRun, UiTestSuiteRunItem
 from testing_agent.models.worker_task import WorkerTask
+from testing_agent.repositories.run_archive import hydrate
 from testing_agent.repositories.ui_test_case_run import UiTestCaseRunRepository
 from testing_agent.schemas.ui_run import (
     DebugRunUiCaseRequest,
@@ -258,6 +259,7 @@ class UiTestCaseRunService:
             step_results_json=[],
         )
         task = WorkerTask(
+            project_id=run.project_id,
             domain="ui",
             task_id=new_id(),
             task_type="case_debug",
@@ -279,6 +281,7 @@ class UiTestCaseRunService:
         await require_project_id(self.repository.session, user_id, run.project_id, action="read")
         if run.trigger_type == "live_debug" and run.trigger_user_id != user_id:
             raise ErrForbidden()
+        await hydrate(self.repository.session, [run])
         return dump_case_run(run)
 
     async def run_suite(self, user_id: str, suite_id: str, body: RunUiSuiteRequest) -> dict:
@@ -338,6 +341,7 @@ class UiTestCaseRunService:
             },
         )
         task = WorkerTask(
+            project_id=run.project_id,
             domain="ui",
             task_id=new_id(),
             task_type="suite_run",
@@ -377,6 +381,7 @@ class UiTestCaseRunService:
             raise ErrNotFound()
         await require_project_id(self.repository.session, user_id, run.project_id, action="read")
         items = await self.repository.list_suite_items(suite_run_id)
+        await hydrate(self.repository.session, items)
         data = dump_suite_run(run)
         data["items"] = [
             {

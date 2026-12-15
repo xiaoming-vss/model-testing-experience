@@ -464,7 +464,7 @@ def test_ui_source_routes_replace_archive_endpoints():
 async def test_source_options_and_check_handlers_return_safe_payloads(monkeypatch):
     from types import SimpleNamespace
 
-    from testing_agent.handlers.generation_chain import (
+    from testing_agent.modules.generation.handlers.generation_chain import (
         check_ui_generation_source,
         get_ui_generation_source_options,
     )

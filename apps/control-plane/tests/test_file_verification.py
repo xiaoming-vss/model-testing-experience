@@ -174,7 +174,7 @@ async def test_worker_attachment_rechecks_authority_after_verification(files):
     from types import SimpleNamespace
 
     from testing_agent.core.errors import ErrForbidden
-    from testing_agent.handlers import worker_files
+    from testing_agent.modules.workers.handlers import worker_files
     from testing_agent.services.ui_worker_artifacts import UiWorkerArtifactService
 
     row, _ = await upload(files, b"\x89PNG\r\n\x1a\n", "image.png", "ui_artifact")

@@ -74,6 +74,8 @@ uv run --locked mtx-perf-worker --config config/local.toml
 
 ## 控制面 poll 模式
 
+领取请求携带 `claimRequestId` 和 `capabilities: ["perf-spec-1.1"]`，同次请求重放时保持不变。无匹配能力的节点可跳过混合任务领取单业务任务。上线前排空旧队列中的混合运行，详见 [ADR 0066](../control-plane/adr/0066-stage-continuation-and-perf-claim.md)。平台与 Worker 共享 HTTP 方法校验，缺省为 GET，允许大小写与首尾空格，拒绝显式空值和未知方法。
+
 Worker 使用异步 HTTP 客户端访问 `/internal/perf-worker`，请求头带 `X-Worker-Token`。协议顺序：
 
 ```text

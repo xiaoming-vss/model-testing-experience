@@ -44,6 +44,7 @@ from testing_agent.services.worker_domains.events import (
     PERF_LEASE_SECONDS,
     apply_event_to_task,
     parse_event_time,
+    record_queue_wait,
     update_task_claimed,
 )
 from testing_agent.services.worker_domains.guard import ensure_worker_match
@@ -66,18 +67,29 @@ class PerfWorkerService:
         self.repository = WorkerTaskRepository(session)
 
     async def claim(
-        self, worker_id: str, *, claim_request_id: str | None = None
+        self,
+        worker_id: str,
+        *,
+        claim_request_id: str | None = None,
+        capabilities: tuple[str, ...] = (),
     ) -> dict[str, Any] | None:
         if not worker_id or not worker_id.strip():
             raise ErrBadRequest()
         # Wait for the queue head so a concurrent replay cannot report an empty
         # queue while its original claim is still assigning the only task.
-        task = await self.repository.claim_pending("perf", skip_locked=claim_request_id is None)
+        task = await self.repository.claim_pending(
+            "perf",
+            capabilities,
+            skip_locked=claim_request_id is None,
+            worker_id=worker_id,
+            offered=capabilities,
+        )
         if claim_request_id is not None:
             existing = await self.repository.find_perf_claim(worker_id, claim_request_id)
             if existing is not None:
                 return await self._replay_claim(existing, worker_id)
         if task is None:
+            await self.repository.commit()
             return None
         try:
             await authorize_execution(self.session, task, pending=True)
@@ -100,6 +112,7 @@ class PerfWorkerService:
                 if existing is not None:
                     return await self._replay_claim(existing, worker_id)
             raise
+        record_queue_wait(task)
         return self._claim_payload(task, PERF_LEASE_SECONDS)
 
     async def _replay_claim(self, task: WorkerTask, worker_id: str) -> dict[str, Any]:

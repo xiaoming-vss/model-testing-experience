@@ -33,7 +33,7 @@ async def test_sweep_bounds_transactions_and_continues_after_domain_failure(monk
     reconcile = AsyncMock(return_value=0)
     integration = AsyncMock()
     integration.expire.return_value = 0
-    monkeypatch.setattr(worker_lease_monitor.WorkerTaskService, "expire_leases", expire)
+    monkeypatch.setattr(worker_lease_monitor.WorkerLeaseRecovery, "expire_leases", expire)
     monkeypatch.setattr(PerfSuiteRunService, "reconcile_active", reconcile)
     monkeypatch.setattr(integration_lifecycle, "lifecycle", lambda session: integration)
     await worker_lease_monitor.sweep_once(factory)
@@ -67,7 +67,7 @@ async def test_suite_reconcile_failure_does_not_break_sweep(monkeypatch, caplog)
     reconcile = AsyncMock(side_effect=RuntimeError("secret must not be logged"))
     integration = AsyncMock()
     integration.expire.return_value = 0
-    monkeypatch.setattr(worker_lease_monitor.WorkerTaskService, "expire_leases", expire)
+    monkeypatch.setattr(worker_lease_monitor.WorkerLeaseRecovery, "expire_leases", expire)
     monkeypatch.setattr(PerfSuiteRunService, "reconcile_active", reconcile)
     monkeypatch.setattr(integration_lifecycle, "lifecycle", lambda session: integration)
 
@@ -231,16 +231,18 @@ async def test_background_sweep_drains_persisted_backlog_without_worker(monkeypa
                 )
                 == 0
             )
-        from testing_agent.services import worker_task
+        from testing_agent.services import worker_lease_recovery
 
-        complete = worker_task.complete_domain_run
+        complete = worker_lease_recovery.complete_domain_run
 
         async def fail_after_business_update(*args):
             await complete(*args)
             raise RuntimeError("temporary database failure")
 
         with monkeypatch.context() as patches:
-            patches.setattr(worker_task, "complete_domain_run", fail_after_business_update)
+            patches.setattr(
+                worker_lease_recovery, "complete_domain_run", fail_after_business_update
+            )
             await worker_lease_monitor.sweep_once(sessions)
         async with sessions() as session:
             assert (
@@ -256,7 +258,7 @@ async def test_background_sweep_drains_persisted_backlog_without_worker(monkeypa
                 == 0
             )
         sizes = []
-        original = WorkerTaskService.expire_leases
+        original = worker_lease_monitor.WorkerLeaseRecovery.expire_leases
 
         async def measured(self, domain):
             result = await original(self, domain)
@@ -264,7 +266,7 @@ async def test_background_sweep_drains_persisted_backlog_without_worker(monkeypa
                 sizes.append(result)
             return result
 
-        monkeypatch.setattr(WorkerTaskService, "expire_leases", measured)
+        monkeypatch.setattr(worker_lease_monitor.WorkerLeaseRecovery, "expire_leases", measured)
         await worker_lease_monitor.sweep_once(sessions)
         assert sizes == [100, 100, 1]
         async with sessions() as session:
@@ -287,3 +289,66 @@ async def test_background_sweep_drains_persisted_backlog_without_worker(monkeypa
             assert late == {"taskId": "q0", "workerId": "old", "status": "error"}
     finally:
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_api_only_lifespan_does_not_start_background_jobs(monkeypatch):
+    from testing_agent.app import create_api_app
+
+    def forbidden(*args):
+        pytest.fail("API role must not start a scheduler")
+
+    monkeypatch.setattr(worker_lease_monitor, "background_jobs", forbidden)
+    async with worker_lease_monitor.lifespan(create_api_app()):
+        pass
+
+
+async def test_scheduler_role_starts_and_stops_all_enabled_jobs(monkeypatch):
+    from types import SimpleNamespace
+
+    from testing_agent.main import run_scheduler
+    from testing_agent.services import (
+        file_cleanup,
+        ldap_reconcile,
+        perf_archive,
+        sprint_metrics_scheduler,
+    )
+
+    started = set()
+    stopped = set()
+    ready = asyncio.Event()
+    signals = []
+    loop = asyncio.get_running_loop()
+    monkeypatch.setattr(loop, "add_signal_handler", lambda _, callback: signals.append(callback))
+    monkeypatch.setattr(loop, "remove_signal_handler", lambda _: signals.clear())
+
+    async def watch(*args):
+        name = asyncio.current_task().get_name()
+        started.add(name)
+        if len(started) == 6:
+            ready.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            stopped.add(name)
+
+    for module, name in (
+        (worker_lease_monitor, "monitor"),
+        (worker_lease_monitor, "monitor_debug_cleanup"),
+        (file_cleanup, "monitor_files"),
+        (ldap_reconcile, "monitor_ldap"),
+        (perf_archive, "monitor_reports"),
+        (sprint_metrics_scheduler, "monitor_daily_metrics"),
+    ):
+        monkeypatch.setattr(module, name, watch)
+    settings = SimpleNamespace(s3=SimpleNamespace(enabled=True), database_url="sqlite+aiosqlite://")
+    async with asyncio.timeout(3), asyncio.TaskGroup() as group:
+        group.create_task(run_scheduler(settings))
+        await ready.wait()
+        signals[0]()
+    assert not signals
+    assert (
+        started
+        == stopped
+        == {"ldap", "daily_metrics", "files", "leases", "debug_cleanup", "reports"}
+    )

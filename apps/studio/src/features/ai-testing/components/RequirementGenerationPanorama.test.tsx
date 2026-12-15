@@ -77,7 +77,7 @@ function chain(): GenerationChain {
         stage: 'ui_surface', label: 'UI 元素盘点', order: 0, state: 'approved', upstreamStages: [],
       },
       {
-        stage: 'ui_design', label: 'UI 用例设计', order: 1, state: 'draft', upstreamStages: ['ui_surface'],
+        stage: 'ui_design', continuationStage: 'ui_yaml', label: 'UI 用例设计', order: 1, state: 'draft', upstreamStages: ['ui_surface'],
       },
       {
         stage: 'ui_yaml', label: '用例 YAML', order: 2, state: 'not_started', upstreamStages: ['ui_surface', 'ui_design'],
@@ -670,7 +670,7 @@ function reviewArtifact(reviewStatus = 'blocked') {
 
 it('候选需求评审展示问题登记，提示不阻断采用', async () => {
   const data = chainWith('requirement_analysis', '需求分析', [
-    draftStage('requirement_review', '需求评审', 0),
+    { ...draftStage('requirement_review', '需求评审', 0), continuationStage: 'extracting_text' },
   ])
   data.candidateMode = true
   const candidate = { candidateId: 'candidate-1', snapshotId: 'snapshot', candidateToken: 'token', currentAttemptId: 'attempt', disposition: 'available', generationMode: 'current', createdAt: '2026-11-20T10:00:00Z', isCurrent: false }

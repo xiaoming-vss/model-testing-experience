@@ -14,7 +14,7 @@ from testing_agent.models.worker_task import WorkerTask
 from testing_agent.repositories.worker_task import WorkerTaskRepository
 from testing_agent.services.integration_credentials import IntegrationCredentialCipher
 from testing_agent.services.perf_case_spec import parse_case_yaml
-from testing_agent.services.worker_task import WorkerTaskService
+from testing_agent.services.worker_lease_recovery import WorkerLeaseRecovery
 
 _SECRET_YAML = """
 specVersion: "1.0"
@@ -365,7 +365,9 @@ def test_lease_expiry_marks_perf_run_failed(api):
             assert task is not None
             task.lease_expires_at = datetime.now(UTC).replace(tzinfo=None) - timedelta(seconds=1)
             await session.commit()
-            processed = await WorkerTaskService(WorkerTaskRepository(session)).expire_leases("perf")
+            processed = await WorkerLeaseRecovery(WorkerTaskRepository(session)).expire_leases(
+                "perf"
+            )
             await session.commit()
             refreshed = await session.scalar(select(PerfRun).where(PerfRun.run_id == run_id))
             return processed, refreshed
@@ -402,3 +404,15 @@ def test_mixed_case_validates_version_and_weights():
     spec["case"]["chains"][0]["weightPct"] = 50
     with pytest.raises(AppError):
         parse_case_yaml(json.dumps(spec))
+
+
+@pytest.mark.parametrize("line", ["method: get", "method: ' GET '", ""])
+def test_case_methods_are_canonical_before_snapshot(line):
+    parsed = parse_case_yaml(PERF_YAML.replace("method: GET", line))
+    assert parsed["case"]["steps"][0]["method"] == "GET"
+
+
+@pytest.mark.parametrize("value", ["null", "''", "TRACE", "1", "poſt"])
+def test_invalid_case_method_rejected_before_queue(value):
+    with pytest.raises(AppError, match="method"):
+        parse_case_yaml(PERF_YAML.replace("method: GET", f"method: {value}"))

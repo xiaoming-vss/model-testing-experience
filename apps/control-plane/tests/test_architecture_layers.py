@@ -433,6 +433,30 @@ def test_source_dependency_graph_has_no_module_cycles():
         visit(module)
 
 
+ROOT = PROJECT_ROOT / "src" / "testing_agent"
+
+
+def layer_files(directory: str, filename: str = "*.py") -> list[Path]:
+    if directory in {"handlers", "routers"}:
+        return sorted((ROOT / "modules").glob(f"*/{directory}/{filename}"))
+    return sorted((ROOT / directory).glob(filename))
+
+
+def resource_file(directory: str, filename: str) -> Path:
+    matches = layer_files(directory, filename)
+    assert len(matches) == 1, (directory, filename, matches)
+    return matches[0]
+
+
+def test_domain_packages_own_http_entrypoints():
+    for layer in ("handlers", "routers"):
+        assert not list((ROOT / layer).glob("*.py"))
+        assert layer_files(layer)
+    for package in (ROOT / "modules").iterdir():
+        if package.is_dir() and not package.name.startswith("_"):
+            assert (package / "routers").is_dir() and (package / "handlers").is_dir()
+
+
 def test_context_resources_are_split_by_business_resource():
     expected_files = (
         ("routers", "projects.py"),
@@ -444,9 +468,7 @@ def test_context_resources_are_split_by_business_resource():
     )
 
     for directory, filename in expected_files:
-        assert (PROJECT_ROOT / "src" / "testing_agent" / directory / filename).exists(), (
-            f"{directory}/{filename} is missing"
-        )
+        assert (resource_file(directory, filename)).exists(), f"{directory}/{filename} is missing"
 
 
 def test_test_assets_are_split_by_testing_domain():
@@ -457,9 +479,7 @@ def test_test_assets_are_split_by_testing_domain():
     )
 
     for directory, filename in expected_files:
-        assert (PROJECT_ROOT / "src" / "testing_agent" / directory / filename).exists(), (
-            f"{directory}/{filename} is missing"
-        )
+        assert (resource_file(directory, filename)).exists(), f"{directory}/{filename} is missing"
 
 
 def test_api_case_uses_go_style_layering():
@@ -471,14 +491,10 @@ def test_api_case_uses_go_style_layering():
     )
 
     for directory, filename in expected_files:
-        assert (PROJECT_ROOT / "src" / "testing_agent" / directory / filename).exists(), (
-            f"{directory}/{filename} is missing"
-        )
+        assert (resource_file(directory, filename)).exists(), f"{directory}/{filename} is missing"
 
-    router_source = (PROJECT_ROOT / "src" / "testing_agent" / "routers" / "api_case.py").read_text(
-        encoding="utf-8"
-    )
-    assert "testing_agent.handlers.api_case" in router_source
+    router_source = (resource_file("routers", "api_case.py")).read_text(encoding="utf-8")
+    assert "testing_agent.modules.api_testing.handlers.api_case" in router_source
     assert "testing_agent.routers.assets" not in router_source
     assert "testing_agent.routers.runs" not in router_source
 
@@ -494,13 +510,11 @@ def test_api_resources_do_not_use_legacy_asset_handlers():
 
     for resource in resources:
         for directory in ("handlers", "services", "repositories"):
-            assert (
-                PROJECT_ROOT / "src" / "testing_agent" / directory / f"{resource}.py"
-            ).exists(), f"{directory}/{resource}.py is missing"
+            assert (resource_file(directory, f"{resource}.py")).exists(), (
+                f"{directory}/{resource}.py is missing"
+            )
 
-        handler_source = (
-            PROJECT_ROOT / "src" / "testing_agent" / "handlers" / f"{resource}.py"
-        ).read_text(encoding="utf-8")
+        handler_source = (resource_file("handlers", f"{resource}.py")).read_text(encoding="utf-8")
         assert "assets_legacy" not in handler_source
 
 
@@ -514,13 +528,11 @@ def test_function_and_ui_resources_do_not_use_legacy_asset_handlers():
 
     for resource in resources:
         for directory in ("handlers", "services", "repositories"):
-            assert (
-                PROJECT_ROOT / "src" / "testing_agent" / directory / f"{resource}.py"
-            ).exists(), f"{directory}/{resource}.py is missing"
+            assert (resource_file(directory, f"{resource}.py")).exists(), (
+                f"{directory}/{resource}.py is missing"
+            )
 
-        handler_source = (
-            PROJECT_ROOT / "src" / "testing_agent" / "handlers" / f"{resource}.py"
-        ).read_text(encoding="utf-8")
+        handler_source = (resource_file("handlers", f"{resource}.py")).read_text(encoding="utf-8")
         assert "assets_legacy" not in handler_source
 
 
@@ -539,13 +551,10 @@ def test_remaining_routes_are_split_by_business_resource():
     )
 
     for filename in expected_router_files:
-        assert (PROJECT_ROOT / "src" / "testing_agent" / "routers" / filename).exists(), (
-            f"routers/{filename} is missing"
-        )
+        assert (resource_file("routers", filename)).exists(), f"routers/{filename} is missing"
 
 
 def test_split_routers_do_not_forward_aggregate_routes():
-    router_dir = PROJECT_ROOT / "src" / "testing_agent" / "routers"
     split_router_files = (
         "function_tests.py",
         "api_tests.py",
@@ -574,7 +583,7 @@ def test_split_routers_do_not_forward_aggregate_routes():
     )
 
     for router_name in split_router_files:
-        source = (router_dir / router_name).read_text(encoding="utf-8")
+        source = resource_file("routers", router_name).read_text(encoding="utf-8")
         for pattern in forbidden:
             assert pattern not in source, f"{router_name} still forwards routes with {pattern}"
 
@@ -602,15 +611,14 @@ def test_routers_do_not_import_persistence_details():
         "get_session",
     )
 
-    for path in (PROJECT_ROOT / "src" / "testing_agent" / "routers").glob("*.py"):
+    for path in layer_files("routers"):
         source = path.read_text(encoding="utf-8")
         for pattern in forbidden:
             assert pattern not in source, f"{path.name} still imports {pattern}"
 
 
 def test_handlers_do_not_import_persistence_details():
-    handlers_dir = PROJECT_ROOT / "src" / "testing_agent" / "handlers"
-    assert handlers_dir.exists(), "handlers package is missing"
+    assert layer_files("handlers")
 
     forbidden = (
         "from sqlalchemy",
@@ -619,7 +627,7 @@ def test_handlers_do_not_import_persistence_details():
         "from testing_agent.db.session",
     )
 
-    for path in handlers_dir.glob("*.py"):
+    for path in layer_files("handlers"):
         source = path.read_text(encoding="utf-8")
         for pattern in forbidden:
             assert pattern not in source, f"{path.name} still imports {pattern}"
@@ -637,7 +645,7 @@ def _session_or_transaction_attributes(path: Path) -> list[str]:
 def test_http_layer_does_not_access_sessions_or_commit():
     violations = []
     for directory in ("handlers", "routers"):
-        for path in sorted((PROJECT_ROOT / "src" / "testing_agent" / directory).glob("*.py")):
+        for path in sorted(layer_files(directory)):
             violations.extend(_session_or_transaction_attributes(path))
     assert not violations, (
         "HTTP layer must delegate session and transaction handling to services: "
@@ -873,7 +881,7 @@ def test_application_code_imports_split_models_and_schemas_directly():
     checked_dirs = ("handlers", "repositories", "routers", "services")
 
     for directory in checked_dirs:
-        for path in (PROJECT_ROOT / "src" / "testing_agent" / directory).glob("*.py"):
+        for path in layer_files(directory):
             source = path.read_text(encoding="utf-8")
             for pattern in forbidden:
                 assert pattern not in source, f"{path.name} still imports {pattern}"
@@ -888,9 +896,7 @@ def test_project_skill_storage_directory_is_kept_in_repository():
 
 def test_context_routers_delegate_to_handlers():
     for router_name in ("auth.py", "projects.py", "sprints.py", "requirements.py"):
-        source = (PROJECT_ROOT / "src" / "testing_agent" / "routers" / router_name).read_text(
-            encoding="utf-8"
-        )
+        source = (resource_file("routers", router_name)).read_text(encoding="utf-8")
         handler_module = router_name.removesuffix("s.py").removesuffix(".py")
         if router_name == "requirements.py":
             handler_module = "requirement"
@@ -898,7 +904,7 @@ def test_context_routers_delegate_to_handlers():
             handler_module = "project"
         elif router_name == "sprints.py":
             handler_module = "sprint"
-        assert f"testing_agent.handlers.{handler_module}" in source
+        assert f".handlers.{handler_module}" in source
         assert "testing_agent.services" not in source
         assert "testing_agent.api.deps" not in source
         assert "success_payload" not in source

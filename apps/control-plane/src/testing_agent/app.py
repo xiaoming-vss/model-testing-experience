@@ -16,53 +16,81 @@ from testing_agent.core.errors import (
 )
 from testing_agent.core.http_diagnostics import RequestDiagnosticsMiddleware
 from testing_agent.core.import_http import ImportEnvelopeMiddleware
-from testing_agent.routers.admin_users import router as admin_users_router
-from testing_agent.routers.ai_worker import router as ai_worker_router
-from testing_agent.routers.api_assets import router as api_assets_router
-from testing_agent.routers.api_case import router as api_case_router
-from testing_agent.routers.api_runs import router as api_runs_router
-from testing_agent.routers.api_tests import router as api_tests_router
-from testing_agent.routers.api_worker import router as api_worker_router
-from testing_agent.routers.auth import router as auth_router
-from testing_agent.routers.bugs import router as bugs_router
-from testing_agent.routers.case_visualization import router as case_visualization_router
-from testing_agent.routers.code_risk_analysis_tasks import router as code_risk_analysis_tasks_router
-from testing_agent.routers.files import router as files_router
-from testing_agent.routers.function_tests import router as function_tests_router
-from testing_agent.routers.gitlab_integrations import router as gitlab_integrations_router
-from testing_agent.routers.integration_worker import router as integration_worker_router
-from testing_agent.routers.ldap_settings import router as ldap_settings_router
-from testing_agent.routers.llm_integrations import router as llm_integrations_router
-from testing_agent.routers.monitoring_connections import router as monitoring_connections_router
-from testing_agent.routers.perf_tests import router as perf_tests_router
-from testing_agent.routers.perf_worker import router as perf_worker_router
-from testing_agent.routers.project_skills import router as project_skills_router
-from testing_agent.routers.projects import router as projects_router
-from testing_agent.routers.repository_profile_tasks import (
+from testing_agent.core.tracing import TraceMiddleware
+from testing_agent.modules.api_testing.routers.api_case import router as api_case_router
+from testing_agent.modules.api_testing.routers.api_runs import router as api_runs_router
+from testing_agent.modules.api_testing.routers.api_tests import router as api_tests_router
+from testing_agent.modules.assets.routers.api_assets import router as api_assets_router
+from testing_agent.modules.assets.routers.files import router as files_router
+from testing_agent.modules.assets.routers.function_tests import router as function_tests_router
+from testing_agent.modules.assets.routers.test_data import router as test_data_router
+from testing_agent.modules.connections.routers.gitlab_integrations import (
+    router as gitlab_integrations_router,
+)
+from testing_agent.modules.connections.routers.llm_integrations import (
+    router as llm_integrations_router,
+)
+from testing_agent.modules.connections.routers.resource_bindings import (
+    router as resource_bindings_router,
+)
+from testing_agent.modules.connections.routers.shared_services import (
+    router as shared_services_router,
+)
+from testing_agent.modules.execution.routers.case_visualization import (
+    router as case_visualization_router,
+)
+from testing_agent.modules.execution.routers.test_debug_stream import (
+    router as test_debug_stream_router,
+)
+from testing_agent.modules.execution.routers.test_orders import router as test_orders_router
+from testing_agent.modules.execution.routers.test_run_availability import (
+    router as test_run_availability_router,
+)
+from testing_agent.modules.execution.routers.test_run_events import router as test_run_events_router
+from testing_agent.modules.generation.routers.code_risk_analysis_tasks import (
+    router as code_risk_analysis_tasks_router,
+)
+from testing_agent.modules.generation.routers.repository_profile_tasks import (
     router as repository_profile_tasks_router,
 )
-from testing_agent.routers.requirement_analysis_runs import (
+from testing_agent.modules.generation.routers.requirement_analysis_runs import (
     router as requirement_analysis_runs_router,
 )
-from testing_agent.routers.requirement_software_repositories import (
+from testing_agent.modules.identity.routers.admin_users import router as admin_users_router
+from testing_agent.modules.identity.routers.auth import router as auth_router
+from testing_agent.modules.identity.routers.ldap_settings import router as ldap_settings_router
+from testing_agent.modules.integration.routers.bugs import router as bugs_router
+from testing_agent.modules.integration.routers.zentao_integrations import (
+    router as zentao_integrations_router,
+)
+from testing_agent.modules.operations.routers.runtime import router as runtime_router
+from testing_agent.modules.performance.routers.monitoring_connections import (
+    router as monitoring_connections_router,
+)
+from testing_agent.modules.performance.routers.perf_tests import router as perf_tests_router
+from testing_agent.modules.projects.routers.project_skills import router as project_skills_router
+from testing_agent.modules.projects.routers.projects import router as projects_router
+from testing_agent.modules.projects.routers.sprints import router as sprints_router
+from testing_agent.modules.reporting.routers.sprint_metrics import router as sprint_metrics_router
+from testing_agent.modules.reporting.routers.test_report_ai_tasks import (
+    router as test_report_ai_tasks_router,
+)
+from testing_agent.modules.requirements.routers.requirement_software_repositories import (
     router as requirement_software_repositories_router,
 )
-from testing_agent.routers.requirements import router as requirements_router
-from testing_agent.routers.resource_bindings import router as resource_bindings_router
-from testing_agent.routers.shared_services import router as shared_services_router
-from testing_agent.routers.sprint_metrics import router as sprint_metrics_router
-from testing_agent.routers.sprints import router as sprints_router
-from testing_agent.routers.test_data import router as test_data_router
-from testing_agent.routers.test_debug_stream import router as test_debug_stream_router
-from testing_agent.routers.test_orders import router as test_orders_router
-from testing_agent.routers.test_report_ai_tasks import router as test_report_ai_tasks_router
-from testing_agent.routers.test_run_availability import router as test_run_availability_router
-from testing_agent.routers.test_run_events import router as test_run_events_router
-from testing_agent.routers.ui_run_variables import router as ui_run_variables_router
-from testing_agent.routers.ui_runs import router as ui_runs_router
-from testing_agent.routers.ui_tests import router as ui_tests_router
-from testing_agent.routers.ui_worker import router as ui_worker_router
-from testing_agent.routers.zentao_integrations import router as zentao_integrations_router
+from testing_agent.modules.requirements.routers.requirements import router as requirements_router
+from testing_agent.modules.ui_testing.routers.ui_run_variables import (
+    router as ui_run_variables_router,
+)
+from testing_agent.modules.ui_testing.routers.ui_runs import router as ui_runs_router
+from testing_agent.modules.ui_testing.routers.ui_tests import router as ui_tests_router
+from testing_agent.modules.workers.routers.ai_worker import router as ai_worker_router
+from testing_agent.modules.workers.routers.api_worker import router as api_worker_router
+from testing_agent.modules.workers.routers.integration_worker import (
+    router as integration_worker_router,
+)
+from testing_agent.modules.workers.routers.perf_worker import router as perf_worker_router
+from testing_agent.modules.workers.routers.ui_worker import router as ui_worker_router
 from testing_agent.schemas.common import ApiResponse, MessageData, StatusData, UrlData
 from testing_agent.services.worker_lease_monitor import lifespan
 
@@ -106,12 +134,14 @@ def _install_go_contract_openapi(app: FastAPI) -> None:
     app.openapi = custom_openapi  # type: ignore[method-assign]
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, *, background_enabled: bool = True) -> FastAPI:
     settings = settings or get_settings()
     app = FastAPI(title="Model Testing Experience API", version="1.0.0", lifespan=lifespan)
     app.state.settings = settings
+    app.state.background_enabled = background_enabled
     app.add_middleware(ImportEnvelopeMiddleware, limits=settings.asset_import)
     app.add_middleware(RequestDiagnosticsMiddleware)
+    app.add_middleware(TraceMiddleware)
 
     @app.exception_handler(AppError)
     async def handle_app_error(request: Request, exc: AppError) -> JSONResponse:
@@ -148,6 +178,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     v1.include_router(test_data_router)
     v1.include_router(auth_router, tags=["Auth"])
     v1.include_router(admin_users_router, tags=["Admin Users"])
+    v1.include_router(runtime_router, tags=["Runtime"])
     v1.include_router(ldap_settings_router, tags=["LDAP Settings"])
     v1.include_router(projects_router, tags=["Projects"])
     v1.include_router(sprints_router, tags=["Sprints"])
@@ -192,6 +223,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     _install_go_contract_openapi(app)
     return app
+
+
+def create_api_app() -> FastAPI:
+    return create_app(background_enabled=False)
 
 
 app = create_app()

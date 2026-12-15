@@ -28,7 +28,7 @@ from testing_agent.core.utc import naive_utcnow
 from testing_agent.db.session import get_session
 from testing_agent.models import Base
 from testing_agent.models.api_collection import ApiCollection
-from testing_agent.models.api_collection_run import ApiCollectionRun, ApiCollectionRunItem
+from testing_agent.models.api_collection_run import ApiCollectionRun
 from testing_agent.models.api_environment import ApiEnvironment
 from testing_agent.models.bug import Bug
 from testing_agent.models.bug_activity import BugActivity
@@ -203,23 +203,25 @@ async def test_live_overlapping_legacy_collection_reuses_first_delivered_snapsho
         scope = ApiCollectionRun.collection_run_id == run_id
         payload = payload.where(scope)
         run = await session.scalar(select(ApiCollectionRun).where(scope))
-        item = await session.scalar(
-            select(ApiCollectionRunItem).where(ApiCollectionRunItem.collection_run_id == run_id)
-        )
-        run.private_payload = item.files_snapshot = None
+        # Legacy requests may be rebuilt only at the first START. The frozen
+        # file binding remains mandatory and cannot be inferred from live inputs.
+        run.private_payload = None
         task = await collection_task(files, run_id)
-        await start_task(files, task)
+        task.status = "claimed"
+        task.worker_id = "worker-1"
+        task.lease_expires_at = naive_utcnow() + timedelta(minutes=5)
+        await session.commit()
         endpoint = f"/internal/api-worker/tasks/{task.task_id}"
 
     discovered, resume = asyncio.Event(), asyncio.Event()
 
     class PausedDiscovery(AsyncSession):
-        async def scalars(self, statement, *args, **kwargs):
-            rows = await super().scalars(statement, *args, **kwargs)
-            if "SELECT api_collection_run_items.case_id" in str(statement):
+        async def scalar(self, statement, *args, **kwargs):
+            # Pause the overlapping read before it takes the queue row lock.
+            if not discovered.is_set() and "FROM worker_tasks" in str(statement):
                 discovered.set()
                 await asyncio.wait_for(resume.wait(), 10)
-            return rows
+            return await super().scalar(statement, *args, **kwargs)
 
     paused_sessions = async_sessionmaker(
         sessions.kw["bind"], class_=PausedDiscovery, expire_on_commit=False
@@ -238,6 +240,8 @@ async def test_live_overlapping_legacy_collection_reuses_first_delivered_snapsho
         base_url="http://local.test",
         headers={"X-Worker-Token": settings[0].worker_key},
     ) as client:
+        started = await client.post(f"{endpoint}/started", json={"workerId": "worker-1"})
+        assert started.status_code == 200, started.text
         async with asyncio.TaskGroup() as group:
             overlapping = group.create_task(
                 client.get(f"{endpoint}/snapshot", headers={"X-Replay-Probe": "pause"})
@@ -530,6 +534,28 @@ async def test_live_cleanup_competing_instances_and_failure_recovery(live, monke
 
 
 async def test_live_backup_restore_references_and_hashes(live, tmp_path):
+    from support.mysql_initialization import seed_row
+
+    from testing_agent.models import ApiCaseRun
+    from testing_agent.repositories.run_archive import hydrate, move_history
+
+    payload = {"body": "归档恢复校验" * 100}
+
+    def archive_response(sync_session):
+        now = naive_utcnow()
+        run = seed_row(
+            sync_session.connection(),
+            ApiCaseRun.__table__,
+            {
+                "status": "success",
+                "finished_at": now - timedelta(days=120),
+                "response_snapshot_json": payload,
+            },
+        )
+        counts = move_history(sync_session, now - timedelta(days=90), 1, apply=True)
+        assert counts["api_case_runs"] == 1
+        return run["id"]
+
     settings, sessions = live
     async with sessions() as session:
         files = StoredFileService(session, settings[0].s3)
@@ -606,9 +632,11 @@ async def test_live_backup_restore_references_and_hashes(live, tmp_path):
             )
         )
         await session.commit()
+        archive_id = await session.run_sync(archive_response)
+        await session.commit()
     # Fixture writers have stopped; use a real MySQL read lock while copying RustFS.
     bundle = tmp_path / "bundle"
-    summary = await asyncio.to_thread(create_backup, settings[0], bundle)
+    summary = await asyncio.to_thread(create_backup, settings[0], bundle, online=True)
     assert summary["referencedFiles"] == 2
     assert summary["tables"] == len(Base.metadata.tables)
     restored = await asyncio.to_thread(restore_backup, settings[1], bundle)
@@ -616,6 +644,10 @@ async def test_live_backup_restore_references_and_hashes(live, tmp_path):
     engine = create_async_engine(settings[1].database_url)
     try:
         async with async_sessionmaker(engine, expire_on_commit=False)() as session:
+            run = await session.get(ApiCaseRun, archive_id)
+            assert run.details_archived and run.response_snapshot_json is None
+            await hydrate(session, [run])
+            assert run.response_snapshot_json == payload
             files = StoredFileService(session, settings[1].s3)
             operations = list(await session.scalars(select(FileVerification)))
             assert all(item.bucket == settings[1].s3.bucket for item in operations)
@@ -832,6 +864,7 @@ async def test_live_queue_claims_are_unique_and_expired_leases_fail_closed(live)
     from testing_agent.models.worker_task import WorkerTask
     from testing_agent.repositories.worker_task import WorkerTaskRepository
     from testing_agent.schemas.workers import WorkerClaimRequest
+    from testing_agent.services.worker_lease_recovery import WorkerLeaseRecovery
     from testing_agent.services.worker_task import WorkerTaskService
 
     _, sessions = live
@@ -885,7 +918,7 @@ async def test_live_queue_claims_are_unique_and_expired_leases_fail_closed(live)
         for task in await session.scalars(select(WorkerTask)):
             task.lease_expires_at = naive_utcnow() - timedelta(seconds=1)
         await session.commit()
-        await WorkerTaskService(WorkerTaskRepository(session)).expire_leases("ui")
+        await WorkerLeaseRecovery(WorkerTaskRepository(session)).expire_leases("ui")
         assert {task.status for task in await session.scalars(select(WorkerTask))} == {"error"}
         assert {run.status for run in await session.scalars(select(UiTestCaseRun))} == {"error"}
     assert await claim("worker-4") is None

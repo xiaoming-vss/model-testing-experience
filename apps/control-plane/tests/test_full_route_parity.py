@@ -182,9 +182,9 @@ def test_missing_go_routes_are_exposed():
 
 
 def test_v1_routes_do_not_return_bare_list_response_models():
-    router_root = Path("src/testing_agent/routers")
+    router_root = Path("src/testing_agent/modules")
     offenders = []
-    for router_path in router_root.glob("*.py"):
+    for router_path in router_root.glob("*/routers/*.py"):
         text = router_path.read_text(encoding="utf-8")
         if "ApiResponse[list[" in text:
             offenders.append(str(router_path))

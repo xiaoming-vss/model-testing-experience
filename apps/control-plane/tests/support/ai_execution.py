@@ -113,6 +113,9 @@ class AsyncSessionAdapter:
         with self.sync.begin_nested():
             yield
 
+    def get_bind(self):
+        return self.sync.get_bind()
+
     async def run_sync(self, fn, *args, **kwargs):
         return fn(self.sync, *args, **kwargs)
 

@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, OperationalError
 
 from testing_agent.core.errors import AppError, ErrNotFound
+from testing_agent.core.tracing import bind_task
 from testing_agent.core.utc import as_utc
 from testing_agent.domain.integration_execution import (
     ACTIVE_JOB_STATUSES,
@@ -31,6 +32,7 @@ from testing_agent.models.integration_job import (
     IntegrationJobStep,
 )
 from testing_agent.repositories.integration_job import IntegrationJobRepository
+from testing_agent.repositories.runtime import RuntimeRepository
 from testing_agent.schemas.integration_job import (
     IntegrationClaimRequest,
     IntegrationFailureRequest,
@@ -198,7 +200,9 @@ class IntegrationJobService:
             if receipt is None or receipt.request_digest != request_digest:
                 raise conflict("领取请求冲突") from None
             return receipt.response_json
-        if not enabled:
+        runtime = RuntimeRepository(self.repository.session)
+        node = await runtime.contact("integration", body.worker_id, body.task_types)
+        if not enabled or node.draining:
             return receipt.response_json
         excluded: list[int] = []
         for _ in range(100):
@@ -230,6 +234,8 @@ class IntegrationJobService:
                     raise
                 await self.cancel(job, "access_revoked")
                 continue
+            if not await runtime.permits(node, job.project_id):
+                continue
             if await self.repository.target_busy(job.target_key):
                 continue
             # The nullable unique target constraint coordinates concurrent CP/Worker replicas.
@@ -259,6 +265,7 @@ class IntegrationJobService:
                     "leaseSeconds": self.lease_seconds,
                 }
             }
+            bind_task(job)
             receipt.job_id = job.job_id
             receipt.response_json = response
             return response
@@ -294,6 +301,7 @@ class IntegrationJobService:
             raise ErrNotFound()
         if job.recovery_required:
             raise conflict("该任务处于恢复隔离，不能领取、回传或重新执行")
+        bind_task(job)
         return job
 
     async def heartbeat(self, job_id: str, identity: IntegrationWorkerIdentity) -> dict[str, Any]:

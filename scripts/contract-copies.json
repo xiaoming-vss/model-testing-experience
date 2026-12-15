@@ -1,6 +1,12 @@
 {
   "groups": [
     {
+      "canonical": "apps/perf-worker/src/testing_agent_perf_worker/contracts/perf_http.py",
+      "targets": [
+        "apps/control-plane/src/testing_agent/domain/perf_http.py"
+      ]
+    },
+    {
       "canonical": "apps/control-plane/default-skills/mtx-analyze-case-visualization/references/contract.py",
       "targets": [
         "apps/control-plane/src/testing_agent/domain/case_visualization/contract.py",

@@ -74,10 +74,10 @@ python3 scripts/manage.py compose logs -f
 
 ### 已盖戳 MySQL 的测试数据结构同步
 
-适用于已盖戳为 `20261103_0001` 的预发布库。`migrate --check` 只读检查新增版本表及主键、唯一约束和外键、集合条目的可空文件快照列和存储用途注释。旧库或部分同步时退出非零。`--sync-test-data` 在 MySQL 命名锁内只补齐这些结构，保留集合条目、文件记录、已有快照与 revision。异常列定义或冲突数据需停止并核查，修正后可重跑。其他历史版本的结构差异仍按原有运维流程处理。
+适用于已盖戳为 `20261103_0001` 的预发布库。`migrate --check` 只读检查全库结构，并专项核对新增版本表及主键、唯一约束和外键、集合条目的可空文件快照列和存储用途注释。旧库或部分同步时退出非零。`--sync-test-data` 在 MySQL 命名锁内只补齐这些结构，保留集合条目、文件记录、已有快照与 revision。异常列定义或冲突数据需停止并核查，修正后可重跑。其他历史版本的结构差异仍按原有运维流程处理。
 
 1. 在维护窗口阻止新任务，等待 API 集合与 UI 调试、测试集等在途任务与回传结束。停止应用写入和 Worker 领取，并保存可恢复的数据库和对象存储备份。保留当前集成加密密钥以读取运行快照。先用目标库的隔离备份副本演练并比对结构、行数及代表性存量值。
-2. 使用新控制面代码和指向目标 MySQL 的明确配置执行 `python3 scripts/manage.py migrate --check`、`python3 scripts/manage.py migrate --sync-test-data`、再执行 `python3 scripts/manage.py migrate --check`。执行账号需有相关 schema 的 `CREATE`、`ALTER`、`INDEX`、`REFERENCES` 及读取权限。MySQL DDL 分步提交，中断时保持应用停写并重跑同步。已有库禁止用基线 downgrade。
+2. 使用新控制面代码和指向目标 MySQL 的明确配置执行 `python3 scripts/manage.py migrate --check`、`python3 scripts/manage.py migrate --sync-test-data`、按[全库治理流程](control-plane/database-schema.md#数据库治理和恢复)核对并补齐调度和归档结构，再执行 `python3 scripts/manage.py migrate --check`。执行账号需有相关 schema 的 `CREATE`、`ALTER`、`INDEX`、`REFERENCES` 及读取权限。MySQL DDL 分步提交，中断时保持应用停写并重跑同步。已有库禁止用基线 downgrade。
 3. 确认新版 API/UI Worker 已覆盖所有 UI 队列领取者，再恢复控制面和 Studio。以合成项目验证 S3 封存对象读取及三类运行，包括浏览器上传、下载和 UI 实时调试。已有数据库上的 Compose 外部库启动不会自动迁移，应先执行这组显式检查。
 
 在应用容器内使用其控制面配置执行 `python -m testing_agent.db.schema --check` 和 `python -m testing_agent.db.schema --sync-test-data`。Compose 可用 `python3 scripts/manage.py compose run --rm migrate python -m testing_agent.db.schema --sync-test-data`。Helm 使用新控制面镜像的隔离维护 Job 执行同一命令，然后执行常规升级，迁移 hook 会复查结构。
@@ -142,7 +142,7 @@ python3 scripts/manage.py compose up -d --build --no-deps ai-worker
 
 更改 `shared.worker_token` 后需要重启控制面、AI Worker 和 API/UI Worker；更改 `shared.integration_worker_token` 后需要重启控制面和 integration-worker；更改 `shared.perf_worker_token` 后需要重启控制面和 perf-worker。更改数据库结构后需要重新执行迁移。每个子目录仍可按自己的 README 单独构建镜像。
 
-性能 Worker 已加入 Compose，使用独立 `shared.perf_worker_token`、生成配置和匿名 `/app/runtime` 卷。一个容器同时只执行一个 k6 任务；提高压测并发需要增加副本或部署到独立压测主机。K8s/Helm 暂未提供。运行说明见 [性能 Worker](perf-worker/README.md)。
+性能 Worker 已加入 Compose，使用独立 `shared.perf_worker_token`、生成配置和匿名 `/app/runtime` 卷。一个容器同时只执行一个 k6 任务；提高压测并发需要增加副本或部署到独立压测主机。K8s 见 [性能节点部署](deployment-k8s.md#perf-worker)。运行说明见 [性能 Worker](perf-worker/README.md)。
 
 独立集成 Worker 的启动、扩容、排空和结果日志说明见 [integration-worker 运维](integration-worker/README.md)。执行开关默认关闭，启动该进程不会自动切换现有项目。
 

@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 import json
+import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from testing_agent.core.enums import RUN_ACTIVE_STATUSES, RUN_CLOSED_STATUSES, RunStatus
 from testing_agent.core.errors import ErrBadRequest
+from testing_agent.core.tracing import bind_task
+from testing_agent.core.utc import as_utc
+from testing_agent.core.worker_protocol import WORKER_PROTOCOL_LOGGER
 from testing_agent.domain.suite_run_items import ITEM_COUNT_FIELDS
 from testing_agent.domain.worker_context import (
     AiWorkerContext,
@@ -70,6 +74,26 @@ def parse_event_time(value: str | None) -> datetime | None:
         return datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError:
         return None
+
+
+def record_queue_wait(task: WorkerTask) -> None:
+    """Observe committed first claims only. Replays must not contribute extra samples."""
+    bind_task(task)
+    created_at = getattr(task, "created_at", None)
+    if task.heartbeat_at is None or not isinstance(created_at, datetime):
+        return
+    elapsed = as_utc(task.heartbeat_at) - as_utc(created_at)
+    logging.getLogger(WORKER_PROTOCOL_LOGGER).info(
+        json_text(
+            {
+                "metric": "worker_queue_wait_ms",
+                "domain": task.domain,
+                "task_id": task.task_id,
+                "run_id": task.run_id,
+                "value": max(0, int(elapsed.total_seconds() * 1000)),
+            }
+        )
+    )
 
 
 async def update_task_claimed(

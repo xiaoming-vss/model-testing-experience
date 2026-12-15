@@ -26,7 +26,7 @@ class FakeWorkerRepository:
             return ApiWorkerContext(task.case_id, task.collection_id, task.collection_run_id)
         return UiWorkerContext(task.case_id, task.suite_id)
 
-    async def claim_pending(self, domain: str):
+    async def claim_pending(self, domain: str, capabilities=(), *, worker_id="", offered=()):
         return self.task if domain == "ui" else None
 
     async def commit(self):

@@ -23,6 +23,7 @@ from testing_agent.schemas.workers import (
     WorkerProgressRequest,
     WorkerTaskEventRequest,
 )
+from testing_agent.services.worker_lease_recovery import WorkerLeaseRecovery
 from testing_agent.services.worker_task import WorkerTaskService
 
 
@@ -76,7 +77,7 @@ async def test_legacy_ai_queue_is_rejected_without_mutation(mysql, monkeypatch):
                 with pytest.raises(AppError) as rejected:
                     await action
                 assert rejected.value.http_code == 404
-            assert await service.expire_leases("ai") == 0
+            assert await WorkerLeaseRecovery(service.repository).expire_leases("ai") == 0
             from testing_agent.services import integration_lifecycle
             from testing_agent.services.worker_authorization import revoke_executions
 

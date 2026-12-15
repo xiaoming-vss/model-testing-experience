@@ -1,0 +1,10 @@
+[Unit]
+Description=MTX verified MySQL and object backup with bounded history archive
+
+[Service]
+Type=oneshot
+WorkingDirectory=@ROOT@/apps/control-plane
+Environment=APP_CONF=config/local.toml
+UMask=0077
+ExecStart="@ROOT@/apps/control-plane/.venv/bin/python" -m testing_agent.cli.maintenance --directory %h/.local/state/mtx/db-maintenance --archive-days 90 --batch 50
+TimeoutStartSec=2h

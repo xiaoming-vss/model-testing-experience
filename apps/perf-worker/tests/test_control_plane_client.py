@@ -259,6 +259,7 @@ async def test_claim_reuses_request_identity_after_lost_response(tmp_path: Path)
         await client.close()
 
     assert requests[0]["workerId"] == "worker-1"
+    assert requests[0]["capabilities"] == ["perf-spec-1.1"]
     assert requests[0]["claimRequestId"]
     assert requests[0] == requests[1] == requests[2]
     assert requests[3]["claimRequestId"] != requests[0]["claimRequestId"]

@@ -22,6 +22,7 @@ from pydantic import (
 from pydantic.alias_generators import to_camel
 
 from ..core.errors import SpecError, format_validation_error
+from .perf_http import HttpMethod, normalize_method
 
 SUPPORTED_SPEC_VERSIONS = frozenset({"1.0", "1.1"})
 
@@ -53,16 +54,6 @@ class WireModel(BaseModel):
         populate_by_name=True,
         extra="forbid",
     )
-
-
-class HttpMethod(StrEnum):
-    GET = "GET"
-    POST = "POST"
-    PUT = "PUT"
-    PATCH = "PATCH"
-    DELETE = "DELETE"
-    HEAD = "HEAD"
-    OPTIONS = "OPTIONS"
 
 
 class ContentType(StrEnum):
@@ -185,6 +176,8 @@ class StepSpec(WireModel):
     extract: list[ExtractSpec] = Field(default_factory=list)
     on_failure: FailurePolicy = FailurePolicy.ABORT_ITERATION
     think_time_ms: int = Field(default=0, ge=0)
+
+    _method = field_validator("method", mode="before")(normalize_method)
 
     @field_validator("expected_statuses")
     @classmethod

@@ -75,7 +75,7 @@ async def test_report_waits_for_current_daily_metrics_as_project_member(
                 sprint_daily_metrics_service=SprintDailyMetricsService(
                     SprintDailyMetricsRepository(reporter)
                 ),
-                ensure_project_access=GenerationAccess(repository).ensure_project_access,
+                ensure_project_access=GenerationAccess(repository).ensure_report_access,
             )
             async with asyncio.timeout(10), asyncio.TaskGroup() as group:
                 report = group.create_task(

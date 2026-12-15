@@ -68,14 +68,13 @@ class TestReportWorkflow:
         sprint_id = str(body.get("sprintId") or body.get("sprint_id") or "")
         if not sprint_id:
             raise ErrBadRequest()
-        # Take both locks before a non-owner's role read opens the new MySQL snapshot.
+        # Recheck access with current locking reads before locking the sprint.
+        # The first consistent read must observe the previous sprint writer's commit.
         await self.repository.commit()
-        if await self.repository.get_project_for_update(project_id) is None:
-            raise ErrNotFound()
+        await self.ensure_project_access(user_id, project_id, action="execute")
         sprint = await self.repository.get_sprint_for_update(sprint_id)
         if sprint is None or sprint.project_id != project_id:
             raise ErrNotFound()
-        await self.ensure_project_access(user_id, project_id, action="execute")
         existing = await self.repository.get_task_by_project_sprint_type(
             project_id, sprint_id, task_type_for("test_report")
         )

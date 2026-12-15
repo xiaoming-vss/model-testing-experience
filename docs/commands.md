@@ -2,7 +2,7 @@
 
 - 状态：现行
 - 负责人：platform maintainers
-- 最近复核：2026-12-14
+- 最近复核：2026-12-15
 - 复核周期：每季度
 - 适用范围：全仓库检查、测试、构建与部署校验命令
 - 变更/废弃：按[规范变更检查清单](agents/domain.md#规范变更检查清单)执行；影响跨项目契约时先记录 ADR 并通知消费方。
@@ -28,18 +28,21 @@
 | 补齐已有配置 | `python3 scripts/manage.py upgrade-config` | 已有 `config/platform.toml`；只补缺项，不轮换密钥 |
 | 生成本地运行配置 | `python3 scripts/manage.py configure --mode local` | 已执行 `init`；写入各项目被忽略的运行配置和 studio `.env.local` |
 | 生成 Docker 配置 | `python3 scripts/manage.py configure --mode docker` | 已执行 `init`；写入 `.runtime/docker/` 和 `.runtime/compose.env` |
+| 运行调度架构测试 | 在 `apps/control-plane` 运行 `uv run --locked --extra dev python -m pytest -q tests/test_runtime_control.py tests/test_runtime_mysql.py` | MySQL 部分需可丢弃的空测试库，覆盖选主、限额与旧基线同步 |
 | 根编排测试 | `python3 -m unittest discover -s tests -v` | Python 3.11+；需要容器的用例在缺少环境时显式跳过 |
 | Compose 配置校验 | `python3 scripts/manage.py compose config --quiet` | 已执行 `init`；Docker Engine 与 Compose v2+ |
 | 六镜像构建验证 | `scripts/build_images.sh [app ...]` | Docker BuildKit、uv、npm 和可访问的镜像仓库；先校验锁文件再构建 |
 | 本地启动单个服务 | `python3 scripts/manage.py run <control-plane\|ai-worker\|api-ui-worker\|integration-worker\|perf-worker\|studio>` | 已安装对应项目依赖 |
 | 数据库迁移 | `python3 scripts/manage.py migrate` | 空库初始化基线，已有库检查测试数据结构 |
-| 同 revision 测试数据结构检查与同步 | `python3 scripts/manage.py migrate --check` / `python3 scripts/manage.py migrate --sync-test-data` | 已盖戳 MySQL；写入结构前按[部署流程](deployment.md#已盖戳-mysql-的测试数据结构同步)备份并停写 |
+| 全库预检与维护 | `python3 scripts/manage.py db check`、`db plan`、`db integrity`、`db sync`、`db verify-restore` | [数据库治理与归档](control-plane/database-schema.md#数据库治理和恢复)，写操作需显式 `--apply` |
+| 全库检查与测试数据专项同步 | `python3 scripts/manage.py migrate --check` / `python3 scripts/manage.py migrate --sync-test-data` | 已盖戳 MySQL；写入结构前按[部署流程](deployment.md#已盖戳-mysql-的测试数据结构同步)备份并停写 |
 | K8s chart 静态检查 | `for chart in deploy/helm/charts/*; do helm lint "$chart"; done` | 已安装 Helm；K8s 不是本地默认部署方式 |
 | Helm chart 模板检查 | `python3 -m unittest tests.test_helm_charts -v` | 已安装 Helm；复制自检不依赖 Helm，渲染用例在未安装时跳过 |
 | K8s values 模板一致性检查 | `python3 scripts/check_k8s_config.py` | Python 3.11+；对比 `config/platform.example.toml` 与 chart 默认 values，不访问集群 |
 | K8s values 部署一致性检查 | `python3 scripts/check_k8s_config.py --platform-config config/platform.toml --values-dir .runtime/k8s` | 已执行 `init` 并填写实际 values；strict，关键字段缺失或漂移时非零 |
 | 文档一致性检查 | `python3 scripts/check_docs.py` | 默认不访问外部网络；`--check-urls` 可选检查外部链接 |
 | 文档检查脚本测试 | `python3 -m unittest tests.test_documents -v` | — |
+| 性能用例跨进程编译 | `python3 -m unittest tests.test_perf_execution_contract -v` | 需要两个项目已安装的 .venv；控制面生成 1.0、1.1 用例，由 Perf Worker 编译。缺少环境会跳过 |
 | 契约副本一致性检查 | `python3 scripts/sync_contract_copies.py --check` | 逐字节比较规范源与各项目副本；漂移时非零 |
 | 集成 Worker 容器隔离验收（opt-in） | `MTX_TEST_INTEGRATION_WORKER_RUNTIME=1 python3 -m unittest tests.test_integration_worker_runtime -v` | Docker Engine；先构建 `mtx/integration-worker:split-validation` 或用 `MTX_TEST_INTEGRATION_WORKER_IMAGE` 指定镜像；默认跳过 |
 | 禅道 MCP 容器验收（opt-in） | `MTX_TEST_ZENTAO_MCP_RUNTIME=1 python3 -m unittest tests.test_zentao_mcp_runtime -v` | Docker Engine；创建一次性 MCP 容器，默认跳过 |
@@ -82,7 +85,7 @@ scripts/build_images.sh control-plane studio
 | 本地单用例报告表 | `uv run --locked python scripts/prepare_perf_report_schema.py --config config/local.toml` | 只检查本机开发库。确认当前基线且缺表时追加 `--apply`，仅创建报告表和索引，随后再次只读检查 |
 | 数据库迁移 | `uv run --locked python -m testing_agent.db.schema` | 明确 `APP_CONF`；应用基线并检查测试数据结构 |
 
-真实 MySQL、对象存储和并发锁行为需要单独验收：
+真实 MySQL、对象存储和并发锁行为需要单独验收。可将测试按 `not mysql and not live`、`mysql`、`live` 三个互斥集合依次执行，后两组串行运行。第一组的实时 UI 产物清理需要 `REALTIME_TEST_S3_ENDPOINT` 指向使用测试夹具账号的隔离对象存储。禁止指向业务库或业务桶。
 
 - `CONTROL_PLANE_TEST_DATABASE_URL`：指向可丢弃的 MySQL 测试库后运行对应专项。库名必须以 `_test` 结尾且为空；账号还需要创建数据库的权限，候选切换专项会另建一个临时库。
 - `CONTROL_PLANE_STORAGE_LIVE`：启用真实对象存储验收后运行对应专项。
@@ -102,6 +105,8 @@ scripts/build_images.sh control-plane studio
 | 功能测试点生成和复核 | `uv run --locked --group dev python -m unittest discover -s tests/unit/tasks/functional_case_generate -t .` | 模拟模型调用 |
 | Ruff 检查 | `uv run --locked --group dev ruff check .` | — |
 | Ruff 格式检查 | `uv run --locked --group dev ruff format --check <修改的源码及测试路径>` | — |
+
+额外验收可在运行 unittest 时设置 `PI_RUNTIME_SMOKE=1` 并将本项目的 `node_modules/.bin` 放在 PATH 首位。签名下载中断测试使用 `AI_WORKER_STORAGE_LIVE=1` 和 `S3_LIVE_SESSION_FILE`，独立测试会话中的可选 `port` 指定回环端口，默认 9000。令牌、签名和会话文件不可入库。
 
 本项目未配置 mypy；公共接口类型按[通用后端规则](agents/backend-development.md)通过审查和契约测试验证。模拟模型回归不代表真实 LLM、GitLab 或 S3 已完成验收。
 

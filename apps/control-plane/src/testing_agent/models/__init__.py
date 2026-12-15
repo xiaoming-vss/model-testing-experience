@@ -68,6 +68,8 @@ from testing_agent.models.requirement_software_repository import (
 )
 from testing_agent.models.resource_binding import ResourceBinding
 from testing_agent.models.revoked_access_token import RevokedAccessToken
+from testing_agent.models.run_archive import ApiDetail, PerfDetail, SuiteDetail, UiDetail
+from testing_agent.models.runtime import ProjectDispatch, WorkerNode
 from testing_agent.models.shared_service import ServiceAuthorization, SharedService
 from testing_agent.models.software_repository import SoftwareRepository
 from testing_agent.models.sprint import Sprint
@@ -164,4 +166,10 @@ __all__ = [
     "AuthRuntime",
     "User",
     "WorkerTask",
+    "WorkerNode",
+    "ApiDetail",
+    "UiDetail",
+    "SuiteDetail",
+    "PerfDetail",
+    "ProjectDispatch",
 ]

@@ -1,0 +1,6 @@
+apiVersion: v2
+name: perf-worker
+description: MTX k6 performance execution nodes
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

@@ -16,6 +16,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
+from testing_agent.core.tracing import traceparent as current_traceparent
 from testing_agent.db.base import Base, CreatedAt, IdPk, UpdatedAt
 
 
@@ -26,6 +27,7 @@ class IntegrationJob(Base):
         UniqueConstraint("active_scope", name="uk_integration_job_active_scope"),
         UniqueConstraint("active_target", name="uk_integration_job_active_target"),
         UniqueConstraint("claim_key", name="uk_integration_job_claim_key"),
+        Index("ix_integration_project_active", "project_id", "status", "id"),
         Index("ix_integration_jobs_queue", "status", "created_at", "id"),
         Index("ix_integration_jobs_lease", "status", "lease_expires_at"),
         Index("ix_integration_jobs_bug", "project_id", "bug_id", "id"),
@@ -35,6 +37,9 @@ class IntegrationJob(Base):
     )
 
     id: Mapped[IdPk] = mapped_column(comment="数据库内部主键")
+    traceparent: Mapped[str | None] = mapped_column(
+        String(55), default=current_traceparent, comment="入队请求的 W3C 追踪上下文，未采集时为空"
+    )
     job_id: Mapped[str] = mapped_column(String(64), unique=True, comment="集成任务业务标识")
     protocol_version: Mapped[int] = mapped_column(Integer, comment="集成执行协议版本")
     task_type: Mapped[str] = mapped_column(
@@ -196,7 +201,10 @@ class IntegrationClaimReceipt(Base):
     """Persist empty claims and all generations, including response-loss retries."""
 
     __tablename__ = "integration_claim_receipts"
-    __table_args__ = {"comment": "集成 Worker 领取请求回执；保留空领取及历次领取响应"}
+    __table_args__ = (
+        Index("ix_claim_receipts_retention", "created_at", "claim_key"),
+        {"comment": "集成 Worker 领取请求回执；保留空领取及历次领取响应"},
+    )
     claim_key: Mapped[str] = mapped_column(
         String(64), primary_key=True, comment="Worker 领取幂等键"
     )

@@ -2,7 +2,7 @@
 
 - 状态：现行
 - 负责人：platform maintainers
-- 最近复核：2026-11-20
+- 最近复核：2026-12-15
 - 复核周期：每季度
 - 适用范围：`docs/records/` 与 `docs/<project>/records/`
 - 变更/废弃：按[规范变更检查清单](../agents/domain.md#规范变更检查清单)执行。
@@ -28,6 +28,10 @@
 ## 索引
 
 ### 跨项目
+
+- [2026-12-15 数据库持续维护及回归验收](2026-12-15-database-operations.md)
+- [2026-12-15 三阶段数据库架构整改验收](2026-12-15-database-architecture.md)
+- [2026-12-15 运行治理与架构整改验收](2026-12-15-runtime-architecture-acceptance.md)
 
 - [2026-12-14 性能生成本机联调](2026-12-14-perf-local-acceptance.md)
 

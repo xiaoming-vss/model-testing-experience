@@ -1,5 +1,7 @@
 # 前端（studio）
 
+候选工作区的“采用并生成下一阶段”读取控制面返回的 `continuationStage`。缺少目标时仍可独立采用。升级顺序见 [ADR 0066](../control-plane/adr/0066-stage-continuation-and-perf-claim.md)。
+
 历史验收：[候选工作区独立采用视觉验收](records/2026-11-22-independent-adoption-visual-check.md)、[候选侧栏视觉验收](records/2026-11-21-candidate-sidebar-visual-check.md)、[EntityCard 颜色回归](records/2026-11-20-entity-card-visual-check.md)。
 
 [UI 用例三阶段原文审核](../control-plane/ui-three-stage-generation.md)
@@ -7,6 +9,8 @@
 React 单页应用，提供项目、迭代、需求、功能/API/UI/性能测试资产、AI 任务与执行报告的完整工作台。整体设计说明见 [DESIGN](DESIGN.md)，领域术语见 [CONTEXT](CONTEXT.md)，结构与代码规范见 [STRUCTURE](STRUCTURE.md)，界面布局与交互规范见 [UI-GUIDELINES](UI-GUIDELINES.md)。
 
 需求分析第一阶段的来源与事实核对见 [材料对照视图](requirement-material-comparison.md)，第二阶段的模块、流程和规则核对见 [需求理解对照视图](requirement-understanding-comparison.md)。禅道同步的异步提交、轮询与恢复交互见 [集成任务交互](zentao-sync-jobs.md)。
+
+系统管理员通过头像菜单进入[运行中心](../control-plane/README.md#运行治理)，可查看任务等待与节点状态，修改节点标签、排空开关和项目调度策略。
 
 [需求详情测试设计工作区](requirement-design-workspace.md)
 

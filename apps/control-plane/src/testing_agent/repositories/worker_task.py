@@ -18,6 +18,7 @@ from testing_agent.models.ui_test_suite_run import UiTestSuiteRunItem
 from testing_agent.models.worker_task import WorkerTask
 from testing_agent.repositories.api_case import lock_api_cases_for_read
 from testing_agent.repositories.base import BaseRepository
+from testing_agent.repositories.runtime import RuntimeRepository
 from testing_agent.repositories.worker_context import read_worker_context
 
 MATCH_PENDING_TIMEOUT = timedelta(minutes=5)
@@ -180,29 +181,62 @@ class WorkerTaskRepository(BaseRepository):
         )
 
     async def claim_pending(
-        self, domain: str, capabilities: tuple[str, ...] = (), *, skip_locked: bool = True
+        self,
+        domain: str,
+        capabilities: tuple[str, ...] = (),
+        *,
+        skip_locked: bool = True,
+        worker_id: str = "",
+        offered: tuple[str, ...] = (),
     ) -> WorkerTask | None:
-        # Match the API/UI claim path: READ COMMITTED avoids next-key/gap locks
-        # when the row leaves the pending index under MySQL REPEATABLE READ.
+        return await self._claim((domain,), capabilities, skip_locked, worker_id, offered)
+
+    async def claim_oldest_api_ui(
+        self,
+        capabilities: tuple[str, ...] = (),
+        *,
+        worker_id: str = "",
+        offered: tuple[str, ...] = (),
+    ) -> WorkerTask | None:
+        return await self._claim(("api", "ui"), capabilities, True, worker_id, offered)
+
+    async def _claim(
+        self,
+        domains: tuple[str, ...],
+        capabilities: tuple[str, ...],
+        skip_locked: bool,
+        worker_id: str,
+        offered: tuple[str, ...],
+    ) -> WorkerTask | None:
+        # READ COMMITTED avoids next-key locks and sees newly committed quota usage.
         if (
             isinstance(self.session, AsyncSession)
             and self.session.get_bind().dialect.name == "mysql"
         ):
             await self.session.connection(execution_options={"isolation_level": "READ COMMITTED"})
-        row = await self.session.scalar(
+        runtime = RuntimeRepository(self.session)
+        nodes = {
+            domain: await runtime.contact(domain, worker_id, offered)
+            for domain in domains
+            if worker_id
+        }
+        enabled = [d for d in domains if d not in nodes or not nodes[d].draining]
+        if not enabled:
+            return None
+        query = (
             select(WorkerTask)
             .where(
-                WorkerTask.domain == domain,
+                WorkerTask.domain.in_(enabled),
                 WorkerTask.status == "pending",
                 WorkerTask.required_capability.is_(None)
                 | and_(
                     WorkerTask.required_capability.in_(capabilities),
                     WorkerTask.created_at > datetime.now(UTC) - MATCH_PENDING_TIMEOUT
-                    if domain == "ai"
+                    if domains == ("ai",)
                     else true(),
                 ),
             )
-            .order_by(WorkerTask.created_at.asc(), WorkerTask.id.asc())
+            .order_by(WorkerTask.created_at, WorkerTask.id)
             .with_hint(
                 WorkerTask, "FORCE INDEX (idx_worker_status_created_domain)", dialect_name="mysql"
             )
@@ -210,35 +244,22 @@ class WorkerTaskRepository(BaseRepository):
             .with_for_update(skip_locked=skip_locked)
             .execution_options(populate_existing=True)
         )
-
-        return row
-
-    async def claim_oldest_api_ui(self, capabilities: tuple[str, ...] = ()) -> WorkerTask | None:
-        """Claim the oldest API/UI task without locking the remainder of the queue."""
-        # READ COMMITTED avoids MySQL next-key/gap locks when moving a claimed
-        # row out of the pending index. This is the first DB operation in the
-        # dedicated claim transaction; it does not change the engine default.
-        if (
-            isinstance(self.session, AsyncSession)
-            and self.session.get_bind().dialect.name == "mysql"
-        ):
-            await self.session.connection(execution_options={"isolation_level": "READ COMMITTED"})
-        return await self.session.scalar(
-            select(WorkerTask)
-            .where(
-                WorkerTask.domain.in_(["api", "ui"]),
-                WorkerTask.status == "pending",
-                WorkerTask.required_capability.is_(None)
-                | WorkerTask.required_capability.in_(capabilities),
+        while True:
+            task = await self.session.scalar(query)
+            if (
+                task is None
+                or not nodes
+                or await runtime.permits(nodes[task.domain], task.project_id)
+            ):
+                return task
+            # Skip the whole blocked project for this domain, keeping global FIFO for the rest.
+            query = query.where(
+                or_(
+                    WorkerTask.domain != task.domain,
+                    WorkerTask.project_id.is_(None),
+                    WorkerTask.project_id != task.project_id,
+                )
             )
-            .order_by(WorkerTask.created_at.asc(), WorkerTask.id.asc())
-            .with_hint(
-                WorkerTask, "FORCE INDEX (idx_worker_status_created_domain)", dialect_name="mysql"
-            )
-            .limit(1)
-            .with_for_update(skip_locked=True)
-            .execution_options(populate_existing=True)
-        )
 
     async def get_api_item(self, item_id: str) -> ApiCollectionRunItem | None:
         return await self.session.scalar(

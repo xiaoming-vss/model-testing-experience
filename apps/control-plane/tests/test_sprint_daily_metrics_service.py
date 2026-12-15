@@ -300,7 +300,9 @@ async def test_skipped_cases_are_not_executed_in_any_test_block():
 
 @pytest.mark.asyncio
 async def test_snapshot_accepts_legacy_connection_without_external_access():
-    from testing_agent.handlers.sprint_daily_metrics import upsert_sprint_daily_metric
+    from testing_agent.modules.reporting.handlers.sprint_daily_metrics import (
+        upsert_sprint_daily_metric,
+    )
     from testing_agent.schemas.sprint_daily_metrics import SprintDailyMetricRequest
 
     repository = FakeSprintDailyMetricsRepository()

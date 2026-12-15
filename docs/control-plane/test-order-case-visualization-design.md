@@ -181,7 +181,7 @@
 ## 实现文件导航
 
 - [机器协议](../../apps/control-plane/default-skills/mtx-analyze-case-visualization/references/output.schema.json)、[纯校验规则](../../apps/control-plane/src/testing_agent/domain/case_visualization/contract.py)。
-- [浏览器请求/响应模型](../../apps/control-plane/src/testing_agent/schemas/case_visualization.py)、[路由](../../apps/control-plane/src/testing_agent/routers/case_visualization.py)、[业务编排](../../apps/control-plane/src/testing_agent/services/test_order_case_visualization.py)。
+- [浏览器请求/响应模型](../../apps/control-plane/src/testing_agent/schemas/case_visualization.py)、[路由](../../apps/control-plane/src/testing_agent/modules/execution/routers/case_visualization.py)、[业务编排](../../apps/control-plane/src/testing_agent/services/test_order_case_visualization.py)。
 - [Worker 完成事件](../../apps/control-plane/src/testing_agent/services/case_visualization_completion.py)、[数据库模型](../../apps/control-plane/src/testing_agent/models/case_visualization.py)、[唯一基线](../../apps/control-plane/alembic/versions/20261103_0001_v1_baseline.py)。
 - [Worker 运行及质量验收说明](../ai-worker/case-visualization.md)、[Studio 交互说明](../studio/case-visualization.md)。
 

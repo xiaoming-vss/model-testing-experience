@@ -42,6 +42,7 @@ from testing_agent.services.worker import find_task
 from testing_agent.services.worker_authorization import revoke_executions
 from testing_agent.services.worker_domains import api as api_domain
 from testing_agent.services.worker_domains.events import apply_event_to_task
+from testing_agent.services.worker_lease_recovery import WorkerLeaseRecovery
 from testing_agent.services.worker_task import WorkerTaskService
 
 
@@ -527,14 +528,14 @@ async def test_collection_started_replay_preserves_running_item_during_stop(run_
 
 async def _expire_collections(db, workers):
     if db.get_bind().dialect.name != "mysql":
-        return await workers.expire_leases("api")
+        return await WorkerLeaseRecovery(workers.repository).expire_leases("api")
     # Release the fixture reader's repeatable-read view before inspecting
     # the recovery committed by the separate reaper session.
     db.rollback()
     engine, sessions = async_sessions(db.get_bind(), isolation_level="REPEATABLE READ")
     try:
         async with sessions() as reaper:
-            count = await WorkerTaskService(WorkerTaskRepository(reaper)).expire_leases("api")
+            count = await WorkerLeaseRecovery(WorkerTaskRepository(reaper)).expire_leases("api")
     finally:
         await engine.dispose()
     db.expire_all()
@@ -623,7 +624,7 @@ async def test_stopped_unfrozen_collection_expires_as_canceled(run_database):
         try:
             async with sessions() as holder, sessions() as sweeper:
                 await find_task(holder, "api", task_id)
-                expiry = WorkerTaskService(WorkerTaskRepository(sweeper)).expire_leases("api")
+                expiry = WorkerLeaseRecovery(WorkerTaskRepository(sweeper)).expire_leases("api")
                 assert await asyncio.wait_for(expiry, timeout=5) == 0
                 assert_waiting_for_recovery()
         finally:

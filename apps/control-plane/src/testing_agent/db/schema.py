@@ -16,12 +16,11 @@ from sqlalchemy.engine.reflection import Inspector
 
 from alembic import command
 from testing_agent.core.config import load_settings
+from testing_agent.db.governance import BASELINE_LOCK, REVISION, describe, plan
 from testing_agent.models import Base
 
-REVISION = "20261103_0001"
 ITEMS = "api_collection_run_items"
 VERSIONS = "test_data_versions"
-BASELINE_LOCK = sa.func.sha2(sa.func.concat(sa.func.database(), ":mtx:test-data-schema"), 256)
 
 
 def migration_config() -> Config:
@@ -186,6 +185,11 @@ def main() -> int:
                 command.upgrade(config, "head")
         if engine.dialect.name == "mysql" or args.check or args.sync_test_data:
             with engine.connect() as connection:
+                if args.check:
+                    changes = plan(connection)
+                    if changes:
+                        print(describe(changes))
+                        return 1
                 if not prepare_test_data(connection, config, sync=args.sync_test_data):
                     print("Test-data schema incomplete. See deployment guide for --sync-test-data.")
                     return 1

@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.dialects.mysql import JSON, LONGTEXT
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -22,6 +22,9 @@ class ApiCaseRun(Base):
             "id",
         ),
         {"comment": "API 用例单次运行及请求、响应、断言和提取结果"},
+    )
+    details_archived: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="0", comment="运行详情是否已移入压缩归档表"
     )
     id: Mapped[IdPk] = mapped_column(comment="数据库内部主键")
     run_id: Mapped[str] = mapped_column(

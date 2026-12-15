@@ -65,6 +65,8 @@ redis_url = ""
 [control_plane.data.db.user]
 pool_size = 20
 max_overflow = 10
+pool_timeout_seconds = 10
+pool_recycle_seconds = 1800
 
 # 每个控制面进程的资产导入预算；超限请求明确拒绝，整批导入保持原子性。
 [control_plane.asset_import]

@@ -1,0 +1,11 @@
+[Unit]
+Description=MTX local integration-worker
+
+[Service]
+WorkingDirectory=@ROOT@/apps/integration-worker
+UMask=0077
+ExecStart="@ROOT@/apps/integration-worker/.venv/bin/mtx-integration-worker"
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=240
+Environment=APP_CONF=config/local.toml

@@ -67,7 +67,7 @@ def generation_services(
         reports=TestReportWorkflow(
             repository=repository,
             sprint_daily_metrics_service=metrics,
-            ensure_project_access=access.ensure_project_access,
+            ensure_project_access=access.ensure_report_access,
             id_factory=identifiers,
         ),
         api_importer=ApiCandidateImporter(

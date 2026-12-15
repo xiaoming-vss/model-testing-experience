@@ -7,9 +7,9 @@ chains use one adopted current result per stage, with explicit trial sources.
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from typing import Any
 
-CHAIN_KINDS = ("requirement_analysis", "function", "api", "ui", "perf")
 HISTORICAL_REQUIREMENT_STAGE = "historical_requirement_relations"
 HISTORICAL_TEST_STAGE = "historical_test_case_verification"
 HISTORICAL_STAGES = {HISTORICAL_REQUIREMENT_STAGE, HISTORICAL_TEST_STAGE}
@@ -24,106 +24,121 @@ CHAIN_LABELS = {
     "perf": "性能测试",
 }
 
-STAGE_DEFINITIONS: dict[str, tuple[tuple[str, str], ...]] = {
-    "requirement_analysis": (
-        ("requirement_review", "需求评审"),
-        ("extracting_text", "材料整理"),
-        (HISTORICAL_REQUIREMENT_STAGE, "历史需求关联"),
-        (HISTORICAL_TEST_STAGE, "历史用例核验"),
-    ),
-    "function": (
-        ("requirement_analysis", "测试范围风险分析"),
-        ("case_names", "测试点"),
-        ("detailed_cases", "完整用例"),
-    ),
-    "api": (
-        (API_INTERFACE_CONFIG, "接口配置"),
-        ("interface_extract", "接口配置提取"),
-        ("api_design", "接口用例设计"),
-        ("generate", "API 用例生成"),
-    ),
-    "perf": (
-        ("perf_scenarios", "性能场景分析"),
-        ("perf_plans", "压测方案设计"),
-        ("perf_cases", "性能用例生成"),
-    ),
-    "ui": (
-        ("ui_surface", "UI 元素盘点"),
-        ("ui_design", "UI 用例设计"),
-        ("ui_yaml", "用例 YAML"),
-    ),
+
+@dataclass(frozen=True, slots=True)
+class StageDefinition:
+    label: str
+    field: str
+    required: tuple[str, ...] = ()
+    optional: tuple[str, ...] = ()
+    continuation: str | None = None
+    final: bool = False
+    json_artifact: bool = True
+
+
+# Order controls display only. A terminal worker submission can still be adopted
+# and followed by a separate attempt, including historical verification.
+STAGE_DEFINITIONS = {
+    "requirement_analysis": {
+        "requirement_review": StageDefinition(
+            "需求评审", "reviewOutput", continuation="extracting_text"
+        ),
+        "extracting_text": StageDefinition(
+            "材料整理", "firstStepOutput", continuation=HISTORICAL_REQUIREMENT_STAGE, final=True
+        ),
+        HISTORICAL_REQUIREMENT_STAGE: StageDefinition(
+            "历史需求关联",
+            "historicalRequirementRelations",
+            ("extracting_text",),
+            continuation=HISTORICAL_TEST_STAGE,
+            final=True,
+        ),
+        HISTORICAL_TEST_STAGE: StageDefinition(
+            "历史用例核验",
+            "historicalTestCaseVerification",
+            (HISTORICAL_REQUIREMENT_STAGE,),
+            final=True,
+        ),
+    },
+    "function": {
+        "requirement_analysis": StageDefinition(
+            "测试范围风险分析",
+            "requirementAnalysis",
+            ("extracting_text",),
+            continuation="case_names",
+        ),
+        "case_names": StageDefinition(
+            "测试点", "caseNames", ("requirement_analysis",), continuation="detailed_cases"
+        ),
+        "detailed_cases": StageDefinition(
+            "完整用例",
+            "resultYaml",
+            ("requirement_analysis", "case_names"),
+            (HISTORICAL_TEST_STAGE,),
+            final=True,
+            json_artifact=False,
+        ),
+    },
+    "api": {
+        API_INTERFACE_CONFIG: StageDefinition(
+            "接口配置", "apiInterfaceConfig", continuation="interface_extract"
+        ),
+        "interface_extract": StageDefinition(
+            "接口配置提取",
+            "apiExtraction",
+            optional=(API_INTERFACE_CONFIG,),
+            continuation="api_design",
+        ),
+        "api_design": StageDefinition(
+            "接口用例设计", "apiDesign", ("interface_extract",), continuation="generate"
+        ),
+        "generate": StageDefinition(
+            "API 用例生成",
+            "resultYaml",
+            ("interface_extract", "api_design"),
+            final=True,
+            json_artifact=False,
+        ),
+    },
+    "perf": {
+        "perf_scenarios": StageDefinition(
+            "性能场景分析",
+            "perfScenarios",
+            ("extracting_text", API_INTERFACE_CONFIG),
+            ("detailed_cases",),
+            continuation="perf_plans",
+        ),
+        "perf_plans": StageDefinition(
+            "压测方案设计", "perfPlans", ("perf_scenarios",), continuation="perf_cases"
+        ),
+        "perf_cases": StageDefinition(
+            "性能用例生成", "resultYaml", ("perf_plans",), ("generate",), final=True
+        ),
+    },
+    "ui": {
+        "ui_surface": StageDefinition("UI 元素盘点", "uiSurface", continuation="ui_design"),
+        "ui_design": StageDefinition(
+            "UI 用例设计", "uiDesign", ("ui_surface",), continuation="ui_yaml"
+        ),
+        "ui_yaml": StageDefinition(
+            "用例 YAML", "resultYaml", ("ui_surface", "ui_design"), final=True, json_artifact=False
+        ),
+    },
 }
 
-# The profile has an independent current slot; it is not one of the canvas chains.
-AUXILIARY_STAGE_DEFINITIONS = {
-    "repository_profile": (("generate", "仓库画像"),),
-    "api_interface_match": (("match", "接口匹配"),),
-}
+CHAIN_KINDS = tuple(CHAIN_LABELS)
 
-# Functional generation consumes the current adopted material content.
-STAGE_UPSTREAMS: dict[str, tuple[str, ...]] = {
-    # The review report is advisory: extraction is independent of it.
-    "requirement_review": (),
-    "extracting_text": (),
-    HISTORICAL_REQUIREMENT_STAGE: ("extracting_text",),
-    HISTORICAL_TEST_STAGE: (HISTORICAL_REQUIREMENT_STAGE,),
-    "requirement_analysis": ("extracting_text",),
-    "case_names": ("requirement_analysis",),
-    "detailed_cases": ("requirement_analysis", "case_names"),
-    "perf_scenarios": ("extracting_text", API_INTERFACE_CONFIG),
-    "perf_plans": ("perf_scenarios",),
-    "perf_cases": ("perf_plans",),
-    "ui_surface": (),
-    "ui_design": ("ui_surface",),
-    "ui_yaml": ("ui_surface", "ui_design"),
-    "interface_extract": (),
-    API_INTERFACE_CONFIG: (),
-    "api_design": ("interface_extract",),
-    "generate": ("interface_extract", "api_design"),
+# Auxiliary tasks have independent slots and may reuse a chain's stage name.
+_AUXILIARY = {
+    "repository_profile": {"generate": "仓库画像"},
+    "api_interface_match": {"match": "接口匹配"},
 }
-
-# JSON artifacts are stored as a single config field; final artifacts use resultYaml.
-STAGE_CONFIG_FIELDS = {
-    "requirement_review": "reviewOutput",
-    "extracting_text": "firstStepOutput",
-    HISTORICAL_REQUIREMENT_STAGE: "historicalRequirementRelations",
-    HISTORICAL_TEST_STAGE: "historicalTestCaseVerification",
-    "requirement_analysis": "requirementAnalysis",
-    "case_names": "caseNames",
-    "perf_scenarios": "perfScenarios",
-    "perf_plans": "perfPlans",
-    "perf_cases": "resultYaml",
-    "ui_surface": "uiSurface",
-    "ui_design": "uiDesign",
-    "detailed_cases": "resultYaml",
-    "ui_yaml": "resultYaml",
-    "interface_extract": "apiExtraction",
-    API_INTERFACE_CONFIG: "apiInterfaceConfig",
-    "api_design": "apiDesign",
-    "generate": "resultYaml",
-}
-
-JSON_ARTIFACT_STAGES = {
-    "perf_scenarios",
-    "perf_plans",
-    "perf_cases",
-    "requirement_review",
-    "extracting_text",
-    HISTORICAL_REQUIREMENT_STAGE,
-    HISTORICAL_TEST_STAGE,
-    "interface_extract",
-    API_INTERFACE_CONFIG,
-    "api_design",
-    "requirement_analysis",
-    "case_names",
-    "ui_surface",
-    "ui_design",
-}
+_STAGES = {name: rule for stages in STAGE_DEFINITIONS.values() for name, rule in stages.items()}
+STAGE_CONFIG_FIELDS = {name: rule.field for name, rule in _STAGES.items()}
 
 
 def stage_names(kind: str) -> tuple[str, ...]:
-    definitions = STAGE_DEFINITIONS if kind in STAGE_DEFINITIONS else AUXILIARY_STAGE_DEFINITIONS
-    return tuple(stage for stage, _ in definitions[kind])
+    return tuple(STAGE_DEFINITIONS[kind]) if kind in STAGE_DEFINITIONS else tuple(_AUXILIARY[kind])
 
 
 def initial_stage_names(kind: str) -> tuple[str, ...]:
@@ -131,42 +146,39 @@ def initial_stage_names(kind: str) -> tuple[str, ...]:
 
 
 def stage_label(kind: str, stage: str) -> str:
-    definitions = STAGE_DEFINITIONS if kind in STAGE_DEFINITIONS else AUXILIARY_STAGE_DEFINITIONS
-    return dict(definitions[kind]).get(
-        stage, dict(STAGE_DEFINITIONS.get(kind_for_stage(stage), ())).get(stage, stage)
-    )
+    if stage in _AUXILIARY.get(kind, {}):
+        return _AUXILIARY[kind][stage]
+    return _STAGES[stage].label if stage in _STAGES else stage
 
 
 def kind_for_stage(stage: str) -> str:
-    """Return the chain kind owning a stage; unknown stages return an empty string."""
-    for kind, definitions in STAGE_DEFINITIONS.items():
-        if any(name == stage for name, _ in definitions):
-            return kind
-    return ""
+    return next((kind for kind, stages in STAGE_DEFINITIONS.items() if stage in stages), "")
+
+
+def continuation_stage(kind: str, stage: str) -> str | None:
+    rule = STAGE_DEFINITIONS.get(kind, {}).get(stage)
+    return rule.continuation if rule else None
 
 
 def is_final_stage(kind: str, stage: str) -> bool:
-    if kind == "requirement_analysis":
-        return stage == "extracting_text" or stage in HISTORICAL_STAGES
-    return stage == stage_names(kind)[-1]
+    rule = STAGE_DEFINITIONS.get(kind, {}).get(stage)
+    return rule.final if rule else stage in _AUXILIARY.get(kind, {})
 
 
 def upstream_stages(kind: str, stage: str) -> tuple[str, ...]:
-    return STAGE_UPSTREAMS.get(stage, ())
+    rule = STAGE_DEFINITIONS.get(kind, {}).get(stage)
+    return rule.required if rule else ()
 
 
 def optional_upstream_stages(kind: str, stage: str) -> tuple[str, ...]:
-    if kind == "perf":
-        return {"perf_scenarios": ("detailed_cases",), "perf_cases": ("generate",)}.get(stage, ())
-    if (kind, stage) == ("api", "interface_extract"):
-        return (API_INTERFACE_CONFIG,)
-    return (HISTORICAL_TEST_STAGE,) if (kind, stage) == ("function", "detailed_cases") else ()
+    rule = STAGE_DEFINITIONS.get(kind, {}).get(stage)
+    return rule.optional if rule else ()
 
 
 def artifact_is_json(stage: str, artifact_format: str | None = None) -> bool:
     if artifact_format:
         return artifact_format == "json"
-    return stage in JSON_ARTIFACT_STAGES
+    return stage in _STAGES and _STAGES[stage].json_artifact
 
 
 def artifact_value(stage: str, content: str, artifact_format: str | None = None) -> Any:

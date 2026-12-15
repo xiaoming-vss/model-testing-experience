@@ -12,8 +12,10 @@ from uuid import uuid4
 from sqlalchemy.engine import make_url
 
 from testing_agent.core.object_storage import ObjectStorage
+from testing_agent.db.governance import verify_restored_database
 from testing_agent.services.database_snapshot import (
     connect,
+    consistent_tables,
     dump_table,
     locked_tables,
     restore_table,
@@ -61,13 +63,26 @@ def verify_bundle(root: Path):
     return manifest
 
 
-def create_backup(settings, destination: Path):
+def object_inventory(storage, settings):
+    prefix = settings.s3.prefix.strip("/")
+    pages = storage.client.get_paginator("list_objects_v2").paginate(
+        Bucket=settings.s3.bucket, Prefix=prefix + "/" if prefix else ""
+    )
+    return {
+        item["Key"]: (item.get("ETag"), item["Size"])
+        for page in pages
+        for item in page.get("Contents", [])
+    }
+
+
+def create_backup(settings, destination: Path, *, online: bool = False):
     if not settings.s3.enabled:
         raise ValueError("S3 must be enabled")
     destination.mkdir(mode=0o700, parents=True, exist_ok=False)
     (destination / "tables").mkdir(mode=0o700)
     (destination / "objects").mkdir(mode=0o700)
     storage = ObjectStorage(settings.s3)
+    initial = object_inventory(storage, settings) if online else None
     database = connect(settings.database_url)
     manifest = {
         "format": 1,
@@ -83,7 +98,8 @@ def create_backup(settings, destination: Path):
         },
     }
     try:
-        with locked_tables(database) as names:
+        snapshot = consistent_tables if online else locked_tables
+        with snapshot(database) as names:
             for index, name in enumerate(names):
                 path = destination / "tables" / f"{index}.jsonl"
                 count = dump_table(database, name, path)
@@ -101,13 +117,7 @@ def create_backup(settings, destination: Path):
                     "WHERE status IN ('attached', 'archived', 'ready')"
                 )
                 manifest["files"] = cursor.fetchall()
-            keys: set[str] = set()
-            prefix = settings.s3.prefix.strip("/")
-            for page in storage.client.get_paginator("list_objects_v2").paginate(
-                Bucket=settings.s3.bucket,
-                Prefix=prefix + "/" if prefix else "",
-            ):
-                keys.update(item["Key"] for item in page.get("Contents", []))
+            keys = set(initial if initial is not None else object_inventory(storage, settings))
             references: dict[str, list[dict[str, Any]]] = {}
             for row in manifest["files"]:
                 if row["bucket"] != settings.s3.bucket:
@@ -150,6 +160,8 @@ def create_backup(settings, destination: Path):
                 )
     finally:
         database.close()
+    if online and initial != object_inventory(storage, settings):
+        raise ValueError("Object inventory changed during online snapshot")
     # Only completed, fully verified bundles get a manifest and can be restored.
     (destination / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2))
     (destination / "manifest.json").chmod(0o600)
@@ -231,6 +243,7 @@ def restore_backup(settings, source: Path):
             cursor.execute("SET FOREIGN_KEY_CHECKS=1")
         if "integration_jobs" in integration_tables:
             quarantine_restored_integrations(database, settings)
+        verify_restored_database(settings.database_url)
         return {
             "tables": len(manifest["tables"]),
             "objects": len(manifest["objects"]),

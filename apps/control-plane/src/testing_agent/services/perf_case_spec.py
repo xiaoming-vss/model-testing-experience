@@ -12,6 +12,7 @@ from typing import Any
 import yaml
 
 from testing_agent.core.errors import ErrPerfCaseYamlInvalid, dynamic_error
+from testing_agent.domain.perf_http import normalize_method
 
 MAX_CASE_YAML_BYTES = 512 * 1024
 _ALLOWED_TOP_LEVEL = {"specVersion", "case"}
@@ -118,8 +119,10 @@ def _validate_steps(steps: Any) -> list[dict[str, Any]]:
         if name in names:
             raise _invalid(f"步骤名称重复: {name}")
         names.add(name)
-        if not isinstance(step.get("method"), str) or not step["method"].strip():
-            raise _invalid(f"case.steps[{index}].method 必须是非空字符串")
+        try:
+            step["method"] = normalize_method(step.get("method", "GET")).value
+        except ValueError:
+            raise _invalid(f"case.steps[{index}].method 不支持该 HTTP 方法") from None
         if not isinstance(step.get("path"), str) or not step["path"].strip():
             raise _invalid(f"case.steps[{index}].path 必须是非空字符串")
         if "expectedStatuses" in step:
@@ -210,7 +213,7 @@ def _validate_mixed(case: dict[str, Any], load: dict[str, Any]) -> None:
         raise _invalid("混合业务配比之和必须为 100")
 
 
-def parse_case_yaml(raw: str) -> dict[str, Any]:
+def _read_case(raw: str) -> dict[str, Any]:
     if not isinstance(raw, str) or not raw.strip():
         raise _invalid("内容不能为空")
     if len(raw.encode("utf-8")) > MAX_CASE_YAML_BYTES:
@@ -221,7 +224,19 @@ def parse_case_yaml(raw: str) -> dict[str, Any]:
         parsed = yaml.load(raw, Loader=_CaseLoader)
     except (yaml.YAMLError, ValueError) as exc:
         raise _invalid(str(exc)) from None
-    root = _require_mapping(parsed, "根节点")
+    return _require_mapping(parsed, "根节点")
+
+
+def frozen_spec_version(raw: str) -> str:
+    """Read the version without applying new validation rules to frozen suite children."""
+    version = _read_case(raw).get("specVersion")
+    if not isinstance(version, str) or version not in ("1.0", "1.1"):
+        raise _invalid("不支持的运行规格版本")
+    return version
+
+
+def parse_case_yaml(raw: str) -> dict[str, Any]:
+    root = _read_case(raw)
     reserved = sorted(_RESERVED_TOP_LEVEL & set(root))
     if reserved:
         raise _invalid(f"以下平台字段由平台注入，不能在用例中提供: {', '.join(reserved)}")

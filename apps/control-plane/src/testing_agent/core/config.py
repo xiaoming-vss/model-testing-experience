@@ -129,11 +129,19 @@ class Settings:
     ldap: LdapSettings = LdapSettings()
     asset_import: ImportLimits = ImportLimits()
     test_run_redis_url: str = ""
+    db_pool_recycle_seconds: int = 1800
+    db_pool_timeout_seconds: int = 10
     db_pool_size: int = 20
     db_max_overflow: int = 10
     worker_protocol: WorkerProtocolSettings = field(default_factory=WorkerProtocolSettings)
 
     def __post_init__(self):
+        for key, value, maximum in (
+            ("pool_timeout_seconds", self.db_pool_timeout_seconds, 120),
+            ("pool_recycle_seconds", self.db_pool_recycle_seconds, 86400),
+        ):
+            if type(value) is not int or not 1 <= value <= maximum:
+                raise ValueError(f"data.db.user.{key} must be between 1 and {maximum}")
         if type(self.db_pool_size) is not int or not 1 <= self.db_pool_size <= 100:
             raise ValueError("data.db.user.pool_size must be between 1 and 100")
         if type(self.db_max_overflow) is not int or not 0 <= self.db_max_overflow <= 100:
@@ -210,6 +218,8 @@ class Settings:
             integration_key=security.get("integration", {}).get("key", "change-me"),
             worker_key=security.get("worker", {}).get("key", ""),
             database_url=db_user.get("dsn", ""),
+            db_pool_recycle_seconds=db_user.get("pool_recycle_seconds", 1800),
+            db_pool_timeout_seconds=db_user.get("pool_timeout_seconds", 10),
             db_pool_size=db_user.get("pool_size", 20),
             db_max_overflow=db_user.get("max_overflow", 10),
         )

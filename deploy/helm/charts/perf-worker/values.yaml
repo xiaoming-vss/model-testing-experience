@@ -1,0 +1,20 @@
+replicaCount: 1
+image:
+  registry: ""
+  repository: mtx/perf-worker
+  tag: local
+  pullPolicy: Always
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+# 仅引用预置 Secret，键 local.toml 由 manage.py 生成。
+configSecret: perf-worker-config
+terminationGracePeriodSeconds: 120
+storage:
+  size: 10Gi
+  storageClass: ""
+resources: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+podAnnotations: {}

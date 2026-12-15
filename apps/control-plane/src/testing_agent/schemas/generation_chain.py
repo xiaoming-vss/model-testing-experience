@@ -89,6 +89,7 @@ class ChainStageView(ChainModel):
     label: str
     order: int
     state: ChainStageState
+    continuation_stage: str | None = None
     upstream_stages: list[str] = Field(default_factory=list)
     blocked_reason: str = ""
     error_code: str = Field(default="", exclude_if=lambda value: not value)

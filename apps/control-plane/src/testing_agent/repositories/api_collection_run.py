@@ -165,6 +165,7 @@ class ApiCollectionRunRepository(BaseRepository):
                         ApiCaseRun.run_id,
                         ApiCaseRun.request_snapshot_json,
                         ApiCaseRun.response_snapshot_json,
+                        ApiCaseRun.details_archived,
                         ApiCaseRun.runtime_vars_json,
                         ApiCaseRun.extract_results_json,
                         ApiCaseRun.assert_results_json,

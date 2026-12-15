@@ -93,3 +93,29 @@ CONTROL_PLANE_STORAGE_LIVE=1 apps/control-plane/.venv/bin/pytest apps/control-pl
 - 测试与生产使用不同数据库、桶、令牌和存储账号。先在目标网络执行页面和 Worker 验收、故障测试及隔离恢复，记录证据后再正式切换。
 
 暂未变更远端配置、存储账号或在线部署。
+
+## 本机定时维护
+
+适用于 Linux 用户会话、本机 Docker socket、MySQL 8.4、独立的项目对象前缀。先按统一配置生成本地文件并确保当前库通过 `db check`。预先准备 `mysql:8.4` 和 `rustfs/rustfs:1.0.3` 镜像。定时作业不会自动下载镜像。
+
+在仓库根目录生成本机单元，路径变化后需要重新生成并重载。仅在本机未安装同名服务时首次链接。
+
+```bash
+mkdir -p .runtime/systemd
+for file in deploy/systemd/*.service.in; do
+  name=$(basename "$file" .in)
+  sed "s|@ROOT@|$PWD|g" "$file" > ".runtime/systemd/$name"
+done
+cp deploy/systemd/mtx-db-maintenance.timer .runtime/systemd/
+systemd-analyze --user verify .runtime/systemd/*
+systemctl --user link "$PWD"/.runtime/systemd/*.service "$PWD"/.runtime/systemd/*.timer
+systemctl --user daemon-reload
+systemctl --user enable --now mtx-db-maintenance.timer
+systemctl --user list-timers mtx-db-maintenance.timer
+```
+
+- 每天上海时间 03:30 运行。用户服务管理器离线期间错过的任务在下次激活时补跑。用 `systemctl --user start mtx-db-maintenance.service` 手动运行同一作业。用 `journalctl --user -u mtx-db-maintenance.service` 查看结果，停用使用 `systemctl --user disable --now mtx-db-maintenance.timer`。
+- 每次使用数据库命名锁与结构同步互斥，要求全部表为 InnoDB。只读一致性快照期间避免 DDL、技能覆盖发布和对象改写。前后核对对象清单与文件引用；清单变化时本次不发布。在线快照不提供 MySQL 和对象存储之间的分布式事务保证，正式切换前仍须按上文停写备份。
+- 每次备份都使用新建的回环端口、随机凭据和空库空桶完整恢复，关闭外部集成执行、接收和领取，保留恢复隔离，再校验行数、对象摘要、结构、外键和归档。成功后才把快照发布到 `~/.local/state/mtx/db-maintenance`，目录下的 `verified.json` 记录已验证的清单摘要。失败时退出非零，不开始归档。备份含业务数据，目录须仅限本人访问；磁盘可用空间不足 5 GiB 时停止。不会自动删除历史备份，应安排加密异地转存及容量巡检。
+- 定时作业每表每次最多压缩 50 条超过 90 天的终态详情。先只读选取主键，再按主键锁定并复核条件，跳过争用行，整批校验失败则回滚。手动只备份及演练可在控制面目录用 `APP_CONF=config/local.toml .venv/bin/python -m testing_agent.cli.maintenance --directory "$HOME/.local/state/mtx/db-maintenance"`，省略 `--archive-days` 不移动历史。
+- 两个 Worker 单元与定时器分开启动。先核对[过期任务](database-schema.md#持续维护与诊断)、待执行集成任务和恢复证据，确认控制面在线且没有同一实例在运行，再执行 `systemctl --user start mtx-local-api-ui-worker mtx-local-integration-worker`。启动后会处理后续授权任务，可能向外部系统写入。用运行中心确认节点心跳；可用对应的 `systemctl --user stop` 停止。

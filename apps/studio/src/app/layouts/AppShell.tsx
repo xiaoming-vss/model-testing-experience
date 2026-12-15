@@ -1,7 +1,7 @@
 import { lazy, useEffect, useState } from 'react'
 import { ThemeSelect } from '@/shared/components/ThemeSelect'
 import { ActionButton } from '@/shared/components/ActionButton'
-import { DownOutlined, LogoutOutlined, SettingOutlined, TeamOutlined, UserOutlined } from '@ant-design/icons'
+import { ClusterOutlined, DownOutlined, LogoutOutlined, SettingOutlined, TeamOutlined, UserOutlined } from '@ant-design/icons'
 import { Button, Dropdown, Layout, Menu, Popover, Select, Spin, Tooltip } from 'antd'
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { useCurrentUser } from '@/features/auth/hooks/useCurrentUser'
@@ -25,6 +25,8 @@ const RequirementDetailPage = lazy(() => import('../pages/RequirementDetailPage'
 const ApiCollectionDetailPage = lazy(() => import('@/features/api-automation/pages/ApiCollectionDetailPage').then(({ ApiCollectionDetailPage }) => ({ default: ApiCollectionDetailPage })))
 const ChangePasswordPage = lazy(() => import('@/features/auth/pages/ChangePasswordPage').then(({ ChangePasswordPage }) => ({ default: ChangePasswordPage })))
 const LdapSettingsPage = lazy(() => import('@/features/admin/pages/LdapSettingsPage').then(({ LdapSettingsPage }) => ({ default: LdapSettingsPage })))
+const RuntimePage = lazy(() => import('@/features/admin/pages/RuntimePage'))
+const adminRoutes: Record<string, string> = { 'admin-users': '/admin/users', 'admin-ldap': '/admin/ldap', 'admin-runtime': '/admin/runtime' }
 const AccountManagementPage = lazy(() => import('@/features/admin/pages/AccountManagementPage').then(({ AccountManagementPage }) => ({ default: AccountManagementPage })))
 const ProfilePage = lazy(() => import('@/features/profile/pages/ProfilePage').then(({ ProfilePage }) => ({ default: ProfilePage })))
 const ProjectsPage = lazy(() => import('@/features/projects/pages/ProjectsPage').then(({ ProjectsPage }) => ({ default: ProjectsPage })))
@@ -58,7 +60,7 @@ export function AppShell() {
     location.pathname,
   )
   const prepareScopeTransition = useScopeTransition(contentRef, activeProjectId)
-  const showWorkbenchHeader = !['/profile', '/change-password', '/admin/users', '/admin/ldap'].some((path) => location.pathname.startsWith(path))
+  const showWorkbenchHeader = !['/profile', '/change-password', '/admin/'].some((path) => location.pathname.startsWith(path))
 
   const shellClassName = `app-shell app-shell-macos${location.pathname.startsWith('/base-services') ? ' app-shell-base-services' : ''}${location.pathname.startsWith('/requirements/') ? ' app-shell-requirement-detail' : ''}`
 
@@ -143,7 +145,7 @@ export function AppShell() {
               menu={{
                 items: [
                   ...(isSuperAdmin
-                    ? [{ key: 'admin-users', icon: <TeamOutlined />, label: '账号管理' }, { key: 'admin-ldap', icon: <SettingOutlined />, label: 'LDAP 认证' }, { type: 'divider' as const }]
+                    ? [{ key: 'admin-users', icon: <TeamOutlined />, label: '账号管理' }, { key: 'admin-ldap', icon: <SettingOutlined />, label: 'LDAP 认证' }, { key: 'admin-runtime', icon: <ClusterOutlined />, label: '运行中心' }, { type: 'divider' as const }]
                     : []),
                   { key: 'profile', icon: <SettingOutlined />, label: '个人设置' },
                   { type: 'divider' },
@@ -155,10 +157,9 @@ export function AppShell() {
                   },
                 ],
                 onClick: ({ key }) => {
-                  if (['profile', 'admin-users', 'admin-ldap', 'logout'].includes(key) && !canNavigateAway()) return
+                  if (['profile', ...Object.keys(adminRoutes), 'logout'].includes(key) && !canNavigateAway()) return
                   if (key === 'profile') navigate('/profile')
-                  if (key === 'admin-users') navigate('/admin/users')
-                  if (key === 'admin-ldap') navigate('/admin/ldap')
+                  if (adminRoutes[key]) navigate(adminRoutes[key])
                   if (key === 'logout') {
                     if (!logout.isPending) {
                       logout.mutate(undefined, {
@@ -199,6 +200,7 @@ export function AppShell() {
             <Route path="/profile" element={<ProfilePage />} />
             <Route path="/change-password" element={<ChangePasswordPage />} />
             <Route path="/admin/ldap" element={<LdapSettingsPage />} />
+            <Route path="/admin/runtime" element={<RuntimePage adminId={isSuperAdmin ? currentUser?.userId : undefined} />} />
             <Route path="/admin/users" element={<AccountManagementPage />} />
             <Route path="*" element={<Navigate to="/projects" replace />} />
           </Routes>

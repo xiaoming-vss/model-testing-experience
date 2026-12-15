@@ -28,6 +28,56 @@ ORDER BY TABLE_NAME, ORDINAL_POSITION;
 
 本地开发库 `testing-agent-control-plane-b` 若仍指向已移除的旧 revision，须先确认结构与当前 baseline 零差异且行数不变，再使用一次性 `alembic stamp --purge 20261103_0001` 写入版本号。旧 revision 无法直接执行 `alembic upgrade head`，可丢弃开发库也可重新初始化。详见[部署说明](../deployment.md#本地已有库的一次性-stamp)。
 
+### 节点与调度策略
+
+`worker_nodes` 按任务域和节点 ID 保存最近声明的能力、轮询时间、管理员标签和排空开关。`project_dispatch` 按项目和任务域保存所需标签及并发上限。任务的来源项目在入队时写入 `worker_tasks.project_id`，并通过 `idx_worker_project_active` 查询在途数。两类队列的 `traceparent` 保存可选 W3C 追踪上下文，不参与授权。见 [ADR 0067](adr/0067-runtime-control.md)。
+
+首次初始化仍执行单一基线。已有库按下面的统一命令补齐。项目删除时外键级联移除项目策略，历史任务归属保持不变。项目并发上限限定为 0 到 10000，性能运行版本至少为 1、耗时非负。参见 [ADR 0068](adr/0068-database-governance.md)。
+
+### 数据库治理和恢复
+
+在仓库根目录运行，目标来自本机配置。发布前先排空任务并停写，备份数据库和对象存储，在隔离副本演练。确认当前 revision 为 `20261103_0001`。检查输出可归档到维护工单，包含对象名及计数，不输出连接配置、业务行或 SQL。完整性扫描会读取所有历史归档，安排在维护窗口。
+
+```bash
+python3 scripts/manage.py db indexes
+python3 scripts/manage.py db check
+python3 scripts/manage.py db diff
+python3 scripts/manage.py db plan
+python3 scripts/manage.py db integrity
+python3 scripts/manage.py db sync --apply
+python3 scripts/manage.py db check
+python3 scripts/manage.py db verify-restore
+```
+
+- `indexes` 输出模型的主键、唯一键、外键和显式索引列顺序。外键不代表一定需要另建索引。检查覆盖全部模型的 Alembic 差异和主键、CHECK 定义。存在差异时 `check` 返回非零，`diff`、`plan` 与未加 `--apply` 的 `sync` 展示差异及阻断项。
+- `integrity` 核对已有结构上的外键、重复唯一键、CHECK、归档标志与内容校验和。孤立策略需人工确认原项目及处置方式，不自动删除。遇到阻断项先修正，历史测试数据缺项按[部署说明](../deployment.md#已盖戳-mysql-的测试数据结构同步)处理。
+- `sync --apply` 取得 MySQL 命名锁，预检后仅补齐调度表、任务归属和追踪字段、能力说明、历史归档表及标志、缺失的普通索引、项目策略外键和 CHECK。不会猜测历史任务归属。DDL 逐步提交，中断后保持停写重新核对并补齐，必要时从备份恢复。禁止基线降级修复已有库。
+- 备份恢复到独立空库和空桶后自动核对结构、完整性及压缩详情。保留外部写入隔离。正式恢复前还需在目标配置执行 `verify-restore`，确认结构和数据均通过，核对业务抽样。该命令本身不会创建或覆盖备份。
+
+### 历史运行详情与节点清理
+
+```bash
+python3 scripts/manage.py db archive --days 90 --batch 100
+python3 scripts/manage.py db restore-history --batch 100
+python3 scripts/manage.py db prune-nodes --days 30 --batch 100
+```
+
+三条命令默认预览，确认备份可用、停写后加 `--apply` 执行一批。每表每批 1 到 500 行，按主键处理，跳过已锁记录，重复至预览为零。保留期按 UTC 完成时间计算。还原按归档标记选取，不按时间过滤。压缩详情与父行同事务写入，异常整批回滚。单条原文上限 64 MiB，实际批量还需考虑内存和 MySQL 包大小。还原拒绝覆盖新内容。
+
+仅分离终态 API 响应、UI 单次及套件条目步骤、性能摘要和日志尾部。按父记录内部主键关联，zlib 压缩，读取时校验长度、SHA-256 和字段集合。父记录删除随之清除归档。列表不解压，详情和报告按需批量读取。保留临时调试、执行中任务、AI 记录和外部写入回执。归档在同一数据库内，不替代备份。离线节点清理保留有标签、排空中、关联在途或结果未知任务的节点。
+
+### 数据库观测
+
+系统管理员在 Studio 运行中心打开“数据库”。当前服务进程累计执行、错误和慢查询（至少 500 ms），最近 2048 次游标执行计算 P95 与 P99。连接池展示在用、常驻大小和溢出。行锁与死锁计数来自 MySQL 实例。累计死锁读取已启用的 `INFORMATION_SCHEMA.INNODB_METRICS.lock_deadlocks` 计数，权限不足或指标不可用时显示“—”，不能当作零。容量前十来自当前库，行数为估计值。跨进程汇总可配置 `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` 接收 `db.client.operation.duration`（秒），追踪使用 `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`。只上报操作种类、慢查询及失败标记。维持单主读写，未启用副本路由。
+
+### 持续维护与诊断
+
+- 在根目录运行 `python3 scripts/manage.py db diagnose`。实例连接峰值、累计等待、死锁和慢查询包括其他库；语句摘要按当前库累计执行时间排序，返回摘要编号、执行次数、检查行数及耗时，不打印原 SQL 或绑定值。最近死锁只返回归属及匹配当前模型的表名。缺少观测权限时相应项目为 null，不能当作零。实例慢查询阈值和运行中心的 500 毫秒口径各自独立。
+- 连接池容量按进程计算。使用最近归还的连接，借出时预检。默认最多等待 10 秒，连接使用满 1800 秒后在下次借出时回收。通过统一配置 `control_plane.data.db.user.pool_timeout_seconds` 和 `pool_recycle_seconds` 调整。容量由 `pool_size`、`max_overflow` 决定，需为其他客户端、维护和独立调度预留连接。
+- 领取回执表使用 `ix_claim_receipts_retention(created_at, claim_key)` 扫描过期行。仅在本批有余量时关联已归档任务，仍受原批量上限约束。保留窗口内未归档的领取回执和所有外部操作证据。
+- 恢复节点前运行 `python3 scripts/manage.py db retire-debug --days 7 --batch 50` 预览。确认备份及待清退数量后加 `--apply`，每个域最多处理一批。仅取消任务与运行均已超龄、均为 pending、从未领取、无心跳和租约的 API/UI 临时调试。先锁任务再锁运行，跳过竞争行。既有清理器会投递并移除终态临时记录。此操作不加入每日归档；普通手动任务、集合、套件和外部集成不受影响。
+- 定时备份、隔离演练和在线归档参见[存储运维](storage-operations.md#本机定时维护)。
+
 ### 索引与审核字段
 
 - 软件仓库的项目内名称查重和查询共用唯一键 `(project_id, name)`。每日指标按迭代和日期读取，共用唯一键 `(sprint_id, snapshot_date)`。

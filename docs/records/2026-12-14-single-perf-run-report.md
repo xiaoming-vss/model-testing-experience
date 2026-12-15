@@ -76,7 +76,7 @@ sequenceDiagram
 | 项目与现有入口 | 计划变更 |
 |---|---|
 | Studio [控制台](../../apps/studio/src/features/performance/components/PerfCaseRunConsole.tsx)、[历史入口](../../apps/studio/src/features/performance/components/PerfCaseRunHistoryModal.tsx)、[请求封装](../../apps/studio/src/features/performance/api/performance.api.ts) | 在 performance 功能域加独立报告路由和视图。图表共享时间状态，接口选择独立。后端返回的运行身份决定内容 |
-| 控制面 [路由](../../apps/control-plane/src/testing_agent/routers/perf_tests.py)、[运行服务](../../apps/control-plane/src/testing_agent/services/perf_run.py) | 扩展路由，新增 handlers/perf_report、schemas/perf_report、services/perf_report。提取复用现有运行可读性检查。domain/perf_report 统一指标、单位、时间和缺失规则 |
+| 控制面 [路由](../../apps/control-plane/src/testing_agent/modules/performance/routers/perf_tests.py)、[运行服务](../../apps/control-plane/src/testing_agent/services/perf_run.py) | 扩展路由，新增 handlers/perf_report、schemas/perf_report、services/perf_report。提取复用现有运行可读性检查。domain/perf_report 统一指标、单位、时间和缺失规则 |
 | 控制面 [监控接入](../../apps/control-plane/src/testing_agent/services/monitoring_connection.py) | Prometheus 查询模块封装地址推导、认证、超时、固定查询和样点归一化。报告读取按状态选择 Prometheus 或快照，两个来源共用相同序列结构 |
 | 控制面 [完成回传](../../apps/control-plane/src/testing_agent/services/perf_worker.py) | 在终态事务中登记归档，仓储管理认领和发布，后台任务负责读指标和写对象。停止、租约回收等路径也由补偿扫描覆盖 |
 | Perf Worker [编译器](../../apps/perf-worker/src/testing_agent_perf_worker/compiler/compiler.py)、[固定模板](../../apps/perf-worker/src/testing_agent_perf_worker/compiler/templates/main.js)、[摘要裁剪](../../apps/perf-worker/src/testing_agent_perf_worker/runner/summary.py) | 仅补充缺失的场景与步骤统计。在现有 metrics 中保留必要子指标，避免额外回传全量时序。Worker 不取得 S3 或查询权限 |

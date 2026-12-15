@@ -7,12 +7,11 @@ import sqlite3
 import time
 from datetime import datetime
 from statistics import median
-from uuid import uuid4
 
 import httpx
 import pytest
 from test_sync_recovery import cp as cp
-from test_sync_recovery import job_summary, start_worker, stop_worker
+from test_sync_recovery import job_summary, start_worker, stop_worker, sync_request
 from test_sync_recovery import remote as remote
 
 
@@ -48,9 +47,7 @@ async def test_upload_timeout_keeps_heartbeats_and_ordinary_business_available(
         for _ in range(10):
             await ordinary_samples(baseline)
         submitted_at = time.monotonic()
-        submitted = await client.post(
-            "/v1/bugs/bug/zentao-sync-jobs", json={"requestId": uuid4().hex}
-        )
+        submitted = await client.post("/v1/bugs/bug/zentao-sync-jobs", json=sync_request())
         submit_seconds = time.monotonic() - submitted_at
         assert submitted.status_code == 202, submitted.text
         job_id = submitted.json()["data"]["jobId"]

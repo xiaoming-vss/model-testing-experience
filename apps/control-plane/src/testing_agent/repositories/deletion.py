@@ -279,6 +279,7 @@ async def delete_owned_data(session: AsyncSession, obj: Base) -> None:
             for connection in connections:
                 await _delete_owned_child(session, connection)
             await _erase(session, m.ProjectMember, m.ProjectMember.project_id == value)
+            await _erase(session, m.ProjectDispatch, m.ProjectDispatch.project_id == value)
     if isinstance(obj, m.Requirement):
         # 生成任务是需求自己的设计容器：随需求一并清理，候选与阶段内容按外键级联。
         # 正式资产和自包含导入回执不在此删除。

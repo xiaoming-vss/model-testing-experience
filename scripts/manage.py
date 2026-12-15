@@ -526,6 +526,7 @@ def main():
         "run", help="Run one service locally; install its dependencies first"
     )
     run.add_argument("service", choices=PROJECTS)
+    sub.add_parser("db", help="Database governance").add_argument("args", nargs=argparse.REMAINDER)
     migrate = sub.add_parser(
         "migrate", help="Apply database migrations using local configuration"
     )
@@ -554,7 +555,7 @@ def main():
         configure("docker")
         raise SystemExit(subprocess.call(compose_command() + args.args, cwd=ROOT))
     configure("local")
-    name = "control-plane" if args.action == "migrate" else args.service
+    name = "control-plane" if args.action in ("migrate", "db") else args.service
     commands = {
         "control-plane": ["uv", "run", "--locked", "mtx-control-plane"],
         "ai-worker": ["uv", "run", "--locked", "mtx-ai-worker"],
@@ -568,6 +569,8 @@ def main():
         if args.action == "migrate"
         else commands[name]
     )
+    if args.action == "db":
+        command = ["uv", "run", "--locked", "python", "-m", "testing_agent.db.admin", *args.args]
     env = os.environ.copy()
     if name == "ai-worker" and selected_agent_backend(
         read(ROOT / "config/platform.toml")

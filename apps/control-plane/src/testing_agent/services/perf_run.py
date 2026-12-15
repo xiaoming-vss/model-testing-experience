@@ -28,11 +28,11 @@ from testing_agent.models.monitoring_connection import MonitoringConnection
 from testing_agent.models.perf_case import PerfCase
 from testing_agent.models.perf_report import PerfReport
 from testing_agent.models.perf_run import PerfRun
-from testing_agent.models.worker_task import WorkerTask
 from testing_agent.repositories.api_environment import ApiEnvironmentRepository
 from testing_agent.repositories.monitoring_connection import MonitoringConnectionRepository
 from testing_agent.repositories.perf_case import PerfCaseRepository
 from testing_agent.repositories.perf_run import PerfRunRepository
+from testing_agent.repositories.run_archive import hydrate
 from testing_agent.repositories.sprint import SprintRepository
 from testing_agent.schemas.perf_run import (
     PerfRunCreate,
@@ -48,6 +48,7 @@ from testing_agent.services.integration_credentials import IntegrationCredential
 from testing_agent.services.monitoring_connection import MonitoringConnectionService
 from testing_agent.services.perf_case import perf_file_matches
 from testing_agent.services.perf_case_spec import parse_case_yaml
+from testing_agent.services.perf_queue import perf_task
 from testing_agent.services.perf_run_halt import halt_perf_run
 from testing_agent.services.project_access import require_project_id
 from testing_agent.services.stored_file import StoredFileService
@@ -101,6 +102,7 @@ class PerfRunService:
         if run is None:
             raise ErrPerfRunNotFound()
         await require_project_id(self.repository.session, user_id, run.project_id, action=action)
+        await hydrate(self.repository.session, [run])
         return run
 
     def _validate_base_url(self, value: str) -> str:
@@ -324,17 +326,6 @@ class PerfRunService:
             private_payload=private_payload,
         )
 
-    def enqueue(self, run_id: str) -> WorkerTask:
-        task = WorkerTask(
-            domain="perf",
-            task_id=new_id(),
-            task_type="perf_run",
-            run_id=run_id,
-            status="pending",
-        )
-        self.repository.session.add(task)
-        return task
-
     async def create(self, user_id: str, case_id: str, body: PerfRunCreate) -> dict[str, Any]:
         case = await self.cases.get_case(case_id)
         if case is None:
@@ -349,7 +340,7 @@ class PerfRunService:
         self.repository.add(run)
         if self.files.settings.enabled:
             self.repository.session.add(PerfReport(run_id=run.run_id, due_at=naive_utcnow()))
-        self.enqueue(run.run_id)
+        self.repository.session.add(perf_task(run))
         await self.repository.commit()
         await self.repository.refresh(run)
         return self._detail(run)

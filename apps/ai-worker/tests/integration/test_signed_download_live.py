@@ -20,6 +20,7 @@ def proxy():
     proof = json.loads(session_path.with_name("ui-proof.json").read_text())
     stable = proof["screenshots"][0]
     assert session["name"].startswith("s3-p1-")
+    port = int(session.get("port", 9000))
     token = session["token"]
     state = {"authorizations": 0, "reads": 0, "urls": {}, "always_break": False}
 
@@ -30,7 +31,8 @@ def proxy():
         def do_GET(self):
             if self.path == "/download":
                 result = httpx.get(
-                    "http://127.0.0.1:9000" + stable, headers={"Authorization": "Bearer " + token}
+                    f"http://127.0.0.1:{port}" + stable,
+                    headers={"Authorization": "Bearer " + token},
                 )
                 if result.status_code != 200:
                     self.send_error(result.status_code)

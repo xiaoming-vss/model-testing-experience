@@ -46,7 +46,7 @@ def upgrade() -> None:
             "ldap_config",
             sa.JSON(),
             nullable=True,
-            comment="页面管理的 LDAP 配置；密码加密保存；空值表示尚未配置",
+            comment=("页面管理的 LDAP 配置；密码加密保存；空值表示尚未配置"),
         ),
         sa.Column(
             "changed_at",
@@ -99,20 +99,20 @@ def upgrade() -> None:
             "settled_at",
             sa.DateTime(),
             nullable=True,
-            comment="确认本次存储调用已经结束的时间；空表示仍可能晚到写入",
+            comment=("确认本次存储调用已经结束的时间；空表示仍可能晚到写入"),
         ),
         sa.Column(
             "gc_after",
             sa.DateTime(),
             nullable=False,
-            comment="下次可领取回收的时间（UTC）；未确认结束的对象持续巡检",
+            comment=("下次可领取回收的时间（UTC）；未确认结束的对象持续巡检"),
         ),
         sa.Column(
             "created_at", sa.DateTime(timezone=True), nullable=False, comment="核验领取时间（UTC）"
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_file_verifications")),
         sa.UniqueConstraint("operation_id", name=op.f("uq_file_verifications_operation_id")),
-        comment="文件核验代次及未发布对象回收凭据；不随业务文件删除而级联丢失",
+        comment=("文件核验代次及未发布对象回收凭据；不随业务文件删除而级联丢失"),
     )
     op.create_index(
         "ix_file_verification_gc",
@@ -156,7 +156,7 @@ def upgrade() -> None:
             "manifest_json",
             mysql.JSON(),
             nullable=False,
-            comment="按用例编号冻结所属测试集和原内容摘要；不包含正文或凭据",
+            comment=("按用例编号冻结所属测试集和原内容摘要；不包含正文或凭据"),
         ),
         sa.Column(
             "created_at",
@@ -166,7 +166,7 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_function_case_push_requests")),
         sa.UniqueConstraint("actor_user_id", "request_id", name="uk_function_push_batch"),
-        comment="功能用例推送批次原始选择及内容摘要；重试不自动纳入新增用例",
+        comment=("功能用例推送批次原始选择及内容摘要；重试不自动纳入新增用例"),
     )
     op.create_table(
         "function_case_remote_identities",
@@ -202,7 +202,7 @@ def upgrade() -> None:
             "target_json",
             mysql.JSON(),
             nullable=False,
-            comment="确认映射时的产品、项目、执行与需求编号；不包含凭据",
+            comment=("确认映射时的产品、项目、执行与需求编号；不包含凭据"),
         ),
         sa.Column(
             "revision", sa.Integer(), nullable=False, comment="映射版本；核对和写入结果更新时递增"
@@ -219,7 +219,7 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id", name=op.f("pk_function_case_remote_identities")),
         sa.UniqueConstraint("instance_key", "case_id", name="uk_function_remote_local"),
         sa.UniqueConstraint("instance_key", "remote_case_id", name="uk_function_remote_identity"),
-        comment="功能用例与禅道实例内用例的稳定映射；删除本地资产后保留写入证据",
+        comment=("功能用例与禅道实例内用例的稳定映射；删除本地资产后保留写入证据"),
     )
     op.create_index(
         "ix_function_remote_project",
@@ -248,19 +248,24 @@ def upgrade() -> None:
         sa.Column("provider", sa.String(length=30), nullable=False, comment="外部服务提供方类型"),
         sa.Column("name", sa.String(length=120), nullable=False, comment="集成连接名称"),
         sa.Column("base_url", sa.String(length=512), nullable=False, comment="服务或环境基础地址"),
-        sa.Column("auth_type", sa.String(length=50), nullable=False, comment="外部服务认证方式：api_key/personal_access_token/mcp_header_token"),
+        sa.Column(
+            "auth_type",
+            sa.String(length=50),
+            nullable=False,
+            comment="外部服务认证方式：api_key/personal_access_token/mcp_header_token",
+        ),
         sa.Column("account", sa.String(length=120), nullable=False, comment="外部服务登录账号"),
         sa.Column(
             "secret_json",
             mysql.JSON(),
             nullable=True,
-            comment="个人认证材料 JSON；其中密码等秘密按凭据加密规则存储",
+            comment=("个人认证材料 JSON；其中密码等秘密按凭据加密规则存储"),
         ),
         sa.Column(
             "access_token",
             sa.Text(),
             nullable=False,
-            comment="外部服务访问令牌或 API Key，存储形式随提供方认证方式而定",
+            comment=("外部服务访问令牌或 API Key，存储形式随提供方认证方式而定"),
         ),
         sa.Column(
             "status",
@@ -312,10 +317,21 @@ def upgrade() -> None:
     )
     op.create_table(
         "integration_jobs",
+        sa.Column(
+            "traceparent",
+            sa.String(55),
+            nullable=True,
+            comment="入队请求的 W3C 追踪上下文，未采集时为空",
+        ),
         sa.Column("id", sa.Integer(), autoincrement=True, nullable=False, comment="数据库内部主键"),
         sa.Column("job_id", sa.String(length=64), nullable=False, comment="集成任务业务标识"),
         sa.Column("protocol_version", sa.Integer(), nullable=False, comment="集成执行协议版本"),
-        sa.Column("task_type", sa.String(length=40), nullable=False, comment="任务类型：zentao_bug_sync/zentao_bug_fields_update"),
+        sa.Column(
+            "task_type",
+            sa.String(length=40),
+            nullable=False,
+            comment="任务类型：zentao_bug_sync/zentao_bug_fields_update",
+        ),
         sa.Column("project_id", sa.String(length=64), nullable=False, comment="项目业务标识"),
         sa.Column("bug_id", sa.String(length=64), nullable=False, comment="平台 Bug 业务标识"),
         sa.Column(
@@ -369,7 +385,11 @@ def upgrade() -> None:
             "status",
             sa.String(length=20),
             nullable=False,
-            comment="集成任务状态：queued/claimed/running/succeeded/partial/failed/unknown/canceled/quarantined",
+            comment=(
+                "集成任务状态：queued/claimed/runnin"
+                "g/succeeded/partial/failed/u"
+                "nknown/canceled/quarantined"
+            ),
         ),
         sa.Column(
             "active_scope",
@@ -451,7 +471,7 @@ def upgrade() -> None:
         sa.UniqueConstraint("actor_user_id", "request_id", name="uk_integration_job_request"),
         sa.UniqueConstraint("claim_key", name="uk_integration_job_claim_key"),
         sa.UniqueConstraint("job_id", name=op.f("uq_integration_jobs_job_id")),
-        comment="独立集成任务队列及冻结输入、目标执行权、租约和恢复状态",
+        comment=("独立集成任务队列及冻结输入、目标执行权、租约和恢复状态"),
     )
     op.create_index(
         "ix_integration_jobs_bug", "integration_jobs", ["project_id", "bug_id", "id"], unique=False
@@ -696,13 +716,13 @@ def upgrade() -> None:
             "connection_id",
             sa.String(length=64),
             nullable=False,
-            comment="建立或维护绑定时的个人连接标识；调用时重新解析操作者本人授权",
+            comment=("建立或维护绑定时的个人连接标识；调用时重新解析操作者本人授权"),
         ),
         sa.Column(
             "local_resource_type",
             sa.String(length=30),
             nullable=False,
-            comment="本地资源类型：当前仅 project；历史 sprint/requirement 行不再读取或创建",
+            comment=("本地资源类型：当前仅 project；历史 sprint/requirement 行不再读取或创建"),
         ),
         sa.Column(
             "local_resource_id", sa.String(length=64), nullable=False, comment="本地资源业务标识"
@@ -711,7 +731,11 @@ def upgrade() -> None:
             "remote_resource_type",
             sa.String(length=30),
             nullable=False,
-            comment="外部资源类型：当前 project；历史 execution/story 与 gitlab repository 行保留原始语义",
+            comment=(
+                "外部资源类型：当前 project；历史 executi"
+                "on/story 与 gitlab repository"
+                " 行保留原始语义"
+            ),
         ),
         sa.Column(
             "remote_resource_id", sa.String(length=120), nullable=False, comment="外部资源标识"
@@ -1100,6 +1124,18 @@ def upgrade() -> None:
     op.create_index(op.f("ix_users_status"), "users", ["status"], unique=False)
     op.create_table(
         "worker_tasks",
+        sa.Column(
+            "traceparent",
+            sa.String(55),
+            nullable=True,
+            comment="入队请求的 W3C 追踪上下文，未采集时为空",
+        ),
+        sa.Column(
+            "project_id",
+            sa.String(64),
+            nullable=True,
+            comment="派发项目业务标识，旧队列未记录时为空",
+        ),
         sa.Column("id", sa.Integer(), autoincrement=True, nullable=False, comment="数据库内部主键"),
         sa.Column(
             "domain",
@@ -1113,14 +1149,36 @@ def upgrade() -> None:
             nullable=False,
             comment="所属任务业务标识；与任务域组成唯一键",
         ),
-        sa.Column("task_type", sa.String(length=50), nullable=False, comment="Worker 执行任务类型：AI 域 requirement_analysis/functional_case_generate/api_case_generate/ui_case_generate/perf_case_generate/repository_profile/api_interface_match/test_report_generate/code_risk_analysis/test_order_graph/test_order_case_visualization；API 域 api_collection_run/api_case_debug；UI 域 suite_run/case_debug；性能域 perf_run"),
+        sa.Column(
+            "task_type",
+            sa.String(length=50),
+            nullable=False,
+            comment=(
+                "Worker 执行任务类型：AI 域 requireme"
+                "nt_analysis/functional_case_"
+                "generate/api_case_generate/u"
+                "i_case_generate/perf_case_ge"
+                "nerate/repository_profile/ap"
+                "i_interface_match/test_repor"
+                "t_generate/code_risk_analysi"
+                "s/test_order_graph/test_orde"
+                "r_case_visualization；API 域 a"
+                "pi_collection_run/api_case_d"
+                "ebug；UI 域 suite_run/case_deb"
+                "ug；性能域 perf_run"
+            ),
+        ),
         api_match_capability_column(),
         sa.Column("run_id", sa.String(length=64), nullable=False, comment="运行业务标识"),
         sa.Column(
             "status",
             sa.String(length=20),
             nullable=False,
-            comment="AI Worker 任务状态：pending/queued/claimed/running/success/failed/error/canceled/skipped",
+            comment=(
+                "AI Worker 任务状态：pending/queue"
+                "d/claimed/running/success/fa"
+                "iled/error/canceled/skipped"
+            ),
         ),
         sa.Column(
             "worker_id",
@@ -1161,7 +1219,7 @@ def upgrade() -> None:
         sa.UniqueConstraint(
             "domain", "worker_id", "claim_request_id", name="uk_worker_claim_request"
         ),
-        comment="AI/API/UI/PERF Worker 执行队列及领取租约；集成任务使用独立队列",
+        comment=("AI/API/UI/PERF Worker 执行队列及领取租约；集成任务使用独立队列"),
     )
     op.create_index(
         "idx_worker_domain_lease",
@@ -1184,28 +1242,91 @@ def upgrade() -> None:
     op.create_index(
         op.f("ix_worker_tasks_lease_expires_at"), "worker_tasks", ["lease_expires_at"], unique=False
     )
+    op.create_index("idx_worker_project_active", "worker_tasks", ["domain", "project_id", "status"])
+    op.create_table(
+        "worker_nodes",
+        sa.Column("domain", sa.String(16), nullable=False, comment="节点可领取的任务域"),
+        sa.Column("worker_id", sa.String(128), nullable=False, comment="领取协议中的节点标识"),
+        sa.Column(
+            "last_seen_at",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            comment="最近一次领取轮询时间（UTC）",
+        ),
+        sa.Column("capabilities", sa.JSON(), nullable=False, comment="最近声明的能力名称列表 JSON"),
+        sa.Column("labels", sa.JSON(), nullable=False, comment="管理员分配的节点标签列表 JSON"),
+        sa.Column(
+            "draining", sa.Boolean(), nullable=False, comment="是否暂停领取新任务，已有领取不受影响"
+        ),
+        sa.PrimaryKeyConstraint("domain", "worker_id", name=op.f("pk_worker_nodes")),
+        comment="按任务域登记的执行节点及管理员维护的派发规则",
+    )
+    op.create_table(
+        "project_dispatch",
+        sa.Column("project_id", sa.String(64), nullable=False, comment="项目业务标识"),
+        sa.Column("domain", sa.String(16), nullable=False, comment="受限的任务域"),
+        sa.Column(
+            "required_label", sa.String(64), nullable=False, comment="要求的节点标签，空串不限制"
+        ),
+        sa.Column(
+            "max_active", sa.Integer(), nullable=False, comment="同时执行的任务数上限，零表示不限制"
+        ),
+        sa.ForeignKeyConstraint(
+            ["project_id"], ["projects.project_id"], name="fk_dispatch_project", ondelete="CASCADE"
+        ),
+        sa.CheckConstraint(
+            "max_active BETWEEN 0 AND 10000", name=op.f("ck_project_dispatch_active_range")
+        ),
+        sa.PrimaryKeyConstraint("project_id", "domain", name=op.f("pk_project_dispatch")),
+        comment="项目各任务域的并发上限与节点选择条件",
+    )
     op.create_index(op.f("ix_worker_tasks_run_id"), "worker_tasks", ["run_id"], unique=False)
     op.create_table(
         "ai_generate_tasks",
         sa.Column("id", sa.Integer(), autoincrement=True, nullable=False, comment="数据库内部主键"),
         sa.Column("task_id", sa.String(length=64), nullable=False, comment="任务业务标识"),
-        sa.Column("task_type", sa.String(length=50), nullable=False, comment="任务类型：requirement_analysis/functional_case_generate/api_case_generate/ui_case_generate/perf_case_generate/repository_profile/api_interface_match/test_report_generate/code_risk_analysis/test_order_graph/test_order_case_visualization"),
+        sa.Column(
+            "task_type",
+            sa.String(length=50),
+            nullable=False,
+            comment=(
+                "任务类型：requirement_analysis/fu"
+                "nctional_case_generate/api_c"
+                "ase_generate/ui_case_generat"
+                "e/perf_case_generate/reposit"
+                "ory_profile/api_interface_ma"
+                "tch/test_report_generate/cod"
+                "e_risk_analysis/test_order_g"
+                "raph/test_order_case_visuali"
+                "zation"
+            ),
+        ),
         sa.Column("name", sa.String(length=120), nullable=False, comment="AI 任务名称"),
         sa.Column("project_id", sa.String(length=64), nullable=False, comment="项目业务标识"),
-        sa.Column("sprint_id", sa.String(length=64), nullable=False, comment="迭代业务标识；空字符串表示未关联迭代"),
-        sa.Column("requirement_id", sa.String(length=64), nullable=False, comment="需求业务标识；空字符串表示未关联需求"),
+        sa.Column(
+            "sprint_id",
+            sa.String(length=64),
+            nullable=False,
+            comment="迭代业务标识；空字符串表示未关联迭代",
+        ),
+        sa.Column(
+            "requirement_id",
+            sa.String(length=64),
+            nullable=False,
+            comment="需求业务标识；空字符串表示未关联需求",
+        ),
         sa.Column(
             "order_id",
             sa.String(length=64),
             nullable=False,
-            comment="测试单图谱任务的锚点测试单标识；其他任务通常为空字符串",
+            comment=("测试单图谱任务的锚点测试单标识；其他任务通常为空字符串"),
         ),
         sa.Column(
             "execution_entry_id",
             sa.String(length=64),
             server_default="",
             nullable=False,
-            comment="单用例图解所属执行条目业务标识；其他任务为空字符串",
+            comment=("单用例图解所属执行条目业务标识；其他任务为空字符串"),
         ),
         sa.Column(
             "creator_user_id",
@@ -1214,14 +1335,23 @@ def upgrade() -> None:
             comment="任务创建者用户业务标识",
         ),
         sa.Column(
-            "source_type", sa.String(length=30), nullable=False, comment="AI 任务输入来源类型：docx/richtext/requirement/interface_library/repository/manual/daily_metrics/test_order_graph/test_order_case_visualization"
+            "source_type",
+            sa.String(length=30),
+            nullable=False,
+            comment=(
+                "AI 任务输入来源类型：docx/richtext/re"
+                "quirement/interface_library/"
+                "repository/manual/daily_metr"
+                "ics/test_order_graph/test_or"
+                "der_case_visualization"
+            ),
         ),
         sa.Column("source_content", mysql.LONGTEXT(), nullable=False, comment="AI 任务源输入内容"),
         sa.Column(
             "interface_ids_json",
             sa.JSON(),
             nullable=True,
-            comment="API 用例生成任务选中的接口业务标识有序列表；其他任务为空",
+            comment=("API 用例生成任务选中的接口业务标识有序列表；其他任务为空"),
         ),
         sa.Column("instruction", sa.Text(), nullable=False, comment="AI 任务补充生成指令"),
         sa.Column(
@@ -1241,7 +1371,7 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_ai_generate_tasks")),
         sa.UniqueConstraint("task_id", name=op.f("uq_ai_generate_tasks_task_id")),
-        comment="AI 生成与分析任务定义；候选结果经审核导入后才成为正式测试资产",
+        comment=("AI 生成与分析任务定义；候选结果经审核导入后才成为正式测试资产"),
     )
     op.create_index(
         "idx_ai_task_project_type_created",
@@ -1338,7 +1468,9 @@ def upgrade() -> None:
             sa.String(length=20),
             server_default="",
             nullable=False,
-            comment="解决方案：fixed/bydesign/duplicate/external/notrepro/postponed/willnotfix/tostory",
+            comment=(
+                "解决方案：fixed/bydesign/duplicate/external/notrepro/postponed/willnotfix/tostory"
+            ),
         ),
         sa.Column(
             "resolved_build",
@@ -1352,7 +1484,7 @@ def upgrade() -> None:
             sa.Integer(),
             server_default="0",
             nullable=False,
-            comment="重复目标的平台 Bug 数据库主键（bugs.id）；0 表示无重复关联",
+            comment=("重复目标的平台 Bug 数据库主键（bugs.id）；0 表示无重复关联"),
         ),
         sa.Column(
             "activated_count",
@@ -1361,8 +1493,18 @@ def upgrade() -> None:
             nullable=False,
             comment="Bug 重新激活累计次数",
         ),
-        sa.Column("severity", sa.String(length=20), nullable=False, comment="Bug 严重程度：fatal/serious/normal/minor"),
-        sa.Column("priority", sa.String(length=20), nullable=False, comment="优先级：urgent/high/medium/low"),
+        sa.Column(
+            "severity",
+            sa.String(length=20),
+            nullable=False,
+            comment="Bug 严重程度：fatal/serious/normal/minor",
+        ),
+        sa.Column(
+            "priority",
+            sa.String(length=20),
+            nullable=False,
+            comment="优先级：urgent/high/medium/low",
+        ),
         sa.Column(
             "reporter_user_id",
             sa.String(length=64),
@@ -1438,7 +1580,7 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id", name=op.f("pk_bugs")),
         sa.UniqueConstraint("bug_id", name=op.f("uq_bugs_bug_id")),
         sa.UniqueConstraint("project_id", "bug_no", name="uk_bugs_project_bug_no"),
-        comment="平台 Bug 及当前处理状态；激活、解决、关闭与确认、解决方案独立保存",
+        comment=("平台 Bug 及当前处理状态；激活、解决、关闭与确认、解决方案独立保存"),
     )
     op.create_index(
         "idx_bug_project_created", "bugs", ["project_id", "created_at", "id"], unique=False
@@ -1496,19 +1638,23 @@ def upgrade() -> None:
             "active_key",
             sa.String(length=64),
             nullable=True,
-            comment="未决映射的互斥键；明确完成后置空，未知结果继续占用",
+            comment=("未决映射的互斥键；明确完成后置空，未知结果继续占用"),
         ),
         sa.Column(
             "status",
             sa.String(length=20),
             nullable=False,
-            comment="功能用例推送操作状态：prepared/succeeded/failed/unknown；prepared 已获一次写许可，重试不再授予",
+            comment=(
+                "功能用例推送操作状态：prepared/succeede"
+                "d/failed/unknown；prepared 已获"
+                "一次写许可，重试不再授予"
+            ),
         ),
         sa.Column(
             "action",
             sa.String(length=20),
             nullable=False,
-            comment="功能用例推送动作：create/update；历史同名需显式选择绑定或新建",
+            comment=("功能用例推送动作：create/update；历史同名需显式选择绑定或新建"),
         ),
         sa.Column(
             "target_json", mysql.JSON(), nullable=False, comment="写入前冻结的远端目标和已绑定编号"
@@ -1529,7 +1675,7 @@ def upgrade() -> None:
             "deadline",
             sa.DateTime(timezone=True),
             nullable=False,
-            comment="一次写许可截止时间（UTC）；到期只允许核对，不自动重试",
+            comment=("一次写许可截止时间（UTC）；到期只允许核对，不自动重试"),
         ),
         sa.Column(
             "created_at",
@@ -1557,7 +1703,7 @@ def upgrade() -> None:
         sa.UniqueConstraint(
             "operation_id", name=op.f("uq_function_case_push_operations_operation_id")
         ),
-        comment="功能用例远端写入意图及回执；未知结果阻止重新写入，历史证据不可级联删除",
+        comment=("功能用例远端写入意图及回执；未知结果阻止重新写入，历史证据不可级联删除"),
     )
     op.create_index(
         "ix_function_push_identity",
@@ -1602,6 +1748,9 @@ def upgrade() -> None:
         comment="集成 Worker 领取请求回执；保留空领取及历次领取响应",
     )
     op.create_index(
+        "ix_claim_receipts_retention", "integration_claim_receipts", ["created_at", "claim_key"]
+    )
+    op.create_index(
         op.f("ix_integration_claim_receipts_job_id"),
         "integration_claim_receipts",
         ["job_id"],
@@ -1616,7 +1765,7 @@ def upgrade() -> None:
             "kind",
             sa.String(length=40),
             nullable=False,
-            comment="远端步骤类型：create_bug/upload_attachment/update_description/update_fields",
+            comment=("远端步骤类型：create_bug/upload_attachment/update_description/update_fields"),
         ),
         sa.Column(
             "dependencies_json",
@@ -1629,7 +1778,9 @@ def upgrade() -> None:
             "status",
             sa.String(length=20),
             nullable=False,
-            comment="集成步骤状态：pending/write_intent/succeeded/noop/failed/blocked/unknown/canceled",
+            comment=(
+                "集成步骤状态：pending/write_intent/succeeded/noop/failed/blocked/unknown/canceled"
+            ),
         ),
         sa.Column(
             "operation_id",
@@ -1741,7 +1892,7 @@ def upgrade() -> None:
             "role",
             sa.String(length=16),
             nullable=False,
-            comment="项目内角色：member/viewer/developer；项目所有者由 projects.user_id 表达",
+            comment=("项目内角色：member/viewer/developer；项目所有者由 projects.user_id 表达"),
         ),
         sa.Column(
             "created_at", sa.DateTime(timezone=True), nullable=False, comment="记录创建时间（UTC）"
@@ -1809,7 +1960,7 @@ def upgrade() -> None:
             "manifest",
             sa.JSON(),
             nullable=False,
-            comment="技能文件清单 JSON，包含路径、统一文件标识、大小及摘要",
+            comment=("技能文件清单 JSON，包含路径、统一文件标识、大小及摘要"),
         ),
         sa.Column("is_default", sa.Boolean(), nullable=False, comment="是否为系统默认技能集合"),
         sa.Column(
@@ -1968,7 +2119,7 @@ def upgrade() -> None:
             "repository_path",
             sa.String(length=512),
             nullable=False,
-            comment="GitLab 仓库完整命名空间路径快照，例如 commerce/order-service",
+            comment=("GitLab 仓库完整命名空间路径快照，例如 commerce/order-service"),
         ),
         sa.Column(
             "repository_name", sa.String(length=255), nullable=False, comment="GitLab 仓库名称快照"
@@ -1989,7 +2140,7 @@ def upgrade() -> None:
             "created_by_user_id",
             sa.String(length=64),
             nullable=False,
-            comment="创建软件仓库的用户业务标识，仅用于追溯，不代表私有归属",
+            comment=("创建软件仓库的用户业务标识，仅用于追溯，不代表私有归属"),
         ),
         sa.Column(
             "created_at", sa.DateTime(timezone=True), nullable=False, comment="记录创建时间（UTC）"
@@ -2011,7 +2162,7 @@ def upgrade() -> None:
         sa.UniqueConstraint(
             "software_repository_id", name=op.f("uq_software_repositories_software_repository_id")
         ),
-        comment="项目级软件仓库：固定对应一个 Git 仓库、base path 与接口定义",
+        comment=("项目级软件仓库：固定对应一个 Git 仓库、base path 与接口定义"),
     )
     op.create_table(
         "ui_element_groups",
@@ -2071,7 +2222,10 @@ def upgrade() -> None:
             "scope", sa.String(length=255), nullable=False, comment="元素所在容器或可用的页面状态"
         ),
         sa.Column(
-            "locator_type", sa.String(length=20), nullable=False, comment="UI 执行器定位方式：css/xpath/text/placeholder/label/test_id/role"
+            "locator_type",
+            sa.String(length=20),
+            nullable=False,
+            comment="UI 执行器定位方式：css/xpath/text/placeholder/label/test_id/role",
         ),
         sa.Column(
             "locator_value", sa.Text(), nullable=False, comment="固定的定位值或含命名参数的定位模板"
@@ -2080,13 +2234,13 @@ def upgrade() -> None:
             "parameters_json",
             mysql.JSON(),
             nullable=False,
-            comment="定位参数定义数组；每项含 name 和 description，固定定位为空数组",
+            comment=("定位参数定义数组；每项含 name 和 description，固定定位为空数组"),
         ),
         sa.Column(
             "locator_key",
             sa.String(length=64),
             nullable=False,
-            comment="作用范围、定位方式和模板的 SHA-256 摘要，参与分组内查重",
+            comment=("作用范围、定位方式和模板的 SHA-256 摘要，参与分组内查重"),
         ),
         sa.Column(
             "verification_status",
@@ -2202,7 +2356,23 @@ def upgrade() -> None:
         sa.Column(
             "task_id", sa.String(length=64), nullable=False, comment="所属生成链任务业务标识"
         ),
-        sa.Column("stage", sa.String(length=40), nullable=False, comment="生成链阶段标识：requirement_review/extracting_text/historical_requirement_relations/historical_test_case_verification/requirement_analysis/case_names/detailed_cases/interface_extract/api_design/generate/ui_surface/ui_design/ui_yaml/perf_scenarios/perf_plans/perf_cases"),
+        sa.Column(
+            "stage",
+            sa.String(length=40),
+            nullable=False,
+            comment=(
+                "生成链阶段标识：requirement_review/e"
+                "xtracting_text/historical_re"
+                "quirement_relations/historic"
+                "al_test_case_verification/re"
+                "quirement_analysis/case_name"
+                "s/detailed_cases/interface_e"
+                "xtract/api_design/generate/u"
+                "i_surface/ui_design/ui_yaml/"
+                "perf_scenarios/perf_plans/pe"
+                "rf_cases"
+            ),
+        ),
         sa.Column(
             "review_status",
             sa.String(length=20),
@@ -2254,7 +2424,7 @@ def upgrade() -> None:
             "value",
             sa.Text(),
             nullable=False,
-            comment="环境变量值；个人秘密变量由所属用户权限控制，对外展示脱敏",
+            comment=("环境变量值；个人秘密变量由所属用户权限控制，对外展示脱敏"),
         ),
         sa.Column("description", sa.String(length=512), nullable=False, comment="业务描述"),
         sa.Column(
@@ -2473,9 +2643,31 @@ def upgrade() -> None:
             nullable=False,
             comment="执行 Bug 动作的用户业务标识",
         ),
-        sa.Column("action", sa.String(length=30), nullable=False, comment="Bug 处理动作：confirm/resolve/close/activate/create/edit/transfer/attachment/comment；旧版兼容动作 reject/submit_fix/regression_pass/regression_fail/reopen"),
-        sa.Column("from_status", sa.String(length=20), nullable=False, comment="动作前 Bug 状态：active/resolved/closed；创建时为空"),
-        sa.Column("to_status", sa.String(length=20), nullable=False, comment="动作后 Bug 状态：active/resolved/closed"),
+        sa.Column(
+            "action",
+            sa.String(length=30),
+            nullable=False,
+            comment=(
+                "Bug 处理动作：confirm/resolve/clo"
+                "se/activate/create/edit/tran"
+                "sfer/attachment/comment；旧版兼容"
+                "动作 reject/submit_fix/regress"
+                "ion_pass/regression_fail/reo"
+                "pen"
+            ),
+        ),
+        sa.Column(
+            "from_status",
+            sa.String(length=20),
+            nullable=False,
+            comment="动作前 Bug 状态：active/resolved/closed；创建时为空",
+        ),
+        sa.Column(
+            "to_status",
+            sa.String(length=20),
+            nullable=False,
+            comment="动作后 Bug 状态：active/resolved/closed",
+        ),
         sa.Column("content", sa.Text(), nullable=False, comment="Bug 动态正文"),
         sa.Column("detail_json", mysql.JSON(), nullable=False, comment="Bug 动作详细变更 JSON"),
         sa.Column(
@@ -2486,7 +2678,7 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_bug_activities")),
         sa.UniqueConstraint("activity_id", name=op.f("uq_bug_activities_activity_id")),
-        comment="Bug 处理记录与动态；保留历次流转、编辑、转派、评论和附件操作",
+        comment=("Bug 处理记录与动态；保留历次流转、编辑、转派、评论和附件操作"),
     )
     op.create_index(op.f("ix_bug_activities_bug_id"), "bug_activities", ["bug_id"], unique=False)
     op.create_table(
@@ -2515,7 +2707,7 @@ def upgrade() -> None:
             sa.String(length=20),
             server_default="push",
             nullable=False,
-            comment="文件传输方向：push 平台推送上传到禅道 / pull 从禅道拉取导入到平台",
+            comment=("文件传输方向：push 平台推送上传到禅道 / pull 从禅道拉取导入到平台"),
         ),
         sa.Column(
             "actor_user_id",
@@ -2549,7 +2741,7 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_bug_zentao_attachments")),
         sa.UniqueConstraint("bug_id", "file_id", name="uk_bug_zentao_attachment"),
-        comment="Bug 附件在指定禅道实例和远端 Bug 下的上传映射及操作账本",
+        comment=("Bug 附件在指定禅道实例和远端 Bug 下的上传映射及操作账本"),
     )
     op.create_table(
         "bug_zentao_pushes",
@@ -2584,13 +2776,13 @@ def upgrade() -> None:
             "instance_key",
             sa.String(length=64),
             nullable=True,
-            comment="实例地址的规范化哈希；跨端点识别同一禅道实例并支撑远端身份唯一约束",
+            comment=("实例地址的规范化哈希；跨端点识别同一禅道实例并支撑远端身份唯一约束"),
         ),
         sa.Column(
             "status",
             sa.String(length=20),
             nullable=False,
-            comment="禅道创建状态：not_pushed/preparing/creating/succeeded/failed/unknown",
+            comment=("禅道创建状态：not_pushed/preparing/creating/succeeded/failed/unknown"),
         ),
         sa.Column(
             "remote_bug_id", sa.Integer(), nullable=True, comment="禅道实例内的远端 Bug 编号"
@@ -2697,7 +2889,7 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_bug_zentao_sync_baselines")),
         sa.UniqueConstraint("bug_id", "field_group", name="uk_bug_zentao_baseline"),
-        comment="Bug 禅道反向同步的字段组基线：最近一次确认应用时两端值快照",
+        comment=("Bug 禅道反向同步的字段组基线：最近一次确认应用时两端值快照"),
     )
     op.create_table(
         "requirements",
@@ -2705,7 +2897,12 @@ def upgrade() -> None:
         sa.Column("requirement_id", sa.String(length=64), nullable=False, comment="需求业务标识"),
         sa.Column("sprint_id", sa.String(length=64), nullable=False, comment="迭代业务标识"),
         sa.Column("name", sa.String(length=120), nullable=False, comment="需求名称"),
-        sa.Column("document_type", sa.String(length=20), nullable=False, comment="需求文档类型：docx/richtext"),
+        sa.Column(
+            "document_type",
+            sa.String(length=20),
+            nullable=False,
+            comment="需求文档类型：docx/richtext",
+        ),
         sa.Column(
             "document_content", mysql.LONGTEXT(), nullable=False, comment="需求文档正文或提取内容"
         ),
@@ -2725,7 +2922,7 @@ def upgrade() -> None:
             "document_download_url",
             sa.String(length=512),
             nullable=False,
-            comment="历史文档下载地址元数据；仍作为 AI Worker 源内容的回退值",
+            comment=("历史文档下载地址元数据；仍作为 AI Worker 源内容的回退值"),
         ),
         sa.Column(
             "created_at", sa.DateTime(timezone=True), nullable=False, comment="记录创建时间（UTC）"
@@ -2815,7 +3012,7 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id", name=op.f("pk_test_orders")),
         sa.UniqueConstraint("order_id", name=op.f("uq_test_orders_order_id")),
         sa.UniqueConstraint("sprint_id", "name", name="uk_test_order_sprint_name"),
-        comment="项目迭代中的一次手工测试执行；多轮执行通过新建测试单表达",
+        comment=("项目迭代中的一次手工测试执行；多轮执行通过新建测试单表达"),
     )
     op.create_index(
         "idx_order_project_page", "test_orders", ["project_id", "created_at", "id"], unique=False
@@ -2871,7 +3068,7 @@ def upgrade() -> None:
             "status",
             sa.String(length=20),
             nullable=False,
-            comment="AI 执行尝试状态：pending/claimed/running/success/failed/error/canceled",
+            comment=("AI 执行尝试状态：pending/claimed/running/success/failed/error/canceled"),
         ),
         sa.Column(
             "output_content",
@@ -2879,7 +3076,12 @@ def upgrade() -> None:
             nullable=True,
             comment="本次尝试输出的阶段候选正文",
         ),
-        sa.Column("output_format", sa.String(length=20), nullable=True, comment="候选正文格式：json/text/yaml"),
+        sa.Column(
+            "output_format",
+            sa.String(length=20),
+            nullable=True,
+            comment="候选正文格式：json/text/yaml",
+        ),
         sa.Column(
             "output_context_json",
             sa.JSON(none_as_null=True),
@@ -2923,7 +3125,7 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id", name=op.f("pk_ai_generation_attempts")),
         sa.UniqueConstraint("stage_id", "attempt_no", name="uq_generation_attempt_sequence"),
         sa.UniqueConstraint("stage_id", "worker_task_id", name="uq_generation_attempt_worker"),
-        comment="AI 任务稳定阶段的生成、修订或人工编辑尝试及其输入输出",
+        comment=("AI 任务稳定阶段的生成、修订或人工编辑尝试及其输入输出"),
     )
     op.create_index(
         "idx_generation_attempt_execution_stage_no",
@@ -2967,7 +3169,7 @@ def upgrade() -> None:
             "scenario_plan_json",
             sa.JSON(none_as_null=True),
             nullable=True,
-            comment="已导入的冻结 API 场景来源与有序执行计划；空值为普通集合",
+            comment=("已导入的冻结 API 场景来源与有序执行计划；空值为普通集合"),
         ),
         sa.Column(
             "effective_import_id",
@@ -3094,13 +3296,13 @@ def upgrade() -> None:
             "branch",
             sa.String(length=255),
             nullable=False,
-            comment="本次需求使用的工作分支；换绑仓库后为空，需重新填写",
+            comment=("本次需求使用的工作分支；换绑仓库后为空，需重新填写"),
         ),
         sa.Column(
             "baseline_branch",
             sa.String(length=255),
             nullable=False,
-            comment="代码风险分析的基线分支；换绑仓库后为空，需重新填写",
+            comment=("代码风险分析的基线分支；换绑仓库后为空，需重新填写"),
         ),
         sa.Column(
             "created_by_user_id",
@@ -3133,7 +3335,7 @@ def upgrade() -> None:
         sa.UniqueConstraint(
             "requirement_id", "software_repository_id", name="uk_requirement_software_repository"
         ),
-        comment="需求与软件仓库的多对多关联及需求级工作分支、基线分支",
+        comment=("需求与软件仓库的多对多关联及需求级工作分支、基线分支"),
     )
     op.create_index(
         "idx_requirement_software_repository_repo",
@@ -3161,7 +3363,7 @@ def upgrade() -> None:
             sa.Integer(),
             server_default="0",
             nullable=False,
-            comment="冻结用例快照中的步骤条数；供摘要列表展示，随快照创建后保持不变",
+            comment=("冻结用例快照中的步骤条数；供摘要列表展示，随快照创建后保持不变"),
         ),
         sa.Column(
             "snapshot_json",
@@ -3226,7 +3428,7 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id", name=op.f("pk_test_order_entries")),
         sa.UniqueConstraint("entry_id", name=op.f("uq_test_order_entries_entry_id")),
         sa.UniqueConstraint("order_id", "case_type", "case_id", name="uk_test_order_entry_case"),
-        comment="测试单执行条目；保存选入时用例快照、执行人分配及人工结论",
+        comment=("测试单执行条目；保存选入时用例快照、执行人分配及人工结论"),
     )
     op.create_index(
         "idx_order_entry_assignee_page",
@@ -3277,7 +3479,7 @@ def upgrade() -> None:
             "items",
             sa.JSON(),
             nullable=False,
-            comment="逐条接收回执数组；含 entryId、disposition、runId 或安全错误",
+            comment=("逐条接收回执数组；含 entryId、disposition、runId 或安全错误"),
         ),
         sa.Column(
             "created_at", sa.DateTime(timezone=True), nullable=False, comment="批次提交时间（UTC）"
@@ -3415,7 +3617,11 @@ def upgrade() -> None:
             "body_type",
             sa.String(length=20),
             nullable=False,
-            comment="请求体类型：none/json/form/multipart/raw；multipart 使用 bodyJson 文本部件和 files_json 文件部件",
+            comment=(
+                "请求体类型：none/json/form/multipa"
+                "rt/raw；multipart 使用 bodyJson"
+                " 文本部件和 files_json 文件部件"
+            ),
         ),
         sa.Column(
             "body_json",
@@ -3525,12 +3731,18 @@ def upgrade() -> None:
             nullable=False,
             comment="本次运行发起者用户业务标识",
         ),
-        sa.Column("trigger_type", sa.String(length=20), nullable=False, comment="运行触发方式：manual"),
+        sa.Column(
+            "trigger_type", sa.String(length=20), nullable=False, comment="运行触发方式：manual"
+        ),
         sa.Column(
             "status",
             sa.String(length=20),
             nullable=False,
-            comment="API 测试集运行状态：pending/queued/claimed/running/success/failed/error/canceled/skipped",
+            comment=(
+                "API 测试集运行状态：pending/queued/c"
+                "laimed/running/success/faile"
+                "d/error/canceled/skipped"
+            ),
         ),
         sa.Column("total_count", sa.Integer(), nullable=False, comment="本次运行用例总数"),
         sa.Column("success_count", sa.Integer(), nullable=False, comment="本次运行用例成功数"),
@@ -3615,7 +3827,7 @@ def upgrade() -> None:
             "case_id",
             sa.String(length=64),
             nullable=False,
-            comment="固定用例编号；创建或导入时分配，落库后不因编辑改变",
+            comment=("固定用例编号；创建或导入时分配，落库后不因编辑改变"),
         ),
         sa.Column(
             "suite_id", sa.String(length=64), nullable=False, comment="所属功能测试集业务标识"
@@ -3623,7 +3835,14 @@ def upgrade() -> None:
         sa.Column("module", sa.String(length=120), nullable=False, comment="功能用例所属业务模块"),
         sa.Column("title", sa.String(length=255), nullable=False, comment="功能测试用例标题"),
         sa.Column("priority", sa.String(length=30), nullable=False, comment="优先级：P0/P1/P2/P3"),
-        sa.Column("case_type", sa.String(length=30), nullable=False, comment="用例类型：功能测试/异常测试/边界测试/流程测试/兼容测试/安全测试；允许自由文本"),
+        sa.Column(
+            "case_type",
+            sa.String(length=30),
+            nullable=False,
+            comment=(
+                "用例类型：功能测试/异常测试/边界测试/流程测试/兼容测试/安全测试；允许自由文本"
+            ),
+        ),
         sa.Column("order_no", sa.Integer(), nullable=False, comment="执行或展示顺序"),
         sa.Column(
             "created_at", sa.DateTime(timezone=True), nullable=False, comment="记录创建时间（UTC）"
@@ -3822,12 +4041,18 @@ def upgrade() -> None:
             nullable=False,
             comment="本次运行发起者用户业务标识",
         ),
-        sa.Column("trigger_type", sa.String(length=20), nullable=False, comment="运行触发方式：manual"),
+        sa.Column(
+            "trigger_type", sa.String(length=20), nullable=False, comment="运行触发方式：manual"
+        ),
         sa.Column(
             "status",
             sa.String(length=20),
             nullable=False,
-            comment="UI 测试集运行状态：pending/queued/claimed/running/success/failed/error/canceled/skipped",
+            comment=(
+                "UI 测试集运行状态：pending/queued/cl"
+                "aimed/running/success/failed"
+                "/error/canceled/skipped"
+            ),
         ),
         sa.Column("total_count", sa.Integer(), nullable=False, comment="本次运行用例总数"),
         sa.Column("success_count", sa.Integer(), nullable=False, comment="本次运行用例成功数"),
@@ -3931,7 +4156,12 @@ def upgrade() -> None:
         sa.Column("name", sa.String(length=120), nullable=False, comment="API 断言规则名称"),
         sa.Column("enabled", sa.Boolean(), nullable=False, comment="是否启用"),
         sa.Column("order_no", sa.Integer(), nullable=False, comment="执行或展示顺序"),
-        sa.Column("assert_source", sa.String(length=30), nullable=False, comment="断言数据来源：status_code/header/body_jsonpath/body_text"),
+        sa.Column(
+            "assert_source",
+            sa.String(length=30),
+            nullable=False,
+            comment="断言数据来源：status_code/header/body_jsonpath/body_text",
+        ),
         sa.Column(
             "target_expr", sa.String(length=512), nullable=False, comment="断言目标提取表达式"
         ),
@@ -3962,6 +4192,13 @@ def upgrade() -> None:
     )
     op.create_table(
         "api_case_runs",
+        sa.Column(
+            "details_archived",
+            sa.Boolean(),
+            nullable=False,
+            server_default="0",
+            comment="运行详情是否已移入压缩归档表",
+        ),
         sa.Column("id", sa.Integer(), autoincrement=True, nullable=False, comment="数据库内部主键"),
         sa.Column("run_id", sa.String(length=64), nullable=False, comment="运行业务标识"),
         sa.Column(
@@ -4016,12 +4253,21 @@ def upgrade() -> None:
             nullable=False,
             comment="本次运行发起者用户业务标识",
         ),
-        sa.Column("trigger_type", sa.String(length=20), nullable=False, comment="运行触发方式：manual/live_debug/collection"),
+        sa.Column(
+            "trigger_type",
+            sa.String(length=20),
+            nullable=False,
+            comment="运行触发方式：manual/live_debug/collection",
+        ),
         sa.Column(
             "status",
             sa.String(length=20),
             nullable=False,
-            comment="API 用例运行状态：pending/queued/claimed/running/success/failed/error/canceled/skipped",
+            comment=(
+                "API 用例运行状态：pending/queued/cl"
+                "aimed/running/success/failed"
+                "/error/canceled/skipped"
+            ),
         ),
         sa.Column(
             "request_snapshot_json", mysql.JSON(), nullable=True, comment="实际请求的脱敏快照 JSON"
@@ -4070,7 +4316,9 @@ def upgrade() -> None:
         unique=False,
     )
     op.create_index(op.f("ix_api_case_runs_case_id"), "api_case_runs", ["case_id"], unique=False)
-    op.create_index(op.f("ix_api_case_runs_project_id"), "api_case_runs", ["project_id"], unique=False)
+    op.create_index(
+        op.f("ix_api_case_runs_project_id"), "api_case_runs", ["project_id"], unique=False
+    )
     op.create_index(
         op.f("ix_api_case_runs_collection_id"), "api_case_runs", ["collection_id"], unique=False
     )
@@ -4246,12 +4494,16 @@ def upgrade() -> None:
             nullable=False,
             comment="本次运行发起者用户业务标识",
         ),
-        sa.Column("trigger_type", sa.String(length=20), nullable=False, comment="运行触发方式：manual"),
+        sa.Column(
+            "trigger_type", sa.String(length=20), nullable=False, comment="运行触发方式：manual"
+        ),
         sa.Column(
             "status",
             sa.String(length=20),
             nullable=False,
-            comment="性能测试集运行状态：queued/running/stopping/completed/failed/stopped/canceled",
+            comment=(
+                "性能测试集运行状态：queued/running/stopping/completed/failed/stopped/canceled"
+            ),
         ),
         sa.Column(
             "outcome",
@@ -4345,7 +4597,11 @@ def upgrade() -> None:
             "status",
             sa.String(length=20),
             nullable=False,
-            comment="性能测试集条目状态：pending/queued/running/completed/failed/stopped/canceled/skipped",
+            comment=(
+                "性能测试集条目状态：pending/queued/run"
+                "ning/completed/failed/stoppe"
+                "d/canceled/skipped"
+            ),
         ),
         sa.Column("outcome", sa.String(length=32), nullable=True, comment="子运行结果"),
         sa.Column(
@@ -4461,6 +4717,13 @@ def upgrade() -> None:
     )
     op.create_table(
         "perf_runs",
+        sa.Column(
+            "details_archived",
+            sa.Boolean(),
+            nullable=False,
+            server_default="0",
+            comment="运行详情是否已移入压缩归档表",
+        ),
         sa.Column("id", sa.Integer(), autoincrement=True, nullable=False, comment="数据库内部主键"),
         sa.Column(
             "sprint_id",
@@ -4522,18 +4785,25 @@ def upgrade() -> None:
             nullable=False,
             comment="本次运行发起者用户业务标识",
         ),
-        sa.Column("trigger_type", sa.String(length=20), nullable=False, comment="运行触发方式：manual/suite"),
+        sa.Column(
+            "trigger_type",
+            sa.String(length=20),
+            nullable=False,
+            comment="运行触发方式：manual/suite",
+        ),
         sa.Column(
             "status",
             sa.String(length=20),
             nullable=False,
-            comment="性能运行状态：queued/running/stopping/completed/failed/stopped/canceled",
+            comment=("性能运行状态：queued/running/stopping/completed/failed/stopped/canceled"),
         ),
         sa.Column(
             "outcome",
             sa.String(length=32),
             nullable=True,
-            comment="性能运行结果分类：passed/threshold_failed/inconclusive/execution_error/stopped",
+            comment=(
+                "性能运行结果分类：passed/threshold_failed/inconclusive/execution_error/stopped"
+            ),
         ),
         sa.Column(
             "case_yaml",
@@ -4554,7 +4824,7 @@ def upgrade() -> None:
             "private_payload",
             sa.Text().with_variant(mysql.LONGTEXT(), "mysql"),
             nullable=True,
-            comment="加密保存的完整运行规格、环境变量和 Remote Write 写凭据",
+            comment=("加密保存的完整运行规格、环境变量和 Remote Write 写凭据"),
         ),
         sa.Column("summary_json", mysql.JSON(), nullable=True, comment="k6 精简 summary JSON"),
         sa.Column(
@@ -4595,6 +4865,8 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(
             ["case_id"], ["perf_cases.case_id"], name="fk_perf_runs_case", ondelete="CASCADE"
         ),
+        sa.CheckConstraint("case_version >= 1", name=op.f("ck_perf_runs_case_version")),
+        sa.CheckConstraint("duration_ms >= 0", name=op.f("ck_perf_runs_duration")),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_perf_runs")),
         sa.UniqueConstraint("run_id", name=op.f("uq_perf_runs_run_id")),
         comment="性能测试运行、冻结规格、执行事实与阈值结果",
@@ -4652,7 +4924,12 @@ def upgrade() -> None:
         sa.Column("name", sa.String(length=120), nullable=False, comment="API 提取规则名称"),
         sa.Column("enabled", sa.Boolean(), nullable=False, comment="是否启用"),
         sa.Column("order_no", sa.Integer(), nullable=False, comment="执行或展示顺序"),
-        sa.Column("source", sa.String(length=30), nullable=False, comment="变量提取的数据来源：header/body_jsonpath/body_text/status_code"),
+        sa.Column(
+            "source",
+            sa.String(length=30),
+            nullable=False,
+            comment="变量提取的数据来源：header/body_jsonpath/body_text/status_code",
+        ),
         sa.Column("source_expr", sa.String(length=512), nullable=False, comment="变量提取表达式"),
         sa.Column("var_key", sa.String(length=120), nullable=False, comment="变量名称"),
         sa.Column(
@@ -4683,6 +4960,13 @@ def upgrade() -> None:
     )
     op.create_table(
         "ui_test_case_runs",
+        sa.Column(
+            "details_archived",
+            sa.Boolean(),
+            nullable=False,
+            server_default="0",
+            comment="运行详情是否已移入压缩归档表",
+        ),
         sa.Column("id", sa.Integer(), autoincrement=True, nullable=False, comment="数据库内部主键"),
         sa.Column("run_id", sa.String(length=64), nullable=False, comment="运行业务标识"),
         sa.Column("case_id", sa.String(length=64), nullable=False, comment="测试用例业务标识"),
@@ -4735,12 +5019,21 @@ def upgrade() -> None:
             nullable=False,
             comment="本次运行发起者用户业务标识",
         ),
-        sa.Column("trigger_type", sa.String(length=20), nullable=False, comment="运行触发方式：manual/live_debug"),
+        sa.Column(
+            "trigger_type",
+            sa.String(length=20),
+            nullable=False,
+            comment="运行触发方式：manual/live_debug",
+        ),
         sa.Column(
             "status",
             sa.String(length=20),
             nullable=False,
-            comment="UI 用例运行状态：pending/queued/claimed/running/success/failed/error/canceled/skipped",
+            comment=(
+                "UI 用例运行状态：pending/queued/cla"
+                "imed/running/success/failed/"
+                "error/canceled/skipped"
+            ),
         ),
         sa.Column(
             "trace_path", sa.String(length=512), nullable=False, comment="浏览器执行追踪文件路径"
@@ -4829,6 +5122,13 @@ def upgrade() -> None:
     )
     op.create_table(
         "ui_test_suite_run_items",
+        sa.Column(
+            "details_archived",
+            sa.Boolean(),
+            nullable=False,
+            server_default="0",
+            comment="运行详情是否已移入压缩归档表",
+        ),
         sa.Column("id", sa.Integer(), autoincrement=True, nullable=False, comment="数据库内部主键"),
         sa.Column("item_id", sa.String(length=64), nullable=False, comment="运行条目业务标识"),
         sa.Column(
@@ -4846,7 +5146,11 @@ def upgrade() -> None:
             "status",
             sa.String(length=20),
             nullable=False,
-            comment="UI 测试集条目状态：pending/queued/claimed/running/success/failed/error/canceled/skipped",
+            comment=(
+                "UI 测试集条目状态：pending/queued/cl"
+                "aimed/running/success/failed"
+                "/error/canceled/skipped"
+            ),
         ),
         sa.Column(
             "snapshot_json", mysql.JSON(), nullable=True, comment="执行输入或业务内容快照 JSON"
@@ -4922,7 +5226,11 @@ def upgrade() -> None:
             "status",
             sa.String(length=20),
             nullable=False,
-            comment="API 测试集条目状态：pending/queued/claimed/running/success/failed/error/canceled/skipped",
+            comment=(
+                "API 测试集条目状态：pending/queued/c"
+                "laimed/running/success/faile"
+                "d/error/canceled/skipped"
+            ),
         ),
         sa.Column(
             "continue_on_failure",
@@ -4997,7 +5305,17 @@ def upgrade() -> None:
         sa.Column(
             "requirement_id", sa.String(length=64), nullable=False, comment="所属需求业务标识"
         ),
-        sa.Column("kind", sa.String(length=40), nullable=False, comment="需求生成链类型：requirement_analysis/function/api/ui/perf；需求级辅助链：repository_profile/api_interface_match"),
+        sa.Column(
+            "kind",
+            sa.String(length=40),
+            nullable=False,
+            comment=(
+                "需求生成链类型：requirement_analysis"
+                "/function/api/ui/perf；需求级辅助链"
+                "：repository_profile/api_inte"
+                "rface_match"
+            ),
+        ),
         sa.Column(
             "task_id", sa.String(length=64), nullable=False, comment="当前链绑定的生成任务业务标识"
         ),
@@ -5061,15 +5379,30 @@ def upgrade() -> None:
             nullable=False,
             comment="候选产物正文快照",
         ),
-        sa.Column("format", sa.String(length=20), nullable=False, comment="候选产物正文格式：json/text/yaml"),
+        sa.Column(
+            "format",
+            sa.String(length=20),
+            nullable=False,
+            comment="候选产物正文格式：json/text/yaml",
+        ),
         sa.Column(
             "context_json", sa.JSON(none_as_null=True), nullable=True, comment="候选产物上下文"
         ),
         sa.Column(
             "candidate_token", sa.String(length=64), nullable=False, comment="候选并发修改令牌"
         ),
-        sa.Column("disposition", sa.String(length=20), nullable=False, comment="候选处置状态：available/rejected/deleted"),
-        sa.Column("generation_mode", sa.String(length=20), nullable=False, comment="候选生成模式：current/trial"),
+        sa.Column(
+            "disposition",
+            sa.String(length=20),
+            nullable=False,
+            comment="候选处置状态：available/rejected/deleted",
+        ),
+        sa.Column(
+            "generation_mode",
+            sa.String(length=20),
+            nullable=False,
+            comment="候选生成模式：current/trial",
+        ),
         sa.Column(
             "source_manifest_json",
             sa.JSON(none_as_null=True),
@@ -5144,14 +5477,35 @@ def upgrade() -> None:
             nullable=False,
             comment="当前内容所属需求生成链业务标识",
         ),
-        sa.Column("stage", sa.String(length=40), nullable=False, comment="当前内容所属阶段类型：requirement_review/extracting_text/historical_requirement_relations/historical_test_case_verification/requirement_analysis/case_names/detailed_cases/interface_extract/api_design/generate/ui_surface/ui_design/ui_yaml/perf_scenarios/perf_plans/perf_cases"),
+        sa.Column(
+            "stage",
+            sa.String(length=40),
+            nullable=False,
+            comment=(
+                "当前内容所属阶段类型：requirement_revie"
+                "w/extracting_text/historical"
+                "_requirement_relations/histo"
+                "rical_test_case_verification"
+                "/requirement_analysis/case_n"
+                "ames/detailed_cases/interfac"
+                "e_extract/api_design/generat"
+                "e/ui_surface/ui_design/ui_ya"
+                "ml/perf_scenarios/perf_plans"
+                "/perf_cases"
+            ),
+        ),
         sa.Column(
             "content",
             sa.Text().with_variant(mysql.LONGTEXT(), "mysql"),
             nullable=True,
             comment="当前确认正文；空槽时为空",
         ),
-        sa.Column("format", sa.String(length=20), nullable=True, comment="当前确认正文格式：json/text/yaml"),
+        sa.Column(
+            "format",
+            sa.String(length=20),
+            nullable=True,
+            comment="当前确认正文格式：json/text/yaml",
+        ),
         sa.Column(
             "context_json", sa.JSON(none_as_null=True), nullable=True, comment="当前确认正文上下文"
         ),
@@ -5265,7 +5619,11 @@ def upgrade() -> None:
             "decision",
             sa.String(length=20),
             nullable=False,
-            comment="审核结论：adopted/profile_adopted/cleared/derived/rejected/deleted/case_applied/case_kept",
+            comment=(
+                "审核结论：adopted/profile_adopted"
+                "/cleared/derived/rejected/de"
+                "leted/case_applied/case_kept"
+            ),
         ),
         sa.Column(
             "result_content_token",
@@ -5301,7 +5659,7 @@ def upgrade() -> None:
             "actor_id",
             sa.String(length=64),
             nullable=False,
-            comment="审核操作者用户业务标识；空字符串表示历史审核人未知",
+            comment=("审核操作者用户业务标识；空字符串表示历史审核人未知"),
         ),
         sa.Column(
             "continuation_request_id",
@@ -5337,7 +5695,10 @@ def upgrade() -> None:
             comment="导入请求及预览前提的指纹",
         ),
         sa.Column(
-            "requirement_id", sa.String(length=64), nullable=False, comment="导入目标需求审计标识；历史目标已缺失时为空字符串"
+            "requirement_id",
+            sa.String(length=64),
+            nullable=False,
+            comment="导入目标需求审计标识；历史目标已缺失时为空字符串",
         ),
         sa.Column(
             "actor_id", sa.String(length=64), nullable=False, comment="执行导入的用户审计标识"
@@ -5378,11 +5739,42 @@ def upgrade() -> None:
             comment="来源类型：current/standalone/legacy（legacy 为历史证据）",
         ),
         sa.Column(
-            "requirement_id", sa.String(length=64), nullable=False, comment="导入目标需求审计标识；历史目标已缺失时为空字符串"
+            "requirement_id",
+            sa.String(length=64),
+            nullable=False,
+            comment="导入目标需求审计标识；历史目标已缺失时为空字符串",
         ),
         sa.Column("task_id", sa.String(length=64), nullable=False, comment="来源生成任务审计标识"),
-        sa.Column("kind", sa.String(length=40), nullable=False, comment="来源生成链或独立任务类型：requirement_analysis/function/api/ui/perf 或 repository_profile/test_report_generate/code_risk_analysis/test_order_graph/test_order_case_visualization"),
-        sa.Column("stage", sa.String(length=40), nullable=False, comment="被导入内容所属阶段：requirement_review/extracting_text/historical_requirement_relations/historical_test_case_verification/requirement_analysis/case_names/detailed_cases/interface_extract/api_design/generate/ui_surface/ui_design/ui_yaml/perf_scenarios/perf_plans/perf_cases"),
+        sa.Column(
+            "kind",
+            sa.String(length=40),
+            nullable=False,
+            comment=(
+                "来源生成链或独立任务类型：requirement_ana"
+                "lysis/function/api/ui/perf 或"
+                " repository_profile/test_rep"
+                "ort_generate/code_risk_analy"
+                "sis/test_order_graph/test_or"
+                "der_case_visualization"
+            ),
+        ),
+        sa.Column(
+            "stage",
+            sa.String(length=40),
+            nullable=False,
+            comment=(
+                "被导入内容所属阶段：requirement_review"
+                "/extracting_text/historical_"
+                "requirement_relations/histor"
+                "ical_test_case_verification/"
+                "requirement_analysis/case_na"
+                "mes/detailed_cases/interface"
+                "_extract/api_design/generate"
+                "/ui_surface/ui_design/ui_yam"
+                "l/perf_scenarios/perf_plans/"
+                "perf_cases"
+            ),
+        ),
         sa.Column(
             "source_attempt_id",
             sa.String(length=64),
@@ -5413,7 +5805,12 @@ def upgrade() -> None:
             nullable=False,
             comment="实际导入的生成产物正文快照",
         ),
-        sa.Column("format", sa.String(length=20), nullable=False, comment="实际导入产物正文格式：json/text/yaml"),
+        sa.Column(
+            "format",
+            sa.String(length=20),
+            nullable=False,
+            comment="实际导入产物正文格式：json/text/yaml",
+        ),
         sa.Column(
             "content_hash",
             sa.String(length=128),
@@ -5474,7 +5871,10 @@ def upgrade() -> None:
             "target_case_count", sa.Integer(), nullable=False, comment="导入后正式目标的用例总数"
         ),
         sa.Column(
-            "mixed_source", sa.Boolean(), nullable=False, comment="正式目标是否仍有本次未覆盖的用例：true/false"
+            "mixed_source",
+            sa.Boolean(),
+            nullable=False,
+            comment="正式目标是否仍有本次未覆盖的用例：true/false",
         ),
         sa.Column(
             "imported_by", sa.String(length=64), nullable=False, comment="执行导入的用户审计标识"
@@ -5537,6 +5937,102 @@ def upgrade() -> None:
             "VALUES (1, 'local', '', 0, '')"
         )
     )
+    op.create_index("ix_worker_nodes_seen", "worker_nodes", ["last_seen_at"])
+    op.create_index(
+        "ix_integration_project_active", "integration_jobs", ["project_id", "status", "id"]
+    )
+    op.create_index(
+        "idx_perf_project_status_latest", "perf_runs", ["project_id", "status", "created_at", "id"]
+    )
+    op.create_table(
+        "api_case_runs_archive",
+        sa.Column("owner_id", sa.Integer(), nullable=False, comment="所属运行记录内部主键"),
+        sa.Column(
+            "payload",
+            sa.LargeBinary().with_variant(mysql.LONGBLOB(), "mysql"),
+            nullable=False,
+            comment="版本一运行详情 JSON 的 zlib 压缩字节",
+        ),
+        sa.Column("sha256", sa.String(64), nullable=False, comment="未压缩运行详情的 SHA-256 摘要"),
+        sa.Column("original_size", sa.Integer(), nullable=False, comment="原始运行详情的字节数"),
+        sa.Column(
+            "archived_at", sa.DateTime(timezone=True), nullable=False, comment="详情归档时间（UTC）"
+        ),
+        sa.ForeignKeyConstraint(
+            ["owner_id"],
+            ["api_case_runs.id"],
+            name="fk_api_case_runs_archive_owner",
+            ondelete="CASCADE",
+        ),
+        sa.PrimaryKeyConstraint("owner_id", name=op.f("pk_api_case_runs_archive")),
+        comment="终态运行历史详情，随对应运行记录删除",
+    )
+    op.create_table(
+        "ui_test_case_runs_archive",
+        sa.Column("owner_id", sa.Integer(), nullable=False, comment="所属运行记录内部主键"),
+        sa.Column(
+            "payload",
+            sa.LargeBinary().with_variant(mysql.LONGBLOB(), "mysql"),
+            nullable=False,
+            comment="版本一运行详情 JSON 的 zlib 压缩字节",
+        ),
+        sa.Column("sha256", sa.String(64), nullable=False, comment="未压缩运行详情的 SHA-256 摘要"),
+        sa.Column("original_size", sa.Integer(), nullable=False, comment="原始运行详情的字节数"),
+        sa.Column(
+            "archived_at", sa.DateTime(timezone=True), nullable=False, comment="详情归档时间（UTC）"
+        ),
+        sa.ForeignKeyConstraint(
+            ["owner_id"],
+            ["ui_test_case_runs.id"],
+            name="fk_ui_test_case_runs_archive_owner",
+            ondelete="CASCADE",
+        ),
+        sa.PrimaryKeyConstraint("owner_id", name=op.f("pk_ui_test_case_runs_archive")),
+        comment="终态运行历史详情，随对应运行记录删除",
+    )
+    op.create_table(
+        "ui_test_suite_run_items_archive",
+        sa.Column("owner_id", sa.Integer(), nullable=False, comment="所属运行记录内部主键"),
+        sa.Column(
+            "payload",
+            sa.LargeBinary().with_variant(mysql.LONGBLOB(), "mysql"),
+            nullable=False,
+            comment="版本一运行详情 JSON 的 zlib 压缩字节",
+        ),
+        sa.Column("sha256", sa.String(64), nullable=False, comment="未压缩运行详情的 SHA-256 摘要"),
+        sa.Column("original_size", sa.Integer(), nullable=False, comment="原始运行详情的字节数"),
+        sa.Column(
+            "archived_at", sa.DateTime(timezone=True), nullable=False, comment="详情归档时间（UTC）"
+        ),
+        sa.ForeignKeyConstraint(
+            ["owner_id"],
+            ["ui_test_suite_run_items.id"],
+            name="fk_ui_test_suite_run_items_archive_owner",
+            ondelete="CASCADE",
+        ),
+        sa.PrimaryKeyConstraint("owner_id", name=op.f("pk_ui_test_suite_run_items_archive")),
+        comment="终态运行历史详情，随对应运行记录删除",
+    )
+    op.create_table(
+        "perf_runs_archive",
+        sa.Column("owner_id", sa.Integer(), nullable=False, comment="所属运行记录内部主键"),
+        sa.Column(
+            "payload",
+            sa.LargeBinary().with_variant(mysql.LONGBLOB(), "mysql"),
+            nullable=False,
+            comment="版本一运行详情 JSON 的 zlib 压缩字节",
+        ),
+        sa.Column("sha256", sa.String(64), nullable=False, comment="未压缩运行详情的 SHA-256 摘要"),
+        sa.Column("original_size", sa.Integer(), nullable=False, comment="原始运行详情的字节数"),
+        sa.Column(
+            "archived_at", sa.DateTime(timezone=True), nullable=False, comment="详情归档时间（UTC）"
+        ),
+        sa.ForeignKeyConstraint(
+            ["owner_id"], ["perf_runs.id"], name="fk_perf_runs_archive_owner", ondelete="CASCADE"
+        ),
+        sa.PrimaryKeyConstraint("owner_id", name=op.f("pk_perf_runs_archive")),
+        comment="终态运行历史详情，随对应运行记录删除",
+    )
     # ### end Alembic commands ###
 
 
@@ -5578,7 +6074,7 @@ def api_match_capability_column():
         "required_capability",
         sa.String(length=64),
         nullable=True,
-        comment="AI 任务需要的 Worker 协议能力；空值可由旧 Worker 领取",
+        comment=("AI 或性能任务需要的 Worker 协议能力；空值可由旧 Worker 领取"),
     )
 
 
@@ -5603,7 +6099,12 @@ def create_api_match_tables(op, *, if_not_exists=False):
             nullable=True,
             comment="刷新或重试前的匹配运行标识，首次运行为空",
         ),
-        sa.Column("draft_revision", sa.Integer(), nullable=False, comment="历史选择草稿的版本号，供回放使用"),
+        sa.Column(
+            "draft_revision",
+            sa.Integer(),
+            nullable=False,
+            comment="历史选择草稿的版本号，供回放使用",
+        ),
         sa.Column(
             "draft_json",
             sa.JSON(),
@@ -5668,7 +6169,7 @@ def create_api_match_tables(op, *, if_not_exists=False):
             "snapshot_json",
             sa.JSON(),
             nullable=False,
-            comment="冻结材料和画像引用、授权仓库、场景动作、接口定义及生成上下文",
+            comment=("冻结材料和画像引用、授权仓库、场景动作、接口定义及生成上下文"),
         ),
         sa.Column(
             "created_at", sa.DateTime(timezone=True), nullable=False, comment="确认时间（UTC）"
@@ -5735,6 +6236,10 @@ def create_api_match_index(op):
 def downgrade() -> None:
     """Downgrade schema."""
     # ### commands auto generated by Alembic - please adjust! ###
+    op.drop_table("api_case_runs_archive")
+    op.drop_table("ui_test_case_runs_archive")
+    op.drop_table("ui_test_suite_run_items_archive")
+    op.drop_table("perf_runs_archive")
     op.drop_table("api_interface_match_receipts")
     op.drop_table("api_interface_match_confirmations")
     op.drop_table("api_interface_match_runs")
@@ -5796,6 +6301,8 @@ def downgrade() -> None:
     op.drop_table("bugs")
     op.drop_table("api_environments")
     op.drop_table("ai_generate_tasks")
+    op.drop_table("worker_nodes")
+    op.drop_table("project_dispatch")
     op.drop_table("worker_tasks")
     op.drop_table("users")
     op.drop_table("test_data_versions")

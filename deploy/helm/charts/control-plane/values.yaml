@@ -5,6 +5,15 @@
 # 控制面副本数。
 replicaCount: 2
 
+# 开启时 API 副本不运行后台循环。调度副本通过同一 MySQL 主库选主。
+scheduler:
+  enabled: false
+  replicaCount: 2
+
+# 完整 OTLP HTTP traces 端点。留空不导出。
+tracing:
+  endpoint: ""
+
 # 容器镜像。registry 为空时直接使用 repository。
 image:
   registry: ""

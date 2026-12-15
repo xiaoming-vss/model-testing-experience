@@ -91,6 +91,11 @@ def test_generation_panorama_scope_and_empty_chain_contract(api):  # noqa: F811
         "perf",
     ]
     function = next(chain for chain in data["chains"] if chain["kind"] == "function")
+    assert [s["continuationStage"] for s in function["stages"]] == [
+        "case_names",
+        "detailed_cases",
+        None,
+    ]
     assert function["configured"] is False
     assert [stage["stage"] for stage in function["stages"]] == [
         "requirement_analysis",

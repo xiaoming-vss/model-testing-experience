@@ -112,6 +112,7 @@ export type GenerationChainStage = {
   label: string
   order: number
   state: GenerationChainStageState
+  continuationStage?: string | null
   upstreamStages: string[]
   blockedReason?: string
   errorMessage?: string

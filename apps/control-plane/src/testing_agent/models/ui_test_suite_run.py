@@ -127,6 +127,9 @@ class UiTestSuiteRunItem(Base):
         Index("idx_ui_suite_run_item_order", "suite_run_id", "order_no"),
         {"comment": "UI 套件运行中的有序用例执行条目及快照"},
     )
+    details_archived: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="0", comment="运行详情是否已移入压缩归档表"
+    )
     id: Mapped[IdPk] = mapped_column(comment="数据库内部主键")
     item_id: Mapped[str] = mapped_column(
         String(64), unique=True, nullable=False, comment="运行条目业务标识"

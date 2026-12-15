@@ -16,12 +16,14 @@ from support.mysql_initialization import (  # noqa: F401
 from testing_agent.core.errors import AppError
 from testing_agent.models.ai_execution import AiExecution
 from testing_agent.models.ai_generate_task import AiGenerateTask
+from testing_agent.models.project import Project
 from testing_agent.models.sprint import Sprint
 from testing_agent.models.test_order import TestOrder as Order
 from testing_agent.models.worker_task import WorkerTask
 from testing_agent.repositories.ai_generate_task import AiGenerateTaskRepository
 from testing_agent.services import ai_report, test_order_graph
 from testing_agent.services.ai_report import TestReportWorkflow as ReportWorkflow
+from testing_agent.services.ai_task_scope import GenerationAccess
 from testing_agent.services.stage_storage import authorization
 from testing_agent.services.test_order_graph import TestOrderGraphService as GraphService
 
@@ -155,6 +157,9 @@ async def test_new_auxiliary_tasks_for_different_objects_run_in_parallel(
     with mysql.begin() as connection:
         first = seed_row(connection, Sprint.__table__)
         second = seed_row(connection, Sprint.__table__, {"project_id": first["project_id"]})
+        owner = connection.scalar(
+            sa.select(Project.user_id).where(Project.project_id == first["project_id"])
+        )
         if kind == "graph":
             objects = [
                 seed_row(
@@ -202,7 +207,7 @@ async def test_new_auxiliary_tasks_for_different_objects_run_in_parallel(
                 service = ReportWorkflow(
                     repository=repository,
                     sprint_daily_metrics_service=SimpleNamespace(get=AsyncMock(return_value={})),
-                    ensure_project_access=AsyncMock(),
+                    ensure_project_access=GenerationAccess(repository).ensure_report_access,
                 )
                 return await service.run_test_report(
                     first["project_id"],
@@ -212,7 +217,7 @@ async def test_new_auxiliary_tasks_for_different_objects_run_in_parallel(
                         "connectionId": "llm",
                         "requestId": f"parallel-{kind}-{index}",
                     },
-                    "actor",
+                    owner,
                 )
 
             async def lock_order(order_id):

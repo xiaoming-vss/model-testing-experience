@@ -26,6 +26,7 @@ from testing_agent.models.requirement import Requirement
 from testing_agent.models.sprint import Sprint
 from testing_agent.models.worker_task import WorkerTask
 from testing_agent.repositories.api_case import ApiCaseRepository
+from testing_agent.repositories.run_archive import hydrate
 from testing_agent.schemas.api_case import ApiCaseRequest, ApiCaseResponse
 from testing_agent.schemas.api_run import ApiCaseRunResponse, RunApiCaseRequest
 from testing_agent.services.api_case_files import (
@@ -356,6 +357,7 @@ class ApiCaseService:
             else None,
         )
         task = WorkerTask(
+            project_id=run.project_id,
             domain="api",
             task_id=new_id(),
             task_type="api_case_debug",
@@ -377,4 +379,5 @@ class ApiCaseService:
         await require_project_id(self.repository.session, user_id, run.project_id, action="read")
         if run.trigger_type == "live_debug" and run.trigger_user_id != user_id:
             raise ErrForbidden()
+        await hydrate(self.repository.session, [run])
         return dump(ApiCaseRunResponse, run)

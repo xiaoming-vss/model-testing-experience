@@ -107,3 +107,25 @@ def restore_table(connection, source: Path, expected_name: str) -> int:
         if batch:
             cursor.executemany(insert, batch)
         return count
+
+
+@contextmanager
+def consistent_tables(connection):
+    """Online snapshot for InnoDB only. DDL must not overlap the snapshot."""
+    with connection.cursor() as cursor:
+        cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        cursor.execute("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
+    try:
+        names = tables(connection)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT TABLE_NAME FROM information_schema.tables "
+                "WHERE TABLE_SCHEMA=DATABASE() AND ENGINE='InnoDB'"
+            )
+            if not names or set(names) != {row[0] for row in cursor.fetchall()}:
+                raise ValueError("Online backup requires InnoDB tables")
+            for name in names:
+                cursor.execute("SELECT 1 FROM " + identifier(name) + " LIMIT 0")
+        yield names
+    finally:
+        connection.rollback()

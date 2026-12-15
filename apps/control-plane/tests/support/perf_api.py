@@ -1,5 +1,6 @@
 """Shared performance API preparation; no collected cases."""
 
+import json
 from dataclasses import replace
 
 from testing_agent.core.config import get_settings
@@ -67,3 +68,25 @@ def monitoring_connection(api, headers, project_id, name="prom"):
     )
     assert response.status_code == 200, response.text
     return response.json()["data"]["connectionId"]
+
+
+def mixed_case_yaml() -> str:
+    mixed = {
+        "specVersion": "1.1",
+        "case": {
+            "name": "mixed",
+            "acceptance": {"source": "missing"},
+            "load": {"model": "mixed_arrival", "ratePerSecond": 2, "durationSec": 1},
+            "chains": [
+                {
+                    "scenarioId": name,
+                    "weightPct": 50,
+                    "preAllocatedVUs": 1,
+                    "maxVUs": 2,
+                    "steps": [{"name": "read", "method": "get", "path": "/"}],
+                }
+                for name in ("a", "b")
+            ],
+        },
+    }
+    return json.dumps(mixed)

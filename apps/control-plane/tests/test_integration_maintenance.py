@@ -361,3 +361,19 @@ async def test_claim_receipts_prune_is_bounded(history):
         result = await compact(session, maintenance_batch_size=2)
         assert result["prunedReceipts"] == 1
         assert await session.scalar(select(func.count()).select_from(IntegrationClaimReceipt)) == 0
+
+
+async def test_expiry_and_archived_jobs_share_one_pruning_budget(history):
+    async with history() as session:
+        await old_job(session, "archived")
+        await add_receipt(session, "active")
+        await add_receipt(session, "stale", days=20)
+        await add_receipt(session, "linked", job_id="archived")
+        await session.commit()
+        assert (await compact(session, maintenance_batch_size=1))["prunedReceipts"] == 1
+        assert set(await session.scalars(select(IntegrationClaimReceipt.claim_key))) == {
+            "active",
+            "linked",
+        }
+        assert (await compact(session, maintenance_batch_size=1))["prunedReceipts"] == 1
+        assert set(await session.scalars(select(IntegrationClaimReceipt.claim_key))) == {"active"}

@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.dialects.mysql import JSON, LONGTEXT
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -13,10 +13,16 @@ from testing_agent.db.base import Base, CreatedAt, IdPk, UpdatedAt
 class PerfRun(Base):
     __tablename__ = "perf_runs"
     __table_args__ = (
+        Index("idx_perf_project_status_latest", "project_id", "status", "created_at", "id"),
+        CheckConstraint("case_version >= 1", name="case_version"),
+        CheckConstraint("duration_ms >= 0", name="duration"),
         Index("idx_perf_run_case_latest", "case_id", "created_at", "id"),
         Index("idx_perf_run_project_latest", "project_id", "created_at", "id"),
         Index("idx_perf_run_status_created", "status", "created_at"),
         {"comment": "性能测试运行、冻结规格、执行事实与阈值结果"},
+    )
+    details_archived: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="0", comment="运行详情是否已移入压缩归档表"
     )
     id: Mapped[IdPk] = mapped_column(comment="数据库内部主键")
     run_id: Mapped[str] = mapped_column(

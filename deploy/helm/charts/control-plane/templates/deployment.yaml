@@ -1,20 +1,33 @@
+{{- if and .Values.scheduler.enabled (lt (int .Values.scheduler.replicaCount) 1) }}
+{{- fail "scheduler.replicaCount must be positive" }}
+{{- end }}
+{{- $roles := list "combined" }}
+{{- if .Values.scheduler.enabled }}{{ $roles = list "api" "scheduler" }}{{ end }}
+{{- range $role := $roles }}
+{{- with $ }}
+{{- $scheduler := eq $role "scheduler" }}
+{{- $label := include "control-plane.name" . }}
+{{- if $scheduler }}{{ $label = printf "%s-scheduler" ($label | trunc 53 | trimSuffix "-") }}{{ end }}
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ include "control-plane.fullname" . }}
+  name: {{ if $scheduler }}{{ include "control-plane.fullname" . | trunc 53 | trimSuffix "-" }}-scheduler{{ else }}{{ include "control-plane.fullname" . }}{{ end }}
   labels:
     {{- include "control-plane.labels" . | nindent 4 }}
 spec:
-  replicas: {{ .Values.replicaCount }}
+  replicas: {{ ternary .Values.scheduler.replicaCount .Values.replicaCount $scheduler }}
   strategy:
     type: RollingUpdate
   selector:
     matchLabels:
-      {{- include "control-plane.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/name: {{ $label }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
   template:
     metadata:
       labels:
-        {{- include "control-plane.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/name: {{ $label }}
+        app.kubernetes.io/instance: {{ .Release.Name }}
       annotations:
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
         {{- with .Values.podAnnotations }}
@@ -31,11 +44,20 @@ spec:
         - name: control-plane
           image: {{ include "control-plane.image" . | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- if .Values.scheduler.enabled }}
+          args: ["mtx-control-plane", "--config", "/app/config/local.toml", "--role", "{{ $role }}"]
+          {{- end }}
+          {{- if not $scheduler }}
           ports:
             - name: http
               containerPort: {{ .Values.service.port }}
               protocol: TCP
+          {{- end }}
           env:
+            {{- with .Values.tracing.endpoint }}
+            - name: OTEL_EXPORTER_OTLP_TRACES_ENDPOINT
+              value: {{ . | quote }}
+            {{- end }}
             - name: APP_CONF
               value: /app/config/local.toml
             {{- include "control-plane.workerLeaseKeyEnv" . | nindent 12 }}
@@ -76,6 +98,9 @@ spec:
               podAffinityTerm:
                 labelSelector:
                   matchLabels:
-                    {{- include "control-plane.selectorLabels" . | nindent 20 }}
+                    app.kubernetes.io/name: {{ $label }}
+                    app.kubernetes.io/instance: {{ .Release.Name }}
                 topologyKey: kubernetes.io/hostname
       {{- end }}
+{{- end }}
+{{- end }}

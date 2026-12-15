@@ -2,12 +2,14 @@
 
 import asyncio
 import logging
-from contextlib import asynccontextmanager, suppress
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
+from testing_agent.core.config import Settings
 from testing_agent.core.http_diagnostics import safe_exception_trace
 from testing_agent.db.session import AsyncSessionLocal, get_session
 from testing_agent.repositories.worker_task import WorkerTaskRepository
-from testing_agent.services.worker_task import WorkerTaskService
+from testing_agent.services.worker_lease_recovery import WorkerLeaseRecovery
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +27,7 @@ async def sweep_once(session_factory=AsyncSessionLocal) -> None:
                         recovered = await lifecycle(session).expire()
                         await session.commit()
                     else:
-                        recovered = await WorkerTaskService(
+                        recovered = await WorkerLeaseRecovery(
                             WorkerTaskRepository(session)
                         ).expire_leases(domain)
                 if recovered != 100:
@@ -93,46 +95,46 @@ def _log_failure(exc: Exception, domain: str | None = None) -> None:
 
 
 @asynccontextmanager
-async def lifespan(app):
+async def background_jobs(settings: Settings | None) -> AsyncIterator[None]:
+    """Run exactly the same supervised loops in combined and scheduler modes."""
     from testing_agent.services.file_cleanup import monitor_files
     from testing_agent.services.ldap_reconcile import monitor_ldap
     from testing_agent.services.perf_archive import monitor_reports
     from testing_agent.services.sprint_metrics_scheduler import monitor_daily_metrics
 
-    settings = getattr(getattr(app, "state", None), "settings", None)
-    # An embedded app with an overridden session must never archive from the default DB.
-    reports = (
-        asyncio.create_task(monitor_reports(AsyncSessionLocal, settings))
-        if settings and settings.s3.enabled and get_session not in app.dependency_overrides
-        else None
-    )
-    ldap_task = asyncio.create_task(monitor_ldap(AsyncSessionLocal))
-    metrics_task = asyncio.create_task(monitor_daily_metrics())
-    files_task = asyncio.create_task(monitor_files())
-    task = asyncio.create_task(monitor())
-    debug_cleanup_task = asyncio.create_task(monitor_debug_cleanup())
-    try:
-        yield
-    finally:
-        if reports:
-            reports.cancel()
-            with suppress(asyncio.CancelledError):
-                await reports
-        ldap_task.cancel()
-        with suppress(asyncio.CancelledError):
-            await ldap_task
-        metrics_task.cancel()
-        with suppress(asyncio.CancelledError):
-            await metrics_task
-        files_task.cancel()
-        with suppress(asyncio.CancelledError):
-            await files_task
-        task.cancel()
-        with suppress(asyncio.CancelledError):
-            await task
-        debug_cleanup_task.cancel()
-        with suppress(asyncio.CancelledError):
-            await debug_cleanup_task
-        from testing_agent.services.test_run_notifications import close_notification_clients
+    async with asyncio.TaskGroup() as group:
+        tasks = [
+            group.create_task(monitor_ldap(AsyncSessionLocal), name="ldap"),
+            group.create_task(monitor_daily_metrics(), name="daily_metrics"),
+            group.create_task(monitor_files(), name="files"),
+            group.create_task(monitor(), name="leases"),
+            group.create_task(monitor_debug_cleanup(), name="debug_cleanup"),
+        ]
+        if settings and settings.s3.enabled:
+            tasks.append(
+                group.create_task(monitor_reports(AsyncSessionLocal, settings), name="reports")
+            )
+        logger.info("Background jobs started: %s", [task.get_name() for task in tasks])
+        try:
+            yield
+        finally:
+            for task in tasks:
+                task.cancel()
 
+
+@asynccontextmanager
+async def lifespan(app) -> AsyncIterator[None]:
+    from testing_agent.services.test_run_notifications import close_notification_clients
+
+    try:
+        if app and not app.state.background_enabled:
+            yield
+        else:
+            # An embedded app with an overridden session must never archive from the default DB.
+            settings = (
+                app.state.settings if app and get_session not in app.dependency_overrides else None
+            )
+            async with background_jobs(settings):
+                yield
+    finally:
         await close_notification_clients()

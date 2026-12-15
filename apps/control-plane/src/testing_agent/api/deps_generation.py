@@ -87,7 +87,7 @@ def get_generation_reports(
     return TestReportWorkflow(
         repository=access.repository,
         sprint_daily_metrics_service=metrics,
-        ensure_project_access=access.ensure_project_access,
+        ensure_project_access=access.ensure_report_access,
     )
 
 

@@ -14,6 +14,7 @@ from testing_agent.models.integration_job import (
     IntegrationJob,
     IntegrationJobStep,
 )
+from testing_agent.models.runtime import ProjectDispatch, WorkerNode
 from testing_agent.repositories.integration_job import IntegrationJobRepository
 from testing_agent.schemas.integration_job import (
     IntegrationClaimRequest,
@@ -24,7 +25,13 @@ from testing_agent.schemas.integration_job import (
 )
 from testing_agent.services.integration_job import IntegrationJobService
 
-TABLES = [IntegrationJob.__table__, IntegrationJobStep.__table__, IntegrationClaimReceipt.__table__]
+TABLES = [
+    WorkerNode.__table__,
+    ProjectDispatch.__table__,
+    IntegrationJob.__table__,
+    IntegrationJobStep.__table__,
+    IntegrationClaimReceipt.__table__,
+]
 
 
 @dataclass
