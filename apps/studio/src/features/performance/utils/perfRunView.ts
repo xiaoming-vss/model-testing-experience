@@ -8,7 +8,6 @@ export const PERF_ITEM_STATUS_LABELS: Record<PerfSuiteRunItemStatus, string> = {
   running: '运行中',
   completed: '已完成',
   failed: '失败',
-  stopped: '已停止',
   canceled: '已取消',
   skipped: '已跳过',
 }
@@ -49,7 +48,7 @@ export function perfItemStatusColor(status: PerfSuiteRunItemStatus) {
   if (status === 'completed') return 'success'
   if (status === 'failed') return 'error'
   if (status === 'running' || status === 'queued') return 'processing'
-  if (status === 'stopped' || status === 'canceled') return 'warning'
+  if (status === 'canceled') return 'warning'
   return 'default'
 }
 

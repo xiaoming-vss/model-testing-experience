@@ -6,9 +6,11 @@ import asyncio
 import hashlib
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
+from uuid import uuid4
 
 import httpx
+from pydantic import BaseModel, ValidationError
 
 from ..contracts.worker import (
     ClaimRequest,
@@ -33,6 +35,9 @@ from ..core.errors import (
 _LEASE_REJECTION_STATUSES = {401, 403, 404, 409}
 
 
+_Response = TypeVar("_Response", bound=BaseModel)
+
+
 class ControlPlaneClient:
     def __init__(
         self,
@@ -47,6 +52,7 @@ class ControlPlaneClient:
         if not token:
             raise ConfigError("poll 模式缺少 [control_plane].worker_token")
         self._attempts = settings.control_plane.retry_attempts
+        self._claim_request_id: str | None = None
         self._client = httpx.AsyncClient(
             base_url=base_url.rstrip("/") + "/internal/perf-worker/",
             headers={"X-Worker-Token": token},
@@ -60,12 +66,19 @@ class ControlPlaneClient:
         await self._client.aclose()
 
     async def claim(self, worker_id: str) -> ClaimResponse | None:
-        response = await self._request(
-            "POST", "tasks/claim", json=ClaimRequest(worker_id=worker_id).model_dump(by_alias=True)
-        )
-        if response.status_code == 204:
-            return None
-        return ClaimResponse.model_validate(self._json(response))
+        self._claim_request_id = self._claim_request_id or str(uuid4())
+        body = ClaimRequest(worker_id=worker_id, claim_request_id=self._claim_request_id)
+        try:
+            response = await self._request(
+                "POST", "tasks/claim", json=body.model_dump(by_alias=True)
+            )
+            claim = None if response.status_code == 204 else self._parse(response, ClaimResponse)
+        except ControlPlaneError as error:
+            if error.status_code and not _retryable(error.status_code):
+                self._claim_request_id = None
+            raise
+        self._claim_request_id = None
+        return claim
 
     async def snapshot(self, task_id: str, worker_id: str) -> SnapshotResponse:
         response = await self._request(
@@ -73,7 +86,7 @@ class ControlPlaneClient:
             f"tasks/{task_id}/snapshot",
             params={"workerId": worker_id},
         )
-        return SnapshotResponse.model_validate(self._json(response))
+        return self._parse(response, SnapshotResponse)
 
     async def started(self, task_id: str, worker_id: str, started_at: str) -> None:
         await self._request(
@@ -90,7 +103,7 @@ class ControlPlaneClient:
             f"tasks/{task_id}/heartbeat",
             json=HeartbeatRequest(worker_id=worker_id).model_dump(by_alias=True),
         )
-        return HeartbeatResponse.model_validate(self._json(response))
+        return self._parse(response, HeartbeatResponse)
 
     async def control(self, task_id: str, worker_id: str) -> ControlResponse:
         response = await self._request(
@@ -98,13 +111,14 @@ class ControlPlaneClient:
             f"tasks/{task_id}/control",
             params={"workerId": worker_id},
         )
-        return ControlResponse.model_validate(self._json(response))
+        return self._parse(response, ControlResponse)
 
     async def complete(self, task_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         response = await self._request(
             "POST",
             f"tasks/{task_id}/completed",
             json=payload,
+            retry=False,
         )
         return self._json(response)
 
@@ -176,20 +190,23 @@ class ControlPlaneClient:
         if count != file.size or digest.hexdigest() != file.sha256:
             raise DataFileError(f"数据文件校验失败: {file.filename}")
 
-    async def _request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
+    async def _request(
+        self, method: str, path: str, *, retry: bool = True, **kwargs: Any
+    ) -> httpx.Response:
         last_error: Exception | None = None
-        for attempt in range(self._attempts):
+        attempts = self._attempts if retry else 1
+        for attempt in range(attempts):
             try:
                 response = await self._client.request(method, path, **kwargs)
             except httpx.HTTPError as exc:
                 last_error = exc
-                if attempt + 1 < self._attempts:
+                if attempt + 1 < attempts:
                     await _backoff(attempt)
                     continue
                 raise ControlPlaneError("控制面请求失败") from None
             if _retryable(response.status_code):
                 last_error = ControlPlaneError("控制面暂时不可用", response.status_code)
-                if attempt + 1 < self._attempts:
+                if attempt + 1 < attempts:
                     await _backoff(attempt)
                     continue
                 raise last_error
@@ -203,6 +220,12 @@ class ControlPlaneClient:
         if status_code in _LEASE_REJECTION_STATUSES:
             raise LeaseLostError("控制面已拒绝当前执行租约", status_code)
         raise ControlPlaneError("控制面请求失败", status_code)
+
+    def _parse(self, response: httpx.Response, model: type[_Response]) -> _Response:
+        try:
+            return model.model_validate(self._json(response))
+        except ValidationError:
+            raise ControlPlaneError("控制面返回的响应不符合协议", 502) from None
 
     @staticmethod
     def _json(response: httpx.Response) -> dict[str, Any]:

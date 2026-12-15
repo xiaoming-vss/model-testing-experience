@@ -8,16 +8,9 @@ from urllib.parse import parse_qs, unquote, urlencode, urljoin, urlsplit, urluns
 
 from testing_agent_integration_worker.core.errors import PreflightError
 
-# A native image has no safe read route. 409 means the remote file no longer matches
-# what was frozen; 400 means the image itself cannot be used.
-_DESCRIPTION_ERROR_CODES = {409: "baseline_changed", 400: "input_changed"}
-
 
 class DescriptionError(PreflightError):
-    def __init__(self, status, message, http_status):
-        super().__init__(_DESCRIPTION_ERROR_CODES[status], message)
-        self.status = status
-        self.http_status = http_status
+    """A native image cannot be used to build the remote description."""
 
 
 def source_hash(value):
@@ -119,7 +112,7 @@ def native_file_metadata(file, instance, remote_bug_id, descriptions):
             return candidate
         except DescriptionError:
             continue
-    raise DescriptionError(409, "缺少已确认的原生图片读取路径，请保持核对", 409)
+    raise DescriptionError("baseline_changed", "缺少已确认的原生图片读取路径，请保持核对")
 
 
 def native_image_url(file, instance, remote_bug_id):
@@ -129,13 +122,13 @@ def native_image_url(file, instance, remote_bug_id):
         or str(file.get("objectID")) != str(remote_bug_id)
         or str(file.get("deleted", "0")).lower() in {"1", "true"}
     ):
-        raise DescriptionError(409, "禅道图片不属于原 Bug 或已删除", 409)
+        raise DescriptionError("baseline_changed", "禅道图片不属于原 Bug 或已删除")
     extension = str(file.get("extension", "")).lower()
     if extension not in {"png", "jpg", "jpeg"}:
-        raise DescriptionError(400, "禅道图片格式不支持", 400)
+        raise DescriptionError("input_changed", "禅道图片格式不支持")
     value = file.get("url")
     if not isinstance(value, str) or not value:
-        raise DescriptionError(409, "禅道未返回图片读取路径", 409)
+        raise DescriptionError("baseline_changed", "禅道未返回图片读取路径")
     url = urlsplit(value)
     if (
         url.scheme not in {"", "http", "https"}
@@ -144,7 +137,7 @@ def native_image_url(file, instance, remote_bug_id):
         or url.fragment
         or (url.netloc and url.netloc != urlsplit(instance).netloc)
     ):
-        raise DescriptionError(409, "禅道图片路径与原实例不一致", 409)
+        raise DescriptionError("baseline_changed", "禅道图片路径与原实例不一致")
     identifier = str(file.get("id"))
     query = parse_qs(url.query)
     if (
@@ -176,6 +169,6 @@ def native_image_url(file, instance, remote_bug_id):
         )
         search = ""
     else:
-        raise DescriptionError(409, "禅道图片路径无法识别，请核对实例配置", 409)
+        raise DescriptionError("baseline_changed", "禅道图片路径无法识别，请核对实例配置")
     relative = urlunsplit(("", "", path, search, ""))
     return urljoin(instance.rstrip("/") + "/", relative)

@@ -1,4 +1,4 @@
-import { toRecord, toRecordArray } from '@/shared/utils/value'
+import { parseJsonRecord, toRecord, toRecordArray } from '@/shared/utils/value'
 import { toDisplayText } from './functionalOutput'
 
 export type HistoricalTone = 'ok' | 'info' | 'warn' | 'review' | 'danger'
@@ -14,7 +14,6 @@ export const RELATION_TYPE = {
   changes: { label: '规则变更', tone: 'warn' },
   replaces: { label: '替代规则', tone: 'review' },
 } as const
-export type RelationType = keyof typeof RELATION_TYPE
 
 export const RULE_EFFECT = {
   still_applies: { label: '仍然适用', tone: 'ok' },
@@ -29,7 +28,6 @@ export const REVIEW_STATUS = {
   proposed: { label: '依据充分', tone: 'ok' },
   needs_confirmation: { label: '待确认', tone: 'warn' },
 } as const
-export type ReviewStatus = keyof typeof REVIEW_STATUS
 
 /** 与材料整理条目的状态用语保持一致。 */
 const ITEM_STATUS = {
@@ -91,11 +89,6 @@ function meta(table: Record<string, EnumMeta>, value: unknown): HistoricalEnum {
 
 /** 规则效果的文案与色调；历史需求关联和历史用例核验共用。 */
 export const ruleEffectMeta = (value: unknown) => meta(RULE_EFFECT, value)
-
-/** 解析 JSON 文本；无法解析或不是对象时返回 null。 */
-export function parseJsonRecord(text?: string | null) {
-  try { return toRecord(JSON.parse(text || '')) } catch { return null }
-}
 
 export function textList(value: unknown) {
   return Array.isArray(value) ? value.map(toDisplayText).filter(Boolean) : []

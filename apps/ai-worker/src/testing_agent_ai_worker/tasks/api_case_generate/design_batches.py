@@ -126,7 +126,7 @@ async def generate_design_batches(
 
         progress({"stage": "api_design", "status": "generating"})
         try:
-            raw = await generate_validated(
+            _, (parsed, coverage) = await generate_validated(
                 stage="api_design",
                 inputs=json.dumps(payload, ensure_ascii=False),
                 generate=lambda text, index=index: generate(text, index),
@@ -139,7 +139,6 @@ async def generate_design_batches(
             raise UserFacingError(
                 f"接口用例设计第 {index}/{len(batches)} 批（接口 {', '.join(batch)}）失败：{exc}"
             ) from exc
-        parsed, coverage = validate(raw)
         if coverage is not None:
             coverage_rows.extend(coverage["cases"])
         merged.update(parsed["interfaces"])

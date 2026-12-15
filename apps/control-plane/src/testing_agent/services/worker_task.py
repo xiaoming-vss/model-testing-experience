@@ -241,6 +241,8 @@ class WorkerTaskService:
             require_identity_value(body.worker_id, WORKER_ID_LIMIT)
 
     async def claim(self, domain: str, body: WorkerClaimRequest) -> dict | None:
+        if domain not in {"api", "ui", "ai"}:
+            raise ErrNotFound()
         self._validate_claim_identity(domain, body)
         capabilities = (
             tuple(
@@ -432,14 +434,9 @@ class WorkerTaskService:
 
     async def control_state(self, domain: str, task_id: str, worker_id: str) -> dict:
         """Read stop intent only for the current, authorized lease holder."""
-        task = await find_task(self.repository.session, domain, task_id)
-        if domain == "ai":
-            direct = DirectStageWorkerService(self.repository.session)
-            if await direct.is_direct(task):
-                await direct.authorize(task)
-                ensure_worker_match(task, worker_id)
-                return {"stopRequested": False}
+        if domain not in {"api", "ui"}:
             raise ErrNotFound()
+        task = await find_task(self.repository.session, domain, task_id)
         await authorize_execution(self.repository.session, task)
         ensure_worker_match(task, worker_id)
         return {"stopRequested": task.status == "stopping"}

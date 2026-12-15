@@ -125,3 +125,23 @@ def test_unconfirmed_standard_and_redacted_path():
     assert report.steps[0].values["requests"] is None
     assert report.criteria[0].passed is None
     assert report.criteria[0].actual == 3
+
+
+def test_preflight_failure_keeps_report_readable_with_malformed_criteria():
+    from testing_agent.domain.perf_report import describe
+    from testing_agent.models.perf_run import PerfRun
+
+    for criteria in (["count>0"], {"http_reqs": 1}, {"http_reqs": [None]}):
+        run = PerfRun(
+            run_id="r",
+            status="failed",
+            spec_json={
+                "case": {
+                    "steps": [{"name": "Read", "path": "/orders"}],
+                    "acceptance": {"source": "model_suggested", "criteria": criteria},
+                }
+            },
+        )
+        report = describe(run, None)
+        assert report.steps[0].name == "Read"
+        assert report.criteria == []

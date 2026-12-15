@@ -154,39 +154,41 @@ def model_validation_issues(exc: ValidationError) -> list[dict[str, str]]:
     return issues
 
 
-async def generate_validated(
+async def generate_validated[T](
     *,
     stage: str,
     inputs: str,
     generate: Callable[[str], Any],
-    validate: Callable[[str], Any],
+    validate: Callable[[str], T | Awaitable[T]],
     diagnostic_dir: Path | None = None,
     report: Callable[[dict[str, Any]], None] | None = None,
     repair_instruction: str = "返回当前阶段完整结果，沿用原有 JSON/YAML 格式，不返回补丁或额外说明。",
     max_repairs: int = MAX_REPAIRS,
-) -> str:
-    async def check(raw: Any) -> tuple[str, OutputProblem | None]:
+) -> tuple[str, T]:
+    """Return the accepted text and its validated value from the same attempt."""
+
+    async def check(raw: Any) -> tuple[tuple[str, T] | None, OutputProblem | None]:
         try:
             if not isinstance(raw, str):
                 raise UserFacingError("模型结果必须为文本")
             validation = validate(raw)
             if inspect.isawaitable(validation):
-                await validation
+                validation = await validation
         except ValidationError as exc:
-            return "", OutputProblem(
+            return None, OutputProblem(
                 json.dumps(model_validation_issues(exc)[:20], ensure_ascii=False)
             )
         except yaml.MarkedYAMLError as exc:
             mark = exc.problem_mark
             location = f"（行 {mark.line + 1}，列 {mark.column + 1}）" if mark else ""
-            return "", OutputProblem(f"YAML 解析失败{location}")
+            return None, OutputProblem(f"YAML 解析失败{location}")
         except (ModelContractError, UserFacingError) as exc:
-            return "", OutputProblem(
+            return None, OutputProblem(
                 str(exc), cause=exc if isinstance(exc, UserFacingError) else None
             )
         except (ValueError, yaml.YAMLError):
-            return "", OutputProblem("当前产物与阶段格式或业务契约不一致")
-        return raw, None
+            return None, OutputProblem("当前产物与阶段格式或业务契约不一致")
+        return (raw, validation), None
 
     def report_attempt(attempt: int) -> None:
         if attempt and report:
@@ -205,7 +207,7 @@ async def generate_validated(
         else nullcontext(None)
     )
     with directory_context as directory:
-        return await repair_output(
+        accepted = await repair_output(
             stage=stage,
             original=inputs,
             generate=generate,
@@ -222,6 +224,8 @@ async def generate_validated(
                 + repair_instruction
             ),
         )
+        assert accepted is not None
+        return accepted
 
 
 class UniqueLoader(yaml.SafeLoader):

@@ -13,8 +13,6 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
 
-from pydantic import ValidationError
-
 from ..app import build_result
 from ..compiler.compiler import CompiledPlan, compile_run_spec
 from ..contracts.result import (
@@ -194,10 +192,11 @@ class PerfPoller:
                     claim, started_iso, f"获取运行快照失败: {exc}", None, window
                 )
                 return
-            except ValidationError:
-                await self._preflight_failed(claim, started_iso, "运行快照不符合协议", None, window)
-                return
-            if snapshot.run_id != claim.run_id:
+            if (
+                snapshot.task_id != claim.task_id
+                or snapshot.run_id != claim.run_id
+                or snapshot.run_spec.run_id != claim.run_id
+            ):
                 await self._preflight_failed(
                     claim, started_iso, "控制面返回的运行快照与任务不一致", None, window
                 )
@@ -207,9 +206,12 @@ class PerfPoller:
             except LeaseLostError:
                 self._request_stop(StopReason.LEASE_LOST, force=True)
                 return
-            except ControlPlaneError:
-                control = None
-            if control is not None and control.stop_requested:
+            except ControlPlaneError as exc:
+                await self._preflight_failed(
+                    claim, started_iso, f"查询停止状态失败: {exc}", None, window
+                )
+                return
+            if control.stop_requested:
                 self._request_stop(StopReason.USER)
             if self.stop_event.is_set():
                 await self._report(
@@ -245,26 +247,23 @@ class PerfPoller:
                 self._heartbeat(claim.task_id, window),
                 name=f"perf-heartbeat-{claim.task_id}",
             )
-            if snapshot.run_spec.run_id != claim.run_id:
-                preflight_error = "运行规格的 runId 与任务不一致"
             try:
-                if not preflight_error:
-                    write_secure_text(
-                        workspace.inputs_dir / "spec.json",
-                        json.dumps(
-                            snapshot.run_spec.model_dump(by_alias=True, mode="json"),
-                            ensure_ascii=False,
-                            indent=2,
-                        ),
-                        overwrite=True,
-                    )
-                    await self._download_data_files(claim, snapshot, workspace)
-                    compiled = compile_run_spec(
-                        snapshot.run_spec,
-                        workspace.inputs_dir,
-                        workspace.root,
-                        self.settings,
-                    )
+                write_secure_text(
+                    workspace.inputs_dir / "spec.json",
+                    json.dumps(
+                        snapshot.run_spec.model_dump(by_alias=True, mode="json"),
+                        ensure_ascii=False,
+                        indent=2,
+                    ),
+                    overwrite=True,
+                )
+                await self._download_data_files(claim, snapshot, workspace)
+                compiled = compile_run_spec(
+                    snapshot.run_spec,
+                    workspace.inputs_dir,
+                    workspace.root,
+                    self.settings,
+                )
             except (DataFileError, SpecError, CompileError, ExecutionError) as exc:
                 preflight_error = str(exc)
             except LeaseLostError:
@@ -355,11 +354,16 @@ class PerfPoller:
             1,
         )
         while True:
-            await asyncio.sleep(interval)
+            await asyncio.sleep(min(interval, window.remaining_seconds()))
+            if not window.alive():
+                window.lose()
+                self._request_stop(StopReason.LEASE_LOST, force=True)
+                return
             started = time.monotonic()
             try:
-                response = await self.client.heartbeat(task_id, self.worker_id)
-            except LeaseLostError:
+                async with asyncio.timeout(window.remaining_seconds()):
+                    response = await self.client.heartbeat(task_id, self.worker_id)
+            except (LeaseLostError, TimeoutError):
                 window.lose()
                 self._request_stop(StopReason.LEASE_LOST, force=True)
                 return
@@ -402,9 +406,13 @@ class PerfPoller:
         payload = result.model_dump(by_alias=True, mode="json")
         payload["workerId"] = self.worker_id
         attempt = 0
-        while True:
+        while window.alive():
             try:
-                await self.client.complete(claim.task_id, payload)
+                async with asyncio.timeout(window.remaining_seconds()):
+                    await self.client.complete(claim.task_id, payload)
+                return
+            except TimeoutError:
+                logger.error("completion abandoned after lease loss task_id=%s", claim.task_id)
                 return
             except LeaseLostError as exc:
                 # The control plane has already rejected this attempt; retrying

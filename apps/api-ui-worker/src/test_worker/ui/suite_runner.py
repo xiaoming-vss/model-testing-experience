@@ -12,10 +12,10 @@ from pathlib import Path
 from playwright.async_api import async_playwright
 
 from ..contracts.types import (
-    UiStepDefinition,
     UiStepRunResult,
     UiSuiteItemRunResult,
     UiSuiteItemRunStatus,
+    UiSuiteItemStartedPayload,
     UiSuiteRunItemSnapshot,
     UiSuiteRunResult,
     UiSuiteRunStatus,
@@ -24,9 +24,8 @@ from ..contracts.types import (
 )
 from ..control_plane.client import ControlPlaneClient, ExecutionLeaseLost
 from ..core import logger
-from ..core.reporting import ReportDeliveryError, deliver
+from ..core.reporting import ReportDeliveryError, deliver, now_iso
 from .browser_cancellation import (
-    await_browser_operation,
     await_browser_start,
     close_browser_resource,
 )
@@ -37,57 +36,10 @@ from .browser_options import (
     screenshot_policy_from_suite,
 )
 from .playwright_session import playwright_session
-from .step_executor import StepExecutionContext, StepExecutor, now_iso
-from .step_normalizer import normalize_case_steps
-from .step_results import build_failed_step_result
-from .step_progress import report_steps
+from .step_executor import StepExecutionContext, StepExecutor
+from .step_normalizer import enabled_case_steps
+from .step_sequence import execute_steps
 from .variables import StepVariableResolver
-
-
-def _normalize_steps(item: UiSuiteRunItemSnapshot) -> list[UiStepDefinition]:
-    """
-    规范化步骤列表
-
-    Args:
-        item: 测试集运行项快照
-
-    Returns:
-        步骤定义列表
-
-    Raises:
-        ValueError: stepsJson 格式错误时抛出
-    """
-    return normalize_case_steps(item.case)
-
-
-def _build_artifact_dir(config: WorkerConfig, snapshot: UiTestSuiteRunSnapshot) -> str:
-    """
-    构建产物目录
-
-    Args:
-        config: 工作配置
-        snapshot: 测试集运行快照
-
-    Returns:
-        产物目录路径
-    """
-    return str(Path(config.artifacts_root_dir) / snapshot.run_id)
-
-
-def _build_case_artifact_dir(
-    root_artifact_dir: str, item: UiSuiteRunItemSnapshot
-) -> str:
-    """
-    构建用例产物目录
-
-    Args:
-        root_artifact_dir: 根产物目录
-        item: 测试集运行项快照
-
-    Returns:
-        用例产物目录路径
-    """
-    return str(Path(root_artifact_dir) / item.item_id)
 
 
 def _build_skipped_item_result(
@@ -107,7 +59,6 @@ def _build_skipped_item_result(
         测试集项运行结果
     """
     return UiSuiteItemRunResult(
-        item_id=item.item_id,
         run_id=run_id,
         case_id=item.case.case_id,
         status="skipped",
@@ -152,7 +103,7 @@ class UiSuiteRunner:
         started_at = datetime.now().timestamp()
 
         # 创建产物目录
-        artifact_dir = _build_artifact_dir(self._config, snapshot)
+        artifact_dir = str(Path(self._config.artifacts_root_dir) / snapshot.run_id)
         Path(artifact_dir).mkdir(parents=True, exist_ok=True)
 
         # 排序测试项
@@ -168,14 +119,12 @@ class UiSuiteRunner:
                     "taskId": snapshot.task_id,
                     "runId": snapshot.run_id,
                     "headless": launch_options.get("headless"),
-                    "ignoreHTTPSErrors": context_options.get("ignore_https_errors"),
                 },
             )
             browser = await await_browser_start(p.chromium.launch(**launch_options))
 
             trace_path = ""
             error_message = ""
-            current_url = ""
             context = None
             trace_stopped = False
             has_failed = False
@@ -184,7 +133,6 @@ class UiSuiteRunner:
 
             try:
                 # 创建浏览器上下文
-                context_options = context_options_from_suite(snapshot.suite)
                 context = await browser.new_context(**context_options)
 
                 # 开启 trace
@@ -231,11 +179,11 @@ class UiSuiteRunner:
                     await self._report_suite_item_started(
                         snapshot.task_id,
                         item.item_id,
-                        {
-                            "runId": snapshot.run_id,
-                            "caseId": item.case.case_id,
-                            "startedAt": case_started_at,
-                        },
+                        UiSuiteItemStartedPayload(
+                            run_id=snapshot.run_id,
+                            case_id=item.case.case_id,
+                            started_at=case_started_at,
+                        ),
                     )
 
                     # 执行用例
@@ -253,9 +201,6 @@ class UiSuiteRunner:
                     if result.status == "error":
                         has_error = True
                         halted = not item.continue_on_failure
-
-                # 获取当前 URL
-                current_url = page.url
 
                 # 保存 trace
                 if self._config.trace_enabled:
@@ -307,13 +252,11 @@ class UiSuiteRunner:
         return UiSuiteRunResult(
             task_id=snapshot.task_id,
             run_id=snapshot.run_id,
-            suite_id=snapshot.suite.suite_id if snapshot.suite else "",
             status=status,
             success=status == "success",
             started_at=started_at_iso,
             finished_at=now_iso(),
             duration_ms=int((datetime.now().timestamp() - started_at) * 1000),
-            current_url=current_url or None,
             trace_path=trace_path or None,
             error_message=error_message or None,
         )
@@ -340,14 +283,10 @@ class UiSuiteRunner:
         case_started_at = datetime.now().timestamp()
 
         # 创建用例产物目录
-        case_artifact_dir = _build_case_artifact_dir(
-            execution_context.artifact_dir, item
-        )
+        case_artifact_dir = str(Path(execution_context.artifact_dir) / item.item_id)
         Path(case_artifact_dir).mkdir(parents=True, exist_ok=True)
 
-        # 规范化步骤
-        steps = [step for step in _normalize_steps(item) if step.enabled is not False]
-        steps.sort(key=lambda s: s.order_no or 0)
+        steps = enabled_case_steps(item.case)
 
         # 创建用例执行上下文
         resolver = (
@@ -371,111 +310,20 @@ class UiSuiteRunner:
         error_message = ""
         status: UiSuiteItemRunStatus = "success"
         success = True
-        current_url = ""
 
         try:
-            # 执行步骤
-            for index, step in enumerate(steps):
-                fallback_order = step.order_no or index + 1
-                step_started_at_iso = now_iso()
-                step_started_at = datetime.now().timestamp()
-                await report_steps(
-                    self._control_plane_client,
-                    snapshot.task_id,
-                    item.item_id,
-                    step_results,
-                    step,
-                    fallback_order,
-                    step_started_at_iso,
-                )
-
-                try:
-                    result = await await_browser_operation(
-                        self._step_executor.execute(
-                            step, fallback_order, case_execution_context
-                        ),
-                        execution_context.page,
-                    )
-                    if screenshot_policy == "after_each_step":
-                        screenshot_path = await await_browser_operation(
-                            self._step_executor.capture_step_screenshot(
-                                execution_context.page,
-                                case_artifact_dir,
-                                fallback_order,
-                                case_execution_context.masked_locators,
-                            ),
-                            execution_context.page,
-                        )
-                        result = result.__class__(
-                            **{**result.__dict__, "screenshot_path": screenshot_path}
-                        )
-                    step_results.append(result)
-                    await report_steps(
-                        self._control_plane_client,
-                        snapshot.task_id,
-                        item.item_id,
-                        step_results,
-                    )
-                except ExecutionLeaseLost:
-                    raise
-                except Exception as e:
-                    message = str(e)
-                    failed_result = build_failed_step_result(
-                        step,
-                        fallback_order,
-                        step_started_at_iso,
-                        step_started_at,
-                        message,
-                        save_results=getattr(e, "save_results", None),
-                        used_variables=getattr(e, "used_variables", None),
-                    )
-
-                    # 捕获失败截图
-                    if screenshot_policy in ("on_failure", "after_each_step"):
-                        try:
-                            page = execution_context.page
-                            screenshot_path = await await_browser_operation(
-                                self._step_executor.capture_failure_screenshot(
-                                    page,
-                                    case_artifact_dir,
-                                    fallback_order,
-                                    case_execution_context.masked_locators,
-                                ),
-                                page,
-                            )
-                            failed_result = failed_result.__class__(
-                                **{
-                                    **failed_result.__dict__,
-                                    "screenshot_path": screenshot_path,
-                                }
-                            )
-                        except Exception as capture_error:
-                            logger.warn(
-                                "capture suite failure screenshot error",
-                                {
-                                    "taskId": snapshot.task_id,
-                                    "itemId": item.item_id,
-                                    "stepOrderNo": fallback_order,
-                                    "error": str(capture_error),
-                                },
-                            )
-
-                    step_results.append(failed_result)
-                    await report_steps(
-                        self._control_plane_client,
-                        snapshot.task_id,
-                        item.item_id,
-                        step_results,
-                    )
-                    success = False
-                    status = "failed"
-                    error_message = message
-
-                    if not step.continue_on_failure:
-                        break
-
-            # 获取当前 URL
-            current_url = execution_context.page.url
+            failure = await execute_steps(
+                self._step_executor,
+                case_execution_context,
+                steps,
+                step_results,
+                screenshot_policy,
+                item_id=item.item_id,
+            )
+            if failure is not None:
+                success = False
+                status = "failed"
+                error_message = failure
 
         except ExecutionLeaseLost:
             raise
@@ -485,7 +333,6 @@ class UiSuiteRunner:
             error_message = str(e)
 
         return UiSuiteItemRunResult(
-            item_id=item.item_id,
             run_id=snapshot.run_id,
             case_id=item.case.case_id,
             status=status,
@@ -494,28 +341,22 @@ class UiSuiteRunner:
             finished_at=now_iso(),
             duration_ms=int((datetime.now().timestamp() - case_started_at) * 1000),
             step_results=step_results,
-            current_url=current_url or None,
             error_message=error_message or None,
         )
 
     async def _report_suite_item_started(
-        self, task_id: str, item_id: str, payload: dict
+        self, task_id: str, item_id: str, payload: UiSuiteItemStartedPayload
     ) -> None:
         """上报测试集项开始"""
         if not self._control_plane_client:
             return
-        from ..contracts.types import UiSuiteItemStartedPayload
 
         await deliver(
             task_id,
             self._control_plane_client.report_suite_item_started,
             task_id,
             item_id,
-            UiSuiteItemStartedPayload(
-                run_id=payload.get("runId", ""),
-                case_id=payload.get("caseId", ""),
-                started_at=payload.get("startedAt", ""),
-            ),
+            payload,
         )
 
     async def _report_suite_item_completed(

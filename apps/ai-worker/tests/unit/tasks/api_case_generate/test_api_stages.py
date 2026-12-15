@@ -588,6 +588,36 @@ class ApiStageBatchTests(unittest.IsolatedAsyncioTestCase):
             any(event.get("batchIndex") == 2 and event.get("endOrderNo") == 12 for event in events)
         )
 
+    async def test_revision_reads_current_yaml_once_and_preserves_batch_order(self):
+        from testing_agent_ai_worker.tasks.api_case_generate import generation_batches
+
+        current = {"cases": [{"orderNo": n} for n in [12, 2, 11, 1, 10, 13]]}
+        factory = _Factory(lambda message: yaml_for(prompt_payload(message)))
+        with patch.object(
+            generation_batches, "parse_yaml", wraps=generation_batches.parse_yaml
+        ) as parse:
+            await run_api_stage(
+                stage="generate",
+                input_text=json.dumps(
+                    {
+                        "apiExtraction": extraction(NAMES),
+                        "apiDesign": design_for(NAMES),
+                        "requirement": {"requirementId": "r1"},
+                        "currentYaml": yaml.safe_dump(current),
+                        "revisionInstruction": "修订断言",
+                    }
+                ),
+                session_key="revision",
+                workspace=self.enterContext(tempfile.TemporaryDirectory()),
+                from_config=factory,
+            )
+        parse.assert_called_once()
+        orders = [
+            [row["orderNo"] for row in yaml.safe_load(prompt_payload(call)["currentYaml"])["cases"]]
+            for call in factory.bot.calls
+        ]
+        self.assertEqual(orders, [[2, 1, 10], [12, 11]])
+
     async def test_design_revision_passes_current_subset(self) -> None:
         workspace = self.enterContext(tempfile.TemporaryDirectory())
         extraction_data = extraction(NAMES[:6])

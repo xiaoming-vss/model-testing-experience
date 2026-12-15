@@ -32,7 +32,7 @@ async def test_runner_passes_and_reads_summary(tmp_path: Path) -> None:
     fake = write_fake_k6(tmp_path, "fake-pass.py", fake_pass_body())
     settings = make_settings(tmp_path, fake)
     workspace = _workspace(tmp_path)
-    compiled = make_compiled_plan(workspace)
+    compiled = make_compiled_plan()
 
     execution = await K6Runner(settings).run(compiled, workspace)
 
@@ -50,7 +50,7 @@ async def test_runner_maps_threshold_exit_code(tmp_path: Path) -> None:
     settings = make_settings(tmp_path, fake)
     workspace = _workspace(tmp_path)
 
-    execution = await K6Runner(settings).run(make_compiled_plan(workspace), workspace)
+    execution = await K6Runner(settings).run(make_compiled_plan(), workspace)
 
     assert execution.exit_code == 99
     assert execution.summary_missing is False
@@ -65,9 +65,7 @@ Path("summary.json").write_text(json.dumps({"metrics": {}}))
 """
     fake = write_fake_k6(tmp_path, "fake-remote-error.py", body)
     workspace = _workspace(tmp_path)
-    execution = await K6Runner(make_settings(tmp_path, fake)).run(
-        make_compiled_plan(workspace), workspace
-    )
+    execution = await K6Runner(make_settings(tmp_path, fake)).run(make_compiled_plan(), workspace)
     assert execution.exit_code == 0
     assert execution.remote_write_error is True
     assert "Failed to send" not in execution.log_tail
@@ -78,7 +76,7 @@ async def test_runner_reports_execution_error(tmp_path: Path) -> None:
     settings = make_settings(tmp_path, fake)
     workspace = _workspace(tmp_path)
 
-    execution = await K6Runner(settings).run(make_compiled_plan(workspace), workspace)
+    execution = await K6Runner(settings).run(make_compiled_plan(), workspace)
 
     assert execution.exit_code == 1
     assert execution.summary_missing is True
@@ -103,7 +101,7 @@ sys.exit(0)
     settings.control_plane.worker_token = SecretStr("cp-secret")
     workspace = _workspace(tmp_path)
 
-    await K6Runner(settings).run(make_compiled_plan(workspace), workspace)
+    await K6Runner(settings).run(make_compiled_plan(), workspace)
 
     argv = json.loads((workspace.root / "argv.json").read_text(encoding="utf-8"))
     env = json.loads((workspace.root / "env.json").read_text(encoding="utf-8"))
@@ -128,7 +126,7 @@ sys.exit(0)
     settings = make_settings(tmp_path, fake)
     workspace = _workspace(tmp_path)
 
-    execution = await K6Runner(settings).run(make_compiled_plan(workspace), workspace)
+    execution = await K6Runner(settings).run(make_compiled_plan(), workspace)
 
     log_text = workspace.log_path.read_text(encoding="utf-8")
     assert "rw-secret" not in log_text
@@ -142,7 +140,7 @@ async def test_runner_stops_process_group(tmp_path: Path) -> None:
     fake = write_fake_k6(tmp_path, "fake-sleep.py", fake_sleep_body())
     settings = make_settings(tmp_path, fake)
     workspace = _workspace(tmp_path)
-    compiled = make_compiled_plan(workspace, max_duration_seconds=30, stop_grace_seconds=1)
+    compiled = make_compiled_plan(max_duration_seconds=30, stop_grace_seconds=1)
     stop_event = asyncio.Event()
 
     task = asyncio.create_task(K6Runner(settings).run(compiled, workspace, stop_event))
@@ -159,7 +157,7 @@ async def test_runner_enforces_max_duration(tmp_path: Path) -> None:
     fake = write_fake_k6(tmp_path, "fake-sleep.py", fake_sleep_body())
     settings = make_settings(tmp_path, fake)
     workspace = _workspace(tmp_path)
-    compiled = make_compiled_plan(workspace, max_duration_seconds=1, stop_grace_seconds=1)
+    compiled = make_compiled_plan(max_duration_seconds=1, stop_grace_seconds=1)
 
     execution = await asyncio.wait_for(K6Runner(settings).run(compiled, workspace), timeout=10)
 
@@ -192,7 +190,7 @@ async def test_runner_rejects_preset_stop(tmp_path: Path) -> None:
     stop_event.set()
 
     with pytest.raises(ExecutionError, match="启动前已停止"):
-        await K6Runner(settings).run(make_compiled_plan(workspace), workspace, stop_event)
+        await K6Runner(settings).run(make_compiled_plan(), workspace, stop_event)
 
 
 async def test_cancelling_runner_terminates_process_group(tmp_path: Path) -> None:
@@ -206,7 +204,7 @@ time.sleep(30)
     fake = write_fake_k6(tmp_path, "fake-cancel.py", process_body)
     settings = make_settings(tmp_path, fake)
     workspace = _workspace(tmp_path)
-    task = asyncio.create_task(K6Runner(settings).run(make_compiled_plan(workspace), workspace))
+    task = asyncio.create_task(K6Runner(settings).run(make_compiled_plan(), workspace))
 
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline:

@@ -7,6 +7,7 @@ import json
 import re
 from dataclasses import dataclass
 from fractions import Fraction
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -37,10 +38,6 @@ _DURATION_PART_RE = re.compile(r"(\d+(?:\.\d+)?)(ms|s|m|h)")
 
 @dataclass(frozen=True)
 class CompiledPlan:
-    run_id: str
-    plan_path: Path
-    script_path: Path
-    plan: dict[str, Any]
     env_values: dict[str, str]
     remote_write: RemoteWriteSpec
     max_duration_seconds: int
@@ -132,10 +129,6 @@ def compile_run_spec(
         stop_grace = min(stop_grace, settings.runner.stop_grace_seconds)
 
     return CompiledPlan(
-        run_id=spec.run_id,
-        plan_path=output_dir / "plan.json",
-        script_path=output_dir / "main.js",
-        plan=plan,
         env_values=env_values,
         remote_write=spec.remote_write,
         max_duration_seconds=max_duration,
@@ -242,44 +235,25 @@ def _compile_steps(
 
     steps: list[dict[str, Any]] = []
 
+    env_names = set(spec.environment.variables)
     for step in source_steps:
         _validate_step(step)
-        _check_value(
-            step.path,
+        check_value = partial(
+            _check_value,
             step_name=step.name,
             known_vars=known_vars,
             data_columns=data_columns,
-            env_names=set(spec.environment.variables),
+            env_names=env_names,
             env_refs=env_refs,
         )
+        check_value(step.path)
         for header_name, header_value in step.headers.items():
             if "{{" in header_name:
                 raise CompileError(f"步骤 {step.name} 的请求头名称不支持模板占位符")
-            _check_value(
-                header_value,
-                step_name=step.name,
-                known_vars=known_vars,
-                data_columns=data_columns,
-                env_names=set(spec.environment.variables),
-                env_refs=env_refs,
-            )
-        _check_value(
-            step.body,
-            step_name=step.name,
-            known_vars=known_vars,
-            data_columns=data_columns,
-            env_names=set(spec.environment.variables),
-            env_refs=env_refs,
-        )
+            check_value(header_value)
+        check_value(step.body)
         for check in step.checks:
-            _check_value(
-                check.value,
-                step_name=step.name,
-                known_vars=known_vars,
-                data_columns=data_columns,
-                env_names=set(spec.environment.variables),
-                env_refs=env_refs,
-            )
+            check_value(check.value)
 
         steps.append(step.model_dump(mode="json", by_alias=True))
         for rule in step.extract:
@@ -363,17 +337,7 @@ def _build_scenario(load: LoadSpec, stop_grace_seconds: int) -> dict[str, Any]:
             "duration": load.duration,
             "gracefulStop": graceful_stop,
         }
-    if isinstance(load, ArrivalRateLoad):
-        return {
-            "executor": "constant-arrival-rate",
-            "rate": load.rate,
-            "timeUnit": load.time_unit,
-            "duration": load.duration,
-            "preAllocatedVUs": load.pre_allocated_vus,
-            "maxVUs": load.max_vus,
-            "gracefulStop": graceful_stop,
-        }
-    if isinstance(load, RequestRateLoad):
+    if isinstance(load, (ArrivalRateLoad, RequestRateLoad)):
         return {
             "executor": "constant-arrival-rate",
             "rate": load.rate,

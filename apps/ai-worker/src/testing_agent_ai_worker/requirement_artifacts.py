@@ -31,7 +31,7 @@ def _constant(value):
 
 
 @lru_cache(maxsize=4)
-def _validator(kind, allow_resolved_questions=False):
+def _validator(kind):
     filename = kind.replace("_", "-") + ".schema.json"
     schema = json.loads((Path(__file__).with_name("requirement_schemas") / filename).read_text())
     Draft202012Validator.check_schema(schema)
@@ -104,7 +104,7 @@ def validate_artifact(
     if not isinstance(version, str):
         raise ValueError("需求产物 schemaVersion 必须是字符串")
     error = next(
-        _validator(kind, allow_resolved_questions).iter_errors(value),
+        _validator(kind).iter_errors(value),
         None,
     )
     if error:

@@ -3,6 +3,7 @@
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 
+import pytest
 import sqlalchemy as sa
 from support.mysql_initialization import (  # noqa: F401
     async_sessions,
@@ -14,7 +15,11 @@ from support.mysql_initialization import (  # noqa: F401
 from testing_agent.models.ai_generate_task import AiGenerateTask
 from testing_agent.models.ai_generation_attempt import AiGenerationAttempt
 from testing_agent.models.ai_generation_stage import AiGenerationStage
-from testing_agent.models.generation_candidates import RequirementGenerationChain
+from testing_agent.models.generation_candidates import (
+    AiGenerationCandidate,
+    AiGenerationReviewReceipt,
+    RequirementGenerationChain,
+)
 from testing_agent.models.requirement import Requirement
 from testing_agent.models.sprint import Sprint
 from testing_agent.repositories.ai_generate_task import AiGenerateTaskRepository
@@ -24,6 +29,9 @@ from testing_agent.services.ai_task_queries import GenerationQueries
 from testing_agent.services.ai_task_scope import GenerationAccess
 
 
+@pytest.mark.filterwarnings(
+    "error:SELECT statement has a cartesian product:sqlalchemy.exc.SAWarning"
+)
 async def test_direct_detail_resolves_stage_attempt_without_old_run_table(mysql):  # noqa: F811
     with mysql.begin() as connection:
         requirement = seed_row(connection, Requirement.__table__)
@@ -44,7 +52,7 @@ async def test_direct_detail_resolves_stage_attempt_without_old_run_table(mysql)
                 "requirement_id": requirement["requirement_id"],
             },
         )
-        seed_row(
+        chain = seed_row(
             connection,
             RequirementGenerationChain.__table__,
             {
@@ -73,6 +81,30 @@ async def test_direct_detail_resolves_stage_attempt_without_old_run_table(mysql)
                 },
             },
         )
+        candidate = seed_row(
+            connection,
+            AiGenerationCandidate.__table__,
+            {
+                "chain_id": chain["chain_id"],
+                "stage_id": stage["id"],
+                "current_attempt_id": attempt["id"],
+                "disposition": "available",
+            },
+        )
+        for number in (1, 2):
+            seed_row(
+                connection,
+                AiGenerationReviewReceipt.__table__,
+                {
+                    "stage_id": stage["id"],
+                    "candidate_id": candidate["candidate_id"],
+                    "attempt_id": attempt["id"],
+                    "decision": "adopted",
+                    "actor_id": f"reviewer-{number}",
+                    "comment": f"review-{number}",
+                    "created_at": datetime(2026, 1, number, tzinfo=UTC),
+                },
+            )
     engine, sessions = async_sessions(mysql)
     statements = capture_statements(engine)
     try:
@@ -88,6 +120,11 @@ async def test_direct_detail_resolves_stage_attempt_without_old_run_table(mysql)
             history = await queries.list_run_summaries("api", task["task_id"], "user")
             assert history["total"] == 1 and history["items"][0]["runId"] == attempt["id"]
             assert history["items"][0]["availableArtifacts"] == ["apiExtraction"]
+            assert history["reviewPendingCount"] == 0
+            for view in (result, history["items"][0]):
+                assert view["reviewStatus"] == "approved"
+                assert view["reviewerUserId"] == "reviewer-2"
+                assert view["reviewComment"] == "review-2"
             from testing_agent.models.worker_task import WorkerTask
             from testing_agent.repositories.worker_context import read_worker_context
 

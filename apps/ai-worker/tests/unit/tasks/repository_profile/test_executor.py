@@ -16,7 +16,6 @@ from testing_agent_ai_worker.models.task import (
     TaskPayload,
 )
 from testing_agent_ai_worker.tasks.repository_profile.executor import (
-    READ_ONLY_TOOLS,
     RepositoryProfileExecutor,
 )
 from testing_agent_ai_worker.tasks.repository_profile.workspace import (
@@ -150,7 +149,7 @@ class RepositoryProfileExecutorTests(unittest.TestCase):
             [("preparing_workspace", "running"), ("profiling", "running")],
             progress,
         )
-        self.assertEqual(READ_ONLY_TOOLS, runner.calls[0]["tools"])
+        self.assertEqual(("read", "grep", "find", "ls"), runner.calls[0]["tools"])
         self.assertEqual(str(self.code_root), runner.calls[0]["workspace"])
         self.assertIn("repositoryId", runner.calls[0]["input_text"])
         self.assertFalse(self.run_root.exists())

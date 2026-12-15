@@ -226,8 +226,8 @@ class PerfRunService:
             ),
         )
 
-    def _summary(self, run: PerfRun) -> dict[str, Any]:
-        response = PerfRunSummaryResponse(
+    def _summary(self, run: PerfRun) -> PerfRunSummaryResponse:
+        return PerfRunSummaryResponse(
             run_id=run.run_id,
             case_id=run.case_id,
             project_id=run.project_id,
@@ -253,34 +253,10 @@ class PerfRunService:
             duration_ms=run.duration_ms,
             created_at=run.created_at,
         )
-        return response.model_dump(by_alias=True, mode="json")
 
     def _detail(self, run: PerfRun) -> dict[str, Any]:
         response = PerfRunResponse(
-            run_id=run.run_id,
-            case_id=run.case_id,
-            project_id=run.project_id,
-            sprint_id=run.sprint_id,
-            sprint_name=run.sprint_name,
-            case_version=run.case_version,
-            case_name=run.case_name,
-            environment_id=run.environment_id,
-            environment_name=run.environment_name,
-            monitoring_connection_id=run.monitoring_connection_id,
-            monitoring_connection_name=run.monitoring_connection_name,
-            trigger_user_id=run.trigger_user_id,
-            trigger_type=run.trigger_type,
-            status=cast(PerfRunStatus, run.status),
-            outcome=run.outcome,
-            flags=run.flags_json or [],
-            error_message=run.error_message,
-            k6_version=run.k6_version,
-            template_version=run.template_version,
-            script_sha256=run.script_sha256,
-            started_at=run.started_at,
-            finished_at=run.finished_at,
-            duration_ms=run.duration_ms,
-            created_at=run.created_at,
+            **self._summary(run).model_dump(),
             summary=run.summary_json,
             log_tail=run.log_tail,
             runner=run.runner_json,
@@ -402,7 +378,10 @@ class PerfRunService:
             page=max(page, 1),
             page_size=min(max(page_size, 1), 100),
         )
-        return {"total": total, "items": [self._summary(row) for row in rows]}
+        return {
+            "total": total,
+            "items": [self._summary(row).model_dump(by_alias=True, mode="json") for row in rows],
+        }
 
     async def report_run(self, user_id: str, run_id: str) -> PerfRun:
         run = await self._accessible_run(user_id, run_id, action="read")
@@ -412,9 +391,6 @@ class PerfRunService:
 
     async def get(self, user_id: str, run_id: str) -> dict[str, Any]:
         return self._detail(await self._accessible_run(user_id, run_id, action="read"))
-
-    def private_spec(self, run: PerfRun) -> tuple[dict[str, Any], list[str]]:
-        return read_private_spec(run, self.credential_cipher)
 
     async def stop(self, user_id: str, run_id: str) -> dict[str, Any]:
         from testing_agent.services.perf_suite_run import suite_run_service

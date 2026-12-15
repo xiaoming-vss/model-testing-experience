@@ -10,7 +10,6 @@ from typing import Any, Callable
 
 import yaml
 
-from testing_agent_ai_worker.agent.cancellation import run_task_async
 from testing_agent_ai_worker.agent.config_builder import task_config_path
 from testing_agent_ai_worker.agent.paths import resolve_task_workspace
 from testing_agent_ai_worker.agent.prompt_step import run_agent_prompt
@@ -19,18 +18,15 @@ from testing_agent_ai_worker.config.models import (
     CodeRiskAnalysisConfig,
     PiConfig,
 )
-from testing_agent_ai_worker.core.errors import SafeMessageError, UserFacingError, safe_traceback
+from testing_agent_ai_worker.core.errors import SafeMessageError, safe_traceback
 from testing_agent_ai_worker.models.execution import TaskProgress, TaskResult, TaskStatus
 from testing_agent_ai_worker.models.task import GitlabCredentials, Task
 from testing_agent_ai_worker.platform.http_client import PlatformHttpClient
-from testing_agent_ai_worker.platform.task_reads import read_gitlab_credentials
-from testing_agent_ai_worker.platform.task_source import parse_gitlab_credentials
 from testing_agent_ai_worker.skill_names import CODE_RISK_SKILL
 from testing_agent_ai_worker.tasks.code_risk_analysis.context import (
     ContextPackage,
     build_code_context,
 )
-from testing_agent_ai_worker.tasks.code_risk_analysis.report_prompt import build_report_prompt
 from testing_agent_ai_worker.tasks.code_risk_analysis.report_validation import (
     RiskReportValidationError,
     validate_risk_report,
@@ -47,22 +43,16 @@ from testing_agent_ai_worker.tasks.git_workspace import (
 from testing_agent_ai_worker.tasks.git_workspace import (
     task_run_root as code_run_root,
 )
+from testing_agent_ai_worker.tasks.repository_agent import (
+    READ_ONLY_TOOLS,
+    build_repository_prompt,
+    repository_credentials,
+    repository_output,
+)
 from testing_agent_ai_worker.tasks.result_summary import build_task_result_summary
 from testing_agent_ai_worker.worker.runner import TaskExecutor
 
-READ_ONLY_TOOLS = ("read", "grep", "find", "ls")
 LOGGER = logging.getLogger("testing_agent_ai_worker")
-
-
-def _platform_credentials_fetcher(client: PlatformHttpClient):
-    def _fetch(task: Task) -> list[GitlabCredentials]:
-        url = task.gitlab_credentials_url
-        if not url:
-            raise UserFacingError("快照缺少 gitlabCredentialsUrl")
-        payload = read_gitlab_credentials(client, url, task_id=task.task_id)
-        return parse_gitlab_credentials(payload)
-
-    return _fetch
 
 
 class CodeRiskAnalysisExecutor(TaskExecutor):
@@ -82,7 +72,7 @@ class CodeRiskAnalysisExecutor(TaskExecutor):
         self.agent_config = agent_config
         self.code_risk_config = code_risk_config or CodeRiskAnalysisConfig()
         self.credentials_fetcher = credentials_fetcher or (
-            _platform_credentials_fetcher(client) if client is not None else None
+            repository_credentials(client) if client is not None else None
         )
         self.workspace_preparer = workspace_preparer or prepare_code_workspace
         self.context_builder = context_builder or build_code_context
@@ -90,9 +80,9 @@ class CodeRiskAnalysisExecutor(TaskExecutor):
 
     def execute(self, task: Task, started_at: datetime, progress_callback) -> TaskResult:
         if task.task_type != "code_risk_analysis":
-            return self._failed_result(task, started_at, f"不支持的任务类型: {task.task_type}")
+            return TaskResult.failed(task, started_at, f"不支持的任务类型: {task.task_type}")
         if not isinstance(self.agent_config, PiConfig):
-            return self._failed_result(
+            return TaskResult.failed(
                 task,
                 started_at,
                 "本期代码风险预览仅支持 Pi 后端",
@@ -100,20 +90,20 @@ class CodeRiskAnalysisExecutor(TaskExecutor):
 
         requirement = task.requirement_input
         if requirement is None or not requirement.document_content.strip():
-            return self._failed_result(
+            return TaskResult.failed(
                 task,
                 started_at,
                 "该需求尚未完成需求分析(快照缺少材料整理结果)",
             )
         if self.credentials_fetcher is None:
-            return self._failed_result(task, started_at, "worker 未配置 GitLab 凭据获取")
+            return TaskResult.failed(task, started_at, "worker 未配置 GitLab 凭据获取")
         try:
             credentials = self.credentials_fetcher(task)
         except SafeMessageError as exc:
-            return self._failed_result(task, started_at, str(exc))
+            return TaskResult.failed(task, started_at, str(exc))
         except Exception:
             # Third-party exception text may carry request details; report fixed wording.
-            return self._failed_result(task, started_at, "GitLab 凭据不可用，请检查个人授权后重试")
+            return TaskResult.failed(task, started_at, "GitLab 凭据不可用，请检查个人授权后重试")
 
         run_root = code_run_root(self.agent_config, task)
         progress_callback(
@@ -177,11 +167,12 @@ class CodeRiskAnalysisExecutor(TaskExecutor):
                             ),
                         )
                     )
-                    raw_output = self._resolve_runner_result(
+                    raw_output = repository_output(
                         self.prompt_runner(
-                            input_text=build_report_prompt(
-                                context,
-                                prepared,
+                            input_text=build_repository_prompt(
+                                skill_name=CODE_RISK_SKILL,
+                                context=context.text,
+                                code_root=prepared.code_root,
                                 previous_output=raw_output if errors else "",
                                 errors=errors,
                             ),
@@ -268,36 +259,10 @@ class CodeRiskAnalysisExecutor(TaskExecutor):
                     )
             except OSError:
                 pass
-            return self._failed_result(task, started_at, self._safe_error(exc))
-
-    @staticmethod
-    def _resolve_runner_result(result: Any) -> str:
-        if hasattr(result, "__await__"):
-            resolved = run_task_async(result)
-        else:
-            resolved = result
-        if hasattr(resolved, "content"):
-            resolved = resolved.content
-        if not isinstance(resolved, str):
-            raise ValueError("代码上下文预览结果必须是文本")
-        return resolved
+            return TaskResult.failed(task, started_at, self._safe_error(exc))
 
     @staticmethod
     def _safe_error(exc: Exception) -> str:
         if isinstance(exc, (CodeWorkspaceError, RiskReportValidationError, SafeMessageError)):
             return str(exc)
         return "代码上下文准备或模型调用失败"
-
-    def _failed_result(self, task: Task, started_at: datetime, message: str) -> TaskResult:
-        return TaskResult(
-            task_id=task.task_id,
-            attempt_id=task.attempt_id,
-            generate_task_id=task.generate_task_id,
-            status=TaskStatus.FAILED,
-            error_message=message,
-            started_at=started_at,
-            finished_at=datetime.now().astimezone(),
-        )
-
-
-__all__ = ["CodeRiskAnalysisExecutor", "READ_ONLY_TOOLS"]

@@ -47,11 +47,9 @@ class ExecutionWindow:
         started_monotonic: float,
         now: float | None = None,
     ) -> bool:
-        if self.lost:
-            return False
         current = time.monotonic() if now is None else now
         next_deadline = started_monotonic + max(lease_seconds - self.margin_seconds, 1)
-        if next_deadline <= current:
+        if lease_seconds <= 0 or not self.alive(now=current) or next_deadline <= current:
             self.lose()
             return False
         self.lease_seconds = lease_seconds

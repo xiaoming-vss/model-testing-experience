@@ -137,6 +137,7 @@ def test_new_worker_ignores_new_broadcast_but_accepts_old_server(monkeypatch):
 
 def test_worker_reconnects_and_wakes_after_notification_connection_fails(monkeypatch):
     from redis.exceptions import ConnectionError as RedisConnectionError
+
     from test_worker.poller import task_notifications
 
     async def run():
@@ -370,7 +371,7 @@ def test_completion_cleanup_does_not_log_expected_missing_heartbeat(monkeypatch)
             None,
         )
         poller._finishing_tasks.add("task")
-        await asyncio.wait_for(poller._heartbeat_loop("task", TaskLease(5)), 1)
+        await asyncio.wait_for(poller._heartbeat_loop("ui", "task", TaskLease(5)), 1)
 
     monkeypatch.setattr(task_poller.logger, "warn", lambda *args: warnings.append(args))
     asyncio.run(run())
@@ -433,7 +434,6 @@ def test_shared_fifo_ui_task_is_parsed_like_a_domain_claim():
                 task_id="old",
                 task_type="suite_run",
                 run_id="r",
-                suite_id="s",
                 lease_seconds=45,
             )
             raise asyncio.CancelledError()

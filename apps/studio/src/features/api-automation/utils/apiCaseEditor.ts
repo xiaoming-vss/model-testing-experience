@@ -12,7 +12,6 @@ import { moveArrayItem } from '@/shared/utils/array'
 import { compareByOrderNo, orderNoOrMax } from '@/shared/utils/order'
 import { normalizeText } from '@/shared/utils/payload'
 import { formatOptionalValue, parseMaybeJsonValue } from '@/shared/utils/value'
-import { pickCreatedAt } from '@/utils/format'
 
 export const EMPTY_API_CASES: ApiCase[] = []
 export const EMPTY_API_ENVIRONMENTS: ApiEnvironment[] = []
@@ -162,8 +161,8 @@ export function buildCaseFormValues(apiCase: ApiCase): ApiCaseFormValues {
     method: apiCase.method ?? defaults.method,
     path: apiCase.urlTemplate ?? defaults.path,
     description: apiCase.description ?? defaults.description,
-    headers: parseKeyValueJson(apiCase.headersJson ?? apiCase.headers),
-    query: parseKeyValueJson(apiCase.queryJson ?? apiCase.query),
+    headers: parseKeyValueJson(apiCase.headersJson),
+    query: parseKeyValueJson(apiCase.queryJson),
     bodyType: apiCase.bodyType ?? defaults.bodyType,
     bodyJson: apiCase.bodyJson ?? defaults.bodyJson,
     bodyText: apiCase.bodyText ?? defaults.bodyText,
@@ -259,7 +258,7 @@ function getCaseOrderNo(apiCase: ApiCase) {
 }
 
 function getCaseCreatedTime(apiCase: ApiCase) {
-  const createdAt = pickCreatedAt(apiCase)
+  const createdAt = apiCase.createdAt
   const timestamp = createdAt ? new Date(createdAt).getTime() : 0
   return Number.isNaN(timestamp) ? 0 : timestamp
 }

@@ -74,9 +74,15 @@ def describe(run: PerfRun, archive: PerfReport | None) -> Report:
     acceptance = case.get("acceptance") or {}
     confirmed = acceptance.get("source") == "user_confirmed" and acceptance.get("confirmed") is True
     criteria = []
-    for metric, expressions in (acceptance.get("criteria") or {}).items():
+    # Failed preflight runs can retain a snapshot rejected by the Worker.
+    raw_criteria = acceptance.get("criteria")
+    for metric, expressions in (raw_criteria if isinstance(raw_criteria, dict) else {}).items():
+        if not isinstance(expressions, list):
+            continue
         result = metrics.get(metric, {})
         for expr in expressions:
+            if not isinstance(expr, str):
+                continue
             ok = result.get("thresholds", {}).get(expr, {}).get("ok")
             valid = (
                 confirmed

@@ -1,7 +1,7 @@
 import type { PerfReview } from '../api/generationCandidates.contract'
-import { toRecord, toRecordArray } from '@/shared/utils/value'
+import { parseJsonRecord, toRecord, toRecordArray } from '@/shared/utils/value'
 import { caseVerificationCounts } from './historicalCaseVerificationView'
-import { historicalRelationCounts, parseJsonRecord } from './historicalRelationView'
+import { historicalRelationCounts } from './historicalRelationView'
 
 export type StageContentStat = [value: number, unit: string]
 

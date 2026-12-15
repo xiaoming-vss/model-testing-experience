@@ -11,6 +11,7 @@ from testing_agent.domain.ai_tasks import (
     task_type_for,
 )
 from testing_agent.models.ai_generate_task import AiGenerateTask
+from testing_agent.models.requirement import Requirement
 from testing_agent.repositories.ai_generate_task import AiGenerateTaskRepository
 from testing_agent.services.project_access import ProjectAction, require_project_access
 
@@ -78,7 +79,7 @@ class GenerationAccess:
 
     async def ensure_requirement_access(
         self, user_id: str, requirement_id: str, *, action: ProjectAction = "read"
-    ) -> None:
+    ) -> Requirement:
         requirement = await self.repository.get_requirement(requirement_id)
         if requirement is None:
             raise ErrNotFound()
@@ -88,6 +89,8 @@ class GenerationAccess:
             current = await self.repository.get_requirement_for_update(requirement_id)
             if current is None or current.sprint_id != sprint_id:
                 raise ErrNotFound()
+            return current
+        return requirement
 
     async def ensure_collection_access(
         self, user_id: str, collection_id: str, *, action: ProjectAction = "read"
@@ -101,46 +104,26 @@ class GenerationAccess:
         self, task: TaskScope, resources: ScopeResources | None = None
     ) -> None:
         """Reject legacy or new references outside the task's project and sprint."""
-        scope_loader = getattr(self.repository, "task_scope_resources", None)
-        if resources is None and scope_loader is not None:
-            resources = await scope_loader([task])
-        sprint_id = getattr(task, "sprint_id", "") or ""
-        requirement_id = getattr(task, "requirement_id", "") or ""
+        if resources is None:
+            resources = await self.repository.task_scope_resources([task])
+        requirements, sprints, orders = resources
+        sprint_id = task.sprint_id
         if sprint_id:
-            sprint = (
-                resources[1].get(sprint_id)
-                if resources is not None
-                else await self.repository.get_sprint(sprint_id)
-            )
+            sprint = sprints.get(sprint_id)
             if sprint is None or sprint.project_id != task.project_id:
                 raise ErrNotFound()
-        if requirement_id:
-            requirement = (
-                resources[0].get(requirement_id)
-                if resources is not None
-                else await self.repository.get_requirement(requirement_id)
-            )
+        if task.requirement_id:
+            requirement = requirements.get(task.requirement_id)
             if requirement is None:
                 raise ErrNotFound()
-            sprint = (
-                resources[1].get(requirement.sprint_id)
-                if resources is not None
-                else await self.repository.get_sprint(requirement.sprint_id)
-            )
+            sprint = sprints.get(requirement.sprint_id)
             if sprint is None or sprint.project_id != task.project_id:
                 raise ErrNotFound()
             if sprint_id and requirement.sprint_id != sprint_id:
                 raise ErrBadRequest()
-        order_id = getattr(task, "order_id", "") or ""
+        order_id = getattr(task, "order_id", "")
         if order_id:
-            # Older callers and test doubles may still pass a two-item scope tuple;
-            # fall back to the single-row lookup only in that case.
-            orders = resources[2] if resources is not None and len(resources) > 2 else None
-            order = (
-                orders.get(order_id)
-                if orders is not None
-                else await self.repository.get_test_order(order_id)
-            )
+            order = orders.get(order_id)
             if order is None or order.project_id != task.project_id or order.sprint_id != sprint_id:
                 raise ErrNotFound()
 

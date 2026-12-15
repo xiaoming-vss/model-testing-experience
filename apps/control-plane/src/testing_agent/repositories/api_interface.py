@@ -211,29 +211,6 @@ class ApiInterfaceRepository(BaseRepository):
             ).all()
         )
 
-    async def list_by_ids_for_project(
-        self, project_id: str, interface_ids: list[str]
-    ) -> list[ApiInterface]:
-        if not interface_ids:
-            return []
-        return list(
-            (
-                await self.session.scalars(
-                    select(ApiInterface)
-                    .join(
-                        SoftwareRepository,
-                        SoftwareRepository.software_repository_id
-                        == ApiInterface.software_repository_id,
-                    )
-                    .where(
-                        ApiInterface.interface_id.in_(interface_ids),
-                        SoftwareRepository.project_id == project_id,
-                    )
-                    .order_by(ApiInterface.id.asc())
-                )
-            ).all()
-        )
-
     async def attach_requirements(self, interfaces: list[ApiInterface]) -> None:
         if not interfaces:
             return

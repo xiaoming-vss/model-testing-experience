@@ -1,9 +1,11 @@
 import { Background, BackgroundVariant, Handle, Position, ReactFlow, type NodeProps, type ReactFlowInstance } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import { CheckCircleFilled, FileTextOutlined, WarningOutlined } from '@ant-design/icons'
-import { createContext, forwardRef, useContext, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createContext, forwardRef, useContext, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import { saveFlowImage } from '@/shared/utils/flowImage'
 import { cx } from '@/shared/utils/cx'
+import { useGraphCanvas } from '../hooks/useGraphCanvas'
+import { CaseTreeNode } from './CaseTreeNode'
 import {
   buildTraceablePointsGraph,
   type TraceableFlowEdge,
@@ -139,12 +141,7 @@ function TraceableReviewCard({ data }: { data: Extract<TraceableNodeData, { kind
 
 function TreeGraphNode({ data }: { data: Extract<TraceableNodeData, { kind: 'root' | 'module' | 'scene' }> }) {
   const actions = useGraphActions()
-  const isPointBearing = data.kind === 'scene'
-  const selected = data.selected
   const highlighted = data.kind === 'scene' && data.highlighted
-  const className = data.kind === 'root'
-    ? 'ai-case-name-tree-root'
-    : `ai-case-name-tree-node ${data.kind === 'module' ? 'model' : 'test-model'}`
   const title = data.kind === 'root'
     ? `${data.title} · ${data.pointCount} 个测试点`
     : data.kind === 'module'
@@ -155,25 +152,17 @@ function TreeGraphNode({ data }: { data: Extract<TraceableNodeData, { kind: 'roo
     else if (data.kind === 'module') actions.onSelect({ kind: 'module', id: data.id })
     else actions.onSceneSelect(data.id)
   }
-  return <>
-    {data.kind !== 'root' ? <Handle type="target" position={Position.Left} className={styles.handle} /> : null}
-    <div className={cx(styles.treeNodeWrap, selected && styles.treeNodeWrapSelected, highlighted && styles.treeNodeWrapRelated)}>
-      <div
-        className={cx(className, highlighted && 'is-related', 'cursor-pointer')}
-        role="button"
-        tabIndex={0}
-        aria-pressed={selected}
-        aria-expanded={isPointBearing ? data.expanded : undefined}
-        aria-label={data.kind === 'root' ? `全部测试点，${data.pointCount} 个` : data.kind === 'module' ? `模块：${data.title}` : `场景：${data.title}，${data.pointCount} 个测试点`}
-        title={title}
-        onClick={(event) => { event.stopPropagation(); activate() }}
-        onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); activate() } }}
-      >
-        <span className={cx('ai-case-name-tree-node-label', styles.treeLabel)}>{data.title}</span>
-      </div>
-    </div>
-    <Handle type="source" position={Position.Right} className={styles.handle} />
-  </>
+  return <CaseTreeNode
+    kind={data.kind}
+    selected={data.selected}
+    expanded={data.kind === 'scene' ? data.expanded : undefined}
+    onActivate={activate}
+    highlighted={highlighted}
+    label={data.kind === 'root' ? `全部测试点，${data.pointCount} 个` : data.kind === 'module' ? `模块：${data.title}` : `场景：${data.title}，${data.pointCount} 个测试点`}
+    title={title}
+  >
+    <span className={cx('ai-case-name-tree-node-label', styles.treeLabel)}>{data.title}</span>
+  </CaseTreeNode>
 }
 
 function PointGraphNode({ point, selected, highlighted }: { point: TraceablePoint; selected: boolean; highlighted: boolean }) {
@@ -265,25 +254,9 @@ export const TraceablePointsGraph = forwardRef<TraceablePointsGraphHandle, Trace
     reviewStatus: model.reviewStatus,
     reviewLabel: model.reviewLabel,
   }), [activeGap, activeIssue, expandedSceneIds, model, mode, rootTitle, selection])
-  const canvasRef = useRef<HTMLDivElement | null>(null)
+  const { canvasRef, canvasSize } = useGraphCanvas()
   const flowRef = useRef<ReactFlowInstance<TraceableFlowNode, TraceableFlowEdge> | null>(null)
-  const [canvasSize, setCanvasSize] = useState<{ width: number; height: number } | null>(null)
   const [fitRequest, setFitRequest] = useState<{ mode: TraceableMode; tick: number } | null>(null)
-
-  useLayoutEffect(() => {
-    const element = canvasRef.current
-    if (!element) return
-    const measure = () => {
-      const width = element.clientWidth || Math.round(element.getBoundingClientRect().width) || 1200
-      const height = element.clientHeight || Math.round(element.getBoundingClientRect().height) || 800
-      setCanvasSize(current => current?.width === width && current.height === height ? current : { width, height })
-    }
-    measure()
-    if (typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(measure)
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [])
 
   const defaultViewport = useMemo(() => {
     if (!canvasSize) return undefined
@@ -296,7 +269,7 @@ export const TraceablePointsGraph = forwardRef<TraceablePointsGraphHandle, Trace
       : Math.min(1.05, Math.max(0.3, (canvasSize.width - 48) / Math.max(graph.stageWidth, 1)))
     return {
       x: Math.max(16, (canvasSize.width - graph.stageWidth * zoom) / 2),
-      y: Math.max(16, fitMode ? (canvasSize.height - graph.stageHeight * zoom) / 2 : (canvasSize.height - graph.stageHeight * zoom) / 2),
+      y: Math.max(16, (canvasSize.height - graph.stageHeight * zoom) / 2),
       zoom,
     }
   }, [canvasSize, fitRequest?.mode, graph.stageHeight, graph.stageWidth, mode])
@@ -323,7 +296,7 @@ export const TraceablePointsGraph = forwardRef<TraceablePointsGraphHandle, Trace
     fitView: () => {
       setFitRequest({ mode, tick: Date.now() })
     },
-  }), [mode, rootTitle])
+  }), [canvasRef, mode, rootTitle])
 
   return <GraphActionsContext.Provider value={actions}>
     <div ref={canvasRef} className={styles.canvas}>

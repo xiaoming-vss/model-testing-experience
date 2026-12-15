@@ -10,12 +10,9 @@ export type User = {
   authSource?: AuthMethod
   userId?: string
   name: string
-  nickname?: string
   email?: string
   isSuperAdmin?: boolean
   mustChangePassword?: boolean
-  createdAt?: string
-  updatedAt?: string
 }
 
 export type LoginResponse = {

@@ -1,7 +1,6 @@
 import { canNavigateAway } from '@/shared/utils/unsavedChanges'
 import { Alert, Button, Spin } from 'antd'
 import { lazy, Suspense, type ReactNode } from 'react'
-import type { GenerationChainKind } from '../api/generationChain.api'
 import type { GenerationChainWorkspace } from '../hooks/useRequirementGenerationChain'
 import { getErrorMessage } from '@/utils/format'
 import type { ConfigExtractionTarget } from '../api/interfaceConfig.api'
@@ -14,7 +13,7 @@ const CandidateStageWorkspace = lazy(() => import('./CandidateStageWorkspace').t
 const ConfigExtractionRecovery = lazy(() => import('./ApiMatchExtractionWorkspace').then(module => ({ default: module.ConfigExtractionRecovery })))
 
 /** Present the current stage through the candidate workflow. */
-export function GenerationChainModal({ workspace, requirementId, requirementName, projectId, actorId, open, onClose, onOpenLegacy, onOpenConfig, inspectorContainer, inspectorActionContainer, uiSourceOptions, onOpenProfile, chooseGitlab, gitlabDialog, extractionTarget, onOpenExtraction }: {
+export function GenerationChainModal({ workspace, requirementId, requirementName, projectId, actorId, open, onClose, onOpenUiSource, onOpenConfig, inspectorContainer, inspectorActionContainer, uiSourceOptions, onOpenProfile, chooseGitlab, gitlabDialog, extractionTarget, onOpenExtraction }: {
   workspace: GenerationChainWorkspace
   requirementId: string
   requirementName: string
@@ -25,7 +24,7 @@ export function GenerationChainModal({ workspace, requirementId, requirementName
   onOpenExtraction: (target: ConfigExtractionTarget) => void
   onOpenConfig?: () => void
   onClose: () => void
-  onOpenLegacy: (kind: GenerationChainKind) => void
+  onOpenUiSource: () => void
   inspectorContainer?: HTMLElement | null
   inspectorActionContainer?: HTMLElement | null
   uiSourceOptions?: UiGenerationSourceOptionsState
@@ -55,8 +54,11 @@ export function GenerationChainModal({ workspace, requirementId, requirementName
         : selected.kind === 'api'
           ? <Alert showIcon type="info" title="请先在统一接口配置中准备并采用接口清单"
               action={onOpenConfig ? <Button type="primary" onClick={onOpenConfig}>打开接口配置</Button> : undefined} />
-          : <Alert showIcon type="info" title="请先完成生成设置"
-              action={<Button type="primary" onClick={() => onOpenLegacy(selected.kind)}>前往设置</Button>} />}
+          : selected.kind === 'ui'
+            ? <Alert showIcon type="info" title="请先查看 UI 生成来源"
+                action={<Button type="primary" onClick={onOpenUiSource}>查看生成来源</Button>} />
+            : <Alert showIcon type="info" title="当前阶段暂不可用"
+                action={<Button onClick={onClose}>返回生成全景</Button>} />}
   </GenerationArtifactFrame>
   if (!open || selected.kind !== 'api' || selected.stage !== 'interface_extract') return generic()
   const extractionProps = { stage, open, onClose, actorId, requirementId, requirementName, projectId, inspectorContainer,

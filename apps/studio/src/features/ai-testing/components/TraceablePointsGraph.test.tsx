@@ -42,6 +42,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks() })
 describe('TraceablePointsGraph', () => {
   it('渲染测试点详情卡并可编辑名称，卡片不展示编号', async () => {
     const model = buildTraceablePointsModel(content, materialContent)!
+    const onSelect = vi.fn()
     const rename = vi.fn()
     const openEvidence = vi.fn()
     const sceneId = model.modules[0].scenes[0].id
@@ -52,7 +53,7 @@ describe('TraceablePointsGraph', () => {
       expandedSceneIds={new Set([sceneId])}
       rootTitle="测试点"
       canRenamePoints
-      onSelect={() => undefined}
+      onSelect={onSelect}
       onSceneSelect={() => undefined}
       onFindPoint={() => undefined}
       onRenamePoint={rename}
@@ -60,6 +61,8 @@ describe('TraceablePointsGraph', () => {
     />)
 
     expect(await screen.findByRole('article', { name: '测试点详情' })).toBeInTheDocument()
+    fireEvent.keyDown(screen.getByRole('button', { name: '全部测试点，1 个' }), { key: 'Enter' })
+    expect(onSelect).toHaveBeenCalledWith({ kind: 'overview' })
     expect(screen.getByText('【配置】验证保存')).toBeInTheDocument()
     expect(screen.queryByText('P1')).not.toBeInTheDocument()
     expect(screen.getByText('推断')).toBeInTheDocument()

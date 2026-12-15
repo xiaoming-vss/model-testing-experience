@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import delete, select
-from support.ldap_cutover import ldap_settings
+from support.ldap_cutover import apply_test_mode, ldap_settings
 from support.mysql_initialization import async_sessions, mysql  # noqa: F401
 
 from testing_agent.core.errors import AppError
@@ -45,7 +45,7 @@ async def database(mysql):  # noqa: F811
             )
         )
         await session.commit()
-        await AuthModeService(AuthRuntimeRepository(session), settings).switch()
+        await apply_test_mode(AuthModeService(AuthRuntimeRepository(session), settings))
     try:
         yield sessions, settings
     finally:

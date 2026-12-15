@@ -47,16 +47,12 @@ function sourceOptions(): UiGenerationSourceOptions {
 
 function mount({
   options = sourceOptions(),
-  refreshInputs = false,
   onSubmit = vi.fn(async () => undefined),
   onOpenProfile = vi.fn(),
-  candidateMode = false,
 }: {
   options?: UiGenerationSourceOptions
-  refreshInputs?: boolean
   onSubmit?: (inputs: UiGenerationRunInputs) => Promise<unknown>
   onOpenProfile?: () => void
-  candidateMode?: boolean
 } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   clients.push(client)
@@ -66,8 +62,6 @@ function mount({
       <QueryClientProvider client={client}>
         <UiGenerationInputsModal
           requirementId="req"
-          refreshInputs={refreshInputs}
-          candidateMode={candidateMode}
           sourceOptions={{ data: options, loading: false }}
           onOpenProfile={onOpenProfile}
           onSubmit={onSubmit}
@@ -92,14 +86,14 @@ it('默认使用最新画像版本和唯一前端仓库，提交仓库来源与�
   await user.click(screen.getByRole('button', { name: '下一步：测试环境' }))
   await fillBrowser(user)
   await user.click(screen.getByRole('button', { name: '核对配置' }))
+  expect(screen.queryByText(browser.loginNote)).not.toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: '上一步' }))
   expect(await screen.findByLabelText('测试环境 URL')).toHaveValue(browser.url)
   await user.click(screen.getByRole('button', { name: '核对配置' }))
   await user.click(await screen.findByRole('button', { name: '开始生成' }))
   await waitFor(() => expect(onSubmit).toHaveBeenCalledWith({
-    refreshInputs: false,
     uiSurfaceBrowser: browser,
-    requestId: expect.any(String),
+    browserRevision: expect.any(String),
     sourceProfileCandidateId: 'pv2',
     sourceRepositoryId: 'repo-web',
     sourceCommitMode: 'profile',
@@ -121,7 +115,7 @@ it('当前画像模式只展示已采用画像，不提供历史画像选择', a
 it('候选生成使用当前画像并提交独立测试环境', async () => {
   const options = sourceOptions()
   options.currentProfile = { ...options.currentProfile!, candidateId: 'candidate-a' }
-  const { onSubmit } = mount({ options, candidateMode: true })
+  const { onSubmit } = mount({ options })
   const user = userEvent.setup()
   await waitFor(() => expect(screen.getByRole('button', { name: '下一步：测试环境' })).toBeEnabled())
   await user.click(screen.getByRole('button', { name: '下一步：测试环境' }))
@@ -142,7 +136,9 @@ it('多个前端仓库时必须先选择一个才能开始生成', async () => {
       responsibilitySummary: '后台管理',
     }),
   ]
+  options.defaultRepositoryId = 'repo-admin'
   const { onSubmit } = mount({ options })
+  expect(screen.getByText('推荐').closest('label')).toHaveTextContent('team/admin')
   const user = userEvent.setup()
   expect(screen.getByText('检测到 2 个前端仓库')).toBeInTheDocument()
   expect(screen.getByRole('button', { name: '下一步：测试环境' })).toBeDisabled()
@@ -210,16 +206,12 @@ it('检查更新失败时显示接口错误并保留当前选择', async () => {
   expect(onSubmit).not.toHaveBeenCalled()
 })
 
-it('更换输入要求重新提供测试环境并提交 refreshInputs', async () => {
-  const { onSubmit } = mount({ refreshInputs: true })
-  const user = userEvent.setup()
-  await user.click(await screen.findByRole('button', { name: '下一步：测试环境' }))
-  expect(screen.getByRole('button', { name: '核对配置' })).toBeDisabled()
-  await fillBrowser(user)
-  await user.click(screen.getByRole('button', { name: '核对配置' }))
-  expect(screen.queryByText(browser.loginNote)).not.toBeInTheDocument()
-  await user.click(await screen.findByRole('button', { name: '从UI 元素盘点重新生成' }))
-  await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
-    refreshInputs: true, uiSurfaceBrowser: browser,
-  })))
+it('不可用仓库即使出现在默认配置中也不推荐', async () => {
+  const options = sourceOptions()
+  options.defaultRepositoryId = 'repo-web'
+  options.currentProfile!.repositories = [repository({ available: false, confidence: null })]
+  mount({ options })
+  expect(await screen.findByRole('radio', { name: '选择仓库 team/web' })).toBeDisabled()
+  expect(screen.queryByText('推荐')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '下一步：测试环境' })).toBeDisabled()
 })

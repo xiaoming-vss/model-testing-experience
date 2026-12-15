@@ -1,7 +1,7 @@
 import type { DraftBody } from '../api/historyDrafts.api'
-import { toRecord, toRecordArray } from '@/shared/utils/value'
+import { parseJsonRecord, toRecord, toRecordArray } from '@/shared/utils/value'
 import { toDisplayText } from './functionalOutput'
-import { parseJsonRecord, ruleEffectMeta, textList, type HistoricalEnum, type HistoricalTone, type RuleScope } from './historicalRelationView'
+import { ruleEffectMeta, textList, type HistoricalEnum, type HistoricalTone, type RuleScope } from './historicalRelationView'
 
 export type DecisionTone = HistoricalTone | 'plain'
 export type DecisionMeta = { key: string; label: string; tone: DecisionTone }

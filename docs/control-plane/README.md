@@ -6,7 +6,7 @@
 
 这是 Go 控制面的 Python 重写版本，保留原 `/v1` 与 `/internal/*` 契约。领域术语见 [CONTEXT](CONTEXT.md)。
 
-[通用后端规则](../agents/backend-development.md)适用于四个后端项目；[控制面开发规则](development-rules.md)补充本项目的 Web、权限、数据库和事务验证入口。新增开发和相关修改同时按两份规则执行。Service 直接 SQL 的允许清单和纯读迁移状态见 [Service SQL 边界](service-sql-boundaries.md)；请求模型的未知字段与更新三态约定见 [请求契约](request-contracts.md)。
+[通用后端规则](../agents/backend-development.md)适用于五个后端项目；[控制面开发规则](development-rules.md)补充本项目的 Web、权限、数据库和事务验证入口。新增开发和相关修改同时按两份规则执行。Service 直接 SQL 的允许清单和纯读迁移状态见 [Service SQL 边界](service-sql-boundaries.md)；请求模型的未知字段与更新三态约定见 [请求契约](request-contracts.md)。
 
 集成远端写入由独立 integration-worker 执行，控制面保留授权、写入意图、账本与结果事务。
 未启用的范围不能回退到旧同步写入口；未知写入不能自动重发。约束以
@@ -70,7 +70,7 @@ AI 生成任务按能力装配，HTTP handler 直接获取所需的查询、管�
 | `ai_report.py` / TestReportWorkflow | 报告任务、运行及 PDF 导出 |
 | `api_generate_import.py` / ApiCandidateImporter | API 候选冲突预览、确认覆盖及正式资产事务 |
 | `function_generate_import.py`、`ui_generate_import.py` | 功能/UI 候选正式导入；各入口负责原有提交与回滚语义 |
-| `ai_task_access.py` / GenerationImportContext | 仅向正式导入提供仓储与需求权限能力；不承担任务管理 |
+| `ai_task_access.py` / CandidateImportContext | 正式导入通过该协议复用 GenerationAccess 的仓储和需求权限校验，导入与回执共用事务 |
 | `domain/ai_tasks.py`、`ai_task_output.py` | 纯任务规则与常量、产物解析及快照/响应序列化；调用方直接引用实际归属 |
 | `stage_storage/dispatch.py` | 协调 stage、attempt、queue 的显式写入；flush，不提交调用者事务 |
 

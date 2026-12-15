@@ -15,7 +15,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
 
-from .errors import ConfigError
+from .errors import ConfigError, format_validation_error
 
 
 class ControlPlaneSettings(BaseModel):
@@ -94,7 +94,7 @@ def load_settings(config_path: str | Path | None = None) -> Settings:
     try:
         settings = Settings.model_validate(data)
     except ValidationError as exc:
-        raise ConfigError(f"配置校验失败: {_format_validation_error(exc)}") from None
+        raise ConfigError(f"配置校验失败: {format_validation_error(exc)}") from None
 
     return _resolve_runtime_paths(settings)
 
@@ -139,11 +139,3 @@ def _absolute(base: Path, value: str) -> Path:
 
 def _project_root() -> Path:
     return Path(__file__).resolve().parents[3]
-
-
-def _format_validation_error(exc: ValidationError) -> str:
-    parts: list[str] = []
-    for error in exc.errors(include_url=False, include_input=False):
-        location = ".".join(str(item) for item in error["loc"])
-        parts.append(f"{location}: {error['msg']}")
-    return "; ".join(parts) or "unknown"

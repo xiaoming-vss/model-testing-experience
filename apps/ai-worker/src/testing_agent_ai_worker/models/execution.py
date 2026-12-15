@@ -9,6 +9,8 @@ from enum import Enum
 
 from pydantic import BaseModel, Field
 
+from .task import Task
+
 
 class TaskStatus(str, Enum):
     SUCCESS = "success"
@@ -30,6 +32,18 @@ class TaskResult(BaseModel):
     error_message: str | None = None
     started_at: datetime
     finished_at: datetime
+
+    @classmethod
+    def failed(cls, task: Task, started_at: datetime, message: str) -> TaskResult:
+        return cls(
+            task_id=task.task_id,
+            attempt_id=task.attempt_id,
+            generate_task_id=task.generate_task_id,
+            status=TaskStatus.FAILED,
+            error_message=message,
+            started_at=started_at,
+            finished_at=datetime.now().astimezone(),
+        )
 
 
 class TaskProgress(BaseModel):

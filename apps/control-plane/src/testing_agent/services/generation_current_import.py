@@ -20,7 +20,7 @@ from testing_agent.repositories.generation_import_receipts import (
 )
 from testing_agent.schemas.generation_candidates import CurrentImportRequest
 from testing_agent.schemas.requirement_design import DesignKind
-from testing_agent.services.ai_task_access import GenerationImportContext
+from testing_agent.services.ai_task_access import CandidateImportContext
 from testing_agent.services.api_generate_import import ApiCandidateImporter
 from testing_agent.services.function_generate_import import import_function_run
 from testing_agent.services.generation_import_guard import (
@@ -77,9 +77,7 @@ def current_import_signature(
 class CurrentImportCoordinator:
     """Internal transaction operations; HTTP authorization is a caller concern."""
 
-    def __init__(
-        self, context: GenerationImportContext, api_importer: ApiCandidateImporter
-    ) -> None:
+    def __init__(self, context: CandidateImportContext, api_importer: ApiCandidateImporter) -> None:
         if context.repository.session is not api_importer.repository.session:
             raise ValueError("import dependencies must share one transaction")
         self.context = context

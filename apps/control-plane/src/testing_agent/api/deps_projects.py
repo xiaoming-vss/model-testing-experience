@@ -36,7 +36,7 @@ from testing_agent.services.zentao_mcp import ZentaoMcpResources
 
 
 def get_project_service(session: AsyncSession = Depends(get_session)) -> ProjectService:
-    return ProjectService(ProjectRepository(session))
+    return build_project_service(session)
 
 
 def build_project_service(session: AsyncSession) -> ProjectService:
@@ -44,7 +44,7 @@ def build_project_service(session: AsyncSession) -> ProjectService:
 
 
 def get_sprint_service(session: AsyncSession = Depends(get_session)) -> SprintService:
-    return SprintService(SprintRepository(session), build_project_service(session))
+    return build_sprint_service(session)
 
 
 def build_sprint_service(session: AsyncSession) -> SprintService:
@@ -117,6 +117,5 @@ def get_project_skill_space_service(
 
 def get_sprint_daily_metrics_service(
     session: AsyncSession = Depends(get_session),
-    settings: Settings = Depends(get_settings),
 ) -> SprintDailyMetricsService:
     return SprintDailyMetricsService(SprintDailyMetricsRepository(session))

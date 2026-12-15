@@ -170,12 +170,7 @@ class CandidateCommands:
             except ValueError:
                 pass
         content, output_format = await validate_generation_artifact(
-            self.chain.tasks,
-            kind,
-            stage,
-            content,
-            candidate.source_snapshot_json or {},
-            editing=True,
+            kind, stage, content, candidate.source_snapshot_json or {}, editing=True
         )
         content_hash = generation_content_hash(content, output_format)
         maximum = await self.session.scalar(

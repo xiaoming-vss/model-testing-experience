@@ -7,17 +7,13 @@ from contextlib import asynccontextmanager, suppress
 from typing import Any
 
 from ..core import logger
+from .browser_cancellation import consume_driver_result
 
 DRIVER_STOP_TIMEOUT_SECONDS = 3.0
 DRIVER_START_TIMEOUT_SECONDS = 45.0
 DRIVER_HANDLE_WAIT_SECONDS = 3.0
 DRIVER_LATE_REAP_SECONDS = 45.0
 _late_reapers: set[asyncio.Task[None]] = set()
-
-
-def _consume_result(task: asyncio.Future[Any]) -> None:
-    with suppress(Exception, asyncio.CancelledError):
-        task.result()
 
 
 def _cancelling() -> bool:
@@ -86,7 +82,7 @@ async def _abort_driver_start(
         reaper.add_done_callback(_late_reapers.discard)
     if process is None or not _kill_owned_driver(manager):
         starting.cancel()
-        starting.add_done_callback(_consume_result)
+        starting.add_done_callback(consume_driver_result)
         logger.warn(
             "playwright driver start cleanup unconfirmed",
             {"taskId": task_id, "cancelled": cancelled},
@@ -98,7 +94,7 @@ async def _abort_driver_start(
     try:
         await asyncio.wait_for(process.wait(), DRIVER_STOP_TIMEOUT_SECONDS)
     except (Exception, asyncio.CancelledError):
-        starting.add_done_callback(_consume_result)
+        starting.add_done_callback(consume_driver_result)
         logger.warn(
             "playwright driver did not exit during start cleanup",
             {"taskId": task_id, "cancelled": cancelled},
@@ -111,7 +107,7 @@ async def _abort_driver_start(
         await asyncio.wait_for(asyncio.shield(starting), DRIVER_STOP_TIMEOUT_SECONDS)
     except TimeoutError:
         starting.cancel()
-        starting.add_done_callback(_consume_result)
+        starting.add_done_callback(consume_driver_result)
     except Exception:
         # Driver termination normally makes the startup request fail.
         pass
@@ -164,13 +160,13 @@ async def playwright_session(
                     asyncio.shield(stopping), DRIVER_STOP_TIMEOUT_SECONDS
                 )
             except TimeoutError:
-                stopping.add_done_callback(_consume_result)
+                stopping.add_done_callback(consume_driver_result)
                 raise _cleanup_error(
                     "浏览器驱动未能退出，请检查 Worker 状态",
                     cancelled=cancelled or _cancelling(),
                 ) from None
             except asyncio.CancelledError:
-                stopping.add_done_callback(_consume_result)
+                stopping.add_done_callback(consume_driver_result)
                 raise
             except Exception:
                 raise _cleanup_error(
@@ -179,7 +175,7 @@ async def playwright_session(
                 ) from None
         except asyncio.CancelledError:
             _kill_owned_driver(manager)
-            stopping.add_done_callback(_consume_result)
+            stopping.add_done_callback(consume_driver_result)
             raise
         except Exception as error:
             failed = True

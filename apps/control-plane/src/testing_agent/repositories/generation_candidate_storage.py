@@ -21,6 +21,7 @@ from testing_agent.models.ai_generation_attempt import AiGenerationAttempt
 from testing_agent.models.ai_generation_stage import AiGenerationStage
 from testing_agent.models.generation_candidates import (
     AiGenerationCandidate,
+    AiGenerationReviewReceipt,
     AiGenerationStageContent,
     RequirementGenerationChain,
 )
@@ -172,41 +173,6 @@ async def get_stage_candidate(
         )
         .execution_options(populate_existing=True)
     )
-
-
-async def freeze_candidate_for_reference(
-    session: AsyncSession,
-    *,
-    chain_id: str,
-    stage_id: str,
-    candidate_id: str,
-    expected_candidate_token: str,
-    expected_snapshot_id: str,
-) -> AiGenerationCandidate | None:
-    """Lock a selected candidate and make its snapshot immutable in this transaction.
-
-    Callers validate access and the complete source graph and persist the
-    dependent attempt before committing. A rollback also rolls back the freeze.
-    """
-    candidate = await session.scalar(
-        select(AiGenerationCandidate)
-        .where(
-            AiGenerationCandidate.candidate_id == candidate_id,
-            AiGenerationCandidate.chain_id == chain_id,
-            AiGenerationCandidate.stage_id == stage_id,
-            AiGenerationCandidate.candidate_token == expected_candidate_token,
-            AiGenerationCandidate.snapshot_id == expected_snapshot_id,
-            AiGenerationCandidate.disposition == "available",
-        )
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
-    if candidate is None:
-        return None
-    if candidate.frozen_at is None:
-        candidate.frozen_at = datetime.now(UTC)
-        await session.flush()
-    return candidate
 
 
 async def edit_unfrozen_candidate_if_unchanged(
@@ -466,3 +432,16 @@ async def clear_current_if_unchanged(
         )
     )
     return token if cast(CursorResult[Any], result).rowcount == 1 else None
+
+
+async def list_history_draft_decisions(
+    session: AsyncSession, stage_id: str, candidate_id: str
+) -> list[AiGenerationReviewReceipt]:
+    rows = await session.scalars(
+        select(AiGenerationReviewReceipt).where(
+            AiGenerationReviewReceipt.stage_id == stage_id,
+            AiGenerationReviewReceipt.candidate_id == candidate_id,
+            AiGenerationReviewReceipt.decision.in_(("case_applied", "case_kept")),
+        )
+    )
+    return list(rows)

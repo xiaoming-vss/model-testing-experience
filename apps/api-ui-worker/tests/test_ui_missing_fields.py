@@ -4,6 +4,10 @@ import asyncio
 
 import pytest
 
+from test_worker.contracts.parsing import (
+    parse_case_run_snapshot,
+    parse_suite_run_snapshot,
+)
 from test_worker.contracts.types import UiCaseSnapshot, UiStepDefinition
 from test_worker.ui.step_executor import StepExecutionContext, StepExecutor
 from test_worker.ui.step_normalizer import normalize_case_steps
@@ -14,7 +18,6 @@ from test_worker.ui.step_normalizer import normalize_case_steps
 def test_pending_raw_steps_never_disappear_during_normalization(enabled, explicit):
     case = UiCaseSnapshot(
         case_id="c",
-        name="draft",
         steps_json=[
             {
                 "keyword": "click",
@@ -31,7 +34,6 @@ def test_pending_raw_steps_never_disappear_during_normalization(enabled, explici
 def test_completed_steps_normalize_normally():
     case = UiCaseSnapshot(
         case_id="c",
-        name="complete",
         steps_json=[
             {
                 "keyword": "click",
@@ -46,7 +48,7 @@ def test_completed_steps_normalize_normally():
 
 def test_explicit_pending_step_rejected_before_page_access():
     step = UiStepDefinition(keyword="click", missing_fields=[{"reason": "pending"}])
-    case = UiCaseSnapshot(case_id="c", name="draft", steps=[step])
+    case = UiCaseSnapshot(case_id="c", steps=[step])
     with pytest.raises(ValueError, match="missingFields"):
         normalize_case_steps(case)
     context = StepExecutionContext(
@@ -61,7 +63,6 @@ def test_explicit_pending_step_rejected_before_page_access():
 def test_authoring_metadata_cannot_disappear_at_execution_boundary(field, enabled):
     case = UiCaseSnapshot(
         case_id="c",
-        name="draft",
         steps_json=[{"keyword": "click", "enabled": enabled, field: {}}],
         steps=[UiStepDefinition(keyword="click")],
     )
@@ -72,7 +73,6 @@ def test_authoring_metadata_cannot_disappear_at_execution_boundary(field, enable
 def test_legacy_descriptive_purpose_alone_is_not_a_completion_binding():
     case = UiCaseSnapshot(
         case_id="c",
-        name="legacy",
         steps_json=[
             {
                 "keyword": "click",
@@ -83,3 +83,29 @@ def test_legacy_descriptive_purpose_alone_is_not_a_completion_binding():
         ],
     )
     assert normalize_case_steps(case)[0].locator_value == "#ok"
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [
+        [{"keyword": "open", "missingFields": [{"field": "url"}]}],
+        [{"keyword": "click", "enabled": False, "sourceRefs": []}],
+        [{"keyword": "click", "dataBindings": {}}],
+        [{"keyword": "open"}, "invalid"],
+        "invalid",
+    ],
+)
+def test_explicit_steps_rejected_before_metadata_is_lost(steps):
+    case = {"steps": steps}
+    with pytest.raises(ValueError, match="missingFields|补全草稿|对象数组"):
+        parse_case_run_snapshot({"case": case})
+    with pytest.raises(ValueError, match="missingFields|补全草稿|对象数组"):
+        parse_suite_run_snapshot({"items": [{"case": case}]})
+
+
+def test_explicit_completed_steps_are_executable():
+    snapshot = parse_case_run_snapshot(
+        {"case": {"steps": [{"keyword": "open", "missingFields": []}]}}
+    )
+    assert snapshot is not None
+    assert normalize_case_steps(snapshot.case)[0].keyword == "open"

@@ -131,13 +131,6 @@ const uiStepFieldMetaMap: Record<string, UiStepFieldMeta> = {
   },
 }
 
-export type UiSuiteRunReportView = 'items' | 'snapshot'
-
-export const uiSuiteRunReportViewOptions: Array<{ label: string; value: UiSuiteRunReportView }> = [
-  { label: '用例明细', value: 'items' },
-  { label: '运行快照', value: 'snapshot' },
-]
-
 export function getUiStepFieldMeta(keyword?: string) {
   return (keyword ? uiStepFieldMetaMap[keyword] : undefined) ?? {}
 }

@@ -42,10 +42,6 @@ it('候选列表分页并按需求、阶段及候选身份请求详情', async (
 it('候选工作流使用当前内容、明确来源和预览令牌', async () => {
   vi.mocked(request).mockResolvedValue({} as never)
   const base = '/v1/requirements/req%201/generation/function'
-  await generationCandidatesApi.initialize('req 1', 'function', 'task-a')
-  expect(request).toHaveBeenLastCalledWith(`${base}/candidate-chain`, {
-    method: 'POST', body: JSON.stringify({ taskId: 'task-a' }),
-  })
   await generationCandidatesApi.current('req 1', 'function', 'case_names')
   expect(request).toHaveBeenLastCalledWith(`${base}/stages/case_names/current`)
   const run = { connectionId: 'llm', generationMode: 'trial' as const, sourceSelections: [] }

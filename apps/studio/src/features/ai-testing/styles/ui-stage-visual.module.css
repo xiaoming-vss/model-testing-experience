@@ -123,21 +123,6 @@
 :root[data-theme="dark"] .scope :global(.uisv-state-copy strong) { color: var(--uisv-e6edf3); }
 :root[data-theme="dark"] .scope :global(.uisv-state-copy span) { color: var(--uisv-8b949e); }
 
-
-/* 原文视图同样跟随暗色主题；编辑器主题类可能被全局默认背景覆盖，这里在审核容器内兜底。 */
-:root[data-theme="dark"] .scope :global(.ui-generation-stage-editor .json-editor-shell) {
-  background: var(--uisv-0d1117);
-  border-color: var(--uisv-30363d);
-}
-:root[data-theme="dark"] .scope :global(.ui-generation-stage-editor .cm-editor),
-:root[data-theme="dark"] .scope :global(.ui-generation-stage-editor .cm-scroller) {
-  background: var(--uisv-0d1117);
-}
-:root[data-theme="dark"] .scope :global(.ui-generation-stage-editor .cm-gutters) {
-  background: var(--uisv-0d1117);
-  border-color: var(--uisv-30363d);
-}
-
 /* ===== 原 artifact-view-switch.module.css ===== */
 
 /* 产物视图切换与复制控制条（可挂到弹窗标题栏）；布局已迁入 ArtifactViewTabs utility。 */

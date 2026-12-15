@@ -6,7 +6,11 @@ import time
 from contextlib import suppress
 from uuid import uuid4
 
-from testing_agent_integration_worker.core.errors import ControlPlaneError, LeaseLost
+from testing_agent_integration_worker.core.errors import (
+    ControlPlaneError,
+    LeaseLost,
+    safe_traceback,
+)
 from testing_agent_integration_worker.domain.execution import Execution, ExecutionWindow
 from testing_agent_integration_worker.worker.lease import maintain_lease
 
@@ -20,7 +24,6 @@ class Poller:
         self.worker_id = f"{socket.gethostname()}-{os.getpid()}-{uuid4().hex[:12]}"
         self.stop_event = asyncio.Event()
         self.execution: Execution | None = None
-        self.active_task: asyncio.Task | None = None
 
     def stop(self) -> None:
         self.stop_event.set()
@@ -46,7 +49,7 @@ class Poller:
             )
         )
         try:
-            if window.active():
+            if not self.stop_event.is_set() and window.active():
                 await self.workflow.run(self.execution)
         finally:
             heartbeat.cancel()
@@ -64,6 +67,8 @@ class Poller:
             while not self.stop_event.is_set():
                 try:
                     await self.steps.replay_evidence()
+                    if self.stop_event.is_set():
+                        break
                     if pending_started is None:
                         pending_started = time.monotonic()
                     response = await self.control_plane.claim(self.worker_id, pending_request)
@@ -74,25 +79,9 @@ class Poller:
                     if response.job is None:
                         await self.pause(self.settings.poll_interval_seconds)
                         continue
-                    self.active_task = asyncio.create_task(self.execute(response.job, started))
-                    stop = asyncio.create_task(self.stop_event.wait())
-                    try:
-                        done, _ = await asyncio.wait(
-                            {self.active_task, stop}, return_when=asyncio.FIRST_COMPLETED
-                        )
-                        if stop in done:
-                            if self.execution is not None:
-                                self.execution.window.stopped = True
-                            await asyncio.wait_for(
-                                self.active_task, timeout=self.settings.shutdown_grace_seconds
-                            )
-                        else:
-                            await self.active_task
-                    finally:
-                        stop.cancel()
-                        with suppress(asyncio.CancelledError):
-                            await stop
-                        self.active_task = None
+                    if self.stop_event.is_set():
+                        break
+                    await self._run_claim(response.job, started)
                 except ControlPlaneError as error:
                     self.health.progress()
                     logger.warning(
@@ -112,14 +101,30 @@ class Poller:
                     backoff = min(30, backoff * 2)
                 except Exception as error:
                     self.health.progress()
-                    logger.exception(
-                        "Job stopped worker=%s error=%s", self.worker_id, type(error).__name__
+                    logger.error(
+                        "Job stopped worker=%s error=%s\n%s",
+                        self.worker_id,
+                        type(error).__name__,
+                        safe_traceback(error),
                     )
                     await self.pause(backoff)
                     backoff = min(30, backoff * 2)
         finally:
-            if self.active_task is not None and not self.active_task.done():
-                self.active_task.cancel()
-                with suppress(asyncio.CancelledError):
-                    await self.active_task
             self.health.stop()
+
+    async def _run_claim(self, claim, started: float) -> None:
+        active = asyncio.create_task(self.execute(claim, started))
+        stop = asyncio.create_task(self.stop_event.wait())
+        try:
+            done, _ = await asyncio.wait({active, stop}, return_when=asyncio.FIRST_COMPLETED)
+            if stop in done:
+                if self.execution is not None:
+                    self.execution.window.stopped = True
+                await asyncio.wait_for(active, timeout=self.settings.shutdown_grace_seconds)
+            else:
+                await active
+        finally:
+            stop.cancel()
+            if not active.done():
+                active.cancel()
+            await asyncio.gather(active, stop, return_exceptions=True)

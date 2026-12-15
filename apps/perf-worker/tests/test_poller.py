@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from pydantic import ValidationError
 from support import base_spec_dict, make_settings
 
 from testing_agent_perf_worker.contracts.result import (
@@ -415,8 +414,7 @@ async def test_completion_stops_at_lease_deadline_and_keeps_result(tmp_path: Pat
 
     await poller._report(_CLAIM, result, workspace, window)
 
-    assert client.attempts >= 2
-    assert client.attempts < 5
+    assert client.attempts == 1
     saved = json.loads(workspace.result_path.read_text(encoding="utf-8"))
     assert saved["status"] == "stopped"
 
@@ -595,22 +593,32 @@ async def test_snapshot_control_plane_failure_is_reported_as_a_failure(tmp_path:
 
 
 @pytest.mark.asyncio
-async def test_snapshot_protocol_violation_is_reported_instead_of_crashing(tmp_path: Path):
-    class MalformedSnapshotClient(FakeClient):
-        async def snapshot(self, task_id: str, worker_id: str) -> SnapshotResponse:
-            raise ValidationError.from_exception_data(
-                "SnapshotResponse", [{"type": "missing", "loc": ("runId",), "input": {}}]
-            )
-
-    client = MalformedSnapshotClient()
+@pytest.mark.parametrize("field", ["task_id", "run_id", "spec_run_id"])
+async def test_rejects_mismatched_snapshot_before_start(tmp_path: Path, field: str):
+    snapshot = _snapshot()
+    if field == "spec_run_id":
+        snapshot.run_spec.run_id = "another"
+    else:
+        setattr(snapshot, field, "another")
+    client = FakeClient(snapshot=snapshot)
     poller = PerfPoller(_settings(tmp_path), client=client)  # type: ignore[arg-type]
-
-    # This used to escape the poll loop and take the whole worker down.
     await poller._execute(_CLAIM)
+    assert client.started_calls == []
+    assert client.completions[0]["status"] == "failed"
+    assert client.completions[0]["runId"] == _CLAIM.run_id
 
-    payload = client.completions[0]
-    assert payload["status"] == "failed"
-    assert payload["errorMessage"] == "运行快照不符合协议"
+
+@pytest.mark.asyncio
+async def test_control_failure_prevents_start(tmp_path: Path):
+    class UnavailableControl(FakeClient):
+        async def control(self, task_id: str, worker_id: str) -> ControlResponse:
+            raise ControlPlaneError("invalid response", 502)
+
+    client = UnavailableControl()
+    poller = PerfPoller(_settings(tmp_path), client=client)  # type: ignore[arg-type]
+    await poller._execute(_CLAIM)
+    assert client.started_calls == []
+    assert client.completions[0]["outcome"] == "execution_error"
 
 
 @pytest.mark.asyncio

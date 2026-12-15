@@ -9,7 +9,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from testing_agent.core.enums import RUN_TERMINAL_STATUSES, RunStatus
 from testing_agent.core.errors import ErrBadRequest, ErrNotFound
 from testing_agent.domain.worker_context import UiWorkerContext
-from testing_agent.models.ui_test_case import UiTestCase
 from testing_agent.models.ui_test_case_run import UiTestCaseRun
 from testing_agent.models.ui_test_suite_run import UiTestSuiteRun, UiTestSuiteRunItem
 from testing_agent.models.worker_task import WorkerTask
@@ -19,12 +18,6 @@ from testing_agent.schemas.workers import (
     WorkerTaskEventRequest,
 )
 from testing_agent.services.execution_secrets import private_payload, redact
-from testing_agent.services.ui_execution_payload import (
-    ui_case_payload as ui_case_model_payload,
-)
-from testing_agent.services.ui_execution_payload import (
-    ui_suite_payload as ui_suite_model_payload,
-)
 from testing_agent.services.ui_run_variable_records import record_step_variable_usage
 from testing_agent.services.worker_domains.events import (
     ITEM_RESULT_STATUSES,
@@ -36,15 +29,6 @@ from testing_agent.services.worker_domains.events import (
     start_suite_item,
     task_payload,
 )
-
-
-def ui_suite_payload(suite: Any | None) -> dict[str, Any]:
-    return ui_suite_model_payload(suite)
-
-
-async def ui_case_payload(session: AsyncSession, case_id: str) -> dict[str, Any]:
-    case = await session.scalar(select(UiTestCase).where(UiTestCase.case_id == case_id))
-    return ui_case_model_payload(case)
 
 
 async def build_snapshot(

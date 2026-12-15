@@ -126,11 +126,6 @@ def execute_stage(
     yaml_output = ""
     semantic_review: dict[str, Any] = {}
 
-    def validate(raw: str) -> None:
-        nonlocal artifact
-        parsed = read_stage_json(raw, output_path)
-        artifact = validate_surface(parsed, cases)
-
     def report(event: dict) -> None:
         check_batch(task, stage, event, progress_callback)
 
@@ -179,7 +174,7 @@ def execute_stage(
             )
         )
     else:
-        run_task_async(
+        _, artifact = run_task_async(
             generate_validated(
                 stage=stage,
                 inputs=inputs,
@@ -191,7 +186,7 @@ def execute_stage(
                     workspace=str(workspace),
                     extra_instruction=instruction,
                 ),
-                validate=validate,
+                validate=lambda raw: validate_surface(read_stage_json(raw, output_path), cases),
                 diagnostic_dir=workspace / "diagnostics" / stage,
                 report=report,
                 **({"repair_instruction": file_instruction} if stage == "ui_surface" else {}),

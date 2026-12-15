@@ -1,5 +1,5 @@
 import { CopyOutlined, DeleteOutlined, SaveOutlined } from '@ant-design/icons'
-import { Button, Input, Select, Tag, Tooltip } from 'antd'
+import { Button, Input, Modal, Select, Tag, Tooltip } from 'antd'
 import { InterfaceBodyPanel } from './InterfaceBodyPanel'
 import { InterfaceHeadersPanel } from './InterfaceHeadersPanel'
 import { InterfaceOpenTabsBar } from './InterfaceOpenTabsBar'
@@ -359,26 +359,16 @@ function InterfaceEditorPanels({ page }: { page: InterfaceDetailPageModel }) {
 }
 
 export function InterfaceEditorCard({ page }: { page: InterfaceDetailPageModel }) {
-  const { draft, interfaceId, isCreate, dirty, canWrite, openTabs, closeTab, navigate } = page
-
   return (
     <section className="if-editor-card flex min-h-0 min-w-0 flex-auto flex-col overflow-hidden rounded-[var(--srf-radius-card)] border border-[var(--srf-card-border)] bg-[var(--srf-card)]">
-      <InterfaceOpenTabsBar
-        tabs={openTabs}
-        activeId={interfaceId ?? draft?.interfaceId}
-        isCreate={isCreate}
-        dirty={dirty}
-        canWrite={canWrite}
-        onSelect={id => navigate(`/asset-library/interfaces/${id}`)}
-        onClose={closeTab}
-        onCreate={() =>
-          navigate(
-            draft?.softwareRepositoryId
-              ? `/asset-library/interfaces/new?softwareRepositoryId=${encodeURIComponent(draft.softwareRepositoryId)}`
-              : '/asset-library/interfaces/new',
-          )
-        }
-      />
+      <InterfaceOpenTabsBar tabs={page.openTabs} activeId={page.interfaceId} isCreate={page.isCreate}
+        dirty={page.dirty} canWrite={page.canWrite && !page.isCreate}
+        onSelect={page.selectOpenTab} onClose={page.closeOpenTab} onCreate={page.createOpenTab} />
+      <Modal open={page.isTabNavigationPending} title="放弃未保存的修改？"
+        okText="放弃修改" okButtonProps={{ danger: true }} cancelText="继续编辑"
+        onOk={page.discardAndNavigate} onCancel={page.cancelTabNavigation}>
+        离开当前接口后，本次未保存的修改将丢失。
+      </Modal>
       <InterfaceEditorHeader page={page} />
       <InterfaceRequestBar page={page} />
       <InterfaceEditorTabs page={page} />

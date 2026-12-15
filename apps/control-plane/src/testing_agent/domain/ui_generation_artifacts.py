@@ -190,7 +190,7 @@ LEGACY_DEFAULT_CAPABILITIES = {
 }
 
 
-def _design_errors(report, *, cases, surface=None, requirements=None, capabilities=None):
+def _design_errors(report, *, cases):
     errors = []
 
     def check(ok, message):
@@ -210,13 +210,8 @@ def _design_errors(report, *, cases, surface=None, requirements=None, capabiliti
             and all(isinstance(v, str) for v in profile.get(name, [])),
             f"missing capabilities.{name}",
         )
-    expected_profiles = (
-        [capabilities]
-        if capabilities is not None
-        else [DEFAULT_CAPABILITIES, LEGACY_DEFAULT_CAPABILITIES]
-    )
     check(
-        any(profile == expected for expected in expected_profiles),
+        profile in (DEFAULT_CAPABILITIES, LEGACY_DEFAULT_CAPABILITIES),
         "capabilities differ from caller/platform profile",
     )
     designs = report.get("cases", [])

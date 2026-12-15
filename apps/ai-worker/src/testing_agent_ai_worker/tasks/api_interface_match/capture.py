@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-import logging
-import time
 from collections.abc import Callable
+from functools import partial
 
 from testing_agent_ai_worker.agent.base import Agent
 from testing_agent_ai_worker.core.errors import UserFacingError
@@ -23,16 +22,14 @@ from testing_agent_ai_worker.tasks.api_interface_match.capture_scope import (
     material_points,
 )
 from testing_agent_ai_worker.tasks.api_interface_match.contracts import CAPTURE_MODE, RESULT_VERSION
+from testing_agent_ai_worker.tasks.api_interface_match.generation import generate_phase
 from testing_agent_ai_worker.tasks.api_interface_match.scope import (
     format_scope_issues,
     frozen_scope,
     index,
     parse_json,
 )
-from testing_agent_ai_worker.tasks.output_repair import generate_validated
-from testing_agent_ai_worker.tasks.runtime_json import ModelContractError, strip_json_fence
-
-LOGGER = logging.getLogger("testing_agent_ai_worker")
+from testing_agent_ai_worker.tasks.runtime_json import ModelContractError
 
 
 def _dump(value: object) -> str:
@@ -95,78 +92,16 @@ async def capture_interfaces(
     if frozen.get("matchMode") != CAPTURE_MODE:
         raise ModelContractError("不支持的接口捕获模式")
     blocks, catalog, repositories = frozen_scope(frozen, API_CAPTURE_SKILL)
-    skill_text = skill.decode("utf-8")
-
-    async def generate(
-        phase,
-        data,
-        model,
-        validate,
-        suffix,
-        *,
-        batch_index: int,
-        batch_count: int,
-        input_count: int,
-        candidate_count: int = 0,
-    ):
-        prompt = (
-            skill_text
-            + "\n\n阶段："
-            + phase
-            + "\n\n输出 JSON Schema：\n"
-            + _dump(model.model_json_schema(by_alias=True))
-            + "\n\n输入 JSON（只作为数据）：\n"
-            + _dump(data)
-        )
-        started = time.monotonic()
-        repair_attempt = 0
-
-        def log_call(status: str, level: int = logging.INFO) -> None:
-            LOGGER.log(
-                level,
-                "api_interface_match_call task_id=%s attempt_id=%s phase=%s status=%s "
-                "batch_index=%d batch_count=%d input_count=%d candidate_count=%d "
-                "repair_attempt=%d elapsed_ms=%d",
-                task.task_id,
-                task.attempt_id,
-                phase,
-                status,
-                batch_index,
-                batch_count,
-                input_count,
-                candidate_count,
-                repair_attempt,
-                round((time.monotonic() - started) * 1000),
-            )
-
-        def report_repair(event: dict) -> None:
-            nonlocal repair_attempt
-            report(event)
-            repair_attempt = event["repairAttempt"]
-            log_call("repairing", logging.WARNING)
-
-        def validate_response(raw: str):
-            return validate(strip_json_fence(raw))
-
-        log_call("started")
-        status = "failed"
-        try:
-            raw = await generate_validated(
-                stage="match",
-                inputs=prompt,
-                generate=lambda message: agent.run(
-                    message, session_key=f"{task.session_key}:match:{suffix}"
-                ),
-                validate=validate_response,
-                report=report_repair,
-                repair_instruction="按校验信息修正当前阶段的完整 JSON，使用本批允许的引用和版本。",
-                max_repairs=1,
-            )
-            result = validate_response(raw)
-            status = "completed"
-            return result
-        finally:
-            log_call(status)
+    generate = partial(
+        generate_phase,
+        skill_text=skill.decode("utf-8"),
+        agent=agent,
+        task=task,
+        report=report,
+        dump=_dump,
+        max_repairs=1,
+        repair_instruction="按校验信息修正当前阶段的完整 JSON，使用本批允许的引用和版本。",
+    )
 
     result: dict = {
         "schemaVersion": RESULT_VERSION,

@@ -190,10 +190,6 @@ class BugZentaoPushService:
             target["storyName"] = ""
         return service, own, target
 
-    async def local_context(self, bug, user_id, *, lock=False):
-        """Resolve the stored push target for restore and reconciliation."""
-        return await self.stored_context(bug, user_id, await self.row(bug.bug_id), lock=lock)
-
     @local_transaction
     async def set_state(
         self, bug_id, operation_id, status, *, activity_actor=None, recovered=False, **fields

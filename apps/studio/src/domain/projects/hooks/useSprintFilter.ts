@@ -3,7 +3,6 @@ import { useQuery } from '@tanstack/react-query'
 import { api } from '@/services/api'
 import { listItems } from '@/shared/api/request'
 import type { Sprint } from '@/domain/projects/types'
-import { pickCreatedAt } from '@/utils/format'
 import { SPRINTS_STALE_TIME } from './requirementQueries'
 
 export const ALL_SPRINTS_VALUE = 'all'
@@ -38,8 +37,8 @@ function sprintIdOf(sprint: SprintSource) {
 }
 
 function byCreatedAtDesc(left: SprintSource, right: SprintSource) {
-  const leftTime = Date.parse(pickCreatedAt(left) ?? '') || 0
-  const rightTime = Date.parse(pickCreatedAt(right) ?? '') || 0
+  const leftTime = Date.parse(left.createdAt ?? '') || 0
+  const rightTime = Date.parse(right.createdAt ?? '') || 0
   return rightTime - leftTime
 }
 

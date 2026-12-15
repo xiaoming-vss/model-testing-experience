@@ -15,12 +15,9 @@ _SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 @dataclass(frozen=True)
 class Workspace:
     root: Path
-    plan_path: Path
-    script_path: Path
     log_path: Path
     summary_path: Path
     result_path: Path
-    data_dir: Path
     inputs_dir: Path
 
     @classmethod
@@ -34,12 +31,9 @@ class Workspace:
         mkdir_secure(inputs_dir)
         return cls(
             root=root,
-            plan_path=root / "plan.json",
-            script_path=root / "main.js",
             log_path=root / "k6.log",
             summary_path=root / "summary.json",
             result_path=root / "result.json",
-            data_dir=root / "data",
             inputs_dir=inputs_dir,
         )
 

@@ -282,7 +282,6 @@ def run_worker(
     try:
         return run_worker_loop(
             settings=resolved_settings,
-            poller=resolved_poller,
             run_iteration=lambda: _run_worker_iteration(
                 poller=resolved_poller,
                 task_runner=resolved_task_runner,

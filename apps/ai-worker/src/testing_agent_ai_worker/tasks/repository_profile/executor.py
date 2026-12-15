@@ -7,7 +7,6 @@ import shutil
 from datetime import datetime
 from typing import Any, Callable
 
-from testing_agent_ai_worker.agent.cancellation import run_task_async
 from testing_agent_ai_worker.agent.config_builder import task_config_path
 from testing_agent_ai_worker.agent.paths import resolve_task_workspace
 from testing_agent_ai_worker.agent.prompt_step import run_agent_prompt
@@ -20,10 +19,14 @@ from testing_agent_ai_worker.core.errors import SafeMessageError, safe_traceback
 from testing_agent_ai_worker.models.execution import TaskProgress, TaskResult, TaskStatus
 from testing_agent_ai_worker.models.task import GitlabCredentials, Task
 from testing_agent_ai_worker.platform.http_client import PlatformHttpClient
-from testing_agent_ai_worker.platform.task_reads import read_gitlab_credentials
-from testing_agent_ai_worker.platform.task_source import parse_gitlab_credentials
 from testing_agent_ai_worker.skill_names import REPOSITORY_PROFILE_SKILL
 from testing_agent_ai_worker.tasks.git_workspace import retain_failed_workspace, task_run_root
+from testing_agent_ai_worker.tasks.repository_agent import (
+    READ_ONLY_TOOLS,
+    build_repository_prompt,
+    repository_credentials,
+    repository_output,
+)
 from testing_agent_ai_worker.tasks.repository_profile.context import (
     ProfileContext,
     build_profile_context,
@@ -33,7 +36,6 @@ from testing_agent_ai_worker.tasks.repository_profile.contracts import (
     canonical_profile_json,
     validate_profile_output,
 )
-from testing_agent_ai_worker.tasks.repository_profile.prompt import build_profile_prompt
 from testing_agent_ai_worker.tasks.repository_profile.workspace import (
     ProfileWorkspace,
     ProfileWorkspaceError,
@@ -43,19 +45,7 @@ from testing_agent_ai_worker.tasks.repository_profile.workspace import (
 from testing_agent_ai_worker.tasks.result_summary import build_task_result_summary
 from testing_agent_ai_worker.worker.runner import TaskExecutor
 
-READ_ONLY_TOOLS = ("read", "grep", "find", "ls")
 LOGGER = logging.getLogger("testing_agent_ai_worker")
-
-
-def _platform_credentials_fetcher(client: PlatformHttpClient):
-    def _fetch(task: Task) -> list[GitlabCredentials]:
-        url = task.gitlab_credentials_url
-        if not url:
-            raise RuntimeError("快照缺少 gitlabCredentialsUrl")
-        payload = read_gitlab_credentials(client, url, task_id=task.task_id)
-        return parse_gitlab_credentials(payload)
-
-    return _fetch
 
 
 class RepositoryProfileExecutor(TaskExecutor):
@@ -69,52 +59,50 @@ class RepositoryProfileExecutor(TaskExecutor):
         credentials_fetcher: Callable[[Task], list[GitlabCredentials]] | None = None,
         workspace_preparer: Callable[..., ProfileWorkspace] | None = None,
         context_builder: Callable[..., ProfileContext] | None = None,
-        prompt_builder: Callable[..., str] | None = None,
         prompt_runner: Callable[..., Any] | None = None,
         client: PlatformHttpClient | None = None,
     ) -> None:
         self.agent_config = agent_config
         self.profile_config = profile_config or RepositoryProfileConfig()
         self.credentials_fetcher = credentials_fetcher or (
-            _platform_credentials_fetcher(client) if client is not None else None
+            repository_credentials(client) if client is not None else None
         )
         self.workspace_preparer = workspace_preparer or prepare_profile_workspace
         self.context_builder = context_builder or build_profile_context
-        self.prompt_builder = prompt_builder or build_profile_prompt
         self.prompt_runner = prompt_runner or run_agent_prompt
 
     def execute(self, task: Task, started_at: datetime, progress_callback) -> TaskResult:
         if task.task_type != "repository_profile":
-            return self._failed_result(task, started_at, f"不支持的任务类型: {task.task_type}")
+            return TaskResult.failed(task, started_at, f"不支持的任务类型: {task.task_type}")
         if not isinstance(self.agent_config, PiConfig):
-            return self._failed_result(task, started_at, "本期仓库画像仅支持 Pi 后端")
+            return TaskResult.failed(task, started_at, "本期仓库画像仅支持 Pi 后端")
 
         requirement = task.requirement_input
         if requirement is None or not requirement.document_content.strip():
-            return self._failed_result(
+            return TaskResult.failed(
                 task,
                 started_at,
                 "该需求尚未完成需求分析(快照缺少已审核材料整理结果)",
             )
         if not task.bindings:
-            return self._failed_result(task, started_at, "需求未绑定代码仓库，无法生成仓库画像")
+            return TaskResult.failed(task, started_at, "需求未绑定代码仓库，无法生成仓库画像")
         analyzable = [
             binding
             for binding in task.bindings
             if not binding.profile_error and binding.clone_url and binding.head_commit
         ]
         if not analyzable:
-            return self._failed_result(
+            return TaskResult.failed(
                 task,
                 started_at,
                 "所有绑定仓库均无法读取，无法生成仓库画像",
             )
         if self.credentials_fetcher is None:
-            return self._failed_result(task, started_at, "worker 未配置 GitLab 凭据获取")
+            return TaskResult.failed(task, started_at, "worker 未配置 GitLab 凭据获取")
         try:
             credentials = self.credentials_fetcher(task)
         except Exception:
-            return self._failed_result(
+            return TaskResult.failed(
                 task,
                 started_at,
                 "GitLab 凭据不可用，请检查个人授权后重试",
@@ -177,11 +165,12 @@ class RepositoryProfileExecutor(TaskExecutor):
                                 ),
                             )
                         )
-                    raw_output = self._resolve_runner_result(
+                    raw_output = repository_output(
                         self.prompt_runner(
-                            input_text=self.prompt_builder(
-                                context,
-                                prepared,
+                            input_text=build_repository_prompt(
+                                skill_name=REPOSITORY_PROFILE_SKILL,
+                                context=context.text,
+                                code_root=prepared.code_root,
                                 previous_output=raw_output if errors else "",
                                 errors=errors,
                             ),
@@ -261,36 +250,10 @@ class RepositoryProfileExecutor(TaskExecutor):
                     )
             except OSError:
                 pass
-            return self._failed_result(task, started_at, self._safe_error(exc))
-
-    @staticmethod
-    def _resolve_runner_result(result: Any) -> str:
-        if hasattr(result, "__await__"):
-            resolved = run_task_async(result)
-        else:
-            resolved = result
-        if hasattr(resolved, "content"):
-            resolved = resolved.content
-        if not isinstance(resolved, str):
-            raise ValueError("仓库画像结果必须是文本")
-        return resolved
+            return TaskResult.failed(task, started_at, self._safe_error(exc))
 
     @staticmethod
     def _safe_error(exc: Exception) -> str:
         if isinstance(exc, (ProfileWorkspaceError, ProfileContractError, SafeMessageError)):
             return str(exc)
         return "仓库画像准备或模型调用失败"
-
-    def _failed_result(self, task: Task, started_at: datetime, message: str) -> TaskResult:
-        return TaskResult(
-            task_id=task.task_id,
-            attempt_id=task.attempt_id,
-            generate_task_id=task.generate_task_id,
-            status=TaskStatus.FAILED,
-            error_message=message,
-            started_at=started_at,
-            finished_at=datetime.now().astimezone(),
-        )
-
-
-__all__ = ["READ_ONLY_TOOLS", "RepositoryProfileExecutor"]

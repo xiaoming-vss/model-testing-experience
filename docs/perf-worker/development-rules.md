@@ -50,7 +50,7 @@
 ## 控制面 poll 模式
 
 - 租约窗口使用 `time.monotonic`；心跳使用请求开始时间续租，迟到响应不能复活已经过期的租约。
-- 一次只领取一个任务；空队列按 `poll_interval_seconds` 等待，SIGTERM/SIGINT 后不再领取新任务。
+- 一次只领取一个任务。响应丢失后沿用原领取请求 ID，控制面按 [ADR 0055](../control-plane/adr/0055-perf-claim-request-replay.md) 重放；空队列按 `poll_interval_seconds` 等待，SIGTERM/SIGINT 后不再领取新任务。
 - 执行前检查 `control` 的 `stopRequested`；执行中由心跳接收停止标志。停止分支必须读取 `stop_reason`：用户停止回传 `canceled`，Worker 关闭和租约丢失回传 `stopped`，不能一律按用户取消处理。
 - 租约失效或停止请求必须终止整个 k6 进程组；停止后不能把已完成的成功结果改写成停止结果，也不能反过来覆盖停止。`once` 模式的取消、`KeyboardInterrupt` 和事件循环关闭同样在 `K6Runner` 清理路径终止进程组并等待退出。
 - 数据文件下载先写临时文件，校验大小和 SHA-256 后再原子替换为 0600 目标文件；失败不把半成品交给编译器。429/5xx 按 `retry_attempts` 退避重试，其他 4xx 立即失败；重试成功后才替换目标文件。控制面以租约状态拒绝（401/403/404/409）时按 `LeaseLostError` 终止尝试；400/422 属于请求协议错误，按预检失败上报，不以租约丢失处理。

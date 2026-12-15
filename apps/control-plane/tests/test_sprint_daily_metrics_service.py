@@ -101,7 +101,7 @@ async def test_sprint_daily_metrics_upsert_builds_snapshot_from_sources():
     repository.function_entry_statuses = ["passed", "failed", "pending"]
     service = SprintDailyMetricsService(repository)
 
-    result = await service.upsert("s1", "2026-01-23", None, "u1")
+    result = await service.upsert("s1", "2026-01-23", "u1")
 
     assert repository.committed is True
     assert isinstance(repository.added, SprintDailyMetrics)
@@ -213,7 +213,7 @@ async def test_sprint_daily_metrics_with_no_local_function_executions():
     repository = FakeSprintDailyMetricsRepository()
     service = SprintDailyMetricsService(repository)
 
-    result = await service.upsert("s1", "2026-01-23", None, "u1")
+    result = await service.upsert("s1", "2026-01-23", "u1")
 
     assert result["function"]["total"] == 0
     assert result["bug"] == dict.fromkeys(
@@ -290,7 +290,7 @@ async def test_skipped_cases_are_not_executed_in_any_test_block():
     repository.list_latest_ui_suite_runs = list_latest_ui_suite_runs
     service = SprintDailyMetricsService(repository)
 
-    result = await service.upsert("s1", "2026-01-23", None, "u1")
+    result = await service.upsert("s1", "2026-01-23", "u1")
 
     expected = {"total": 2, "executed": 1, "pending": 1, "success": 1, "failed": 0}
     assert result["function"] == expected
@@ -299,16 +299,16 @@ async def test_skipped_cases_are_not_executed_in_any_test_block():
 
 
 @pytest.mark.asyncio
-async def test_snapshot_never_uses_retired_external_connections():
-    class RetiredExternalAccess:
-        def __getattr__(self, name):
-            raise AssertionError(f"Retired external collection accessed {name}")
+async def test_snapshot_accepts_legacy_connection_without_external_access():
+    from testing_agent.handlers.sprint_daily_metrics import upsert_sprint_daily_metric
+    from testing_agent.schemas.sprint_daily_metrics import SprintDailyMetricRequest
 
     repository = FakeSprintDailyMetricsRepository()
     repository.function_entry_statuses = ["passed", "pending"]
-    retired = RetiredExternalAccess()
-    service = SprintDailyMetricsService(repository, retired)
-    result = await service.upsert("s1", "2026-01-23", "old-connection", "u1")
+    service = SprintDailyMetricsService(repository)
+    body = SprintDailyMetricRequest.model_validate({"connectionId": "old-connection"})
+    response = await upsert_sprint_daily_metric("s1", "2026-01-23", body, "u1", service)
+    result = response["data"]
     assert repository.committed
     assert result["function"]["total"] == 2
     assert result["api"]["total"] == 3
@@ -329,7 +329,7 @@ async def test_local_collection_failure_still_propagates():
 
     repository.list_function_entry_statuses_by_sprint = fail
     with pytest.raises(RuntimeError, match="local database failure"):
-        await SprintDailyMetricsService(repository).upsert("s1", "2026-01-23", None, "u1")
+        await SprintDailyMetricsService(repository).upsert("s1", "2026-01-23", "u1")
     assert not repository.committed
 
 
@@ -359,7 +359,7 @@ async def test_platform_bug_statistics_and_details_are_frozen_until_refresh():
         dict(bugId="b4", bugNo=4, title="轻微", status="active", severity="minor", resolution=""),
     ]
     service = SprintDailyMetricsService(repository)
-    result = await service.upsert("s1", "2026-01-23", None, "u1")
+    result = await service.upsert("s1", "2026-01-23", "u1")
     assert result["bug"] == dict(
         total=4, resolved=1, closed=1, unresolved=2, fatal=1, serious=1, normal=1, suggestion=1
     )
@@ -368,7 +368,7 @@ async def test_platform_bug_statistics_and_details_are_frozen_until_refresh():
     frozen = await service.get("s1", "2026-01-23", "u1")
     assert frozen["bugs"][0]["status"] == "active"
     assert frozen["bug"] == result["bug"]
-    refreshed = await service.upsert("s1", "2026-01-23", None, "u1")
+    refreshed = await service.upsert("s1", "2026-01-23", "u1")
     assert refreshed["bug"]["closed"] == 2
     assert refreshed["bug"]["unresolved"] == 1
 
@@ -382,5 +382,5 @@ async def test_bug_query_failure_does_not_commit_zero_snapshot():
 
     repository.list_bug_snapshots = fail
     with pytest.raises(RuntimeError, match="bug query failed"):
-        await SprintDailyMetricsService(repository).upsert("s1", "2026-01-23", None, "u1")
+        await SprintDailyMetricsService(repository).upsert("s1", "2026-01-23", "u1")
     assert not repository.committed

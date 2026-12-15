@@ -18,8 +18,8 @@ from test_worker.contracts.types import (
     UiCaseRunResult,
     UiCaseSnapshot,
     UiSuiteItemRunResult,
-    UiSuiteRunResult,
     UiSuiteItemStartedPayload,
+    UiSuiteRunResult,
     UiTaskHeartbeatPayload,
     UiTaskStartedPayload,
     WorkerConfig,
@@ -215,9 +215,7 @@ def test_explicit_steps_and_steps_json_read_a_step_the_same_way() -> None:
     from_steps = parse_case_run_snapshot(
         {"case": {"caseId": "c", "name": "n", "steps": [step]}}
     )
-    from_json = normalize_case_steps(
-        UiCaseSnapshot(case_id="c", name="n", steps_json=[step])
-    )
+    from_json = normalize_case_steps(UiCaseSnapshot(case_id="c", steps_json=[step]))
 
     # The explicit path used to drop saveTo, so its extractions silently never ran.
     assert from_steps is not None and from_steps.case.steps == from_json
@@ -231,7 +229,7 @@ def test_a_step_whose_save_to_is_not_an_object_array_is_refused(save_to) -> None
     with pytest.raises(ValueError, match="步骤 1 的 saveTo 必须是对象数组"):
         parse_case_run_snapshot({"case": {"caseId": "c", "name": "n", "steps": [step]}})
     with pytest.raises(ValueError, match="步骤 1 的 saveTo 必须是对象数组"):
-        normalize_case_steps(UiCaseSnapshot(case_id="c", name="n", steps_json=[step]))
+        normalize_case_steps(UiCaseSnapshot(case_id="c", steps_json=[step]))
 
 
 def test_serialization_keeps_local_path_until_artifact_publication(tmp_path) -> None:
@@ -468,18 +466,17 @@ def test_ui_completion_uses_the_control_plane_fields(monkeypatch, tmp_path) -> N
         "started_at": "t0",
         "finished_at": "t1",
         "duration_ms": 10,
-        "current_url": "http://isolated.example.test/upload",
     }
     client.report_task_completed(
         "task-1", UiCaseRunResult(task_id="task-1", case_id="case-1", **outcome)
     )
     client.report_task_completed(
-        "task-2", UiSuiteRunResult(task_id="task-2", suite_id="suite-1", **outcome)
+        "task-2", UiSuiteRunResult(task_id="task-2", **outcome)
     )
     client.report_suite_item_completed(
         "task-2",
         "item-1",
-        UiSuiteItemRunResult(item_id="item-1", case_id="case-1", **outcome),
+        UiSuiteItemRunResult(case_id="case-1", **outcome),
     )
     assert len(sent) == 3
     for payload in sent.values():
@@ -812,3 +809,29 @@ def test_download_api_case_file_fails_fast_when_lease_is_lost() -> None:
 
     assert caught.value.status_code == 404
     assert len(transport.calls) == 1
+
+
+@pytest.mark.parametrize("task_type", [None, "unknown", "api_case_debug"])
+def test_unknown_ui_task_never_defaults_to_case_debug(task_type):
+    with pytest.raises(ValueError, match="未知 UI 任务类型"):
+        parse_ui_task({"taskType": task_type})
+    with pytest.raises(ValueError, match="未知 UI 任务类型"):
+        parse_snapshot_response({"taskType": task_type, "caseRun": {"runId": "r"}})
+
+
+@pytest.mark.parametrize(
+    "snapshot",
+    [
+        {"taskId": "wrong"},
+        {"caseRun": {"runId": "wrong"}},
+        {"suiteRun": {"suiteRunId": "wrong"}},
+        {"collectionRun": {"taskId": "wrong"}},
+    ],
+)
+def test_snapshot_must_match_claimed_parent(snapshot):
+    client = ControlPlaneClient(_config())
+    _mock_snapshot(client, lambda _: httpx.Response(200, json=snapshot))
+    with pytest.raises(ValueError, match="领取任务不一致"):
+        asyncio.run(
+            client.get_api_task_snapshot("task", {"X-Run-Id": "parent"}, lambda: 10)
+        )

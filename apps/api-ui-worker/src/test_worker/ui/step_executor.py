@@ -8,13 +8,21 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import re
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from dataclasses import dataclass, field, replace
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from playwright.async_api import Page
 
+from ..contracts.types import UiStepDefinition, UiStepRunResult
+from ..control_plane.client import (
+    ControlPlaneClient,
+    ControlPlaneRequestError,
+    ExecutionLeaseLost,
+    raise_if_lease_lost,
+)
+from ..core.reporting import now_iso
 from .extraction import (
     SaveRule,
     extract_value,
@@ -24,13 +32,6 @@ from .extraction import (
 from .locator import resolve_locator
 from .templates import RenderContext, referenced_names, render_field
 from .variables import StepVariableResolver
-from ..contracts.types import UiStepDefinition, UiStepRunResult
-from ..control_plane.client import (
-    ControlPlaneClient,
-    ControlPlaneRequestError,
-    ExecutionLeaseLost,
-    raise_if_lease_lost,
-)
 
 
 class StepExecutionFailure(Exception):
@@ -62,11 +63,6 @@ class StepExecutionContext:
     task_id: str = ""
 
 
-def now_iso() -> str:
-    """获取当前时间的 ISO 格式字符串"""
-    return datetime.now(timezone.utc).isoformat()
-
-
 def duration_ms(started_at: float) -> int:
     """
     计算持续时间（毫秒）
@@ -80,7 +76,7 @@ def duration_ms(started_at: float) -> int:
     return int((datetime.now().timestamp() - started_at) * 1000)
 
 
-def _build_step_name(step: UiStepDefinition, fallback_order: int) -> str:
+def build_step_name(step: UiStepDefinition, fallback_order: int) -> str:
     """
     构建步骤名称
 
@@ -227,7 +223,7 @@ class StepExecutor:
             raise ValueError("步骤存在未补齐的 missingFields，禁止执行")
         started_at_iso = now_iso()
         started_at = datetime.now().timestamp()
-        step_name = _build_step_name(step, fallback_order)
+        step_name = build_step_name(step, fallback_order)
         timeout_ms = step.timeout_ms or context.default_step_timeout_ms
         keyword = step.keyword.lower()
         order_no = step.order_no or fallback_order
@@ -257,11 +253,8 @@ class StepExecutor:
 
         builtins: dict[str, str] = {}
         locator_type = step.locator_type or ""
-        resolved_step = UiStepDefinition(
-            keyword=step.keyword,
-            order_no=step.order_no,
-            step_name=step.step_name,
-            locator_type=step.locator_type,
+        resolved_step = replace(
+            step,
             locator_value=render_field(
                 step.locator_value,
                 values,
@@ -277,11 +270,6 @@ class StepExecutor:
                 values,
                 RenderContext("expectValue", locator_type, keyword, builtins),
             ),
-            timeout_ms=step.timeout_ms,
-            continue_on_failure=step.continue_on_failure,
-            enabled=step.enabled,
-            description=step.description,
-            comparator=step.comparator,
         )
 
         actual_value: str | None = None

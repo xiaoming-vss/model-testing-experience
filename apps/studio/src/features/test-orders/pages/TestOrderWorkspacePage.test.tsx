@@ -116,7 +116,7 @@ afterEach(() => {
 })
 
 it('进入测试单先展示执行条目列表，点击条目才进入详情', async () => {
-  useAuthStore.setState({ user: { userId: 'user-1', nickname: '张三' } as User })
+  useAuthStore.setState({ user: { userId: 'user-1', name: '张三' } as User })
   vi.spyOn(api, 'getTestOrder').mockResolvedValue(order)
   vi.spyOn(api, 'getTestOrderEntries').mockResolvedValue(listResponse([entry]))
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -141,7 +141,7 @@ it('进入测试单先展示执行条目列表，点击条目才进入详情', a
 })
 
 it('列表以单行展示用例 ID 和标题，点击 ID 复制且不进入详情', async () => {
-  useAuthStore.setState({ user: { userId: 'user-1', nickname: '张三' } as User })
+  useAuthStore.setState({ user: { userId: 'user-1', name: '张三' } as User })
   vi.spyOn(api, 'getTestOrder').mockResolvedValue(order)
   vi.spyOn(api, 'getTestOrderEntries').mockResolvedValue(listResponse([entry]))
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -166,7 +166,7 @@ it('列表以单行展示用例 ID 和标题，点击 ID 复制且不进入详�
 })
 
 it('列表可批量勾选，判定整条用例即时保存并显示已保存', async () => {
-  useAuthStore.setState({ user: { userId: 'user-1', nickname: '张三' } as User })
+  useAuthStore.setState({ user: { userId: 'user-1', name: '张三' } as User })
   vi.spyOn(api, 'getTestOrder').mockResolvedValue(order)
   vi.spyOn(api, 'getTestOrderEntries').mockResolvedValue(listResponse([entry]))
   const update = vi
@@ -206,7 +206,7 @@ it('列表可批量勾选，判定整条用例即时保存并显示已保存', a
 })
 
 it('条目已分配给其他执行人时，非所有者不能判定', async () => {
-  useAuthStore.setState({ user: { userId: 'user-1', nickname: '张三' } as User })
+  useAuthStore.setState({ user: { userId: 'user-1', name: '张三' } as User })
   vi.spyOn(api, 'getTestOrder').mockResolvedValue(order)
   vi.spyOn(api, 'getTestOrderEntries').mockResolvedValue(
     listResponse([{ ...entry, assigneeUserId: 'user-9' }]),
@@ -227,7 +227,7 @@ it('条目已分配给其他执行人时，非所有者不能判定', async () =
 })
 
 it('项目所有者不受分配限制', async () => {
-  useAuthStore.setState({ user: { userId: 'user-1', nickname: '张三' } as User })
+  useAuthStore.setState({ user: { userId: 'user-1', name: '张三' } as User })
   vi.spyOn(api, 'getTestOrder').mockResolvedValue(order)
   vi.spyOn(api, 'getTestOrderEntries').mockResolvedValue(
     listResponse([{ ...entry, assigneeUserId: 'user-9' }]),
@@ -246,7 +246,7 @@ it('项目所有者不受分配限制', async () => {
 })
 
 it('可以在列表里移除执行条目', async () => {
-  useAuthStore.setState({ user: { userId: 'user-1', nickname: '张三' } as User })
+  useAuthStore.setState({ user: { userId: 'user-1', name: '张三' } as User })
   vi.spyOn(api, 'getTestOrder').mockResolvedValue(order)
   vi.spyOn(api, 'getTestOrderEntries').mockResolvedValue(listResponse([entry]))
   const remove = vi.spyOn(api, 'deleteTestOrderEntry').mockImplementation(async () => ({}))
@@ -264,7 +264,7 @@ it('可以在列表里移除执行条目', async () => {
 })
 
 it('可以从用例库挑用例加入测试单', async () => {
-  useAuthStore.setState({ user: { userId: 'user-1', nickname: '张三' } as User })
+  useAuthStore.setState({ user: { userId: 'user-1', name: '张三' } as User })
   vi.spyOn(api, 'getTestOrder').mockResolvedValue(order)
   vi.spyOn(api, 'getTestOrderEntries').mockResolvedValue(listResponse([]))
   vi.spyOn(api, 'getProjectFunctionTestCases').mockImplementation(async () =>
@@ -344,7 +344,7 @@ it('在当前页面切换图谱并保留执行页筛选', async () => {
 })
 
 it('快捷键说明按需显示，键盘切换详情时步骤与预期保持对应', async () => {
-  useAuthStore.setState({ user: { userId: 'user-1', nickname: '张三' } as User })
+  useAuthStore.setState({ user: { userId: 'user-1', name: '张三' } as User })
   vi.spyOn(api, 'getTestOrder').mockResolvedValue(order)
   vi.spyOn(api, 'getTestOrderEntries').mockResolvedValue(listResponse([
     entry,
@@ -453,7 +453,7 @@ it('从 Bug 详情跳转时选中指定执行条目', async () => {
 })
 
 it('深链定位第二页详情，详情上下条支持跨页并保留列表筛选', async () => {
-  useAuthStore.setState({ user: { userId: 'user-1', nickname: '张三' } as User })
+  useAuthStore.setState({ user: { userId: 'user-1', name: '张三' } as User })
   const all = Array.from({ length: 25 }, (_, index) => ({ ...entry, entryId: `entry-${index + 1}`, caseId: `case-${index + 1}`, caseTitle: `page case ${index + 1}`, orderNo: index + 1 }))
   vi.spyOn(api, 'getTestOrder').mockResolvedValue({ ...order, entriesTotal: 25 })
   const lists = vi.spyOn(api, 'getTestOrderEntries').mockImplementation(async (_, filters = {}) => {
@@ -496,7 +496,7 @@ it('深链定位第二页详情，详情上下条支持跨页并保留列表筛�
 })
 
 it('列表按接口顺序展示，键盘按同一顺序切换详情', async () => {
-  useAuthStore.setState({ user: { userId: 'user-1', nickname: '张三' } as User })
+  useAuthStore.setState({ user: { userId: 'user-1', name: '张三' } as User })
   vi.spyOn(api, 'getTestOrder').mockResolvedValue({ ...order, entriesTotal: 3, entriesExecuted: 2 })
   const passed = {
     ...entry, entryId: 'entry-passed', orderNo: 1, caseTitle: '已通过用例', status: 'passed',
@@ -527,7 +527,7 @@ it('列表按接口顺序展示，键盘按同一顺序切换详情', async () =
 })
 
 it('状态进度条按执行结论查询，清除筛选恢复列表', async () => {
-  useAuthStore.setState({ user: { userId: 'user-1', nickname: '张三' } as User })
+  useAuthStore.setState({ user: { userId: 'user-1', name: '张三' } as User })
   vi.spyOn(api, 'getTestOrder').mockResolvedValue({ ...order, entriesTotal: 3, entriesExecuted: 1 })
   const pending = { ...entry, entryId: 'entry-pending', orderNo: 1, caseTitle: '待执行筛选用例' }
   const failed = { ...entry, entryId: 'entry-failed', orderNo: 2, caseTitle: '失败筛选用例', status: 'failed' }
@@ -564,7 +564,7 @@ it('状态进度条按执行结论查询，清除筛选恢复列表', async () =
 })
 
 it('筛选无结果时提供清除筛选并恢复列表', async () => {
-  useAuthStore.setState({ user: { userId: 'user-1', nickname: '张三' } as User })
+  useAuthStore.setState({ user: { userId: 'user-1', name: '张三' } as User })
   vi.spyOn(api, 'getTestOrder').mockResolvedValue({ ...order, entriesTotal: 1, entriesExecuted: 0 })
   const pending = { ...entry, entryId: 'entry-pending', orderNo: 1, caseTitle: '待执行筛选用例' }
   vi.spyOn(api, 'getTestOrderEntries').mockImplementation(async (_, filters = {}) => {
@@ -585,7 +585,7 @@ it('筛选无结果时提供清除筛选并恢复列表', async () => {
 })
 
 it('返回用例列表保留筛选条件', async () => {
-  useAuthStore.setState({ user: { userId: 'user-1', nickname: '张三' } as User })
+  useAuthStore.setState({ user: { userId: 'user-1', name: '张三' } as User })
   vi.spyOn(api, 'getTestOrder').mockResolvedValue({ ...order, entriesTotal: 2, entriesExecuted: 1 })
   const pending = { ...entry, entryId: 'entry-pending', orderNo: 1, caseTitle: '待执行筛选用例' }
   const failed = { ...entry, entryId: 'entry-failed', orderNo: 2, caseTitle: '失败筛选用例', status: 'failed' }

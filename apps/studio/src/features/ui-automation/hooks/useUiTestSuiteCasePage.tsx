@@ -31,13 +31,10 @@ import { compareByOrderNo } from '@/shared/utils/order'
 import { getErrorMessage, normalizeUiTestCaseId } from '@/utils/format'
 import { buildUiTestCaseUpdatePayload } from '@/utils/updatePayload'
 import type { FlowItem, UiExecutionFlowHandle } from '../components/UiExecutionFlow'
-import type { UiSuiteRunReportView } from '../config/stepConfig'
 import { formatUiScreenshotPolicy } from '../constants/defaultRunConfig'
 import { type UiTemplateFieldKey } from '../utils/detailView'
 import { formatUiCaseSerial, formatUiRunRelativeTime, getUiSuiteReadiness } from '../utils/detailRunView'
 import {
-  buildUiSuiteDebugRunPayload,
-  buildUiSuiteRunPayload,
   getUiTestCaseRunId,
   getUiTestSuiteRunId,
 } from '../utils/runHelpers'
@@ -85,7 +82,6 @@ export function useUiTestSuiteCasePage() {
   const [activePollingSuiteRunId, setActivePollingSuiteRunId] = useState('')
   const [loadingSuiteRunHistoryId, setLoadingSuiteRunHistoryId] = useState('')
   const [refreshingSuiteRunReport, setRefreshingSuiteRunReport] = useState(false)
-  const [suiteRunReportView, setSuiteRunReportView] = useState<UiSuiteRunReportView>('items')
   const [expandedSuiteRunItemIds, setExpandedSuiteRunItemIds] = useState<string[]>([])
   const [templatePickerTarget, setTemplatePickerTarget] = useState<{ stepIndex: number; fieldKey: UiTemplateFieldKey } | null>(null)
   const [caseForm] = Form.useForm<UiTestCaseFormValues>()
@@ -483,10 +479,7 @@ export function useUiTestSuiteCasePage() {
         throw new Error('请先选择 UI 环境')
       }
 
-      const body = buildUiSuiteDebugRunPayload(
-        resolvedEnvironmentId,
-        suiteQuery.data,
-      )
+      const body = { environmentId: resolvedEnvironmentId }
       let runId = ''
       try {
         const stream = await startDebugStream<UiTestCaseRun>('ui-case', activeCaseId, body, (event) => {
@@ -549,10 +542,7 @@ export function useUiTestSuiteCasePage() {
         throw new Error('请先选择 UI 环境')
       }
 
-      return api.runUiTestSuite(
-        suiteId,
-        buildUiSuiteRunPayload(resolvedEnvironmentId, suiteQuery.data),
-      )
+      return api.runUiTestSuite(suiteId, { environmentId: resolvedEnvironmentId })
     },
     onError: handleRunError,
     onSuccess: (runRecord) => {
@@ -748,7 +738,6 @@ export function useUiTestSuiteCasePage() {
     setActivePollingSuiteRunId('')
     setLoadingSuiteRunHistoryId('')
     setRefreshingSuiteRunReport(false)
-    setSuiteRunReportView('items')
     setExpandedSuiteRunItemIds([])
     setTemplatePickerTarget(null)
     caseForm.setFieldsValue(createDefaultUiTestCaseFormValues())
@@ -791,7 +780,6 @@ export function useUiTestSuiteCasePage() {
   }, [loadingSuiteRunHistoryId, selectedSuiteRunId, suiteRunReportQuery.isFetching])
 
   useEffect(() => {
-    setSuiteRunReportView('items')
     setExpandedSuiteRunItemIds([])
   }, [suiteRunReportQuery.data?.suiteRunId])
 
@@ -1117,8 +1105,6 @@ export function useUiTestSuiteCasePage() {
     setLoadingSuiteRunHistoryId,
     refreshingSuiteRunReport,
     setRefreshingSuiteRunReport,
-    suiteRunReportView,
-    setSuiteRunReportView,
     expandedSuiteRunItemIds,
     setExpandedSuiteRunItemIds,
     ...caseImport,

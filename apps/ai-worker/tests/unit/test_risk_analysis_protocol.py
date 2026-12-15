@@ -18,12 +18,7 @@ from testing_agent_ai_worker.platform.task_source import (
     HttpClaimTaskSource,
     parse_gitlab_credentials,
 )
-from testing_agent_ai_worker.tasks.code_risk_analysis.executor import (
-    _platform_credentials_fetcher as code_risk_credentials,
-)
-from testing_agent_ai_worker.tasks.repository_profile.executor import (
-    _platform_credentials_fetcher as profile_credentials,
-)
+from testing_agent_ai_worker.tasks.repository_agent import repository_credentials
 
 
 class GitlabCredentialRouteTests(unittest.TestCase):
@@ -89,11 +84,8 @@ class GitlabCredentialRouteTests(unittest.TestCase):
                 )
             ),
         ):
-            for kind, factory in (
-                ("code_risk_analysis", code_risk_credentials),
-                ("repository_profile", profile_credentials),
-            ):
-                fetch = factory(client)
+            fetch = repository_credentials(client)
+            for kind in ("code_risk_analysis", "repository_profile"):
                 for task_id, absolute in (
                     ("report-1", False),
                     ("report-1", True),
@@ -197,10 +189,9 @@ class FakePlatformHttpClient:
 
     def post(self, path: str, json_body: dict[str, Any]) -> dict[str, Any] | None:
         return {
-            "id": "claim-lease-1",
             "taskId": "worker-task-1",
             "attemptId": "run-1",
-            "taskType": "code_risk_analysis",
+            "taskType": self._snapshot_payload["taskType"],
             "projectId": "project-1",
             "sprintId": "sprint-1",
             "requirementId": "req-1",

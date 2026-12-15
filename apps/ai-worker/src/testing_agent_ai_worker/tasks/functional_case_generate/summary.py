@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from testing_agent_ai_worker.models.execution import TaskCheckpoint, TaskProgress, TaskStatus
+from testing_agent_ai_worker.models.execution import TaskCheckpoint, TaskStatus
 from testing_agent_ai_worker.models.task import Task
 from testing_agent_ai_worker.tasks.result_summary import build_task_result_summary
 
@@ -30,41 +30,6 @@ def build_checkpoint(
             task=task,
             status="running",
             config_json=config,
-            detailed_cases_json=detailed_cases_json,
-            error_message=None,
-        ),
-    )
-
-
-def build_progress(
-    task: Task,
-    *,
-    current_stage: str,
-    stage_status: str,
-    requirement_analysis_json: str,
-    case_names_json: str,
-    detailed_cases_json: str,
-    relations_json: str = "",
-) -> TaskProgress:
-    """构造功能任务的阶段性 progress 快照。"""
-
-    config_json = build_config_json(
-        requirement_analysis_json=requirement_analysis_json,
-        case_names_json=case_names_json,
-        relations_json=relations_json,
-    )
-    return TaskProgress(
-        task_id=task.task_id,
-        attempt_id=task.attempt_id,
-        current_stage=current_stage,
-        stage_status=stage_status,
-        intermediate_json_text=""
-        if current_stage == "detailed_cases" and stage_status == "running"
-        else config_json,
-        result_summary_json=build_result_summary_json(
-            task=task,
-            status="running",
-            config_json=config_json,
             detailed_cases_json=detailed_cases_json,
             error_message=None,
         ),

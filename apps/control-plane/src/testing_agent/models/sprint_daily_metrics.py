@@ -14,17 +14,13 @@ class SprintDailyMetrics(Base):
     __tablename__ = "sprint_daily_metrics"
     __table_args__ = (
         UniqueConstraint("sprint_id", "snapshot_date", name="uk_sprint_date"),
-        {"comment": "迭代每日指标快照；功能执行指标来自平台，缺陷指标来自禅道"},
+        {"comment": "迭代每日指标快照；执行和缺陷指标均来自平台本地记录"},
     )
     id: Mapped[IdPk] = mapped_column(comment="数据库内部主键")
-    project_id: Mapped[str] = mapped_column(
-        String(64), index=True, nullable=False, comment="项目业务标识"
-    )
-    sprint_id: Mapped[str] = mapped_column(
-        String(64), index=True, nullable=False, comment="迭代业务标识"
-    )
+    project_id: Mapped[str] = mapped_column(String(64), nullable=False, comment="项目业务标识")
+    sprint_id: Mapped[str] = mapped_column(String(64), nullable=False, comment="迭代业务标识")
     snapshot_date: Mapped[date] = mapped_column(
-        Date, index=True, nullable=False, comment="指标快照对应的业务日期"
+        Date, nullable=False, comment="指标快照对应的业务日期"
     )
     function_case_total: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, comment="功能用例总数，按迭代快照口径统计"

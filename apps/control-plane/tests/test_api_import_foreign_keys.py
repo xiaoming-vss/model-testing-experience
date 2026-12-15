@@ -1,9 +1,11 @@
 """API file import persists cases before their dependent rules."""
 
+import pytest
 from sqlalchemy import select
 from support.ai_execution import AsyncSessionAdapter, seed_task  # noqa: F401
 from support.ai_execution import db as db
 
+from testing_agent.core.errors import AppError
 from testing_agent.models.api_assert_rule import ApiAssertRule
 from testing_agent.models.api_case import ApiCase
 from testing_agent.models.api_collection import ApiCollection
@@ -53,3 +55,11 @@ async def test_file_import_with_rules_respects_foreign_keys(db):  # noqa: F811
     case = db.scalar(select(ApiCase).where(ApiCase.collection_id == "target"))
     assert db.scalar(select(ApiExtractRule).where(ApiExtractRule.case_id == case.case_id))
     assert db.scalar(select(ApiAssertRule).where(ApiAssertRule.case_id == case.case_id))
+
+    with pytest.raises(AppError, match="集合内已存在同名用例"):
+        await service.import_cases(
+            "u",
+            "target",
+            {"cases": [{"name": "login", "method": "POST", "urlTemplate": "/login"}]},
+            None,
+        )

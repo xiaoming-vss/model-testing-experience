@@ -19,6 +19,7 @@ from support.initial_schema_migration import (
 )
 
 from alembic import command
+from testing_agent.models import Base
 
 
 def test_single_pre_release_baseline():
@@ -54,3 +55,30 @@ def test_empty_database_initialization_and_roundtrip():
         command.upgrade(config, "head")
         assert_current_schema(connection)
     engine.dispose()
+
+
+def test_plain_indexes_do_not_duplicate_unique_keys():
+    for table in Base.metadata.tables.values():
+        unique_keys = {
+            tuple(key.columns.keys())
+            for key in table.constraints
+            if isinstance(key, (sa.PrimaryKeyConstraint, sa.UniqueConstraint))
+        }
+        for index in table.indexes:
+            if (
+                not index.unique
+                and not index.dialect_kwargs
+                and all(isinstance(expr, sa.Column) for expr in index.expressions)
+            ):
+                assert tuple(index.columns.keys()) not in unique_keys, index.name
+
+
+def test_attempts_do_not_duplicate_review_receipts():
+    attempt = Base.metadata.tables["ai_generation_attempts"]
+    assert {"review_status", "reviewer_user_id", "reviewed_at", "review_comment"}.isdisjoint(
+        attempt.c.keys()
+    )
+    assert "review_status" in Base.metadata.tables["ai_generation_stages"].c
+    assert {"actor_id", "created_at", "comment"} <= set(
+        Base.metadata.tables["ai_generation_review_receipts"].c.keys()
+    )

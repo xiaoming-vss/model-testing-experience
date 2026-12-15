@@ -4,7 +4,6 @@ import type {
   AdoptionCheck,
   CandidateAdoptBody,
   CandidateAdoptResult,
-  CandidateChain,
   CandidateChainKind,
   CandidateDetail,
   CandidateDeriveBody,
@@ -36,10 +35,6 @@ function candidatePath(requirementId: string, kind: CandidateChainKind, stage: s
 }
 
 export const generationCandidatesApi = {
-  initialize: (requirementId: string, kind: CandidateChainKind, taskId: string) =>
-    request<CandidateChain>(`${chainPath(requirementId, kind)}/candidate-chain`, {
-      method: 'POST', body: JSON.stringify({ taskId }),
-    }),
   current: (requirementId: string, kind: CandidateChainKind, stage: string) =>
     request<CurrentStage>(`${stagePath(requirementId, kind, stage)}/current`),
   relations: (requirementId: string, currentToken: string) =>

@@ -41,12 +41,6 @@ export function replaceFirstTag(tags: string[] | null | undefined, newTag: strin
   return normalizedTags([target, ...values.slice(1)])
 }
 
-export function setFirstTag(tags: string[] | null | undefined, target: string): string[] {
-  const text = String(target ?? '').trim()
-  if (!text) return []
-  return normalizedTags([text, ...normalizedTags(tags)])
-}
-
 export function groupItemsByTag<T extends { tags?: string[]; path: string; method: string }>(
   items: T[],
 ): InterfaceGroup<T>[] {

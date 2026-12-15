@@ -158,7 +158,6 @@ class BindingStatus(StrEnum):
     """资源绑定状态。"""
 
     ACTIVE = "active"
-    UNBOUND = "unbound"
 
 
 class TestOrderStatus(StrEnum):

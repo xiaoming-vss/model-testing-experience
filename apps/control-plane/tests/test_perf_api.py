@@ -1,9 +1,13 @@
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 
+import pytest
 from sqlalchemy import select
+from support.mysql_initialization import mysql as mysql
 from support.perf_api import PERF_YAML, environment, worker_headers, worker_settings
 from support.project_api import account, project
 from support.project_api import api as api
+from support.project_api import concurrency_api as concurrency_api
 
 from testing_agent.models.worker_task import WorkerTask
 
@@ -444,3 +448,49 @@ def test_report_archive_retry_ownership_and_deletion(api, monkeypatch):
         cleanup.assert_called_once()
 
     asyncio.run(verify())
+
+
+@pytest.mark.parametrize("concurrency_api", ["sqlite", "mysql"], indirect=True)
+def test_perf_claim_retry_replays_original_task(concurrency_api, request):
+    api = concurrency_api
+    worker_settings(api)
+    _, headers = account(api, "perf-replay-owner")
+    project_id = project(api, headers, "perf-replay-project")
+    payload = {
+        "environmentId": environment(api, headers, project_id),
+        "monitoringConnectionId": _connection(api, headers, project_id),
+    }
+    case = _case(api, headers, project_id)
+    run_ids = []
+    for _ in range(2):
+        queued = api.post(f"/v1/perf-cases/{case['caseId']}/runs", headers=headers, json=payload)
+        assert queued.status_code == 200, queued.text
+        run_ids.append(queued.json()["data"]["runId"])
+
+    path = "/internal/perf-worker/tasks/claim"
+    claim = {"workerId": "worker-1", "claimRequestId": "dcaf0833-178d-4bc6-ae08-9f04486603a9"}
+
+    def submit_claim():
+        return api.post(path, headers=worker_headers(), json=claim)
+
+    if request.node.callspec.params["concurrency_api"] == "mysql":
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            first = executor.submit(submit_claim)
+            second = executor.submit(submit_claim)
+            original, replay = first.result(timeout=10), second.result(timeout=10)
+    else:
+        original, replay = submit_claim(), submit_claim()
+    assert original.status_code == replay.status_code == 200
+    assert original.json()["runId"] == run_ids[0]
+    assert original.json()["taskId"] == replay.json()["taskId"]
+    assert 1 <= replay.json()["leaseSeconds"] <= original.json()["leaseSeconds"]
+    started = api.post(
+        f"/internal/perf-worker/tasks/{original.json()['taskId']}/started",
+        headers=worker_headers(),
+        json={"workerId": "worker-1"},
+    )
+    assert started.status_code == 204
+    assert submit_claim().status_code == 409
+    next_task = api.post(path, headers=worker_headers(), json={"workerId": "worker-2"})
+    assert next_task.status_code == 200, next_task.text
+    assert next_task.json()["runId"] == run_ids[1]

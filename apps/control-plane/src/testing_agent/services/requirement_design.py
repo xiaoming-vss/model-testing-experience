@@ -3,8 +3,6 @@
 from typing import Any
 
 from testing_agent.core.errors import AppError, ErrBadRequest, ErrNotFound
-from testing_agent.models.requirement import Requirement
-from testing_agent.repositories.ai_generate_task import AiGenerateTaskRepository
 from testing_agent.repositories.generation_chain import GenerationChainRepository
 from testing_agent.repositories.generation_schema import candidate_schema_installed
 from testing_agent.repositories.requirement_design import RequirementDesignRepository
@@ -15,7 +13,6 @@ from testing_agent.schemas.requirement_design import (
 from testing_agent.services.ai_task_commands import GenerationTaskCommands
 from testing_agent.services.ai_task_output import dump_task
 from testing_agent.services.ai_task_scope import GenerationAccess
-from testing_agent.services.project_access import ProjectAction
 
 LABELS = {
     "requirement_analysis": "需求分析",
@@ -30,26 +27,16 @@ class RequirementDesignService:
     def __init__(
         self,
         repository: RequirementDesignRepository,
-        task_repository: AiGenerateTaskRepository,
         access: GenerationAccess,
         commands: GenerationTaskCommands,
     ) -> None:
         self.repository = repository
-        self.task_repository = task_repository
+        self.task_repository = access.repository
         self.access = access
         self.commands = commands
 
-    async def scope(
-        self, requirement_id: str, user_id: str, action: ProjectAction = "read"
-    ) -> Requirement:
-        await self.access.ensure_requirement_access(user_id, requirement_id, action=action)
-        requirement = await self.task_repository.get_requirement(requirement_id)
-        if requirement is None:
-            raise ErrNotFound()
-        return requirement
-
     async def overview(self, requirement_id: str, user_id: str) -> dict[str, Any]:
-        await self.scope(requirement_id, user_id)
+        await self.access.ensure_requirement_access(user_id, requirement_id)
         return {
             "tasks": await self.repository.task_summaries(requirement_id),
             "runCounts": await self.repository.run_counts(requirement_id),
@@ -65,7 +52,7 @@ class RequirementDesignService:
         page_size: int,
         pipeline_filter: str,
     ) -> dict[str, Any]:
-        await self.scope(requirement_id, user_id)
+        await self.access.ensure_requirement_access(user_id, requirement_id)
         return await self.repository.history(requirement_id, kind, page, page_size, pipeline_filter)
 
     async def configure(
@@ -79,7 +66,7 @@ class RequirementDesignService:
             raise ErrBadRequest()
         if kind == "api" and body.source_content:
             raise AppError(400, "API 用例生成任务不再接受 OpenAPI/Swagger 文档来源", 400)
-        requirement = await self.scope(requirement_id, user_id)
+        requirement = await self.access.ensure_requirement_access(user_id, requirement_id)
         if not await candidate_schema_installed(self.task_repository.session):
             raise AppError(400, "请先升级候选数据表", 400)
         sprint = await self.task_repository.get_sprint(requirement.sprint_id)

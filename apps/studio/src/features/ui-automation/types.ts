@@ -94,11 +94,6 @@ export type UiTestCaseDebugRunPayload = {
   environmentId: string
   sprintId?: string
   liveDebug?: boolean
-  headless?: boolean
-  slowMoMs?: number
-  viewportWidth?: number
-  viewportHeight?: number
-  defaultStepTimeoutMs?: number
 }
 
 export type UiRunTestDataFile = { stepNumber: number; filename: string; version: number }
@@ -121,12 +116,10 @@ export type UiTestCaseRunStepResult = {
 
 export type UiTestCaseRun = {
   runId?: string
-  uiTestCaseRunId?: string
   caseId?: string
   status?: 'pending' | 'claimed' | 'running' | 'success' | 'failed' | 'error' | 'canceled' | string
   success?: boolean
   errorMessage?: string
-  currentUrl?: string
   tracePath?: string
   durationMs?: number
   stepResults?: UiTestCaseRunStepResult[]
@@ -134,8 +127,7 @@ export type UiTestCaseRun = {
   variableWrites?: UiRunVariableWrite[]
   testDataFiles?: UiRunTestDataFile[]
   snapshot?: {
-    browser?: unknown
-    options?: unknown
+    suite?: unknown
   }
   createdAt?: string
   updatedAt?: string
@@ -143,18 +135,14 @@ export type UiTestCaseRun = {
 
 export type UiTestSuiteRunItem = {
   itemId?: string
-  suiteRunId?: string
   caseId?: string
   caseName?: string
   orderNo?: number
   status?: 'pending' | 'running' | 'success' | 'failed' | 'error' | 'skipped' | string
-  continueOnFailure?: boolean
-  currentUrl?: string
   errorMessage?: string
   startedAt?: string
   finishedAt?: string
   durationMs?: number
-  snapshot?: unknown
   testDataFiles?: UiRunTestDataFile[]
   stepResults?: UiTestCaseRunStepResult[]
 }
@@ -173,7 +161,6 @@ export type UiTestSuiteRunSummary = {
   failedCount?: number
   errorCount?: number
   skippedCount?: number
-  currentUrl?: string
   tracePath?: string
   errorMessage?: string
   startedAt?: string
@@ -181,7 +168,6 @@ export type UiTestSuiteRunSummary = {
   durationMs?: number
   usedVariables?: UiStepUsedVariable[]
   variableWrites?: UiRunVariableWrite[]
-  snapshot?: unknown
   createdAt?: string
   updatedAt?: string
 }
@@ -191,7 +177,6 @@ export type UiTestSuiteRunReport = UiTestSuiteRunSummary & {
 }
 
 export type UiTestSuiteImportResult = {
-  suiteId?: string
   imported?: number
   importedCaseCount?: number
   importedStepCount?: number
@@ -208,10 +193,7 @@ export type CreateUiTestSuitePayload = {
   screenshotPolicy?: UiScreenshotPolicy
 }
 
-export type RunUiTestSuitePayload = Pick<
-  CreateUiTestSuitePayload,
-  'headless' | 'slowMoMs' | 'viewportWidth' | 'viewportHeight' | 'defaultStepTimeoutMs'
-> & {
+export type RunUiTestSuitePayload = {
   environmentId: string
   sprintId?: string
 }

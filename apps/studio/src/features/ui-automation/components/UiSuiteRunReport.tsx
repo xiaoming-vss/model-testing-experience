@@ -2,7 +2,6 @@ import { RunWaitingReason } from '@/domain/runs/RunWaitingReason'
 import { isRunPollingStatus, runStatusMeta } from '@/domain/runs/status'
 import { StopRunButton } from '@/domain/runs/StopRunButton'
 import { ActionButton } from '@/shared/components/ActionButton'
-import { useViewMotion } from '@/shared/ui/useViewMotion'
 import { cx } from '@/shared/utils/cx'
 import styles from '@/shared/styles/run-view.module.css'
 import {
@@ -33,19 +32,10 @@ import {
   runReportTitleClass,
   runResultAlertClass,
   runResultBlockClass,
-  runResultPreClass,
-  runResultPreCompactClass,
 } from '@/shared/utils/surfaceClasses'
 import { StoredFileDownload } from '@/shared/components/files/StoredFile'
-import {
-  uiSuiteRunReportViewOptions,
-  type UiSuiteRunReportView
-} from '@/features/ui-automation/config/stepConfig'
 import { Text } from '@/features/ui-automation/utils/detailView'
 import { getUiTestSuiteRunItemKey } from '@/features/ui-automation/utils/runHelpers'
-import {
-  prettyPrintValue
-} from '@/features/ui-automation/utils/uiTestCaseEditor'
 import {
   type UiTestSuiteRunReport,
   type UiTestSuiteRunSummary
@@ -55,7 +45,7 @@ import {
   getErrorMessage
 } from '@/utils/format'
 import { DownOutlined } from '@ant-design/icons'
-import { Alert, Empty, Modal, Segmented, Tag } from 'antd'
+import { Alert, Empty, Modal, Tag } from 'antd'
 import { renderUiRunStepResultList } from '../utils/renderUiRunSteps'
 import { UiRunTestDataFiles } from './UiRunTestDataFiles'
 
@@ -71,16 +61,13 @@ type Props = {
   handleRefreshSuiteRunReport: () => Promise<void>
   refreshingSuiteRunReport: boolean
   selectedSuiteRunId: string
-  suiteRunReportView: UiSuiteRunReportView
-  setSuiteRunReportView: React.Dispatch<React.SetStateAction<UiSuiteRunReportView>>
   orderedSuiteRunItems: UiTestSuiteRunItem[]
   selectedSuiteRunSummary: UiTestSuiteRunSummary | null
   expandedSuiteRunItemIds: string[]
   toggleSuiteRunItem: (itemKey: string) => void
 }
 
-export function UiSuiteRunReport({ canStop, suiteRunReportOpen, closeSuiteRunReport, suiteRunReportQuery, suiteRunReport, handleRefreshSuiteRunReport, refreshingSuiteRunReport, selectedSuiteRunId, suiteRunReportView, setSuiteRunReportView, orderedSuiteRunItems, selectedSuiteRunSummary, expandedSuiteRunItemIds, toggleSuiteRunItem }: Props) {
-  const viewRef = useViewMotion(uiSuiteRunReportViewOptions.findIndex(option => option.value === suiteRunReportView))
+export function UiSuiteRunReport({ canStop, suiteRunReportOpen, closeSuiteRunReport, suiteRunReportQuery, suiteRunReport, handleRefreshSuiteRunReport, refreshingSuiteRunReport, selectedSuiteRunId, orderedSuiteRunItems, selectedSuiteRunSummary, expandedSuiteRunItemIds, toggleSuiteRunItem }: Props) {
   return (
     <Modal
       mask={{ closable: false }}
@@ -111,7 +98,6 @@ export function UiSuiteRunReport({ canStop, suiteRunReportOpen, closeSuiteRunRep
                   <span>开始：{formatTime(suiteRunReport.startedAt)}</span>
                   <span>结束：{formatTime(suiteRunReport.finishedAt)}</span>
                   <span>总耗时：{suiteRunReport.durationMs ?? 0} ms</span>
-                  <span>当前 URL：{suiteRunReport.currentUrl || '-'}</span>
                   <span>{suiteRunReport.tracePath ? <StoredFileDownload path={suiteRunReport.tracePath} label="下载 Trace" /> : "Trace：-"}</span>
                 </div>
               </div>
@@ -151,24 +137,11 @@ export function UiSuiteRunReport({ canStop, suiteRunReportOpen, closeSuiteRunRep
             {suiteRunReport.errorMessage ? (
               <Alert showIcon type="error" title={suiteRunReport.errorMessage} className={runResultAlertClass} />
             ) : null}
-
-            <Segmented
-              className="api-case-run-result-segmented"
-              options={uiSuiteRunReportViewOptions}
-              value={suiteRunReportView}
-              onChange={(value) => setSuiteRunReportView(value as UiSuiteRunReportView)}
-            />
           </div>
 
-          <div ref={viewRef} className={runReportScrollClass}>
+          <div className={runReportScrollClass}>
             <div className={`${runReportContentClass} ${runReportContentInnerClass}`}>
-              {suiteRunReportView === 'snapshot' ? (
-                suiteRunReport.snapshot ? (
-                  <pre className={`${runResultPreClass} ${runResultPreCompactClass}`}>{prettyPrintValue(suiteRunReport.snapshot)}</pre>
-                ) : (
-                  <Empty description="暂无运行快照" image={Empty.PRESENTED_IMAGE_SIMPLE} />
-                )
-              ) : orderedSuiteRunItems.length === 0 ? (
+              {orderedSuiteRunItems.length === 0 ? (
                 <Empty
                   description={selectedSuiteRunSummary?.status && isRunPollingStatus(selectedSuiteRunSummary.status) ? '运行中，报告生成中...' : '暂无测试集运行明细'}
                   image={Empty.PRESENTED_IMAGE_SIMPLE}
@@ -187,7 +160,6 @@ export function UiSuiteRunReport({ canStop, suiteRunReportOpen, closeSuiteRunRep
                             <span className={runReportItemOrderClass}>#{item.orderNo ?? index + 1}</span>
                             <strong>{item.caseName || `用例 ${index + 1}`}</strong>
                             <Tag color={statusMeta.color}>{statusMeta.label}</Tag>
-                            {item.continueOnFailure ? <Tag color="processing">失败后继续</Tag> : null}
                           </div>
                           <div className={runReportItemMetaClass}>
                             <span>耗时：{item.durationMs ?? 0} ms</span>
@@ -202,15 +174,12 @@ export function UiSuiteRunReport({ canStop, suiteRunReportOpen, closeSuiteRunRep
                             <div className={runReportInlineMetaClass}>
                               <span>用例名称：{item.caseName || '-'}</span>
                               <span>itemId：{item.itemId || '-'}</span>
-                              <span>当前 URL：{item.currentUrl || '-'}</span>
                               <span>步骤数：{item.stepResults?.length ?? 0}</span>
-                              <span>失败后继续：{item.continueOnFailure ? '是' : '否'}</span>
                             </div>
                             {item.errorMessage ? <Alert showIcon type="error" title={item.errorMessage} className={runResultAlertClass} /> : null}
                             <div className={runResultBlockClass}>
                               <UiRunTestDataFiles files={item.testDataFiles} />
                               {renderUiRunStepResultList(item.stepResults ?? [], '该用例暂无步骤结果')}
-                              {item.snapshot ? <pre className={`${runResultPreClass} ${runResultPreCompactClass}`}>{prettyPrintValue(item.snapshot)}</pre> : null}
                             </div>
                           </div>
                         ) : null}

@@ -27,7 +27,7 @@
       "maxLinesPerFunction": 167
     },
     "src/features/ai-testing/components/RequirementGenerationPanorama.tsx": {
-      "maxLinesPerFunction": 251
+      "maxLinesPerFunction": 237
     },
     "src/features/ai-testing/components/RequirementMaterialReader.tsx": {
       "maxLinesPerFunction": 355,
@@ -43,8 +43,7 @@
       "maxLinesPerFunction": 278
     },
     "src/features/ai-testing/hooks/useRequirementRepositoryProfileWorkspace.ts": {
-      "maxLinesPerFunction": 274,
-      "maxLines": 308
+      "maxLinesPerFunction": 264
     },
     "src/features/ai-testing/pages/AiSkillLibraryPage.tsx": {
       "maxLinesPerFunction": 206
@@ -84,7 +83,7 @@
     },
     "src/features/api-automation/pages/ApiAutomationPage.tsx": {
       "maxLinesPerFunction": 415,
-      "maxLines": 461
+      "maxLines": 460
     },
     "src/features/api-automation/utils/collectionRunReport.ts": {
       "maxLinesPerFunction": 245
@@ -187,8 +186,8 @@
       "maxLinesPerFunction": 286
     },
     "src/features/ui-automation/hooks/useUiTestSuiteCasePage.tsx": {
-      "maxLinesPerFunction": 1090,
-      "maxLines": 1146
+      "maxLinesPerFunction": 1079,
+      "maxLines": 1132
     },
     "src/shared/components/RichTextEditor/RichTextEditor.tsx": {
       "maxLinesPerFunction": 247

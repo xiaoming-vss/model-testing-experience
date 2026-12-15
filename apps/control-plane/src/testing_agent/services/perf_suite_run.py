@@ -143,10 +143,11 @@ class PerfSuiteRunService:
         flags: list[Any] = []
         k6_version = ""
         if child is not None:
-            if item.status == "queued" and child.status not in {
-                PerfRunStatus.QUEUED.value,
-            }:
-                status = child.status
+            if item.status == "queued":
+                if child.status == PerfRunStatus.RUNNING.value:
+                    status = "running"
+                elif child.status in PERF_RUN_TERMINAL_STATUSES:
+                    status = _child_item_status(child.status)
             outcome = child.outcome or outcome
             error_message = child.error_message or error_message
             started_at = started_at or child.started_at

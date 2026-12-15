@@ -251,6 +251,9 @@ def test_perf_suite_runs_cases_serially(api):
     spec = snapshot.json()["runSpec"]
     assert spec["projectId"] == suite["projectId"]
     assert spec["sprintId"] == run["sprintId"]
+    child = api.get(f"/v1/perf-runs/{child_ids[0]}", headers=headers).json()["data"]
+    assert child["sprintId"] == run["sprintId"]
+    assert child["sprintName"] == "perf-sprint"
     assert spec["suiteId"] == suite["suiteId"]
     assert spec["suiteRunId"] == suite_run_id
     assert spec["caseId"] == _first["caseId"]
@@ -419,6 +422,18 @@ def test_perf_suite_continues_after_case_failure(api):
     assert detail["outcome"] == "inconclusive"
     assert detail["failedCount"] == 1
     assert detail["completedCount"] == 1
+
+
+def test_perf_suite_detail_while_stopping_claimed_task(api):
+    headers, suite, _, _, environment_id, connection_id = _setup(api, "suite-stop-claimed")
+    run = _run_suite(api, headers, suite["suiteId"], environment_id, connection_id)
+    task = _claim(api)
+    assert task["runId"] == run["items"][0]["childRunId"]
+    stopped = api.post(f"/v1/perf-suite-runs/{run['suiteRunId']}/stop", headers=headers)
+    assert stopped.json()["data"]["status"] == "stopping"
+    detail = _suite_detail(api, headers, run["suiteRunId"])
+    assert detail["status"] == "stopping"
+    assert detail["items"][0]["status"] == "queued"
 
 
 def test_perf_suite_stop_skips_remaining_cases(api):

@@ -15,7 +15,6 @@ export async function refreshRequirementAfterEdit(
     refreshes.push(
       client.resetQueries({ queryKey: ['generationChain', requirementId] }),
       client.resetQueries({ queryKey: ['candidateWorkflow', requirementId] }),
-      client.resetQueries({ queryKey: ['requirementDesignOverview', requirementId], exact: true }),
       client.resetQueries({ queryKey: ['profileCandidateCurrent', requirementId], exact: true }),
     )
   }

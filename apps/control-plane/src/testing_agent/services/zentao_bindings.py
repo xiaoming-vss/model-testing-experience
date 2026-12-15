@@ -95,7 +95,7 @@ class ZentaoBindings:
         )
         connection_id = connection.connection_id
 
-        existing_local = await self.repository.get_active_by_local_resource("project", project_id)
+        existing_local = await self.repository.active_project_binding(project_id)
         if existing_local is not None:
             raise ErrResourceBindingAlreadyExists()
 
@@ -115,14 +115,8 @@ class ZentaoBindings:
             raise dynamic_error(ErrZentaoRemoteResourceUnavailable, "禅道项目已删除")
 
         remote_project_id = str(int(remote_project.id))
-        remote_exists = await self.repository.exists_active_by_remote_resource(
-            provider,
-            connection_id,
-            "project",
-            remote_project_id,
-            instance=instance_key(connection.base_url),
-        )
-        if remote_exists:
+        key = instance_key(connection.base_url)
+        if await self.repository.has_active_zentao_project(key, remote_project_id):
             raise ErrRemoteResourceAlreadyBound()
 
         now = datetime.now(UTC)
@@ -132,7 +126,7 @@ class ZentaoBindings:
             provider=provider,
             connection_id=connection_id,
             instance_url=normalize_instance_url(connection.base_url),
-            instance_key=instance_key(connection.base_url),
+            instance_key=key,
             local_resource_type="project",
             local_resource_id=project_id,
             remote_resource_type="project",
@@ -181,12 +175,8 @@ class ZentaoBindings:
             return await self._create_project(project_id, body, user_id)
         if (
             remote_id != binding.remote_resource_id
-            and await self.repository.exists_active_by_remote_resource(
-                "zentao",
-                connection.connection_id,
-                "project",
-                remote_id,
-                instance=instance_key(connection.base_url),
+            and await self.repository.has_active_zentao_project(
+                instance_key(connection.base_url), remote_id
             )
         ):
             raise ErrRemoteResourceAlreadyBound()

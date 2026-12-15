@@ -2,23 +2,15 @@ import type { ReactNode } from 'react'
 import { cx } from '@/shared/utils/cx'
 import styles from '@/shared/styles/run-view.module.css'
 
-function ArtifactCountBadge({ children, className }: { children: ReactNode; className?: string }) {
-  return <span className={cx('inline-grid h-[17px] min-w-[17px] place-items-center rounded-full bg-app-surface-hover px-[5px] text-[9.5px] font-medium text-app-surface-text-muted', className)}>{children}</span>
+function ArtifactCountBadge({ children }: { children: ReactNode }) {
+  return <span className="inline-grid h-[17px] min-w-[17px] place-items-center rounded-full bg-app-surface-hover px-[5px] text-[9.5px] font-medium text-app-surface-text-muted">{children}</span>
 }
 
-export function ArtifactSectionHead({ title, count, action, as: Heading = 'h4', spacing = 'default', className }: {
-  title: ReactNode
-  count?: ReactNode
-  action?: ReactNode
-  as?: 'h3' | 'h4'
-  spacing?: 'default' | 'tight'
-  className?: string
-}) {
-  return <Heading className={cx('flex items-center gap-1.5 text-[11px] [font-weight:650] text-app-surface-text', spacing === 'tight' ? 'mb-1' : 'mb-[7px]', className)}>
+function ArtifactSectionHead({ title, count }: { title: ReactNode; count: number }) {
+  return <h4 className="mb-[7px] flex items-center gap-1.5 text-[11px] [font-weight:650] text-app-surface-text">
     {title}
-    {count !== undefined && count !== null ? <ArtifactCountBadge>{count}</ArtifactCountBadge> : null}
-    {action ? <span className="ml-auto">{action}</span> : null}
-  </Heading>
+    <ArtifactCountBadge>{count}</ArtifactCountBadge>
+  </h4>
 }
 
 const badgeToneClass = {

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import shutil
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -40,10 +41,11 @@ def mixed():
 
 def test_exact_fraction_and_chain_scope(tmp_path: Path) -> None:
     source = mixed()
-    compiled = compile_run_spec(RunSpec.model_validate(source), tmp_path, tmp_path, Settings())
-    scenarios = compiled.plan["options"]["scenarios"]
+    compile_run_spec(RunSpec.model_validate(source), tmp_path, tmp_path, Settings())
+    plan = json.loads((tmp_path / "plan.json").read_text(encoding="utf-8"))
+    scenarios = plan["options"]["scenarios"]
     assert [(v["rate"], v["timeUnit"]) for v in scenarios.values()] == [(7, "2s"), (3, "2s")]
-    assert "steps" not in compiled.plan
+    assert "steps" not in plan
     a, b = source["case"]["chains"]
     a["steps"][0]["extract"] = [{"name": "id", "path": "id"}]
     b["steps"][0]["path"] = "/{{var.id}}"

@@ -25,7 +25,7 @@ export type CreateTestOrderPayload = {
   sourceOrderId?: string
 }
 
-export type UpdateTestOrderPayload = Partial<CreateTestOrderPayload>
+export type UpdateTestOrderPayload = Partial<Omit<CreateTestOrderPayload, 'sourceOrderId'>>
 
 export type TestOrderEntryStatus = 'pending' | 'passed' | 'failed' | 'blocked' | 'skipped'
 
@@ -116,17 +116,20 @@ export type TestOrderGraphInput = {
   case_requirement_links?: TestOrderGraphInputLink[]
 }
 
-export type TestOrderGraphRun = {
+export type TestOrderGraphRunSummary = {
   runId?: string
   taskId?: string
   status?: ApiCaseGenerateTaskRunStatus
   stageStatus?: string
   errorMessage?: string
+  createdAt?: string
+}
+
+export type TestOrderGraphRun = TestOrderGraphRunSummary & {
   /** 图谱 JSON 落在这里（不是 configJson）。 */
   resultYaml?: string
   /** 回显的派发配置：节点名称要用里面的 `graphInput.cases`（图谱本身只存 case_id）。 */
   configJson?: string | Record<string, unknown>
-  createdAt?: string
 }
 
 export type TestOrderGraph = {

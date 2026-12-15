@@ -120,20 +120,20 @@ export type TestReportGenerateRunSnapshot = {
   [key: string]: unknown
 }
 
-export type TestReportGenerateRun = {
+export type TestReportGenerateRunSummary = {
   runId?: string
   projectId?: string
   sprintId?: string
   status?: TestReportGenerateRunStatus
-  connectionId?: string
-  llmConnectionId?: string
-  instruction?: string
-  resultYaml?: string
-  resultSummaryJson?: unknown
   errorMessage?: string
-  snapshotJson?: TestReportGenerateRunSnapshot
   createdAt?: string
   updatedAt?: string
   startedAt?: string
   finishedAt?: string
+}
+
+export type TestReportGenerateRun = TestReportGenerateRunSummary & {
+  resultYaml?: string
+  resultSummaryJson?: unknown
+  snapshotJson?: TestReportGenerateRunSnapshot
 }

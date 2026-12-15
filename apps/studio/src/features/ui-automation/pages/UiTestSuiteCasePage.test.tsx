@@ -54,7 +54,7 @@ const caseRun = {
   status: 'success' as const,
   success: true,
   durationMs: 1840,
-  currentUrl: 'http://localhost:5173/dashboard',
+  snapshot: { suite: { viewportWidth: 1440 } },
   usedVariables: [
     { name: 'username', value: 'admin', orderNo: 2, secret: false },
     { name: 'password', value: '********', orderNo: 2, secret: true },
@@ -128,7 +128,7 @@ async function openCase(name: string) {
   return user
 }
 
-it('顶栏给出测试集、需求、迭代、就绪结论与上次运行，运行测试集提交运行配置', async () => {
+it('顶栏给出测试集、需求、迭代、就绪结论与上次运行，运行测试集只提交环境', async () => {
   const run = vi.spyOn(api, 'runUiTestSuite').mockResolvedValue({ suiteRunId: 'suite-run-2', status: 'running' })
   const { container, client } = renderPage()
 
@@ -147,11 +147,6 @@ it('顶栏给出测试集、需求、迭代、就绪结论与上次运行，运�
   await waitFor(() =>
     expect(run).toHaveBeenCalledWith('suite-1', {
       environmentId: 'env-ui-1',
-      headless: false,
-      slowMoMs: 300,
-      viewportWidth: 1440,
-      viewportHeight: 900,
-      defaultStepTimeoutMs: 5000,
     }),
   )
   client.clear()
@@ -456,8 +451,8 @@ it('调试运行后右栏给出截图回放、关键帧与控制台日志', asyn
   await waitFor(() => expect(container.querySelector('.ui-wb-replay-overlay')).toBeTruthy())
   const replay = within(container.querySelector('.ui-wb-replay') as HTMLElement)
   expect(container.querySelector('.ui-wb-replay-canvas')).toHaveStyle({ aspectRatio: '1440 / 900' })
-  // 浏览器外壳显示运行时的地址与状态，舞台叠加当前步骤
-  expect(replay.getByText('http://localhost:5173/dashboard')).toBeInTheDocument()
+  // 浏览器外壳显示运行 ID 与状态，舞台叠加当前步骤
+  expect(replay.getByText('case-run-1')).toBeInTheDocument()
   expect(replay.getByText('AUT DONE')).toBeInTheDocument()
   expect(replay.getByText('Step 1: open（打开登录页）')).toBeInTheDocument()
   expect(replay.getByText('1 / 2')).toBeInTheDocument()
@@ -466,6 +461,8 @@ it('调试运行后右栏给出截图回放、关键帧与控制台日志', asyn
   expect(replay.getByRole('button', { name: '跳转到第 2 步 输入用户名' })).toBeInTheDocument()
 
   await userEvent.click(screen.getByRole('tab', { name: '执行日志' }))
+  await user.click(screen.getByRole('button', { name: /运行快照/ }))
+  expect(screen.getByText(/viewportWidth/)).toBeInTheDocument()
   // 控制台：逐步骤日志 + 汇总结论 + 真实指标
   const consoleCard = within(container.querySelector('.ui-wb-console') as HTMLElement)
   expect(consoleCard.getByText('open("打开登录页")')).toBeInTheDocument()

@@ -1,15 +1,6 @@
 /* 完整用例图谱工作台：画布、索引抽屉、图内用例卡与编辑字段。
  * 布局与排版由组件 utility 承担；这里只保留跨页面复用的表面和节点形态。 */
 
-.treeNodeWrap {
-  display: inline-flex;
-  border-radius: 12px;
-}
-
-.treeNodeWrapSelected {
-  box-shadow: 0 0 0 2px var(--app-accent-border);
-}
-
 .caseNodeWrap {
   width: 360px;
   height: 46px;

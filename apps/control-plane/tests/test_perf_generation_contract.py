@@ -222,3 +222,68 @@ def test_worker_and_platform_use_same_readiness_rules():
     producer = ROOT / "apps/control-plane/src/testing_agent/domain/perf_review.py"
     consumer = ROOT / "apps/ai-worker/src/testing_agent_ai_worker/tasks/perf_review.py"
     assert producer.read_bytes() == consumer.read_bytes()
+
+
+async def test_perf_import_compares_editor_bindings_by_version_before_confirmation(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from testing_agent.core.errors import AppError
+    from testing_agent.services import perf_candidate_import as importer
+    from testing_agent.services import test_data
+
+    src = sample("5-caseInput")
+    src["design"]["plans"][1]["datasets"].append(
+        dict(
+            key="sku",
+            scenarioId="browse",
+            columns=["id"],
+            exclusive=True,
+            strategy="unique_per_iteration",
+            onExhausted="fail",
+        )
+    )
+    value = sample("6-cases")
+    value["cases"][1]["chains"][0]["steps"][0]["path"] += "?id={{data.id}}"
+    source = SimpleNamespace(
+        requirement_id="req",
+        source_snapshot={"config": {"perfInput": src}},
+        content=json.dumps(value),
+    )
+    bindings = {"mix:sku": "f1"}
+    specs = assemble_cases(src, value, {"mix:sku": "samples.csv"})
+    rows = [
+        SimpleNamespace(
+            case_id=str(i),
+            name=spec["case"]["name"],
+            suite_id="suite",
+            order_no=i,
+            invalidated_at=None,
+            data_files_json=[],
+            version=1,
+            yaml="old",
+        )
+        for i, spec in enumerate(specs)
+    ]
+    rows[1].data_files_json = [
+        dict(fileId="f1", filename="samples.csv", size=8, sha256="hash", testDataVersion=1)
+    ]
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.return_value = SimpleNamespace(
+        file_id="f1", filename="samples.csv", size=8, sha256="hash", content_type="text/csv"
+    )
+    monkeypatch.setattr(
+        importer,
+        "lock_performance_target",
+        AsyncMock(return_value=(SimpleNamespace(project_id="p"), rows)),
+    )
+    monkeypatch.setattr(test_data, "shared_version", AsyncMock(return_value=1))
+    await importer.apply_performance_import(session, source, "suite", "u", True, False, bindings)
+    assert rows[1].version == 2
+    rows[1].data_files_json[0]["testDataVersion"] = 2
+    with pytest.raises(AppError, match="不同数据版本"):
+        await importer.apply_performance_import(
+            session, source, "suite", "u", False, True, bindings
+        )

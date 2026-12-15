@@ -33,7 +33,7 @@ type CanvasProps = {
   onOpenStage: (kind: GenerationChainKind, stage: GenerationChainStage, origin?: HTMLElement) => void
   onOpenSpecial: (kind: 'content' | 'codeRisk' | 'repositoryProfile' | 'relations', origin?: HTMLElement) => void
   onOpenProfileTab?: (tab: RepositoryProfileHubTab, origin?: HTMLElement) => void
-  onOpenTab: (kind: 'content' | GenerationChainKind) => void
+  onInitialize: () => void
 }
 
 const nodeTypes = { chainGroup: ChainGroup, stage: StageCard, special: SpecialCard, profile: ProfileCard, relations: RelationsCard }
@@ -86,7 +86,7 @@ function FlowEdge(props: EdgeProps<GenerationFlowEdge>) {
 }
 const edgeTypes = { generationFlow: FlowEdge }
 const isStaggeredGroup = (node: CanvasNode) => node.type === 'chainGroup' && isStaggered(node.data.kind)
-function buildCanvas({ chains, selected, special, profileHubTab, apiMatchChip, profile, relations, canWrite, sourceSelected, onSelectSource, onOpenStage, onOpenSpecial, onOpenProfileTab, onOpenTab }: CanvasProps) {
+function buildCanvas({ chains, selected, special, profileHubTab, apiMatchChip, profile, relations, canWrite, sourceSelected, onSelectSource, onOpenStage, onOpenSpecial, onOpenProfileTab, onInitialize }: CanvasProps) {
   const nodes: CanvasNode[] = [
     { id: 'document', type: 'special', position: documentPosition, style: { width: 184 }, data: { kind: 'content', active: special === 'content', onOpen: (origin) => onOpenSpecial('content', origin) } },
     { id: 'risk', type: 'special', position: riskPosition, style: { width: 300 }, data: { kind: 'codeRisk', active: special === 'codeRisk', onOpen: (origin) => onOpenSpecial('codeRisk', origin) } },
@@ -112,7 +112,7 @@ function buildCanvas({ chains, selected, special, profileHubTab, apiMatchChip, p
       : chain.kind === 'function' ? functionGroupHeight : staggered ? staggeredGroupHeight : compactGroupHeight
     const kind = chain.kind
     const onSelect: GroupAction | undefined = kind === 'ui' || kind === 'api' ? origin => onSelectSource(kind, origin) : undefined
-    nodes.push({ id: groupId, type: 'chainGroup', position: { x: layout.x, y: layout.y }, style: { width: groupWidth, height: groupHeight }, data: { kind, label: chain.label, status, active: kind === sourceSelected || (kind === 'api' && special === 'repositoryProfile' && profileHubTab === 'match'), matchChipLabel: kind === 'api' ? apiMatchChip?.label : undefined, matchRunning: kind === 'api' ? apiMatchChip?.running : undefined, onSelect, unconfigured: !chain.configured, readOnlyUnconfigured: !canWrite && (kind === 'requirement_analysis' || kind === 'function' || kind === 'perf'), onConfigure: onSelect ?? (() => onOpenTab(kind)) } })
+    nodes.push({ id: groupId, type: 'chainGroup', position: { x: layout.x, y: layout.y }, style: { width: groupWidth, height: groupHeight }, data: { kind, label: chain.label, status, active: kind === sourceSelected || (kind === 'api' && special === 'repositoryProfile' && profileHubTab === 'match'), matchChipLabel: kind === 'api' ? apiMatchChip?.label : undefined, matchRunning: kind === 'api' ? apiMatchChip?.running : undefined, onSelect, unconfigured: !chain.configured, readOnlyUnconfigured: !canWrite && (kind === 'requirement_analysis' || kind === 'function' || kind === 'perf'), onConfigure: onSelect ?? onInitialize } })
     if (!chain.configured) continue
     stages.forEach((entry, index) => {
       const id = `${chain.kind}:${entry.stage}`
@@ -219,8 +219,8 @@ function buildCanvas({ chains, selected, special, profileHubTab, apiMatchChip, p
   return { nodes, edges: edges.map((edge): GenerationFlowEdge => ({ ...edge, type: 'generationFlow', data: { ...edge.data, running: runningStages.has(edge.source) }, markerEnd: { type: MarkerType.ArrowClosed }, style: { stroke: 'var(--app-accent)', strokeWidth: 1.5, ...edge.style } })) }
 }
 function CanvasInner(props: CanvasProps) {
-  const { chains, selected, special, profileHubTab, apiMatchChip, profile, relations, canWrite, sourceSelected, onSelectSource, onOpenStage, onOpenSpecial, onOpenProfileTab, onOpenTab } = props
-  const graph = useMemo(() => buildCanvas({ chains, selected, special, profileHubTab, apiMatchChip, profile, relations, canWrite, sourceSelected, onSelectSource, onOpenStage, onOpenSpecial, onOpenProfileTab, onOpenTab }), [chains, selected, special, profileHubTab, apiMatchChip, profile, relations, canWrite, sourceSelected, onSelectSource, onOpenStage, onOpenSpecial, onOpenProfileTab, onOpenTab])
+  const { chains, selected, special, profileHubTab, apiMatchChip, profile, relations, canWrite, sourceSelected, onSelectSource, onOpenStage, onOpenSpecial, onOpenProfileTab, onInitialize } = props
+  const graph = useMemo(() => buildCanvas({ chains, selected, special, profileHubTab, apiMatchChip, profile, relations, canWrite, sourceSelected, onSelectSource, onOpenStage, onOpenSpecial, onOpenProfileTab, onInitialize }), [chains, selected, special, profileHubTab, apiMatchChip, profile, relations, canWrite, sourceSelected, onSelectSource, onOpenStage, onOpenSpecial, onOpenProfileTab, onInitialize])
   const [nodes, setNodes, onNodesChange] = useNodesState<CanvasNode>(graph.nodes)
   const [edges, setEdges, onEdgesChange] = useEdgesState(graph.edges)
   const frameRef = useRef<HTMLDivElement>(null)

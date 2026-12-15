@@ -18,9 +18,7 @@ function workspace(isCurrent: boolean) {
   return {
     value: {
       profileCandidateMode: true,
-      materialCandidateMode: true,
       currentMaterialAvailable: true,
-      selectedCandidateId: 'aaaaaaaa-1111',
       selectedProfileView: view('aaaaaaaa-1111'),
       latestProfileView: view('aaaaaaaa-1111'),
       candidateViews: [view('aaaaaaaa-1111'), view('bbbbbbbb-2222')],

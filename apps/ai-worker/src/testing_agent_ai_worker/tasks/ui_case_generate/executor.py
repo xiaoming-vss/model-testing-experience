@@ -238,18 +238,6 @@ class UiCaseExecutor(TaskExecutor):
         )
 
 
-def _validate_ui_cases_yaml(output_yaml: str) -> int:
-    parsed = parse_yaml(output_yaml)
-    if isinstance(parsed, list):
-        cases = parsed
-    else:
-        raise ModelContractError("UI 用例结果顶层必须是 YAML list")
-
-    for case_index, case in enumerate(cases, start=1):
-        _validate_ui_case(case, case_index)
-    return len(cases)
-
-
 def _validate_ui_case(case: object, case_index: int) -> None:
     if not isinstance(case, dict):
         raise ModelContractError(f"第 {case_index} 条 UI 用例必须是 mapping")
@@ -333,10 +321,9 @@ def _validate_ui_stage_yaml(output_yaml: str) -> int:
     parsed = parse_yaml(output_yaml)
     if not isinstance(parsed, list):
         raise ModelContractError("UI 用例结果顶层必须是 YAML list")
-    output_yaml = yaml.safe_dump(
-        [compile_case(case, for_validation=True) for case in parsed], allow_unicode=True
-    )
-    count = _validate_ui_cases_yaml(output_yaml)
+    cases = [compile_case(case, for_validation=True) for case in parsed]
+    for index, case in enumerate(cases, 1):
+        _validate_ui_case(case, index)
     case_fields = {"name", "enabled", "stepsJson", "orderNo"}
     step_fields = {
         "orderNo",
@@ -351,7 +338,7 @@ def _validate_ui_stage_yaml(output_yaml: str) -> int:
         "missingFields",
         "saveTo",
     }
-    for case in parse_yaml(output_yaml):
+    for case in cases:
         if set(case) - case_fields:
             raise ModelContractError("UI 用例包含不支持的字段")
         for raw_step in case["stepsJson"]:
@@ -372,4 +359,4 @@ def _validate_ui_stage_yaml(output_yaml: str) -> int:
                     raise ModelContractError("等待时间必须是非负毫秒数")
             elif UI_KEYWORD_RULES[keyword].operation == "required" and not isinstance(value, str):
                 raise ModelContractError("operationValue 必须是字符串")
-    return count
+    return len(cases)

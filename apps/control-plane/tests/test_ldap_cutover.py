@@ -1,6 +1,7 @@
 from dataclasses import replace
 
 import pytest
+from support.ldap_cutover import apply_test_mode
 from support.ldap_cutover import (
     ldap_settings as ldap_settings,
 )
@@ -20,7 +21,7 @@ async def test_cutover_preserves_admin_disabled_records_and_retries(session):
     service = AuthModeService(runtime, ldap_settings())
     with pytest.raises(AppError):
         await service.require_current()
-    assert await service.switch()
+    assert await apply_test_mode(service)
     users = UserRepository(session)
     local = await users.get_by_user_id("local")
     assert local.status == "pending_ldap" and local.token_version == 3 and local.password == "hash"
@@ -32,15 +33,15 @@ async def test_cutover_preserves_admin_disabled_records_and_retries(session):
     ldap = await users.get_by_user_id("ldap")
     assert ldap.status == "active" and ldap.token_version == 2
     assert await service.require_current() == 1
-    assert not await service.switch()
+    assert not await apply_test_mode(service)
     assert (await users.get_by_user_id("ldap")).token_version == 2
 
 
 async def test_disable_does_not_restore_pending_or_local_password(session):
     runtime = AuthRuntimeRepository(session)
-    await AuthModeService(runtime, ldap_settings()).switch()
+    await apply_test_mode(AuthModeService(runtime, ldap_settings()))
     local = AuthModeService(runtime, Settings.from_mapping({}))
-    assert await local.switch()
+    assert await apply_test_mode(local)
     assert await local.require_current() == 2
     users = UserRepository(session)
     assert (await users.get_by_user_id("local")).status == "pending_ldap"
@@ -51,12 +52,12 @@ async def test_disable_does_not_restore_pending_or_local_password(session):
 async def test_config_change_fences_old_instance_without_repeated_revocation(session):
     runtime = AuthRuntimeRepository(session)
     old = ldap_settings()
-    await AuthModeService(runtime, old).switch()
+    await apply_test_mode(AuthModeService(runtime, old))
     new = replace(old, ldap=old.ldap.model_copy(update={"auto_link_by_username": True}))
     service = AuthModeService(runtime, new)
     with pytest.raises(AppError):
         await service.require_current()
-    await service.switch()
+    await apply_test_mode(service)
     assert await service.require_current() == 2
     with pytest.raises(AppError):
         await AuthModeService(runtime, old).require_current()
@@ -69,7 +70,7 @@ async def test_missing_usable_admin_aborts_all_changes(session):
     admin.must_change_password = True
     await session.commit()
     with pytest.raises(AppError):
-        await AuthModeService(AuthRuntimeRepository(session), ldap_settings()).switch()
+        await apply_test_mode(AuthModeService(AuthRuntimeRepository(session), ldap_settings()))
     assert (await users.get_by_user_id("local")).status == "active"
     assert (await AuthRuntimeRepository(session).get()).generation == 0
 
@@ -79,7 +80,7 @@ async def test_stale_local_instance_cannot_enable_pending_user(session):
     from testing_agent.services.user_admin import UserAdminService
 
     runtime = AuthRuntimeRepository(session)
-    await AuthModeService(runtime, ldap_settings()).switch()
+    await apply_test_mode(AuthModeService(runtime, ldap_settings()))
     settings = Settings.from_mapping({})
     admin = UserAdminService(
         UserRepository(session),

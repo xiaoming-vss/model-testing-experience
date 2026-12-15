@@ -74,14 +74,3 @@
 .scope :global(.gc-artifact-scroll.is-profile-reading) {
   padding: 16px 24px 24px;
 }
-
-/* 产物宿主：需求评审/范围分析嵌入生成链滚动区时改由内容自己管理滚动。 */
-.scope :global(.gc-workspace > .gc-reading-body > .gc-artifact-scroll:is(.is-requirement-review, .is-requirement-analysis)) { margin: 0; }
-.scope :global(.gc-artifact-scroll.is-requirement-review:has(> .requirementReviewRoot)) {
-  display: flex;
-  flex-direction: column;
-  margin: 0 -24px;
-  padding: 0;
-  border-top: 0;
-  overflow: hidden;
-}

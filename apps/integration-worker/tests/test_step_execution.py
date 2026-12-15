@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 
 from testing_agent_integration_worker.core.errors import PreflightError
-from testing_agent_integration_worker.domain.bug_description import DescriptionError
+from testing_agent_integration_worker.domain.bug_description import native_image_url
 from testing_agent_integration_worker.domain.execution import Execution, ExecutionWindow
 from testing_agent_integration_worker.gateways.mcp import McpCallError
 from testing_agent_integration_worker.repositories.evidence import EvidenceRepository
@@ -152,12 +152,26 @@ async def test_unexpected_error_is_classified_and_logged_without_its_message(tmp
 
 
 @pytest.mark.parametrize(
-    "status, code",
-    [(409, "baseline_changed"), (400, "input_changed")],
+    "file, code",
+    [
+        ({}, "baseline_changed"),
+        ({"objectType": "bug", "objectID": "1", "extension": "txt"}, "input_changed"),
+    ],
 )
-def test_description_error_is_a_preflight_error_with_a_code(status, code):
-    error = DescriptionError(status, "图片不属于原 Bug", status)
+def test_native_image_preflight_error_code(file, code):
+    with pytest.raises(PreflightError) as error:
+        native_image_url(file, "http://zentao.fixture", 1)
+    assert error.value.code == code
 
-    assert isinstance(error, PreflightError)
-    assert error.code == code
-    assert error.http_status == status
+
+async def test_instance_change_after_permit_preserves_error_code(tmp_path):
+    class ChangedGateway(Gateway):
+        async def verify_instance(self, target):
+            raise PreflightError("baseline_changed", "instance changed")
+
+    def unexpected_write():
+        pytest.fail("write must not start when the instance changed")
+
+    event, _ = await _run(_permit(), ChangedGateway(write=unexpected_write), tmp_path)
+    assert event.status == "failed"
+    assert event.result.error_code == "baseline_changed"

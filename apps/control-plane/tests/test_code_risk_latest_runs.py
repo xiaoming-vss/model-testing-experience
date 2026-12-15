@@ -2,6 +2,7 @@
 
 import asyncio
 
+from support.database_read_paths import NOW
 from support.project_api import account, api, project, requirement  # noqa: F401
 
 from testing_agent.models.ai_execution import AiExecution
@@ -29,11 +30,13 @@ def _seed_runs(client, user_id, task_id, stage_id):
                         execution_id="exec-a",
                         task_id=task_id,
                         requested_by=user_id,
+                        created_at=NOW,
                     ),
                     AiExecution(
                         execution_id="exec-b",
                         task_id=task_id,
                         requested_by=user_id,
+                        created_at=NOW,
                     ),
                 ]
             )
@@ -50,10 +53,18 @@ def _seed_runs(client, user_id, task_id, stage_id):
                         output_content="",
                     ),
                     AiGenerationAttempt(
-                        id="attempt-b",
+                        id="attempt-b-first",
                         stage_id=stage_id,
                         execution_id="exec-b",
                         attempt_no=2,
+                        operation="generate",
+                        status="failed",
+                    ),
+                    AiGenerationAttempt(
+                        id="attempt-b",
+                        stage_id=stage_id,
+                        execution_id="exec-b",
+                        attempt_no=3,
                         operation="generate",
                         status="success",
                         output_content="risks: []",
@@ -81,6 +92,12 @@ def test_latest_runs_return_one_summary_per_task(api):  # noqa: F811
     assert items[0]["status"] == "success"
     assert items[0]["runId"] == "exec-b"
     assert second not in {item["taskId"] for item in items}
+
+    filtered = api.get(
+        f"/v1/projects/{pid}/code-risk-analysis-tasks?status=success", headers=owner
+    ).json()["data"]
+    assert [item["taskId"] for item in filtered["items"]] == [first]
+    assert filtered["statusCounts"] == {"success": 1, "": 1}
 
 
 def test_latest_runs_honor_project_read_access(api):  # noqa: F811

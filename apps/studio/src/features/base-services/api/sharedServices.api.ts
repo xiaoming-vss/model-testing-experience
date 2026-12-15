@@ -33,7 +33,7 @@ const path = (projectId: string, provider: ServiceProvider, serviceId?: string) 
 export const sharedServicesApi = {
   mcpTemplates: (projectId: string) => request<ListResponse<McpTemplate>>(`${path(projectId, 'mcp')}/templates`),
   list: (projectId: string, provider: ServiceProvider) => request<ListResponse<SharedService>>(path(projectId, provider)),
-  create: (projectId: string, provider: ServiceProvider, body: ServiceConfiguration) =>
+  create: (projectId: string, provider: ServiceProvider, body: Omit<ServiceConfiguration, 'confirmInstanceSwitch'>) =>
     request<SharedService>(path(projectId, provider), { method: 'POST', body: JSON.stringify(body) }),
   rename: (projectId: string, provider: ServiceProvider, serviceId: string, name: string, baseUrl?: string, confirmInstanceSwitch?: boolean, allowHttp?: boolean, insecureSkipVerify?: boolean) =>
     request<SharedService>(path(projectId, provider, serviceId), { method: 'PATCH', body: JSON.stringify({ name, ...(baseUrl === undefined ? {} : { baseUrl }), ...(confirmInstanceSwitch === undefined ? {} : { confirmInstanceSwitch }), ...(allowHttp === undefined ? {} : { allowHttp }), ...(insecureSkipVerify === undefined ? {} : { insecureSkipVerify }) }) }),

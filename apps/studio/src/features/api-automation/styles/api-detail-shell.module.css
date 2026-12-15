@@ -96,9 +96,7 @@
   margin: 10px 16px 0;
 }
 
-.scope :global(.api-wb-console-body > .api-case-run-result-pre),
-.scope :global(.api-wb-console-body > .ant-empty),
-.scope :global(.api-wb-console-body > .api-case-run-result-subsection) {
+.scope :global(.api-wb-console-body > .ant-empty) {
   margin: 0;
   border: 1px solid var(--srf-card-border);
   border-radius: var(--srf-radius-control);

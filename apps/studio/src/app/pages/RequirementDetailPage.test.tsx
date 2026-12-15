@@ -123,7 +123,6 @@ it('从富文本切换 Word 后必须上传新文件，再同时保存名称与�
     ['generationChain', 'req', 'overview'],
     ['generationChain', 'req', 'function', 'detail'],
     ['candidateWorkflow', 'req', 'function', 'detailed_cases', 'current'],
-    ['requirementDesignOverview', 'req'],
     profileKey,
   ]
   generationKeys.forEach(key => client.setQueryData(key, '旧文档的结果'))

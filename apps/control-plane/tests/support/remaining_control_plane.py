@@ -47,27 +47,22 @@ class FakeResourceBindingRepository:
         self.committed = False
         self.refreshed = None
 
+    async def get_project_for_update(self, project_id):
+        return await self.get_project(project_id)
+
     async def get_project(self, project_id):
         assert project_id == "project-1"
         return self.project
 
-    async def get_active_by_local_resource(self, resource_type, resource_id):
-        assert (resource_type, resource_id) == ("project", "project-1")
+    async def active_project_binding(self, project_id):
+        assert project_id == "project-1"
         return self.active_local
 
-    async def exists_active_by_remote_resource(
-        self,
-        provider,
-        connection_id,
-        remote_resource_type,
-        remote_resource_id,
-        *,
-        instance="",
-    ):
-        assert provider == "zentao"
-        assert connection_id == "conn-1"
-        assert remote_resource_type == "project"
-        assert remote_resource_id == "101"
+    async def has_active_zentao_project(self, instance, remote_id):
+        from testing_agent.services.service_instance import instance_key
+
+        assert instance == instance_key("https://zentao.example")
+        assert remote_id == "101"
         return self.remote_exists
 
     def add(self, binding):

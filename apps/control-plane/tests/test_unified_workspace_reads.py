@@ -103,9 +103,7 @@ def test_overview_count(monkeypatch, stage, adopted, content, expected):
     monkeypatch.setattr(chain_view, "read_candidate_chain_status", AsyncMock(return_value=[row]))
     monkeypatch.setattr(chain_view, "interface_configuration_state", AsyncMock(return_value=None))
     result = asyncio.run(
-        chain_view.build_chain_view(
-            AsyncMock(), "req", "api", SimpleNamespace(task_id="task"), detail=False
-        )
+        chain_view.build_chain_view(AsyncMock(), "req", "api", SimpleNamespace(task_id="task"))
     )
     for item in result.stages:
         data = item.model_dump(by_alias=True)

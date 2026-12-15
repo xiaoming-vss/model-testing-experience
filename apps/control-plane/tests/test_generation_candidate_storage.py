@@ -7,6 +7,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from support.candidate_freeze import freeze_candidate_for_reference
 
 from testing_agent.domain.generation_chain import CANDIDATE_DELETED_REASON
 from testing_agent.models import Base
@@ -15,7 +16,6 @@ from testing_agent.repositories.generation_candidate_storage import (
     clear_current_if_unchanged,
     delete_candidate_if_unchanged,
     edit_unfrozen_candidate_if_unchanged,
-    freeze_candidate_for_reference,
     get_stage_candidate,
     list_candidate_summaries,
     reject_candidate_if_unchanged,

@@ -149,6 +149,27 @@ def _identity_value(value: Any, limit: int) -> bool:
     )
 
 
+def _check_snapshot_identity(
+    data: dict[str, Any], task_id: str, run_id: str | None
+) -> None:
+    # Only parent identities belong to the lease. Collection items have their own run IDs.
+    for record in (
+        data,
+        data.get("caseRun"),
+        data.get("suiteRun"),
+        data.get("collectionRun"),
+    ):
+        if not isinstance(record, dict):
+            continue
+        if record.get("taskId", task_id) != task_id:
+            raise ValueError("快照 taskId 与领取任务不一致")
+        if run_id and (
+            record.get("runId", run_id) != run_id
+            or record.get("suiteRunId", run_id) != run_id
+        ):
+            raise ValueError("快照运行 ID 与领取任务不一致")
+
+
 class ControlPlaneClient:
     """控制面客户端类"""
 
@@ -296,6 +317,7 @@ class ControlPlaneClient:
                         raise ExecutionLeaseLost()
                     if data is None:
                         raise ValueError(f"{domain} task {task_id} snapshot is empty")
+                    _check_snapshot_identity(data, task_id, headers.get("X-Run-Id"))
                     return data
 
                 if not retryable:
@@ -579,8 +601,6 @@ class ControlPlaneClient:
             payload: 完成负载
         """
         result = self._serialize(payload)
-        result.pop("itemId")
-        result.pop("currentUrl")
         body = {
             "workerId": self._config.worker_id,
             **self._artifacts.publish(task_id, result),
@@ -602,8 +622,6 @@ class ControlPlaneClient:
             payload: 完成负载
         """
         result = self._serialize(payload)
-        result.pop("suiteId", None)
-        result.pop("currentUrl")
         body = {
             "workerId": self._config.worker_id,
             **self._artifacts.publish(task_id, result),

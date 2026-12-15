@@ -264,12 +264,12 @@ export function useInterfaceDetailPage() {
   const updateTagsText: typeof setTagsText = value => { if (!isEditBlocked()) { setTagsText(value); markDirty() } }
   const updateJsonTexts: typeof setJsonTexts = value => { if (!isEditBlocked()) { setJsonTexts(value); markDirty() } }
 
-  const { openTabs, closeTab, removeTabSilently } = useOpenInterfaceTabs({
+  const { removeTabSilently, ...tabNavigation } = useOpenInterfaceTabs({
     projectId,
     draft,
     isCreate,
     activeInterfaceId: interfaceId,
-    onNavigateInterface: id => navigate(`/asset-library/interfaces/${id}`),
+    navigate, dirty,
   })
 
   function confirmDelete() {
@@ -293,7 +293,7 @@ export function useInterfaceDetailPage() {
     draft, dirty, tagsText, setTagsText: updateTagsText, jsonTexts, setJsonTexts: updateJsonTexts,
     activeTab, setActiveTab, importOpen, setImportOpen, interfaceQuery, selectedRepository, interfaceInActiveProject,
     editLocked, isSaving, isDeleting, isTargetBusy, saveLocked, saveMutation, submitSave, deleteMutation,
-    patch, changePath, changeRepository, confirmDelete, tabs, openTabs, closeTab, treeView, ...groupActions,
+    patch, changePath, changeRepository, confirmDelete, tabs, treeView, ...tabNavigation, ...groupActions,
   } as const
 }
 

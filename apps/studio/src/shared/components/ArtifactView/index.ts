@@ -10,5 +10,4 @@ export {
   ArtifactField,
   ArtifactKicker,
   ArtifactRefChips,
-  ArtifactSectionHead,
 } from './ArtifactDetail'

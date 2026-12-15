@@ -44,7 +44,6 @@ export function blankInterface(softwareRepositoryId: string): ApiInterface {
     responseExample: null,
     security: null,
     securitySchemes: null,
-    sourceType: 'manual',
     version: 1,
     requirements: [],
     source: { type: 'manual', name: '', url: '', version: '', importedAt: null },

@@ -191,15 +191,14 @@ class HttpClaimTaskSource:
         return task
 
     def _fetch_llm_credentials(self, task_id: str) -> LlmCredentials:
-        """补拉模型凭证。
-
-        这里和 claim/snapshot 分开调用，是为了继续兼容现有平台的三段式协议。
-        """
+        """按当前领取任务读取模型凭证。"""
 
         path = task_path(self.llm_credentials_path_template, task_id)
         payload = read_task_input(self.client, path)
         if not payload:
             raise TaskSourceError(f"LLM 凭证响应为空: task_id={task_id}")
+        if payload.get("taskId", task_id) != task_id:
+            raise TaskSourceError("LLM 凭证与领取的 taskId 不一致")
         try:
             credentials = PlatformLlmCredentials.model_validate(payload)
         except ValidationError as exc:
@@ -220,20 +219,27 @@ class HttpClaimTaskSource:
         raw_snapshot: dict[str, object],
         lease_deadline_monotonic: float,
     ) -> Task:
-        """把平台 claim/snapshot 响应映射成内部任务模型。
-
-        字段优先级需要兼容平台响应位置漂移，因此会做多层回退合并。
-        """
-
+        """校验领取身份后读取快照，旧快照缺省的上下文沿用领取值。"""
         snapshot_task = snapshot_response.run
+        if snapshot_response.task_type != claimed_task.task_type:
+            raise TaskSourceError("任务快照与领取的 taskType 不一致")
+        if snapshot_task.attempt_id and snapshot_task.attempt_id != claimed_task.attempt_id:
+            raise TaskSourceError("任务快照与领取的 attemptId 不一致")
 
         checkpoint_enabled = (
             snapshot_response.checkpoint_enabled
             if snapshot_response.checkpoint_enabled is not None
             else bool(claimed_task.checkpoint_enabled)
         )
-        current_stage = snapshot_response.current_stage or claimed_task.current_stage
-        config_json = snapshot_response.config_json or claimed_task.config_json
+        fields = snapshot_response.model_fields_set
+        current_stage = (
+            snapshot_response.current_stage
+            if "current_stage" in fields
+            else claimed_task.current_stage
+        )
+        config_json = (
+            snapshot_response.config_json if "config_json" in fields else claimed_task.config_json
+        )
         task_type = snapshot_response.task_type
         if task_type.strip().lower() == "functional_case_generate":
             # 功能用例消费的是需求理解 JSON，不是原始需求文档；documentType 不参与格式判断。
@@ -248,7 +254,7 @@ class HttpClaimTaskSource:
 
         return Task(
             task_id=claimed_task.task_id,
-            attempt_id=claimed_task.attempt_id or snapshot_task.attempt_id,
+            attempt_id=claimed_task.attempt_id,
             generate_task_id=claimed_task.generate_task_id or snapshot_task.generate_task_id,
             task_type=task_type,
             name=snapshot_task.name,

@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import type { RequirementOption } from '@/domain/requirements/types'
 import { useQuery } from '@tanstack/react-query'
 import { api, type Requirement } from '@/services/api'
-import { normalizeRequirementId, normalizeSprintId, pickCreatedAt } from '@/utils/format'
+import { normalizeRequirementId, normalizeSprintId } from '@/utils/format'
 import { REQUIREMENTS_STALE_TIME, SPRINTS_STALE_TIME, requirementsQueryKey, fetchSprintRequirements } from './requirementQueries'
 import { pickDefaultSprintId } from './useSprintFilter'
 
@@ -76,7 +76,7 @@ export function useSprintRequirementScope(options: UseSprintRequirementScopeOpti
     [requirementOptions, requirementsQuery.data, resolvedSelectedSprintId],
   )
   const requirementsLoading = requirementOptions ? requirementOptionsLoading : requirementsQuery.isLoading
-  const latestRequirement = useMemo(() => pickLatestItem<Requirement>(requirements, pickCreatedAt), [requirements])
+  const latestRequirement = useMemo(() => pickLatestItem<Requirement>(requirements, item => item.createdAt), [requirements])
   const currentRequirementSelection: ScopeSelectionValue =
     requirementSelection.projectId === activeProjectId && requirementSelection.sprintId === resolvedSelectedSprintId ? (requirementSelection.value ?? null) : UNSET_SELECTION
   const resolvedSelectedRequirementId =

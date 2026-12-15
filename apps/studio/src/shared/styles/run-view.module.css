@@ -74,12 +74,6 @@
   flex-direction: column;
 }
 
-.reportRoot :global(.api-collection-run-report-item-body .api-case-run-result-block) {
-  flex: 0 0 auto;
-  overflow: visible;
-  padding-right: 0;
-}
-
 /* ===== 原 artifact-view.module.css ===== */
 
 /* Artifact view 的复杂皮肤：伪元素与 Ant Design 深层结构。 */

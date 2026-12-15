@@ -272,7 +272,7 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
         ...(inputs ? { uiSurfaceBrowser: inputs.uiSurfaceBrowser, sourceRepositoryId: inputs.sourceRepositoryId, sourceProfileCandidateId: inputs.sourceProfileCandidateId, sourceCommitMode: inputs.sourceCommitMode } : {}),
         ...(gitlabConnectionId ? { gitlabConnectionId } : {}),
         ...(runMode === 'trial' ? { sourceSelections: selectedSourceList } : runSourceGuard ? { requiredCurrentSource: runSourceGuard.source } : {}) } as CandidateRunBody
-      const requestId = inputs?.requestId ?? idFor('run', input)
+      const requestId = idFor('run', inputs ? { ...input, uiSurfaceBrowser: inputs.browserRevision } : input)
       const result = await generationCandidatesApi.run(requirementId, kind, stage.stage, { ...input, requestId }).catch(input.requiredCurrentSource ? runSourceGuard?.onError : undefined)
       if (inputs?.uiSurfaceBrowser && result?.attemptId) {
         pendingCandidateAttempt.current = result.attemptId
@@ -613,7 +613,7 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
       </div>
     </Modal> : null}
     {uiInputsOpen && kind === 'ui' && stage.stage === 'ui_surface' ? <UiGenerationInputsModal
-      requirementId={requirementId} refreshInputs={false} candidateMode sourceOptions={uiSourceOptions ?? { loading: false }}
+      requirementId={requirementId} sourceOptions={uiSourceOptions ?? { loading: false }}
       busy={loading} onOpenProfile={onOpenProfile} onClose={() => setUiInputsOpen(false)}
       onSubmit={inputs => operation.mutateAsync(() => executeRun(inputs, pendingModel ?? undefined))} /> : null}
   </>

@@ -63,7 +63,7 @@ async def generate_batches(
             report({**event, **metadata})
 
         progress({"status": "generating"})
-        raw = await generate_validated(
+        _, parsed = await generate_validated(
             stage="ui_design",
             inputs=prompt,
             generate=lambda text: generate(
@@ -79,7 +79,7 @@ async def generate_batches(
             report=progress,
             repair_instruction="直接返回修复后的本批完整 JSON，禁止写文件或返回文件回执；不得增删本批用例。",
         )
-        merged.extend(parse_response(raw)["cases"])
+        merged.extend(parsed["cases"])
         metadata["completedCases"] = len(merged)
         progress({"status": "validated", "batchCaseCount": len(batch)})
     # Validate before reordering: never silently collapse duplicate identities.

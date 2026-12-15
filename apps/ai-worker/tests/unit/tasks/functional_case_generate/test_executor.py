@@ -341,22 +341,6 @@ class FunctionalCaseExecutorTests(unittest.TestCase):
                 },
             ]
         }
-        first_batch_json = json.dumps(
-            {
-                "cases": [
-                    {
-                        "case_module": "登录",
-                        "case_title": "验证登录成功",
-                        "case_type": "功能测试",
-                        "priority": "1",
-                        "precondition": ["1. 用户已进入登录页"],
-                        "test_steps": ["1. 输入正确账号密码并登录"],
-                        "expected_results": ["1. 登录成功并跳转到首页"],
-                    }
-                ]
-            },
-            ensure_ascii=False,
-        )
         final_batch_json = json.dumps(
             {
                 "cases": [
@@ -385,8 +369,6 @@ class FunctionalCaseExecutorTests(unittest.TestCase):
 
         def fake_detailed_batch_runner(**kwargs) -> str:
             captured.update(kwargs)
-            kwargs["on_progress"](first_batch_json, "登录", 1, 2)
-            kwargs["on_progress"](final_batch_json, "项目管理", 2, 2)
             return final_batch_json
 
         task = self._make_task(
@@ -418,9 +400,8 @@ class FunctionalCaseExecutorTests(unittest.TestCase):
             json.dumps(requirement_analysis, ensure_ascii=False),
         )
         self.assertEqual(captured["case_names_json"], json.dumps(case_names, ensure_ascii=False))
-        self.assertEqual(len(progress_events), 2)
-        self.assertEqual(progress_events[0].current_stage, "detailed_cases")
-        self.assertEqual(progress_events[0].stage_status, "running")
+        self.assertNotIn("on_progress", captured)
+        self.assertEqual(progress_events, [])
         self.assertEqual(result.status, TaskStatus.SUCCESS)
         self.assertEqual(result.output_yaml, final_batch_json)
         final_config = json.loads(result.intermediate_json_text)

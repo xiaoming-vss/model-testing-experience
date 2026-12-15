@@ -23,7 +23,7 @@ class ClaimJob(Identity):
     task_type: TaskType
     protocol_version: Literal[1]
     result: dict[str, Any] = Field(default_factory=dict, repr=False)
-    lease_seconds: float = Field(gt=0)
+    lease_seconds: float = Field(gt=0, strict=True, allow_inf_nan=False)
 
     def identity(self) -> Identity:
         return Identity(
@@ -35,6 +35,11 @@ class ClaimJob(Identity):
 
 class ClaimResponse(WireModel):
     job: ClaimJob | None
+
+
+class HeartbeatResponse(WireModel):
+    job_id: str
+    lease_seconds: float = Field(gt=0, strict=True, allow_inf_nan=False)
 
 
 class JobStep(WireModel):

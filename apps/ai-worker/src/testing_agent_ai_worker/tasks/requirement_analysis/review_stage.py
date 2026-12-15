@@ -22,7 +22,6 @@ from testing_agent_ai_worker.tasks.requirement_analysis.validation import genera
 def execute_review_stage(
     *,
     task,
-    started_at,
     progress_callback,
     config_path,
     workspace,

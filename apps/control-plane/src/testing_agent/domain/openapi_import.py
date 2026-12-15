@@ -247,7 +247,7 @@ def _parse_operation(
             resolver, warnings, operation.get("requestBody"), method, normalized_path
         )
     else:
-        body = swagger2_body(resolver, warnings, operation, method, normalized_path)
+        body = swagger2_body(resolver, operation)
 
     if body["body_type"] != "none":
         header_rows = ensure_content_type(header_rows, body["media_type"], body["body_type"])

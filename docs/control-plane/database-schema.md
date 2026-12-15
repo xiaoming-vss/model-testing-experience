@@ -28,6 +28,13 @@ ORDER BY TABLE_NAME, ORDINAL_POSITION;
 
 本地开发库 `testing-agent-control-plane-b` 若仍指向已移除的旧 revision，须先确认结构与当前 baseline 零差异且行数不变，再使用一次性 `alembic stamp --purge 20261103_0001` 写入版本号。旧 revision 无法直接执行 `alembic upgrade head`，可丢弃开发库也可重新初始化。详见[部署说明](../deployment.md#本地已有库的一次性-stamp)。
 
+### 索引与审核字段
+
+- 软件仓库的项目内名称查重和查询共用唯一键 `(project_id, name)`。每日指标按迭代和日期读取，共用唯一键 `(sprint_id, snapshot_date)`。
+- API 集合、UI 测试集和性能测试集的运行条目按父运行标识及 `order_no` 建立联合索引，兼顾外键查找和顺序读取。
+- 项目共享的禅道绑定按本地项目读取，远端项目查重按实例区分。创建者和个人连接标识仅供追溯，不作为绑定归属索引。
+- 已执行同一基线的数据库不会自动删除旧索引或 `ai_generation_attempts` 上的 `review_status`、`reviewer_user_id`、`reviewed_at`、`review_comment`。旧列均可为空，现有库可保留原值。空库初始化直接使用精简后的结构。
+
 ## LDAP 身份与认证切换
 
 - `users.auth_source`：`local` / `ldap`，本地账号为 `local`；`external_id` 为可空的规范 UUID 文本，本地账号使用 NULL。两列组合唯一，阻止同一目录身份关联多个账号。`status` 包含 `pending_ldap`，普通业务鉴权仅允许 `active`。
@@ -78,7 +85,7 @@ ORDER BY TABLE_NAME, ORDINAL_POSITION;
 - `perf_run_reports`：手动运行归档队列。run_id 主键，status 和 due_at 联合索引。generation 隔离过期认领。manifest 保存不可变分片索引。运行删除后需保留清理线索，故不级联删除索引。见[报告归档](perf-report.md)。
 - `monitoring_connections`：项目级 Prometheus Remote Write 接入，保存写入地址、认证类型、加密的写入凭据和启用状态。`(project_id, name)` 唯一；响应只暴露认证类型和“是否已配置凭据”。本期不保存查询地址、查询凭据或外部看板配置。
 - `stored_files` 新增代码级用途 `perf_case_data`，对象目录 `perf-case-data`，只允许 CSV/JSON，单文件上限 50 MiB。文件正文只存在 S3；`perf_runs.data_files_json` 与 `perf_cases.data_files_json` 只保存 `fileId/filename/size/sha256`。
-- `worker_tasks.domain` 扩展 `perf`；子运行使用 `task_type="perf_run"` 和 60 秒租约。通用状态列仍为 `pending/claimed/running/stopping/success/failed/canceled`。
+- `worker_tasks.domain` 扩展 `perf`；子运行使用 `task_type="perf_run"` 和 60 秒租约。性能领取的可空 `claim_request_id` 与任务域、Worker 标识组成唯一约束，见 [ADR 0055](adr/0055-perf-claim-request-replay.md)。通用状态列仍为 `pending/claimed/running/stopping/success/failed/canceled`。
 
 测试集运行时，控制面在同一事务中预创建所有用例的子 `perf_runs`、父 `perf_suite_runs` 和有序条目，但只给第一条子运行写入 `worker_tasks`。子运行完成后在同一/后续事务中推进下一条，失败继续，用户停止则跳过剩余条目并把尚未开始的子运行记为 `canceled`。父运行推进有租约扫描兜底，避免完成事件丢失导致长期挂起。停止只允许触发人操作；停止单条子运行等同停止整个测试集：活动子运行收到停止请求，其余条目跳过。Worker 结果映射、停止优先和终态幂等见 [ADR 0002](../perf-worker/adr/0002-control-plane-poll-mode.md)。项目删除前必须没有性能测试集和监控接入；删除测试集会级联删除用例、子运行、父运行和任务，并把当前及历史数据文件标记为 `deleting` 交给统一存储清理。
 
@@ -86,7 +93,7 @@ ORDER BY TABLE_NAME, ORDINAL_POSITION;
 
 - `function_test_cases`、`api_cases`、`ui_test_cases`、`perf_cases` 统一增加 `invalidated_at DATETIME NULL` 和同名索引：空值表示有效，非空表示已失效并保存首次失效时间；恢复有效只清空该列，重复失效不刷新首次时间。
 - 该列是资产生命周期标记，不是 API/UI 的 `enabled` 执行开关，也不是软删除。失效用例仍属于原测试集或 Collection，并继续占用原有名称/标题唯一约束；`enabled` 原值和语义不变。
-- 失效用例退出新的执行与 AI 分析，但不会被历史运行、运行快照、测试单执行条目、执行结果、历史统计或已冻结 AI 快照引用；删除资产仍按硬删除处理。结构决策见 [ADR 0026](adr/0026-case-invalidation-marker.md)。
+- 失效用例退出新的执行与 AI 分析。既有运行、运行快照、测试单执行条目、执行结果、历史统计和已冻结的 AI 快照不受影响；删除资产仍按硬删除处理。结构决策见 [ADR 0026](adr/0026-case-invalidation-marker.md)。
 
 ## 接口库与软件仓库
 
@@ -117,9 +124,9 @@ ORDER BY TABLE_NAME, ORDINAL_POSITION;
 
 预发布单基线包含 `requirement_generation_chains`、`ai_generation_candidates`、`ai_generation_stage_contents` 和 `ai_generation_review_receipts`，用于多候选和唯一当前内容。候选以 `(stage_id, origin_attempt_id)` 防止同一尝试重复入池，当前内容以阶段及 `(chain_id, stage)` 保证唯一，并保留空槽令牌；`source_candidate_id` 是阶段本地采用指针，采用和导入只校验该内容自身的冻结来源闭包，不要求上游阶段当前指针一致。材料、功能、API、UI 和画像候选的公开读取、派发、采用及清空入口已接入。
 
-`api_interface_match_runs` 以 AI 匹配阶段尝试标识索引可编辑草稿和上一运行。`api_interface_match_confirmations` 以唯一的匹配运行标识保存不可变确认范围和首提取尝试；`api_interface_match_receipts` 以需求标识和请求 UUID 保存同一发起人的事务回执。确认数据与需求及匹配运行共同清理，正式导入记录保留独立的来源及用例映射。`worker_tasks.required_capability` 为空时使用原领取规则，否则只匹配 AI 领取请求声明的能力。
+`api_interface_match_runs` 以 AI 匹配阶段尝试标识关联历史选择草稿和上一运行，草稿仅供回放。`api_interface_match_confirmations` 以唯一的匹配运行标识保存不可变确认范围和首提取尝试；`api_interface_match_receipts` 以需求标识和请求 UUID 保存同一发起人的事务回执。确认数据与需求及匹配运行共同清理，正式导入记录保留独立的来源及用例映射。`worker_tasks.required_capability` 为空时使用原领取规则，否则只匹配 AI 领取请求声明的能力。
 
 
 `ai_generate_import_requests` 和 `ai_generate_imports` 是新导入方案的请求幂等记录及自包含目标回执。回执保存导入正文、所选上游产物、来源身份和摘要，不依赖来源候选、尝试或旧版本的外键；每个请求和正式目标的组合最多一条回执。来源审计快照不复制运行凭据、签名地址或原始提示词，但完整上游产物和导入正文仍属于项目业务数据，必须按项目权限保护。用户已确认不迁移旧生成历史，正式功能、API 和 UI 测试用例必须保留；本轮不连接或修改业务数据库。详情见[阶段记录](records/2026-11-20-generation-candidate-foundation.md)。
 
-阶段尝试不保存 `progress_json` 或 `remediation`；阶段不保存可推导的执行状态和审核副本。公开 AI 接口的 `runId` 是执行 ID，AI Worker 队列和回传的标识是 `attemptId`。执行身份与阶段模型的完整决策见 [ADR 0010](adr/0010-unified-ai-execution.md)，历史删除规则见[生成链文档](generation-chain.md#历史与删除)。
+阶段尝试不保存 `progress_json`、`remediation` 或审核副本。运行历史根据审核回执、候选处置状态和尝试失效原因展示审核结果。稳定阶段保留 `review_status` 区分待审核与无需审核，正式导入回执独立保存审核信息。公开 AI 接口的 `runId` 是执行 ID，AI Worker 队列和回传的标识是 `attemptId`。执行身份与阶段模型的完整决策见 [ADR 0010](adr/0010-unified-ai-execution.md)，历史删除规则见[生成链文档](generation-chain.md#历史与删除)。

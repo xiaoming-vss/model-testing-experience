@@ -19,7 +19,7 @@ import type { GenerationChain, GenerationChainStage, UiGenerationSourceOptions }
 import { RequirementDesignWorkspace } from './RequirementDesignWorkspace'
 
 vi.mock('../api/requirementDesign.api', () => ({
-  requirementDesignApi: { overview: vi.fn(), configure: vi.fn() },
+  requirementDesignApi: { configure: vi.fn() },
 }))
 
 vi.mock('../api/generationChain.api', () => ({
@@ -130,9 +130,6 @@ beforeEach(() => {
       : path.endsWith('/function-test-suites') ? [{ suiteId: 'suite', name: '功能' }]
         : [{ caseId: 'c1', title: '转换成功' }, { caseId: 'c2', title: '转换失败' }]
     return new Response(JSON.stringify({ code: 0, data: { items: rows, total: rows.length } }), { headers: { 'Content-Type': 'application/json' } })
-  })
-  vi.mocked(requirementDesignApi.overview).mockResolvedValue({
-    tasks: [], runCounts: { requirement_analysis: 0, function: 0, api: 0, ui: 0, perf: 0 },
   })
   vi.mocked(generationChainApi.overview).mockResolvedValue({
     chains: [emptyChain('requirement_analysis', '需求分析'), emptyChain('function', '功能测试'), emptyChain('api', 'API 测试'), chain()],
@@ -452,13 +449,30 @@ it('单击 API 首阶段后从候选工作区发起生成', async () => {
 
 
 
+it('UI 阶段详情缺少候选链时回到分组来源，不写入旧配置', async () => {
+  const missing = { ...chain(), configured: false, runId: undefined, stages: [] }
+  vi.mocked(generationChainApi.overview)
+    .mockResolvedValueOnce({ chains: [chain()] })
+    .mockResolvedValue({ chains: [missing] })
+  vi.mocked(generationChainApi.chain).mockResolvedValue(missing)
+  mount()
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: 'UI 用例设计 · 有候选' }))
+  await user.click(await screen.findByRole('button', { name: '查看生成来源' }))
+  expect(await screen.findByRole('button', { name: '打开候选工作区' })).toBeVisible()
+  expect(await screen.findByRole('button', { name: /开始UI 测试/ })).toBeVisible()
+  expect(requirementDesignApi.configure).not.toHaveBeenCalled()
+})
+
 it('未配置 UI 时先创建候选链，再打开候选工作区', async () => {
   const unconfigured = { ...chain(), configured: false, taskId: undefined, runId: undefined, stages: [], pendingCandidateCount: 0 }
   const configured = { ...chain(), candidateMode: true, taskId: 'ui-task', runId: undefined }
   let ready = false
   vi.mocked(generationChainApi.overview).mockImplementation(async () => ({ chains: [ready ? configured : unconfigured] }))
   vi.mocked(generationChainApi.chain).mockResolvedValue(configured)
-  vi.mocked(requirementDesignApi.configure).mockImplementation(async () => { ready = true; return { taskId: 'ui-task' } as never })
+  vi.mocked(requirementDesignApi.configure)
+    .mockRejectedValueOnce(new Error('配置响应丢失'))
+    .mockImplementation(async () => { ready = true; return { taskId: 'ui-task' } })
   const profileList = vi.spyOn(profileCandidatesApi, 'list').mockResolvedValue({ items: [], total: 0 } as never)
   vi.mocked(repositoryProfileApi.getRepositoryProfileTasks).mockResolvedValue([] as never)
   const current = vi.spyOn(generationCandidatesApi, 'current').mockResolvedValue({ candidateId: null, active: false } as never)
@@ -468,9 +482,13 @@ it('未配置 UI 时先创建候选链，再打开候选工作区', async () => 
   await user.click(await screen.findByRole('button', { name: /开始UI 测试/ }))
   const inspector = screen.getByRole('complementary', { name: '阶段详情' })
   await user.click(within(inspector).getByRole('button', { name: '打开候选工作区' }))
-  await waitFor(() => expect(requirementDesignApi.configure).toHaveBeenCalledWith('req', 'ui', {
-    requestId: expect.any(String), newConfiguration: false,
-  }))
+  await waitFor(() => expect(requirementDesignApi.configure).toHaveBeenCalledTimes(1))
+  await user.click(within(inspector).getByRole('button', { name: '打开候选工作区' }))
+  await waitFor(() => expect(requirementDesignApi.configure).toHaveBeenCalledTimes(2))
+  const requests = vi.mocked(requirementDesignApi.configure).mock.calls
+  expect(requests[0][2]).toEqual(requests[1][2])
+  expect(requests[0][2]).toEqual({ requestId: expect.any(String), newConfiguration: false })
+  expect(requests[0].slice(0, 2)).toEqual(['req', 'ui'])
   await waitFor(() => expect(generationCandidatesApi.current).toHaveBeenCalledWith('req', 'ui', 'ui_surface'))
   profileList.mockRestore()
   current.mockRestore()

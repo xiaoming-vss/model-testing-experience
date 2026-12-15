@@ -2,7 +2,8 @@ from datetime import datetime
 from typing import Any
 
 from ..contracts.types import UiStepDefinition, UiStepRunResult
-from .step_executor import now_iso
+from ..core.reporting import now_iso
+from .step_executor import build_step_name
 
 
 def build_failed_step_result(
@@ -14,7 +15,7 @@ def build_failed_step_result(
     *,
     save_results: list[dict[str, Any]] | None = None,
     used_variables: list[dict[str, Any]] | None = None,
-) -> "UiStepRunResult":
+) -> UiStepRunResult:
     """
     构建失败的步骤结果
 
@@ -30,17 +31,9 @@ def build_failed_step_result(
     Returns:
         步骤运行结果
     """
-    from ..contracts.types import UiStepRunResult
-
-    step_name = step.step_name
-    if not step_name or not step_name.strip():
-        step_name = f"Step {fallback_order}"
-    else:
-        step_name = step_name.strip()
-
     return UiStepRunResult(
         order_no=step.order_no or fallback_order,
-        step_name=step_name,
+        step_name=build_step_name(step, fallback_order),
         keyword=step.keyword.lower(),
         status="failed",
         success=False,

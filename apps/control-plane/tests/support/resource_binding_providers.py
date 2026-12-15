@@ -62,6 +62,9 @@ class FakeRepository:
         )
         self.rows: list = []
 
+    async def get_project_for_update(self, project_id):
+        return await self.get_project(project_id)
+
     async def get_project(self, project_id):
         return self.project
 
@@ -71,13 +74,9 @@ class FakeRepository:
     async def get_requirement(self, requirement_id):
         return SimpleNamespace(requirement_id=requirement_id, sprint_id="sprint-1")
 
-    async def get_active_by_local_resource(self, resource_type, resource_id):
+    async def active_project_binding(self, project_id):
         from testing_agent.services.service_instance import instance_key
 
-        if resource_type == "requirement" or (
-            resource_type == "sprint" and resource_id == "local-1"
-        ):
-            return None
         return SimpleNamespace(
             provider="zentao",
             remote_resource_id="1",
@@ -85,7 +84,7 @@ class FakeRepository:
             instance_key=instance_key("https://example.test"),
         )
 
-    async def exists_active_by_remote_resource(self, *args, **kwargs):
+    async def has_active_zentao_project(self, instance, remote_id):
         return False
 
     def add(self, binding) -> None:

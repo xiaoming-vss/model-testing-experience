@@ -120,8 +120,6 @@ export function useRequirementRepositoryProfileWorkspace(
         .sort((left, right) => getRunSortTime(right) - getRunSortTime(left))[0],
     [runsQueries],
   )
-  const runsLoading = runsQueries.some(query => query.isPending)
-  const runsError = runsQueries.find(query => query.error)?.error ?? tasksQuery.error
   const runInProgress = isApiCaseGenerateTaskRunInProgress(latestRun?.status)
 
   const candidatesQuery = useQuery({
@@ -161,7 +159,6 @@ export function useRequirementRepositoryProfileWorkspace(
       createdAt: detailData.createdAt,
     } : latestProfileView)
   const candidateViewsLoading = materialCandidateMode && (candidatesQuery.isPending || (Boolean(selectedCandidateId) && candidateDetail.isPending))
-  const candidateViewsFetching = candidatesQuery.isFetching || candidateDetail.isFetching
   const candidateViewsError = candidatesQuery.error ?? candidateDetail.error
 
   useEffect(() => {
@@ -288,20 +285,14 @@ export function useRequirementRepositoryProfileWorkspace(
 
   return {
     busy,
-    selectedCandidateId,
     setSelectedCandidateId,
     selectedProfileView,
     latestProfileView,
     candidateViews,
     candidateViewsLoading,
-    candidateViewsFetching,
     candidateViewsError,
     latestRun,
-    runsLoading,
-    runsError,
-    runInProgress,
     runDisabledReason,
-    materialCandidateMode,
     currentMaterialAvailable,
     profileCandidateMode: materialCandidateMode,
     candidatePage,
@@ -315,7 +306,6 @@ export function useRequirementRepositoryProfileWorkspace(
     currentProfileLoading: currentProfileQuery.isPending && Boolean(candidatesQuery.data?.total),
     adopt,
     dispose,
-    materialLoading: materialQuery.isPending,
     bindings,
     bindingsLoading: bindingsQuery.isPending,
     start,

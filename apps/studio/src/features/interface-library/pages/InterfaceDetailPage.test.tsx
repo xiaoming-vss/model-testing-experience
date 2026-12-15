@@ -83,14 +83,17 @@ const apiInterface: ApiInterface = {
   security: null,
   securitySchemes: null,
   version: 2,
-  sourceType: 'manual',
   requirements: [{ requirementId: 'req-1', name: '下单流程', sprintId: 'sprint-1', sprintName: 'V1.0.0' }],
   source: { type: 'manual', name: '', url: '', version: '', importedAt: null },
   updatedAt: '2026-11-12T10:00:00',
 }
 
-const list = Object.assign([apiInterface as ApiInterfaceListItem], {
-  items: [apiInterface as ApiInterfaceListItem],
+function listItem(detail: ApiInterface): ApiInterfaceListItem {
+  return { ...detail, sourceType: detail.source.type }
+}
+
+const list = Object.assign([listItem(apiInterface)], {
+  items: [listItem(apiInterface)],
   total: 1,
 })
 
@@ -195,6 +198,33 @@ describe('InterfaceDetailPage', () => {
     clients.splice(0).forEach(client => client.clear())
     onlineManager.setOnline(true)
     vi.clearAllMocks()
+  })
+
+  it('keeps a dirty interface draft when canceling a tab switch or close', async () => {
+    const other = { ...apiInterface, interfaceId: 'api-tabs-other', name: '另一个接口' }
+    vi.mocked(interfaceLibraryApi.getApiInterface).mockImplementation(async id =>
+      id === other.interfaceId ? other : apiInterface,
+    )
+    const user = userEvent.setup()
+    renderPage('/asset-library/interfaces/api-tabs-other')
+    expect(await screen.findByLabelText('接口名称')).toHaveValue(other.name)
+    await user.click(screen.getByRole('button', { name: '回到接口A' }))
+    const name = await screen.findByLabelText('接口名称')
+    await user.clear(name)
+    await user.type(name, '未保存草稿')
+
+    const tabBar = await screen.findByRole('tablist', { name: '已打开的接口标签' })
+    await user.click(within(tabBar).getByRole('tab', { name: /另一个接口/ }))
+    await user.click(await screen.findByRole('button', { name: '继续编辑' }))
+    expect(name).toHaveValue('未保存草稿')
+
+    await user.click(within(tabBar).getByRole('button', { name: '关闭标签 未保存草稿' }))
+    await user.click(await screen.findByRole('button', { name: '继续编辑' }))
+    expect(name).toHaveValue('未保存草稿')
+
+    await user.click(within(tabBar).getByRole('tab', { name: /另一个接口/ }))
+    await user.click(await screen.findByRole('button', { name: '放弃修改' }))
+    await waitFor(() => expect(screen.getByLabelText('接口名称')).toHaveValue(other.name))
   })
 
   it('loads an interface definition and saves edited library fields', async () => {
@@ -308,7 +338,7 @@ describe('InterfaceDetailPage', () => {
       name: '更新订单',
       method: 'PUT',
     }
-    const treeItems = [apiInterface as ApiInterfaceListItem, updatedInterface as ApiInterfaceListItem]
+    const treeItems = [listItem(apiInterface), listItem(updatedInterface)]
     vi.mocked(interfaceLibraryApi.getSoftwareRepositoryApiInterfaces).mockResolvedValue(
       Object.assign([...treeItems], { items: treeItems, total: treeItems.length }),
     )
@@ -539,7 +569,7 @@ describe('InterfaceDetailPage', () => {
       version: 3,
       updatedAt: '2026-11-12T10:05:00',
     }
-    const treeItems = [apiInterface as ApiInterfaceListItem, secondInterface as ApiInterfaceListItem]
+    const treeItems = [listItem(apiInterface), listItem(secondInterface)]
     vi.mocked(interfaceLibraryApi.getSoftwareRepositoryApiInterfaces).mockResolvedValue(
       Object.assign([...treeItems], { items: treeItems, total: treeItems.length }),
     )
@@ -659,7 +689,7 @@ describe('InterfaceDetailPage', () => {
       name: '查询订单-离线提交',
       version: 3,
     }
-    const treeItems = [apiInterface as ApiInterfaceListItem, secondInterface as ApiInterfaceListItem]
+    const treeItems = [listItem(apiInterface), listItem(secondInterface)]
     vi.mocked(interfaceLibraryApi.getSoftwareRepositoryApiInterfaces).mockResolvedValue(
       Object.assign([...treeItems], { items: treeItems, total: treeItems.length }),
     )
@@ -801,7 +831,7 @@ describe('InterfaceDetailPage', () => {
     const savedA1: ApiInterface = { ...apiInterface, name: '查询订单-一', version: 3 }
     const savedA2: ApiInterface = { ...apiInterface, name: '查询订单-二', version: 4 }
     const savedB: ApiInterface = { ...secondInterface, name: '更新订单-并行', version: 3 }
-    const treeItems = [apiInterface as ApiInterfaceListItem, secondInterface as ApiInterfaceListItem]
+    const treeItems = [listItem(apiInterface), listItem(secondInterface)]
     vi.mocked(interfaceLibraryApi.getSoftwareRepositoryApiInterfaces).mockResolvedValue(
       Object.assign([...treeItems], { items: treeItems, total: treeItems.length }),
     )
@@ -1025,7 +1055,7 @@ describe('InterfaceDetailPage', () => {
       version: 4,
       updatedAt: '2026-11-12T10:10:00',
     }
-    const treeItems = [apiInterface as ApiInterfaceListItem, secondInterface as ApiInterfaceListItem]
+    const treeItems = [listItem(apiInterface), listItem(secondInterface)]
     vi.mocked(interfaceLibraryApi.getSoftwareRepositoryApiInterfaces).mockResolvedValue(
       Object.assign([...treeItems], { items: treeItems, total: treeItems.length }),
     )

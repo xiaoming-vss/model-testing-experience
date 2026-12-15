@@ -32,7 +32,7 @@ async def test_unconfigured_api_shows_interface_config_without_allocating_rows(
     )
     seed_task(db)
     before = len(db.scalars(select(AiGenerationStage)).all())
-    view = await build_chain_view(AsyncSessionAdapter(db), "r", "api", None, detail=True)
+    view = await build_chain_view(AsyncSessionAdapter(db), "r", "api", None)
     assert [stage.stage for stage in view.stages] == [
         "interface_config",
         "interface_extract",

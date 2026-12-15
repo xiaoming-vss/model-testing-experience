@@ -128,7 +128,6 @@ class ApiCollectionRunItem(Base):
             name="fk_api_collection_run_items_collection_run_id",
             ondelete="CASCADE",
         ),
-        index=True,
         nullable=False,
         comment="API 集合运行业务标识",
     )

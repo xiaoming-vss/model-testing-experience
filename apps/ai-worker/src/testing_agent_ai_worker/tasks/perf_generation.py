@@ -150,13 +150,13 @@ class PerfGenerationExecutor(TaskExecutor):
             )
 
             async def generate(config_path):
-                async def call(phase, text, validator):
+                async def call(phase, text, validator) -> str:
                     async with create_agent(
                         config_path=config_path,
                         workspace=str(workspace),
                         tools=("read", "grep", "find", "ls") if phase == "draft" or roots else (),
                     ) as bot:
-                        return await generate_validated(
+                        raw, _ = await generate_validated(
                             stage=stage,
                             inputs=text,
                             generate=lambda msg: bot.run(
@@ -171,6 +171,7 @@ class PerfGenerationExecutor(TaskExecutor):
                                 "verify": "仅返回完整的 reviewed 和 issues JSON 对象。",
                             }.get(phase, "返回完整阶段产物 JSON，不得只返回补丁。"),
                         )
+                        return raw
 
                 if cfg.get("perfReviewOnly"):
                     draft = cfg[FIELDS[stage]]

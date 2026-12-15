@@ -8,6 +8,7 @@ from testing_agent_integration_worker.core.config import ControlPlaneSettings
 from testing_agent_integration_worker.core.errors import ControlPlaneError
 from testing_agent_integration_worker.repositories.control_plane import ControlPlaneRepository
 from testing_agent_integration_worker.repositories.evidence import Evidence, EvidenceRepository
+from testing_agent_integration_worker.schemas.job import Identity
 from testing_agent_integration_worker.schemas.step import RemoteResult, ResultEvent
 
 
@@ -75,3 +76,27 @@ def test_result_outbox_survives_restart_and_rejects_access_material(tmp_path):
                 "token": "private",
             }
         )
+
+
+@pytest.mark.parametrize(
+    "operation,body",
+    [
+        ("access", '{"token":"private-marker"}'),
+        ("heartbeat", '{"jobId":"other","leaseSeconds":30}'),
+        ("heartbeat", '{"jobId":"job","leaseSeconds":1e999}'),
+        ("heartbeat", '{"jobId":"job","leaseSeconds":true}'),
+    ],
+)
+async def test_invalid_responses_are_rejected_without_echoing_input(operation, body):
+    repository = ControlPlaneRepository(
+        ControlPlaneSettings(base_url="http://cp.test", worker_token="key"),
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, text=body)),
+    )
+    try:
+        identity = Identity(workerId="worker", claimGeneration=1, runtimeGeneration="epoch")
+        with pytest.raises(ControlPlaneError) as caught:
+            await getattr(repository, operation)("job", identity)
+        assert caught.value.status == 502
+        assert "private-marker" not in str(caught.value)
+    finally:
+        await repository.close()

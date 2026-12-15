@@ -8,7 +8,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-
 # 工作模式类型
 WorkerMode = Literal["poll", "once"]
 
@@ -58,7 +57,6 @@ class UiWorkerTask:
     task_id: str
     task_type: UiTaskType
     run_id: str
-    suite_id: str = ""
     case_id: str = ""
     lease_seconds: int = 0
 
@@ -67,8 +65,6 @@ class UiWorkerTask:
 class UiSuiteSnapshot:
     """测试套件快照"""
 
-    suite_id: str
-    name: str
     headless: bool | None = None
     slow_mo_ms: int | None = None
     viewport_width: int | None = None
@@ -91,7 +87,6 @@ class UiStepDefinition:
     timeout_ms: int | None = None
     continue_on_failure: bool | None = None
     enabled: bool | None = None
-    description: str | None = None
     comparator: ComparatorType | None = None
     missing_fields: list[dict[str, Any]] | None = None
     save_to: list[dict[str, Any]] | None = None
@@ -103,9 +98,6 @@ class UiCaseSnapshot:
     """用例快照"""
 
     case_id: str
-    name: str
-    suite_id: str | None = None
-    description: str | None = None
     enabled: bool | None = None
     order_no: int | None = None
     steps_json: list[dict[str, Any]] | None = None
@@ -182,7 +174,6 @@ class UiCaseRunResult:
     finished_at: str
     duration_ms: int
     step_results: list[UiStepRunResult] = field(default_factory=list)
-    current_url: str | None = None
     trace_path: str | None = None
     error_message: str | None = None
 
@@ -191,7 +182,6 @@ class UiCaseRunResult:
 class UiSuiteItemRunResult:
     """测试集项运行结果"""
 
-    item_id: str
     run_id: str
     case_id: str
     status: UiSuiteItemRunStatus
@@ -200,7 +190,6 @@ class UiSuiteItemRunResult:
     duration_ms: int
     step_results: list[UiStepRunResult] = field(default_factory=list)
     started_at: str | None = None
-    current_url: str | None = None
     error_message: str | None = None
 
 
@@ -210,13 +199,11 @@ class UiSuiteRunResult:
 
     task_id: str
     run_id: str
-    suite_id: str
     status: UiSuiteRunStatus
     success: bool
     started_at: str
     finished_at: str
     duration_ms: int
-    current_url: str | None = None
     trace_path: str | None = None
     error_message: str | None = None
 

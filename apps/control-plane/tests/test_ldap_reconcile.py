@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker
-from support.ldap_cutover import ldap_settings, session  # noqa: F401
+from support.ldap_cutover import apply_test_mode, ldap_settings, session  # noqa: F401
 
 from testing_agent.domain.ldap_identity import DirectoryIdentity, DirectoryUnavailable
 from testing_agent.repositories.auth_runtime import AuthRuntimeRepository
@@ -18,7 +18,7 @@ IDENTITY = DirectoryIdentity(ID, "renamed", "uid=renamed,dc=test", (), True, Tru
 
 async def setup(session):  # noqa: F811
     settings = ldap_settings()
-    await AuthModeService(AuthRuntimeRepository(session), settings).switch()
+    await apply_test_mode(AuthModeService(AuthRuntimeRepository(session), settings))
     directory = AsyncMock()
     factory = async_sessionmaker(session.bind, expire_on_commit=False)
     return LdapReconciler(factory, settings, directory), directory

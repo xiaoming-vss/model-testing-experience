@@ -76,10 +76,10 @@
       "layoutDeclarations": 22
     },
     "src/features/ai-testing/styles/ai-task-detail.module.css": {
-      "rules": 48,
-      "declarations": 151,
-      "selectors": 52,
-      "layoutDeclarations": 44
+      "rules": 39,
+      "declarations": 132,
+      "selectors": 43,
+      "layoutDeclarations": 41
     },
     "src/features/ai-testing/styles/api-config.module.css": {
       "rules": 5,
@@ -94,10 +94,10 @@
       "layoutDeclarations": 4
     },
     "src/features/ai-testing/styles/artifact-cases.module.css": {
-      "rules": 11,
-      "declarations": 51,
-      "selectors": 12,
-      "layoutDeclarations": 22
+      "rules": 8,
+      "declarations": 43,
+      "selectors": 9,
+      "layoutDeclarations": 16
     },
     "src/features/ai-testing/styles/candidate-workspace.module.css": {
       "rules": 78,
@@ -106,22 +106,22 @@
       "layoutDeclarations": 153
     },
     "src/features/ai-testing/styles/generated-cases.module.css": {
-      "rules": 31,
-      "declarations": 141,
-      "selectors": 32,
-      "layoutDeclarations": 69
+      "rules": 29,
+      "declarations": 138,
+      "selectors": 30,
+      "layoutDeclarations": 68
     },
     "src/features/ai-testing/styles/generation-canvas.module.css": {
-      "rules": 106,
-      "declarations": 303,
-      "selectors": 124,
-      "layoutDeclarations": 144
+      "rules": 99,
+      "declarations": 288,
+      "selectors": 117,
+      "layoutDeclarations": 139
     },
     "src/features/ai-testing/styles/generation-chain.module.css": {
-      "rules": 68,
-      "declarations": 195,
-      "selectors": 69,
-      "layoutDeclarations": 96
+      "rules": 52,
+      "declarations": 152,
+      "selectors": 53,
+      "layoutDeclarations": 71
     },
     "src/features/ai-testing/styles/module-generation-progress.module.css": {
       "rules": 33,
@@ -148,9 +148,9 @@
       "layoutDeclarations": 52
     },
     "src/features/ai-testing/styles/ui-stage-visual.module.css": {
-      "rules": 96,
-      "declarations": 145,
-      "selectors": 121,
+      "rules": 93,
+      "declarations": 140,
+      "selectors": 117,
       "layoutDeclarations": 0
     },
     "src/features/api-automation/styles/api-detail-rules.module.css": {
@@ -162,7 +162,7 @@
     "src/features/api-automation/styles/api-detail-shell.module.css": {
       "rules": 17,
       "declarations": 34,
-      "selectors": 20,
+      "selectors": 18,
       "layoutDeclarations": 6
     },
     "src/features/bugs/styles/bugs.module.css": {
@@ -208,10 +208,10 @@
       "layoutDeclarations": 17
     },
     "src/features/ui-automation/styles/ui-detail-shell.module.css": {
-      "rules": 44,
-      "declarations": 127,
-      "selectors": 50,
-      "layoutDeclarations": 40
+      "rules": 43,
+      "declarations": 123,
+      "selectors": 47,
+      "layoutDeclarations": 38
     },
     "src/features/ui-automation/styles/ui-suite.module.css": {
       "rules": 25,
@@ -286,9 +286,9 @@
       "layoutDeclarations": 0
     },
     "src/shared/styles/indigo-amber-light-tokens.css": {
-      "rules": 6,
-      "declarations": 283,
-      "selectors": 6,
+      "rules": 4,
+      "declarations": 266,
+      "selectors": 4,
       "layoutDeclarations": 0
     },
     "src/shared/styles/list-table.css": {
@@ -310,10 +310,10 @@
       "layoutDeclarations": 20
     },
     "src/shared/styles/run-view.module.css": {
-      "rules": 17,
-      "declarations": 53,
-      "selectors": 17,
-      "layoutDeclarations": 33
+      "rules": 16,
+      "declarations": 50,
+      "selectors": 16,
+      "layoutDeclarations": 30
     },
     "src/shared/styles/scrollbars.css": {
       "rules": 9,
@@ -351,17 +351,9 @@
       "count": 2,
       "sample": "height: 100dvh;min-height: 0;overflow: hidden"
     },
-    "58c9a32dd9adcce7": {
-      "count": 2,
-      "sample": "border-color: color-mix(in srgb, var(--app-result-success) 32%, var(--app-surface-border));background: var(--app-testing-success-tag-bg);color: var(--app-result-success-text)"
-    },
     "63d0e61df4f78735": {
       "count": 2,
       "sample": "height: 100%;min-height: 0;display: flex;flex-direction: column;overflow: hidden"
-    },
-    "c3a767a35bba8500": {
-      "count": 2,
-      "sample": "border-color: var(--app-danger-border);background: var(--app-danger-surface-soft);color: var(--app-profile-danger-text)"
     },
     "e38e5eb24a0f8a06": {
       "count": 2,

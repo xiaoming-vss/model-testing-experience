@@ -39,8 +39,8 @@ const bug: Bug = {
   sourceOrderName: '',
   sourceCaseTitle: '',
   attachments: [],
-  created_at: '2026-09-27T10:00:00Z',
-  updated_at: '2026-09-27T10:00:00Z',
+  createdAt: '2026-09-27T10:00:00Z',
+  updatedAt: '2026-09-27T10:00:00Z',
 }
 
 const activities: BugActivity[] = [{
@@ -53,7 +53,7 @@ const activities: BugActivity[] = [{
   toStatus: 'active',
   content: '已复现',
   detail: { fromConfirmed: false, toConfirmed: true },
-  created_at: '2026-09-27T10:05:00Z',
+  createdAt: '2026-09-27T10:05:00Z',
 }, {
   activityId: 'activity-2',
   bugId: 'bug-1',
@@ -64,7 +64,7 @@ const activities: BugActivity[] = [{
   toStatus: 'active',
   content: '补充复现环境',
   detail: {},
-  created_at: '2026-09-27T10:10:00Z',
+  createdAt: '2026-09-27T10:10:00Z',
 }]
 
 const project = {

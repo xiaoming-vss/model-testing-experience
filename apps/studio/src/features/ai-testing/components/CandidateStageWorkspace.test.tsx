@@ -24,7 +24,7 @@ vi.mock('@/domain/projects/hooks/useProjectRequirementOptions', () => {
 })
 vi.mock('./UiGenerationInputsModal', () => ({
   UiGenerationInputsModal: ({ onSubmit }: { onSubmit: (inputs: unknown) => Promise<unknown> }) =>
-    <button onClick={() => void onSubmit({ uiSurfaceBrowser: { url: 'https://test.example.test', loginNote: '账号 test，密码 fixture' }, sourceProfileCandidateId: 'profile-a', sourceRepositoryId: 'repo-a', sourceCommitMode: 'profile' })}>确认 UI 输入</button>,
+    <button onClick={() => void onSubmit({ browserRevision: 'same-browser', uiSurfaceBrowser: { url: 'https://test.example.test', loginNote: '账号 test，密码 fixture' }, sourceProfileCandidateId: 'profile-a', sourceRepositoryId: 'repo-a', sourceCommitMode: 'profile' }).catch(() => undefined)}>确认 UI 输入</button>,
 }))
 vi.mock('./RevisionSidePanel', () => ({
   RevisionSidePanel: ({ value, onChange, onAddAttachment, onSubmit, onCancel }: { value: string; onChange: (value: string) => void; onAddAttachment?: (item: { fileId: string; name: string }) => void; onSubmit: (connectionId: string) => void; onCancel: () => void }) =>
@@ -787,19 +787,33 @@ it('blocks normal generation without an adopted upstream but allows a candidate 
   ))
 })
 
-it('UI 首阶段把当前画像、仓库、正式用例和个人授权作为候选输入', async () => {
+it('UI 首阶段把当前画像、仓库、测试环境和个人授权作为候选输入', async () => {
   const uiStage: GenerationChainStage = { ...stage, stage: 'ui_surface', label: 'UI 元素盘点' }
   vi.mocked(generationCandidatesApi.current).mockResolvedValue({ ...current, stage: 'ui_surface' })
   vi.mocked(generationCandidatesApi.list).mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 })
-  vi.mocked(generationCandidatesApi.run).mockResolvedValue({ requestId: 'request', attemptId: 'attempt', replayed: false })
+  let authorization = 'gitlab'
+  vi.mocked(generationCandidatesApi.run)
+    .mockRejectedValueOnce(new Error('timeout'))
+    .mockRejectedValueOnce(new Error('timeout'))
+    .mockResolvedValue({ requestId: 'request', attemptId: 'attempt', replayed: false })
   const client = createClient()
-  render(<QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="ui" stage={uiStage} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} chooseConnection={async () => ({ connectionId: 'llm', instruction: '' })} chooseGitlab={async () => 'gitlab'} /></QueryClientProvider>)
+  render(<QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="ui" stage={uiStage} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} chooseConnection={async () => ({ connectionId: 'llm', instruction: '' })} chooseGitlab={async () => authorization} /></QueryClientProvider>)
   await waitFor(() => expect(screen.getByRole('button', { name: '开始生成' })).toBeEnabled())
   fireEvent.click(screen.getByRole('button', { name: '开始生成' }))
   fireEvent.click(screen.getByRole('button', { name: '确认 UI 输入' }))
   await waitFor(() => expect(generationCandidatesApi.run).toHaveBeenCalledWith('req', 'ui', 'ui_surface', expect.objectContaining({
     sourceProfileCandidateId: 'profile-a', sourceRepositoryId: 'repo-a', sourceCommitMode: 'profile', uiSurfaceBrowser: { url: 'https://test.example.test', loginNote: '账号 test，密码 fixture' }, gitlabConnectionId: 'gitlab',
   })))
+  const calls = vi.mocked(generationCandidatesApi.run).mock.calls
+  for (const connection of ['gitlab', 'another-gitlab']) {
+    authorization = connection
+    const count = calls.length
+    fireEvent.click(screen.getByRole('button', { name: '确认 UI 输入' }))
+    await waitFor(() => expect(calls).toHaveLength(count + 1))
+  }
+  expect(calls[0][3].requestId).toBeTruthy()
+  expect(calls[1][3].requestId).toBe(calls[0][3].requestId)
+  expect(calls[2][3].requestId).not.toBe(calls[0][3].requestId)
 })
 
 it('检查候选冻结 commit，不改变候选来源', async () => {

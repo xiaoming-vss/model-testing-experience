@@ -67,8 +67,6 @@ def test_rejects_invalid_name_and_duplicate_id() -> None:
 
 
 async def test_stage_validates_frozen_material_and_analysis() -> None:
-    from types import SimpleNamespace
-
     from testing_agent.core.errors import AppError
     from testing_agent.services.generation_artifact_validation import validate_generation_artifact
 
@@ -80,13 +78,13 @@ async def test_stage_validates_frozen_material_and_analysis() -> None:
     points = artifact()
     points["testPoints"][0]["confirmedCriteria"] = {"condition": "名称含一个空格"}
     result, _ = await validate_generation_artifact(
-        SimpleNamespace(), "function", "case_names", json.dumps(points), snapshot
+        "function", "case_names", json.dumps(points), snapshot
     )
     assert json.loads(result) == points
     scope["testObjects"] = []
     with pytest.raises(AppError):
         await validate_generation_artifact(
-            SimpleNamespace(), "function", "case_names", json.dumps(artifact()), snapshot
+            "function", "case_names", json.dumps(artifact()), snapshot
         )
 
 
@@ -97,11 +95,11 @@ async def test_worker_event_uses_frozen_analysis_for_reference_validation() -> N
     material, scope = sources()
     source = {"sourceContent": json.dumps(material)}
     config = {"caseNames": artifact(), "requirementAnalysis": scope}
-    content, _ = await _artifact(None, "function", "case_names", source, config, config, None)
+    content, _ = await _artifact("function", "case_names", source, config, config, None)
     assert json.loads(content)["testPoints"][0]["id"] == "P1"
     scope["testObjects"] = []
     with pytest.raises(AppError):
-        await _artifact(None, "function", "case_names", source, config, config, None)
+        await _artifact("function", "case_names", source, config, config, None)
 
 
 def test_condition_ledger_rejects_stale_sources_and_ambiguous_coverage() -> None:

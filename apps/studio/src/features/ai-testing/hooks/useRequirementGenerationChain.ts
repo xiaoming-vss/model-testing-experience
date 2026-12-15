@@ -1,7 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { RUN_HISTORY_POLL_INTERVAL } from '@/domain/runs/polling'
 import { generationChainApi, type GenerationChainKind } from '../api/generationChain.api'
+import { requirementDesignApi } from '../api/requirementDesign.api'
 import { usePersonalLlmChoice } from './usePersonalLlmChoice'
 
 export type PerfTarget = {stage:string;candidateId:string;snapshotId:string;itemId:string}
@@ -60,3 +61,40 @@ export function useRequirementGenerationChain({ requirementId, projectId, enable
 }
 
 export type GenerationChainWorkspace = ReturnType<typeof useRequirementGenerationChain>
+
+
+/** Older requirements may lack the two chains normally created with the requirement. */
+export function useGenerationInitialization(
+  requirementId: string,
+  canWrite: boolean,
+  overview: GenerationChainWorkspace['overview'],
+) {
+  const [initializing, setInitializing] = useState(false)
+  const [initializationError, setInitializationError] = useState<unknown>()
+  const [initializationAttempt, setInitializationAttempt] = useState(0)
+  const initializingRef = useRef(false)
+  useEffect(() => {
+    if (!canWrite || !overview.data || initializingRef.current) return
+    const missing = overview.data.chains.filter(item =>
+      !item.configured && (item.kind === 'requirement_analysis' || item.kind === 'function' || item.kind === 'perf'))
+    if (!missing.length) return
+    initializingRef.current = true
+    setInitializing(true)
+    setInitializationError(undefined)
+    void (async () => {
+      try {
+        for (const item of missing) await requirementDesignApi.configure(requirementId, item.kind, { newConfiguration: false })
+        const result = await overview.refetch()
+        if (result.error) throw result.error
+      } catch (error) {
+        setInitializationError(error)
+      } finally {
+        initializingRef.current = false
+        setInitializing(false)
+      }
+    })()
+  // The overview data may update during refetch; retries are initiated explicitly.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [requirementId, canWrite, Boolean(overview.data), initializationAttempt])
+  return { initializing, initializationError, retryInitialization: () => setInitializationAttempt(value => value + 1) }
+}

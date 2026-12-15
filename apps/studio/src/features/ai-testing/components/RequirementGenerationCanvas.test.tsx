@@ -43,7 +43,7 @@ function renderCanvas() {
     <TestThemeProvider>
       <div style={{ width: 1200, height: 700 }}>
         <RequirementGenerationCanvas canWrite chains={[chain]} special={null} sourceSelected={null}
-          onSelectSource={() => {}} onOpenStage={() => {}} onOpenSpecial={() => {}} onOpenTab={() => {}} />
+          onSelectSource={() => {}} onOpenStage={() => {}} onOpenSpecial={() => {}} onInitialize={() => {}} />
       </div>
     </TestThemeProvider>,
   )
@@ -108,7 +108,7 @@ describe('RequirementGenerationCanvas', () => {
             onOpenStage={() => {}}
             onOpenSpecial={() => {}}
             onOpenProfileTab={onOpenProfileTab}
-            onOpenTab={() => {}}
+            onInitialize={() => {}}
           />
         </div>
       </TestThemeProvider>,
@@ -155,7 +155,7 @@ it('性能测试作为独立三阶段分组，单击进入公共阅读区', asyn
     { stage:'perf_cases', label:'性能用例生成', order:2, state:'not_started', upstreamStages:['perf_plans'] },
   ] }
   render(<TestThemeProvider><RequirementGenerationCanvas canWrite chains={[chain, perf]} special={null} sourceSelected={null}
-    onSelectSource={() => {}} onOpenStage={open} onOpenSpecial={() => {}} onOpenTab={() => {}} /></TestThemeProvider>)
+    onSelectSource={() => {}} onOpenStage={open} onOpenSpecial={() => {}} onInitialize={() => {}} /></TestThemeProvider>)
   for (const stage of perf.stages) {
     fireEvent.click(await screen.findByText(stage.label))
     expect(open).toHaveBeenLastCalledWith('perf',stage,expect.any(HTMLElement))

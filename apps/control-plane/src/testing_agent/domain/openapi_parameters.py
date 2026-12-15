@@ -193,13 +193,7 @@ def openapi3_body(
     }
 
 
-def swagger2_body(
-    resolver: Resolver,
-    warnings: list[dict[str, str]],
-    operation: dict[str, Any],
-    method: str,
-    path: str,
-) -> dict[str, Any]:
+def swagger2_body(resolver: Resolver, operation: dict[str, Any]) -> dict[str, Any]:
     parameters = operation.get("parameters")
     if not isinstance(parameters, list):
         return _empty_body()

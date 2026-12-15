@@ -2,8 +2,11 @@ import asyncio
 import logging
 from types import SimpleNamespace
 
-from testing_agent_integration_worker.core.errors import LeaseLost
+import pytest
+
+from testing_agent_integration_worker.core.errors import ControlPlaneError, LeaseLost
 from testing_agent_integration_worker.schemas.job import ClaimJob
+from testing_agent_integration_worker.services.bug_sync import BugWorkflow
 from testing_agent_integration_worker.worker.poller import Poller
 
 LOGGER = "testing_agent_integration_worker.worker.poller"
@@ -99,7 +102,7 @@ async def test_exhausted_shutdown_grace_is_a_warning_without_traceback(caplog):
     poller.stop_event.set()
     with caplog.at_level(logging.DEBUG, logger=LOGGER):
         await run
-    await cancel_remaining_tasks()
+    assert poller.execution is None
 
     (record,) = job_records(caplog)
     assert record.levelno == logging.WARNING
@@ -109,19 +112,75 @@ async def test_exhausted_shutdown_grace_is_a_warning_without_traceback(caplog):
 
 async def test_unknown_job_error_keeps_the_error_level_and_traceback(caplog):
     async def crash(execution):
-        raise RuntimeError("boom")
+        raise RuntimeError("private-marker")
 
     with caplog.at_level(logging.DEBUG, logger=LOGGER):
         await build_poller(crash).run()
 
     (record,) = job_records(caplog)
     assert record.levelno == logging.ERROR
-    assert record.exc_info is not None
-    assert record.message.endswith("error=RuntimeError")
+    assert record.exc_info is None
+    assert "error=RuntimeError" in record.message
+    assert "in crash" in record.message
+    assert "private-marker" not in caplog.text
 
 
-async def cancel_remaining_tasks():
-    pending = [task for task in asyncio.all_tasks() if task is not asyncio.current_task()]
-    for task in pending:
-        task.cancel()
-    await asyncio.gather(*pending, return_exceptions=True)
+async def test_cancel_polling_waits_for_workflow_and_heartbeat():
+    started = asyncio.Event()
+    finished = asyncio.Event()
+
+    async def block(execution):
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            finished.set()
+
+    poller = build_poller(block)
+    run = asyncio.create_task(poller.run())
+    await started.wait()
+    run.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await run
+    assert finished.is_set()
+    assert poller.execution is None
+
+
+@pytest.mark.parametrize("phase", ["replay", "claim"])
+async def test_stop_during_recovery_or_claim_never_starts_workflow(phase):
+    async def unexpected(execution):
+        pytest.fail("workflow started after shutdown")
+
+    poller = build_poller(unexpected)
+    if phase == "replay":
+
+        async def replay():
+            poller.stop()
+
+        poller.steps.replay_evidence = replay
+    else:
+        claim = poller.control_plane.claim
+
+        async def stop_on_claim(*args):
+            poller.stop()
+            return await claim(*args)
+
+        poller.control_plane.claim = stop_on_claim
+    await poller.run()
+    assert poller.control_plane.claims == int(phase == "claim")
+
+
+@pytest.mark.parametrize(
+    "job_id,task_type", [("other", "zentao_bug_sync"), ("job", "zentao_bug_fields_update")]
+)
+async def test_mismatched_job_input_stops_before_access(job_id, task_type):
+    async def read_input(*args):
+        return SimpleNamespace(job_id=job_id, task_type=task_type)
+
+    workflow = BugWorkflow(SimpleNamespace(input=read_input), None, None)
+    execution = SimpleNamespace(
+        claim=build_poller(None).control_plane.job, window=SimpleNamespace(active=lambda: True)
+    )
+    with pytest.raises(ControlPlaneError) as caught:
+        await workflow.run(execution)
+    assert caught.value.status == 502

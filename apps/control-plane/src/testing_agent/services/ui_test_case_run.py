@@ -36,7 +36,11 @@ from testing_agent.schemas.ui_run import (
     UiSuiteRunResponse,
 )
 from testing_agent.services.common import dump, paged_payload
-from testing_agent.services.project_access import ProjectAction, require_project_id
+from testing_agent.services.project_access import (
+    ProjectAction,
+    require_project_id,
+    resolve_suite_requirement,
+)
 from testing_agent.services.ui_execution_payload import (
     ui_case_payload,
     ui_environment_payload,
@@ -124,19 +128,6 @@ class UiTestCaseRunService:
     def __init__(self, repository: UiTestCaseRunRepository):
         self.repository = repository
 
-    async def _resolve_requirement_scope(
-        self, suite: UiTestSuite, project_id: str
-    ) -> tuple[Requirement | None, Sprint | None]:
-        if suite.requirement_id is None:
-            return None, None
-        requirement = await self.repository.get_requirement(suite.requirement_id)
-        if requirement is None:
-            raise ErrNotFound()
-        sprint = await self.repository.get_sprint(requirement.sprint_id)
-        if sprint is None or sprint.project_id != project_id:
-            raise ErrNotFound()
-        return requirement, sprint
-
     async def _resolve_sprint(
         self,
         context: UiCaseRunContext | UiSuiteRunContext,
@@ -162,7 +153,9 @@ class UiTestCaseRunService:
         project = await require_project_id(
             self.repository.session, user_id, suite.project_id, action=action
         )
-        requirement, sprint = await self._resolve_requirement_scope(suite, project.project_id)
+        requirement, sprint = await resolve_suite_requirement(
+            self.repository, suite.requirement_id, project.project_id
+        )
         return UiSuiteRunContext(suite, requirement, sprint, project)
 
     async def get_accessible_case(

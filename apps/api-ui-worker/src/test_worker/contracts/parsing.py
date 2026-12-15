@@ -30,7 +30,9 @@ def _mapping(value: object) -> Mapping[str, Any]:
 
 
 def _ui_task_type(value: object) -> UiTaskType:
-    return "suite_run" if value == "suite_run" else "case_debug"
+    if value == "suite_run" or value == "case_debug":
+        return value
+    raise ValueError("未知 UI 任务类型")
 
 
 def parse_ui_task(data: Mapping[str, Any]) -> UiWorkerTask:
@@ -39,7 +41,6 @@ def parse_ui_task(data: Mapping[str, Any]) -> UiWorkerTask:
         task_id=str(data.get("taskId", "")),
         task_type=_ui_task_type(data.get("taskType")),
         run_id=str(data.get("runId", "")),
-        suite_id=str(data.get("suiteId", "")),
         case_id=str(data.get("caseId", "")),
         lease_seconds=int(data.get("leaseSeconds", 0) or 0),
     )
@@ -85,21 +86,10 @@ def parse_case_run_snapshot(
         return None
 
     case_data = _mapping(data.get("case"))
-    steps = _parse_steps(case_data)
-    case = UiCaseSnapshot(
-        case_id=str(case_data.get("caseId", "")),
-        name=str(case_data.get("name", "")),
-        suite_id=case_data.get("suiteId"),
-        description=case_data.get("description"),
-        enabled=case_data.get("enabled"),
-        order_no=case_data.get("orderNo"),
-        steps_json=case_data.get("stepsJson"),
-        steps=steps,
-    )
     return UiCaseRunSnapshot(
         task_id=str(data.get("taskId") or default_task_id or ""),
         run_id=str(data.get("runId") or ""),
-        case=case,
+        case=_parse_case(case_data),
         suite=_parse_suite(data, default_screenshot_policy),
     )
 
@@ -122,16 +112,7 @@ def parse_suite_run_snapshot(
             UiSuiteRunItemSnapshot(
                 item_id=str(item.get("itemId", "")),
                 continue_on_failure=bool(item.get("continueOnFailure", False)),
-                case=UiCaseSnapshot(
-                    case_id=str(case_data.get("caseId", "")),
-                    name=str(case_data.get("name", "")),
-                    suite_id=case_data.get("suiteId"),
-                    description=case_data.get("description"),
-                    enabled=case_data.get("enabled"),
-                    order_no=case_data.get("orderNo"),
-                    steps_json=case_data.get("stepsJson"),
-                    steps=_parse_steps(case_data),
-                ),
+                case=_parse_case(case_data),
             )
         )
     return UiTestSuiteRunSnapshot(
@@ -142,8 +123,28 @@ def parse_suite_run_snapshot(
     )
 
 
+def _parse_case(case_data: Mapping[str, Any]) -> UiCaseSnapshot:
+    return UiCaseSnapshot(
+        case_id=str(case_data.get("caseId", "")),
+        enabled=case_data.get("enabled"),
+        order_no=case_data.get("orderNo"),
+        steps_json=case_data.get("stepsJson"),
+        steps=_parse_steps(case_data),
+    )
+
+
+def validate_step_metadata(raw: Mapping[str, Any], index: int) -> None:
+    if "dataBindings" in raw or "sourceRefs" in raw:
+        raise ValueError(
+            f"步骤 {index} 仍含补全草稿元数据，请先补齐并导入，禁止直接执行"
+        )
+    if raw.get("missingFields", []) != []:
+        raise ValueError(f"步骤 {index} 的 missingFields 尚未补齐，禁止执行")
+
+
 def parse_step_definition(raw: Mapping[str, Any], index: int) -> UiStepDefinition:
     """Read one camelCase step payload; ``index`` is its 1-based position in messages."""
+    validate_step_metadata(raw, index)
     save_to = raw.get("saveTo")
     if save_to is not None and (
         not isinstance(save_to, list)
@@ -161,7 +162,6 @@ def parse_step_definition(raw: Mapping[str, Any], index: int) -> UiStepDefinitio
         timeout_ms=raw.get("timeoutMs"),
         continue_on_failure=raw.get("continueOnFailure"),
         enabled=raw.get("enabled"),
-        description=raw.get("description"),
         comparator=raw.get("comparator"),
         save_to=save_to,
         test_data_file=raw.get("testDataFile"),
@@ -170,13 +170,15 @@ def parse_step_definition(raw: Mapping[str, Any], index: int) -> UiStepDefinitio
 
 def _parse_steps(case_data: Mapping[str, Any]) -> list[UiStepDefinition] | None:
     raw_steps = case_data.get("steps")
-    if not isinstance(raw_steps, list) or not raw_steps:
+    if raw_steps is None:
         return None
+    if not isinstance(raw_steps, list) or not all(
+        isinstance(raw, Mapping) for raw in raw_steps
+    ):
+        raise ValueError("case.steps 必须是对象数组")
     return [
-        parse_step_definition(raw, index)
-        for index, raw in enumerate(raw_steps, 1)
-        if isinstance(raw, Mapping)
-    ]
+        parse_step_definition(raw, index) for index, raw in enumerate(raw_steps, 1)
+    ] or None
 
 
 def _parse_suite(
@@ -186,8 +188,6 @@ def _parse_suite(
     if not suite_data:
         return None
     return UiSuiteSnapshot(
-        suite_id=str(suite_data.get("suiteId", "")),
-        name=str(suite_data.get("name", "")),
         headless=suite_data.get("headless"),
         slow_mo_ms=suite_data.get("slowMoMs"),
         viewport_width=suite_data.get("viewportWidth"),

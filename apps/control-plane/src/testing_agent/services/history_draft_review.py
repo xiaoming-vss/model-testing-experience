@@ -22,7 +22,10 @@ from testing_agent.models.function_test_suite import FunctionTestSuite
 from testing_agent.models.generation_candidates import AiGenerationReviewReceipt as Review
 from testing_agent.models.requirement import Requirement
 from testing_agent.models.sprint import Sprint
-from testing_agent.repositories.generation_candidate_storage import candidate_stage_scope
+from testing_agent.repositories.generation_candidate_storage import (
+    candidate_stage_scope,
+    list_history_draft_decisions,
+)
 from testing_agent.schemas.generation_candidates import HistoryDraftDecision, HistoryDraftReceipt
 from testing_agent.services.generation_application_scope import GenerationApplicationScope
 from testing_agent.services.generation_chain import GenerationChainService
@@ -60,13 +63,7 @@ class HistoryDraftReview:
         )
         if not stage:
             raise ErrNotFound()
-        rows = await self.session.scalars(
-            select(Review).where(
-                Review.stage_id == stage[1],
-                Review.candidate_id == candidate_id,
-                Review.decision.in_(("case_applied", "case_kept")),
-            )
-        )
+        rows = await list_history_draft_decisions(self.session, stage[1], candidate_id)
         return [_receipt(row) for row in rows]
 
     async def decide(

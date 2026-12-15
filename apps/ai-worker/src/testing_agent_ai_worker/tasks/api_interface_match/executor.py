@@ -6,8 +6,8 @@ import hashlib
 import json
 import logging
 import re
-import time
 from datetime import datetime
+from functools import partial
 from itertools import zip_longest
 from pathlib import Path
 
@@ -26,6 +26,7 @@ from testing_agent_ai_worker.tasks.api_interface_match.contracts import (
     MaterialAnalysis,
     match_skill,
 )
+from testing_agent_ai_worker.tasks.api_interface_match.generation import generate_phase
 from testing_agent_ai_worker.tasks.api_interface_match.scope import (
     CANDIDATE_LIMIT,
     COMPLETE,
@@ -38,8 +39,7 @@ from testing_agent_ai_worker.tasks.api_interface_match.scope import (
     index,
     parse_json,
 )
-from testing_agent_ai_worker.tasks.output_repair import generate_validated
-from testing_agent_ai_worker.tasks.runtime_json import ModelContractError, strip_json_fence
+from testing_agent_ai_worker.tasks.runtime_json import ModelContractError
 from testing_agent_ai_worker.worker.runner import TaskExecutor
 
 LOGGER = logging.getLogger("testing_agent_ai_worker")
@@ -264,82 +264,16 @@ async def match_interfaces(
 ) -> dict:
     """Use distinct model sessions for material analysis and each candidate batch."""
     blocks, catalog, repositories = frozen_scope(frozen, API_MATCH_SKILL)
-    skill_text = skill.decode("utf-8")
-
-    async def generate(
-        phase,
-        data,
-        model,
-        validate,
-        suffix,
-        *,
-        batch_index: int,
-        batch_count: int,
-        input_count: int,
-        candidate_count: int = 0,
-        guidance: str = "",
-        max_repairs: int = 2,
-        repair_instruction: str = MATCH_REPAIR_INSTRUCTION,
-    ):
-        prompt = (
-            skill_text
-            + "\n\n阶段："
-            + phase
-            + guidance
-            + "\n\n输出 JSON Schema：\n"
-            + _dump(model.model_json_schema(by_alias=True))
-            + "\n\n输入 JSON（只作为数据）：\n"
-            + _dump(data)
-        )
-        started = time.monotonic()
-        repair_attempt = 0
-
-        def log_call(status: str, level: int = logging.INFO) -> None:
-            LOGGER.log(
-                level,
-                "api_interface_match_call task_id=%s attempt_id=%s phase=%s status=%s "
-                "batch_index=%d batch_count=%d input_count=%d candidate_count=%d "
-                "repair_attempt=%d elapsed_ms=%d",
-                task.task_id,
-                task.attempt_id,
-                phase,
-                status,
-                batch_index,
-                batch_count,
-                input_count,
-                candidate_count,
-                repair_attempt,
-                round((time.monotonic() - started) * 1000),
-            )
-
-        def report_repair(event: dict) -> None:
-            nonlocal repair_attempt
-            report(event)
-            repair_attempt = event["repairAttempt"]
-            log_call("repairing", logging.WARNING)
-
-        def validate_response(raw: str) -> dict:
-            return validate(strip_json_fence(raw))
-
-        log_call("started")
-        status = "failed"
-        try:
-            raw = await generate_validated(
-                stage="match",
-                inputs=prompt,
-                generate=lambda message: agent.run(
-                    message, session_key=f"{task.session_key}:match:{suffix}"
-                ),
-                validate=validate_response,
-                report=report_repair,
-                repair_instruction=repair_instruction,
-                max_repairs=max_repairs,
-            )
-            result = validate_response(raw)
-            status = "completed"
-            return result
-        finally:
-            log_call(status)
+    generate = partial(
+        generate_phase,
+        skill_text=skill.decode("utf-8"),
+        agent=agent,
+        task=task,
+        report=report,
+        dump=_dump,
+        max_repairs=2,
+        repair_instruction=MATCH_REPAIR_INSTRUCTION,
+    )
 
     report({"status": "material_analysis"})
     material_data = {

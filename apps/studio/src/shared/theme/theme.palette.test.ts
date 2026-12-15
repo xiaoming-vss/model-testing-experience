@@ -12,8 +12,7 @@ function declarations(css: string) {
 }
 
 describe('light workbench surfaces', () => {
-  // Resolve the actual global and content-surface token blocks; sidebar aliases
-  // are a separate local scope and must not replace content roles in this map.
+  // Resolve only the global and content-surface tokens, excluding local tone overrides.
   const global = light.match(/:root:not\(\[data-theme='dark'\]\)\s*\{([^}]+)\}/)?.[1] ?? ''
   const content = light.match(/:root:not\(\[data-theme='dark'\]\) \.tp-surface\s*\{([^}]+)\}/)?.[1] ?? ''
   const values = declarations(foundation + surfaces + buttons + charts + global + content)
@@ -34,10 +33,10 @@ describe('light workbench surfaces', () => {
     ]) expect(resolve(role), role).toBe(panel)
     expect(resolve('--srf-hover')).toBe(resolve('--srf-list-header-bg'))
   })
-  it('does not apply any light palette rule to dark root, sidebar or content nodes', () => {
+  it('does not apply any light palette rule to dark root or content nodes', () => {
     const previousTheme = document.documentElement.dataset.theme
     const fixture = document.createElement('div')
-    fixture.innerHTML = '<aside class="app-sidebar"></aside><main class="tp-surface"><span class="tone-blue"></span></main>'
+    fixture.innerHTML = '<main class="tp-surface"><span class="tone-blue"></span></main>'
     document.body.append(fixture)
     document.documentElement.dataset.theme = 'dark'
     try {

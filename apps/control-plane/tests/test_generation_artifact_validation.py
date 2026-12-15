@@ -4,19 +4,14 @@ import json
 from pathlib import Path
 
 import pytest
-from support.ai_execution import AsyncSessionAdapter  # noqa: F401
-from support.ai_execution import db as db
 from support.requirement_analysis import example
 
 from testing_agent.core.errors import AppError
-from testing_agent.repositories.ai_generate_task import AiGenerateTaskRepository
 from testing_agent.services.generation_artifact_validation import validate_generation_artifact
 
 
-async def test_requirement_artifact_requires_its_contract(db):  # noqa: F811
-    repository = AiGenerateTaskRepository(AsyncSessionAdapter(db))
+async def test_requirement_artifact_requires_its_contract():
     content, format_ = await validate_generation_artifact(
-        repository,
         "requirement_analysis",
         "extracting_text",
         json.dumps(example("readable-material")),
@@ -25,18 +20,14 @@ async def test_requirement_artifact_requires_its_contract(db):  # noqa: F811
     assert format_ == "json"
     assert json.loads(content)["schemaVersion"]
     with pytest.raises(AppError):
-        await validate_generation_artifact(
-            repository, "requirement_analysis", "extracting_text", "{}", {}
-        )
+        await validate_generation_artifact("requirement_analysis", "extracting_text", "{}", {})
 
 
-async def test_requirement_review_artifact_is_validated_without_a_gate(db):  # noqa: F811
-    repository = AiGenerateTaskRepository(AsyncSessionAdapter(db))
+async def test_requirement_review_artifact_is_validated_without_a_gate():
     review = json.loads(
         (Path(__file__).parent / "fixtures/requirement_review/blocked.example.json").read_text()
     )
     content, format_ = await validate_generation_artifact(
-        repository,
         "requirement_analysis",
         "requirement_review",
         json.dumps(review),
@@ -47,7 +38,6 @@ async def test_requirement_review_artifact_is_validated_without_a_gate(db):  # n
     review["reviewStatus"] = "passed"
     with pytest.raises(AppError):
         await validate_generation_artifact(
-            repository,
             "requirement_analysis",
             "requirement_review",
             json.dumps(review),
@@ -55,16 +45,14 @@ async def test_requirement_review_artifact_is_validated_without_a_gate(db):  # n
         )
 
 
-async def test_function_stage_rejects_invalid_json(db):  # noqa: F811
-    repository = AiGenerateTaskRepository(AsyncSessionAdapter(db))
+async def test_function_stage_rejects_invalid_json():
     with pytest.raises(AppError):
-        await validate_generation_artifact(repository, "function", "case_names", "{bad", {})
+        await validate_generation_artifact("function", "case_names", "{bad", {})
     with pytest.raises(AppError):
-        await validate_generation_artifact(repository, "function", "case_names", "[]", {})
+        await validate_generation_artifact("function", "case_names", "[]", {})
 
 
-async def test_test_scope_edit_validates_references_and_rejects_legacy(db):  # noqa: F811
-    repository = AiGenerateTaskRepository(AsyncSessionAdapter(db))
+async def test_test_scope_edit_validates_references_and_rejects_legacy():
     value = {
         "schemaVersion": "1.0",
         "artifactType": "test_scope_impact_risk",
@@ -84,18 +72,18 @@ async def test_test_scope_edit_validates_references_and_rejects_legacy(db):  # n
     }
     source = {"sourceContent": json.dumps({"materialBlocks": [{"id": "b1"}], "questions": []})}
     content, _ = await validate_generation_artifact(
-        repository, "function", "requirement_analysis", json.dumps(value), source
+        "function", "requirement_analysis", json.dumps(value), source
     )
     assert json.loads(content) == value
     value["testObjects"][0]["sourceBlockIds"] = ["missing"]
     with pytest.raises(AppError):
         await validate_generation_artifact(
-            repository, "function", "requirement_analysis", json.dumps(value), source
+            "function", "requirement_analysis", json.dumps(value), source
         )
     legacy = {"functionalOverview": {"purpose": "历史"}}
     with pytest.raises(AppError):
         await validate_generation_artifact(
-            repository, "function", "requirement_analysis", json.dumps(legacy), {}
+            "function", "requirement_analysis", json.dumps(legacy), {}
         )
 
 
@@ -115,13 +103,12 @@ def test_downstream_rejects_old_analysis_and_accepts_current_contract():
         parse_test_scope(json.dumps({"functionalOverview": {}}))
 
 
-async def test_function_review_metadata_stays_in_candidate_only(db):  # noqa: F811
+async def test_function_review_metadata_stays_in_candidate_only():
     from testing_agent.services.ai_task_output import (
         generated_function_cases,
         validate_function_candidate_cases,
     )
 
-    repository = AiGenerateTaskRepository(AsyncSessionAdapter(db))
     case = {"case_id": "C1", "case_title": "保存", "case_module": "编辑"}
     baseline = validate_function_candidate_cases([case])
     data = {
@@ -129,15 +116,14 @@ async def test_function_review_metadata_stays_in_candidate_only(db):  # noqa: F8
         "reviewIssues": [{"kind": "unmet_target", "caseIds": ["C1"], "testPointIds": ["P1"]}],
     }
     content, format_ = await validate_generation_artifact(
-        repository, "function", "detailed_cases", json.dumps(data), {}
+        "function", "detailed_cases", json.dumps(data), {}
     )
     assert format_ == "yaml"
     assert json.loads(content) == data
     assert validate_function_candidate_cases(generated_function_cases(content)) == baseline
 
 
-async def test_condition_links_are_bound_to_frozen_points_and_paired_steps(db):  # noqa: F811
-    repository = AiGenerateTaskRepository(AsyncSessionAdapter(db))
+async def test_condition_links_are_bound_to_frozen_points_and_paired_steps():
     goal = {
         "id": "G1",
         "context": "会员",
@@ -167,7 +153,6 @@ async def test_condition_links_are_bound_to_frozen_points_and_paired_steps(db): 
 
     async def verify(rows, editing=False):
         return await validate_generation_artifact(
-            repository,
             "function",
             "detailed_cases",
             json.dumps({"cases": [case], "acceptanceEvidence": rows}),

@@ -1,16 +1,22 @@
 from __future__ import annotations
 
 from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
 from pydantic.alias_generators import to_camel
 
 from testing_agent.schemas.perf_case import PerfWorkerDataFile
+from testing_agent.schemas.workers import WorkerClaimRequest
 
 PerfWorkerRunStatus = Literal["completed", "failed", "stopped", "canceled"]
 PerfWorkerOutcome = Literal[
     "passed", "threshold_failed", "inconclusive", "execution_error", "stopped"
 ]
+
+
+class PerfClaimRequest(WorkerClaimRequest):
+    claim_request_id: UUID | None = None
 
 
 class PerfClaimResponse(BaseModel):

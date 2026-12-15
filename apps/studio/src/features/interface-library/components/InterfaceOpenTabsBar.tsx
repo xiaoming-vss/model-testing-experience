@@ -40,7 +40,7 @@ export function InterfaceOpenTabsBar({
             tabIndex={0}
             onClick={() => onSelect(tab.interfaceId)}
             onKeyDown={event => {
-              if (event.key === 'Enter' || event.key === ' ') {
+              if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
                 event.preventDefault()
                 onSelect(tab.interfaceId)
               }

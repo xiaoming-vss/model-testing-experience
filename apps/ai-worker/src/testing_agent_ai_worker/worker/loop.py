@@ -16,13 +16,11 @@ from typing import Callable
 from testing_agent_ai_worker.config.models import Settings
 from testing_agent_ai_worker.core.errors import safe_traceback
 from testing_agent_ai_worker.platform.errors import TaskSourceError
-from testing_agent_ai_worker.worker.poller import TaskPoller
 
 
 def run_worker_loop(
     *,
     settings: Settings,
-    poller: TaskPoller,
     run_iteration: Callable[[], bool],
     sleep: Callable[[int], None] = time.sleep,
     logger: logging.Logger | None = None,

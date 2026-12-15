@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from pathlib import Path
 
 import httpx
@@ -236,3 +237,69 @@ async def test_download_data_file_fails_fast_on_protocol_error(tmp_path: Path, s
     assert exc.value.status_code == status
     assert calls == 1
     assert "private-body" not in str(exc.value)
+
+
+@pytest.mark.asyncio
+async def test_claim_reuses_request_identity_after_lost_response(tmp_path: Path):
+    requests = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(json.loads(request.content))
+        if len(requests) <= 2:
+            raise httpx.ReadError("claim response lost", request=request)
+        return httpx.Response(204)
+
+    client = ControlPlaneClient(_settings(tmp_path), transport=httpx.MockTransport(handler))
+    try:
+        with pytest.raises(ControlPlaneError):
+            await client.claim("worker-1")
+        assert await client.claim("worker-1") is None
+        assert await client.claim("worker-1") is None
+    finally:
+        await client.close()
+
+    assert requests[0]["workerId"] == "worker-1"
+    assert requests[0]["claimRequestId"]
+    assert requests[0] == requests[1] == requests[2]
+    assert requests[3]["claimRequestId"] != requests[0]["claimRequestId"]
+
+
+@pytest.mark.asyncio
+async def test_complete_leaves_retry_to_lease_aware_poller(tmp_path: Path):
+    request_count = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal request_count
+        request_count += 1
+        return httpx.Response(503)
+
+    client = ControlPlaneClient(_settings(tmp_path), transport=httpx.MockTransport(handler))
+    try:
+        with pytest.raises(ControlPlaneError, match="控制面暂时不可用"):
+            await client.complete("task-1", {"workerId": "worker-1"})
+    finally:
+        await client.close()
+
+    assert request_count == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "operation,payload",
+    [
+        ("snapshot", {"runId": "private-input"}),
+        ("control", {"stopRequested": "false"}),
+        ("heartbeat", {}),
+        ("heartbeat", {"stopRequested": False, "leaseSeconds": True}),
+    ],
+)
+async def test_malformed_response_is_a_safe_protocol_error(tmp_path, operation, payload):
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, json=payload))
+    client = ControlPlaneClient(_settings(tmp_path), transport=transport)
+    try:
+        with pytest.raises(ControlPlaneError) as caught:
+            await getattr(client, operation)("task-1", "worker-1")
+        assert caught.value.status_code == 502
+        assert "private-input" not in str(caught.value)
+    finally:
+        await client.close()

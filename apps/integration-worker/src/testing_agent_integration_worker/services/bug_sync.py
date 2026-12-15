@@ -28,6 +28,8 @@ class BugWorkflow:
                 if error.status in {403, 404, 409}:
                     return
                 raise
+            if view.job_id != claim.job_id or view.task_type != claim.task_type:
+                raise ControlPlaneError(502)
             pending = next(
                 (
                     step

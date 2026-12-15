@@ -28,7 +28,6 @@ from testing_agent_ai_worker.tasks.functional_case_generate.chain import (
 from testing_agent_ai_worker.tasks.functional_case_generate.summary import (
     build_checkpoint,
     build_config_json,
-    build_progress,
     build_result_summary_json,
 )
 from testing_agent_ai_worker.tasks.functional_case_generate.validation import validate_output
@@ -207,18 +206,6 @@ def execute_checkpoint_task(
                     else {}
                 ),
                 **({"media": media} if media else {}),
-                on_progress=lambda accumulated_result, _model_name, _index, _total: (
-                    progress_callback(
-                        build_progress(
-                            task,
-                            current_stage=stage,
-                            stage_status="running",
-                            requirement_analysis_json=requirement_analysis_json,
-                            case_names_json=case_names_json,
-                            detailed_cases_json=accumulated_result,
-                        )
-                    )
-                ),
             )
         )
         config_json = build_config_json(

@@ -131,8 +131,7 @@ async def ensure_empty_slot(
 async def delete_chain_storage_for_task(session: AsyncSession, *, task_id: str) -> None:
     """Delete a task's owned candidate storage; caller owns the deletion transaction.
 
-    This is not attached to the legacy task-deletion path until the schema has
-    been converted. Cross-chain derivations are left to fail closed via the FK.
+    Cross-chain derivations are left to fail closed via the FK.
     """
     chain_ids = list(
         await session.scalars(

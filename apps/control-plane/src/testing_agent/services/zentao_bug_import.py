@@ -52,15 +52,13 @@ class ZentaoBugImportService:
         *,
         client_factory: Callable[[str, str], McpClient] | None = None,
     ) -> None:
-        self.bugs = bugs
-        self.repository = bugs.repository
         self.session = bugs.repository.session
         self.connections = connections
         self.client_factory = client_factory or McpClient
 
-        self.preparation = BugImportPreparation(self.repository)
-        self.writer = BugImportWriter(self.repository, id_factory=new_id)
-        self.file_pull = BugImportFiles(self.repository, bugs.files, id_factory=new_id)
+        self.preparation = BugImportPreparation(bugs.repository)
+        self.writer = BugImportWriter(bugs.repository, id_factory=new_id)
+        self.file_pull = BugImportFiles(bugs.repository, bugs.files, id_factory=new_id)
 
     async def _access(self, user_id: str, project_id: str):
         """写入权限 + 项目级禅道绑定 + 本人授权与实例核对（R07/R08/R15）。"""

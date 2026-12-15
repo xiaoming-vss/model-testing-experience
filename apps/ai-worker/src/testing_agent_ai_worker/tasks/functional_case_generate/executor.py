@@ -11,7 +11,7 @@ from uuid import uuid4
 from testing_agent_ai_worker.agent.config_builder import task_config_path
 from testing_agent_ai_worker.agent.paths import resolve_task_workspace
 from testing_agent_ai_worker.config.models import AgentBackendConfig
-from testing_agent_ai_worker.models.execution import TaskProgress, TaskResult, TaskStatus
+from testing_agent_ai_worker.models.execution import TaskProgress, TaskResult
 from testing_agent_ai_worker.models.task import Task
 from testing_agent_ai_worker.platform.schemas import (
     FUNCTIONAL_SOURCE_FORMAT,
@@ -145,26 +145,10 @@ class FunctionalCaseExecutor(TaskExecutor):
         """执行功能测试任务主入口。"""
 
         if task.task_type != "functional_case_generate":
-            return TaskResult(
-                task_id=task.task_id,
-                attempt_id=task.attempt_id,
-                generate_task_id=task.generate_task_id,
-                status=TaskStatus.FAILED,
-                error_message=f"不支持的任务类型: {task.task_type}",
-                started_at=started_at,
-                finished_at=datetime.now().astimezone(),
-            )
+            return TaskResult.failed(task, started_at, f"不支持的任务类型: {task.task_type}")
         source_error = _validate_functional_source(task)
         if source_error:
-            return TaskResult(
-                task_id=task.task_id,
-                attempt_id=task.attempt_id,
-                generate_task_id=task.generate_task_id,
-                status=TaskStatus.FAILED,
-                error_message=source_error,
-                started_at=started_at,
-                finished_at=datetime.now().astimezone(),
-            )
+            return TaskResult.failed(task, started_at, source_error)
 
         skill_name = functional_stage_skill(task)
         workspace = resolve_task_workspace(self.agent_config, task)

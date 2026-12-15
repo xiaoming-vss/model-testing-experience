@@ -114,6 +114,9 @@ class FakeRepository:
         )
         self.rows: list = []
 
+    async def get_project_for_update(self, project_id):
+        return await self.get_project(project_id)
+
     async def get_project(self, project_id):
         if self.project is None:
             return None
@@ -125,16 +128,13 @@ class FakeRepository:
     async def get_requirement(self, requirement_id):
         return SimpleNamespace(requirement_id=requirement_id, sprint_id="sprint-1")
 
-    async def get_active_by_local_resource(self, resource_type, resource_id):
+    async def active_project_binding(self, project_id):
         return None
 
-    async def exists_active_by_remote_resource(self, *args, **kwargs):
+    async def has_active_zentao_project(self, instance, remote_id):
         return False
 
-    async def list(self, user_id, resource_type, resource_id):
-        return [row for row in self.rows if row.user_id == user_id]
-
-    async def list_project_bindings(self, user_id, project_id):
+    async def list_project_bindings(self, project_id):
         return list(self.rows)
 
     async def get(self, resource_type, resource_id, binding_id):
@@ -193,6 +193,21 @@ async def test_create_missing_project_not_found():
 
     with pytest.raises(type(ErrNotFound)):
         await service.create("project", "project-1", _request(), "user-1")
+
+
+@pytest.mark.asyncio
+async def test_listing_uses_one_project_read_and_writes_require_lock(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    repository = FakeRepository()
+    read = AsyncMock(wraps=repository.get_project)
+    monkeypatch.setattr(repository, "get_project", read)
+    monkeypatch.delattr(FakeRepository, "get_project_for_update")
+    service = _service(repository)
+    await service.list("project", "project-1", "user-1")
+    read.assert_awaited_once_with("project-1")
+    with pytest.raises(AttributeError, match="get_project_for_update"):
+        await service.ensure_local_access("user-1", "project", "project-1")
 
 
 @pytest.mark.asyncio

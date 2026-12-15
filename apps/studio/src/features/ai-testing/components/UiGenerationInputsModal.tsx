@@ -10,22 +10,20 @@ import taskStyles from '../styles/ai-task-detail.module.css'
 const steps = [{ title: '选择源码' }, { title: '测试环境' }, { title: '核对配置' }]
 
 export function UiGenerationInputsModal({
-  requirementId, refreshInputs, sourceOptions, busy = false, candidateMode = false, onOpenProfile, onClose, onSubmit,
+  requirementId, sourceOptions, busy = false, onOpenProfile, onClose, onSubmit,
 }: {
   requirementId: string
-  refreshInputs: boolean
   sourceOptions: UiGenerationSourceOptionsState
   busy?: boolean
-  candidateMode?: boolean
   onOpenProfile?: () => void
   onClose: () => void
   onSubmit: (inputs: UiGenerationRunInputs) => Promise<unknown>
 }) {
   const [step, setStep] = useState(0)
   const [browser, setBrowser] = useState<UiSurfaceBrowserInput>({ url: '', loginNote: '' })
-  const requestId = useRef(randomId())
+  const browserRevision = useRef(randomId())
   const updateBrowser = (key: keyof UiSurfaceBrowserInput, value: string) => {
-    requestId.current = randomId()
+    browserRevision.current = randomId()
     setBrowser(current => ({ ...current, [key]: value }))
   }
   const [saving, setSaving] = useState(false)
@@ -47,8 +45,7 @@ export function UiGenerationInputsModal({
     setError(undefined)
     try {
       await onSubmit({
-        refreshInputs,
-        requestId: requestId.current,
+        browserRevision: browserRevision.current,
         uiSurfaceBrowser: { url: browser.url.trim(), loginNote: browser.loginNote.trim() },
         sourceProfileCandidateId: profile.candidateId,
         sourceRepositoryId: repository.repositoryId,
@@ -74,11 +71,11 @@ export function UiGenerationInputsModal({
     {step === 0 ? <Button type="primary" disabled={!canContinueSource || busy} onClick={() => changeStep(1)}>下一步：测试环境</Button>
       : step === 1 ? <Button type="primary" disabled={!canSubmit} onClick={() => changeStep(2)}>核对配置</Button>
         : <Button type="primary" disabled={!canSubmit} loading={saving} onClick={() => void submit()}>
-          {refreshInputs ? '从UI 元素盘点重新生成' : '开始生成'}
+          开始生成
         </Button>}
   </div>
 
-  return <Modal open centered destroyOnHidden title={refreshInputs ? '更换输入并重新生成' : '配置 UI 测试生成'}
+  return <Modal open centered destroyOnHidden title="配置 UI 测试生成"
     width={880} className="gc-ui-input-modal" rootClassName={taskStyles.scope} mask={{ closable: false }} closable={!saving}
     onCancel={() => { if (!saving) onClose() }} footer={footer}>
     <div ref={stepTop}><Steps className="gc-ui-input-steps m-0 mb-5" size="small" responsive={false} current={step} items={steps} /></div>
@@ -111,10 +108,7 @@ export function UiGenerationInputsModal({
         <dt>采集依据</dt><dd>当前采用的材料整理 + 当前需求的全部正式功能用例</dd>
         <dt>测试环境</dt><dd>{browser.url.trim()}</dd>
       </dl>
-      <Alert showIcon type={refreshInputs ? 'warning' : 'info'} title={candidateMode
-        ? '将以本次输入生成一份候选，已有候选和当前内容会保留。'
-        : refreshInputs ? '本次将创建新的输入批次，从UI 元素盘点重新生成。'
-          : '将从UI 元素盘点开始生成，完成后生成候选结果。'} />
+      <Alert showIcon type="info" title="将以本次输入生成一份候选，已有候选和当前内容会保留。" />
     </div> : null}
   </Modal>
 }

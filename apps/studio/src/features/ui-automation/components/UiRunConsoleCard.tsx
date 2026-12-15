@@ -18,7 +18,7 @@ import { UiRunTestDataFiles } from './UiRunTestDataFiles'
  * 所以每一行都由运行记录里的步骤结果拼出来（关键字 + 步骤名 + 状态 + 耗时 + 实际值），
  * 末行是按实际计数生成的汇总结论。右下角三项指标同理：FCP / 网络请求数 / 内存占用没有数据源，
  * 换成运行耗时、通过步骤数、失败步骤数。
- * 运行快照（浏览器信息与运行配置）原来在「运行快照」页签里，现在收进底部的展开区。
+ * 运行快照（测试集配置）原来在「运行快照」页签里，现在收进底部的展开区。
  * 日志级别过滤按设计稿的 Filter 做：范围就是真实存在的四种级别，不新增假分类。
  * 卡片骨架见 shared/components/RunCard。
  */
@@ -59,13 +59,12 @@ export function UiRunConsoleCard({ run, refreshing, onRefresh, canStop }: Props)
   const metrics = buildUiRunMetrics(run)
   const statusMeta = runStatusMeta(run?.status)
   const snapshotSections = [
-    { label: '浏览器信息', value: run?.snapshot?.browser },
-    { label: '运行配置', value: run?.snapshot?.options },
+    { label: '运行配置', value: run?.snapshot?.suite },
   ].filter((item) => item.value !== undefined && item.value !== null)
 
   async function handleCopy() {
     const text = [
-      `# 运行 ${run?.runId ?? run?.uiTestCaseRunId ?? '-'} ${statusMeta.label} 耗时 ${run?.durationMs ?? '-'} ms`,
+      `# 运行 ${run?.runId ?? '-'} ${statusMeta.label} 耗时 ${run?.durationMs ?? '-'} ms`,
       ...visibleLogLines.map((line) => `[${line.level}] ${line.time} ${line.command} ${line.result}`.trim()),
     ].join('\n')
 
@@ -87,9 +86,9 @@ export function UiRunConsoleCard({ run, refreshing, onRefresh, canStop }: Props)
       </>}
       side={<>
         <ActionButton operation="refresh" type="text" size="small" className="ui-wb-console-action" loading={refreshing} disabled={!run} onClick={onRefresh}>刷新</ActionButton>
-        {canStop ? <StopRunButton kind="ui-case" runId={run?.runId ?? run?.uiTestCaseRunId} status={run?.status} /> : null}
+        {canStop ? <StopRunButton kind="ui-case" runId={run?.runId} status={run?.status} /> : null}
         <span className="ui-wb-console-meta max-w-[220px] overflow-hidden text-ellipsis whitespace-nowrap font-[ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace]">
-          {run ? `运行 ID ${run.runId ?? run.uiTestCaseRunId ?? '-'}` : '暂无运行记录'}
+          {run ? `运行 ID ${run.runId ?? '-'}` : '暂无运行记录'}
         </span>
         <Dropdown
           trigger={['click']}

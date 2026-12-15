@@ -202,7 +202,6 @@ async def run_functional_detailed_case_batches(
     config_path: str | None = None,
     workspace: str | None = None,
     extra_instruction: str = "",
-    on_progress: Callable[[str, str, int, int], None] | None = None,
     from_config: Callable[..., Any] | None = None,
     current_cases_json: str = "",
     revision_instruction: str = "",
@@ -400,10 +399,6 @@ async def run_functional_detailed_case_batches(
                 module = batches[index]["model_name"]
                 reusable_cases.extend(_remaining_cases(module_previous.get(module, []), parsed))
                 merged_cases.extend(parsed["cases"])
-                if on_progress is not None:
-                    await asyncio.to_thread(
-                        on_progress, "", batches[index]["model_name"], index + 1, len(batches)
-                    )
             cases = assign_case_ids(merged_cases, reusable_cases)
             refs = {target["id"]: target["pointRefs"] for target in plan.targets} if plan else {}
             previous_refs = {

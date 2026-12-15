@@ -14,7 +14,7 @@ import type {
 } from '../services/api'
 
 export function normalizeUserName(user?: User | null) {
-  return user?.name ?? user?.nickname ?? '未命名用户'
+  return user?.name ?? '未命名用户'
 }
 
 export function normalizeProjectId(project: Project) {
@@ -67,15 +67,6 @@ export function pickStartTime(sprint?: Sprint) {
 
 export function pickEndTime(sprint?: Sprint) {
   return sprint?.endTime
-}
-
-/** Bug 记录仍可能只带 snake_case 时间，属已登记的兼容字段，不能收窄。 */
-export function pickCreatedAt(entity?: { createdAt?: string; created_at?: string }) {
-  return entity?.createdAt ?? entity?.created_at
-}
-
-export function pickUpdatedAt(entity?: { updatedAt?: string; updated_at?: string }) {
-  return entity?.updatedAt ?? entity?.updated_at
 }
 
 const displayTimeZone = 'Asia/Shanghai'

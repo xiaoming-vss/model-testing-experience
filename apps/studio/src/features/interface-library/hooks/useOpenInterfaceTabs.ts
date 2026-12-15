@@ -18,32 +18,34 @@ function writeProjectTabs(projectId: string, tabs: OpenInterfaceTab[]) {
   projectTabsStore.set(projectId, tabs)
 }
 
-/** 仅用于测试重置模块级标签缓存。 */
-export function clearOpenInterfaceTabs() {
-  projectTabsStore.clear()
-}
-
 export function useOpenInterfaceTabs({
   projectId,
   draft,
   isCreate,
   activeInterfaceId,
-  onNavigateInterface,
+  navigate,
+  dirty,
 }: {
   projectId: string
   draft: ApiInterface | null
   isCreate: boolean
   activeInterfaceId?: string
-  onNavigateInterface: (interfaceId: string) => void
+  navigate: (path: string) => void
+  dirty: boolean
 }) {
   const [tabs, setTabs] = useState<OpenInterfaceTab[]>(() => readProjectTabs(projectId))
+  const [pendingNavigation, setPendingNavigation] = useState<(() => void) | null>(null)
+
+  useEffect(() => {
+    setPendingNavigation(null)
+  }, [projectId, activeInterfaceId])
 
   useEffect(() => {
     setTabs(readProjectTabs(projectId))
   }, [projectId])
 
   useEffect(() => {
-    if (!projectId || isCreate || !draft?.interfaceId) return
+    if (!projectId || isCreate || !draft || draft.interfaceId !== activeInterfaceId) return
     const nextEntry: OpenInterfaceTab = {
       interfaceId: draft.interfaceId,
       name: draft.name || draft.path || '未命名接口',
@@ -58,7 +60,7 @@ export function useOpenInterfaceTabs({
       writeProjectTabs(projectId, next)
       return next
     })
-  }, [projectId, isCreate, draft?.interfaceId, draft?.name, draft?.method, draft?.path])
+  }, [projectId, isCreate, activeInterfaceId, draft])
 
   const closeTab = useCallback(
     (targetId: string) => {
@@ -71,10 +73,10 @@ export function useOpenInterfaceTabs({
       setTabs(next)
       if (targetId === activeInterfaceId && next.length > 0) {
         const fallback = next[Math.min(index, next.length - 1)]
-        onNavigateInterface(fallback.interfaceId)
+        navigate(`/asset-library/interfaces/${fallback.interfaceId}`)
       }
     },
-    [projectId, activeInterfaceId, onNavigateInterface],
+    [projectId, activeInterfaceId, navigate],
   )
 
   const removeTabSilently = useCallback(
@@ -87,9 +89,38 @@ export function useOpenInterfaceTabs({
     [projectId],
   )
 
+  function confirmNavigation(action: () => void) {
+    if (dirty) setPendingNavigation(() => action)
+    else action()
+  }
+
+  function selectOpenTab(targetId: string) {
+    if (targetId !== activeInterfaceId) confirmNavigation(() => navigate(`/asset-library/interfaces/${targetId}`))
+  }
+
+  function closeOpenTab(targetId: string) {
+    if (targetId === activeInterfaceId) confirmNavigation(() => closeTab(targetId))
+    else closeTab(targetId)
+  }
+
+  function createOpenTab() {
+    if (isCreate) return
+    confirmNavigation(() => navigate(draft?.softwareRepositoryId
+      ? `/asset-library/interfaces/new?softwareRepositoryId=${encodeURIComponent(draft.softwareRepositoryId)}`
+      : '/asset-library/interfaces/new'))
+  }
+
   return {
     openTabs: tabs,
-    closeTab,
+    selectOpenTab,
+    closeOpenTab,
+    createOpenTab,
+    isTabNavigationPending: Boolean(pendingNavigation),
+    cancelTabNavigation: () => setPendingNavigation(null),
+    discardAndNavigate: () => {
+      setPendingNavigation(null)
+      pendingNavigation?.()
+    },
     removeTabSilently,
   }
 }

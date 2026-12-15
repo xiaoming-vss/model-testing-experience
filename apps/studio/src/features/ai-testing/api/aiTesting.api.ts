@@ -4,6 +4,7 @@ import type {
   AiTaskListResponse,
   CodeRiskTask,
   CodeRiskTaskRun,
+  CodeRiskTaskRunSummary,
   CreateCodeRiskTaskPayload,
   RunCodeRiskTaskPayload,
   RunHistoryResponse,
@@ -35,8 +36,8 @@ export const aiTestingApi = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  getCodeRiskTaskRuns: (taskId: string, params: { page?: number; pageSize?: number; pipelineFilter?: string } = {}) =>
-    request<RunHistoryResponse<CodeRiskTaskRun>>(`/v1/code-risk-analysis-tasks/${taskId}/runs${buildQuery(params)}`),
+  getCodeRiskTaskRuns: (taskId: string, params: { page?: number; pageSize?: number } = {}) =>
+    request<RunHistoryResponse<CodeRiskTaskRunSummary>>(`/v1/code-risk-analysis-tasks/${taskId}/runs${buildQuery(params)}`),
   getCodeRiskRun: (runId: string) => request<CodeRiskTaskRun>(`/v1/code-risk-analysis-runs/${runId}`),
   deleteCodeRiskRun: (runId: string) =>
     request<Record<string, never>>(`/v1/code-risk-analysis-runs/${runId}`, { method: 'DELETE' }),

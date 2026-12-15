@@ -42,7 +42,7 @@ export type UiGenerationSourceRepository = {
   repositoryId: string
   pathWithNamespace: string
   role: string
-  confidence: number
+  confidence: number | null
   responsibilitySummary: string
   keyPaths: string[]
   branch: string
@@ -53,6 +53,7 @@ export type UiGenerationSourceRepository = {
 }
 
 export type UiGenerationSourceCurrentProfile = {
+  defaultRepositoryId?: string
   candidateId: string
   label: string
   createdAt: string
@@ -60,6 +61,7 @@ export type UiGenerationSourceCurrentProfile = {
 }
 
 export type UiGenerationSourceOptions = {
+  defaultRepositoryId?: string
   currentProfile: UiGenerationSourceCurrentProfile | null
 }
 
@@ -77,10 +79,8 @@ export type UiGenerationSourceCheck = {
 export type UiSurfaceBrowserInput = { url: string; loginNote: string }
 
 export type UiGenerationRunInputs = {
-  requestId?: string
-  uiSurfaceBrowser?: UiSurfaceBrowserInput
-  refreshInputs?: boolean
-  functionCaseIds?: string[]
+  browserRevision: string
+  uiSurfaceBrowser: UiSurfaceBrowserInput
   sourceProfileCandidateId: string
   sourceRepositoryId: string
   sourceCommitMode: UiGenerationSourceCommitMode

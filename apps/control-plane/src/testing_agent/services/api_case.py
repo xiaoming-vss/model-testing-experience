@@ -33,7 +33,7 @@ from testing_agent.services.api_case_files import (
     ensure_case_files_bound,
     release_case_files,
 )
-from testing_agent.services.api_import_payload import normalize_json_value as normalize_json_value
+from testing_agent.services.api_import_payload import normalize_json_value
 from testing_agent.services.api_request_render import (
     api_case_request_template,
     bound_file_ids,
@@ -45,7 +45,11 @@ from testing_agent.services.case_lifecycle import (
 from testing_agent.services.common import list_payload
 from testing_agent.services.environment_access import authorized_environment_vars
 from testing_agent.services.execution_secrets import protect_run
-from testing_agent.services.project_access import ProjectAction, require_project_id
+from testing_agent.services.project_access import (
+    ProjectAction,
+    require_project_id,
+    resolve_suite_requirement,
+)
 from testing_agent.services.resource_deletion import ResourceDeletion, SqlResourceDeletion
 from testing_agent.services.stored_file import StoredFileService
 
@@ -136,19 +140,6 @@ class ApiCaseService:
         )
         return collection
 
-    async def _resolve_requirement_scope(
-        self, collection: ApiCollection, project_id: str
-    ) -> tuple[Requirement | None, Sprint | None]:
-        if collection.requirement_id is None:
-            return None, None
-        requirement = await self.repository.get_requirement(collection.requirement_id)
-        if requirement is None:
-            raise ErrNotFound()
-        sprint = await self.repository.get_sprint(requirement.sprint_id)
-        if sprint is None or sprint.project_id != project_id:
-            raise ErrNotFound()
-        return requirement, sprint
-
     async def get_accessible_context(
         self,
         user_id: str,
@@ -170,7 +161,9 @@ class ApiCaseService:
         project = await require_project_id(
             self.repository.session, user_id, collection.project_id, action=action
         )
-        requirement, sprint = await self._resolve_requirement_scope(collection, project.project_id)
+        requirement, sprint = await resolve_suite_requirement(
+            self.repository, collection.requirement_id, project.project_id
+        )
         return ApiCaseContext(api_case, collection, requirement, sprint, project)
 
     async def create(self, user_id: str, collection_id: str, body: ApiCaseRequest) -> dict:

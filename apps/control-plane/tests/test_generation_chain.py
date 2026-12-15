@@ -93,11 +93,11 @@ async def test_api_design_shallow_validation_checks_extraction_interfaces():
     }
     source = {"source": {}, "config": {"apiExtraction": extraction}}
     content, output_format = await validate_generation_artifact(
-        None, "api", "api_design", json.dumps(design), source
+        "api", "api_design", json.dumps(design), source
     )
     assert output_format == "json" and json.loads(content) == design
 
     mismatch = json.loads(json.dumps(design))
     mismatch["interfaces"]["b"] = mismatch["interfaces"].pop("a")
     with pytest.raises(AppError, match="接口集合"):
-        await validate_generation_artifact(None, "api", "api_design", json.dumps(mismatch), source)
+        await validate_generation_artifact("api", "api_design", json.dumps(mismatch), source)

@@ -7,6 +7,7 @@ from uuid import uuid4
 from testing_agent_integration_worker.core.errors import (
     ControlPlaneError,
     LeaseLost,
+    PreflightError,
     WriteUncertain,
     safe_traceback,
 )
@@ -163,6 +164,9 @@ class StepExecution:
                     # Every call before the write is read-only, so this is an unreachable
                     # or unusable remote, not a rejection of the operation.
                     status, outcome = "failed", RemoteResult(error_code="remote_unavailable")
+            except PreflightError as error:
+                status = "unknown" if wrote else "failed"
+                outcome = RemoteResult(error_code="remote_uncertain" if wrote else error.code)
             except LeaseLost:
                 outcome = RemoteResult(error_code="lease_lost")
             except (TimeoutError, WriteUncertain):

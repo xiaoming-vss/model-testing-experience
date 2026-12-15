@@ -19,7 +19,6 @@ export type AiSkillLibraryItem = {
   projectId?: string | null
   filename: string
   isDefault?: boolean
-  downloadUrl?: string
   hash?: string
   size?: number
   fileCount?: number
@@ -40,9 +39,7 @@ export type CodeRiskTask = {
   requirementId?: string
   creatorUserId?: string
   sourceType?: string
-  sourceContent?: string
   instruction: string
-  latestRunStatus?: ApiCaseGenerateTaskRunStatus
   createdAt?: string
   updatedAt?: string
 }
@@ -123,7 +120,7 @@ export type CodeRiskReport = {
   }> | null
 }
 
-export type CodeRiskTaskRun = {
+export type CodeRiskTaskRunSummary = {
   availableArtifacts?: string[]
   hasResult?: boolean
   runId?: string
@@ -140,12 +137,14 @@ export type CodeRiskTaskRun = {
   errorMessage?: string
   currentStage?: string
   stageStatus?: string
-  snapshot?: unknown
+  createdAt?: string
+  updatedAt?: string
+}
+
+export type CodeRiskTaskRun = CodeRiskTaskRunSummary & {
   configJson?: unknown
   resultYaml?: string
   resultSummaryJson?: unknown
-  createdAt?: string
-  updatedAt?: string
   report?: CodeRiskReport | null
 }
 
@@ -190,13 +189,12 @@ export type RepositoryProfileTask = {
   requirementId?: string
   creatorUserId?: string
   sourceType?: string
-  sourceContent?: string
   instruction: string
   createdAt?: string
   updatedAt?: string
 }
 
-export type RepositoryProfileTaskRun = {
+export type RepositoryProfileTaskRunSummary = {
   availableArtifacts?: string[]
   hasResult?: boolean
   runId?: string
@@ -214,11 +212,14 @@ export type RepositoryProfileTaskRun = {
   currentStage?: string
   stageStatus?: string
   reviewStatus?: string
+  createdAt?: string
+  updatedAt?: string
+}
+
+export type RepositoryProfileTaskRun = RepositoryProfileTaskRunSummary & {
   configJson?: unknown
   resultYaml?: string
   resultSummaryJson?: unknown
-  createdAt?: string
-  updatedAt?: string
   profile?: RepositoryProfile | null
 }
 

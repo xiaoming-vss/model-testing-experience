@@ -29,8 +29,6 @@ class ResourceBinding(Base):
             "remote_resource_id",
             name="uq_binding_resource",
         ),
-        Index("idx_binding_connection", "connection_id", "status"),
-        Index("idx_binding_local", "user_id", "local_resource_type", "local_resource_id", "status"),
         Index(
             "idx_binding_remote", "provider", "remote_resource_type", "remote_resource_id", "status"
         ),
@@ -42,7 +40,6 @@ class ResourceBinding(Base):
     )
     user_id: Mapped[str] = mapped_column(
         String(64),
-        index=True,
         nullable=False,
         comment="绑定创建或维护者用户业务标识，不代表绑定私有归属",
     )

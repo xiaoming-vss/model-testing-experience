@@ -142,6 +142,14 @@ async def test_requirement_analysis_task_create_persists_task_without_running(mo
                 document_content="saved requirement text",
             )
 
+        async def task_scope_resources(self, tasks):
+            (task,) = tasks
+            return (
+                {task.requirement_id: await self.get_requirement(task.requirement_id)},
+                {task.sprint_id: await self.get_sprint(task.sprint_id)},
+                {},
+            )
+
         async def get_requirement_for_update(self, requirement_id):
             return await self.get_requirement(requirement_id)
 
@@ -206,10 +214,14 @@ async def test_requirement_analysis_list_runs_uses_task_scope(monkeypatch):
     class FakeRepository:
         session = AuthorizationDatabase()
 
+        async def task_scope_resources(self, tasks):
+            return {}, {}, {}
+
         async def get_task(self, task_id):
             assert task_id == "task-1"
             return SimpleNamespace(
                 task_id="task-1",
+                sprint_id="",
                 task_type="requirement_analysis",
                 project_id="project-1",
                 creator_user_id="user-1",
