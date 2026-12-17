@@ -100,7 +100,7 @@ def test_image_route_requires_worker_token_and_disables_cache(monkeypatch):
 
     settings = Settings.from_mapping({"security": {"worker": {"key": "worker-token"}}})
     service, files, _, _ = inputs(monkeypatch)
-    app = create_app(settings)
+    app = create_app(settings, background_enabled=False)
     app.dependency_overrides[get_settings] = lambda: settings
     app.dependency_overrides[get_worker_task_service] = lambda: service
     app.dependency_overrides[get_file_service] = lambda: files

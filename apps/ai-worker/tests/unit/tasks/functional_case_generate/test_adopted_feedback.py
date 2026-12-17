@@ -139,10 +139,11 @@ class TestFeedback(unittest.IsolatedAsyncioTestCase):
             side_effect=[
                 json.dumps(dict(verified=[], gaps={})),
                 json.dumps(dict(verified=[], gaps={"P": "C1 未实际触发失败"})),
+                json.dumps(dict(verified=[], gaps={"P": "C1 未执行失败分支"})),
             ]
         )
         await audit_targets(content, points, judge)
-        self.assertEqual(judge.await_count, 2)
+        self.assertEqual(judge.await_count, 3)
         self.assertEqual(row["status"], "needs_review")
         self.assertEqual(content["acceptanceEvidence"][1]["status"], "mapped")
         self.assertEqual(content["reviewIssues"][0]["testPointIds"], ["P"])

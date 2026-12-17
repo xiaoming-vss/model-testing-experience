@@ -317,12 +317,11 @@ def test_perf_suite_repeated_dispatch_and_completion_preserve_serial_order(api):
 
 @pytest.mark.parametrize("concurrency_api", ["mysql"], indirect=True)
 def test_mysql_worker_replay_and_recovery_dispatch_at_most_one_child(concurrency_api, monkeypatch):
-    from testing_agent.services import perf_worker, worker_lease_monitor
+    from testing_agent.services import perf_worker
 
     api = concurrency_api
     # Leave the committed child result for the competing callback and lease scan.
     monkeypatch.setattr(perf_worker, "on_child_completed_after_commit", AsyncMock())
-    monkeypatch.setattr(worker_lease_monitor, "sweep_once", AsyncMock())
     headers, suite, _, _, environment_id, connection_id = _setup(api, "suite-race")
     _case(api, headers, suite["projectId"], suite["suiteId"], "case-c")
     run = _run_suite(api, headers, suite["suiteId"], environment_id, connection_id)
@@ -644,10 +643,7 @@ def test_project_deletion_requires_removing_perf_suites(api):
     assert api.delete(f"/v1/projects/{project_id}", headers=headers).status_code == 200
 
 
-def test_suite_sweep_repairs_newer_run_after_hundred_healthy_runs(api, monkeypatch):
-    from testing_agent.services import worker_lease_monitor
-
-    monkeypatch.setattr(worker_lease_monitor, "sweep_once", AsyncMock())
+def test_suite_sweep_repairs_newer_run_after_hundred_healthy_runs(api):
     headers, suite, case, _, _, _ = _setup(api, "suite-sweep")
 
     async def recover():

@@ -1,5 +1,7 @@
 import { Button, Dropdown, Modal, type MenuProps } from 'antd'
 import { DownOutlined, LoadingOutlined, MoreOutlined } from '@ant-design/icons'
+import { DockGenerateInlineAction, type DockGenerateConfig } from './CandidateDockActions'
+import { generationTooltipText } from './candidateMeta'
 import type { CandidateSummary } from '../api/generationCandidates.contract'
 
 type Props = {
@@ -16,6 +18,7 @@ type Props = {
   revisionOpen: boolean
   revisionDirty: boolean
   currentActive: boolean
+  generate?: DockGenerateConfig
   onAdopt: (continueAfter?: boolean) => void
   onEdit: () => void
   onSave: () => void
@@ -26,7 +29,7 @@ type Props = {
 
 export function CandidateStageActions({
   candidate, continueLabel, reviewOnly, canAdopt, canContinue, canEdit, canRevise, canDispose,
-  loading, editing, revisionOpen, revisionDirty, currentActive, onAdopt, onEdit, onSave, onCancelEdit, onRevise, onDispose,
+  loading, editing, revisionOpen, revisionDirty, currentActive, generate, onAdopt, onEdit, onSave, onCancelEdit, onRevise, onDispose,
 }: Props) {
   const disposeItems: MenuProps['items'] = canDispose
     ? [...(candidate.disposition === 'available' ? [{ key: 'reject', label: '拒绝候选' }] : []), { key: 'delete', label: '删除候选', danger: true }]
@@ -43,7 +46,16 @@ export function CandidateStageActions({
   return <>
     <div className="gc-candidate-dock-head">
       <span className="gc-candidate-dock-label">候选 {candidate.candidateId.slice(0, 8)}</span>
-      <span className="gc-candidate-dock-hint">{reviewOnly ? '待审核清单' : candidate.isCurrent ? '当前采用内容' : '采用后替换当前内容'}</span>
+      {!editing && generate ? (
+        <DockGenerateInlineAction
+          tooltip={generationTooltipText(generate.trialAvailable)}
+          loading={generate.loading}
+          disabled={generate.disabled}
+          onClick={generate.run}
+        />
+      ) : (
+        <span className="gc-candidate-dock-hint">{reviewOnly ? '待审核清单' : candidate.isCurrent ? '当前采用内容' : '采用后替换当前内容'}</span>
+      )}
     </div>
     {editing ? <>
       <Button className="gc-candidate-primary" type="primary" block loading={loading} onClick={onSave}>保存{candidate.frozenAt || candidate.isCurrent || candidate.disposition !== 'available' ? '为新候选' : '候选'}</Button>

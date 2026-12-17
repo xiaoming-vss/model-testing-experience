@@ -1,6 +1,8 @@
 import { CheckOutlined, ClockCircleOutlined, InfoCircleOutlined, LoadingOutlined } from '@ant-design/icons'
 import { Button, Tag } from 'antd'
-import { candidateModeLabel } from './candidateMeta'
+import type { ReactNode } from 'react'
+import { candidateModeLabel, generationTooltipText } from './candidateMeta'
+import { DockCompactGenerateButton, DockHintBar, type DockGenerateConfig } from './CandidateDockActions'
 import { formatCompactTime } from '@/utils/format'
 import type { GenerationChainStage } from '../api/generationChain.api'
 import type { CandidateChainKind, CandidateDetail, CandidateSourceTrace, CandidateSummary, CurrentStage } from '../api/generationCandidates.contract'
@@ -48,18 +50,22 @@ export function RunningFocusCard({ activeRunId }: { activeRunId?: string }) {
   </section>
 }
 
-export function CandidateImportDock({ kind, loading, onOpenImport }: {
+export function CandidateImportDock({ kind, loading, onOpenImport, generate, extra }: {
   kind: CandidateChainKind
   loading: boolean
   onOpenImport: () => void
+  generate: DockGenerateConfig
+  extra?: ReactNode
 }) {
+  const importHint = `${kind === 'function' ? '按模块归入功能测试集' : '导入到所选正式目标'}；先预览同名冲突，确认后写入正式用例库。`
+  const tooltip = `${generationTooltipText(generate.trialAvailable)} ${importHint}`
   return <section className="gc-candidate-dock" aria-label="导入正式用例">
-    <div className="gc-candidate-dock-head">
-      <span className="gc-candidate-dock-label">导入正式用例</span>
-      <span className="gc-candidate-dock-hint">最终阶段</span>
+    <DockHintBar text="生成先入候选 · 导入先预览冲突" tooltip={tooltip} />
+    <div className="gc-candidate-primary-row">
+      <DockCompactGenerateButton generate={generate} />
+      <Button className="gc-candidate-primary" type="primary" loading={loading} onClick={onOpenImport}>预览并导入</Button>
     </div>
-    <p className="m-0 text-[11px] leading-[1.55] text-app-surface-text-muted">{kind === 'function' ? '按模块归入功能测试集' : '导入到所选正式目标'}；先预览同名冲突，确认后写入正式用例库。</p>
-    <Button className="gc-candidate-primary" type="primary" block loading={loading} onClick={onOpenImport}>预览并导入</Button>
+    {extra}
   </section>
 }
 

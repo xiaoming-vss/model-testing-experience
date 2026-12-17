@@ -42,6 +42,7 @@
 | K8s values 部署一致性检查 | `python3 scripts/check_k8s_config.py --platform-config config/platform.toml --values-dir .runtime/k8s` | 已执行 `init` 并填写实际 values；strict，关键字段缺失或漂移时非零 |
 | 文档一致性检查 | `python3 scripts/check_docs.py` | 默认不访问外部网络；`--check-urls` 可选检查外部链接 |
 | 文档检查脚本测试 | `python3 -m unittest tests.test_documents -v` | — |
+| Agent CLI 查询来源核对 | `python3 -m unittest tests.test_agent_cli_sources -v` | 需要已初始化的控制面 .venv。检查 [P0 清单](records/2026-12-15-agent-cli-operations.json) 以及十七项 Agent GET、五项生成 POST 与四项创建相关 POST 路由与本地 OpenAPI |
 | 性能用例跨进程编译 | `python3 -m unittest tests.test_perf_execution_contract -v` | 需要两个项目已安装的 .venv；控制面生成 1.0、1.1 用例，由 Perf Worker 编译。缺少环境会跳过 |
 | 契约副本一致性检查 | `python3 scripts/sync_contract_copies.py --check` | 逐字节比较规范源与各项目副本；漂移时非零 |
 | 集成 Worker 容器隔离验收（opt-in） | `MTX_TEST_INTEGRATION_WORKER_RUNTIME=1 python3 -m unittest tests.test_integration_worker_runtime -v` | Docker Engine；先构建 `mtx/integration-worker:split-validation` 或用 `MTX_TEST_INTEGRATION_WORKER_IMAGE` 指定镜像；默认跳过 |
@@ -61,6 +62,27 @@ scripts/build_images.sh control-plane studio
 ```
 
 脚本只封装锁文件检查和构建命令，不推送镜像，也不替代外部 CI。前置条件为 Docker Engine、BuildKit、`uv`、`npm` 和可访问镜像仓库。`studio` 默认不设置 `VITE_API_BASE_URL`，由 Nginx 同源代理；需要绝对 API 地址时设置同名环境变量，脚本会转成 `--build-arg`。
+
+## cli
+
+Go 1.27，标准库构建。CLI 独立发行，不加入 Compose 或镜像矩阵。
+
+| 工作目录 | 用途 | 命令 |
+| --- | --- | --- |
+| `apps/cli` | [分层约束](cli/architecture.md)与竞态检查 | `go test -count=1 ./internal/architecture`、`go test -race ./...`（支持竞态检测的本机工具链） |
+| `apps/cli` | 测试与静态检查 | `go test ./...`、`go vet ./...` |
+| `apps/cli` | 构建与离线检查 | `go build -buildvcs=false -trimpath -o build/mtx ./cmd/mtx`、`./build/mtx version`、`./build/mtx schema case.list` |
+| `apps/cli` | 契约更新后重新生成 | `go generate ./...`，从完整仓库调用 Python 3 生成器 |
+| 根目录 | [Linux 签名分发](cli/private-release.md) | `python3 scripts/manage.py cli-release --key "$SIGNING_KEY"`，仓库外独立 Ed25519 私钥，仅限发布端。需 Linux amd64、OpenSSL 3 和三方样例依赖。先发布，再构建 Studio |
+| `apps/control-plane` | Agent 旧库补建与幂等检查 | `uv run --locked --extra dev pytest tests/test_runtime_mysql.py::test_agent_tables_repair tests/test_schema_comments.py -q`，必须使用隔离的空 MySQL 测试库 |
+| 根目录 | 验证生成结果 | `python3 scripts/generate_agent_contract.py --check` |
+| `apps/control-plane` | Agent 授权及基线 | `uv run --locked --extra dev pytest tests/test_agent_api.py tests/test_initial_schema_migration.py -q` |
+| `apps/control-plane` | Agent 图谱与候选 | `uv run --locked --extra dev pytest tests/test_agent_api.py tests/test_generation_candidate_workflow_e2e_api.py::test_agent_candidate_read_scopes_and_current_pointer tests/test_generation_candidate_workflow_e2e_api.py::test_agent_platform_generation_grant_ownership tests/test_openapi_tags.py tests/test_architecture_layers.py -q` |
+| `apps/control-plane` | 外部功能链三阶段 | `uv run --locked --extra dev pytest tests/test_generation_candidate_workflow_e2e_api.py::test_agent_external_function_stages -q`，MySQL 变体只使用空的一次性测试库 |
+| `apps/control-plane` | 外部候选自检与连续修订 | `uv run --locked --extra dev pytest tests/test_agent_review.py tests/test_generation_candidate_workflow_e2e_api.py::test_agent_review_loop -q`，MySQL 变体只使用空的一次性测试库 |
+| `apps/control-plane` | 目标计划与恢复 | `uv run --locked --extra dev pytest tests/test_agent_goal_plan.py tests/test_agent_api.py::test_agent_graph_does_not_initialize_workspace tests/test_generation_candidate_workflow_e2e_api.py::test_agent_goal_plan_stops_and_resumes -q` |
+| 根目录 | [候选离线质量核对](cli/candidate-evaluation.md) | `python3 -m unittest tests.test_agent_quality -v`，使用控制面虚拟环境 |
+| 根目录 | 来源及三方样例 | `python3 -m unittest tests.test_agent_cli_sources tests.test_agent_cli_contract -v`，需要 Go、控制面 dev 虚拟环境和 Studio 的 npm ci 依赖 |
 
 ## control-plane
 

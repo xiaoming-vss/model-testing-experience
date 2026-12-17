@@ -256,13 +256,19 @@ async def _generate_reviewed_points(
             basis_points[i : i + BATCH_SIZE] for i in range(0, len(basis_points), BATCH_SIZE)
         ]
         tasks = [("basis", batch) for batch in batches]
-        tasks.append(("coverage", coverage_points))
+        # Large ledgers can exceed the model output limit even with compact IDs.
+        # Every slice still sees the complete candidate and retains original goal IDs.
+        windows = [dict(list(goals.items())[n : n + 160]) for n in range(0, len(goals), 160)] or [
+            {}
+        ]
+        tasks.extend(("coverage", coverage_points) for _ in windows)
+        ledgers: dict[int, dict] = {}
         slots = asyncio.Semaphore(execution.review_concurrency if execution else 4)
 
         async def review_one(index: int, phase: str, entries: list[dict]) -> list[dict]:
             async with slots:
-                ledger = goals if phase == "coverage" else {}
-                risks = scope.get("risks", []) if ledger else []
+                ledger = windows[index - len(batches)] if phase == "coverage" else {}
+                risks = scope.get("risks", []) if ledger and index == len(batches) else []
                 review_prompt = "\n\n".join(
                     [
                         f"本次审查类型：{phase}\n本次审查模式：{review_mode}",
@@ -323,7 +329,7 @@ async def _generate_reviewed_points(
                         limiter.release()
                 result = json.loads(text)
                 if ledger:
-                    mapping.update(result)
+                    ledgers[index] = result
                 return (
                     result["issues"]
                     + (risk_findings(result, risks, entries) if risks else [])
@@ -339,6 +345,12 @@ async def _generate_reviewed_points(
         ]
         try:
             results = await asyncio.gather(*review_tasks)
+            if ledgers:
+                mapping.clear()
+                for index in sorted(ledgers):
+                    for field in ("matches", "excluded", "riskMatches", "riskExclusions"):
+                        mapping.setdefault(field, {}).update(ledgers[index].get(field, {}))
+                account_for_goals(mapping, goals, coverage_points)
         except BaseException:
             for task in review_tasks:
                 task.cancel()

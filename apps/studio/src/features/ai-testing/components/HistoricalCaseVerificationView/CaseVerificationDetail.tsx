@@ -3,7 +3,7 @@ import { cx } from '@/shared/utils/cx'
 import { DETAIL_FOOT, DETAIL_TITLE, ID_CHIP, META_ROW, SECTION, SECTION_HEAD, SECTION_TITLE, TYPE_CHIP } from '../TestScopeAnalysisView/testScopeClasses'
 import { HistoricalTag } from '../HistoricalRelationView/HistoricalTag'
 import { RuleCompare } from '../HistoricalRelationView/RuleCompare'
-import { RevisionDraft, type DraftReview } from './RevisionDraft'
+import { RevisionDraft, type DraftChange } from './RevisionDraft'
 import { AnnotatedCase, NoSnapshotNote, Provenance } from './AnnotatedCase'
 import { EvidenceLines, RuleVerificationArchive, type VerificationLookup } from './RuleVerificationDetail'
 import type { VerificationCategory } from './verificationListing'
@@ -18,7 +18,7 @@ const contextOf = (finding: CaseFindingView, lookup: VerificationLookup) => (
 )
 
 /** 一条历史用例的档案：先列它在每条规则下的结论，再给带行内批注的完整用例。 */
-function CaseArchive({ item, lookup, review }: { item: VerificationCaseView; lookup: VerificationLookup; review: DraftReview }) {
+function CaseArchive({ item, lookup, onDraftChange }: { item: VerificationCaseView; lookup: VerificationLookup; onDraftChange?: DraftChange }) {
   const [first] = item.findings
   const snapshot = first.snapshot
   const decisions = decisionTags(item.findings)
@@ -53,11 +53,11 @@ function CaseArchive({ item, lookup, review }: { item: VerificationCaseView; loo
         </div> : null}
       </div>)}
     </div>
-    {snapshot && first.draft ? <RevisionDraft finding={first} original={snapshot} draft={first.draft} review={review} />
+    {snapshot && first.draft ? <RevisionDraft original={snapshot} draft={first.draft} onDraftChange={onDraftChange} />
       : snapshot ? <AnnotatedCase snapshot={snapshot} findings={item.findings} standalone /> : <NoSnapshotNote />}
     <div className={DETAIL_FOOT}>
       <LockOutlined aria-hidden="true" />
-      核验基于用例快照 <code className={ID_CHIP}>{first.caseSnapshotId}</code> {first.draft ? null : '采用核验结果只保存分析，用例的修改与失效在用例库处理。'}
+      核验基于用例快照 <code className={ID_CHIP}>{first.caseSnapshotId}</code> {first.draft ? null : '采用核验结果只保存分析，修改和失效建议请在完整用例中审核。'}
     </div>
   </section>
 }
@@ -106,8 +106,8 @@ function RelatedRule({ batch, lookup, findingId }: { batch: VerificationBatchVie
 }
 
 /** 按当前分类给出用例档案、补测测试点档案、待确认档案或规则核验档案；没有选中项时返回 null。 */
-export function HistoricalCaseVerificationDetail({ category, batch, item, point, pending, lookup, review }: {
-  review: DraftReview
+export function HistoricalCaseVerificationDetail({ category, batch, item, point, pending, lookup, onDraftChange }: {
+  onDraftChange?: DraftChange
   category: VerificationCategory
   batch?: VerificationBatchView
   item?: VerificationCaseView
@@ -115,7 +115,7 @@ export function HistoricalCaseVerificationDetail({ category, batch, item, point,
   pending?: CaseFindingView
   lookup: VerificationLookup
 }) {
-  if (category === 'cases') return item ? <CaseArchive item={item} lookup={lookup} review={review} /> : null
+  if (category === 'cases') return item ? <CaseArchive item={item} lookup={lookup} onDraftChange={onDraftChange} /> : null
   if (category === 'points') return point ? <SupplementalPointArchive point={point} lookup={lookup} /> : null
   if (category === 'pending') return pending ? <PendingArchive finding={pending} lookup={lookup} /> : null
   return batch ? <RuleVerificationArchive lookup={lookup} batch={batch} /> : null

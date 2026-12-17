@@ -4,15 +4,27 @@ import { useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useLocalDate } from '@/domain/projects/hooks/useLocalDate'
 import { useSprintBoundaryRefresh } from '@/domain/projects/hooks/useSprintBoundaryRefresh'
-import { api, listItems } from '@/services/api'
+import type { Sprint } from '@/domain/projects/types'
+import { api, listItems, listTotal } from '@/services/api'
 import { message } from '@/shared/utils/feedback'
 import { getErrorMessage } from '@/utils/format'
 import { normalizeDailyMetrics } from '../utils/sprintMetrics'
 import { useQueryErrorToast } from './useQueryErrorToast'
 import { useSprintReports } from './useSprintReports'
 
-export function useSprintDetailPage() {
-  const { projectId: routeProjectId = '', sprintId = '' } = useParams()
+export type UseSprintDetailOptions = {
+  projectId?: string
+  sprintId?: string
+  sprint?: Sprint
+  enabled?: boolean
+}
+
+export function useSprintDetailPage(options?: UseSprintDetailOptions) {
+  const params = useParams()
+  const routeProjectId = options?.projectId ?? params.projectId ?? ''
+  const sprintId = options?.sprintId ?? params.sprintId ?? ''
+  const isEmbedded = options !== undefined
+  const activeEnabled = options?.enabled ?? true
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [historyDateRange, setHistoryDateRange] = useState<[Dayjs, Dayjs]>(() => [dayjs().subtract(6, 'day'), dayjs()])
@@ -20,17 +32,21 @@ export function useSprintDetailPage() {
   const sprintQuery = useQuery({
     queryKey: ['sprint', sprintId],
     queryFn: () => api.getSprint(sprintId),
-    enabled: Boolean(sprintId),
+    enabled: Boolean(sprintId) && activeEnabled && !options?.sprint,
+    initialData: options?.sprint,
   })
-  const projectId = sprintQuery.data?.projectId || ''
-  const projectMismatch = Boolean(routeProjectId && projectId && routeProjectId !== projectId)
-  const projectScopeError = sprintQuery.error ?? (projectMismatch
-    ? new Error('迭代所属项目与访问路径不一致')
-    : sprintQuery.isSuccess && !projectId ? new Error('无法确认迭代所属项目') : undefined)
-  const sprintForBoundaryRefresh = useMemo(() => (sprintQuery.data ? [sprintQuery.data] : []), [sprintQuery.data])
+  const resolvedSprint = options?.sprint ?? sprintQuery.data
+  const projectId = resolvedSprint?.projectId || (isEmbedded ? routeProjectId : '')
+  const projectMismatch = Boolean(!isEmbedded && routeProjectId && projectId && routeProjectId !== projectId)
+  const projectScopeError = isEmbedded
+    ? undefined
+    : sprintQuery.error ?? (projectMismatch
+      ? new Error('迭代所属项目与访问路径不一致')
+      : sprintQuery.isSuccess && !projectId ? new Error('无法确认迭代所属项目') : undefined)
+  const sprintForBoundaryRefresh = useMemo(() => (resolvedSprint ? [resolvedSprint] : []), [resolvedSprint])
   useSprintBoundaryRefresh({
     sprints: sprintForBoundaryRefresh,
-    enabled: Boolean(sprintId),
+    enabled: Boolean(sprintId) && activeEnabled && !isEmbedded,
     refresh: sprintQuery.refetch,
   })
   const metricsRange = useMemo(() => {
@@ -40,15 +56,27 @@ export function useSprintDetailPage() {
     return { startDate, endDate }
   }, [historyDateRange])
   const todayDate = useLocalDate()
+  const scopedEnabled = Boolean(activeEnabled && sprintId && projectId && !projectScopeError)
+
   const currentMetricsQuery = useQuery({
     queryKey: ['sprintDailyMetricsByDate', sprintId, todayDate],
     queryFn: () => api.getSprintDailyMetricsByDate(sprintId, todayDate),
-    enabled: Boolean(sprintId && projectId && !projectScopeError),
+    enabled: scopedEnabled,
   })
   const historyMetricsQuery = useQuery({
     queryKey: ['sprintDailyMetrics', sprintId, metricsRange.startDate, metricsRange.endDate],
     queryFn: () => api.getSprintDailyMetrics(sprintId, metricsRange),
-    enabled: Boolean(sprintId && projectId && !projectScopeError),
+    enabled: scopedEnabled,
+  })
+  const testOrdersQuery = useQuery({
+    queryKey: ['sprintDetailTestOrders', projectId, sprintId],
+    queryFn: () => api.getProjectTestOrders(projectId, { sprintId, page: 1, pageSize: 5 }),
+    enabled: scopedEnabled,
+  })
+  const requirementsQuery = useQuery({
+    queryKey: ['sprintDetailRequirements', sprintId],
+    queryFn: () => api.getRequirements(sprintId, { page: 1, pageSize: 5 }),
+    enabled: scopedEnabled,
   })
 
   const generateMetricsMutation = useMutation({
@@ -59,6 +87,7 @@ export function useSprintDetailPage() {
       message.success('已生成最新统计快照')
       queryClient.invalidateQueries({ queryKey: ['sprintDailyMetricsByDate', sprintId, todayDate] })
       queryClient.invalidateQueries({ queryKey: ['sprintDailyMetrics', sprintId] })
+      if (projectId) queryClient.invalidateQueries({ queryKey: ['sprints', projectId] })
     },
     onError: (error) => {
       const content = getErrorMessage(error)
@@ -67,15 +96,19 @@ export function useSprintDetailPage() {
     },
   })
 
-  const sprintName = sprintQuery.data?.name ?? '迭代详情'
+  const sprintName = resolvedSprint?.name ?? '迭代详情'
   const latestMetrics = normalizeDailyMetrics(currentMetricsQuery.data)
   const historyMetrics = listItems(historyMetricsQuery.data).map(normalizeDailyMetrics)
-  useQueryErrorToast(currentMetricsQuery.error, `sprint-metrics-${sprintId}`)
-  useQueryErrorToast(historyMetricsQuery.error, `sprint-history-${sprintId}`)
+  const testOrders = listItems(testOrdersQuery.data)
+  const testOrdersTotal = listTotal(testOrdersQuery.data)
+  const requirements = listItems(requirementsQuery.data)
+  const requirementsTotal = listTotal(requirementsQuery.data)
+  useQueryErrorToast(scopedEnabled ? currentMetricsQuery.error : null, `sprint-metrics-${sprintId}`)
+  useQueryErrorToast(scopedEnabled ? historyMetricsQuery.error : null, `sprint-history-${sprintId}`)
 
   const reports = useSprintReports({
-    projectId,
-    sprintId,
+    projectId: scopedEnabled ? projectId : '',
+    sprintId: scopedEnabled ? sprintId : '',
     todayDate,
     metricsLoading: currentMetricsQuery.isLoading,
     metricsError: currentMetricsQuery.error,
@@ -87,6 +120,7 @@ export function useSprintDetailPage() {
     sprintId,
     navigate,
     sprintQuery,
+    resolvedSprint,
     projectId,
     projectScopeError,
     historyDateRange,
@@ -98,6 +132,12 @@ export function useSprintDetailPage() {
     sprintName,
     latestMetrics,
     historyMetrics,
+    testOrders,
+    testOrdersTotal,
+    testOrdersLoading: testOrdersQuery.isLoading,
+    requirements,
+    requirementsTotal,
+    requirementsLoading: requirementsQuery.isLoading,
     ...reports,
   } as const
 }

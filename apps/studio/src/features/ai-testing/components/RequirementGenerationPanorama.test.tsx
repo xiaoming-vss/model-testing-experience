@@ -442,7 +442,7 @@ it('单击 API 首阶段后从候选工作区发起生成', async () => {
   await user.click(await screen.findByRole('button', { name: '接口配置提取 · 未开始' }))
   await screen.findByRole('dialog', { name: '接口配置提取 · 候选与当前内容' })
   const inspector = screen.getByRole('complementary', { name: '阶段详情' })
-  await user.click(within(inspector).getByRole('button', { name: '开始生成' }))
+  await user.click(within(inspector).getByRole('button', { name: '生成新版本' }))
   await waitFor(() => expect(run).toHaveBeenCalledWith('req', 'api', 'interface_extract', expect.objectContaining({ instruction: '只覆盖登录接口', generationMode: 'current' })))
   profiles.mockRestore(); current.mockRestore(); list.mockRestore(); run.mockRestore()
 })
@@ -817,7 +817,7 @@ it('需求分析分组内提供仓库画像候选，进入阅读区后在侧栏�
   expect(within(reading).getByText('team/repo-1')).toBeInTheDocument()
   expect(within(reading).queryByRole('button', { name: '重新生成画像' })).not.toBeInTheDocument()
   expect(within(inspector).getByRole('region', { name: '生成新版本' })).toBeInTheDocument()
-  expect(within(inspector).getByRole('button', { name: '开始生成' })).toBeInTheDocument()
+  expect(within(inspector).getByRole('button', { name: '生成新版本' })).toBeInTheDocument()
 })
 
 it('仓库画像运行中复用阶段卡片的运行状态和加载动画', async () => {
@@ -991,7 +991,7 @@ it('运行中节点显示状态且保留已采用内容', async () => {
   const inspector = screen.getByRole('complementary', { name: '阶段详情' })
   expect(within(inspector).getAllByText('生成中')).toHaveLength(2)
   expect(within(inspector).getByText('本次运行 · 完成后显示为候选')).toBeInTheDocument()
-  expect(within(inspector).getByRole('button', { name: '开始生成' })).toBeDisabled()
+  expect(within(inspector).getByRole('button', { name: '生成新版本' })).toBeDisabled()
   await userEvent.setup().click(within(inspector).getByRole('radio', { name: 'YAML' }).closest('label')!)
   expect(within(reading).getByRole('textbox', { name: '当前内容' })).toHaveTextContent('原内容')
   profiles.mockRestore(); current.mockRestore(); list.mockRestore()

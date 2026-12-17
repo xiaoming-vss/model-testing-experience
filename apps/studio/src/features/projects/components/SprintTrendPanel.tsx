@@ -1,10 +1,25 @@
-import { Card, DatePicker, Empty, Spin, Tag, Typography } from 'antd'
-import { TrendBarChart, TrendLineChart } from './SprintTrendCharts'
-import { sprintCardHeadClass, sprintCardLabelClass, sprintCardTitleClass } from '../utils/sprintSurfaceClasses'
+import { DatePicker, Empty, Spin } from 'antd'
+import dayjs from 'dayjs'
+import { SprintTrendChart } from './SprintTrendCharts'
+import { aggregateSprintMetrics } from '../utils/sprintMetrics'
+import {
+  sprintCardHeaderClass,
+  sprintCardTitleClass,
+  sprintCountBadgeClass,
+  sprintInlineGroupClass,
+  sprintMetaNumClass,
+  sprintPanelCardClass,
+  sprintStrongTextClass,
+  sprintValueRowClass,
+} from '../utils/sprintSurfaceClasses'
 import type { SprintDetailPageModel } from '../hooks/useSprintDetailPage'
 
-const { Text, Title } = Typography
 const { RangePicker } = DatePicker
+
+const RANGE_PRESETS = [
+  { days: 7, label: '近 7 天' },
+  { days: 14, label: '近 14 天' },
+] as const
 
 export function SprintTrendPanel({ page }: { page: SprintDetailPageModel }) {
   const {
@@ -14,62 +29,108 @@ export function SprintTrendPanel({ page }: { page: SprintDetailPageModel }) {
     setHistoryDateRange,
   } = page
 
+  const [rangeStart, rangeEnd] = historyDateRange
+  const spanDays = Math.max(rangeEnd.startOf('day').diff(rangeStart.startOf('day'), 'day') + 1, 1)
+  const today = dayjs()
+  const activePresetDays = rangeEnd.isSame(today, 'day')
+    ? RANGE_PRESETS.find((preset) => rangeEnd.diff(rangeStart, 'day') === preset.days - 1)?.days ?? null
+    : null
+
+  const latestHistory = historyMetrics[historyMetrics.length - 1]
+  const latestAgg = latestHistory ? aggregateSprintMetrics(latestHistory) : null
+  const coverageText = historyMetrics.length === 0
+    ? '暂无快照'
+    : historyMetrics.length === 1
+      ? `已采集 1 / ${spanDays} 天快照 · 后续更新自动连线`
+      : `已采集 ${historyMetrics.length} / ${spanDays} 天快照`
+
   return (
-    <div className="sprint-overview-section sprint-dashboard-trend-section flex flex-col gap-2 min-[1281px]:min-h-0">
+    <section className={`${sprintPanelCardClass} flex min-w-0 flex-1 flex-col`}>
+      <div className={sprintCardHeaderClass}>
+        <div className={sprintInlineGroupClass}>
+          <h2 className={sprintCardTitleClass}>趋势历史</h2>
+          <span className={sprintCountBadgeClass}>{coverageText}</span>
+        </div>
+
+        <div className={sprintInlineGroupClass}>
+          <div className="inline-flex items-center rounded-[8px] border border-[var(--srf-card-border)] bg-[var(--srf-card-meta-bg)] p-0.5">
+            {RANGE_PRESETS.map((preset) => {
+              const active = activePresetDays === preset.days
+              return (
+                <button
+                  key={preset.days}
+                  type="button"
+                  onClick={() => setHistoryDateRange([dayjs().subtract(preset.days - 1, 'day'), dayjs()])}
+                  className={`cursor-pointer rounded-[6px] border px-2.5 py-0.5 text-[12px] font-medium leading-[18px] transition-colors ${
+                    active
+                      ? 'border-[var(--srf-accent-border)] bg-[var(--srf-accent-soft)] text-[var(--srf-accent)]'
+                      : 'border-transparent bg-transparent text-[var(--srf-text-muted)] hover:text-[var(--srf-text)]'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              )
+            })}
+          </div>
+          <RangePicker
+            allowClear={false}
+            className="sprint-dashboard-range-picker w-[244px] flex-none"
+            format="YYYY-MM-DD"
+            value={historyDateRange}
+            onChange={(dates) => {
+              if (dates?.[0] && dates[1]) {
+                setHistoryDateRange([dates[0], dates[1]])
+              }
+            }}
+          />
+        </div>
+      </div>
+
       {historyMetricsQuery.isLoading ? (
-        <Card className="sprint-overview-card sprint-overview-card-rich rounded-[12px] border border-[var(--srf-card-border)] bg-[var(--srf-card)] shadow-none sprint-overview-history-state grid min-h-[120px] place-items-center">
+        <div className="grid min-h-[210px] place-items-center p-4">
           <Spin />
-        </Card>
+        </div>
       ) : historyMetrics.length === 0 ? (
-        <Card className="sprint-overview-card sprint-overview-card-rich rounded-[12px] border border-[var(--srf-card-border)] bg-[var(--srf-card)] shadow-none min-h-0">
+        <div className="p-6">
           <Empty description="暂无历史快照" image={Empty.PRESENTED_IMAGE_SIMPLE} />
-        </Card>
+        </div>
       ) : (
-        <Card className="sprint-overview-card sprint-overview-card-rich rounded-[12px] border border-[var(--srf-card-border)] bg-[var(--srf-card)] shadow-none sprint-dashboard-trend-card min-h-0">
-          <div className={sprintCardHeadClass}>
-            <div>
-              <Title level={4} className={sprintCardTitleClass}>趋势历史</Title>
+        <div className="grid flex-1 grid-cols-1 divide-y divide-[var(--srf-divider)] lg:grid-cols-2 lg:divide-x lg:divide-y-0">
+          <div className="flex min-w-0 flex-col gap-2 p-4">
+            <div className={sprintValueRowClass}>
+              <span className="text-[13px] font-medium text-[var(--srf-text-secondary)]">用例执行趋势</span>
+              {latestAgg ? (
+                <span className={sprintMetaNumClass}>
+                  最新 <strong className={sprintStrongTextClass}>{latestAgg.executed}</strong> / {latestAgg.totalCases} 已执行
+                </span>
+              ) : null}
             </div>
-            <RangePicker
-              allowClear={false}
-              className="sprint-dashboard-range-picker w-[244px] flex-none"
-              format="YYYY-MM-DD"
-              value={historyDateRange}
-              onChange={(dates) => {
-                if (dates?.[0] && dates[1]) {
-                  setHistoryDateRange([dates[0], dates[1]])
-                }
-              }}
-            />
+            <SprintTrendChart metric="cases" data={historyMetrics} dateRange={historyDateRange} />
           </div>
-          <div className="sprint-overview-trend-grid grid min-h-0 flex-auto grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)] gap-3 max-[1200.01px]:grid-cols-1">
-            <div className="sprint-dashboard-trend-pane flex min-h-0 min-w-0 flex-col [&+&]:border-l [&+&]:border-[var(--app-frame-divider)] [&+&]:pl-3 max-[1200.01px]:[&+&]:border-l-0 max-[1200.01px]:[&+&]:pl-0">
-              <div className="sprint-overview-chart-card-head mb-1 flex items-start justify-between gap-4">
-                <div>
-                  <Text className={sprintCardLabelClass}>用例总数趋势</Text>
-                  <Title level={4} className="sprint-overview-card-subtitle mt-1 text-[18px] leading-6">
-                    {historyMetrics[historyMetrics.length - 1]?.totalCases ?? 0}
-                  </Title>
-                </div>
-                <Tag className="sprint-overview-accent-tag rounded-full border-0 bg-[var(--app-badge-bg)] px-2.5 text-[var(--app-badge-text)] [margin-inline-end:0]">Cases</Tag>
-              </div>
-              <TrendLineChart data={historyMetrics} />
+
+          <div className="flex min-w-0 flex-col gap-2 p-4">
+            <div className={sprintValueRowClass}>
+              <span className="text-[13px] font-medium text-[var(--srf-text-secondary)]">缺陷收敛趋势</span>
+              {latestHistory ? (
+                <span className={sprintMetaNumClass}>
+                  {latestHistory.bug.collected ? (
+                    <>
+                      最新未解决{' '}
+                      <strong className={`font-semibold ${latestHistory.bug.unresolved > 0 ? 'text-[var(--app-result-failed-text)]' : 'text-[var(--app-result-success-text)]'}`}>
+                        {latestHistory.bug.unresolved}
+                      </strong>
+                      {' / '}共 {latestHistory.bug.total}
+                    </>
+                  ) : (
+                    '未采集'
+                  )}
+                </span>
+              ) : null}
             </div>
-            <div className="sprint-dashboard-trend-pane flex min-h-0 min-w-0 flex-col [&+&]:border-l [&+&]:border-[var(--app-frame-divider)] [&+&]:pl-3 max-[1200.01px]:[&+&]:border-l-0 max-[1200.01px]:[&+&]:pl-0">
-              <div className="sprint-overview-chart-card-head mb-1 flex items-start justify-between gap-4">
-                <div>
-                  <Text className={sprintCardLabelClass}>Bug 解决趋势</Text>
-                  <Title level={4} className="sprint-overview-card-subtitle mt-1 text-[18px] leading-6">
-                    {historyMetrics[historyMetrics.length - 1]?.bug.collected ? historyMetrics[historyMetrics.length - 1]?.bug.total : '—'}
-                  </Title>
-                </div>
-                <Tag className="sprint-overview-accent-tag rounded-full border-0 bg-[var(--app-badge-bg)] px-2.5 text-[var(--app-badge-text)] [margin-inline-end:0]">Bugs</Tag>
-              </div>
-              <TrendBarChart data={historyMetrics} />
-            </div>
+            <SprintTrendChart metric="bugs" data={historyMetrics} dateRange={historyDateRange} />
           </div>
-        </Card>
+        </div>
       )}
-    </div>
+    </section>
   )
 }

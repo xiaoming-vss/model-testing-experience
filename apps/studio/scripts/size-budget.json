@@ -1,8 +1,5 @@
 {
   "files": {
-    "src/app/layouts/AppShell.tsx": {
-      "maxLinesPerFunction": 163
-    },
     "src/domain/projects/components/DynamicValuePickerModal.tsx": {
       "maxLinesPerFunction": 193
     },
@@ -17,8 +14,8 @@
       "maxLinesPerFunction": 248
     },
     "src/features/ai-testing/components/CandidateStageWorkspace.tsx": {
-      "maxLinesPerFunction": 538,
-      "maxLines": 611
+      "maxLinesPerFunction": 529,
+      "maxLines": 604
     },
     "src/features/ai-testing/components/GeneratedCasesReviewView.tsx": {
       "maxLinesPerFunction": 228
@@ -146,8 +143,8 @@
       "maxLines": 346
     },
     "src/features/projects/pages/ProjectsPage.tsx": {
-      "maxLinesPerFunction": 442,
-      "maxLines": 522
+      "maxLinesPerFunction": 350,
+      "maxLines": 423
     },
     "src/features/requirements/components/RequirementDrawer.tsx": {
       "maxLinesPerFunction": 222

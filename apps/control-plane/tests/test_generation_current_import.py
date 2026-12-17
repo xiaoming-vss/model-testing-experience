@@ -1,5 +1,6 @@
 """Current-source import previews and commits are atomic and idempotent."""
 
+import json
 from copy import deepcopy
 from uuid import uuid4
 
@@ -43,13 +44,17 @@ OUTPUT = """cases:
 """
 
 
-def setup(sync, *, conflict):
+def setup(sync, *, conflict, history=None, output=OUTPUT, external=False):
     seed_import_graph(sync)
     candidate = sync.query(AiGenerationCandidate).filter_by(candidate_id="d").one()
     slot = sync.query(AiGenerationStageContent).filter_by(stage_id="stage-d").one()
     source_snapshot = deepcopy(candidate.source_snapshot_json)
     source_snapshot["source"]["instruction"] = "SECRET-PROMPT"
     source_snapshot["source"]["bindings"] = [{"accessToken": "SECRET-TOKEN"}]
+    if external:
+        source_snapshot["external"] = {"source": "agent"}
+    if history:
+        source_snapshot.setdefault("config", {})["historyCasePlanning"] = history
     basis = fingerprint_generation_basis(
         kind="function",
         stage="detailed_cases",
@@ -59,9 +64,9 @@ def setup(sync, *, conflict):
         attachment_hashes={},
     )
     for item in (candidate, slot):
-        item.content = OUTPUT
+        item.content = output
         item.format = "yaml"
-        item.content_hash = generation_content_hash(OUTPUT, "yaml")
+        item.content_hash = generation_content_hash(output, "yaml")
         item.basis_hash = basis
         item.source_snapshot_json = deepcopy(source_snapshot)
     if conflict:
@@ -76,7 +81,7 @@ def setup(sync, *, conflict):
     return session, CurrentImportCoordinator(bundle.access, bundle.api_importer)
 
 
-async def preview(coordinator):
+async def preview(coordinator, review=None):
     return await coordinator.preview(
         requirement_id="req",
         kind="function",
@@ -87,6 +92,7 @@ async def preview(coordinator):
         current_root_hashes={ROOT.key: ROOT.content_hash},
         secret=SECRET,
         now=100,
+        function_review=review,
     )
 
 
@@ -336,3 +342,290 @@ async def test_import_failure_after_receipts_rolls_back_all_targets(database, mo
     )
     assert sync.query(AiGenerateImportRequest).count() == 0
     assert sync.query(AiGenerateImport).count() == 0
+
+
+def reviewed_candidate(sync, *, new=True, hold=False, legacy=False):
+    from testing_agent.domain.historical_test_case_artifacts import (
+        VERIFICATION_BATCH_INPUT,
+        VERIFICATION_RUN_INPUT,
+        VERIFICATION_RUN_RESULT,
+        verification_run_header,
+    )
+    from testing_agent.services.historical_test_case_inputs import freeze_historical_case
+
+    sync.add(FunctionTestSuite(suite_id="past", requirement_id="other", name="登录"))
+    sync.flush()
+    originals = {}
+    findings = []
+    drafts = []
+    rows = []
+    review = {}
+    identity = dict(requirementId="req", materialSnapshotId="material", impactResultId="relation")
+    reference = dict(batchId="batch-1", impactId="rule")
+    for i, decision in enumerate(["modify", "invalidate", "reuse", "modify"]):
+        key = f"case-{i}"
+        case = FunctionTestCase(
+            case_id=key,
+            suite_id="past",
+            module="登录",
+            title=f"密码登录{i}",
+            content_json={
+                "preconditions": [],
+                "steps": [{"action": "输入密码", "expected": "进入首页"}],
+            },
+        )
+        sync.add(case)
+        old = freeze_historical_case(case, "other")
+        originals[key] = old
+        finding = dict(
+            caseId=key,
+            caseSnapshotId=old["caseSnapshotId"],
+            decision=decision,
+            reason="登录规则调整",
+            evidence=[dict(kind="step", position=1)],
+            modificationHint="增加验证码" if decision == "modify" else None,
+            needsFullCase=False,
+        )
+        findings.append(finding)
+        row = dict(**finding, **reference, original=old, title=case.title, pointRefs=[])
+        if decision == "modify":
+            draft = dict(
+                caseId=key,
+                title=f"验证码登录{i}",
+                module="登录",
+                preconditions=[],
+                steps=[dict(action="填写验证码", expected="登录成功")],
+            )
+            drafts.append(draft)
+            row["draft"] = draft
+        if legacy:
+            row.pop("original")
+            row.pop("draft", None)
+        rows.append(row)
+        review["history:" + key] = "reject" if i == 3 else "confirm"
+    batch = {
+        **verification_run_header(VERIFICATION_BATCH_INPUT, identity),
+        "batchId": "batch-1",
+        "impact": dict(
+            impactId="rule",
+            ruleEffect="changed",
+            scope=dict(roles=[], states=[], conditions=[]),
+            previousRule="密码登录",
+            currentRule="验证码登录",
+            changeSummary="登录增加验证码",
+        ),
+        "candidateCases": [old for old in originals.values()],
+    }
+    frozen = {
+        **verification_run_header(VERIFICATION_RUN_INPUT, identity),
+        "schemaVersion": "0.3",
+        "batches": [batch],
+        "fullCases": originals,
+        "reviewContext": dict(
+            confirmedItems={"rule": "登录增加验证码"}, caseImpacts={k: ["rule"] for k in originals}
+        ),
+    }
+    first = {
+        **verification_run_header("historical_test_case_verification", identity),
+        **reference,
+        "schemaVersion": "0.2",
+        "caseFindings": findings,
+        "supplementalPoints": [],
+    }
+    result = {
+        **verification_run_header(VERIFICATION_RUN_RESULT, identity),
+        "schemaVersion": "0.3",
+        "drafts": drafts,
+        "batches": [dict(firstPass=first, fullCasePass=None)],
+    }
+    cases = []
+    if new:
+        cases = [
+            dict(module="注册", title="创建账号", steps="填写资料", expected_results="创建成功")
+        ]
+        review["new:0"] = "confirm"
+    history = dict(input=frozen, verification=result)
+    if hold:
+        history["currentCases"] = []
+        rows[1].update(
+            decision="needs_confirmation",
+            retentionReview={"hold": True, "reason": "目标仍有迁移可能", "evidence": []},
+        )
+        del review["history:case-1"]
+    session, coordinator = setup(
+        sync,
+        conflict=False,
+        history=history,
+        output=json.dumps(dict(cases=cases, historicalCaseFindings=rows), ensure_ascii=False),
+    )
+    return session, coordinator, review
+
+
+@pytest.mark.parametrize("new", [True, False])
+async def test_reviewed_history_only_and_mixed_import(database, new):  # noqa: F811
+    from testing_agent.repositories.function_history_changes import imported_review
+
+    sync, _, _ = database
+    session, coordinator, review = reviewed_candidate(sync, new=new)
+    with pytest.raises(AppError):
+        await preview(coordinator)
+    sync.rollback()
+    view = await preview(coordinator, review)
+    assert sync.query(FunctionTestCase).filter_by(case_id="case-0").one().title == "密码登录0"
+    assert sync.query(FunctionTestCase).filter_by(case_id="case-1").one().invalidated_at is None
+    sync.commit()
+    body = request(view, confirm=False).model_copy(update={"function_review": review})
+    result = await execute(coordinator, body)
+    sync.commit()
+    assert result["imported"]
+    assert sync.query(FunctionTestCase).filter_by(case_id="case-0").one().title == "验证码登录0"
+    assert (
+        sync.query(FunctionTestCase)
+        .filter_by(case_id="case-0")
+        .one()
+        .content_json["steps"][0]["action"]
+        == "填写验证码"
+    )
+    assert sync.query(FunctionTestCase).filter_by(case_id="case-1").one().invalidated_at
+    assert sync.query(FunctionTestCase).filter_by(case_id="case-2").one().title == "密码登录2"
+    assert sync.query(FunctionTestCase).filter_by(case_id="case-3").one().title == "密码登录3"
+    assert sync.query(FunctionTestCase).count() == 4 + int(new)
+    assert await imported_review(session, "req", "d") == review
+    assert (await execute(coordinator, body))["replayed"]
+    with pytest.raises(AppError):
+        await preview(coordinator, review)
+
+
+async def test_reviewed_stale_snapshot_and_tampered_review_rejected(database):  # noqa: F811
+    sync, _, _ = database
+    _, coordinator, review = reviewed_candidate(sync)
+    view = await preview(coordinator, review)
+    sync.commit()
+    body = request(view, confirm=False).model_copy(update={"function_review": review})
+    with pytest.raises(SourceClosureError):
+        await execute(
+            coordinator,
+            body.model_copy(update={"function_review": {**review, "history:case-3": "confirm"}}),
+        )
+    sync.rollback()
+    sync.query(FunctionTestCase).filter_by(case_id="case-1").one().title = "其他人已修改"
+    sync.commit()
+    with pytest.raises(AppError):
+        await execute(coordinator, body)
+    sync.commit()
+    assert sync.query(AiGenerateImport).count() == 0
+    assert sync.query(FunctionTestCase).count() == 4
+    assert sync.query(FunctionTestCase).filter_by(case_id="case-0").one().title == "密码登录0"
+
+
+async def test_held_invalidation_cannot_be_approved_even_in_bulk(database):  # noqa: F811
+    sync, _, _ = database
+    _, coordinator, review = reviewed_candidate(sync, hold=True)
+    with pytest.raises(AppError):
+        await preview(coordinator, {**review, "history:case-1": "confirm"})
+    sync.rollback()
+    view = await preview(coordinator, review)
+    sync.commit()
+    result = await execute(
+        coordinator, request(view, confirm=False).model_copy(update={"function_review": review})
+    )
+    sync.commit()
+    assert result["imported"]
+    assert sync.query(FunctionTestCase).filter_by(case_id="case-1").one().invalidated_at is None
+
+
+@pytest.mark.parametrize("mode", ["reuse", "same_suite", "stale", "overwrite", "modified"])
+async def test_formal_library_is_reference_only(database, mode):  # noqa: F811
+    from testing_agent.services.historical_test_case_inputs import freeze_historical_case
+
+    sync, _, _ = database
+    sync.add(FunctionTestSuite(suite_id="current", requirement_id="req", name="注册"))
+    sync.flush()
+    case = FunctionTestCase(
+        case_id="existing",
+        suite_id="current",
+        module="注册",
+        title="已注册",
+        content_json={
+            "preconditions": [],
+            "steps": [{"action": "输入账号", "expected": "提示已注册"}],
+        },
+    )
+    sync.add(case)
+    sync.flush()
+    original = freeze_historical_case(case, "req")
+    entry = dict(
+        origin="current",
+        caseId=case.case_id,
+        caseSnapshotId=original["caseSnapshotId"],
+        original=original,
+        decision="modify" if mode == "modified" else "reuse",
+        pointRefs=[{"stage": "case_names", "pointId": "tp-1"}],
+    )
+    review = {"history:existing": "confirm"}
+    cases = []
+    if mode in ("overwrite", "same_suite"):
+        cases = [
+            dict(
+                module="注册",
+                title=case.title if mode == "overwrite" else "创建账号",
+                steps="确认",
+                expected_results="创建成功",
+            )
+        ]
+        review["new:0"] = "confirm"
+    _, coordinator = setup(
+        sync,
+        conflict=False,
+        history={"currentCases": [original]},
+        output=json.dumps(dict(cases=cases, historicalCaseFindings=[entry]), ensure_ascii=False),
+    )
+    if mode in ("overwrite", "modified"):
+        with pytest.raises(AppError):
+            await preview(coordinator, review)
+        return
+    view = await preview(coordinator, review)
+    sync.commit()
+    body = request(view, confirm=False).model_copy(update={"function_review": review})
+    if mode == "stale":
+        case.title = "手动修改"
+        sync.commit()
+        with pytest.raises(SourceClosureError):
+            await execute(coordinator, body)
+        return
+    result = await execute(coordinator, body)
+    sync.commit()
+    assert result["imported"] and "existing" not in result["changedCaseIds"]
+    receipt = sync.query(AiGenerateImport).one()
+    assert receipt.source_snapshot_json["reusedCaseIds"] == ["existing"]
+    assert sync.query(FunctionTestCase).count() == 1 + len(cases)
+    assert freeze_historical_case(case, "req") == original
+
+
+async def test_legacy_findings_with_v03_verification_are_read_only(database):  # noqa: F811
+    sync, _, _ = database
+    _, coordinator, review = reviewed_candidate(sync, legacy=True)
+    with pytest.raises(AppError):
+        await preview(coordinator, review)
+    sync.rollback()
+    view = await preview(coordinator, {"new:0": "confirm"})
+    sync.commit()
+    body = request(view, confirm=False).model_copy(update={"function_review": {"new:0": "confirm"}})
+    assert (await execute(coordinator, body))["imported"]
+    assert sync.query(FunctionTestCase).filter_by(title="创建账号").count() == 1
+    assert sync.query(FunctionTestCase).filter_by(case_id="case-0").one().title == "密码登录0"
+    assert sync.query(FunctionTestCase).filter_by(case_id="case-1").one().invalidated_at is None
+
+
+async def test_external_case_ids_are_local_to_the_candidate(database):  # noqa: F811
+    from uuid import UUID
+
+    sync, _, _ = database
+    output = OUTPUT.replace("title: 创建账号", "title: 创建账号\n    case_id: local/1")
+    _, coordinator = setup(sync, conflict=True, output=output, external=True)
+    view = await preview(coordinator)
+    sync.commit()
+    result = await execute(coordinator, request(view, confirm=True))
+    assert result["imported"]
+    assert UUID(sync.query(FunctionTestCase).filter_by(title="创建账号").one().case_id).version == 4
+    assert sync.query(FunctionTestCase).filter_by(title="已有用例").one().case_id == "old"

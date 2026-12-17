@@ -21,7 +21,6 @@ from testing_agent.models.ai_generation_attempt import AiGenerationAttempt
 from testing_agent.models.ai_generation_stage import AiGenerationStage
 from testing_agent.models.generation_candidates import (
     AiGenerationCandidate,
-    AiGenerationReviewReceipt,
     AiGenerationStageContent,
     RequirementGenerationChain,
 )
@@ -432,16 +431,3 @@ async def clear_current_if_unchanged(
         )
     )
     return token if cast(CursorResult[Any], result).rowcount == 1 else None
-
-
-async def list_history_draft_decisions(
-    session: AsyncSession, stage_id: str, candidate_id: str
-) -> list[AiGenerationReviewReceipt]:
-    rows = await session.scalars(
-        select(AiGenerationReviewReceipt).where(
-            AiGenerationReviewReceipt.stage_id == stage_id,
-            AiGenerationReviewReceipt.candidate_id == candidate_id,
-            AiGenerationReviewReceipt.decision.in_(("case_applied", "case_kept")),
-        )
-    )
-    return list(rows)

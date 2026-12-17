@@ -17,7 +17,6 @@ from testing_agent.modules.generation.handlers.generation_candidate_workflow imp
 )
 from testing_agent.modules.generation.handlers.generation_candidates import (
     check_ui_candidate_source,
-    decide_history_draft,
     derive_generation_candidate,
     dispose_generation_candidate,
     edit_generation_candidate,
@@ -26,7 +25,6 @@ from testing_agent.modules.generation.handlers.generation_candidates import (
     get_current_candidate_relations,
     get_generation_candidate,
     list_generation_candidates,
-    list_history_draft_decisions,
     run_current_candidate_relations,
 )
 from testing_agent.modules.generation.handlers.generation_chain import (
@@ -100,7 +98,6 @@ from testing_agent.schemas.generation_candidates import (
     CurrentImportRecordView,
     CurrentImportResult,
     CurrentStageView,
-    HistoryDraftReceipt,
 )
 from testing_agent.schemas.generation_chain import (
     GenerationChainOverview,
@@ -342,9 +339,3 @@ router.post(
     status_code=202,
     response_model=ApiResponse[MatchConfirmationReceipt],
 )(api_interface_match.retry_match_extraction)
-
-_history_drafts = "/requirements/{requirement_id}/generation/history-drafts/{candidate_id}"
-router.get(_history_drafts, response_model=ApiResponse[ListResponse[HistoryDraftReceipt]])(
-    list_history_draft_decisions
-)
-router.post(_history_drafts, response_model=ApiResponse[HistoryDraftReceipt])(decide_history_draft)

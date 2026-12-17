@@ -98,6 +98,10 @@ def _inherit(previous: list[dict[str, Any]], cases: list[Any]) -> list[str | Non
 def assign_case_ids(cases: list[Any], previous_cases: Iterable[Any] = ()) -> list[Any]:
     """Return ``cases`` with a ``case_id`` first, carrying identity over from ``previous_cases``."""
 
+    from .validation import context
+
+    active = context.get()
+    journal = active.checkpoint if active else None
     previous = [case for case in previous_cases if isinstance(case, dict) and _identity_of(case)]
     inherited = _inherit(previous, cases)
 
@@ -109,7 +113,7 @@ def assign_case_ids(cases: list[Any], previous_cases: Iterable[Any] = ()) -> lis
             continue
         identifier = inherited[index]
         if identifier is None or identifier in issued:
-            identifier = str(uuid4())
+            identifier = journal.case_id(case) if journal else str(uuid4())
         issued.add(identifier)
         assigned.append(
             {

@@ -4,6 +4,7 @@ import { formatCompactTime } from '@/utils/format'
 import type { InterfaceConfigSummary } from '../api/interfaceConfig.api'
 import type { useConfigWorkspace } from '../hooks/useConfigWorkspace'
 import { AdoptedCard, RunningCandidateTile } from './CandidateProvenance'
+import { DockGenerateInlineAction, DockHintBar } from './CandidateDockActions'
 import candidateStyles from '../styles/candidate-workspace.module.css'
 
 const blockedReasonLabels = {
@@ -273,6 +274,18 @@ export function StageActions({
   const implicitBlocked = isCurrentView && !currentId && !seed && isAmbiguousLegacy
   const rematchDisabled = busy || captureActive || Boolean(readError) || (!isCurrentView && !base) || implicitBlocked
 
+  const rematchShortHint = implicitBlocked
+    ? '请先选定历史来源或新建候选'
+    : legacyMatchActive
+      ? '旧版匹配运行中，完成后可发起捕获'
+      : '重新捕获并保存为新候选'
+  const rematchTooltip = implicitBlocked
+    ? '存在多份历史来源，请先选定来源或新建候选后再重新匹配。'
+    : legacyMatchActive
+      ? '旧版匹配运行中，完成后可发起捕获。'
+      : '重新捕获需求关联接口并保存为新候选，采用后替换当前清单。'
+  const rematchLabel = running ? '匹配中…' : legacyMatchActive ? '旧匹配中…' : '重新匹配'
+
   return (
     <section className={candidateStyles.scope} aria-label="阶段操作">
       <div className="gc-candidate-dock">
@@ -311,29 +324,34 @@ export function StageActions({
           <Alert type="warning" showIcon title="选集包含不可用接口，请移出后再采用。" />
         ) : null}
 
-        {canGenerate ? (
-          <div className="gc-candidate-gen-head">
-            <span className="gc-candidate-gen-icon"><ThunderboltOutlined aria-hidden /></span>
-            <div className="gc-candidate-gen-copy">
-              <strong>生成新版本</strong>
-              <span>
-                {implicitBlocked
-                  ? '存在多份历史来源，请先选定来源或新建候选'
-                  : legacyMatchActive
-                    ? '旧版匹配运行中，完成后可发起捕获'
-                    : '重新捕获需求关联接口'}
-              </span>
-            </div>
-            <Button size="small" type={isCurrentView ? 'primary' : 'default'} loading={running}
-              disabled={rematchDisabled} onClick={() => generate({ mode: 'rematch' })}>
-              {running ? '匹配中…' : legacyMatchActive ? '旧匹配中…' : '重新匹配'}
-            </Button>
-          </div>
-        ) : null}
-
         {showAdoptControl ? (
-          <AdoptSplitControl canContinue={can('execute')} adoptEnabled={adoptEnabled} busy={busy}
-            disabledReason={adoptDisabledReason} onAdopt={continueAfter => void adopt(continueAfter)} />
+          <>
+            <div className="gc-candidate-dock-head">
+              <span className="gc-candidate-dock-label">候选 {selected?.candidateId.slice(0, 8)}</span>
+              {canGenerate ? (
+                <DockGenerateInlineAction
+                  label={rematchLabel}
+                  tooltip={rematchTooltip}
+                  loading={running}
+                  disabled={rematchDisabled}
+                  onClick={() => generate({ mode: 'rematch' })}
+                />
+              ) : (
+                <span className="gc-candidate-dock-hint">采用后替换当前内容</span>
+              )}
+            </div>
+            <AdoptSplitControl canContinue={can('execute')} adoptEnabled={adoptEnabled} busy={busy}
+              disabledReason={adoptDisabledReason} onAdopt={continueAfter => void adopt(continueAfter)} />
+          </>
+        ) : canGenerate ? (
+          <>
+            <DockHintBar text={rematchShortHint} tooltip={rematchTooltip} />
+            <Button className="gc-candidate-primary" type={isCurrentView ? 'primary' : 'default'} block
+              icon={<ThunderboltOutlined aria-hidden />} loading={running}
+              disabled={rematchDisabled} onClick={() => generate({ mode: 'rematch' })}>
+              {rematchLabel}
+            </Button>
+          </>
         ) : null}
 
         {continuation && !continuation.attemptId && (continuation.errorCode || continuation.errorMessage) && can('execute') && !readError ? (

@@ -15,31 +15,30 @@ describe('AppSidebar', () => {
   it('limits developer navigation to Bugs and restores navigation after switching roles', () => {
     const view = render(<MemoryRouter initialEntries={['/testing?tab=bugs']}><AppSidebar bugOnly /></MemoryRouter>)
     expect(screen.getByRole('link', { name: 'Bug列表' })).toHaveAttribute('aria-current', 'page')
-    expect(screen.queryByRole('link', { name: '迭代' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: '迭代与需求' })).not.toBeInTheDocument()
     expect(screen.queryByRole('link', { name: '基础服务' })).not.toBeInTheDocument()
     expect(screen.queryByRole('link', { name: '代码风险分析' })).not.toBeInTheDocument()
     view.rerender(<MemoryRouter initialEntries={['/testing?tab=bugs']}><AppSidebar /></MemoryRouter>)
-    expect(screen.getByRole('link', { name: '迭代' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '迭代与需求' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: '基础服务' })).toBeInTheDocument()
   })
-  it('shows iterations and requirements as top-level links and preserves the selected board', () => {
-    render(<MemoryRouter initialEntries={['/projects?board=requirements']}><AppSidebar /></MemoryRouter>)
-    expect(screen.getByRole('link', { name: '需求' })).toHaveAttribute('aria-current', 'page')
-    fireEvent.click(screen.getByRole('link', { name: '迭代' }))
-    expect(screen.getByRole('link', { name: '迭代' })).toHaveAttribute('aria-current', 'page')
-    expect(screen.getByRole('link', { name: '需求' })).not.toHaveAttribute('aria-current')
+  it('merges sprints and requirements into one top-level entry and preserves sprint scope', () => {
+    render(<MemoryRouter initialEntries={['/projects?sprint=s1']}><AppSidebar /></MemoryRouter>)
+    const link = screen.getByRole('link', { name: '迭代与需求' })
+    expect(link).toHaveAttribute('aria-current', 'page')
+    expect(link).toHaveAttribute('href', '/projects?sprint=s1')
+    expect(screen.queryByRole('link', { name: '需求' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '项目总览' })).not.toBeInTheDocument()
-    expect(screen.getByRole('link', { name: '迭代' }).parentElement).toHaveAttribute('aria-label', '主导航')
+    expect(link.parentElement).toHaveAttribute('aria-label', '主导航')
   })
 
   it('design operations live in requirement detail; 代码风险分析 has no standalone sidebar entry', () => {
     render(<MemoryRouter initialEntries={['/requirements/req']}><AppSidebar /></MemoryRouter>)
     expect(screen.queryByRole('button', { name: '测试设计' })).not.toBeInTheDocument()
-    expect(screen.getByRole('link', { name: '需求' })).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('link', { name: '迭代与需求' })).toHaveAttribute('aria-current', 'page')
     // 代码风险分析并入需求工作区 Tab，与其他生成类型一致，不再有侧边栏入口。
     expect(screen.queryByRole('link', { name: '代码风险分析' })).not.toBeInTheDocument()
-    expect(screen.getByRole('link', { name: '迭代' })).toBeVisible()
-    expect(screen.getByRole('link', { name: '需求' })).toBeVisible()
+    expect(screen.getByRole('link', { name: '迭代与需求' })).toBeVisible()
   })
 
   it('keeps Testing and Bugs accessible in the top navigation', () => {
@@ -101,7 +100,7 @@ describe('AppSidebar', () => {
     render(<MemoryRouter initialEntries={['/testing?tab=orders']}><AppSidebar /></MemoryRouter>)
     const nav = screen.getByRole('navigation', { name: '主导航' })
     const labels = Array.from(nav.querySelectorAll<HTMLElement>('.sidebar-link-label')).map(element => element.textContent)
-    expect(labels).toEqual(['迭代', '需求', '测试', 'Bug列表', '资产库', '基础服务'])
+    expect(labels).toEqual(['迭代与需求', '测试', 'Bug列表', '资产库', '基础服务'])
   })
 
   it('opens testing tabs with the keyboard and supports arrows and Escape', async () => {

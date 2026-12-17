@@ -1,5 +1,5 @@
-import { CheckOutlined, ClockCircleOutlined, InfoCircleOutlined, ThunderboltOutlined } from '@ant-design/icons'
-import { Alert, Button, Pagination, Spin, Tooltip } from 'antd'
+import { CheckOutlined, ClockCircleOutlined, InfoCircleOutlined } from '@ant-design/icons'
+import { Alert, Button, Pagination, Spin } from 'antd'
 import { createPortal } from 'react-dom'
 import { useProjectAccessContext } from '@/domain/projects/hooks/projectAccessContext'
 import { cx } from '@/shared/utils/cx'
@@ -42,7 +42,7 @@ export function RequirementRepositoryProfileInspector({
     ? '已冻结，采用时核对'
     : selectedProfileView ? '未记录' : workspace.currentMaterialAvailable ? '当前已采用' : '未记录'
   const dock = <RequirementRepositoryProfileDock workspace={workspace} selectedId={selectedId}
-    isCurrent={isCurrent} canAdopt={allowAdopt} canDispose={allowDispose} />
+    isCurrent={isCurrent} showRun={showRun} canAdopt={allowAdopt} canDispose={allowDispose} canGenerate={allowGenerate} />
 
   return <>
     <div className={cx(candidateStyles.scope, 'flex flex-col')}>
@@ -71,7 +71,6 @@ export function RequirementRepositoryProfileInspector({
       ) : null}
       <ProfileCandidates workspace={workspace} others={others} />
       <ProfileInfo workspace={workspace} materialLabel={materialLabel} recent={recent} />
-      {showRun ? <ProfileGenerate workspace={workspace} canGenerate={allowGenerate} /> : null}
     </div>
     {actionContainer ? createPortal(dock, actionContainer) : dock}
   </>
@@ -185,36 +184,6 @@ function ProfileInfo({ workspace, materialLabel, recent }: {
           ))}
         </section>
       ) : null}
-    </div>
-  )
-}
-
-function ProfileGenerate({ workspace, canGenerate }: {
-  workspace: RequirementRepositoryProfileWorkspace
-  canGenerate: boolean
-}) {
-  const disabledReason = workspace.runDisabledReason
-    || (canGenerate ? undefined : '当前角色无此操作权限')
-  return (
-    <div className="gc-candidate-generate is-sidebar">
-      <p className="gc-candidate-note">生成结果先进入候选，确认采用后用于下游。</p>
-      <section className="gc-candidate-gen-card" aria-label="生成新版本">
-        <div className="gc-candidate-gen-head">
-          <span className="gc-candidate-gen-icon"><ThunderboltOutlined aria-hidden /></span>
-          <div className="gc-candidate-gen-copy">
-            <strong>生成新版本</strong>
-            <span>基于当前输入生成，已有内容会保留</span>
-          </div>
-          <Tooltip title={disabledReason}>
-            <span>
-              <Button size="small" loading={workspace.start.isPending} disabled={Boolean(disabledReason)}
-                onClick={() => workspace.start.mutate()}>
-                开始生成
-              </Button>
-            </span>
-          </Tooltip>
-        </div>
-      </section>
     </div>
   )
 }

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import time
 from collections.abc import Awaitable, Callable
 from contextlib import nullcontext
 from contextvars import ContextVar
@@ -37,6 +38,8 @@ from testing_agent_ai_worker.traceable_test_points import (
     _validator as traceable_validator,
 )
 
+from .batch_checkpoint import BatchCheckpoint
+from .confirmed_rules import POLICY
 from .contracts import CONTRACTS, DetailedCasesOutput
 from .point_revision import PointRevision, retain_point_confirmations
 
@@ -51,6 +54,7 @@ class ValidationContext:
     run_id: str = ""
     review_concurrency: int = 4
     review_limiter: BoundedSemaphore | None = None
+    checkpoint: BatchCheckpoint | None = None
 
 
 context: ContextVar[ValidationContext | None] = ContextVar("functional_validation", default=None)
@@ -58,6 +62,33 @@ context: ContextVar[ValidationContext | None] = ContextVar("functional_validatio
 
 class OutputValidationError(UserFacingError):
     """Validation gave up after bounded repair; the message names where it failed."""
+
+
+class OutputTruncated(OutputValidationError):
+    """The backend explicitly signalled its output limit."""
+
+
+class UnassignedTargets(OutputValidationError):
+    """A complete response could not be assigned to any requested target."""
+
+
+@dataclass
+class BatchBudget:
+    """Limit requests across all descendants, including format repairs and target patches."""
+
+    remaining: int = 31
+    started: float | None = None
+
+    def charge(self, stage: str) -> None:
+        now = time.monotonic()
+        if self.started is None:
+            self.started = now
+        if self.remaining <= 0 or now - self.started >= 1800:
+            raise OutputValidationError(f"{stage} 批次已达到恢复上限，请缩小生成范围")
+        self.remaining -= 1
+
+
+batch_budget: ContextVar[BatchBudget | None] = ContextVar("functional_batch_budget", default=None)
 
 
 class CaseRetentionError(ValueError):
@@ -190,7 +221,9 @@ async def generate_validated(
     point_revision: PointRevision | None = None,
     initial_response: str | None = None,
     post_validate: Callable[[dict], None] | None = None,
-):
+    recover_invalid: Callable[[str], Awaitable[str | None]] | None = None,
+    max_repairs: int = MAX_REPAIRS,
+) -> str:
     """Return canonical JSON, or raise without publishing any invalid artifact."""
     if stage == "traceable_case_names":
         schema_data = traceable_validator().schema
@@ -202,6 +235,8 @@ async def generate_validated(
     else:
         schema_data = CONTRACTS[stage].model_json_schema(by_alias=True)
     schema = json.dumps(schema_data, ensure_ascii=False)
+    if '"effectiveDecisions"' in inputs and '"effectiveDecisions": []' not in inputs:
+        inputs = POLICY + inputs
     original = inputs + "\n\n【输出 JSON Schema】\n" + schema
     ctx = context.get()
 
@@ -212,11 +247,25 @@ async def generate_validated(
         if stage in {
             "case_review",
             "case_planning",
+            "shared_observations",
+            "joint_review",
+            "repair_options",
+            "extension_review",
+            "path_repairs",
+            "library_matches",
+            "gap_repairs",
+            "final_coverage",
+            "transfer_review",
+            "supplemental_split",
+            "retention_review",
             "duplicate_review",
             "evidence_review",
+            "evidence_bindings",
             "assertion_review",
             "target_audit",
+            "target_dispute",
             "basis_audit",
+            "step_audit",
             "basis_review",
             "execution_plan",
             "execution_review",
@@ -234,7 +283,7 @@ async def generate_validated(
             "module": module,
             "batch": batch,
             "repairAttempt": attempt,
-            "maxRepairs": MAX_REPAIRS,
+            "maxRepairs": max_repairs,
             "status": "repairing" if attempt else "generating",
         }
         if inspect.iscoroutinefunction(ctx.report):
@@ -289,7 +338,34 @@ async def generate_validated(
                 + (str(problem.cause) or "请补充影响执行或判定的业务依据")
             )
         errors = problem.diagnostic.get("errors", [{"code": problem.code}])
-        return OutputValidationError(_failure_message(stage, module, attempt, errors))
+        error = OutputTruncated if problem.code == "output_truncated" else OutputValidationError
+        return error(_failure_message(stage, module, attempt, errors))
+
+    async def check_response(raw: Any) -> tuple[str, OutputProblem | None]:
+        normalized, problem = check(raw)
+        if problem and not problem.terminal and recover_invalid and isinstance(raw, str):
+            recovered = await recover_invalid(raw)
+            if recovered is not None:
+                normalized, problem = check(recovered)
+                if problem:
+                    # Never rewrite already validated targets to fix a failed merge.
+                    problem.terminal = True
+        return normalized, problem
+
+    journal = ctx.checkpoint if ctx else None
+    if journal:
+        key = journal.reserve([stage, module, batch, original, previous_cases, initial_response])
+        cached = await asyncio.to_thread(journal.read, key)
+        if cached is not None:
+            normalized, problem = check(cached)
+            if problem is None:
+                journal.hits += 1
+                return normalized
+
+    def request(prompt: str) -> Any:
+        if budget := batch_budget.get():
+            budget.charge(stage)
+        return generate(prompt)
 
     directory_context = (
         diagnostic_run(
@@ -300,11 +376,12 @@ async def generate_validated(
         else nullcontext(None)
     )
     with directory_context as directory:
-        return await repair_output(
+        result = await repair_output(
             stage=stage,
             original=original,
-            generate=generate,
-            validate=check,
+            generate=request,
+            validate=check_response,
+            max_repairs=max_repairs,
             fail=fail,
             repair_instruction=(
                 "请保留原有业务含义和未涉及修改的内容，修复上述问题。"
@@ -316,3 +393,6 @@ async def generate_validated(
             error_message="模型调用出错，请检查模型服务或授权后重试",
             issue_header="【校验问题，最多列出20项】",
         )
+    if journal:
+        await asyncio.to_thread(journal.write, key, result)
+    return result

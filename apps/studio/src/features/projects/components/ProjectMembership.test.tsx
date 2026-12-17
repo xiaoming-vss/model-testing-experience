@@ -7,10 +7,11 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { ProjectMembersModal } from './ProjectMembersModal'
 import { ProjectActionButton } from '@/domain/projects/components/ProjectActionButton'
 import { ProjectAccessScope } from '@/domain/projects/components/ProjectAccessScope'
+import { useWorkbenchStore } from '@/domain/projects/store/workbench.store'
 import type { ProjectRole } from '@/domain/projects/types'
 
 const clients: QueryClient[] = []
-afterEach(() => { cleanup(); clients.splice(0).forEach(c => c.clear()); vi.restoreAllMocks() })
+afterEach(() => { cleanup(); useWorkbenchStore.setState({ activeProjectId: undefined }); clients.splice(0).forEach(c => c.clear()); vi.restoreAllMocks() })
 function response(data: unknown, status = 200) { return new Response(JSON.stringify({ code: status === 200 ? 0 : status, message: status === 200 ? 'ok' : '用户名不存在', data }), { status }) }
 const permissions = { owner: ['read', 'write', 'execute', 'review', 'manage'], member: ['read', 'write', 'execute', 'review'], viewer: ['read'], developer: ['project_read', 'bug_read', 'bug_handle'] }
 function harness(element: React.ReactNode) {
@@ -77,4 +78,19 @@ it('无权限按钮置灰，点击不打开确认框，只在悬停时说明原�
   expect(screen.queryByText('不能打开的确认框')).not.toBeInTheDocument()
   await userEvent.hover(button.parentElement!)
   expect(await screen.findByRole('tooltip')).toHaveTextContent('仅项目所有者可以操作')
+})
+
+it('退出其他项目后保留当前项目和已加载的数据', async () => {
+  useWorkbenchStore.setState({ activeProjectId: 'current' })
+  const close = vi.fn()
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async input => String(input).endsWith('/members')
+    ? response({ items: [], total: 0 })
+    : response({ projectId: 'p', role: 'member', permissions: permissions.member }))
+  const client = harness(<ProjectMembersModal projectId="p" onClose={close} />)
+  client.setQueryData(['requirementsPool', 'current'], { total: 3 })
+  await userEvent.click(await screen.findByRole('button', { name: '退出项目' }))
+  await userEvent.click(await screen.findByRole('button', { name: /OK|确\s*定/ }))
+  await waitFor(() => expect(close).toHaveBeenCalled())
+  expect(useWorkbenchStore.getState().activeProjectId).toBe('current')
+  expect(client.getQueryData(['requirementsPool', 'current'])).toEqual({ total: 3 })
 })

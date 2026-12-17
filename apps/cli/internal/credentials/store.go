@@ -1,0 +1,52 @@
+package credentials
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os/exec"
+	"runtime"
+	"strings"
+	"time"
+
+	"mtx.local/cli/internal/validation"
+)
+
+type Store struct{ Site, Profile string }
+
+func (c Store) key(action, kind, secret string) (string, error) {
+	if runtime.GOOS != "linux" || !validation.Identifier(c.Profile) {
+		return "", errors.New("Linux keyring and profile required")
+	}
+	args := []string{action}
+	if action == "store" {
+		args = append(args, "--label=MTX "+c.Profile)
+	}
+	args = append(args, "mtx-site", c.Site, "mtx-profile", c.Profile, "mtx-kind", kind)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "/usr/bin/secret-tool", args...)
+	cmd.Stdin = strings.NewReader(secret)
+	b, e := cmd.Output()
+	return strings.TrimSpace(string(b)), e
+}
+
+func (c Store) Pending() (string, error)      { return c.key("lookup", "pending", "") }
+func (c Store) SavePending(code string) error { _, err := c.key("store", "pending", code); return err }
+func (c Store) SaveAccess(token string) error {
+	if _, err := c.key("store", "access", token); err != nil {
+		return err
+	}
+	_, _ = c.key("clear", "pending", "")
+	return nil
+}
+func (c Store) ClearAccess() { _, _ = c.key("clear", "access", "") }
+func (c Store) Token(in io.Reader) (string, bool) {
+	if c.Profile == "" {
+		b, err := io.ReadAll(io.LimitReader(in, 257))
+		token := strings.TrimSpace(string(b))
+		return token, err == nil && len(b) <= 256 && strings.HasPrefix(token, "mtx_pat_")
+	}
+	token, err := c.key("lookup", "access", "")
+	return token, err == nil && strings.HasPrefix(token, "mtx_device_")
+}

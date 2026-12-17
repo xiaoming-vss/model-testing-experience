@@ -208,10 +208,22 @@ class MissingGoals(unittest.IsolatedAsyncioTestCase):
             self.assertIs(await self.recover(), self.candidate)
         self.assertEqual(len(self.calls), 4)
 
-    async def test_other_findings_do_not_enter_recovery(self):
-        self.candidate["reviewIssues"].append({"kind": "unsupported"})
-        self.assertIs(await self.recover(), self.candidate)
-        self.assertFalse(self.calls)
+    async def test_independent_issue_survives_local_repair(self):
+        point = self.candidate["testPoints"][0]
+        unrelated = dict(
+            kind="unsupported",
+            targetType="testPoint",
+            targetId=point["id"],
+            issue="名称缺少验收条件",
+            suggestion="补充步骤",
+            **{k: v for k, v in point.items() if k.endswith("Ids")},
+        )
+        self.candidate["reviewIssues"].append(unrelated)
+        out = await self.recover()
+        self.assertEqual(out["reviewStatus"], "independent_review_failed")
+        self.assertEqual(out["reviewIssues"], [unrelated])
+        self.assertEqual(out["acceptanceCriteria"][0]["pointIds"], ["P2"])
+        self.assertEqual(len(self.candidate["reviewIssues"]), 2)
 
     async def test_unchanged_correction_resumes_only_the_missing_condition(self):
         async def generate(prompt, phase):

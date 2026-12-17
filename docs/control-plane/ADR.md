@@ -2,7 +2,7 @@
 
 - 状态：现行
 - 负责人：control-plane maintainers
-- 最近复核：2026-12-02
+- 最近复核：2026-12-16
 - 复核周期：每季度
 - 适用范围：`docs/control-plane/adr/`
 - 变更/废弃：按[规范变更检查清单](../agents/domain.md#规范变更检查清单)执行。
@@ -64,4 +64,17 @@
 - [0060 历史关联补全入口证据，历史用例按规则相关性分级](adr/0060-history-retrieval.md)
 - [0061 按用例综合核验与跨规则补测复核](adr/0061-history-case-review.md)
 - [0063 历史用例按原验证目标区分修改与失效](adr/0063-history-goal-continuity.md)
-- [0064 历史用例修改草稿与逐条审核](adr/0064-history-case-drafts.md)
+- [0064 历史用例修改草稿与逐条审核](adr/0064-history-case-drafts.md)（逐条审核已由 [0069](adr/0069-functional-change-list.md) 取代）
+- [0069 完整用例统一审核功能用例变更](adr/0069-functional-change-list.md)
+- [0070 完整用例联合核对正式库和补测断言](adr/0070-functional-coverage-reconciliation.md)
+- [0071 独立分支联合覆盖与待确认要求](adr/0071-independent-coverage.md)
+- [0072 私有化 MTX CLI 与外部 Agent 授权边界](adr/0072-agent-cli-boundary.md)
+- [0073 Agent 只读试点策略](adr/0073-agent-pilot.md)
+- [0074 私有 CLI 制品和已盖章库同步](adr/0074-private-cli-release.md)
+- [0075 内外部 Agent 共享测试设计规范，分别适配执行环境](adr/0075-shared-test-design-rules.md)
+- [0076 外部 Agent 按用户目标执行平台生成图谱](adr/0076-agent-generation-workflow.md)
+- [0077 Agent 按需求只读查询生成图谱和候选](adr/0077-agent-generation-reads.md)
+- [0078 Agent 派发平台阶段与同授权取消](adr/0078-agent-platform-generation.md)
+- [0079 外部功能链候选提交](adr/0079-agent-external-generation.md)
+- [0080 外部候选自检、澄清与连续修订](adr/0080-agent-candidate-self-check.md)
+- [0081 按功能测试目标生成只读计划](adr/0081-agent-goal-plan.md)

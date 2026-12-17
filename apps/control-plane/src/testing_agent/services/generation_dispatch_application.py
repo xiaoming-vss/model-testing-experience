@@ -1,5 +1,6 @@
 """Authorized candidate-generation boundary for requirement-linked chains."""
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 from uuid import uuid4
@@ -106,6 +107,7 @@ class CandidateDispatchApplication:
         request: CandidateRunRequest,
         actor_id: str,
         continuation_candidate_id: str | None = None,
+        on_queued: Callable[[str], Awaitable[None]] | None = None,
     ) -> CandidateRunReceipt:
         """Dispatch using only locked current roots and explicit candidate selections."""
         try:
@@ -121,7 +123,11 @@ class CandidateDispatchApplication:
                 from testing_agent.services.generation_ui_dispatch import UiCandidateDispatch
 
                 attempt_id, replayed = await UiCandidateDispatch(self.chain).run(
-                    requirement_id=requirement_id, stage=stage, request=request, actor_id=actor_id
+                    requirement_id=requirement_id,
+                    stage=stage,
+                    request=request,
+                    actor_id=actor_id,
+                    on_queued=on_queued,
                 )
                 return CandidateRunReceipt(str(request.request_id), attempt_id, replayed)
             parent = await self.scope.authorize(requirement_id, actor_id)
@@ -322,6 +328,8 @@ class CandidateDispatchApplication:
             receipt = CandidateRunReceipt(
                 str(request.request_id), result.attempt.id, result.replayed
             )
+            if on_queued is not None and not result.replayed:
+                await on_queued(result.attempt.id)
             await self.session.commit()
             return receipt
         except IncompleteRootInput as exc:

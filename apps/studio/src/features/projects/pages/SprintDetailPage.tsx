@@ -1,5 +1,6 @@
 import { Alert, Empty, Spin } from 'antd'
 import { ProjectAccessScope } from '@/domain/projects/components/ProjectAccessScope'
+import '@/shared/styles/surface-tokens.css'
 import { getErrorMessage } from '@/utils/format'
 import { workbenchTabsCompactClass } from '@/shared/utils/surfaceClasses'
 import { TestReportHistoryDrawer } from '../components/TestReportHistoryDrawer'

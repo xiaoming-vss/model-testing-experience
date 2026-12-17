@@ -24,18 +24,25 @@ export function ProjectMembersModal({ projectId, onClose }: { projectId: string;
       await client.invalidateQueries()
     },
   })
-  function leave() {
-    mutation.mutate(async () => {
-      await projectsApi.leaveProject(projectId)
+  const leave = useMutation({
+    mutationFn: () => projectsApi.leaveProject(projectId),
+    onSuccess: async () => {
+      onClose()
+      const workbench = useWorkbenchStore.getState()
+      if (workbench.activeProjectId !== projectId) {
+        client.removeQueries({ predicate: query => query.queryKey.includes(projectId) })
+        await client.invalidateQueries({ queryKey: ['projects'] })
+        return
+      }
       await client.cancelQueries()
       client.removeQueries()
-      useWorkbenchStore.getState().setActiveProjectId(undefined)
-      onClose()
+      workbench.setActiveProjectId(undefined)
       navigate('/projects')
-    })
-  }
+    },
+  })
+  const error = members.error || mutation.error || leave.error
   return <Modal mask={{ closable: false }} centered title={`项目成员 · ${project?.name ?? ''}`} open onCancel={onClose} width={700} footer={null}>
-    {members.error || mutation.error ? <Alert type="error" showIcon title={getErrorMessage(members.error || mutation.error)} /> : null}
+    {error ? <Alert type="error" showIcon title={getErrorMessage(error)} /> : null}
     <Form disabled={!can('manage')} form={form} layout="inline" initialValues={{ role: 'member' }} onFinish={(values) => mutation.mutate(() => projectsApi.addProjectMember(projectId, values))} style={{ marginBottom: 20 }}>
       <Form.Item name="name" rules={[{ required: true, whitespace: true, message: '请输入已注册的准确用户名' }]}><Input placeholder="已注册的准确用户名" aria-label="成员用户名" /></Form.Item>
       <Form.Item name="role"><Select options={roles} aria-label="新成员角色" /></Form.Item>
@@ -55,8 +62,8 @@ export function ProjectMembersModal({ projectId, onClose }: { projectId: string;
         </Popconfirm>
       </Space> : null },
     ]} />
-    {project?.role && project.role !== 'owner' ? <Popconfirm title="退出此项目？" description="你将无法访问项目资产，未完成任务会失败。" onConfirm={leave}>
-      <Button danger disabled={mutation.isPending} style={{ marginTop: 20 }}>退出项目</Button>
+    {project?.role && project.role !== 'owner' ? <Popconfirm title="退出此项目？" description="你将无法访问项目资产，未完成任务会失败。" onConfirm={() => leave.mutate()}>
+      <Button danger loading={leave.isPending} disabled={mutation.isPending} style={{ marginTop: 20 }}>退出项目</Button>
     </Popconfirm> : null}
   </Modal>
 }

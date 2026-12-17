@@ -96,7 +96,7 @@ afterEach(() => {
 })
 
 const generate = async () => {
-  const button = await screen.findByRole('button', { name: '开始生成' })
+  const button = await screen.findByRole('button', { name: /^(生成新版本|另生成版本)$/ })
   await waitFor(() => expect(button).toBeEnabled())
   return button
 }

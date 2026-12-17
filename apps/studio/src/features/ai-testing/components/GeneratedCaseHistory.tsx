@@ -1,8 +1,8 @@
-import { toRecordArray } from '@/shared/utils/value'
+import { toRecord, toRecordArray } from '@/shared/utils/value'
 import { toDisplayText } from '../utils/functionalOutput'
 import { CASE_DECISION } from '../utils/historicalCaseVerificationView'
 
-const decisions = ['modify', 'invalidate', 'reuse'] as const
+const decisions = ['modify', 'invalidate', 'reuse', 'needs_confirmation'] as const
 
 export function GeneratedCaseHistory({ findings, showHeading = true }: { findings: Record<string, unknown>[]; showHeading?: boolean }) {
   if (!findings.length) return null
@@ -25,7 +25,7 @@ export function GeneratedCaseHistory({ findings, showHeading = true }: { finding
             return <li className="px-1 py-2" key={`${caseId}-${String(item.batchId)}`}>
               <div className="font-medium">{toDisplayText(item.title) || caseId}</div>
               <div className="break-all text-app-surface-text-muted">原用例 ID {caseId}</div>
-              <p className="my-1">{toDisplayText(item.reason)}</p>
+              <p className="my-1">{toDisplayText(toRecord(item.retentionReview)?.reason ?? item.reason)}</p>
               {modification ? <p className="my-1">{modification}</p> : null}
               {pointIds.length ? <div className="break-words text-app-surface-text-muted">关联测试点 {pointIds.join('、')}</div> : null}
             </li>

@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from testing_agent.core.import_limits import ImportLimits
 from testing_agent.core.ldap_config import LdapSettings
@@ -116,6 +117,7 @@ class Settings:
     integration_key: str
     worker_key: str
     database_url: str
+    agent_origin: str = ""
     perf_report_urls: tuple[str, ...] = ()
     s3: ObjectStorageSettings = ObjectStorageSettings()
     integration_worker_key: str = ""
@@ -136,6 +138,26 @@ class Settings:
     worker_protocol: WorkerProtocolSettings = field(default_factory=WorkerProtocolSettings)
 
     def __post_init__(self):
+        if self.agent_origin:
+            url = urlsplit(self.agent_origin)
+            local = self.env == "local" and url.hostname in {"localhost", "127.0.0.1", "::1"}
+            if (
+                not url.hostname
+                or url.username is not None
+                or url.path
+                or url.query
+                or url.fragment
+                or url.scheme != "https"
+                and not (local and url.scheme == "http")
+                or url.geturl() != self.agent_origin
+                or "\\" in self.agent_origin
+                or " " in self.agent_origin
+            ):
+                raise ValueError(
+                    "agent_origin must be a trusted HTTPS origin without trailing slash"
+                )
+            _ = url.port
+
         for key, value, maximum in (
             ("pool_timeout_seconds", self.db_pool_timeout_seconds, 120),
             ("pool_recycle_seconds", self.db_pool_recycle_seconds, 86400),
@@ -209,6 +231,7 @@ class Settings:
             env=data.get("env", "local"),
             http_host=data.get("http", {}).get("host", "127.0.0.1"),
             http_port=int(data.get("http", {}).get("port", 9000)),
+            agent_origin=data.get("agent_origin", ""),
             jwt_key=jwt.get("key", "change-me"),
             jwt_user_expire_hours=int(jwt.get("user_expire_hours", 72)),
             jwt_super_admin_expire_hours=int(jwt.get("super_admin_expire_hours", 24)),

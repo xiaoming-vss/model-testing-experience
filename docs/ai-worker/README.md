@@ -146,6 +146,8 @@ AI 任务没有停止信号，控制面 `control-state` 对 AI 队列恒为 `sto
 
 完成回传失败时，结果原子写入 `{logging.dir}/result-outbox`（目录权限 0700、文件 0600），不重新调用模型。Worker 启动和后续任务开始前会在租约仍有效时重试；租约已过期的条目保留到 7 天保留期结束前供诊断，但不再投递，避免与新的尝试或已关闭的运行竞争。outbox 保存的就是待完成回传的 `TaskResult`，内容与完成协议一致，不额外记录提示词、凭据或模型调用日志；文件只允许 Worker 运行账号读取。
 
+需求评审和材料整理每次执行都在任务工作区的 `module-runs/source-<随机编号>/` 内下载原文及富文本图片。阶段返回或抛出异常时清理本次副本。进程中断遗留的目录由工作区清理器在 24 小时后检查，仍有活跃进程的目录会保留。会话、检查点和结果回传队列独立保存。
+
 ## 默认技能按需获取
 
 Worker 每次执行前按任务类型／阶段从控制面获取默认技能清单，直读 S3 并验证文件大小和 SHA-256。技能恢复到任务独立 workspace 中，不再手工向项目目录放置技能；本期每次重新获取当前内容，不做历史版本或跨运行缓存。项目自定义技能不自动加入任务。
@@ -159,6 +161,18 @@ Worker 每次执行前按任务类型／阶段从控制面获取默认技能清�
 - [功能测试范围分析](test-scope-analysis.md)
 - [功能测试需求分析产物](functional-analysis-output.md)
 - [按模块并发生成完整用例](module-case-generation.md)
+- [完整用例生成精简与恢复方案](records/2026-12-16-detailed-cases-redesign.md)（设计提案）
+- [完整用例 P1 调用量离线对照](records/2026-12-16-detailed-cases-p1.md)
+- [完整用例 P2 输入规模及路径完整性离线对照](records/2026-12-16-detailed-cases-p2.md)
+- [2026-12-16 完整用例两组真实模型验收](records/2026-12-16-two-sample-live.md)
+- [2026-12-16 设备需求失败样本离线复测](records/2026-12-16-criterion-recovery.md)
+- [2026-12-16 设备需求复合目标修改后真实复测](records/2026-12-16-device-criterion-live.md)
+- [2026-12-16 设备需求规划模块继承离线回放](records/2026-12-16-planning-module-inheritance.md)
+- [2026-12-16 设备需求模块继承后真实验收](records/2026-12-16-device-module-live.md)
+- [2026-12-16 历史举证和终审离线对照](records/2026-12-16-light-review.md)
+- [2026-12-17 设备需求轻量化真实验收](records/2026-12-17-device-light-live.md)
+- [2026-12-17 输入精简与证据关联离线对照](records/2026-12-17-input-evidence.md)
+- [2026-12-17 设备需求证据关联真实验收](records/2026-12-17-device-evidence-live.md)
 - [外部完整用例生成与评审调研](external-case-generation-research.md)（历史调研）
 - [S3 任务文件读取](file-storage.md)
 - [需求分析两阶段与 JSON 产物设计](requirement-analysis-two-stage-design.md)（实施前设计）

@@ -308,12 +308,22 @@ async def test_scheduler_role_starts_and_stops_all_enabled_jobs(monkeypatch):
 
     from testing_agent.main import run_scheduler
     from testing_agent.services import (
+        agent_access,
         file_cleanup,
         ldap_reconcile,
         perf_archive,
         sprint_metrics_scheduler,
     )
 
+    expected = {
+        "ldap",
+        "daily_metrics",
+        "files",
+        "leases",
+        "debug_cleanup",
+        "reports",
+        "agent_retention",
+    }
     started = set()
     stopped = set()
     ready = asyncio.Event()
@@ -325,7 +335,7 @@ async def test_scheduler_role_starts_and_stops_all_enabled_jobs(monkeypatch):
     async def watch(*args):
         name = asyncio.current_task().get_name()
         started.add(name)
-        if len(started) == 6:
+        if started == expected:
             ready.set()
         try:
             await asyncio.Event().wait()
@@ -336,6 +346,7 @@ async def test_scheduler_role_starts_and_stops_all_enabled_jobs(monkeypatch):
         (worker_lease_monitor, "monitor"),
         (worker_lease_monitor, "monitor_debug_cleanup"),
         (file_cleanup, "monitor_files"),
+        (agent_access, "monitor_agent_history"),
         (ldap_reconcile, "monitor_ldap"),
         (perf_archive, "monitor_reports"),
         (sprint_metrics_scheduler, "monitor_daily_metrics"),
@@ -347,8 +358,4 @@ async def test_scheduler_role_starts_and_stops_all_enabled_jobs(monkeypatch):
         await ready.wait()
         signals[0]()
     assert not signals
-    assert (
-        started
-        == stopped
-        == {"ldap", "daily_metrics", "files", "leases", "debug_cleanup", "reports"}
-    )
+    assert started == stopped == expected

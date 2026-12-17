@@ -2,6 +2,7 @@
 
 # transaction-bound: receipt reservation, target changes and audit records share one commit.
 
+from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any
@@ -120,6 +121,7 @@ class CurrentImportCoordinator:
         confirm_overwrite: bool,
         preview_only: bool,
         perf_files: dict[str, str] | None = None,
+        function_review: Mapping[str, str] | None = None,
     ) -> dict[str, Any]:
         if source.kind == "function":
             return await import_function_run(
@@ -128,6 +130,7 @@ class CurrentImportCoordinator:
                 confirm_overwrite,
                 actor_id,
                 preview_only=preview_only,
+                function_review=function_review,
             )
         if source.kind == "api":
             return await self.api_importer.import_api_run(
@@ -168,6 +171,7 @@ class CurrentImportCoordinator:
         stage: str,
         current_token: str,
         perf_files: dict[str, str] | None = None,
+        function_review: Mapping[str, str] | None = None,
         target_id: str,
         actor_id: str,
         current_root_hashes: dict[RootKey, str],
@@ -182,6 +186,7 @@ class CurrentImportCoordinator:
             stage=stage,
             current_token=current_token,
             perf_files=perf_files,
+            function_review=function_review,
             target_id=target_id,
             actor_id=actor_id,
             current_root_hashes=current_root_hashes,
@@ -195,6 +200,7 @@ class CurrentImportCoordinator:
             confirm_overwrite=False,
             preview_only=True,
             perf_files=perf_files,
+            function_review=function_review,
         )
         conflicts = result.get("conflicts") or []
         if not isinstance(conflicts, list) or any(not isinstance(item, dict) for item in conflicts):
@@ -274,6 +280,7 @@ class CurrentImportCoordinator:
                     confirm_overwrite=request.confirm_overwrite,
                     preview_only=False,
                     perf_files=request.perf_files,
+                    function_review=request.function_review,
                 )
                 if result.get("requiresConfirmation"):
                     conflicts = result.get("conflicts") or []
@@ -294,6 +301,7 @@ class CurrentImportCoordinator:
                     target_id=request.target_id,
                     actor_id=actor_id,
                     changes=changes,
+                    function_review=request.function_review,
                 )
                 return {**recorded, "replayed": False}
         except _ConfirmationRequired as exc:

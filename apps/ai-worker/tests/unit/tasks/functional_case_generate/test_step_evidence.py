@@ -90,11 +90,17 @@ class EvidenceTests(unittest.IsolatedAsyncioTestCase):
                     return json.dumps({"verified": ["P1"], "gaps": {}})
                 if "逐步核对需求依据" in prompt:
                     return json.dumps(
-                        {"sources": {f"C1.{n}": ["B1"] for n in range(1, 5)}, "changes": {}}
+                        {
+                            "sources": {f"C1.{n}": ["B1"] for n in range(1, 5)},
+                            "changes": {},
+                            "assertions": {
+                                "unchanged": ["L1", "L2", "L3"],
+                                "revised": {},
+                                "unresolved": {},
+                            },
+                        }
                     )
-                return json.dumps(
-                    {"unchanged": ["L1", "L2", "L3"], "revised": {}, "unresolved": {}}
-                )
+                self.fail("简单归属不应再次单独发起判据核对")
             row = inventory_case()
             if ":module:" in session_key:
                 self.assertIn("G2", prompt)

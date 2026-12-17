@@ -45,6 +45,9 @@ root_password = "GENERATE"
 # env、http 与 test_run_notifications.redis_url 在 configure 时一律由 shared 和运行模式重写，
 # 下面保留的值只是占位，修改后不生效。
 [control_plane]
+# Agent 试点可信 Studio 站点，留空关闭签发与业务入口。
+# 开发时可用回环 HTTP，生成 Docker 配置时此类地址自动清空，生产使用 HTTPS。
+agent_origin = ""
 # docker 模式为 "production"，本地模式为 "local"。
 env = "local"
 

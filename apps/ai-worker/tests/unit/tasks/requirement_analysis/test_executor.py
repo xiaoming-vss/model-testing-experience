@@ -76,6 +76,42 @@ class RequirementAnalysisExecutorTests(unittest.TestCase):
             artifact("readable-material"),
         )
 
+    def test_stage_downloads_are_private_and_removed_even_on_failure(self):
+        with tempfile.TemporaryDirectory() as root:
+            paths = []
+
+            def download(*, workspace, **kwargs):
+                source = workspace / "source.docx"
+                source.write_bytes(b"input")
+                paths.append(source)
+                return source
+
+            def run(**kwargs):
+                self.assertEqual(paths[-1].read_bytes(), b"input")
+                return json.dumps(artifact("readable-material"))
+
+            executor = RequirementAnalysisExecutor(
+                agent_config=PiConfig(runtime_root=root),
+                skill_runner=run,
+                source_downloader=SimpleNamespace(download_source=download),
+            )
+            executor.execute(self.task(), datetime.now().astimezone(), lambda _: None)
+            self.assertFalse(paths[0].parent.exists())
+
+            def interrupted(**kwargs):
+                download(**kwargs)
+                raise OSError("interrupted")
+
+            executor.source_downloader = SimpleNamespace(download_source=interrupted)
+            with self.assertRaises(OSError):
+                executor.execute(
+                    self.task(current_stage="requirement_review"),
+                    datetime.now().astimezone(),
+                    lambda _: None,
+                )
+            self.assertNotEqual(paths[0], paths[1])
+            self.assertFalse(paths[1].parent.exists())
+
     def test_history_uses_compact_source_and_a_fresh_session(self):
         item = {
             "itemId": "a",

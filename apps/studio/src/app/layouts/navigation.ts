@@ -32,15 +32,14 @@ export function assetTabForLocation(pathname: string, search: string): AssetLibr
 }
 
 // Order follows the visible top-level navigation; null denotes an unrelated page.
-// 迭代 0 → 需求 1 → 测试 2 → Bug 列表 3 → 资产库 4 → 基础服务 5
+// 迭代与需求 0 → 测试 1 → Bug 列表 2 → 资产库 3 → 基础服务 4
 export function navigationIndex(pathname: string, search: string, bugOnly: boolean): number | null {
   const testingTab = testingTabForLocation(pathname, search)
-  if (bugOnly) return testingTab === 'bugs' ? 3 : null
-  if (pathname.startsWith('/requirements')) return 1
-  if (pathname.startsWith('/projects')) return new URLSearchParams(search).get('board') === 'requirements' ? 1 : 0
-  if (testingTab === 'bugs') return 3
-  if (testingTab) return 2
-  if (assetTabForLocation(pathname, search)) return 4
-  if (pathname.startsWith('/base-services')) return 5
+  if (bugOnly) return testingTab === 'bugs' ? 2 : null
+  if (pathname.startsWith('/projects') || pathname.startsWith('/requirements')) return 0
+  if (testingTab === 'bugs') return 2
+  if (testingTab) return 1
+  if (assetTabForLocation(pathname, search)) return 3
+  if (pathname.startsWith('/base-services')) return 4
   return null
 }

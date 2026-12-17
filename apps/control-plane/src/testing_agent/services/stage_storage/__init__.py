@@ -196,3 +196,36 @@ class DirectStageStorage:
             stage.review_status = "pending"
         await self.session.flush()
         return attempt
+
+    async def record_external(
+        self,
+        stage: AiGenerationStage,
+        *,
+        attempt_id: str,
+        actor_id: str,
+        snapshot: dict,
+        content: str,
+        output_format: str,
+    ) -> AiGenerationAttempt:
+        """Record a validated result under the stage lock, without a worker or lease."""
+        if stage.active_attempt_id:
+            raise dynamic_error(ErrBadRequest, "阶段正在运行")
+        now = datetime.now(UTC)
+        attempt = AiGenerationAttempt(
+            id=attempt_id,
+            stage_id=stage.id,
+            attempt_no=await self._next_attempt_no(stage.id),
+            operation="generate",
+            requested_by=actor_id,
+            input_snapshot_json=snapshot,
+            status="success",
+            output_content=content,
+            output_format=output_format,
+            created_at=now,
+            finished_at=now,
+        )
+        self.session.add(attempt)
+        stage.current_attempt_id = attempt.id
+        stage.review_status = "pending"
+        await self.session.flush()
+        return attempt

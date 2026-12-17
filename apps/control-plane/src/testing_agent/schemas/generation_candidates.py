@@ -10,6 +10,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, SecretStr, model_validator
 from pydantic.alias_generators import to_camel
 
+from testing_agent.schemas.agent_review import CheckView
 from testing_agent.schemas.generation_chain import ChainSourceInputsView
 
 ChainKind = Literal["requirement_analysis", "function", "api", "ui", "perf"]
@@ -176,6 +177,7 @@ class CandidateListView(CandidateContract):
 
 
 class CandidateDetailView(CandidateSummaryView):
+    agent_check: CheckView | None = Field(default=None, exclude_if=lambda v: v is None)
     perf_review: dict[str, JsonValue] | None = Field(default=None, exclude_if=lambda v: v is None)
     content: str
     format: str
@@ -354,6 +356,9 @@ class CurrentClearRequest(CandidateContract):
 
 
 class CurrentImportRequest(CandidateContract):
+    function_review: dict[str, Literal["confirm", "reject"]] | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
     perf_files: dict[Annotated[str, Field(max_length=129)], Identifier] = Field(
         default_factory=dict, max_length=200
     )
@@ -382,6 +387,9 @@ class CandidateRunResult(CandidateContract):
 
 
 class CurrentStageView(CandidateContract):
+    function_review: dict[str, Literal["confirm", "reject"]] | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
     perf_review: dict[str, JsonValue] | None = Field(default=None, exclude_if=lambda v: v is None)
     perf_datasets: list[str] = Field(default_factory=list)
     stage: Identifier
@@ -415,6 +423,9 @@ class CurrentClearResult(CandidateContract):
 
 
 class CurrentImportPreviewRequest(CandidateContract):
+    function_review: dict[str, Literal["confirm", "reject"]] | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
     perf_files: dict[Annotated[str, Field(max_length=129)], Identifier] = Field(
         default_factory=dict, max_length=200
     )
@@ -480,29 +491,3 @@ class AdoptionCheck(CandidateContract):
         if self.can_adopt == bool(self.blocking_sources):
             raise ValueError("canAdopt must be false exactly when blocking sources exist")
         return self
-
-
-class HistoryDraftStep(CandidateContract):
-    action: str
-    expected: str
-
-
-class HistoryDraftBody(CandidateContract):
-    title: str = Field(min_length=1, max_length=255)
-    module: str = Field(max_length=120)
-    preconditions: list[str]
-    steps: list[HistoryDraftStep] = Field(min_length=1)
-
-
-class HistoryDraftDecision(CandidateContract):
-    current_token: Identifier
-    case_id: Identifier
-    case_snapshot_id: Identifier
-    action: Literal["apply", "keep"]
-    edited: HistoryDraftBody | None = None
-
-
-class HistoryDraftReceipt(CandidateContract):
-    case_id: Identifier
-    action: Literal["apply", "keep"]
-    result_snapshot_id: Identifier

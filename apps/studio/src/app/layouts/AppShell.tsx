@@ -1,13 +1,15 @@
-import { lazy, useEffect, useState } from 'react'
+import { lazy, useEffect } from 'react'
 import { ThemeSelect } from '@/shared/components/ThemeSelect'
-import { ActionButton } from '@/shared/components/ActionButton'
-import { ClusterOutlined, DownOutlined, LogoutOutlined, SettingOutlined, TeamOutlined, UserOutlined } from '@ant-design/icons'
-import { Button, Dropdown, Layout, Menu, Popover, Select, Spin, Tooltip } from 'antd'
+import { ClusterOutlined, CodeOutlined, LogoutOutlined, SettingOutlined, TeamOutlined, UserOutlined } from '@ant-design/icons'
+import { Button, Dropdown, Layout, Popover, Spin, Tooltip } from 'antd'
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
+import { cx } from '@/shared/utils/cx'
 import { useCurrentUser } from '@/features/auth/hooks/useCurrentUser'
 import { useLogout } from '@/features/auth/hooks/useLogout'
 import { useActiveProject } from '@/domain/projects/hooks/useActiveProject'
 import { AppNavigationBrand, AppSidebar } from './AppSidebar'
+import { AppProjectOverlays } from './AppProjectOverlays'
+import { ProjectSwitcher } from './ProjectSwitcher'
 import { navigationIndex } from './navigation'
 import { useNavigationTransition } from './useNavigationTransition'
 import { useScopeTransition } from './useScopeTransition'
@@ -28,6 +30,7 @@ const LdapSettingsPage = lazy(() => import('@/features/admin/pages/LdapSettingsP
 const RuntimePage = lazy(() => import('@/features/admin/pages/RuntimePage'))
 const adminRoutes: Record<string, string> = { 'admin-users': '/admin/users', 'admin-ldap': '/admin/ldap', 'admin-runtime': '/admin/runtime' }
 const AccountManagementPage = lazy(() => import('@/features/admin/pages/AccountManagementPage').then(({ AccountManagementPage }) => ({ default: AccountManagementPage })))
+const AgentHubPage = lazy(() => import('@/features/agent-hub/pages/AgentHubPage').then(({ AgentHubPage }) => ({ default: AgentHubPage })))
 const ProfilePage = lazy(() => import('@/features/profile/pages/ProfilePage').then(({ ProfilePage }) => ({ default: ProfilePage })))
 const ProjectsPage = lazy(() => import('@/features/projects/pages/ProjectsPage').then(({ ProjectsPage }) => ({ default: ProjectsPage })))
 const SprintDetailPage = lazy(() => import('@/features/projects/pages/SprintDetailPage').then(({ SprintDetailPage }) => ({ default: SprintDetailPage })))
@@ -43,8 +46,38 @@ const PerformanceSuiteDetailPage = lazy(() => import('@/features/performance/pag
 
 const { Header, Content } = Layout
 
+function usePasswordRedirect() {
+  const navigate = useNavigate()
+  useEffect(() => {
+    const redirect = () => navigate('/change-password', { replace: true })
+    window.addEventListener('password-change-required', redirect)
+    return () => window.removeEventListener('password-change-required', redirect)
+  }, [navigate])
+}
+
+function AgentHubHeaderButton({ active, onOpen }: { active: boolean; onOpen: () => void }) {
+  return (
+    <Tooltip title="Agent 接入中心">
+      <button
+        type="button"
+        aria-label="Agent 接入中心"
+        aria-current={active ? 'page' : undefined}
+        className={cx(
+          'inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-[8px] border px-2.5 text-[12.5px] font-medium whitespace-nowrap transition-colors',
+          active
+            ? 'border-[var(--app-accent-border)] bg-[var(--app-accent-surface)] font-semibold text-[var(--app-accent)]'
+            : 'border-[var(--button-border)] bg-[var(--button-bg)] text-[var(--button-text)] hover:border-[var(--button-hover-border)] hover:bg-[var(--button-hover-bg)]',
+        )}
+        onClick={onOpen}
+      >
+        <CodeOutlined aria-hidden="true" />
+        <span className="max-[640px]:hidden">Agent 接入</span>
+      </button>
+    </Tooltip>
+  )
+}
+
 export function AppShell() {
-  const [projectSelectorOpen, setProjectSelectorOpen] = useState(false)
   const location = useLocation()
   const navigate = useNavigate()
   const logout = useLogout()
@@ -60,17 +93,14 @@ export function AppShell() {
     location.pathname,
   )
   const prepareScopeTransition = useScopeTransition(contentRef, activeProjectId)
-  const showWorkbenchHeader = !['/profile', '/change-password', '/admin/'].some((path) => location.pathname.startsWith(path))
+  const showWorkbenchHeader = !['/agent-hub', '/profile', '/change-password', '/admin/'].some((path) => location.pathname.startsWith(path))
+  const isAgentHub = location.pathname.startsWith('/agent-hub')
 
   const shellClassName = `app-shell app-shell-macos${location.pathname.startsWith('/base-services') ? ' app-shell-base-services' : ''}${location.pathname.startsWith('/requirements/') ? ' app-shell-requirement-detail' : ''}`
 
   useEffect(() => installTabMotion(document.body), [])
 
-  useEffect(() => {
-    const redirect = () => navigate('/change-password', { replace: true })
-    window.addEventListener('password-change-required', redirect)
-    return () => window.removeEventListener('password-change-required', redirect)
-  }, [navigate])
+  usePasswordRedirect()
 
   if (!token) {
     return <Navigate to="/login" replace state={{ from: location }} />
@@ -84,54 +114,32 @@ export function AppShell() {
       <Layout>
         <Header className="app-header compact-header justify-end">
           <AppNavigationBrand bugOnly={bugOnly} />
-          <div className="app-header-main min-w-0">
-            {showWorkbenchHeader ? (
-              <div className="project-header-bar project-header-bar-select-only flex w-auto items-center justify-start gap-4 max-[900px]:flex-col max-[900px]:items-start">
-                <div className="project-selector-wrap">
-                  <Select
-                    className="project-select"
-                    aria-label="当前项目"
-                    popupMatchSelectWidth={false}
-                    open={projectSelectorOpen}
-                    onOpenChange={setProjectSelectorOpen}
-                    popupRender={(menu) => <>
-                      {menu}
-                      {activeProjectId && access.can('read') && !bugOnly ? <Menu
-                        selectable={false}
-                        items={[
-                          { type: 'divider' },
-                          { key: 'members', icon: <UserOutlined />, label: '项目成员' },
-                          { key: 'settings', icon: <SettingOutlined />, label: '项目设置', disabled: !access.can('manage') },
-                        ]}
-                        onMouseDown={(event) => event.preventDefault()}
-                        onClick={({ key }) => {
-                          if (key === 'settings' && !access.can('manage')) return
-                          if (!canNavigateAway()) return
-                          setProjectSelectorOpen(false)
-                          const params = new URLSearchParams(location.pathname === '/projects' ? location.search : '')
-                          params.set('projectPanel', key)
-                          params.set('panelProjectId', activeProjectId)
-                          navigate(`/projects?${params}`)
-                        }}
-                      /> : null}
-                    </>}
-                    loading={projectsQuery.isLoading}
-                    value={activeProjectId}
-                    placeholder="请选择项目"
-                    suffixIcon={<DownOutlined />}
-                    options={projects.map((project) => ({ label: project.name, value: normalizeProjectId(project) }))}
-                    onChange={id => {
-                      if (id === activeProjectId || !canNavigateAway()) return
-                      prepareScopeTransition(activeProjectId, id, projects.map(normalizeProjectId))
-                      setActiveProjectId(id)
-                      if (location.pathname.startsWith('/requirements/')) navigate('/projects?board=requirements')
-                    }}
-                    variant="borderless"
-                  />
-                </div>
+          {showWorkbenchHeader ? (
+            <>
+              <span aria-hidden="true" className="select-none text-base leading-none font-light text-[var(--app-shell-border)]">/</span>
+              <div className="app-header-main min-w-0">
+                <ProjectSwitcher
+                  projects={projects}
+                  activeProjectId={activeProjectId}
+                  activeProject={access.project}
+                  loading={projectsQuery.isLoading}
+                  canReadActive={access.can('read')}
+                  canManageActive={access.can('manage')}
+                  bugOnly={bugOnly}
+                  onSelectProject={(id) => {
+                    if (id === activeProjectId || !canNavigateAway()) return
+                    prepareScopeTransition(activeProjectId, id, projects.map(normalizeProjectId))
+                    setActiveProjectId(id)
+                    if (location.pathname.startsWith('/requirements/')) navigate('/projects')
+                  }}
+                  onOpenMembers={(id) => useWorkbenchStore.getState().openProjectPanel('members', id)}
+                  onOpenSettings={(id) => useWorkbenchStore.getState().openProjectPanel('settings', id)}
+                  onCreateProject={() => { if (canNavigateAway()) useWorkbenchStore.getState().openProjectModal() }}
+                />
               </div>
-            ) : null}
-          </div>
+              <span aria-hidden="true" className="mx-1 h-4 w-px shrink-0 bg-[var(--app-shell-divider)] max-[1200px]:hidden" />
+            </>
+          ) : null}
           <AppSidebar bugOnly={bugOnly} />
           <div className="app-header-actions flex shrink-0 items-center gap-1.5 max-[1200px]:ml-auto">
             <Popover trigger="click" placement="bottomRight" content={
@@ -139,7 +147,7 @@ export function AppShell() {
             }>
               <Button type="text" className="app-feedback-trigger text-xs whitespace-nowrap text-[var(--app-accent)]" aria-label="测试阶段反馈联系方式">测试阶段</Button>
             </Popover>
-            {showWorkbenchHeader && !bugOnly ? <ActionButton type="primary" className="app-header-create-project action-btn-create" operation="create" onClick={() => { if (!canNavigateAway()) return; useWorkbenchStore.getState().openProjectModal(); navigate('/projects') }}>新建项目</ActionButton> : null}
+            <AgentHubHeaderButton active={isAgentHub} onOpen={() => { if (canNavigateAway()) navigate('/agent-hub') }} />
             <ThemeSelect />
             <Dropdown
               menu={{
@@ -197,6 +205,7 @@ export function AppShell() {
             <Route path="/api-automation/collections/:collectionId" element={<ApiCollectionDetailPage />} />
             <Route path="/ui-automation/suites/:suiteId" element={<UiTestSuiteCasePage />} />
             <Route path="/performance/suites/:suiteId" element={<PerformanceSuiteDetailPage />} />
+            <Route path="/agent-hub/*" element={<AgentHubPage key={currentUser?.userId} projects={projects} userName={currentUser?.name} />} />
             <Route path="/profile" element={<ProfilePage />} />
             <Route path="/change-password" element={<ChangePasswordPage />} />
             <Route path="/admin/ldap" element={<LdapSettingsPage />} />
@@ -207,6 +216,14 @@ export function AppShell() {
           </RouteSuspense>
           </ProjectRouteGuard>}
         </Content>
+        {showWorkbenchHeader ? (
+          <AppProjectOverlays
+            projects={projects}
+            activeProjectId={activeProjectId}
+            activeCanRead={access.can('read')}
+            activeCanManage={access.can('manage')}
+          />
+        ) : null}
       </Layout>
     </Layout>
   )

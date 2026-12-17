@@ -107,9 +107,10 @@ export function RequirementDetailPage() {
   })
   const back = () => {
     if (!canNavigateAway()) return
-    const params = new URLSearchParams({ board: 'requirements' })
+    const params = new URLSearchParams()
     if (sprintId) params.set('sprint', sprintId)
-    navigate(`/projects?${params}`)
+    const query = params.toString()
+    navigate(query ? `/projects?${query}` : '/projects')
   }
   // 生成全景的刷新入口在需求标题栏，这里直接刷新生成链查询。
   const refreshGeneration = () => {

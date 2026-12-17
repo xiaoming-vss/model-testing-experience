@@ -59,7 +59,7 @@ export const generationCandidatesApi = {
     request<CandidateAdoptResult>(`${stagePath(requirementId, kind, stage)}/adoption`, {
       method: 'POST', body: JSON.stringify(body),
     }),
-  previewImport: (requirementId: string, kind: CandidateChainKind, stage: string, body: { expectedCurrentToken: string; targetId?: string; perfFiles?: Record<string,string> }) =>
+  previewImport: (requirementId: string, kind: CandidateChainKind, stage: string, body: { expectedCurrentToken: string; targetId?: string; functionReview?: CurrentImportBody['functionReview']; perfFiles?: Record<string,string> }) =>
     request<CurrentImportPreview>(`${stagePath(requirementId, kind, stage)}/current/import-preview`, {
       method: 'POST', body: JSON.stringify(body),
     }),

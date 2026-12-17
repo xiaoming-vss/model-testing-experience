@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from contextlib import ExitStack
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 
@@ -71,6 +72,7 @@ class TaskCheckpoint(BaseModel):
 class TaskReporter:
     progress: Callable[[TaskProgress], None]
     checkpoint: Callable[[TaskCheckpoint], None]
+    after_delivery: ExitStack = field(default_factory=ExitStack)
 
     def __call__(self, event: TaskProgress) -> None:
         self.progress(event)

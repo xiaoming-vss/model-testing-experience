@@ -369,6 +369,10 @@ def configurations(data, mode, root=ROOT):
         "data": {"db": {"user": {"dsn": dsn}}},
         "test_run_notifications": {"redis_url": redis_url},
     })
+    # A local pilot origin belongs to the development server, never to a production image.
+    origin = urlsplit(result["control-plane"].get("agent_origin", ""))
+    if docker and origin.scheme == "http" and origin.hostname in {"127.0.0.1", "::1", "localhost"}:
+        result["control-plane"]["agent_origin"] = ""
     result["control-plane"].setdefault("security", {}).pop("ldap", None)
     backend = selected_agent_backend(data)
     agent_overrides = data.get("ai_worker", {}).get("agent", {})
@@ -522,6 +526,8 @@ def main():
     sub.add_parser("upgrade-config", help="Add missing integration settings without rotating secrets")
     config = sub.add_parser("configure", help="Generate service configuration")
     config.add_argument("--mode", choices=["local", "docker"], default="docker")
+    release = sub.add_parser("cli-release", help="Sign and publish the Linux CLI to Studio")
+    release.add_argument("--key", type=Path, required=True, help="Private external Ed25519 key")
     run = sub.add_parser(
         "run", help="Run one service locally; install its dependencies first"
     )
@@ -542,6 +548,10 @@ def main():
     args = parser.parse_args(["compose"] if argv[:1] == ["compose"] else argv)
     if args.action == "compose":
         args.args = argv[1:]
+    if args.action == "cli-release":
+        from release_cli import publish
+        publish(ROOT, args.key)
+        return
     if args.action == "init":
         init()
         return

@@ -37,6 +37,8 @@ export type Sprint = {
   endTime?: string
   createdAt?: string
   updatedAt?: string
+  requirementCount?: number
+  passRate?: number | null
 }
 
 export type SprintStatus = 'planned' | 'running' | 'completed'

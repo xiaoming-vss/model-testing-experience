@@ -3,6 +3,8 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { getErrorMessage } from '@/utils/format'
 import { generationChainApi } from '../api/generationChain.api'
+import { DockCompactGenerateButton, DockHintBar, type DockGenerateConfig } from './CandidateDockActions'
+import { generationTooltipText } from './candidateMeta'
 import type {
   UiSurfaceElementImportGroup,
   UiSurfaceElementImportResult,
@@ -91,20 +93,24 @@ function Summary({ result }: { result: UiSurfaceElementImportResult }) {
 }
 
 /** 阶段侧栏入口：弹窗状态跟随入口挂载，切换当前内容时随之卸载。 */
-export function UiSurfaceElementImportDock({ requirementId, currentToken, candidateId }: {
+export function UiSurfaceElementImportDock({ requirementId, currentToken, candidateId, generate }: {
   requirementId: string
   currentToken?: string
   candidateId?: string
+  generate?: DockGenerateConfig
 }) {
   const [open, setOpen] = useState(false)
+  const importHint = '写入冻结来源对应的软件仓库；先预演，已存在元素不覆盖。'
   return <>
     <section className="gc-candidate-dock" aria-label="导入元素库">
-      <div className="gc-candidate-dock-head">
-        <span className="gc-candidate-dock-label">导入元素库</span>
-        <span className="gc-candidate-dock-hint">当前采用内容</span>
+      <DockHintBar
+        text={generate ? '生成先入候选 · 先预演不覆盖已有' : '先预演，已存在元素不覆盖'}
+        tooltip={generate ? `${generationTooltipText(generate.trialAvailable)} ${importHint}` : importHint}
+      />
+      <div className="gc-candidate-primary-row">
+        {generate ? <DockCompactGenerateButton generate={generate} /> : null}
+        <Button className="gc-candidate-primary" type="primary" block={!generate} onClick={() => setOpen(true)}>导入元素库</Button>
       </div>
-      <p className="m-0 text-[11px] leading-[1.55] text-app-surface-text-muted">写入冻结来源对应的软件仓库；先预演，已存在元素不覆盖。</p>
-      <Button className="gc-candidate-primary" type="primary" block onClick={() => setOpen(true)}>导入元素库</Button>
     </section>
     <UiSurfaceElementImportModal
       open={open}

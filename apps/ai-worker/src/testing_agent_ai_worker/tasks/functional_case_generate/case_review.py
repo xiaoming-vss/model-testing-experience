@@ -1,9 +1,9 @@
 """Independent per-module and cross-module checks of newly planned cases."""
 
-import asyncio
 import json
 import logging
 from collections.abc import Awaitable, Callable
+from functools import partial
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -15,6 +15,8 @@ from .case_ids import assign_case_ids
 from .case_planning import target_check
 from .contracts import DetailedCasesOutput
 from .module_execution import ModuleProgress, prepare_module_workspace
+from .prompt_scope import cross_module_index, global_windows, material_view, prompt_json
+from .review_batches import review_batches
 from .step_evidence import missing_checks, missing_triggers
 from .validation import OutputValidationError, generate_validated
 
@@ -144,15 +146,16 @@ async def adjudicate_duplicates(
     return retained
 
 
-async def _parallel(jobs: list[Awaitable]) -> list:
-    tasks = [asyncio.ensure_future(job) for job in jobs]
-    try:
-        return await asyncio.gather(*tasks)
-    except BaseException:
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
-        raise
+async def _parallel(
+    jobs: list[tuple[int, Callable[[], Awaitable[list[dict]]]]],
+) -> list[list[dict]]:
+    """Start large reviews first, but apply findings in the original dispatch order."""
+    order = sorted(range(len(jobs)), key=lambda index: -jobs[index][0])
+    results = await review_batches(order, lambda index: jobs[index][1](), limit=2)
+    ordered: list[list[dict]] = [[] for _ in jobs]
+    for index, result in zip(order, results, strict=True):
+        ordered[index] = result
+    return ordered
 
 
 async def review_cases(
@@ -171,7 +174,6 @@ async def review_cases(
 ) -> tuple[list[dict], list[dict]]:
     """Review a frozen snapshot, repair only affected targets once, then recheck."""
     targets = [t for b in batches for t in b["targets"]]
-    slots = asyncio.Semaphore(2)
     changed: set[str] = set()
     previous: list[dict] = []
 
@@ -179,22 +181,21 @@ async def review_cases(
         key = uuid4()
         prompt = build_skill_message(
             skill_name=skill_name,
-            body_text=instruction + "\n" + json.dumps(inputs, ensure_ascii=False),
+            body_text=instruction + "\n" + prompt_json(inputs),
             extra_instruction="程序分派，禁止再次委派。只返回约定的 JSON。",
         )
-        async with slots:
-            workspace = prepare_module_workspace(directory, key.int)
-            async with factory(config_path=config_path, workspace=workspace) as bot:
-                raw = await generate_validated(
-                    stage=stage,
-                    inputs=prompt,
-                    post_validate=check,
-                    generate=lambda text: bot.run(
-                        text,
-                        session_key=f"{session_key}:{stage}:{key.hex}",
-                        **({"media": media} if media else {}),
-                    ),
-                )
+        workspace = prepare_module_workspace(directory, key.int)
+        async with factory(config_path=config_path, workspace=workspace) as bot:
+            raw = await generate_validated(
+                stage=stage,
+                inputs=prompt,
+                post_validate=check,
+                generate=lambda text: bot.run(
+                    text,
+                    session_key=f"{session_key}:{stage}:{key.hex}",
+                    **({"media": media} if media else {}),
+                ),
+            )
         return json.loads(raw)
 
     def payload(selected: set[str]) -> dict:
@@ -205,7 +206,7 @@ async def review_cases(
             for ref in t["pointRefs"]
             if ref["stage"] == "case_names"
         }
-        return {
+        data = {
             "material": material,
             "scope": scope,
             "testPoints": [
@@ -223,44 +224,78 @@ async def review_cases(
             "previousIssues": [i for i in previous if _affected(i, cases) & selected],
         }
 
-    async def audit(batch: dict | None) -> list[dict]:
-        selected = {t["id"] for t in (batch["targets"] if batch else targets)}
+        data["material"] = material_view(
+            material,
+            [
+                *selected_targets,
+                *data["testPoints"],
+                *data["coverageGaps"],
+                *data["previousIssues"],
+                *data["reviewIssues"],
+            ],
+        )
+        return data
+
+    async def audit(selected: set[str], local: bool) -> list[dict]:
         inputs = payload(selected)
-        inputs["reviewScope"] = "module" if batch else "global"
+        originals = inputs["cases"]
+        inputs["reviewScope"] = "module" if local else "global"
         mode = (
             "模块审查，只审 targets 已分配的目标，禁止将其他需求条目或其他模块职责报为本批遗漏"
-            if batch
+            if local
             else "全局审查，仅报告关联两个以上模块的重复或矛盾，逐项列出双方 ID。示例名称相同不能证明共用数据"
         )
-        if batch:
-            inputs["otherModules"] = [
-                {"module": t["module"], "title": t["title"]}
-                for t in targets
-                if t["id"] not in selected
-            ]
+        mode += (
+            "。核对矛盾时先逐一确认是否为同一对象、同一入口和同一字段。区分业务状态、阶段名称、页面展示文案与筛选项。"
+            "通用执行状态与分阶段呈现可能同时成立，不能仅因用词不同认定为矛盾。未明确观察位置的改为补齐观察位置；"
+            "把示例文案当成精确预期应报 unsupported_expectation 并按材料修订。"
+            "只有同一字段同一条件存在无法从确认依据裁决的业务分歧才报 clarification，必须指出具体字段和冲突依据。"
+        )
+        if local:
+            owners = {}
+            for target in targets:
+                if target["id"] not in selected:
+                    module = target["module"]
+                    owners.setdefault(module, []).append(
+                        target["title"].removeprefix(f"【{module}】")
+                    )
+            inputs["otherModules"] = owners
+            mode += "。otherModules 按模块名列出其他批次的目标标题，仅说明归属"
         if changed:
             inputs["changedTargetIds"] = sorted(changed & selected)
             mode += "，增量复审，仅报告变更目标及其交叉影响"
-        if not batch:
-            for_review = (
-                "case_id",
-                "case_module",
-                "case_title",
-                "precondition",
-                "test_steps",
-                "expected_results",
-                "sourcePoints",
-                "generationTargetId",
+        if not local:
+            visible_points = {v["id"] for v in inputs["testPoints"]}
+            inputs.update(
+                targets=[t for t in index["targets"] if t["id"] in selected],
+                testPoints=[p for p in index["testPoints"] if p["id"] in visible_points],
+                cases=[c for c in index["cases"] if c["generationTargetId"] in selected],
             )
-            inputs["cases"] = [{k: c[k] for k in for_review} for c in inputs["cases"]]
-        scoped_checks = bool(batch and any(t.get("criteria") for t in inputs["targets"]))
+            mode += (
+                "。按 generationTargetId 关联 targets，本批 module 和默认来源在目标的 module 和 pointRefs。"
+                "测试点未重复列出的 name 同目标 title。criteria 各行依次为初态、动作、预期。"
+                "只比较本批完整路径，不得将窗口外的路径判为缺失。"
+            )
+        scoped_checks = bool(local and any(t.get("criteria") for t in inputs["targets"]))
         if scoped_checks:
             mode += "。逐项独立验证 criteria 与 criterionSteps 对应的实际动作和同号预期。对本模块所有条件返回 verifiedCriteria，只列完整满足的 G 编号。"
             mode += (
+                "明确列举的不同初态或触发都需有证据。若仅有超时后重试受理及普通失败后重试成功，仍缺超时后重试成功的连续路径。"
+                "若条件明确限定回传前，不能用收到回调后或心跳超时后的同一状态代替。"
                 "另按 cases 顺序返回等长 triggerSteps 整数数组，逐条填真正触发被测行为的步骤号，从1开始。"
                 "逐项核对测试点原文，若验证变化或跨入口效果，必须实际执行变更、必要的提交或拒绝，并在正确时机回查同一条数据。"
                 "将被测变化写进前置、以取消代替失败、无对照就断言一致、未回查却宣称已生效时填0并指出缺失步骤。纯展示或外部准备允许填实际查看步骤。"
             )
+
+        aliases = {f"C{index}": c["case_id"] for index, c in enumerate(originals, 1)}
+        if len(originals) > 12:
+            inputs["cases"] = [
+                {**case, "case_id": alias}
+                for case, alias in zip(inputs["cases"], aliases, strict=True)
+            ]
+            mode += " 仅能用 cases 中的短编号作为 caseIds，不要使用目标编号或自行生成案例编号。"
+        else:
+            aliases = {}
 
         def validate_review(out: dict) -> None:
             _check_issues(out, inputs)
@@ -274,6 +309,9 @@ async def review_cases(
             inputs,
             validate_review,
         )
+        inputs["cases"] = originals
+        for issue in result["issues"]:
+            issue["caseIds"] = [aliases.get(k, k) for k in issue["caseIds"]]
         issues = [i for i in result["issues"] if _in_scope(i, inputs)]
         if scoped_checks:
             for item in missing_checks(inputs, result["verifiedCriteria"]) + missing_triggers(
@@ -303,7 +341,7 @@ async def review_cases(
             "detailed_cases",
             "程序分派的模块："
             + batch["model_name"]
-            + "。局部修订。targets 是本批生成目标。仅修复 previousIssues 中有依据的问题，保留独有断言和未受影响的场景。relatedCases 只供比对。只返回所列目标修订后的完整 cases，每条必须携带 generationTargetId，省略 case_id 和 sourcePoints。目标有 criteria 时保留全部条件，重算 criterionSteps，值为从1开始的步骤序号。",
+            + "。局部修订。请明确观察对象、入口与字段，按该位置实际依据区分业务状态和界面文案，不把原型示例当作已确认规则。targets 是本批生成目标。仅修复 previousIssues 中有依据的问题，保留独有断言和未受影响的场景。relatedCases 只供比对。只返回所列目标修订后的完整 cases，每条必须携带 generationTargetId，省略 case_id 和 sourcePoints。目标有 criteria 时保留全部条件，重算 criterionSteps，值为从1开始的步骤序号。",
             inputs,
             validate,
         )
@@ -318,13 +356,18 @@ async def review_cases(
 
     for round_no in (1, 2):
         await progress.emit(status="merging", reviewRound=round_no, issueCount=len(previous))
-        jobs = [
-            audit(b)
-            for b in batches
-            if not changed or any(t["id"] in changed for t in b["targets"])
-        ]
-        if len(batches) > 1:
-            jobs.append(audit(None))
+        index, costs = cross_module_index(
+            targets, [p for b in batches for p in b["payload"]["testPoints"]], cases
+        )
+        jobs = []
+        for batch in batches:
+            selected = {t["id"] for t in batch["targets"]}
+            if changed:
+                selected &= changed
+            if selected:
+                jobs.append((sum(costs[k] for k in selected), partial(audit, selected, True)))
+        for window in global_windows(targets, costs, changed):
+            jobs.append((sum(costs[k] for k in window), partial(audit, window, False)))
         unique = {}
         for findings in await _parallel(jobs):
             for issue in findings:
@@ -336,6 +379,15 @@ async def review_cases(
                 )
                 unique.setdefault(key, issue)
         issues = list(unique.values())
+        conflicts = [i for i in issues if i["kind"] == "clarification"]
+        if conflicts:
+            # A genuine conflict cannot be fixed by rewriting or deduplicating cases.
+            details = []
+            for issue in conflicts:
+                refs = issue["testPointIds"] + issue["materialBlockIds"]
+                prefix = "、".join(refs) + "：" if refs else ""
+                details.append(prefix + issue["issue"])
+            raise OutputValidationError("完整用例生成需要补充信息：" + "；".join(details))
         if any(i["kind"] == "duplicate_candidate" for i in issues):
             key = uuid4()
             workspace = prepare_module_workspace(directory, key.int)
@@ -352,11 +404,6 @@ async def review_cases(
             len(cases),
             len(issues),
         )
-        if any(i["kind"] == "clarification" for i in issues):
-            raise OutputValidationError(
-                "完整用例生成需要补充信息："
-                + "；".join(i["issue"] for i in issues if i["kind"] == "clarification")
-            )
         if not issues or round_no == 2:
             return cases, issues
         previous = issues
@@ -365,7 +412,7 @@ async def review_cases(
         for batch in batches:
             selected = {t["id"] for t in batch["targets"]} & changed
             if selected:
-                repairs.append(correct(batch, selected))
+                repairs.append((sum(costs[k] for k in selected), partial(correct, batch, selected)))
         replacements = {k: [] for k in changed}
         for group in await _parallel(repairs):
             for case in group:

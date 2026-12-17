@@ -12,8 +12,10 @@ from testing_agent_ai_worker.agent.prompt import build_skill_message
 from testing_agent_ai_worker.core.errors import UserFacingError
 from testing_agent_ai_worker.skill_names import CASE_RELATIONS_SKILL, SCOPE_SKILL, TEST_POINTS_SKILL
 
+from .confirmed_rules import with_decisions
 from .coverage import build_inventory
 from .module_execution import module_dispatch, prepare_module_workspace
+from .pending_material import generation_material, project_points
 from .point_revision import PointRevision
 from .traceable_review import generate_traceable_points
 from .validation import generate_validated
@@ -140,19 +142,34 @@ async def run_functional_skill_step(
             return (await bot.run(message, session_key=session_key, **media_args)).content
         if stage == "case_names":
             material, scope = _traceable_inputs(input_text)
+            projected = with_decisions(generation_material(material), scope)
+            if projected is not material:
+                decoder = json.JSONDecoder()
+                original = input_text.split("【需求材料】", 1)[1].lstrip()
+                _, end = decoder.raw_decode(original)
+                message = message.replace(
+                    original[:end], json.dumps(projected, ensure_ascii=False), 1
+                )
+                message += "\n待确认项不作测试点和判据。保留独立确认的行为，如展示说明。文案未定时不得要求逐字相同。已采用的用户决定优先。"
             if not workspace:
                 raise UserFacingError("测试点生成缺少工作目录")
             goals = {}
             if is_revision:
-                # Prior goals are regression checks, never evidence overriding the user's change.
+                previous = project_points(
+                    dict(
+                        testPoints=previous_points or [], acceptanceCriteria=previous_criteria or []
+                    ),
+                    material,
+                )
                 goals = {
                     row["id"]: {
                         k: row[k] for k in ("context", "action", "expected", "materialBlockIds")
                     }
-                    for row in previous_criteria or []
+                    for row in previous["acceptanceCriteria"]
+                    if not row.get("exclusionReason")
                 }
                 message += "\n【上轮测试点回归范围】" + json.dumps(
-                    previous_points or [], ensure_ascii=False
+                    previous["testPoints"], ensure_ascii=False
                 )
                 message += "\n上轮候选仅用于检查覆盖退化。按用户本轮明确修改或删除的范围更新目标，不恢复已排除内容。"
             if not goals:
@@ -167,14 +184,14 @@ async def run_functional_skill_step(
                             prompt, session_key=f"{session_key}:coverage-{phase}", **media_args
                         )
 
-                goals = await build_inventory(inventory_rules, material, scope, analyze)
-            return await generate_traceable_points(
+                goals = await build_inventory(inventory_rules, projected, scope, analyze)
+            result = await generate_traceable_points(
                 goals=goals,
                 generation_input=message,
                 parallel_draft=not is_revision,
                 point_revision=point_revision,
                 skill_name=skill_name,
-                material=material,
+                material=projected,
                 scope=scope,
                 workspace=workspace,
                 autonomous_review=callable(getattr(bot, "run_with_subagents", None)),
@@ -189,6 +206,9 @@ async def run_functional_skill_step(
                     media_args=media_args,
                 ),
             )
+            if projected is not material:
+                return json.dumps(project_points(json.loads(result), material), ensure_ascii=False)
+            return result
         analysis_material = (
             _analysis_material(input_text) if stage == "requirement_analysis" else None
         )

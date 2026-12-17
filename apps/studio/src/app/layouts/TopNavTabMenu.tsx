@@ -8,8 +8,8 @@ import {
 } from 'react'
 import { Link } from 'react-router-dom'
 import { Popover } from 'antd'
-import { DownOutlined } from '@ant-design/icons'
 import { SidebarIcon, type SidebarIconName } from './SidebarIcon'
+import topNavStyles from '../styles/top-nav.module.css'
 
 export type TopNavTabItem<Key extends string> = { key: Key; label: string }
 
@@ -178,7 +178,7 @@ export function TopNavTabMenu<Key extends string>({
     styles={{ container: { padding: 8, border: '1px solid var(--app-glass-border-strong)', borderRadius: 12 } }}
   >
     <Link ref={triggerRef} to={resolvedTriggerHref}
-      className={`sidebar-link top-nav-menu-trigger group relative z-[1] inline-flex h-8 flex-none items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-[13px] text-[var(--mac-glass-text)] hover:bg-[var(--button-quiet-hover-bg)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--mac-glass-blue)] max-[540px]:px-1.5${activeKey ? ' is-active font-semibold text-[var(--app-accent)]' : ''}`}
+      className={`sidebar-link top-nav-menu-trigger ${topNavStyles.link} group relative z-[1] inline-flex h-[52px] max-[1200px]:h-9 flex-none items-center gap-1.5 whitespace-nowrap px-3 text-[13px] leading-none text-[var(--app-shell-text-muted)] transition-colors hover:text-[var(--mac-glass-text)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--mac-glass-blue)] max-[540px]:px-2${activeKey ? ' is-active font-semibold text-[var(--app-accent)]' : ''}`}
       aria-current={activeKey ? 'page' : undefined}
       aria-expanded={open}
       title={label}
@@ -188,7 +188,9 @@ export function TopNavTabMenu<Key extends string>({
       <SidebarIcon name={icon} />
       <span className="sidebar-link-label">{label}</span>
       {activeKey ? <span className="top-nav-menu-active-dot h-[5px] w-[5px] flex-none rounded-full bg-[var(--app-accent)]" aria-hidden="true" /> : null}
-      <DownOutlined className="top-nav-menu-caret h-2.5 w-2.5 flex-none text-[10px] text-[var(--app-shell-text-muted)] transition-transform duration-150 group-aria-expanded:rotate-180" aria-hidden="true" />
+      <svg className="top-nav-menu-caret h-2 w-2 flex-none opacity-80 transition-transform duration-150 group-aria-expanded:rotate-180" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true" focusable="false">
+        <path d="M2 3.25 5 6.75 8 3.25Z" />
+      </svg>
     </Link>
   </Popover>
 }

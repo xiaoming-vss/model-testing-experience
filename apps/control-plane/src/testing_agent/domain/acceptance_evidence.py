@@ -32,6 +32,10 @@ def validate_evidence(
             if row["status"] != "excluded" or evidence:
                 raise ValueError("已排除条件不能计入覆盖")
             continue
+        if row["status"] == "pending":
+            if evidence or "historicalCaseId" in row:
+                raise ValueError("待确认条件不能计入覆盖")
+            continue
         if row["status"] == "historical":
             if evidence or not any(
                 item["caseId"] == row["historicalCaseId"]

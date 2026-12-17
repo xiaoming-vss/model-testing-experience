@@ -56,11 +56,11 @@ describe('top navigation page transition', () => {
   })
 
   it('maps related pages to their visible navigation item', () => {
-    expect(navigationIndex('/projects', '?board=requirements', false)).toBe(1)
-    expect(navigationIndex('/requirements/123', '', false)).toBe(1)
-    expect(navigationIndex('/testing', '?tab=api', false)).toBe(2)
-    expect(navigationIndex('/bugs/123', '', false)).toBe(3)
-    expect(navigationIndex('/asset-library', '?tab=interfaces', false)).toBe(4)
+    expect(navigationIndex('/projects', '', false)).toBe(0)
+    expect(navigationIndex('/requirements/123', '', false)).toBe(0)
+    expect(navigationIndex('/testing', '?tab=api', false)).toBe(1)
+    expect(navigationIndex('/bugs/123', '', false)).toBe(2)
+    expect(navigationIndex('/asset-library', '?tab=interfaces', false)).toBe(3)
     expect(navigationIndex('/profile', '', false)).toBeNull()
   })
 })

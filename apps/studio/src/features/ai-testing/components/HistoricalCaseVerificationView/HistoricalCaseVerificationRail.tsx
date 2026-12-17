@@ -117,8 +117,8 @@ function ListItemRow({ item, selected, onSelect }: { item: VerificationListItem;
 }
 
 /** 历史用例核验导航：待维护用例、规则影响、补测测试点、待确认。 */
-export function HistoricalCaseVerificationRail({ category, data, items, activeId, filter, emptyText, onCategory, onFilter, onSelect, reviewCount }: {
-  reviewCount?: number
+export function HistoricalCaseVerificationRail({ category, data, items, activeId, filter, emptyText, onCategory, onFilter, onSelect, editing }: {
+  editing?: boolean
   category: VerificationCategory
   data: CaseVerificationData
   items: VerificationListItem[]
@@ -142,7 +142,7 @@ export function HistoricalCaseVerificationRail({ category, data, items, activeId
     <footer className={RAIL_FOOTER}>
       <span>共 {data.batches.length} 条规则</span>
       <span>{data.cases.length} 条待维护用例</span>
-      <span className={FOOTER_READONLY}>{reviewCount === undefined ? <><LockOutlined aria-hidden="true" />只读</> : `已处理 ${reviewCount} 条`}</span>
+      <span className={FOOTER_READONLY}>{!editing ? <><LockOutlined aria-hidden="true" />只读</> : '编辑草稿'}</span>
     </footer>
   </aside>
 }

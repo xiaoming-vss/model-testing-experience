@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "status": "proposal",
+  "method": "GET",
+  "agentPrefix": "/v1/agent",
+  "operations": [
+    {"name":"auth.whoami","path":"/user","scope":"self:read","args":{},"fields":["userId","name"]},
+    {"name":"project.list","path":"/projects","scope":"project:read","args":{},"fields":["projectId","name"]},
+    {"name":"sprint.list","path":"/projects/{projectId}/sprints","scope":"sprint:read","args":{"project":"projectId"},"fields":["sprintId","projectId","name","status"]},
+    {"name":"requirement.list","path":"/sprints/{sprintId}/requirements","scope":"requirement:read","args":{"sprint":"sprintId","page":"page","page-size":"pageSize"},"pageMax":100,"fields":["requirementId","sprintId","name","documentType","updatedAt"]},
+    {"name":"requirement.get","path":"/requirements/{requirementId}","scope":"requirement:read","args":{"requirement":"requirementId"},"fields":["requirementId","sprintId","name","documentType","documentHash","documentContent","updatedAt"]},
+    {"name":"case.list","path":"/projects/{projectId}/function-test-cases","scope":"case:read","args":{"project":"projectId","requirement":"requirementId","invalidated":"invalidated","page":"page","page-size":"pageSize"},"pageMax":200,"fields":["caseId","suiteId","requirementId","title","priority","invalidatedAt","updatedAt"]},
+    {"name":"case.get","path":"/function-test-cases/{caseId}","scope":"case:read","args":{"case":"caseId"},"fields":["caseId","suiteId","title","module","preconditions","steps","expectedResults","priority","invalidatedAt","updatedAt"]}
+  ]
+}

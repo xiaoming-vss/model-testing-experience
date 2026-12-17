@@ -110,6 +110,12 @@ async def background_jobs(settings: Settings | None) -> AsyncIterator[None]:
             group.create_task(monitor(), name="leases"),
             group.create_task(monitor_debug_cleanup(), name="debug_cleanup"),
         ]
+        if settings:
+            from testing_agent.services.agent_access import monitor_agent_history
+
+            tasks.append(
+                group.create_task(monitor_agent_history(AsyncSessionLocal), name="agent_retention")
+            )
         if settings and settings.s3.enabled:
             tasks.append(
                 group.create_task(monitor_reports(AsyncSessionLocal, settings), name="reports")

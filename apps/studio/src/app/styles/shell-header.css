@@ -12,7 +12,6 @@
   border-color: var(--mac-glass-border-soft);
 }
 
-.app-shell-macos .project-selector-wrap,
 .app-shell-macos .workbench-panel,
 .app-shell-macos .ant-card {
   -webkit-backdrop-filter: saturate(180%) blur(22px);
@@ -28,16 +27,10 @@
   box-shadow: none;
 }
 
-.app-shell-macos .project-selector-wrap {
-  border-radius: 10px;
-  box-shadow: none;
-}
-
 .app-shell-macos .app-header-actions .ant-btn-circle {
   color: var(--mac-glass-muted);
 }
 
-.app-shell-macos .project-select .ant-select-selector,
 .app-shell-macos .panel-header .ant-typography,
 .app-shell-macos .workbench-panel .ant-typography {
   color: var(--mac-glass-text);
@@ -104,39 +97,6 @@
   -webkit-backdrop-filter: saturate(180%) blur(22px);
   backdrop-filter: saturate(180%) blur(22px);
 }
-/* Text actions must not inherit the fixed square sizing of header icons. */
-.app-shell .app-header-actions .app-header-create-project {
-  width: auto;
-  height: 32px;
-  flex-shrink: 0;
-  padding-inline: 14px;
-  margin-inline-end: 8px;
-  border-radius: 8px;
-  font-size: 14px;
-  white-space: nowrap;
-}
-
-@media (max-width: 1400px) {
-  .app-shell-macos .app-header.compact-header {
-    padding-block: 8px;
-  }
-}
-
-/* Keep the scope controls together; wrap whole groups when space is limited. */
-@media (max-width: 900px) {
-  .app-shell-macos .project-selector-wrap {
-    flex-wrap: wrap;
-    border-radius: 12px;
-  }
-}
-
-@media (max-width: 540px) {
-  .app-shell .project-select {
-    flex: 1 1 80px;
-    min-width: 0;
-    max-width: none;
-  }
-}
 
 /* One shared header: navigation, project scope, and actions. */
 .app-shell-macos .app-header.compact-header {
@@ -144,35 +104,15 @@
   flex-direction: row;
   align-items: center;
   gap: 12px;
-  height: auto;
+  height: 56px;
   min-height: 56px;
+  line-height: normal;
 }
 .app-shell .app-header.compact-header .app-header-main { flex: 0 1 auto; }
 .app-feedback-content a { color: var(--app-accent); overflow-wrap: anywhere; }
 @media (max-width: 1200px) {
-  .app-shell-macos .app-header.compact-header { flex-wrap: wrap; padding-block: 8px; }
+  .app-shell-macos .app-header.compact-header { height: auto; flex-wrap: wrap; padding-block: 8px; }
 }
 @media (max-width: 900px) {
   .app-shell .app-header.compact-header .app-header-main { flex: 1 1 auto; width: auto; }
-  .app-shell-macos .project-selector-wrap { width: auto; }
-}
-
-/* Project selector before global navigation. */
-.app-shell-macos .project-selector-wrap {
-  width: fit-content;
-  min-height: 34px;
-  gap: 2px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--app-glass-text-secondary);
-}
-.app-shell .project-select .ant-select-selector { font-weight: 600; }
-
-/* Size the project selector to its label instead of reserving fixed columns. */
-.app-shell-macos .project-selector-wrap .project-select {
-  flex: 0 1 auto;
-  width: max-content;
-  min-width: 0;
-  max-width: 200px;
 }

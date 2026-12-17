@@ -2,6 +2,8 @@
 
 Model Testing Experience（简称 MTX）是面向测试协作的平台，包含前端、控制面、AI Worker、API/UI Worker、独立集成 Worker 和性能 Worker，禅道集成通过外部 MCP 服务完成。各项目保留自己的依赖、锁文件、Dockerfile、测试和独立启动入口。
 
+[MTX CLI](apps/cli/README.md) 是独立的 Go 客户端，支持离线契约查询及按授权范围开放的平台查询和阶段生成，客户端无需启动 Compose。
+
 | Compose/脚本名称 | 项目目录 | 作用 |
 | --- | --- | --- |
 | studio | `apps/studio` | React 前端 |
@@ -19,6 +21,7 @@ Model Testing Experience（简称 MTX）是面向测试协作的平台，包含�
 ```text
 model-testing-experience/
 ├── apps/
+│   ├── cli/
 │   ├── studio/
 │   ├── control-plane/
 │   ├── ai-worker/

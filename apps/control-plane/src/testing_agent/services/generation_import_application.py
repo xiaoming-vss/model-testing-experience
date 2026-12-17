@@ -2,9 +2,12 @@
 
 # transaction-bound: project, requirement, roots, source and targets are checked together.
 
+from collections.abc import Mapping
 from typing import Any
 
-from testing_agent.core.errors import ErrBadRequest, dynamic_error
+from sqlalchemy.exc import IntegrityError
+
+from testing_agent.core.errors import AppError, ErrBadRequest, dynamic_error
 from testing_agent.domain.generation_root_fingerprints import IncompleteRootInput
 from testing_agent.domain.generation_source_closure import SourceClosureError
 from testing_agent.schemas.generation_candidates import CurrentImportRequest
@@ -72,6 +75,7 @@ class CurrentImportApplication:
         current_token: str,
         target_id: str,
         perf_files: dict[str, str] | None = None,
+        function_review: Mapping[str, str] | None = None,
         actor_id: str,
         now: int | None = None,
     ) -> CurrentImportPreview:
@@ -85,6 +89,7 @@ class CurrentImportApplication:
                 current_token=current_token,
                 target_id=target_id,
                 perf_files=perf_files,
+                function_review=function_review,
                 actor_id=actor_id,
                 current_root_hashes=roots,
                 secret=self.secret,
@@ -149,6 +154,11 @@ class CurrentImportApplication:
         except SourceClosureError as exc:
             await self.session.rollback()
             raise closure_error(exc) from exc
+        except IntegrityError as exc:
+            await self.session.rollback()
+            if kind == "function" and request.function_review:
+                raise AppError(409, "目标用例发生冲突，已撤销本次入库，请刷新后重试", 409) from exc
+            raise
         except Exception:
             await self.session.rollback()
             raise

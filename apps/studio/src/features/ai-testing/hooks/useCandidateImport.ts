@@ -1,4 +1,7 @@
-import { useRef, useState, type RefObject } from 'react'
+import { buildGeneratedCasesModel } from '../utils/generatedCasesModel'
+import { reviewSummary, type ReviewAction } from '../utils/functionChanges'
+import type { FunctionReview } from '../api/generationCandidates.contract'
+import { useMemo, useRef, useState, type RefObject } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { notify } from '@/shared/utils/toast'
 import { generationCandidatesApi } from '../api/generationCandidates.api'
@@ -13,12 +16,27 @@ export function useCandidateImport({requirementId,projectId,kind,stage,current,p
 }) {
   const client = useQueryClient()
   const [files, setFiles] = useState<Record<string,string>>({})
-  const binding = kind === 'perf' ? {perfFiles: files} : {}
+  const [decisions, setDecisions] = useState<{ token: string; review: FunctionReview }>()
+  const token = current?.currentToken ?? ''
+  const entries = useMemo(() => kind === 'function' && stage === 'detailed_cases' && current?.content
+    ? buildGeneratedCasesModel(current.content)?.entries : undefined, [current?.content, kind, stage])
+  const review = entries && (current?.functionReview ?? (decisions?.token === token ? decisions.review : {}))
+  const summary = entries && review && reviewSummary(entries, review)
+  const binding = kind === 'perf' ? { perfFiles: files } : review ? { functionReview: review } : {}
   const [targetId, setTargetId] = useState('')
   const [preview, setPreview] = useState<CurrentImportPreview | null>(null)
   const [importOpen, setImportOpen] = useState(false)
   const importPreviewRequest = useRef(0)
+  const onReview: ReviewAction = (keys, action) => {
+    setDecisions(prev => ({ token, review: {
+      ...(prev?.token === token ? prev.review : {}),
+      ...Object.fromEntries(keys.map(key => [key, action])),
+    } }))
+    setPreview(null)
+  }
   function openImport() {
+    if (summary?.pending) return notify.warning({ title: '还有 ' + summary.pending + ' 条待审核', description: '请先确认或拒绝所有变更，可点击模块批量审核。' })
+    if (summary && !summary.confirmed.length) return notify.warning({ title: '至少确认一条变更才能导入' })
     setPreview(null)
     setImportOpen(true)
     if (kind === 'function') previewImport()
@@ -59,11 +77,16 @@ export function useCandidateImport({requirementId,projectId,kind,stage,current,p
           void client.invalidateQueries({queryKey:['perfSuites',projectId]})
           void client.invalidateQueries({queryKey:['perfSuite',targetId]})
         }
+        if (kind === 'function') {
+          for (const key of ['caseLibraryCases', 'caseLibrarySuites', 'candidateWorkflow']) {
+            void client.invalidateQueries({ queryKey: [key] })
+          }
+        }
         delete pendingIds.current.import
         importPreviewRequest.current += 1
         setPreview(null)
         setImportOpen(false)
-        notify.success({ title: '已导入正式用例', description: `共 ${result.changedCaseIds.length} 条。` })
+        notify.success({ title: '已导入正式用例', description: summary ? summary.breakdown : `共 ${result.changedCaseIds.length} 条。` })
       } catch (error) {
         setPreview(null)
         throw error
@@ -74,5 +97,5 @@ export function useCandidateImport({requirementId,projectId,kind,stage,current,p
     changeImportTarget(targetId)
     setFiles(old => ({...old,[key]:id}))
   }
-  return {openImport,closeImport,changeImportTarget,previewImport,importCurrent,importOpen,targetId,preview,setPreview,files,bindFile}
+  return {review,onReview,summary,openImport,closeImport,changeImportTarget,previewImport,importCurrent,importOpen,targetId,preview,setPreview,files,bindFile}
 }

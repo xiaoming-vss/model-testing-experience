@@ -454,6 +454,19 @@ class WorkerRunnerTests(unittest.TestCase):
         self.assertEqual(result.status, TaskStatus.SUCCESS)
         self.assertEqual(sink.progress_calls[0].current_stage, "interface_extract")
 
+    def test_delivery_cleanup_requires_successful_result_submission(self):
+        delivered = []
+
+        class WithCleanup(_SuccessfulExecutor):
+            def execute(self, task, started_at, progress_callback):
+                progress_callback.after_delivery.callback(delivered.append, task.task_id)
+                return super().execute(task, started_at, progress_callback)
+
+        self._lease_runner(_FailingResultSink(), WithCleanup()).process_task(self._make_task())
+        self.assertEqual(delivered, [])
+        self._lease_runner(_RecordingSink(), WithCleanup()).process_task(self._make_task())
+        self.assertEqual(delivered, ["task-1"])
+
     def test_process_task_continues_when_progress_submission_fails(self) -> None:
         sink = _FailingProgressSink()
         runner = WorkerRunner(

@@ -9,7 +9,7 @@ from sqlalchemy.dialects.mysql import LONGTEXT
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.ext.compiler import compiles
 
-from testing_agent.app import create_app
+from testing_agent.app import create_api_app
 from testing_agent.db.session import get_session
 from testing_agent.models import Base
 
@@ -66,14 +66,8 @@ def project_api_session(tmp_path, monkeypatch, *, database=None):
             yield value
 
     asyncio.run(initialize())
-    from functools import partial
-
-    from testing_agent.services import worker_lease_monitor
-
-    monkeypatch.setattr(
-        worker_lease_monitor, "sweep_once", partial(worker_lease_monitor.sweep_once, sessions)
-    )
-    app = create_app()
+    # HTTP overrides cannot redirect scheduler sessions to the isolated test database.
+    app = create_api_app()
     app.state.test_sessions = sessions
     app.dependency_overrides[get_session] = session
     with TestClient(app) as client:

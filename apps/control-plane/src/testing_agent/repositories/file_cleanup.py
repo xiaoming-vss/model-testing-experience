@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import and_, exists, func, or_, select, tuple_
+from sqlalchemy import and_, delete, exists, func, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -116,6 +116,18 @@ class FileCleanupRepository:
                     StoredFile.object_key.in_(keys),
                     StoredFile.status.in_(["pending", "ready", "attached", "archived"]),
                 )
+            )
+        )
+
+    async def retire_publication(self, row: StoredFile) -> None:
+        """Forget only a settled publication in the same transaction as its file."""
+        await self.session.execute(
+            delete(FileVerification).where(
+                FileVerification.file_id == row.file_id,
+                FileVerification.bucket == row.bucket,
+                FileVerification.object_key == row.object_key,
+                FileVerification.state == "published",
+                FileVerification.settled_at.is_not(None),
             )
         )
 

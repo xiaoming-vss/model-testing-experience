@@ -57,6 +57,7 @@ from testing_agent.modules.generation.routers.requirement_analysis_runs import (
     router as requirement_analysis_runs_router,
 )
 from testing_agent.modules.identity.routers.admin_users import router as admin_users_router
+from testing_agent.modules.identity.routers.agent import router as agent_router
 from testing_agent.modules.identity.routers.auth import router as auth_router
 from testing_agent.modules.identity.routers.ldap_settings import router as ldap_settings_router
 from testing_agent.modules.integration.routers.bugs import router as bugs_router
@@ -146,6 +147,12 @@ def create_app(settings: Settings | None = None, *, background_enabled: bool = T
     @app.exception_handler(AppError)
     async def handle_app_error(request: Request, exc: AppError) -> JSONResponse:
         request.state.http_business_code = exc.code
+        if request.url.path.startswith(("/v1/agent/", "/v1/agent-auth/", "/v1/agent-hub/")):
+            return JSONResponse(
+                status_code=exc.http_code,
+                content={"code": exc.code, "message": exc.message, "data": None},
+                headers={"Cache-Control": "no-store"},
+            )
         if request.url.path.startswith("/internal/") and exc == ErrUnauthorized:
             return JSONResponse(status_code=401, content={"message": ErrUnauthorized.message})
         return JSONResponse(status_code=exc.http_code, content=app_error_payload(exc, exc.data))
@@ -154,6 +161,8 @@ def create_app(settings: Settings | None = None, *, background_enabled: bool = T
     async def handle_validation_error(
         request: Request, exc: RequestValidationError
     ) -> JSONResponse:
+        if request.url.path.startswith(("/v1/agent/", "/v1/agent-auth/", "/v1/agent-hub/")):
+            return await handle_app_error(request, ErrBadRequest())
         error = AppError(
             ErrBadRequest.code, validation_error_detail(list(exc.errors())), ErrBadRequest.http_code
         )
@@ -176,6 +185,7 @@ def create_app(settings: Settings | None = None, *, background_enabled: bool = T
 
     v1.include_router(files_router)
     v1.include_router(test_data_router)
+    v1.include_router(agent_router, tags=["Agent"])
     v1.include_router(auth_router, tags=["Auth"])
     v1.include_router(admin_users_router, tags=["Admin Users"])
     v1.include_router(runtime_router, tags=["Runtime"])

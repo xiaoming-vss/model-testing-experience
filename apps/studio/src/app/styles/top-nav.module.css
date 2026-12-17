@@ -1,0 +1,12 @@
+/* 覆盖 Ant Design 未分层 a 标签默认蓝色，保持顶栏未选中为中性灰、悬停提亮、选中为强调色。 */
+.nav a.link {
+  color: var(--app-shell-text-muted);
+}
+
+.nav a.link:hover {
+  color: var(--mac-glass-text);
+}
+
+.nav a.link[aria-current='page'] {
+  color: var(--app-accent);
+}

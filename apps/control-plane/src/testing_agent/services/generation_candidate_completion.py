@@ -29,7 +29,11 @@ from testing_agent.schemas.generation_candidates import FrozenCandidateInput
 
 
 async def publish_candidate_attempt(
-    session: AsyncSession, *, stage: AiGenerationStage, attempt: AiGenerationAttempt
+    session: AsyncSession,
+    *,
+    stage: AiGenerationStage,
+    attempt: AiGenerationAttempt,
+    external_parent: str | None = None,
 ) -> None:
     """Append exactly once; caller owns authorization, worker lock and transaction.
 
@@ -65,7 +69,7 @@ async def publish_candidate_attempt(
     if chain is None:
         raise ErrBadRequest()
     attachment_hashes: dict[str, str] = {}
-    parent_id = None
+    parent_id = external_parent
     parent: AiGenerationCandidate | None = None
     if protocol == "single-current/2":
         parent_ref = snapshot.get("revisionParent")

@@ -10,7 +10,7 @@ export type CandidateSourceTrace = {
   candidateId: string
   snapshotId: string
 }
-export type CandidateBasisSource = {
+type CandidateBasisSource = {
   chainKind: CandidateChainKind
   stage: string
   sourceKind?: 'current' | 'candidate' | null
@@ -54,7 +54,21 @@ export type PerfReview = {
   matchingEnvironments: number
 }
 
+export type AgentCheck = {
+  candidateId: string
+  snapshotId: string
+  round: number
+  state: 'unchecked' | 'ask_user' | 'investigate' | 'upstream' | 'ready' | 'user_decision' | 'limit' | 'revised'
+  summary: string | null
+  suggestion: string | null
+  questions: { id: string; question: string; location: string; critical: boolean; route: 'material' | 'scope' | 'current' }[]
+  answers: { id: string; answer: string; evidence: string; source: 'user_relay' | 'document' | 'history' | 'code' | 'inference' }[]
+  parentId: string | null
+  childId: string | null
+}
+
 export type CandidateDetail = CandidateSummary & {
+  agentCheck?: AgentCheck
   perfReview?: PerfReview
   apiMatchContext?: ApiMatchContext
   apiMatchCaseSources?: ApiMatchOutputSources
@@ -66,7 +80,7 @@ export type CandidateDetail = CandidateSummary & {
   sourceTrace?: CandidateSourceTrace[]
   basisSources?: CandidateBasisSource[]
 }
-export type AdoptionBlockReason =
+type AdoptionBlockReason =
   | 'concurrent_change'
   | 'empty_interface_selection'
   | 'interface_unavailable'
@@ -152,7 +166,10 @@ export type CandidateDispositionResult = {
   disposition: 'rejected' | 'deleted'
   candidateToken: string | null
 }
+export type FunctionReview = Record<string, 'confirm' | 'reject'>
+
 export type CurrentImportBody = {
+  functionReview?: FunctionReview
   perfFiles?: Record<string,string>
   expectedCurrentToken: string
   expectedLineageHash: string
@@ -163,6 +180,7 @@ export type CurrentImportBody = {
 }
 export type CandidateRunResult = { requestId: string; attemptId: string; replayed: boolean }
 export type CurrentStage = {
+  functionReview?: FunctionReview
   perfReview?: PerfReview
   perfDatasets?: string[]
   stage: string

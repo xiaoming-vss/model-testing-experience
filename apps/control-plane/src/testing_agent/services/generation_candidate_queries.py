@@ -8,7 +8,9 @@ from testing_agent.domain.generation_chain import (
     HISTORICAL_STAGES,
     HISTORICAL_TEST_STAGE,
 )
+from testing_agent.models.generation_candidates import AiGenerationCandidate
 from testing_agent.repositories.api_interface_match import read_extraction_attempt
+from testing_agent.repositories.function_history_changes import imported_review
 from testing_agent.repositories.generation_candidate_storage import (
     candidate_stage_scope,
     current_source_candidate_id,
@@ -30,6 +32,7 @@ from testing_agent.schemas.generation_candidates import (
 )
 from testing_agent.schemas.generation_chain import ChainSourceInputsView
 from testing_agent.schemas.requirement_design import DesignKind
+from testing_agent.services.agent_review_view import browser_check
 from testing_agent.services.generation_chain import GenerationChainService
 from testing_agent.services.ui_generation_sources import ui_source_inputs
 
@@ -86,7 +89,7 @@ def _source_trace(manifest: object) -> list[CandidateSourceTraceView]:
     return trace
 
 
-def _basis_sources(manifest: object) -> list[CandidateBasisSourceView]:
+def basis_sources(manifest: object) -> list[CandidateBasisSourceView]:
     """Return the frozen stage snapshots this content was generated from."""
     if not isinstance(manifest, dict):
         return []
@@ -229,9 +232,9 @@ class CandidateQueries:
         result["audit"] = assessment(stage, artifact, result, (context or {}).get("perfAudit"))
         return result
 
-    async def detail(
+    async def load_candidate(
         self, requirement_id: str, kind: DesignKind, stage: str, candidate_id: str, user_id: str
-    ) -> CandidateDetailView:
+    ) -> tuple[AiGenerationCandidate, bool]:
         scope = await self.scope(requirement_id, kind, stage, user_id)
         if scope is None:
             raise ErrNotFound()
@@ -243,8 +246,19 @@ class CandidateQueries:
         current_id = await current_source_candidate_id(
             self.session, chain_id=scope[0], stage_id=scope[1]
         )
+        return candidate, candidate.candidate_id == current_id
+
+    async def detail(
+        self, requirement_id: str, kind: DesignKind, stage: str, candidate_id: str, user_id: str
+    ) -> CandidateDetailView:
+        candidate, is_current = await self.load_candidate(
+            requirement_id, kind, stage, candidate_id, user_id
+        )
         return CandidateDetailView.model_validate(
             {
+                "agent_check": await browser_check(self.session, candidate)
+                if kind == "function"
+                else None,
                 "candidate_id": candidate.candidate_id,
                 "snapshot_id": candidate.snapshot_id,
                 "candidate_token": candidate.candidate_token,
@@ -255,7 +269,7 @@ class CandidateQueries:
                 "frozen_at": candidate.frozen_at,
                 "created_by": candidate.created_by,
                 "created_at": candidate.created_at,
-                "is_current": candidate.candidate_id == current_id,
+                "is_current": is_current,
                 "api_match_context": (
                     (candidate.source_snapshot_json or {}).get("source") or {}
                 ).get("apiMatchContext"),
@@ -265,7 +279,7 @@ class CandidateQueries:
                 ),
                 "perf_review": await self._perf_review(
                     stage,
-                    scope[0],
+                    candidate.chain_id,
                     user_id,
                     candidate.source_snapshot_json,
                     candidate.content,
@@ -276,7 +290,7 @@ class CandidateQueries:
                 "source_inputs": _ui_source(kind, candidate.source_snapshot_json),
                 "material_content": _material_content(kind, stage, candidate.source_snapshot_json),
                 "source_trace": _source_trace(candidate.source_manifest_json),
-                "basis_sources": _basis_sources(candidate.source_manifest_json),
+                "basis_sources": basis_sources(candidate.source_manifest_json),
             }
         )
 
@@ -300,6 +314,11 @@ class CandidateQueries:
         return CurrentStageView(
             stage=stage,
             current_token=slot.content_token,
+            function_review=await imported_review(
+                self.session, requirement_id, slot.source_candidate_id
+            )
+            if kind == "function" and stage == "detailed_cases"
+            else None,
             candidate_id=slot.source_candidate_id,
             source_attempt_id=slot.source_attempt_id,
             content=slot.content,
@@ -324,5 +343,5 @@ class CandidateQueries:
             source_inputs=_ui_source(kind, slot.source_snapshot_json),
             material_content=_material_content(kind, stage, slot.source_snapshot_json),
             source_trace=_source_trace(slot.source_manifest_json),
-            basis_sources=_basis_sources(slot.source_manifest_json),
+            basis_sources=basis_sources(slot.source_manifest_json),
         )

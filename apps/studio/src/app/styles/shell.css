@@ -7,41 +7,6 @@
   font-size: 18px;
 }
 
-.compact-header .project-selector-wrap {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  padding: 0;
-  color: var(--app-context-text);
-  font-size: 13px;
-  line-height: 20px;
-}
-
-.compact-header .project-select {
-  min-width: 0;
-  width: auto;
-  max-width: 220px;
-  flex: 0 1 auto;
-}
-
-.compact-header .project-select .ant-select-selector {
-  padding-inline: 0 !important;
-}
-
-.compact-header .project-select .ant-select-selection-item,
-.compact-header .project-select .ant-select-selection-placeholder {
-  color: var(--app-context-selected);
-  font-size: 14px;
-  line-height: 22px;
-  font-weight: 600;
-}
-
-.compact-header .project-select .ant-select-arrow {
-  color: var(--app-context-arrow);
-  font-size: 11px;
-}
-
 html,
 body,
 #root {
@@ -206,20 +171,6 @@ body,
 .app-shell .app-header-actions {
   position: relative;
   z-index: 1;
-}
-
-.app-shell .project-header-bar.project-header-bar-select-only {
-  min-height: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
-}
-
-
-.app-shell .project-select .ant-select-selector {
-  color: var(--app-glass-text) !important;
-  font-size: 13px;
-  font-weight: 400;
 }
 
 .app-shell .app-header-actions {

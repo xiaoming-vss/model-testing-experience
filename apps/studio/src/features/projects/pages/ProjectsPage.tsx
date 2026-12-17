@@ -1,75 +1,54 @@
-import { ListEmptyState } from '@/shared/components/ListEmptyState'
-import { RequirementCards } from '../components/RequirementCards'
-import { DEFAULT_PAGE_SIZE } from '@/shared/utils/pagination'
-import { ListPagination } from '@/shared/components/ListPagination'
-import { ListSurface } from '@/shared/components/ListSurface'
-import { PageToolbar } from '@/shared/components/PageToolbar'
-import { workbenchTabsClass } from '@/shared/utils/surfaceClasses'
-import projectsOverviewStyles from '../styles/sprint-overview.module.css'
-import { RequirementRowActions } from '../components/RequirementRowActions'
-import '@/shared/styles/list-table.css'
-import '@/shared/styles/surface-tokens.css'
-import { ActionButton } from '@/shared/components/ActionButton'
-import { AppIcon } from '@/shared/icons'
-import { ProjectActionModal } from '@/domain/projects/components/ProjectActionModal'
-import { ProjectActionButton } from '@/domain/projects/components/ProjectActionButton'
-import { ProjectMembersModal } from '../components/ProjectMembersModal'
-import { LinkOutlined } from '@ant-design/icons'
-import { projectRoleLabel, useProjectAccess } from '@/domain/projects/hooks/useProjectAccess'
-import {
-  Alert,
-  Button,
-  Card,
-  Drawer,
-  Divider,
-  Empty,
-  Form,
-  Input,
-  Space,
-  Tag,
-  Typography,
-} from 'antd'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Alert, Button, Empty, Form, Spin } from 'antd'
 import dayjs from 'dayjs'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { ZentaoBindingModal, ZentaoBindingSummary } from '@/features/base-services/components/ZentaoBindingPanel'
-import { RequirementCodeBindingModal } from '@/features/base-services/components/RequirementCodeBindingModal'
+import { ProjectActionButton } from '@/domain/projects/components/ProjectActionButton'
 import { useActiveProject } from '@/domain/projects/hooks/useActiveProject'
+import { useProjectAccess } from '@/domain/projects/hooks/useProjectAccess'
 import { useSprintBoundaryRefresh } from '@/domain/projects/hooks/useSprintBoundaryRefresh'
 import { useSprintFilter } from '@/domain/projects/hooks/useSprintFilter'
-import { SprintFilterSelect } from '@/domain/projects/components/SprintFilterSelect'
-import { RequirementDrawer, type RequirementFormValues } from '@/features/requirements/components/RequirementDrawer'
-import { refreshRequirementAfterEdit } from '@/features/requirements/api/requirementEditCache'
-import {
-  normalizeRequirementDocumentType,
-} from '@/features/requirements/utils/requirementDocument'
-import { SprintBoard } from '../components/SprintBoard'
-import { SprintDrawer } from '@/features/projects/components/SprintDrawer'
 import { useWorkbenchStore } from '@/domain/projects/store/workbench.store'
-import { api, listItems, listTotal, type Project, type Requirement, type Sprint } from '@/services/api'
+import { RequirementCodeBindingModal } from '@/features/base-services/components/RequirementCodeBindingModal'
+import { refreshRequirementAfterEdit } from '@/features/requirements/api/requirementEditCache'
+import type { RequirementListItem } from '@/features/requirements/types'
+import { RequirementDrawer, type RequirementFormValues } from '@/features/requirements/components/RequirementDrawer'
+import { normalizeRequirementDocumentType } from '@/features/requirements/utils/requirementDocument'
+import { api, listItems, listTotal, type Sprint } from '@/services/api'
+import { ActionButton } from '@/shared/components/ActionButton'
+import { ListEmptyState } from '@/shared/components/ListEmptyState'
+import { ListPagination } from '@/shared/components/ListPagination'
+import { ListSurface } from '@/shared/components/ListSurface'
+import '@/shared/styles/list-table.css'
+import '@/shared/styles/surface-tokens.css'
 import { message } from '@/shared/utils/feedback'
+import { DEFAULT_PAGE_SIZE } from '@/shared/utils/pagination'
 import {
   getErrorMessage,
-  normalizeProjectId,
   normalizeRequirementId,
   normalizeSprintId,
   pickEndTime,
   pickStartTime,
 } from '@/utils/format'
 import {
-  buildProjectUpdatePayload,
   buildRequirementMetadataUpdatePayload,
   buildSprintCreatePayload,
   buildSprintUpdatePayload,
 } from '@/utils/updatePayload'
+import { RequirementCards } from '../components/RequirementCards'
+import { RequirementRowActions } from '../components/RequirementRowActions'
+import { SprintDrawer } from '../components/SprintDrawer'
+import { SprintTimelineSidebar } from '../components/SprintTimelineSidebar'
+import { SprintWorkspaceToolbar, type SprintWorkspaceView } from '../components/SprintWorkspaceToolbar'
+import projectsOverviewStyles from '../styles/sprint-overview.module.css'
+import {
+  sprintWorkspaceLayoutClass,
+  sprintWorkspaceLayoutCollapsedClass,
+} from '../utils/sprintSurfaceClasses'
 
-const { Text, Title } = Typography
-
-type RequirementPoolItem = Requirement & {
-  sprintName: string
-  sprintIdForCreate: string
-}
+const SprintEmbeddedDashboard = lazy(() =>
+  import('../components/SprintEmbeddedDashboard').then(({ SprintEmbeddedDashboard }) => ({ default: SprintEmbeddedDashboard })),
+)
 
 type RequirementViewState = {
   projectId?: string
@@ -83,115 +62,92 @@ function toPickerValue(value?: string) {
   return parsed.isValid() ? parsed : undefined
 }
 
+function buildRequirementFormDefaults(requirement: RequirementListItem | undefined, defaultSprintId: string | undefined): RequirementFormValues {
+  const documentType = normalizeRequirementDocumentType(requirement?.documentType) ?? 'richtext'
+  if (requirement) {
+    return {
+      sprintId: requirement.sprintId ?? '', name: requirement.name, documentType, documentContent: '', file: undefined,
+      documentFileName: requirement.documentFilename, documentFilename: requirement.documentFilename, documentDownloadUrl: requirement.documentDownloadUrl,
+    }
+  }
+  return {
+    sprintId: defaultSprintId, name: '', documentType: 'richtext', documentContent: '', file: undefined,
+    documentFileName: undefined, documentFilename: undefined, documentDownloadUrl: undefined,
+  }
+}
+
 export function ProjectsPage() {
-  const { project: accessProject, can } = useProjectAccess()
-  const [deleteProjectId, setDeleteProjectId] = useState<string | null>(null)
+  const { can } = useProjectAccess()
   const queryClient = useQueryClient()
-  const projectModalOpen = useWorkbenchStore((state) => state.projectModalOpen)
-  const editingProject = useWorkbenchStore((state) => state.editingProject)
-  const openProjectModal = useWorkbenchStore((state) => state.openProjectModal)
-  const closeProjectModal = useWorkbenchStore((state) => state.closeProjectModal)
+  const openProjectModal = useWorkbenchStore(state => state.openProjectModal)
   const [sprintDrawerOpen, setSprintDrawerOpen] = useState(false)
   const [editingSprint, setEditingSprint] = useState<Sprint | null>(null)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [requirementDrawerOpen, setRequirementDrawerOpen] = useState(false)
-  const [editingRequirement, setEditingRequirement] = useState<RequirementPoolItem | null>(null)
+  const [editingRequirement, setEditingRequirement] = useState<RequirementListItem | null>(null)
   const [requirementDocumentError, setRequirementDocumentError] = useState<string | undefined>()
   const [requirementDocumentLoading, setRequirementDocumentLoading] = useState(false)
   const [searchParams, setSearchParams] = useSearchParams()
-  const activeBoard = searchParams.get('board') === 'requirements' ? 'requirements' : 'sprints'
-  const [zentaoBindingOpen, setZentaoBindingOpen] = useState(false)
-  const [codeBindingRequirement, setCodeBindingRequirement] = useState<RequirementPoolItem | null>(null)
+  const activeView: SprintWorkspaceView = searchParams.get('view') === 'metrics' ? 'metrics' : 'requirements'
+  const [codeBindingRequirement, setCodeBindingRequirement] = useState<RequirementListItem | null>(null)
   const [requirementView, setRequirementView] = useState<RequirementViewState>({ page: 1 })
   const [requirementPageSize, setRequirementPageSize] = useState(DEFAULT_PAGE_SIZE)
-  const [projectForm] = Form.useForm()
   const [sprintForm] = Form.useForm()
   const [requirementForm] = Form.useForm<RequirementFormValues>()
   const requirementEditHydrationSeq = useRef(0)
   const originalDocumentContent = useRef<string | undefined>(undefined)
-  const { activeProjectId, projects, projectsQuery, setActiveProjectId } = useActiveProject()
-  const panelMatchesProject = searchParams.get('panelProjectId') === activeProjectId
-  const membersOpen = panelMatchesProject && searchParams.get('projectPanel') === 'members' && can('read')
-  const settingsProjectId = panelMatchesProject && searchParams.get('projectPanel') === 'settings' ? activeProjectId : null
-  function closeProjectPanel() {
+  const { activeProjectId, projects, projectsQuery } = useActiveProject()
+
+  function updateWorkspaceParams(patch: { sprint?: string | null; view?: SprintWorkspaceView }) {
     const next = new URLSearchParams(searchParams)
-    next.delete('projectPanel')
-    next.delete('panelProjectId')
-    setSearchParams(next, { replace: true })
+    next.delete('board')
+    if ('sprint' in patch) {
+      if (patch.sprint) next.set('sprint', patch.sprint)
+      else next.delete('sprint')
+    }
+    if ('view' in patch) {
+      if (patch.view === 'metrics') next.set('view', 'metrics')
+      else next.delete('view')
+    }
+    setSearchParams(next)
   }
 
   const sprintParam = searchParams.get('sprint') ?? undefined
   const sprintFilter = useSprintFilter(activeProjectId, {
     controller: {
       value: sprintParam,
-      onChange: (sprintId) => {
-        const next = new URLSearchParams(searchParams)
-        if (sprintId) next.set('sprint', sprintId)
-        else next.delete('sprint')
-        setSearchParams(next)
-      },
+      onChange: (sprintId) => updateWorkspaceParams({ sprint: sprintId ?? null }),
     },
   })
-  const { sprints, sprintsQuery } = sprintFilter
-  const activeProject = useMemo(
-    () => projects.find((project) => normalizeProjectId(project) === activeProjectId),
-    [activeProjectId, projects],
+  const { sprints, sprintsQuery, selectedSprintId, filterOptions: sprintOptions } = sprintFilter
+  const selectedSprint = useMemo(
+    () => sprints.find(sprint => normalizeSprintId(sprint) === selectedSprintId),
+    [selectedSprintId, sprints],
   )
-  const selectedRequirementSprintId = sprintFilter.selectedSprintId
-  const requirementPage = requirementView.projectId === activeProjectId && requirementView.sprintId === selectedRequirementSprintId ? requirementView.page : 1
+  const requirementPage = requirementView.projectId === activeProjectId && requirementView.sprintId === selectedSprintId
+    ? requirementView.page
+    : 1
 
   useEffect(() => {
-    setRequirementView({ projectId: activeProjectId, sprintId: selectedRequirementSprintId, page: 1 })
-  }, [activeProjectId, selectedRequirementSprintId])
-
-  useEffect(() => {
-    if (projectModalOpen) {
-      projectForm.setFieldsValue(editingProject ?? { name: '', description: '' })
-    }
-  }, [editingProject, projectForm, projectModalOpen])
+    setRequirementView({ projectId: activeProjectId, sprintId: selectedSprintId, page: 1 })
+  }, [activeProjectId, selectedSprintId])
 
   useSprintBoundaryRefresh({ sprints, enabled: Boolean(activeProjectId), refresh: sprintsQuery.refetch })
-  const sprintOptions = sprints.map((sprint) => ({ label: sprint.name, value: normalizeSprintId(sprint) }))
 
+  const canLoadRequirements = Boolean(activeProjectId && selectedSprintId) && sprintsQuery.isSuccess && activeView === 'requirements'
   const requirementsQuery = useQuery({
-    queryKey: ['requirementsPool', activeProjectId, selectedRequirementSprintId, requirementPage, requirementPageSize],
+    queryKey: ['requirementsPool', activeProjectId, selectedSprintId, requirementPage, requirementPageSize],
     queryFn: () => api.getProjectRequirements(activeProjectId!, {
       page: requirementPage,
       pageSize: requirementPageSize,
-      sprintId: selectedRequirementSprintId,
+      sprintId: selectedSprintId,
     }),
-    enabled: activeBoard === 'requirements' && Boolean(activeProjectId) && sprintsQuery.isSuccess,
+    enabled: canLoadRequirements,
   })
-  const requirements: RequirementPoolItem[] = listItems(requirementsQuery.data).map(requirement => ({
-    ...requirement,
-    sprintIdForCreate: requirement.sprintId ?? '',
-  }))
-  const visibleRequirements = requirements
-
-  const saveProjectMutation = useMutation({
-    mutationFn: (values: Pick<Project, 'name' | 'description'>) =>
-      editingProject
-        ? api.updateProject(normalizeProjectId(editingProject), buildProjectUpdatePayload(editingProject, values))
-        : api.createProject(values),
-    onSuccess: (project) => {
-      message.success(editingProject ? '项目已更新' : '项目已创建')
-      closeProjectModal()
-      projectForm.resetFields()
-      queryClient.invalidateQueries({ queryKey: ['projects'] })
-      if (!editingProject && project) setActiveProjectId(normalizeProjectId(project))
-    },
-  })
-
-  const deleteProjectMutation = useMutation({
-    mutationFn: api.deleteProject,
-    onSuccess: () => {
-      message.success('项目已删除')
-      setActiveProjectId(undefined)
-      queryClient.invalidateQueries({ queryKey: ['projects'] })
-    },
-    onError: (error) => {
-      message.error(getErrorMessage(error))
-    },
-  })
+  const requirements = listItems(requirementsQuery.data)
+  const activeRequirementTotal = requirementsQuery.isSuccess
+    ? listTotal(requirementsQuery.data)
+    : selectedSprint?.requirementCount
 
   const saveSprintMutation = useMutation({
     mutationFn: (values: Parameters<typeof buildSprintCreatePayload>[0]) => {
@@ -200,18 +156,21 @@ export function ProjectsPage() {
       }
       return api.createSprint(activeProjectId!, buildSprintCreatePayload(values))
     },
-    onSuccess: () => {
+    onSuccess: (createdOrUpdated) => {
+      const createdId = !editingSprint && createdOrUpdated ? normalizeSprintId(createdOrUpdated) : ''
       message.success(editingSprint ? '迭代已更新' : '迭代已创建')
       closeSprintDrawer()
       queryClient.invalidateQueries({ queryKey: ['sprints', activeProjectId] })
       queryClient.invalidateQueries({ queryKey: ['requirementsPool', activeProjectId] })
+      if (createdId) updateWorkspaceParams({ sprint: createdId, view: 'requirements' })
     },
   })
 
   const deleteSprintMutation = useMutation({
     mutationFn: api.deleteSprint,
-    onSuccess: () => {
+    onSuccess: (_data, deletedId) => {
       message.success('迭代已删除')
+      if (deletedId === selectedSprintId) updateWorkspaceParams({ sprint: null })
       queryClient.invalidateQueries({ queryKey: ['sprints', activeProjectId] })
       queryClient.invalidateQueries({ queryKey: ['requirementsPool', activeProjectId] })
     },
@@ -251,6 +210,7 @@ export function ProjectsPage() {
     onSuccess: async ({ requirementId, documentReplaced, projectId }) => {
       if (requirementId) await refreshRequirementAfterEdit(queryClient, requirementId, documentReplaced, projectId)
       else void queryClient.invalidateQueries({ queryKey: ['requirementsPool', projectId] })
+      void queryClient.invalidateQueries({ queryKey: ['sprints', projectId] })
       message.success(requirementId ? '需求已更新' : '需求已创建')
       closeRequirementDrawer()
     },
@@ -261,6 +221,7 @@ export function ProjectsPage() {
     onSuccess: () => {
       message.success('需求已删除')
       queryClient.invalidateQueries({ queryKey: ['requirementsPool', activeProjectId] })
+      queryClient.invalidateQueries({ queryKey: ['sprints', activeProjectId] })
     },
   })
 
@@ -274,12 +235,7 @@ export function ProjectsPage() {
             startTime: toPickerValue(pickStartTime(sprint)),
             endTime: toPickerValue(pickEndTime(sprint)),
           }
-        : {
-            name: '',
-            description: '',
-            startTime: undefined,
-            endTime: undefined,
-          },
+        : { name: '', description: '', startTime: undefined, endTime: undefined },
     )
     setSprintDrawerOpen(true)
   }
@@ -290,13 +246,11 @@ export function ProjectsPage() {
     sprintForm.resetFields()
   }
 
-  async function hydrateRequirementRichTextDocument(requirement: RequirementPoolItem, sequence: number) {
+  async function hydrateRequirementRichTextDocument(requirement: RequirementListItem, sequence: number) {
     setRequirementDocumentLoading(true)
-
     try {
       const response = await api.downloadRequirementDocument(normalizeRequirementId(requirement))
       const documentContent = await response.blob.text()
-
       if (requirementEditHydrationSeq.current !== sequence) return
       originalDocumentContent.current = documentContent.trim()
       requirementForm.setFieldValue('documentContent', documentContent)
@@ -305,50 +259,21 @@ export function ProjectsPage() {
       if (requirementEditHydrationSeq.current !== sequence) return
       setRequirementDocumentError(`需求正文加载失败：${getErrorMessage(loadError)}`)
     } finally {
-      if (requirementEditHydrationSeq.current === sequence) {
-        setRequirementDocumentLoading(false)
-      }
+      if (requirementEditHydrationSeq.current === sequence) setRequirementDocumentLoading(false)
     }
   }
 
-  function openRequirementDrawer(requirement?: RequirementPoolItem) {
+  function openRequirementDrawer(requirement?: RequirementListItem) {
     const sequence = requirementEditHydrationSeq.current + 1
     requirementEditHydrationSeq.current = sequence
     originalDocumentContent.current = undefined
-    const normalizedDocumentType = normalizeRequirementDocumentType(requirement?.documentType) ?? 'richtext'
-
+    const defaults = buildRequirementFormDefaults(requirement, selectedSprintId ?? sprintOptions[0]?.value)
     setRequirementDocumentError(undefined)
     setEditingRequirement(requirement ?? null)
-    requirementForm.setFieldsValue(
-      requirement
-        ? {
-            sprintId: requirement.sprintIdForCreate,
-            name: requirement.name,
-            documentType: normalizedDocumentType,
-            documentContent: '',
-            file: undefined,
-            documentFileName: requirement.documentFilename,
-            documentFilename: requirement.documentFilename,
-            documentDownloadUrl: requirement.documentDownloadUrl,
-          }
-        : {
-            sprintId: selectedRequirementSprintId ?? sprintOptions[0]?.value,
-            name: '',
-            documentType: 'richtext',
-            documentContent: '',
-            file: undefined,
-            documentFileName: undefined,
-            documentFilename: undefined,
-            documentDownloadUrl: undefined,
-          },
-    )
+    requirementForm.setFieldsValue(defaults)
     setRequirementDrawerOpen(true)
-
-    if (requirement && normalizedDocumentType === 'richtext') {
-      void hydrateRequirementRichTextDocument(requirement, sequence)
-    } else {
-      setRequirementDocumentLoading(false)
-    }
+    if (requirement && defaults.documentType === 'richtext') void hydrateRequirementRichTextDocument(requirement, sequence)
+    else setRequirementDocumentLoading(false)
   }
 
   function closeRequirementDrawer() {
@@ -359,17 +284,24 @@ export function ProjectsPage() {
     requirementForm.resetFields()
   }
 
-  const renderRequirementActions = (requirement: RequirementPoolItem) => (
-      <RequirementRowActions name={requirement.name} canWrite={can('write')}
-        deleting={deleteRequirementMutation.isPending && deleteRequirementMutation.variables === normalizeRequirementId(requirement)}
-        onEdit={() => openRequirementDrawer(requirement)}
-        onCodeBind={() => setCodeBindingRequirement(requirement)}
-        onDelete={() => deleteRequirementMutation.mutateAsync(normalizeRequirementId(requirement))} />
+  const renderRequirementActions = (requirement: RequirementListItem) => (
+    <RequirementRowActions
+      name={requirement.name}
+      canWrite={can('write')}
+      deleting={deleteRequirementMutation.isPending && deleteRequirementMutation.variables === normalizeRequirementId(requirement)}
+      onEdit={() => openRequirementDrawer(requirement)}
+      onCodeBind={() => setCodeBindingRequirement(requirement)}
+      onDelete={() => deleteRequirementMutation.mutateAsync(normalizeRequirementId(requirement))}
+    />
   )
-  const refreshRequirements = () => { void sprintsQuery.refetch(); void requirementsQuery.refetch() }
+  const refreshRequirements = () => {
+    void sprintsQuery.refetch()
+    if (canLoadRequirements) void requirementsQuery.refetch()
+  }
+  const workspaceLayoutClass = sidebarCollapsed ? sprintWorkspaceLayoutCollapsedClass : sprintWorkspaceLayoutClass
 
   return (
-    <div className={`workbench-page project-overview-page tp-list-surface tp-surface${activeBoard === 'requirements' ? ' requirements-page' : ''} ${projectsOverviewStyles.root}`}>
+    <div className={`workbench-page project-overview-page requirements-page tp-list-surface tp-surface flex min-h-0 flex-1 flex-col px-[var(--app-page-gutter)] pt-3 pb-4 ${projectsOverviewStyles.root}`}>
       {projectsQuery.error ? <Alert showIcon type="error" title={getErrorMessage(projectsQuery.error)} /> : null}
 
       {!projectsQuery.isLoading && projects.length === 0 ? (
@@ -381,128 +313,98 @@ export function ProjectsPage() {
           </Empty>
         </div>
       ) : (
-        <>
-          <div className={`workbench-tabs ${workbenchTabsClass}`}>
-            {activeBoard === 'requirements' ? (
-              <PageToolbar ariaLabel="需求列表标题" className="requirements-list-page-header"
-                title={<div className="requirements-list-heading flex min-w-0 flex-wrap items-center gap-2">
-                  <span className="requirements-list-title-accent h-[14px] w-[3px] flex-none rounded-[2px] bg-[var(--srf-accent)]" aria-hidden="true"></span>
-                  <h1 className="tp-list-title">需求</h1>
-                  <span className="requirements-list-count whitespace-nowrap text-[11px] leading-[18px] text-[var(--srf-text-secondary)]">共 {listTotal(requirementsQuery.data)} 条</span>
-                  <SprintFilterSelect value={sprintFilter.selectValue} options={sprintFilter.filterOptions}
-                    loading={sprintFilter.loading} onChange={sprintFilter.selectSprint} />
-                </div>}
-                actions={<div className="requirements-list-tools tp-refresh-actions ml-auto">
-                  <ActionButton operation="refresh" loading={requirementsQuery.isFetching || sprintsQuery.isFetching} onClick={refreshRequirements}>刷新</ActionButton>
-                  <ProjectActionButton action="write" type="primary" operation="create" disabled={!activeProjectId || !sprints.length} onClick={() => openRequirementDrawer()}>新建需求</ProjectActionButton>
-                </div>} />
-            ) : null}
-            {activeBoard === 'sprints' ? (
-              <PageToolbar ariaLabel="迭代列表标题" className="sprint-board-page-header"
-                title={<div className="project-overview-summary flex min-w-0 flex-1 items-center gap-3 max-narrow:max-w-full max-narrow:flex-wrap max-narrow:gap-x-3 max-narrow:gap-y-1 [&>.ant-space]:shrink-0">
-                  <Space align="center" size={10}><Title level={4} style={{ margin: 0 }}>{activeProject?.name || '项目概览'}</Title>{projectRoleLabel(accessProject) ? <Tag>{projectRoleLabel(accessProject)}</Tag> : null}</Space>
-                  <div className="project-overview-description min-w-0">
-                    <Text type="secondary" className="project-description-text" title={activeProject?.description || '暂无描述'}>
-                      项目描述：{activeProject?.description || '暂无描述'}
-                    </Text>
-                  </div>
-                </div>}
-                actions={<div className="sprint-board-tools tp-refresh-actions ml-auto flex flex-wrap gap-2">
-                  <ActionButton operation="refresh" loading={sprintsQuery.isFetching} onClick={() => { void sprintsQuery.refetch() }}>刷新</ActionButton>
-                  <ProjectActionButton action="write" operation="create" type="primary" disabled={!activeProjectId} onClick={() => openSprintDrawer()}>新建迭代</ProjectActionButton>
-                </div>} />
-            ) : null}
-            {activeBoard === 'sprints' ? (
-              <SprintBoard key={activeProjectId} projectId={activeProjectId} sprints={sprints}
-                loading={sprintsQuery.isLoading} refreshing={sprintsQuery.isFetching} error={sprintsQuery.error}
-                deletingId={deleteSprintMutation.isPending ? deleteSprintMutation.variables : undefined}
-                onRefresh={() => { void sprintsQuery.refetch() }}
-                onEdit={openSprintDrawer} onDelete={id => deleteSprintMutation.mutate(id)} />
-            ) : (
-              <ListSurface className="requirements-list-panel" scrollClassName="requirements-list-scroll"
-                notices={<>
+        <div className={workspaceLayoutClass}>
+          <SprintTimelineSidebar
+            sprints={sprints}
+            selectedSprintId={selectedSprintId}
+            activeRequirementTotal={activeRequirementTotal}
+            collapsed={sidebarCollapsed}
+            loading={sprintsQuery.isLoading}
+            error={sprintsQuery.error}
+            deletingId={deleteSprintMutation.isPending ? deleteSprintMutation.variables : undefined}
+            onToggleCollapse={() => setSidebarCollapsed(prev => !prev)}
+            onSelectSprint={id => sprintFilter.selectSprint(id)}
+            onCreateSprint={() => openSprintDrawer()}
+            onEditSprint={openSprintDrawer}
+            onDeleteSprint={id => deleteSprintMutation.mutate(id)}
+            onRetry={() => { void sprintsQuery.refetch() }}
+          />
+
+          {activeView === 'metrics' && selectedSprint && activeProjectId && selectedSprintId ? (
+            <Suspense fallback={<section className="tp-board tp-list-panel grid min-h-0 min-w-0 place-items-center"><Spin /></section>}>
+              <SprintEmbeddedDashboard
+                projectId={activeProjectId}
+                sprintId={selectedSprintId}
+                sprint={selectedSprint}
+                requirementTotal={activeRequirementTotal ?? 0}
+                onChangeView={view => updateWorkspaceParams({ view })}
+              />
+            </Suspense>
+          ) : (
+            <ListSurface
+              className="requirements-list-panel min-h-0 min-w-0"
+              scrollClassName="requirements-list-scroll"
+              toolbar={
+                <SprintWorkspaceToolbar
+                  sprint={selectedSprint}
+                  activeView="requirements"
+                  requirementTotal={activeRequirementTotal ?? 0}
+                  onChangeView={view => updateWorkspaceParams({ view })}
+                  actions={
+                    <>
+                      <ActionButton operation="refresh" loading={requirementsQuery.isFetching || sprintsQuery.isFetching} onClick={refreshRequirements}>
+                        刷新
+                      </ActionButton>
+                      <ProjectActionButton action="write" type="primary" operation="create" disabled={!selectedSprint} onClick={() => openRequirementDrawer()}>
+                        新建需求
+                      </ProjectActionButton>
+                    </>
+                  }
+                />
+              }
+              notices={
+                <>
                   {sprintsQuery.error ? <Alert showIcon type="error" title={getErrorMessage(sprintsQuery.error)} action={<Button onClick={refreshRequirements}>重试读取</Button>} /> : null}
                   {requirementsQuery.error ? <Alert showIcon type="error" title={getErrorMessage(requirementsQuery.error)} action={<Button onClick={refreshRequirements}>重试读取</Button>} /> : null}
-                </>}
-                footer={<ListPagination
+                </>
+              }
+              footer={
+                <ListPagination
                   loading={requirementsQuery.isFetching || requirementsQuery.isError}
                   current={requirementPage}
                   pageSize={requirementPageSize}
                   total={listTotal(requirementsQuery.data)}
                   onChange={(page, pageSize) => {
-                    setRequirementView({
-                      projectId: activeProjectId,
-                      sprintId: selectedRequirementSprintId,
-                      page,
-                    })
+                    setRequirementView({ projectId: activeProjectId, sprintId: selectedSprintId, page })
                     setRequirementPageSize(pageSize)
                   }}
-                />}>
-                {sprintsQuery.isLoading || requirementsQuery.isLoading ? (
-                  <ListEmptyState description="需求加载中..." image={Empty.PRESENTED_IMAGE_SIMPLE} />
-                ) : null}
-                {!sprintsQuery.isLoading && !sprintsQuery.error && sprints.length === 0 ? (
-                  <Empty description="请先创建迭代，再添加需求" />
-                ) : null}
-                {!sprintsQuery.isLoading && !requirementsQuery.isLoading && !requirementsQuery.error && sprints.length > 0 && visibleRequirements.length === 0 ? (
-                  <Empty description="暂无需求" />
-                ) : null}
-                {!sprintsQuery.isLoading && !requirementsQuery.isLoading && visibleRequirements.length > 0 ? (
-                  <RequirementCards requirements={visibleRequirements} renderActions={renderRequirementActions} />
-                ) : null}
-              </ListSurface>
-            )}
-          </div>
-        </>
+                />
+              }
+            >
+              {sprintsQuery.isLoading || (Boolean(selectedSprintId) && requirementsQuery.isLoading) ? (
+                <ListEmptyState description="需求加载中..." image={Empty.PRESENTED_IMAGE_SIMPLE} />
+              ) : null}
+              {!sprintsQuery.isLoading && !sprintsQuery.error && sprints.length === 0 ? (
+                <ListEmptyState description="请先创建迭代，再添加需求">
+                  <ProjectActionButton action="write" type="primary" operation="create" onClick={() => openSprintDrawer()}>
+                    新建迭代
+                  </ProjectActionButton>
+                </ListEmptyState>
+              ) : null}
+              {!sprintsQuery.isLoading && !requirementsQuery.isLoading && !requirementsQuery.error && sprints.length > 0 && requirements.length === 0 ? (
+                <ListEmptyState description="当前迭代下暂无需求">
+                  <ProjectActionButton action="write" type="primary" operation="create" onClick={() => openRequirementDrawer()}>
+                    新建需求
+                  </ProjectActionButton>
+                </ListEmptyState>
+              ) : null}
+              {!sprintsQuery.isLoading && !requirementsQuery.isLoading && requirements.length > 0 ? (
+                <RequirementCards requirements={requirements} renderActions={renderRequirementActions} />
+              ) : null}
+            </ListSurface>
+          )}
+        </div>
       )}
-
-      <Drawer title="项目设置" className="project-settings-drawer" size={480} styles={{ body: { padding: 24 } }} open={Boolean(settingsProjectId && settingsProjectId === activeProjectId && activeProject && can('manage'))} onClose={() => closeProjectPanel()}>
-        {activeProject && settingsProjectId === activeProjectId && can('manage') ? <>
-          <Title level={5}>基本信息</Title>
-          <Card size="small">
-            <div className="project-settings-row flex items-center justify-between gap-4">
-              <div className="project-settings-copy min-w-0 [overflow-wrap:anywhere]"><Text type="secondary">项目名称</Text><div><Text strong>{activeProject.name}</Text></div></div>
-              <ProjectActionButton action="manage" operation="edit" className="shrink-0" onClick={() => { closeProjectPanel(); openProjectModal(activeProject) }}>编辑</ProjectActionButton>
-            </div>
-            <div style={{ marginTop: 12 }}><Text type="secondary">{activeProject.description || '暂无描述'}</Text></div>
-          </Card>
-          <Title level={5} style={{ marginTop: 24 }}>外部绑定</Title>
-          <Card size="small">
-            <div className="project-settings-row flex items-center justify-between gap-4">
-              <Space size={10}><AppIcon name="zentao" size={32} /><Text strong>禅道</Text></Space>
-              <ProjectActionButton action="manage" icon={<LinkOutlined />} className="shrink-0" onClick={() => { closeProjectPanel(); if (activeProjectId) setZentaoBindingOpen(true) }}>配置</ProjectActionButton>
-            </div>
-            {activeProjectId ? <ZentaoBindingSummary projectId={activeProjectId} /> : null}
-          </Card>
-          <Divider style={{ margin: '32px 0 20px' }} />
-          <div className="project-settings-row flex items-center justify-between gap-4">
-            <Text type="secondary">项目操作</Text>
-            <ProjectActionButton action="manage" danger operation="delete" className="shrink-0" onClick={() => { closeProjectPanel(); if (activeProjectId) setDeleteProjectId(activeProjectId) }}>删除项目</ProjectActionButton>
-          </div>
-        </> : null}
-      </Drawer>
-
-      <ProjectActionModal action="manage" projectId={deleteProjectId ?? undefined} title="确认删除当前项目？" open={Boolean(deleteProjectId)} okText="删除项目" cancelText="取消" okButtonProps={{ danger: true }} confirmLoading={deleteProjectMutation.isPending} onCancel={() => setDeleteProjectId(null)} onOk={() => { if (deleteProjectId) deleteProjectMutation.mutate(deleteProjectId, { onSuccess: () => setDeleteProjectId(null) }) }}>
-        <Text>确认删除该项目？</Text>
-      </ProjectActionModal>
-      {membersOpen && activeProjectId ? <ProjectMembersModal key={activeProjectId} projectId={activeProjectId} onClose={() => closeProjectPanel()} /> : null}
-      <ProjectActionModal action={editingProject ? 'manage' : undefined}
-        title={editingProject ? '编辑项目' : '新建项目'}
-        open={projectModalOpen}
-        onCancel={closeProjectModal}
-        onOk={() => projectForm.submit()}
-        confirmLoading={saveProjectMutation.isPending}
-      >
-        {saveProjectMutation.error ? <Alert showIcon type="error" title={getErrorMessage(saveProjectMutation.error)} /> : null}
-        <Form form={projectForm} layout="vertical" onFinish={(values) => saveProjectMutation.mutate(values)} requiredMark={false}>
-          <Form.Item name="name" label="项目名称" rules={[{ required: true, message: '请输入项目名称' }]}>
-            <Input maxLength={64} />
-          </Form.Item>
-          <Form.Item name="description" label="项目描述">
-            <Input.TextArea maxLength={256} rows={4} />
-          </Form.Item>
-        </Form>
-      </ProjectActionModal>
 
       <SprintDrawer
         title={editingSprint ? '编辑迭代' : '新建迭代'}
@@ -511,7 +413,7 @@ export function ProjectsPage() {
         loading={saveSprintMutation.isPending}
         error={saveSprintMutation.error}
         onClose={closeSprintDrawer}
-        onFinish={(values) => saveSprintMutation.mutate(values)}
+        onFinish={values => saveSprintMutation.mutate(values)}
       />
 
       <RequirementDrawer
@@ -532,7 +434,7 @@ export function ProjectsPage() {
         mode={editingRequirement ? 'edit' : 'create'}
         sprintOptions={editingRequirement ? undefined : sprintOptions}
         onClose={closeRequirementDrawer}
-        onFinish={(values) => saveRequirementMutation.mutate(values)}
+        onFinish={values => saveRequirementMutation.mutate(values)}
       />
 
       {codeBindingRequirement && activeProjectId ? (
@@ -544,16 +446,6 @@ export function ProjectsPage() {
           requirementName={codeBindingRequirement.name}
         />
       ) : null}
-
-      {zentaoBindingOpen && activeProjectId ? (
-        <ZentaoBindingModal
-          open
-          onClose={() => setZentaoBindingOpen(false)}
-          projectId={activeProjectId}
-          title={`绑定禅道项目 · ${activeProject?.name ?? ''}`}
-        />
-      ) : null}
-
     </div>
   )
 }

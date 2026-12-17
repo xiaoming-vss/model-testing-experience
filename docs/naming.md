@@ -4,6 +4,7 @@
 
 | 对象 | 当前名称 |
 | --- | --- |
+| 独立 CLI 命令 | `mtx` |
 | 前端 npm 包 | `@mtx/studio` |
 | 控制面 Python 发行包与启动命令 | `mtx-control-plane` |
 | AI Worker Python 发行包与启动命令 | `mtx-ai-worker` |

@@ -79,6 +79,15 @@ class RequirementService:
         sprint_id: str,
         body: CreateRequirementRequest,
     ) -> dict:
+        requirement = await self.stage_create(user_id, sprint_id, body)
+        await self.requirements.commit()
+        await self.requirements.refresh(requirement)
+        return dump_requirement(requirement)
+
+    async def stage_create(
+        self, user_id: str, sprint_id: str, body: CreateRequirementRequest
+    ) -> Requirement:
+        """Stage the requirement, its document and initial generation chains together."""
         sprint = await self.sprints.get_accessible_entity(user_id, sprint_id, action="write")
         existing = await self.requirements.get_active_by_sprint_and_name(sprint_id, body.name)
         if existing is not None:
@@ -103,9 +112,7 @@ class RequirementService:
         self.requirements.add(requirement)
         if self.initialize_generation is not None:
             await self.initialize_generation(requirement, sprint.project_id, user_id)
-        await self.requirements.commit()
-        await self.requirements.refresh(requirement)
-        return dump_requirement(requirement)
+        return requirement
 
     async def list(
         self, user_id: str, sprint_id: str, page: int = 1, page_size: int = 20

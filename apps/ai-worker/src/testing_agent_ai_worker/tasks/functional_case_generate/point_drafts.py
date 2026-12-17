@@ -25,7 +25,7 @@ def draft_groups(scope: dict[str, Any]) -> list[PointDraftGroup]:
     objects = scope.get("testObjects", [])
     if len(objects) < 2:
         return []
-    size = math.ceil(len(objects) / 3)
+    size = min(4, math.ceil(len(objects) / 3))
     groups = []
     for offset in range(0, len(objects), size):
         batch = objects[offset : offset + size]

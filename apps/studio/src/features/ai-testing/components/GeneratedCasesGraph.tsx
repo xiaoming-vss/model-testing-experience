@@ -1,3 +1,4 @@
+import { changeLabels } from '../utils/functionChanges'
 import { Background, BackgroundVariant, Handle, Position, ReactFlow, type NodeProps, type ReactFlowInstance } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import { CheckCircleFilled, CloseOutlined, DeleteOutlined, PlayCircleOutlined, SnippetsOutlined } from '@ant-design/icons'
@@ -88,18 +89,22 @@ function CaseDetailCard({ entry, editable, canDelete, onChangeCase, onDelete, on
   onClose: () => void
 }) {
   const { testCase } = entry
+  const actions = useGraphActions()
   const priority = toDisplayText(testCase.raw.priority)
   return <article className={cx(styles.detailCard, 'nowheel', 'nodrag')} aria-label="用例详情">
     <div className={styles.detailHead}>
       <div className={styles.detailTags}>
-        <span className={cx(styles.tag, styles.tagType)}>{entry.caseType}</span>
+        <span className={cx(styles.tag, changeTone[entry.changeType])}>{changeLabels[entry.changeType]}</span>
+        {entry.status && <span className={styles.tag}>{entry.status}</span>}
+        {!entry.finding && <span className={cx(styles.tag, styles.tagType)}>{entry.caseType}</span>}
         {priority && <span className={cx(styles.tag, styles.tagPriority)}>{/^\d+$/.test(priority) ? `P${priority}` : priority}</span>}
       </div>
       <span className="ml-auto inline-flex flex-none items-center gap-1">
-        {editable ? <>
-          {canDelete && onChangeCase ? <Button type="text" size="small" className={cx(styles.detailAction, styles.detailActionDanger)} icon={<DeleteOutlined aria-hidden />} title="删除用例" aria-label={`删除用例：${testCase.displayName}`} onClick={() => onDelete?.(entry)} /> : null}
-          <Button type="text" size="small" className={styles.detailAction} icon={<CloseOutlined aria-hidden />} title="关闭用例详情" aria-label="关闭用例详情" onClick={onClose} />
-        </> : <Button type="text" size="small" className={styles.detailAction} icon={<CloseOutlined aria-hidden />} title="关闭用例详情" aria-label="关闭用例详情" onClick={onClose} />}
+        {entry.finding && <Button type="link" size="small" onClick={() => actions.onCaseSelect(entry.key)}>
+          {entry.finding.draft ? actions.canEdit ? '编辑草稿' : '查看对照' : '核验依据'}
+        </Button>}
+        {editable && canDelete && onChangeCase ? <Button type="text" size="small" className={cx(styles.detailAction, styles.detailActionDanger)} icon={<DeleteOutlined aria-hidden />} title="删除用例" aria-label={`删除用例：${testCase.displayName}`} onClick={() => onDelete?.(entry)} /> : null}
+        <Button type="text" size="small" className={styles.detailAction} icon={<CloseOutlined aria-hidden />} title="关闭用例详情" aria-label="关闭用例详情" onClick={onClose} />
       </span>
     </div>
     <p className={styles.breadcrumb}>{entry.moduleName}</p>
@@ -150,6 +155,13 @@ function TreeNode({ data }: { data: Extract<GeneratedCasesNodeData, { kind: 'roo
   </CaseTreeNode>
 }
 
+const changeTone = {
+  new: 'bg-[var(--app-status-approved-bg)] text-[var(--app-status-approved-text)]',
+  modify: 'bg-app-accent-surface text-app-accent',
+  invalidate: 'bg-[var(--app-status-warning-bg)] text-[var(--app-status-warning-text)]',
+  reuse: 'bg-app-surface-hover text-app-surface-text-muted',
+}
+
 function CaseNode({ entry }: { entry: GeneratedCaseEntry }) {
   const actions = useGraphActions()
   return <>
@@ -164,9 +176,12 @@ function CaseNode({ entry }: { entry: GeneratedCaseEntry }) {
         onClick={(event) => { event.stopPropagation(); actions.onCaseSelect(entry.key) }}
         onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); actions.onCaseSelect(entry.key) } }}
       >
-        <span className={cx('ai-case-name-tree-node-label', workbenchStyles.pointName, actions.canDelete && 'pr-6')}>{entry.testCase.displayName}</span>
+        <span className={cx('ai-case-name-tree-node-label', workbenchStyles.pointName, actions.canDelete && !entry.finding && 'pr-6')}>
+          <span className={cx('mr-1 rounded px-1 text-[11px] font-semibold', changeTone[entry.changeType])}>{changeLabels[entry.changeType]}</span>
+          {entry.status && <span className="mr-1 text-[11px] text-app-surface-text-muted">{entry.status}</span>}
+          {entry.testCase.displayName}</span>
       </div>
-      {actions.canDelete ? <Button
+      {actions.canDelete && !entry.finding ? <Button
         type="text"
         size="small"
         className={cx(styles.caseDelete, 'nodrag')}
@@ -187,8 +202,8 @@ function GeneratedCaseNode({ data }: NodeProps<GeneratedCasesFlowNode>) {
     <Handle type="target" position={Position.Left} className={workbenchStyles.handle} />
     <CaseDetailCard
       entry={data.entry}
-      editable={actions.canEdit}
-      canDelete={actions.canDelete}
+      editable={actions.canEdit && !data.entry.finding}
+      canDelete={actions.canDelete && !data.entry.finding}
       onChangeCase={actions.onChangeCase}
       onDelete={actions.onDeleteCase}
       onClose={actions.onCloseDetail}

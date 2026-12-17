@@ -276,6 +276,8 @@ class WorkerRunner:
             except (OSError, ValueError, RecursionError):
                 raise CheckpointSaveError from None
 
+        reporter = TaskReporter(submit_progress, stage_checkpoint)
+
         def execute() -> TaskResult | None:
             if stopped():
                 raise LeaseLostError
@@ -292,7 +294,7 @@ class WorkerRunner:
                 return self.executor.execute(
                     task,
                     started_at,
-                    TaskReporter(submit_progress, stage_checkpoint),
+                    reporter,
                 )
 
         # 凭证缺失属于执行前失败，直接回传 failed，不进入 started/heartbeat。
@@ -395,7 +397,8 @@ class WorkerRunner:
             return None
 
         if result is not None:
-            self._submit_result(task, result, lease_state, stopped)
+            if self._submit_result(task, result, lease_state, stopped):
+                reporter.after_delivery.close()
         elif checkpoint_outbox is not None:
             LOGGER.error(
                 "task returned no result or checkpoint: task_id=%s attempt_id=%s stage=%s",
@@ -460,9 +463,9 @@ class WorkerRunner:
         result: TaskResult,
         lease_state: _LeaseState,
         stopped: Callable[[], bool],
-    ) -> None:
+    ) -> bool:
         if lease_state.lost:
-            return
+            return False
         cutoff = lease_state.lease_deadline()
         try:
             self.result_sink.submit_result(
@@ -487,6 +490,8 @@ class WorkerRunner:
                 task.attempt_id,
                 type(exc).__name__,
             )
+            return False
+        return True
 
     def _preserve_result(
         self,

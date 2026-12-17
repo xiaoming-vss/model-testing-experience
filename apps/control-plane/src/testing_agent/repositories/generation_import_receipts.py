@@ -1,5 +1,6 @@
 """Idempotent, self-contained receipts for current-content formal imports."""
 
+from collections.abc import Mapping
 from copy import deepcopy
 from datetime import UTC, datetime
 from typing import Any, cast
@@ -19,6 +20,8 @@ from testing_agent.models.api_collection import ApiCollection
 from testing_agent.models.function_test_case import FunctionTestCase
 from testing_agent.models.function_test_suite import FunctionTestSuite
 from testing_agent.models.generation_candidates import RequirementGenerationChain
+from testing_agent.models.requirement import Requirement
+from testing_agent.models.sprint import Sprint
 from testing_agent.models.ui_test_case import UiTestCase
 from testing_agent.models.ui_test_suite import UiTestSuite
 
@@ -173,6 +176,7 @@ async def record_current_import(
     target_id: str,
     actor_id: str,
     changes: list[dict[str, Any]],
+    function_review: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Record imported targets and point each target to its durable receipt.
 
@@ -198,6 +202,8 @@ async def record_current_import(
         raise ErrBadRequest()
     evidence = import_source_evidence(source.source_snapshot)
     evidence["upstreamOutputs"] = deepcopy(list(source.upstream_outputs))
+    if function_review is not None:
+        evidence["functionReview"] = dict(function_review)
     now = datetime.now(UTC)
     records = []
     changed_ids: set[str] = set()
@@ -207,6 +213,36 @@ async def record_current_import(
     for change in changes:
         identifier = change.get("targetId")
         ids = change.get("changedCaseIds")
+        actions = change.get("historyActions")
+        reused = change.get("reusedCaseIds", [])
+        if not isinstance(reused, list) or (
+            reused
+            and (
+                source.kind != "function"
+                or actions is not None
+                or not function_review
+                or any(
+                    not isinstance(k, str) or function_review.get("history:" + k) != "confirm"
+                    for k in reused
+                )
+                or len(set(reused)) != len(reused)
+            )
+        ):
+            raise ErrBadRequest()
+        if actions is not None:
+            if (
+                not isinstance(actions, dict)
+                or not actions
+                or source.kind != "function"
+                or not function_review
+                or any(
+                    action not in ("modify", "invalidate", "reuse")
+                    or function_review.get("history:" + k) != "confirm"
+                    for k, action in actions.items()
+                )
+                or ids != sorted(k for k, v in actions.items() if v != "reuse")
+            ):
+                raise ErrBadRequest()
         if (
             change.get("targetType") != expected_type
             or not isinstance(identifier, str)
@@ -214,7 +250,7 @@ async def record_current_import(
             or identifier in seen_targets
             or (source.kind != "function" and identifier != target_id)
             or not isinstance(ids, list)
-            or not ids
+            or (not ids and not actions and not reused)
             or any(not isinstance(item, str) or not item for item in ids)
             or len(set(ids)) != len(ids)
         ):
@@ -225,7 +261,19 @@ async def record_current_import(
                 select(FunctionTestSuite)
                 .where(
                     FunctionTestSuite.suite_id == identifier,
-                    FunctionTestSuite.requirement_id == source.requirement_id,
+                    FunctionTestSuite.requirement_id == source.requirement_id
+                    if actions is None
+                    else FunctionTestSuite.requirement_id.in_(
+                        select(Requirement.requirement_id)
+                        .join(Sprint, Sprint.sprint_id == Requirement.sprint_id)
+                        .where(
+                            Sprint.project_id
+                            == select(Sprint.project_id)
+                            .join(Requirement, Requirement.sprint_id == Sprint.sprint_id)
+                            .where(Requirement.requirement_id == source.requirement_id)
+                            .scalar_subquery()
+                        )
+                    ),
                 )
                 .with_for_update()
                 .execution_options(populate_existing=True)
@@ -265,16 +313,19 @@ async def record_current_import(
             parent = UiTestCase.suite_id
         if target is None:
             raise ErrBadRequest()
+        if set(ids).intersection(reused):
+            raise ErrBadRequest()
+        checked_ids = list(actions) if actions else ids + reused
         actual = set(
             (
                 await session.scalars(
                     select(case_model.case_id)
-                    .where(parent == identifier, case_model.case_id.in_(ids))
+                    .where(parent == identifier, case_model.case_id.in_(checked_ids))
                     .with_for_update()
                 )
             ).all()
         )
-        if actual != set(ids):
+        if actual != set(checked_ids):
             raise ErrBadRequest()
         count = await session.scalar(
             select(func.count())
@@ -285,6 +336,10 @@ async def record_current_import(
         if count is None or count < len(ids):
             raise ErrBadRequest()
         item_evidence = deepcopy(evidence)
+        if reused:
+            item_evidence["reusedCaseIds"] = reused
+        if actions:
+            item_evidence["historyActions"] = dict(actions)
         case_sources = change.get("apiMatchCaseSources")
         if case_sources is not None:
             if not isinstance(case_sources, dict) or set(case_sources) != set(ids):
@@ -323,7 +378,8 @@ async def record_current_import(
             imported_at=now,
         )
         session.add(record)
-        target.effective_import_id = record.import_id
+        if not actions and ids:
+            target.effective_import_id = record.import_id
         records.append(import_record_view(record))
         changed_ids.update(cast(list[str], ids))
     await session.flush()

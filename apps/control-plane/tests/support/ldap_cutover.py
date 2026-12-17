@@ -80,6 +80,7 @@ async def session():
 def ldap_settings():
     return replace(
         Settings.from_mapping({}),
+        jwt_key="test-only-ldap-signing-key-32-bytes",
         ldap=LdapSettings(
             enabled=True,
             server_url="ldap://directory.test",

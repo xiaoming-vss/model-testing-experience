@@ -51,7 +51,7 @@ python3 scripts/manage.py db verify-restore
 
 - `indexes` 输出模型的主键、唯一键、外键和显式索引列顺序。外键不代表一定需要另建索引。检查覆盖全部模型的 Alembic 差异和主键、CHECK 定义。存在差异时 `check` 返回非零，`diff`、`plan` 与未加 `--apply` 的 `sync` 展示差异及阻断项。
 - `integrity` 核对已有结构上的外键、重复唯一键、CHECK、归档标志与内容校验和。孤立策略需人工确认原项目及处置方式，不自动删除。遇到阻断项先修正，历史测试数据缺项按[部署说明](../deployment.md#已盖戳-mysql-的测试数据结构同步)处理。
-- `sync --apply` 取得 MySQL 命名锁，预检后仅补齐调度表、任务归属和追踪字段、能力说明、历史归档表及标志、缺失的普通索引、项目策略外键和 CHECK。不会猜测历史任务归属。DDL 逐步提交，中断后保持停写重新核对并补齐，必要时从备份恢复。禁止基线降级修复已有库。
+- `sync --apply` 取得 MySQL 命名锁，预检后仅补齐[七张 Agent 表](#agent-授权与审计)、调度表、任务归属和追踪字段、能力说明、历史归档表及标志、缺失的普通索引、项目策略外键和 CHECK。不会猜测历史任务归属。DDL 逐步提交，中断后保持停写重新核对并补齐，必要时从备份恢复。禁止基线降级修复已有库。
 - 备份恢复到独立空库和空桶后自动核对结构、完整性及压缩详情。保留外部写入隔离。正式恢复前还需在目标配置执行 `verify-restore`，确认结构和数据均通过，核对业务抽样。该命令本身不会创建或覆盖备份。
 
 ### 历史运行详情与节点清理
@@ -74,7 +74,8 @@ python3 scripts/manage.py db prune-nodes --days 30 --batch 100
 
 - 在根目录运行 `python3 scripts/manage.py db diagnose`。实例连接峰值、累计等待、死锁和慢查询包括其他库；语句摘要按当前库累计执行时间排序，返回摘要编号、执行次数、检查行数及耗时，不打印原 SQL 或绑定值。最近死锁只返回归属及匹配当前模型的表名。缺少观测权限时相应项目为 null，不能当作零。实例慢查询阈值和运行中心的 500 毫秒口径各自独立。
 - 连接池容量按进程计算。使用最近归还的连接，借出时预检。默认最多等待 10 秒，连接使用满 1800 秒后在下次借出时回收。通过统一配置 `control_plane.data.db.user.pool_timeout_seconds` 和 `pool_recycle_seconds` 调整。容量由 `pool_size`、`max_overflow` 决定，需为其他客户端、维护和独立调度预留连接。
-- 领取回执表使用 `ix_claim_receipts_retention(created_at, claim_key)` 扫描过期行。仅在本批有余量时关联已归档任务，仍受原批量上限约束。保留窗口内未归档的领取回执和所有外部操作证据。
+- 领取回执表使用 `ix_claim_receipts_retention(created_at, claim_key)` 扫描过期行。仅在本批有余量时关联已归档任务。后台每轮先清理一批，满批时最多再清理四批领取回执，每批独立提交并受 `maintenance_batch_size` 限制。保留窗口内未归档的领取回执和所有外部操作证据。
+- 文件清理器在最终删除文件登记的同一事务内移除对应的已完成发布记录。临时上传区清理、存储删除失败或过期的清理回执不会移除发布记录。未确认结束的写入仍由核验清理器巡检。
 - 恢复节点前运行 `python3 scripts/manage.py db retire-debug --days 7 --batch 50` 预览。确认备份及待清退数量后加 `--apply`，每个域最多处理一批。仅取消任务与运行均已超龄、均为 pending、从未领取、无心跳和租约的 API/UI 临时调试。先锁任务再锁运行，跳过竞争行。既有清理器会投递并移除终态临时记录。此操作不加入每日归档；普通手动任务、集合、套件和外部集成不受影响。
 - 定时备份、隔离演练和在线归档参见[存储运维](storage-operations.md#本机定时维护)。
 
@@ -84,6 +85,16 @@ python3 scripts/manage.py db prune-nodes --days 30 --batch 100
 - API 集合、UI 测试集和性能测试集的运行条目按父运行标识及 `order_no` 建立联合索引，兼顾外键查找和顺序读取。
 - 项目共享的禅道绑定按本地项目读取，远端项目查重按实例区分。创建者和个人连接标识仅供追溯，不作为绑定归属索引。
 - 已执行同一基线的数据库不会自动删除旧索引或 `ai_generation_attempts` 上的 `review_status`、`reviewer_user_id`、`reviewed_at`、`review_comment`。旧列均可为空，现有库可保留原值。空库初始化直接使用精简后的结构。
+
+## Agent 授权与审计
+
+[ADR 0073](adr/0073-agent-pilot.md) 在唯一预发布基线中增加四张表。[授权模型](../../apps/control-plane/src/testing_agent/models/agent.py)使用 UTC 时间。agent_device_requests 存设备申请和短码摘要，通过条件更新防止重复兑换。agent_grants 保存凭据摘要、账号令牌版本和撤销时间。agent_grant_actions 的授权、项目、操作三列联合唯一，项目物理删除时清除权限。agent_audit_events 仅保存事件编号、用户与授权编号、操作、结果和时间，保留 90 天。读接口按截止时间过滤，后台任务每小时清理过期审计、设备申请和旧限流记录。设备申请和短码查询使用独立的登录计数命名空间。
+
+[ADR 0078](adr/0078-agent-platform-generation.md) 增加第五张表 agent_generation_runs。attempt_id 是主键并引用 ai_generation_attempts.id，grant_id 引用 agent_grants.grant_id。两者均级联删除。只在 Agent 新建任务的事务中记录原授权，禁止从账号或旧任务推断归属。旧库先预览并显式补建，原有授权不增加权限。[外部提交](adr/0079-agent-external-generation.md)复用同一归属表，在校验成功后记录尝试和候选。尝试无 Worker 任务编号，输入快照的 external 字段记录原授权、Skill、规则摘要和提交内容摘要。
+
+[ADR 0080](adr/0080-agent-candidate-self-check.md) 增加第六张表 agent_candidate_checks。snapshot_id 为主键，candidate_id 外键随候选删除。report 和 answers 保存提交用户、授权、时间及自检内容。child_id 在修订提交事务中写入，防止同一快照重复派生。修订尝试的 external 记录轮次、父版本及本次问答。自检内容随候选保留，与 90 天的授权操作审计分别管理。
+
+[ADR 0082](adr/0082-agent-resource-creation.md) 增加第七张表 agent_creation_receipts。grant_id 和 request_id 构成联合主键，随授权物理删除级联清理。binding 存储请求绑定摘要，resource_id 指向首次创建结果，保留已删除资源的编号以防重放。预览不写回执。
 
 ## LDAP 身份与认证切换
 
@@ -170,7 +181,7 @@ python3 scripts/manage.py db prune-nodes --days 30 --batch 100
 - `ai_generation_attempts`：阶段内的生成、修订或人工编辑尝试，保存冻结输入、输出、错误和可选执行关联；人工编辑可以没有 Worker 队列。UI 元素采集尝试可有独立的 `ui_browser_credentials` 加密字段，终止时清除。
 - `ai_generate_imports` 和 `ai_generate_import_requests`：正式资产导入的自包含来源回执及幂等请求，不依赖生成任务或尝试继续存在。
 
-历史草稿处理复用 `ai_generation_review_receipts`。case_applied 和 case_kept 分别记录采用和保留，comment 存放正式用例编号，result_snapshot_id 保存处理后的用例快照指纹。见 [ADR 0064](adr/0064-history-case-drafts.md)。
+完整用例审核结果与历史操作明细存放在 `ai_generate_imports.source_snapshot_json` 的 `functionReview`、`historyActions`。旧 `ai_generation_review_receipts` 中的 case_applied 和 case_kept 回执仅用于历史审计。见 [ADR 0069](adr/0069-functional-change-list.md)。
 
 预发布单基线包含 `requirement_generation_chains`、`ai_generation_candidates`、`ai_generation_stage_contents` 和 `ai_generation_review_receipts`，用于多候选和唯一当前内容。候选以 `(stage_id, origin_attempt_id)` 防止同一尝试重复入池，当前内容以阶段及 `(chain_id, stage)` 保证唯一，并保留空槽令牌；`source_candidate_id` 是阶段本地采用指针，采用和导入只校验该内容自身的冻结来源闭包，不要求上游阶段当前指针一致。材料、功能、API、UI 和画像候选的公开读取、派发、采用及清空入口已接入。
 

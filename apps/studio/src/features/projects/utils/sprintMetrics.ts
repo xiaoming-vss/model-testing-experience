@@ -49,3 +49,45 @@ export function percentValue(value: number, total: number) {
   if (!total) return 0
   return Math.round((value / total) * 100)
 }
+
+export function percentOneDecimal(value: number, total: number) {
+  if (!total) return 0
+  return Math.round((value / total) * 1000) / 10
+}
+
+export function aggregateSprintMetrics(metrics: NormalizedDailyMetrics) {
+  const executed = metrics.functional.executed + metrics.api.executed + metrics.ui.executed
+  const unexecuted = metrics.functional.unexecuted + metrics.api.unexecuted + metrics.ui.unexecuted
+  const success = metrics.functional.success + metrics.api.success + metrics.ui.success
+  const failed = metrics.functional.failed + metrics.api.failed + metrics.ui.failed
+  const handledBugs = metrics.bug.resolved + metrics.bug.closed
+
+  return {
+    totalCases: metrics.totalCases,
+    executed,
+    unexecuted,
+    success,
+    failed,
+    executionRate: percentValue(executed, metrics.totalCases),
+    passRate: executed > 0 ? percentOneDecimal(success, executed) : null,
+    handledBugs,
+    resolveRate: metrics.bug.collected && metrics.bug.total > 0 ? percentValue(handledBugs, metrics.bug.total) : null,
+  }
+}
+
+export function computeLatestDeltas(history: NormalizedDailyMetrics[]) {
+  if (history.length < 2) {
+    return { executedDelta: null, unresolvedDelta: null }
+  }
+  const latest = history[history.length - 1]
+  const previous = history[history.length - 2]
+  const latestAgg = aggregateSprintMetrics(latest)
+  const prevAgg = aggregateSprintMetrics(previous)
+
+  return {
+    executedDelta: latestAgg.executed - prevAgg.executed,
+    unresolvedDelta: latest.bug.collected && previous.bug.collected
+      ? latest.bug.unresolved - previous.bug.unresolved
+      : null,
+  }
+}

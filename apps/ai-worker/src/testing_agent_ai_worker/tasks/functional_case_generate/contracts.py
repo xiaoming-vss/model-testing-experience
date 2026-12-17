@@ -204,6 +204,19 @@ class TargetAudit(Contract):
     gaps: dict[Text, Text]
 
 
+class TargetProof(Contract):
+    caseId: Text
+    trigger: Annotated[int, Field(gt=0)]
+    observation: Annotated[int, Field(gt=0)]
+    triggerQuote: Text
+    resultQuote: Text
+
+
+class TargetDispute(Contract):
+    proofs: dict[Text, Annotated[list[TargetProof], Field(min_length=1)]]
+    gaps: dict[Text, Text]
+
+
 class FeedbackItem(Contract):
     kind: Literal["fact", "scope", "superseded", "ignore", "conflict"]
     quote: Text
@@ -227,6 +240,7 @@ class BasisAudit(Contract):
 
 class BasisDecision(Contract):
     quote: Text | None
+    additionalQuotes: dict[Text, Text] = Field(default_factory=dict)
     verdict: Literal["apply", "dismiss", "review"]
     reason: Text
 
@@ -266,10 +280,23 @@ class AssertionStep(Contract):
     step: Annotated[int, Field(gt=0)]
 
 
+class EvidenceOwner(AssertionStep):
+    caseId: Text
+
+
+class EvidenceBindings(Contract):
+    bindings: dict[Text, Annotated[list[EvidenceOwner], Field(min_length=1)]]
+    gaps: dict[Text, Text]
+
+
 class AssertionReview(Contract):
     unchanged: list[Text]
     revised: dict[Text, Annotated[list[AssertionStep], Field(min_length=1)]]
     unresolved: dict[Text, Text]
+
+
+class StepAudit(BasisAudit):
+    assertions: AssertionReview
 
 
 class GeneratedCase(Contract):
@@ -332,9 +359,140 @@ class RemovedCase(Contract):
     reason: Text
 
 
+StepNumbers = Annotated[list[Annotated[int, Field(gt=0)]], Field(min_length=1)]
+
+
+class Branch(Contract):
+    caseId: Text
+    branch: Text
+    steps: StepNumbers
+
+
+class CandidateBranch(Branch):
+    sourceSteps: StepNumbers
+
+
+class JointReview(Contract):
+    groups: dict[Text, Annotated[list[CandidateBranch], Field(min_length=2)]]
+
+
+class GapResolution(Contract):
+    existing: Text | Annotated[list[Branch], Field(min_length=2)] | None
+    case: GeneratedCase | None
+    reason: Text
+
+
+class GapRepairs(Contract):
+    repairs: dict[Text, GapResolution]
+
+
+class ExtraStep(Contract):
+    action: Text
+    expected: Text
+
+
+class Insertion(Contract):
+    caseId: Text
+    preparation: Text | None = None
+    afterStep: Annotated[int, Field(ge=0)]
+    steps: Annotated[list[ExtraStep], Field(min_length=1, max_length=4)]
+
+
+class PlannedRepair(GapResolution):
+    insert: Insertion | None = None
+    pointId: Text | None = None
+    quote: Text | None = None
+
+
+class LibraryMatches(Contract):
+    matches: dict[Text, list[Text]]
+
+
+class RepairOptions(Contract):
+    complete: list[Text]
+    extend: list[Text]
+    joint: Annotated[list[Branch], Field(min_length=2)] | None = None
+
+
+class RepairInventory(Contract):
+    options: dict[Text, RepairOptions]
+
+
+class ExtensionAnchor(Contract):
+    step: Annotated[int, Field(ge=1)]
+    quote: Text
+
+
+class ExtensionReview(Contract):
+    checks: dict[Text, dict[Text, ExtensionAnchor | None]]
+
+
+class PathRepairs(Contract):
+    repairs: dict[Text, PlannedRepair]
+
+
+class SharedObservation(Contract):
+    members: Annotated[list[Text], Field(min_length=2)]
+    common: Text
+    keep: Text
+
+
+class SharedObservations(Contract):
+    groups: list[SharedObservation]
+
+
+class CoverageGap(Contract):
+    blockId: Text
+    target: Text
+    reason: Text
+    pointId: Text | None
+
+
+class MatchPair(Contract):
+    drop: Text
+    keep: Text
+
+
+class FinalCoverage(Contract):
+    gaps: list[CoverageGap]
+    overlaps: list[MatchPair]
+
+
+class Transfer(Contract):
+    approve: bool
+    steps: list[Annotated[int, Field(gt=0)]]
+    reason: Text
+
+
+class TransferReview(Contract):
+    decisions: dict[Text, Transfer]
+
+
+class SupplementalAssertion(Contract):
+    assertion: Text
+    pointId: Text | None
+
+
+class SupplementalSplit(Contract):
+    parts: dict[Text, Annotated[list[SupplementalAssertion], Field(min_length=1)]]
+
+
+class RetentionDecision(Contract):
+    hold: bool
+    reason: Text
+    evidence: list[Text]
+
+
+class RetentionReview(Contract):
+    decisions: dict[Text, RetentionDecision]
+
+
 class CasePlanningGroup(Contract):
     pointIds: Annotated[list[Text], Field(min_length=1)]
-    module: Text
+    module: str | None = Field(
+        default=None,
+        description="代表点有冻结模块时可省略。无冻结模块的纯历史补测组须填非空模块名。",
+    )
     findingId: Text | None
     reason: Text
 
@@ -464,12 +622,26 @@ CONTRACTS = {
     "risk_coverage": RiskCoverageReview,
     "detailed_cases": DetailedCasesOutput,
     "case_planning": CasePlanningOutput,
+    "shared_observations": SharedObservations,
+    "library_matches": LibraryMatches,
+    "repair_options": RepairInventory,
+    "extension_review": ExtensionReview,
+    "path_repairs": PathRepairs,
+    "gap_repairs": GapRepairs,
+    "joint_review": JointReview,
+    "final_coverage": FinalCoverage,
+    "transfer_review": TransferReview,
+    "supplemental_split": SupplementalSplit,
+    "retention_review": RetentionReview,
     "case_review": CaseReview,
     "evidence_review": EvidenceReview,
+    "evidence_bindings": EvidenceBindings,
     "assertion_review": AssertionReview,
     "target_audit": TargetAudit,
+    "target_dispute": TargetDispute,
     "feedback_decisions": FeedbackDecisions,
     "basis_audit": BasisAudit,
+    "step_audit": StepAudit,
     "basis_review": BasisReview,
     "execution_plan": ExecutionPlan,
     "execution_review": ExecutionReview,

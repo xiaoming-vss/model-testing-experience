@@ -207,7 +207,8 @@ class ParallelPointTests(unittest.IsolatedAsyncioTestCase):
 
         scope = scope_with_objects(22)
         groups = draft_groups(scope)
-        self.assertEqual(len(groups), 4)
+        self.assertEqual(len(groups), 7)
+        self.assertLessEqual(max(len(g.object_ids) for g in groups), 4)
         assigned = [object_id for group in groups for object_id in group.object_ids]
         self.assertEqual(assigned, [row["id"] for row in scope["testObjects"]])
         value = point_output(["O1"])

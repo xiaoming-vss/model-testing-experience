@@ -9,7 +9,4 @@ export const sprintChartTheme = {
   pending: 'var(--chart-pending)',
   success: 'var(--chart-success)',
   negative: 'var(--chart-negative)',
-  empty: 'var(--chart-empty)',
 } as const
-
-export type SprintChartTheme = typeof sprintChartTheme

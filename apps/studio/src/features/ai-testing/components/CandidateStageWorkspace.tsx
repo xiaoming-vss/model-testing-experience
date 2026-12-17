@@ -1,9 +1,11 @@
+import { useCandidateDetail } from '../hooks/useCandidateDetail'
 import { useGenerationModels } from '../hooks/useGenerationModels'
+import { CandidateSelfCheck } from './CandidateSelfCheck'
 import { PerfAuditAction } from './PerfAuditAction'
 import { PerfCandidateView } from './PerfCandidateView'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Checkbox, Empty, Input, Modal, Pagination, Radio, Select, Spin } from 'antd'
-import { CandidateGenerationCard } from './CandidateGenerationCard'
+import { CandidateGenerateDock } from './CandidateDockActions'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { api, listItems } from '@/services/api'
@@ -26,7 +28,7 @@ import { UiGenerationInputsModal } from './UiGenerationInputsModal'
 import { parseUiElementChecklist, surfaceMaterialCandidateId } from './uiStageVisual/uiElementChecklist'
 import { UiGenerationSourceTrace } from './UiGenerationSourceTrace'
 import { AdoptedCard, CandidateEvidenceCard, CandidateImportDock, CandidateModeTag, RecentCandidates, RunningCandidateTile, RunningFocusCard, SourceTraceCard } from './CandidateProvenance'
-import { candidateModeLabel, selectedMetaText } from './candidateMeta'
+import { candidateModeLabel, generationTooltipText, selectedMetaText } from './candidateMeta'
 import { TraceablePointsView } from './TraceablePointsView'
 import { GeneratedCasesReviewView } from './GeneratedCasesReviewView'
 import { RequirementMaterialComparison } from './RequirementMaterialComparison'
@@ -154,11 +156,7 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
   }, [current.data?.active, current.data, selectedId, refetchCandidates, client, requirementId])
   const selectedIsRunning = selectedId === 'running'
   const detailId = selectedId === 'current' ? (kind === 'api' || kind === 'perf' ? current.data?.candidateId : null) : selectedIsRunning ? null : selectedId
-  const detail = useQuery({
-    queryKey: ['candidateWorkflow', requirementId, kind, stage.stage, 'detail', detailId],
-    queryFn: () => generationCandidatesApi.detail(requirementId, kind, stage.stage, detailId!),
-    enabled: open && Boolean(detailId),
-  })
+  const detail = useCandidateDetail(requirementId, kind, stage.stage, detailId, open)
   const sources = useCandidateSources(requirementId, kind, stage.upstreamStages, sourcePages, PAGE_SIZE, open)
   const finalStage = (kind === 'function' && stage.stage === 'detailed_cases')
     || (kind === 'perf' && stage.stage === 'perf_cases') || (kind === 'api' && stage.stage === 'generate') || (kind === 'ui' && stage.stage === 'ui_yaml')
@@ -174,13 +172,11 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
   const uiChecklist = kind === 'ui' && stage.stage === 'ui_surface' ? parseUiElementChecklist(content) : null
   const isUiCollection = Boolean(uiChecklist)
   const rawModeLabel = format?.match(/^(yaml|json)$/i)?.[0].toUpperCase() ?? '原文'
-  const visualEditable = stage.stage === 'perf_plans' || kind === 'requirement_analysis' && stage.stage === 'extracting_text'
+  const visualEditable = stage.stage === 'historical_test_case_verification' || stage.stage === 'perf_plans' || kind === 'requirement_analysis' && stage.stage === 'extracting_text'
     || kind === 'function' && (stage.stage === 'case_names' || stage.stage === 'detailed_cases')
   const editingDirty = edit !== null && edit !== editBaseline
-  const revisionDirty = Boolean(
-    (revisionInstruction !== revisionInitial && revisionInstructionText(revisionInstruction))
-    || revisionAttachments.attachments.length,
-  )
+  const revisionDirty = Boolean((revisionInstruction !== revisionInitial && revisionInstructionText(revisionInstruction))
+    || revisionAttachments.attachments.length)
   useEffect(() => {
     if (!editingDirty && !revisionDirty) return
     const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = '' }
@@ -239,7 +235,7 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
     onError: err => notify.error({ title: '操作未完成', description: getErrorMessage(err) }),
     onSuccess: () => refresh(),
   })
-  const {openImport,closeImport,changeImportTarget,previewImport,importCurrent,importOpen,targetId,preview,setPreview,files,bindFile} =
+  const {review,onReview,summary,openImport,closeImport,changeImportTarget,previewImport,importCurrent,importOpen,targetId,preview,setPreview,files,bindFile} =
     useCandidateImport({requirementId,projectId,kind,stage:stage.stage,current:current.data,perform,idFor,pendingIds})
   function perform(action: () => Promise<void>) { operation.mutate(action) }
   function changeSelection(id: string) {
@@ -465,44 +461,38 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
     </div> : !candidates.isPending ? <p className="gc-candidate-empty">暂无其他候选，生成后会显示在这里。</p> : null}
     {(candidates.data?.total ?? 0) > PAGE_SIZE ? <Pagination size="small" current={page} pageSize={PAGE_SIZE} total={candidates.data?.total} onChange={setPage} showSizeChanger={false} /> : null}
   </section>
-  const currentTools = <>
+  const inspectorBody = <>
     {focusCard}
     {!selectedIsAdopted ? adoptedCard : null}
     {current.error ? <Alert showIcon type="error" title="当前内容读取失败" description={getErrorMessage(current.error)} action={<Button size="small" onClick={() => void current.refetch()}>重试</Button>} /> : null}
     {candidateGrid}
-  </>
-  const generationTools = <>
     <div className="gc-candidate-info-group">
       <CandidateEvidenceCard sourceTrace={sourceTrace} stage={stage} kind={kind} selectedIsCurrent={selectedIsCurrent}
         current={current.data} candidate={candidate} stageLabel={stageLabel} />
       <RecentCandidates items={candidates.data?.items ?? []} />
     </div>
-    <div className={`gc-candidate-generate${sidebarMode ? ' is-sidebar' : ''}`}>
-      <p className="gc-candidate-note">生成结果先进入候选，确认采用后用于下游。</p>
-      {access.can('execute') && <CandidateGenerationCard trialAvailable={Boolean(trialAvailable)} loading={loading} disabled={Boolean(generateActionDisabled)} run={run} />}
-      {kind === 'perf' && access.can('execute') && detail.data && <PerfAuditAction key={detail.data.candidateId} candidate={detail.data} projectId={projectId} requirementId={requirementId} stage={stage.stage} disabled={Boolean(loading || current.data?.active || editingDirty)} perform={perform}/>}
-    </div>
   </>
+  const canExecute = access.can('execute')
+  const generateConfig = { trialAvailable: Boolean(trialAvailable), loading, disabled: Boolean(generateActionDisabled), run }
+  const perfAuditAction = kind === 'perf' && canExecute && detail.data ? <PerfAuditAction key={detail.data.candidateId} candidate={detail.data} projectId={projectId} requirementId={requirementId} stage={stage.stage} disabled={Boolean(loading || current.data?.active || editingDirty)} perform={perform} /> : null
   const canAdopt = Boolean(!isUiCollection && candidate && access.can('review') && candidate.disposition === 'available' && !selectedIsAdopted)
-  const canContinue = Boolean(!isUiCollection && candidate && access.can('review') && access.can('execute') && stage.continuationStage && candidate.disposition === 'available' && !selectedIsAdopted)
   const canEdit = Boolean(!isUiCollection && candidate && !candidate.apiMatchContext && access.can('write') && candidate.currentAttemptId)
-  const canRevise = Boolean(!isUiCollection && candidate && access.can('execute') && candidate.disposition === 'available' && candidate.currentAttemptId)
+  const canRevise = Boolean(!isUiCollection && candidate && canExecute && candidate.disposition === 'available' && candidate.currentAttemptId)
   const canDispose = Boolean(candidate && access.can('write') && !selectedIsAdopted)
   const candidateActions = candidate && (!selectedIsAdopted || edit !== null || revisionOpen) ? <section className="gc-candidate-dock" aria-label="阶段操作">
     <CandidateStageActions
-      candidate={candidate}
-      continueLabel={stage.stage === 'historical_requirement_relations' ? '采用并核验历史用例' : '采用并生成下一阶段'}
-      reviewOnly={isUiCollection} canAdopt={canAdopt} canContinue={canContinue} canEdit={canEdit} canRevise={canRevise} canDispose={canDispose}
+      candidate={candidate} continueLabel={stage.stage === 'historical_requirement_relations' ? '采用并核验历史用例' : '采用并生成下一阶段'}
+      reviewOnly={isUiCollection} canAdopt={canAdopt} canContinue={canAdopt && canExecute && Boolean(stage.continuationStage)} canEdit={canEdit} canRevise={canRevise} canDispose={canDispose}
       loading={loading} editing={edit !== null} revisionOpen={revisionOpen} revisionDirty={revisionDirty} currentActive={Boolean(current.data?.active)}
-      onAdopt={adopt} onEdit={startEdit} onSave={save} onCancelEdit={cancelEdit} onRevise={openRevision} onDispose={dispose}
+      generate={canExecute ? generateConfig : undefined} onAdopt={adopt} onEdit={startEdit} onSave={save} onCancelEdit={cancelEdit} onRevise={openRevision} onDispose={dispose}
     />
+    {edit === null ? perfAuditAction : null}
     {check && !check.canAdopt ? <Alert showIcon type="warning" title="还不能采用" description={<ul>{check.blockingSources.map(item => <li key={`${item.chainKind}:${item.stage}`}>{stageLabel(item.stage)}：内容或来源已变化，请刷新后重试</li>)}</ul>} /> : null}
   </section> : null
-  const elementImportDock = kind === 'ui' && stage.stage === 'ui_surface' && !isUiCollection && access.can('write') && selectedIsCurrent && current.data?.candidateId && !current.data.invalidatedAt ? <UiSurfaceElementImportDock requirementId={requirementId} currentToken={current.data?.currentToken} candidateId={current.data.candidateId} /> : null
-  const importDock = access.can('execute') && finalStage && selectedIsCurrent && current.data?.candidateId && !current.data.invalidatedAt && !(stage.stage === 'detailed_cases' && hasOnlyGeneratedCaseHistory(current.data.content))
-    ? <CandidateImportDock kind={kind} loading={loading} onOpenImport={openImport} />
-    : null
-  const inspectorDock = candidateActions ?? (selectedIsCurrent ? elementImportDock ?? importDock : null)
+  const elementImportDock = kind === 'ui' && stage.stage === 'ui_surface' && !isUiCollection && access.can('write') && selectedIsCurrent && current.data?.candidateId && !current.data.invalidatedAt ? <UiSurfaceElementImportDock requirementId={requirementId} currentToken={current.data?.currentToken} candidateId={current.data.candidateId} generate={canExecute ? generateConfig : undefined} /> : null
+  const importDock = canExecute && finalStage && selectedIsCurrent && !current.data?.functionReview && current.data?.candidateId && !current.data.invalidatedAt && !(stage.stage === 'detailed_cases' && hasOnlyGeneratedCaseHistory(current.data.content)) ? <CandidateImportDock kind={kind} loading={loading} onOpenImport={openImport} generate={generateConfig} extra={perfAuditAction} /> : null
+  const generateDock = canExecute ? <CandidateGenerateDock tooltip={generationTooltipText(Boolean(trialAvailable))} loading={loading} disabled={Boolean(generateActionDisabled)} onRun={run} extra={perfAuditAction} /> : null
+  const inspectorDock = candidateActions ?? elementImportDock ?? importDock ?? generateDock
   const showModuleProgress = Boolean(stage.moduleGeneration && (stage.state === 'running' || stage.state === 'failed') && (selectedIsRunning || (!current.isPending && !content && !current.data?.candidateId)))
   // 阅读态把优化面板放进右侧阶段栏；弹窗态仍放在正文下方。
   const revisionProps = { projectId, value: revisionInstruction, onChange: setRevisionInstruction, loading, onSubmit: revise, onCancel: () => setRevisionOpen(false), ...(kind === 'ui' ? {} : { attachments: revisionAttachments.attachments, onAddAttachment: revisionAttachments.addAttachment, onRemoveAttachment: revisionAttachments.removeAttachment }) }
@@ -513,6 +503,8 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
           {showModuleProgress && stage.moduleGeneration ? <ModuleGenerationProgressPanel key={stage.moduleGeneration.attemptId} progress={stage.moduleGeneration} /> : null}
           {detail.isPending && selectedId !== 'current' && !selectedIsRunning ? <Spin /> : null}
           {detail.error && selectedId !== 'current' && !selectedIsRunning ? <Alert showIcon type="error" title="候选读取失败" description={getErrorMessage(detail.error)} action={<Button onClick={() => void detail.refetch()}>重试</Button>} /> : null}
+          {candidate?.agentCheck && edit === null && candidate.snapshotId === candidate.agentCheck.snapshotId
+            ? <CandidateSelfCheck check={candidate.agentCheck} /> : null}
           {selectedIsRunning ? (!showModuleProgress ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="正在生成新候选，完成后自动显示为候选" /> : null) : content ? <div className="min-h-0 flex-1 flex flex-col">
             <div className={readingRaw ? 'gc-reading-body min-h-0 flex-1 flex flex-col' : 'flex min-h-0 min-w-0 w-full flex-1 flex-col'}>
               {apiReview ? <ApiCandidateResultView key={detailId} data={apiReview}
@@ -521,11 +513,13 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
                 ? <div className="gc-artifact-scroll is-raw"><TextCodeEditor value={formatJsonArtifact(content)} readOnly ariaLabel={selectedId === 'current' ? '当前内容' : '候选内容'} language="auto" /></div>
                 : <TextCodeEditor value={edit} onChange={setEdit} readOnly={false} ariaLabel={selectedId === 'current' ? '当前内容' : '候选内容'} language="auto" />)
                 : kind === 'requirement_analysis'
-                  ? stage.stage === 'requirement_review' ? <RequirementReviewView content={content} /> : stage.stage === 'historical_requirement_relations' ? <HistoricalRelationView content={content} materialContent={materialContent} projectId={projectId} /> : stage.stage === 'historical_test_case_verification' ? <HistoricalCaseVerificationView key={selectedCandidateId} content={content} materialContent={materialContent} projectId={projectId} scope={{ requirementId, candidateId: selectedCandidateId, writable: access.can('write'), currentToken: selectedIsAdopted && !current.data?.invalidatedAt ? current.data?.currentToken : undefined }} /> : <RequirementMaterialComparison content={edit ?? content} editable={edit !== null} onChange={edit !== null ? setEdit : undefined} />
+                  ? stage.stage === 'requirement_review' ? <RequirementReviewView content={content} /> : stage.stage === 'historical_requirement_relations' ? <HistoricalRelationView content={content} materialContent={materialContent} projectId={projectId} /> : stage.stage === 'historical_test_case_verification' ? <HistoricalCaseVerificationView key={selectedCandidateId} content={edit ?? content} onChange={edit !== null ? setEdit : undefined} materialContent={materialContent} projectId={projectId} /> : <RequirementMaterialComparison content={edit ?? content} editable={edit !== null} onChange={edit !== null ? setEdit : undefined} />
                   : kind === 'function'
                     ? stage.stage === 'requirement_analysis' ? <RequirementAnalysisDiagramView content={content} materialContent={materialContent ?? undefined} />
                       : stage.stage === 'case_names' ? <TraceablePointsView content={edit ?? content} materialContent={materialContent ?? undefined} rootTitle={stage.label} requirementName={requirementName} onChange={edit !== null ? setEdit : undefined} />
-                        : <GeneratedCasesReviewView content={edit ?? content} rootTitle={stage.label} onChange={edit !== null ? setEdit : undefined} allowDelete />
+                        : <GeneratedCasesReviewView key={selectedCandidateId} content={edit ?? content}
+                          review={selectedIsCurrent ? review : undefined} imported={Boolean(selectedIsCurrent && current.data?.functionReview)}
+                          onReview={importDock && kind === 'function' ? onReview : undefined} rootTitle={stage.label} onChange={edit !== null ? setEdit : undefined} allowDelete />
                     : kind === 'perf' ? <PerfCandidateView key={selectedCandidateId} content={edit ?? content} review={edit === null ? perfReview : undefined} onChange={edit !== null ? setEdit : undefined}
                         location={openPerf && edit === null && !revisionOpen && !loading && detail.data && detail.data.content === content ? {
                           requirementId, stage: stage.stage, candidate: detail.data, open: openPerf,
@@ -539,8 +533,7 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
         </section>
     </div>
   </GenerationArtifactFrame>
-    {sidebarMode && open && !revisionOpen && inspectorContainer ? createPortal(currentTools, inspectorContainer) : null}
-    {sidebarMode && open && !revisionOpen && inspectorContainer && generationTools ? createPortal(generationTools, inspectorContainer) : null}
+    {sidebarMode && open && !revisionOpen && inspectorContainer ? createPortal(inspectorBody, inspectorContainer) : null}
     {sidebarMode && open && !revisionOpen && inspectorActionContainer && inspectorDock ? createPortal(inspectorDock, inspectorActionContainer) : null}
     <CandidateImportModal
       open={importOpen} projectId={projectId} datasets={current.data?.perfDatasets} files={files} bindFile={bindFile}
@@ -550,7 +543,7 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
       targetOptions={targets.data ?? []}
       targetsLoading={targets.isPending}
       targetsError={targets.error ? getErrorMessage(targets.error) : null}
-      preview={preview} matchContext={selectedIsCurrent ? detail.data?.apiMatchContext : undefined}
+      summary={summary} preview={preview} matchContext={selectedIsCurrent ? detail.data?.apiMatchContext : undefined}
       loading={loading}
       onTargetChange={changeImportTarget}
       onPreview={previewImport}

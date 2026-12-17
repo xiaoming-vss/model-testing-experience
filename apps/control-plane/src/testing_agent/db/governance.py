@@ -40,6 +40,13 @@ def plan(conn: sa.Connection) -> list[tuple[str, Any]]:
             if kind == "add_table" and item.name in {
                 "worker_nodes",
                 "project_dispatch",
+                "agent_grants",
+                "agent_generation_runs",
+                "agent_candidate_checks",
+                "agent_creation_receipts",
+                "agent_grant_actions",
+                "agent_device_requests",
+                "agent_audit_events",
                 *(d.__tablename__ for d, _ in DETAILS.values()),
             }:
                 result.append((kind, item))

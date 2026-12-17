@@ -14,7 +14,12 @@ from testing_agent.core.sid import new_id
 from testing_agent.core.utc import as_utc
 from testing_agent.models.sprint import Sprint
 from testing_agent.repositories.sprint import SprintRepository
-from testing_agent.schemas.sprint import CreateSprintRequest, SprintResponse, UpdateSprintRequest
+from testing_agent.schemas.sprint import (
+    CreateSprintRequest,
+    SprintListItemResponse,
+    SprintResponse,
+    UpdateSprintRequest,
+)
 from testing_agent.services.common import list_payload
 from testing_agent.services.project import ProjectService
 from testing_agent.services.project_access import ProjectAction, lock_project_access
@@ -45,6 +50,31 @@ def dump_sprint(sprint: Sprint, *, now: datetime | None = None) -> dict:
         end_time=end_time,
         created_at=sprint.created_at,
         updated_at=sprint.updated_at,
+    )
+    return response.model_dump(by_alias=True, mode="json")
+
+
+def dump_sprint_list_item(
+    sprint: Sprint,
+    *,
+    requirement_count: int = 0,
+    pass_rate: float | None = None,
+    now: datetime | None = None,
+) -> dict:
+    start_time = as_utc(sprint.start_time)
+    end_time = as_utc(sprint.end_time)
+    response = SprintListItemResponse(
+        sprint_id=sprint.sprint_id,
+        project_id=sprint.project_id,
+        name=sprint.name,
+        description=sprint.description,
+        status=derive_sprint_status(start_time, end_time, now=now),
+        start_time=start_time,
+        end_time=end_time,
+        created_at=sprint.created_at,
+        updated_at=sprint.updated_at,
+        requirement_count=requirement_count,
+        pass_rate=pass_rate,
     )
     return response.model_dump(by_alias=True, mode="json")
 
@@ -83,6 +113,15 @@ class SprintService:
         return sprint
 
     async def create(self, user_id: str, project_id: str, body: CreateSprintRequest) -> dict:
+        sprint = await self.stage_create(user_id, project_id, body)
+        await self.sprints.commit()
+        await self.sprints.refresh(sprint)
+        return dump_sprint(sprint)
+
+    async def stage_create(
+        self, user_id: str, project_id: str, body: CreateSprintRequest
+    ) -> Sprint:
+        """Stage a sprint; the caller commits its own transaction."""
         await self.projects.get_accessible_entity(user_id, project_id, action="write")
         exists = await self.sprints.get_active_by_project_and_name(project_id, body.name)
         if exists is not None:
@@ -96,14 +135,24 @@ class SprintService:
             end_time=body.end_time,
         )
         self.sprints.add(sprint)
-        await self.sprints.commit()
-        await self.sprints.refresh(sprint)
-        return dump_sprint(sprint)
+        return sprint
 
     async def list(self, user_id: str, project_id: str) -> dict[str, Any]:
         await self.projects.get_accessible_entity(user_id, project_id, action="read")
         rows = await self.sprints.list_active_by_project(project_id)
-        return list_payload([dump_sprint(row) for row in rows])
+        sprint_ids = [row.sprint_id for row in rows]
+        requirement_counts = await self.sprints.count_requirements_by_sprint_ids(sprint_ids)
+        pass_rates = await self.sprints.list_latest_pass_rates_by_sprint_ids(sprint_ids)
+        return list_payload(
+            [
+                dump_sprint_list_item(
+                    row,
+                    requirement_count=requirement_counts.get(row.sprint_id, 0),
+                    pass_rate=pass_rates.get(row.sprint_id),
+                )
+                for row in rows
+            ]
+        )
 
     async def get(self, user_id: str, sprint_id: str) -> dict:
         return dump_sprint(await self.get_accessible_entity(user_id, sprint_id, action="read"))

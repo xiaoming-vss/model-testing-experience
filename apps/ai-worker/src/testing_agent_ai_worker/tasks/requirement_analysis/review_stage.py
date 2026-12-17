@@ -28,6 +28,7 @@ def execute_review_stage(
     skill_runner,
     source_downloader,
     attachment_downloader=None,
+    source_workspace: Path | None = None,
 ):
     """Return None: the review stage stops at waiting_review, never as a final result."""
     if task.payload.metadata.get("workflowVersion", 2) != 2:
@@ -51,7 +52,7 @@ def execute_review_stage(
                 document_download_url=task.payload.document_download_url,
                 document_type=task.payload.document_type,
                 task=task,
-                workspace=workspace,
+                workspace=source_workspace or workspace,
             )
         ),
         "documentType": task.payload.document_type,

@@ -1,0 +1,807 @@
+{
+  "dfmr": [
+    {
+      "pts": 82,
+      "criteria": 326,
+      "calls": 334,
+      "transport": 23,
+      "complete": false,
+      "methods": [
+        "重申数组编号格式"
+      ],
+      "status": "未完成",
+      "trial": 1,
+      "stages": [
+        {
+          "stage": "case_names",
+          "calls": 28,
+          "transport": 0,
+          "record": "ok",
+          "seconds": 1972
+        },
+        {
+          "stage": "detailed_cases",
+          "calls": 70,
+          "transport": 6,
+          "record": "服务",
+          "seconds": 2993
+        },
+        {
+          "stage": "detailed_cases",
+          "calls": 140,
+          "transport": 11,
+          "record": "前置格式",
+          "seconds": 5211
+        },
+        {
+          "stage": "detailed_cases",
+          "calls": 96,
+          "transport": 6,
+          "record": "截断",
+          "seconds": 2883
+        }
+      ]
+    },
+    {
+      "pts": 99,
+      "criteria": 308,
+      "calls": 345,
+      "transport": 24,
+      "complete": true,
+      "methods": [
+        "提醒用户答复优先",
+        "重列已确认范围答复"
+      ],
+      "status": "恢复完成",
+      "trial": 2,
+      "stages": [
+        {
+          "stage": "case_names",
+          "calls": 33,
+          "transport": 2,
+          "record": "ok",
+          "seconds": 2229
+        },
+        {
+          "stage": "detailed_cases",
+          "calls": 33,
+          "transport": 4,
+          "record": "服务",
+          "seconds": 1307
+        },
+        {
+          "stage": "detailed_cases",
+          "calls": 61,
+          "transport": 2,
+          "record": "澄清",
+          "seconds": 1641
+        },
+        {
+          "stage": "detailed_cases",
+          "calls": 60,
+          "transport": 6,
+          "record": "澄清",
+          "seconds": 1774
+        },
+        {
+          "stage": "detailed_cases",
+          "calls": 158,
+          "transport": 10,
+          "record": "ok",
+          "seconds": 4597
+        }
+      ],
+      "new": 55,
+      "counts": {
+        "modify": 31,
+        "invalidate": 3,
+        "needs_confirmation": 5,
+        "reuse": 47
+      },
+      "executable": 133,
+      "flags": {
+        "unsupported_expectation": 15,
+        "unmet_target": 7
+      },
+      "unlinked": 0,
+      "acceptance": {
+        "historical": 148,
+        "mapped": 83,
+        "excluded": 2,
+        "needs_review": 75
+      },
+      "pending": [
+        "G91",
+        "G92",
+        "G94",
+        "G122",
+        "G123",
+        "G124",
+        "G125",
+        "G127",
+        "G129",
+        "G130",
+        "G131",
+        "G132",
+        "G136",
+        "G139",
+        "G142",
+        "G143",
+        "G145",
+        "G148",
+        "G149",
+        "G150",
+        "G155",
+        "G156",
+        "G160",
+        "G175",
+        "G176",
+        "G184",
+        "G187",
+        "G188",
+        "G189",
+        "G192",
+        "G193",
+        "G196",
+        "G197",
+        "G200",
+        "G201",
+        "G203",
+        "G204",
+        "G205",
+        "G206",
+        "G207",
+        "G209",
+        "G210",
+        "G218",
+        "G219",
+        "G220",
+        "G225",
+        "G226",
+        "G227",
+        "G239",
+        "G240",
+        "G241",
+        "G247",
+        "G248",
+        "G249",
+        "G250",
+        "G251",
+        "G255",
+        "G256",
+        "G258",
+        "G259",
+        "G260",
+        "G261",
+        "G262",
+        "G276",
+        "G277",
+        "G278",
+        "G297",
+        "G299",
+        "G300",
+        "G303",
+        "G304",
+        "G305",
+        "G306",
+        "G307",
+        "G308"
+      ],
+      "exact": 0,
+      "sameTitle": 0,
+      "pairReview": {
+        "distinct": 13,
+        "overlap": 8
+      },
+      "modelChecks": {
+        "tp-1": "covered",
+        "tp-5": "covered",
+        "tp-14": "covered",
+        "tp-22": "covered",
+        "tp-24": "covered",
+        "tp-26": "covered",
+        "tp-46": "covered",
+        "tp-48": "covered",
+        "tp-52": "covered",
+        "tp-68": "partial",
+        "tp-34": "covered",
+        "tp-43": "covered",
+        "tp-44": "partial",
+        "tp-37": "covered",
+        "tp-38": "covered",
+        "tp-62": "covered"
+      }
+    },
+    {
+      "pts": 95,
+      "criteria": 300,
+      "calls": 271,
+      "transport": 26,
+      "complete": true,
+      "methods": [],
+      "status": "恢复完成",
+      "trial": 3,
+      "stages": [
+        {
+          "stage": "case_names",
+          "calls": 38,
+          "transport": 4,
+          "record": "ok",
+          "seconds": 2376
+        },
+        {
+          "stage": "detailed_cases",
+          "calls": 68,
+          "transport": 6,
+          "record": "澄清",
+          "seconds": 2339
+        },
+        {
+          "stage": "detailed_cases",
+          "calls": 165,
+          "transport": 16,
+          "record": "ok",
+          "seconds": 4961
+        }
+      ],
+      "new": 57,
+      "counts": {
+        "modify": 31,
+        "needs_confirmation": 5,
+        "invalidate": 3,
+        "reuse": 46
+      },
+      "executable": 134,
+      "flags": {
+        "unsupported_expectation": 19,
+        "readability": 2
+      },
+      "unlinked": 0,
+      "acceptance": {
+        "historical": 122,
+        "mapped": 154,
+        "needs_review": 24
+      },
+      "pending": [
+        "G42",
+        "G112",
+        "G124",
+        "G125",
+        "G132",
+        "G133",
+        "G142",
+        "G145",
+        "G184",
+        "G200",
+        "G201",
+        "G202",
+        "G206",
+        "G207",
+        "G213",
+        "G215",
+        "G218",
+        "G231",
+        "G233",
+        "G235",
+        "G257",
+        "G258",
+        "G291",
+        "G292"
+      ],
+      "exact": 0,
+      "sameTitle": 0,
+      "pairReview": {
+        "distinct": 11,
+        "overlap": 10
+      },
+      "modelChecks": {
+        "tp-1": "covered",
+        "tp-5": "covered",
+        "tp-14": "covered",
+        "tp-22": "covered",
+        "tp-24": "covered",
+        "tp-26": "covered",
+        "tp-46": "covered",
+        "tp-48": "covered",
+        "tp-52": "covered",
+        "tp-68": "partial",
+        "tp-34": "covered",
+        "tp-43": "covered",
+        "tp-44": "covered",
+        "tp-37": "covered",
+        "tp-38": "covered",
+        "tp-62": "partial"
+      }
+    }
+  ],
+  "labels": [
+    {
+      "pts": 98,
+      "criteria": 138,
+      "calls": 147,
+      "transport": 10,
+      "complete": true,
+      "methods": [],
+      "status": "恢复完成",
+      "trial": 1,
+      "stages": [
+        {
+          "stage": "case_names",
+          "calls": 6,
+          "transport": 0,
+          "record": "材料归属",
+          "seconds": 529
+        },
+        {
+          "stage": "case_names",
+          "calls": 28,
+          "transport": 5,
+          "record": "服务",
+          "seconds": 882
+        },
+        {
+          "stage": "case_names",
+          "calls": 26,
+          "transport": 0,
+          "record": "ok",
+          "seconds": 872
+        },
+        {
+          "stage": "detailed_cases",
+          "calls": 87,
+          "transport": 5,
+          "record": "ok",
+          "seconds": 2666
+        }
+      ],
+      "new": 27,
+      "counts": {
+        "reuse": 38
+      },
+      "executable": 65,
+      "flags": {},
+      "unlinked": 0,
+      "acceptance": {
+        "historical": 83,
+        "mapped": 55
+      },
+      "pending": [],
+      "exact": 0,
+      "sameTitle": 0,
+      "pairReview": {
+        "overlap": 4
+      },
+      "modelChecks": {
+        "tp-1": "covered",
+        "tp-10": "conflict",
+        "tp-42": "covered",
+        "tp-47": "conflict",
+        "tp-17": "covered",
+        "tp-18": "covered",
+        "tp-34": "covered",
+        "tp-36": "covered",
+        "tp-48": "covered",
+        "tp-52": "covered",
+        "tp-25": "covered",
+        "tp-20": "covered",
+        "tp-26": "covered",
+        "tp-27": "covered",
+        "tp-28": "covered",
+        "tp-29": "covered"
+      }
+    },
+    {
+      "pts": 118,
+      "criteria": 175,
+      "calls": 115,
+      "transport": 9,
+      "complete": true,
+      "methods": [],
+      "status": "首次完成",
+      "trial": 2,
+      "stages": [
+        {
+          "stage": "case_names",
+          "calls": 29,
+          "transport": 3,
+          "record": "ok",
+          "seconds": 1611
+        },
+        {
+          "stage": "detailed_cases",
+          "calls": 86,
+          "transport": 6,
+          "record": "ok",
+          "seconds": 3467
+        }
+      ],
+      "new": 33,
+      "counts": {
+        "reuse": 39
+      },
+      "executable": 72,
+      "flags": {
+        "unmet_target": 2
+      },
+      "unlinked": 0,
+      "acceptance": {
+        "historical": 100,
+        "mapped": 74,
+        "needs_review": 1
+      },
+      "pending": [
+        "G67"
+      ],
+      "exact": 0,
+      "sameTitle": 0,
+      "pairReview": {
+        "distinct": 2
+      },
+      "modelChecks": {
+        "tp-1": "covered",
+        "tp-10": "conflict",
+        "tp-42": "covered",
+        "tp-47": "conflict",
+        "tp-17": "covered",
+        "tp-18": "covered",
+        "tp-34": "covered",
+        "tp-36": "covered",
+        "tp-48": "covered",
+        "tp-52": "covered",
+        "tp-25": "covered",
+        "tp-20": "covered",
+        "tp-26": "covered",
+        "tp-27": "covered",
+        "tp-28": "covered",
+        "tp-29": "covered"
+      }
+    },
+    {
+      "pts": 112,
+      "criteria": 132,
+      "calls": 196,
+      "transport": 15,
+      "complete": true,
+      "methods": [],
+      "status": "恢复完成",
+      "trial": 3,
+      "stages": [
+        {
+          "stage": "case_names",
+          "calls": 29,
+          "transport": 3,
+          "record": "ok",
+          "seconds": 1602
+        },
+        {
+          "stage": "detailed_cases",
+          "calls": 75,
+          "transport": 5,
+          "record": "服务",
+          "seconds": 2995
+        },
+        {
+          "stage": "detailed_cases",
+          "calls": 92,
+          "transport": 7,
+          "record": "ok",
+          "seconds": 2563
+        }
+      ],
+      "new": 31,
+      "counts": {
+        "reuse": 42
+      },
+      "executable": 73,
+      "flags": {},
+      "unlinked": 0,
+      "acceptance": {
+        "historical": 90,
+        "mapped": 42
+      },
+      "pending": [],
+      "exact": 0,
+      "sameTitle": 0,
+      "pairReview": {
+        "distinct": 3
+      },
+      "modelChecks": {
+        "tp-1": "covered",
+        "tp-10": "conflict",
+        "tp-42": "covered",
+        "tp-47": "conflict",
+        "tp-17": "covered",
+        "tp-18": "covered",
+        "tp-34": "covered",
+        "tp-36": "covered",
+        "tp-48": "covered",
+        "tp-52": "covered",
+        "tp-25": "covered",
+        "tp-20": "covered",
+        "tp-26": "partial",
+        "tp-27": "covered",
+        "tp-28": "covered",
+        "tp-29": "covered"
+      }
+    }
+  ],
+  "device": [
+    {
+      "pts": 280,
+      "criteria": 655,
+      "calls": 264,
+      "transport": 21,
+      "complete": false,
+      "methods": [
+        "规划按 70 点分批"
+      ],
+      "status": "未完成",
+      "trial": 1,
+      "stages": [
+        {
+          "stage": "case_names",
+          "calls": 56,
+          "transport": 1,
+          "record": "ok",
+          "seconds": 2759
+        },
+        {
+          "stage": "detailed_cases",
+          "calls": 2,
+          "transport": 2,
+          "record": "截断",
+          "seconds": 534
+        },
+        {
+          "stage": "detailed_cases",
+          "calls": 1,
+          "transport": 1,
+          "record": "截断",
+          "seconds": 335
+        },
+        {
+          "stage": "detailed_cases",
+          "calls": 112,
+          "transport": 7,
+          "record": "截断",
+          "split": true,
+          "seconds": 4391
+        },
+        {
+          "stage": "detailed_cases",
+          "calls": 93,
+          "transport": 10,
+          "record": "用例编号",
+          "split": true,
+          "seconds": 2580
+        }
+      ]
+    },
+    {
+      "pts": 260,
+      "criteria": 657,
+      "calls": 487,
+      "transport": 38,
+      "complete": false,
+      "methods": [
+        "压缩反查说明"
+      ],
+      "status": "未完成",
+      "trial": 2,
+      "stages": [
+        {
+          "stage": "case_names",
+          "calls": 57,
+          "transport": 4,
+          "record": "ok",
+          "seconds": 2867
+        },
+        {
+          "stage": "detailed_cases",
+          "calls": 205,
+          "transport": 13,
+          "record": "服务",
+          "seconds": 5612
+        },
+        {
+          "stage": "detailed_cases",
+          "calls": 79,
+          "transport": 8,
+          "record": "截断",
+          "seconds": 1666
+        },
+        {
+          "stage": "detailed_cases",
+          "calls": 146,
+          "transport": 13,
+          "record": "步骤引文",
+          "seconds": 3749
+        }
+      ]
+    },
+    {
+      "pts": 262,
+      "criteria": 655,
+      "calls": 276,
+      "transport": 22,
+      "complete": false,
+      "methods": [
+        "规划按 70 点分批"
+      ],
+      "status": "未完成",
+      "trial": 3,
+      "stages": [
+        {
+          "stage": "case_names",
+          "calls": 57,
+          "transport": 3,
+          "record": "ok",
+          "seconds": 2879
+        },
+        {
+          "stage": "detailed_cases",
+          "calls": 1,
+          "transport": 1,
+          "record": "截断",
+          "seconds": 364
+        },
+        {
+          "stage": "detailed_cases",
+          "calls": 1,
+          "transport": 1,
+          "record": "截断",
+          "seconds": 333
+        },
+        {
+          "stage": "detailed_cases",
+          "calls": 91,
+          "transport": 6,
+          "record": "截断",
+          "split": true,
+          "seconds": 3927
+        },
+        {
+          "stage": "detailed_cases",
+          "calls": 126,
+          "transport": 11,
+          "record": "步骤引文",
+          "split": true,
+          "seconds": 2850
+        }
+      ]
+    }
+  ],
+  "invalid": [
+    {
+      "pts": 153,
+      "criteria": 241,
+      "calls": 216,
+      "transport": 10,
+      "complete": false,
+      "methods": [
+        "提醒用户答复优先"
+      ],
+      "status": "待澄清",
+      "trial": 1,
+      "stages": [
+        {
+          "stage": "case_names",
+          "calls": 34,
+          "transport": 0,
+          "record": "ok",
+          "seconds": 2113
+        },
+        {
+          "stage": "detailed_cases",
+          "calls": 50,
+          "transport": 3,
+          "record": "澄清",
+          "seconds": 1782
+        },
+        {
+          "stage": "detailed_cases",
+          "calls": 49,
+          "transport": 2,
+          "record": "澄清",
+          "seconds": 1346
+        },
+        {
+          "stage": "detailed_cases",
+          "calls": 31,
+          "transport": 1,
+          "record": "目标编号",
+          "seconds": 728
+        },
+        {
+          "stage": "detailed_cases",
+          "calls": 52,
+          "transport": 4,
+          "record": "澄清",
+          "seconds": 1277
+        }
+      ]
+    },
+    {
+      "pts": 142,
+      "criteria": 242,
+      "calls": 147,
+      "transport": 7,
+      "complete": false,
+      "methods": [],
+      "status": "待澄清",
+      "trial": 2,
+      "stages": [
+        {
+          "stage": "case_names",
+          "calls": 39,
+          "transport": 1,
+          "record": "ok",
+          "seconds": 2497
+        },
+        {
+          "stage": "detailed_cases",
+          "calls": 53,
+          "transport": 1,
+          "record": "澄清",
+          "seconds": 2089
+        },
+        {
+          "stage": "detailed_cases",
+          "calls": 1,
+          "transport": 1,
+          "record": "截断",
+          "seconds": 256
+        },
+        {
+          "stage": "detailed_cases",
+          "calls": 54,
+          "transport": 4,
+          "record": "澄清",
+          "seconds": 2395
+        }
+      ]
+    },
+    {
+      "pts": 145,
+      "criteria": 230,
+      "calls": 222,
+      "transport": 15,
+      "complete": false,
+      "methods": [
+        "明确步骤数量"
+      ],
+      "status": "待澄清",
+      "trial": 3,
+      "stages": [
+        {
+          "stage": "case_names",
+          "calls": 36,
+          "transport": 1,
+          "record": "ok",
+          "seconds": 2272
+        },
+        {
+          "stage": "detailed_cases",
+          "calls": 68,
+          "transport": 7,
+          "record": "去重映射",
+          "seconds": 2684
+        },
+        {
+          "stage": "detailed_cases",
+          "calls": 62,
+          "transport": 3,
+          "record": "去重映射",
+          "seconds": 2839
+        },
+        {
+          "stage": "detailed_cases",
+          "calls": 56,
+          "transport": 4,
+          "record": "澄清",
+          "seconds": 1394
+        }
+      ]
+    }
+  ]
+}

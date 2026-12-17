@@ -188,3 +188,84 @@ describe('GeneratedCasesReviewView', () => {
     expect(screen.getByText('用例格式无效，请重新生成')).toBeInTheDocument()
   })
 })
+
+const original = {
+  caseId: 'C1', suiteId: 'S1', title: '旧的校验', module: '登录', preconditions: [],
+  steps: [{ position: 1, action: '提交', expected: '无需验证码' }],
+}
+const draft = { caseId: 'C1', title: '新的校验', module: '登录', preconditions: [], steps: [{ action: '提交', expected: '验证成功' }] }
+const mixed = JSON.stringify({
+  cases: [{ case_title: '找回密码', case_module: '登录' }],
+  historicalCaseFindings: [
+    { caseId: 'C1', decision: 'modify', original, draft, reason: '校验方式调整', pointRefs: [{ pointId: 'P1' }] },
+    { caseId: 'C2', decision: 'invalidate', original: { ...original, caseId: 'C2' } },
+    { caseId: 'C3', decision: 'reuse', original: { ...original, caseId: 'C3' } },
+  ],
+})
+
+it('四类变更分别筛选，审核目标只包含当前筛选内的待审项', async () => {
+  const onReview = vi.fn()
+  render(<GeneratedCasesReviewView content={mixed} review={{ 'history:C2': 'reject' }} onReview={onReview} />)
+  expect(screen.getByText('全部 4')).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: /确\s*认$/ }))
+  expect(onReview).toHaveBeenCalledWith(['new:0', 'history:C1', 'history:C3'], 'confirm')
+  fireEvent.click(screen.getByText('修改 1'))
+  fireEvent.click(screen.getByRole('button', { name: '选择第一' }))
+  const dialog = within(await screen.findByRole('dialog'))
+  expect(dialog.getByText('无需验证码')).toBeInTheDocument()
+  expect(dialog.getByText('验证成功')).toBeInTheDocument()
+  fireEvent.click(dialog.getByRole('button', { name: /拒\s*绝/ }))
+  expect(onReview).toHaveBeenLastCalledWith(['history:C1'], 'reject')
+})
+
+it('完整用例中编辑历史草稿不覆盖原文或混入新增数组', async () => {
+  const onChange = vi.fn()
+  render(<GeneratedCasesReviewView content={mixed} onChange={onChange} />)
+  fireEvent.click(screen.getByText('修改 1'))
+  fireEvent.click(screen.getByRole('button', { name: '选择第一' }))
+  fireEvent.change(await screen.findByLabelText('步骤 1 · 预期'), { target: { value: '新预期' } })
+  const value = JSON.parse(onChange.mock.calls[0][0])
+  expect(value.cases).toEqual(JSON.parse(mixed).cases)
+  expect(value.historicalCaseFindings[0].original).toEqual(original)
+  expect(value.historicalCaseFindings[0].draft.steps[0].expected).toBe('新预期')
+})
+
+it('待确认的失效项从批量审核中隔离，复核入口展示冲突原因和补充证据', async () => {
+  const onReview = vi.fn()
+  const data = JSON.parse(mixed)
+  Object.assign(data.historicalCaseFindings[1], { decision: 'needs_confirmation', retentionReview: { hold: true, reason: '版本检查仍然需要' } })
+  data.coverageChecks = [{ status: 'added', target: '超时拦截', resolution: '已补充可执行步骤', blockId: 'b-1' }]
+  render(<GeneratedCasesReviewView content={JSON.stringify(data)} review={{}} onReview={onReview} />)
+  expect(screen.getByText('全部 3')).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: /确\s*认$/ }))
+  expect(onReview).toHaveBeenCalledWith(['new:0', 'history:C1', 'history:C3'], 'confirm')
+  fireEvent.click(screen.getByText('覆盖复核 2 · 待核实 1'))
+  const dialog = within(await screen.findByRole('dialog'))
+  expect(dialog.getByText('版本检查仍然需要')).toBeInTheDocument()
+  expect(dialog.getByText('已补充可执行步骤')).toBeInTheDocument()
+})
+
+it('明确区分当前需求正式库与外部历史用例', async () => {
+  const data = JSON.parse(mixed)
+  data.historicalCaseFindings[2].origin = 'current'
+  render(<GeneratedCasesReviewView content={JSON.stringify(data)} />)
+  fireEvent.click(screen.getByText('复用 1'))
+  fireEvent.click(screen.getByRole('button', { name: '选择第一' }))
+  expect(within(await screen.findByRole('dialog')).getByText(/本需求正式库/)).toBeInTheDocument()
+})
+
+it('联合覆盖展示分支步骤，拒绝成员后提示补测，待确认内容单独提示', async () => {
+  const data = JSON.parse(mixed)
+  data.jointChecks = [{ target: '禁止非失败重试', execution: '回查下发记录', members: [
+    { caseId: 'C1', branch: '等待', steps: [1, 2] }, { caseId: 'C3', branch: '执行中', steps: [1] },
+  ] }]
+  data.pendingConfirmations = [{ blockId: 'b1', items: ['文案待定'] }]
+  data.acceptanceEvidence = [{ id: 'G1', status: 'needs_review', expected: '停留原阶段', evidence: [{ caseId: 'C1', step: 2 }] }]
+  render(<GeneratedCasesReviewView content={JSON.stringify(data)} review={{ 'history:C1': 'reject' }} />)
+  fireEvent.click(screen.getByText('覆盖复核 3 · 待核实 3'))
+  const modal = within(await screen.findByRole('dialog'))
+  expect(modal.getByText('联合覆盖待补测')).toBeInTheDocument()
+  expect(modal.getByText(/已拒绝.*步骤 1、2.*等待.*执行中/)).toBeInTheDocument()
+  expect(modal.getByText('文案待定')).toBeInTheDocument()
+  expect(modal.getByText(/G1 · 停留原阶段/)).toBeInTheDocument()
+})

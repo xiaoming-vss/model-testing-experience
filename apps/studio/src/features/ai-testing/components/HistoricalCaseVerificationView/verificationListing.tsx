@@ -1,4 +1,3 @@
-import type { DraftReceipt } from '../../api/historyDrafts.api'
 import type { ReactNode } from 'react'
 import { cx } from '@/shared/utils/cx'
 import {
@@ -19,7 +18,7 @@ const casesOf = (data: CaseVerificationData, filter: VerificationFilter) => data
   .sort((a, b) => caseRank(a) - caseRank(b))
 
 /** 各分类的导航列表；首列统一是结论数或场景序号。 */
-export function verificationListing(category: VerificationCategory, data: CaseVerificationData, filter: VerificationFilter, receipts?: DraftReceipt[]): VerificationListItem[] {
+export function verificationListing(category: VerificationCategory, data: CaseVerificationData, filter: VerificationFilter): VerificationListItem[] {
   if (category === 'rules') {
     return rulesOf(data, filter).map(batch => ({
       id: batch.id, lead: String(batch.findings.length), name: batchTitle(batch),
@@ -27,10 +26,9 @@ export function verificationListing(category: VerificationCategory, data: CaseVe
     }))
   }
   if (category === 'cases') {
-    const reviewed = new Map(receipts?.map(row => [row.caseId, row.action]))
     return casesOf(data, filter).map(item => ({
         id: item.caseId, lead: String(item.findings.length), name: findingTitle(item.findings[0]),
-        status: reviewed.has(item.caseId) ? <span className={STATUS_PLAIN}>{reviewed.get(item.caseId) === 'keep' ? '已保留' : '已更新'}</span> : decisionTags(item.findings).map(decision => (
+        status: decisionTags(item.findings).map(decision => (
           <span key={decision.key} className={STATUS_PLAIN}>
             <span className={cx(STATUS_DOT, DOT[decision.tone])} aria-hidden="true" />
             {decision.label}

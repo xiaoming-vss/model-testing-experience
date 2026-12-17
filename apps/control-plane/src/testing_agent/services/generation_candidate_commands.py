@@ -169,6 +169,29 @@ class CandidateCommands:
                     content = json.dumps(edited, ensure_ascii=False)
             except ValueError:
                 pass
+        if (
+            kind == "function"
+            and stage == "detailed_cases"
+            and "historyCasePlanning" in (candidate.source_snapshot_json or {}).get("config", {})
+        ):
+            try:
+                old = json.loads(candidate.content)
+                new = json.loads(content)
+
+                def fixed_fields(doc: dict) -> list:
+                    return [
+                        {k: v for k, v in item.items() if k != "draft"}
+                        for item in doc["historicalCaseFindings"]
+                    ]
+
+                if fixed_fields(old) != fixed_fields(new) or any(
+                    old.get(k) != new.get(k) for k in ("jointChecks", "pendingConfirmations")
+                ):
+                    raise dynamic_error(
+                        ErrBadRequest, "只可编辑修改草稿，不能改写核验结论或复用依据"
+                    )
+            except (KeyError, ValueError, TypeError, AttributeError) as exc:
+                raise ErrBadRequest() from exc
         content, output_format = await validate_generation_artifact(
             kind, stage, content, candidate.source_snapshot_json or {}, editing=True
         )

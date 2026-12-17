@@ -10,16 +10,13 @@ from testing_agent.schemas.generation_candidates import (
     CandidateEditRequest,
     CandidateRelationsRunRequest,
     CandidateUiSourceCheckRequest,
-    HistoryDraftDecision,
 )
 from testing_agent.schemas.requirement_design import DesignKind
-from testing_agent.services.common import list_payload
 from testing_agent.services.generation_candidate_commands import CandidateCommands
 from testing_agent.services.generation_candidate_queries import CandidateQueries
 from testing_agent.services.generation_candidate_relations import CandidateRelations
 from testing_agent.services.generation_chain import GenerationChainService
 from testing_agent.services.generation_ui_source_check import UiCandidateSourceCheck
-from testing_agent.services.history_draft_review import HistoryDraftReview
 
 
 async def list_generation_candidates(
@@ -165,26 +162,4 @@ async def derive_generation_candidate(
         await CandidateCommands(service).derive(
             requirement_id, kind, stage, candidate_id, body, user_id
         )
-    )
-
-
-async def list_history_draft_decisions(
-    requirement_id: str,
-    candidate_id: str,
-    user_id: str = Depends(get_current_user_id),
-    service: GenerationChainService = Depends(get_generation_chain),
-):
-    items = await HistoryDraftReview(service).list_decisions(requirement_id, candidate_id, user_id)
-    return success_payload(list_payload(items))
-
-
-async def decide_history_draft(
-    requirement_id: str,
-    candidate_id: str,
-    body: HistoryDraftDecision,
-    user_id: str = Depends(get_current_user_id),
-    service: GenerationChainService = Depends(get_generation_chain),
-):
-    return success_payload(
-        await HistoryDraftReview(service).decide(requirement_id, candidate_id, user_id, body)
     )

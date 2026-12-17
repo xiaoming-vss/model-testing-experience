@@ -124,6 +124,7 @@ class StoredFileCleanup:
             claim.object_key,
             claim.staging_key,
         ):
+            await self.repository.retire_publication(row)
             await self.session.delete(row)
         else:
             # A changed record never accepts a stale receipt.

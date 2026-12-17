@@ -1,10 +1,9 @@
-import type { DraftBody } from '../api/historyDrafts.api'
 import { parseJsonRecord, toRecord, toRecordArray } from '@/shared/utils/value'
 import { toDisplayText } from './functionalOutput'
 import { ruleEffectMeta, textList, type HistoricalEnum, type HistoricalTone, type RuleScope } from './historicalRelationView'
 
 export type DecisionTone = HistoricalTone | 'plain'
-export type DecisionMeta = { key: string; label: string; tone: DecisionTone }
+type DecisionMeta = { key: string; label: string; tone: DecisionTone }
 
 /** 文案取自默认 Skill 对各判定的定义。琥珀色给了「需修改」，「待确认」因此使用评审紫。 */
 export const CASE_DECISION = {
@@ -14,7 +13,7 @@ export const CASE_DECISION = {
   unaffected: { label: '不受影响', tone: 'plain' },
   needs_confirmation: { label: '待确认', tone: 'review' },
 } as const
-export type CaseDecision = keyof typeof CASE_DECISION
+type CaseDecision = keyof typeof CASE_DECISION
 export const MAINTENANCE_DECISIONS = ['modify', 'invalidate'] as const
 export type MaintenanceDecision = typeof MAINTENANCE_DECISIONS[number]
 export const REVIEW_DECISIONS = [...MAINTENANCE_DECISIONS, 'needs_confirmation'] as const
@@ -26,7 +25,7 @@ export function decisionMeta(value: unknown): DecisionMeta {
   }
   return { key: key || '未知', label: key || '未知', tone: 'info' }
 }
-export const isMaintenanceDecision = (decision: string) => MAINTENANCE_DECISIONS.some(key => key === decision)
+const isMaintenanceDecision = (decision: string) => MAINTENANCE_DECISIONS.some(key => key === decision)
 export const decisionRank = (decision?: string) => {
   const rank = REVIEW_DECISIONS.findIndex(key => key === decision)
   return rank < 0 ? REVIEW_DECISIONS.length : rank
@@ -42,8 +41,8 @@ export type CaseSnapshotView = {
   steps: Array<{ position: number; action: string; expected: string }>
 }
 /** text 为前置条件原文或步骤操作；expected 仅步骤有值。两者都为 null 表示冻结输入里找不到原文。 */
-export type EvidenceView = { kind: 'precondition' | 'step'; position: number; text: string | null; expected: string | null }
-export type VerificationRuleView = { changeSummary: string; previousRule: string; currentRule: string | null; scope: RuleScope }
+type EvidenceView = { kind: 'precondition' | 'step'; position: number; text: string | null; expected: string | null }
+type VerificationRuleView = { changeSummary: string; previousRule: string; currentRule: string | null; scope: RuleScope }
 export type VerificationBatchView = {
   id: string
   impactId: string
@@ -101,7 +100,23 @@ type FrozenInput = {
   caseImpacts?: Record<string, unknown> | null
 }
 
-function snapshotOf(caseId: string, value: unknown): CaseSnapshotView | null {
+export type DraftBody = {
+  title: string
+  module: string
+  preconditions: string[]
+  steps: { action: string; expected: string }[]
+}
+
+export function draftOf(value: unknown): DraftBody | undefined {
+  const item = toRecord(value)
+  if (!item || typeof item.title !== 'string' || typeof item.module !== 'string'
+    || !Array.isArray(item.preconditions) || !item.preconditions.every(line => typeof line === 'string')
+    || !Array.isArray(item.steps) || !item.steps.length
+    || !item.steps.every(step => typeof step?.action === 'string' && typeof step?.expected === 'string')) return
+  return { title: item.title, module: item.module, preconditions: item.preconditions, steps: item.steps }
+}
+
+export function snapshotOf(caseId: string, value: unknown): CaseSnapshotView | null {
   const record = toRecord(value)
   if (!record) return null
   return {
@@ -170,11 +185,8 @@ export function buildCaseVerification(content: string, materialContent?: string 
   const pointKeys = new Set<string>()
   const drafts = new Map<string, DraftBody>()
   for (const row of toRecordArray(output.drafts)) {
-    const steps = toRecordArray(row.steps).map(step => ({ action: toDisplayText(step.action), expected: toDisplayText(step.expected) }))
-    const title = toDisplayText(row.title)
-    if (title && steps.length && steps.every(s => s.action && s.expected)) {
-      drafts.set(toDisplayText(row.caseId), { title, module: toDisplayText(row.module), preconditions: textList(row.preconditions), steps })
-    }
+    const body = draftOf(row)
+    if (body) drafts.set(toDisplayText(row.caseId), body)
   }
   const caseById = new Map<string, VerificationCaseView>()
   const batches: VerificationBatchView[] = []

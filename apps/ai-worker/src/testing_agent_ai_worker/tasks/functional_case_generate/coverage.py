@@ -7,6 +7,7 @@ from typing import Any
 
 from testing_agent_ai_worker.tasks.runtime_json import ModelContractError
 
+from .pending_material import pending_blocks
 from .review_batches import review_batches
 from .review_scope import REFERENCE_FIELDS
 from .validation import generate_validated
@@ -42,7 +43,10 @@ def _source_units(material: dict) -> dict[str, dict]:
     """Treat list entries and table rows separately, retaining the frozen block identity."""
     ids = {block["id"] for block in material["materialBlocks"]}
     result = {}
+    pending = pending_blocks(material)
     for block in material["materialBlocks"]:
+        if block["id"] in pending:
+            continue
         key = block["id"]
         content = block.get("content", {})
         units = content.get("items") or content.get("rows")
@@ -88,7 +92,10 @@ async def build_inventory(
         partial(generate, "gaps"),
         baseline=baseline,
     )
-    return _merge_goals([*groups, *extra["goals"]])
+    pending = pending_blocks(material)
+    return _merge_goals(
+        [g for g in [*groups, *extra["goals"]] if not set(g["materialBlockIds"]) <= pending]
+    )
 
 
 async def _inventory(
@@ -123,7 +130,7 @@ async def _inventory(
             )
         )
     rules += (
-        "\n逐项核对引用块正文与已确认补充。区分示例与约束、静态展示与动态规则、操作受理与最终生效。"
+        "\n逐项核对引用块正文与已确认补充。未确认条目只作待确认提示，禁止逐字验收，仍须核对已确认的展示行为。区分示例与约束、静态展示与动态规则、操作受理与最终生效。"
         "逐一反查材料中的用户补充及每个风险是否能由实际场景检出。核对原文中的外形、相对位置、唯一性、必填呈现、反馈时机和基线。"
         "操作是否准入与成功后影响分开；明确限制特定状态的例外不得泛化，预期应覆盖被拒后数据保持和不受限制时正常路径。"
         "保留原文限定条件和例外，模板占位符不推断替换值。仅有风险猜测的细节不得升为验收条件。"

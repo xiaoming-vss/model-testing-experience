@@ -2,7 +2,7 @@
 
 import json
 import logging
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -47,6 +47,23 @@ def _candidates(content: dict) -> dict[str, dict]:
         key = (c["case_module"], c["case_type"], c["priority"], tuple(c["precondition"]))
         groups[key][f"C{i}"] = c
     return {f"B{i}": g for i, g in enumerate(groups.values(), 1) if len(g) > 1}
+
+
+def before_merge(content: dict) -> list[dict]:
+    """Resolve ambiguous evidence and every possible merge member before grouping."""
+    mergeable = {c["case_id"] for group in _candidates(content).values() for c in group.values()}
+    density = Counter(
+        link["caseId"] for row in content["acceptanceEvidence"] for link in row["evidence"]
+    )
+    return [
+        row
+        for row in content["acceptanceEvidence"]
+        if row["status"] != "mapped"
+        or len(row["pointIds"]) != 1
+        or len(row["evidence"]) != 1
+        or row["evidence"][0]["caseId"] in mergeable
+        or density[row["evidence"][0]["caseId"]] > 32
+    ]
 
 
 def _combine(plan: dict, group: dict) -> tuple[dict, dict]:

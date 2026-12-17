@@ -1,6 +1,7 @@
 """Requirement analysis executor: material organization and review."""
 
 from datetime import datetime
+from uuid import uuid4
 
 from testing_agent_ai_worker.agent.config_builder import task_config_path
 from testing_agent_ai_worker.agent.paths import resolve_task_workspace
@@ -20,6 +21,7 @@ from testing_agent_ai_worker.tasks.requirement_analysis.review_stage import (
 from testing_agent_ai_worker.tasks.requirement_analysis.source_downloader import (
     RequirementSourceDownloader,
 )
+from testing_agent_ai_worker.tasks.retention import temporary_workspace
 from testing_agent_ai_worker.worker.runner import TaskExecutor
 
 SUPPORTED_REQUIREMENT_ANALYSIS_DOCUMENT_TYPES = {"word", "richtext"}
@@ -77,7 +79,13 @@ class RequirementAnalysisExecutor(TaskExecutor):
                 task, started_at, f"不支持的 document_type: {task.payload.document_type}"
             )
         workspace = resolve_task_workspace(self.agent_config, task)
-        with task_config_path(agent_config=self.agent_config, task=task) as config_path:
+        # Isolate downloads per execution so retries cannot remove another attempt's inputs.
+        with (
+            task_config_path(agent_config=self.agent_config, task=task) as config_path,
+            temporary_workspace(
+                workspace / "module-runs" / f"source-{uuid4().hex}", workspace
+            ) as source_workspace,
+        ):
             if stage == "requirement_review":
                 return execute_review_stage(
                     task=task,
@@ -86,6 +94,7 @@ class RequirementAnalysisExecutor(TaskExecutor):
                     workspace=workspace,
                     skill_runner=self.skill_runner,
                     source_downloader=self.source_downloader,
+                    source_workspace=source_workspace,
                     attachment_downloader=self.attachment_downloader,
                 )
             if stage == "extracting_text":
@@ -97,6 +106,7 @@ class RequirementAnalysisExecutor(TaskExecutor):
                     workspace=workspace,
                     skill_runner=self.skill_runner,
                     source_downloader=self.source_downloader,
+                    source_workspace=source_workspace,
                     attachment_downloader=self.attachment_downloader,
                     first_skill_name=extraction_skill(task.payload.document_type),
                 )

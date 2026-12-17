@@ -13,12 +13,18 @@ import {
   type GeneratedCasesModel,
 } from '../utils/generatedCasesModel'
 import type { GeneratedCasesSelection } from '../utils/generatedCasesGraph'
+import type { FunctionReview } from '../api/generationCandidates.contract'
+import type { ChangeKind, ReviewAction } from '../utils/functionChanges'
+import { ChangeToolbar, HistoryChangeDetail } from './FunctionChangeReview'
 import { GeneratedCaseHistory } from './GeneratedCaseHistory'
 import { GeneratedCasesGraph, type GeneratedCasesGraphHandle } from './GeneratedCasesGraph'
 import { GRAPH_TOOL_BUTTON_CLASS, GRAPH_TOOL_BUTTON_STRONG_CLASS } from './graphWorkbenchClasses'
 import artifactStyles from '../styles/artifact-cases.module.css'
 
 type Props = {
+  review?: FunctionReview
+  onReview?: ReviewAction
+  imported?: boolean
   content: string
   onChange?: (content: string) => void
   /** 删除用例只在候选草稿工作台开启；版本阅读弹窗只读展示。 */
@@ -52,15 +58,29 @@ function GeneratedCasesFallback({ content, history }: {
   </div>
 }
 
+function reviewFocus(selection: GeneratedCasesSelection, model: GeneratedCasesModel, active?: GeneratedCaseEntry) {
+  const module = selection.kind === 'module' ? model.modules.find(item => item.id === selection.id) : undefined
+  const scene = selection.kind === 'scene' ? model.modules.flatMap(item => item.scenes).find(item => item.id === selection.id) : undefined
+  const targets = module?.entries ?? scene?.cases ?? model.entries
+  const scope = module?.title ?? scene?.title
+  const focus = { label: active?.testCase.displayName ?? scope ?? '全部用例', meta: active ? '用例' : scene ? '用例类型' : '模块', count: targets.length }
+  return { focus, targets, scope: scope ?? '筛选内' }
+}
+
 export function GeneratedCasesReviewView({
   content,
   onChange,
   allowDelete = false,
   rootTitle = '完整用例',
   selectedCaseKey,
-  onCaseSelect,
+  onCaseSelect, review, onReview, imported,
 }: Props) {
-  const model = useMemo(() => buildGeneratedCasesModel(content), [content])
+  const [filter, setFilter] = useState<ChangeKind | 'all'>('all')
+  const [detailOpen, setDetailOpen] = useState(false)
+  const all = useMemo(() => buildGeneratedCasesModel(content, 'all', review, imported), [content, review, imported])
+  const effective = all?.entries.some(entry => entry.changeType === filter) ? filter : 'all'
+  const model = useMemo(() => effective === 'all' ? all : buildGeneratedCasesModel(content, effective, review, imported),
+    [content, effective, review, imported, all])
   const history = useMemo(() => readGeneratedCaseHistory(content), [content])
   const [selection, setSelection] = useState<GeneratedCasesSelection>({ kind: 'overview' })
   const [expandedScenes, setExpandedScenes] = useState<Set<string>>(() => new Set())
@@ -75,7 +95,7 @@ export function GeneratedCasesReviewView({
   const activeEntry = selection.kind === 'case' && model ? model.entryByKey.get(selection.key) : undefined
   const canEdit = Boolean(onChange)
   const canDelete = Boolean(onChange && allowDelete)
-  const historyEntries = history ?? []
+  const historyEntries = history?.filter(item => !item.original) ?? []
 
   const selectEntry = useCallback((entry: GeneratedCaseEntry, modelForScene: GeneratedCasesModel | null = model, options: { focus?: boolean } = {}) => {
     if (!modelForScene) return
@@ -136,6 +156,7 @@ export function GeneratedCasesReviewView({
     if (next.kind === 'case' && model) {
       const entry = model.entryByKey.get(next.key)
       if (entry) {
+        setDetailOpen(Boolean(entry.finding))
         const scene = model.sceneByEntryKey.get(entry.key)
         if (scene) setExpandedScenes(current => new Set(current).add(scene.id))
       }
@@ -162,7 +183,7 @@ export function GeneratedCasesReviewView({
   }
 
   const updateCase = useCallback((entry: GeneratedCaseEntry, patch: Record<string, unknown>) => {
-    if (!onChange) return
+    if (!onChange || entry.finding) return
     const parsed: unknown = JSON.parse(content)
     const cases = Array.isArray(parsed) ? parsed : (parsed as { cases?: unknown[] } | null)?.cases
     if (!Array.isArray(cases) || !cases[entry.testCase.sourceIndex]) return
@@ -173,7 +194,7 @@ export function GeneratedCasesReviewView({
   }, [content, onChange])
 
   const deleteCase = useCallback((entry: GeneratedCaseEntry) => {
-    if (!onChange || !allowDelete || !model) return
+    if (!onChange || !allowDelete || !model || entry.finding) return
     const parsed: unknown = JSON.parse(content)
     const cases = Array.isArray(parsed) ? parsed : (parsed as { cases?: unknown[] } | null)?.cases
     if (!Array.isArray(cases)) return
@@ -218,22 +239,16 @@ export function GeneratedCasesReviewView({
     }
   }
 
-  if (!model) return <GeneratedCasesFallback content={content} history={history} />
+  if (!model || !all) return <GeneratedCasesFallback content={content} history={history} />
 
-  const focus = (() => {
-    if (activeEntry) return { label: activeEntry.testCase.displayName, meta: '用例', count: model.entries.length }
-    if (selection.kind === 'scene') {
-      const scene = model.modules.flatMap(module => module.scenes).find(item => item.id === selection.id)
-      return { label: scene?.title ?? '用例类型', meta: '用例类型', count: scene?.cases.length ?? 0 }
-    }
-    if (selection.kind === 'module') {
-      const module = model.modules.find(item => item.id === selection.id)
-      return { label: module?.title ?? '模块', meta: '模块', count: module?.entries.length ?? 0 }
-    }
-    return { label: '全部用例', meta: '模块', count: model.entries.length }
-  })()
+  const { focus, targets, scope } = reviewFocus(selection, model, activeEntry)
 
   return <div className={cx('flex min-h-0 flex-1 flex-col overflow-hidden bg-app-surface', artifactStyles.scope)}>
+    <ChangeToolbar content={content} entries={all.entries} review={review} onReview={onReview} active={activeEntry} filter={effective}
+      targets={targets} scope={scope}
+      select={value => { setFilter(value); resetSelection(); setExpandedScenes(new Set()) }} />
+    {activeEntry?.finding && detailOpen && <HistoryChangeDetail entry={activeEntry} content={content} onChange={onChange}
+      onReview={onReview} close={() => setDetailOpen(false)} />}
     <div className="relative flex min-h-0 flex-1 overflow-hidden">
       <main className="relative flex min-h-0 min-w-0 flex-1 flex-col" aria-label="完整用例图谱">
         <h1 className="sr-only">{rootTitle}图谱</h1>

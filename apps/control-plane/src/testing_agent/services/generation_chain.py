@@ -14,6 +14,10 @@ from testing_agent.domain.generation_chain import (
 )
 from testing_agent.models.ai_generate_task import AiGenerateTask
 from testing_agent.models.requirement import Requirement
+from testing_agent.repositories.generation_candidate_view import (
+    CandidateStageStatus,
+    read_candidate_chain_status,
+)
 from testing_agent.repositories.generation_chain import GenerationChainRepository
 from testing_agent.schemas.generation_chain import (
     GenerationChainOverview,
@@ -59,6 +63,20 @@ class GenerationChainService:
                 raise ErrNotFound()
             await self.access.validate_task_scope(task)
         return task
+
+    async def candidate_statuses(
+        self, requirement_id: str, kind: DesignKind, user_id: str
+    ) -> list[CandidateStageStatus]:
+        await self.scope(requirement_id, user_id)
+        task = await self._bound_task(requirement_id, kind)
+        if not task:
+            return []
+        rows = await read_candidate_chain_status(
+            self.tasks.session, requirement_id=requirement_id, kind=kind, task_id=task.task_id
+        )
+        if rows is None:
+            raise ErrBadRequest()
+        return rows
 
     async def overview(self, requirement_id: str, user_id: str) -> GenerationChainOverview:
         """Return every configured chain for the requirement panorama."""

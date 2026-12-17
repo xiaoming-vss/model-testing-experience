@@ -3,14 +3,21 @@ import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from testing_agent_ai_worker.agent.paths import resolve_task_workspace
 from testing_agent_ai_worker.config.models import PiConfig
 from testing_agent_ai_worker.core.errors import UserFacingError
-from testing_agent_ai_worker.models.execution import TaskProgress, TaskStatus
+from testing_agent_ai_worker.models.execution import (
+    TaskProgress,
+    TaskReporter,
+    TaskResult,
+    TaskStatus,
+)
 from testing_agent_ai_worker.models.task import LlmCredentials, Task, TaskPayload
+from testing_agent_ai_worker.tasks.functional_case_generate import executor as executor_module
 from testing_agent_ai_worker.tasks.functional_case_generate.executor import FunctionalCaseExecutor
+from testing_agent_ai_worker.tasks.functional_case_generate.validation import context
 from tests.unit.tasks.functional_case_generate.fixtures import analysis, material
 
 
@@ -437,6 +444,40 @@ class FunctionalCaseExecutorTests(unittest.TestCase):
         self.assertEqual(len(captured), 1)
         self.assertEqual(captured[0].parent, Path(temp_dir))
         self.assertFalse(captured[0].exists())
+
+    def test_batch_disposal_waits_for_final_delivery_and_preserves_failed_attempt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            executor = FunctionalCaseExecutor(agent_config=PiConfig(runtime_root=tmp))
+            task = self._make_task(current_stage="detailed_cases")
+            reporter = TaskReporter(Mock(), Mock())
+            now = datetime.now().astimezone()
+            result = TaskResult(
+                task_id=task.task_id, status=TaskStatus.SUCCESS, started_at=now, finished_at=now
+            )
+
+            def interrupt(**_kwargs):
+                context.get().checkpoint.write("part", "saved")
+                raise TimeoutError
+
+            def resume(**_kwargs):
+                self.assertEqual(context.get().checkpoint.read("part"), "saved")
+                return result
+
+            with (
+                patch.object(executor_module, "execute_checkpoint_task", side_effect=interrupt),
+                self.assertRaises(TimeoutError),
+            ):
+                executor.execute(task, now, reporter)
+            root = resolve_task_workspace(executor.agent_config, task) / "functional-batches"
+            with patch.object(executor_module, "execute_checkpoint_task", side_effect=resume):
+                executor.execute(task, now, reporter)
+            self.assertTrue(root.exists())
+            reporter.after_delivery.close()
+            self.assertFalse(root.exists())
+            task.current_stage = "case_names"
+            with patch.object(executor_module, "execute_checkpoint_task", return_value=None):
+                executor.execute(task, now, reporter)
+            self.assertFalse(root.exists())
 
 
 if __name__ == "__main__":

@@ -6,12 +6,21 @@ from typing import Any
 
 from testing_agent.core.errors import ErrBadRequest, dynamic_error
 from testing_agent.domain.acceptance_evidence import validate_evidence
+from testing_agent.domain.functional_coverage import (
+    validate_coverage_links,
+    validate_joint_checks,
+    validate_pending,
+)
 from testing_agent.domain.generation_chain import (
     HISTORICAL_REQUIREMENT_STAGE,
     HISTORICAL_TEST_STAGE,
 )
 from testing_agent.domain.historical_requirement_artifacts import validate_historical_output
-from testing_agent.domain.historical_test_case_artifacts import validate_verification_run_output
+from testing_agent.domain.historical_test_case_artifacts import (
+    validate_drafts,
+    validate_verification_run_input,
+    validate_verification_run_output,
+)
 from testing_agent.domain.test_scope_analysis import validate_test_scope
 from testing_agent.domain.traceable_test_points import validate_traceable_test_points
 from testing_agent.schemas.requirement_design import DesignKind
@@ -39,7 +48,7 @@ def _json_object(value: object) -> dict | None:
     return parsed if isinstance(parsed, dict) else None
 
 
-def _strict_json_object(content: str) -> dict[str, Any]:
+def strict_json_object(content: str) -> dict[str, Any]:
     """复平面只做浅层严格解析：拒绝重复键、NaN 与 Infinity。"""
 
     def unique_pairs(pairs: list[tuple[Any, Any]]) -> dict:
@@ -128,13 +137,40 @@ def _frozen_inputs(source_snapshot: dict) -> tuple[dict, dict]:
     return source_snapshot, {}
 
 
-def _validate_detailed_history(content: str, history: dict) -> None:
-    result = _strict_json_object(content)
+def validate_detailed_history(
+    content: str, history: dict, *, editing: bool, previous: dict | None = None
+) -> list[dict[str, Any]]:
+    result = strict_json_object(content)
     if not isinstance(result.get("cases"), list) or not isinstance(
         result.get("historicalCaseFindings"), list
     ):
         raise ErrBadRequest()
-    verified = validate_verification_run_output(history["verification"], history["input"])
+    # Older complete cases can reference a 0.3 verification without carrying its drafts.
+    # Only the old snapshot shape may contain an entirely read-only set of findings.
+    read_only_history = "currentCases" not in history and all(
+        isinstance(row, dict) and "original" not in row and "draft" not in row
+        for row in result["historicalCaseFindings"]
+    )
+    library = {c["caseId"]: c for c in history.get("currentCases", [])}
+    verified = (
+        validate_verification_run_output(history["verification"], history["input"])
+        if "verification" in history
+        else {"batches": []}
+    )
+    frozen = (
+        validate_verification_run_input(history["input"])
+        if "verification" in history
+        else {"fullCases": {}, "batches": []}
+    )
+    originals = frozen["fullCases"]
+    rules = {batch["batchId"]: batch["impact"] for batch in frozen["batches"]}
+    drafts = {d["caseId"]: d for d in verified.get("drafts", [])}
+    # A revision retains the human-edited draft from its frozen parent candidate.
+    prior = {
+        f["caseId"]: f["draft"]
+        for f in (previous or {}).get("historicalCaseFindings", [])
+        if "draft" in f
+    }
     expected: dict[tuple[str, str, str], dict[str, Any]] = {}
     for batch in verified["batches"]:
         effective: dict[str, dict[str, Any]] = {}
@@ -148,6 +184,21 @@ def _validate_detailed_history(content: str, history: dict) -> None:
     for item in result["historicalCaseFindings"]:
         if not isinstance(item, dict) or not isinstance(item.get("pointRefs"), list):
             raise ErrBadRequest()
+        if item.get("origin") == "current":
+            key = item.get("caseId")
+            saved = library.pop(key, None) if isinstance(key, str) else None
+            if (
+                not saved
+                or item.get("original") != saved
+                or item.get("caseSnapshotId") != saved["caseSnapshotId"]
+                or item.get("decision") != "reuse"
+                or "draft" in item
+                or not item["pointRefs"]
+                or "retentionReview" in item
+                or key in originals
+            ):
+                raise dynamic_error(ErrBadRequest, "当前需求的正式用例仅允许按冻结原文复用")
+            continue
         batch_id = item.get("batchId")
         impact_id = item.get("impactId")
         case_key = item.get("caseId")
@@ -157,11 +208,57 @@ def _validate_detailed_history(content: str, history: dict) -> None:
             or not isinstance(case_key, str)
         ):
             raise ErrBadRequest()
+        if "rule" in item and item["rule"] != rules.get(batch_id):
+            raise dynamic_error(ErrBadRequest, "历史规则与核验快照不一致")
+        if "drafts" in verified and not read_only_history:
+            if item.get("original") != originals.get(case_key):
+                raise dynamic_error(ErrBadRequest, "历史用例原文与核验快照不一致")
+            if case_key in drafts:
+                if not editing and item.get("draft") != prior.get(case_key, drafts[case_key]):
+                    raise dynamic_error(ErrBadRequest, "完整用例未使用已采用的修改草稿")
+                try:
+                    validate_drafts([item.get("draft")], {case_key: originals[case_key]})
+                except ValueError as exc:
+                    raise dynamic_error(ErrBadRequest, "修改草稿内容不完整或编号不匹配") from exc
+            elif "draft" in item:
+                raise ErrBadRequest()
+        elif "original" in item or "draft" in item:
+            raise ErrBadRequest()
         origin = expected.pop((batch_id, impact_id, case_key), None)
+        if (
+            origin
+            and origin["decision"] == "invalidate"
+            and "currentCases" in history
+            and "drafts" in verified
+        ):
+            verdict = item.get("retentionReview")
+            if (
+                not isinstance(verdict, dict)
+                or type(verdict.get("hold")) is not bool
+                or not isinstance(verdict.get("reason"), str)
+                or not verdict["reason"].strip()
+            ):
+                raise dynamic_error(ErrBadRequest, "失效建议缺少迁移复核")
+            evidence = verdict.get("evidence")
+            if (
+                not isinstance(evidence, list)
+                or any(
+                    not isinstance(k, str) or k not in frozen["reviewContext"]["confirmedItems"]
+                    for k in evidence
+                )
+                or (not verdict["hold"] and not evidence)
+                or item["pointRefs"]
+            ):
+                raise dynamic_error(ErrBadRequest, "失效依据无效或错误抵扣了覆盖")
+            if verdict["hold"]:
+                origin = {**origin, "decision": "needs_confirmation"}
+        elif "retentionReview" in item:
+            raise ErrBadRequest()
         if origin is None or any(item.get(field) != value for field, value in origin.items()):
             raise dynamic_error(ErrBadRequest, "历史用例结论与冻结的核验结果不一致")
     if expected:
         raise dynamic_error(ErrBadRequest, "完整用例产物缺少冻结的历史用例结论")
+    return result["historicalCaseFindings"]
 
 
 async def validate_generation_artifact(
@@ -179,7 +276,7 @@ async def validate_generation_artifact(
         from testing_agent.domain.perf_generation import validate_output
 
         _, config = _frozen_inputs(source_snapshot)
-        value = _strict_json_object(content)
+        value = strict_json_object(content)
         validate_output(stage, config.get("perfInput") or {}, value, editing=editing)
         return json.dumps(value, ensure_ascii=False), "json"
     if (kind, stage) == ("requirement_analysis", HISTORICAL_TEST_STAGE):
@@ -213,7 +310,7 @@ async def validate_generation_artifact(
             return str(value), "yaml"
         return json.dumps(value, ensure_ascii=False), "json"
     if (kind, stage) == ("api", "api_design"):
-        value = _strict_json_object(content)
+        value = strict_json_object(content)
         source, config = _frozen_inputs(source_snapshot)
         extraction = config.get("apiExtraction")
         if extraction is None:
@@ -233,7 +330,7 @@ async def validate_generation_artifact(
             raise dynamic_error(ErrBadRequest, "阶段产物必须是非空 JSON 对象")
         source, config = _frozen_inputs(source_snapshot)
         if kind == "api" and source.get("apiMatchContext") is not None:
-            validate_confirmed_extraction(_strict_json_object(content), source)
+            validate_confirmed_extraction(strict_json_object(content), source)
         if kind == "function" and stage == "requirement_analysis":
             raw_material = source.get("sourceContent")
             try:
@@ -258,8 +355,17 @@ async def validate_generation_artifact(
         source, config = _frozen_inputs(source_snapshot)
         upstream = _json_object(config.get("caseNames", source.get("caseNames"))) or {}
         criteria = upstream.get("acceptanceCriteria")
+        result = strict_json_object(content) if criteria or content.lstrip().startswith("{") else {}
+        try:
+            if result.get("jointChecks") and "currentCases" not in (
+                config.get("historyCasePlanning") or {}
+            ):
+                raise ValueError("未冻结正式用例")
+            validate_joint_checks(result)
+            validate_pending(result, _json_object(source.get("sourceContent")) or {}, upstream)
+        except (TypeError, ValueError, AttributeError, KeyError) as exc:
+            raise dynamic_error(ErrBadRequest, "联合覆盖或待确认项与冻结来源不一致") from exc
         if criteria:
-            result = _strict_json_object(content)
             try:
                 validate_evidence(result, criteria, editing=editing)
             except (ValueError, TypeError, KeyError, AttributeError, IndexError) as exc:
@@ -270,8 +376,22 @@ async def validate_generation_artifact(
                 content = json.dumps(result, ensure_ascii=False)
         history = config.get("historyCasePlanning")
         if isinstance(history, dict):
-            _validate_detailed_history(content, history)
-        elif not cases:
+            validate_detailed_history(
+                content, history, editing=editing, previous=_json_object(config.get("resultYaml"))
+            )
+            if "currentCases" in history:
+                try:
+                    validate_coverage_links(
+                        strict_json_object(content),
+                        _json_object(history.get("verification")) or {},
+                        _json_object(source.get("sourceContent")) or {},
+                        upstream,
+                    )
+                except (ValueError, KeyError, TypeError, AttributeError) as exc:
+                    raise dynamic_error(
+                        ErrBadRequest, "覆盖复核与冻结的测试点、原文或用例不一致"
+                    ) from exc
+        elif not cases or (_json_object(content) or {}).get("historicalCaseFindings"):
             raise ErrBadRequest()
         validate_function_candidate_cases(cases)
         return content, "yaml"

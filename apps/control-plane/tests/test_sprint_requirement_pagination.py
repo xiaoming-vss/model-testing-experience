@@ -1,12 +1,14 @@
 """Sprint requirement list pagination and metadata-only payloads."""
 
 import asyncio
+from datetime import date
 
 from support.database_read_paths import NOW
 from support.project_api import account, project
 from support.project_api import api as api  # noqa: F401
 
 from testing_agent.models.requirement import Requirement
+from testing_agent.models.sprint_daily_metrics import SprintDailyMetrics
 
 
 def _seed_requirements(api, sprint_id: str) -> None:
@@ -97,3 +99,72 @@ def test_sprint_requirements_bounds_access_and_detail_content(api):  # noqa: F81
     detail = api.get("/v1/requirements/requirement-0", headers=owner)
     assert detail.status_code == 200, detail.text
     assert detail.json()["data"]["documentContent"] == "large-body"
+
+
+def test_sprint_list_includes_requirement_count_and_latest_pass_rate(api):  # noqa: F811
+    _, owner = account(api, "owner")
+    project_id = project(api, owner)
+    sprint_a = _sprint(api, owner, project_id)
+    sprint_b = api.post(
+        f"/v1/projects/{project_id}/sprints",
+        headers=owner,
+        json={
+            "name": "empty-iteration",
+            "startTime": "2026-10-02T00:00:00Z",
+            "endTime": "2026-10-20T00:00:00Z",
+        },
+    ).json()["data"]["sprintId"]
+    _seed_requirements(api, sprint_a)
+
+    async def seed_metrics():
+        async with api.app.state.test_sessions() as session:
+            session.add_all(
+                [
+                    SprintDailyMetrics(
+                        project_id=project_id,
+                        sprint_id=sprint_a,
+                        snapshot_date=date(2026, 9, 10),
+                        function_case_total=10,
+                        function_case_executed=10,
+                        function_case_pending=0,
+                        function_case_success=5,
+                        function_case_failed=5,
+                    ),
+                    SprintDailyMetrics(
+                        project_id=project_id,
+                        sprint_id=sprint_a,
+                        snapshot_date=date(2026, 9, 12),
+                        function_case_total=20,
+                        function_case_executed=16,
+                        function_case_pending=4,
+                        function_case_success=15,
+                        function_case_failed=1,
+                        api_case_total=5,
+                        api_case_executed=4,
+                        api_case_pending=1,
+                        api_case_success=4,
+                        api_case_failed=0,
+                    ),
+                    SprintDailyMetrics(
+                        project_id=project_id,
+                        sprint_id=sprint_b,
+                        snapshot_date=date(2026, 10, 5),
+                        function_case_total=10,
+                        function_case_executed=0,
+                        function_case_pending=10,
+                        function_case_success=0,
+                        function_case_failed=0,
+                    ),
+                ]
+            )
+            await session.commit()
+
+    asyncio.run(seed_metrics())
+
+    listed = api.get(f"/v1/projects/{project_id}/sprints", headers=owner)
+    assert listed.status_code == 200, listed.text
+    by_id = {item["sprintId"]: item for item in listed.json()["data"]["items"]}
+    assert by_id[sprint_a]["requirementCount"] == 25
+    assert by_id[sprint_a]["passRate"] == 95.0
+    assert by_id[sprint_b]["requirementCount"] == 0
+    assert by_id[sprint_b]["passRate"] is None

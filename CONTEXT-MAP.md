@@ -4,6 +4,7 @@
 
 | 项目 | 领域上下文 | 架构决策 / 项目说明 |
 | --- | --- | --- |
+| MTX CLI | [客户端上下文](docs/cli/README.md) | [ADR 0072](docs/control-plane/adr/0072-agent-cli-boundary.md) |
 | 控制面 | [CONTEXT](docs/control-plane/CONTEXT.md) | `docs/control-plane/adr/`、[模块接口与事务责任](docs/control-plane/README.md#模块接口与事务责任) |
 | AI Worker | [CONTEXT](docs/ai-worker/CONTEXT.md) | `docs/ai-worker/adr/`、[项目说明](docs/ai-worker/README.md)、[Pi 后端](docs/ai-worker/pi-backend.md) |
 | 前端 | [CONTEXT](docs/studio/CONTEXT.md) | `docs/studio/adr/`、[项目说明](docs/studio/README.md) |

@@ -1,4 +1,6 @@
 import { parseJsonRecord, toRecordArray } from '@/shared/utils/value'
+import type { FunctionReview } from '../api/generationCandidates.contract'
+import { historyRows, type ChangeKind } from './functionChanges'
 import { parseGeneratedCases, toDisplayText, type GeneratedTestCase } from './functionalOutput'
 
 export function readGeneratedCaseHistory(content: string) {
@@ -9,24 +11,28 @@ export function readGeneratedCaseHistory(content: string) {
 /** A complete-cases artifact that records reused history and writes no case of its own. */
 export function hasOnlyGeneratedCaseHistory(content?: string | null) {
   const value = parseJsonRecord(content)
-  return Array.isArray(value?.historicalCaseFindings) && Array.isArray(value?.cases) && value.cases.length === 0
+  return Array.isArray(value?.historicalCaseFindings) && Array.isArray(value?.cases) && value.cases.length === 0 && !historyRows(value).length
 }
 
 export type GeneratedCaseEntry = {
   /** 稳定值，沿用旧的「模块名:源序号」约定，避免外部选中状态失效。 */
   key: string
+  reviewKey: string
+  changeType: ChangeKind
+  status?: string
+  finding?: ReturnType<typeof historyRows>[number]
   testCase: GeneratedTestCase
   moduleName: string
   caseType: string
 }
 
-export type GeneratedCaseScene = {
+type GeneratedCaseScene = {
   id: string
   title: string
   cases: GeneratedCaseEntry[]
 }
 
-export type GeneratedCaseModule = {
+type GeneratedCaseModule = {
   id: string
   title: string
   scenes: GeneratedCaseScene[]
@@ -46,8 +52,11 @@ function caseTypeOf(testCase: GeneratedTestCase) {
     || toDisplayText(testCase.raw.type) || '未分类用例'
 }
 
-export function buildGeneratedCasesModel(content: string): GeneratedCasesModel | null {
-  const groups = parseGeneratedCases(content)
+export function buildGeneratedCasesModel(content: string, filter: ChangeKind | 'all' = 'all', review?: FunctionReview, imported = false): GeneratedCasesModel | null {
+  const parsed = parseJsonRecord(content)
+  const history = historyRows(parsed)
+  const cases = Array.isArray(parsed?.cases) ? parsed.cases : []
+  const groups = parseGeneratedCases(history.length ? JSON.stringify([...cases, ...history.map(item => item.raw)]) : content)
   if (!groups.length) return null
 
   const entries: GeneratedCaseEntry[] = []
@@ -64,9 +73,16 @@ export function buildGeneratedCasesModel(content: string): GeneratedCasesModel |
   groups.forEach((group, moduleIndex) => {
     const module = modules[moduleIndex]
     group.cases.forEach((testCase) => {
+      const finding = history[testCase.sourceIndex - cases.length]
+      const changeType = finding?.decision ?? 'new'
+      if (filter !== 'all' && changeType !== filter) return
+      const reviewKey = finding ? 'history:' + finding.original.caseId : 'new:' + testCase.sourceIndex
+      const action = review?.[reviewKey]
+      const status = action === 'reject' ? '已拒绝' : action === 'confirm' ? (imported ? '已入库' : '已确认') : review ? '待审核' : undefined
       const caseType = caseTypeOf(testCase)
       const entry: GeneratedCaseEntry = {
-        key: `${group.moduleName}:${testCase.sourceIndex}`,
+        reviewKey, status, changeType, finding,
+        key: finding ? reviewKey : `${group.moduleName}:${testCase.sourceIndex}`,
         testCase,
         moduleName: group.moduleName,
         caseType,
@@ -85,5 +101,5 @@ export function buildGeneratedCasesModel(content: string): GeneratedCasesModel |
     })
   })
 
-  return { entries, modules, entryByKey, moduleByEntryKey, sceneByEntryKey }
+  return { entries, modules: modules.filter(group => group.entries.length), entryByKey, moduleByEntryKey, sceneByEntryKey }
 }

@@ -377,3 +377,22 @@ async def test_expiry_and_archived_jobs_share_one_pruning_budget(history):
         }
         assert (await compact(session, maintenance_batch_size=1))["prunedReceipts"] == 1
         assert set(await session.scalars(select(IntegrationClaimReceipt.claim_key))) == {"active"}
+
+
+async def test_periodic_receipt_catch_up_is_bounded_and_preserves_recent_claims(history):
+    from testing_agent.services.file_cleanup import _catch_up_receipts
+
+    async with history() as session:
+        for index in range(11):
+            await add_receipt(session, f"expired-{index}", days=20)
+        await add_receipt(session, "recent")
+        await session.commit()
+        maintenance = IntegrationHistoryMaintenance(
+            session, IntegrationExecutionSettings(maintenance_batch_size=2), clock=lambda: NOW
+        )
+        for expected in (10, 1):
+            first = await maintenance.compact()
+            await session.commit()
+            assert await _catch_up_receipts(maintenance, first["prunedReceipts"]) == expected
+            assert not session.in_transaction()
+        assert list(await session.scalars(select(IntegrationClaimReceipt.claim_key))) == ["recent"]

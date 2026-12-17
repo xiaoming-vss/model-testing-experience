@@ -104,9 +104,10 @@ it('keeps the adopted content visible during generation and separately lists can
   setup({ active: true })
   expect(await screen.findByDisplayValue('current body')).toBeInTheDocument()
   expect(await screen.findByText('本次运行 · 完成后显示为候选')).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: '开始生成' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: '生成新版本' })).toBeDisabled()
   fireEvent.click(await screen.findByRole('button', { name: /候选 candidat/ }))
   expect(await screen.findByDisplayValue('candidate body')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '另生成版本' })).toBeDisabled()
 })
 
 it('shows the adopted candidate in the current card', async () => {
@@ -156,7 +157,7 @@ it('allows a new run while an existing candidate is awaiting a decision', async 
   vi.mocked(generationCandidatesApi.run).mockResolvedValue({ requestId: 'request', attemptId: 'next', replayed: false })
   expect(await screen.findByRole('button', { name: /候选 candidat/ })).toBeInTheDocument()
   expect(screen.queryByRole('combobox', { name: /选择 .* 来源/ })).not.toBeInTheDocument()
-  fireEvent.click(screen.getByRole('button', { name: '开始生成' }))
+  fireEvent.click(screen.getByRole('button', { name: '生成新版本' }))
   await waitFor(() => expect(generationCandidatesApi.run).toHaveBeenCalledWith(
     'req', 'requirement_analysis', 'extracting_text', expect.objectContaining({ generationMode: 'current' }),
   ))
@@ -723,7 +724,7 @@ it('passes an explicitly selected candidate as the trial upstream', async () => 
   const chooseConnection = vi.fn(async () => ({ connectionId: 'separate-dialog', instruction: '' }))
   const client = createClient()
   render(<QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="function" stage={sourceStage} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} chooseConnection={chooseConnection} /></QueryClientProvider>)
-  const generateButton = await screen.findByRole('button', { name: '开始生成' })
+  const generateButton = await screen.findByRole('button', { name: '生成新版本' })
   await waitFor(() => expect(generateButton).toBeEnabled())
   fireEvent.click(generateButton)
   const dialog = await findGenerateDialog()
@@ -747,7 +748,7 @@ it('defaults to the current upstream without a separate source mode choice', asy
   vi.mocked(generationCandidatesApi.run).mockResolvedValue({ requestId: 'request', attemptId: 'attempt', replayed: false })
   const client = createClient()
   render(<QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="function" stage={sourceStage} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} chooseConnection={async () => ({ connectionId: 'separate-dialog', instruction: '' })} /></QueryClientProvider>)
-  const generateButton = await screen.findByRole('button', { name: '开始生成' })
+  const generateButton = await screen.findByRole('button', { name: '生成新版本' })
   await waitFor(() => expect(generateButton).toBeEnabled())
   fireEvent.click(generateButton)
   const dialog = await findGenerateDialog()
@@ -771,7 +772,7 @@ it('blocks normal generation without an adopted upstream but allows a candidate 
   vi.mocked(generationCandidatesApi.run).mockResolvedValue({ requestId: 'request', attemptId: 'attempt', replayed: false })
   const client = createClient()
   render(<QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="function" stage={pointStage} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} chooseConnection={async () => ({ connectionId: 'llm', instruction: '' })} /></QueryClientProvider>)
-  const generateButton = await screen.findByRole('button', { name: '开始生成' })
+  const generateButton = await screen.findByRole('button', { name: '生成新版本' })
   await waitFor(() => expect(generateButton).toBeEnabled())
   fireEvent.click(generateButton)
   const dialog = await findGenerateDialog()
@@ -798,8 +799,8 @@ it('UI 首阶段把当前画像、仓库、测试环境和个人授权作为候�
     .mockResolvedValue({ requestId: 'request', attemptId: 'attempt', replayed: false })
   const client = createClient()
   render(<QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="ui" stage={uiStage} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} chooseConnection={async () => ({ connectionId: 'llm', instruction: '' })} chooseGitlab={async () => authorization} /></QueryClientProvider>)
-  await waitFor(() => expect(screen.getByRole('button', { name: '开始生成' })).toBeEnabled())
-  fireEvent.click(screen.getByRole('button', { name: '开始生成' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: '生成新版本' })).toBeEnabled())
+  fireEvent.click(screen.getByRole('button', { name: '生成新版本' }))
   fireEvent.click(screen.getByRole('button', { name: '确认 UI 输入' }))
   await waitFor(() => expect(generationCandidatesApi.run).toHaveBeenCalledWith('req', 'ui', 'ui_surface', expect.objectContaining({
     sourceProfileCandidateId: 'profile-a', sourceRepositoryId: 'repo-a', sourceCommitMode: 'profile', uiSurfaceBrowser: { url: 'https://test.example.test', loginNote: '账号 test，密码 fixture' }, gitlabConnectionId: 'gitlab',
@@ -905,11 +906,17 @@ it('moves the final-stage import entry into the sidebar footer and previews in a
     inspectorContainer={inspector} inspectorActionContainer={inspector} onClose={() => {}} chooseConnection={async () => ({ connectionId: 'llm', instruction: '' })} /></QueryClientProvider>)
 
   const trigger = await within(inspector).findByRole('button', { name: '预览并导入' })
-  expect(within(inspector).getByRole('region', { name: '导入正式用例' })).toBeInTheDocument()
+  const importRegion = within(inspector).getByRole('region', { name: '导入正式用例' })
+  expect(importRegion).toBeInTheDocument()
+  expect(within(importRegion).getByRole('button', { name: '生成新版本' })).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '预览导入' })).not.toBeInTheDocument()
   fireEvent.click(trigger)
+  expect(generationCandidatesApi.previewImport).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: /确\s*认$/ }))
+  fireEvent.click(trigger)
   expect(await screen.findByText('登录')).toBeInTheDocument()
-  expect(generationCandidatesApi.previewImport).toHaveBeenCalledWith('req', 'function', 'detailed_cases', { expectedCurrentToken: 'current-token', targetId: '' })
+  expect(generationCandidatesApi.previewImport).toHaveBeenCalledWith('req', 'function', 'detailed_cases',
+    { expectedCurrentToken: 'current-token', targetId: '', functionReview: { 'new:0': 'confirm' } })
 })
 
 it('offers element-library import for adopted UI surface content', async () => {
@@ -1020,7 +1027,7 @@ it('性能场景直接显示已采用清单和数量，不请求 API 提取结�
   setup({ content: '', candidateId: null }, {
     ...stage, stage: 'perf_scenarios', label: '性能场景分析', upstreamStages: ['extracting_text', 'interface_config'],
   }, 'perf')
-  const start = screen.getByRole('button', { name: '开始生成' })
+  const start = screen.getByRole('button', { name: '生成新版本' })
   await waitFor(() => expect(start).toBeEnabled())
   fireEvent.click(start)
   const dialog = await findGenerateDialog()

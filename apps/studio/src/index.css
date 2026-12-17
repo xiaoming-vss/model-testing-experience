@@ -56,7 +56,6 @@ a {
 
 .ant-empty-description,
 .ant-form-item-extra,
-.project-description-text,
 .api-env-var-picker-item-desc {
   color: var(--description-text) !important;
   font-family: var(--description-font);

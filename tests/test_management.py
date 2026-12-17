@@ -43,6 +43,18 @@ class ManagementTests(unittest.TestCase):
         manage.init(self.root)
         self.data = manage.read(self.root / "config/platform.toml")
 
+    def test_agent_origin_isolated_from_docker(self):
+        def origin(mode):
+            return manage.configurations(self.data, mode, self.root)["control-plane"]["agent_origin"]
+
+        for host in ("localhost", "127.0.0.1", "[::1]"):
+            site = f"http://{host}:5173"
+            self.data["control_plane"]["agent_origin"] = site
+            self.assertEqual(origin("local"), site)
+            self.assertEqual(origin("docker"), "")
+        self.data["control_plane"]["agent_origin"] = "https://mtx.example.org"
+        self.assertEqual(origin("docker"), "https://mtx.example.org")
+
     def test_realtime_redis_configuration_supports_local_docker_and_shared_deployment(self):
         local = manage.configurations(self.data, "local", self.root)
         docker = manage.configurations(self.data, "docker", self.root)

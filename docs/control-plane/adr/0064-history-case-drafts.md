@@ -3,7 +3,7 @@
 - 状态：已接受
 - 日期：2026-12-14
 - 取代：—
-- 被取代：—
+- 被取代：自 2026-12-15 起，[0069](0069-functional-change-list.md) 取代逐条审核与独立写库流程。核验阶段仍生成修改草稿。
 - 关联：[0061 综合核验](0061-history-case-review.md)、[0063 修改与失效边界](0063-history-goal-continuity.md)
 - 消费方：[AI Worker](../../ai-worker/CONTEXT.md)、[Studio](../../studio/UI-GUIDELINES.md#历史需求关联与历史用例核验)、完整用例规划
 
@@ -16,6 +16,8 @@
 Worker 取完整快照、核验理由、相关规则和确认材料，每批最多三条。另开会话每组六条比较原稿与草稿，检查正反方向、边界条件、测试对象、可执行性。复核时每条只能通过或替换一次。生成或复核响应结构无效时只重试该批一次。两端校验草稿覆盖集合、非空步骤、长度、未知字段和实质变更。完整用例规划仍读取原有核验结论和补测点，不把未确认草稿当成已覆盖。
 
 ## 审核接口与并发保护
+
+> 已废弃（2026-12-15）。下述接口已移除，正式变更在[完整用例审核与导入](0069-functional-change-list.md)中处理。
 
 在 /v1/requirements/{requirement_id}/generation/history-drafts/{candidate_id} 上，GET 查询当前候选的处理回执列表。POST 提交 currentToken、caseId、caseSnapshotId、action（apply 或 keep），编辑后采用时另送 edited，字段与草稿相同但不含编号。仅允许审核当前已采用的核验候选。
 

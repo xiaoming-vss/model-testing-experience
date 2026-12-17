@@ -1,4 +1,13 @@
 from testing_agent.db.base import Base
+from testing_agent.models.agent import (
+    AgentAction,
+    AgentAudit,
+    AgentCandidateCheck,
+    AgentCreationReceipt,
+    AgentDevice,
+    AgentGenerationRun,
+    AgentGrant,
+)
 from testing_agent.models.ai_execution import AiExecution
 from testing_agent.models.ai_generate_import import AiGenerateImport, AiGenerateImportRequest
 from testing_agent.models.ai_generate_task import AiGenerateTask
@@ -87,6 +96,13 @@ from testing_agent.models.user import User
 from testing_agent.models.worker_task import WorkerTask
 
 __all__ = [
+    "AgentGenerationRun",
+    "AgentDevice",
+    "AgentGrant",
+    "AgentAction",
+    "AgentAudit",
+    "AgentCandidateCheck",
+    "AgentCreationReceipt",
     "ApiInterfaceMatchConfirmation",
     "ApiInterfaceMatchReceipt",
     "ApiInterfaceMatchRun",

@@ -90,7 +90,12 @@ async def test_collects_only_running_sprints_once_and_preserves_manual_history(
 async def test_daily_monitor_starts_and_stops_with_application(monkeypatch):
     import asyncio
 
-    from testing_agent.services import file_cleanup, sprint_metrics_scheduler, worker_lease_monitor
+    from testing_agent.services import (
+        file_cleanup,
+        ldap_reconcile,
+        sprint_metrics_scheduler,
+        worker_lease_monitor,
+    )
 
     started, stopped = asyncio.Event(), asyncio.Event()
 
@@ -101,12 +106,14 @@ async def test_daily_monitor_starts_and_stops_with_application(monkeypatch):
         finally:
             stopped.set()
 
-    async def idle():
+    async def idle(*args):
         await asyncio.Event().wait()
 
     monkeypatch.setattr(sprint_metrics_scheduler, "monitor_daily_metrics", daily_monitor)
     monkeypatch.setattr(worker_lease_monitor, "monitor", idle)
     monkeypatch.setattr(file_cleanup, "monitor_files", idle)
+    monkeypatch.setattr(worker_lease_monitor, "monitor_debug_cleanup", idle)
+    monkeypatch.setattr(ldap_reconcile, "monitor_ldap", idle)
     async with worker_lease_monitor.lifespan(None):
         await asyncio.wait_for(started.wait(), 1)
     assert stopped.is_set()

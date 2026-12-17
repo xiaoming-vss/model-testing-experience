@@ -2,6 +2,7 @@
 
 # transaction-bound: source and target locks must survive until the caller commits.
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -38,6 +39,7 @@ async def prepare_import_preview(
     stage: str,
     current_token: str,
     perf_files: dict[str, str] | None = None,
+    function_review: Mapping[str, str] | None = None,
     target_id: str,
     actor_id: str,
     current_root_hashes: dict[RootKey, str],
@@ -68,7 +70,9 @@ async def prepare_import_preview(
         expected_current_token=current_token,
         current_root_hashes=current_root_hashes,
     )
-    binding = import_preview_binding(actor_id=actor_id, source=source, target=target)
+    binding = import_preview_binding(
+        actor_id=actor_id, source=source, target=target, function_review=function_review
+    )
     token = issue_import_preview_token(binding, secret=secret, now=now)
     return VerifiedImportPreview(source, target, token, int(token.split(".")[1]))
 
@@ -109,7 +113,9 @@ async def verify_import_preview(
         expected_lineage_hash=request.expected_lineage_hash,
         current_root_hashes=current_root_hashes,
     )
-    binding = import_preview_binding(actor_id=actor_id, source=source, target=target)
+    binding = import_preview_binding(
+        actor_id=actor_id, source=source, target=target, function_review=request.function_review
+    )
     if not validate_import_preview_token(request.preview_token, binding, secret=secret, now=now):
         raise SourceClosureError("concurrent_change")
     return source, target

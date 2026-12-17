@@ -88,3 +88,19 @@ async def test_expired_unverified_bug_upload_is_not_promoted_to_history(files):
     assert (
         await files.session.scalar(select(StoredFile).where(StoredFile.file_id == file_id)) is None
     )
+
+
+@pytest.mark.asyncio
+async def test_only_final_cleanup_retires_settled_publication(files):
+    from testing_agent.models.file_verification import FileVerification
+
+    row, _ = await upload(files)
+    await files.complete("owner", row.file_id)
+    row.expires_at = naive_utcnow() - timedelta(hours=1)
+    await files.session.commit()
+    cleaner = StoredFileCleanup(files.session, files.settings, files.storage)
+    claim = (await cleaner.claim(staging=False))[0]
+    assert await cleaner.finish(claim, failed=True)
+    assert await files.session.scalar(select(FileVerification)) is not None
+    assert await files.cleanup() == {"deleted": 1, "failed": 0}
+    assert await files.session.scalar(select(FileVerification)) is None

@@ -17,6 +17,7 @@
 
 | 目录 | 内容 | 对应代码 |
 | --- | --- | --- |
+| [cli](cli/README.md) | 独立 Go 客户端、设备授权与只读试点 | [apps/cli](../apps/cli/) |
 | [control-plane](control-plane/README.md) | 控制面：源码结构、配置、接口与鉴权 | [apps/control-plane](../apps/control-plane/) |
 | [ai-worker](ai-worker/README.md)、[Pi 后端](ai-worker/pi-backend.md) | AI 任务执行、技能预置、轮询协议与执行底座 | [apps/ai-worker](../apps/ai-worker/) |
 | [studio](studio/README.md) | 前端开发、配置与构建 | [apps/studio](../apps/studio/) |

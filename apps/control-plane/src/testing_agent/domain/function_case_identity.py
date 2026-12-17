@@ -2,7 +2,7 @@
 
 Every functional case carries a platform-issued identifier that is fixed the moment the case
 is stored and only disappears together with the case. Cases created by hand or imported from
-a file get a fresh identifier; cases imported from an AI candidate set adopt the identifier
+a file or external Agent get a fresh identifier. Platform-generated cases adopt the identifier
 that generation minted for them. An adopted identifier that is missing, too long for the
 column, or already taken by another stored case is replaced.
 """

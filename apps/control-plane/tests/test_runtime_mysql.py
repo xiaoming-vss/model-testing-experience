@@ -299,3 +299,25 @@ def test_failed_restore_never_archives_or_publishes(mysql, tmp_path, monkeypatch
     result = maintenance.rotate(settings, root, 90, 50)
     assert result["archived"] == archive.return_value
     assert (root / result["snapshot"] / "verified.json").is_file()
+
+
+def test_agent_tables_repair(mysql):
+    from testing_agent.db.governance import plan, sync
+
+    tables = [
+        "agent_creation_receipts",
+        "agent_candidate_checks",
+        "agent_generation_runs",
+        "agent_grant_actions",
+        "agent_grants",
+        "agent_device_requests",
+        "agent_audit_events",
+    ]
+    with mysql.begin() as conn:
+        for name in tables:
+            conn.exec_driver_sql(f"DROP TABLE {name}")
+        assert {(kind, table.name) for kind, table in plan(conn)} == {
+            ("add_table", name) for name in tables
+        }
+        assert len(sync(conn)) == len(tables)
+        assert sync(conn) == []

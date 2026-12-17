@@ -19,6 +19,7 @@ from testing_agent.domain.generation_source_closure import RootKey, RootSnapshot
 from testing_agent.models.ai_generate_task import AiGenerateTask
 from testing_agent.models.ai_generation_attempt import AiGenerationAttempt
 from testing_agent.models.worker_task import WorkerTask
+from testing_agent.repositories.function_test_case import FunctionTestCaseRepository
 from testing_agent.repositories.functional_feedback import adopted_feedback
 from testing_agent.repositories.generation_candidate_storage import candidate_stage_scope
 from testing_agent.schemas.generation_candidates import CandidateRunRequest
@@ -29,7 +30,10 @@ from testing_agent.services.generation_candidate_snapshot import (
 )
 from testing_agent.services.generation_source_selection import resolve_run_sources
 from testing_agent.services.historical_requirement_inputs import build_historical_requirement_input
-from testing_agent.services.historical_test_case_inputs import build_historical_test_case_input
+from testing_agent.services.historical_test_case_inputs import (
+    build_historical_test_case_input,
+    freeze_historical_case,
+)
 from testing_agent.services.integration_credentials import IntegrationCredentialCipher
 from testing_agent.services.stage_storage.dispatch import (
     dispatch_stage_attempt,
@@ -157,47 +161,15 @@ async def dispatch_candidate_stage(
                 signature=signature,
             )
             return CandidateDispatchResult(attempt, True)
-        sources = await resolve_run_sources(
+        snapshot = await resolve_candidate_snapshot(
             session,
-            requirement_id=task.requirement_id,
+            task=task,
             kind=kind,
             stage=stage,
             request=request,
+            source=source,
             current_root_hashes=current_root_hashes,
             direct_roots=direct_roots,
-            configured_api=stage == "interface_extract" and CONFIG_REF in source,
-        )
-        if stage in HISTORICAL_STAGES:
-            builder = (
-                build_historical_requirement_input
-                if stage == HISTORICAL_REQUIREMENT_STAGE
-                else build_historical_test_case_input
-            )
-            history = await builder(
-                session,
-                project_id=task.project_id,
-                requirement_id=task.requirement_id,
-                sources=sources,
-            )
-            source = {
-                **source,
-                "sourceType": stage,
-                "sourceContent": json.dumps(history, ensure_ascii=False, separators=(",", ":")),
-            }
-        snapshot = build_candidate_input_snapshot(
-            requirement_id=task.requirement_id,
-            kind=kind,
-            stage=stage,
-            request=request,
-            sources=sources,
-            feedback=await adopted_feedback(
-                session,
-                requirement_id=task.requirement_id,
-                stage=stage,
-                roots=[r.model_dump(by_alias=True) for r in sources.manifest.root_sources],
-            ),
-            source=source,
-            attachment_hashes={},
         )
         attempt, reused = await dispatch_stage_attempt(
             session,
@@ -218,3 +190,65 @@ async def dispatch_candidate_stage(
                 json.dumps(request.ui_surface_browser.secret_payload(), ensure_ascii=False)
             )
         return CandidateDispatchResult(attempt, False)
+
+
+async def resolve_candidate_snapshot(
+    session: AsyncSession,
+    *,
+    task: AiGenerateTask,
+    kind: DesignKind,
+    stage: str,
+    request: CandidateRunRequest,
+    source: dict[str, Any],
+    current_root_hashes: dict[RootKey, str],
+    direct_roots: tuple[RootSnapshot, ...],
+) -> dict[str, Any]:
+    sources = await resolve_run_sources(
+        session,
+        requirement_id=task.requirement_id,
+        kind=kind,
+        stage=stage,
+        request=request,
+        current_root_hashes=current_root_hashes,
+        direct_roots=direct_roots,
+        configured_api=stage == "interface_extract" and CONFIG_REF in source,
+    )
+    if stage in HISTORICAL_STAGES:
+        builder = (
+            build_historical_requirement_input
+            if stage == HISTORICAL_REQUIREMENT_STAGE
+            else build_historical_test_case_input
+        )
+        history = await builder(
+            session,
+            project_id=task.project_id,
+            requirement_id=task.requirement_id,
+            sources=sources,
+        )
+        source = {
+            **source,
+            "sourceType": stage,
+            "sourceContent": json.dumps(history, ensure_ascii=False, separators=(",", ":")),
+        }
+    current_cases = []
+    if kind == "function" and stage == "detailed_cases":
+        rows = await FunctionTestCaseRepository(session).list_active_for_historical_requirements(
+            task.project_id, {task.requirement_id}
+        )
+        current_cases = [freeze_historical_case(case, rid) for case, rid in rows]
+    return build_candidate_input_snapshot(
+        current_cases=current_cases,
+        requirement_id=task.requirement_id,
+        kind=kind,
+        stage=stage,
+        request=request,
+        sources=sources,
+        feedback=await adopted_feedback(
+            session,
+            requirement_id=task.requirement_id,
+            stage=stage,
+            roots=[r.model_dump(by_alias=True) for r in sources.manifest.root_sources],
+        ),
+        source=source,
+        attachment_hashes={},
+    )

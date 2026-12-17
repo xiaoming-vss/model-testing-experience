@@ -40,3 +40,6 @@
 
 # AI Worker session runtime state
 /apps/ai-worker/config/sessions/
+
+# Locally signed CLI bundles, supplied to the private Studio build
+/apps/studio/public/agent-dist/

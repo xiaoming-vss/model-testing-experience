@@ -35,7 +35,7 @@ vi.mock('@/features/requirements/components/RequirementDocumentPreviewModal', ()
 const clients: QueryClient[] = []
 function ProjectsListProbe() {
   const [params] = useSearchParams()
-  return <div>需求列表页面 {params.get('board')} {params.get('sprint')}</div>
+  return <div>需求列表页面 {params.get('sprint')}</div>
 }
 afterEach(() => { cleanup(); clients.forEach(client => client.clear()); clients.length = 0; vi.restoreAllMocks(); useWorkbenchStore.setState({ activeProjectId: undefined }) })
 function response(data: unknown, status = 200) { return new Response(JSON.stringify({ code: status === 200 ? 0 : status, message: status === 200 ? 'ok' : '无权访问需求', data }), { status, headers: { 'Content-Type': 'application/json' } }) }
@@ -165,7 +165,7 @@ it('从生成全景返回需求列表，带回需求所属迭代', async () => {
   const user = userEvent.setup()
   await user.click(await screen.findByRole('button', { name: '查看需求文档' }))
   await user.click(screen.getByRole('button', { name: '返回需求列表' }))
-  expect(await screen.findByText(/需求列表页面 requirements sprint/)).toBeInTheDocument()
+  expect(await screen.findByText(/需求列表页面 sprint/)).toBeInTheDocument()
 })
 
 it('需求读取失败可就地重试恢复正文', async () => {

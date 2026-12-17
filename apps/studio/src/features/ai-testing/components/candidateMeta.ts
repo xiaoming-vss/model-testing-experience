@@ -20,3 +20,9 @@ export function candidateModeLabel(candidate: CandidateSummary) {
   if (candidate.derivedFromCandidateId) return '编辑派生'
   return '生成'
 }
+
+export function generationTooltipText(trialAvailable: boolean) {
+  return trialAvailable
+    ? '默认当前上游，也可在弹窗改选候选；结果先进入候选，确认采用后用于下游。'
+    : '基于当前输入生成，已有内容会保留；结果先进入候选，确认采用后用于下游。'
+}

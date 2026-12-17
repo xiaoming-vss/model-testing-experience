@@ -886,6 +886,8 @@ def test_complete_cases_freeze_the_adopted_history_verification(workflow):
     history_input = json.loads(attempt_snapshot(workflow, history_run)["source"]["sourceContent"])
     history_result = {
         **verification_run_header(VERIFICATION_RUN_RESULT, history_input),
+        "schemaVersion": "0.3",
+        "drafts": [],
         "batches": [],
     }
     verification = complete(
@@ -8135,3 +8137,462 @@ def test_perf_candidate_flow(config_ready):
         assert resp.status_code == 200, resp.text
         assert resp.json()["data"]["replayed"] is replay
     assert len(read(w, "/v1/perf-suites/" + suite)["cases"]) == 1
+
+
+def test_agent_candidate_read_scopes_and_current_pointer(workflow, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from testing_agent.services import generation_candidate_queries as queries
+
+    w = workflow
+    w.api.app.state.settings = replace(w.api.app.state.settings, agent_origin="https://studio.test")
+    branch = trial_points(w)
+    point = branch.points
+    base = f"/v1/agent/requirements/{w.rid}/generation"
+    stage = base + "/function/stages/case_names"
+    detail = stage + "/candidates/" + point["candidateId"]
+
+    def grant(scope):
+        body = {
+            "name": "read-test",
+            "pairs": [{"projectId": w.pid, "operation": scope}],
+            "expiresAt": (datetime.now(UTC) + timedelta(hours=1)).isoformat(),
+        }
+        res = w.api.post("/v1/agent-hub/pats", headers=w.headers, json=body)
+        assert res.status_code == 200
+        return {"Authorization": "Bearer " + res.json()["data"]["pat"]}
+
+    meta, content = grant("generation:read"), grant("candidate:read")
+    assert w.api.get(detail, headers=meta).status_code == 404
+    assert w.api.get(base, headers=content).status_code == 404
+    graph = read(w, base, headers=meta)
+    node = next(s for s in graph["stages"] if s["stage"] == "case_names")
+    assert node["state"] == "draft" and node["requiredStages"] == ["requirement_analysis"]
+    assert node["continuationStage"] == "detailed_cases"
+    assert read(w, stage, headers=meta)["currentCandidateId"] is None
+    summary = read(w, stage + "/candidates?pageSize=1", headers=meta)
+    assert summary["total"] == 1
+    assert "content" not in summary["items"][0]
+    browser_check = AsyncMock(wraps=queries.browser_check)
+    monkeypatch.setattr(queries, "browser_check", browser_check)
+    value = read(w, detail, headers=content)
+    browser_check.assert_not_awaited()
+    expected = read(w, detail.replace("/v1/agent/", "/v1/"))
+    browser_check.assert_awaited_once()
+    assert "agentCheck" not in value and "perfReview" not in value
+    assert value["content"] == expected["content"] and not value["isCurrent"]
+    assert value["basisSources"] and "candidateToken" not in value
+    assert "materialContent" not in value and "createdBy" not in value
+    assert (
+        w.api.get(detail.replace("case_names", "detailed_cases"), headers=content).status_code
+        == 404
+    )
+    other = requirement(w.api, w.headers, project(w.api, w.headers, "not granted"))
+    assert w.api.get(base.replace(w.rid, other), headers=meta).status_code == 404
+    assert w.api.get(detail.replace(w.rid, other), headers=content).status_code == 404
+    assert w.api.get(stage + "/candidates?pageSize=101", headers=meta).status_code == 400
+    adopt(w, point, "function", "case_names")
+    assert read(w, stage, headers=meta)["currentCandidateId"] == point["candidateId"]
+    assert read(w, detail, headers=content)["isCurrent"]
+    assert imported_case_count(w) == 0
+
+
+def test_agent_platform_generation_grant_ownership(workflow):
+    w = workflow
+    w.api.app.state.settings = replace(w.api.app.state.settings, agent_origin="https://studio.test")
+    stage = f"/v1/agent/requirements/{w.rid}/generation/requirement_analysis/stages/extracting_text"
+    models = f"/v1/agent/projects/{w.pid}/generation/models"
+
+    def grant(*actions):
+        body = {
+            "name": "platform-test",
+            "pairs": [{"projectId": w.pid, "operation": "generation:" + a} for a in actions],
+            "expiresAt": (datetime.now(UTC) + timedelta(hours=1)).isoformat(),
+        }
+        res = w.api.post("/v1/agent-hub/pats", headers=w.headers, json=body)
+        assert res.status_code == 200, res.text
+        return {"Authorization": "Bearer " + res.json()["data"]["pat"]}
+
+    owner, other = (grant("read", "run", "cancel") for _ in range(2))
+    reader = grant("read")
+    assert w.api.get(models, headers=reader).status_code == 404
+    item = read(w, models, headers=owner)["items"][0]
+    assert set(item) == {"connectionId", "name"} and item["connectionId"] == "llm"
+    body = {"requestId": str(uuid4()), "connectionId": "llm"}
+
+    def run(headers):
+        return w.api.post(stage + "/runs", headers=headers, json=body)
+
+    assert run(reader).status_code == 404
+    from testing_agent.core.errors import ErrUnauthorized
+    from testing_agent.services.agent_access import AgentAccess
+
+    authenticate = AgentAccess.authenticate
+    checks = 0
+
+    async def revoked_before_commit(access, header):
+        nonlocal checks
+        checks += 1
+        if checks == 2:
+            raise ErrUnauthorized()
+        return await authenticate(access, header)
+
+    with patch.object(AgentAccess, "authenticate", revoked_before_commit):
+        assert run(owner).status_code == 401
+    assert read(w, stage, headers=owner)["activeRunId"] is None
+    first = run(owner)
+    assert first.status_code == 200, first.text
+    result = first.json()["data"]
+    assert not result["replayed"]
+    assert run(owner).json()["data"] == {**result, "replayed": True}
+    assert run(other).status_code == 404
+    url = "/v1/agent/generation/runs/" + result["attemptId"]
+    assert read(w, url, headers=owner)["status"] == "pending"
+    assert w.api.get(url, headers=other).status_code == 404
+    w.worker_headers = {"X-Worker-Token": w.api.app.state.settings.worker_key}
+    claim = match_worker_claim(w)
+    assert claim["attemptId"] == result["attemptId"]
+    worker_event(w, claim, "started")
+    assert read(w, url, headers=owner)["status"] == "running"
+    for headers in (reader, other):
+        assert w.api.post(url + "/cancel", headers=headers, json={}).status_code == 404
+    for _ in range(2):
+        canceled = w.api.post(url + "/cancel", headers=owner, json={})
+        assert canceled.json()["data"]["status"] == "canceled", canceled.text
+    worker_event(
+        w, claim, "completed", status="success", resultYaml=json.dumps(material_artifact())
+    )
+    assert read(w, stage + "/candidates", headers=owner)["total"] == 0
+    assert read(w, url, headers=owner)["status"] == "canceled"
+    assert read(w, stage, headers=owner)["activeRunId"] is None
+    body["requestId"] = str(uuid4())
+    failed = run(owner).json()["data"]
+    claim = match_worker_claim(w)
+    worker_event(w, claim, "started")
+    worker_event(w, claim, "completed", status="failed", errorMessage="worker-only secret")
+    status = read(w, "/v1/agent/generation/runs/" + failed["attemptId"], headers=owner)
+    assert status["failureReason"] == "generation_failed" and "secret" not in str(status)
+    body["requestId"] = str(uuid4())
+    result = run(owner).json()["data"]
+    candidate = complete(
+        w, "requirement_analysis", "extracting_text", body, result, material_artifact()
+    )
+    url = "/v1/agent/generation/runs/" + result["attemptId"]
+    data = read(w, url, headers=owner)
+    assert data["status"] == "success" and data["candidateId"] == candidate["candidateId"]
+    assert "content" not in data and read(w, stage, headers=owner)["currentCandidateId"] is None
+    assert w.api.post(url + "/cancel", headers=owner, json={}).status_code == 409
+
+    browser_body, browser_result = launch(w, "requirement_analysis", "extracting_text")
+    body.update(requestId=browser_body["requestId"])
+    assert run(owner).status_code == 404
+    foreign = "/v1/agent/generation/runs/" + browser_result["attemptId"]
+    assert w.api.post(foreign + "/cancel", headers=owner, json={}).status_code == 404
+
+
+@pytest.mark.parametrize(
+    "api", ["sqlite", pytest.param("mysql", marks=pytest.mark.mysql)], indirect=True
+)
+def test_agent_external_function_stages(workflow):
+    from testing_agent.models.worker_task import WorkerTask
+
+    w = workflow
+    w.api.app.state.settings = replace(w.api.app.state.settings, agent_origin="https://studio.test")
+    req, run = launch(w, "requirement_analysis", "extracting_text")
+    material = complete(w, "requirement_analysis", "extracting_text", req, run, material_artifact())
+    adopt(w, material, "requirement_analysis", "extracting_text")
+
+    async def count(session):
+        return await session.scalar(sa.select(sa.func.count()).select_from(WorkerTask))
+
+    before = run_in_app(w, count)
+
+    def grant(*additional):
+        actions = ["generation:read", "requirement:read", "candidate:read", *additional]
+        body = {
+            "name": "test",
+            "pairs": [{"projectId": w.pid, "operation": a} for a in actions],
+            "expiresAt": (datetime.now(UTC) + timedelta(hours=1)).isoformat(),
+        }
+        res = w.api.post("/v1/agent-hub/pats", headers=w.headers, json=body)
+        return {"Authorization": "Bearer " + res.json()["data"]["pat"]}
+
+    owner = grant("generation:external", "case:read")
+    reader = grant("case:read")
+    limited = grant("generation:external")
+    case = dict(
+        case_id="T1",
+        case_module="保存",
+        case_title="保存后展示结果",
+        case_type="功能测试",
+        priority="2",
+        precondition=[],
+        test_steps=["保存"],
+        expected_results=["展示结果"],
+        sourcePoints=[dict(stage="case_names", pointId="TP1")],
+    )
+    criterion = dict(
+        id="AC1",
+        context="订单填写完成",
+        action="保存",
+        expected="展示结果",
+        materialBlockIds=["B1"],
+        pointIds=["TP1"],
+    )
+    evidence = dict(
+        assertionId="AC1.1",
+        assertion="保存后展示",
+        caseId="T1",
+        step=1,
+        action="保存",
+        expected="展示结果",
+    )
+    mapped = dict(criterion, status="mapped", evidence=[evidence])
+    for stage, artifact in [
+        ("requirement_analysis", scope_artifact()),
+        ("case_names", dict(points_artifact(), acceptanceCriteria=[criterion])),
+        ("detailed_cases", dict(cases=[case], acceptanceEvidence=[mapped])),
+    ]:
+        base = f"/v1/agent/requirements/{w.rid}/generation/function/stages/{stage}"
+        url = base + "/external"
+        assert w.api.get(url, headers=reader).status_code == 404
+        if stage == "detailed_cases":
+            assert w.api.get(url, headers=limited).status_code == 404
+        if stage == "case_names":
+            stale = read(w, url, headers=owner)
+            analysis_url = base.replace("case_names", "requirement_analysis")
+            new_analysis = read(w, analysis_url + "/external", headers=owner)
+            new_body = {
+                "attemptId": new_analysis["attemptId"],
+                "content": json.dumps(scope_artifact("保存后重新展示结果")),
+            }
+            updated = w.api.post(analysis_url + "/external", headers=owner, json=new_body)
+            assert updated.status_code == 200, updated.text
+            cid = updated.json()["data"]["candidateId"]
+            rows = read(w, w.bases["function"] + "/stages/requirement_analysis/candidates")["items"]
+            adopt(
+                w,
+                next(row for row in rows if row["candidateId"] == cid),
+                "function",
+                "requirement_analysis",
+            )
+            old_body = {"attemptId": stale["attemptId"], "content": json.dumps(artifact)}
+            assert w.api.post(url, headers=owner, json=old_body).status_code == 409
+        packet = read(w, url, headers=owner)
+        assert json.loads(packet["inputs"])["material"]["materialBlocks"]
+        assert packet["instructions"] and json.loads(packet["outputSchema"])["required"]
+
+        def submit(data, headers=owner, url=url, packet=packet):
+            return w.api.post(
+                url,
+                headers=headers,
+                json={"attemptId": packet["attemptId"], "content": json.dumps(data)},
+            )
+
+        assert submit(artifact, reader).status_code == 404
+        assert submit(artifact, limited).status_code in (404, 409)
+        assert submit({}).status_code == 400
+        duplicate = {"attemptId": packet["attemptId"], "content": '{"key":1,"key":2}'}
+        assert w.api.post(url, headers=owner, json=duplicate).status_code == 400
+        if stage == "case_names":
+            assert submit(dict(artifact, reviewStatus="independent_reviewed")).status_code == 400
+            bad = deepcopy(artifact)
+            bad["testPoints"][0]["materialBlockIds"] = ["unknown"]
+            invalid = submit(bad)
+            assert invalid.status_code == 400
+            assert invalid.json()["message"] == "source_or_content:testPoints.0.materialBlockIds"
+        if stage == "detailed_cases":
+            for invalid_cases in [
+                [case, case],
+                [dict(case, expected_results=[])],
+                [dict(case, sourcePoints=[dict(stage="case_names", pointId="unknown")])],
+            ]:
+                assert submit(dict(artifact, cases=invalid_cases)).status_code == 400
+            for bad_link in [dict(evidence, step=2), dict(evidence, expected="旧结果")]:
+                invalid_map = dict(mapped, evidence=[bad_link])
+                assert submit(dict(artifact, acceptanceEvidence=[invalid_map])).status_code == 400
+        assert read(w, base + "/candidates", headers=owner)["total"] == 0
+        result = submit(artifact)
+        assert result.status_code == 200, result.text
+        receipt = result.json()["data"]
+        assert not receipt["replayed"]
+        assert submit(artifact).json()["data"] == {**receipt, "replayed": True}
+        assert submit({}).status_code == 409
+        assert read(w, base, headers=owner)["currentCandidateId"] is None
+        listing = read(w, w.bases["function"] + "/stages/" + stage + "/candidates")
+        assert (
+            listing["total"] == 1 and listing["items"][0]["candidateId"] == receipt["candidateId"]
+        )
+        if stage != "detailed_cases":
+            adopt(w, listing["items"][0], "function", stage)
+    assert run_in_app(w, count) == before
+    assert imported_case_count(w) == 0
+
+
+@pytest.mark.parametrize(
+    "api", ["sqlite", pytest.param("mysql", marks=pytest.mark.mysql)], indirect=True
+)
+def test_agent_review_loop(workflow):
+    w = workflow
+    w.api.app.state.settings = replace(w.api.app.state.settings, agent_origin="https://studio.test")
+    req, run = launch(w, "requirement_analysis", "extracting_text")
+    mat = complete(w, "requirement_analysis", "extracting_text", req, run, material_artifact())
+    adopt(w, mat, "requirement_analysis", "extracting_text")
+
+    def grant(*scopes):
+        actions = ["requirement:read", "generation:read", "candidate:read", *scopes]
+        body = dict(
+            name="review",
+            pairs=[dict(projectId=w.pid, operation=a) for a in actions],
+            expiresAt=(datetime.now(UTC) + timedelta(hours=1)).isoformat(),
+        )
+        return {
+            "Authorization": "Bearer "
+            + w.api.post("/v1/agent-hub/pats", headers=w.headers, json=body).json()["data"]["pat"]
+        }
+
+    owner = grant("generation:external", "generation:self-check")
+    reviewer = grant("generation:self-check")
+    old = grant("generation:external")
+    base = f"/v1/agent/requirements/{w.rid}/generation/function/stages/requirement_analysis"
+    ext = base + "/external"
+    packet = read(w, ext, headers=owner)
+    first = dict(attemptId=packet["attemptId"], content=json.dumps(scope_artifact()))
+    cid = w.api.post(ext, headers=owner, json=first).json()["data"]["candidateId"]
+    report = dict(summary="核对范围", suggestion="修订措辞", questions=[])
+    question = dict(
+        id="Q1", question="使用哪种表述？", location="TO1", critical=True, route="current"
+    )
+    ans = dict(id="Q1", source="user_relay", answer="用保存结果", evidence="对话原话")
+    for depth in range(4):
+        detail = base + "/candidates/" + cid
+        candidate = read(w, detail, headers=owner)
+        url = detail + "/snapshots/" + candidate["snapshotId"] + "/review"
+        rev = url + "/revision"
+        assert w.api.get(url, headers=old).status_code == 404
+        assert (
+            w.api.get(url.replace(candidate["snapshotId"], "stale"), headers=owner).status_code
+            == 404
+        )
+        initial = read(w, url, headers=reviewer)
+        assert initial["state"] == "unchecked" and initial["round"] == depth
+        assert w.api.get(rev, headers=owner).status_code == 409
+
+        def post(data, url=url):
+            return w.api.post(url, headers=reviewer, json=dict(content=json.dumps(data)))
+
+        if depth == 0:
+            assert post(dict(report, independent=True)).status_code == 400
+            body = dict(
+                report,
+                questions=[question, dict(question, id="Q2", question="依据？", critical=False)],
+            )
+            for _ in range(2):
+                assert post(body).json()["data"]["state"] == "ask_user"
+            assert post(report).status_code == 409
+            assert post(dict(answers=[dict(ans, source="inference")])).status_code == 409
+            assert w.api.get(rev, headers=owner).status_code == 409
+            assert post(dict(answers=[ans])).json()["data"]["state"] == "investigate"
+            assert post(dict(answers=[dict(ans, answer="改写")])).status_code == 409
+            doc = dict(ans, id="Q2", source="document", evidence="B1")
+            state = post(dict(answers=[doc])).json()["data"]
+            assert read(w, detail.replace("/agent/", "/"))["agentCheck"] == state
+        else:
+            state = post(report).json()["data"]
+        if depth == 3:
+            assert state["state"] == "limit"
+            assert w.api.get(rev, headers=owner).status_code == 409
+            break
+        assert state["state"] == "ready"
+        assert w.api.get(rev, headers=reviewer).status_code == 404
+        response = w.api.get(rev, headers=owner)
+        assert response.status_code == 200, response.text
+        packet = response.json()["data"]
+        revision = json.loads(packet["inputs"])["revision"]
+        assert revision["parent"] == candidate["content"] and revision["check"] == state
+        raw = dict(attemptId=packet["attemptId"], content=candidate["content"])
+        assert w.api.post(rev, headers=owner, json=raw).status_code == 409
+        raw["content"] = json.dumps(scope_artifact("保存结果" + str(depth)))
+        result = w.api.post(rev, headers=owner, json=raw)
+        assert result.status_code == 200, result.text
+        receipt = result.json()["data"]
+        assert w.api.post(rev, headers=owner, json=raw).json()["data"] == dict(
+            receipt, replayed=True
+        )
+        assert w.api.post(ext, headers=owner, json=raw).status_code == 404
+        assert w.api.get(rev, headers=owner).status_code == 409
+        assert read(w, detail, headers=owner)["content"] == candidate["content"]
+        cid = receipt["candidateId"]
+        assert read(w, url, headers=owner)["childId"] == cid
+    assert read(w, base + "/candidates", headers=owner)["total"] == 4
+    assert read(w, base, headers=owner)["currentCandidateId"] is None
+    assert imported_case_count(w) == 0
+
+
+def test_agent_goal_plan_stops_and_resumes(workflow):
+    from testing_agent.models.worker_task import WorkerTask
+
+    w = workflow
+    w.api.app.state.settings = replace(w.api.app.state.settings, agent_origin="https://studio.test")
+    grant = dict(
+        name="plan",
+        pairs=[dict(projectId=w.pid, operation="generation:read")],
+        expiresAt=(datetime.now(UTC) + timedelta(hours=1)).isoformat(),
+    )
+    token = w.api.post("/v1/agent-hub/pats", headers=w.headers, json=grant).json()["data"]["pat"]
+    headers = {"Authorization": "Bearer " + token}
+    base = f"/v1/agent/requirements/{w.rid}/generation/plans/"
+
+    def plan(goal="case_names"):
+        return read(w, base + goal, headers=headers)
+
+    def actions(data):
+        return [(s["stage"], s["action"]) for s in data["steps"]]
+
+    async def count(session):
+        return await session.scalar(sa.select(sa.func.count()).select_from(WorkerTask))
+
+    initial = plan()
+    assert initial["nextStage"] == "extracting_text"
+    assert actions(initial) == [
+        ("extracting_text", "generate"),
+        ("requirement_analysis", "blocked"),
+        ("case_names", "blocked"),
+    ]
+    assert actions(plan("detailed_cases"))[-1] == ("detailed_cases", "blocked")
+    assert run_in_app(w, count) == 0
+    for kind, stage, artifact in [
+        ("requirement_analysis", "extracting_text", material_artifact()),
+        ("function", "requirement_analysis", scope_artifact()),
+        ("function", "case_names", points_artifact()),
+    ]:
+        assert plan()["nextStage"] == stage
+        body, receipt = launch(w, kind, stage)
+        running = plan()["steps"][0]
+        assert running["action"] == "wait" and running["activeAttemptId"] == receipt["attemptId"]
+        result = complete(w, kind, stage, body, receipt, artifact)
+        draft = plan()
+        assert draft["nextStage"] == stage and actions(draft)[0] == (stage, "inspect")
+        assert draft["steps"][0]["availableCount"] == 1 and "content" not in draft["steps"][0]
+        adopt(w, result, kind, stage)
+        if stage == "extracting_text":
+            assert actions(plan())[0] == (stage, "reuse")
+        else:
+            current = plan(stage)
+            assert current["nextStage"] is None
+            assert current["steps"][0]["currentCandidateId"] == result["candidateId"]
+    assert actions(plan()) == [("case_names", "reuse")]
+    assert actions(plan("case_names?regenerate=true")) == [
+        ("requirement_analysis", "reuse"),
+        ("case_names", "generate"),
+    ]
+    cases = plan("detailed_cases")
+    assert actions(cases) == [
+        ("requirement_analysis", "reuse"),
+        ("case_names", "reuse"),
+        ("detailed_cases", "generate"),
+    ]
+    assert cases["nextStage"] == "detailed_cases"
+    assert cases["steps"][-1]["optionalStages"] == ["historical_test_case_verification"]
+    assert run_in_app(w, count) == 3
+    assert imported_case_count(w) == 0

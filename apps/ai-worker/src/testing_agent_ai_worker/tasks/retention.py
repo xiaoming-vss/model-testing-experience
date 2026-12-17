@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import logging
 import os
+import re
 import shutil
 import tempfile
 from collections.abc import Callable, Iterator
@@ -145,6 +147,46 @@ def _remove_artifact(path: Path) -> None:
         LOGGER.warning("artifact removal failed: error_type=%s", type(exc).__name__)
 
 
+@contextmanager
+def active_batches(workspace: Path) -> Iterator[Path]:
+    """Share the task directory lock across executions, excluding cache removal."""
+    workspace = private_directory(workspace, workspace)
+    fd = os.open(workspace, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH)
+        yield private_directory(workspace / "functional-batches", workspace)
+    finally:
+        os.close(fd)
+
+
+def remove_batches(workspace: Path, *, completed: Path | None = None, cutoff: float = 0) -> None:
+    """Skip live tasks and only remove our own completed or expired batch directories."""
+    root = workspace / "functional-batches"
+    try:
+        if not root.is_dir() or root.resolve() != root:
+            return
+        fd = os.open(workspace, os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            for path in root.iterdir():
+                if (
+                    not re.fullmatch(r"[0-9a-f]{64}", path.name)
+                    or path.is_symlink()
+                    or not path.is_dir()
+                ):
+                    continue
+                if path == completed or (completed is None and _abandoned(path, cutoff)):
+                    _remove_artifact(path)
+            if not any(root.iterdir()):
+                root.rmdir()
+        finally:
+            os.close(fd)
+    except (BlockingIOError, FileNotFoundError):
+        pass
+    except OSError as exc:
+        LOGGER.warning("batch cleanup failed: error_type=%s", type(exc).__name__)
+
+
 def sweep_model_artifacts(workspaces: Path, now: datetime) -> None:
     """Apply age and global count/byte limits to diagnostics and old module workspaces."""
     retained: list[tuple[datetime, int, Path]] = []
@@ -152,6 +194,7 @@ def sweep_model_artifacts(workspaces: Path, now: datetime) -> None:
     for task in workspaces.glob("project-*/task-*"):
         if task.is_symlink() or task.resolve() != task:
             continue
+        remove_batches(task, cutoff=cutoff)
         diagnostics = task / "diagnostics"
         modules = task / "module-runs"
         if diagnostics.is_symlink() or modules.is_symlink():

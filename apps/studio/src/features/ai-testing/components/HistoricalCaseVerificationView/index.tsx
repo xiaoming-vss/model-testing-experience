@@ -9,7 +9,6 @@ import { buildCaseVerification } from '../../utils/historicalCaseVerificationVie
 import { DETAIL_INNER, DETAIL_SCROLL } from '../TestScopeAnalysisView/testScopeClasses'
 import { SPLIT_ROOT } from '../HistoricalRelationView/historicalRelationClasses'
 import { useReadingDetailScroll } from '../readingDetailScroll'
-import { historyDraftsApi, reviewKey, type DraftBody, type DraftScope } from '../../api/historyDrafts.api'
 import { HistoricalCaseVerificationDetail } from './CaseVerificationDetail'
 import { HistoricalCaseVerificationRail } from './HistoricalCaseVerificationRail'
 import { verificationListing, type VerificationCategory, type VerificationFilter } from './verificationListing'
@@ -27,8 +26,8 @@ const NO_BATCH = '本次没有需要核验的规则变更或新增场景。'
  * 历史用例核验默认查看待维护用例，按需打开规则、补测测试点和待确认档案。
  * 规则原文和用例全文来自冻结的阶段输入（materialContent）；需求名称与测试集名称按项目查找。
  */
-export function HistoricalCaseVerificationView({ content, materialContent, projectId, scope }: {
-  scope?: DraftScope
+export function HistoricalCaseVerificationView({ content, materialContent, projectId, onChange }: {
+  onChange?: (value: string) => void
   content: string
   materialContent?: string | null
   projectId: string
@@ -40,13 +39,6 @@ export function HistoricalCaseVerificationView({ content, materialContent, proje
     [suitesQuery.data],
   )
   const data = useMemo(() => buildCaseVerification(content, materialContent), [content, materialContent])
-  const hasDrafts = data?.findings.some(finding => finding.draft)
-  const decisions = useQuery({
-    queryKey: reviewKey(scope),
-    enabled: Boolean(hasDrafts && scope?.candidateId),
-    queryFn: () => scope ? historyDraftsApi.decisions(scope) : Promise.resolve([]),
-  })
-  const [edits, setEdits] = useState<Record<string, DraftBody | null>>({})
   const [category, setCategory] = useState<VerificationCategory>('cases')
   const [filter, setFilter] = useState<VerificationFilter>('all')
   const [selectedIds, setSelectedIds] = useState<Partial<Record<VerificationCategory, string>>>({})
@@ -55,7 +47,7 @@ export function HistoricalCaseVerificationView({ content, materialContent, proje
   const [manual, setManual] = useState<Record<string, boolean>>({})
   const resetManual = () => setManual({})
 
-  const items = data ? verificationListing(category, data, filter, decisions.data) : []
+  const items = data ? verificationListing(category, data, filter) : []
   const active = items.find(item => item.id === selectedIds[category]) ?? items[0]
   const batch = category === 'rules' ? data?.batches.find(item => item.id === active?.id) : undefined
   // 进入或切换规则时自动展开首条可批注的结论，从其他档案跳回时展开指向的那一条。
@@ -70,12 +62,12 @@ export function HistoricalCaseVerificationView({ content, materialContent, proje
 
   // 只在内容变化时重置浏览状态；需求摘要或测试集名称刷新时不应打断阅读。
   useEffect(() => {
-    setEdits({})
+    if (onChange) return
     setCategory('cases')
     setFilter('all')
     setSelectedIds({})
     setFocusFinding(null)
-  }, [content, materialContent])
+  }, [content, materialContent, onChange])
 
   if (!data) return <ListEmptyState className="h-full" description="历史用例核验结果格式无效，请重新生成" />
 
@@ -99,7 +91,7 @@ export function HistoricalCaseVerificationView({ content, materialContent, proje
     <HistoricalCaseVerificationRail
       category={category}
       data={data}
-      reviewCount={hasDrafts && scope?.currentToken && scope.writable ? decisions.data?.length : undefined}
+      editing={Boolean(onChange)}
       items={items}
       activeId={active?.id}
       filter={filter}
@@ -123,11 +115,11 @@ export function HistoricalCaseVerificationView({ content, materialContent, proje
               point={data.points.find(item => item.id === active.id)}
               pending={data.findings.find(item => item.id === active.id)}
               lookup={lookup}
-              review={{
-                scope, receipt: decisions.data?.find(row => row.caseId === active.id),
-                edit: edits[active.id] ?? null, setEdit: value => setEdits(prev => ({ ...prev, [active.id]: value })),
-                loading: decisions.isPending, failed: decisions.isError, reload: () => void decisions.refetch(),
-              }}
+              onDraftChange={onChange && (body => {
+                const next = JSON.parse(content)
+                next.drafts = next.drafts.map((draft: { caseId: string }) => draft.caseId === active.id ? { ...draft, ...body } : draft)
+                onChange(JSON.stringify(next, null, 2))
+              })}
             />
           </div>
         : <ListEmptyState className="h-full" description={emptyText} />}

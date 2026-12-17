@@ -287,7 +287,7 @@ it('真实详情页链路进入未初始化 API 接口配置时正常渲染空�
   expect(within(emptyPanel).getByRole('button', { name: '从空新建清单' })).toBeEnabled()
 
   const stageActions = await screen.findByLabelText('阶段操作')
-  expect(within(stageActions).getByText('生成新版本')).toBeVisible()
+  expect(within(stageActions).getByText('重新捕获并保存为新候选')).toBeVisible()
   expect(within(stageActions).getByRole('button', { name: '重新匹配' })).toBeEnabled()
   assertNoBoundaryCrash(errorSpy)
 })
@@ -486,7 +486,7 @@ it('真实详情页链路打开已采用接口清单时正常渲染清单表格�
   expect(focusSummary).toHaveTextContent('2 个接口')
 
   const stageActions = await screen.findByLabelText('阶段操作')
-  expect(within(stageActions).getByText('生成新版本')).toBeVisible()
+  expect(within(stageActions).getByText('重新捕获并保存为新候选')).toBeVisible()
   expect(within(stageActions).getByRole('button', { name: '重新匹配' })).toBeEnabled()
   assertNoBoundaryCrash(errorSpy)
 })

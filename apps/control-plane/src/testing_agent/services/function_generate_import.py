@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy.exc import IntegrityError
@@ -22,6 +23,7 @@ from testing_agent.services.ai_task_output import (
     generated_function_cases,
     validate_function_candidate_cases,
 )
+from testing_agent.services.function_history_changes import reviewed_changes
 
 if TYPE_CHECKING:
     from testing_agent.domain.generation_import_source import CurrentImportSource
@@ -80,17 +82,30 @@ async def import_function_run(
     user_id: str,
     *,
     preview_only: bool = False,
+    function_review: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
-    await service.ensure_requirement_access(user_id, source.requirement_id, action="write")
+    requirement = await service.ensure_requirement_access(
+        user_id, source.requirement_id, action="write"
+    )
 
     raw_cases = generated_function_cases(source.content)
-    if not raw_cases:
+    generated_cases, historical = await reviewed_changes(
+        service,
+        source,
+        function_review,
+        validate_function_candidate_cases(raw_cases),
+        requirement.sprint_id,
+        preview_only=preview_only,
+    )
+    if not generated_cases and not historical:
         raise ErrBadRequest()
-    generated_cases = validate_function_candidate_cases(raw_cases)
 
     suites_by_module: dict[str, FunctionTestSuite | None] = {}
     existing_by_module: dict[str, dict[str, FunctionTestCase]] = {}
     conflicts: list[dict[str, Any]] = []
+    current_reuse = {
+        row["targetId"]: row["reusedCaseIds"] for row in historical if "reusedCaseIds" in row
+    }
 
     for item in generated_cases:
         module = item["module"]
@@ -116,6 +131,10 @@ async def import_function_run(
 
         existing = existing_by_module[module].get(normalized_name)
         if existing is not None:
+            if existing.case_id in current_reuse.get(existing.suite_id, []):
+                raise dynamic_error(
+                    ErrBadRequest, "同一正式用例不能同时复用和覆盖，请先调整审核选择"
+                )
             conflicts.append(
                 {
                     "normalizedName": normalized_name,
@@ -128,7 +147,7 @@ async def import_function_run(
         return {
             "requiresConfirmation": bool(conflicts),
             "conflicts": conflicts,
-            "importChanges": [],
+            "importChanges": historical,
         }
 
     target_ids: list[str] = []
@@ -182,7 +201,10 @@ async def import_function_run(
         max_order += 1
         max_order_by_suite[suite.suite_id] = max_order
         new_case = FunctionTestCase(
-            case_id=await pinned_case_id(service.repository, item["case_id"], for_update=True),
+            # External IDs link evidence inside the candidate only.
+            case_id=new_id()
+            if "external" in source.source_snapshot
+            else await pinned_case_id(service.repository, item["case_id"], for_update=True),
             suite_id=suite.suite_id,
             order_no=max_order,
         )
@@ -195,10 +217,16 @@ async def import_function_run(
     return {
         "requiresConfirmation": False,
         "conflicts": [],
-        "importChanges": [
+        "importChanges": [row for row in historical if row["targetId"] not in changed_by_suite]
+        + [
             {
                 "targetType": "function_suite",
                 "targetId": target_id,
+                **(
+                    {"reusedCaseIds": current_reuse[target_id]}
+                    if target_id in current_reuse
+                    else {}
+                ),
                 "changedCaseIds": sorted(changed_by_suite.get(target_id, set())),
             }
             for target_id in target_ids

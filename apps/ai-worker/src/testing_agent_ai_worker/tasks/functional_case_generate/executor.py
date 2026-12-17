@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+from contextlib import ExitStack
 from datetime import datetime
 from threading import BoundedSemaphore
 from uuid import uuid4
@@ -11,11 +12,20 @@ from uuid import uuid4
 from testing_agent_ai_worker.agent.config_builder import task_config_path
 from testing_agent_ai_worker.agent.paths import resolve_task_workspace
 from testing_agent_ai_worker.config.models import AgentBackendConfig
-from testing_agent_ai_worker.models.execution import TaskProgress, TaskResult
+from testing_agent_ai_worker.models.execution import (
+    TaskProgress,
+    TaskReporter,
+    TaskResult,
+    TaskStatus,
+)
 from testing_agent_ai_worker.models.task import Task
 from testing_agent_ai_worker.platform.schemas import (
     FUNCTIONAL_SOURCE_FORMAT,
     FUNCTIONAL_SOURCE_FORMAT_VERSION,
+)
+from testing_agent_ai_worker.tasks.functional_case_generate.batch_checkpoint import (
+    BatchCheckpoint,
+    skill_digest,
 )
 from testing_agent_ai_worker.tasks.functional_case_generate.chain import (
     run_functional_skill_step,
@@ -27,6 +37,7 @@ from testing_agent_ai_worker.tasks.functional_case_generate.checkpoint import (
 from testing_agent_ai_worker.tasks.functional_case_generate.detailed_batches import (
     run_functional_detailed_case_batches,
 )
+from testing_agent_ai_worker.tasks.retention import active_batches, remove_batches
 from testing_agent_ai_worker.worker.runner import TaskExecutor
 
 from .validation import ValidationContext, context
@@ -89,61 +100,6 @@ class FunctionalCaseExecutor(TaskExecutor):
         self.attachment_downloader = attachment_downloader
 
     def execute(self, task: Task, started_at: datetime, progress_callback) -> TaskResult | None:
-        workspace = resolve_task_workspace(self.agent_config, task)
-
-        def report(event):
-            progress_callback(
-                TaskProgress(
-                    task_id=task.task_id,
-                    attempt_id=task.attempt_id,
-                    current_stage=(
-                        "case_names"
-                        if event["stage"] in {"traceable_case_names", "traceable_case_audit"}
-                        else event["stage"]
-                    ),
-                    stage_status="running",
-                    result_summary_json=json.dumps(
-                        {"moduleGeneration": event["moduleGeneration"]}
-                        if "moduleGeneration" in event
-                        else {
-                            "outputValidation": {
-                                **event,
-                                "stage": "case_names"
-                                if event["stage"]
-                                in {
-                                    "traceable_case_names",
-                                    "traceable_case_audit",
-                                }
-                                else event["stage"],
-                            }
-                        },
-                        ensure_ascii=False,
-                    ),
-                )
-            )
-
-        token = context.set(
-            ValidationContext(
-                diagnostic_dir=workspace
-                / "diagnostics"
-                / "functional-output"
-                / str(task.attempt_id)
-                / uuid4().hex,
-                report=report,
-                task_id=str(task.task_id),
-                run_id=str(task.attempt_id),
-                review_concurrency=self.review_concurrency,
-                review_limiter=self.review_limiter,
-            )
-        )
-        try:
-            return self._execute(task, started_at, progress_callback)
-        finally:
-            context.reset(token)
-
-    def _execute(self, task: Task, started_at: datetime, progress_callback) -> TaskResult | None:
-        """执行功能测试任务主入口。"""
-
         if task.task_type != "functional_case_generate":
             return TaskResult.failed(task, started_at, f"不支持的任务类型: {task.task_type}")
         source_error = _validate_functional_source(task)
@@ -153,19 +109,80 @@ class FunctionalCaseExecutor(TaskExecutor):
         skill_name = functional_stage_skill(task)
         workspace = resolve_task_workspace(self.agent_config, task)
 
-        with task_config_path(agent_config=self.agent_config, task=task) as config_path:
-            self._log_execution_context(task, config_path=config_path, workspace=workspace)
-            return execute_checkpoint_task(
-                task=task,
-                started_at=started_at,
-                progress_callback=progress_callback,
-                config_path=config_path,
-                workspace=workspace,
-                skill_name=skill_name,
-                skill_runner=self.skill_runner,
-                detailed_batch_runner=self.detailed_batch_runner,
-                attachment_downloader=self.attachment_downloader,
+        def report(event):
+            stage = event["stage"]
+            if stage in {"traceable_case_names", "traceable_case_audit"}:
+                stage = "case_names"
+            summary = (
+                {"moduleGeneration": event["moduleGeneration"]}
+                if "moduleGeneration" in event
+                else {"outputValidation": {**event, "stage": stage}}
             )
+            progress_callback(
+                TaskProgress(
+                    task_id=task.task_id,
+                    attempt_id=task.attempt_id,
+                    current_stage=stage,
+                    stage_status="running",
+                    result_summary_json=json.dumps(summary, ensure_ascii=False),
+                )
+            )
+
+        checkpoint = None
+        with ExitStack() as stack:
+            if task.attempt_id and task.current_stage in {"case_names", "detailed_cases"}:
+                checkpoint = BatchCheckpoint(
+                    stack.enter_context(active_batches(workspace)),
+                    [
+                        task.task_id,
+                        task.attempt_id,
+                        task.current_stage,
+                        task.config_json,
+                        task.payload.source_content,
+                        skill_digest(workspace / "skills"),
+                        getattr(task.payload.llm_credentials, "model", ""),
+                    ],
+                )
+            token = context.set(
+                ValidationContext(
+                    diagnostic_dir=workspace
+                    / "diagnostics"
+                    / "functional-output"
+                    / str(task.attempt_id)
+                    / uuid4().hex,
+                    report=report,
+                    task_id=str(task.task_id),
+                    run_id=str(task.attempt_id),
+                    review_concurrency=self.review_concurrency,
+                    review_limiter=self.review_limiter,
+                    checkpoint=checkpoint,
+                )
+            )
+            stack.callback(context.reset, token)
+            with task_config_path(agent_config=self.agent_config, task=task) as config_path:
+                self._log_execution_context(task, config_path=config_path, workspace=workspace)
+                result = execute_checkpoint_task(
+                    task=task,
+                    started_at=started_at,
+                    progress_callback=progress_callback,
+                    config_path=config_path,
+                    workspace=workspace,
+                    skill_name=skill_name,
+                    skill_runner=self.skill_runner,
+                    detailed_batch_runner=self.detailed_batch_runner,
+                    attachment_downloader=self.attachment_downloader,
+                )
+        if checkpoint is not None:
+            if result is None:
+                # The checkpoint callback has already saved the complete candidate.
+                remove_batches(workspace, completed=checkpoint.root)
+            elif result.status == TaskStatus.SUCCESS and isinstance(
+                progress_callback, TaskReporter
+            ):
+                progress_callback.after_delivery.callback(
+                    remove_batches, workspace, completed=checkpoint.root
+                )
+        return result
 
     def _log_execution_context(self, task: Task, *, config_path: str, workspace) -> None:
         credentials = task.payload.llm_credentials

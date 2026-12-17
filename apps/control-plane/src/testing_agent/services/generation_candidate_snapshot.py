@@ -78,6 +78,7 @@ def build_candidate_input_snapshot(
     source: dict[str, Any],
     attachment_hashes: dict[str, str],
     feedback: list[dict[str, str]] | None = None,
+    current_cases: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Build the exact immutable snapshot for an already-authorized dispatch.
 
@@ -205,6 +206,8 @@ def build_candidate_input_snapshot(
             "verification": artifact_value(history.stage, history.content, history.format),
             "input": history.frozen_material,
         }
+    if kind == "function" and stage == "detailed_cases" and (history is not None or current_cases):
+        config.setdefault("historyCasePlanning", {})["currentCases"] = current_cases or []
     analysis = selected.get(("function", "requirement_analysis"))
     if kind == "function" and analysis is not None:
         try:

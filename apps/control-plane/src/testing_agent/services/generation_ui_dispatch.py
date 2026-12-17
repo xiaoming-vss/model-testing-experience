@@ -2,6 +2,7 @@
 
 # transaction-bound: recheck source, repository and selected cases before dispatch.
 
+from collections.abc import Awaitable, Callable
 from copy import deepcopy
 from typing import Any
 from uuid import uuid4
@@ -54,7 +55,13 @@ class UiCandidateDispatch:
         return scoped[2]
 
     async def run(
-        self, *, requirement_id: str, stage: str, request: CandidateRunRequest, actor_id: str
+        self,
+        *,
+        requirement_id: str,
+        stage: str,
+        request: CandidateRunRequest,
+        actor_id: str,
+        on_queued: Callable[[str], Awaitable[None]] | None = None,
     ) -> tuple[str, bool]:
         if request.ui_surface_browser is not None and stage != "ui_surface":
             raise ErrBadRequest()
@@ -275,5 +282,7 @@ class UiCandidateDispatch:
             direct_roots=(root,),
         )
         attempt_id = result.attempt.id
+        if on_queued is not None and not result.replayed:
+            await on_queued(result.attempt.id)
         await self.session.commit()
         return attempt_id, result.replayed

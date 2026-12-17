@@ -10,6 +10,7 @@ const STACK = 'flex flex-col gap-2'
 const STRONG_LABEL = 'font-semibold text-app-surface-text'
 
 type Props = {
+  summary?: ReturnType<typeof import('../utils/functionChanges').reviewSummary>
   projectId?: string; datasets?: string[]; files?: Record<string,string>; bindFile?: (key:string,id:string)=>void
   open: boolean
   kind: CandidateChainKind
@@ -49,7 +50,7 @@ function ConflictCard({ conflict, index }: { conflict: Record<string, unknown>; 
 
 /** 最终阶段的正式导入：侧栏或底栏只放入口，预览、冲突对比和确认都在弹窗内完成。 */
 export function CandidateImportModal({
-  projectId, datasets, files, bindFile, open, kind, candidateId, matchContext, targetId, targetOptions, targetsLoading, targetsError, preview, loading,
+  summary, projectId, datasets, files, bindFile, open, kind, candidateId, matchContext, targetId, targetOptions, targetsLoading, targetsError, preview, loading,
   onTargetChange, onPreview, onImport, onClose,
 }: Props) {
   const targetReady = kind === 'function' || (Boolean(targetId) && (datasets ?? []).every(key => files?.[key]))
@@ -81,6 +82,11 @@ export function CandidateImportModal({
         {candidateId ? <span className="ml-auto font-mono text-[10px]">当前采用 {candidateId.slice(0, 8)}</span> : null}
       </div>
 
+      {summary && <>
+        <div className={STRONG_LABEL}>{summary.breakdown} · 已拒绝 {summary.rejected.length}</div>
+        {summary.gaps.length > 0 && <Alert type="warning" showIcon title="以下用例被拒绝，请核对是否需要补测"
+          description={<ul>{summary.gaps.map(entry => <li key={entry.key}>{entry.testCase.displayName} {entry.finding?.points.join('、')}</li>)}</ul>} />}
+      </>}
       <section className={STACK_FIELD} aria-label="导入目标">
         <span className="text-[12px] font-semibold text-app-surface-text">导入目标</span>
         {needsTarget ? <>
@@ -104,7 +110,7 @@ export function CandidateImportModal({
           {!targetsLoading && !targetsError && targetOptions.length === 0 ? <Alert showIcon type="warning" title="暂无可导入的正式目标" /> : null}
         </> : <div className="flex flex-wrap items-center gap-2 rounded-[7px] border border-app-surface-border bg-app-surface px-3 py-2 text-[11px]">
           <span className={STRONG_LABEL}>功能测试集</span>
-          <span className="text-app-surface-text-muted">按模块自动归入，无需选择</span>
+          <span className="text-app-surface-text-muted">新增按模块归入，修改和失效保留原编号及测试集，复用仅记录引用</span>
         </div>}
       </section>
 

@@ -74,7 +74,8 @@ class SprintResponse(BaseModel):
 
 
 class SprintListItemResponse(SprintResponse):
-    pass
+    requirement_count: int = Field(default=0)
+    pass_rate: float | None = Field(default=None)
 
 
 def require_aware_datetime(value: datetime) -> datetime:

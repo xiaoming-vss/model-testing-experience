@@ -34,6 +34,7 @@ def execute_material_stage(
     source_downloader,
     first_skill_name,
     attachment_downloader=None,
+    source_workspace: Path | None = None,
 ):
     if task.payload.metadata.get("workflowVersion", 2) != 2:
         raise UserFacingError("不支持的需求分析工作流版本")
@@ -55,7 +56,7 @@ def execute_material_stage(
                 document_download_url=task.payload.document_download_url,
                 document_type=task.payload.document_type,
                 task=task,
-                workspace=workspace,
+                workspace=source_workspace or workspace,
             )
         )
         body["documentType"] = task.payload.document_type
