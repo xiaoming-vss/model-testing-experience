@@ -23,7 +23,12 @@ from support.memory_storage import Storage
 from support.mysql_initialization import mysql  # noqa: F401
 from support.order_api import make_order
 from support.project_api import account, project, project_api_session, requirement
-from support.requirement_versions import material_artifact, points_artifact, scope_artifact
+from support.requirement_versions import (
+    detailed_cases,
+    material_artifact,
+    points_artifact,
+    scope_artifact,
+)
 from support.ui_generation_fixtures import FIXTURES as UI_FIXTURES
 from support.ui_generation_fixtures import read as ui_fixture
 
@@ -80,7 +85,7 @@ from testing_agent.services.ui_generation_contracts import validate_ui_output
 from testing_agent.services.ui_generation_source import UiGenerationSourceService
 
 DOCUMENT = b"verified document"
-CASES_YAML = "cases:\n  - case_id: graph-case\n    title: example\n"
+CASES_YAML = detailed_cases()
 GRAPH = {"schema_version": "2.0", "main_paths": [], "edges": []}
 GITLAB_PROJECT = {
     "cloneUrl": "https://gitlab.example.com/team/frontend.git",
@@ -813,7 +818,7 @@ def test_candidates_can_be_revised_in_sequence_and_derived(workflow):
         "detailed_cases",
         req,
         run,
-        "cases:\n  - case_id: revised-case\n    title: revised\n",
+        detailed_cases("revised-case"),
         "yaml",
     )
 
@@ -1003,17 +1008,10 @@ def test_edited_cases_keep_frozen_graph_and_import_after_point_switch(workflow):
 
     points = points_artifact()
     goals = [
-        dict(
-            id=key,
-            context="配置",
-            action="提交",
-            expected=expected,
-            pointIds=["TP1"],
-            materialBlockIds=["B1"],
-        )
-        for key, expected in (("G1", "保存成功"), ("G2", "关闭弹窗"))
+        dict(id=f"tp-1.a{i}", check=text, materialBlockIds=["B1"])
+        for i, text in enumerate(["保存成功", "关闭弹窗"], 1)
     ]
-    points["acceptanceCriteria"] = goals
+    points["testPoints"][0]["assertions"] = goals
     branch = trial_points(workflow, points)
     request, run = launch(
         workflow,
@@ -1027,34 +1025,35 @@ def test_edited_cases_keep_frozen_graph_and_import_after_point_switch(workflow):
     cases = [
         dict(
             case_id=key,
-            case_title=goal["expected"],
+            case_title=goal["check"],
             case_module="保存",
             test_steps=["提交"],
-            expected_results=[goal["expected"]],
+            expected_results=[goal["check"]],
             stepIds=["save"],
-            sourcePoints=[dict(stage="case_names", pointId="TP1")],
+            sourcePoints=[dict(stage="case_names", pointId="tp-1")],
         )
         for key, goal in zip(("C1", "C2"), goals, strict=True)
     ]
     rows = [
         dict(
-            goal,
+            assertionId=goal["id"],
+            pointId="tp-1",
+            check=goal["check"],
+            materialBlockIds=["B1"],
             status="mapped",
             evidence=[
                 dict(
                     caseId=case["case_id"],
-                    assertionId=goal["id"] + ".1",
-                    assertion=goal["expected"],
                     step=1,
                     stepId="save",
                     action="提交",
-                    expected=goal["expected"],
+                    expected=goal["check"],
                 )
             ],
         )
         for case, goal in zip(cases, goals, strict=True)
     ]
-    doc = dict(cases=cases, acceptanceEvidence=rows, historicalCaseFindings=[])
+    doc = dict(cases=cases, assertionEvidence=rows, historicalCaseFindings=[])
     leaf = complete(workflow, "function", "detailed_cases", request, run, json.dumps(doc), "yaml")
     base = workflow.bases["function"]
     leaf_url = base + "/stages/detailed_cases"
@@ -1081,13 +1080,13 @@ def test_edited_cases_keep_frozen_graph_and_import_after_point_switch(workflow):
     )
     first = save(leaf)
     doc = json.loads(first["content"])
-    mapped, excluded = doc["acceptanceEvidence"]
+    mapped, excluded = doc["assertionEvidence"]
     assert mapped["status"] == "mapped" and mapped["evidence"][0]["step"] == 2
     assert excluded["status"] == "excluded" and "C2" in excluded["exclusionReason"]
     doc["cases"][0].update(test_steps=["确认"], expected_results=["保存成功"], stepIds=["confirm"])
     second = save(first)
     doc = json.loads(second["content"])
-    mapped = doc["acceptanceEvidence"][0]
+    mapped = doc["assertionEvidence"][0]
     assert mapped["status"] == "needs_review" and not mapped["evidence"]
     mapped.pop("reviewReason")
     mapped.update(
@@ -1096,7 +1095,7 @@ def test_edited_cases_keep_frozen_graph_and_import_after_point_switch(workflow):
     )
     branch.cases = save(second)
     persisted = json.loads(read(workflow, candidate_url)["content"])
-    link = persisted["acceptanceEvidence"][0]["evidence"][0]
+    link = persisted["assertionEvidence"][0]["evidence"][0]
     assert link["stepId"] == "confirm" and "rebind" not in link
     token = adopt_branch(workflow, branch)
     before = read(workflow, leaf_url + "/current")
@@ -1122,7 +1121,7 @@ def test_edited_cases_keep_frozen_graph_and_import_after_point_switch(workflow):
     frozen = read_outputs()
     request, run = launch(workflow, "function", "case_names")
     replacement = points_artifact()
-    replacement["testPoints"][0]["name"] = "【保存】验证更新结果"
+    replacement["testPoints"][0]["title"] = "【保存】验证更新结果"
     v2 = complete(workflow, "function", "case_names", request, run, replacement)
     new_token = adopt(workflow, v2, "function", "case_names")
 
@@ -8501,29 +8500,26 @@ def test_agent_external_function_stages(workflow):
         precondition=[],
         test_steps=["保存"],
         expected_results=["展示结果"],
-        sourcePoints=[dict(stage="case_names", pointId="TP1")],
-    )
-    criterion = dict(
-        id="AC1",
-        context="订单填写完成",
-        action="保存",
-        expected="展示结果",
-        materialBlockIds=["B1"],
-        pointIds=["TP1"],
+        sourcePoints=[dict(stage="case_names", pointId="tp-1")],
     )
     evidence = dict(
-        assertionId="AC1.1",
-        assertion="保存后展示",
         caseId="T1",
         step=1,
         action="保存",
         expected="展示结果",
     )
-    mapped = dict(criterion, status="mapped", evidence=[evidence])
+    mapped = dict(
+        assertionId="tp-1.a1",
+        pointId="tp-1",
+        check="展示结果",
+        materialBlockIds=["B1"],
+        status="mapped",
+        evidence=[evidence],
+    )
     for stage, artifact in [
         ("requirement_analysis", scope_artifact()),
-        ("case_names", dict(points_artifact(), acceptanceCriteria=[criterion])),
-        ("detailed_cases", dict(cases=[case], acceptanceEvidence=[mapped])),
+        ("case_names", points_artifact()),
+        ("detailed_cases", dict(cases=[case], assertionEvidence=[mapped])),
     ]:
         base = f"/v1/agent/requirements/{w.rid}/generation/function/stages/{stage}"
         url = base + "/external"
@@ -8569,7 +8565,7 @@ def test_agent_external_function_stages(workflow):
         if stage == "case_names":
             assert submit(dict(artifact, reviewStatus="independent_reviewed")).status_code == 400
             bad = deepcopy(artifact)
-            bad["testPoints"][0]["materialBlockIds"] = ["unknown"]
+            bad["testPoints"][0]["materialBlockIds"].append("unknown")
             invalid = submit(bad)
             assert invalid.status_code == 400
             assert invalid.json()["message"] == "source_or_content:testPoints.0.materialBlockIds"
@@ -8582,7 +8578,7 @@ def test_agent_external_function_stages(workflow):
                 assert submit(dict(artifact, cases=invalid_cases)).status_code == 400
             for bad_link in [dict(evidence, step=2), dict(evidence, expected="旧结果")]:
                 invalid_map = dict(mapped, evidence=[bad_link])
-                assert submit(dict(artifact, acceptanceEvidence=[invalid_map])).status_code == 400
+                assert submit(dict(artifact, assertionEvidence=[invalid_map])).status_code == 400
         assert read(w, base + "/candidates", headers=owner)["total"] == 0
         result = submit(artifact)
         assert result.status_code == 200, result.text

@@ -18,13 +18,16 @@ def material_artifact() -> dict:
 
 def scope_artifact(description: str = "保存后展示结果") -> dict:
     return {
-        "schemaVersion": "1.0",
+        "schemaVersion": "2.0",
         "artifactType": "test_scope_impact_risk",
+        "nonTestableBlocks": [],
         "testObjects": [
             {
                 "id": "TO1",
                 "sourceBlockIds": ["B1"],
                 "basisStatus": "confirmed",
+                "entries": ["保存"],
+                "exclusions": [],
                 "name": "保存结果",
                 "type": "数据",
                 "description": description,
@@ -38,15 +41,18 @@ def scope_artifact(description: str = "保存后展示结果") -> dict:
 
 def points_artifact() -> dict:
     return {
-        "schemaVersion": "1.0",
+        "schemaVersion": "2.0",
         "artifactType": "traceable_test_points",
         "reviewStatus": "self_review_only",
         "testPoints": [
             {
-                "id": "TP1",
+                "id": "tp-1",
                 "module": "保存",
                 "dimension": "功能场景",
-                "name": "【保存】验证保存后展示结果",
+                "title": "保存后展示结果",
+                "entry": "保存",
+                "precondition": "已填写",
+                "assertions": [dict(id="tp-1.a1", check="展示结果", materialBlockIds=["B1"])],
                 "basis": "direct",
                 "materialBlockIds": ["B1"],
                 "testObjectIds": ["TO1"],
@@ -56,7 +62,6 @@ def points_artifact() -> dict:
                 "scopeQuestionIds": [],
             }
         ],
-        "coverageGaps": [],
     }
 
 
@@ -161,4 +166,44 @@ def candidate_selection(candidate, kind: str, stage: str) -> SourceSelection:
         candidate_id=candidate.candidate_id,
         snapshot_id=candidate.snapshot_id,
         expected_candidate_token=candidate.candidate_token,
+    )
+
+
+def frozen_point(*rows):
+    return dict(
+        id=rows[0]["pointId"],
+        assertions=[
+            dict(
+                id=r["assertionId"],
+                **{k: v for k, v in r.items() if k not in {"pointId", "assertionId"}},
+            )
+            for r in rows
+        ],
+    )
+
+
+def detailed_cases(case_id="graph-case"):
+    return json.dumps(
+        dict(
+            cases=[
+                dict(
+                    case_id=case_id,
+                    case_title="example",
+                    case_module="保存",
+                    sourcePoints=[dict(stage="case_names", pointId="tp-1")],
+                    test_steps=["保存"],
+                    expected_results=["展示结果"],
+                )
+            ],
+            assertionEvidence=[
+                dict(
+                    assertionId="tp-1.a1",
+                    pointId="tp-1",
+                    check="展示结果",
+                    materialBlockIds=["B1"],
+                    status="mapped",
+                    evidence=[dict(caseId=case_id, step=1, action="保存", expected="展示结果")],
+                )
+            ],
+        )
     )

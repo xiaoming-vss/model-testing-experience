@@ -19,7 +19,7 @@ RULES = {
     "requirement_analysis": ("mtx-analyze-functional-requirements", ("impact-and-risk-method",)),
     "case_names": (
         "mtx-generate-traceable-test-points",
-        ("design-method", "classification", "coverage-inventory"),
+        ("design-method", "classification"),
     ),
     "detailed_cases": (
         "mtx-generate-solution-test-cases",
@@ -61,11 +61,12 @@ def external_rules(stage: str):
         instructions += (
             "\n每条新用例需有唯一 case_id 和非空 sourcePoints，引用本次 case_names 的 pointId。"
             "步骤与预期逐项对应。存在历史时填写 historicalCaseFindings。"
-            "逐条复制已冻结的验收条件到 acceptanceEvidence，"
-            "增加 status 和 evidence。除仅关联待确认材料和条件的点外，"
+            "每个冻结断言对应一条 assertionEvidence，包含 assertionId、pointId、check、"
+            "materialBlockIds、status 和 evidence。除待确认或全部排除的点外，"
             "每个测试点需关联新用例或已核验可复用的历史用例。"
-            "映射状态 mapped 的 evidence 每项包含 assertionId（条件 id 加点号和从 1 开始的序号）、"
-            "assertion、caseId、step（从 1 开始）、action、expected。操作和预期须逐字匹配。"
+            "映射状态 mapped 的 evidence 每项包含 "
+            "caseId、step（从 1 开始）、action、expected。操作和预期须逐字匹配。"
+            "历史复用或修改须在 coveredAssertionIds 列出已覆盖断言。"
             "有明确材料待确认依据才可使用 pending 和空证据，"
             "并在 pendingConfirmations 中列出 blockId 和 items。"
         )
@@ -85,16 +86,19 @@ def external_rules(stage: str):
                 },
             },
         )
-        del schema["properties"]["removedCases"]
+        schema["properties"].pop("removedCases", None)
+        if "assertionEvidence" not in schema["required"]:
+            schema["required"].append("assertionEvidence")
         for key in (
             "historicalCaseFindings",
-            "acceptanceEvidence",
+            "assertionEvidence",
             "pendingConfirmations",
+            "pendingTestPoints",
             "jointChecks",
             "coverageChecks",
             "sharedChecks",
         ):
-            schema["properties"][key] = {"type": "array", "items": {"type": "object"}}
+            schema["properties"].setdefault(key, {"type": "array", "items": {"type": "object"}})
     digest = hashlib.sha256(encode([skill, instructions, schema]).encode()).hexdigest()
     return skill, instructions, schema, digest
 
@@ -125,8 +129,8 @@ async def validate_external(
             if isinstance(points, str):
                 points = json.loads(points)
             history = config.get("historyCasePlanning", {})
-            if data.get("acceptanceEvidence") and not points.get("acceptanceCriteria"):
-                raise ExternalInputError(400, "source:acceptanceEvidence", 400)
+            if data.get("assertionEvidence") and not points.get("testPoints"):
+                raise ExternalInputError(400, "source:assertionEvidence", 400)
             # The shared validator checks current-library snapshots below.
             if "currentCases" not in history:
                 verification = history.get("verification", {})
@@ -147,19 +151,33 @@ async def validate_external(
                         if ref["stage"] == "case_names"
                     )
             # validate_generation_artifact verifies each pending row against the frozen
-            # criteria and unconfirmed material. A mixed point still needs a real case.
+            # assertions and unconfirmed material. A mixed point still needs a real case.
             pending_blocks = {row["blockId"] for row in data.get("pendingConfirmations", [])}
+            deferred = {row["pointId"] for row in data.get("pendingTestPoints", [])}
+            deferred.update(
+                {
+                    p["id"]
+                    for p in points["testPoints"]
+                    if p.get("assertions")
+                    and all(a.get("exclusionReason") for a in p["assertions"])
+                }
+            )
             pending_points: set[str] = set()
             active_points: set[str] = set()
-            for goal in data.get("acceptanceEvidence", []):
-                target = pending_points if goal["status"] == "pending" else active_points
-                target.update(goal["pointIds"])
+            for row in data.get("assertionEvidence", []):
+                target = (
+                    pending_points if row["status"] in {"pending", "excluded"} else active_points
+                )
+                target.add(row["pointId"])
             required = {
                 point["id"]
                 for point in points["testPoints"]
                 if point["id"] not in pending_points
                 or point["id"] in active_points
-                or not set(point.get("materialBlockIds", [])) <= pending_blocks
+                or (
+                    point["id"] not in deferred
+                    and not set(point.get("materialBlockIds", [])) <= pending_blocks
+                )
             }
             if not required <= covered:
                 raise ExternalInputError(400, "source:cases.sourcePoints", 400)
@@ -177,7 +195,7 @@ async def validate_external(
     ) as exc:
         if isinstance(exc, AppError):
             location = re.match(
-                r"^(testPoints|reviewIssues|coverageGaps)\[(\d+)\](?:\.([A-Za-z]+))? ", exc.message
+                r"^(testPoints|reviewIssues)\[(\d+)\](?:\.([A-Za-z]+))? ", exc.message
             )
             if location:
                 group, index, key = location.groups()

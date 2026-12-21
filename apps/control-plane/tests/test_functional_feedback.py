@@ -70,13 +70,11 @@ async def test_adopted_exclusion_is_local_to_frozen_points_not_regeneration_feed
     sync, _, _ = database
     seed_graph(sync)
     candidate = sync.get(AiGenerationCandidate, "p")
-    candidate.content = json.dumps(
-        {
-            "acceptanceCriteria": [
-                {"id": "G1", "pointIds": [], "exclusionReason": "人工删除测试点 P1"}
-            ]
-        }
-    )
+    from support.requirement_versions import points_artifact
+
+    points = points_artifact()
+    points["testPoints"][0]["assertions"][0]["exclusionReason"] = "不在范围内"
+    candidate.content = json.dumps(points)
     candidate.source_snapshot_json = {"source": {}}
     sync.add(
         AiGenerationStageContent(

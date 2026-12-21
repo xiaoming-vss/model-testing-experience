@@ -357,10 +357,10 @@ async def validate_generation_artifact(
         cases = generated_function_cases(content)
         source, config = _frozen_inputs(source_snapshot)
         upstream = _json_object(config.get("caseNames", source.get("caseNames"))) or {}
-        criteria = upstream.get("acceptanceCriteria")
+        points = upstream.get("testPoints")
         result = (
             strict_json_object(content)
-            if criteria or content.lstrip().startswith("{")
+            if points or content.lstrip().startswith("{")
             else generated_payload(content)
         )
         try:
@@ -378,12 +378,12 @@ async def validate_generation_artifact(
             validate_pending(result, _json_object(source.get("sourceContent")) or {}, upstream)
         except (TypeError, ValueError, AttributeError, KeyError) as exc:
             raise dynamic_error(ErrBadRequest, "联合覆盖或待确认项与冻结来源不一致") from exc
-        if criteria:
+        if points or "assertionEvidence" in result:
             try:
-                validate_evidence(result, criteria, editing=editing, previous=previous)
+                validate_evidence(result, points or [], editing=editing, previous=previous)
             except (ValueError, TypeError, KeyError, AttributeError, IndexError) as exc:
                 raise dynamic_error(
-                    ErrBadRequest, "验收条件与用例步骤不匹配，请检查来源和步骤序号"
+                    ErrBadRequest, "断言与用例步骤不匹配，请检查来源和步骤序号"
                 ) from exc
             if editing:
                 content = json.dumps(result, ensure_ascii=False)
@@ -408,8 +408,8 @@ async def validate_generation_artifact(
             not cases
             and not (
                 (editing or config.get("resultYaml"))
-                and criteria
-                and all(row["status"] == "excluded" for row in result["acceptanceEvidence"])
+                and points
+                and all(row["status"] == "excluded" for row in result["assertionEvidence"])
             )
         ):
             raise ErrBadRequest()

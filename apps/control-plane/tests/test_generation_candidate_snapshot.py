@@ -115,17 +115,9 @@ def build(request, sources):
 def test_snapshot_contains_selected_outputs_and_material_without_mutating_request():
     points = points_artifact()
     points["testPoints"][0]["confirmedCriteria"] = {"expectedResult": "保存后展示原文"}
-    points["acceptanceCriteria"] = [
-        dict(
-            id="G2",
-            context="配置",
-            action="取消",
-            expected="关闭",
-            pointIds=[],
-            materialBlockIds=["B1"],
-            exclusionReason="人工删除测试点 TP2",
-        )
-    ]
+    points["testPoints"][0]["assertions"].append(
+        dict(id="tp-1.a2", check="关闭", materialBlockIds=["B1"], exclusionReason="取消不在范围内")
+    )
     request, sources = source_fixture(points)
     snapshot = build(request, sources)
     assert json.loads(snapshot["source"]["sourceContent"]) == material_artifact()

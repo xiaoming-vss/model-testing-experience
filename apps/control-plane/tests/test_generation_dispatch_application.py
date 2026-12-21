@@ -16,6 +16,7 @@ from support.generation_source_seed import seed_graph
 from support.memory_storage import Storage
 from support.requirement_versions import (
     candidate_selection,
+    detailed_cases,
     material_artifact,
     points_artifact,
     scope_artifact,
@@ -67,7 +68,7 @@ from testing_agent.services.stage_storage.worker import StageWorkerTransitions
 from testing_agent.services.stage_storage.worker_events import validate_relation_output
 
 SECRET = "test-only-preview-signing-key-32-bytes"
-CASES_YAML = "cases:\n  - case_id: graph-case\n    title: example\n"
+CASES_YAML = detailed_cases()
 GRAPH_OUTPUT = {"schema_version": "2.0", "main_paths": [], "edges": []}
 EXTRACTION = {"endpoint": {"path": "/v1/x", "method": "GET"}}
 DESIGN = {
