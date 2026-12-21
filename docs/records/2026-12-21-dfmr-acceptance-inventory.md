@@ -36,4 +36,4 @@
 - 评估验收条件由范围分析直接产出、由测试点阶段首次构建后复用，或维持独立提取的利弊。若复用，需明确材料、范围、用户答复和排除决定发生变化时如何更新清单。
 - 保留能发现上游遗漏的独立验证。用“状态展示正确但筛选仍保留旧选项”和“旧内容项与新分类同名”两个场景验证方案。
 
-实现入口见 [chain.py](../../apps/ai-worker/src/testing_agent_ai_worker/tasks/functional_case_generate/chain.py#L219)、[coverage.py](../../apps/ai-worker/src/testing_agent_ai_worker/tasks/functional_case_generate/coverage.py#L60) 和 [traceable_review.py](../../apps/ai-worker/src/testing_agent_ai_worker/tasks/functional_case_generate/traceable_review.py#L224)。此前的运行耗时和截断问题另见[排查记录](2026-12-21-dfmr-test-point-latency.md)。
+实现入口见 [chain.py](../../apps/ai-worker/src/testing_agent_ai_worker/tasks/functional_case_generate/chain.py)、原 `coverage.py`（已由 [ADR 0093](../control-plane/adr/0093-functional-pipeline-v2-assertions.md) 移除）和 [traceable_review.py](../../apps/ai-worker/src/testing_agent_ai_worker/tasks/functional_case_generate/traceable_review.py)。此前的运行耗时和截断问题另见[排查记录](2026-12-21-dfmr-test-point-latency.md)。
