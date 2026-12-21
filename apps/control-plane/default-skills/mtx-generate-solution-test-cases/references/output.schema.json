@@ -60,8 +60,9 @@
           "uniqueItems": true,
           "items": {"type": "string", "pattern": "\\S"}
         },
-        "criterionSteps": {
+        "assertionSteps": {
           "type": "object",
+          "propertyNames": {"pattern": "^tp-[1-9][0-9]*\\.a[1-9][0-9]*$"},
           "additionalProperties": {"type": "integer", "minimum": 1}
         },
         "generationTargetId": {

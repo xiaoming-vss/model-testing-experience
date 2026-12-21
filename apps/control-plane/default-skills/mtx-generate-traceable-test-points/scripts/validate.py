@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Validate three artifact schemas, unique IDs and cross-artifact references."""
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -24,7 +25,7 @@ def read(path):
         return result
     return json.loads(Path(path).read_text(encoding='utf-8'), object_pairs_hook=no_duplicates)
 
-def validate_artifacts(material, scope, output):
+def validate_artifacts(material: dict, scope: dict, output: dict) -> list[str]:
     for artifact, schema_name in zip((material, scope, output), ('material.schema.json', 'scope.schema.json', 'output.schema.json')):
         schema = read(ROOT / 'references' / schema_name)
         jsonschema.Draft202012Validator.check_schema(schema)
@@ -41,18 +42,13 @@ def validate_artifacts(material, scope, output):
     impacts = collect(scope, 'impactAreas', '影响范围')
     risks = collect(scope, 'risks', '风险')
     sq = collect(scope, 'openQuestions', '分析问题')
-    point_ids = collect(output, 'testPoints', '测试点')
-    if 'acceptanceCriteria' in output:
-        collect(output, 'acceptanceCriteria', '验收条件')
-        for row in output['acceptanceCriteria']:
-            if not set(row['materialBlockIds']) <= blocks or not set(row['pointIds']) <= point_ids:
-                errors.append('验收条件引用无效')
-            if row['pointIds'] and 'exclusionReason' in row:
-                errors.append('排除条件不可声明已覆盖')
-            if not row['pointIds'] and 'exclusionReason' not in row and output['reviewStatus'] != 'independent_review_failed':
-                errors.append('未覆盖条件不能通过审查')
-    if output['coverageGaps']:
-        errors.append('新生成或修订的 coverageGaps 必须为空数组')
+    collect(output, 'testPoints', '测试点')
+    covered = {block for group in ('testObjects', 'impactAreas', 'risks', 'openQuestions')
+               for row in scope[group] for block in row['sourceBlockIds']}
+    ignored = {row['blockId'] for row in scope['nonTestableBlocks']}
+    if covered & ignored or covered | ignored != blocks:
+        errors.append('范围分析的材料块有遗漏、冲突或未知引用')
+
     def refs(entry, field, allowed, label):
         unknown = set(entry.get(field, [])) - allowed
         if unknown:
@@ -61,15 +57,37 @@ def validate_artifacts(material, scope, output):
     for field in ('testObjects', 'impactAreas', 'risks', 'openQuestions'):
         for entry in scope[field]:
             for key, allowed in targets.items(): refs(entry, key, allowed, f"{field} {entry['id']}")
-    for point in output['testPoints']:
-        prefix = '【' + point['module'] + '】'
-        if not point['name'].startswith(tuple(prefix + word for word in ('验证', '测量', '观察'))):
-            errors.append(f"测试点 {point['id']} 名称须以【功能项】和验证、测量或观察开头")
-        if point['name'].startswith((prefix + '测量', prefix + '观察')) and point['dimension'] not in ('性能场景', '长稳场景'):
-            errors.append(f"测试点 {point['id']} 测量或观察仅适用于性能或长稳基线")
+    sources = {'confirmed': set(), 'unconfirmed': set()}
+    for function in material['functions']:
+        for section in function['sections']:
+            for item in section['items']:
+                if item['status'] in sources:
+                    sources[item['status']].update(item['materialBlockIds'])
+    pending = sources['unconfirmed'] - sources['confirmed']
     targets = {'materialBlockIds':blocks, 'testObjectIds':objects, 'impactAreaIds':impacts, 'riskIds':risks, 'materialQuestionIds':mq, 'scopeQuestionIds':sq}
     for point in output['testPoints']:
         for key, allowed in targets.items(): refs(point, key, allowed, f"testPoints {point['id']}")
+        pid = point['id']
+        if not re.fullmatch(r'tp-[1-9]\d*', pid):
+            errors.append(f'测试点编号无效: {pid}')
+        point_blocks = set(point['materialBlockIds'])
+        confirmed = point.get('confirmedCriteria', {}).get('expectedResult')
+        if not confirmed and point_blocks <= pending:
+            errors.append(f'{pid} 仅引用待确认材料')
+        collect(point, 'assertions', pid + ' 断言')
+        for assertion in point['assertions']:
+            aid = assertion['id']
+            if not re.fullmatch(rf'{re.escape(pid)}\.a[1-9]\d*', aid):
+                errors.append(f'{pid} 断言编号无效: {aid}')
+            evidence = set(assertion['materialBlockIds'])
+            if not evidence <= point_blocks:
+                errors.append(f'{aid} 引用超出测试点依据')
+            if not confirmed and not assertion.get('exclusionReason') and evidence <= pending:
+                errors.append(f'{aid} 仅引用待确认材料')
+            if assertion.get('needsReview') and 'exclusionReason' in assertion:
+                errors.append(f'{aid} 已排除且待复核')
+            if 'reviewReason' in assertion and not assertion.get('needsReview'):
+                errors.append(f'{aid} 复核原因缺少待复核标记')
     errors.extend(validate_issues(output.get('reviewIssues', []), material, scope, output))
     if output['reviewStatus'] == 'independent_reviewed' and output.get('reviewIssues'):
         errors.append('independent_reviewed 不能包含未解决的 reviewIssues')

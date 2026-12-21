@@ -22,7 +22,7 @@ def read(path):
     return json.loads(Path(path).read_text(encoding='utf-8'), object_pairs_hook=no_duplicates)
 
 
-def validate(data, schema):
+def validate(data: dict, schema: dict) -> list[str]:
     errors = [f'{e.json_path}: {e.message}' for e in Draft202012Validator(schema).iter_errors(data)]
     if errors:
         return errors
@@ -35,6 +35,11 @@ def validate(data, schema):
         titles.add(identity)
         if len(case['test_steps']) != len(case['expected_results']):
             errors.append(f'{label}: 步骤与预期数量不同')
+        for assertion_id, step in case.get('assertionSteps', {}).items():
+            if type(step) is not int or step > len(case['test_steps']):
+                errors.append(f'{label}.assertionSteps[{assertion_id}]: 判定步骤必须是范围内的整数')
+        if 'stepIds' in case and len(case['stepIds']) != len(case['test_steps']):
+            errors.append(f'{label}: 步骤与步骤 ID 数量不同')
         for field in ('precondition', 'test_steps', 'expected_results'):
             for number, value in enumerate(case[field], 1):
                 prefix = f'{number}. '
