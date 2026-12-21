@@ -61,6 +61,7 @@ def build_revision_snapshot(
         or (kind not in ("ui", "perf") and verified_bindings)
     ):
         raise SourceClosureError("source_unknown")
+    snapshot.pop("reviewDraft", None)
     try:
         if generation_content_hash(candidate.content, candidate.format) != candidate.content_hash:
             raise SourceClosureError("source_stale")

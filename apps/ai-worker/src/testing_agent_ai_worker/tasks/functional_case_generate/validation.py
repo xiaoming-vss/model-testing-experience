@@ -5,11 +5,12 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import re
 import time
 from collections.abc import Awaitable, Callable
 from contextlib import nullcontext
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from threading import BoundedSemaphore
 from typing import Any
@@ -27,6 +28,7 @@ from testing_agent_ai_worker.tasks.output_repair import (
 from testing_agent_ai_worker.tasks.retention import diagnostic_run
 from testing_agent_ai_worker.tasks.runtime_json import (
     ModelContractError,
+    StrictJsonError,
     strict_json,
     strip_json_fence,
 )
@@ -39,7 +41,6 @@ from testing_agent_ai_worker.traceable_test_points import (
 )
 
 from .batch_checkpoint import BatchCheckpoint
-from .confirmed_rules import POLICY
 from .contracts import CONTRACTS, DetailedCasesOutput
 from .point_revision import PointRevision, retain_point_confirmations
 
@@ -52,9 +53,14 @@ class ValidationContext:
     report: Callable[[dict], None | Awaitable[None]]
     task_id: str = ""
     run_id: str = ""
+    detailed_case_concurrency: int = 4
+    review_draft: dict | None = None
     review_concurrency: int = 4
     review_limiter: BoundedSemaphore | None = None
     checkpoint: BatchCheckpoint | None = None
+    progress_sequence: int = 0
+    pending_points: dict[str, dict] = field(default_factory=dict)
+    budgets: dict[str, BatchBudget] = field(default_factory=dict)
 
 
 context: ContextVar[ValidationContext | None] = ContextVar("functional_validation", default=None)
@@ -62,6 +68,10 @@ context: ContextVar[ValidationContext | None] = ContextVar("functional_validatio
 
 class OutputValidationError(UserFacingError):
     """Validation gave up after bounded repair; the message names where it failed."""
+
+
+class ClarificationRequired(OutputValidationError):
+    """The writer explicitly could not determine a business expectation."""
 
 
 class OutputTruncated(OutputValidationError):
@@ -105,6 +115,17 @@ def validate_traceable_points(
         validate_traceable_test_points(value, material, analysis)
     except TraceableTestPointsError as exc:
         raise ModelContractError(str(exc)) from exc
+
+
+def _single_json_block(raw: str) -> str:
+    """Only an unambiguous fenced object can bypass a formatting round trip."""
+    if raw.count("```") != 2 or CLARIFICATION_PREFIX in raw:
+        return raw
+    before, block, after = raw.split("```")
+    if any(c in before + after for c in "{}[]"):
+        return raw
+    match = re.fullmatch(r"json[ \t]*\r?\n(.*)\n[ \t]*", block, re.DOTALL)
+    return match[1].strip() if match else raw
 
 
 def validate_output(
@@ -190,7 +211,12 @@ def issues_for(exc):
         if isinstance(exc, (ModelContractError, UserFacingError))
         else "字段必须符合产物契约"
     )
-    return [{"path": "$", "code": "invalid_json", "expected": expected, "actual": ""}]
+    code = (
+        "invalid_json"
+        if isinstance(exc, (StrictJsonError, json.JSONDecodeError))
+        else "invalid_contract"
+    )
+    return [{"path": "$", "code": code, "expected": expected, "actual": ""}]
 
 
 def _failure_message(stage, module, attempt, errors) -> str:
@@ -222,7 +248,10 @@ async def generate_validated(
     initial_response: str | None = None,
     post_validate: Callable[[dict], None] | None = None,
     recover_invalid: Callable[[str], Awaitable[str | None]] | None = None,
+    allow_fenced_object: bool = False,
+    format_repair_only: bool = False,
     max_repairs: int = MAX_REPAIRS,
+    audit_ids: list[str] | None = None,
 ) -> str:
     """Return canonical JSON, or raise without publishing any invalid artifact."""
     if stage == "traceable_case_names":
@@ -234,9 +263,14 @@ async def generate_validated(
         inputs += "\n\n【平台生成参数】\n" + json.dumps(generation_parameters)
     else:
         schema_data = CONTRACTS[stage].model_json_schema(by_alias=True)
+    if audit_ids is not None:
+        if stage != "target_audit" or not audit_ids:
+            raise ValueError("审核编号只适用于非空目标审核批次")
+        fields = schema_data["properties"]
+        fields["verified"]["uniqueItems"] = True
+        fields["verified"]["items"]["enum"] = audit_ids
+        fields["gaps"]["propertyNames"] = {"enum": audit_ids}
     schema = json.dumps(schema_data, ensure_ascii=False)
-    if '"effectiveDecisions"' in inputs and '"effectiveDecisions": []' not in inputs:
-        inputs = POLICY + inputs
     original = inputs + "\n\n【输出 JSON Schema】\n" + schema
     ctx = context.get()
 
@@ -248,27 +282,11 @@ async def generate_validated(
             "case_review",
             "case_planning",
             "shared_observations",
-            "joint_review",
-            "repair_options",
-            "extension_review",
-            "path_repairs",
-            "library_matches",
-            "gap_repairs",
-            "final_coverage",
-            "transfer_review",
             "supplemental_split",
             "retention_review",
-            "duplicate_review",
             "evidence_review",
-            "evidence_bindings",
-            "assertion_review",
             "target_audit",
             "target_dispute",
-            "basis_audit",
-            "step_audit",
-            "basis_review",
-            "execution_plan",
-            "execution_review",
         }:
             reported_stage = "detailed_cases"
         elif stage in {
@@ -331,7 +349,7 @@ async def generate_validated(
 
     def fail(problem: OutputProblem, attempt: int) -> UserFacingError:
         if problem.code == "clarification_required":
-            return OutputValidationError(
+            return ClarificationRequired(
                 "完整用例生成需要补充信息"
                 + (f"（{module}）" if module else "")
                 + "：\n"
@@ -342,6 +360,8 @@ async def generate_validated(
         return error(_failure_message(stage, module, attempt, errors))
 
     async def check_response(raw: Any) -> tuple[str, OutputProblem | None]:
+        if allow_fenced_object and isinstance(raw, str):
+            raw = _single_json_block(raw)
         normalized, problem = check(raw)
         if problem and not problem.terminal and recover_invalid and isinstance(raw, str):
             recovered = await recover_invalid(raw)
@@ -350,15 +370,24 @@ async def generate_validated(
                 if problem:
                     # Never rewrite already validated targets to fix a failed merge.
                     problem.terminal = True
+        if problem and format_repair_only and problem.code != "invalid_json":
+            problem.terminal = True
         return normalized, problem
 
     journal = ctx.checkpoint if ctx else None
     if journal:
         key = journal.reserve([stage, module, batch, original, previous_cases, initial_response])
         cached = await asyncio.to_thread(journal.read, key)
+        inherited = cached is None and journal.preparing and key in journal.fallback
+        if inherited:
+            cached = journal.fallback[key]
         if cached is not None:
             normalized, problem = check(cached)
             if problem is None:
+                if inherited:
+                    await asyncio.to_thread(journal.write, key, normalized)
+                    journal.reused += 1
+                journal.remember(key, normalized)
                 journal.hits += 1
                 return normalized
 
@@ -395,4 +424,5 @@ async def generate_validated(
         )
     if journal:
         await asyncio.to_thread(journal.write, key, result)
+        journal.remember(key, result)
     return result

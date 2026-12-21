@@ -32,6 +32,7 @@ from testing_agent_ai_worker.tasks.functional_case_generate.summary import (
 )
 from testing_agent_ai_worker.tasks.functional_case_generate.validation import validate_output
 
+from .module_execution import report_preparation
 from .point_revision import build_point_revision
 
 EMPTY_CASES_JSON = '{"cases":[]}'
@@ -61,6 +62,7 @@ def execute_checkpoint_task(
     skill_runner,
     detailed_batch_runner,
     attachment_downloader=None,
+    recovery_session: str | None = None,
 ) -> TaskResult | None:
     """执行 checkpoint 模式的阶段恢复。"""
 
@@ -87,14 +89,21 @@ def execute_checkpoint_task(
         media = revision_image_paths(images)
         attachment_note = revision_attachment_note(images)
 
+    if stage == "detailed_cases" and config.get("adoptedFeedback") and not recovery_session:
+        report_preparation("inputs")
     source_text = task.payload.source_content
-    if stage != "relation_analysis":
+    draft = config.get("reviewDraft") if stage == "detailed_cases" and not revision else None
+    if draft:
+        material = json.loads(source_text)
+        material["effectiveDecisions"] = draft["effectiveDecisions"]
+        source_text = json.dumps(material, ensure_ascii=False)
+    elif stage != "relation_analysis":
         source_text = functional_material(
             source_text,
             config.get("adoptedFeedback", []),
             workspace=workspace,
             config_path=config_path,
-            session_key=task.session_key,
+            session_key=recovery_session or task.session_key,
         )
 
     def revision_input(source: str, field: str) -> str:
@@ -187,11 +196,12 @@ def execute_checkpoint_task(
                 source_text=source_text,
                 requirement_analysis_json=requirement_analysis_json,
                 case_names_json=case_names_json,
-                session_key=task.session_key,
+                session_key=recovery_session or task.session_key,
                 skill_name=skill_name,
                 config_path=config_path,
                 workspace=str(workspace),
                 extra_instruction=task.payload.extra_instruction,
+                **({"review_draft": draft} if draft else {}),
                 **(
                     {"history_planning": config["historyCasePlanning"]}
                     if not revision and "historyCasePlanning" in config

@@ -37,6 +37,13 @@ it('显示阶段进度与每个模块的真实状态、完成数量和耗时', (
   expect(screen.getByText('5 条用例')).toBeVisible()
   const mergingPhases = within(screen.getByRole('list', { name: '阶段进度' })).getAllByRole('listitem')
   expect(mergingPhases[1]).toHaveTextContent('校验中')
+  const reviewing = { ...progress, status: 'merging' as const, reviewRound: 1 }
+  rerender(<ModuleGenerationProgressPanel progress={reviewing} />)
+  expect(screen.getByText('审核中')).toBeVisible()
+  rerender(<ModuleGenerationProgressPanel progress={{ ...reviewing, issueCount: 2 }} />)
+  expect(screen.getByText('修订中')).toBeVisible()
+  rerender(<ModuleGenerationProgressPanel progress={{ ...reviewing, reviewRound: 2 }} />)
+  expect(screen.getByText('复核中')).toBeVisible()
 })
 
 it('失败或停止后不误报成功，保留失败和已停止的模块', () => {

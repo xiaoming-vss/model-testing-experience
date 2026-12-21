@@ -8596,3 +8596,105 @@ def test_agent_goal_plan_stops_and_resumes(workflow):
     assert cases["steps"][-1]["optionalStages"] == ["historical_test_case_verification"]
     assert run_in_app(w, count) == 3
     assert imported_case_count(w) == 0
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_review_draft_resume(workflow, partial):
+    from testing_agent.schemas.workers import WorkerTaskEventRequest
+    from testing_agent.services.stage_storage.worker_events import apply_stage_completion
+
+    branch = trial_points(workflow)
+    selections = [
+        source(branch.analysis, "function", "requirement_analysis"),
+        source(branch.points, "function", "case_names"),
+    ]
+    req, run = launch(workflow, "function", "detailed_cases", selections)
+    url = f"{workflow.bases['function']}/stages/detailed_cases"
+    identifier = run["attemptId"]
+    target = dict(id="P1", module="登录", pointRefs=[{"stage": "case_names", "pointId": "P1"}])
+    row = dict(
+        case_id=str(uuid4()),
+        case_module="登录",
+        case_title="登录成功",
+        case_type="功能测试",
+        priority="2",
+        precondition=[],
+        test_steps=["1. 登录"],
+        expected_results=["1. 成功"],
+        generationTargetId="P1",
+        sourcePoints=target["pointRefs"],
+    )
+    draft = dict(
+        version=1,
+        partial=partial,
+        cases=[row],
+        targets=[target, dict(target, id="P2")] if partial else [target],
+        activeTargets=[target],
+        findings=[],
+        pendingTestPoints=[],
+        effectiveDecisions=[],
+    )
+
+    async def fail(session):
+        attempt = await session.get(AiGenerationAttempt, identifier)
+        snapshot = attempt.input_snapshot_json
+        task = await session.scalar(
+            sa.select(WorkerTask).where(WorkerTask.task_id == req["requestId"])
+        )
+        await StageWorkerTransitions(session).started(attempt.stage_id, identifier, task.task_id)
+        await apply_stage_completion(
+            session,
+            task,
+            stage_id=attempt.stage_id,
+            attempt_id=identifier,
+            kind="function",
+            stage="detailed_cases",
+            source=snapshot["source"],
+            frozen_config=snapshot["config"],
+            body=WorkerTaskEventRequest(
+                workerId="worker",
+                status="failed",
+                errorMessage="review timeout",
+                resultYaml=json.dumps(draft),
+                resultSummaryJson='{"reviewDraft":true}',
+            ),
+        )
+        await session.commit()
+
+    run_in_app(workflow, fail)
+    assert not read(workflow, url + "/candidates")["items"]
+    preview = read(workflow, url + "/review-drafts/" + identifier)
+    assert preview["partial"] == partial
+    assert preview["cases"] == [row]
+    assert preview["attemptId"] == identifier
+    assert [s["candidateId"] for s in preview["sourceSelections"]] == [
+        s["candidateId"] for s in selections
+    ]
+    body = {**req, "resumeReviewId": identifier, "requestId": str(uuid4())}
+
+    def submit(payload):
+        return workflow.api.post(url + "/candidate-run", headers=workflow.headers, json=payload)
+
+    assert submit({**body, "instruction": "changed"}).status_code == 400
+    assert submit({**body, "configJson": {"reviewDraft": draft}}).status_code == 400
+    response = submit(body)
+    assert response.status_code == 200, response.text
+    second = response.json()["data"]
+    assert attempt_snapshot(workflow, second)["reviewDraft"] == draft
+    assert submit(body).json()["data"]["replayed"]
+    assert not read(workflow, url + "/candidates")["items"]
+
+    candidate = complete(workflow, "function", "detailed_cases", body, second, CASES_YAML, "yaml")
+
+    async def check_isolation(session):
+        from testing_agent.services.stage_storage.run_view import direct_attempt_view
+
+        attempt = await session.get(AiGenerationAttempt, identifier)
+        stage = await session.get(AiGenerationStage, attempt.stage_id)
+        view = await direct_attempt_view(session, stage.task_id, identifier)
+        assert not view["resultYaml"]
+        stored = await session.get(AiGenerationCandidate, candidate["candidateId"])
+        assert "reviewDraft" not in stored.source_snapshot_json
+
+    run_in_app(workflow, check_isolation)
+    assert attempt_snapshot(workflow, second)["reviewDraft"] == draft

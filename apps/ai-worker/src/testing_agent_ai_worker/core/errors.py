@@ -42,6 +42,10 @@ class AgentOutputError(SafeMessageError, RuntimeError):
         super().__init__(message)
         self.reason = reason
 
+    @property
+    def transient(self) -> bool:
+        return self.reason in {"connection_error", "request_timeout", "stream_interrupted"}
+
 
 def exception_type(exc: BaseException) -> str:
     return type(exc).__name__

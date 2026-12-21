@@ -4,7 +4,6 @@ import json
 import unittest
 from unittest.mock import AsyncMock
 
-from testing_agent_ai_worker.tasks.functional_case_generate.case_review import adjudicate_duplicates
 from testing_agent_ai_worker.tasks.functional_case_generate.detailed_batches import (
     run_functional_detailed_case_batches,
 )
@@ -15,10 +14,11 @@ from .test_case_planning import group
 
 
 class CaseReviewTests(unittest.IsolatedAsyncioTestCase):
-    async def replay(self, kind="missing_preparation", *, bad_id=False, unresolved=False):
+    async def replay(self, kind="missing_preparation", *, bad_id=False):
         self.calls = []
         self.snapshot = {}
         self.repair = None
+        self.tools = []
 
         async def respond(prompt, *, session_key):
             self.calls.append(session_key)
@@ -40,12 +40,9 @@ class CaseReviewTests(unittest.IsolatedAsyncioTestCase):
                 )
             data = json.JSONDecoder().raw_decode(prompt[prompt.index('{"material":') :])[0]
             if ":case_review:" in session_key:
-                if "changedTargetIds" not in data and "全局审查" not in prompt:
+                if data["reviewScope"] != "global":
                     self.snapshot.update((c["case_module"], c) for c in data["cases"])
-                if "全局审查" in prompt or data["cases"][0]["case_module"] == "B":
-                    return '{"issues":[]}'
-                if data.get("changedTargetIds") and not unresolved:
-                    self.assertEqual(data["changedTargetIds"], ["P1"])
+                if data["reviewScope"] == "global" or data["cases"][0]["case_module"] == "B":
                     return '{"issues":[]}'
                 issue = {
                     "kind": kind,
@@ -61,6 +58,7 @@ class CaseReviewTests(unittest.IsolatedAsyncioTestCase):
             return json.dumps({"cases": [dict(case("修订后", "A"), generationTargetId="P1")]})
 
         def factory(**_):
+            self.tools.append(_.get("tools"))
             bot = AsyncMock()
             bot.__aenter__.return_value = bot
             bot.run.side_effect = respond
@@ -87,12 +85,13 @@ class CaseReviewTests(unittest.IsolatedAsyncioTestCase):
             b, {k: v for k, v in self.snapshot["B"].items() if k != "generationTargetId"}
         )
         self.assertEqual([t["id"] for t in self.repair["targets"]], ["P1"])
-        self.assertEqual(sum(":case_review:" in k for k in self.calls), 5)
-        self.assertNotIn("reviewIssues", result)
+        self.assertEqual(self.tools.count(()), 3)
+        self.assertEqual(sum(":case_review:" in k for k in self.calls), 3)
+        self.assertEqual(result["reviewIssues"][0]["caseIds"], [a["case_id"]])
         self.assertNotIn("historicalCaseFindings", result)
 
     async def test_issues_survive_once_after_bounded_repair(self):
-        result = await self.replay(unresolved=True)
+        result = await self.replay()
         self.assertEqual(len(result["reviewIssues"]), 1)
         self.assertEqual(sum(":detailed_cases:" in k for k in self.calls), 1)
 
@@ -105,78 +104,3 @@ class CaseReviewTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(OutputValidationError, "需要补充信息"):
             await self.replay("clarification")
         self.assertIsNone(self.repair)
-
-    async def test_duplicate_decisions_need_a_real_pair_and_do_not_discard_uncertainty(self):
-        cases = [
-            {"case_id": k, "sourcePoints": [{"pointId": "p" + k}], "case_title": k} for k in "ABCDE"
-        ]
-
-        def issue(keys):
-            return {
-                "kind": "duplicate_candidate",
-                "caseIds": list(keys),
-                "testPointIds": [],
-                "issue": "untrusted-review",
-            }
-
-        findings = [issue(k) for k in ["A", "AB", "ABC", "BC", "DE"]]
-
-        async def judge(prompt):
-            self.assertNotIn("untrusted-review", prompt)
-            return json.dumps(
-                {
-                    "decisions": [
-                        {
-                            "groupId": "D1",
-                            "relation": "partial",
-                            "caseIds": [],
-                            "reason": "步骤重合",
-                        },
-                        {
-                            "groupId": "D2",
-                            "relation": "equivalent",
-                            "caseIds": ["B", "C"],
-                            "reason": "同初态动作和结果",
-                        },
-                        {
-                            "groupId": "D3",
-                            "relation": "distinct",
-                            "caseIds": [],
-                            "reason": "独立变化",
-                        },
-                        {
-                            "groupId": "D4",
-                            "relation": "uncertain",
-                            "caseIds": [],
-                            "reason": "证据不足",
-                        },
-                    ]
-                }
-            )
-
-        verified = await adjudicate_duplicates(cases, findings, judge)
-        self.assertEqual(len(verified), 2)
-        self.assertEqual(verified[0]["caseIds"], ["B", "C"])
-        self.assertEqual(verified[0]["testPointIds"], ["pB", "pC"])
-        self.assertEqual(verified[1], findings[-1])
-
-    async def test_duplicate_review_rejects_foreign_case_ids(self):
-        cases = [{"case_id": k, "sourcePoints": []} for k in "AB"]
-        issues = [{"kind": "duplicate_candidate", "caseIds": ["A", "B"], "testPointIds": []}]
-
-        async def judge(prompt):
-            return json.dumps(
-                {
-                    "decisions": [
-                        {
-                            "groupId": "D1",
-                            "relation": "equivalent",
-                            "caseIds": ["A", "X"],
-                            "reason": "重复",
-                        }
-                    ]
-                }
-            )
-
-        with self.assertRaises(OutputValidationError):
-            await adjudicate_duplicates(cases, issues, judge)

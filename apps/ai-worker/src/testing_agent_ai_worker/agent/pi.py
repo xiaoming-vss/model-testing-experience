@@ -353,6 +353,13 @@ class Pi:
         reason = last.get("stopReason", "")
         if reason != "stop":
             # Provider error text can contain authentication headers or private input.
+            if reason == "error":
+                # Classify only known transport errors. Never persist or echo provider text.
+                reason = {
+                    "Connection error.": "connection_error",
+                    "Request timed out.": "request_timeout",
+                    "terminated": "stream_interrupted",
+                }.get(str(last.get("errorMessage", "")).strip(), reason)
             raise incomplete_output_error(reason)
         content = "".join(
             block.get("text", "")

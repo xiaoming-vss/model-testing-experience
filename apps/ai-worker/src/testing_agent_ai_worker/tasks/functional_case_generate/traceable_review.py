@@ -113,7 +113,17 @@ async def generate_traceable_points(
         )
         if goals and point_revision is None:
             artifact = json.loads(result)
-            repaired = await complete_missing_goals(artifact, material, scope, generate)
+            repaired = await complete_missing_goals(
+                artifact,
+                material,
+                scope,
+                generate,
+                rules_path=Path(workspace)
+                / "skills"
+                / skill_name
+                / "references"
+                / "coverage-supplement.md",
+            )
             if repaired is not artifact:
                 result = json.dumps(repaired, ensure_ascii=False)
         if progress:
@@ -203,10 +213,7 @@ async def _generate_reviewed_points(
         return json.dumps(candidate, ensure_ascii=False)
 
     if goals:
-        generation_input += (
-            "\n【独立推导的覆盖清单，仅用于核对场景，以原材料为准，G 编号不写入产物】\n"
-            + json.dumps(goals, ensure_ascii=False)
-        )
+        generation_input += "\n【独立推导的覆盖清单】\n" + json.dumps(goals, ensure_ascii=False)
     if groups and progress:
         raw = await generate_point_drafts(
             prompt=generation_input,
@@ -273,26 +280,18 @@ async def _generate_reviewed_points(
                     [
                         f"本次审查类型：{phase}\n本次审查模式：{review_mode}",
                         "平台已提供完整审查输入并负责结构与引用校验。直接返回 JSON，不运行命令或重建文件。",
-                        "核对本轮每个风险。riskMatches 以风险 ID 为键，列出能实际检出它的测试点 ID，遗漏填 []；确实不可判定、失效或范围外的放 riskExclusions 并给出依据。部分遗漏通过 issues 报告。"
-                        if risks
-                        else "",
-                        "已采用决定优先于冲突旧描述。保存后重读、拒绝后验证原数据不变属于检查手段，不因原文未指定检查手段就排除。不得预设待验证结果。",
                         audit_rules,
                         review_rules,
                         delegation_rules,
                         (
-                            "【独立覆盖清单】"
-                            + json.dumps(ledger, ensure_ascii=False)
-                            + "\n逐个 G 编号对照当前全部点，首次及复核均返回完整映射。matches 中每项值为能实际验证该场景的测试点 ID 数组，缺失填 []，平台据此生成遗漏意见。无材料依据、不可达或明确排除者放入 excluded 并说明依据。每个条件单独核对入口、动作和观察结果。优先仅给出最直接负责该判据的一个点。操作可达不能证明提交成功，展示控件不能证明交互结果，不同入口不能互相抵扣。清单外遗漏和其他问题用 issues，勿重复上报清单缺失。"
+                            "【独立覆盖清单】" + json.dumps(ledger, ensure_ascii=False)
                             if ledger
                             else ""
                         ),
                         "【冻结输入】\n" + evidence,
                         "【待审内容】\n" + json.dumps(entries, ensure_ascii=False),
                         "【历史意见，仅供重新核验】\n" + json.dumps(history, ensure_ascii=False),
-                        revision_context
-                        if phase == "coverage"
-                        else "本次仅做依据审查。只检查给出的局部条目自身是否有依据，禁止报告遗漏、覆盖或跨批问题。targetType 只能是 testPoint，targetId 必须来自本批，kind 禁止 missing。无问题返回空 issues。",
+                        revision_context if phase == "coverage" else "",
                     ]
                 )
                 limiter = execution.review_limiter if execution else None
@@ -393,7 +392,6 @@ async def _generate_reviewed_points(
         correction = "\n\n".join(
             [
                 generation_input,
-                "仅允许修改或删除有明确 targetId 的点。遗漏用新 ID 补充。分类意见明确列出的同义模块可统一到已有模块，仅改模块与名称前缀。其余点连同引用原样保留，不得重新编号。",
                 "【当前候选】\n" + json.dumps(candidate, ensure_ascii=False),
                 "【尚未解决的审查意见】\n" + json.dumps(history, ensure_ascii=False),
             ]

@@ -77,7 +77,6 @@ def _source_requests(target: dict, rows: list[dict], *, narrowed: bool) -> list[
     return [
         dict(
             target,
-            title="仅补齐指定来源点的剩余验收条件，保留必要的完整执行路径",
             criteria=conditions,
             pointRefs=[refs[owner]],
             sourcePointId=owner,
@@ -157,7 +156,9 @@ async def generate_targets(
                 previous_cases=previous,
                 generate=lambda text: generate(text, suffix),
                 post_validate=lambda data: check_new_cases(data, [target], module),
-                max_repairs=0,
+                allow_fenced_object=True,
+                format_repair_only=True,
+                max_repairs=1,
             )
             added = json.loads(raw)["cases"]
             kept.setdefault(target["id"], []).extend(added)
@@ -238,7 +239,9 @@ async def generate_targets(
                 generate=lambda text: generate(text, path),
                 post_validate=lambda data: check_new_cases(data, targets, module),
                 recover_invalid=recover,
-                max_repairs=0 if patch else MAX_REPAIRS,
+                allow_fenced_object=True,
+                format_repair_only=patch,
+                max_repairs=1 if patch else MAX_REPAIRS,
             )
         except OutputTruncated as exc:
             if not patch and len(targets) > 1:

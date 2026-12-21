@@ -23,7 +23,10 @@ from testing_agent.schemas.generation_chain import (
 )
 from testing_agent.schemas.requirement_design import DesignKind
 from testing_agent.services.api_interface_config_state import interface_configuration_state
-from testing_agent.services.stage_storage.module_progress import module_progress_view
+from testing_agent.services.stage_storage.module_progress import (
+    module_progress_view,
+    preparation_view,
+)
 
 
 async def build_chain_view(
@@ -129,6 +132,12 @@ async def build_chain_view(
                 error_message=(error or "") if state == "failed" else "",
                 failure_run_id=(attempt_id or "") if state == "failed" else "",
                 failed_at=attempt_at if state == "failed" else None,
+                review_draft_available=bool(
+                    state == "failed"
+                    and row
+                    and name == "detailed_cases"
+                    and getattr(row.module_attempt, "output_format", None) == "review_draft"
+                ),
                 blocked_reason=(
                     config.auto_capture_blocked(has_current=bool(row and row.current_candidate_id))
                     or ""
@@ -136,6 +145,7 @@ async def build_chain_view(
                     else ""
                 ),
                 module_generation=module_progress_view(row.module_attempt) if row else None,
+                case_preparation=preparation_view(row.module_attempt) if row else None,
                 continuation_stage=continuation_stage(kind, name),
                 upstream_stages=list(upstream_stages(kind, name)),
             )

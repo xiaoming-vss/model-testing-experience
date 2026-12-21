@@ -1,4 +1,4 @@
-"""Task-local recovery of validated functional batches. Never share across trials."""
+"""Task journals and integrity-checked storage for failed preparation snapshots."""
 
 import hashlib
 import json
@@ -32,10 +32,31 @@ class BatchCheckpoint:
 
     def __init__(self, root: Path, identity: object):
         self.root = root / digest(identity)
+        if self.root.is_symlink():
+            raise ValueError("批次目录不能使用符号链接")
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        self.previous = {f.stem for f in self.root.glob("*.json")}
         self.positions: Counter[str] = Counter()
+        self.fallback: dict[str, str] = {}
+        self.prepared: dict[str, str] | None = None
+        self.reused = 0
         self.hits = 0
+        self.restart()
+
+    def restart(self) -> None:
+        """Start another pass only after every producer of this attempt has stopped."""
+        self.previous = {f.stem for f in self.root.glob("*.json")}
+        self.positions.clear()
+        self.preparing = True
+        if self.prepared is not None:
+            self.prepared.clear()
+
+    @property
+    def preparing_generation(self) -> bool:
+        return self.preparing and self.prepared is not None
+
+    def remember(self, key: str, value: str) -> None:
+        if self.preparing and self.prepared is not None:
+            self.prepared[key] = value
 
     def reserve(self, key: object) -> str:
         sig = digest(key)
@@ -46,7 +67,10 @@ class BatchCheckpoint:
         if key not in self.previous:
             return None
         try:
-            entry = json.loads((self.root / (key + ".json")).read_text(encoding="utf-8"))
+            path = self.root / (key + ".json")
+            if path.is_symlink():
+                return None
+            entry = json.loads(path.read_text(encoding="utf-8"))
             value = entry["value"]
             if isinstance(value, str) and entry["digest"] == digest([key, value]):
                 return value
@@ -55,11 +79,13 @@ class BatchCheckpoint:
         return None
 
     def write(self, key: str, value: str) -> None:
-        with tempfile.NamedTemporaryFile(
-            mode="w", dir=self.root, encoding="utf-8", delete=False
-        ) as tmp:
-            json.dump(dict(digest=digest([key, value]), value=value), tmp, ensure_ascii=False)
-        os.replace(tmp.name, self.root / (key + ".json"))
+        tmp = tempfile.NamedTemporaryFile(mode="w", dir=self.root, encoding="utf-8", delete=False)
+        try:
+            with tmp:
+                json.dump(dict(digest=digest([key, value]), value=value), tmp, ensure_ascii=False)
+            os.replace(tmp.name, self.root / (key + ".json"))
+        finally:
+            Path(tmp.name).unlink(missing_ok=True)
 
     def case_id(self, case: dict) -> str:
         key = self.reserve(["case-id", case])

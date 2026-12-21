@@ -16,6 +16,7 @@ import type {
   CandidateRevisionBody,
   CandidateRunBody,
   CandidateRunResult,
+  ReviewDraft,
   CurrentImportBody,
   CurrentImportPreview,
   CurrentImportResult,
@@ -35,6 +36,8 @@ function candidatePath(requirementId: string, kind: CandidateChainKind, stage: s
 }
 
 export const generationCandidatesApi = {
+  reviewDraft: (requirementId: string, attemptId: string) =>
+    request<ReviewDraft>(`${stagePath(requirementId, 'function', 'detailed_cases')}/review-drafts/${encodeURIComponent(attemptId)}`),
   current: (requirementId: string, kind: CandidateChainKind, stage: string) =>
     request<CurrentStage>(`${stagePath(requirementId, kind, stage)}/current`),
   relations: (requirementId: string, currentToken: string) =>

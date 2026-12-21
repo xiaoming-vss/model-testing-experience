@@ -6,12 +6,34 @@ from pydantic import ValidationError
 
 from testing_agent.core.errors import ErrBadRequest
 from testing_agent.models.ai_generation_attempt import AiGenerationAttempt
-from testing_agent.schemas.module_generation import ModuleGenerationProgress, ModuleGenerationView
+from testing_agent.schemas.module_generation import (
+    CasePreparation,
+    ModuleGenerationProgress,
+    ModuleGenerationView,
+)
 
 
 def accept_module_progress(attempt: AiGenerationAttempt, stage: str, summary: Any) -> None:
     """Apply newer complete snapshots without accepting arbitrary Worker payloads."""
-    if not isinstance(summary, dict) or "moduleGeneration" not in summary:
+    if not isinstance(summary, dict):
+        return
+    context = dict(attempt.output_context_json or {})
+    previous = context.get("moduleGeneration")
+    sequence = max(
+        (context.get(key) or {}).get("sequence", 0)
+        for key in ("casePreparation", "moduleGeneration")
+    )
+    if "casePreparation" in summary:
+        if stage != "detailed_cases" or "moduleGeneration" in summary:
+            raise ErrBadRequest()
+        try:
+            preparation = CasePreparation.model_validate(summary["casePreparation"])
+        except ValidationError as exc:
+            raise ErrBadRequest() from exc
+        if preparation.sequence > sequence:
+            attempt.output_context_json = {**context, "casePreparation": preparation.model_dump()}
+        return
+    if "moduleGeneration" not in summary:
         return
     if stage not in {"detailed_cases", "case_names"}:
         raise ErrBadRequest()
@@ -21,17 +43,28 @@ def accept_module_progress(attempt: AiGenerationAttempt, stage: str, summary: An
         raise ErrBadRequest() from exc
     if progress.stage != stage:
         raise ErrBadRequest()
-    context = dict(attempt.output_context_json or {})
-    previous = context.get("moduleGeneration")
+    if progress.sequence <= sequence:
+        return
+    context.pop("casePreparation", None)
     if isinstance(previous, dict):
-        if progress.sequence <= previous.get("sequence", 0):
-            return
         if [(row.id, row.module) for row in progress.modules] != [
             (row["id"], row["module"]) for row in previous["modules"]
         ]:
             raise ErrBadRequest()
     context["moduleGeneration"] = progress.model_dump(by_alias=True)
     attempt.output_context_json = context
+
+
+def preparation_view(attempt: AiGenerationAttempt | None) -> CasePreparation | None:
+    if attempt is None or attempt.status != "running":
+        return None
+    data = (attempt.output_context_json or {}).get("casePreparation")
+    if not data:
+        return None
+    try:
+        return CasePreparation.model_validate(data)
+    except ValidationError:
+        return None
 
 
 def module_progress_view(attempt: AiGenerationAttempt | None) -> ModuleGenerationView | None:

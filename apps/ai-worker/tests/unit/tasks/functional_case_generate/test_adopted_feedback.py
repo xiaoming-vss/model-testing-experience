@@ -1,7 +1,9 @@
 """Confirmation, branch and risk checks using unrelated business domains."""
 
 import json
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 from testing_agent_ai_worker.core.errors import UserFacingError
@@ -9,6 +11,7 @@ from testing_agent_ai_worker.tasks.adopted_feedback import (
     feedback_digest,
     functional_material,
     resolve_feedback,
+    resolve_for_task,
 )
 from testing_agent_ai_worker.tasks.functional_case_generate.coverage import risk_findings
 from testing_agent_ai_worker.tasks.functional_case_generate.validation import validate_output
@@ -34,14 +37,24 @@ class TestFeedback(unittest.IsolatedAsyncioTestCase):
             }
         }
         generate = AsyncMock(return_value=json.dumps(answer))
-        decisions = await resolve_feedback(records, generate)
+        decisions = await resolve_feedback(records, generate, rules="反馈技能")
+        self.assertEqual([c.args[1] for c in generate.await_args_list], ["extract", "verify"])
+        for call in generate.await_args_list:
+            prompt, mode = call.args
+            self.assertTrue(prompt.startswith("反馈技能\n\n"))
+            data = json.JSONDecoder().raw_decode(prompt.split("\n\n", 1)[1])[0]
+            self.assertEqual(data["mode"], mode)
+            self.assertEqual(data["records"], records)
+            self.assertEqual(data.get("draft"), answer if mode == "verify" else None)
         self.assertEqual([x["statement"] for x in decisions], ["退货需登记", "已发货不可退款"])
 
     async def test_missing_or_fabricated_answer_requires_repair(self):
         rows = {"F1": dict(text="不关注外观")}
         responses = [{}, {"F1": [item("fact", "禁止退款")]}, {"F1": [item("scope", "不关注外观")]}]
         generate = AsyncMock(side_effect=[json.dumps(dict(items=x)) for x in responses])
-        self.assertEqual((await resolve_feedback(rows, generate))[0]["kind"], "scope")
+        self.assertEqual(
+            (await resolve_feedback(rows, generate, rules="反馈技能"))[0]["kind"], "scope"
+        )
         self.assertEqual(generate.await_count, 3)
 
     async def test_question_suggestion_is_not_an_answer(self):
@@ -52,7 +65,7 @@ class TestFeedback(unittest.IsolatedAsyncioTestCase):
                 for text in ("立即生效", "次日生效")
             ]
         )
-        rows = await resolve_feedback(records, generate)
+        rows = await resolve_feedback(records, generate, rules="反馈技能")
         self.assertEqual(rows[0]["statement"], "次日生效")
 
     async def test_conflict_has_no_silent_winner(self):
@@ -61,7 +74,29 @@ class TestFeedback(unittest.IsolatedAsyncioTestCase):
             await resolve_feedback(
                 {"F1": dict(text=row["quote"])},
                 AsyncMock(return_value=json.dumps(dict(items={"F1": [row]}))),
+                rules="反馈技能",
             )
+
+    @patch("testing_agent_ai_worker.tasks.adopted_feedback.create_agent")
+    def test_task_uses_downloaded_rules_only_and_disables_tools(self, factory):
+        workspace = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        options = dict(workspace=workspace, config_path=None, session_key="attempt")
+        records = [dict(stage="case_names", text="允许退款")]
+        self.assertEqual(resolve_for_task([], **options), [])
+        with self.assertRaisesRegex(UserFacingError, "mtx-resolve-adopted-feedback"):
+            resolve_for_task(records, **options)
+        factory.assert_not_called()
+        path = workspace / "skills" / "mtx-resolve-adopted-feedback" / "SKILL.md"
+        path.parent.mkdir(parents=True)
+        path.write_text("平台发布的反馈规则", encoding="utf-8")
+        bot = AsyncMock()
+        factory.return_value = bot
+        bot.__aenter__.return_value = bot
+        bot.run.return_value = json.dumps({"items": {"F1": [item("fact", "允许退款")]}})
+        result = resolve_for_task(records, **options)
+        self.assertEqual(result[0]["origin"], "F1")
+        self.assertEqual(factory.call_args.kwargs["tools"], ())
+        self.assertTrue(bot.run.await_args.args[0].startswith("平台发布的反馈规则\n\n"))
 
     @patch("testing_agent_ai_worker.tasks.adopted_feedback.resolve_for_task")
     def test_downstream_checks_material_version(self, resolve):
@@ -113,41 +148,3 @@ class TestFeedback(unittest.IsolatedAsyncioTestCase):
         for value in ({}, {"R": ["other"]}, {"R": ["P", "P"]}):
             with self.assertRaises(ModelContractError):
                 check(value)
-
-    async def test_final_gap_marks_only_linked_goal_and_never_rewrites_steps(self):
-        from testing_agent_ai_worker.tasks.functional_case_generate.target_audit import (
-            audit_targets,
-        )
-
-        c = dict(
-            case_id="c",
-            sourcePoints=[dict(stage="case_names", pointId="P")],
-            precondition=[],
-            test_steps=["1. 取消付款"],
-            expected_results=["1. 余额不变"],
-        )
-        row = dict(status="mapped", pointIds=["P"], evidence=[dict(caseId="c")])
-        content = dict(
-            cases=[c],
-            acceptanceEvidence=[
-                row,
-                dict(status="mapped", pointIds=["R"], evidence=[dict(caseId="c")]),
-            ],
-        )
-        points = [dict(id="P", name="付款失败后余额不变", materialBlockIds=["B"])]
-        judge = AsyncMock(
-            side_effect=[
-                json.dumps(dict(verified=[], gaps={})),
-                json.dumps(dict(verified=[], gaps={"P": "C1 未实际触发失败"})),
-                json.dumps(dict(verified=[], gaps={"P": "C1 未执行失败分支"})),
-            ]
-        )
-        await audit_targets(content, points, judge)
-        self.assertEqual(judge.await_count, 3)
-        self.assertEqual(row["status"], "needs_review")
-        self.assertEqual(content["acceptanceEvidence"][1]["status"], "mapped")
-        self.assertEqual(content["reviewIssues"][0]["testPointIds"], ["P"])
-        self.assertNotIn("C1", content["reviewIssues"][0]["issue"])
-        self.assertEqual(c["test_steps"], ["1. 取消付款"])
-        with self.assertRaises(ModelContractError):
-            await audit_targets(dict(cases=[]), points, judge)

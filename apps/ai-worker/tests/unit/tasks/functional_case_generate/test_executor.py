@@ -479,6 +479,93 @@ class FunctionalCaseExecutorTests(unittest.TestCase):
                 executor.execute(task, now, reporter)
             self.assertFalse(root.exists())
 
+    def test_review_timeout_preserves_cases_and_resume_never_calls_writer(self):
+        import asyncio
+        from unittest.mock import AsyncMock
+
+        from testing_agent_ai_worker.core.errors import AgentOutputError
+        from testing_agent_ai_worker.tasks.functional_case_generate.detailed_batches import (
+            run_functional_detailed_case_batches,
+        )
+
+        from .fixtures import case, traceable_modules
+
+        cfg = {
+            "caseNames": traceable_modules("A", "B", "C", "D", "E"),
+            "requirementAnalysis": analysis(),
+            "historyCasePlanning": {"currentCases": []},
+        }
+        calls = []
+        reviewing = False
+        running = 0
+        peak = 0
+        ready = asyncio.Event()
+
+        async def run(prompt, *, session_key):
+            nonlocal running, peak
+            if ":module:" in session_key:
+                self.assertFalse(reviewing)
+                running += 1
+                peak = max(running, peak)
+                if running == 4:
+                    ready.set()
+                await asyncio.wait_for(ready.wait(), 2)
+                running -= 1
+                goals = json.JSONDecoder().raw_decode(prompt.split("【本批生成目标】\n")[1])[0]
+                calls.extend(t["id"] for t in goals)
+                return json.dumps(
+                    {
+                        "cases": [
+                            dict(case(t["title"], t["module"]), generationTargetId=t["id"])
+                            for t in goals
+                        ]
+                    }
+                )
+            self.assertIn("独立审核测试规则", prompt)
+            if not reviewing:
+                raise AgentOutputError("超时", reason="request_timeout")
+            return '{"issues":[]}'
+
+        def factory(**kwargs):
+            agent = AsyncMock()
+            agent.__aenter__.return_value = agent
+            agent.run.side_effect = run
+            return agent
+
+        def batch(**kwargs):
+            return run_functional_detailed_case_batches(**kwargs, from_config=factory)
+
+        def task():
+            return self._make_task(current_stage="detailed_cases", config_json=json.dumps(cfg))
+
+        sleep = asyncio.sleep
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(asyncio, "sleep", new=lambda n: sleep(n if n < 1 else 0)),
+        ):
+            executor = FunctionalCaseExecutor(
+                agent_config=PiConfig(runtime_root=tmp), detailed_batch_runner=batch
+            )
+            root = resolve_task_workspace(PiConfig(runtime_root=tmp), task())
+            skill = root / "skills" / "mtx-review-functional-test-cases" / "SKILL.md"
+            skill.parent.mkdir(parents=True)
+            skill.write_text("独立审核测试规则", encoding="utf-8")
+            progress = []
+            result = executor.execute(task(), datetime.now().astimezone(), progress.append)
+            self.assertEqual(result.status, TaskStatus.FAILED)
+            self.assertEqual(json.loads(result.result_summary_json), {"reviewDraft": True})
+            self.assertEqual(peak, 4)
+            self.assertCountEqual(calls, ["P1", "P2", "P3", "P4", "P5"])
+            saved = cfg["reviewDraft"] = json.loads(result.output_yaml)
+            reviewing = True
+            next_task = task().model_copy(update={"attempt_id": "resume-1"})
+            done = executor.execute(next_task, datetime.now().astimezone(), progress.append)
+            self.assertEqual(done.status, TaskStatus.SUCCESS)
+            self.assertEqual(
+                [c["case_id"] for c in saved["cases"]],
+                [c["case_id"] for c in json.loads(done.output_yaml)["cases"]],
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

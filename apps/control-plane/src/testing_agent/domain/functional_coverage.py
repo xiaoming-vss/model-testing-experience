@@ -126,9 +126,54 @@ def validate_joint_checks(artifact: dict[str, Any]) -> None:
                 raise ValueError("分支来源或步骤不匹配")
 
 
+def _pending_points(artifact: dict[str, Any], points: dict[str, Any]) -> set[str]:
+    rows = artifact.get("pendingTestPoints", [])
+    if not isinstance(rows, list):
+        raise ValueError("待确认测试点必须为数组")
+    if not rows:
+        return set()
+    frozen = {p["id"]: p for p in points["testPoints"]}
+    cases = artifact["cases"]
+    covered = {
+        ref["pointId"]
+        for case in cases
+        for ref in case.get("sourcePoints", [])
+        if ref.get("stage") == "case_names"
+    }
+    for finding in artifact.get("historicalCaseFindings", []):
+        covered.update(
+            r["pointId"] for r in finding.get("pointRefs", []) if r.get("stage") == "case_names"
+        )
+    if not covered:
+        raise ValueError("待确认清单不能单独作为完整用例")
+    pending: set[str] = set()
+    for item in rows:
+        pid = item["pointId"]
+        if pid not in frozen or pid in pending or pid in covered:
+            raise ValueError("待确认测试点未知、重复或已作为执行来源")
+        point = frozen[pid]
+        ids = [
+            g["id"]
+            for g in points.get("acceptanceCriteria", [])
+            if "exclusionReason" not in g and g["pointIds"][:1] == [pid]
+        ]
+        if (
+            item["name"] != point["name"]
+            or item["criterionIds"] != ids
+            or item["origin"] not in ("generation", "review")
+            or not isinstance(item["reason"], str)
+            or not item["reason"].strip()
+            or point.get("confirmedCriteria", {}).get("expectedResult")
+        ):
+            raise ValueError("待确认测试点与原目标、判据或确认结论不一致")
+        pending.add(pid)
+    return pending
+
+
 def validate_pending(
     artifact: dict[str, Any], material: dict[str, Any], points: dict[str, Any]
 ) -> None:
+    disputes = _pending_points(artifact, points)
     items: dict[str, list[str]] = {}
     confirmed = set()
     for function in material.get("functions", []):
@@ -152,6 +197,14 @@ def validate_pending(
         if p.get("confirmedCriteria", {}).get("expectedResult")
     }
     for goal in artifact.get("acceptanceEvidence", []):
+        if (
+            goal.get("pointIds")
+            and goal["pointIds"][0] in disputes
+            and "exclusionReason" not in goal
+        ):
+            if goal["status"] != "pending" or goal["evidence"] or "historicalCaseId" in goal:
+                raise ValueError("待确认测试点不可抵扣覆盖")
+            continue
         if goal.get("status") == "pending" and (
             not goal["materialBlockIds"]
             or not set(goal["materialBlockIds"]) <= seen

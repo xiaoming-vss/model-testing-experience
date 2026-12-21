@@ -10,12 +10,10 @@ from unittest.mock import AsyncMock
 from testing_agent_ai_worker.tasks.functional_case_generate.batch_checkpoint import BatchCheckpoint
 from testing_agent_ai_worker.tasks.functional_case_generate.case_ids import assign_case_ids
 from testing_agent_ai_worker.tasks.functional_case_generate.confirmed_rules import with_decisions
-from testing_agent_ai_worker.tasks.functional_case_generate.coverage_reconciliation import _approved
 from testing_agent_ai_worker.tasks.functional_case_generate.historical_proof import (
     compatible_library,
-    prove_claims,
+    prove_ordered,
 )
-from testing_agent_ai_worker.tasks.functional_case_generate.target_audit import checked_disputes
 from testing_agent_ai_worker.tasks.functional_case_generate.validation import (
     ValidationContext,
     context,
@@ -27,7 +25,18 @@ from testing_agent_ai_worker.tasks.retention import (
     sweep_model_artifacts,
 )
 
-from .test_coverage_reconciliation import fresh, stored
+from .test_coverage_reconciliation import stored
+
+
+async def prove_claims(claims, bodies, rules, review):
+    from testing_agent_ai_worker.tasks.functional_case_generate.review_batches import review_pool
+
+    async def ready():
+        for item in claims.items():
+            yield item
+
+    async with review_pool() as submit:
+        return set(await prove_ordered(ready(), bodies, rules, review, submit))
 
 
 class BatchRecoveryTests(unittest.IsolatedAsyncioTestCase):
@@ -88,13 +97,13 @@ class BatchRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(library), 2)
 
     async def test_different_number_is_not_evidence_of_direction(self):
-        review = AsyncMock()
+        review = AsyncMock(return_value=json.dumps({"proofs": {}, "gaps": {"E1": "仅编号不同"}}))
         g = dict(context="生成编号", action="再次提交", expected="新编号递增")
         p = dict(title="再次提交编号不同", criteria=[g])
         self.assertEqual(
             await prove_claims({"P1": ("C1", p)}, {"C1": stored("old")}, [], review), {"P1"}
         )
-        review.assert_not_awaited()
+        self.assertIn("mode=proof", review.await_args.args[0])
 
     async def test_unproven_second_assertion_only_rejects_its_owner(self):
         g = dict(context="记录", action="提交", expected="成功")
@@ -145,30 +154,6 @@ class BatchRecoveryTests(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertEqual(rejected, {"P1"})
                 self.assertEqual(review.await_count, 2)
-
-    async def test_one_invalid_transfer_cannot_discard_a_verified_sibling(self):
-        pool = {f"N{i}": fresh(str(i), "p") for i in range(1, 5)}
-        judge = AsyncMock(
-            return_value=json.dumps(
-                dict(
-                    decisions={
-                        "D1": dict(approve=True, steps=[1], reason="满足"),
-                        "D2": dict(approve=True, steps=[2], reason="越界"),
-                    }
-                )
-            )
-        )
-        self.assertEqual(
-            await _approved([("N1", "N2"), ("N3", "N4")], pool, judge), [("N1", "N2", [1])]
-        )
-
-    def test_bad_step_proof_only_flags_its_point(self):
-        proof = dict(caseId="C1", trigger=1, observation=1, triggerQuote="提交", resultQuote="成功")
-        inputs = dict(
-            points={"p": dict(cases=["C1"]), "q": dict(cases=["C1"])}, cases={"C1": fresh("a", "p")}
-        )
-        out = dict(proofs={"p": [proof], "q": [dict(proof, observation=2)]}, gaps={})
-        self.assertEqual(list(checked_disputes(out, inputs)), ["q"])
 
     def test_checkpoint_identity_changes_with_skill_and_corruption_fails_closed(self):
         from testing_agent_ai_worker.tasks.functional_case_generate.batch_checkpoint import (

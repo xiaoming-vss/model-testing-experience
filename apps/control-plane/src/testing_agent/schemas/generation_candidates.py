@@ -89,7 +89,18 @@ class ContinuationRetry(CandidateContract):
     expected_attempt_id: Identifier | None
 
 
+class FunctionalReviewDraftView(CandidateContract):
+    partial: bool
+    attempt_id: Identifier
+    cases: list[dict[str, JsonValue]]
+    connection_id: Identifier
+    generation_mode: Literal["current", "trial"]
+    source_selections: list[SourceSelection]
+    instruction: str
+
+
 class CandidateRunRequest(CandidateContract):
+    resume_review_id: Identifier | None = None
     perf_repository_ids: list[Identifier] = Field(default_factory=list, max_length=20)
     include_perf_reference: bool = False
     connection_id: Identifier

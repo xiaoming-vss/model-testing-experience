@@ -16,9 +16,12 @@ from testing_agent_ai_worker.models.task import Task
 from testing_agent_ai_worker.platform.task_paths import task_segment
 from testing_agent_ai_worker.skill_names import (
     CASE_PLANNING_SKILL,
+    CASE_RELATIONS_SKILL,
+    CASE_REVIEW_SKILL,
     CASE_VISUALIZATION_SKILL,
     CODE_RISK_SKILL,
     DETAILED_CASES_SKILL,
+    FEEDBACK_SKILL,
     HISTORICAL_REQUIREMENT_SKILL,
     HISTORICAL_TEST_CASE_SKILL,
     MATERIAL_SKILL,
@@ -78,14 +81,26 @@ def required_skills(task: Task) -> list[str]:
             raise UserFacingError("不支持的需求分析阶段")
         if stage == "extracting_text":
             name = extraction_skill(task.payload.document_type)
+            config = json.loads(task.config_json or "{}")
+            if isinstance(config, dict) and config.get("adoptedFeedback"):
+                return [name, FEEDBACK_SKILL]
         return [name]
     if task.task_type == "functional_case_generate":
         name = functional_stage_skill(task)
-        if name == DETAILED_CASES_SKILL:
-            config = json.loads(task.config_json or "{}")
-            if isinstance(config, dict) and not config.get("revisionInstruction"):
-                return [CASE_PLANNING_SKILL, name]
-        return [name]
+        config = json.loads(task.config_json or "{}")
+        if not isinstance(config, dict):
+            raise UserFacingError("configJson 必须是对象")
+        names = [name]
+        if (
+            name == DETAILED_CASES_SKILL
+            and not str(config.get("revisionInstruction") or "").strip()
+        ):
+            names = [CASE_PLANNING_SKILL, name, CASE_REVIEW_SKILL]
+            if config.get("reviewDraft"):
+                return names
+        if name != CASE_RELATIONS_SKILL and config.get("adoptedFeedback"):
+            names.append(FEEDBACK_SKILL)
+        return names
     return TASK_SKILLS.get(task.task_type, [])
 
 

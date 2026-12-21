@@ -117,8 +117,10 @@ export type GenerationChainStage = {
   blockedReason?: string
   errorMessage?: string
   failureRunId?: string
+  reviewDraftAvailable?: boolean
   failedAt?: string | null
   activeRunId?: string
+  casePreparation?: { phase: 'inputs' | 'library' | 'planning' | 'matching' | 'recovering'; sequence: number }
   moduleGeneration?: ModuleGenerationProgress | null
   interfaceCount?: number | null
 }

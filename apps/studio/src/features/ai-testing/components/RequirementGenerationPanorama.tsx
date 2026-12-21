@@ -14,6 +14,7 @@ import { useGenerationInitialization, useRequirementGenerationChain } from '../h
 import { useRequirementRepositoryProfileWorkspace } from '../hooks/useRequirementRepositoryProfileWorkspace'
 import { useUiGenerationSourceOptions, useUiGenerationSourceSnapshot } from '../hooks/useUiGenerationSourceOptions'
 import type { GenerationChain, GenerationChainKind, GenerationChainStage } from '../api/generationChain.api'
+import { FunctionalReviewDraft } from './FunctionalReviewDraft'
 import { GenerationArtifactFrame } from './GenerationArtifactFrame'
 import { GenerationChainModal } from './GenerationChainModal'
 import { RepositoryProfileHubWorkspace, type RepositoryProfileHubTab } from './RepositoryProfileHubWorkspace'
@@ -271,7 +272,7 @@ export function RequirementGenerationPanorama({ actorId, requirementId, requirem
               <p>可比较多份候选、选择试生成来源，并采用任意基于有效冻结来源的结果。</p>
               <Button onClick={() => openStageContent(activeChain.kind, activeStage)}>打开候选工作区</Button>
             </section> : null}
-            {!extractionReading && activeStage?.state === 'failed' ? <section className="gc-inspector-section" key={`${inspectorSelection}:failure`}><h3>失败详情</h3><Alert showIcon type="error" style={{ whiteSpace: 'pre-line' }} title={activeStage.errorMessage || '阶段执行失败，Worker 未返回具体原因'} /><p className="gc-failure-meta m-0 text-[11px] leading-[1.6] text-[var(--app-surface-text-muted)] [overflow-wrap:anywhere]">{generationFailureMeta(activeStage) || '请重新执行；若持续失败，请查看 Worker 日志。'}</p></section> : null}
+            {!extractionReading && activeStage?.state === 'failed' && <StageFailure key={`${inspectorSelection}:failure`} stage={activeStage} projectId={projectId} requirementId={requirementId} />}
 </>}
           <div ref={setInspectorContainer} />
         </div><div className="gc-inspector-footer max-h-[60%] flex-none overflow-auto empty:hidden" ref={setInspectorActionContainer} /></> : <Empty description="选择一个阶段查看详情" image={Empty.PRESENTED_IMAGE_SIMPLE} />}
@@ -306,4 +307,13 @@ async function openUiCandidateStage(
 function extractionStageEntry(chains: GenerationChain[]): GenerationChainStage {
   return chains.find(item => item.kind === 'api')?.stages.find(item => item.stage === 'interface_extract')
     ?? { stage: 'interface_extract', label: '接口配置提取', state: 'running', order: 1, upstreamStages: [] }
+}
+
+function StageFailure({ stage, projectId, requirementId }: { stage: GenerationChainStage; projectId: string; requirementId: string }) {
+  return <section className="gc-inspector-section">
+    <h3>失败详情</h3>
+    <Alert showIcon type="error" style={{ whiteSpace: 'pre-line' }} title={stage.errorMessage || '阶段执行失败，Worker 未返回具体原因'} />
+    <p className="gc-failure-meta m-0 text-[11px] leading-[1.6] text-[var(--app-surface-text-muted)] [overflow-wrap:anywhere]">{generationFailureMeta(stage) || '请重新执行；若持续失败，请查看 Worker 日志。'}</p>
+    {stage.reviewDraftAvailable && stage.failureRunId && <FunctionalReviewDraft key={stage.failureRunId} projectId={projectId} requirementId={requirementId} attemptId={stage.failureRunId} />}
+  </section>
 }

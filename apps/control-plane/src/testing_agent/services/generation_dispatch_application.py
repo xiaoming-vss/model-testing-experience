@@ -112,6 +112,8 @@ class CandidateDispatchApplication:
         """Dispatch using only locked current roots and explicit candidate selections."""
         try:
             self.chain.validate_stage(kind, stage)
+            if request.resume_review_id and (kind, stage) != ("function", "detailed_cases"):
+                raise ErrBadRequest()
             retry = request.continuation_retry
             if stage == API_INTERFACE_CONFIG or (
                 retry is not None and (kind, stage) != ("api", "interface_extract")

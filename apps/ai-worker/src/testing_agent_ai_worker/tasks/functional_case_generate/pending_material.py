@@ -105,12 +105,6 @@ def project_points(artifact: dict, material: dict) -> dict:
     return result
 
 
-def confirmed_gaps(gaps: list[dict], material: dict) -> list[dict]:
-    """Unconfirmed-only blocks are reported once, outside the missing-path queue."""
-    pending = pending_blocks(material)
-    return [g for g in gaps if g["blockId"] not in pending]
-
-
 def attach_pending(content: dict, material: dict, original: dict) -> None:
     pending = pending_blocks(material)
     if not pending:

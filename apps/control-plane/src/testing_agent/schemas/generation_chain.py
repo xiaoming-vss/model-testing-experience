@@ -8,7 +8,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
-from testing_agent.schemas.module_generation import ModuleGenerationView
+from testing_agent.schemas.module_generation import CasePreparation, ModuleGenerationView
 from testing_agent.schemas.requirement_design import DesignKind
 
 ChainStageState = Literal[
@@ -95,9 +95,11 @@ class ChainStageView(ChainModel):
     error_code: str = Field(default="", exclude_if=lambda value: not value)
     error_message: str = ""
     failure_run_id: str = ""
+    review_draft_available: bool = Field(default=False, exclude_if=lambda v: not v)
     failed_at: datetime | str | None = None
     active_run_id: str = ""
     module_generation: ModuleGenerationView | None = None
+    case_preparation: CasePreparation | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class GenerationChainView(ChainModel):

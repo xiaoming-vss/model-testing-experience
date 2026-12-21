@@ -35,6 +35,13 @@ def worker_payloads(
         raise ErrBadRequest()
     config = deepcopy(config)
     config.pop("revisionInstruction", None)
+    config.pop("reviewDraft", None)
+    if (
+        stage_name == "detailed_cases"
+        and not authority.revision_instruction
+        and snapshot.get("reviewDraft")
+    ):
+        config["reviewDraft"] = snapshot["reviewDraft"]
     if authority.revision_instruction:
         config["revisionInstruction"] = authority.revision_instruction
     task = authority.task

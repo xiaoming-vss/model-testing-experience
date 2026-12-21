@@ -18,7 +18,6 @@ from testing_agent_ai_worker.tasks.functional_case_generate.remaining_goals impo
 from testing_agent_ai_worker.tasks.functional_case_generate.review_batches import review_batches
 from testing_agent_ai_worker.tasks.functional_case_generate.step_evidence import (
     missing_triggers,
-    refine_evidence,
 )
 from testing_agent_ai_worker.tasks.functional_case_generate.traceable_review import (
     generate_traceable_points,
@@ -127,41 +126,6 @@ class SourceDepth(unittest.IsolatedAsyncioTestCase):
         finally:
             context.reset(token)
 
-    async def test_late_failure_cannot_publish_partial_assertion_edits(self):
-        rows = [
-            dict(
-                context="发货",
-                action="重开",
-                expected="已发货",
-                evidence=[dict(caseId="X", step=1)],
-            )
-            for _ in range(33)
-        ]
-        original = json.dumps(rows)
-
-        async def judge(prompt, offset):
-            if offset:
-                await asyncio.sleep(0.01)
-                raise TimeoutError
-            return json.dumps(
-                dict(unchanged=[f"L{i}" for i in range(1, 33)], revised={}, unresolved={})
-            )
-
-        with self.assertRaises(TimeoutError):
-            await refine_evidence(
-                rows,
-                [
-                    dict(
-                        case_id="X",
-                        precondition=[],
-                        test_steps=["重开"],
-                        expected_results=["已发货"],
-                    )
-                ],
-                judge,
-            )
-        self.assertEqual(json.dumps(rows), original)
-
 
 class MissingGoals(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
@@ -186,11 +150,17 @@ class MissingGoals(unittest.IsolatedAsyncioTestCase):
         self.calls = []
 
     async def reply(self, prompt, phase):
+        self.assertTrue(prompt.startswith("补齐规则"))
+        self.assertIn(f'"mode": "{phase}"', prompt)
         self.calls.append(phase)
         return json.dumps(self.draft if phase == "supplement" else self.review)
 
     async def recover(self):
-        return await complete_missing_goals(self.candidate, material(), analysis(), self.reply)
+        rules = Path(self.enterContext(tempfile.TemporaryDirectory())) / "coverage-supplement.md"
+        rules.write_text("补齐规则", encoding="utf-8")
+        return await complete_missing_goals(
+            self.candidate, material(), analysis(), self.reply, rules_path=rules
+        )
 
     async def test_only_append_with_independent_witness(self):
         snapshot = json.dumps(self.candidate)
@@ -239,6 +209,7 @@ class MissingGoals(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as tmp:
             rules = Path(tmp) / "skills/points/references"
             rules.mkdir(parents=True)
+            (rules / "coverage-supplement.md").write_text("补齐规则")
             for name in ("design-audit.md", "independent-review.md"):
                 (rules / name).write_text("review")
             result = json.loads(

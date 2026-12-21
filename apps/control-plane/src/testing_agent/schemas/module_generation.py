@@ -6,6 +6,14 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic.alias_generators import to_camel
 
 
+class CasePreparation(BaseModel):
+    """Preparation phase for the active detailed-case attempt, ordered with module snapshots."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    sequence: int = Field(ge=1)
+    phase: Literal["inputs", "library", "planning", "matching", "recovering"]
+
+
 class ModuleAgentProgress(BaseModel):
     model_config = ConfigDict(
         alias_generator=to_camel, populate_by_name=True, extra="forbid", strict=True

@@ -4,6 +4,10 @@
 
 > 下文发布验证记录中的 `.scratch/...` 路径是本地一次性证据，不随仓库提供；skill 的当前发布状态以本文结论、控制面清单和实际 S3 回读为准，不依赖这些本地路径存在。
 
+材料整理与功能生成共用 `mtx-resolve-adopted-feedback`。部署 [ADR 0089](adr/0089-functional-skill-inputs.md) 时先同步该技能、`mtx-analyze-functional-requirements` 和 `mtx-generate-traceable-test-points`，回读清单和文件核对路径、大小与 SHA-256，再更新 Worker。提取和复核使用同一份已发布规则，不在代码里维护副本。
+
+完整用例的规划、生成和审核默认技能须与 Worker 同步发布。先更新 `mtx-plan-functional-case-generation`、`mtx-generate-solution-test-cases`、`mtx-review-functional-test-cases`，逐文件比对路径、字节数及 SHA-256，再启动对应 Worker。见 [ADR 0086](adr/0086-functional-skill-review.md)。
+
 ## 初始化与覆盖更新
 
 默认技能源随代码维护在 `apps/control-plane/default-skills/`，构建镜像时复制到 `/app/default-skills`。

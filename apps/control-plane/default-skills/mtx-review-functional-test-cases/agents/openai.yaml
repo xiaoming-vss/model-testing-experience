@@ -1,0 +1,4 @@
+interface:
+  display_name: "功能用例独立审核"
+  short_description: "核对测试目标、操作与预期，检查跨模块重复和冲突"
+  default_prompt: "使用 $mtx-review-functional-test-cases 独立审核候选用例，给出有依据且可定位的问题。"

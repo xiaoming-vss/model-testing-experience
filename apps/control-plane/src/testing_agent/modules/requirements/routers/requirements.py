@@ -7,6 +7,7 @@ from testing_agent.modules.generation.handlers import api_interface_config, api_
 from testing_agent.modules.generation.handlers.generation_candidate_workflow import (
     adopt_candidate,
     get_current_stage,
+    get_functional_review_draft,
     import_current_stage,
     import_ui_surface_elements,
     initialize_candidate_chain,
@@ -98,6 +99,7 @@ from testing_agent.schemas.generation_candidates import (
     CurrentImportRecordView,
     CurrentImportResult,
     CurrentStageView,
+    FunctionalReviewDraftView,
 )
 from testing_agent.schemas.generation_chain import (
     GenerationChainOverview,
@@ -269,6 +271,10 @@ router.get(
     "/requirements/{requirement_id}/generation/api/stages/generate/imports/{import_id}",
     response_model=ApiResponse[CurrentImportRecordView],
 )(get_api_import_record)
+router.get(
+    "/requirements/{requirement_id}/generation/function/stages/detailed_cases/review-drafts/{attempt_id}",
+    response_model=ApiResponse[FunctionalReviewDraftView],
+)(get_functional_review_draft)
 router.post(
     "/requirements/{requirement_id}/generation/{kind}/stages/{stage}/candidate-run",
     response_model=ApiResponse[CandidateRunResult],

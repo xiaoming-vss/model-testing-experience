@@ -115,6 +115,10 @@ async def create_candidate_from_successful_attempt(
             raise CandidateCreationConflict("derived candidate has an invalid parent")
         if parent.frozen_at is None:
             parent.frozen_at = datetime.now(UTC)
+    source_snapshot = deepcopy(attempt.input_snapshot_json)
+    if isinstance(source_snapshot, dict):
+        # Resume data belongs to this attempt, never to reusable candidate inputs.
+        source_snapshot.pop("reviewDraft", None)
     candidate = AiGenerationCandidate(
         candidate_id=uuid4().hex,
         snapshot_id=uuid4().hex,
@@ -130,7 +134,7 @@ async def create_candidate_from_successful_attempt(
         disposition="available",
         generation_mode=provenance.generation_mode,
         source_manifest_json=deepcopy(provenance.source_manifest),
-        source_snapshot_json=deepcopy(attempt.input_snapshot_json),
+        source_snapshot_json=source_snapshot,
         lineage_hash=provenance.lineage_hash,
         content_hash=content_hash,
         basis_hash=provenance.basis_hash,

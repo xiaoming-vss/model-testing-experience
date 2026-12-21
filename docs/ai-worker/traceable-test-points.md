@@ -2,6 +2,8 @@
 
 测试点阶段读取冻结的材料整理（`readable_requirement_material` 0.2）和测试范围风险分析（`test_scope_impact_risk` 1.0），采用有效答复及本期排除项。`mtx-generate-traceable-test-points` 只生成本期有依据且可判定的测试点，按功能项和场景分类并引用上游。业务澄清留在材料整理或范围分析，受其阻塞的目标暂缓。新生成和继续优化的 `traceable_test_points` 1.0 结果中 `coverageGaps` 固定为空数组。历史候选保留其原有缺口。见[控制面 ADR 0045](../control-plane/adr/0045-clarify-before-functional-test-points.md)。
 
+平台从[测试点技能](../../apps/control-plane/default-skills/mtx-generate-traceable-test-points/SKILL.md)读取规则。首轮拆分与查漏使用 `references/coverage-inventory.md`，独立审查使用 `references/independent-review.md` 和 `references/design-audit.md`，缺口补写与核验按需读取 `references/coverage-supplement.md`。反馈决定的来源和分发见 [ADR 0089](../control-plane/adr/0089-functional-skill-inputs.md)。
+
 首次生成和重新生成读取本轮冻结的材料、范围及用户有效决定。Worker 将正文、图片、列表项和表格行分批，每批最多 16 项，各批都能读取完整材料。按 `coverage-inventory.md` 推导适用入口和初态，首个来源标识负责的原文项。每项须有直接检查或在 `nonGoals` 中给出具体理由。辅助引用不能代替直接检查。行号别名只在本批使用，写出前还原为冻结块 ID，按原顺序合并完全相同的条件并保留全部依据。独立会话对照未展开项及理由、材料和首轮清单反查遗漏。按动作与可独立判定的结果分配 G 编号。核对临界输入、提交、持久化重读和越限时分别判定，避免把某一结果推广到其他入口或其他结果。各组共享清单，依据仍来自冻结材料。继续优化复用原候选的条件编号并核对前版测试点，旧版没有清单时重新推导。
 
 Worker 将审查后的条件清单写入 `acceptanceCriteria`，保存初态、动作、预期、材料块和测试点引用。排除项附理由。缺少对应点的范围内条件记为遗漏，无法直接生成有证据的完整用例。明细见 [ADR 0058](../control-plane/adr/0058-functional-acceptance-evidence.md)。
@@ -41,7 +43,7 @@ Worker 将初稿交给独立会话，分别检查依据、整体覆盖和拆分�
 
 ## 审查并发与耗时
 
-`config/platform.toml` 的 `[ai_worker.worker]` 可设置 `traceable_review_concurrency`（单次运行）和 `traceable_review_global_concurrency`（单个 Worker 进程内各任务的分批清单、测试点审查、步骤证据、预期依据及测试点终审共享），默认均为 4，允许 1–32。两项约束审查主 Agent 的并发；每个 Pi 审查主 Agent 还可同时启动最多 2 个子 Agent，因此不是所有模型请求的全局并发上限。通过 `python3 scripts/manage.py configure` 生成配置，重启 Worker 后对新运行生效；多进程或多台 Worker 的上限分别计算。调大前应考虑模型服务的限流和费用。首次审查与增量复核均使用各自独立 Agent 实例与会话，沿用既有并发额度及最多两次常规修订的上限。
+`config/platform.toml` 的 `[ai_worker.worker]` 可设置 `traceable_review_concurrency`（单次运行）和 `traceable_review_global_concurrency`（单个 Worker 进程内各任务的分批清单、测试点审查、历史核验、完整用例审核及局部修订共享），默认均为 4，允许 1–32。两项约束审查主 Agent 的并发；每个 Pi 审查主 Agent 还可同时启动最多 2 个子 Agent，因此不是所有模型请求的全局并发上限。通过 `python3 scripts/manage.py configure` 生成配置，重启 Worker 后对新运行生效；多进程或多台 Worker 的上限分别计算。调大前应考虑模型服务的限流和费用。首次审查与增量复核均使用各自独立 Agent 实例与会话，沿用既有并发额度及最多两次常规修订的上限。
 
 Worker 日志以 `traceable_review_call` 记录任务、运行、调用阶段、状态、耗时毫秒和输入字符数，`traceable_review_round` 记录每轮的测试点数、调用数、去重后意见数、是否增量及两类审查的条目数。无变化停止时记录 `traceable_review_stopped`。调用耗时从模型请求开始计时。
 

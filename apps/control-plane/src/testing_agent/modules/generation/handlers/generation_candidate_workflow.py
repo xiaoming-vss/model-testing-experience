@@ -54,6 +54,17 @@ async def get_current_stage(
     )
 
 
+async def get_functional_review_draft(
+    requirement_id: str,
+    attempt_id: str,
+    user_id: str = Depends(get_current_user_id),
+    service: GenerationChainService = Depends(get_generation_chain),
+):
+    from testing_agent.services.functional_review_draft import read_draft
+
+    return success_payload(await read_draft(service, requirement_id, user_id, attempt_id))
+
+
 async def run_candidate_stage(
     requirement_id: str,
     kind: DesignKind,

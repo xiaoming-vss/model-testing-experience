@@ -41,6 +41,8 @@ def candidate_request_signature(
     body = request.model_dump(mode="json", by_alias=True, exclude={"request_id"})
     # Existing requests were signed before this optional concurrency guard was
     # introduced. Preserve their replay signature when no guard was supplied.
+    if request.resume_review_id is None:
+        body.pop("resumeReviewId", None)
     if not request.perf_repository_ids:
         body.pop("perfRepositoryIds", None)
     if not request.include_perf_reference:
@@ -128,6 +130,7 @@ def build_candidate_input_snapshot(
             "resultYaml",
             "revisionInstruction",
             "revisionAttachments",
+            "reviewDraft",
             "historyCasePlanning",
             "adoptedFeedback",
             "perfInput",

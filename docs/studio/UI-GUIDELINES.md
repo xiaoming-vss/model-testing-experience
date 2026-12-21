@@ -293,6 +293,8 @@ Bug 列表的 ID 列直接显示数据库 `bugs.id`，数字搜索按同一 ID �
 
 ## 树图（测试点树与完整用例树）
 
+完整用例生成或审核超时后，失败详情内的 `features/ai-testing/components/FunctionalReviewDraft.tsx` 提供只读草稿，按标题展开前置、操作与预期。正文未齐时显示「补齐并继续审核」，其余情况显示「继续审核」，沿用原来源与个人连接。草稿不进入候选列表，不显示采用、导入或编辑操作。
+
 完整用例详情中，前置条件、操作与预期的多行列表只展示一次序号。用例编号、来源测试点、验收证据及其他元数据保留在原始候选中，卡片不展示。实现见 `features/ai-testing/utils/functionalOutput.ts` 与 `features/ai-testing/components/GeneratedCasesGraph.tsx`。
 
 测试点图谱使用 `features/ai-testing/components/TraceablePointsGraph.tsx`，完整用例图谱使用 `features/ai-testing/components/GeneratedCasesGraph.tsx`。两者通过 `features/ai-testing/components/CaseTreeNode.tsx` 统一树节点点击和键盘操作，通过 `features/ai-testing/hooks/useGraphCanvas.ts` 测量画布，共用 `features/ai-testing/styles/artifact-cases.module.css` 的 `.ai-case-name-tree-*` 节点皮肤和 `--app-graph-*` 语义色。页面根或产物弹窗根必须挂该 Module 的 `.scope`。测试点工作台的画布、图内卡片和抽屉皮肤集中在 `features/ai-testing/styles/traceable-points.module.css`，完整用例工作台集中在 `features/ai-testing/styles/generated-cases.module.css`；页面外层只允许调整边框、留白和滚动容器，不得另建独立配色的树，也不得覆盖 `--app-graph-*` 变量形成页面私有色盘。

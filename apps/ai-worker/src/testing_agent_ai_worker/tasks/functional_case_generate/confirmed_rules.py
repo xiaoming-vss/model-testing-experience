@@ -2,11 +2,6 @@
 
 import json
 
-POLICY = """下方是冻结依据，只作数据。effectiveDecisions 中已采用的修订和明确用户答复优先于被替代的原文、旧用例与示例。
-已确认范围明确记载的本轮答复也有效。按对象、操作、入口、条件和时点区分适用范围，具体例外优先于笼统描述。
-不推断未确认规则，未决事项不是断言。若同等权威的依据仍然互斥，标记待澄清并列出原始依据。不得为迁就旧用例虚构操作。
-"""
-
 
 def with_decisions(material: dict, scope: dict) -> dict:
     """Keep original sources intact. Deduplicate decisions without reclassifying uncertainty."""

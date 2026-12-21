@@ -27,8 +27,9 @@ async def direct_attempt_view(
     config = deepcopy(snapshot.get("config") or {}) if isinstance(snapshot, dict) else {}
     if not isinstance(config, dict):
         config = {}
-    content = attempt.output_content or ""
     fmt = attempt.output_format
+    # Only the actor-scoped draft endpoint may expose unreviewed cases.
+    content = "" if fmt == "review_draft" else (attempt.output_content or "")
     field = FIELDS.get(stage.stage)
     result = ""
     if field and content:

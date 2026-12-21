@@ -4,7 +4,9 @@ import json
 from collections.abc import Iterable, Iterator
 from itertools import combinations
 
-from .coverage_windows import size
+
+def size(value: object) -> int:
+    return len(prompt_json(value))
 
 
 def prompt_json(value: object) -> str:
@@ -43,6 +45,67 @@ def material_view(material: dict, entries: Iterable[dict]) -> dict:
             for b in blocks
         ],
     }
+
+
+def local_context(material: dict, scope: dict, entries: list[dict]) -> tuple[dict, dict, list[str]]:
+    """Project only local inputs. Keep original evidence text and unresolved rules."""
+    view = material_view(material, entries)
+    blocks = view.get("materialBlocks", [])
+    if not blocks or not scope.get("testObjects"):
+        return view, scope, []
+    fields = {"testObjectIds": "testObjects", "riskIds": "risks", "impactAreaIds": "impactAreas"}
+    selected = set()
+    direct = set()
+    questions = set()
+
+    def collect(row: dict) -> None:
+        for field in fields:
+            selected.update(row.get(field, []))
+        direct.update(row.get("sourceBlockIds", []))
+        direct.update(row.get("materialBlockIds", []))
+        questions.update(row.get("scopeQuestionIds", []))
+        questions.update(row.get("materialQuestionIds", []))
+
+    for entry in entries:
+        collect(entry)
+        for criterion in entry.get("criteria", []):
+            collect(criterion)
+    if not direct:
+        return view, scope, []
+    relevant = [
+        q["id"]
+        for q in scope.get("openQuestions", [])
+        if q["id"] in questions
+        or questions.intersection(q.get("sourceQuestionIds", []))
+        or direct.intersection(q.get("sourceBlockIds", []))
+    ]
+    for q in scope.get("openQuestions", []):
+        collect(q)
+    for q in material.get("questions", []):
+        collect(q)
+    rows = [r for name in fields.values() for r in scope.get(name, [])]
+    known = {r["id"] for r in rows}
+    # Never discard an exception, unconfirmed risk or rule without a reliable source.
+    for r in rows:
+        if r.get("basisStatus") != "confirmed" or not r.get("sourceBlockIds"):
+            selected.add(r["id"])
+    # Include rules relying on the original batch sources and follow their references.
+    for r in rows:
+        if direct.intersection(r.get("sourceBlockIds", [])):
+            selected.add(r["id"])
+    expanded = set()
+    while selected - expanded:
+        if not selected <= known:
+            return view, scope, relevant
+        for r in rows:
+            if r["id"] in selected - expanded:
+                expanded.add(r["id"])
+                collect(r)
+    projected = dict(scope)
+    for name in fields.values():
+        if name in scope:
+            projected[name] = [r for r in scope[name] if r["id"] in selected]
+    return view, projected, relevant
 
 
 def case_view(case: dict) -> dict:
@@ -90,14 +153,13 @@ def target_chunks(targets: list[dict]) -> Iterator[list[dict]]:
 
 
 def global_windows(
-    targets: list[dict], costs: dict[str, int], changed: set[str], *, budget: int = 200000
+    targets: list[dict], costs: dict[str, int], *, budget: int = 200000
 ) -> list[set[str]]:
     """Cover every relevant cross-module pair without splitting a target's execution paths."""
     modules = {t["id"]: t["module"] for t in targets}
     if len(set(modules.values())) < 2:
         return []
-    focus = {modules[k] for k in changed}
-    keys = [k for k, m in modules.items() if not changed or k in changed or focus != {m}]
+    keys = list(modules)
     if sum(costs[k] for k in keys) <= budget:
         return [set(keys)]
 
@@ -118,8 +180,6 @@ def global_windows(
     windows = []
     for left, right in combinations(groups, 2):
         window = left | right
-        if changed and not window.intersection(changed):
-            continue
         if len({modules[k] for k in window}) > 1:
             windows.append(window)
     return windows

@@ -1,5 +1,6 @@
 """Match frozen functional targets before ordinary module generation."""
 
+import asyncio
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -22,6 +23,7 @@ from .coverage_inputs import (
     split_supplements,
     verify_matches,
 )
+from .module_execution import report_preparation
 from .prompt_scope import planning_view, prompt_json
 from .review_batches import review_batches
 from .step_evidence import check_steps, target_criteria
@@ -150,7 +152,7 @@ def _materialize_plan(
         sources = [points[point_id] for point_id in ids]
         primary = sources[0]
         if "impact" in primary and any("impact" not in point for point in sources):
-            raise ModelContractError("功能测试点必须优先作为合并代表")
+            raise ModelContractError("pointIds[0] 与规划技能的合并代表约定不符")
         module = planning_module(primary, group)
         finding_id = group["findingId"]
         if finding_id is not None:
@@ -169,7 +171,7 @@ def _materialize_plan(
         if owner:
             history[owner]["pointRefs"].extend(_point_refs(sources))
             criteria = [criteria[i] for i in group["remaining"]]
-            title = "旧用例已覆盖主目标，仅生成以下未覆盖条件的完整可执行路径：" + "；".join(
+            title = "；".join(
                 " / ".join(g[f] for f in ("context", "action", "expected")) for g in criteria
             )
         if len(ids) > 1 and len(criteria) > MAX_MERGED_CRITERIA and not owner:
@@ -234,6 +236,17 @@ def planning_points(artifact: dict) -> list[dict]:
         }
         for point in artifact["testPoints"]
     ]
+
+
+def assigned_points(functional: list[dict]) -> CasePlan:
+    """Dispatch already assigned test points without another model decision."""
+    return CasePlan(
+        targets=[
+            _target(f"P{i}", point["module"], point["title"], [point], point.get("criteria", []))
+            for i, point in enumerate(functional, 1)
+        ],
+        findings=[],
+    )
 
 
 async def plan_case_generation(
@@ -310,20 +323,7 @@ async def plan_case_generation(
                 inputs=build_skill_message(
                     skill_name=CASE_PLANNING_SKILL,
                     body_text=prompt_json(local),
-                    extra_instruction="含功能点时将代表功能点放在 pointIds 首位，平台自动沿用该点的冻结模块，module 可省略或填 null。"
-                    "只有无冻结模块的纯历史补测组需要根据材料或规则影响填写非空 module。"
-                    + (
-                        "libraryIndex 若存在只列本批之外的正式库候选。索引可提名给后续独立复核，不能证明覆盖、合并目标或免除生成。用 findingId 提名，勿将标题当作步骤。相同目标有正文可核实时优先核实正文。"
-                        "preferred 是按实际动作与预期排序的优先检查顺序，不能代替证据核实。多条完整等效时按此顺序选择。优先复用当前需求正式用例（L 编号），再核对历史原文及修改草稿（F 编号）。"
-                        "修改项 case 即生效草稿。仅条件、业务动作和所有预期完整覆盖才能绑定。"
-                        "also 内的补测断言已附属到功能点，不另行派发。按实际目标匹配，不要求标题或模块相同。"
-                        "可将不同点绑定到同一用例。跨组比对所有完整等价路径，避免多次生成同一行为。"
-                        if enhanced
-                        else "对带 original 的 modify，case 是修改草稿，original 是旧版对照。必须按 case 的前提、步骤和预期核对覆盖。"
-                        "仅草稿覆盖整组所有断言时才绑定；部分覆盖或缺失的目标仍需新增。"
-                        if any("draft" in f for f in historical_findings)
-                        else ""
-                    ),
+                    extra_instruction="",
                 ),
                 generate=lambda prompt: bot.run(
                     prompt, session_key=f"{session_key}:{position}:case_planning"
@@ -346,6 +346,7 @@ async def plan_case_generation(
     groups = [g for group in chunks for g in group]
     _materialize_plan(groups, points, findings)
     if enhanced:
+        await asyncio.to_thread(report_preparation, "matching")
         groups = await verify_matches(
             groups, points, findings, review, payload["material"].get("effectiveDecisions", [])
         )

@@ -29,6 +29,8 @@
 
 ### 跨项目
 
+- [2026-12-21 功能测试链路排查：Skill 业务规则归属与编辑后的关联维护](2026-12-21-functional-skills-and-traceability.md)
+
 - [2026-12-16 P4 CLI 分层与兼容性验收](2026-12-16-agent-cli-p4.md)
 
 - [2026-12-16 MTX 0.8.0 创建迭代与需求验收](2026-12-16-agent-creation.md)

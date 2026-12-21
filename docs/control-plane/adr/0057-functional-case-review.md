@@ -3,7 +3,7 @@
 - 状态：已接受
 - 日期：2026-12-14
 - 取代：—
-- 被取代：—
+- 被取代：[ADR 0086](0086-functional-skill-review.md) 调整规划触发和局部修订后的审核方式
 - 关联：[ADR 0038](0038-plan-complete-cases-with-history.md)、[ADR 0044](0044-confirmed-function-test-point-criteria.md)、[ADR 0045](0045-clarify-before-functional-test-points.md)
 
 ## 决策

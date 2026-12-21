@@ -118,7 +118,7 @@ class CoverageTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ModelContractError):
                 preserve_unaffected(old, {"testPoints": [first, {**new, **change}]}, issues)
 
-    def test_global_review_needs_two_modules_and_incremental_needs_changed_target(self):
+    def test_global_review_needs_two_modules(self):
         inputs = {
             "reviewScope": "global",
             "targets": [{"id": k, "module": m} for k, m in zip("123", ["订单", "订单", "库存"])],
@@ -131,8 +131,6 @@ class CoverageTests(unittest.IsolatedAsyncioTestCase):
         cross = {"caseIds": ["1"], "testPointIds": ["p3"]}
         self.assertFalse(_in_scope(local, inputs))
         self.assertTrue(_in_scope(cross, inputs))
-        inputs["changedTargetIds"] = ["2"]
-        self.assertFalse(_in_scope(cross, inputs))
         self.assertTrue(_in_scope(local, {**inputs, "reviewScope": "module"}))
 
     async def test_missing_goal_drives_correction_then_requires_a_current_witness(self):

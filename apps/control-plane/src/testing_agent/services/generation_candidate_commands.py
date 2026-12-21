@@ -169,6 +169,19 @@ class CandidateCommands:
                     content = json.dumps(edited, ensure_ascii=False)
             except ValueError:
                 pass
+        if kind == "function" and stage == "detailed_cases":
+            try:
+                prior = json.loads(candidate.content)
+                edited_cases = json.loads(content)
+            except ValueError:
+                prior = None
+                edited_cases = None
+            if (
+                isinstance(prior, dict)
+                and isinstance(edited_cases, dict)
+                and (prior.get("pendingTestPoints") != edited_cases.get("pendingTestPoints"))
+            ):
+                raise dynamic_error(ErrBadRequest, "待确认测试点须通过确认上游依据后重新生成")
         if (
             kind == "function"
             and stage == "detailed_cases"

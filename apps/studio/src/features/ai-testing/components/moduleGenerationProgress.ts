@@ -47,6 +47,13 @@ export function splitModuleTitle(title: string, points: boolean): { name: string
   return { name: match[1].trim() || title, scope: match[2].trim() }
 }
 
+function caseReviewPhase(progress: ModuleGenerationProgress): string | undefined {
+  if (progress.stage === 'case_names' || progress.status !== 'merging' || !progress.reviewRound) return
+  if (progress.reviewRound > 1) return '复核已修订的验收条件'
+  if (progress.issueCount) return `按 ${progress.issueCount} 条意见修订受影响的测试点`
+  return '审核模块用例与跨模块一致性'
+}
+
 export function aggregateStatusText(progress: ModuleGenerationProgress, points: boolean, running: number): string {
   switch (progress.status) {
     case 'reviewing':
@@ -56,7 +63,7 @@ export function aggregateStatusText(progress: ModuleGenerationProgress, points: 
     case 'review_failed':
       return `测试点候选已生成，仍有 ${progress.issueCount ?? 0} 条审查意见待人工核查`
     case 'merging':
-      return points ? '正在合并测试点并统一编号' : '正在合并并校验完整用例'
+      return points ? '正在合并测试点并统一编号' : caseReviewPhase(progress) ?? '正在合并并校验完整用例'
     case 'failed':
       return '生成失败，未发布部分结果'
     case 'canceled':
@@ -71,7 +78,11 @@ export function aggregateStatusText(progress: ModuleGenerationProgress, points: 
 export function aggregateChip(progress: ModuleGenerationProgress): { label: string; tone: PhaseTone } {
   switch (progress.status) {
     case 'running': return { label: '生成中', tone: 'run' }
-    case 'merging': return { label: '合并中', tone: 'run' }
+    case 'merging':
+      if (caseReviewPhase(progress)) {
+        return { label: (progress.reviewRound ?? 0) > 1 ? '复核中' : progress.issueCount ? '修订中' : '审核中', tone: 'review' }
+      }
+      return { label: '合并中', tone: 'run' }
     case 'reviewing': return { label: '依据审查中', tone: 'review' }
     case 'revising': return { label: '修订中', tone: 'review' }
     case 'review_failed': return { label: '待人工核查', tone: 'warn' }
@@ -120,7 +131,7 @@ export function buildStagePhases(progress: ModuleGenerationProgress, summary: Mo
       : stopped && allDone
         ? (progress.status === 'canceled' ? 'canceled' : 'failed')
         : 'pending'
-  const mergeMeta = mergeState === 'active' ? (points ? '统一编号中' : '校验中')
+  const mergeMeta = mergeState === 'active' ? (points ? '统一编号中' : caseReviewPhase(progress) ?? '校验中')
     : mergeState === 'done' ? '已完成'
       : mergeState === 'failed' ? '未完成'
         : mergeState === 'canceled' ? '已停止'

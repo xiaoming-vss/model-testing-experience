@@ -152,7 +152,7 @@ AI 任务没有停止信号，控制面 `control-state` 对 AI 队列恒为 `sto
 
 Worker 每次执行前按任务类型／阶段从控制面获取默认技能清单，直读 S3 并验证文件大小和 SHA-256。技能恢复到任务独立 workspace 中，不再手工向项目目录放置技能；本期每次重新获取当前内容，不做历史版本或跨运行缓存。项目自定义技能不自动加入任务。
 
-功能测试链路依次使用 `mtx-organize-requirement-material`、`mtx-analyze-functional-requirements`、`mtx-generate-traceable-test-points`、`mtx-plan-functional-case-generation` 和 `mtx-generate-solution-test-cases`。测试点审查与子任务读取同一技能目录中的规则。旧的非 `mtx-` 同名技能及兼容映射已清理，Worker 只加载上述 `mtx-` 内置技能。
+材料整理和功能测试按需加载共享的 `mtx-resolve-adopted-feedback`，用于提取和复核已采用的反馈。功能测试链路依次使用 `mtx-organize-requirement-material`、`mtx-analyze-functional-requirements`、`mtx-generate-traceable-test-points`、按需使用的 `mtx-plan-functional-case-generation`、`mtx-generate-solution-test-cases` 和独立的 `mtx-review-functional-test-cases`。测试点审查与子任务读取同一技能目录中的规则。旧的非 `mtx-` 同名技能及兼容映射已清理，Worker 只加载上述 `mtx-` 内置技能。
 
 平台初始化与更新方式见 [Skill 库维护](../control-plane/skills.md)。缺少默认技能或下载失败时任务报错，不回退旧目录。`code_risk_analysis` 使用 `code-risk-analysis` 默认技能，`repository_profile` 使用 `mtx-repository-profile-analysis` 默认技能。Worker 对模型输出执行有界校验修正。
 

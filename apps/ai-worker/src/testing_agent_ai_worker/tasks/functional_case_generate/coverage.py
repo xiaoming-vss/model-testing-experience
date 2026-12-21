@@ -84,9 +84,7 @@ async def build_inventory(
         g["materialBlockIds"] = [units[primary]["id"], *other]
     baseline = _merge_goals(groups)
     extra = await _inventory(
-        rules
-        + "\n【首轮未独立展开的材料及理由，逐项反查。新增项只引用原始块 id，不使用行别名】"
-        + json.dumps(reasons, ensure_ascii=False),
+        rules + "\n【首轮未展开材料】" + json.dumps(reasons, ensure_ascii=False),
         material,
         scope,
         partial(generate, "gaps"),
@@ -120,30 +118,9 @@ async def _inventory(
             check_source_partition(output, set(assigned))
 
     if assigned is not None:
-        rules += (
-            "\n【本批负责原文块】"
-            + json.dumps(assigned, ensure_ascii=False)
-            + (
-                "逐块核对原文而非只看摘要。仅为所列块的直接要求生成目标，每组 materialBlockIds 首项必须是本批字典键，含 #行号 时原样填写键，不能用父块替代。后续辅助引用仅用原文真实块 id。"
-                "每个负责块必须至少一次作为首项，或放入 nonGoals 对象（键为该块编号，值为无独立目标原因，例如标题、重述、明确排除），不可同时出现。"
-                "一个块内所有独立约束和触发都要检查。优先输出简短、直接可测的判据；跨块组合留给独立查漏。"
-            )
-        )
-    rules += (
-        "\n逐项核对引用块正文与已确认补充。未确认条目只作待确认提示，禁止逐字验收，仍须核对已确认的展示行为。区分示例与约束、静态展示与动态规则、操作受理与最终生效。"
-        "逐一反查材料中的用户补充及每个风险是否能由实际场景检出。核对原文中的外形、相对位置、唯一性、必填呈现、反馈时机和基线。"
-        "操作是否准入与成功后影响分开；明确限制特定状态的例外不得泛化，预期应覆盖被拒后数据保持和不受限制时正常路径。"
-        "保留原文限定条件和例外，模板占位符不推断替换值。仅有风险猜测的细节不得升为验收条件。"
-    )
+        rules += "\n【本批负责原文块】\n" + json.dumps(assigned, ensure_ascii=False)
     if baseline is not None:
-        rules += "\n【独立查漏，仅输出新增条件】\n" + json.dumps(baseline, ensure_ascii=False)
-        rules += (
-            "\n对照正文、约束表、影响范围和原型，从可观察的失败结果倒推遗漏。已有项不重复、不改写。"
-            "逐个入口分别试判：仅在某一入口拒绝合法临界值的提交，或仅该入口允许越限，现有检查能发现吗？"
-            "上限输入、上限提交成功、保存后重读、超出限制、可选内容清空分别核验，不可被同一个计数或输入判据抵扣。"
-            "只检查存在而没检查使用效果的交互、切换或拒绝后的状态、正常路径、既有基线对照、数据变化对独立下游的影响均需逐项反查。"
-            "只补有依据且可独立失败的目标，不补被排除的细节。无遗漏时 goals 为空。"
-        )
+        rules += "\n【首轮覆盖清单】\n" + json.dumps(baseline, ensure_ascii=False)
     text = await generate_validated(
         stage="source_inventory" if assigned is not None else "coverage_inventory",
         inputs=rules

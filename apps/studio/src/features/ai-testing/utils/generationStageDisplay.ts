@@ -15,3 +15,15 @@ export function generationStageClass(stage: GenerationChainStage) {
   if (stage.state === 'running') return 'is-running'
   return ({ running: 'is-running', failed: 'is-failed', imported: 'is-imported', approved: 'is-approved', draft: 'is-draft', invalid: 'is-invalid' } as Record<string, string>)[stage.state] ?? 'is-empty'
 }
+
+const preparationLabels = {
+  inputs: '正在核对材料与已确认的反馈',
+  library: '正在筛查历史用例与已确认规则是否相容',
+  planning: '正在规划用例与测试点的对应关系',
+  matching: '正在匹配历史用例并核实验收证据',
+  recovering: '模型连接异常，正在从已校验的批次恢复',
+}
+export function preparationLabel(stage: GenerationChainStage) {
+  return stage.state === 'running' && stage.casePreparation
+    ? preparationLabels[stage.casePreparation.phase] : undefined
+}

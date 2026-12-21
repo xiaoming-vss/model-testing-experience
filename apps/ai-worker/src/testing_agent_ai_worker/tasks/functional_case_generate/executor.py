@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from contextlib import ExitStack
@@ -9,9 +10,11 @@ from datetime import datetime
 from threading import BoundedSemaphore
 from uuid import uuid4
 
+from testing_agent_ai_worker.agent.cancellation import ensure_task_active, run_task_async
 from testing_agent_ai_worker.agent.config_builder import task_config_path
 from testing_agent_ai_worker.agent.paths import resolve_task_workspace
 from testing_agent_ai_worker.config.models import AgentBackendConfig
+from testing_agent_ai_worker.core.errors import AgentOutputError
 from testing_agent_ai_worker.models.execution import (
     TaskProgress,
     TaskReporter,
@@ -40,6 +43,9 @@ from testing_agent_ai_worker.tasks.functional_case_generate.detailed_batches imp
 from testing_agent_ai_worker.tasks.retention import active_batches, remove_batches
 from testing_agent_ai_worker.worker.runner import TaskExecutor
 
+from .module_execution import report_preparation
+from .point_disputes import RecheckPoints
+from .preparation_cache import failed_preparation
 from .validation import ValidationContext, context
 
 # source_content 是控制面冻结的已审核材料整理 JSON，以文本传递给技能。
@@ -79,6 +85,46 @@ def _validate_functional_source(task: Task) -> str:
     return ""
 
 
+def _resume_detailed(execute_pass, checkpoint: BatchCheckpoint, task: Task):
+    """Retry transport independently of narrowing newly disputed review targets."""
+    session = None
+    for delay in (10, 30, None):
+        ensure_task_active()
+        try:
+            while True:
+                try:
+                    result = execute_pass(session)
+                    break
+                except RecheckPoints:
+                    ensure_task_active()
+                    checkpoint.restart()
+                    session = f"{task.session_key}:narrow:{uuid4().hex}"
+        except AgentOutputError as exc:
+            if not exc.transient or delay is None:
+                raise
+            LOGGER.warning(
+                "functional_resume task_id=%s run_id=%s reason=%s delay_seconds=%d",
+                task.task_id,
+                task.attempt_id,
+                exc.reason,
+                delay,
+            )
+            report_preparation("recovering")
+            run_task_async(asyncio.sleep(delay))
+            ensure_task_active()
+            checkpoint.restart()
+            session = f"{task.session_key}:recover:{uuid4().hex}"
+        else:
+            if session:
+                LOGGER.info(
+                    "functional_resumed task_id=%s run_id=%s hits=%d",
+                    task.task_id,
+                    task.attempt_id,
+                    checkpoint.hits,
+                )
+            return result
+
+
 class FunctionalCaseExecutor(TaskExecutor):
     """执行功能测试用例生成的一个阶段。"""
 
@@ -89,12 +135,14 @@ class FunctionalCaseExecutor(TaskExecutor):
         skill_runner=run_functional_skill_step,
         detailed_batch_runner=run_functional_detailed_case_batches,
         attachment_downloader=None,
+        detailed_case_concurrency: int = 4,
         review_concurrency: int = 4,
         review_limiter: BoundedSemaphore | None = None,
     ) -> None:
         self.agent_config = agent_config
+        self.detailed_case_concurrency = detailed_case_concurrency
         self.review_concurrency = review_concurrency
-        self.review_limiter = review_limiter or BoundedSemaphore(4)
+        self.review_limiter = review_limiter or BoundedSemaphore(review_concurrency)
         self.skill_runner = skill_runner
         self.detailed_batch_runner = detailed_batch_runner
         self.attachment_downloader = attachment_downloader
@@ -113,11 +161,12 @@ class FunctionalCaseExecutor(TaskExecutor):
             stage = event["stage"]
             if stage in {"traceable_case_names", "traceable_case_audit"}:
                 stage = "case_names"
-            summary = (
-                {"moduleGeneration": event["moduleGeneration"]}
-                if "moduleGeneration" in event
-                else {"outputValidation": {**event, "stage": stage}}
-            )
+            if "casePreparation" in event:
+                summary = {"casePreparation": event["casePreparation"]}
+            elif "moduleGeneration" in event:
+                summary = {"moduleGeneration": event["moduleGeneration"]}
+            else:
+                summary = {"outputValidation": {**event, "stage": stage}}
             progress_callback(
                 TaskProgress(
                     task_id=task.task_id,
@@ -131,17 +180,23 @@ class FunctionalCaseExecutor(TaskExecutor):
         checkpoint = None
         with ExitStack() as stack:
             if task.attempt_id and task.current_stage in {"case_names", "detailed_cases"}:
+                credentials = task.payload.llm_credentials
+                identity = [
+                    task.current_stage,
+                    task.config_json,
+                    task.payload.extra_instruction,
+                    self.agent_config.model_dump(),
+                    task.payload.source_content,
+                    skill_digest(workspace / "skills"),
+                    getattr(credentials, "model", ""),
+                    getattr(credentials, "base_url", ""),
+                ]
                 checkpoint = BatchCheckpoint(
                     stack.enter_context(active_batches(workspace)),
-                    [
-                        task.task_id,
-                        task.attempt_id,
-                        task.current_stage,
-                        task.config_json,
-                        task.payload.source_content,
-                        skill_digest(workspace / "skills"),
-                        getattr(task.payload.llm_credentials, "model", ""),
-                    ],
+                    [task.task_id, task.attempt_id, *identity],
+                )
+                stack.enter_context(
+                    failed_preparation(task, workspace.parent, identity, checkpoint)
                 )
             token = context.set(
                 ValidationContext(
@@ -153,6 +208,7 @@ class FunctionalCaseExecutor(TaskExecutor):
                     report=report,
                     task_id=str(task.task_id),
                     run_id=str(task.attempt_id),
+                    detailed_case_concurrency=self.detailed_case_concurrency,
                     review_concurrency=self.review_concurrency,
                     review_limiter=self.review_limiter,
                     checkpoint=checkpoint,
@@ -160,18 +216,43 @@ class FunctionalCaseExecutor(TaskExecutor):
             )
             stack.callback(context.reset, token)
             with task_config_path(agent_config=self.agent_config, task=task) as config_path:
-                self._log_execution_context(task, config_path=config_path, workspace=workspace)
-                result = execute_checkpoint_task(
-                    task=task,
-                    started_at=started_at,
-                    progress_callback=progress_callback,
-                    config_path=config_path,
-                    workspace=workspace,
-                    skill_name=skill_name,
-                    skill_runner=self.skill_runner,
-                    detailed_batch_runner=self.detailed_batch_runner,
-                    attachment_downloader=self.attachment_downloader,
-                )
+                self._log_execution_context(task)
+
+                def execute_pass(recovery_session=None):
+                    return execute_checkpoint_task(
+                        recovery_session=recovery_session,
+                        task=task,
+                        started_at=started_at,
+                        progress_callback=progress_callback,
+                        config_path=config_path,
+                        workspace=workspace,
+                        skill_name=skill_name,
+                        skill_runner=self.skill_runner,
+                        detailed_batch_runner=self.detailed_batch_runner,
+                        attachment_downloader=self.attachment_downloader,
+                    )
+
+                if task.current_stage == "detailed_cases" and checkpoint is not None:
+                    try:
+                        result = _resume_detailed(execute_pass, checkpoint, task)
+                    except (AgentOutputError, TimeoutError, ConnectionError) as exc:
+                        execution = context.get()
+                        if isinstance(exc, AgentOutputError) and not exc.transient:
+                            raise
+                        if not execution or not execution.review_draft:
+                            raise
+                        ensure_task_active()
+                        result = TaskResult.failed(
+                            task,
+                            started_at,
+                            "生成连接中断或超时，已保留完成的批次，可补齐并继续审核。"
+                            if execution.review_draft.get("partial")
+                            else "审核连接中断或超时，已保存未审核草稿，可继续审核。",
+                        )
+                        result.output_yaml = json.dumps(execution.review_draft, ensure_ascii=False)
+                        result.result_summary_json = '{"reviewDraft":true}'
+                else:
+                    result = execute_pass()
         if checkpoint is not None:
             if result is None:
                 # The checkpoint callback has already saved the complete candidate.
@@ -184,21 +265,19 @@ class FunctionalCaseExecutor(TaskExecutor):
                 )
         return result
 
-    def _log_execution_context(self, task: Task, *, config_path: str, workspace) -> None:
+    def _log_execution_context(self, task: Task) -> None:
         credentials = task.payload.llm_credentials
         LOGGER.info(
-            "functional task nanobot context: task_id=%s checkpoint=%s source_format=%s "
+            "functional_start task_id=%s run_id=%s backend=%s checkpoint=%s source_format=%s "
             "source_format_version=%s source_chars=%s extra_instruction_chars=%s "
-            "has_credentials=%s model=%s base_url=%s workspace=%s config_path=%s",
+            "has_credentials=%s",
             task.task_id,
+            task.attempt_id,
+            self.agent_config.backend,
             task.checkpoint_enabled,
             _resolve_functional_source_format(task),
             task.payload.source_format_version,
             len(task.payload.source_content or ""),
             len(task.payload.extra_instruction or ""),
             credentials is not None,
-            credentials.model if credentials is not None else "",
-            credentials.base_url if credentials is not None else "",
-            workspace,
-            config_path,
         )

@@ -7,34 +7,12 @@ from testing_agent_ai_worker.tasks.functional_case_generate.coverage_inputs impo
     library_findings,
     verify_matches,
 )
-from testing_agent_ai_worker.tasks.functional_case_generate.coverage_reconciliation import reconcile
-from testing_agent_ai_worker.tasks.functional_case_generate.coverage_windows import (
-    scan_windows,
-    size,
-)
 from testing_agent_ai_worker.tasks.functional_case_generate.step_evidence import build_evidence
 
 from .test_coverage_reconciliation import agent, fresh, stored
 
 
 class ScopedCoverageTests(unittest.IsolatedAsyncioTestCase):
-    def test_bounded_scans_prioritize_linked_cases_and_visit_every_block(self):
-        points = [dict(id=str(i), materialBlockIds=[str(i)]) for i in range(52)]
-        pool = {f"N{i}": fresh(str(i), str(i)) for i in range(52)}
-        rows = {k: dict(title="a" * 80, steps=[("点击", "成功")]) for k in pool}
-        payload = dict(
-            points={p["id"]: "目标" for p in points},
-            blocks={p["id"]: "来源" for p in points},
-            cases=rows,
-        )
-        batches = scan_windows(payload, points, pool, 1200)
-        self.assertGreater(len(batches), 1)
-        self.assertEqual([k for v in batches for k in v["blocks"]], list(payload["blocks"]))
-        for window in batches:
-            self.assertLessEqual(size(window), 1200)
-            for key in window["blocks"]:
-                self.assertEqual(window["cases"]["N" + key], rows["N" + key])
-
     async def test_partial_history_carries_only_proven_criteria(self):
         ref = dict(stage="case_names", pointId="p")
         goals = [
@@ -57,18 +35,3 @@ class ScopedCoverageTests(unittest.IsolatedAsyncioTestCase):
         evidence = build_evidence(goals, [case], plan.findings, [])
         self.assertEqual(evidence[0]["historicalCaseId"], "old")
         self.assertEqual(evidence[1]["evidence"][0]["caseId"], "c")
-
-    async def test_cross_module_pair_transfers_review_and_steps_after_approval(self):
-        a, b = fresh("a", "g1"), fresh("b", "g2")
-        b.update(case_module="结算", case_title="不同的标题")
-        cases = [a, b]
-        issues = [dict(kind="readability", caseIds=["b"])]
-        judge = agent(
-            dict(gaps=[], overlaps=[]),
-            dict(decisions={"D1": dict(approve=True, steps=[1], reason="相同")}),
-        )
-        await reconcile(cases, [], issues, [], {}, [], judge)
-        self.assertEqual(cases, [a])
-        self.assertEqual(issues[0]["caseIds"], ["a"])
-        self.assertEqual(a["criterionSteps"], {"g1": 1, "g2": 1})
-        self.assertEqual(len(a["sourcePoints"]), 2)

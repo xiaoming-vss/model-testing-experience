@@ -2,39 +2,71 @@
 
 import asyncio
 from collections.abc import Awaitable, Callable, Iterable
+from contextlib import asynccontextmanager
+
+from testing_agent_ai_worker.core.errors import AgentOutputError
 
 from .validation import context
 
 
-async def review_batches[T](
-    offsets: Iterable[int], run: Callable[[int], Awaitable[T]], *, limit: int | None = None
-) -> list[T]:
+async def review_batches[T](offsets: Iterable[int], run: Callable[[int], Awaitable[T]]) -> list[T]:
     """Preserve input order. On failure wait for sibling sessions to close."""
+    async with review_pool() as submit:
+        return await asyncio.gather(*(submit(run, offset) for offset in offsets))
+
+
+@asynccontextmanager
+async def review_pool():
+    """Allow dependent checks to use free slots without nesting semaphore leases."""
     execution = context.get()
     capacity = max(1, execution.review_concurrency if execution else 4)
-    if limit is not None:
-        if limit < 1:
-            raise ValueError("审查并发上限必须为正数")
-        capacity = min(capacity, limit)
     slots = asyncio.Semaphore(capacity)
     limiter = execution.review_limiter if execution else None
 
-    async def limited(offset: int) -> T:
+    journal = execution.checkpoint if execution else None
+    interrupted: AgentOutputError | None = None
+
+    async def limited[T](run: Callable[[int], Awaitable[T]], offset: int) -> T:
+        nonlocal interrupted
         async with slots:
-            if limiter:
-                while not limiter.acquire(blocking=False):
-                    await asyncio.sleep(0.05)
+            while True:
+                if interrupted:
+                    raise interrupted
+                if not limiter or limiter.acquire(blocking=False):
+                    break
+                await asyncio.sleep(0.05)
             try:
                 return await run(offset)
+            except AgentOutputError as error:
+                if error.transient and journal:
+                    interrupted = error
+                raise
             finally:
                 if limiter:
                     limiter.release()
 
-    tasks = [asyncio.create_task(limited(offset)) for offset in offsets]
+    tasks = []
+
+    def submit[T](run: Callable[[int], Awaitable[T]], offset: int) -> asyncio.Task[T]:
+        task = asyncio.create_task(limited(run, offset))
+        tasks.append(task)
+        return task
+
     try:
-        return await asyncio.gather(*tasks)
-    except BaseException:
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
+        yield submit
+    except AgentOutputError as error:
+        if error.transient and interrupted:
+            # Preserve already-running siblings before restarting. External
+            # cancellation still tears down every session in the finally block.
+            results = await asyncio.gather(*tasks, return_exceptions=True)
+            for result in results:
+                if isinstance(result, BaseException) and not (
+                    isinstance(result, AgentOutputError) and result.transient
+                ):
+                    raise result
         raise
+    finally:
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)

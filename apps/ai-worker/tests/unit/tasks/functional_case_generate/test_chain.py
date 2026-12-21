@@ -80,6 +80,12 @@ class FunctionalChainPromptTests(unittest.TestCase):
         self.assertEqual(bot.calls[0]["session_key"], "task:1:coverage-inventory")
         self.assertNotIn("核对登录", bot.calls[0]["message"])
         self.assertEqual(bot.calls[1]["session_key"], "task:1:coverage-gaps")
+        for i in (0, 1):
+            self.assertIn("推导范围", bot.calls[i]["message"])
+            self.assertNotIn("逐项核对引用块正文", bot.calls[i]["message"])
+        self.assertIn("【本批负责原文块】", bot.calls[0]["message"])
+        self.assertIn("【首轮覆盖清单】", bot.calls[1]["message"])
+        self.assertNotIn("已采用决定优先于冲突旧描述", bot.calls[3]["message"])
         case_names_message = bot.calls[2]["message"]
         self.assertIn(f"请先加载本地 skill：{TEST_POINTS_SKILL}", case_names_message)
         self.assertIn("test_scope_impact_risk", case_names_message)

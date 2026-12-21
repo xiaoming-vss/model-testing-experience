@@ -386,6 +386,16 @@ async def apply_stage_completion(
             )
         task.status = "success"
     elif status in {"failed", "error", "canceled"}:
+        if (
+            isinstance(body.result_summary_json, dict)
+            and body.result_summary_json.get("reviewDraft") is True
+        ):
+            if (kind, stage, status) != ("function", "detailed_cases", "failed"):
+                raise ErrBadRequest()
+            from testing_agent.services.functional_review_draft import save_draft
+
+            _, attempt = await transitions.current(stage_id, attempt_id, task.task_id)
+            save_draft(attempt, body.result_yaml or "")
         await transitions.failed(
             stage_id,
             attempt_id,

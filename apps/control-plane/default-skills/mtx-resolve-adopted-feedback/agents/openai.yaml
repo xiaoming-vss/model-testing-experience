@@ -1,0 +1,4 @@
+interface:
+  display_name: "已采用反馈提取与复核"
+  short_description: "核对同版需求的用户答复，保留有效业务决定、范围和原文依据"
+  default_prompt: "使用 $mtx-resolve-adopted-feedback 提取或复核已采用的用户决定。"

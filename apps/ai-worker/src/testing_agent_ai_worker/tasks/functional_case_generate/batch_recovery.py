@@ -28,9 +28,12 @@ async def run_partitioned[T, R](
         if (
             len(path) < MAX_DEPTH
             and journal
-            and key in journal.previous
-            and await asyncio.to_thread(journal.read, key) == "split"
+            and (
+                (key in journal.previous and await asyncio.to_thread(journal.read, key) == "split")
+                or (journal.preparing_generation and journal.fallback.get(key) == "split")
+            )
         ):
+            journal.remember(key, "split")
             children = divide(part)
         else:
             children = None
@@ -51,10 +54,14 @@ async def run_partitioned[T, R](
                 )
                 if journal:
                     await asyncio.to_thread(journal.write, key, "split")
+                    journal.remember(key, "split")
         left, right = children
         return await visit(left, path + "0") + await visit(right, path + "1")
 
-    token = batch_budget.set(BatchBudget())
+    budget = (
+        execution.budgets.setdefault(root, BatchBudget()) if execution and root else BatchBudget()
+    )
+    token = batch_budget.set(budget)
     try:
         return await visit(batch, "")
     finally:

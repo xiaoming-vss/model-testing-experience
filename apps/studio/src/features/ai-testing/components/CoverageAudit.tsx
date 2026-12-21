@@ -12,6 +12,12 @@ function auditRows(content: string, review?: FunctionReview) {
     ...current.map(row => [row.caseId, row.title] as const),
     ...toRecordArray(doc?.cases).map(row => [row.case_id, row.case_title] as const),
   ])
+  const disputed = toRecordArray(doc?.pendingTestPoints).map(row => ({
+    title: [row.pointId, row.name].map(toDisplayText).join(' · '), type: '测试点待确认', pending: true,
+    detail: toDisplayText(row.reason),
+    context: [row.origin === 'review' ? '独立审查' : '正文生成', '未计入覆盖',
+      ...(Array.isArray(row.criterionIds) ? row.criterionIds.map(toDisplayText) : [])].join(' · '),
+  }))
   const pending = toRecordArray(doc?.pendingConfirmations).map(row => ({
     title: '以下内容暂不作为验收依据', type: '需求待确认', pending: true,
     detail: Array.isArray(row.items) ? row.items.map(toDisplayText).join('\n') : '',
@@ -59,7 +65,7 @@ function auditRows(content: string, review?: FunctionReview) {
     title: row.common, detail: row.keep, type: '可共用检查', pending: false,
     context: Array.isArray(row.caseIds) ? row.caseIds.map(id => toDisplayText(names.get(id) ?? id)).join(' · ') : '',
   }))
-  return [...groups, ...pending, ...criteria, ...holds, ...checks, ...warnings, ...shared]
+  return [...disputed, ...groups, ...pending, ...criteria, ...holds, ...checks, ...warnings, ...shared]
 }
 
 export function CoverageAudit({ content, review }: { content: string; review?: FunctionReview }) {

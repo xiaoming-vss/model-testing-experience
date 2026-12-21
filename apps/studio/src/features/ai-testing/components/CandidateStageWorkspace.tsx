@@ -19,7 +19,7 @@ import { getErrorMessage, formatCompactTime } from '@/utils/format'
 import { generationCandidatesApi } from '../api/generationCandidates.api'
 import { useRevisionAttachments } from '../hooks/useRevisionAttachments'
 import { useGenerationStageLabels, type PerfTarget } from '../hooks/useRequirementGenerationChain'
-import type { AdoptionCheck, CandidateAdoptBody, CandidateChainKind, CandidateRunBody, CandidateSourceSelection, CandidateSummary, CurrentSourceSelection } from '../api/generationCandidates.contract'
+import type { AdoptionCheck, CandidateAdoptBody, CandidateChainKind, CandidateRunBody, CandidateSourceSelection, CurrentSourceSelection } from '../api/generationCandidates.contract'
 import type { GenerationChainStage, UiGenerationRunInputs, UiGenerationSourceCheck } from '../api/generationChain.api'
 import { GenerationArtifactFrame } from './GenerationArtifactFrame'
 import { CandidateStageActions } from './CandidateStageActions'
@@ -28,7 +28,7 @@ import { UiGenerationInputsModal } from './UiGenerationInputsModal'
 import { parseUiElementChecklist, surfaceMaterialCandidateId } from './uiStageVisual/uiElementChecklist'
 import { UiGenerationSourceTrace } from './UiGenerationSourceTrace'
 import { AdoptedCard, CandidateEvidenceCard, CandidateImportDock, CandidateModeTag, RecentCandidates, RunningCandidateTile, RunningFocusCard, SourceTraceCard } from './CandidateProvenance'
-import { candidateModeLabel, generationTooltipText, selectedMetaText } from './candidateMeta'
+import { candidateLabel, candidateModeLabel, generationTooltipText, selectedMetaText } from './candidateMeta'
 import { TraceablePointsView } from './TraceablePointsView'
 import { GeneratedCasesReviewView } from './GeneratedCasesReviewView'
 import { RequirementMaterialComparison } from './RequirementMaterialComparison'
@@ -49,6 +49,7 @@ import { UiStageVisual } from './uiStageVisual/UiStageVisual'
 import type { UiGenerationStage } from '../utils/uiGenerationStage'
 import { ModuleGenerationProgressPanel } from './ModuleGenerationProgressPanel'
 import { buildRevisionTemplate, createQuestionRevisionDraft, getRevisionQuestions, revisionInstructionText } from '../utils/functionalRevision'
+import { preparationLabel } from '../utils/generationStageDisplay'
 import { formatJsonArtifact } from '../utils/artifactFormat'
 import { stageContentStats } from '../utils/stageContentStats'
 import { hasOnlyGeneratedCaseHistory } from '../utils/generatedCasesModel'
@@ -62,10 +63,6 @@ import uiStageStyles from '../styles/ui-stage-visual.module.css'
 type SourceChoice = CandidateSourceSelection | CurrentSourceSelection
 export type CandidateRunSourceGuard = { source: CurrentSourceSelection; onStart: () => void; onError: (error: unknown) => never }
 const PAGE_SIZE = 20
-
-function label(candidate: CandidateSummary) {
-  return `候选 ${candidate.candidateId.slice(0, 8)} · ${formatCompactTime(candidate.createdAt)}`
-}
 
 function canRenderVisual(kind: CandidateChainKind, content: string) {
   if (kind !== 'requirement_analysis' && kind !== 'function') return true
@@ -453,7 +450,7 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
     {candidates.error ? <Alert type="error" showIcon title={getErrorMessage(candidates.error)} action={<Button size="small" onClick={() => void candidates.refetch()}>重试</Button>} /> : null}
     {otherCandidates.length || showRunningTile ? <div className="gc-candidate-grid" role="group" aria-label="选择候选版本">
       {showRunningTile ? <RunningCandidateTile onSelect={() => changeSelection('running')} /> : null}{otherCandidates.map(item => <button key={item.candidateId} type="button" className="gc-candidate-tile" onClick={() => changeSelection(item.candidateId)}
-        title={`${label(item)}${item.disposition === 'rejected' ? ' · 已拒绝' : ''}`}>
+        title={`${candidateLabel(item)}${item.disposition === 'rejected' ? ' · 已拒绝' : ''}`}>
         <span className="gc-candidate-tile-name">候选 {item.candidateId.slice(0, 8)}</span>
         <span className="gc-candidate-tile-meta">{candidateModeLabel(item)} · {formatCompactTime(item.createdAt)}</span>
         {item.disposition === 'rejected' ? <span className="gc-candidate-tile-state">已拒绝</span> : null}
@@ -493,7 +490,7 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
   const importDock = canExecute && finalStage && selectedIsCurrent && !current.data?.functionReview && current.data?.candidateId && !current.data.invalidatedAt && !(stage.stage === 'detailed_cases' && hasOnlyGeneratedCaseHistory(current.data.content)) ? <CandidateImportDock kind={kind} loading={loading} onOpenImport={openImport} generate={generateConfig} extra={perfAuditAction} /> : null
   const generateDock = canExecute ? <CandidateGenerateDock tooltip={generationTooltipText(Boolean(trialAvailable))} loading={loading} disabled={Boolean(generateActionDisabled)} onRun={run} extra={perfAuditAction} /> : null
   const inspectorDock = candidateActions ?? elementImportDock ?? importDock ?? generateDock
-  const showModuleProgress = Boolean(stage.moduleGeneration && (stage.state === 'running' || stage.state === 'failed') && (selectedIsRunning || (!current.isPending && !content && !current.data?.candidateId)))
+  const showModuleProgress = Boolean(!stage.casePreparation && stage.moduleGeneration && (stage.state === 'running' || stage.state === 'failed') && (selectedIsRunning || (!current.isPending && !content && !current.data?.candidateId)))
   // 阅读态把优化面板放进右侧阶段栏；弹窗态仍放在正文下方。
   const revisionProps = { projectId, value: revisionInstruction, onChange: setRevisionInstruction, loading, onSubmit: revise, onCancel: () => setRevisionOpen(false), ...(kind === 'ui' ? {} : { attachments: revisionAttachments.attachments, onAddAttachment: revisionAttachments.addAttachment, onRemoveAttachment: revisionAttachments.removeAttachment }) }
   return <><GenerationArtifactFrame hideHeader={sidebarMode} open={open} onCancel={close} title={`${stage.label} · 候选与当前内容`} className={`${chainStyles.scope} ${canvasStyles.scope} ${candidateStyles.scope} ${caseArtifactStyles.scope} ${uiStageStyles.scope} generation-chain-modal`} footer={null}>
@@ -505,7 +502,7 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
           {detail.error && selectedId !== 'current' && !selectedIsRunning ? <Alert showIcon type="error" title="候选读取失败" description={getErrorMessage(detail.error)} action={<Button onClick={() => void detail.refetch()}>重试</Button>} /> : null}
           {candidate?.agentCheck && edit === null && candidate.snapshotId === candidate.agentCheck.snapshotId
             ? <CandidateSelfCheck check={candidate.agentCheck} /> : null}
-          {selectedIsRunning ? (!showModuleProgress ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="正在生成新候选，完成后自动显示为候选" /> : null) : content ? <div className="min-h-0 flex-1 flex flex-col">
+          {selectedIsRunning ? (!showModuleProgress ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={preparationLabel(stage) ?? "正在生成新候选，完成后自动显示为候选"} /> : null) : content ? <div className="min-h-0 flex-1 flex flex-col">
             <div className={readingRaw ? 'gc-reading-body min-h-0 flex-1 flex flex-col' : 'flex min-h-0 min-w-0 w-full flex-1 flex-col'}>
               {apiReview ? <ApiCandidateResultView key={detailId} data={apiReview}
                 sources={detail.data?.candidateId === detailId && detail.data?.content === content ? detail.data.apiMatchCaseSources : undefined} />
@@ -581,7 +578,7 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
             }
             const options = [
               ...(info.data?.slot.candidateId && !info.data.slot.invalidatedAt ? [{ value: 'current', label: kind === 'perf' ? '当前采用 ' + info.data.slot.candidateId.slice(0, 8) : '当前采用内容' }] : []),
-              ...(info.data?.list.items ?? []).filter(item => item.disposition === 'available').map(item => ({ value: item.candidateId, label: label(item) })),
+              ...(info.data?.list.items ?? []).filter(item => item.disposition === 'available').map(item => ({ value: item.candidateId, label: candidateLabel(item) })),
             ]
             return <div className="flex flex-col gap-1" key={name}><span className={candidateStyles.dialogHint}>{stageLabel(name)}</span><Select className="w-full" aria-label={`选择 ${stageLabel(name)} 来源`} placeholder="请选择一份来源" loading={info.isPending} value={chosen?.sourceKind === 'current' ? 'current' : chosen?.candidateId} options={options} onChange={value => {
               if (value === 'current' && info.data?.slot.currentToken) setChoices(old => ({ ...old, [name]: { chainKind: upstreamKind, stage: name, sourceKind: 'current', expectedCurrentToken: info.data!.slot.currentToken } }))

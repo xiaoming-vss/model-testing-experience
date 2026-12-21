@@ -50,6 +50,7 @@ def test_bundled_default_skills_are_publishable():
     assert {
         "code-risk-analysis",
         "mtx-organize-requirement-material",
+        "mtx-resolve-adopted-feedback",
         "update-test-case-graph",
     } <= names
     assert {

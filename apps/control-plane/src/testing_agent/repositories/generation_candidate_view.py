@@ -159,6 +159,7 @@ async def read_candidate_chain_status(
                     AiGenerationAttempt.id,
                     AiGenerationAttempt.status,
                     AiGenerationAttempt.output_context_json,
+                    AiGenerationAttempt.output_format,
                 ).where(AiGenerationAttempt.id.in_(progress_ids))
             )
         ).all()

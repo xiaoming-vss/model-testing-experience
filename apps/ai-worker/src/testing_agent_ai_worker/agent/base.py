@@ -19,6 +19,9 @@ FinishReason = Literal["stop"]
 
 _OUTPUT_INCOMPLETE_MESSAGES = {
     "error": "模型调用出错，请检查模型服务或授权后重试",
+    "connection_error": "模型连接失败，重试已用尽，请检查模型服务连接",
+    "request_timeout": "模型请求超时，重试已用尽，请检查模型服务响应",
+    "stream_interrupted": "模型响应流中断，重试已用尽，请检查模型服务连接",
     "tool_error": "模型工具调用出错，请重试",
     "length": "模型输出被截断，请调整输出限制或缩小生成范围后重试",
     "max_tokens": "模型输出被截断，请调整输出限制或缩小生成范围后重试",

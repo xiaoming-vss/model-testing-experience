@@ -83,7 +83,11 @@ class ParallelBatchesTests(unittest.IsolatedAsyncioTestCase):
             skills = Path(tmp) / "skills"
             skills.mkdir()
             (skills / "marker").write_text("skill")
-            token = context.set(ValidationContext(Path(tmp) / "diagnostics", progress.append))
+            token = context.set(
+                ValidationContext(
+                    Path(tmp) / "diagnostics", progress.append, detailed_case_concurrency=2
+                )
+            )
             try:
                 result = await run_functional_detailed_case_batches(
                     source_text="{}",
@@ -132,7 +136,9 @@ class ParallelBatchesTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.Event().wait()
 
         with tempfile.TemporaryDirectory() as tmp:
-            token = context.set(ValidationContext(Path(tmp), progress.append))
+            token = context.set(
+                ValidationContext(Path(tmp), progress.append, detailed_case_concurrency=2)
+            )
             try:
                 with self.assertRaisesRegex(RuntimeError, "model unavailable"):
                     await asyncio.wait_for(
@@ -173,7 +179,9 @@ class ParallelBatchesTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.Event().wait()
 
         with tempfile.TemporaryDirectory() as tmp:
-            token = context.set(ValidationContext(Path(tmp), progress.append))
+            token = context.set(
+                ValidationContext(Path(tmp), progress.append, detailed_case_concurrency=2)
+            )
             try:
                 task = asyncio.create_task(
                     run_functional_detailed_case_batches(

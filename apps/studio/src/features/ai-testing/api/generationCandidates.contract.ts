@@ -101,7 +101,17 @@ export type CurrentSourceSelection = SourceNode & {
   snapshotId?: never
   expectedCandidateToken?: never
 }
+export type ReviewDraft = {
+  partial: boolean
+  attemptId: string
+  connectionId: string
+  instruction: string
+  generationMode: 'current' | 'trial'
+  sourceSelections: (CandidateSourceSelection | CurrentSourceSelection)[]
+  cases: { case_id: string; case_module: string; case_title: string; precondition: string[]; test_steps: string[]; expected_results: string[] }[]
+}
 export type CandidateRunBody = {
+  resumeReviewId?: string
   perfRepositoryIds?: string[]
   includePerfReference?: boolean
   continuationRetry?: { expectedAttemptId: string | null }

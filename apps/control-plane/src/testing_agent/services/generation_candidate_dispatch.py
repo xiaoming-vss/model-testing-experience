@@ -171,6 +171,16 @@ async def dispatch_candidate_stage(
             current_root_hashes=current_root_hashes,
             direct_roots=direct_roots,
         )
+        if (kind, stage) == ("function", "detailed_cases"):
+            snapshot["reviewSelections"] = [
+                s.model_dump(by_alias=True, mode="json") for s in request.source_selections
+            ]
+            if request.resume_review_id:
+                from testing_agent.services.functional_review_draft import resume_draft
+
+                snapshot["reviewDraft"] = await resume_draft(
+                    session, scope[1], actor_id, request.resume_review_id, snapshot
+                )
         attempt, reused = await dispatch_stage_attempt(
             session,
             task=task,

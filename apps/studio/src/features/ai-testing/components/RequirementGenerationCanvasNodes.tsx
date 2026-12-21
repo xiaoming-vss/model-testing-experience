@@ -1,7 +1,7 @@
 import { ApartmentOutlined, AppstoreOutlined, BranchesOutlined, FileTextOutlined, LoadingOutlined, ProfileOutlined, UnorderedListOutlined } from '@ant-design/icons'
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react'
 import type { GenerationChainKind, GenerationChainStage } from '../api/generationChain.api'
-import { generationStageClass, generationStageLabel } from '../utils/generationStageDisplay'
+import { generationStageClass, generationStageLabel, preparationLabel } from '../utils/generationStageDisplay'
 import { historyInputHandle } from '../utils/generationCanvasLayout'
 import type { RepositoryProfileHubTab } from './RepositoryProfileHubWorkspace'
 
@@ -123,7 +123,7 @@ export function StageCard({ data }: NodeProps<StageNode>) {
     {stage.stage === 'detailed_cases' ? <Handle type="target" position={Position.Bottom} id={historyInputHandle} className="gc-flow-handle" style={{ bottom: 0 }} /> : null}
     <button type="button" className={`${NODE_CLASS} ${generationStageClass(stage)}${data.active ? ' is-selected' : ''}`} {...cardActions(data)} aria-label={`${stage.label} · ${generationStageLabel(stage)}`} aria-pressed={data.active} aria-busy={stage.state === 'running'}>
     <span className={NODE_TOP_CLASS}><span className={NODE_INDEX_CLASS}>{String((data.displayOrder ?? stage.order) + 1).padStart(2, '0')}</span><span className={NODE_STATE_CLASS}>{stage.state === 'running' ? <LoadingOutlined className="gc-running-indicator" aria-hidden /> : null}{generationStageLabel(stage)}</span></span>
-    <span className={NODE_MAIN_CLASS}><Icon aria-hidden /><strong className={NODE_TITLE_CLASS}>{stage.label}</strong></span><span className={NODE_META_CLASS}><span className={NODE_META_TEXT_CLASS}>{summary}</span></span>
+    <span className={NODE_MAIN_CLASS}><Icon aria-hidden /><strong className={NODE_TITLE_CLASS}>{stage.label}</strong></span><span className={NODE_META_CLASS}><span className={NODE_META_TEXT_CLASS}>{preparationLabel(stage) ?? summary}</span></span>
   </button></div>
 }
 

@@ -150,7 +150,6 @@ async def run_functional_skill_step(
                 message = message.replace(
                     original[:end], json.dumps(projected, ensure_ascii=False), 1
                 )
-                message += "\n待确认项不作测试点和判据。保留独立确认的行为，如展示说明。文案未定时不得要求逐字相同。已采用的用户决定优先。"
             if not workspace:
                 raise UserFacingError("测试点生成缺少工作目录")
             goals = {}
@@ -171,7 +170,6 @@ async def run_functional_skill_step(
                 message += "\n【上轮测试点回归范围】" + json.dumps(
                     previous["testPoints"], ensure_ascii=False
                 )
-                message += "\n上轮候选仅用于检查覆盖退化。按用户本轮明确修改或删除的范围更新目标，不恢复已排除内容。"
             if not goals:
                 rules = (
                     Path(workspace) / "skills" / skill_name / "references" / "coverage-inventory.md"
@@ -212,8 +210,6 @@ async def run_functional_skill_step(
         analysis_material = (
             _analysis_material(input_text) if stage == "requirement_analysis" else None
         )
-        if analysis_material:
-            message += "\n核对每个 user_confirmation 材料块的实际含义，必须在对应对象、影响、风险或未决问题的 sourceBlockIds 引用。排除项写入对应对象说明。"
         return await generate_validated(
             stage=stage,
             inputs=message,

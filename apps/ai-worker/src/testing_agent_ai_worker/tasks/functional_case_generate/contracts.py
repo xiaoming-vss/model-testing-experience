@@ -146,17 +146,6 @@ class CaseReviewIssue(EvidenceRefs):
     impact: Text
 
 
-class DuplicateDecision(Contract):
-    groupId: Text
-    relation: Literal["equivalent", "partial", "distinct", "uncertain"]
-    caseIds: list[Text]
-    reason: Text
-
-
-class DuplicateReview(Contract):
-    decisions: list[DuplicateDecision]
-
-
 class CaseReview(Contract):
     issues: list[CaseReviewIssue]
 
@@ -227,78 +216,6 @@ class FeedbackDecisions(Contract):
     items: dict[Text, Annotated[list[FeedbackItem], Field(min_length=1)]]
 
 
-class ExpectationChange(Contract):
-    reason: Text
-    action: Text | None
-    expected: Text | None
-
-
-class BasisAudit(Contract):
-    sources: dict[Text, list[Text]]
-    changes: dict[Text, ExpectationChange]
-
-
-class BasisDecision(Contract):
-    quote: Text | None
-    additionalQuotes: dict[Text, Text] = Field(default_factory=dict)
-    verdict: Literal["apply", "dismiss", "review"]
-    reason: Text
-
-
-class BasisReview(Contract):
-    decisions: dict[Text, BasisDecision]
-
-
-class SharedStep(Contract):
-    action: Text
-    sources: Annotated[list[Text], Field(min_length=1)]
-
-
-class SharedPath(Contract):
-    groupId: Text
-    title: Text
-    members: Annotated[list[Text], Field(min_length=2, max_length=4)]
-    steps: Annotated[list[SharedStep], Field(min_length=1, max_length=6)]
-
-
-class ExecutionPlan(Contract):
-    plans: list[SharedPath]
-
-
-class PathDecision(Contract):
-    planId: Text
-    approve: bool
-    reason: Text
-
-
-class ExecutionReview(Contract):
-    decisions: list[PathDecision]
-
-
-class AssertionStep(Contract):
-    assertion: Text
-    step: Annotated[int, Field(gt=0)]
-
-
-class EvidenceOwner(AssertionStep):
-    caseId: Text
-
-
-class EvidenceBindings(Contract):
-    bindings: dict[Text, Annotated[list[EvidenceOwner], Field(min_length=1)]]
-    gaps: dict[Text, Text]
-
-
-class AssertionReview(Contract):
-    unchanged: list[Text]
-    revised: dict[Text, Annotated[list[AssertionStep], Field(min_length=1)]]
-    unresolved: dict[Text, Text]
-
-
-class StepAudit(BasisAudit):
-    assertions: AssertionReview
-
-
 class GeneratedCase(Contract):
     # Accepted so a model that echoes an ID is not repaired, but never kept: identity is
     # issued by `case_ids.assign_case_ids` after validation.
@@ -359,78 +276,6 @@ class RemovedCase(Contract):
     reason: Text
 
 
-StepNumbers = Annotated[list[Annotated[int, Field(gt=0)]], Field(min_length=1)]
-
-
-class Branch(Contract):
-    caseId: Text
-    branch: Text
-    steps: StepNumbers
-
-
-class CandidateBranch(Branch):
-    sourceSteps: StepNumbers
-
-
-class JointReview(Contract):
-    groups: dict[Text, Annotated[list[CandidateBranch], Field(min_length=2)]]
-
-
-class GapResolution(Contract):
-    existing: Text | Annotated[list[Branch], Field(min_length=2)] | None
-    case: GeneratedCase | None
-    reason: Text
-
-
-class GapRepairs(Contract):
-    repairs: dict[Text, GapResolution]
-
-
-class ExtraStep(Contract):
-    action: Text
-    expected: Text
-
-
-class Insertion(Contract):
-    caseId: Text
-    preparation: Text | None = None
-    afterStep: Annotated[int, Field(ge=0)]
-    steps: Annotated[list[ExtraStep], Field(min_length=1, max_length=4)]
-
-
-class PlannedRepair(GapResolution):
-    insert: Insertion | None = None
-    pointId: Text | None = None
-    quote: Text | None = None
-
-
-class LibraryMatches(Contract):
-    matches: dict[Text, list[Text]]
-
-
-class RepairOptions(Contract):
-    complete: list[Text]
-    extend: list[Text]
-    joint: Annotated[list[Branch], Field(min_length=2)] | None = None
-
-
-class RepairInventory(Contract):
-    options: dict[Text, RepairOptions]
-
-
-class ExtensionAnchor(Contract):
-    step: Annotated[int, Field(ge=1)]
-    quote: Text
-
-
-class ExtensionReview(Contract):
-    checks: dict[Text, dict[Text, ExtensionAnchor | None]]
-
-
-class PathRepairs(Contract):
-    repairs: dict[Text, PlannedRepair]
-
-
 class SharedObservation(Contract):
     members: Annotated[list[Text], Field(min_length=2)]
     common: Text
@@ -439,33 +284,6 @@ class SharedObservation(Contract):
 
 class SharedObservations(Contract):
     groups: list[SharedObservation]
-
-
-class CoverageGap(Contract):
-    blockId: Text
-    target: Text
-    reason: Text
-    pointId: Text | None
-
-
-class MatchPair(Contract):
-    drop: Text
-    keep: Text
-
-
-class FinalCoverage(Contract):
-    gaps: list[CoverageGap]
-    overlaps: list[MatchPair]
-
-
-class Transfer(Contract):
-    approve: bool
-    steps: list[Annotated[int, Field(gt=0)]]
-    reason: Text
-
-
-class TransferReview(Contract):
-    decisions: dict[Text, Transfer]
 
 
 class SupplementalAssertion(Contract):
@@ -623,28 +441,12 @@ CONTRACTS = {
     "detailed_cases": DetailedCasesOutput,
     "case_planning": CasePlanningOutput,
     "shared_observations": SharedObservations,
-    "library_matches": LibraryMatches,
-    "repair_options": RepairInventory,
-    "extension_review": ExtensionReview,
-    "path_repairs": PathRepairs,
-    "gap_repairs": GapRepairs,
-    "joint_review": JointReview,
-    "final_coverage": FinalCoverage,
-    "transfer_review": TransferReview,
     "supplemental_split": SupplementalSplit,
     "retention_review": RetentionReview,
     "case_review": CaseReview,
     "evidence_review": EvidenceReview,
-    "evidence_bindings": EvidenceBindings,
-    "assertion_review": AssertionReview,
     "target_audit": TargetAudit,
     "target_dispute": TargetDispute,
     "feedback_decisions": FeedbackDecisions,
-    "basis_audit": BasisAudit,
-    "step_audit": StepAudit,
-    "basis_review": BasisReview,
-    "execution_plan": ExecutionPlan,
-    "execution_review": ExecutionReview,
-    "duplicate_review": DuplicateReview,
     "relation_analysis": RelationAnalysisOutput,
 }

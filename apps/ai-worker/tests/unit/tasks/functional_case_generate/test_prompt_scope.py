@@ -81,19 +81,16 @@ class PromptScopeTests(unittest.TestCase):
         targets = [dict(id=str(i), module=str(i % 3), title="目标") for i in range(13)]
         costs = {t["id"]: 3 for t in targets}
         costs["0"] = 50
-        for changed in (set(), {"2", "4"}):
-            windows = global_windows(targets, costs, changed, budget=18)
-            self.assertGreater(len(windows), 1)
-            for a, b in itertools.combinations(targets, 2):
-                pair = {a["id"], b["id"]}
-                if a["module"] != b["module"] and (not changed or changed & pair):
-                    self.assertTrue(any(pair <= window for window in windows), pair)
-            for window in windows:
-                if changed:
-                    self.assertTrue(window & changed)
-                self.assertGreater(len({targets[int(k)]["module"] for k in window}), 1)
-                if "0" not in window:
-                    self.assertLessEqual(sum(costs[k] for k in window), 18)
+        windows = global_windows(targets, costs, budget=18)
+        self.assertGreater(len(windows), 1)
+        for a, b in itertools.combinations(targets, 2):
+            pair = {a["id"], b["id"]}
+            if a["module"] != b["module"]:
+                self.assertTrue(any(pair <= window for window in windows), pair)
+        for window in windows:
+            self.assertGreater(len({targets[int(k)]["module"] for k in window}), 1)
+            if "0" not in window:
+                self.assertLessEqual(sum(costs[k] for k in window), 18)
 
     def test_cross_module_index_preserves_path_order_and_distinct_sources(self):
         from testing_agent_ai_worker.tasks.functional_case_generate.prompt_scope import (
@@ -169,6 +166,42 @@ class PacingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([r[0]["n"] for r in results], [0, 1, 2])
         self.assertTrue(limiter.acquire(False))
 
+    async def test_review_and_repairs_obey_task_and_process_capacity(self):
+        import asyncio
+        from pathlib import Path
+        from threading import BoundedSemaphore
+
+        from testing_agent_ai_worker.tasks.functional_case_generate.case_review import _parallel
+        from testing_agent_ai_worker.tasks.functional_case_generate.validation import (
+            ValidationContext,
+            context,
+        )
+
+        for task_cap, global_cap in [(1, 4), (4, 5), (6, 5)]:
+            token = context.set(
+                ValidationContext(
+                    Path("."),
+                    lambda _: None,
+                    review_concurrency=task_cap,
+                    review_limiter=BoundedSemaphore(global_cap),
+                )
+            )
+            active = peak = 0
+
+            async def work():
+                nonlocal active, peak
+                active += 1
+                peak = max(peak, active)
+                await asyncio.sleep(0)
+                active -= 1
+                return []
+
+            try:
+                await _parallel([(1, work)] * 7)
+                self.assertEqual(peak, min(task_cap, global_cap))
+            finally:
+                context.reset(token)
+
     async def test_aborted_review_releases_global_slots(self):
         import asyncio
         from pathlib import Path
@@ -207,7 +240,7 @@ class PacingTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(limiter.acquire(False))
         self.assertTrue(limiter.acquire(False))
 
-    async def test_only_changed_target_reaudited_in_module_with_unchanged_sibling(self):
+    async def test_only_changed_target_repaired_in_module_with_unchanged_sibling(self):
         from unittest.mock import AsyncMock
 
         from testing_agent_ai_worker.tasks.functional_case_generate.case_review import review_cases
@@ -230,8 +263,6 @@ class PacingTests(unittest.IsolatedAsyncioTestCase):
             seen.append([c["generationTargetId"] for c in data["cases"]])
             if ":detailed_cases:" in session_key:
                 return json.dumps(dict(cases=[dict(case("改后"), generationTargetId="b")]))
-            if data.get("changedTargetIds"):
-                return '{"issues":[]}'
             return json.dumps(
                 dict(
                     issues=[
@@ -267,10 +298,10 @@ class PacingTests(unittest.IsolatedAsyncioTestCase):
             progress=AsyncMock(),
             media=None,
         )
-        self.assertEqual(seen, [["a", "b"], ["b"], ["b"]])
+        self.assertEqual(seen, [["a", "b"], ["b"]])
         self.assertEqual(result[0], rows[0])
         self.assertEqual(result[1]["case_title"], "改后")
-        self.assertFalse(issues)
+        self.assertTrue(issues)
 
     async def test_index_nomination_requires_full_case_verification(self):
         from unittest.mock import AsyncMock
@@ -348,7 +379,7 @@ class PacingTests(unittest.IsolatedAsyncioTestCase):
         ]
 
         async def run(prompt, **kw):
-            if "全局审查" not in prompt:
+            if '"reviewScope":"global"' not in prompt.replace(" ", ""):
                 return '{"issues":[]}'
             data = json.JSONDecoder().raw_decode(prompt[prompt.index('{"material":') :])[0]
             self.assertEqual(data["cases"][0]["case_id"], "C1")

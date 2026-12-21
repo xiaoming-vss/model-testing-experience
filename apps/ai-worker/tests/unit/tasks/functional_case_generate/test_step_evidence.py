@@ -10,7 +10,6 @@ from testing_agent_ai_worker.tasks.functional_case_generate.detailed_batches imp
 )
 from testing_agent_ai_worker.tasks.functional_case_generate.step_evidence import (
     build_evidence,
-    refine_evidence,
 )
 from testing_agent_ai_worker.tasks.runtime_json import ModelContractError
 
@@ -64,7 +63,13 @@ class EvidenceTests(unittest.IsolatedAsyncioTestCase):
     def test_excluded_and_historical_never_fabricate_steps(self):
         goals = checks()[:2]
         goals[0].update(pointIds=[], exclusionReason="超出范围")
-        history = [{"caseId": "H1", "pointRefs": [{"stage": "case_names", "pointId": "P1"}]}]
+        history = [
+            {
+                "caseId": "H1",
+                "decision": "reuse",
+                "pointRefs": [{"stage": "case_names", "pointId": "P1"}],
+            }
+        ]
         rows = build_evidence(goals, [], history, [])
         self.assertEqual([r["status"] for r in rows], ["excluded", "historical"])
         self.assertFalse(any(r["evidence"] for r in rows))
@@ -85,22 +90,6 @@ class EvidenceTests(unittest.IsolatedAsyncioTestCase):
                         ]
                     }
                 )
-            if ":assertions:" in session_key:
-                if "逐点核对最终执行路径" in prompt:
-                    return json.dumps({"verified": ["P1"], "gaps": {}})
-                if "逐步核对需求依据" in prompt:
-                    return json.dumps(
-                        {
-                            "sources": {f"C1.{n}": ["B1"] for n in range(1, 5)},
-                            "changes": {},
-                            "assertions": {
-                                "unchanged": ["L1", "L2", "L3"],
-                                "revised": {},
-                                "unresolved": {},
-                            },
-                        }
-                    )
-                self.fail("简单归属不应再次单独发起判据核对")
             row = inventory_case()
             if ":module:" in session_key:
                 self.assertIn("G2", prompt)
@@ -108,7 +97,11 @@ class EvidenceTests(unittest.IsolatedAsyncioTestCase):
                 return json.dumps({"cases": [row]})
             if ":evidence_review:" in session_key:
                 audits.append(prompt)
-                verified = ["G1", "G3"] if len(audits) == 1 else ["G1", "G2", "G3"]
+                self.assertIn("mtx-review-functional-test-cases", prompt)
+                verified = ["G1", "G3"]
+                if len(audits) > 1:
+                    self.assertIn("G2 未通过步骤核对", prompt)
+                    verified.append("G2")
                 return json.dumps({"issues": [], "verifiedCriteria": verified, "triggerSteps": [1]})
             self.assertIn("G2 未通过步骤核对", prompt)
             row["test_steps"] = ["1. 输入最大值", "2. 点击预览", "3. 确认提交", "4. 重开"]
@@ -149,27 +142,5 @@ class EvidenceTests(unittest.IsolatedAsyncioTestCase):
             ],
         )
         self.assertNotIn("criterionSteps", result["cases"][0])
+        self.assertEqual(result["acceptanceEvidence"][1]["status"], "mapped")
         self.assertNotIn("reviewIssues", result)
-
-    async def test_split_assertions_resolve_actual_steps_and_flag_gaps(self):
-        rows = [dict(g, evidence=[{"caseId": "A", "step": 1}], status="mapped") for g in checks()]
-
-        async def judge(prompt, index):
-            return json.dumps(
-                {
-                    "unchanged": ["L1"],
-                    "revised": {
-                        "L2": [
-                            {"step": 2, "assertion": "受理调整"},
-                            {"step": 3, "assertion": "保存值未变化"},
-                        ]
-                    },
-                    "unresolved": {"L3": "缺少对照值"},
-                }
-            )
-
-        await refine_evidence(rows, [dict(inventory_case(), case_id="A")], judge)
-        self.assertEqual([p["assertionId"] for p in rows[1]["evidence"]], ["G2.1", "G2.2"])
-        self.assertEqual(rows[1]["evidence"][1]["expected"], "3. 数量等于提交值")
-        self.assertEqual(rows[2]["status"], "needs_review")
-        self.assertEqual(rows[2]["evidence"][0]["reviewReason"], "缺少对照值")

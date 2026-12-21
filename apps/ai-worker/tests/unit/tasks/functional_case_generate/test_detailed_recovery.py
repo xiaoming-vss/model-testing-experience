@@ -11,7 +11,6 @@ from unittest.mock import AsyncMock, patch
 from testing_agent_ai_worker.tasks.functional_case_generate import detailed_batches
 from testing_agent_ai_worker.tasks.functional_case_generate.batch_checkpoint import BatchCheckpoint
 from testing_agent_ai_worker.tasks.functional_case_generate.case_planning import CasePlan
-from testing_agent_ai_worker.tasks.functional_case_generate.coverage_reconciliation import reconcile
 from testing_agent_ai_worker.tasks.functional_case_generate.validation import (
     OutputValidationError,
     ValidationContext,
@@ -143,27 +142,6 @@ class DetailedRecoveryTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.agent.run.await_count, 2)
         self.review.assert_not_awaited()
 
-    async def test_coverage_truncation_keeps_each_material_block(self):
-        judge = AsyncMock(
-            side_effect=[
-                truncated(),
-                *[
-                    json.dumps(
-                        dict(
-                            gaps=[dict(pointId=None, blockId=k, target="提交", reason="缺口")],
-                            overlaps=[],
-                        )
-                    )
-                    for k in ["B1", "B2"]
-                ],
-            ]
-        )
-        material = dict(materialBlocks=[dict(id=k, content=k) for k in ["B1", "B2"]])
-        gaps = await reconcile([], [], [], [], material, [], judge)
-        self.assertEqual([g["blockId"] for g in gaps], ["B1", "B2"])
-        self.assertNotIn('"B2"', judge.await_args_list[1].args[0])
-        self.assertNotIn('"B1"', judge.await_args_list[2].args[0])
-
     async def test_patch_restart_uses_verified_targets_and_rejects_bad_patch(self):
         with self.assertRaises(OutputValidationError):
             await self.restart(reply(row("P1"), row("P3")), reply(row("P9")))
@@ -203,21 +181,6 @@ class DetailedRecoveryTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(len({c.kwargs["session_key"] for c in self.agent.run.await_args_list}), 4)
 
-    async def test_depth_limit_and_single_material_failure_are_terminal(self):
-        for count, expected in [(1, 1), (32, 5)]:
-            judge = AsyncMock(return_value=truncated())
-            with self.assertRaisesRegex(OutputValidationError, "截断"):
-                await reconcile(
-                    [],
-                    [],
-                    [],
-                    [],
-                    {"materialBlocks": [dict(id=f"b{i}") for i in range(count)]},
-                    [],
-                    judge,
-                )
-            self.assertEqual(judge.await_count, expected)
-
     async def test_merged_point_extra_alias_does_not_lose_criteria(self):
         first = dict(criterion("G1", "提交", "成功"), pointIds=["P1"])
         other = dict(criterion("G2", "回读", "一致"), pointIds=["P2"])
@@ -253,30 +216,3 @@ class DetailedRecoveryTests(unittest.IsolatedAsyncioTestCase):
         result = await self.restart(reply(row("P2")))
         self.assertEqual(result, ["P1", "P2", "P3"])
         self.assertEqual(self.agent.run.await_count, 1)
-
-    async def test_single_block_paginates_whole_cases_and_deduplicates_gaps(self):
-        from .test_coverage_reconciliation import fresh
-
-        raw = json.dumps(
-            dict(gaps=[dict(pointId=None, blockId="b", target="提交", reason="缺口")], overlaps=[])
-        )
-        judge = AsyncMock(side_effect=[truncated(), raw, raw])
-        with patch(
-            "testing_agent_ai_worker.tasks.functional_case_generate.coverage_reconciliation.duplicate_candidates",
-            return_value=[],
-        ):
-            gaps = await reconcile(
-                [fresh("a", "p1"), fresh("b", "p2")],
-                [],
-                [],
-                [],
-                dict(materialBlocks=[dict(id="b")]),
-                [],
-                judge,
-            )
-        self.assertEqual(len(gaps), 1)
-        for call, expected in zip(judge.await_args_list[1:], ["N1", "N2"], strict=True):
-            text = call.args[0]
-            page = json.JSONDecoder().raw_decode(text[text.index('{"blocks":') :])[0]
-            self.assertEqual(list(page["cases"]), [expected])
-            self.assertEqual(page["cases"][expected]["steps"], [["1. 提交", "1. 成功"]])

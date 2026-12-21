@@ -48,10 +48,35 @@ class SkillTests(unittest.TestCase):
                 task = self.task(task_type=kind, checkpoint_enabled=True, current_stage=stage)
                 self.assertEqual(
                     required_skills(task),
-                    ["mtx-plan-functional-case-generation", expected]
+                    [
+                        "mtx-plan-functional-case-generation",
+                        expected,
+                        "mtx-review-functional-test-cases",
+                    ]
                     if stage == "detailed_cases"
                     else [expected],
                 )
+
+    def test_feedback_skill_follows_consuming_stages_and_skips_review_drafts(self):
+        config = {"adoptedFeedback": [{"stage": "case_names", "text": "反馈"}]}
+        for kind, stage, needed in (
+            ("requirement_analysis", "extracting_text", True),
+            ("requirement_analysis", "requirement_review", False),
+            ("functional_case_generate", "requirement_analysis", True),
+            ("functional_case_generate", "case_names", True),
+            ("functional_case_generate", "detailed_cases", True),
+            ("functional_case_generate", "relation_analysis", False),
+        ):
+            task = self.task(
+                task_type=kind,
+                checkpoint_enabled=True,
+                current_stage=stage,
+                config_json=json.dumps(config),
+            )
+            self.assertEqual("mtx-resolve-adopted-feedback" in required_skills(task), needed)
+            if stage == "detailed_cases":
+                task.config_json = json.dumps({**config, "reviewDraft": {"cases": [{}]}})
+                self.assertNotIn("mtx-resolve-adopted-feedback", required_skills(task))
 
     def test_invalid_functional_snapshots_do_not_fetch_skills(self):
         client = Mock()
@@ -75,7 +100,14 @@ class SkillTests(unittest.TestCase):
             current_stage="detailed_cases",
         )
         for revision, expected in (
-            ("", ["mtx-plan-functional-case-generation", "mtx-generate-solution-test-cases"]),
+            (
+                "",
+                [
+                    "mtx-plan-functional-case-generation",
+                    "mtx-generate-solution-test-cases",
+                    "mtx-review-functional-test-cases",
+                ],
+            ),
             ("优化覆盖", ["mtx-generate-solution-test-cases"]),
         ):
             with self.subTest(revision=revision):

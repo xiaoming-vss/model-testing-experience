@@ -8,41 +8,38 @@ import logging
 import time
 from collections import Counter
 from collections.abc import Callable
+from contextlib import AsyncExitStack
+from copy import deepcopy
 from dataclasses import replace
 from typing import Any
 from uuid import uuid4
 
 from testing_agent_ai_worker.agent import create_agent
 from testing_agent_ai_worker.agent.prompt import build_skill_message
+from testing_agent_ai_worker.core.errors import AgentOutputError
 from testing_agent_ai_worker.tasks.runtime_json import strip_json_fence
 
 from .case_ids import assign_case_ids
-from .case_planning import CasePlan, plan_case_generation, planning_points
-from .case_review import review_cases
+from .case_planning import CasePlan, assigned_points, plan_case_generation, planning_points
+from .case_review import ModuleReviews, review_cases
 from .confirmed_rules import with_decisions
 from .coverage_inputs import finish_history_review
-from .coverage_reconciliation import (
-    Deferred,
-    finish_transfers,
-    reconcile,
-    recover_material_gaps,
-    repair_gaps,
+from .historical_proof import compatible_library
+from .module_execution import (
+    ModuleProgress,
+    module_dispatch,
+    prepare_module_workspace,
+    report_preparation,
 )
-from .coverage_windows import size
-from .evidence_alignment import align_evidence
-from .execution_groups import before_merge, share_execution
-from .expectation_basis import check_expectations
-from .final_repairs import repair_remaining
-from .historical_proof import compatible_library, resolve_history_gaps
-from .joint_coverage import reconcile_joint
-from .module_execution import ModuleProgress, module_dispatch, prepare_module_workspace
 from .pending_material import attach_pending, project_points, prompt_material
-from .prompt_scope import material_view, prompt_json, target_chunks
-from .step_evidence import build_evidence, check_steps, refine_evidence
-from .target_audit import audit_targets
+from .point_disputes import PointDisputes, RecheckPoints, ReviewDispute
+from .prompt_scope import local_context, prompt_json, size, target_chunks
+from .review_batches import review_pool
+from .step_evidence import build_evidence, check_steps
 from .target_batches import check_new_cases, generate_targets, scoped_batch
 from .validation import (
     CaseRetentionError,
+    ClarificationRequired,
     context,
     generate_validated,
     validate_traceable_points,
@@ -225,6 +222,7 @@ async def run_functional_detailed_case_batches(
     revision_instruction: str = "",
     source_text: str = "",
     media: list[str] | None = None,
+    review_draft: dict | None = None,
     history_planning: dict | None = None,
 ) -> str:
     """执行 detailed cases 的分片生成并合并结果。"""
@@ -246,14 +244,32 @@ async def run_functional_detailed_case_batches(
         case_names_json = json.dumps(point_set, ensure_ascii=False)
     criteria = point_set.get("acceptanceCriteria", [])
     revision_owners: dict[str, str] = {}
-    if not revision_instruction:
+    execution = context.get()
+    saved = execution.review_draft if execution and execution.review_draft else review_draft
+    if saved and not revision_instruction:
+        plan = CasePlan(saved["targets"], saved["findings"])
+        if execution:
+            for item in saved["pendingTestPoints"]:
+                execution.pending_points.setdefault(item["pointId"], item)
+    elif not revision_instruction:
         functional = planning_points(point_set)
-        if history_planning is not None and "currentCases" in history_planning:
+        # A frozen current library alone is not a request for historical reuse.
+        # Keep the empty-list contract for coverage checks and platform validation.
+        points_only = (
+            history_planning is not None
+            and "currentCases" in history_planning
+            and "verification" not in history_planning
+        )
+        if points_only:
+            plan = assigned_points(functional)
+        elif history_planning is not None and "currentCases" in history_planning:
 
             async def review_library(prompt: str, phase: str) -> Any:
                 async with factory(config_path=config_path, workspace=workspace) as agent:
                     return await agent.run(prompt, session_key=f"{session_key}:library:{phase}")
 
+            if original_material.get("effectiveDecisions") and history_planning["currentCases"]:
+                await asyncio.to_thread(report_preparation, "library")
             history_planning = {
                 **history_planning,
                 "currentCases": await compatible_library(
@@ -262,22 +278,34 @@ async def run_functional_detailed_case_batches(
                     review_library,
                 ),
             }
-        plan = await plan_case_generation(
-            functional=functional,
-            material=source_text,
-            history=history_planning,
-            factory=factory,
-            config_path=config_path,
-            workspace=workspace,
-            session_key=session_key,
-        )
+        await asyncio.to_thread(report_preparation, "planning")
+        if plan is None:
+            plan = await plan_case_generation(
+                functional=functional,
+                material=source_text,
+                history=history_planning,
+                factory=factory,
+                config_path=config_path,
+                workspace=workspace,
+                session_key=session_key,
+            )
+    if execution and execution.checkpoint:
+        execution.checkpoint.preparing = False
     batches = _build_model_batches(case_names_json, plan)
+    disputes = PointDisputes(original_points, execution.pending_points if execution else {})
+    can_defer = bool(plan and execution and execution.checkpoint and not plan.findings)
+    if can_defer and disputes.pending:
+        batches = [disputes.narrow(batch) for batch in batches]
     current_cases: list[Any] = []
     module_previous: dict[str, list[Any]] = {}
     if current_cases_json.strip() and revision_instruction:
         previous_result = json.loads(_normalize_json_text(current_cases_json))
         previous_findings = previous_result.get("historicalCaseFindings")
         current_cases = _extract_cases(current_cases_json, "当前候选结果")
+        for item in previous_result.get("pendingTestPoints", []):
+            disputes.pending[item["pointId"]] = item
+        if disputes.pending:
+            criteria = disputes.active(point_set)["acceptanceCriteria"]
         modules = {c["case_id"]: _module_of(c) for c in current_cases if c.get("case_id")}
         for row in previous_result.get("acceptanceEvidence", []):
             for link in row["evidence"]:
@@ -316,14 +344,24 @@ async def run_functional_detailed_case_batches(
             ]
 
     material_for_generation = json.loads(source_text) if plan and original_material else None
-    analysis_for_generation = (
-        prompt_json(json.loads(requirement_analysis_json)) if plan else requirement_analysis_json
-    )
+    scope = json.loads(requirement_analysis_json) if plan else {}
+    analysis_for_generation = prompt_json(scope) if plan else requirement_analysis_json
+    if plan and material_for_generation:
+        _, _, unresolved = local_context(material_for_generation, scope, point_set["testPoints"])
+        LOGGER.info(
+            "functional_review_preflight task_id=%s run_id=%s points=%d linked_questions=%d",
+            execution.task_id if execution else "",
+            execution.run_id if execution else "",
+            len(point_set["testPoints"]),
+            len(unresolved),
+        )
 
     def prompt_for(batch: dict) -> str:
         targets = batch.get("targets")
         payload = batch["payload"]
         source = source_text
+        analysis = analysis_for_generation
+        questions = []
         if material_for_generation and targets:
             entries = [
                 *targets,
@@ -331,43 +369,23 @@ async def run_functional_detailed_case_batches(
                 *payload.get("reviewIssues", []),
                 *payload.get("coverageGaps", []),
             ]
-            source = prompt_json(material_view(material_for_generation, entries))
+            local, projected, questions = local_context(material_for_generation, scope, entries)
+            source = prompt_json(local)
+            analysis = prompt_json(projected)
         body = _build_functional_detailed_case_body(
             source_text=source,
-            requirement_analysis_json=analysis_for_generation,
+            requirement_analysis_json=analysis,
             case_names_json=prompt_json(payload),
         )
+        if questions:
+            body += "\n【未决规则】\n" + prompt_json(questions)
         if targets is not None:
-            if history_planning is not None and "currentCases" in history_planning:
-                body += (
-                    "\n冻结材料中的确认结论优先于测试点。不要把未确认文案或截图示例当作唯一预期。"
-                    "审核通过才可继续时，区分未操作与未通过，不得推断某个按钮必然存在或不存在。"
-                    "失败或超时需在触发后核对状态、提示与不得流转。一次执行能连续核查的判据合并，"
-                    "勿再为其中的单个观察另写用例。只生成本批未覆盖的目标，补测按 assertion 验证。"
-                )
             body += "\n\n【本批生成目标】\n" + prompt_json(targets)
             if "retainedTitles" in batch:
-                body += (
-                    "\n本次仅补写 sourcePointId 所属的 criteria，保留 generationTargetId 原编号。"
-                    "不得重写已有用例，不得引用清单外的条件。以下已保留标题仅供避重，不作为需求依据："
-                    + prompt_json(batch["retainedTitles"])
-                )
-            if any(t.get("criteria") for t in targets):
-                body += (
-                    "\n执行深度：若目标描述改变数据、提交、被拒后回查或向另一入口传播，在同条用例中实际执行源操作并记录同一对象的下游证据。"
-                    "前置只保留真实初态和权限，不把可执行的目标变化写成前置。比对沿用行为需取得对应基线。静态检查不凑步骤。"
-                )
-                body += (
-                    "\n逐个核对目标的 criteria。每个 G 编号必须绑定到所属目标用例的实际步骤，写入该用例 criterionSteps 对象，值为从 1 开始的整数，指向同号操作和预期。每个条件必须可独立判断。"
-                    "按条件限定的初态、事件和时点绑定。若条件明列多种失败原因，逐个沿同一对象执行到指定结果，不能以一种原因代表其他原因。"
-                    "若需要对照不同事件的状态，分别提供两侧的实际触发和可比结果。写明可观察的入口，勿臆测未定义的展示位置。"
-                )
+                body += "\n【已保留标题】\n" + prompt_json(batch["retainedTitles"])
         if revision_instruction:
             if batch["criteria"]:
-                body += (
-                    "\n【本模块验收条件 criteria】按修订后步骤重新提交 criterionSteps，不能遗漏。\n"
-                    + json.dumps(batch["criteria"], ensure_ascii=False)
-                )
+                body += "\n【本模块验收条件 criteria】\n" + prompt_json(batch["criteria"])
             body += (
                 "\n\n【当前模块候选用例】\n"
                 + json.dumps({"cases": module_previous[batch["model_name"]]}, ensure_ascii=False)
@@ -380,18 +398,57 @@ async def run_functional_detailed_case_batches(
             extra_instruction=extra_instruction,
         )
 
-    execution = context.get()
     progress = ModuleProgress([batch["model_name"] for batch in batches], execution)
-    slots = asyncio.Semaphore(2)
+    slots = asyncio.Semaphore(progress.concurrency)
     dispatch = uuid4().hex
     workspaces: dict[int, str | None] = {}
     stopping = False
 
+    interrupted: AgentOutputError | TimeoutError | ConnectionError | None = None
+
+    restored = saved["cases"] if saved else []
+    frozen = {t["id"]: t for t in saved["activeTargets"]} if saved else {}
+
+    def remember_draft(rows: list[dict], *, partial: bool) -> None:
+        if not execution or not execution.checkpoint or not plan or not rows:
+            return
+        completed = {c["generationTargetId"] for c in rows}
+        execution.review_draft = deepcopy(
+            {
+                "version": 1,
+                "partial": partial,
+                "cases": rows,
+                "targets": plan.targets,
+                "activeTargets": [t for b in batches for t in b["targets"] if t["id"] in completed],
+                "findings": plan.findings,
+                "pendingTestPoints": list(disputes.pending.values()),
+                "effectiveDecisions": original_material.get("effectiveDecisions", []),
+            }
+        )
+
     async def run_module(index: int, *, initial: str | None = None) -> str:
-        nonlocal stopping
+        nonlocal stopping, interrupted
         batch = batches[index]
         checks: list[Callable[[dict[str, Any]], None]] = []
         module = batch["model_name"]
+        kept: set[str] = set()
+        if saved and initial is None:
+            # A disputed source may invalidate one combined target, never its siblings.
+            kept = {t["id"] for t in batch["targets"] if t == frozen.get(t["id"])}
+            rows = [
+                {k: v for k, v in row.items() if k not in {"case_id", "sourcePoints"}}
+                for row in restored
+                if row["generationTargetId"] in kept
+            ]
+            remaining = [t for t in batch["targets"] if t["id"] not in kept]
+            if not remaining:
+                if batch["targets"]:
+                    check_new_cases({"cases": rows}, batch["targets"], module)
+                await progress.emit(index, "completed", caseCount=len(rows))
+                return json.dumps({"cases": rows}, ensure_ascii=False)
+        else:
+            rows = []
+            remaining = batch.get("targets") or []
         previous = module_previous.get(module, [])
         if revision_instruction:
             checks.append(_retention_check(previous))
@@ -408,6 +465,8 @@ async def run_functional_detailed_case_batches(
             checks.append(lambda out: check_new_cases(out, batch["targets"], module))
         async with slots:
             if stopping:
+                if interrupted:
+                    raise interrupted
                 raise asyncio.CancelledError()
             token = None
             try:
@@ -421,6 +480,7 @@ async def run_functional_detailed_case_batches(
                             index, "repairing", repairAttempt=event["repairAttempt"]
                         )
 
+                narrowed = ""
                 if execution:
                     token = context.set(replace(execution, report=report_validation))
                 async with factory(config_path=config_path, workspace=workspaces[index]) as bot:
@@ -431,13 +491,42 @@ async def run_functional_detailed_case_batches(
                         return await _run_detailed_case_phase(
                             bot,
                             prompt,
-                            session_key=f"{session_key}:module:{dispatch}:{index}"
+                            session_key=f"{session_key}:module:{dispatch}:{index}{narrowed}"
                             + (f":{path}" if path else ""),
                             media_args={"media": media} if media else {},
                         )
 
                     if initial is None and not revision_instruction:
-                        result = await generate_targets(batch, index + 1, prompt_for, generate)
+                        while remaining:
+                            try:
+                                result = await generate_targets(
+                                    scoped_batch(batch, remaining), index + 1, prompt_for, generate
+                                )
+                                break
+                            except ClarificationRequired as exc:
+                                if not can_defer or not disputes.from_generation(batch, str(exc)):
+                                    raise
+                                narrowed = f":remaining:{uuid4().hex}"
+                                batch = batches[index] = disputes.narrow(batch)
+                                remaining = (
+                                    [t for t in batch["targets"] if t["id"] not in kept]
+                                    if rows
+                                    else batch["targets"]
+                                )
+                                refs.update({t["id"]: t["pointRefs"] for t in batch["targets"]})
+                                LOGGER.info(
+                                    "functional_point_pending task_id=%s run_id=%s batch=%d pending=%d",
+                                    execution.task_id,
+                                    execution.run_id,
+                                    index + 1,
+                                    len(disputes.pending),
+                                )
+                        else:
+                            result = '{"cases":[]}'
+                        if rows:
+                            combined = {"cases": rows + json.loads(result)["cases"]}
+                            check_new_cases(combined, batch["targets"], module)
+                            result = json.dumps(combined, ensure_ascii=False)
                     else:
                         result = await generate_validated(
                             stage="detailed_cases",
@@ -455,27 +544,111 @@ async def run_functional_detailed_case_batches(
                 return result
             except asyncio.CancelledError:
                 raise
-            except Exception:
+            except Exception as exc:
                 stopping = True
+                if isinstance(exc, (TimeoutError, ConnectionError)):
+                    interrupted = exc
+                if isinstance(exc, AgentOutputError) and exc.transient:
+                    interrupted = exc
+                    LOGGER.warning(
+                        "functional_module_interrupted task_id=%s run_id=%s module_index=%d reason=%s",
+                        execution.task_id if execution else "",
+                        execution.run_id if execution else "",
+                        index,
+                        exc.reason,
+                    )
                 await progress.emit(index, "failed")
                 raise
             finally:
                 if token is not None:
                     context.reset(token)
 
-    with module_dispatch(workspace, dispatch) as directory:
+    async with AsyncExitStack() as stack:
+        directory = stack.enter_context(module_dispatch(workspace, dispatch))
+        options = (
+            dict(
+                batches=batches,
+                ownership=plan.targets,
+                material=json.loads(source_text),
+                scope=scope,
+                factory=factory,
+                config_path=config_path,
+                directory=directory,
+                session_key=session_key,
+                skill_name=skill_name,
+                media=media,
+            )
+            if plan
+            else {}
+        )
+        pipeline = None
+        if plan and len(batches) > 1:
+            submit = await stack.enter_async_context(review_pool())
+            pipeline = ModuleReviews(submit, options)
+
+        refs = (
+            {
+                target["id"]: target["pointRefs"]
+                for batch in batches
+                for target in batch.get("targets") or []
+            }
+            if plan
+            else {}
+        )
+
+        async def produce(index: int) -> str:
+            output = await run_module(index)
+            if pipeline and batches[index]["targets"]:
+                batch_ids = {t["id"] for t in batches[index]["targets"]}
+                rows = assign_case_ids(
+                    json.loads(output)["cases"],
+                    [c for c in restored if c["generationTargetId"] in batch_ids],
+                )
+                for row in rows:
+                    row["sourcePoints"] = refs[row["generationTargetId"]]
+                pipeline.start(index, rows)
+            return output
+
         await progress.emit()
         # A dense batch arriving last can otherwise leave the other slot idle.
         # Stable indices preserve progress, checkpoint identity and final merge order.
         order = list(range(len(batches)))
         if plan:
             order.sort(key=lambda i: -size(batches[i]["targets"]))
-        scheduled = {index: asyncio.create_task(run_module(index)) for index in order}
+
+        scheduled = {index: asyncio.create_task(produce(index)) for index in order}
         tasks = [scheduled[index] for index in range(len(batches))]
         try:
-            outputs = await asyncio.gather(*tasks)
+            try:
+                outputs = await asyncio.gather(*tasks)
+            except (AgentOutputError, TimeoutError, ConnectionError) as error:
+                if not isinstance(error, AgentOutputError) or error.transient:
+                    # Preserve in-flight batches that finish after the first transport failure.
+                    # Queued slots exit without starting a new model request.
+                    results = await asyncio.gather(*tasks, return_exceptions=True)
+                    for result in results:
+                        if isinstance(result, BaseException) and not (
+                            isinstance(result, (TimeoutError, ConnectionError))
+                            or isinstance(result, AgentOutputError)
+                            and result.transient
+                        ):
+                            raise result
+                    if pipeline:
+                        # Only fully validated writer results were submitted for pre-review.
+                        remember_draft(
+                            [
+                                row
+                                for i in sorted(pipeline.pending)
+                                for row in pipeline.pending[i][0]
+                            ],
+                            partial=True,
+                        )
+                raise
+            if disputes.pending:
+                point_set = disputes.active(point_set)
+                criteria = point_set["acceptanceCriteria"]
             await progress.emit(status="merging")
-            reusable_cases: list[Any] = []
+            reusable_cases: list[Any] = list(restored)
             for index, output in enumerate(outputs):
                 # Cross-module validation remains ordered and retains bounded repair.
                 from .validation import validate_output
@@ -488,8 +661,13 @@ async def run_functional_detailed_case_batches(
                 module = batches[index]["model_name"]
                 reusable_cases.extend(_remaining_cases(module_previous.get(module, []), parsed))
                 merged_cases.extend(parsed["cases"])
+            if pipeline:
+                # Only carry identities forward for unchanged rows. A repaired batch
+                # must pass a fresh local review, even if its title still matches.
+                reusable_cases = [
+                    c for i in sorted(pipeline.pending) for c in pipeline.pending[i][0]
+                ]
             cases = assign_case_ids(merged_cases, reusable_cases)
-            refs = {target["id"]: target["pointRefs"] for target in plan.targets} if plan else {}
             previous_refs = {
                 case["case_id"]: case["sourcePoints"]
                 for case in reusable_cases
@@ -510,19 +688,25 @@ async def run_functional_detailed_case_batches(
                             case["sourcePoints"].append(ref)
             issues = []
             if plan and cases:
-                cases, issues = await review_cases(
-                    cases=cases,
-                    batches=batches,
-                    material=json.loads(source_text),
-                    scope=json.loads(requirement_analysis_json),
-                    factory=factory,
-                    config_path=config_path,
-                    directory=directory,
-                    session_key=session_key,
-                    skill_name=skill_name,
-                    progress=progress,
-                    media=media,
-                )
+                remember_draft(cases, partial=False)
+                try:
+                    cases, issues = await review_cases(
+                        cases=cases,
+                        progress=progress,
+                        pipeline=pipeline,
+                        **options,
+                    )
+                except ReviewDispute as exc:
+                    if not can_defer:
+                        raise
+                    disputes.from_review(exc)
+                    LOGGER.info(
+                        "functional_review_pending task_id=%s run_id=%s pending=%d",
+                        execution.task_id,
+                        execution.run_id,
+                        len(disputes.pending),
+                    )
+                    raise RecheckPoints() from exc
             for case in cases:
                 case.pop("generationTargetId", None)
             content: dict[str, Any] = {"cases": cases}
@@ -534,91 +718,31 @@ async def run_functional_detailed_case_batches(
             if previous_result.get("jointChecks"):
                 content["jointChecks"] = previous_result["jointChecks"]
 
-            deferred: Deferred = []
-
-            async def judge(text: str, index: int) -> Any:
-                key = uuid4()
-                folder = prepare_module_workspace(directory, key.int)
-                async with factory(config_path=config_path, workspace=folder) as reviewer:
-                    return await reviewer.run(
-                        text, session_key=f"{session_key}:assertions:{index}:{key.hex}"
-                    )
-
-            evidence_findings = content.get("historicalCaseFindings", [])
-            if plan and history_planning is not None and "currentCases" in history_planning:
-                library = history_planning["currentCases"]
-                material = json.loads(source_text)
-                points = point_set["testPoints"]
-                gaps = await reconcile(
-                    cases,
-                    plan.findings,
-                    issues,
-                    library,
-                    material,
-                    points,
-                    judge,
-                    deferred,
-                    criteria=criteria,
-                )
-                # Extra material branches must not displace the assigned criterion owner.
-                evidence_findings = [dict(f, pointRefs=list(f["pointRefs"])) for f in plan.findings]
-                await repair_gaps(
-                    content, gaps, library, material, points, judge, final_audit=bool(criteria)
-                )
-                if not issues:
-                    content.pop("reviewIssues", None)
-            if criteria:
-                content["acceptanceEvidence"] = build_evidence(
-                    criteria, cases, evidence_findings, issues
-                )
-
-                # Simple, single-owner links outside merge groups can be checked
-                # alongside their final step sources in the same independent call.
-                early = before_merge(content) if plan else content["acceptanceEvidence"]
-                await refine_evidence(early, cases, judge)
-                if plan:
-                    await share_execution(content, judge)
-                    await check_expectations(
-                        content,
-                        json.loads(source_text),
-                        json.loads(requirement_analysis_json),
-                        judge,
-                    )
-                    await align_evidence(content, judge)
-            else:
-                for case in cases:
-                    case.pop("criterionSteps", None)
-            if plan and history_planning is not None and "currentCases" in history_planning:
+            if plan and history_planning and "verification" in history_planning:
 
                 async def retention_review(prompt: str, phase: str) -> Any:
                     async with factory(config_path=config_path, workspace=workspace) as agent:
                         return await agent.run(prompt, session_key=f"{session_key}:{phase}")
 
-                await recover_material_gaps(content, json.loads(source_text), retention_review)
-                finish_transfers(content, deferred)
-                await resolve_history_gaps(
-                    content, original_material.get("effectiveDecisions", []), retention_review
-                )
-                await reconcile_joint(content, history_planning["currentCases"], judge)
                 await finish_history_review(content, retention_review)
-            if plan and criteria:
-                previous_count = len(content.get("reviewIssues", []))
-                await audit_targets(content, point_set["testPoints"], judge, original_material)
-                await repair_remaining(
-                    content,
-                    point_set["testPoints"],
-                    (history_planning or {}).get("currentCases", []),
-                    json.loads(source_text),
-                    judge,
-                    content.get("reviewIssues", [])[previous_count:],
+            if criteria:
+                content["acceptanceEvidence"] = build_evidence(
+                    criteria, cases, content.get("historicalCaseFindings", []), issues
                 )
+            else:
+                for case in cases:
+                    case.pop("criterionSteps", None)
             attach_pending(content, original_material, original_points)
+            disputes.attach(content)
             counts = Counter(c["case_module"] for c in content["cases"])
             for module, batch in zip(progress.modules, batches, strict=True):
                 module["caseCount"] = counts[batch["model_name"]]
             result = json.dumps(content, ensure_ascii=False)
             await progress.emit(status="completed", issueCount=len(content.get("reviewIssues", [])))
             return result
+        except RecheckPoints:
+            # Every writer and first-pass reviewer has completed at this boundary.
+            raise
         except BaseException as error:
             stopping = True
             for task in tasks:

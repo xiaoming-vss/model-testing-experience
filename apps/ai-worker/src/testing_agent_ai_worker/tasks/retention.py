@@ -191,6 +191,9 @@ def sweep_model_artifacts(workspaces: Path, now: datetime) -> None:
     """Apply age and global count/byte limits to diagnostics and old module workspaces."""
     retained: list[tuple[datetime, int, Path]] = []
     cutoff = now.timestamp() - RETENTION_HOURS * 3600
+    for project in workspaces.glob("project-*"):
+        if project.is_dir() and project.resolve() == project:
+            remove_batches(project, cutoff=cutoff)
     for task in workspaces.glob("project-*/task-*"):
         if task.is_symlink() or task.resolve() != task:
             continue
