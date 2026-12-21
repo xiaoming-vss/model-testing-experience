@@ -1,11 +1,12 @@
 def analysis():
     return {
-        "schemaVersion": "1.0",
+        "schemaVersion": "2.0",
         "artifactType": "test_scope_impact_risk",
         "testObjects": [],
         "impactAreas": [],
         "risks": [],
         "openQuestions": [],
+        "nonTestableBlocks": [{"blockId": "B1", "reason": "背景"}],
     }
 
 
@@ -32,7 +33,7 @@ def material():
 
 def traceable_points():
     return {
-        "schemaVersion": "1.0",
+        "schemaVersion": "2.0",
         "artifactType": "traceable_test_points",
         "reviewStatus": "self_review_only",
         "testPoints": [
@@ -40,7 +41,10 @@ def traceable_points():
                 "id": "P1",
                 "module": "登录",
                 "dimension": "功能场景",
-                "name": "【登录】验证登录",
+                "title": "验证登录",
+                "entry": "登录",
+                "precondition": "未登录",
+                "assertions": [dict(id="P1.a1", check="展示首页", materialBlockIds=["B1"])],
                 "basis": "direct",
                 "materialBlockIds": ["B1"],
                 "testObjectIds": [],
@@ -50,7 +54,6 @@ def traceable_points():
                 "scopeQuestionIds": [],
             }
         ],
-        "coverageGaps": [],
     }
 
 
@@ -58,7 +61,33 @@ def traceable_modules(*modules):
     value = traceable_points()
     template = value["testPoints"][0]
     value["testPoints"] = [
-        {**template, "id": f"P{index}", "module": module, "name": f"【{module}】验证登录"}
+        {
+            **template,
+            "id": f"P{index}",
+            "module": module,
+            "title": f"验证{module}登录",
+            "assertions": [dict(template["assertions"][0], id=f"P{index}.a1")],
+        }
         for index, module in enumerate(modules, 1)
     ]
     return value
+
+
+def excluded_points(*modules):
+    value = traceable_modules(*modules)
+    for p in value["testPoints"]:
+        p["assertions"][0]["exclusionReason"] = "本次不测"
+    return value
+
+
+def verified_review(prompt, issues=None):
+    import json
+
+    data = json.JSONDecoder().raw_decode(prompt[prompt.index('{"material":') :])[0]
+    result = {"issues": issues or []}
+    if data["reviewScope"] != "global":
+        result.update(
+            verifiedAssertions=[k for c in data["cases"] for k in c["assertionSteps"]],
+            triggerSteps=[1] * len(data["cases"]),
+        )
+    return json.dumps(result)

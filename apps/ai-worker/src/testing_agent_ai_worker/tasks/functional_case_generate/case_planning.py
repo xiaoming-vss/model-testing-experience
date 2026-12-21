@@ -26,10 +26,10 @@ from .coverage_inputs import (
 from .module_execution import report_preparation
 from .prompt_scope import planning_view, prompt_json
 from .review_batches import review_batches
-from .step_evidence import check_steps, target_criteria
-from .validation import OutputValidationError, generate_validated, validate_traceable_points
+from .step_evidence import check_steps, target_assertions
+from .validation import generate_validated, validate_traceable_points
 
-MAX_MERGED_CRITERIA = 24
+MAX_MERGED_ASSERTIONS = 24
 
 
 @dataclass(frozen=True)
@@ -48,7 +48,7 @@ def target_check(targets: list[dict[str, Any]], module: str) -> Callable[[dict[s
             raise ModelContractError(
                 f"用例与本模块待生成目标不一致，须覆盖全部目标并使用清单 ID。模块须为{module}，缺少{sorted(expected - actual)}，多余{sorted(map(str, actual - expected))}"
             )
-        check_steps(output["cases"], target_criteria(targets))
+        check_steps(output["cases"], target_assertions(targets))
 
     return check
 
@@ -110,12 +110,12 @@ def _point_refs(sources: list[dict]) -> list[dict]:
     return [ref for point in sources for ref in (point["ref"], *point.get("also", []))]
 
 
-def _target(key: str, module: str, title: str, sources: list[dict], criteria: list[dict]) -> dict:
+def _target(key: str, module: str, title: str, sources: list[dict], assertions: list[dict]) -> dict:
     return {
         "id": key,
         "module": module,
         "title": title,
-        **({"criteria": criteria} if criteria else {}),
+        **({"assertions": assertions} if assertions else {}),
         "pointRefs": _point_refs(sources),
         "ruleImpacts": [point["impact"] for point in sources if "impact" in point],
     }
@@ -136,6 +136,7 @@ def _materialize_plan(
             **({"rule": item["impact"]} if "impact" in item and "original" in item else {}),
             "title": item["case"]["title"],
             "pointRefs": [],
+            **({"coveredAssertionIds": []} if item["decision"] in {"reuse", "modify"} else {}),
         }
         for key, item in findings.items()
     }
@@ -153,6 +154,10 @@ def _materialize_plan(
         primary = sources[0]
         module = planning_module(sources, group)
         finding_id = group["findingId"]
+        if finding_id is not None and any(
+            a.get("needsReview") for p in sources for a in p.get("assertions", [])
+        ):
+            raise ModelContractError("待复核断言必须派发生成，不可抵扣历史覆盖")
         if finding_id is not None:
             finding = history.get(finding_id)
             if (
@@ -161,18 +166,22 @@ def _materialize_plan(
                 or finding["caseId"] in invalidated
             ):
                 raise ModelContractError("生成规划只能匹配已有的可复用或需修改结论")
+            finding["coveredAssertionIds"].extend(
+                a["id"] for p in sources for a in p.get("assertions", [])
+            )
             finding["pointRefs"].extend(_point_refs(sources))
             continue
-        criteria = [g for point in sources for g in point.get("criteria", [])]
+        assertions = [g for point in sources for g in point.get("assertions", [])]
         title = primary["title"]
         owner = group.get("partialOwner")
         if owner:
             history[owner]["pointRefs"].extend(_point_refs(sources))
-            criteria = [criteria[i] for i in group["remaining"]]
-            title = "；".join(
-                " / ".join(g[f] for f in ("context", "action", "expected")) for g in criteria
+            history[owner]["coveredAssertionIds"].extend(
+                a["id"] for i, a in enumerate(assertions) if i not in group["remaining"]
             )
-        if len(ids) > 1 and len(criteria) > MAX_MERGED_CRITERIA and not owner:
+            assertions = [assertions[i] for i in group["remaining"]]
+            title = "；".join(g["check"] for g in assertions)
+        if len(ids) > 1 and len(assertions) > MAX_MERGED_ASSERTIONS and not owner:
             # The planner's representative is not the owner of every condition.
             # Restore source identities only after all reuse decisions are settled.
             for pid, source in zip(ids, sources, strict=True):
@@ -182,11 +191,11 @@ def _materialize_plan(
                         source["module"] or module,
                         source["title"],
                         [source],
-                        source.get("criteria", []),
+                        source.get("assertions", []),
                     )
                 )
         else:
-            targets.append(_target(ids[0], module, title, sources, criteria))
+            targets.append(_target(ids[0], module, title, sources, assertions))
     if seen != points.keys():
         raise ModelContractError("生成规划遗漏测试点")
     return CasePlan(
@@ -203,36 +212,24 @@ def _planning_finding(finding: dict) -> dict:
 
 
 def planning_points(artifact: dict) -> list[dict]:
-    """Reject unowned requirements before spending any model calls on the library."""
+    """Keep each executable assertion with its single frozen point."""
     validate_traceable_points(artifact)
-    assigned: dict[str, list[dict]] = {}
-    missing = []
-    for item in artifact.get("acceptanceCriteria", []):
-        if "exclusionReason" in item:
-            continue
-        if not item["pointIds"]:
-            blocks = "、".join(item["materialBlockIds"][:3])
-            missing.append(f"{item['id']}（材料 {blocks}）")
-            continue
-        assigned.setdefault(item["pointIds"][0], []).append(item)
-    if missing:
-        raise OutputValidationError(
-            f"有未覆盖的验收条件，请先补充测试点（共 {len(missing)} 项）："
-            + "、".join(missing[:10])
-        )
     return [
-        {
-            "module": point["module"],
-            "title": point["name"],
-            **({"criteria": assigned[point["id"]]} if point["id"] in assigned else {}),
-            "ref": {"stage": "case_names", "pointId": point["id"]},
-            **(
-                {"confirmedCriteria": point["confirmedCriteria"]}
-                if "confirmedCriteria" in point
-                else {}
-            ),
-        }
-        for point in artifact["testPoints"]
+        dict(
+            module=p["module"],
+            title=p["title"],
+            entry=p["entry"],
+            precondition=p["precondition"],
+            assertions=active,
+            ref={"stage": "case_names", "pointId": p["id"]},
+            **({"confirmedCriteria": p["confirmedCriteria"]} if "confirmedCriteria" in p else {}),
+        )
+        for p in artifact["testPoints"]
+        if (
+            active := [
+                dict(a, pointId=p["id"]) for a in p["assertions"] if not a.get("exclusionReason")
+            ]
+        )
     ]
 
 
@@ -240,7 +237,7 @@ def assigned_points(functional: list[dict]) -> CasePlan:
     """Dispatch already assigned test points without another model decision."""
     return CasePlan(
         targets=[
-            _target(f"P{i}", point["module"], point["title"], [point], point.get("criteria", []))
+            _target(f"P{i}", point["module"], point["title"], [point], point.get("assertions", []))
             for i, point in enumerate(functional, 1)
         ],
         findings=[],

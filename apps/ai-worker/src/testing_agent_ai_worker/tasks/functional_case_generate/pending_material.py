@@ -21,11 +21,6 @@ def attach_pending(content: dict, material: dict, original: dict) -> None:
     try:
         validate_executable_sources(
             [p for p in original["testPoints"] if p["id"] not in deferred],
-            [
-                r
-                for r in content.get("acceptanceEvidence", [])
-                if r["status"] not in {"pending", "excluded"}
-            ],
             material,
         )
     except TraceableTestPointsError as exc:

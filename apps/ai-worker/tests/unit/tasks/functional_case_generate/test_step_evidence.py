@@ -16,22 +16,20 @@ from testing_agent_ai_worker.tasks.runtime_json import ModelContractError
 from .fixtures import analysis, case, material, traceable_points
 
 
-def criterion(key, action, expected):
+def assertion(key, action, expected):
     return dict(
         id=key,
-        context="调整库存",
-        action=action,
-        expected=expected,
+        check=action + expected,
         materialBlockIds=["B1"],
-        pointIds=["P1"],
+        pointId="P1",
     )
 
 
 def checks():
     return [
-        criterion("G1", "录入最大数量", "可输入"),
-        criterion("G2", "提交", "提交成功"),
-        criterion("G3", "重开", "数量不变"),
+        assertion("P1.a1", "录入最大数量", "可输入"),
+        assertion("P1.a2", "提交", "提交成功"),
+        assertion("P1.a3", "重开", "数量不变"),
     ]
 
 
@@ -41,32 +39,38 @@ def inventory_case():
         generationTargetId="P1",
         test_steps=["1. 输入允许的最大值", "2. 保存调整", "3. 重新打开明细"],
         expected_results=["1. 输入框显示该值", "2. 已保存", "3. 数量等于提交值"],
-        criterionSteps={"G1": 1, "G2": 2, "G3": 3},
+        assertionSteps={"P1.a1": 1, "P1.a2": 2, "P1.a3": 3},
     )
 
 
 class EvidenceTests(unittest.IsolatedAsyncioTestCase):
     def test_requires_all_steps_in_the_owning_target(self):
-        verify = target_check([dict(id="P1", criteria=checks()), dict(id="P2")], "登录")
+        verify = target_check([dict(id="P1", assertions=checks()), dict(id="P2")], "登录")
         other = dict(case("其他"), generationTargetId="P2")
         good = inventory_case()
         verify({"cases": [good, other]})
         for value in (0, -1, True, "1", 4):
             with self.subTest(value=value), self.assertRaises(ModelContractError):
                 verify(
-                    {"cases": [{**good, "criterionSteps": {"G1": 1, "G2": value, "G3": 3}}, other]}
+                    {
+                        "cases": [
+                            {**good, "assertionSteps": {"P1.a1": 1, "P1.a2": value, "P1.a3": 3}},
+                            other,
+                        ]
+                    }
                 )
-        for second in (other, {**other, "criterionSteps": {"G2": 1}}):
+        for second in (other, {**other, "assertionSteps": {"P1.a2": 1}}):
             with self.assertRaises(ModelContractError):
-                verify({"cases": [{**good, "criterionSteps": {"G1": 1, "G3": 3}}, second]})
+                verify({"cases": [{**good, "assertionSteps": {"P1.a1": 1, "P1.a3": 3}}, second]})
 
     def test_excluded_and_historical_never_fabricate_steps(self):
         goals = checks()[:2]
-        goals[0].update(pointIds=[], exclusionReason="超出范围")
+        goals[0].update(exclusionReason="超出范围")
         history = [
             {
                 "caseId": "H1",
                 "decision": "reuse",
+                "coveredAssertionIds": ["P1.a2"],
                 "pointRefs": [{"stage": "case_names", "pointId": "P1"}],
             }
         ]
@@ -78,7 +82,9 @@ class EvidenceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_unverified_save_is_repaired_and_renumbered_before_publication(self):
         artifact = traceable_points()
-        artifact["acceptanceCriteria"] = checks()
+        artifact["testPoints"][0]["assertions"] = [
+            {k: v for k, v in a.items() if k != "pointId"} for a in checks()
+        ]
         audits = []
 
         async def respond(prompt, *, session_key):
@@ -92,23 +98,25 @@ class EvidenceTests(unittest.IsolatedAsyncioTestCase):
                 )
             row = inventory_case()
             if ":module:" in session_key:
-                self.assertIn("G2", prompt)
+                self.assertIn("P1.a2", prompt)
                 for text in ("待定正文", "待定描述", "unconfirmedBlockIds", "unconfirmed"):
                     self.assertIn(text, prompt)
-                row["criterionSteps"]["G2"] = 1
+                row["assertionSteps"]["P1.a2"] = 1
                 return json.dumps({"cases": [row]})
             if ":evidence_review:" in session_key:
                 audits.append(prompt)
                 self.assertIn("mtx-review-functional-test-cases", prompt)
-                verified = ["G1", "G3"]
+                verified = ["P1.a1", "P1.a3"]
                 if len(audits) > 1:
-                    self.assertIn("G2 未通过步骤核对", prompt)
-                    verified.append("G2")
-                return json.dumps({"issues": [], "verifiedCriteria": verified, "triggerSteps": [1]})
-            self.assertIn("G2 未通过步骤核对", prompt)
+                    self.assertIn("P1.a2 未通过步骤核对", prompt)
+                    verified.append("P1.a2")
+                return json.dumps(
+                    {"issues": [], "verifiedAssertions": verified, "triggerSteps": [1]}
+                )
+            self.assertIn("P1.a2 未通过步骤核对", prompt)
             row["test_steps"] = ["1. 输入最大值", "2. 点击预览", "3. 确认提交", "4. 重开"]
             row["expected_results"] = ["1. 可输入", "2. 预览显示该值", "3. 已保存", "4. 数量一致"]
-            row["criterionSteps"] = {"G1": 1, "G2": 3, "G3": 4}
+            row["assertionSteps"] = {"P1.a1": 1, "P1.a2": 3, "P1.a3": 4}
             return json.dumps({"cases": [row]})
 
         def factory(**_):
@@ -153,12 +161,10 @@ class EvidenceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["pendingConfirmations"], [{"blockId": "U", "items": ["待定描述"]}])
         self.assertEqual(len(audits), 2)
         self.assertEqual(
-            result["acceptanceEvidence"][1]["evidence"],
+            result["assertionEvidence"][1]["evidence"],
             [
                 dict(
                     caseId=result["cases"][0]["case_id"],
-                    assertionId="G2.1",
-                    assertion="提交成功",
                     step=3,
                     stepId="S3",
                     action="3. 确认提交",
@@ -166,8 +172,8 @@ class EvidenceTests(unittest.IsolatedAsyncioTestCase):
                 )
             ],
         )
-        self.assertNotIn("criterionSteps", result["cases"][0])
-        self.assertEqual(result["acceptanceEvidence"][1]["status"], "mapped")
+        self.assertNotIn("assertionSteps", result["cases"][0])
+        self.assertEqual(result["assertionEvidence"][1]["status"], "mapped")
         self.assertNotIn("reviewIssues", result)
 
 

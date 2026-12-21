@@ -115,10 +115,10 @@ class CasePlanningTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("case", plan.findings[0])
         self.assertEqual(len(plan.findings[0]["pointRefs"]), 1)
 
-    async def test_planning_keeps_confirmed_criteria_from_each_source_point(self):
+    async def test_planning_keeps_confirmed_assertions_from_each_source_point(self):
         artifact = traceable_modules("导出", "导出")
-        criteria = {"expectedResult": "保留空白列"}
-        artifact["testPoints"][1]["confirmedCriteria"] = criteria
+        assertions = {"expectedResult": "保留空白列"}
+        artifact["testPoints"][1]["confirmedCriteria"] = assertions
         names = json.dumps(artifact, ensure_ascii=False)
         bot = AsyncMock()
         bot.__aenter__.return_value = bot
@@ -136,10 +136,10 @@ class CasePlanningTests(unittest.IsolatedAsyncioTestCase):
                 workspace=None,
                 session_key="s",
             )
-        self.assertIn(json.dumps(criteria, ensure_ascii=False), bot.run.call_args.args[0])
+        self.assertIn(json.dumps(assertions, ensure_ascii=False), bot.run.call_args.args[0])
         points = _build_model_batches(names, plan)[0]["payload"]["testPoints"]
         self.assertEqual([p["id"] for p in points], ["P1", "P2"])
-        self.assertEqual(points[1]["confirmedCriteria"], criteria)
+        self.assertEqual(points[1]["confirmedCriteria"], assertions)
 
     def test_planning_routes_only_new_scenarios_to_module_batches(self):
         points = {
@@ -171,7 +171,7 @@ class CasePlanningTests(unittest.IsolatedAsyncioTestCase):
     async def test_all_reused_points_return_a_valid_empty_cases_list(self):
         plan = _materialize_plan(
             [group(["P1"], "导出", "F1")],
-            {"P1": point("P1", "导出")},
+            {"P1": planning_points(traceable_modules("导出"))[0]},
             {"F1": finding("C1", "reuse")},
         )
         module_factory = AsyncMock(side_effect=AssertionError("无需调用模块生成"))
@@ -188,7 +188,8 @@ class CasePlanningTests(unittest.IsolatedAsyncioTestCase):
                 history_planning={},
                 from_config=module_factory,
             )
-        self.assertEqual(json.loads(result), {"cases": [], "historicalCaseFindings": plan.findings})
+        self.assertEqual(json.loads(result)["assertionEvidence"][0]["status"], "historical")
+        self.assertEqual(plan.findings[0]["coveredAssertionIds"], ["P1.a1"])
         module_factory.assert_not_called()
 
     async def test_frozen_module_overrides_echo_without_retry_or_wrong_dispatch(self):

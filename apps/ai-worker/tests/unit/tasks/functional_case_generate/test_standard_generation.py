@@ -12,32 +12,17 @@ from testing_agent_ai_worker.tasks.functional_case_generate.detailed_batches imp
 from testing_agent_ai_worker.tasks.functional_case_generate.step_evidence import build_evidence
 from testing_agent_ai_worker.tasks.runtime_json import ModelContractError
 
-from .fixtures import analysis, case, material, traceable_modules
-from .test_step_evidence import criterion
+from .fixtures import analysis, case, material, traceable_modules, verified_review
+from .test_step_evidence import assertion
 
 
 class StandardGenerationTests(unittest.IsolatedAsyncioTestCase):
-    def test_only_criterion_pending_while_another_point_has_no_criteria(self):
-        from testing_agent_ai_worker.tasks.functional_case_generate.point_disputes import (
-            PointDisputes,
-        )
-
-        goal = criterion("G1", "保存", "成功")
-        artifact = {**traceable_modules("甲", "乙"), "acceptanceCriteria": [goal]}
-        disputes = PointDisputes(artifact, {"P1": {"pointId": "P1"}})
-        self.assertEqual(disputes.active(artifact)["acceptanceCriteria"], [])
-        content = {"cases": [{"sourcePoints": [{"stage": "case_names", "pointId": "P2"}]}]}
-        disputes.attach(content)
-        self.assertEqual(content["acceptanceEvidence"], [dict(goal, status="pending", evidence=[])])
-
     async def test_approved_points_need_only_writers_and_one_review_round(self):
         points = traceable_modules("甲", "乙")
         points["testPoints"][0]["id"] = "tp-11"
         points["testPoints"][1]["id"] = "tp-22"
-        points["acceptanceCriteria"] = [
-            dict(criterion(f"G{i}", "登录", "展示首页"), pointIds=[p["id"]])
-            for i, p in enumerate(points["testPoints"], 1)
-        ]
+        for p in points["testPoints"]:
+            p["assertions"][0]["id"] = p["id"] + ".a1"
         calls = Counter()
 
         async def run(prompt, *, session_key):
@@ -53,7 +38,7 @@ class StandardGenerationTests(unittest.IsolatedAsyncioTestCase):
                 row = dict(
                     case(module=target["module"]),
                     generationTargetId=target["id"],
-                    criterionSteps={target["criteria"][0]["id"]: 1},
+                    assertionSteps={target["assertions"][0]["id"]: 1},
                 )
                 return json.dumps({"cases": [row]})
             self.assertIn(CASE_REVIEW_SKILL, prompt)
@@ -61,11 +46,11 @@ class StandardGenerationTests(unittest.IsolatedAsyncioTestCase):
             calls[payload["reviewScope"]] += 1
             if payload["reviewScope"] == "global":
                 self.assertEqual(len(payload["cases"]), 2)
-                return '{"issues":[]}'
+                return verified_review(prompt)
             return json.dumps(
                 dict(
                     issues=[],
-                    verifiedCriteria=list(payload["cases"][0]["criterionSteps"]),
+                    verifiedAssertions=list(payload["cases"][0]["assertionSteps"]),
                     triggerSteps=[1],
                 )
             )
@@ -92,20 +77,20 @@ class StandardGenerationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             [c["sourcePoints"][0]["pointId"] for c in output["cases"]], ["tp-11", "tp-22"]
         )
-        for item in output["acceptanceEvidence"]:
+        for item in output["assertionEvidence"]:
             self.assertEqual(item["status"], "mapped")
-            self.assertEqual(item["evidence"][0]["assertionId"], item["id"] + ".1")
+            self.assertEqual(item["assertionId"], item["pointId"] + ".a1")
 
     def test_point_only_issue_flags_evidence_and_retired_cases_cannot_cover_it(self):
-        goal = criterion("G1", "提交", "成功")
+        goal = assertion("P1.a1", "提交", "成功")
         refs = [{"stage": "case_names", "pointId": "P1"}]
         rows = [
-            dict(case(), case_id=key, sourcePoints=refs, criterionSteps={"G1": 1})
+            dict(case(), case_id=key, sourcePoints=refs, assertionSteps={"P1.a1": 1})
             for key in ("a", "b")
         ]
         (evidence,) = build_evidence([goal], rows, [], [{"testPointIds": ["P1"], "caseIds": []}])
         self.assertEqual(evidence["status"], "needs_review")
-        self.assertEqual([link["assertionId"] for link in evidence["evidence"]], ["G1.1", "G1.2"])
+        self.assertEqual([link["caseId"] for link in evidence["evidence"]], ["a", "b"])
         with self.assertRaises(ModelContractError):
             build_evidence(
                 [goal], [], [dict(caseId="x", decision="invalidate", pointRefs=refs)], []
@@ -135,13 +120,22 @@ class StandardGenerationTests(unittest.IsolatedAsyncioTestCase):
                 targets = json.JSONDecoder().raw_decode(prompt.split("【本批生成目标】\n")[1])[0]
                 writes.append([t["id"] for t in targets])
                 return json.dumps(
-                    dict(cases=[dict(case(t["id"]), generationTargetId=t["id"]) for t in targets])
+                    dict(
+                        cases=[
+                            dict(
+                                case(t["id"]),
+                                generationTargetId=t["id"],
+                                assertionSteps={t["id"] + ".a1": 1},
+                            )
+                            for t in targets
+                        ]
+                    )
                 )
             inputs = json.JSONDecoder().raw_decode(prompt[prompt.index('{"material":') :])[0]
-            self.assertIn(":case_review:", session_key)
+            self.assertIn(":evidence_review:", session_key)
             if len(inputs["cases"]) == 1:
                 self.assertEqual(inputs["cases"][0]["case_title"], "P2")
-                return '{"issues":[]}'
+                return verified_review(prompt)
             issue = dict(
                 kind="clarification",
                 caseIds=[],
@@ -155,7 +149,7 @@ class StandardGenerationTests(unittest.IsolatedAsyncioTestCase):
                     if k.endswith("Ids") and k != "testPointIds"
                 },
             )
-            return json.dumps(dict(issues=[issue]))
+            return verified_review(prompt, [issue])
 
         def factory(**_):
             bot = AsyncMock()
@@ -164,7 +158,7 @@ class StandardGenerationTests(unittest.IsolatedAsyncioTestCase):
             return bot
 
         points = traceable_modules("登录", "登录")
-        points["testPoints"][1]["name"] = "【登录】验证退出"
+        points["testPoints"][1]["title"] = "【登录】验证退出"
 
         async def execute():
             return await run_functional_detailed_case_batches(
@@ -209,7 +203,7 @@ class StandardGenerationTests(unittest.IsolatedAsyncioTestCase):
 
         async def run(prompt, *, session_key):
             if ":module:" not in session_key:
-                return '{"issues":[]}'
+                return verified_review(prompt)
             (target,) = json.JSONDecoder().raw_decode(prompt.split("【本批生成目标】\n")[1])[0]
             writes.append(target["id"])
             if target["id"] == "P2" and writes.count("P2") == 1:
@@ -217,7 +211,11 @@ class StandardGenerationTests(unittest.IsolatedAsyncioTestCase):
             return json.dumps(
                 {
                     "cases": [
-                        dict(case(target["id"], target["module"]), generationTargetId=target["id"])
+                        dict(
+                            case(target["id"], target["module"]),
+                            generationTargetId=target["id"],
+                            assertionSteps={target["id"] + ".a1": 1},
+                        )
                     ]
                 }
             )

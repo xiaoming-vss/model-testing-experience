@@ -23,7 +23,9 @@ def history(size):
         k: dict(
             module="账号",
             title="提交",
-            criteria=[dict(context="编辑", action="提交", expected="成功")],
+            entry="提交",
+            precondition="编辑",
+            assertions=[dict(check="成功")],
         )
         for k in ids
     }
@@ -38,7 +40,12 @@ class ReviewEfficiencyTests(unittest.IsolatedAsyncioTestCase):
         async def review(text, phase):
             if "matches-" in phase:
                 match = payload(text, "targets")
-                self.assertTrue(all("criteria" not in row for row in match["targets"].values()))
+                self.assertTrue(
+                    all(
+                        "assertions" not in row and "entry" in row and "precondition" in row
+                        for row in match["targets"].values()
+                    )
+                )
                 self.assertTrue(
                     all("caseSnapshotId" not in c and c["steps"] for c in match["cases"].values())
                 )
@@ -47,7 +54,7 @@ class ReviewEfficiencyTests(unittest.IsolatedAsyncioTestCase):
                 return json.dumps(dict(verified=list(targets), gaps={}))
             targets = payload(text, "effectiveDecisions")["targets"]
             self.assertTrue(
-                all(v["criterion"] == ["编辑", "提交", "成功"] for v in targets.values())
+                all(v["assertion"] == ["编辑", "提交", "成功"] for v in targets.values())
             )
             calls.append(("proof", list(targets)))
             proofs = {}

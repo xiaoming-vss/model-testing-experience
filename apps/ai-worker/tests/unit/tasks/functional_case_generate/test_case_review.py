@@ -9,7 +9,7 @@ from testing_agent_ai_worker.tasks.functional_case_generate.detailed_batches imp
 )
 from testing_agent_ai_worker.tasks.functional_case_generate.validation import OutputValidationError
 
-from .fixtures import analysis, case, material, traceable_modules
+from .fixtures import analysis, case, material, traceable_modules, verified_review
 from .test_case_planning import group
 
 
@@ -27,23 +27,26 @@ class CaseReviewTests(unittest.IsolatedAsyncioTestCase):
             if ":module:" in session_key:
                 module = "A" if '"module": "A"' in prompt else "B"
                 if module == "A":
-                    self.assertIn("【关联】验证登录", prompt)
+                    self.assertIn("验证关联登录", prompt)
                 return json.dumps(
                     {
                         "cases": [
                             dict(
                                 case(module, module),
+                                assertionSteps={"P1.a1": 1, "P2.a1": 1}
+                                if module == "A"
+                                else {"P3.a1": 1},
                                 generationTargetId="P1" if module == "A" else "P3",
                             )
                         ]
                     }
                 )
             data = json.JSONDecoder().raw_decode(prompt[prompt.index('{"material":') :])[0]
-            if ":case_review:" in session_key:
+            if ":case_review:" in session_key or ":evidence_review:" in session_key:
                 if data["reviewScope"] != "global":
                     self.snapshot.update((c["case_module"], c) for c in data["cases"])
                 if data["reviewScope"] == "global" or data["cases"][0]["case_module"] == "B":
-                    return '{"issues":[]}'
+                    return verified_review(prompt)
                 issue = {
                     "kind": kind,
                     "testPointIds": ["P1"],
@@ -53,9 +56,19 @@ class CaseReviewTests(unittest.IsolatedAsyncioTestCase):
                     "impact": "无法保存",
                     **{k: v for k, v in data["testPoints"][0].items() if k.endswith("Ids")},
                 }
-                return json.dumps({"issues": [issue, issue]})
+                return verified_review(prompt, [issue, issue])
             self.repair = data
-            return json.dumps({"cases": [dict(case("修订后", "A"), generationTargetId="P1")]})
+            return json.dumps(
+                {
+                    "cases": [
+                        dict(
+                            case("修订后", "A"),
+                            generationTargetId="P1",
+                            assertionSteps={"P1.a1": 1, "P2.a1": 1},
+                        )
+                    ]
+                }
+            )
 
         def factory(**_):
             self.tools.append(_.get("tools"))
@@ -81,12 +94,20 @@ class CaseReviewTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([p["pointId"] for p in a["sourcePoints"]], ["P1", "P2"])
         self.assertEqual(a["case_title"], "修订后")
         self.assertEqual(a["case_id"], self.snapshot["A"]["case_id"])
+        self.snapshot["B"]["stepIds"] = ["S1"]
         self.assertEqual(
-            b, {k: v for k, v in self.snapshot["B"].items() if k != "generationTargetId"}
+            b,
+            {
+                k: v
+                for k, v in self.snapshot["B"].items()
+                if k not in ("generationTargetId", "assertionSteps")
+            },
         )
         self.assertEqual([t["id"] for t in self.repair["targets"]], ["P1"])
-        self.assertEqual(self.tools.count(()), 3)
-        self.assertEqual(sum(":case_review:" in k for k in self.calls), 3)
+        self.assertEqual(self.tools.count(()), 4)
+        self.assertEqual(
+            sum(":case_review:" in k or ":evidence_review:" in k for k in self.calls), 4
+        )
         self.assertEqual(result["reviewIssues"][0]["caseIds"], [a["case_id"]])
         self.assertNotIn("historicalCaseFindings", result)
 

@@ -18,19 +18,10 @@ class TraceablePointTest(unittest.TestCase):
         from tests.unit.tasks.functional_case_generate.fixtures import traceable_modules
 
         artifact = traceable_modules("登录", "配置")
-        artifact["coverageGaps"] = [
-            {
-                "id": "G1",
-                "description": "旧候选的并发策略待确认",
-                "blockedCoverage": "并发提交结果",
-                **{k: v for k, v in artifact["testPoints"][0].items() if k.endswith("Ids")},
-            }
-        ]
         batches = _build_model_batches(json.dumps(artifact))
         self.assertEqual([batch["model_name"] for batch in batches], ["登录", "配置"])
         for batch, point in zip(batches, artifact["testPoints"], strict=True):
             self.assertEqual(batch["payload"]["testPoints"], [point])
-            self.assertEqual(batch["payload"]["coverageGaps"], artifact["coverageGaps"])
             self.assertNotIn("categories", batch["payload"])
         with self.assertRaisesRegex(
             ModelContractError,
@@ -49,15 +40,13 @@ class TraceablePointTest(unittest.TestCase):
 
         bad_name = traceable_points()
         bad_name["testPoints"][0]["name"] = "【登录】非法名称SECRET-NAME"
-        with self.assertRaisesRegex(
-            ModelContractError, r"testPoints\[0\] 名称与功能项不一致"
-        ) as batch_exc:
+        with self.assertRaisesRegex(ModelContractError, "additionalProperties") as batch_exc:
             _build_model_batches(json.dumps(bad_name))
         self.assertNotIn("SECRET-NAME", str(batch_exc.exception))
         self.assertIsInstance(batch_exc.exception.__cause__, TraceableTestPointsError)
 
         bad_ref = traceable_points()
-        bad_ref["testPoints"][0]["materialBlockIds"] = ["SECRET-BLOCK-ID"]
+        bad_ref["testPoints"][0]["materialBlockIds"].append("SECRET-BLOCK-ID")
         with self.assertRaisesRegex(
             ModelContractError, r"testPoints\[0\]\.materialBlockIds 引用了不存在的标识"
         ) as ref_exc:
@@ -98,7 +87,7 @@ class TraceablePointTest(unittest.TestCase):
             "scopeQuestionIds": [],
         }
         value = {
-            "schemaVersion": "1.0",
+            "schemaVersion": "2.0",
             "artifactType": "traceable_test_points",
             "reviewStatus": "independent_reviewed",
             "testPoints": [
@@ -106,12 +95,14 @@ class TraceablePointTest(unittest.TestCase):
                     "id": "P1",
                     "module": "配置",
                     "dimension": "功能场景",
-                    "name": "【配置】验证保存配置",
+                    "title": "验证保存配置",
+                    "entry": "配置",
+                    "precondition": "已登录",
+                    "assertions": [dict(id="P1.a1", check="已保存", materialBlockIds=["B1"])],
                     "basis": "direct",
                     **refs,
                 }
             ],
-            "coverageGaps": [],
         }
         text = validate_output(
             "traceable_case_names",
@@ -127,7 +118,7 @@ class TraceablePointTest(unittest.TestCase):
             batches[0]["payload"]["testPoints"],
             value["testPoints"],
         )
-        value["testPoints"][0]["materialBlockIds"] = ["unknown"]
+        value["testPoints"][0]["materialBlockIds"].append("unknown")
         with self.assertRaisesRegex(
             ModelContractError, "testPoints\\[0\\]\\.materialBlockIds"
         ) as exc:
@@ -159,20 +150,8 @@ class TraceableReviewTest(unittest.IsolatedAsyncioTestCase):
         from tests.unit.tasks.functional_case_generate.fixtures import analysis, traceable_modules
 
         draft = traceable_modules("设备扫描")
-        draft["testPoints"][0]["name"] = "【设备扫描】验证扫描失败后提示检查网络"
-        draft["coverageGaps"] = [
-            {
-                "id": "G1",
-                "description": "请确认扫描失败提示的错误码",
-                "blockedCoverage": "逐个核对错误码与提示的映射",
-                "materialBlockIds": ["B1"],
-                "testObjectIds": [],
-                "impactAreaIds": [],
-                "riskIds": [],
-                "materialQuestionIds": [],
-                "scopeQuestionIds": [],
-            }
-        ]
+        draft["testPoints"][0]["title"] = "【设备扫描】验证扫描失败后提示检查网络"
+        draft["testPoints"][0]["assertions"][0]["exclusionReason"] = "不测错误码"
         material = {
             "materialBlocks": [
                 {"id": "B1", "content": {"text": "扫描失败提示检查网络。本期不关注具体错误码。"}}
@@ -180,14 +159,16 @@ class TraceableReviewTest(unittest.IsolatedAsyncioTestCase):
             "questions": [],
         }
         scope = analysis()
-        scope["testObjects"] = [{"id": "O1", "description": "具体错误码不在本期验收范围"}]
+        scope["testObjects"] = [
+            {"id": "O1", "entries": ["入口"], "description": "具体错误码不在本期验收范围"}
+        ]
         phases = []
 
         async def generate(prompt, phase):
             phases.append(phase)
             if phase != "generate":
                 self.assertIn("具体错误码不在本期验收范围", prompt)
-                self.assertIn(json.dumps(draft["testPoints"], ensure_ascii=False), prompt)
+                self.assertIn("不测错误码", prompt)
                 self.assertNotIn("逐个核对错误码与提示的映射", prompt)
             return json.dumps(draft if phase == "generate" else {"issues": []})
 
@@ -208,11 +189,10 @@ class TraceableReviewTest(unittest.IsolatedAsyncioTestCase):
             )
 
         self.assertEqual(result["testPoints"], draft["testPoints"])
-        self.assertEqual(result["coverageGaps"], [])
         self.assertEqual(result["reviewStatus"], "independent_reviewed")
-        self.assertEqual(set(phases), {"generate", "audit-0-basis-0", "audit-0-coverage-1"})
+        self.assertEqual(set(phases), {"generate", "audit-0-basis-1", "audit-0-global_coverage-0"})
 
-    async def test_revision_and_review_correction_preserve_confirmed_criteria(self):
+    async def test_revision_and_review_correction_preserve_confirmed_assertions(self):
         import tempfile
         from pathlib import Path
 
@@ -228,7 +208,7 @@ class TraceableReviewTest(unittest.IsolatedAsyncioTestCase):
         value = traceable_modules("配置")
         condition = "配置名称允许一个空格"
         expected = "保存后保留空格"
-        revised_criteria = {"condition": condition, "expectedResult": expected}
+        revised_assertions = {"condition": condition, "expectedResult": expected}
         phases = []
         point = value["testPoints"][0]
         point["confirmedCriteria"] = {"condition": condition, "expectedResult": "保存后删除空格"}
@@ -236,7 +216,7 @@ class TraceableReviewTest(unittest.IsolatedAsyncioTestCase):
             "kind": "unsupported",
             "targetType": "testPoint",
             "targetId": point["id"],
-            "issue": "名称缺少验收条件",
+            "issue": "名称缺少断言",
             "suggestion": "明确含空格的场景",
             **{key: ids for key, ids in point.items() if key.endswith("Ids")},
         }
@@ -248,15 +228,13 @@ class TraceableReviewTest(unittest.IsolatedAsyncioTestCase):
                 return json.dumps(value, ensure_ascii=False)
             if phase == "correct-0":
                 self.assertIn('"allowConfirmedCriteria": true', prompt)
-                point["name"] += "后保留空格"
+                point["title"] += "后保留空格"
                 point["confirmedCriteria"]["condition"] = "配置名称允许两个空格"
                 return json.dumps(value, ensure_ascii=False)
             self.assertIn(f'"instruction": "{condition}"', prompt)
-            self.assertIn(
-                f'"previousCriteria": {{"P1": {{"expectedResult": "{expected}"}}}}', prompt
-            )
-            self.assertIn(json.dumps(revised_criteria, ensure_ascii=False), prompt)
-            return json.dumps({"issues": [issue] if phase == "audit-0-basis-0" else []})
+            for text in revised_assertions.values():
+                self.assertIn(text, prompt)
+            return json.dumps({"issues": [issue] if phase == "audit-0-basis-1" else []})
 
         with tempfile.TemporaryDirectory() as tmp:
             ref = Path(tmp) / "skills/test/references"
@@ -272,7 +250,7 @@ class TraceableReviewTest(unittest.IsolatedAsyncioTestCase):
                 skill_name="test",
                 point_revision={
                     "instruction": condition,
-                    "previousCriteria": {"P1": {"expectedResult": expected}},
+                    "previousPoints": {"P1": {"confirmedCriteria": {"expectedResult": expected}}},
                 },
             )
         self.assertEqual(phases.count("generate"), 1)
@@ -280,7 +258,7 @@ class TraceableReviewTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(json.loads(result)["reviewStatus"], "independent_reviewed")
         self.assertEqual(
             _build_model_batches(result)[0]["payload"]["testPoints"][0]["confirmedCriteria"],
-            revised_criteria,
+            revised_assertions,
         )
 
     async def test_review_calls_use_independent_agent_contexts(self):
@@ -422,7 +400,7 @@ class TraceableReviewTest(unittest.IsolatedAsyncioTestCase):
             "scopeQuestionIds": [],
         }
         value = {
-            "schemaVersion": "1.0",
+            "schemaVersion": "2.0",
             "artifactType": "traceable_test_points",
             "reviewStatus": "self_review_only",
             "testPoints": [
@@ -430,12 +408,14 @@ class TraceableReviewTest(unittest.IsolatedAsyncioTestCase):
                     "id": "P1",
                     "module": "配置",
                     "dimension": "功能场景",
-                    "name": "【配置】验证保存配置",
+                    "title": "验证保存配置",
+                    "entry": "配置",
+                    "precondition": "已登录",
+                    "assertions": [dict(id="P1.a1", check="已保存", materialBlockIds=["B1"])],
                     "basis": "direct",
                     **refs,
                 }
             ],
-            "coverageGaps": [],
         }
         issue = {
             "kind": "unsupported",
@@ -469,41 +449,30 @@ class TraceableReviewTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["reviewStatus"], "independent_review_failed")
         self.assertEqual(result["reviewIssues"][0]["targetId"], "P1")
 
-    async def test_review_must_not_reference_unknown_input_or_target(self):
-        from testing_agent_ai_worker.tasks.functional_case_generate.traceable_review import (
-            _validate_review,
-        )
+    def test_review_must_not_reference_unknown_input_or_target(self):
         from testing_agent_ai_worker.tasks.functional_case_generate.validation import (
-            OutputValidationError,
+            validate_traceable_points,
         )
 
-        refs = {
-            "materialBlockIds": ["B1"],
-            "testObjectIds": [],
-            "impactAreaIds": [],
-            "riskIds": [],
-            "materialQuestionIds": [],
-            "scopeQuestionIds": [],
-        }
-        issue = {
-            "kind": "unsupported",
-            "targetType": "testPoint",
-            "targetId": "P2",
-            "issue": "缺少条件",
-            "suggestion": "补充条件",
-            **refs,
-        }
-        material = {"materialBlocks": [{"id": "B1"}], "questions": []}
-        scope = {"testObjects": [], "impactAreas": [], "risks": [], "openQuestions": []}
-        with self.assertRaises(OutputValidationError):
-            _validate_review({"issues": [issue]}, "basis", [{"id": "P1"}], material, scope)
-        issue["targetId"] = "P1"
-        issue["materialBlockIds"] = ["missing"]
-        with self.assertRaises(OutputValidationError):
-            _validate_review({"issues": [issue]}, "basis", [{"id": "P1"}], material, scope)
-        issue.update(kind="missing", targetType="missing", targetId=None, materialBlockIds=[])
-        with self.assertRaisesRegex(OutputValidationError, "遗漏测试点缺少材料依据"):
-            _validate_review({"issues": [issue]}, "coverage", [], material, scope)
+        from .fixtures import analysis, material, traceable_points
+
+        value = traceable_points()
+        issue = dict(
+            kind="unsupported",
+            targetType="assertion",
+            targetId="P1.a2",
+            issue="未知",
+            suggestion="修正",
+            **{k: v for k, v in value["testPoints"][0].items() if k.endswith("Ids")},
+        )
+        value["reviewIssues"] = [issue]
+        with self.assertRaises(ModelContractError):
+            validate_traceable_points(value, material(), analysis())
+        issue["targetId"] = "P1.a1"
+        validate_traceable_points(value, material(), analysis())
+        issue["materialBlockIds"] = ["unknown"]
+        with self.assertRaises(ModelContractError):
+            validate_traceable_points(value, material(), analysis())
 
     async def test_traceable_review_raises_model_contract_error_on_invalid_candidate(self):
         import tempfile
@@ -519,7 +488,7 @@ class TraceableReviewTest(unittest.IsolatedAsyncioTestCase):
         )
 
         bad_ref = traceable_points()
-        bad_ref["testPoints"][0]["materialBlockIds"] = ["SECRET-BLOCK-ID"]
+        bad_ref["testPoints"][0]["materialBlockIds"].append("SECRET-BLOCK-ID")
         bad_schema = traceable_points()
         bad_schema["testPoints"][0]["dimension"] = "SECRET-DIM"
         cases = [

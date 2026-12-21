@@ -13,13 +13,13 @@ from .test_coverage_reconciliation import agent, fresh, stored
 
 
 class ScopedCoverageTests(unittest.IsolatedAsyncioTestCase):
-    async def test_partial_history_carries_only_proven_criteria(self):
+    async def test_partial_history_carries_only_proven_assertions(self):
         ref = dict(stage="case_names", pointId="p")
         goals = [
-            dict(id=k, pointIds=["p"], context="编辑", action="提交", expected=v)
+            dict(id=k, pointId="p", check=v, materialBlockIds=["B1"])
             for k, v in (("g1", "成功"), ("g2", "列表同步"))
         ]
-        points = {"P1": dict(module="登录", title="提交成功", ref=ref, criteria=goals)}
+        points = {"P1": dict(module="登录", title="提交成功", ref=ref, assertions=goals)}
         findings = {"L1": library_findings([stored("old")])[0]}
         proof = dict(caseId="L1", trigger=1, observation=1, triggerQuote="提交", resultQuote="成功")
         review = agent(
@@ -29,9 +29,10 @@ class ScopedCoverageTests(unittest.IsolatedAsyncioTestCase):
             [dict(pointIds=["P1"], module="登录", findingId="L1")], points, findings, review
         )
         plan = _materialize_plan(groups, points, findings)
-        self.assertEqual(plan.targets[0]["criteria"], goals[1:])
+        self.assertEqual(plan.targets[0]["assertions"], goals[1:])
+        self.assertEqual(plan.findings[0]["coveredAssertionIds"], ["g1"])
         case = fresh("c", "p")
-        case.update(criterionSteps={"g2": 1}, expected_results=["列表同步"])
+        case.update(assertionSteps={"g2": 1}, expected_results=["列表同步"])
         evidence = build_evidence(goals, [case], plan.findings, [])
         self.assertEqual(evidence[0]["historicalCaseId"], "old")
         self.assertEqual(evidence[1]["evidence"][0]["caseId"], "c")

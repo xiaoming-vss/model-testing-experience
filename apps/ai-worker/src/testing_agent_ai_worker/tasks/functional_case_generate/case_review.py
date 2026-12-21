@@ -197,7 +197,6 @@ def _review_operations(
             "testPoints": [
                 p for b in batches for p in b["payload"]["testPoints"] if p["id"] in point_ids
             ],
-            "coverageGaps": batches[0]["payload"].get("coverageGaps", []),
             "reviewIssues": [
                 i
                 for b in batches
@@ -215,7 +214,6 @@ def _review_operations(
             [
                 *selected_targets,
                 *data["testPoints"],
-                *data["coverageGaps"],
                 *data["previousIssues"],
                 *data["reviewIssues"],
             ],
@@ -236,9 +234,7 @@ def _review_operations(
             for target in ownership if ownership is not None else targets:
                 if target["id"] not in selected:
                     module = target["module"]
-                    owners.setdefault(module, []).append(
-                        target["title"].removeprefix(f"【{module}】")
-                    )
+                    owners.setdefault(module, []).append(target["title"])
             inputs["otherModules"] = owners
         if not local:
             # Paths and conditions already include the complete execution semantics.
@@ -250,7 +246,7 @@ def _review_operations(
                 testPoints=[p for p in index["testPoints"] if p["id"] in visible_points],
                 cases=[c for c in index["cases"] if c["generationTargetId"] in selected],
             )
-        scoped_checks = bool(local and any(t.get("criteria") for t in inputs["targets"]))
+        scoped_checks = bool(local and any(t.get("assertions") for t in inputs["targets"]))
         aliases = {f"C{index}": c["case_id"] for index, c in enumerate(originals, 1)}
         if len(originals) > 12 and prior is None:
             inputs["cases"] = [
@@ -263,7 +259,7 @@ def _review_operations(
         def validate_review(out: dict) -> None:
             _check_issues(out, inputs)
             if scoped_checks:
-                missing_checks(inputs, out["verifiedCriteria"])
+                missing_checks(inputs, out["verifiedAssertions"])
                 missing_triggers(inputs, out["triggerSteps"])
 
         result = await call(
@@ -276,7 +272,7 @@ def _review_operations(
             issue["caseIds"] = [aliases.get(k, k) for k in issue["caseIds"]]
         issues = [i for i in result["issues"] if _in_scope(i, inputs)]
         if scoped_checks:
-            for item in missing_checks(inputs, result["verifiedCriteria"]) + missing_triggers(
+            for item in missing_checks(inputs, result["verifiedAssertions"]) + missing_triggers(
                 inputs, result["triggerSteps"]
             ):
                 if _in_scope(item, inputs):
@@ -431,7 +427,7 @@ async def review_cases(
     retained = list(issues)
     checks = []
     for batch in batches:
-        selected = {t["id"] for t in batch["targets"] if t.get("criteria")} & revised
+        selected = {t["id"] for t in batch["targets"] if t.get("assertions")} & revised
         prior = [i for i in issues if (ids := _affected(i, updated)) and ids <= selected]
         if not prior:
             continue
@@ -462,9 +458,9 @@ async def recheck_revision(
     """Review changed paths once. Each case is a local target in the revision."""
     original = {c["case_id"]: c for c in previous.get("cases", []) if c.get("case_id")}
     bindings: dict[str, dict[str, int]] = {}
-    for row in previous.get("acceptanceEvidence", []):
+    for row in previous.get("assertionEvidence", []):
         for link in row["evidence"]:
-            bindings.setdefault(link["caseId"], {})[row["id"]] = link["step"]
+            bindings.setdefault(link["caseId"], {})[row["assertionId"]] = link["step"]
     old_issues = []
     for issue in previous.get("reviewIssues", []):
         ids = issue.get("caseIds", [])
@@ -492,11 +488,11 @@ async def recheck_revision(
             and old.get("expected_results") == case["expected_results"]
         ):
             case["stepIds"] = old["stepIds"]
-        if case.get("criterionSteps"):
+        if case.get("assertionSteps"):
             ensure_step_ids(case)
         if (
             any(case.get(k) != old.get(k) for k in fields)
-            or bindings.get(key, {}) != case.get("criterionSteps", {})
+            or bindings.get(key, {}) != case.get("assertionSteps", {})
             or (old.get("stepIds") and old["stepIds"] != case.get("stepIds"))
         ):
             changed.add(key)
@@ -518,7 +514,9 @@ async def recheck_revision(
                 title=c["case_title"],
                 pointRefs=c["sourcePoints"],
                 ruleImpacts=[],
-                criteria=[g for g in batch["criteria"] if g["id"] in c.get("criterionSteps", {})],
+                assertions=[
+                    g for g in batch["assertions"] if g["id"] in c.get("assertionSteps", {})
+                ],
             )
             for c in rows
             if c["case_module"] == module

@@ -36,11 +36,12 @@ class RequirementAnswerHandoffSkillTests(unittest.TestCase):
                 if name == "mtx-generate-traceable-test-points":
                     self.assertIn("对应测试点的 `confirmedCriteria`", content)
                     self.assertIn("需求本身的变更按材料整理流程确认", content)
-                    self.assertIn("`coverageGaps: []`", content)
                     input_fields = (root / name / "references/input-fields.md").read_text(
                         encoding="utf-8"
                     )
-                    self.assertIn("`testObjects[].description` 中的本期范围决定", input_fields)
+                    self.assertRegex(
+                        input_fields, r"`testObjects\[\]\.description`[^。]*中的本期范围决定"
+                    )
                     checked += 1
                     continue
                 self.assertIn("同次冻结测试点的 `confirmedCriteria`", content)

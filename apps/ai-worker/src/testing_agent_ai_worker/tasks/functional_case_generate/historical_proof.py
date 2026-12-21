@@ -103,14 +103,14 @@ async def prove_ordered(
 
     async def batch(start: int) -> set[str]:
         keys = ids[start : start + width]
-        targets = {k: dict(case=checks[k][1], criterion=checks[k][2]) for k in keys}
+        targets = {k: dict(case=checks[k][1], assertion=checks[k][2]) for k in keys}
         cases = {
             k: case_view(bodies[k]) for k in dict.fromkeys(t["case"] for t in targets.values())
         }
 
         def check(out: dict) -> None:
             if (out["proofs"].keys() | out["gaps"].keys()) - targets.keys():
-                raise ModelContractError("只能引用本批验收条件 E 编号")
+                raise ModelContractError("只能引用本批断言 E 编号")
 
         try:
             raw = await generate_validated(
@@ -126,7 +126,7 @@ async def prove_ordered(
         except OutputValidationError:
             return set(keys)
         out = json.loads(raw)
-        # A reported gap vetoes a simultaneous proof for that criterion only.
+        # A reported gap vetoes a simultaneous proof for that assertion only.
         misses = (targets.keys() - out["proofs"].keys()) | out["gaps"].keys()
         for k, proofs in out["proofs"].items():
             if k in misses:
@@ -149,8 +149,8 @@ async def prove_ordered(
 
     jobs = []
     async for owner, (alias, point) in claims:
-        for position, criterion in enumerate(point.get("criteria", [])):
-            detail = [criterion[k] for k in ("context", "action", "expected")]
+        for position, assertion in enumerate(point.get("assertions", [])):
+            detail = [point.get("precondition", ""), point.get("entry", ""), assertion["check"]]
             checks[f"E{len(checks) + 1}"] = (owner, alias, detail, position)
             ids.append(f"E{len(checks)}")
             if not balance_tail and len(ids) % width == 0:

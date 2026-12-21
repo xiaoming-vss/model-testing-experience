@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
-import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -16,23 +15,11 @@ from testing_agent_ai_worker.core.errors import UserFacingError
 from testing_agent_ai_worker.skill_names import CASE_RELATIONS_SKILL, SCOPE_SKILL, TEST_POINTS_SKILL
 
 from .confirmed_rules import with_decisions
-from .coverage import build_inventory
 from .module_execution import module_dispatch, prepare_module_workspace
 from .pending_material import generation_material
 from .point_revision import PointRevision
 from .traceable_review import generate_traceable_points
-from .validation import generate_validated
-
-
-def retained_exclusions(criteria: list[dict], instruction: str) -> list[dict]:
-    """Only explicit restore commands for a frozen ID can reopen a condition."""
-    restored = set(
-        re.findall(
-            r"(?:^|[；;。\n])\s*(?:请)?恢复(?:已排除的?)?(?:验收条件|判据)?[：:\s]*([\w.-]+)\s*(?=$|[，,；;。\n])",
-            instruction,
-        )
-    )
-    return [row for row in criteria if row.get("exclusionReason") and row["id"] not in restored]
+from .validation import OutputValidationError, block_gaps, generate_validated, validate_output
 
 
 def _analysis_material(text: str) -> dict[str, Any] | None:
@@ -176,7 +163,6 @@ async def run_functional_skill_step(
     media: list[str] | None = None,
     point_revision: PointRevision | None = None,
     previous_points: list[dict] | None = None,
-    previous_criteria: list[dict] | None = None,
     from_config: Callable[..., Any] | None = None,
 ) -> str:
     """执行单步 skill。"""
@@ -215,41 +201,11 @@ async def run_functional_skill_step(
                 Path(workspace) / "skills" / skill_name,
                 parallel and len(scope.get("testObjects", [])) >= 2,
             )
-            goals = {}
-            previous_exclusions = []
-            if is_revision:
-                instruction = (point_revision or {}).get("instruction", "")
-                previous_exclusions = retained_exclusions(previous_criteria or [], instruction)
-                if previous_exclusions:
-                    message += "\n【上轮已排除条件】" + json.dumps(
-                        previous_exclusions, ensure_ascii=False
-                    )
-                goals = {
-                    row["id"]: {
-                        k: row[k] for k in ("context", "action", "expected", "materialBlockIds")
-                    }
-                    for row in previous_criteria or []
-                    if row not in previous_exclusions
-                }
-                message += "\n【上轮测试点回归范围】" + json.dumps(
+            if is_revision and "【当前阶段产物】" not in input_text:
+                message += "\n【上轮测试点，保留未要求变更的断言和排除理由】" + json.dumps(
                     previous_points or [], ensure_ascii=False
                 )
-            if not goals and not previous_exclusions:
-                rules = (
-                    Path(workspace) / "skills" / skill_name / "references" / "coverage-inventory.md"
-                )
-                inventory_rules = rules.read_text(encoding="utf-8")
-
-                async def analyze(phase: str, prompt: str) -> Any:
-                    async with factory(config_path=config_path, workspace=workspace) as analyst:
-                        return await analyst.run(
-                            prompt, session_key=f"{session_key}:coverage-{phase}", **media_args
-                        )
-
-                goals = await build_inventory(inventory_rules, projected, scope, analyze)
             return await generate_traceable_points(
-                goals=goals,
-                previous_exclusions=previous_exclusions,
                 generation_input=message,
                 parallel_draft=parallel,
                 point_rules=point_rules,
@@ -274,10 +230,69 @@ async def run_functional_skill_step(
         analysis_material = (
             _analysis_material(input_text) if stage == "requirement_analysis" else None
         )
-        return await generate_validated(
+        output = await generate_validated(
             stage=stage,
+            defer_closure=analysis_material is not None,
             inputs=message,
             material=analysis_material,
             generate=lambda prompt: bot.run(prompt, session_key=session_key, **media_args),
             expected_case_ids=expected_case_ids,
         )
+        if analysis_material is None:
+            return output
+        scope = json.loads(output)
+        gaps = block_gaps(scope, analysis_material)
+        if not gaps:
+            return output
+        blocks = [
+            {"id": b["id"], "text": b.get("content", b.get("text", ""))}
+            for b in analysis_material["materialBlocks"]
+            if b["id"] in gaps
+        ]
+        targets = {
+            name: [
+                {k: v for k, v in row.items() if k in ("id", "name", "description", "question")}
+                for row in scope[name]
+            ]
+            for name in ("testObjects", "risks", "openQuestions")
+        }
+        covered = {
+            key
+            for name in (*targets, "impactAreas")
+            for row in scope[name]
+            for key in row["sourceBlockIds"]
+        }
+        prompt = (
+            "仅核销下列材料块。重叠块保留已有关联并撤销排除。遗漏块用 assignments 关联已有目标，或新增对象、风险、问题，或给出不可测试原因。"
+            + json.dumps(
+                dict(blocks=blocks, overlap=sorted(gaps & covered), targets=targets),
+                ensure_ascii=False,
+            )
+        )
+        patch = json.loads(
+            await generate_validated(
+                stage="scope_reconciliation",
+                inputs=prompt,
+                max_repairs=0,
+                generate=lambda text: bot.run(text, session_key=session_key + ":reconcile"),
+            )
+        )
+        scope["nonTestableBlocks"] = [
+            r for r in scope["nonTestableBlocks"] if r["blockId"] not in gaps
+        ]
+        for name in targets:
+            for row in patch.get(name, []):
+                if not row["sourceBlockIds"] or not set(row["sourceBlockIds"]) <= gaps:
+                    raise OutputValidationError("增量分析超出核销范围")
+                scope[name].append(row)
+        for row in patch["assignments"]:
+            target = next((r for r in scope[row["collection"]] if r["id"] == row["targetId"]), None)
+            if target is None or row["blockId"] not in gaps:
+                raise OutputValidationError("增量分析引用无效")
+            if row["blockId"] not in target["sourceBlockIds"]:
+                target["sourceBlockIds"].append(row["blockId"])
+        scope["nonTestableBlocks"].extend(patch["nonTestableBlocks"])
+        try:
+            return validate_output(stage, json.dumps(scope), material=analysis_material)
+        except ValueError as exc:
+            raise OutputValidationError("增量分析后材料块未完整核销") from exc

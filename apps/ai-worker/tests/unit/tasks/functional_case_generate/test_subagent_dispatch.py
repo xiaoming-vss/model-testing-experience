@@ -17,6 +17,8 @@ from testing_agent_ai_worker.tasks.functional_case_generate.traceable_review imp
 from testing_agent_ai_worker.tasks.functional_case_generate.validation import OutputValidationError
 from tests.unit.tasks.functional_case_generate.fixtures import analysis, case, traceable_modules
 
+from .fixtures import excluded_points
+
 
 class RecordingAgent:
     def __init__(self):
@@ -42,7 +44,7 @@ class SubagentDispatchTest(unittest.IsolatedAsyncioTestCase):
         import tempfile
         from pathlib import Path
 
-        points = traceable_modules(*(f"模块{i}" for i in range(21)))
+        points = traceable_modules(*(f"模块{i}" for i in range(26)))
         seen = {}
 
         async def generate(prompt, phase):
@@ -71,21 +73,20 @@ class SubagentDispatchTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             set(seen),
             {
-                "audit-0-basis-0",
                 "audit-0-basis-1",
                 "audit-0-basis-2",
-                "audit-0-coverage-3",
+                "audit-0-global_coverage-0",
             },
         )
-        self.assertNotIn('"id": "P21"', seen["audit-0-basis-0"])
-        self.assertIn('"id": "P21"', seen["audit-0-basis-2"])
-        self.assertIn("test review rules", seen["audit-0-basis-0"])
+        self.assertNotIn('"id": "P26"', seen["audit-0-basis-1"])
+        self.assertIn('"id": "P26"', seen["audit-0-basis-2"])
+        self.assertIn("test review rules", seen["audit-0-basis-1"])
 
-    async def test_large_basis_review_splits_at_ten_with_delegation(self):
+    async def test_large_basis_review_splits_at_twenty_five_with_delegation(self):
         import tempfile
         from pathlib import Path
 
-        points = traceable_modules(*(f"模块{i}" for i in range(21)))
+        points = traceable_modules(*(f"模块{i}" for i in range(26)))
         seen = {}
 
         async def generate(prompt, phase):
@@ -111,10 +112,10 @@ class SubagentDispatchTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(json.loads(result)["reviewStatus"], "independent_reviewed")
         self.assertEqual(
             {name for name in seen if "basis" in name},
-            {"audit-0-basis-0", "audit-0-basis-1", "audit-0-basis-2"},
+            {"audit-0-basis-1", "audit-0-basis-2"},
         )
-        self.assertIn('"id": "P21"', seen["audit-0-basis-2"])
-        self.assertNotIn('"id": "P21"', seen["audit-0-basis-0"])
+        self.assertIn('"id": "P26"', seen["audit-0-basis-2"])
+        self.assertNotIn('"id": "P26"', seen["audit-0-basis-1"])
 
     async def test_detailed_revision_dispatches_modules_and_keeps_identity(self):
         calls = []
@@ -127,7 +128,7 @@ class SubagentDispatchTest(unittest.IsolatedAsyncioTestCase):
         def factory(**_):
             return Bot()
 
-        names = json.dumps(traceable_modules("登录"), ensure_ascii=False)
+        names = json.dumps(excluded_points("登录"), ensure_ascii=False)
         old = {**case(module="登录"), "case_id": "existing-id"}
         result = await run_functional_detailed_case_batches(
             source_text="冻结材料",
@@ -195,9 +196,9 @@ class SubagentDispatchTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(await run("generate"), "delegated")
         self.assertEqual(await run("correct-0"), "normal")
-        self.assertEqual(await run("audit-0-basis-0"), "delegated")
+        self.assertEqual(await run("audit-0-basis-1"), "delegated")
         self.assertEqual(parent.calls[1][2]["session_key"], "session:correct-0")
-        self.assertEqual(reviewer.calls[0][2]["session_key"], "session:audit-0-basis-0")
+        self.assertEqual(reviewer.calls[0][2]["session_key"], "session:audit-0-basis-1")
         self.assertEqual(reviewer.calls[0][2]["delegation_kind"], "test_point_review")
 
     async def test_backend_without_delegation_keeps_existing_behavior(self):
