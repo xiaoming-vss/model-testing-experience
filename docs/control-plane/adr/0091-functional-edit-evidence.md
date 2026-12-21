@@ -3,6 +3,8 @@
 - 状态：已接受
 - 日期：2026-12-21
 - 消费方：控制面、AI Worker、Studio、测试点与完整用例默认技能
+- 取代：—
+- 被取代：—
 - 关联：[功能生成的业务规则归属](0089-functional-skill-inputs.md)、[候选处置和修订](0090-candidate-references-and-revisions.md)
 
 ## 材料和覆盖

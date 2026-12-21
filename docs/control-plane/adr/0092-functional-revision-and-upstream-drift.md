@@ -3,6 +3,8 @@
 - 状态：已接受
 - 日期：2026-12-21
 - 消费方：控制面、AI Worker、Studio、功能测试默认技能
+- 取代：—
+- 被取代：—
 - 关联：[定向复核](0088-functional-target-recheck.md)、[业务规则归属](0089-functional-skill-inputs.md)、[引用保护](0090-candidate-references-and-revisions.md)、[编辑与步骤证据](0091-functional-edit-evidence.md)
 
 ## 上游切换不改写下游

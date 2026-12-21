@@ -3,7 +3,7 @@
 - 日期：2026-12-16
 - 状态：调度和步骤引用校验通过，真实模型复测待验证
 - 负责人：AI Worker 维护者
-- 来源：[两组真实模型验收](2026-12-16-two-sample-live.md)、[可复现的合成用例测试](../../../apps/ai-worker/tests/unit/tasks/functional_case_generate/test_criterion_recovery.py)
+- 来源：[两组真实模型验收](2026-12-16-two-sample-live.md)、原合成用例测试 `test_criterion_recovery.py`（已在 [v2.0 改造](../../control-plane/adr/0093-functional-pipeline-v2-assertions.md) 中移除）
 - 关联：[完整用例生成](../module-case-generation.md)、[ADR 0057](../../control-plane/adr/0057-functional-case-review.md)
 
 ## 输入与方法

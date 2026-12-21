@@ -3,6 +3,8 @@
 - 状态：已接受
 - 日期：2026-12-21
 - 消费方：控制面、Studio、AI Worker、功能测试默认技能
+- 取代：—
+- 被取代：—
 - 关联：[功能生成的业务规则归属](0089-functional-skill-inputs.md)
 
 切换采用后，已有下游和修订分支仍需读取原版本。候选详情增加可选的 `blockingReferences`，默认空数组。每项给出 `chainKind`、`stage`、`relation`、`isCurrent` 和对应的 `candidateId` 或 `attemptId`。Studio 据此提示并禁用拒绝和删除，采用仍可切换。旧客户端可忽略新增字段，旧服务端缺失该字段时由服务端裁决处置。

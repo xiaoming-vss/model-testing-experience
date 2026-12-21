@@ -3,6 +3,8 @@
 - 状态：已接受
 - 日期：2026-12-21
 - 消费方：控制面默认技能库、AI Worker 的材料整理、范围分析、测试点和完整用例任务
+- 取代：—
+- 被取代：—
 - 关联：[完整用例审核](0086-functional-skill-review.md)、[定向复核](0088-functional-target-recheck.md)
 
 材料整理与下游重生成使用同一份已采用反馈。新增自包含的 `mtx-resolve-adopted-feedback`，以 mode 区分 extract 和 verify，输入 records 和复核所需的 draft。Worker 只向需要处理反馈的阶段分发技能。沿用已确认来源的摘要判定和草稿中冻结的决定。缺失或空白技能阻断本次提取，不回退到代码内的业务提示。仍校验反馈编号集合、用户原文引用、冲突和输出结构。
