@@ -128,3 +128,127 @@ def test_condition_ledger_rejects_stale_sources_and_ambiguous_coverage() -> None
         validate_traceable_test_points(
             {**value, "acceptanceCriteria": [criterion, criterion]}, *sources()
         )
+
+
+def reviewed_points():
+    value = artifact()
+    p = value["testPoints"][0]
+    value["testPoints"].append(dict(p, id="P2", name="【配置】验证更新"))
+    p["confirmedCriteria"] = {"expectedResult": "已保存"}
+    value["acceptanceCriteria"] = [
+        dict(
+            id="G1",
+            context="配置",
+            action="提交",
+            expected="成功",
+            materialBlockIds=["B1"],
+            pointIds=["P1"],
+        )
+    ]
+    value["reviewStatus"] = "independent_review_failed"
+    value["coverageGaps"] = [
+        dict(id="gap", description="缺口", blockedCoverage="缺少说明", **refs())
+    ]
+    value["reviewIssues"] = [
+        dict(
+            kind="missing" if target is None else "unsupported",
+            targetType=kind,
+            targetId=target,
+            issue="复核来源",
+            suggestion="确认",
+            **refs(),
+        )
+        for kind, target in [
+            ("testPoint", "P1"),
+            ("testPoint", "P2"),
+            ("missing", None),
+            ("coverageGap", "gap"),
+        ]
+    ]
+    validate_traceable_test_points(value, *sources())
+    return value
+
+
+def test_edit_cannot_drop_conditions_or_clear_all_points():
+    from testing_agent.domain.point_edits import reconcile_point_edit
+
+    old = reviewed_points()
+    with pytest.raises(ValueError, match="G1"):
+        reconcile_point_edit(old, artifact())
+    with pytest.raises(ValueError, match="清空"):
+        reconcile_point_edit(artifact(), dict(artifact(), testPoints=[]))
+    with pytest.raises(ValueError, match="清空"):
+        reconcile_point_edit(old, dict(old, testPoints=[]))
+
+
+@pytest.mark.parametrize("shared", [True, False])
+def test_point_deletion_preserves_remaining_review_and_marks_transfer(shared):
+    from copy import deepcopy
+
+    from testing_agent.domain.point_edits import reconcile_point_edit
+
+    old = reviewed_points()
+    if shared:
+        old["acceptanceCriteria"][0]["pointIds"].append("P2")
+    edited = deepcopy(old)
+    edited["testPoints"].pop(0)
+    edited.pop("reviewIssues")
+    goal = edited["acceptanceCriteria"][0]
+    goal.update(pointIds=["P2"])
+    reconcile_point_edit(old, edited)
+    validate_traceable_test_points(edited, *sources())
+    assert goal["needsReview"] and "变更" in goal["reviewReason"]
+    assert edited["reviewIssues"] == old["reviewIssues"][1:]
+    assert edited["reviewStatus"] == "self_review_only"
+
+
+def test_deleting_only_point_requires_explicit_exclusion():
+    from copy import deepcopy
+
+    from testing_agent.domain.point_edits import reconcile_point_edit
+
+    old = reviewed_points()
+    old["testPoints"].pop()
+    old["reviewIssues"].pop(1)
+    edited = deepcopy(old)
+    edited["testPoints"] = []
+    edited["acceptanceCriteria"][0].update(pointIds=[], exclusionReason="人工删除 P1")
+    reconcile_point_edit(old, edited)
+    validate_traceable_test_points(edited, *sources())
+
+
+def test_renamed_point_loses_stale_confirmation_without_losing_other_reviews():
+    from copy import deepcopy
+
+    from testing_agent.domain.point_edits import reconcile_point_edit
+
+    old = reviewed_points()
+    edited = deepcopy(old)
+    edited["testPoints"][0]["name"] = "【配置】验证恢复默认值"
+    edited["reviewIssues"] = []
+    reconcile_point_edit(old, edited)
+    validate_traceable_test_points(edited, *sources())
+    assert "confirmedCriteria" not in edited["testPoints"][0]
+    assert edited["reviewIssues"] == old["reviewIssues"]
+    goal = edited["acceptanceCriteria"][0]
+    assert goal["needsReview"] and "P1" in goal["reviewReason"] and "失效" in goal["reviewReason"]
+    goal["needsReview"] = False
+    with pytest.raises(ValueError, match="复核"):
+        validate_traceable_test_points(edited, *sources())
+
+
+def test_unconfirmed_only_points_and_goals_require_explicit_expectation():
+    material, scope = sources()
+    material["functions"] = [
+        dict(sections=[dict(items=[dict(status="unconfirmed", materialBlockIds=["B1"])])])
+    ]
+    value = artifact()
+    with pytest.raises(ValueError, match="待确认"):
+        validate_traceable_test_points(value, material, scope)
+    material["materialBlocks"].append({"id": "B2"})
+    value["testPoints"][0]["materialBlockIds"].append("B2")
+    value["acceptanceCriteria"] = reviewed_points()["acceptanceCriteria"]
+    with pytest.raises(ValueError, match="G1"):
+        validate_traceable_test_points(value, material, scope)
+    value["testPoints"][0]["confirmedCriteria"] = {"expectedResult": "成功"}
+    validate_traceable_test_points(value, material, scope)

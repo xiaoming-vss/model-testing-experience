@@ -15,7 +15,7 @@ from testing_agent_ai_worker.skill_names import CASE_RELATIONS_SKILL, SCOPE_SKIL
 from .confirmed_rules import with_decisions
 from .coverage import build_inventory
 from .module_execution import module_dispatch, prepare_module_workspace
-from .pending_material import generation_material, project_points
+from .pending_material import generation_material
 from .point_revision import PointRevision
 from .traceable_review import generate_traceable_points
 from .validation import generate_validated
@@ -154,21 +154,15 @@ async def run_functional_skill_step(
                 raise UserFacingError("测试点生成缺少工作目录")
             goals = {}
             if is_revision:
-                previous = project_points(
-                    dict(
-                        testPoints=previous_points or [], acceptanceCriteria=previous_criteria or []
-                    ),
-                    material,
-                )
                 goals = {
                     row["id"]: {
                         k: row[k] for k in ("context", "action", "expected", "materialBlockIds")
                     }
-                    for row in previous["acceptanceCriteria"]
+                    for row in previous_criteria or []
                     if not row.get("exclusionReason")
                 }
                 message += "\n【上轮测试点回归范围】" + json.dumps(
-                    previous["testPoints"], ensure_ascii=False
+                    previous_points or [], ensure_ascii=False
                 )
             if not goals:
                 rules = (
@@ -183,7 +177,7 @@ async def run_functional_skill_step(
                         )
 
                 goals = await build_inventory(inventory_rules, projected, scope, analyze)
-            result = await generate_traceable_points(
+            return await generate_traceable_points(
                 goals=goals,
                 generation_input=message,
                 parallel_draft=not is_revision,
@@ -204,9 +198,6 @@ async def run_functional_skill_step(
                     media_args=media_args,
                 ),
             )
-            if projected is not material:
-                return json.dumps(project_points(json.loads(result), material), ensure_ascii=False)
-            return result
         analysis_material = (
             _analysis_material(input_text) if stage == "requirement_analysis" else None
         )

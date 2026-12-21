@@ -126,17 +126,10 @@ def validate_joint_checks(artifact: dict[str, Any]) -> None:
                 raise ValueError("分支来源或步骤不匹配")
 
 
-def _pending_points(artifact: dict[str, Any], points: dict[str, Any]) -> set[str]:
-    rows = artifact.get("pendingTestPoints", [])
-    if not isinstance(rows, list):
-        raise ValueError("待确认测试点必须为数组")
-    if not rows:
-        return set()
-    frozen = {p["id"]: p for p in points["testPoints"]}
-    cases = artifact["cases"]
+def _covered_points(artifact: dict[str, Any]) -> set[str]:
     covered = {
         ref["pointId"]
-        for case in cases
+        for case in artifact.get("cases", [])
         for ref in case.get("sourcePoints", [])
         if ref.get("stage") == "case_names"
     }
@@ -144,6 +137,17 @@ def _pending_points(artifact: dict[str, Any], points: dict[str, Any]) -> set[str
         covered.update(
             r["pointId"] for r in finding.get("pointRefs", []) if r.get("stage") == "case_names"
         )
+    return covered
+
+
+def _pending_points(artifact: dict[str, Any], points: dict[str, Any]) -> set[str]:
+    rows = artifact.get("pendingTestPoints", [])
+    if not isinstance(rows, list):
+        raise ValueError("待确认测试点必须为数组")
+    if not rows:
+        return set()
+    frozen = {p["id"]: p for p in points["testPoints"]}
+    covered = _covered_points(artifact)
     if not covered:
         raise ValueError("待确认清单不能单独作为完整用例")
     pending: set[str] = set()
@@ -196,7 +200,20 @@ def validate_pending(
         for p in points.get("testPoints", [])
         if p.get("confirmedCriteria", {}).get("expectedResult")
     }
+    if pending:
+        covered = _covered_points(artifact) - protected
+        for point in points.get("testPoints", []):
+            refs = point.get("materialBlockIds")
+            if point["id"] in covered and refs and set(refs) <= pending:
+                raise ValueError("待确认测试点不能作为用例的执行来源")
     for goal in artifact.get("acceptanceEvidence", []):
+        if (
+            goal.get("status") in {"mapped", "historical"}
+            and goal.get("materialBlockIds")
+            and set(goal["materialBlockIds"]) <= pending
+            and not (goal.get("pointIds") and set(goal["pointIds"]) <= protected)
+        ):
+            raise ValueError("仅有待确认依据的条件不能计入覆盖")
         if (
             goal.get("pointIds")
             and goal["pointIds"][0] in disputes
@@ -211,3 +228,24 @@ def validate_pending(
             or protected.intersection(goal["pointIds"])
         ):
             raise ValueError("已确认条件不得转为待确认")
+
+
+def validate_case_references(
+    artifact: dict[str, Any], cases: list[dict[str, Any]], points: dict[str, Any]
+) -> None:
+    """These references are required to resolve even without a historical plan."""
+    known_cases = {row.get("case_id") or row.get("caseId") for row in cases}
+    known_cases.update(row["caseId"] for row in artifact.get("historicalCaseFindings", []))
+    issues = artifact.get("reviewIssues", [])
+    if not isinstance(issues, list):
+        raise ValueError("审核意见必须为数组")
+    for issue in issues:
+        refs = issue.get("caseIds", [])
+        if not isinstance(refs, list) or any(not key or key not in known_cases for key in refs):
+            raise ValueError("审核意见引用了不存在的用例")
+    if "testPoints" in points:
+        known_points = {p["id"] for p in points["testPoints"]}
+        for case in cases:
+            for ref in case.get("sourcePoints", []):
+                if ref["stage"] == "case_names" and ref["pointId"] not in known_points:
+                    raise ValueError("用例引用了冻结版本中不存在的测试点")

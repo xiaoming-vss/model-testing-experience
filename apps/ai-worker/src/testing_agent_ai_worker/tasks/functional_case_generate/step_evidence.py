@@ -97,6 +97,15 @@ def build_evidence(
     by_id = {g["id"]: g for g in criteria}
     links = defaultdict(list)
     for case in cases:
+        count = len(case["test_steps"])
+        ids = case.setdefault("stepIds", [f"S{i + 1}" for i in range(count)])
+        if (
+            not isinstance(ids, list)
+            or len(ids) != count
+            or not all(isinstance(key, str) and key.strip() for key in ids)
+            or len(set(ids)) != count
+        ):
+            raise ModelContractError("stepIds 必须非空、唯一且与操作步骤一一对应")
         refs = {r["pointId"] for r in case.get("sourcePoints", []) if r["stage"] == "case_names"}
         for key, step in case.pop("criterionSteps", {}).items():
             if key not in by_id or not refs.intersection(by_id[key]["pointIds"]):
@@ -109,6 +118,7 @@ def build_evidence(
                     "assertionId": f"{key}.{len(links[key]) + 1}",
                     "assertion": by_id[key]["expected"],
                     "step": step,
+                    "stepId": ids[step - 1],
                     "action": case["test_steps"][step - 1],
                     "expected": case["expected_results"][step - 1],
                 }
@@ -130,7 +140,8 @@ def build_evidence(
         elif links[key]:
             row["status"] = (
                 "needs_review"
-                if disputed_points.intersection(criterion["pointIds"])
+                if criterion.get("needsReview")
+                or disputed_points.intersection(criterion["pointIds"])
                 or any(link["caseId"] in disputed for link in links[key])
                 else "mapped"
             )

@@ -31,7 +31,7 @@ from .module_execution import (
     prepare_module_workspace,
     report_preparation,
 )
-from .pending_material import attach_pending, project_points, prompt_material
+from .pending_material import attach_pending, generation_material
 from .point_disputes import PointDisputes, RecheckPoints, ReviewDispute
 from .prompt_scope import local_context, prompt_json, size, target_chunks
 from .review_batches import review_pool
@@ -236,12 +236,10 @@ async def run_functional_detailed_case_batches(
     original_material = json.loads(source_text) if source_text.lstrip().startswith("{") else {}
     if original_material:
         original_material = with_decisions(original_material)
-        if original_material.get("effectiveDecisions"):
-            source_text = json.dumps(original_material, ensure_ascii=False)
-    source_text = prompt_material(source_text)
-    point_set = project_points(original_points, original_material)
-    if point_set is not original_points:
-        case_names_json = json.dumps(point_set, ensure_ascii=False)
+        prompt_input = generation_material(original_material)
+        if prompt_input is not original_material or original_material.get("effectiveDecisions"):
+            source_text = json.dumps(prompt_input, ensure_ascii=False)
+    point_set = original_points
     criteria = point_set.get("acceptanceCriteria", [])
     revision_owners: dict[str, str] = {}
     execution = context.get()
@@ -732,8 +730,8 @@ async def run_functional_detailed_case_batches(
             else:
                 for case in cases:
                     case.pop("criterionSteps", None)
-            attach_pending(content, original_material, original_points)
             disputes.attach(content)
+            attach_pending(content, original_material, original_points)
             counts = Counter(c["case_module"] for c in content["cases"])
             for module, batch in zip(progress.modules, batches, strict=True):
                 module["caseCount"] = counts[batch["model_name"]]

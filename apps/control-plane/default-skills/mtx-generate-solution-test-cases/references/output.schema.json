@@ -55,6 +55,11 @@
         "expected_results"
       ],
       "properties": {
+        "stepIds": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"type": "string", "pattern": "\\S"}
+        },
         "criterionSteps": {
           "type": "object",
           "additionalProperties": {"type": "integer", "minimum": 1}

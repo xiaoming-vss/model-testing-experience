@@ -134,42 +134,60 @@ class ReconciliationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data["sharedChecks"][0]["caseIds"], ["a", "b"])
         self.assertEqual(len(data["historicalCaseFindings"]), 2)
 
-    def test_pending_text_does_not_override_confirmed_hover_or_frozen_criteria(self):
+    def test_unconfirmed_material_is_read_only_and_cannot_claim_coverage(self):
+        from copy import deepcopy
+
         from testing_agent_ai_worker.tasks.functional_case_generate.pending_material import (
             attach_pending,
             generation_material,
-            project_points,
         )
+        from testing_agent_ai_worker.tasks.functional_case_generate.validation import (
+            validate_traceable_points,
+        )
+        from testing_agent_ai_worker.tasks.runtime_json import ModelContractError
+
+        from .fixtures import traceable_points
 
         items = [
-            dict(text="展示说明", status="confirmed", materialBlockIds=["b"]),
+            dict(text="展示说明", status="confirmed", materialBlockIds=["B1"]),
             dict(text="具体措辞", status="unconfirmed", materialBlockIds=["u"]),
         ]
         material = dict(
             functions=[dict(sections=[dict(items=items)])],
-            materialBlocks=[dict(id="u", content=dict(text="具体措辞"))],
+            materialBlocks=[dict(id="u", content=dict(text="具体措辞")), dict(id="B1")],
         )
-        point = dict(id="p", module="提示", name="显示具体措辞", materialBlockIds=["b", "u"])
-        exact = dict(id="g", pointIds=["p"], materialBlockIds=["u"], expected="具体措辞")
-        behavior = dict(
-            id="h", pointIds=["p"], materialBlockIds=["b"], action="悬停", expected="展示说明"
+        original = deepcopy(material)
+        self.assertEqual(generation_material(material), dict(original, unconfirmedBlockIds=["u"]))
+        self.assertEqual(material, original)
+        points = traceable_points()
+        point = points["testPoints"][0]
+        point.update(materialBlockIds=["B1", "u"], materialQuestionIds=[])
+        goal = dict(
+            id="G1",
+            context="悬停",
+            action="查看",
+            expected="具体措辞",
+            pointIds=[point["id"]],
+            materialBlockIds=["u"],
         )
-        frozen = dict(testPoints=[point], acceptanceCriteria=[exact, behavior])
-        result = project_points(frozen, material)
-        self.assertNotIn("具体措辞", json.dumps(generation_material(material), ensure_ascii=False))
-        self.assertEqual(result["testPoints"][0]["name"], "【提示】验证悬停，展示说明")
-        self.assertEqual(result["acceptanceCriteria"][0]["pointIds"], [])
-        self.assertEqual(exact["pointIds"], ["p"])
-        data = dict(
-            acceptanceEvidence=[
-                dict(result["acceptanceCriteria"][0], status="excluded", evidence=[])
-            ]
-        )
-        attach_pending(data, material, frozen)
-        self.assertEqual(data["acceptanceEvidence"][0], dict(exact, status="pending", evidence=[]))
+        points["acceptanceCriteria"] = [goal]
+        frozen = deepcopy(points)
+        with self.assertRaisesRegex(ModelContractError, "G1"):
+            validate_traceable_points(points, material)
+        with self.assertRaisesRegex(ModelContractError, "G1"):
+            attach_pending(dict(acceptanceEvidence=[dict(goal, status="mapped")]), material, points)
+        self.assertEqual(points, frozen)
+        goal.update(pointIds=[], exclusionReason="待确认")
+        validate_traceable_points(points, material)
+        data = {}
+        attach_pending(data, material, points)
         self.assertEqual(data["pendingConfirmations"], [dict(blockId="u", items=["具体措辞"])])
+        self.assertEqual(points["testPoints"], frozen["testPoints"])
+        point["materialBlockIds"] = ["u"]
+        with self.assertRaisesRegex(ModelContractError, "仅引用待确认"):
+            validate_traceable_points(points, material)
+        self.assertEqual(len(points["testPoints"]), 1)
         point["confirmedCriteria"] = dict(expectedResult="具体措辞")
-        self.assertEqual(project_points(frozen, material), frozen)
-        del point["confirmedCriteria"]
+        validate_traceable_points(points, material)
         items[0]["materialBlockIds"].append("u")
-        self.assertEqual(project_points(frozen, material), frozen)
+        self.assertNotIn("unconfirmedBlockIds", generation_material(material))

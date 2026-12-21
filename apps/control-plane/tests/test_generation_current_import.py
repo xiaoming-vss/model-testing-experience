@@ -629,3 +629,24 @@ async def test_external_case_ids_are_local_to_the_candidate(database):  # noqa: 
     assert result["imported"]
     assert UUID(sync.query(FunctionTestCase).filter_by(title="创建账号").one().case_id).version == 4
     assert sync.query(FunctionTestCase).filter_by(title="已有用例").one().case_id == "old"
+
+
+async def test_step_identity_is_candidate_only_during_preview_and_import(database):  # noqa: F811
+    sync, _, _ = database
+    case = dict(
+        case_id="C1",
+        case_module="配置",
+        case_title="保存配置",
+        test_steps=["提交"],
+        expected_results=["保存成功"],
+        stepIds=["save"],
+    )
+    _, coordinator = setup(sync, conflict=False, output=json.dumps({"cases": [case]}))
+    view = await preview(coordinator)
+    assert not view.requires_confirmation
+    sync.commit()
+    assert (await execute(coordinator, request(view, confirm=True)))["imported"]
+    sync.commit()
+    assert sync.query(FunctionTestCase).one().content_json["steps"] == [
+        {"action": "提交", "expected": "保存成功"}
+    ]

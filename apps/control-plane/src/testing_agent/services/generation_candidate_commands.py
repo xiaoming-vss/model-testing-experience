@@ -16,6 +16,7 @@ from testing_agent.db.savepoint import ensure_outer_transaction
 from testing_agent.domain.ai_tasks import task_type_for
 from testing_agent.domain.generation_chain import artifact_is_json
 from testing_agent.domain.generation_content_hash import generation_content_hash
+from testing_agent.domain.point_edits import reconcile_point_edit
 from testing_agent.domain.request_identity import request_signature
 from testing_agent.models.ai_generation_attempt import AiGenerationAttempt
 from testing_agent.models.ai_generation_stage import AiGenerationStage
@@ -44,6 +45,7 @@ from testing_agent.schemas.generation_candidates import (
     CandidateEditRequest,
 )
 from testing_agent.schemas.requirement_design import DesignKind
+from testing_agent.services.ai_task_output import generated_payload
 from testing_agent.services.api_interface_config import require_config_write
 from testing_agent.services.generation_artifact_validation import validate_generation_artifact
 from testing_agent.services.generation_candidate_queries import CandidateQueries
@@ -158,39 +160,30 @@ class CandidateCommands:
                 generation_content_hash(content, "json")
             except ValueError as exc:
                 raise dynamic_error(ErrBadRequest, "阶段产物必须是合法且字段不重复的 JSON") from exc
+        prior = None
         if kind == "function" and stage == "case_names":
             try:
                 edited = json.loads(content)
+                original = json.loads(candidate.content)
                 if (
                     isinstance(edited, dict)
                     and edited.get("artifactType") == "traceable_test_points"
                 ):
-                    edited["reviewStatus"] = "self_review_only"
-                    edited.pop("reviewIssues", None)
+                    reconcile_point_edit(original, edited)
                     content = json.dumps(edited, ensure_ascii=False)
-            except ValueError:
-                pass
+            except (KeyError, TypeError, AttributeError, json.JSONDecodeError) as exc:
+                raise dynamic_error(ErrBadRequest, "测试点或判据结构无效") from exc
+            except ValueError as exc:
+                raise dynamic_error(ErrBadRequest, str(exc)) from exc
         if kind == "function" and stage == "detailed_cases":
-            try:
-                prior = json.loads(candidate.content)
-                edited_cases = json.loads(content)
-            except ValueError:
-                prior = None
-                edited_cases = None
-            if (
-                isinstance(prior, dict)
-                and isinstance(edited_cases, dict)
-                and (prior.get("pendingTestPoints") != edited_cases.get("pendingTestPoints"))
+            prior = generated_payload(candidate.content)
+            edited_cases = generated_payload(content)
+            if any(
+                prior.get(k) != edited_cases.get(k)
+                for k in ("pendingTestPoints", "pendingConfirmations")
             ):
-                raise dynamic_error(ErrBadRequest, "待确认测试点须通过确认上游依据后重新生成")
-        if (
-            kind == "function"
-            and stage == "detailed_cases"
-            and "historyCasePlanning" in (candidate.source_snapshot_json or {}).get("config", {})
-        ):
-            try:
-                old = json.loads(candidate.content)
-                new = json.loads(content)
+                raise dynamic_error(ErrBadRequest, "待确认项须通过确认上游依据后重新生成")
+            if "historyCasePlanning" in (candidate.source_snapshot_json or {}).get("config", {}):
 
                 def fixed_fields(doc: dict) -> list:
                     return [
@@ -198,16 +191,22 @@ class CandidateCommands:
                         for item in doc["historicalCaseFindings"]
                     ]
 
-                if fixed_fields(old) != fixed_fields(new) or any(
-                    old.get(k) != new.get(k) for k in ("jointChecks", "pendingConfirmations")
-                ):
-                    raise dynamic_error(
-                        ErrBadRequest, "只可编辑修改草稿，不能改写核验结论或复用依据"
-                    )
-            except (KeyError, ValueError, TypeError, AttributeError) as exc:
-                raise ErrBadRequest() from exc
+                try:
+                    if fixed_fields(prior) != fixed_fields(edited_cases) or prior.get(
+                        "jointChecks"
+                    ) != edited_cases.get("jointChecks"):
+                        raise dynamic_error(
+                            ErrBadRequest, "只可编辑修改草稿，不能改写核验结论或复用依据"
+                        )
+                except (KeyError, TypeError, AttributeError) as exc:
+                    raise ErrBadRequest() from exc
         content, output_format = await validate_generation_artifact(
-            kind, stage, content, candidate.source_snapshot_json or {}, editing=True
+            kind,
+            stage,
+            content,
+            candidate.source_snapshot_json or {},
+            editing=True,
+            previous=prior,
         )
         content_hash = generation_content_hash(content, output_format)
         maximum = await self.session.scalar(

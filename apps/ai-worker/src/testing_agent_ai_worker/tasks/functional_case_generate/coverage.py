@@ -7,7 +7,6 @@ from typing import Any
 
 from testing_agent_ai_worker.tasks.runtime_json import ModelContractError
 
-from .pending_material import pending_blocks
 from .review_batches import review_batches
 from .review_scope import REFERENCE_FIELDS
 from .validation import generate_validated
@@ -43,10 +42,7 @@ def _source_units(material: dict) -> dict[str, dict]:
     """Treat list entries and table rows separately, retaining the frozen block identity."""
     ids = {block["id"] for block in material["materialBlocks"]}
     result = {}
-    pending = pending_blocks(material)
     for block in material["materialBlocks"]:
-        if block["id"] in pending:
-            continue
         key = block["id"]
         content = block.get("content", {})
         units = content.get("items") or content.get("rows")
@@ -90,10 +86,7 @@ async def build_inventory(
         partial(generate, "gaps"),
         baseline=baseline,
     )
-    pending = pending_blocks(material)
-    return _merge_goals(
-        [g for g in [*groups, *extra["goals"]] if not set(g["materialBlockIds"]) <= pending]
-    )
+    return _merge_goals([*groups, *extra["goals"]])
 
 
 async def _inventory(

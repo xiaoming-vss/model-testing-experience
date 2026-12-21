@@ -18,6 +18,40 @@ def _validator() -> Draft202012Validator:
     return Draft202012Validator(json.loads(path.read_text(encoding="utf-8")))
 
 
+def pending_blocks(material: dict) -> set[str]:
+    confirmed = set()
+    pending = set()
+    for function in material.get("functions", []):
+        for section in function.get("sections", []):
+            for item in section.get("items", []):
+                if item.get("status") == "confirmed":
+                    confirmed.update(item.get("materialBlockIds", []))
+                elif item.get("status") == "unconfirmed":
+                    pending.update(item.get("materialBlockIds", []))
+    return pending - confirmed
+
+
+def validate_executable_sources(points: list[dict], goals: list[dict], material: dict) -> None:
+    """Only an explicit expected result can support an unconfirmed-only source."""
+    pending = pending_blocks(material)
+    if not pending:
+        return
+    confirmed = {p["id"] for p in points if p.get("confirmedCriteria", {}).get("expectedResult")}
+    for point in points:
+        refs = point.get("materialBlockIds")
+        if refs and set(refs) <= pending and point["id"] not in confirmed:
+            raise TraceableTestPointsError(f"测试点 {point['id']} 仅引用待确认材料，请拆分或暂缓")
+    for goal in goals:
+        refs = goal.get("materialBlockIds")
+        if (
+            refs
+            and set(refs) <= pending
+            and goal.get("pointIds")
+            and not set(goal["pointIds"]) <= confirmed
+        ):
+            raise TraceableTestPointsError(f"验收条件 {goal['id']} 仅引用待确认材料，请拆分或排除")
+
+
 def validate_traceable_test_points(
     value: dict[str, Any],
     material: dict[str, Any] | None = None,
@@ -51,6 +85,8 @@ def validate_traceable_test_points(
         if row["id"] in criterion_ids or not set(row["pointIds"]) <= point_ids:
             raise TraceableTestPointsError("验收条件编号重复或引用无效测试点")
         criterion_ids.add(row["id"])
+        if "reviewReason" in row and not row.get("needsReview"):
+            raise TraceableTestPointsError("复核原因必须对应待复核标记")
         if material is not None and not set(row["materialBlockIds"]) <= blocks:
             raise TraceableTestPointsError("验收条件材料引用无效")
         if row["pointIds"] and "exclusionReason" in row:
@@ -61,6 +97,10 @@ def validate_traceable_test_points(
             and value["reviewStatus"] != "independent_review_failed"
         ):
             raise TraceableTestPointsError("未覆盖的验收条件不能通过审查")
+    if material is not None:
+        validate_executable_sources(
+            value["testPoints"], value.get("acceptanceCriteria", []), material
+        )
     gap_ids = {entry["id"] for entry in value["coverageGaps"]}
     for issue in issues:
         target_type = issue["targetType"]

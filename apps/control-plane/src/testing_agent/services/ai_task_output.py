@@ -7,6 +7,7 @@ from typing import Any
 import yaml
 
 from testing_agent.core.errors import ErrBadRequest
+from testing_agent.domain.acceptance_evidence import validate_step_ids
 from testing_agent.domain.ai_tasks import DEFAULT_FUNCTION_CASE_MODULE
 from testing_agent.models.ai_generate_task import AiGenerateTask
 from testing_agent.services.import_payload import import_items, parse_import_payload
@@ -140,6 +141,10 @@ def validate_function_candidate_cases(
     normalized_cases: builtins.list[dict[str, Any]] = []
     names: set[tuple[str, str]] = set()
     for index, item in enumerate(cases):
+        try:
+            validate_step_ids(item)
+        except ValueError as exc:
+            raise ErrBadRequest() from exc
         case = normalize_generated_function_case(item, index)
         key = (case["module"].casefold(), case["title"].casefold())
         if key in names:

@@ -93,6 +93,8 @@ class EvidenceTests(unittest.IsolatedAsyncioTestCase):
             row = inventory_case()
             if ":module:" in session_key:
                 self.assertIn("G2", prompt)
+                for text in ("待定正文", "待定描述", "unconfirmedBlockIds", "unconfirmed"):
+                    self.assertIn(text, prompt)
                 row["criterionSteps"]["G2"] = 1
                 return json.dumps({"cases": [row]})
             if ":evidence_review:" in session_key:
@@ -118,7 +120,28 @@ class EvidenceTests(unittest.IsolatedAsyncioTestCase):
         result = json.loads(
             await run_functional_detailed_case_batches(
                 source_text=json.dumps(
-                    {**material(), "materialBlocks": [{"id": "B1", "content": {"text": "可保存"}}]}
+                    {
+                        **material(),
+                        "materialBlocks": [
+                            {"id": "B1", "content": {"text": "可保存"}},
+                            {"id": "U", "content": {"text": "待定正文"}},
+                        ],
+                        "functions": [
+                            dict(
+                                sections=[
+                                    dict(
+                                        items=[
+                                            dict(
+                                                status="unconfirmed",
+                                                text="待定描述",
+                                                materialBlockIds=["U"],
+                                            )
+                                        ]
+                                    )
+                                ]
+                            )
+                        ],
+                    }
                 ),
                 requirement_analysis_json=json.dumps(analysis()),
                 case_names_json=json.dumps(artifact),
@@ -127,6 +150,7 @@ class EvidenceTests(unittest.IsolatedAsyncioTestCase):
                 from_config=factory,
             )
         )
+        self.assertEqual(result["pendingConfirmations"], [{"blockId": "U", "items": ["待定描述"]}])
         self.assertEqual(len(audits), 2)
         self.assertEqual(
             result["acceptanceEvidence"][1]["evidence"],
@@ -136,6 +160,7 @@ class EvidenceTests(unittest.IsolatedAsyncioTestCase):
                     assertionId="G2.1",
                     assertion="提交成功",
                     step=3,
+                    stepId="S3",
                     action="3. 确认提交",
                     expected="3. 已保存",
                 )
@@ -144,3 +169,33 @@ class EvidenceTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("criterionSteps", result["cases"][0])
         self.assertEqual(result["acceptanceEvidence"][1]["status"], "mapped")
         self.assertNotIn("reviewIssues", result)
+
+
+class StableStepTests(unittest.TestCase):
+    def test_generated_step_ids_are_optional_but_must_be_unique_and_complete(self):
+        from pydantic import ValidationError
+
+        from testing_agent_ai_worker.tasks.functional_case_generate.contracts import GeneratedCase
+
+        self.assertNotIn("stepIds", GeneratedCase.model_validate(inventory_case()).model_dump())
+        for ids in (None, [], ["a"], ["a", "b", "a"], ["a", "b", " "]):
+            with self.assertRaises(ValidationError):
+                GeneratedCase.model_validate(dict(inventory_case(), stepIds=ids))
+
+    def test_step_identity_is_preserved_or_allocated(self):
+        for ids in (None, ["a", "c", "b"]):
+            case_row = dict(
+                inventory_case(),
+                case_id="C1",
+                sourcePoints=[dict(stage="case_names", pointId="P1")],
+            )
+            if ids:
+                case_row["stepIds"] = ids
+            evidence = build_evidence(checks(), [case_row], [], [])
+            self.assertEqual(case_row["stepIds"], ids or ["S1", "S2", "S3"])
+            self.assertEqual(
+                [row["evidence"][0]["stepId"] for row in evidence], case_row["stepIds"]
+            )
+        for ids in (["s"], ["a", "b", "a"], ["a", "b", " "]):
+            with self.assertRaises(ModelContractError):
+                build_evidence([], [dict(inventory_case(), stepIds=ids)], [], [])

@@ -7,6 +7,7 @@ from typing import Any
 from testing_agent.core.errors import ErrBadRequest, dynamic_error
 from testing_agent.domain.acceptance_evidence import validate_evidence
 from testing_agent.domain.functional_coverage import (
+    validate_case_references,
     validate_coverage_links,
     validate_joint_checks,
     validate_pending,
@@ -26,6 +27,7 @@ from testing_agent.domain.traceable_test_points import validate_traceable_test_p
 from testing_agent.schemas.requirement_design import DesignKind
 from testing_agent.services.ai_task_output import (
     generated_function_cases,
+    generated_payload,
     validate_function_candidate_cases,
 )
 from testing_agent.services.api_import_payload import validate_api_collection_import_payload
@@ -268,6 +270,7 @@ async def validate_generation_artifact(
     source_snapshot: dict,
     *,
     editing: bool = False,
+    previous: dict[str, Any] | None = None,
 ) -> tuple[str, str]:
     """Return validated content and format without consulting mutable current inputs."""
     if not content.strip():
@@ -355,7 +358,17 @@ async def validate_generation_artifact(
         source, config = _frozen_inputs(source_snapshot)
         upstream = _json_object(config.get("caseNames", source.get("caseNames"))) or {}
         criteria = upstream.get("acceptanceCriteria")
-        result = strict_json_object(content) if criteria or content.lstrip().startswith("{") else {}
+        result = (
+            strict_json_object(content)
+            if criteria or content.lstrip().startswith("{")
+            else generated_payload(content)
+        )
+        try:
+            validate_case_references(result, cases, upstream)
+        except (KeyError, TypeError, AttributeError, ValueError) as exc:
+            raise dynamic_error(
+                ErrBadRequest, "审核意见或用例来源引用无效，请核对用例和测试点编号"
+            ) from exc
         try:
             if result.get("jointChecks") and "currentCases" not in (
                 config.get("historyCasePlanning") or {}
@@ -367,7 +380,7 @@ async def validate_generation_artifact(
             raise dynamic_error(ErrBadRequest, "联合覆盖或待确认项与冻结来源不一致") from exc
         if criteria:
             try:
-                validate_evidence(result, criteria, editing=editing)
+                validate_evidence(result, criteria, editing=editing, previous=previous)
             except (ValueError, TypeError, KeyError, AttributeError, IndexError) as exc:
                 raise dynamic_error(
                     ErrBadRequest, "验收条件与用例步骤不匹配，请检查来源和步骤序号"
@@ -391,7 +404,14 @@ async def validate_generation_artifact(
                     raise dynamic_error(
                         ErrBadRequest, "覆盖复核与冻结的测试点、原文或用例不一致"
                     ) from exc
-        elif not cases or (_json_object(content) or {}).get("historicalCaseFindings"):
+        elif result.get("historicalCaseFindings") or (
+            not cases
+            and not (
+                editing
+                and criteria
+                and all(row["status"] == "excluded" for row in result["acceptanceEvidence"])
+            )
+        ):
             raise ErrBadRequest()
         validate_function_candidate_cases(cases)
         return content, "yaml"

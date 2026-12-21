@@ -43,6 +43,8 @@
           "expected": {"$ref": "#/$defs/text"},
           "materialBlockIds": {"$ref": "#/$defs/ids", "minItems": 1},
           "pointIds": {"$ref": "#/$defs/ids"},
+          "needsReview": {"type": "boolean"},
+          "reviewReason": {"$ref": "#/$defs/text"},
           "exclusionReason": {"$ref": "#/$defs/text"}
         }
       }

@@ -106,12 +106,26 @@ class FunctionalChainPromptTests(unittest.TestCase):
             ref.mkdir(parents=True)
             for name in ("design-audit.md", "independent-review.md"):
                 (ref / name).write_text("rules")
+            frozen = material()
+            frozen["materialBlocks"].append({"id": "U", "content": {"text": "待定正文"}})
+            frozen["functions"] = [
+                dict(
+                    sections=[
+                        dict(
+                            items=[
+                                dict(status="unconfirmed", text="待定描述", materialBlockIds=["U"])
+                            ]
+                        )
+                    ]
+                )
+            ]
             previous = traceable_points()["testPoints"]
+            previous[0]["materialBlockIds"].append("U")
             previous[0]["name"] = "【登录】验证原有交互"
             raw = asyncio.run(
                 run_functional_skill_step(
                     input_text=_build_functional_case_names_body(
-                        source_text=json.dumps(material()), analysis_json=json.dumps(analysis())
+                        source_text=json.dumps(frozen), analysis_json=json.dumps(analysis())
                     ),
                     session_key="existing",
                     skill_name=TEST_POINTS_SKILL,
@@ -132,6 +146,15 @@ class FunctionalChainPromptTests(unittest.TestCase):
                     from_config=lambda **_: bot,
                 )
             )
+        message = bot.calls[0]["message"]
+        for text in (
+            "待定正文",
+            "待定描述",
+            "unconfirmedBlockIds",
+            "unconfirmed",
+            "【登录】验证原有交互",
+        ):
+            self.assertIn(text, message)
         self.assertEqual(json.loads(raw)["reviewStatus"], "independent_reviewed")
         self.assertEqual(len(bot.calls), 3)
         coverage = next(c["message"] for c in bot.calls if ":audit-0-coverage" in c["session_key"])

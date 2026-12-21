@@ -220,6 +220,7 @@ class GeneratedCase(Contract):
     # Accepted so a model that echoes an ID is not repaired, but never kept: identity is
     # issued by `case_ids.assign_case_ids` after validation.
     case_id: str | None = Field(default=None, exclude=True)
+    stepIds: list[Text] = Field(default_factory=list, exclude_if=lambda value: not value)
     criterionSteps: dict[Text, Annotated[int, Field(gt=0)]] = Field(
         default_factory=dict, exclude_if=lambda value: not value
     )
@@ -260,6 +261,10 @@ class GeneratedCase(Contract):
 
     @model_validator(mode="after")
     def paired_steps(self):
+        if "stepIds" in self.model_fields_set and (
+            len(self.stepIds) != len(self.test_steps) or len(set(self.stepIds)) != len(self.stepIds)
+        ):
+            raise ValueError("stepIds 必须唯一且与操作步骤一一对应")
         if len(self.test_steps) != len(self.expected_results):
             reject(
                 ("expected_results",),
