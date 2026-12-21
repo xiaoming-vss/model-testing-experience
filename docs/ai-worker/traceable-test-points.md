@@ -31,6 +31,10 @@
 
 `reviewIssues[].targetType` 为 `testPoint`、`assertion` 或 `missing`，遗漏目标的 `targetId` 为 null。全局审查、依据审查和局部修订均使用全量冻结材料。修订时按当前全部测试点中模块首次出现的顺序传入已有模块词表，每个模块关联的测试对象 ID 去重并排序，供修订和新增点复用。合并后最多自动局部修订一次，定向复核新增或变更的点、删除影响及未解决意见。整份结果重新校验身份和来源。独立审查通过标记 `independent_reviewed`，残余意见保留在 `reviewIssues` 并标记 `independent_review_failed` 交人工。人工编辑后重置为 `self_review_only`。
 
+“继续优化”的旧候选、附件提示和完整产物输出要求只用于生成新候选。自动局部修订以新候选为基线，用户要求仅供审查意见指向的点只读参考，用于摘录或保留 `confirmedCriteria`。首次修订和校验重试都只返回补丁。省略被意见指向的点表示删除，平台按原顺序保留其余未返回的点。
+
+局部候选包含意见指向的点。若同一条 `classification` 意见提及多个已有模块，还会带上这些模块中的其他点。仅因归并纳入的点可以省略，或只将 `module` 改为该意见提及的另一已有模块，修改其他字段会被拒绝。
+
 ## 审查并发与耗时
 
 参照[平台配置模板](../../config/platform.example.toml)，在本地配置的 `[ai_worker.worker]` 下设置 `traceable_review_concurrency`（单次运行）和 `traceable_review_global_concurrency`（单个 Worker 进程内各任务的测试点审查、历史核验、完整用例审核及局部修订共享），默认均为 4，允许 1–32。两项约束审查主 Agent 的并发；每个 Pi 审查主 Agent 还可同时启动最多 2 个子 Agent，因此不是所有模型请求的全局并发上限。通过 `python3 scripts/manage.py configure` 生成配置，重启 Worker 后对新运行生效；多进程或多台 Worker 的上限分别计算。调大前应考虑模型服务的限流和费用。首次审查与增量复核均使用各自独立 Agent 实例与会话，沿用既有并发额度。

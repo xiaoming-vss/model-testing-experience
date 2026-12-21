@@ -14,7 +14,7 @@ from testing_agent_ai_worker.tasks.functional_case_generate.chain import (
     run_functional_skill_step,
 )
 from tests.support.agent import FakeBot
-from tests.unit.tasks.functional_case_generate.fixtures import material
+from tests.unit.tasks.functional_case_generate.fixtures import material, traceable_modules
 from tests.unit.tasks.functional_case_generate.test_chain import _reply
 from tests.unit.tasks.functional_case_generate.test_parallel_points import (
     point_output,
@@ -86,7 +86,7 @@ class PointRulesTests(unittest.IsolatedAsyncioTestCase):
         frozen = material()
         frozen["sources"] = [{"id": "S1", "type": "user_confirmation"}]
         frozen["materialBlocks"][0].update(sourceId="S1", content={"text": "用户确认正文"})
-        await run_functional_skill_step(
+        return await run_functional_skill_step(
             input_text=_build_functional_case_names_body(
                 source_text=json.dumps(frozen),
                 analysis_json=json.dumps(scope_with_objects(), ensure_ascii=False),
@@ -135,26 +135,67 @@ class PointRulesTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIsNone(tools)
                 self.assertTrue(copied)
 
-    async def test_revision_keeps_generate_tools_and_inline_correction_history(self):
-        def legacy_factory(*, config_path, workspace):
-            return self.factory(config_path=config_path, workspace=workspace)
-
+    async def test_revision_keeps_generate_tools_and_isolates_inline_correction(self):
+        previous = traceable_modules("上轮目标")
         await self.run_chain(
-            legacy_factory,
-            is_revision=True,
-            previous_points=[
-                dict(
-                    id="P1",
-                    title="上轮目标",
-                    assertions=[dict(id="P1.a1", exclusionReason="明确排除")],
-                )
-            ],
+            self.factory,
+            point_revision=dict(
+                instruction="确认登录", previous=previous, attachment_note="附件提示"
+            ),
         )
-        self.assertIn("请先加载本地 skill", self.calls["session"][0])
-        prompt = self.calls["session:correct-0"][0]
-        for marker in (
-            "正文-SKILL.md",
-            "明确排除",
-            "上轮目标",
-        ):
-            self.assertIn(marker, prompt)
+        initial, tools, _ = self.calls["session"]
+        self.assertIsNone(tools)
+        self.assertIn("请先加载本地 skill", initial)
+        prompt, tools, _ = self.calls["session:correct-0"]
+        self.assertEqual(tools, ())
+        self.assertIn("正文-SKILL.md", prompt)
+        self.assertIn("确认登录", prompt)
+        for marker in ("上轮目标", "附件提示", "【当前阶段产物】", "【本轮优化要求】"):
+            self.assertIn(marker, initial)
+            self.assertNotIn(marker, prompt)
+
+    async def test_classification_includes_siblings_for_module_only_changes(self):
+        original = traceable_modules("会话", "会话", "登录", "权限")
+        first, sibling, destination, unrelated = original["testPoints"]
+        for index, point in enumerate(original["testPoints"], 21):
+            point["id"] = f"tp-{index}"
+            point["assertions"][0]["id"] = f"tp-{index}.a1"
+        sibling["title"] = "验证会话续期"
+        issue = dict(
+            kind="classification",
+            targetType="testPoint",
+            targetId="tp-21",
+            issue="会话与登录同义",
+            suggestion="统一为登录",
+            **{k: v for k, v in first.items() if k.endswith("Ids")},
+        )
+        corrections = []
+
+        def respond(prompt):
+            key = bot.calls[-1]["session_key"]
+            if ":audit-" in key:
+                return json.dumps({"issues": [issue] if ":audit-0-global_coverage-" in key else []})
+            if ":correct-" in key:
+                corrections.append(prompt)
+                patch = [dict(p, module="登录") for p in (first, sibling)]
+                if len(corrections) == 1:
+                    patch[1]["title"] += "误改"
+                return json.dumps(dict(original, testPoints=patch))
+            return json.dumps(original)
+
+        bot = FakeBot(respond)
+        result = json.loads(
+            await self.run_chain(
+                lambda **_: bot, point_revision=dict(instruction="核对入口", previous=original)
+            )
+        )
+        local = json.JSONDecoder().raw_decode(corrections[0].split("【当前候选】\n")[1])[0]
+        self.assertIn(sibling, local["testPoints"])
+        self.assertNotIn(unrelated, local["testPoints"])
+        self.assertIn("只允许修改 module", corrections[0])
+        self.assertEqual(len(corrections), 2)
+        self.assertIn("原样保留未被意见指向的测试点：tp-22", corrections[1])
+        self.assertEqual(
+            result["testPoints"],
+            [dict(first, module="登录"), dict(sibling, module="登录"), destination, unrelated],
+        )

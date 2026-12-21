@@ -228,6 +228,9 @@ class TraceableReviewTest(unittest.IsolatedAsyncioTestCase):
                 return json.dumps(value, ensure_ascii=False)
             if phase == "correct-0":
                 self.assertIn('"allowConfirmedCriteria": true', prompt)
+                self.assertIn("【用户确认口径（只读）】", prompt)
+                self.assertIn(condition, prompt.split("【当前候选】")[0])
+                self.assertNotIn("【当前阶段产物】", prompt)
                 point["title"] += "后保留空格"
                 point["confirmedCriteria"]["condition"] = "配置名称允许两个空格"
                 return json.dumps(value, ensure_ascii=False)
@@ -250,7 +253,11 @@ class TraceableReviewTest(unittest.IsolatedAsyncioTestCase):
                 skill_name="test",
                 point_revision={
                     "instruction": condition,
-                    "previousPoints": {"P1": {"confirmedCriteria": {"expectedResult": expected}}},
+                    "previous": {
+                        "testPoints": [
+                            {"id": "P1", "confirmedCriteria": {"expectedResult": expected}}
+                        ]
+                    },
                 },
             )
         self.assertEqual(phases.count("generate"), 1)

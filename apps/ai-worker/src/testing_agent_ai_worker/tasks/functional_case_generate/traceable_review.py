@@ -13,7 +13,7 @@ from testing_agent_ai_worker.tasks.runtime_json import ModelContractError
 
 from .module_execution import ModuleProgress
 from .point_drafts import PointDraftGroup, draft_groups, generate_point_drafts, merge_drafts
-from .point_revision import PointRevision, build_point_revision
+from .point_revision import PointRevision, revision_input
 from .review_batches import review_batches
 from .review_scope import revision_scope
 from .validation import (
@@ -22,6 +22,12 @@ from .validation import (
     validate_traceable_points,
 )
 
+PATCH_INSTRUCTION = (
+    "只返回审查意见指向的修订点、新增点及 classification 允许归并的点，保留原编号。"
+    "省略被指向的点表示删除。仅因归并纳入的点可直接省略，或只允许修改 module "
+    "为同一条 classification 意见提及的另一已有模块，其余字段保持原样。"
+    "其他未被意见指向的点请直接省略，由平台自动原样保留。不要返回全量测试点，不附加说明。"
+)
 MAX_CORRECTIONS = 1
 BATCH_SIZE = 18
 LOGGER = logging.getLogger("testing_agent_ai_worker")
@@ -50,26 +56,32 @@ def merge_correction(previous: dict, patch: dict, issues: list[dict]) -> dict:
     return result
 
 
+def _regrouping_targets(points: list[dict], issues: list[dict]) -> dict[str, set[str]]:
+    """Only pair existing labels mentioned together in one classification finding."""
+    modules = {p["module"] for p in points}
+    targets: dict[str, set[str]] = {}
+    for issue in issues:
+        if issue["kind"] != "classification":
+            continue
+        text = issue["issue"] + " " + issue["suggestion"]
+        mentioned = {name for name in modules if name in text}
+        if len(mentioned) >= 2:
+            for name in mentioned:
+                targets.setdefault(name, set()).update(mentioned - {name})
+    return targets
+
+
 def preserve_unaffected(previous: dict, revised: dict, issues: list[dict]) -> None:
     """Only review-targeted points can be deleted or edited by automatic correction."""
     affected = issue_owners(issues)
-    classifications = [i for i in issues if i["kind"] == "classification"]
-    known_modules = {p["module"] for p in previous["testPoints"]}
+    targets = _regrouping_targets(previous["testPoints"], issues)
 
     def regrouped(old: dict, new: dict | None) -> bool:
-        if not classifications or not new or new["module"] not in known_modules:
-            return False
-        # A classification finding can mention several equivalent module labels.
-        # Require both labels in the same finding, and a byte-identical assertion.
-        if not any(
-            all(
-                label in i["issue"] + " " + i["suggestion"]
-                for label in (old["module"], new["module"])
-            )
-            for i in classifications
-        ):
-            return False
-        return new == {**old, "module": new["module"]}
+        return (
+            new is not None
+            and new["module"] in targets.get(old["module"], ())
+            and new == {**old, "module": new["module"]}
+        )
 
     current = {p["id"]: p for p in revised["testPoints"]}
     lost = [
@@ -110,6 +122,8 @@ def _finding_key(issue: dict) -> tuple:
         issue["targetId"],
         tuple((key, tuple(sorted(issue[key]))) for key in sorted(issue) if key.endswith("Ids")),
         issue["issue"] if issue["targetType"] == "missing" else "",
+        # Combining different classification texts would authorize unrelated module pairs.
+        (issue["issue"], issue["suggestion"]) if issue["kind"] == "classification" else (),
     )
 
 
@@ -239,7 +253,14 @@ async def _generate_reviewed_points(
     else:
         raw = await generate_validated(
             stage="traceable_case_names",
-            inputs=generation_input,
+            inputs=revision_input(
+                generation_input,
+                json.dumps(point_revision["previous"], ensure_ascii=False),
+                point_revision["instruction"],
+                point_revision.get("attachment_note", ""),
+            )
+            if point_revision
+            else generation_input,
             material=material,
             analysis=scope,
             point_revision=point_revision,
@@ -341,15 +362,29 @@ async def _generate_reviewed_points(
             break
         previous = candidate
         affected = issue_owners(issues)
-        local = dict(candidate, testPoints=[p for p in points if p["id"] in affected])
+        targets = _regrouping_targets(points, issues)
+        local = dict(
+            candidate,
+            testPoints=[p for p in points if p["id"] in affected or p["module"] in targets],
+        )
         module_objects: dict[str, set[str]] = {}
         for point in points:
             module_objects.setdefault(point["module"], set()).update(point["testObjectIds"])
+        correction_parts = [correction_input]
+        if point_revision is not None:
+            point_revision = PointRevision(
+                instruction=point_revision["instruction"], previous=candidate
+            )
+            correction_parts.append(
+                "【用户确认口径（只读）】仅供审查意见指向的测试点摘录或保留 confirmedCriteria。"
+                "不得据此修改未被审查意见指向的测试点，禁止再次执行优化要求。\n"
+                + point_revision["instruction"]
+            )
         correction = "\n\n".join(
             [
-                correction_input,
-                "只返回意见指向的修订点和新增点，保留原编号。省略被指向的点表示删除；其余点由平台保留。新增点请避开已有编号："
-                + json.dumps([p["id"] for p in points]),
+                *correction_parts,
+                PATCH_INSTRUCTION,
+                "新增点请避开已有编号：" + json.dumps([p["id"] for p in points]),
                 "修订与新增测试点优先复用已有 module，同一测试对象或同义功能域不得另造模块名。"
                 "\n【已有模块词表】\n"
                 + json.dumps(
@@ -363,11 +398,10 @@ async def _generate_reviewed_points(
         )
         if progress:
             await progress.emit(status="revising", issueCount=len(issues))
-        if point_revision is not None:
-            point_revision = build_point_revision(point_revision["instruction"], candidate)
         raw = await generate_validated(
             stage="traceable_case_names",
             inputs=correction,
+            repair_instruction=PATCH_INSTRUCTION,
             material=material,
             analysis=scope,
             point_revision=point_revision,

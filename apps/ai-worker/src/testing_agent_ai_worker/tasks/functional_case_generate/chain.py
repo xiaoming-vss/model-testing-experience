@@ -34,7 +34,7 @@ def _analysis_material(text: str) -> dict[str, Any] | None:
 
 
 def _traceable_inputs(text: str) -> tuple[dict, dict]:
-    """Read the frozen JSON values before any optional revision instructions."""
+    """Read the frozen material and scope from the stage input."""
     decoder = json.JSONDecoder()
     material_text = text.split("【需求材料】", 1)[1].lstrip()
     material, end = decoder.raw_decode(material_text)
@@ -115,9 +115,9 @@ async def _run_traceable_phase(
     options = (
         _no_tool_options(factory) if inline and phase.startswith(("draft-", "correct-")) else {}
     )
-    if inline and phase.startswith("correct-"):
+    if phase.startswith("correct-"):
         async with factory(config_path=config_path, workspace=workspace, **options) as reviser:
-            return await reviser.run(prompt, session_key=phase_session, **media_args)
+            return await reviser.run(prompt, session_key=phase_session)
     if phase.startswith("draft-"):
         _, dispatch, index = phase.split("-")
         with module_dispatch(workspace, f"points-{dispatch}-{index}") as directory:
@@ -159,10 +159,8 @@ async def run_functional_skill_step(
     workspace: str | None = None,
     extra_instruction: str = "",
     expected_case_ids: list[str] | None = None,
-    is_revision: bool = False,
     media: list[str] | None = None,
     point_revision: PointRevision | None = None,
-    previous_points: list[dict] | None = None,
     from_config: Callable[..., Any] | None = None,
 ) -> str:
     """执行单步 skill。"""
@@ -195,16 +193,12 @@ async def run_functional_skill_step(
                 )
             if not workspace:
                 raise UserFacingError("测试点生成缺少工作目录")
-            parallel = not is_revision and point_revision is None
+            parallel = point_revision is None
             point_rules = await asyncio.to_thread(
                 _point_rules,
                 Path(workspace) / "skills" / skill_name,
                 parallel and len(scope.get("testObjects", [])) >= 2,
             )
-            if is_revision and "【当前阶段产物】" not in input_text:
-                message += "\n【上轮测试点，保留未要求变更的断言和排除理由】" + json.dumps(
-                    previous_points or [], ensure_ascii=False
-                )
             return await generate_traceable_points(
                 generation_input=message,
                 parallel_draft=parallel,

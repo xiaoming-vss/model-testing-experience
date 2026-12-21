@@ -250,7 +250,7 @@ class RepairTests(unittest.IsolatedAsyncioTestCase):
             generate=generate,
             material=material(),
             analysis=analysis(),
-            point_revision={"instruction": "补齐登录测试点", "previousPoints": {}},
+            point_revision={"instruction": "补齐登录测试点", "previous": {"testPoints": []}},
         )
         self.assertEqual(len(calls), 2)
         self.assertIn("riskIds 引用了不存在的标识", calls[1])

@@ -1,11 +1,15 @@
 import asyncio
 import json
+import tempfile
 import unittest
 from datetime import datetime
+from pathlib import Path
 from types import SimpleNamespace
 
 from testing_agent_ai_worker.config.models import PiConfig
 from testing_agent_ai_worker.models.task import Task, TaskPayload
+from testing_agent_ai_worker.skill_names import TEST_POINTS_SKILL
+from testing_agent_ai_worker.tasks.functional_case_generate.chain import run_functional_skill_step
 from testing_agent_ai_worker.tasks.functional_case_generate.detailed_batches import (
     run_functional_detailed_case_batches,
 )
@@ -15,6 +19,7 @@ from testing_agent_ai_worker.tasks.functional_case_generate.executor import (
 from testing_agent_ai_worker.tasks.functional_case_generate.validation import (
     OutputValidationError,
 )
+from tests.support.agent import FakeBot
 from tests.unit.tasks.functional_case_generate.fixtures import (
     analysis,
     case,
@@ -191,31 +196,103 @@ class FunctionalRevisionTests(unittest.TestCase):
                     task.config_json = json.dumps(config)
                 result = executor.execute(task, datetime.now().astimezone(), progress.append)
                 self.assertIsNone(result)
-                self.assertIn(expected, calls[0]["input_text"])
                 self.assertEqual(calls[0]["media"], ["/tmp/revision-attachments/image-1.png"])
-                self.assertIn("login.png", calls[0]["input_text"])
-                if stage == "case_names":
-                    self.assertTrue(calls[0]["is_revision"])
-                    self.assertEqual(calls[0]["previous_points"], config["caseNames"]["testPoints"])
-                    self.assertEqual(
-                        calls[0]["point_revision"],
-                        {
-                            "instruction": "add error boundaries",
-                            "previousPoints": {"P1": config["caseNames"]["testPoints"][0]},
-                        },
-                    )
                 self.assertIn("readable_requirement_material", calls[0]["input_text"])
-                self.assertEqual(
-                    (calls[0]["input_text"] + calls[0]["extra_instruction"]).count(
-                        "add error boundaries"
-                    ),
-                    1,
-                )
+                self.assertEqual(calls[0]["extra_instruction"], "")
+                if stage == "case_names":
+                    revision = calls[0]["point_revision"]
+                    self.assertEqual(revision["instruction"], "add error boundaries")
+                    self.assertEqual(revision["previous"], config["caseNames"])
+                    self.assertIn("login.png", revision["attachment_note"])
+                    for marker in ("【当前阶段产物】", "login.png", "add error boundaries"):
+                        self.assertNotIn(marker, calls[0]["input_text"])
+                else:
+                    self.assertIn(expected, calls[0]["input_text"])
+                    self.assertIn("login.png", calls[0]["input_text"])
+                    self.assertEqual(calls[0]["input_text"].count("add error boundaries"), 1)
                 self.assertEqual(progress[0].stage_status, "waiting_review")
                 self.assertEqual(progress[0].current_stage, stage)
                 self.assertNotIn(
                     "revisionInstruction", json.loads(progress[0].intermediate_json_text)
                 )
+
+    def test_point_revision_isolated_from_correction_and_patch_repair(self):
+        task = self.task("case_names")
+        old = traceable_modules("账户", "验证", "权限")
+        a, b, c = old["testPoints"]
+        a["title"] = "旧版登录目标"
+        task.config_json = json.dumps(
+            dict(
+                json.loads(task.config_json),
+                caseNames=old,
+                revisionInstruction="只修订 P1 的登录边界",
+            )
+        )
+        task.payload.extra_instruction = "核对冻结规则"
+        updated = dict(a, title="验证登录边界")
+        fixed = dict(b, title="验证验证码超时")
+        issue = dict(
+            kind="unsupported",
+            targetType="testPoint",
+            targetId=b["id"],
+            issue="验证码条件不完整",
+            suggestion="补齐超时条件",
+            **{k: v for k, v in b.items() if k.endswith("Ids")},
+        )
+        corrections = []
+        progress = []
+
+        def respond(prompt):
+            phase = bot.calls[-1]["session_key"]
+            if ":audit-" in phase:
+                return json.dumps({"issues": [issue] if ":audit-0-basis-" in phase else []})
+            if ":correct-" in phase:
+                corrections.append(prompt)
+                return json.dumps(
+                    dict(
+                        old,
+                        testPoints=[dict(a, title="误改登录目标"), fixed]
+                        if len(corrections) == 1
+                        else [fixed],
+                    )
+                )
+            return json.dumps(dict(old, testPoints=[updated, b, c]))
+
+        bot = FakeBot(respond)
+        with tempfile.TemporaryDirectory() as tmp:
+            ref = Path(tmp) / "skills" / TEST_POINTS_SKILL / "references"
+            ref.mkdir(parents=True)
+            for name in ("design-audit.md", "independent-review.md"):
+                (ref / name).write_text("审查规则")
+
+            def skill(**kwargs):
+                kwargs["workspace"] = tmp
+                return run_functional_skill_step(**kwargs, from_config=lambda **_: bot)
+
+            FunctionalCaseExecutor(agent_config=PiConfig(), skill_runner=skill).execute(
+                task, datetime.now().astimezone(), progress.append
+            )
+        initial = bot.calls[0]["message"]
+        for marker in (
+            "旧版登录目标",
+            "【当前阶段产物】",
+            "【本轮优化要求】",
+            "请输出优化后的完整阶段产物",
+        ):
+            self.assertIn(marker, initial)
+            for prompt in corrections:
+                self.assertNotIn(marker, prompt)
+        self.assertIn("只修订 P1 的登录边界", initial)
+        self.assertIn("核对冻结规则", corrections[0])
+        self.assertEqual(len(corrections), 2)
+        self.assertIn("自动修订须原样保留未被意见指向的测试点：P1", corrections[1])
+        self.assertNotIn("返回本阶段完整 JSON", corrections[1])
+        self.assertIn(
+            "不要返回全量测试点", corrections[1].split("原样保留未被意见指向的测试点：P1")[-1]
+        )
+        result = json.loads(progress[-1].intermediate_json_text)["caseNames"]
+        self.assertEqual(result["testPoints"], [updated, fixed, c])
+        self.assertEqual(result["reviewStatus"], "independent_reviewed")
 
     def test_final_revision_uses_current_cases_and_clears_instruction(self):
         calls = []

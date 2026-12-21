@@ -95,9 +95,9 @@ class FunctionalChainPromptTests(unittest.TestCase):
                     ]
                 )
             ]
-            previous = traceable_points()["testPoints"]
-            previous[0]["materialBlockIds"].append("U")
-            previous[0]["title"] = "【登录】验证原有交互"
+            previous = traceable_points()
+            previous["testPoints"][0]["materialBlockIds"].append("U")
+            previous["testPoints"][0]["title"] = "【登录】验证原有交互"
             raw = asyncio.run(
                 run_functional_skill_step(
                     input_text=_build_functional_case_names_body(
@@ -106,9 +106,7 @@ class FunctionalChainPromptTests(unittest.TestCase):
                     session_key="existing",
                     skill_name=TEST_POINTS_SKILL,
                     workspace=tmp,
-                    is_revision=True,
-                    point_revision={"instruction": "更新措辞", "previousPoints": {}},
-                    previous_points=previous,
+                    point_revision={"instruction": "更新措辞", "previous": previous},
                     from_config=lambda **_: bot,
                 )
             )

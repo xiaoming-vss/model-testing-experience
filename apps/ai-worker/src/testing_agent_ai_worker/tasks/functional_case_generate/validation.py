@@ -252,6 +252,7 @@ async def generate_validated(
     allow_fenced_object: bool = False,
     format_repair_only: bool = False,
     max_repairs: int = MAX_REPAIRS,
+    repair_instruction: str | None = None,
     audit_ids: list[str] | None = None,
 ) -> str:
     """Return canonical JSON, or raise without publishing any invalid artifact."""
@@ -409,7 +410,9 @@ async def generate_validated(
             validate=check_response,
             max_repairs=max_repairs,
             fail=fail,
-            repair_instruction=(
+            repair_instruction=repair_instruction
+            if repair_instruction is not None
+            else (
                 "请保留原有业务含义和未涉及修改的内容，修复上述问题。"
                 "返回本阶段完整 JSON，不要只返回修改片段，不附加说明。"
             ),

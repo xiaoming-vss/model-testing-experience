@@ -179,10 +179,12 @@ class SubagentDispatchTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_draft_and_independent_review_support_delegation(self):
         parent = RecordingAgent()
+        reviser = RecordingAgent()
         reviewer = RecordingAgent()
+        agents = iter([reviser, reviewer])
 
         def factory(**_):
-            return reviewer
+            return next(agents)
 
         async def run(phase):
             return await _run_traceable_phase(
@@ -193,13 +195,14 @@ class SubagentDispatchTest(unittest.IsolatedAsyncioTestCase):
                 session_key="session",
                 prompt="frozen input",
                 phase=phase,
-                media_args={},
+                media_args={"media": ["/revision.png"]},
             )
 
         self.assertEqual(await run("generate"), "delegated")
         self.assertEqual(await run("correct-0"), "normal")
         self.assertEqual(await run("audit-0-basis-1"), "delegated")
-        self.assertEqual(parent.calls[1][2]["session_key"], "session:correct-0")
+        self.assertEqual(parent.calls[0][2]["media"], ["/revision.png"])
+        self.assertEqual(reviser.calls[0][2], {"session_key": "session:correct-0"})
         self.assertEqual(reviewer.calls[0][2]["session_key"], "session:audit-0-basis-1")
         self.assertEqual(reviewer.calls[0][2]["delegation_kind"], "test_point_review")
 

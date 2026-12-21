@@ -34,7 +34,7 @@ from testing_agent_ai_worker.tasks.functional_case_generate.summary import (
 from testing_agent_ai_worker.tasks.functional_case_generate.validation import validate_output
 
 from .module_execution import report_preparation
-from .point_revision import build_point_revision
+from .point_revision import PointRevision, revision_input
 
 EMPTY_CASES_JSON = '{"cases":[]}'
 FUNCTIONAL_SKILLS = {
@@ -108,19 +108,17 @@ def execute_checkpoint_task(
             session_key=recovery_session or task.session_key,
         )
 
-    def revision_input(source: str, field: str) -> str:
-        if not revision:
-            return source
-        current = _require_config_json_text(config, field, stage)
-        return (
-            f"{source}\n\n【当前阶段产物】\n{current}\n\n【本轮优化要求】\n"
-            f"{revision}{attachment_note}\n请输出优化后的完整阶段产物。"
-        )
-
     if stage == "requirement_analysis":
         requirement_analysis_json = _resolve_text_result(
             skill_runner(
-                input_text=revision_input(source_text, "requirementAnalysis"),
+                input_text=revision_input(
+                    source_text,
+                    _require_config_json_text(config, "requirementAnalysis", stage),
+                    revision,
+                    attachment_note,
+                )
+                if revision
+                else source_text,
                 session_key=task.session_key,
                 skill_name=skill_name,
                 config_path=config_path,
@@ -148,15 +146,14 @@ def execute_checkpoint_task(
         point_revision = None
         if revision:
             previous = json.loads(_require_config_json_text(config, "caseNames", stage))
-            point_revision = build_point_revision(revision, previous)
+            point_revision = PointRevision(
+                instruction=revision, previous=previous, attachment_note=attachment_note
+            )
         case_names_json = _resolve_text_result(
             skill_runner(
-                input_text=revision_input(
-                    _build_functional_case_names_body(
-                        source_text=source_text,
-                        analysis_json=requirement_analysis_json,
-                    ),
-                    "caseNames",
+                input_text=_build_functional_case_names_body(
+                    source_text=source_text,
+                    analysis_json=requirement_analysis_json,
                 ),
                 session_key=task.session_key,
                 skill_name=skill_name,
@@ -164,15 +161,7 @@ def execute_checkpoint_task(
                 workspace=str(workspace),
                 extra_instruction=extra_instruction,
                 **({"media": media} if media else {}),
-                **(
-                    {
-                        "is_revision": True,
-                        "point_revision": point_revision,
-                        "previous_points": previous["testPoints"],
-                    }
-                    if point_revision
-                    else {}
-                ),
+                **({"point_revision": point_revision} if point_revision else {}),
             )
         )
         report_checkpoint(
