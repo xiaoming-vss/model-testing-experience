@@ -39,7 +39,7 @@ class PromptScopeTests(unittest.TestCase):
             material,
             [
                 dict(materialBlockIds=["a"]),
-                dict(criteria=[dict(materialBlockIds=["b"])]),
+                dict(assertions=[dict(materialBlockIds=["b"])]),
                 dict(sourceBlockIds=["c"]),
             ],
         )
@@ -72,7 +72,7 @@ class PromptScopeTests(unittest.TestCase):
         self.assertEqual(planning_view(payload, rows, budget=100000), payload)
 
     def test_output_density_and_order_keep_target_atomic(self):
-        targets = [dict(id=str(i), criteria=[{}] * n) for i, n in enumerate((20, 20, 20, 80, 1))]
+        targets = [dict(id=str(i), assertions=[{}] * n) for i, n in enumerate((20, 20, 20, 80, 1))]
         chunks = list(target_chunks(targets))
         self.assertEqual([len(c) for c in chunks], [2, 1, 1, 1])
         self.assertEqual([t for c in chunks for t in c], targets)
@@ -101,7 +101,7 @@ class PromptScopeTests(unittest.TestCase):
 
         point = dict(
             id="p",
-            name="另一个入口",
+            title="另一个入口",
             materialBlockIds=["b"],
             confirmedCriteria={"expectedResult": "保留"},
         )
@@ -110,14 +110,14 @@ class PromptScopeTests(unittest.TestCase):
             title="提交",
             module="账号",
             pointRefs=[dict(stage="case_names", pointId="p")],
-            criteria=[dict(id="G", context="编辑", action="提交", expected="保留")],
+            assertions=[dict(id="G", check="保留")],
         )
         rows = [dict(fresh(k, "p"), generationTargetId="t") for k in ["c1", "c2"]]
         rows[1]["sourcePoints"].append(dict(stage="material", pointId="extra"))
         before = copy.deepcopy(rows)
         index, weights = cross_module_index([target], [point], rows)
         self.assertEqual(index["testPoints"], [point])
-        self.assertEqual(index["targets"][0]["criteria"], [["编辑", "提交", "保留"]])
+        self.assertEqual(index["targets"][0]["assertions"], [["G", "保留"]])
         self.assertGreater(weights["t"], 0)
         for path, original in zip(index["cases"], before, strict=True):
             for field in (

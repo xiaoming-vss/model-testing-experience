@@ -37,8 +37,6 @@ class PointRulesTests(unittest.IsolatedAsyncioTestCase):
         self.unrelated = (
             "design-audit.md",
             "independent-review.md",
-            "coverage-inventory.md",
-            "coverage-supplement.md",
             "material.schema.json",
             "scope.schema.json",
             "output.schema.json",
@@ -75,9 +73,9 @@ class PointRulesTests(unittest.IsolatedAsyncioTestCase):
                 return json.dumps({"issues": [issue]})
             if ":correct-" in key:
                 candidate = json.loads(prompt.split("【当前候选】\n")[1].split("\n\n")[0])
-                candidate["testPoints"][0]["name"] += "边界"
+                candidate["testPoints"][0]["title"] += "边界"
                 return json.dumps(candidate)
-            if ":audit-" in key and "-coverage-" in key:
+            if ":audit-" in key and "-global_coverage-" in key:
                 return _reply(prompt).replace("P1", "tp-1" if "tp-1" in prompt else "P1")
             return _reply(prompt)
 
@@ -115,15 +113,13 @@ class PointRulesTests(unittest.IsolatedAsyncioTestCase):
             "effectiveDecisions",
             "用户确认正文",
             "对象2",
-            "【独立推导的覆盖清单】",
-            "核对登录",
         ):
             self.assertIn(marker, common)
         self.assertNotIn("请先加载本地", common)
         drafts = [v for k, v in self.calls.items() if ":draft-" in k]
         self.assertEqual(len(drafts), 3)
         for prompt, tools, copied in drafts:
-            self.assertTrue(prompt.startswith(common))
+            self.assertIn("优先核对登录", prompt)
             self.assertIn("正文-parallel-generation.md", prompt)
             self.assertEqual(tools, ())
             self.assertFalse(copied)
@@ -146,30 +142,19 @@ class PointRulesTests(unittest.IsolatedAsyncioTestCase):
         await self.run_chain(
             legacy_factory,
             is_revision=True,
-            previous_points=[{"id": "P1", "name": "上轮目标"}],
-            previous_criteria=[
+            previous_points=[
                 dict(
-                    id="G1", context="访客", action="登录", expected="首页", materialBlockIds=["B1"]
-                ),
-                dict(
-                    id="G2",
-                    context="访客",
-                    action="注册",
-                    expected="注册页",
-                    materialBlockIds=["B1"],
-                    pointIds=[],
-                    exclusionReason="明确排除",
-                ),
+                    id="P1",
+                    title="上轮目标",
+                    assertions=[dict(id="P1.a1", exclusionReason="明确排除")],
+                )
             ],
         )
         self.assertIn("请先加载本地 skill", self.calls["session"][0])
         prompt = self.calls["session:correct-0"][0]
         for marker in (
             "正文-SKILL.md",
-            "【上轮已排除条件】",
             "明确排除",
-            "【上轮测试点回归范围】",
             "上轮目标",
-            "【独立推导的覆盖清单】",
         ):
             self.assertIn(marker, prompt)

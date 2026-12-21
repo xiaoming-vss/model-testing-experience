@@ -33,12 +33,22 @@ def scoped_batch(batch: dict, targets: list[dict]) -> dict:
         if ref["stage"] == "case_names"
     }
     payload = batch["payload"]
-    scoped = {**payload, "testPoints": [p for p in payload["testPoints"] if p["id"] in ids]}
+    assertion_ids = {a["id"] for t in targets for a in t.get("assertions", [])}
+    points = []
+    for p in payload["testPoints"]:
+        if p["id"] in ids:
+            points.append(
+                {
+                    **p,
+                    "assertions": [a for a in p.get("assertions", []) if a["id"] in assertion_ids],
+                }
+            )
+    scoped = {**payload, "testPoints": points}
     if "reviewIssues" in payload:
         scoped["reviewIssues"] = [
             i
             for i in payload["reviewIssues"]
-            if i["targetType"] != "testPoint" or i["targetId"] in ids
+            if i["targetType"] == "missing" or i["targetId"] in ids | assertion_ids
         ]
     return {**batch, "payload": scoped, "targets": targets}
 
@@ -50,18 +60,18 @@ def check_new_cases(output: dict, targets: list[dict], module: str) -> None:
 
 
 def _bound(rows: list[dict]) -> set[str]:
-    return {key for row in rows for key in row.get("criterionSteps", {})}
+    return {key for row in rows for key in row.get("assertionSteps", {})}
 
 
 def _source_requests(target: dict, rows: list[dict], *, narrowed: bool) -> list[dict]:
-    """Use the frozen first owner. A child may not rebind another child's conditions."""
+    """Use the frozen assertion owner. A child may not rebind another child's conditions."""
     bound = _bound(rows)
     refs = {r["pointId"]: r for r in target["pointRefs"] if r["stage"] == "case_names"}
     groups = {}
-    for condition in target.get("criteria", []):
+    for condition in target.get("assertions", []):
         if condition["id"] in bound:
             continue
-        owner = condition["pointIds"][0]
+        owner = condition["pointId"]
         if owner not in refs:
             return []
         groups.setdefault(owner, []).append(condition)
@@ -71,13 +81,13 @@ def _source_requests(target: dict, rows: list[dict], *, narrowed: bool) -> list[
         or groups.keys() != refs.keys()
         or len(refs) != len(target["pointRefs"])
     ):
-        # A source with no criterion or an independent historical assertion
+        # A source with no assertion or an independent historical assertion
         # still needs its own executable path. Never drop it during recovery.
         return []
     return [
         dict(
             target,
-            criteria=conditions,
+            assertions=conditions,
             pointRefs=[refs[owner]],
             sourcePointId=owner,
         )
@@ -116,10 +126,10 @@ def _retained(raw: str, targets: list[dict], module: str) -> dict[str, list[dict
                 validate_output("detailed_cases", json.dumps({"cases": groups[key]}))
             )
             bound = _bound(value["cases"])
-            conditions = target.get("criteria", [])
+            conditions = target.get("assertions", [])
             if conditions and not bound:
                 continue
-            subset = dict(target, criteria=[g for g in conditions if g["id"] in bound])
+            subset = dict(target, assertions=[g for g in conditions if g["id"] in bound])
             check_new_cases(value, [subset], module)
         except (ValueError, TypeError):
             continue

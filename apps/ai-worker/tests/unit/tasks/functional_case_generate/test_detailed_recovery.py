@@ -18,8 +18,7 @@ from testing_agent_ai_worker.tasks.functional_case_generate.validation import (
 )
 
 from .fixtures import case, traceable_modules
-from .test_coverage_reconciliation import stored
-from .test_step_evidence import criterion
+from .test_step_evidence import assertion
 
 
 def row(key, title=None, **fields):
@@ -40,6 +39,8 @@ class DetailedRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.agent = AsyncMock()
         self.agent.__aenter__.return_value = self.agent
         self.points = traceable_modules("登录", "登录", "登录")
+        for p in self.points["testPoints"]:
+            p["assertions"][0]["exclusionReason"] = "单独验证分批恢复"
         self.targets = [
             dict(id=p["id"], module="登录", pointRefs=[dict(stage="case_names", pointId=p["id"])])
             for p in self.points["testPoints"]
@@ -62,26 +63,6 @@ class DetailedRecoveryTests(unittest.IsolatedAsyncioTestCase):
                 from_config=lambda **_: self.agent,
             )
         return [c["case_title"] for c in json.loads(result)["cases"]]
-
-    async def test_unowned_goals_stop_before_library_model(self):
-        self.points.update(
-            reviewStatus="independent_review_failed",
-            acceptanceCriteria=[
-                dict(criterion("G18", "提交", "保存"), pointIds=[]),
-                dict(criterion("G89", "刷新", "回读"), pointIds=[]),
-            ],
-        )
-        with self.assertRaisesRegex(OutputValidationError, "G18.*B1.*G89"):
-            await detailed_batches.run_functional_detailed_case_batches(
-                source_text=json.dumps({"effectiveDecisions": [{"id": "d"}]}),
-                requirement_analysis_json="{}",
-                case_names_json=json.dumps(self.points),
-                session_key="run",
-                skill_name="cases",
-                from_config=lambda **_: self.agent,
-                history_planning={"currentCases": [stored("old")]},
-            )
-        self.agent.run.assert_not_awaited()
 
     async def test_missing_and_unknown_target_only_regenerates_missing(self):
         result = await self.generate(reply(row("P3"), row("P1"), row("P9")), reply(row("P2")))
@@ -161,11 +142,17 @@ class DetailedRecoveryTests(unittest.IsolatedAsyncioTestCase):
     async def test_split_plan_still_assigns_every_point_once(self):
         from .test_case_planning import group
 
+        for p in self.points["testPoints"]:
+            p["assertions"][0].pop("exclusionReason")
+
         self.agent.run.side_effect = [
             truncated(),
             json.dumps(dict(groups=[group(["P1"], "登录")])),
             json.dumps(dict(groups=[group(["P2", "P3"], "登录")])),
-            reply(row("P1"), row("P2")),
+            reply(
+                row("P1", assertionSteps={"P1.a1": 1}),
+                row("P2", assertionSteps={"P2.a1": 1, "P3.a1": 1}),
+            ),
         ]
         result = await detailed_batches.run_functional_detailed_case_batches(
             source_text="{}",
@@ -181,31 +168,37 @@ class DetailedRecoveryTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(len({c.kwargs["session_key"] for c in self.agent.run.await_args_list}), 4)
 
-    async def test_merged_point_extra_alias_does_not_lose_criteria(self):
-        first = dict(criterion("G1", "提交", "成功"), pointIds=["P1"])
-        other = dict(criterion("G2", "回读", "一致"), pointIds=["P2"])
+    async def test_merged_point_extra_alias_does_not_lose_assertions(self):
+        for p in self.points["testPoints"][:2]:
+            p["assertions"][0].pop("exclusionReason")
+        first = dict(assertion("P1.a1", "提交", "成功"), pointId="P1")
+        other = dict(assertion("P2.a1", "回读", "一致"), pointId="P2")
         self.targets[0].update(
-            criteria=[first, other],
+            assertions=[first, other],
             pointRefs=[dict(stage="case_names", pointId=i) for i in ["P1", "P2"]],
         )
         self.targets.pop(1)
 
         def review(**kwargs):
             cases = kwargs["cases"]
-            self.assertEqual([c.get("criterionSteps") for c in cases[:2]], [{"G1": 1}, {"G2": 1}])
+            self.assertEqual(
+                [c.get("assertionSteps") for c in cases[:2]], [{"P1.a1": 1}, {"P2.a1": 1}]
+            )
             return cases, []
 
         self.review.side_effect = review
         result = await self.generate(
             reply(
-                row("P1", criterionSteps={"G1": 1}), row("P2", criterionSteps={"G2": 1}), row("P3")
+                row("P1", assertionSteps={"P1.a1": 1}),
+                row("P2", assertionSteps={"P2.a1": 1}),
+                row("P3"),
             ),
-            reply(row("P1", "回读", criterionSteps={"G2": 1})),
+            reply(row("P1", "回读", assertionSteps={"P2.a1": 1})),
         )
         self.assertEqual(result, ["P1", "回读", "P3"])
         prompt = self.agent.run.await_args.args[0]
-        self.assertIn('"G2"', prompt)
-        self.assertNotIn('"G1"', prompt)
+        self.assertIn('"P2.a1"', prompt)
+        self.assertNotIn('"P1.a1"', prompt)
         self.assertNotIn('"pointId": "P3"', prompt)
         self.review.assert_awaited_once()
 

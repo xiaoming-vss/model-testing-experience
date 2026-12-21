@@ -76,6 +76,9 @@ def build_result_summary_json(
         "resultLength": len(detailed_cases_json),
         **relation_summary_stats(relations_json),
     }
+    artifact = parse_optional_json(detailed_cases_json)
+    if isinstance(artifact, dict) and isinstance(artifact.get("assertionEvidence"), list):
+        details["assertionCount"] = len(artifact["assertionEvidence"])
     if previous_cases_json.strip():
         details["removedCaseCount"] = removed_case_count(previous_cases_json, detailed_cases_json)
     return build_task_result_summary(

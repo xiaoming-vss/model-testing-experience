@@ -23,6 +23,8 @@ from tests.unit.tasks.functional_case_generate.fixtures import (
     traceable_points,
 )
 
+from .fixtures import verified_review
+
 
 class ContractsTests(unittest.TestCase):
     def test_old_analysis_format_is_rejected(self):
@@ -81,10 +83,12 @@ class ContractsTests(unittest.TestCase):
         self.assertNotIn("case_id", json.loads(output)["cases"][0])
 
     def test_ids_and_references(self):
-        data = analysis()
+        data = dict(analysis(), nonTestableBlocks=[])
         obj = {
             "id": "TO1",
             "name": "记录",
+            "entries": ["编辑"],
+            "exclusions": [],
             "type": "数据",
             "description": "关注记录",
             "sourceBlockIds": ["b1"],
@@ -229,7 +233,7 @@ class RepairTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertNotIn("SECRET-TITLE", str(caught.exception))
 
-    async def test_revision_repairs_bad_references_and_drops_unconfirmed_criteria(self):
+    async def test_revision_repairs_bad_references_and_drops_unconfirmed_assertions(self):
         draft = traceable_points()
         point = draft["testPoints"][0]
         point["confirmedCriteria"] = {"expectedResult": "已审核材料里的预期"}
@@ -246,7 +250,7 @@ class RepairTests(unittest.IsolatedAsyncioTestCase):
             generate=generate,
             material=material(),
             analysis=analysis(),
-            point_revision={"instruction": "补齐登录测试点", "previousCriteria": {}},
+            point_revision={"instruction": "补齐登录测试点", "previousPoints": {}},
         )
         self.assertEqual(len(calls), 2)
         self.assertIn("riskIds 引用了不存在的标识", calls[1])
@@ -277,8 +281,11 @@ class RepairTests(unittest.IsolatedAsyncioTestCase):
                             ]
                         }
                     )
-                if ":case_review:" in kwargs["session_key"]:
-                    return '{"issues":[]}'
+                if (
+                    ":case_review:" in kwargs["session_key"]
+                    or ":evidence_review:" in kwargs["session_key"]
+                ):
+                    return verified_review(prompt)
                 calls.append(prompt)
                 i = 1 if '"module": "A"' in prompt else 2
                 return json.dumps(
@@ -287,6 +294,7 @@ class RepairTests(unittest.IsolatedAsyncioTestCase):
                             dict(
                                 case("first", module="A" if len(calls) < 3 else "B"),
                                 generationTargetId=f"P{i}",
+                                assertionSteps={f"P{i}.a1": 1},
                             )
                         ]
                     }
@@ -347,12 +355,6 @@ class CheckpointValidationTests(unittest.TestCase):
 
                 async def run(self, prompt, **kwargs):
                     calls.append(prompt)
-                    if "本次审查类型：coverage" in prompt:
-                        return SimpleNamespace(
-                            content=json.dumps(
-                                {"issues": [], "matches": {"G1": ["P1"]}, "excluded": {}}
-                            )
-                        )
                     if "本次审查类型" in prompt:
                         return SimpleNamespace(content=json.dumps({"issues": []}))
                     return SimpleNamespace(
@@ -381,16 +383,6 @@ class CheckpointValidationTests(unittest.TestCase):
                             "requirementAnalysis": analysis(),
                             "caseNames": {
                                 **traceable_points(),
-                                "acceptanceCriteria": [
-                                    {
-                                        "id": "G1",
-                                        "context": "访客",
-                                        "action": "提交",
-                                        "expected": "展示首页",
-                                        "materialBlockIds": ["B1"],
-                                        "pointIds": ["P1"],
-                                    }
-                                ],
                             },
                             "revisionInstruction": "补充异常",
                         }
@@ -424,9 +416,6 @@ class CheckpointValidationTests(unittest.TestCase):
                 expected = dict(valid)
                 if stage == "case_names":
                     expected["reviewStatus"] = "independent_reviewed"
-                    expected["acceptanceCriteria"] = json.loads(task.config_json)["caseNames"][
-                        "acceptanceCriteria"
-                    ]
                 self.assertEqual(json.loads(checkpoints[0].intermediate_json_text)[field], expected)
                 self.assertTrue(all(not p.intermediate_json_text for p in progress))
                 self.assertNotIn("revisionInstruction", checkpoints[0].intermediate_json_text)

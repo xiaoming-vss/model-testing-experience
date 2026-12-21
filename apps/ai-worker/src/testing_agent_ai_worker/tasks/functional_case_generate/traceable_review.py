@@ -11,60 +11,95 @@ from typing import Any
 from testing_agent_ai_worker.agent.prompt import build_skill_message
 from testing_agent_ai_worker.tasks.runtime_json import ModelContractError
 
-from .coverage import account_for_goals, criterion_rows, preserve_unaffected, risk_findings
 from .module_execution import ModuleProgress
-from .point_drafts import PointDraftGroup, draft_groups, generate_point_drafts
+from .point_drafts import PointDraftGroup, draft_groups, generate_point_drafts, merge_drafts
 from .point_revision import PointRevision, build_point_revision
-from .remaining_goals import complete_missing_goals
+from .review_batches import review_batches
 from .review_scope import revision_scope
 from .validation import (
-    OutputValidationError,
     context,
     generate_validated,
     validate_traceable_points,
 )
 
-MAX_CORRECTIONS = 2
-BATCH_SIZE = 10
+MAX_CORRECTIONS = 1
+BATCH_SIZE = 25
 LOGGER = logging.getLogger("testing_agent_ai_worker")
 
 
-def _validate_review(
-    review: dict[str, Any],
-    phase: str,
-    points: list[dict],
-    material: dict,
-    scope: dict,
-) -> None:
-    allowed = {
-        "basis": {"testPoint"},
-        "coverage": {"testPoint", "missing"},
-    }[phase]
-    point_ids = {point["id"] for point in points}
-    refs = {
-        "materialBlockIds": {row["id"] for row in material["materialBlocks"]},
-        "materialQuestionIds": {row["id"] for row in material["questions"]},
-        "testObjectIds": {row["id"] for row in scope["testObjects"]},
-        "impactAreaIds": {row["id"] for row in scope["impactAreas"]},
-        "riskIds": {row["id"] for row in scope["risks"]},
-        "scopeQuestionIds": {row["id"] for row in scope["openQuestions"]},
+def issue_owners(issues: list[dict]) -> set[str]:
+    return {
+        i["targetId"].rsplit(".a", 1)[0] if i.get("targetType") == "assertion" else i["targetId"]
+        for i in issues
+        if i["targetId"]
     }
-    for issue in review["issues"]:
-        target_type, target = issue["targetType"], issue["targetId"]
-        if target_type not in allowed:
-            raise OutputValidationError("独立审查的问题类型与审查阶段不符")
-        if target_type == "missing":
-            if target is not None or issue["kind"] != "missing":
-                raise OutputValidationError("独立审查的遗漏目标无效")
-            if not issue["materialBlockIds"]:
-                raise OutputValidationError("独立审查的遗漏测试点缺少材料依据")
-        elif target not in point_ids or issue["kind"] == "missing":
-            raise OutputValidationError("独立审查引用了不存在的目标")
-        if not any(issue[key] for key in refs):
-            raise OutputValidationError("独立审查缺少材料或范围分析引用")
-        for key, valid in refs.items():
-            if len(issue[key]) != len(set(issue[key])) or not set(issue[key]) <= valid:
-                raise OutputValidationError(f"独立审查包含无效引用：{key}")
+
+
+def merge_correction(previous: dict, patch: dict, issues: list[dict]) -> dict:
+    """Restore untouched points in their original order without asking the model to echo them."""
+    affected = issue_owners(issues)
+    updates = {p["id"]: p for p in patch["testPoints"]}
+    merged = []
+    for old in previous["testPoints"]:
+        if old["id"] in updates:
+            merged.append(updates.pop(old["id"]))
+        elif old["id"] not in affected:
+            merged.append(old)
+    result = dict(previous, testPoints=[*merged, *updates.values()])
+    preserve_unaffected(previous, result, issues)
+    return result
+
+
+def preserve_unaffected(previous: dict, revised: dict, issues: list[dict]) -> None:
+    """Only review-targeted points can be deleted or edited by automatic correction."""
+    affected = issue_owners(issues)
+    classifications = [i for i in issues if i["kind"] == "classification"]
+    known_modules = {p["module"] for p in previous["testPoints"]}
+
+    def regrouped(old: dict, new: dict | None) -> bool:
+        if not classifications or not new or new["module"] not in known_modules:
+            return False
+        # A classification finding can mention several equivalent module labels.
+        # Require both labels in the same finding, and a byte-identical assertion.
+        if not any(
+            all(
+                label in i["issue"] + " " + i["suggestion"]
+                for label in (old["module"], new["module"])
+            )
+            for i in classifications
+        ):
+            return False
+        return new == {**old, "module": new["module"]}
+
+    current = {p["id"]: p for p in revised["testPoints"]}
+    lost = [
+        p["id"]
+        for p in previous["testPoints"]
+        if p["id"] not in affected
+        and current.get(p["id"]) != p
+        and not regrouped(p, current.get(p["id"]))
+    ]
+    if lost:
+        raise ModelContractError("自动修订须原样保留未被意见指向的测试点：" + "、".join(lost[:15]))
+
+
+def coverage_hints(material: dict, scope: dict, points: list[dict]) -> dict:
+    blocks = {b for p in points for b in p["materialBlockIds"]}
+    blocks.update(b["blockId"] for b in scope.get("nonTestableBlocks", []))
+    entries = {(oid, p["entry"]) for p in points for oid in p["testObjectIds"]}
+    risks = {key for p in points for key in p["riskIds"]}
+    return {
+        "unreferencedBlocks": [
+            b["id"] for b in material["materialBlocks"] if b["id"] not in blocks
+        ],
+        "unreferencedEntries": [
+            dict(testObjectId=o["id"], entry=e)
+            for o in scope["testObjects"]
+            for e in o["entries"]
+            if (o["id"], e) not in entries
+        ],
+        "unreferencedRisks": [r["id"] for r in scope["risks"] if r["id"] not in risks],
+    }
 
 
 def _finding_key(issue: dict) -> tuple:
@@ -89,8 +124,6 @@ async def generate_traceable_points(
     autonomous_review: bool = False,
     parallel_draft: bool = False,
     point_rules: tuple[str, str] | None = None,
-    goals: dict[str, dict] | None = None,
-    previous_exclusions: list[dict] | None = None,
     point_revision: PointRevision | None = None,
 ) -> str:
     """Generate bounded groups and retain global review before publishing a candidate."""
@@ -112,25 +145,9 @@ async def generate_traceable_points(
             autonomous_review=autonomous_review,
             point_revision=point_revision,
             groups=groups,
-            goals=goals or {},
-            previous_exclusions=previous_exclusions or [],
             progress=progress,
+            issue_ids=parallel_draft and point_revision is None,
         )
-        if goals and point_revision is None:
-            artifact = json.loads(result)
-            repaired = await complete_missing_goals(
-                artifact,
-                material,
-                scope,
-                generate,
-                rules_path=Path(workspace)
-                / "skills"
-                / skill_name
-                / "references"
-                / "coverage-supplement.md",
-            )
-            if repaired is not artifact:
-                result = json.dumps(repaired, ensure_ascii=False)
         if progress:
             artifact = json.loads(result)
             await progress.emit(
@@ -158,11 +175,10 @@ async def _generate_reviewed_points(
     skill_name: str,
     autonomous_review: bool = False,
     point_revision: PointRevision | None,
-    goals: dict[str, dict],
-    previous_exclusions: list[dict],
     point_rules: tuple[str, str] | None,
     groups: list[PointDraftGroup],
     progress: ModuleProgress | None,
+    issue_ids: bool,
 ) -> str:
     """Review the draft fully, then review only revisions and their affected scope."""
     ref_dir = Path(workspace) / "skills" / skill_name / "references"
@@ -175,12 +191,10 @@ async def _generate_reviewed_points(
         {
             "material": material,
             "scope": scope,
-            **({"pointRevision": point_revision} if point_revision else {}),
+            **({"instruction": point_revision["instruction"]} if point_revision else {}),
         },
         ensure_ascii=False,
     )
-    history: list[dict] = []
-    previous: dict[str, Any] | None = None
     issues: list[dict[str, Any]] = []
     execution = context.get()
 
@@ -207,22 +221,6 @@ async def _generate_reviewed_points(
                 usage.get("subagent_output", 0),
             )
 
-    mapping: dict = {}
-
-    def finish(candidate: dict) -> str:
-        if goals and mapping:
-            candidate["acceptanceCriteria"] = criterion_rows(goals, mapping)
-        if previous_exclusions:
-            candidate.setdefault("acceptanceCriteria", []).extend(previous_exclusions)
-        for risk, ids in mapping.get("riskMatches", {}).items():
-            for point in candidate["testPoints"]:
-                if point["id"] in ids and risk not in point["riskIds"]:
-                    point["riskIds"].append(risk)
-        validate_traceable_points(candidate, material, scope)
-        return json.dumps(candidate, ensure_ascii=False)
-
-    if goals:
-        generation_input += "\n【独立推导的覆盖清单】\n" + json.dumps(goals, ensure_ascii=False)
     draft_input = correction_input = generation_input
     if point_rules:
         core, group_rules = point_rules
@@ -247,130 +245,84 @@ async def _generate_reviewed_points(
             point_revision=point_revision,
             generate=lambda text: timed_generate(text, "generate"),
         )
+        if issue_ids:
+            raw = merge_drafts([raw], material, scope)
+    previous = {}
     for round_no in range(MAX_CORRECTIONS + 1):
         candidate = json.loads(raw)
         candidate["reviewStatus"] = "self_review_only"
         candidate.pop("reviewIssues", None)
         validate_traceable_points(candidate, material, scope)
         points = candidate["testPoints"]
-        basis_points = points
-        coverage_points = points
-        revision_context = ""
-        if previous is not None:
-            selected = revision_scope(previous, candidate, issues)
-            if not selected["changed"]:
-                LOGGER.info(
-                    "traceable_review_stopped task_id=%s run_id=%s reason=unchanged_revision",
-                    execution.task_id if execution else "",
-                    execution.run_id if execution else "",
-                )
-                candidate["reviewStatus"] = "independent_review_failed"
-                candidate["reviewIssues"] = issues
-                return finish(candidate)
-            basis_points = selected["basis"]
-            # Check the entire inventory against the current set, including renamed or removed witnesses.
-            coverage_points = points if goals else selected["testPoints"]
-            revision_context = "【平台限定的增量复核范围】\n" + json.dumps(
-                {"changes": selected["changes"]}, ensure_ascii=False
-            )
-        review_mode = "incremental" if previous is not None else "full"
-        batches = [
-            basis_points[i : i + BATCH_SIZE] for i in range(0, len(basis_points), BATCH_SIZE)
-        ]
-        tasks = [("basis", batch) for batch in batches]
-        # Large ledgers can exceed the model output limit even with compact IDs.
-        # Every slice still sees the complete candidate and retains original goal IDs.
-        windows = [dict(list(goals.items())[n : n + 160]) for n in range(0, len(goals), 160)] or [
-            {}
-        ]
-        tasks.extend(("coverage", coverage_points) for _ in windows)
-        ledgers: dict[int, dict] = {}
-        slots = asyncio.Semaphore(execution.review_concurrency if execution else 4)
-
-        async def review_one(index: int, phase: str, entries: list[dict]) -> list[dict]:
-            async with slots:
-                ledger = windows[index - len(batches)] if phase == "coverage" else {}
-                risks = scope.get("risks", []) if ledger and index == len(batches) else []
-                review_prompt = "\n\n".join(
-                    [
-                        f"本次审查类型：{phase}\n本次审查模式：{review_mode}",
-                        "平台已提供完整审查输入并负责结构与引用校验。直接返回 JSON，不运行命令或重建文件。",
-                        audit_rules,
-                        review_rules,
-                        delegation_rules,
-                        (
-                            "【独立覆盖清单】" + json.dumps(ledger, ensure_ascii=False)
-                            if ledger
-                            else ""
-                        ),
-                        "【冻结输入】\n" + evidence,
-                        "【待审内容】\n" + json.dumps(entries, ensure_ascii=False),
-                        "【历史意见，仅供重新核验】\n" + json.dumps(history, ensure_ascii=False),
-                        revision_context if phase == "coverage" else "",
-                    ]
-                )
-                limiter = execution.review_limiter if execution else None
-                if limiter:
-                    while not limiter.acquire(blocking=False):
-                        await asyncio.sleep(0.05)
-                try:
-
-                    async def review_generate(prompt: str) -> Any:
-                        return await timed_generate(prompt, f"audit-{round_no}-{phase}-{index}")
-
-                    def check_scope(output: dict) -> None:
-                        try:
-                            _validate_review(output, phase, entries, material, scope)
-                            if ledger:
-                                account_for_goals(output, ledger, entries)
-                            if risks:
-                                risk_findings(output, risks, entries)
-                        except OutputValidationError as exc:
-                            raise ModelContractError(str(exc)) from exc
-
-                    text = await generate_validated(
-                        stage="risk_coverage"
-                        if risks
-                        else "coverage_review"
-                        if ledger
-                        else "traceable_case_audit",
-                        inputs=review_prompt,
-                        generate=review_generate,
-                        post_validate=check_scope,
-                    )
-                finally:
-                    if limiter:
-                        limiter.release()
-                result = json.loads(text)
-                if ledger:
-                    ledgers[index] = result
-                return (
-                    result["issues"]
-                    + (risk_findings(result, risks, entries) if risks else [])
-                    + (account_for_goals(result, ledger, entries) if ledger else [])
-                )
-
         if progress:
             await progress.emit(
                 status="reviewing", reviewRound=round_no + 1, issueCount=len(issues)
             )
-        review_tasks = [
-            asyncio.create_task(review_one(i, phase, data)) for i, (phase, data) in enumerate(tasks)
-        ]
-        try:
-            results = await asyncio.gather(*review_tasks)
-            if ledgers:
-                mapping.clear()
-                for index in sorted(ledgers):
-                    for field in ("matches", "excluded", "riskMatches", "riskExclusions"):
-                        mapping.setdefault(field, {}).update(ledgers[index].get(field, {}))
-                account_for_goals(mapping, goals, coverage_points)
-        except BaseException:
-            for task in review_tasks:
-                task.cancel()
-            await asyncio.gather(*review_tasks, return_exceptions=True)
-            raise
-        prior_keys = {_finding_key(item) for item in issues}
+        if round_no:
+            selected = revision_scope(previous, candidate, issues)
+            if not selected["changed"]:
+                break
+            tasks = [("targeted", selected["testPoints"], {"missing": selected["missing"]})]
+        else:
+            tasks = [("global_coverage", points, coverage_hints(material, scope, points))]
+            tasks.extend(
+                ("basis", points[i : i + BATCH_SIZE], {}) for i in range(0, len(points), BATCH_SIZE)
+            )
+
+        async def audit(index: int) -> list[dict]:
+            phase, entries, hints = tasks[index]
+            instructions = {
+                "global_coverage": "查漏材料、入口、风险、边界及跨组重复（granularity）。机器线索须独立判断。",
+                "basis": "仅审查本批依据与断言粒度，重点检查虚构、示例当强制、假设当确认（unsupported）及过粗断言。",
+                "targeted": "仅复核变更或新增测试点的依据和粒度，以及上轮 missing 是否已解决。",
+            }
+            compact = (
+                [{k: v for k, v in p.items() if k != "basis"} for p in entries]
+                if phase == "global_coverage"
+                else entries
+            )
+            prompt = "\n\n".join(
+                [
+                    f"本次审查类型：{phase}",
+                    audit_rules,
+                    review_rules,
+                    delegation_rules,
+                    instructions[phase],
+                    '只返回 {"issues": [...]}。',
+                    "【冻结输入】\n" + evidence,
+                    json.dumps(hints, ensure_ascii=False),
+                    "【待审内容】\n" + json.dumps(compact, ensure_ascii=False),
+                ]
+            )
+
+            def check(out: dict) -> None:
+                if phase == "basis" and any(i["targetType"] == "missing" for i in out["issues"]):
+                    raise ModelContractError("依据审查只能指向本批测试点或断言")
+                if any(
+                    i["targetType"] == "missing" and not i["materialBlockIds"]
+                    for i in out["issues"]
+                ):
+                    raise ModelContractError("遗漏意见必须引用材料块")
+                validate_traceable_points(
+                    dict(candidate, testPoints=entries, reviewIssues=out["issues"]), material, scope
+                )
+
+            text = await generate_validated(
+                stage="traceable_case_audit",
+                inputs=prompt,
+                generate=lambda text: timed_generate(text, f"audit-{round_no}-{phase}-{index}"),
+                post_validate=check,
+            )
+            return json.loads(text)["issues"]
+
+        results = await review_batches(range(len(tasks)), audit)
+        LOGGER.info(
+            "traceable_review_round task_id=%s run_id=%s round=%d calls=%d",
+            execution.task_id if execution else "",
+            execution.run_id if execution else "",
+            round_no + 1,
+            len(results),
+        )
         unique: dict[tuple, dict] = {}
         for result in results:
             for issue in result:
@@ -382,33 +334,21 @@ async def _generate_reviewed_points(
                         if issue[field] not in unique[key][field].split("\n"):
                             unique[key][field] += "\n" + issue[field]
         issues = list(unique.values())
-        LOGGER.info(
-            "traceable_review_round task_id=%s run_id=%s round=%d points=%d calls=%d issues=%d incremental=%s basis_points=%d coverage_points=%d",
-            execution.task_id if execution else "",
-            execution.run_id if execution else "",
-            round_no + 1,
-            len(points),
-            len(results),
-            len(issues),
-            previous is not None,
-            len(basis_points),
-            len(coverage_points),
-        )
         if not issues:
             candidate["reviewStatus"] = "independent_reviewed"
-            return finish(candidate)
-        if round_no == MAX_CORRECTIONS or prior_keys == {_finding_key(item) for item in issues}:
-            candidate["reviewStatus"] = "independent_review_failed"
-            candidate["reviewIssues"] = issues
-            return finish(candidate)
-        # Resolved findings are not reintroduced into later review prompts.
-        history = [{"round": round_no + 1, "issues": issues}]
+            return json.dumps(candidate, ensure_ascii=False)
+        if round_no == MAX_CORRECTIONS:
+            break
         previous = candidate
+        affected = issue_owners(issues)
+        local = dict(candidate, testPoints=[p for p in points if p["id"] in affected])
         correction = "\n\n".join(
             [
                 correction_input,
-                "【当前候选】\n" + json.dumps(candidate, ensure_ascii=False),
-                "【尚未解决的审查意见】\n" + json.dumps(history, ensure_ascii=False),
+                "只返回意见指向的修订点和新增点，保留原编号。省略被指向的点表示删除；其余点由平台保留。新增点请避开已有编号："
+                + json.dumps([p["id"] for p in points]),
+                "【当前候选】\n" + json.dumps(local, ensure_ascii=False),
+                "【尚未解决的审查意见】\n" + json.dumps(issues, ensure_ascii=False),
             ]
         )
         if progress:
@@ -421,7 +361,10 @@ async def _generate_reviewed_points(
             material=material,
             analysis=scope,
             point_revision=point_revision,
-            post_validate=lambda revised: preserve_unaffected(candidate, revised, issues),
+            post_validate=lambda revised: merge_correction(candidate, revised, issues),
             generate=lambda text: timed_generate(text, f"correct-{round_no}"),
         )
-    raise AssertionError("unreachable")
+        raw = json.dumps(merge_correction(candidate, json.loads(raw), issues), ensure_ascii=False)
+    candidate.update(reviewStatus="independent_review_failed", reviewIssues=issues)
+    validate_traceable_points(candidate, material, scope)
+    return json.dumps(candidate, ensure_ascii=False)

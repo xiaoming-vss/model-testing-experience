@@ -35,7 +35,7 @@ from .pending_material import attach_pending, generation_material
 from .point_disputes import PointDisputes, RecheckPoints, ReviewDispute
 from .prompt_scope import local_context, prompt_json, size, target_chunks
 from .review_batches import review_pool
-from .step_evidence import build_evidence, check_steps
+from .step_evidence import build_evidence, check_steps, point_assertions
 from .target_batches import check_new_cases, generate_targets, scoped_batch
 from .validation import (
     CaseRetentionError,
@@ -151,15 +151,15 @@ def _build_model_batches(
         groups["空测试点分组"] = []
     batches = []
     for module, points in groups.items():
-        point_ids = {point["id"] for point in points}
+        point_ids = {point["id"] for point in points} | {
+            a["id"] for p in points for a in p["assertions"]
+        }
         payload = {**artifact, "testPoints": points}
-        # Conditions travel with the owning target, not every module.
-        payload.pop("acceptanceCriteria", None)
         if "reviewIssues" in payload:
             payload["reviewIssues"] = [
                 issue
                 for issue in payload["reviewIssues"]
-                if issue["targetType"] != "testPoint" or issue["targetId"] in point_ids
+                if issue["targetType"] == "missing" or issue["targetId"] in point_ids
             ]
         owned = targets.get(module)
         if not owned:
@@ -240,7 +240,7 @@ async def run_functional_detailed_case_batches(
         if prompt_input is not original_material or original_material.get("effectiveDecisions"):
             source_text = json.dumps(prompt_input, ensure_ascii=False)
     point_set = original_points
-    criteria = point_set.get("acceptanceCriteria", [])
+    assertions = point_assertions(point_set)
     revision_owners: dict[str, set[str]] = {}
     removed: dict[str, str] = {}
     execution = context.get()
@@ -304,21 +304,21 @@ async def run_functional_detailed_case_batches(
         for item in previous_result.get("pendingTestPoints", []):
             disputes.pending[item["pointId"]] = item
         if disputes.pending:
-            criteria = disputes.active(point_set)["acceptanceCriteria"]
+            assertions = point_assertions(disputes.active(point_set))
         modules = {c["case_id"]: _module_of(c) for c in current_cases if c.get("case_id")}
         previous_evidence = {
-            row["id"]: row for row in previous_result.get("acceptanceEvidence", [])
+            row["assertionId"]: row for row in previous_result.get("assertionEvidence", [])
         }
-        criteria = [
+        assertions = [
             dict(g, exclusionReason=previous_evidence[g["id"]]["exclusionReason"])
             if previous_evidence.get(g["id"], {}).get("status") == "excluded"
             else g
-            for g in criteria
+            for g in assertions
         ]
         for row in previous_evidence.values():
             for link in row["evidence"]:
                 if link["caseId"] in modules:
-                    revision_owners.setdefault(row["id"], set()).add(link["caseId"])
+                    revision_owners.setdefault(row["assertionId"], set()).add(link["caseId"])
         # Edited candidates may contain modules absent from the original test points.
         known_modules = {batch["model_name"] for batch in batches}
         for case in current_cases:
@@ -333,7 +333,7 @@ async def run_functional_detailed_case_batches(
                             "reviewIssues": [
                                 issue
                                 for issue in batches[0]["payload"].get("reviewIssues", [])
-                                if issue["targetType"] != "testPoint"
+                                if issue["targetType"] == "missing"
                             ],
                         },
                     }
@@ -344,9 +344,9 @@ async def run_functional_detailed_case_batches(
                 case for case in current_cases if _module_of(case) == batch["model_name"]
             ]
 
-            batch["criteria"] = [
+            batch["assertions"] = [
                 row
-                for row in criteria
+                for row in assertions
                 if not row.get("exclusionReason")
                 and any(
                     modules[cid] == batch["model_name"]
@@ -378,7 +378,6 @@ async def run_functional_detailed_case_batches(
                 *targets,
                 *payload["testPoints"],
                 *payload.get("reviewIssues", []),
-                *payload.get("coverageGaps", []),
             ]
             local, projected, questions = local_context(material_for_generation, scope, entries)
             source = prompt_json(local)
@@ -395,8 +394,8 @@ async def run_functional_detailed_case_batches(
             if "retainedTitles" in batch:
                 body += "\n【已保留标题】\n" + prompt_json(batch["retainedTitles"])
         if revision_instruction:
-            if batch["criteria"]:
-                body += "\n【本模块验收条件 criteria】\n" + prompt_json(batch["criteria"])
+            if batch["assertions"]:
+                body += "\n【本模块断言 assertions】\n" + prompt_json(batch["assertions"])
             body += (
                 "\n\n【当前模块候选用例】\n"
                 + json.dumps({"cases": module_previous[batch["model_name"]]}, ensure_ascii=False)
@@ -463,13 +462,13 @@ async def run_functional_detailed_case_batches(
         previous = module_previous.get(module, [])
         if revision_instruction:
             checks.append(_retention_check(previous))
-            if criteria:
+            if assertions:
 
                 def check_revision(out: dict) -> None:
                     deleted = {item["caseId"] for item in out.get("removedCases") or []}
                     kept = {c["case_id"] for c in previous if c.get("case_id")} - deleted
                     required = {
-                        g["id"] for g in batch["criteria"] if revision_owners[g["id"]] & kept
+                        g["id"] for g in batch["assertions"] if revision_owners[g["id"]] & kept
                     }
                     check_steps(
                         [{**c, "generationTargetId": module} for c in out["cases"]],
@@ -662,7 +661,7 @@ async def run_functional_detailed_case_batches(
                 raise
             if disputes.pending and not revision_instruction:
                 point_set = disputes.active(point_set)
-                criteria = point_set["acceptanceCriteria"]
+                assertions = point_assertions(point_set)
             await progress.emit(status="merging")
             reusable_cases: list[Any] = list(restored)
             for index, output in enumerate(outputs):
@@ -698,18 +697,18 @@ async def run_functional_detailed_case_batches(
                 ) or previous_refs.get(case["case_id"])
                 if point_refs:
                     case["sourcePoints"] = point_refs
-            if revision_instruction and criteria:
-                for pos, goal in enumerate(criteria):
+            if revision_instruction and assertions:
+                for pos, goal in enumerate(assertions):
                     owners = revision_owners.get(goal["id"])
                     if owners and owners <= removed.keys():
                         reason = "；".join(
                             f"删除用例 {key}：{removed[key]}" for key in sorted(owners)
                         )
-                        criteria[pos] = dict(goal, exclusionReason=reason)
-                by_key = {g["id"]: g for g in criteria}
+                        assertions[pos] = dict(goal, exclusionReason=reason)
+                by_key = {g["id"]: g for g in assertions}
                 for case in cases:
-                    for key in case.get("criterionSteps", {}):
-                        ref = {"stage": "case_names", "pointId": by_key[key]["pointIds"][0]}
+                    for key in case.get("assertionSteps", {}):
+                        ref = {"stage": "case_names", "pointId": by_key[key]["pointId"]}
                         if ref not in case.setdefault("sourcePoints", []):
                             case["sourcePoints"].append(ref)
             issues = []
@@ -767,13 +766,9 @@ async def run_functional_detailed_case_batches(
                         return await agent.run(prompt, session_key=f"{session_key}:{phase}")
 
                 await finish_history_review(content, retention_review)
-            if criteria:
-                content["acceptanceEvidence"] = build_evidence(
-                    criteria, cases, content.get("historicalCaseFindings", []), issues
-                )
-            else:
-                for case in cases:
-                    case.pop("criterionSteps", None)
+            content["assertionEvidence"] = build_evidence(
+                assertions, cases, content.get("historicalCaseFindings", []), issues
+            )
             disputes.attach(content)
             attach_pending(content, original_material, original_points)
             counts = Counter(c["case_module"] for c in content["cases"])
