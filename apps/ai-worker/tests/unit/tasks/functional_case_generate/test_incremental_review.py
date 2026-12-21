@@ -35,15 +35,10 @@ class IncrementalReviewTest(unittest.IsolatedAsyncioTestCase):
             if phase.startswith("correct"):
                 return json.dumps(revised)
             if phase.startswith("audit-0-"):
-                target_phase = "coverage" if issue_kind == "missing" else "basis"
-                return json.dumps(
-                    {
-                        "issues": [issue]
-                        if target_phase in phase
-                        or (target_phase == "coverage" and "-global_coverage-" in phase)
-                        else []
-                    }
+                target_phase = (
+                    "audit-0-global_coverage-0" if issue_kind == "missing" else "audit-0-basis-1"
                 )
+                return json.dumps({"issues": [issue] if phase == target_phase else []})
             return json.dumps(followup(prompt, phase) if followup else {"issues": []})
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -91,7 +86,8 @@ class IncrementalReviewTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(result["testPoints"]), 21)
         self.assertEqual(result["reviewStatus"], "independent_review_failed")
         self.assertEqual(result["reviewIssues"][0]["targetId"], "P1.a1")
-        self.assertEqual(len(seen), 5)
+        self.assertEqual(len(seen), 6)
+        self.assertIn("audit-0-basis-2", seen)
 
     async def test_missing_issue_and_new_point_are_rechecked_together(self):
         def revise(value):

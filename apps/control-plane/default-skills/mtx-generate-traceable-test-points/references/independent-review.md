@@ -4,8 +4,8 @@
 
 ## 首次完整审查
 
-- A（global_coverage 或 coverage）一次读取冻结材料、范围、有效答复、全部精简测试点及程序线索 unreferencedBlocks、unreferencedEntries、unreferencedRisks。回查原文确认有无遗漏需求、入口和可判定风险。已引用也要核实是否实质覆盖。检查负向规则的位置边界、同名例外、阈值等号和跨组重复，重复报 granularity 并指出双方编号。
-- B（basis）每批 1 至 25 点，逐点回查来源与全局前提。臆造行为、将示例强制化、把风险假设当确认规则或遗漏必要前提报 unsupported。过粗断言报 granularity，只引用本批点和所属断言。
+- A（global_coverage 或 coverage）一次读取冻结材料、范围、有效答复、全部精简测试点及程序线索 unreferencedBlocks、unreferencedEntries、unreferencedRisks。回查原文确认有无遗漏需求、入口和可判定风险。已引用也要核实是否实质覆盖。检查负向规则的位置边界、同名例外、阈值等号和跨组重复，原文明确适用于多个独立阶段或入口而仅覆盖部分主体时报 missing。跨组重复报 granularity 并指出双方编号。
+- B（basis）每批 1 至 18 点，逐点回查来源与全局前提。臆造行为、将示例强制化、把风险假设当确认规则或遗漏必要前提报 unsupported。用“或”“之一”把可独立失效的多个主体压成一条泛化断言等过粗断言报 granularity，只引用本批点和所属断言。
 
 ## 审查结果
 

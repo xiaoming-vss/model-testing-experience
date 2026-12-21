@@ -23,7 +23,7 @@ from .validation import (
 )
 
 MAX_CORRECTIONS = 1
-BATCH_SIZE = 25
+BATCH_SIZE = 18
 LOGGER = logging.getLogger("testing_agent_ai_worker")
 
 
@@ -272,7 +272,7 @@ async def _generate_reviewed_points(
         async def audit(index: int) -> list[dict]:
             phase, entries, hints = tasks[index]
             instructions = {
-                "global_coverage": "查漏材料、入口、风险、边界及跨组重复（granularity）。机器线索须独立判断。",
+                "global_coverage": "查漏材料、入口、风险、边界及跨组重复（granularity）。同一功能域跨组分裂为近义模块时，报 classification 并在同一意见中列出原模块名与建议统一到的已有模块名。机器线索须独立判断。",
                 "basis": "仅审查本批依据与断言粒度，重点检查虚构、示例当强制、假设当确认（unsupported）及过粗断言。",
                 "targeted": "仅复核变更或新增测试点的依据和粒度，以及上轮 missing 是否已解决。",
             }
@@ -342,11 +342,21 @@ async def _generate_reviewed_points(
         previous = candidate
         affected = issue_owners(issues)
         local = dict(candidate, testPoints=[p for p in points if p["id"] in affected])
+        module_objects: dict[str, set[str]] = {}
+        for point in points:
+            module_objects.setdefault(point["module"], set()).update(point["testObjectIds"])
         correction = "\n\n".join(
             [
                 correction_input,
                 "只返回意见指向的修订点和新增点，保留原编号。省略被指向的点表示删除；其余点由平台保留。新增点请避开已有编号："
                 + json.dumps([p["id"] for p in points]),
+                "修订与新增测试点优先复用已有 module，同一测试对象或同义功能域不得另造模块名。"
+                "\n【已有模块词表】\n"
+                + json.dumps(
+                    {name: sorted(ids) for name, ids in module_objects.items()},
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                ),
                 "【当前候选】\n" + json.dumps(local, ensure_ascii=False),
                 "【尚未解决的审查意见】\n" + json.dumps(issues, ensure_ascii=False),
             ]

@@ -47,6 +47,8 @@
 
 ## 入口与材料块归属
 
+共性机制横跨多个独立阶段、对象或触发入口时，在各对象的 entries 中逐一列明适用的具体阶段或入口，不得用一条笼统描述代替。
+
 按 schemaVersion 2.0 逐对象列出 entries，使用具体 UI 位置、API、事件触发或观察点，至少一项。例如状态列表展示与筛选下拉框分列。exclusions 逐项说明排除的对象、位置和范围，无则填 []。要求旧选项消失是可验证的负向规则，不能当作免测。
 
 遍历全部 materialBlocks。可分析内容在 testObjects、impactAreas、risks 或 openQuestions 的 sourceBlockIds 中引用，可多处引用。有争议的业务规则保留问题。仅对完全无法形成分析依据的块（如纯页码）在顶层 nonTestableBlocks 逐块写 {"blockId":"b-1","reason":"仅有页码"}，无则填 []。不能靠无关引用或笼统理由补齐数量。

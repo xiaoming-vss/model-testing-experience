@@ -44,7 +44,7 @@ class SubagentDispatchTest(unittest.IsolatedAsyncioTestCase):
         import tempfile
         from pathlib import Path
 
-        points = traceable_modules(*(f"模块{i}" for i in range(26)))
+        points = traceable_modules(*(f"模块{i}" for i in range(19)))
         seen = {}
 
         async def generate(prompt, phase):
@@ -78,15 +78,16 @@ class SubagentDispatchTest(unittest.IsolatedAsyncioTestCase):
                 "audit-0-global_coverage-0",
             },
         )
-        self.assertNotIn('"id": "P26"', seen["audit-0-basis-1"])
-        self.assertIn('"id": "P26"', seen["audit-0-basis-2"])
+        self.assertIn('"id": "P18"', seen["audit-0-basis-1"])
+        self.assertNotIn('"id": "P19"', seen["audit-0-basis-1"])
+        self.assertIn('"id": "P19"', seen["audit-0-basis-2"])
         self.assertIn("test review rules", seen["audit-0-basis-1"])
 
-    async def test_large_basis_review_splits_at_twenty_five_with_delegation(self):
+    async def test_large_basis_review_splits_at_eighteen_with_delegation(self):
         import tempfile
         from pathlib import Path
 
-        points = traceable_modules(*(f"模块{i}" for i in range(26)))
+        points = traceable_modules(*(f"模块{i}" for i in range(19)))
         seen = {}
 
         async def generate(prompt, phase):
@@ -114,8 +115,9 @@ class SubagentDispatchTest(unittest.IsolatedAsyncioTestCase):
             {name for name in seen if "basis" in name},
             {"audit-0-basis-1", "audit-0-basis-2"},
         )
-        self.assertIn('"id": "P26"', seen["audit-0-basis-2"])
-        self.assertNotIn('"id": "P26"', seen["audit-0-basis-1"])
+        self.assertIn('"id": "P19"', seen["audit-0-basis-2"])
+        self.assertIn('"id": "P18"', seen["audit-0-basis-1"])
+        self.assertNotIn('"id": "P19"', seen["audit-0-basis-1"])
 
     async def test_detailed_revision_dispatches_modules_and_keeps_identity(self):
         calls = []

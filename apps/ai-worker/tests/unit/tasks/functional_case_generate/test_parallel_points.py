@@ -7,6 +7,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from testing_agent_ai_worker.tasks.functional_case_generate.point_drafts import (
+    draft_groups,
+    merge_drafts,
+)
 from testing_agent_ai_worker.tasks.functional_case_generate.traceable_review import (
     generate_traceable_points,
 )
@@ -44,6 +48,11 @@ def point_output(ids, name="【登录】验证登录"):
 class ParallelPointTests(unittest.IsolatedAsyncioTestCase):
     async def run_points(self, generate, *, scope=None, parallel=True, **options):
         events = []
+        scope = scope or scope_with_objects()
+        material = {
+            "materialBlocks": [{"id": "B1"}, {"id": "B2", "text": "未分派正文"}],
+            "questions": [],
+        }
         with tempfile.TemporaryDirectory() as tmp:
             ref = Path(tmp) / "skills/points/references"
             ref.mkdir(parents=True)
@@ -54,9 +63,12 @@ class ParallelPointTests(unittest.IsolatedAsyncioTestCase):
             )
             try:
                 result = await generate_traceable_points(
-                    generation_input="frozen material and scope",
-                    material={"materialBlocks": [{"id": "B1"}], "questions": []},
-                    scope=scope or scope_with_objects(),
+                    generation_input="【需求材料】"
+                    + json.dumps(material, ensure_ascii=False)
+                    + "【需求分析结果 JSON】"
+                    + json.dumps(scope),
+                    material=material,
+                    scope=scope,
                     workspace=tmp,
                     generate=generate,
                     skill_name="points",
@@ -98,6 +110,15 @@ class ParallelPointTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len({p["id"] for p in result["testPoints"]}), 3)
         self.assertEqual(result["reviewStatus"], "independent_reviewed")
         coverage = next(prompt for prompt, phase in calls if "-global_coverage-" in phase)
+        self.assertIn("近义模块", coverage)
+        self.assertIn("classification", coverage)
+        shared = next(
+            prompt for prompt, phase in calls if phase.endswith("-2") and phase.startswith("draft-")
+        )
+        self.assertIn("优先复用", shared)
+        plan, _ = json.JSONDecoder().raw_decode(shared.split("【程序分派的测试点初稿分组】\n")[1])
+        self.assertIn("对象1", plan["groups"][0]["label"])
+        self.assertIn("对象2", plan["groups"][1]["label"])
         for point in result["testPoints"]:
             self.assertIn(point["title"], coverage)
             self.assertNotIn("confirmedCriteria", point)
@@ -124,7 +145,10 @@ class ParallelPointTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(ready.wait(), 1)
             active -= 1
             index = int(phase.rsplit("-", 1)[1])
-            ids = [f"O{4 * index + 1}"] if index < 4 else []
+            plan, _ = json.JSONDecoder().raw_decode(
+                prompt.split("【程序分派的测试点初稿分组】\n")[1]
+            )
+            ids = plan["assignedTestObjectIds"][:1]
             return json.dumps(point_output(ids, f"【登录】验证规则{index}"))
 
         _, events = await self.run_points(generate, scope=scope_with_objects(13))
@@ -180,9 +204,10 @@ class ParallelPointTests(unittest.IsolatedAsyncioTestCase):
             phase_calls.append(phase)
             if phase.startswith("draft-"):
                 index = int(phase.rsplit("-", 1)[1])
-                return json.dumps(
-                    point_output([["O1"], ["O2"], []][index], f"【登录】验证规则{index}")
-                )
+                value = point_output([["O1"], ["O2"], ["O2", "O1"]][index], f"验证规则{index}")
+                value["testPoints"][0]["module"] = ["Z", "A", "Z"][index]
+                return json.dumps(value)
+            self.assertIn("未分派正文", prompt)
             if phase.startswith("audit-0-basis-"):
                 entries = json.loads(prompt.split("【待审内容】\n")[1].split("\n\n")[0])
                 current = entries
@@ -196,6 +221,10 @@ class ParallelPointTests(unittest.IsolatedAsyncioTestCase):
                 )
                 return json.dumps({"issues": [issue]})
             if phase.startswith("correct-"):
+                vocab = prompt.split("【已有模块词表】\n")[1].split("\n\n")[0]
+                self.assertEqual(
+                    list(json.loads(vocab).items()), [("Z", ["O1", "O2"]), ("A", ["O2"])]
+                )
                 value = json.loads(prompt.split("【当前候选】\n")[1].split("\n\n")[0])
                 value["testPoints"][0]["title"] += "边界"
                 value["testPoints"][0]["confirmedCriteria"] = {"condition": "新增确认条件"}
@@ -228,18 +257,34 @@ class ParallelPointTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(any(p.startswith("draft-") for p in phases))
             self.assertNotIn("confirmedCriteria", result["testPoints"][0])
 
-    def test_many_objects_are_bounded_and_exact_duplicates_only_are_merged(self):
-        from testing_agent_ai_worker.tasks.functional_case_generate.point_drafts import (
-            draft_groups,
-            merge_drafts,
-        )
+    def test_contiguous_nonempty_groups_and_shared_owner(self):
+        for count, expected in [(0, 0), (1, 0), (2, 2), (5, 3), (6, 4), (9, 4), (22, 4)]:
+            with self.subTest(count=count):
+                scope = scope_with_objects(count)
+                groups = draft_groups(scope)
+                if not expected:
+                    self.assertEqual(groups, [])
+                    continue
+                self.assertEqual(len(groups), expected + 1)
+                self.assertEqual(groups[-1].object_ids, ())
+                self.assertTrue(all(g.object_ids for g in groups[:-1]))
+                assigned = [oid for group in groups for oid in group.object_ids]
+                self.assertEqual(assigned, [row["id"] for row in scope["testObjects"]])
 
+    def test_weighted_groups_balance_heavy_tail(self):
+        scope = scope_with_objects(9)
+        objects = scope["testObjects"]
+        objects[6]["entries"] = list("ABCDE")
+        objects[7]["sourceBlockIds"] = [f"B{i}" for i in range(5)]
+        scope["risks"] = [{"testObjectIds": ["O9"]} for _ in range(4)]
+        # Below 10, the first seven objects weigh 18 but have only two groups.
+        groups = draft_groups(scope)[:-1]
+        weights = {obj["id"]: 2 for obj in objects}
+        weights.update(O7=6, O8=6, O9=6)
+        self.assertEqual(max(sum(weights[oid] for oid in g.object_ids) for g in groups), 10)
+
+    def test_exact_duplicates_only_are_merged(self):
         scope = scope_with_objects(22)
-        groups = draft_groups(scope)
-        self.assertEqual(len(groups), 7)
-        self.assertLessEqual(max(len(g.object_ids) for g in groups), 4)
-        assigned = [object_id for group in groups for object_id in group.object_ids]
-        self.assertEqual(assigned, [row["id"] for row in scope["testObjects"]])
         value = point_output(["O1"])
         value["testPoints"].append({**value["testPoints"][0], "id": "another-id"})
         other = point_output(["O2"])

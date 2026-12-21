@@ -8,7 +8,7 @@
 
 ## 初稿按测试对象并发生成
 
-首次生成或重新生成测试点时，按冻结范围分析的 `testObjects` 原顺序分组，组大小取对象数除以 3 后向上取整，最多 4 个对象，追加 1 个“跨组与公共规则”组。单次运行默认最多同时执行 4 个分组，可在本地 config/platform.toml 中将 `ai_worker.worker.point_draft_concurrency` 设置为 1 至 32，Helm 对应 `config.worker.point_draft_concurrency`。少于 2 个对象时由单 Agent 生成。分组用于分派，测试范围仍按上游决定。
+首次生成或重新生成测试点时，按冻结范围分析的 `testObjects` 原顺序划分连续非空组。每个对象的权重为入口数、来源块数和直接关联风险数之和，至少为 1。2 至 5 个对象分为最多 3 组（不超过对象数），6 个及以上固定分为 4 个对象组，选择最大组权重最小的切分。末尾追加 1 个“跨组与公共规则”组。单次运行默认最多同时执行 4 个分组，可在本地 config/platform.toml 中将 `ai_worker.worker.point_draft_concurrency` 设置为 1 至 32，Helm 对应 `config.worker.point_draft_concurrency`。少于 2 个对象时由单 Agent 生成。分组用于分派，测试范围仍按上游决定。
 
 初稿分组与自动修订直接使用已下载技能的起草和自查规则正文，关闭模型工具。若所需规则文件不全，则沿用原有的本地技能加载方式。
 
@@ -26,10 +26,10 @@
 
 按[独立审查协议](../../apps/control-plane/default-skills/mtx-generate-traceable-test-points/references/independent-review.md)并行执行两个视角，均只返回 `issues` 数组。
 
-- 全局审查（`global_coverage` 或 `coverage`）一次读取冻结材料、范围、三类线索和全量精简测试点。核对遗漏需求、入口和风险，逐处检查负向要求与同名例外、阈值等号和跨组重复。重复使用 `granularity`。
-- 依据审查（`basis`）每批最多 25 点。将示例当强制规则、无依据的预期、风险假设冒充确认行为和缺失全局前提报 `unsupported`。单条断言混合多个独立失败报 `granularity`。
+- 全局审查（`global_coverage` 或 `coverage`）一次读取冻结材料、范围、三类线索和全量精简测试点。核对遗漏需求、入口和风险，逐处检查负向要求与同名例外、阈值等号和跨组重复。重复使用 `granularity`，同一功能域跨组出现近义模块名时用 `classification` 建议统一归并。
+- 依据审查（`basis`）每批最多 18 点。将示例当强制规则、无依据的预期、风险假设冒充确认行为和缺失全局前提报 `unsupported`。单条断言混合多个独立失败报 `granularity`。
 
-`reviewIssues[].targetType` 为 `testPoint`、`assertion` 或 `missing`，遗漏目标的 `targetId` 为 null。合并后最多自动局部修订一次，定向复核新增或变更的点、删除影响及未解决意见。整份结果重新校验身份和来源。独立审查通过标记 `independent_reviewed`，残余意见保留在 `reviewIssues` 并标记 `independent_review_failed` 交人工。人工编辑后重置为 `self_review_only`。
+`reviewIssues[].targetType` 为 `testPoint`、`assertion` 或 `missing`，遗漏目标的 `targetId` 为 null。全局审查、依据审查和局部修订均使用全量冻结材料。修订时按当前全部测试点中模块首次出现的顺序传入已有模块词表，每个模块关联的测试对象 ID 去重并排序，供修订和新增点复用。合并后最多自动局部修订一次，定向复核新增或变更的点、删除影响及未解决意见。整份结果重新校验身份和来源。独立审查通过标记 `independent_reviewed`，残余意见保留在 `reviewIssues` 并标记 `independent_review_failed` 交人工。人工编辑后重置为 `self_review_only`。
 
 ## 审查并发与耗时
 

@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-import math
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from typing import Any
@@ -25,10 +24,42 @@ def draft_groups(scope: dict[str, Any]) -> list[PointDraftGroup]:
     objects = scope.get("testObjects", [])
     if len(objects) < 2:
         return []
-    size = min(4, math.ceil(len(objects) / 3))
+    count = min(3, len(objects)) if len(objects) < 6 else 4
+    weights = [
+        max(
+            1,
+            len(obj.get("entries", []))
+            + len(obj.get("sourceBlockIds", []))
+            + sum(obj["id"] in risk.get("testObjectIds", []) for risk in scope.get("risks", [])),
+        )
+        for obj in objects
+    ]
+
+    # Greedy packing needs the fewest contiguous groups at a given weight limit.
+    low, high = max(weights), sum(weights)
+    while low < high:
+        limit = (low + high) // 2
+        needed, load = 1, 0
+        for weight in weights:
+            if load + weight > limit:
+                needed += 1
+                load = 0
+            load += weight
+        if needed <= count:
+            high = limit
+        else:
+            low = limit + 1
+
     groups = []
-    for offset in range(0, len(objects), size):
-        batch = objects[offset : offset + size]
+    start = 0
+    for remaining in range(count - 1, -1, -1):
+        # Reserve at least one object for each remaining group.
+        end, load = start, 0
+        while end < len(objects) - remaining and load + weights[end] <= low:
+            load += weights[end]
+            end += 1
+        batch = objects[start:end]
+        start = end
         groups.append(
             PointDraftGroup(
                 label=f"对象组 {len(groups) + 1}："
@@ -150,7 +181,10 @@ async def generate_point_drafts(
     dispatch = uuid4().hex
     execution = context.get()
     stopping = False
-    plan = [{"group": i, "testObjectIds": list(group.object_ids)} for i, group in enumerate(groups)]
+    plan = [
+        {"group": i, "label": group.label, "testObjectIds": list(group.object_ids)}
+        for i, group in enumerate(groups)
+    ]
 
     async def run_group(index: int, group: PointDraftGroup) -> str:
         nonlocal stopping
@@ -187,7 +221,7 @@ async def generate_point_drafts(
                     + (
                         "只生成分派对象范围的检查。"
                         if group.object_ids
-                        else "只处理跨组流转、公共影响和风险，不重复单对象检查。"
+                        else "只处理跨组流转、公共影响和风险，不重复单对象检查。优先复用对应主功能对象的模块名，不因跨对象流转另建模块。"
                     )
                     + "\n\n【程序分派的测试点初稿分组】\n"
                     + json.dumps(
