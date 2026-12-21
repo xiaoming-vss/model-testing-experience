@@ -352,7 +352,7 @@ def test_pending_point_lists_only_its_non_excluded_assertions():
     point = dict(frozen_point(pending, excluded), title="撤回")
     points = dict(testPoints=[point])
     dispute = dict(
-        pointId="tp-2", name="撤回", assertionIds=["tp-2.a1"], origin="review", reason="未明确"
+        pointId="tp-2", title="撤回", assertionIds=["tp-2.a1"], origin="review", reason="未明确"
     )
     doc["pendingTestPoints"] = [dispute]
     doc["assertionEvidence"].extend(

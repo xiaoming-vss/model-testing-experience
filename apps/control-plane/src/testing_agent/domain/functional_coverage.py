@@ -160,7 +160,7 @@ def _pending_points(artifact: dict[str, Any], points: dict[str, Any]) -> set[str
         point = frozen[pid]
         ids = [a["id"] for a in point["assertions"] if "exclusionReason" not in a]
         if (
-            item["name"] != point["title"]
+            item["title"] != point["title"]
             or item["assertionIds"] != ids
             or item["origin"] not in ("generation", "review")
             or not isinstance(item["reason"], str)
