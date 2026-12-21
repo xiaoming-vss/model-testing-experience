@@ -1,4 +1,5 @@
 import { parseJsonRecord, toRecordArray } from '@/shared/utils/value'
+import { evidenceLabels, type Evidence } from './functionalDraft'
 import type { FunctionReview } from '../api/generationCandidates.contract'
 import { historyRows, type ChangeKind } from './functionChanges'
 import { parseGeneratedCases, toDisplayText, type GeneratedTestCase } from './functionalOutput'
@@ -21,6 +22,7 @@ export type GeneratedCaseEntry = {
   changeType: ChangeKind
   status?: string
   finding?: ReturnType<typeof historyRows>[number]
+  assertions: string[]
   testCase: GeneratedTestCase
   moduleName: string
   caseType: string
@@ -54,6 +56,16 @@ function caseTypeOf(testCase: GeneratedTestCase) {
 
 export function buildGeneratedCasesModel(content: string, filter: ChangeKind | 'all' = 'all', review?: FunctionReview, imported = false): GeneratedCasesModel | null {
   const parsed = parseJsonRecord(content)
+  const byCase = new Map<string, string[]>()
+  for (const row of toRecordArray(parsed?.assertionEvidence) as Evidence[]) {
+    const add = (id: string, step?: number) => {
+      const lines = byCase.get(id) ?? []
+      lines.push([evidenceLabels[row.status], step && `步骤 ${step}`, row.check].filter(Boolean).join(' · '))
+      byCase.set(id, lines)
+    }
+    if (row.historicalCaseId) add(row.historicalCaseId)
+    for (const link of row.evidence) add(link.caseId, link.step)
+  }
   const history = historyRows(parsed)
   const cases = Array.isArray(parsed?.cases) ? parsed.cases : []
   const groups = parseGeneratedCases(history.length ? JSON.stringify([...cases, ...history.map(item => item.raw)]) : content)
@@ -82,6 +94,7 @@ export function buildGeneratedCasesModel(content: string, filter: ChangeKind | '
       const caseType = caseTypeOf(testCase)
       const entry: GeneratedCaseEntry = {
         reviewKey, status, changeType, finding,
+        assertions: byCase.get(toDisplayText(finding?.original.caseId ?? testCase.raw.case_id)) ?? [],
         key: finding ? reviewKey : `${group.moduleName}:${testCase.sourceIndex}`,
         testCase,
         moduleName: group.moduleName,

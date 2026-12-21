@@ -6,6 +6,7 @@ import { JsonEditor } from '@/shared/components/JsonEditor/JsonEditor'
 import { notify } from '@/shared/utils/toast'
 import { cx } from '@/shared/utils/cx'
 import { useRemovalPreview } from '../hooks/useRemovalPreview'
+import { CoverageAudit } from './CoverageAudit'
 import { EvidenceReview } from './FunctionalDraftControls'
 import { removeCase, updateCaseDraft } from '../utils/functionalDraft'
 import { isJsonText } from '../utils/functionalOutput'
@@ -48,15 +49,19 @@ function scenesOfModule(module: GeneratedCasesModel['modules'][number]) {
   return module.scenes.map(scene => scene.id)
 }
 
-function GeneratedCasesFallback({ content, history }: {
+function GeneratedCasesFallback({ content, history, review }: {
+  review?: FunctionReview
   content: string
   history: ReturnType<typeof readGeneratedCaseHistory>
 }) {
+  const audit = <CoverageAudit content={content} review={review} />
   if (history) return <div className="min-h-0 flex-1 overflow-y-auto bg-app-surface p-4">
+    {audit}
     <p className="mb-3 text-sm text-app-surface-text">本轮没有新生成的用例</p>
     <GeneratedCaseHistory findings={history} />
   </div>
   return <div className="flex min-h-0 flex-1 items-center justify-center bg-app-surface p-6">
+    {audit}
     {isJsonText(content) ? <JsonEditor value={content} readOnly foldable minHeight={0} /> : <Empty description="用例格式无效，请重新生成" />}
   </div>
 }
@@ -232,7 +237,7 @@ export function GeneratedCasesReviewView({
     }
   }
 
-  if (!model || !all) return <GeneratedCasesFallback content={content} history={history} />
+  if (!model || !all) return <GeneratedCasesFallback content={content} history={history} review={review} />
 
   const { focus, targets, scope } = reviewFocus(selection, model, activeEntry)
 

@@ -23,6 +23,8 @@ export type ScopeEntryView = {
   id: string
   title: string
   type: string
+  entries: string[]
+  exclusions: string[]
   narrative: string
   status: ScopeStatusKey
   sourceBlockIds: string[]
@@ -53,6 +55,7 @@ export type ScopeMaterialBlockView = {
 }
 
 export type TestScopeView = {
+  nonTestableBlocks: { blockId: string; reason: string }[]
   categories: Record<ScopeCategoryKey, ScopeCategoryView>
   itemById: Record<ScopeCategoryKey, Map<string, ScopeEntryView>>
   blockById: Map<string, ScopeMaterialBlockView>
@@ -213,6 +216,8 @@ export function buildTestScopeView(analysis: Record<string, unknown>, materialCo
         sourceBlockIds: refIds(record, 'sourceBlockIds'),
         sourceQuestionIds: category.key === 'openQuestions' ? refIds(record, 'sourceQuestionIds') : [],
         relationIds: forwardRelationIds(category.key, record),
+        entries: refIds(record, 'entries'),
+        exclusions: refIds(record, 'exclusions'),
         group: category.key === 'testObjects' ? testObjectGroup(type) : '',
       }
     })
@@ -253,7 +258,10 @@ export function buildTestScopeView(analysis: Record<string, unknown>, materialCo
     }
   })
 
-  return { categories, itemById, blockById, sourceQuestionById: materialQuestions }
+  const nonTestableBlocks = toRecordArray(analysis.nonTestableBlocks).map(row => ({
+    blockId: toDisplayText(row.blockId), reason: toDisplayText(row.reason),
+  }))
+  return { nonTestableBlocks, categories, itemById, blockById, sourceQuestionById: materialQuestions }
 }
 
 export function relationRows(entry: ScopeEntryView, category: ScopeCategoryKey, view: TestScopeView): ScopeRelationRow[] {

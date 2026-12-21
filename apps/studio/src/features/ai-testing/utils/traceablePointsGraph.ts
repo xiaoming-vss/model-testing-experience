@@ -1,14 +1,13 @@
 import type { Edge, Node } from '@xyflow/react'
-import type { TraceableGap, TraceableIssue, TraceableModule, TraceablePoint } from './traceablePointsModel'
+import type { TraceableIssue, TraceableModule, TraceablePoint } from './traceablePointsModel'
 
-export type TraceableMode = 'points' | 'issues' | 'gaps'
+export type TraceableMode = 'points' | 'issues'
 
 export type TraceableSelection =
   | { kind: 'overview' }
   | { kind: 'module'; id: string }
   | { kind: 'scene'; id: string }
   | { kind: 'point'; id: string }
-  | { kind: 'gap'; id: string }
   | { kind: 'issue'; index: number }
 
 export type TraceableNodeData =
@@ -17,9 +16,8 @@ export type TraceableNodeData =
   | { kind: 'scene'; id: string; title: string; pointCount: number; selected: boolean; highlighted: boolean; expanded: boolean }
   | { kind: 'point'; point: TraceablePoint; selected: boolean; highlighted: boolean }
   | { kind: 'detail'; point: TraceablePoint }
-  | { kind: 'gap'; gap: TraceableGap }
-  | { kind: 'review'; reviewStatus: string; reviewLabel: string; pointCount: number; gapCount: number; moduleCount: number }
-  | { kind: 'issue'; issue: TraceableIssue; targetLabel: string; targetKind: 'point' | 'gap' | 'missing' }
+  | { kind: 'review'; reviewStatus: string; reviewLabel: string; pointCount: number; moduleCount: number }
+  | { kind: 'issue'; issue: TraceableIssue; targetLabel: string; targetKind: 'point' | 'assertion' | 'missing' }
 
 export type TraceableFlowNode = Node<TraceableNodeData>
 export type TraceableFlowEdge = Edge
@@ -30,11 +28,9 @@ export type TraceableGraphInput = {
   mode: TraceableMode
   expandedSceneIds: ReadonlySet<string>
   selection: TraceableSelection
-  activeGap?: TraceableGap
   activeIssue?: TraceableIssue
   issueCount: number
   totalPoints: number
-  totalGaps: number
   reviewStatus: string
   reviewLabel: string
 }
@@ -52,19 +48,13 @@ function pointKey(id: string) {
   return `point-${id}`
 }
 
-function gapKey(id: string) {
-  return `gap-${id}`
-}
-
 function issueKey(index: number) {
   return `issue-${index}`
 }
 
-function issueTargetLabel(issue: TraceableIssue | undefined, point?: TraceablePoint, gap?: TraceableGap): string {
-  if (point) return point.name
-  if (gap) return gap.id
+function issueTargetLabel(issue: TraceableIssue | undefined, point?: TraceablePoint): string {
+  if (point) return issue?.targetType === 'assertion' ? point.assertions.find(item => item.id === issue.targetId)?.check ?? point.title : point.title
   if (!issue || issue.targetType === 'missing' || !issue.targetId) return '遗漏项'
-  if (issue.targetType === 'coverageGap') return '未定位的覆盖缺口'
   return '未定位的测试点'
 }
 
@@ -73,7 +63,6 @@ function nodeWidth(node: TraceableFlowNode) {
     case 'root': return 220
     case 'module':
     case 'scene': return widthForText(node.data.title, 140, 260)
-    case 'gap':
     case 'issue': return 360
     case 'review': return 340
     default: return 340
@@ -83,8 +72,7 @@ function nodeWidth(node: TraceableFlowNode) {
 function nodeHeight(node: TraceableFlowNode) {
   switch (node.data.kind) {
     case 'point': return 46
-    case 'detail': return 300
-    case 'gap': return 430
+    case 'detail': return 420
     case 'review': return 300
     case 'issue': return 300
     case 'root':
@@ -108,15 +96,6 @@ export function buildTraceablePointsGraph(input: TraceableGraphInput): {
   const targetPoint = input.mode === 'issues' && input.activeIssue?.pointId
     ? input.modules.flatMap(module => module.points).find(point => point.id === input.activeIssue?.pointId)
     : undefined
-  const targetGap = input.mode === 'issues' && input.activeIssue?.gapId
-    ? input.activeGap
-    : undefined
-  const highlightedSceneIds = new Set(input.activeGap?.relatedSceneIds ?? [])
-  const highlightedPointIds = new Set(input.activeGap?.relatedPointIds ?? [])
-  if (targetPoint) {
-    highlightedSceneIds.add(targetPoint.sceneId)
-    highlightedPointIds.add(targetPoint.id)
-  }
 
   const selectedPointId = input.selection.kind === 'point' ? input.selection.id : undefined
   const nodes: TraceableFlowNode[] = []
@@ -166,7 +145,7 @@ export function buildTraceablePointsGraph(input: TraceableGraphInput): {
           title: scene.title,
           pointCount: scene.points.length,
           selected: input.selection.kind === 'scene' && input.selection.id === scene.id,
-          highlighted: highlightedSceneIds.has(scene.id),
+          highlighted: targetPoint?.sceneId === scene.id,
           expanded,
         },
       }
@@ -190,7 +169,7 @@ export function buildTraceablePointsGraph(input: TraceableGraphInput): {
           position: { x: 0, y: 0 },
           data: selected
             ? { kind: 'detail', point }
-            : { kind: 'point', point, selected, highlighted: highlightedPointIds.has(point.id) },
+            : { kind: 'point', point, selected, highlighted: targetPoint?.id === point.id },
         }
         nodes.push(pointNode)
         edges.push({
@@ -203,35 +182,6 @@ export function buildTraceablePointsGraph(input: TraceableGraphInput): {
     })
   })
 
-  const gapNode = input.mode === 'gaps' && input.activeGap
-    ? input.activeGap
-    : input.mode === 'issues' && targetGap
-      ? targetGap
-      : undefined
-  if (gapNode) {
-    const node: TraceableFlowNode = {
-      id: gapKey(gapNode.id),
-      type: 'traceable',
-      position: { x: 0, y: 0 },
-      data: { kind: 'gap', gap: gapNode },
-    }
-    nodes.push(node)
-    gapNode.relatedSceneIds.forEach((sceneId) => {
-      if (!nodes.some(item => item.id === sceneId)) return
-      edges.push({
-        id: `${sceneId}->${node.id}`,
-        source: sceneId,
-        target: node.id,
-        style: {
-          stroke: 'var(--app-status-warning-text)',
-          strokeWidth: 1.6,
-          strokeDasharray: '4 4',
-          opacity: 0.82,
-        },
-      })
-    })
-  }
-
   if (input.mode === 'issues' && input.issueCount === 0) {
     nodes.push({
       id: 'review-summary',
@@ -242,7 +192,6 @@ export function buildTraceablePointsGraph(input: TraceableGraphInput): {
         reviewStatus: input.reviewStatus,
         reviewLabel: input.reviewLabel,
         pointCount: input.totalPoints,
-        gapCount: input.totalGaps,
         moduleCount: input.modules.length,
       },
     })
@@ -253,25 +202,17 @@ export function buildTraceablePointsGraph(input: TraceableGraphInput): {
     const point = issue.pointId
       ? input.modules.flatMap(module => module.points).find(entry => entry.id === issue.pointId)
       : undefined
-    const gap = issue.gapId ? input.activeGap : undefined
-    const targetKind = point ? 'point' : gap ? 'gap' : 'missing'
+    const targetKind = point ? (issue.targetType === 'assertion' ? 'assertion' : 'point') : 'missing'
     nodes.push({
       id: issueKey(issue.index),
       type: 'traceable',
       position: { x: 0, y: 0 },
-      data: { kind: 'issue', issue, targetLabel: issueTargetLabel(issue, point, gap), targetKind },
+      data: { kind: 'issue', issue, targetLabel: issueTargetLabel(issue, point), targetKind },
     })
     if (point) {
       edges.push({
         id: `${pointKey(point.id)}->${issueKey(issue.index)}`,
         source: pointKey(point.id),
-        target: issueKey(issue.index),
-        style: { stroke: 'var(--app-request-error-text)', strokeWidth: 1.6, strokeDasharray: '4 4', opacity: 0.82 },
-      })
-    } else if (gap) {
-      edges.push({
-        id: `${gapKey(gap.id)}->${issueKey(issue.index)}`,
-        source: gapKey(gap.id),
         target: issueKey(issue.index),
         style: { stroke: 'var(--app-request-error-text)', strokeWidth: 1.6, strokeDasharray: '4 4', opacity: 0.82 },
       })
@@ -288,7 +229,7 @@ function layoutGraph(nodes: TraceableFlowNode[], edges: TraceableFlowEdge[]) {
   const children = new Map<string, string[]>()
   edges.forEach((edge) => {
     if (!nodeById.has(edge.source) || !nodeById.has(edge.target)) return
-    if (edge.id.includes('->issue-') || edge.id.includes('->gap-')) return
+    if (edge.id.includes('->issue-')) return
     const source = nodeById.get(edge.source)!
     const target = nodeById.get(edge.target)!
     if (source.data.kind === 'root' || source.data.kind === 'module' || source.data.kind === 'scene') {
@@ -357,32 +298,16 @@ function layoutGraph(nodes: TraceableFlowNode[], edges: TraceableFlowEdge[]) {
 
   const rootPosition = positions.get('graph-root') ?? { x: rootX, y: MARGIN }
   const rootCenter = rootPosition.y + (heightById.get('graph-root') ?? 38) / 2
-  const sceneCenters = nodes
-    .filter(node => node.data.kind === 'scene')
-    .map((node) => {
-      const position = positions.get(node.id)
-      return position ? { id: node.id, center: position.y + (heightById.get(node.id) ?? 38) / 2 } : undefined
-    })
-    .filter((entry): entry is { id: string; center: number } => Boolean(entry))
-
-  const extras = nodes.filter(node => node.data.kind === 'gap' || node.data.kind === 'review' || node.data.kind === 'issue')
+  const extras = nodes.filter(node => node.data.kind === 'review' || node.data.kind === 'issue')
   extras.forEach((node) => {
     const height = heightById.get(node.id) ?? 300
-    if (node.data.kind === 'gap') {
-      const related = node.data.gap.relatedSceneIds
-        .map(sceneId => sceneCenters.find(entry => entry.id === sceneId)?.center)
-        .filter((center): center is number => typeof center === 'number')
-      const center = related.length ? related.reduce((sum, value) => sum + value, 0) / related.length : rootCenter
-      positions.set(node.id, { x: pointX, y: Math.max(MARGIN, center - height / 2) })
-      return
-    }
     if (node.data.kind === 'review') {
       positions.set(node.id, { x: pointX, y: Math.max(MARGIN, rootCenter - height / 2) })
       return
     }
     if (node.data.kind !== 'issue') return
     const issue = node.data.issue
-    const targetId = issue.pointId ? pointKey(issue.pointId) : issue.gapId ? gapKey(issue.gapId) : undefined
+    const targetId = issue.pointId ? pointKey(issue.pointId) : undefined
     const targetPosition = targetId ? positions.get(targetId) : undefined
     const targetHeight = targetId ? heightById.get(targetId) ?? 0 : 0
     if (targetPosition) {

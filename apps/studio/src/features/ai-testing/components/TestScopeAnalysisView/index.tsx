@@ -99,6 +99,12 @@ export function TestScopeAnalysisView({ analysis, materialContent }: {
     />
     <div ref={detailRef} className={cx(DETAIL_SCROLL, 'scroll-mt-2')}>
       <div className={DETAIL_INNER}>
+        {view.nonTestableBlocks.length > 0 && <details className="mb-3 border-b border-app-surface-border pb-2 text-xs text-app-surface-text-muted">
+          <summary className="cursor-pointer">不可测试材料块 · {view.nonTestableBlocks.length} 块</summary>
+          {view.nonTestableBlocks.map(({ blockId, reason }) => <p key={blockId}>
+            <strong>{blockId} · {view.blockById.get(blockId)?.locator}</strong> {reason}
+          </p>)}
+        </details>}
         <TestScopeDetail
           key={`${categoryKey}:${activeItem?.id ?? 'empty'}`}
           category={category}

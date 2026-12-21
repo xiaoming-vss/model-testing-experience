@@ -117,8 +117,8 @@ export function parseRequirementAnalysisContent(content: string): Record<string,
   try {
     const parsed = JSON.parse(content)
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
-    if (parsed.artifactType !== 'test_scope_impact_risk' || parsed.schemaVersion !== '1.0') return null
-    if (!['testObjects', 'impactAreas', 'risks', 'openQuestions'].every((key) => Array.isArray(parsed[key]))) return null
+    if (parsed.artifactType !== 'test_scope_impact_risk' || parsed.schemaVersion !== '2.0') return null
+    if (!['testObjects', 'impactAreas', 'risks', 'nonTestableBlocks', 'openQuestions'].every((key) => Array.isArray(parsed[key]))) return null
     return parsed as Record<string, unknown>
   } catch {
     return null

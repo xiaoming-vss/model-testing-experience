@@ -1,40 +1,56 @@
 import { toRecordArray } from '@/shared/utils/value'
 
+import type { PointDraft } from './traceablePointsModel'
+
 type RecordValue = Record<string, unknown>
-type Goal = { id: string; expected: string; pointIds: string[]; needsReview?: boolean; reviewReason?: string; exclusionReason?: string }
-type Link = { rebind?: boolean; assertionId: string; assertion: string; caseId: string; step: number; stepId?: string; action: string; expected: string; reviewReason?: string }
-export type Evidence = Goal & { status: string; evidence: Link[] }
-export type CaseDraft = { case_id: string; case_title: string; test_steps: string[]; expected_results: string[]; stepIds?: string[]; sourcePoints?: { stage: string; pointId: string }[] }
-type CaseDocument = { cases: CaseDraft[]; acceptanceEvidence?: Evidence[]; reviewIssues?: { caseIds?: string[]; issue: string }[] }
-
-export function pointGoals(artifact: RecordValue): Goal[] {
-  return toRecordArray(artifact.acceptanceCriteria) as Goal[]
+type Link = { rebind?: boolean; caseId: string; step: number; stepId?: string; action: string; expected: string; reviewReason?: string }
+export const evidenceLabels = {
+  mapped: '已绑定', historical: '历史复用', excluded: '已排除', pending: '待确认', needs_review: '待复核',
 }
+export type Evidence = {
+  assertionId: string
+  pointId: string
+  check: string
+  status: keyof typeof evidenceLabels
+  evidence: Link[]
+  reviewReason?: string
+  exclusionReason?: string
+  historicalCaseId?: string
+}
+export type CaseDraft = { case_id: string; case_title: string; test_steps: string[]; expected_results: string[]; stepIds?: string[]; sourcePoints?: { stage: string; pointId: string }[] }
+type CaseDocument = { cases: CaseDraft[]; assertionEvidence?: Evidence[]; reviewIssues?: { caseIds?: string[]; issue: string }[] }
 
-export function changePoint(artifact: RecordValue, id: string, name?: string) {
+function editPoints(artifact: RecordValue, id: string, draft?: PointDraft) {
   const next = structuredClone(artifact)
   const points = toRecordArray(next.testPoints)
-  next.reviewStatus = 'self_review_only'
-  if (name) {
-    const point = points.find(p => p.id === id)
-    if (point) { point.name = name; delete point.confirmedCriteria }
+  const point = points.find(row => row.id === id)
+  if (!point) throw new Error('找不到测试点')
+  const removed = new Set(toRecordArray(point.assertions).map(item => item.id))
+  if (draft) {
+    for (const assertion of draft.assertions) removed.delete(assertion.id)
+    Object.assign(point, draft, {
+      assertions: draft.assertions.map(item => {
+        if (!item.exclusionReason) return item
+        return { id: item.id, check: item.check, materialBlockIds: item.materialBlockIds, exclusionReason: item.exclusionReason }
+      }),
+    })
+    delete point.confirmedCriteria
   } else {
-    next.testPoints = points.filter(p => p.id !== id)
-    if (next.reviewIssues) next.reviewIssues = toRecordArray(next.reviewIssues).filter(i => i.targetType !== 'testPoint' || i.targetId !== id)
+    next.testPoints = points.filter(row => row !== point)
   }
-  for (const goal of pointGoals(next)) {
-    if (!goal.pointIds.includes(id)) continue
-    if (!name) goal.pointIds = goal.pointIds.filter(key => key !== id)
-    if (goal.pointIds.length) {
-      goal.needsReview = true
-      goal.reviewReason = name ? `关联测试点 ${id} 已修改，请复核判据` : `已解除与 ${id} 的关联，请复核剩余覆盖`
-    } else {
-      delete goal.needsReview
-      delete goal.reviewReason
-      goal.exclusionReason = `人工删除测试点 ${id}`
-    }
-  }
+  next.reviewStatus = 'self_review_only'
+  if (next.reviewIssues) next.reviewIssues = toRecordArray(next.reviewIssues).filter(issue =>
+    !(issue.targetType === 'testPoint' && !draft && issue.targetId === id)
+    && !(issue.targetType === 'assertion' && removed.has(issue.targetId)))
   return JSON.stringify(next, null, 2)
+}
+
+export function updatePoint(artifact: RecordValue, id: string, draft: PointDraft) {
+  return editPoints(artifact, id, draft)
+}
+
+export function deletePoint(artifact: RecordValue, id: string) {
+  return editPoints(artifact, id)
 }
 
 export function readCases(content: string) {
@@ -43,21 +59,16 @@ export function readCases(content: string) {
   return { doc, serialize: () => JSON.stringify(value, null, 2) }
 }
 
-function renumber(goal: Evidence) {
-  goal.evidence.forEach((link, index) => { link.assertionId = `${goal.id}.${index + 1}` })
-}
-
 export function removeCase(content: string, index: number) {
   const { doc, serialize } = readCases(content)
   const [removed] = doc.cases.splice(index, 1)
   const id = removed.case_id
   const impact: string[] = []
   if (id) {
-    for (const goal of doc.acceptanceEvidence ?? []) {
+    for (const goal of doc.assertionEvidence ?? []) {
       if (!goal.evidence.some(link => link.caseId === id)) continue
       goal.evidence = goal.evidence.filter(link => link.caseId !== id)
-      renumber(goal)
-      impact.push(`${goal.id} · ${goal.expected} · ${goal.evidence.length ? '仅移除此用例的证据' : '将标记为已排除'}`)
+      impact.push(`${goal.assertionId} · ${goal.check} · ${goal.evidence.length ? '仅移除此用例的证据' : '将标记为已排除'}`)
       if (!goal.evidence.length) {
         goal.status = 'excluded'
         goal.exclusionReason = `人工删除用例 ${id}`
@@ -84,7 +95,7 @@ export function updateCaseDraft(content: string, index: number, patch: RecordVal
   doc.cases[index] = next
   if (!next.stepIds || !patch.stepIds) return serialize()
   const originalIds = stepIds(old)
-  for (const goal of doc.acceptanceEvidence ?? []) {
+  for (const goal of doc.assertionEvidence ?? []) {
     goal.evidence = goal.evidence.filter(link => {
       if (link.caseId !== old.case_id) return true
       link.stepId ??= originalIds[link.step - 1]
@@ -98,29 +109,27 @@ export function updateCaseDraft(content: string, index: number, patch: RecordVal
       if (link.action !== next.test_steps[pos] || link.expected !== next.expected_results[pos]) {
         goal.status = 'needs_review'
         delete link.rebind
-        link.reviewReason = '绑定步骤的操作或预期已修改，请复核判据'
+        link.reviewReason = '绑定步骤的操作或预期已修改，请复核断言'
         link.action = next.test_steps[pos]
         link.expected = next.expected_results[pos]
       }
       return true
     })
-    renumber(goal)
   }
   return serialize()
 }
 
-export function rebindStep(content: string, goalId: string, linkIndex: number, caseIndex: number, position: number) {
+export function rebindStep(content: string, assertionId: string, linkIndex: number, caseIndex: number, position: number) {
   const { doc, serialize } = readCases(content)
   const row = doc.cases[caseIndex]
   row.stepIds = stepIds(row)
-  const goal = doc.acceptanceEvidence!.find(g => g.id === goalId)!
-  const link = goal.evidence[linkIndex]
+  const goal = doc.assertionEvidence!.find(g => g.assertionId === assertionId)!
   goal.evidence[linkIndex] = {
-    rebind: true, assertionId: `${goal.id}.${linkIndex + 1}`, assertion: link?.assertion ?? goal.expected,
+    rebind: true,
     caseId: row.case_id, stepId: row.stepIds[position], step: position + 1,
     action: row.test_steps[position], expected: row.expected_results[position],
   }
-  if (!goal.needsReview && !goal.evidence.some(item => item.reviewReason)) {
+  if (!goal.evidence.some(item => item.reviewReason)) {
     delete goal.reviewReason
     goal.status = 'mapped'
   }
