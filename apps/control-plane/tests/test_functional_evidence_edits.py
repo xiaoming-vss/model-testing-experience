@@ -222,3 +222,95 @@ async def test_revision_deleting_last_owner_can_publish_exclusion_only():
     snapshot["config"].pop("resultYaml")
     with pytest.raises(AppError):
         await validate_generation_artifact("function", "detailed_cases", json.dumps(doc), snapshot)
+
+
+@pytest.mark.parametrize("with_history", [False, True])
+async def test_delete_case_reconciles_exclusive_shared_and_review_links(with_history):
+    exclusive, old = candidate()
+    shared = dict(exclusive, id="G2")
+    other = dict(old["cases"][0], case_id="C2", case_title="另一条用例")
+    old["cases"].append(other)
+    first = old["acceptanceEvidence"][0]["evidence"][0]
+    old["acceptanceEvidence"].append(
+        dict(
+            shared,
+            status="mapped",
+            evidence=[
+                dict(first, assertionId="G2.1"),
+                dict(first, assertionId="G2.2", caseId="C2"),
+            ],
+        )
+    )
+    old["reviewIssues"] = [dict(caseIds=["C1"]), dict(caseIds=["C2"])]
+    config = dict(
+        caseNames=dict(testPoints=[dict(id="P1")], acceptanceCriteria=[exclusive, shared])
+    )
+    if with_history:
+        original = dict(caseId="H1", caseSnapshotId="frozen")
+        config["historyCasePlanning"] = dict(currentCases=[original])
+        old["historicalCaseFindings"] = [
+            dict(
+                origin="current",
+                decision="reuse",
+                original=original,
+                **original,
+                pointRefs=[dict(stage="case_names", pointId="P1")],
+            )
+        ]
+        old["reviewIssues"].append(dict(caseIds=["H1"]))
+    doc = deepcopy(old)
+    doc["cases"].pop(0)
+
+    async def save():
+        result, _ = await validate_generation_artifact(
+            "function",
+            "detailed_cases",
+            json.dumps(doc),
+            dict(source={}, config=config),
+            editing=True,
+            previous=old,
+        )
+        return json.loads(result)
+
+    with pytest.raises(AppError):
+        await save()
+    doc["reviewIssues"].pop(0)
+    doc["cases"][0]["sourcePoints"].append(dict(stage="case_names", pointId="unknown"))
+    with pytest.raises(AppError):
+        await save()
+    doc["cases"][0]["sourcePoints"].pop()
+    saved = await save()
+    assert saved["reviewIssues"] == old["reviewIssues"][1:]
+    excluded, retained = saved["acceptanceEvidence"]
+    assert (
+        excluded["status"] == "excluded"
+        and not excluded["evidence"]
+        and "C1" in excluded["exclusionReason"]
+    )
+    assert retained["status"] == "mapped" and retained["evidence"] == [
+        dict(first, caseId="C2", assertionId="G2.1")
+    ]
+    if with_history:
+        assert saved["historicalCaseFindings"] == old["historicalCaseFindings"]
+
+
+@pytest.mark.parametrize("stable", [False, True])
+async def test_step_reorder_and_removal_round_trip(stable):
+    goal, old = candidate(stable)
+    case = old["cases"][0]
+    case.update(test_steps=["提交", "查看"], expected_results=["保存成功", "查看记录"])
+    if stable:
+        case["stepIds"].append("read")
+    doc = deepcopy(old)
+    for field in ("test_steps", "expected_results", "stepIds"):
+        if field in doc["cases"][0]:
+            doc["cases"][0][field].reverse()
+    moved = await edit(goal, doc, old)
+    assert moved["status"] == "mapped" and moved["evidence"][0]["step"] == 2
+    doc["acceptanceEvidence"] = [moved]
+    deleted = deepcopy(doc)
+    for field in ("test_steps", "expected_results", "stepIds"):
+        if field in deleted["cases"][0]:
+            deleted["cases"][0][field].pop()
+    lost = await edit(goal, deleted, doc)
+    assert lost["status"] == "needs_review" and not lost["evidence"] and lost["reviewReason"]

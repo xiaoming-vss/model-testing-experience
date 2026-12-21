@@ -278,7 +278,7 @@ def adopt(workflow, candidate, kind, stage):
     return adopted.json()["data"]["contentToken"]
 
 
-def trial_points(workflow):
+def trial_points(workflow, artifact=None):
     """Extract the material, analyze it and name its test points, all as trials."""
     req, run = launch(workflow, "requirement_analysis", "extracting_text")
     material = complete(
@@ -297,7 +297,7 @@ def trial_points(workflow):
         "case_names",
         [source(analysis, "function", "requirement_analysis")],
     )
-    points = complete(workflow, "function", "case_names", req, run, points_artifact())
+    points = complete(workflow, "function", "case_names", req, run, artifact or points_artifact())
     return SimpleNamespace(material=material, analysis=analysis, points=points)
 
 
@@ -423,12 +423,12 @@ def requirement_sprint(workflow):
     return run_in_app(workflow, load)
 
 
-def imported_case_count(workflow):
+def imported_case_count(workflow, title="example"):
     async def count(session):
         return await session.scalar(
             sa.select(sa.func.count())
             .select_from(FunctionTestCase)
-            .where(FunctionTestCase.title == "example")
+            .where(FunctionTestCase.title == title)
         )
 
     return run_in_app(workflow, count)
@@ -962,8 +962,7 @@ def test_a_replaced_document_makes_revisions_of_a_candidate_stale(workflow):
     assert stale.status_code == 400 and stale.json()["data"]["reason"] == "source_stale"
 
 
-def test_the_relation_graph_of_adopted_cases_runs_once_and_completes(workflow):
-    _, token = adopted_cases(workflow)
+def complete_relation_graph(workflow, token):
     graph_url = workflow.bases["function"] + "/relations/current"
     graph_body = {"currentToken": token, "connectionId": "llm", "requestId": str(uuid4())}
 
@@ -986,10 +985,183 @@ def test_the_relation_graph_of_adopted_cases_runs_once_and_completes(workflow):
     run_in_app(workflow, complete_graph)
     current = read(workflow, graph_url, params={"currentToken": token})
 
+    return empty, run, replay, current
+
+
+def test_the_relation_graph_of_adopted_cases_runs_once_and_completes(workflow):
+    _, token = adopted_cases(workflow)
+    empty, run, replay, current = complete_relation_graph(workflow, token)
     assert empty["status"] == "not_started"
     assert run.status_code == 200 and not run.json()["data"]["replayed"]
     assert replay.status_code == 200 and replay.json()["data"]["replayed"]
     assert current["status"] == "success"
+
+
+def test_edited_cases_keep_frozen_graph_and_import_after_point_switch(workflow):
+    """Read the very same adopted leaf through the graph, preview and disposition APIs."""
+    from testing_agent.repositories.generation_candidate_storage import clear_current_if_unchanged
+
+    points = points_artifact()
+    goals = [
+        dict(
+            id=key,
+            context="配置",
+            action="提交",
+            expected=expected,
+            pointIds=["TP1"],
+            materialBlockIds=["B1"],
+        )
+        for key, expected in (("G1", "保存成功"), ("G2", "关闭弹窗"))
+    ]
+    points["acceptanceCriteria"] = goals
+    branch = trial_points(workflow, points)
+    request, run = launch(
+        workflow,
+        "function",
+        "detailed_cases",
+        [
+            source(branch.analysis, "function", "requirement_analysis"),
+            source(branch.points, "function", "case_names"),
+        ],
+    )
+    cases = [
+        dict(
+            case_id=key,
+            case_title=goal["expected"],
+            case_module="保存",
+            test_steps=["提交"],
+            expected_results=[goal["expected"]],
+            stepIds=["save"],
+            sourcePoints=[dict(stage="case_names", pointId="TP1")],
+        )
+        for key, goal in zip(("C1", "C2"), goals, strict=True)
+    ]
+    rows = [
+        dict(
+            goal,
+            status="mapped",
+            evidence=[
+                dict(
+                    caseId=case["case_id"],
+                    assertionId=goal["id"] + ".1",
+                    assertion=goal["expected"],
+                    step=1,
+                    stepId="save",
+                    action="提交",
+                    expected=goal["expected"],
+                )
+            ],
+        )
+        for case, goal in zip(cases, goals, strict=True)
+    ]
+    doc = dict(cases=cases, acceptanceEvidence=rows, historicalCaseFindings=[])
+    leaf = complete(workflow, "function", "detailed_cases", request, run, json.dumps(doc), "yaml")
+    base = workflow.bases["function"]
+    leaf_url = base + "/stages/detailed_cases"
+    candidate_url = leaf_url + "/candidates/" + leaf["candidateId"]
+
+    def save(candidate):
+        response = workflow.api.put(
+            candidate_url,
+            headers=workflow.headers,
+            json=dict(
+                expectedCandidateToken=candidate["candidateToken"],
+                expectedAttemptId=candidate["currentAttemptId"],
+                content=json.dumps(doc),
+            ),
+        )
+        assert response.status_code == 200, response.text
+        return response.json()["data"]
+
+    cases.pop()
+    cases[0].update(
+        test_steps=["打开页面", "提交"],
+        expected_results=["已打开", "保存成功"],
+        stepIds=["open", "save"],
+    )
+    first = save(leaf)
+    doc = json.loads(first["content"])
+    mapped, excluded = doc["acceptanceEvidence"]
+    assert mapped["status"] == "mapped" and mapped["evidence"][0]["step"] == 2
+    assert excluded["status"] == "excluded" and "C2" in excluded["exclusionReason"]
+    doc["cases"][0].update(test_steps=["确认"], expected_results=["保存成功"], stepIds=["confirm"])
+    second = save(first)
+    doc = json.loads(second["content"])
+    mapped = doc["acceptanceEvidence"][0]
+    assert mapped["status"] == "needs_review" and not mapped["evidence"]
+    mapped.pop("reviewReason")
+    mapped.update(
+        status="mapped",
+        evidence=[dict(rows[0]["evidence"][0], rebind=True, action="确认", stepId="confirm")],
+    )
+    branch.cases = save(second)
+    persisted = json.loads(read(workflow, candidate_url)["content"])
+    link = persisted["acceptanceEvidence"][0]["evidence"][0]
+    assert link["stepId"] == "confirm" and "rebind" not in link
+    token = adopt_branch(workflow, branch)
+    before = read(workflow, leaf_url + "/current")
+    assert not before["upstreamDrift"] and not before["invalidatedAt"]
+    graph_url = base + "/relations/current"
+    _, _, _, completed = complete_relation_graph(workflow, token)
+
+    def read_outputs():
+        graph = read(workflow, graph_url, params={"currentToken": token})
+        assert (
+            graph == completed and graph["status"] == "success" and graph["caseRelations"] == GRAPH
+        )
+        assert graph["candidateId"] == leaf["candidateId"]
+        assert json.loads(graph["resultYaml"]) == persisted
+        response = workflow.api.post(
+            leaf_url + "/current/import-preview",
+            headers=workflow.headers,
+            json={"expectedCurrentToken": token},
+        )
+        assert response.status_code == 200, response.text
+        return graph["snapshotId"], response.json()["data"]["fullLineageHash"]
+
+    frozen = read_outputs()
+    request, run = launch(workflow, "function", "case_names")
+    replacement = points_artifact()
+    replacement["testPoints"][0]["name"] = "【保存】验证更新结果"
+    v2 = complete(workflow, "function", "case_names", request, run, replacement)
+    new_token = adopt(workflow, v2, "function", "case_names")
+
+    async def clear(session, candidate, expected):
+        row = await session.get(AiGenerationCandidate, candidate["candidateId"])
+        assert await clear_current_if_unchanged(
+            session, stage_id=row.stage_id, expected_content_token=expected
+        )
+        await session.commit()
+
+    def dispose(stage, candidate, action):
+        return workflow.api.post(
+            f"{base}/stages/{stage}/candidates/{candidate['candidateId']}/disposition",
+            headers=workflow.headers,
+            json=dict(
+                action=action,
+                expectedCandidateToken=candidate["candidateToken"],
+                requestId=str(uuid4()),
+            ),
+        )
+
+    for status in ("outdated", "cleared"):
+        if status == "cleared":
+            run_in_app(workflow, partial(clear, candidate=v2, expected=new_token))
+        current = read(workflow, leaf_url + "/current")
+        (drift,) = current.pop("upstreamDrift")
+        assert (
+            drift["status"] == status and drift["usedCandidateId"] == branch.points["candidateId"]
+        )
+        assert drift["currentCandidateId"] == (v2["candidateId"] if status == "outdated" else None)
+        assert current == {k: v for k, v in before.items() if k != "upstreamDrift"}
+        for action in ("reject", "delete"):
+            blocked = dispose("case_names", branch.points, action)
+            assert blocked.status_code == 400 and "detailed_cases" in blocked.text
+        assert read_outputs() == frozen
+    assert imported_case_count(workflow, "保存成功") == 0
+    run_in_app(workflow, partial(clear, candidate=branch.cases, expected=token))
+    assert dispose("detailed_cases", branch.cases, "delete").status_code == 200
+    assert dispose("case_names", branch.points, "delete").status_code == 200
 
 
 def test_adopted_cases_import_once_and_reach_test_orders(workflow):

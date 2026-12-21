@@ -29,6 +29,8 @@
 
 ### 跨项目
 
+- [2026-12-21 功能候选跨阶段回归与技能清单](2026-12-21-functional-traceability-verification.md)
+
 - [2026-12-21 功能测试链路排查：Skill 业务规则归属与编辑后的关联维护](2026-12-21-functional-skills-and-traceability.md)
 
 - [2026-12-16 P4 CLI 分层与兼容性验收](2026-12-16-agent-cli-p4.md)

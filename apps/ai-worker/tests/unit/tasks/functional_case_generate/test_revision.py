@@ -177,8 +177,9 @@ class FunctionalRevisionTests(unittest.TestCase):
                 executor = FunctionalCaseExecutor(
                     agent_config=PiConfig(),
                     skill_runner=skill,
+                    attachment_downloader=self.downloader([]),
                 )
-                task = self.task(stage)
+                task = self.with_attachment(stage)
                 if stage == "case_names":
                     config = json.loads(task.config_json)
                     config["caseNames"] = traceable_modules("login")
@@ -189,6 +190,8 @@ class FunctionalRevisionTests(unittest.TestCase):
                 result = executor.execute(task, datetime.now().astimezone(), progress.append)
                 self.assertIsNone(result)
                 self.assertIn(expected, calls[0]["input_text"])
+                self.assertEqual(calls[0]["media"], ["/tmp/revision-attachments/image-1.png"])
+                self.assertIn("login.png", calls[0]["input_text"])
                 if stage == "case_names":
                     self.assertTrue(calls[0]["is_revision"])
                     self.assertEqual(calls[0]["previous_points"], config["caseNames"]["testPoints"])

@@ -609,9 +609,19 @@ def test_protect_referenced_candidate_after_switch(api, relation):  # noqa: F811
     for action in ("reject", "delete"):
         blocked = dispose("a", action)
         assert blocked.status_code == 400 and affected_stage in blocked.text
-    if not active:
+    if active:
+
+        async def finish():
+            async with api.app.state.test_sessions() as session:
+                attempt = await session.get(AiGenerationAttempt, "candidate-attempt-b")
+                attempt.status = "canceled"
+                await session.commit()
+
+        asyncio.run(finish())
+    else:
         assert dispose("c", "delete").status_code == 200
-        assert dispose("a", "delete").status_code == 200
+    assert api.get(base + "/a", headers=owner).json()["data"]["blockingReferences"] == []
+    assert dispose("a", "delete").status_code == 200
 
 
 def test_point_edit_compares_saved_candidate_even_when_form_drops_reviews(api):  # noqa: F811
@@ -687,6 +697,7 @@ def test_point_edit_compares_saved_candidate_even_when_form_drops_reviews(api): 
         )
 
     assert update(dict(saved, acceptanceCriteria=[])).status_code == 400
+    assert update(dict(saved, testPoints=[], acceptanceCriteria=[])).status_code == 400
     response = update(
         dict(saved, testPoints=[dict(point, name="【登录】验证取消")], reviewIssues=[])
     )

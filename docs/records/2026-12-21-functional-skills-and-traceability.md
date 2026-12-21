@@ -1,9 +1,9 @@
 # 功能测试链路排查：Skill 业务规则归属与编辑后的关联维护
 
 - 日期为 2026-12-21。
-- 状态为排查完成、整改方案待评审。文中的建议尚未实施。
+- 状态为已完成代码整改与自动化回归，待默认技能同步与真实环境验收。
 - 负责人为平台维护团队，涉及 Studio、控制面和 AI Worker。
-- 来源为本次需求讨论、当前工作区实现、现有回归用例和内存样例验证。本文记录的是排查时的行为。
+- 来源为本次需求讨论、当前工作区实现、现有回归用例和内存样例验证。前三节保留排查时的行为、内存复现和当时的建议。现行处理见文末[整改落地对照](#四整改落地对照)。
 - 关联依据包括 [ADR 0086 独立审核](../control-plane/adr/0086-functional-skill-review.md)、[ADR 0087 审核草稿](../control-plane/adr/0087-functional-review-draft.md)、[ADR 0088 定向复核](../control-plane/adr/0088-functional-target-recheck.md)、[ADR 0089 业务规则归属](../control-plane/adr/0089-functional-skill-inputs.md)。
 
 ## 结论与范围
@@ -76,7 +76,7 @@
 | 用例图谱 | 依赖已采用完整用例的候选、快照、内容和来源版本 | 只切换测试点时，旧用例图谱仍可能对应当前完整用例。切换完整用例后只读取匹配该版本的图谱，无匹配时需生成 |
 | 正式用例库 | 编辑、删除、标记失效均有独立入口 | 候选变化不会直接写正式库。导入需独立预览与确认，库内手改也不反向改写候选 |
 
-当前[工作台编辑模式](../../apps/studio/src/features/ai-testing/components/CandidateStageWorkspace.tsx#L415)对测试点和完整用例主要显示原始文本编辑器。组件里存在改名或单条删除处理函数，不代表当前页面已经提供完整的可视化关联编辑。完整用例组件的[删除函数](../../apps/studio/src/features/ai-testing/components/GeneratedCasesReviewView.tsx#L196)只过滤 cases 数组。
+**编辑入口更正。** 排查时，[工作台](../../apps/studio/src/features/ai-testing/components/CandidateStageWorkspace.tsx#L172)已对 `case_names` 和 `detailed_cases` 启用 `visualEditable`。当时可视化编辑缺少删点入口，删除完整用例也只过滤 cases 数组，未同步维护判据和意见。现已补齐[测试点操作](../../apps/studio/src/features/ai-testing/components/TraceablePointsView.tsx)、[用例操作](../../apps/studio/src/features/ai-testing/components/GeneratedCasesReviewView.tsx)和[草稿关联维护](../../apps/studio/src/features/ai-testing/utils/functionalDraft.ts)。
 
 ### 3. 测试点删除与修改的实测
 
@@ -132,3 +132,20 @@
 | P2 | 增加跨阶段回归 | 覆盖共享与独占条件、已确认与待确认混合、删除最后一项、同名改义、历史复用、修订父版本、图谱及导入预览 |
 
 优先级为本次排查建议。建议先用隔离数据验证“被引用旧候选被删除”和“步骤重排后证据错位”，再决定版本保护与关联维护的具体实现。以上记录不授权执行删除、自动采用或导入。
+
+## 四、整改落地对照
+
+以下为整改后的处理。原建议中的“保留待覆盖”未采用。人工删除只解除当前项与共享判据的关联，独占判据明确排除并记录原因。
+
+| 优先级 | 工作项 | 已落地的处理与依据 |
+|---|---|---|
+| P0 | 引用保护 | 采用槽、下游清单、修订父版本和在途任务阻断删除与拒绝，解除引用后可清理。[ADR 0090](../control-plane/adr/0090-candidate-references-and-revisions.md) |
+| P0 | 删除和待确认材料 | 可视化删除前预览影响。保留材料原文和状态，阻断仅凭待确认内容声明可执行覆盖。[ADR 0091](../control-plane/adr/0091-functional-edit-evidence.md) |
+| P0 | 步骤错位和同编号改义 | 步骤优先按 ID 定位，旧证据按唯一文本对定位。改义或无法定位时标记复核，保留无关意见。[ADR 0091](../control-plane/adr/0091-functional-edit-evidence.md) |
+| P0 | 关键词和重复输入 | 取消范围关键词提权，修订要求去重，保留独立补充与附件。网页只提交实际答复。[ADR 0090](../control-plane/adr/0090-candidate-references-and-revisions.md) |
+| P1 | 继续优化 | 保留明确排除，完整用例仅复核变化目标并合并意见。[ADR 0092](../control-plane/adr/0092-functional-revision-and-upstream-drift.md) |
+| P1 | 下游版本差异 | 提示上游切换或清空，用户可确认生成新候选，旧下游仍可按原依据读取。[ADR 0092](../control-plane/adr/0092-functional-revision-and-upstream-drift.md) |
+| P1 | 规则和入口 | 业务修补交给技能，程序校验冻结引用。支持单条编辑、删除和证据重绑。[ADR 0092](../control-plane/adr/0092-functional-revision-and-upstream-drift.md) |
+| P2 | 跨阶段回归 | 已串联候选编辑、采用切换、图谱读取、导入预览和引用解除。[验收记录及技能摘要](2026-12-21-functional-traceability-verification.md) |
+
+本地运行验收待技能存储可用并完成同步回读后执行。另需在隔离 MySQL、真实浏览器和真实 LLM 上验证并发、交互与业务判断。
