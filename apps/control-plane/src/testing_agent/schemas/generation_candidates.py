@@ -407,7 +407,18 @@ class CandidateRunResult(CandidateContract):
     replayed: bool
 
 
+class UpstreamDriftView(CandidateContract):
+    chain_kind: ChainKind
+    stage: Identifier
+    used_candidate_id: Identifier
+    used_snapshot_id: Identifier
+    current_candidate_id: Identifier | None = None
+    current_snapshot_id: Identifier | None = None
+    status: Literal["outdated", "cleared"]
+
+
 class CurrentStageView(CandidateContract):
+    upstream_drift: list[UpstreamDriftView] = Field(default_factory=list)
     function_review: dict[str, Literal["confirm", "reject"]] | None = Field(
         default=None, exclude_if=lambda v: v is None
     )

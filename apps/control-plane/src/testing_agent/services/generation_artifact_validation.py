@@ -407,7 +407,7 @@ async def validate_generation_artifact(
         elif result.get("historicalCaseFindings") or (
             not cases
             and not (
-                editing
+                (editing or config.get("resultYaml"))
                 and criteria
                 and all(row["status"] == "excluded" for row in result["acceptanceEvidence"])
             )

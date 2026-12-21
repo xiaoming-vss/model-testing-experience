@@ -26,7 +26,7 @@ def check_steps(cases: list[dict], allowed: dict[str, set[str]]) -> None:
     missing = set().union(*allowed.values()) - found
     if missing:
         raise ModelContractError(
-            "补齐以下验收条件的实际操作、同号预期和 criterionSteps：" + "、".join(sorted(missing))
+            "以下验收条件缺少 criterionSteps 关联：" + "、".join(sorted(missing))
         )
 
 
@@ -56,7 +56,7 @@ def missing_triggers(inputs: dict, steps: list[int]) -> list[dict]:
                 scopeQuestionIds=[],
                 issue="缺少目标在本用例内的实际触发或触发后的观察：" + case["case_title"],
                 impact="仅凭准备数据或最终读值无法证明目标路径",
-                suggestion="从变更前初态执行实际触发，核对结果，再在正确时机观察同一对象；保留其他判据。",
+                suggestion="本用例的 triggerSteps 为 0。",
             )
         )
     return issues
@@ -84,10 +84,23 @@ def missing_checks(inputs: dict, verified: list[str]) -> list[dict]:
                 "scopeQuestionIds": [],
                 "issue": f"{key} 未通过步骤核对：{g['context']} / {g['action']} / {g['expected']}",
                 "impact": "现有步骤不足以确认该项结果",
-                "suggestion": "为此初态补齐实际动作及其可判定结果，重新绑定同号步骤。",
+                "suggestion": "verifiedCriteria 中缺少该条件。",
             }
         )
     return issues
+
+
+def ensure_step_ids(case: dict) -> list[str]:
+    count = len(case["test_steps"])
+    ids = case.setdefault("stepIds", [f"S{i + 1}" for i in range(count)])
+    if (
+        not isinstance(ids, list)
+        or len(ids) != count
+        or not all(isinstance(key, str) and key.strip() for key in ids)
+        or len(set(ids)) != count
+    ):
+        raise ModelContractError("stepIds 必须非空、唯一且与操作步骤一一对应")
+    return ids
 
 
 def build_evidence(
@@ -97,15 +110,7 @@ def build_evidence(
     by_id = {g["id"]: g for g in criteria}
     links = defaultdict(list)
     for case in cases:
-        count = len(case["test_steps"])
-        ids = case.setdefault("stepIds", [f"S{i + 1}" for i in range(count)])
-        if (
-            not isinstance(ids, list)
-            or len(ids) != count
-            or not all(isinstance(key, str) and key.strip() for key in ids)
-            or len(set(ids)) != count
-        ):
-            raise ModelContractError("stepIds 必须非空、唯一且与操作步骤一一对应")
+        ids = ensure_step_ids(case)
         refs = {r["pointId"] for r in case.get("sourcePoints", []) if r["stage"] == "case_names"}
         for key, step in case.pop("criterionSteps", {}).items():
             if key not in by_id or not refs.intersection(by_id[key]["pointIds"]):

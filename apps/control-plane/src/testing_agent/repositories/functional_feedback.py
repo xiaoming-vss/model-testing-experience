@@ -19,7 +19,11 @@ FEEDBACK_STAGES = {"extracting_text", "requirement_analysis", "case_names", "det
 async def adopted_feedback(
     session: AsyncSession, *, requirement_id: str, stage: str, roots: list[dict[str, Any]]
 ) -> list[dict[str, str]]:
-    """Called after the dispatch transaction has locked the requirement and tasks."""
+    """Read instructions after dispatch locks the requirement and tasks.
+
+    Exclusions travel in the selected caseNames snapshot. Candidate edits, including
+    deletion reasons, are local to that branch and never become document feedback.
+    """
     root = next(
         (
             r

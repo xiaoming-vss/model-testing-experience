@@ -695,3 +695,69 @@ def test_point_edit_compares_saved_candidate_even_when_form_drops_reviews(api): 
     assert result["reviewIssues"] == [issue]
     assert result["acceptanceCriteria"][0]["needsReview"]
     assert "confirmedCriteria" not in result["testPoints"][0]
+
+
+def test_current_reports_upstream_switch_and_clear_without_mutation(api):  # noqa: F811
+    user, owner = account(api, "drift-reader")
+    seed_candidates(api, project(api, owner), user["userId"])
+    url = "/v1/requirements/candidate-req/generation/function/stages/case_names/current"
+
+    async def change(key):
+        async with api.app.state.test_sessions() as session:
+            if key == "upstream-a":
+                session.add(
+                    AiGenerationStage(
+                        id="up", task_id="candidate-task", stage="requirement_analysis"
+                    )
+                )
+                await session.flush()
+                for suffix in ("a", "b"):
+                    session.add(
+                        AiGenerationCandidate(
+                            candidate_id="upstream-" + suffix,
+                            snapshot_id="upstream-snapshot-" + suffix,
+                            stage_id="up",
+                            chain_id="candidate-chain",
+                            content="up",
+                            format="text",
+                            candidate_token="up-" + suffix,
+                            disposition="available",
+                            generation_mode="current",
+                            created_by=user["userId"],
+                        )
+                    )
+                await session.flush()
+                session.add(
+                    AiGenerationStageContent(
+                        stage_id="up",
+                        chain_id="candidate-chain",
+                        stage="requirement_analysis",
+                        source_candidate_id=key,
+                        content_token="up-slot",
+                    )
+                )
+            else:
+                slot = await session.get(AiGenerationStageContent, "up")
+                slot.source_candidate_id = key
+            await session.commit()
+
+    for key, status in (("upstream-a", None), ("upstream-b", "outdated"), (None, "cleared")):
+        asyncio.run(change(key))
+        data = api.get(url, headers=owner).json()["data"]
+        assert data["content"] == "private-a" and data["currentToken"] == "slot-token"
+        assert not data["invalidatedAt"]
+        assert data["upstreamDrift"] == (
+            [
+                dict(
+                    chainKind="function",
+                    stage="requirement_analysis",
+                    usedCandidateId="upstream-a",
+                    usedSnapshotId="upstream-snapshot-a",
+                    currentCandidateId=key,
+                    currentSnapshotId="upstream-snapshot-b" if key else None,
+                    status=status,
+                )
+            ]
+            if status
+            else []
+        )

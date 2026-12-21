@@ -21,7 +21,7 @@ from testing_agent_ai_worker.tasks.runtime_json import strip_json_fence
 
 from .case_ids import assign_case_ids
 from .case_planning import CasePlan, assigned_points, plan_case_generation, planning_points
-from .case_review import ModuleReviews, review_cases
+from .case_review import ModuleReviews, recheck_revision, review_cases
 from .confirmed_rules import with_decisions
 from .coverage_inputs import finish_history_review
 from .historical_proof import compatible_library
@@ -241,7 +241,8 @@ async def run_functional_detailed_case_batches(
             source_text = json.dumps(prompt_input, ensure_ascii=False)
     point_set = original_points
     criteria = point_set.get("acceptanceCriteria", [])
-    revision_owners: dict[str, str] = {}
+    revision_owners: dict[str, set[str]] = {}
+    removed: dict[str, str] = {}
     execution = context.get()
     saved = execution.review_draft if execution and execution.review_draft else review_draft
     if saved and not revision_instruction:
@@ -305,10 +306,19 @@ async def run_functional_detailed_case_batches(
         if disputes.pending:
             criteria = disputes.active(point_set)["acceptanceCriteria"]
         modules = {c["case_id"]: _module_of(c) for c in current_cases if c.get("case_id")}
-        for row in previous_result.get("acceptanceEvidence", []):
+        previous_evidence = {
+            row["id"]: row for row in previous_result.get("acceptanceEvidence", [])
+        }
+        criteria = [
+            dict(g, exclusionReason=previous_evidence[g["id"]]["exclusionReason"])
+            if previous_evidence.get(g["id"], {}).get("status") == "excluded"
+            else g
+            for g in criteria
+        ]
+        for row in previous_evidence.values():
             for link in row["evidence"]:
                 if link["caseId"] in modules:
-                    revision_owners.setdefault(row["id"], modules[link["caseId"]])
+                    revision_owners.setdefault(row["id"], set()).add(link["caseId"])
         # Edited candidates may contain modules absent from the original test points.
         known_modules = {batch["model_name"] for batch in batches}
         for case in current_cases:
@@ -338,7 +348,10 @@ async def run_functional_detailed_case_batches(
                 row
                 for row in criteria
                 if not row.get("exclusionReason")
-                and revision_owners.get(row["id"]) == batch["model_name"]
+                and any(
+                    modules[cid] == batch["model_name"]
+                    for cid in revision_owners.get(row["id"], set())
+                )
             ]
 
     material_for_generation = json.loads(source_text) if plan and original_material else None
@@ -453,9 +466,14 @@ async def run_functional_detailed_case_batches(
             if criteria:
 
                 def check_revision(out: dict) -> None:
+                    deleted = {item["caseId"] for item in out.get("removedCases") or []}
+                    kept = {c["case_id"] for c in previous if c.get("case_id")} - deleted
+                    required = {
+                        g["id"] for g in batch["criteria"] if revision_owners[g["id"]] & kept
+                    }
                     check_steps(
                         [{**c, "generationTargetId": module} for c in out["cases"]],
-                        {module: {g["id"] for g in batch["criteria"]}},
+                        {module: required},
                     )
 
                 checks.append(check_revision)
@@ -642,7 +660,7 @@ async def run_functional_detailed_case_batches(
                             partial=True,
                         )
                 raise
-            if disputes.pending:
+            if disputes.pending and not revision_instruction:
                 point_set = disputes.active(point_set)
                 criteria = point_set["acceptanceCriteria"]
             await progress.emit(status="merging")
@@ -657,6 +675,9 @@ async def run_functional_detailed_case_batches(
                     output = await run_module(index, initial=output)
                 parsed = json.loads(output)
                 module = batches[index]["model_name"]
+                removed.update(
+                    {item["caseId"]: item["reason"] for item in parsed.get("removedCases") or []}
+                )
                 reusable_cases.extend(_remaining_cases(module_previous.get(module, []), parsed))
                 merged_cases.extend(parsed["cases"])
             if pipeline:
@@ -678,6 +699,13 @@ async def run_functional_detailed_case_batches(
                 if point_refs:
                     case["sourcePoints"] = point_refs
             if revision_instruction and criteria:
+                for pos, goal in enumerate(criteria):
+                    owners = revision_owners.get(goal["id"])
+                    if owners and owners <= removed.keys():
+                        reason = "；".join(
+                            f"删除用例 {key}：{removed[key]}" for key in sorted(owners)
+                        )
+                        criteria[pos] = dict(goal, exclusionReason=reason)
                 by_key = {g["id"]: g for g in criteria}
                 for case in cases:
                     for key in case.get("criterionSteps", {}):
@@ -685,7 +713,23 @@ async def run_functional_detailed_case_batches(
                         if ref not in case.setdefault("sourcePoints", []):
                             case["sourcePoints"].append(ref)
             issues = []
-            if plan and cases:
+            if revision_instruction:
+                issues = await recheck_revision(
+                    cases=cases,
+                    previous=previous_result,
+                    batches=batches,
+                    removed=set(removed),
+                    material=generation_material(original_material),
+                    scope=json.loads(requirement_analysis_json),
+                    factory=factory,
+                    config_path=config_path,
+                    directory=directory,
+                    session_key=session_key,
+                    skill_name=skill_name,
+                    media=media,
+                    progress=progress,
+                )
+            elif plan and cases:
                 remember_draft(cases, partial=False)
                 try:
                     cases, issues = await review_cases(

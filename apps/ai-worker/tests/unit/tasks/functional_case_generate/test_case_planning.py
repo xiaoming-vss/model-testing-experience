@@ -232,10 +232,12 @@ class CasePlanningTests(unittest.IsolatedAsyncioTestCase):
             _materialize_plan([group(["P1"], "报表")], points, {}).targets[0]["module"], "报表"
         )
 
-    def test_bad_ids_or_wrong_representative_remain_blocking(self):
+    def test_mixed_representative_is_skill_owned_but_invalid_ids_are_blocked(self):
         points = {"P1": point("a", "订单"), "P2": point("h", None, history=True)}
+        mixed = _materialize_plan([group(["P2", "P1"], "报表")], points, {})
+        self.assertEqual(mixed.targets[0]["pointRefs"][0]["pointId"], "h")
+        self.assertEqual(mixed.targets[0]["module"], "订单")
         for ids, expected in [
-            (["P2", "P1"], "合并代表"),
             (["P1", "P1"], "重复"),
             (["P3"], "未知"),
             (["P1"], "遗漏"),

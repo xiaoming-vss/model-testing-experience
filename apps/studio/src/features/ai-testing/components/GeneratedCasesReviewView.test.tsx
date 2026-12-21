@@ -158,6 +158,7 @@ describe('GeneratedCasesReviewView', () => {
   it('删除当前用例后顺延选中下一条', async () => {
     render(<Draft allowDelete />)
     fireEvent.click(await screen.findByRole('button', { name: '删除第一' }))
+    fireEvent.click(await screen.findByRole('button', { name: '确认删除' }))
     await waitFor(() => {
       const cases = JSON.parse(screen.getByTestId('draft').textContent!).cases as Array<{ case_title: string }>
       expect(cases.map(item => item.case_title)).toEqual(['用例乙', '用例丙'])
@@ -170,6 +171,7 @@ describe('GeneratedCasesReviewView', () => {
     fireEvent.click(screen.getByRole('button', { name: '选择第三' }))
     await waitFor(() => expect(selectionOf()).toMatchObject({ kind: 'case', key: '模块B:2' }))
     fireEvent.click(screen.getByRole('button', { name: '删除第一' }))
+    fireEvent.click(await screen.findByRole('button', { name: '确认删除' }))
     await waitFor(() => {
       const cases = JSON.parse(screen.getByTestId('draft').textContent!).cases as Array<{ case_title: string }>
       expect(cases.map(item => item.case_title)).toEqual(['用例乙', '用例丙'])
@@ -268,4 +270,24 @@ it('联合覆盖展示分支步骤，拒绝成员后提示补测，待确认内�
   expect(modal.getByText(/已拒绝.*步骤 1、2.*等待.*执行中/)).toBeInTheDocument()
   expect(modal.getByText('文案待定')).toBeInTheDocument()
   expect(modal.getByText(/G1 · 停留原阶段/)).toBeInTheDocument()
+})
+
+it('删除预览列出判据和意见，清理独占与共享证据', async () => {
+  const change = vi.fn()
+  const data = JSON.parse(content)
+  data.reviewIssues = [{ caseIds: ['case-a'], issue: '无需保留' }, { caseIds: ['case-b'], issue: '保留' }]
+  data.acceptanceEvidence = [{ id: 'G1', expected: '保存成功', status: 'mapped', evidence: [{ caseId: 'case-a' }] },
+    { id: 'G2', expected: '返回', status: 'mapped', evidence: [{ caseId: 'case-a' }, { caseId: 'case-b', assertionId: 'G2.2' }] }]
+  render(<GeneratedCasesReviewView content={JSON.stringify(data)} onChange={change} allowDelete />)
+  fireEvent.click(screen.getByText('删除第一'))
+  expect(await screen.findByText(/移除审核意见.*无需保留/)).toBeInTheDocument()
+  expect(screen.getByText(/G1.*已排除/)).toBeInTheDocument()
+  expect(screen.getByText(/G2.*仅移除/)).toBeInTheDocument()
+  expect(change).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: '确认删除' }))
+  await waitFor(() => expect(change).toHaveBeenCalled())
+  const next = JSON.parse(change.mock.calls[0][0])
+  expect(next.reviewIssues).toEqual([data.reviewIssues[1]])
+  expect(next.acceptanceEvidence).toMatchObject([{ status: 'excluded', evidence: [], exclusionReason: '人工删除用例 case-a' },
+    { status: 'mapped', evidence: [{ caseId: 'case-b', assertionId: 'G2.1' }] }])
 })

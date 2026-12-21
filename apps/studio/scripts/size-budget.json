@@ -18,7 +18,7 @@
       "maxLines": 602
     },
     "src/features/ai-testing/components/GeneratedCasesReviewView.tsx": {
-      "maxLinesPerFunction": 228
+      "maxLinesPerFunction": 221
     },
     "src/features/ai-testing/components/LlmConnectionSelectModal.tsx": {
       "maxLinesPerFunction": 167
@@ -34,7 +34,7 @@
       "maxLines": 417
     },
     "src/features/ai-testing/components/TraceablePointsView.tsx": {
-      "maxLinesPerFunction": 249
+      "maxLinesPerFunction": 243
     },
     "src/features/ai-testing/components/UiGenerationSourceConfig.tsx": {
       "maxLinesPerFunction": 278

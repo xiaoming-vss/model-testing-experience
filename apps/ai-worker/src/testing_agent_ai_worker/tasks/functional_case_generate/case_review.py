@@ -21,7 +21,7 @@ from .module_execution import ModuleProgress, prepare_module_workspace
 from .point_disputes import PointDisputes, ReviewDispute
 from .prompt_scope import cross_module_index, global_windows, local_context, prompt_json
 from .review_batches import review_batches
-from .step_evidence import missing_checks, missing_triggers
+from .step_evidence import ensure_step_ids, missing_checks, missing_triggers
 from .validation import ClarificationRequired, generate_validated
 
 LOGGER = logging.getLogger("testing_agent_ai_worker")
@@ -30,12 +30,12 @@ LOGGER = logging.getLogger("testing_agent_ai_worker")
 def _check_issues(output: dict, inputs: dict) -> None:
     material, scope = inputs["material"], inputs["scope"]
     refs = {
-        "materialBlockIds": {v["id"] for v in material["materialBlocks"]},
-        "materialQuestionIds": {v["id"] for v in material["questions"]},
-        "testObjectIds": {v["id"] for v in scope["testObjects"]},
-        "impactAreaIds": {v["id"] for v in scope["impactAreas"]},
-        "riskIds": {v["id"] for v in scope["risks"]},
-        "scopeQuestionIds": {v["id"] for v in scope["openQuestions"]},
+        "materialBlockIds": {v["id"] for v in material.get("materialBlocks", [])},
+        "materialQuestionIds": {v["id"] for v in material.get("questions", [])},
+        "testObjectIds": {v["id"] for v in scope.get("testObjects", [])},
+        "impactAreaIds": {v["id"] for v in scope.get("impactAreas", [])},
+        "riskIds": {v["id"] for v in scope.get("risks", [])},
+        "scopeQuestionIds": {v["id"] for v in scope.get("openQuestions", [])},
         "caseIds": {v["case_id"] for v in inputs["cases"]},
         "testPointIds": {ref["pointId"] for t in inputs["targets"] for ref in t["pointRefs"]},
     }
@@ -52,7 +52,7 @@ def _affected(issue: dict, cases: list[dict]) -> set[str]:
         case["generationTargetId"]
         for case in cases
         if case["case_id"] in issue["caseIds"]
-        or any(ref["pointId"] in issue["testPointIds"] for ref in case["sourcePoints"])
+        or any(ref["pointId"] in issue.get("testPointIds", []) for ref in case["sourcePoints"])
     }
 
 
@@ -225,7 +225,7 @@ def _review_operations(
 
     async def audit(selected: set[str], local: bool, prior=None, rows=None) -> list[dict]:
         inputs = payload(selected, prior or [], cases if rows is None else rows)
-        if prior:
+        if prior is not None:
             inputs["mode"] = "recheck"
         originals = inputs["cases"]
         inputs["reviewScope"] = "module" if local else "global"
@@ -252,7 +252,7 @@ def _review_operations(
             )
         scoped_checks = bool(local and any(t.get("criteria") for t in inputs["targets"]))
         aliases = {f"C{index}": c["case_id"] for index, c in enumerate(originals, 1)}
-        if len(originals) > 12 and not prior:
+        if len(originals) > 12 and prior is None:
             inputs["cases"] = [
                 {**case, "case_id": alias}
                 for case, alias in zip(inputs["cases"], aliases, strict=True)
@@ -448,3 +448,108 @@ async def review_cases(
                 if issue not in retained:
                     retained.append(issue)
     return updated, retained
+
+
+async def recheck_revision(
+    *,
+    cases: list[dict],
+    previous: dict,
+    batches: list[dict],
+    removed: set[str],
+    progress: ModuleProgress,
+    **options: Any,
+) -> list[dict]:
+    """Review changed paths once. Each case is a local target in the revision."""
+    original = {c["case_id"]: c for c in previous.get("cases", []) if c.get("case_id")}
+    bindings: dict[str, dict[str, int]] = {}
+    for row in previous.get("acceptanceEvidence", []):
+        for link in row["evidence"]:
+            bindings.setdefault(link["caseId"], {})[row["id"]] = link["step"]
+    old_issues = []
+    for issue in previous.get("reviewIssues", []):
+        ids = issue.get("caseIds", [])
+        surviving = [key for key in ids if key not in removed]
+        if ids and not surviving:
+            continue
+        old_issues.append({**issue, "caseIds": surviving})
+    fields = (
+        "case_title",
+        "case_module",
+        "case_type",
+        "priority",
+        "precondition",
+        "test_steps",
+        "expected_results",
+    )
+    changed = set()
+    for case in cases:
+        key = case["case_id"]
+        old = original.get(key, {})
+        if (
+            "stepIds" in old
+            and "stepIds" not in case
+            and old.get("test_steps") == case["test_steps"]
+            and old.get("expected_results") == case["expected_results"]
+        ):
+            case["stepIds"] = old["stepIds"]
+        if case.get("criterionSteps"):
+            ensure_step_ids(case)
+        if (
+            any(case.get(k) != old.get(k) for k in fields)
+            or bindings.get(key, {}) != case.get("criterionSteps", {})
+            or (old.get("stepIds") and old["stepIds"] != case.get("stepIds"))
+        ):
+            changed.add(key)
+    if not changed:
+        return old_issues
+
+    rows = [
+        dict(c, generationTargetId=c["case_id"], sourcePoints=c.get("sourcePoints", []))
+        for c in cases
+    ]
+    scoped = []
+    by_module = {batch["model_name"]: batch for batch in batches}
+    for module in dict.fromkeys(c["case_module"] for c in rows):
+        batch = by_module.get(module, batches[0])
+        targets = [
+            dict(
+                id=c["case_id"],
+                module=c["case_module"],
+                title=c["case_title"],
+                pointRefs=c["sourcePoints"],
+                ruleImpacts=[],
+                criteria=[g for g in batch["criteria"] if g["id"] in c.get("criterionSteps", {})],
+            )
+            for c in rows
+            if c["case_module"] == module
+        ]
+        scoped.append({**batch, "targets": targets})
+    audit, _ = _review_operations(cases=rows, batches=scoped, index=None, **options)
+    retained = list(old_issues)
+    jobs = []
+    for batch in scoped:
+        selected = {target["id"] for target in batch["targets"]} & changed
+        if not selected:
+            continue
+        selected_points = {
+            ref["pointId"]
+            for target in batch["targets"]
+            if target["id"] in selected
+            for ref in target["pointRefs"]
+        }
+        prior = [
+            issue
+            for issue in old_issues
+            if (ids := _affected(issue, rows))
+            and ids <= selected
+            and set(issue["caseIds"]) <= selected
+            and set(issue.get("testPointIds", [])) <= selected_points
+        ]
+        retained = [issue for issue in retained if issue not in prior]
+        jobs.append((len(selected), partial(audit, selected, True, prior)))
+    await progress.emit(status="merging", reviewRound=1, issueCount=len(old_issues))
+    for findings in await _parallel(jobs):
+        for issue in findings:
+            if issue not in retained:
+                retained.append(issue)
+    return retained

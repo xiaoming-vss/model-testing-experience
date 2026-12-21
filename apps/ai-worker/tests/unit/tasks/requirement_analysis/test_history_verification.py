@@ -226,6 +226,8 @@ class HistoricalVerificationStageTests(unittest.TestCase):
             if "mode" not in data:
                 self.assertIn("本期不关注历史订单", kw["extra_instruction"])
                 self.assertIn("impact-two", kw["extra_instruction"])
+                self.assertIn('"mode": "comprehensive"', kw["extra_instruction"])
+                self.assertNotIn("每条用例综合全部相关规则", kw["extra_instruction"])
                 value = response(data, request_full=len(calls) == 1)
                 del value["supplementalScenarios"]
                 return dict(value, schemaVersion="0.2", supplementalPoints=[])

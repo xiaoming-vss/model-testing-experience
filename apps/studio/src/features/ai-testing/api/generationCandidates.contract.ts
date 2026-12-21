@@ -199,7 +199,17 @@ export type CurrentImportBody = {
   confirmOverwrite?: boolean
 }
 export type CandidateRunResult = { requestId: string; attemptId: string; replayed: boolean }
+export type UpstreamDriftItem = {
+  chainKind: CandidateChainKind
+  stage: string
+  usedCandidateId: string
+  usedSnapshotId: string
+  currentCandidateId: string | null
+  currentSnapshotId: string | null
+  status: 'outdated' | 'cleared'
+}
 export type CurrentStage = {
+  upstreamDrift?: UpstreamDriftItem[]
   functionReview?: FunctionReview
   perfReview?: PerfReview
   perfDatasets?: string[]

@@ -9,7 +9,8 @@ import {
 } from '@ant-design/icons'
 import { ArtifactEvidence, ArtifactEvidenceItem, ArtifactEvidenceMissing, ArtifactRefChips } from '@/shared/components/ArtifactView'
 import { cx } from '@/shared/utils/cx'
-import { toRecordArray } from '@/shared/utils/value'
+import { changePoint } from '../utils/functionalDraft'
+import { PointCriteria } from './FunctionalDraftControls'
 import { toDisplayText } from '../utils/functionalOutput'
 import { buildTraceablePointsModel, TRACEABLE_REF_FIELDS, type TraceableGap, type TraceableIssue, type TraceablePoint } from '../utils/traceablePointsModel'
 import type { TraceableSelection } from '../utils/traceablePointsGraph'
@@ -135,14 +136,7 @@ export function TraceablePointsView({ content, onChange, materialContent, rootTi
     if (!onChange || !model) return
     const point = model.pointById.get(pointId)
     if (!point?.rawId) return
-    const next = {
-      ...model.artifact,
-      reviewStatus: 'self_review_only',
-      testPoints: toRecordArray(model.artifact.testPoints).map(entry => (
-        toDisplayText(entry.id) === point.rawId ? { ...entry, name } : entry
-      )),
-    }
-    onChange(JSON.stringify(next, null, 2))
+    onChange(changePoint(model.artifact, point.rawId, name))
   }, [model, onChange])
 
   if (!model) {
@@ -237,6 +231,7 @@ export function TraceablePointsView({ content, onChange, materialContent, rootTi
   const reviewToneClass = reviewTone(model.reviewLabel)
 
   return <div className={cx('flex min-h-0 flex-1 flex-col overflow-hidden bg-app-surface', caseArtifactStyles.scope)}>
+    <PointCriteria artifact={model.artifact} selected={selectedPoint?.rawId} onChange={onChange} />
     <div className="relative flex min-h-0 flex-1 overflow-hidden">
       <main className="relative flex min-h-0 min-w-0 flex-1 flex-col" aria-label="测试点图谱">
         <TraceablePointsGraph

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,17 @@ from .pending_material import generation_material
 from .point_revision import PointRevision
 from .traceable_review import generate_traceable_points
 from .validation import generate_validated
+
+
+def retained_exclusions(criteria: list[dict], instruction: str) -> list[dict]:
+    """Only explicit restore commands for a frozen ID can reopen a condition."""
+    restored = set(
+        re.findall(
+            r"(?:^|[；;。\n])\s*(?:请)?恢复(?:已排除的?)?(?:验收条件|判据)?[：:\s]*([\w.-]+)\s*(?=$|[，,；;。\n])",
+            instruction,
+        )
+    )
+    return [row for row in criteria if row.get("exclusionReason") and row["id"] not in restored]
 
 
 def _analysis_material(text: str) -> dict[str, Any] | None:
@@ -153,18 +165,25 @@ async def run_functional_skill_step(
             if not workspace:
                 raise UserFacingError("测试点生成缺少工作目录")
             goals = {}
+            previous_exclusions = []
             if is_revision:
+                instruction = (point_revision or {}).get("instruction", "")
+                previous_exclusions = retained_exclusions(previous_criteria or [], instruction)
+                if previous_exclusions:
+                    message += "\n【上轮已排除条件】" + json.dumps(
+                        previous_exclusions, ensure_ascii=False
+                    )
                 goals = {
                     row["id"]: {
                         k: row[k] for k in ("context", "action", "expected", "materialBlockIds")
                     }
                     for row in previous_criteria or []
-                    if not row.get("exclusionReason")
+                    if row not in previous_exclusions
                 }
                 message += "\n【上轮测试点回归范围】" + json.dumps(
                     previous_points or [], ensure_ascii=False
                 )
-            if not goals:
+            if not goals and not previous_exclusions:
                 rules = (
                     Path(workspace) / "skills" / skill_name / "references" / "coverage-inventory.md"
                 )
@@ -179,6 +198,7 @@ async def run_functional_skill_step(
                 goals = await build_inventory(inventory_rules, projected, scope, analyze)
             return await generate_traceable_points(
                 goals=goals,
+                previous_exclusions=previous_exclusions,
                 generation_input=message,
                 parallel_draft=not is_revision,
                 point_revision=point_revision,

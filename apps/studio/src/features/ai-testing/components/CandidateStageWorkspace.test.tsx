@@ -695,6 +695,7 @@ it('deletes a generated case while editing the candidate', async () => {
   fireEvent.click(await screen.findByRole('button', { name: /候选 candidat/ }))
   fireEvent.click(await screen.findByRole('button', { name: '编辑' }))
   fireEvent.click(await screen.findByRole('button', { name: '删除用例：删除' }))
+  fireEvent.click(await screen.findByRole('button', { name: '确认删除' }))
   fireEvent.click(screen.getByRole('button', { name: '保存候选' }))
   await waitFor(() => expect(generationCandidatesApi.edit).toHaveBeenCalledWith(
     'req', 'function', 'detailed_cases', 'candidate-b',
@@ -1124,4 +1125,15 @@ it('被下游引用时禁止处置并允许切换采用', async () => {
   for (const name of ['拒绝候选', '删除候选']) {
     expect(await screen.findByRole('menuitem', { name })).toHaveAttribute('aria-disabled', 'true')
   }
+})
+
+it('上游版本变化只提示，确认生成前默认使用最新采用内容', async () => {
+  setup({ upstreamDrift: [{ chainKind: 'function', stage: 'requirement_analysis', usedCandidateId: 'old-id', usedSnapshotId: 's1', currentCandidateId: 'new-id', currentSnapshotId: 's2', status: 'outdated' }] },
+    { ...stage, stage: 'case_names', label: '测试点', upstreamStages: ['requirement_analysis'] }, 'function')
+  expect(await screen.findByText(/已切换为新版本 new-id.*旧版 old-id/)).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: '基于最新上游生成新候选' }))
+  const dialog = await findGenerateDialog()
+  await waitFor(() => expect(within(dialog).getByRole('combobox', { name: '选择 测试范围风险分析 来源' }).closest('.ant-select')).toHaveTextContent('当前采用内容'))
+  expect(generationCandidatesApi.run).not.toHaveBeenCalled()
+  expect(generationCandidatesApi.adopt).not.toHaveBeenCalled()
 })

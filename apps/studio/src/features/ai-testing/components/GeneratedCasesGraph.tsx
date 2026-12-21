@@ -8,6 +8,8 @@ import { saveFlowImage } from '@/shared/utils/flowImage'
 import { cx } from '@/shared/utils/cx'
 import { useGraphCanvas } from '../hooks/useGraphCanvas'
 import { CaseTreeNode } from './CaseTreeNode'
+import { StepEditor } from './FunctionalDraftControls'
+import type { CaseDraft } from '../utils/functionalDraft'
 import { getGeneratedCaseEditableFields, toDisplayText, type GeneratedTestCase } from '../utils/functionalOutput'
 import {
   buildGeneratedCasesGraph,
@@ -62,8 +64,11 @@ function DetailField({ field }: { field: GeneratedTestCase['detailFields'][numbe
 
 function CaseEditor({ testCase, onChange }: { testCase: GeneratedTestCase; onChange: (patch: Record<string, unknown>) => void }) {
   const fields = getGeneratedCaseEditableFields(testCase)
+  const paired = Array.isArray(testCase.raw.test_steps) && Array.isArray(testCase.raw.expected_results)
   return <div className={styles.editor}>
     {fields.map(({ key, label }) => {
+      if (paired && key === 'expected_results') return null
+      if (paired && key === 'test_steps') return <StepEditor key={key} row={testCase.raw as CaseDraft} onChange={onChange} />
       const value = testCase.raw[key]
       const array = Array.isArray(value)
       const text = array ? value.join('\n') : String(value ?? '')

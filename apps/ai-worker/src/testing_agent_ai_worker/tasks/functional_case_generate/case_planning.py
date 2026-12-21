@@ -151,9 +151,7 @@ def _materialize_plan(
         seen.update(ids)
         sources = [points[point_id] for point_id in ids]
         primary = sources[0]
-        if "impact" in primary and any("impact" not in point for point in sources):
-            raise ModelContractError("pointIds[0] 与规划技能的合并代表约定不符")
-        module = planning_module(primary, group)
+        module = planning_module(sources, group)
         finding_id = group["findingId"]
         if finding_id is not None:
             finding = history.get(finding_id)

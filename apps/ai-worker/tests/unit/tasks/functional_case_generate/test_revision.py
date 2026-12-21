@@ -49,6 +49,8 @@ class FunctionalRevisionTests(unittest.TestCase):
                 pass
 
             async def run(self, _prompt, **kwargs):
+                if ":case_review:" in kwargs["session_key"]:
+                    return json.dumps({"issues": []})
                 return json.dumps(attempts.pop(0))
 
         result = asyncio.run(
@@ -245,6 +247,8 @@ class FunctionalRevisionTests(unittest.TestCase):
                 pass
 
             async def run(self, message, **kwargs):
+                if ":case_review:" in kwargs["session_key"]:
+                    return json.dumps({"issues": []})
                 calls.append(message)
                 return SimpleNamespace(
                     content=json.dumps({"cases": [case(f"revised-{len(calls)}")]})

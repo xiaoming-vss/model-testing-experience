@@ -82,11 +82,9 @@ def validate_confirmation_coverage(
                     "issue": "证据已登记但正文未引用或来源类型不正确"
                     if matches
                     else "未找到匹配的证据定位",
-                    "repair": "核对相关规则并落实输入结论；存在歧义则保留局部问题。不能仅挂引用，不能臆造业务结论。",
                 }
             )
         raise ConfirmationCoverageError(
-            f"确认来源未承接到业务内容或剩余问题：{locations}。"
-            "保留输入中的来源 ID 和定位，并核对结论及影响；仅登记来源、原文块或未引用的 evidence 不算承接。",
+            f"确认来源未承接到业务内容或剩余问题：{locations}。",
             context,
         )

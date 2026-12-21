@@ -279,11 +279,11 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
       runSourceGuard?.onStart(); perform(() => executeRun())
       return
     }
-    setChoices({})
-    setSourcePages({})
-    setConnectionId('')
-    setInstruction('')
-    setPendingModel(null)
+    openLatest()
+  }
+  function openLatest() {
+    setChoices({}); setSourcePages({})
+    setConnectionId(''); setInstruction(''); setPendingModel(null)
     setGenerateOpen(true)
   }
   function startGeneration() {
@@ -465,7 +465,7 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
     {candidateGrid}
     <div className="gc-candidate-info-group">
       <CandidateEvidenceCard sourceTrace={sourceTrace} stage={stage} kind={kind} selectedIsCurrent={selectedIsCurrent}
-        current={current.data} candidate={candidate} stageLabel={stageLabel} />
+        current={current.data} candidate={candidate} stageLabel={stageLabel} onLatest={access.can('execute') && !loading ? openLatest : undefined} />
       <RecentCandidates items={candidates.data?.items ?? []} />
     </div>
   </>
@@ -548,7 +548,7 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
       onClose={closeImport}
     />
     {gitlabDialog}
-    {generateOpen && trialAvailable ? <Modal open centered destroyOnHidden width={520} title="生成新版本" okText="开始生成" cancelText="取消"
+    {generateOpen ? <Modal open centered destroyOnHidden width={520} title="生成新版本" okText="开始生成" cancelText="取消"
       onCancel={() => setGenerateOpen(false)} onOk={startGeneration} confirmLoading={loading}
       okButtonProps={{ disabled: runBlocked }} mask={{ closable: false }}>
       <div className="flex flex-col gap-4">
@@ -578,7 +578,7 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
             }
             const options = [
               ...(info.data?.slot.candidateId && !info.data.slot.invalidatedAt ? [{ value: 'current', label: kind === 'perf' ? '当前采用 ' + info.data.slot.candidateId.slice(0, 8) : '当前采用内容' }] : []),
-              ...(info.data?.list.items ?? []).filter(item => item.disposition === 'available').map(item => ({ value: item.candidateId, label: candidateLabel(item) })),
+              ...(info.data?.list.items ?? []).filter(item => trialAvailable && item.disposition === 'available').map(item => ({ value: item.candidateId, label: candidateLabel(item) })),
             ]
             return <div className="flex flex-col gap-1" key={name}><span className={candidateStyles.dialogHint}>{stageLabel(name)}</span><Select className="w-full" aria-label={`选择 ${stageLabel(name)} 来源`} placeholder="请选择一份来源" loading={info.isPending} value={chosen?.sourceKind === 'current' ? 'current' : chosen?.candidateId} options={options} onChange={value => {
               if (value === 'current' && info.data?.slot.currentToken) setChoices(old => ({ ...old, [name]: { chainKind: upstreamKind, stage: name, sourceKind: 'current', expectedCurrentToken: info.data!.slot.currentToken } }))

@@ -19,3 +19,15 @@ class CandidateRankingTests(unittest.TestCase):
         )
         for items in (cases, dict(reversed(cases.items()))):
             self.assertEqual(rank_candidates(goal, items), ["L3", "L2", "L1"])
+
+    def test_operation_words_have_no_special_weight(self):
+        candidates = {
+            "short": dict(caseId="a", title="", steps=[dict(action="点击“保存”", expected="完成")]),
+            "full": dict(
+                caseId="b", title="", steps=[dict(action="保存", expected="显示订单编号和提交时间")]
+            ),
+        }
+        for pool in (candidates, dict(reversed(candidates.items()))):
+            self.assertEqual(
+                rank_candidates("点击“保存”显示订单编号和提交时间", pool), ["full", "short"]
+            )

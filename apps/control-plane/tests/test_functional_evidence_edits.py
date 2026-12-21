@@ -185,3 +185,40 @@ def test_generated_evidence_cannot_override_step_identity_or_claim_reviewed_goal
     row["evidence"][0]["stepId"] = "save"
     with pytest.raises(ValueError):
         validate_evidence(doc, [dict(goal, needsReview=True)])
+
+
+async def test_explicit_rebinding_requires_exact_new_step_pair():
+    goal, old = candidate()
+    old["acceptanceEvidence"][0].update(status="needs_review", reviewReason="复核")
+    doc = deepcopy(old)
+    doc["cases"][0].update(stepIds=["other"], test_steps=["确认"], expected_results=["成功"])
+    row = doc["acceptanceEvidence"][0]
+    row.update(status="mapped")
+    row.pop("reviewReason")
+    link = row["evidence"][0]
+    link.update(rebind=True, stepId="other")
+    with pytest.raises(AppError):
+        await edit(goal, doc, old)
+    link.update(action="确认", expected="成功")
+    saved = await edit(goal, doc, old)
+    assert saved["status"] == "mapped" and "rebind" not in saved["evidence"][0]
+
+
+async def test_revision_deleting_last_owner_can_publish_exclusion_only():
+    goal, old = candidate()
+    doc = dict(
+        cases=[],
+        acceptanceEvidence=[
+            dict(goal, status="excluded", evidence=[], exclusionReason="删除用例 C1：范围缩小")
+        ],
+    )
+    snapshot = dict(
+        source={}, config=dict(caseNames=dict(acceptanceCriteria=[goal]), resultYaml=old)
+    )
+    result, _ = await validate_generation_artifact(
+        "function", "detailed_cases", json.dumps(doc), snapshot
+    )
+    assert json.loads(result) == doc
+    snapshot["config"].pop("resultYaml")
+    with pytest.raises(AppError):
+        await validate_generation_artifact("function", "detailed_cases", json.dumps(doc), snapshot)

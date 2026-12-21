@@ -88,6 +88,7 @@ async def generate_traceable_points(
     autonomous_review: bool = False,
     parallel_draft: bool = False,
     goals: dict[str, dict] | None = None,
+    previous_exclusions: list[dict] | None = None,
     point_revision: PointRevision | None = None,
 ) -> str:
     """Generate bounded groups and retain global review before publishing a candidate."""
@@ -109,6 +110,7 @@ async def generate_traceable_points(
             point_revision=point_revision,
             groups=groups,
             goals=goals or {},
+            previous_exclusions=previous_exclusions or [],
             progress=progress,
         )
         if goals and point_revision is None:
@@ -154,6 +156,7 @@ async def _generate_reviewed_points(
     autonomous_review: bool = False,
     point_revision: PointRevision | None,
     goals: dict[str, dict],
+    previous_exclusions: list[dict],
     groups: list[PointDraftGroup],
     progress: ModuleProgress | None,
 ) -> str:
@@ -205,6 +208,8 @@ async def _generate_reviewed_points(
     def finish(candidate: dict) -> str:
         if goals and mapping:
             candidate["acceptanceCriteria"] = criterion_rows(goals, mapping)
+        if previous_exclusions:
+            candidate.setdefault("acceptanceCriteria", []).extend(previous_exclusions)
         for risk, ids in mapping.get("riskMatches", {}).items():
             for point in candidate["testPoints"]:
                 if point["id"] in ids and risk not in point["riskIds"]:

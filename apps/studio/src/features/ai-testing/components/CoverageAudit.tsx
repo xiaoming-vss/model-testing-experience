@@ -51,7 +51,7 @@ function auditRows(content: string, review?: FunctionReview) {
     const notes = [...new Set(links.map(link => toDisplayText(link.reviewReason)).filter(Boolean))]
     return {
       title: [row.id, row.expected].map(toDisplayText).join(' · '), type: '验收条件待复核', pending: true,
-      detail: [row.context, row.action, ...notes].map(toDisplayText).filter(Boolean).join('\n'),
+      detail: [row.context, row.action, row.reviewReason, ...notes].map(toDisplayText).filter(Boolean).join('\n'),
       context: [...new Set(links.map(link =>
         toDisplayText(names.get(link.caseId) ?? link.caseId) + ' · 步骤 ' + toDisplayText(link.step)))].join('、'),
     }

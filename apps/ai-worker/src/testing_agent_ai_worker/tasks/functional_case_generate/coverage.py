@@ -158,7 +158,7 @@ def account_for_goals(output: dict, goals: dict[str, dict], points: list[dict]) 
                     "targetId": None,
                     "issue": "未覆盖："
                     + " / ".join(goal[k] for k in ("context", "action", "expected") if k in goal),
-                    "suggestion": "核对引用依据后补齐此目标的必要初态、操作和可观察结果。",
+                    "suggestion": f"验收目标 {key} 未关联测试点。",
                     "materialBlockIds": list(dict.fromkeys(goal["materialBlockIds"])),
                 }
             )
@@ -221,7 +221,7 @@ def risk_findings(output: dict, risks: list[dict], points: list[dict]) -> list[d
                     "targetType": "missing",
                     "targetId": None,
                     "issue": f"本轮风险 {key} 尚无可检出的测试场景",
-                    "suggestion": "根据风险及有效需求补充实际触发和可观察结果，不将风险假设写作产品行为。",
+                    "suggestion": "缺少风险与测试点的对应关系。",
                     "riskIds": [key],
                     "materialBlockIds": risk["sourceBlockIds"],
                 }

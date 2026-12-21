@@ -102,12 +102,13 @@ export function RecentCandidates({ items }: { items: CandidateSummary[] }) {
 }
 
 
-export function CandidateEvidenceCard({ sourceTrace, stage, kind, selectedIsCurrent, current, candidate, stageLabel }: {
+export function CandidateEvidenceCard({ sourceTrace, stage, kind, selectedIsCurrent, current, candidate, stageLabel, onLatest }: {
   sourceTrace?: CandidateSourceTrace[]
   stage: GenerationChainStage
   kind: CandidateChainKind
   selectedIsCurrent: boolean
   current?: CurrentStage
+  onLatest?: () => void
   candidate?: CandidateDetail
   stageLabel: (stage: string) => string
 }) {
@@ -128,6 +129,15 @@ export function CandidateEvidenceCard({ sourceTrace, stage, kind, selectedIsCurr
     : undefined
   return <section className="gc-candidate-info-card" aria-label="来源与依据">
     <div className="gc-candidate-info-head"><InfoCircleOutlined aria-hidden />来源与依据</div>
+    {selectedIsCurrent && current?.upstreamDrift?.length ? <div className="text-xs text-app-status-warning-text">
+      {current.upstreamDrift.map(item => {
+        const same = item.usedCandidateId === item.currentCandidateId
+        const used = same ? item.usedSnapshotId : item.usedCandidateId
+        const latest = same ? item.currentSnapshotId : item.currentCandidateId
+        return <p key={item.chainKind + item.stage}>上游【{stageLabel(item.stage)}】{item.status === 'cleared' ? '已清空' : `已切换为新版本 ${latest?.slice(0, 8)}`}，当前采用内容仍基于旧版 {used.slice(0, 8)}</p>
+      })}
+      {onLatest && !current.active && <Button size="small" onClick={onLatest}>基于最新上游生成新候选</Button>}
+    </div> : null}
     <div className="gc-candidate-info-row"><span>来源</span><strong>{sourceLabel}</strong></div>
     {!selectedIsCurrent ? <div className="gc-candidate-info-row"><span>生成方式</span><strong>{generationLabel}</strong></div> : null}
     <div className="gc-candidate-info-row"><span>依据</span><strong title={basisTitle}>{basisLabel}</strong></div>

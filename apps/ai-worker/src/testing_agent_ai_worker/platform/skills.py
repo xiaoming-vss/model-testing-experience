@@ -91,11 +91,10 @@ def required_skills(task: Task) -> list[str]:
         if not isinstance(config, dict):
             raise UserFacingError("configJson 必须是对象")
         names = [name]
-        if (
-            name == DETAILED_CASES_SKILL
-            and not str(config.get("revisionInstruction") or "").strip()
-        ):
-            names = [CASE_PLANNING_SKILL, name, CASE_REVIEW_SKILL]
+        if name == DETAILED_CASES_SKILL:
+            names.append(CASE_REVIEW_SKILL)
+            if not str(config.get("revisionInstruction") or "").strip():
+                names.insert(0, CASE_PLANNING_SKILL)
             if config.get("reviewDraft"):
                 return names
         if name != CASE_RELATIONS_SKILL and config.get("adoptedFeedback"):

@@ -50,7 +50,7 @@ def _edit_links(row: dict, cases: dict, old: dict, removed_cases: set[str]) -> N
     prior = {(e["caseId"], e["assertionId"]): e for e in old.get("evidence", [])}
     deleted = {cid for cid, _ in prior if cid in removed_cases}
     kept = []
-    lost_step = any(
+    lost_step = not any(link.get("rebind") is True for link in row["evidence"]) and any(
         cid in cases and "stepId" in link and link["stepId"] not in cases[cid].get("stepIds", [])
         for (cid, _), link in prior.items()
     )
@@ -63,7 +63,11 @@ def _edit_links(row: dict, cases: dict, old: dict, removed_cases: set[str]) -> N
             case["expected_results"]
         ):
             raise ValueError("步骤与预期不匹配")
-        if not _relocate(link, case, prior.get(identity, link)):
+        if link.pop("rebind", False) is True:
+            # Explicit human selection is checked verbatim by the strict pass below.
+            if not link.get("stepId"):
+                raise ValueError("重新绑定须指定步骤标识")
+        elif not _relocate(link, case, prior.get(identity, link)):
             lost_step = True
             continue
         if link.get("reviewReason"):
@@ -168,7 +172,8 @@ def validate_evidence(
         pairs = set()
         for number, link in enumerate(evidence, 1):
             if (
-                link["assertionId"] != f"{key}.{number}"
+                "rebind" in link
+                or link["assertionId"] != f"{key}.{number}"
                 or not isinstance(link["assertion"], str)
                 or not link["assertion"].strip()
             ):

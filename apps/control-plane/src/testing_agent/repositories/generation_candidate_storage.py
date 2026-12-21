@@ -546,3 +546,27 @@ async def find_candidate_blocking_references(
                 )
             )
     return refs
+
+
+async def current_source_versions(
+    session: AsyncSession,
+    requirement_id: str,
+) -> dict[tuple[str, str], tuple[str | None, str | None]]:
+    """Read slot identities together, including slots whose adoption was cleared."""
+    chain, slot, candidate = (
+        RequirementGenerationChain,
+        AiGenerationStageContent,
+        AiGenerationCandidate,
+    )
+    rows = await session.execute(
+        select(chain.kind, slot.stage, slot.source_candidate_id, candidate.snapshot_id)
+        .select_from(chain)
+        .join(slot, slot.chain_id == chain.chain_id)
+        .outerjoin(
+            candidate,
+            (candidate.candidate_id == slot.source_candidate_id)
+            & (candidate.stage_id == slot.stage_id),
+        )
+        .where(chain.requirement_id == requirement_id)
+    )
+    return {(kind, stage): (key, snapshot) for kind, stage, key, snapshot in rows}

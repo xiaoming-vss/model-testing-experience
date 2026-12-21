@@ -62,3 +62,37 @@ async def test_adopted_instructions_only(database):  # noqa: F811
     sync.get(AiGenerationCandidate, "a").disposition = "rejected"
     sync.commit()
     assert [r["id"] for r in await read("extracting_text")] == ["m"]
+
+
+async def test_adopted_exclusion_is_local_to_frozen_points_not_regeneration_feedback(database):  # noqa: F811
+    import json
+
+    sync, _, _ = database
+    seed_graph(sync)
+    candidate = sync.get(AiGenerationCandidate, "p")
+    candidate.content = json.dumps(
+        {
+            "acceptanceCriteria": [
+                {"id": "G1", "pointIds": [], "exclusionReason": "人工删除测试点 P1"}
+            ]
+        }
+    )
+    candidate.source_snapshot_json = {"source": {}}
+    sync.add(
+        AiGenerationStageContent(
+            stage_id="stage-p",
+            chain_id="function-chain",
+            stage="case_names",
+            source_candidate_id="p",
+            content=candidate.content,
+            content_token="adopted",
+        )
+    )
+    sync.commit()
+    session = AsyncSessionAdapter(sync)
+    for stage in ("case_names", "detailed_cases", "extracting_text"):
+        assert (
+            await adopted_feedback(session, requirement_id="req", stage=stage, roots=[ROOT_JSON])
+            == []
+        )
+    assert "exclusionReason" in sync.get(AiGenerationStageContent, "stage-p").content

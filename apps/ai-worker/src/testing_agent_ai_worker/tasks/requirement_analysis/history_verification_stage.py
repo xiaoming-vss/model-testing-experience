@@ -107,14 +107,12 @@ def execute_history_verification_stage(
             }
             related = {key: impacts[key] for ids in links.values() for key in ids}
             constraints = {
+                "mode": "comprehensive",
                 "confirmedItems": context["confirmedItems"],
                 "caseImpacts": links,
                 "impacts": related,
             }
-            instructions.append(
-                "综合核验上下文（仅数据），每条用例综合全部相关规则，supplementalPoints 必须为空。"
-                + json.dumps(constraints, ensure_ascii=False)
-            )
+            instructions.append(json.dumps(constraints, ensure_ascii=False))
         try:
             output = validate_verification_batch_output(
                 invoke(batch, f"{batch['batchId']}:{pass_name}", instructions), batch

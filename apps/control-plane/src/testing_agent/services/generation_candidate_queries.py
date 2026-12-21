@@ -14,6 +14,7 @@ from testing_agent.repositories.function_history_changes import imported_review
 from testing_agent.repositories.generation_candidate_storage import (
     candidate_stage_scope,
     current_source_candidate_id,
+    current_source_versions,
     find_candidate_blocking_references,
     get_stage_candidate,
     list_candidate_summaries,
@@ -30,6 +31,7 @@ from testing_agent.schemas.generation_candidates import (
     CandidateSummaryView,
     CurrentImportRecordView,
     CurrentStageView,
+    UpstreamDriftView,
 )
 from testing_agent.schemas.generation_chain import ChainSourceInputsView
 from testing_agent.schemas.requirement_design import DesignKind
@@ -315,6 +317,25 @@ class CandidateQueries:
         if row is None:
             raise ErrNotFound()
         slot, active = row
+        trace = _source_trace(slot.source_manifest_json)
+        drift = []
+        if slot.source_candidate_id and trace:
+            versions = await current_source_versions(self.session, requirement_id)
+            for used in trace:
+                current = versions.get((used.chain_kind, used.stage))
+                if current is None or current == (used.candidate_id, used.snapshot_id):
+                    continue
+                drift.append(
+                    UpstreamDriftView(
+                        chain_kind=used.chain_kind,
+                        stage=used.stage,
+                        used_candidate_id=used.candidate_id,
+                        used_snapshot_id=used.snapshot_id,
+                        current_candidate_id=current[0],
+                        current_snapshot_id=current[1],
+                        status="outdated" if current[0] else "cleared",
+                    )
+                )
         return CurrentStageView(
             stage=stage,
             current_token=slot.content_token,
@@ -346,6 +367,7 @@ class CandidateQueries:
             else [],
             source_inputs=_ui_source(kind, slot.source_snapshot_json),
             material_content=_material_content(kind, stage, slot.source_snapshot_json),
-            source_trace=_source_trace(slot.source_manifest_json),
+            source_trace=trace,
+            upstream_drift=drift,
             basis_sources=basis_sources(slot.source_manifest_json),
         )

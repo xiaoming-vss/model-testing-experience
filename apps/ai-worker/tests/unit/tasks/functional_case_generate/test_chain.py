@@ -7,6 +7,7 @@ from pathlib import Path
 from testing_agent_ai_worker.skill_names import SCOPE_SKILL, TEST_POINTS_SKILL
 from testing_agent_ai_worker.tasks.functional_case_generate.chain import (
     _build_functional_case_names_body,
+    retained_exclusions,
     run_functional_skill_step,
 )
 from testing_agent_ai_worker.tasks.functional_case_generate.detailed_batches import (
@@ -99,6 +100,11 @@ class FunctionalChainPromptTests(unittest.TestCase):
         self.assertEqual(len(review_sessions), 2)
         self.assertTrue(all(":audit-" in session for session in review_sessions))
 
+    def test_only_explicit_recovery_reopens_a_specific_condition(self):
+        excluded = [dict(id=key, exclusionReason="本版不测") for key in ("G1", "G10")]
+        self.assertEqual(retained_exclusions(excluded, "不要恢复 G1；核对 G10"), excluded)
+        self.assertEqual(retained_exclusions(excluded, "补充边界；恢复 G1"), excluded[1:])
+
     def test_revision_checks_prior_coverage_without_starting_a_new_inventory(self):
         bot = FakeBot(_reply)
         with tempfile.TemporaryDirectory() as tmp:
@@ -119,6 +125,15 @@ class FunctionalChainPromptTests(unittest.TestCase):
                     ]
                 )
             ]
+            excluded = dict(
+                id="G2",
+                context="访客",
+                action="注册",
+                expected="进入注册页",
+                materialBlockIds=["B1"],
+                pointIds=[],
+                exclusionReason="人工删除测试点 P2",
+            )
             previous = traceable_points()["testPoints"]
             previous[0]["materialBlockIds"].append("U")
             previous[0]["name"] = "【登录】验证原有交互"
@@ -134,6 +149,7 @@ class FunctionalChainPromptTests(unittest.TestCase):
                     point_revision={"instruction": "更新措辞", "previousCriteria": {}},
                     previous_points=previous,
                     previous_criteria=[
+                        excluded,
                         {
                             "id": "G1",
                             "context": "访客",
@@ -141,7 +157,7 @@ class FunctionalChainPromptTests(unittest.TestCase):
                             "expected": "展示首页",
                             "materialBlockIds": ["B1"],
                             "pointIds": ["P1"],
-                        }
+                        },
                     ],
                     from_config=lambda **_: bot,
                 )
@@ -160,6 +176,8 @@ class FunctionalChainPromptTests(unittest.TestCase):
         coverage = next(c["message"] for c in bot.calls if ":audit-0-coverage" in c["session_key"])
         self.assertIn("验证原有交互", coverage)
         self.assertEqual(json.loads(raw)["acceptanceCriteria"][0]["pointIds"], ["P1"])
+        self.assertEqual(json.loads(raw)["acceptanceCriteria"][1], excluded)
+        self.assertNotIn("人工删除测试点", coverage)
 
     def test_run_skill_step_passes_user_instruction_to_the_scope_skill(self) -> None:
         bot = FakeBot(_reply)

@@ -5,6 +5,9 @@ import { ProjectActionButton } from '@/domain/projects/components/ProjectActionB
 import { JsonEditor } from '@/shared/components/JsonEditor/JsonEditor'
 import { notify } from '@/shared/utils/toast'
 import { cx } from '@/shared/utils/cx'
+import { useRemovalPreview } from '../hooks/useRemovalPreview'
+import { EvidenceReview } from './FunctionalDraftControls'
+import { removeCase, updateCaseDraft } from '../utils/functionalDraft'
 import { isJsonText } from '../utils/functionalOutput'
 import {
   buildGeneratedCasesModel,
@@ -184,47 +187,37 @@ export function GeneratedCasesReviewView({
 
   const updateCase = useCallback((entry: GeneratedCaseEntry, patch: Record<string, unknown>) => {
     if (!onChange || entry.finding) return
-    const parsed: unknown = JSON.parse(content)
-    const cases = Array.isArray(parsed) ? parsed : (parsed as { cases?: unknown[] } | null)?.cases
-    if (!Array.isArray(cases) || !cases[entry.testCase.sourceIndex]) return
-    const nextCases = cases.slice()
-    nextCases[entry.testCase.sourceIndex] = { ...(nextCases[entry.testCase.sourceIndex] as Record<string, unknown>), ...patch }
-    const next = Array.isArray(parsed) ? nextCases : { ...(parsed as Record<string, unknown>), cases: nextCases }
-    onChange(JSON.stringify(next, null, 2))
+    onChange(updateCaseDraft(content, entry.testCase.sourceIndex, patch))
   }, [content, onChange])
 
+  const { confirmRemoval, dialog } = useRemovalPreview()
   const deleteCase = useCallback((entry: GeneratedCaseEntry) => {
     if (!onChange || !allowDelete || !model || entry.finding) return
-    const parsed: unknown = JSON.parse(content)
-    const cases = Array.isArray(parsed) ? parsed : (parsed as { cases?: unknown[] } | null)?.cases
-    if (!Array.isArray(cases)) return
     const deletedIndex = entry.testCase.sourceIndex
-    if (!cases[deletedIndex]) return
-    const nextCases = cases.filter((_, index) => index !== deletedIndex)
-    const next = Array.isArray(parsed) ? nextCases : { ...(parsed as Record<string, unknown>), cases: nextCases }
-    const nextContent = JSON.stringify(next, null, 2)
-    onChange(nextContent)
-
-    const nextModel = buildGeneratedCasesModel(nextContent)
-    if (!nextModel?.entries.length) {
-      setSelection({ kind: 'overview' })
-      return
-    }
-    const current = selection.kind === 'case' ? model.entryByKey.get(selection.key) : undefined
-    let nextEntry: GeneratedCaseEntry | undefined
-    if (current && current.key !== entry.key) {
-      const targetIndex = current.testCase.sourceIndex > deletedIndex ? current.testCase.sourceIndex - 1 : current.testCase.sourceIndex
-      nextEntry = nextModel.entries.find(item => item.testCase.sourceIndex === targetIndex
-        && item.moduleName === current.moduleName
-        && item.caseType === current.caseType)
-    }
-    if (!nextEntry) {
-      const position = model.entries.findIndex(item => item.key === entry.key)
-      nextEntry = nextModel.entries[Math.min(Math.max(position, 0), nextModel.entries.length - 1)]
-    }
-    if (nextEntry) selectEntry(nextEntry, nextModel)
-    else setSelection({ kind: 'overview' })
-  }, [allowDelete, content, model, onChange, selectEntry, selection])
+    const { impact, nextContent } = removeCase(content, deletedIndex)
+    confirmRemoval(`删除用例「${entry.testCase.displayName}」？`, impact, () => {
+      onChange(nextContent)
+      const nextModel = buildGeneratedCasesModel(nextContent)
+      if (!nextModel?.entries.length) {
+        setSelection({ kind: 'overview' })
+        return
+      }
+      const current = selection.kind === 'case' ? model.entryByKey.get(selection.key) : undefined
+      let nextEntry: GeneratedCaseEntry | undefined
+      if (current && current.key !== entry.key) {
+        const targetIndex = current.testCase.sourceIndex > deletedIndex ? current.testCase.sourceIndex - 1 : current.testCase.sourceIndex
+        nextEntry = nextModel.entries.find(item => item.testCase.sourceIndex === targetIndex
+          && item.moduleName === current.moduleName
+          && item.caseType === current.caseType)
+      }
+      if (!nextEntry) {
+        const position = model.entries.findIndex(item => item.key === entry.key)
+        nextEntry = nextModel.entries[Math.min(Math.max(position, 0), nextModel.entries.length - 1)]
+      }
+      if (nextEntry) selectEntry(nextEntry, nextModel)
+      else setSelection({ kind: 'overview' })
+    })
+  }, [allowDelete, confirmRemoval, content, model, onChange, selectEntry, selection])
 
   const saveImage = async () => {
     if (!graphRef.current) return
@@ -244,6 +237,8 @@ export function GeneratedCasesReviewView({
   const { focus, targets, scope } = reviewFocus(selection, model, activeEntry)
 
   return <div className={cx('flex min-h-0 flex-1 flex-col overflow-hidden bg-app-surface', artifactStyles.scope)}>
+    {dialog}
+    <EvidenceReview content={content} onChange={onChange} />
     <ChangeToolbar content={content} entries={all.entries} review={review} onReview={onReview} active={activeEntry} filter={effective}
       targets={targets} scope={scope}
       select={value => { setFilter(value); resetSelection(); setExpandedScenes(new Set()) }} />

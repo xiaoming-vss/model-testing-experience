@@ -108,7 +108,7 @@ class SkillTests(unittest.TestCase):
                     "mtx-review-functional-test-cases",
                 ],
             ),
-            ("优化覆盖", ["mtx-generate-solution-test-cases"]),
+            ("优化覆盖", ["mtx-generate-solution-test-cases", "mtx-review-functional-test-cases"]),
         ):
             with self.subTest(revision=revision):
                 task.config_json = json.dumps(

@@ -257,3 +257,20 @@ describe('TraceablePointsView', () => {
     expect(screen.getByRole('button', { name: '导出' })).toBeEnabled()
   })
 })
+
+it('删除测试点前预览影响并保留共享判据和无关意见', async () => {
+  const change = vi.fn()
+  const data = { ...JSON.parse(content), acceptanceCriteria: [{ id: 'G1', expected: '保存成功', pointIds: ['P1'] }, { id: 'G2', expected: '共享', pointIds: ['P1', 'P2'] }] }
+  render(<TraceablePointsView content={JSON.stringify(data)} onChange={change} />)
+  fireEvent.click(screen.getByText('选择测试点'))
+  fireEvent.click(screen.getByText('删除测试点'))
+  expect(await screen.findByText(/G1.*将标记为已排除/)).toBeInTheDocument()
+  expect(screen.getByText(/G2.*仅解除当前关联/)).toBeInTheDocument()
+  expect(change).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: '确认删除' }))
+  await waitFor(() => expect(change).toHaveBeenCalled())
+  const next = JSON.parse(change.mock.calls[0][0])
+  expect(next.testPoints).toEqual([data.testPoints[1]])
+  expect(next.reviewIssues).toEqual([data.reviewIssues[0]])
+  expect(next.acceptanceCriteria).toMatchObject([{ pointIds: [], exclusionReason: '人工删除测试点 P1' }, { pointIds: ['P2'], needsReview: true }])
+})

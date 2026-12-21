@@ -114,12 +114,14 @@ def library_findings(cases: list[dict]) -> list[dict]:
     ]
 
 
-def planning_module(primary: dict, group: dict) -> str:
+def planning_module(sources: list[dict], group: dict) -> str:
     """Keep the representative's frozen module even if review splits off a supplement."""
-    if primary["module"]:
-        return primary["module"]
-    if "impact" not in primary:
-        raise ModelContractError("功能测试点缺少冻结模块")
+    for point in sources:
+        if not point["module"] and "impact" not in point:
+            raise ModelContractError("功能测试点缺少冻结模块")
+    frozen = next((point["module"] for point in sources if point["module"]), None)
+    if frozen:
+        return frozen
     proposed = group.get("module")
     if not isinstance(proposed, str) or not proposed.strip():
         raise ModelContractError("纯历史补测组须提供非空模块")
@@ -275,7 +277,7 @@ async def verify_matches(
     )
     result = []
     for group in groups:
-        module = planning_module(points[group["pointIds"][0]], group)
+        module = planning_module([points[pid] for pid in group["pointIds"]], group)
         assigned = {}
         for pid in group["pointIds"]:
             if pid not in owners and pid in partial:
