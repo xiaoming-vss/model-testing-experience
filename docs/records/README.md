@@ -29,6 +29,8 @@
 
 ### 跨项目
 
+- [2026-12-21 功能测试生成全链路 v2.0 重构实施计划](2026-12-21-functional-pipeline-v2-plan.md)
+
 - [2026-12-21 功能候选跨阶段回归与技能清单](2026-12-21-functional-traceability-verification.md)
 
 - [2026-12-21 功能测试链路排查：Skill 业务规则归属与编辑后的关联维护](2026-12-21-functional-skills-and-traceability.md)

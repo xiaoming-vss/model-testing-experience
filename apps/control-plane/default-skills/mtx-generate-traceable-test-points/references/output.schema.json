@@ -1,19 +1,18 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:generate-traceable-test-points:1.0",
-  "title": "Traceable test points",
+  "$id": "urn:generate-traceable-test-points:2.0",
+  "title": "Traceable test points with embedded assertions",
   "type": "object",
   "additionalProperties": false,
   "required": [
     "schemaVersion",
     "artifactType",
     "reviewStatus",
-    "testPoints",
-    "coverageGaps"
+    "testPoints"
   ],
   "properties": {
     "schemaVersion": {
-      "const": "1.0"
+      "const": "2.0"
     },
     "artifactType": {
       "const": "traceable_test_points"
@@ -22,31 +21,6 @@
       "type": "array",
       "items": {
         "$ref": "#/$defs/point"
-      }
-    },
-    "coverageGaps": {
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/gap"
-      }
-    },
-    "acceptanceCriteria": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["id", "context", "action", "expected", "materialBlockIds", "pointIds"],
-        "properties": {
-          "id": {"$ref": "#/$defs/text"},
-          "context": {"$ref": "#/$defs/text"},
-          "action": {"$ref": "#/$defs/text"},
-          "expected": {"$ref": "#/$defs/text"},
-          "materialBlockIds": {"$ref": "#/$defs/ids", "minItems": 1},
-          "pointIds": {"$ref": "#/$defs/ids"},
-          "needsReview": {"type": "boolean"},
-          "reviewReason": {"$ref": "#/$defs/text"},
-          "exclusionReason": {"$ref": "#/$defs/text"}
-        }
       }
     },
     "reviewStatus": {
@@ -76,6 +50,42 @@
         "$ref": "#/$defs/text"
       }
     },
+    "assertion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "check",
+        "materialBlockIds"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/text"
+        },
+        "check": {
+          "$ref": "#/$defs/text"
+        },
+        "materialBlockIds": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/ids"
+            },
+            {
+              "minItems": 1
+            }
+          ]
+        },
+        "exclusionReason": {
+          "$ref": "#/$defs/text"
+        },
+        "needsReview": {
+          "type": "boolean"
+        },
+        "reviewReason": {
+          "$ref": "#/$defs/text"
+        }
+      }
+    },
     "point": {
       "type": "object",
       "additionalProperties": false,
@@ -83,7 +93,10 @@
         "id",
         "module",
         "dimension",
-        "name",
+        "title",
+        "entry",
+        "precondition",
+        "assertions",
         "basis",
         "materialBlockIds",
         "testObjectIds",
@@ -114,8 +127,21 @@
             "安全场景"
           ]
         },
-        "name": {
+        "title": {
           "$ref": "#/$defs/text"
+        },
+        "entry": {
+          "$ref": "#/$defs/text"
+        },
+        "precondition": {
+          "$ref": "#/$defs/text"
+        },
+        "assertions": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/assertion"
+          }
         },
         "basis": {
           "enum": [
@@ -163,50 +189,6 @@
         }
       }
     },
-    "gap": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "id",
-        "description",
-        "blockedCoverage",
-        "materialBlockIds",
-        "testObjectIds",
-        "impactAreaIds",
-        "riskIds",
-        "materialQuestionIds",
-        "scopeQuestionIds"
-      ],
-      "properties": {
-        "id": {
-          "$ref": "#/$defs/text"
-        },
-        "description": {
-          "$ref": "#/$defs/text"
-        },
-        "blockedCoverage": {
-          "$ref": "#/$defs/text"
-        },
-        "materialBlockIds": {
-          "$ref": "#/$defs/ids"
-        },
-        "testObjectIds": {
-          "$ref": "#/$defs/ids"
-        },
-        "impactAreaIds": {
-          "$ref": "#/$defs/ids"
-        },
-        "riskIds": {
-          "$ref": "#/$defs/ids"
-        },
-        "materialQuestionIds": {
-          "$ref": "#/$defs/ids"
-        },
-        "scopeQuestionIds": {
-          "$ref": "#/$defs/ids"
-        }
-      }
-    },
     "reviewIssue": {
       "type": "object",
       "additionalProperties": false,
@@ -235,7 +217,7 @@
         "targetType": {
           "enum": [
             "testPoint",
-            "coverageGap",
+            "assertion",
             "missing"
           ]
         },
