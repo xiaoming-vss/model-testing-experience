@@ -129,6 +129,20 @@ def _single_json_block(raw: str) -> str:
     return match[1].strip() if match else raw
 
 
+def block_gaps(scope: dict, material: dict) -> set[str]:
+    blocks = {b["id"] for b in material["materialBlocks"]}
+    covered = {
+        key
+        for group in ("testObjects", "impactAreas", "risks", "openQuestions")
+        for row in scope[group]
+        for key in row["sourceBlockIds"]
+    }
+    ignored = {row["blockId"] for row in scope["nonTestableBlocks"]}
+    if len(ignored) != len(scope["nonTestableBlocks"]) or not ignored <= blocks:
+        raise ModelContractError("nonTestableBlocks contains duplicate or unknown IDs")
+    return (blocks - covered - ignored) | (covered & ignored)
+
+
 def validate_output(
     stage: str,
     raw: str,
@@ -137,6 +151,7 @@ def validate_output(
     material=None,
     analysis=None,
     *,
+    defer_closure: bool = False,
     point_revision: PointRevision | None = None,
 ) -> str:
     """Validate and serialize a model response for the current stage."""
@@ -147,45 +162,29 @@ def validate_output(
     )
     if stage == "traceable_case_names":
         if isinstance(parsed, dict):
-            # The ledger belongs to the platform and cannot be authored by a draft.
-            parsed.pop("acceptanceCriteria", None)
-            # Historical candidates use the shared validator without generation-time defaults.
-            if isinstance(parsed.get("coverageGaps"), list):
-                parsed["coverageGaps"] = []
             if point_revision is None and isinstance(parsed.get("testPoints"), list):
                 for point in parsed["testPoints"]:
                     if isinstance(point, dict):
                         point.pop("confirmedCriteria", None)
-        validate_traceable_points(parsed, material, analysis)
         if point_revision is not None:
+            validate_traceable_points(parsed)
             retain_point_confirmations(parsed, point_revision)
+        validate_traceable_points(parsed, material, analysis)
         return json.dumps(parsed, ensure_ascii=False)
     model = CONTRACTS[stage].model_validate(parsed)
     if stage == "requirement_analysis" and material is not None:
         blocks = {item["id"] for item in material.get("materialBlocks", [])}
         questions = {item["id"] for item in material.get("questions", [])}
-        confirmed = {
-            s["id"]
-            for s in material.get("sources", [])
-            if s.get("type") == "user_confirmation" and s["id"].startswith("confirmed-")
-        }
-        required = {
-            b["id"] for b in material.get("materialBlocks", []) if b.get("sourceId") in confirmed
-        }
         for group in (model.testObjects, model.impactAreas, model.risks, model.openQuestions):
             for entry in group:
-                required.difference_update(entry.sourceBlockIds)
                 if not set(entry.sourceBlockIds) <= blocks:
                     raise ModelContractError("sourceBlockIds contains an unknown material block ID")
                 if not set(getattr(entry, "sourceQuestionIds", [])) <= questions:
                     raise ModelContractError(
                         "sourceQuestionIds contains an unknown source question ID"
                     )
-        if required:
-            raise ModelContractError(
-                "分析遗漏已确认来源，请落实到适用对象、排除范围或问题并引用："
-                + "、".join(sorted(required))
-            )
+        if block_gaps(parsed, material) and not defer_closure:
+            raise ModelContractError("材料块存在遗漏或同时被引用和排除")
     if stage == "detailed_cases" and previous_cases:
         DetailedCasesOutput.model_validate(
             {"cases": [*previous_cases, *model.model_dump()["cases"]]}
@@ -246,6 +245,7 @@ async def generate_validated(
     material=None,
     analysis=None,
     point_revision: PointRevision | None = None,
+    defer_closure: bool = False,
     initial_response: str | None = None,
     post_validate: Callable[[dict], None] | None = None,
     recover_invalid: Callable[[str], Awaitable[str | None]] | None = None,
@@ -290,13 +290,8 @@ async def generate_validated(
             "target_dispute",
         }:
             reported_stage = "detailed_cases"
-        elif stage in {
-            "source_inventory",
-            "coverage_inventory",
-            "coverage_review",
-            "risk_coverage",
-        }:
-            reported_stage = "traceable_case_audit"
+        elif stage == "scope_reconciliation":
+            reported_stage = "requirement_analysis"
         event = {
             "stage": reported_stage,
             "module": module,
@@ -336,6 +331,7 @@ async def generate_validated(
                 material=material,
                 analysis=analysis,
                 point_revision=point_revision,
+                defer_closure=defer_closure,
             )
             if post_validate is not None:
                 post_validate(json.loads(normalized))

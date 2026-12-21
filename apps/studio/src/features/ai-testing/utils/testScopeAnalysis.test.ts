@@ -7,10 +7,10 @@ import {
 } from './testScopeAnalysis'
 
 const analysis = {
-  schemaVersion: '1.0',
+  schemaVersion: '2.0', nonTestableBlocks: [{ blockId: 'b2', reason: '目录' }],
   artifactType: 'test_scope_impact_risk',
   testObjects: [
-    { id: 'TO1', name: '存量记录迁移', type: '历史数据', description: '旧记录升级后仍需可读', basisStatus: 'confirmed', sourceBlockIds: ['b1'] },
+    { id: 'TO1', entries: ['列表'], exclusions: ['编辑'], name: '存量记录迁移', type: '历史数据', description: '旧记录升级后仍需可读', basisStatus: 'confirmed', sourceBlockIds: ['b1'] },
     { id: 'TO2', name: '结果页导出', type: '页面交互', description: '结果页提供导出入口', basisStatus: 'inferred', sourceBlockIds: ['b1'] },
     { id: 'TO3', name: '接口失败重试', type: '接口流程', description: '失败后允许重试', basisStatus: 'unconfirmed', sourceBlockIds: [] },
     { id: 'TO4', name: '报告文件', type: '导出文件', description: '报告需要落盘', basisStatus: 'confirmed', sourceBlockIds: [] },
@@ -38,6 +38,8 @@ describe('测试范围视图模型', () => {
   it('从正向引用推导反向关联，并汇总状态与待确认范围', () => {
     const view = buildTestScopeView(analysis, material)
     const object = view.categories.testObjects.items[0]
+    expect(object).toMatchObject({ entries: ['列表'], exclusions: ['编辑'] })
+    expect(view.nonTestableBlocks).toEqual(analysis.nonTestableBlocks)
     const impact = view.categories.impactAreas.items[0]
     const risk = view.categories.risks.items[0]
     const question = view.categories.openQuestions.items[0]

@@ -1,4 +1,4 @@
-"""Check design-time step links against frozen acceptance criteria."""
+"""Check design-time step links against frozen test point assertions."""
 
 from typing import Any
 
@@ -31,7 +31,7 @@ def _relocate(link: dict, case: dict, prior: dict) -> bool:
         step = case["stepIds"].index(key) + 1
         link["stepId"] = key
         if (actions[step - 1], results[step - 1]) != original:
-            link["reviewReason"] = "绑定步骤的操作或预期已修改，请复核判据"
+            link["reviewReason"] = "绑定步骤的操作或预期已修改，请复核断言"
     elif not 1 <= step <= len(actions) or (actions[step - 1], results[step - 1]) != original:
         matches = [
             i for i, pair in enumerate(zip(actions, results, strict=True), 1) if pair == original
@@ -47,18 +47,31 @@ def _relocate(link: dict, case: dict, prior: dict) -> bool:
 
 
 def _edit_links(row: dict, cases: dict, old: dict, removed_cases: set[str]) -> None:
-    prior = {(e["caseId"], e["assertionId"]): e for e in old.get("evidence", [])}
-    deleted = {cid for cid, _ in prior if cid in removed_cases}
+    prior = old.get("evidence", [])
+    deleted = {e["caseId"] for e in prior} & removed_cases
     kept = []
     lost_step = not any(link.get("rebind") is True for link in row["evidence"]) and any(
-        cid in cases and "stepId" in link and link["stepId"] not in cases[cid].get("stepIds", [])
-        for (cid, _), link in prior.items()
+        e["caseId"] in cases
+        and "stepId" in e
+        and e["stepId"] not in cases[e["caseId"]].get("stepIds", [])
+        for e in prior
     )
     for link in row["evidence"]:
-        identity = (link["caseId"], link["assertionId"])
-        if identity in prior and link["caseId"] in deleted:
+        cid = link["caseId"]
+        if cid in deleted:
             continue
-        case = cases[link["caseId"]]
+        case = cases[cid]
+        candidates = [e for e in prior if e["caseId"] == cid]
+        original = next(
+            (
+                e
+                for e in candidates
+                if e.get("stepId", e["step"]) == link.get("stepId", link["step"])
+            ),
+            None,
+        )
+        if original is None and len(candidates) == 1:
+            original = candidates[0]
         if type(link["step"]) is not int or len(case["test_steps"]) != len(
             case["expected_results"]
         ):
@@ -67,7 +80,7 @@ def _edit_links(row: dict, cases: dict, old: dict, removed_cases: set[str]) -> N
             # Explicit human selection is checked verbatim by the strict pass below.
             if not link.get("stepId"):
                 raise ValueError("重新绑定须指定步骤标识")
-        elif not _relocate(link, case, prior.get(identity, link)):
+        elif not _relocate(link, case, original or link):
             lost_step = True
             continue
         if link.get("reviewReason"):
@@ -75,18 +88,87 @@ def _edit_links(row: dict, cases: dict, old: dict, removed_cases: set[str]) -> N
         kept.append(link)
     if lost_step:
         row.update(status="needs_review", reviewReason="原绑定步骤已删除或无法定位，请重新核对证据")
-    elif deleted and not kept and all(cid in deleted for cid, _ in prior):
+    elif deleted and not kept and all(e["caseId"] in deleted for e in prior):
         row.update(status="excluded", exclusionReason="人工删除用例 " + "、".join(sorted(deleted)))
         row.pop("reviewReason", None)
-    if deleted or lost_step:
-        for number, link in enumerate(kept, 1):
-            link["assertionId"] = f"{row['id']}.{number}"
-        row["evidence"] = kept
+    row["evidence"] = kept
+
+
+def _has_historical_source(row: dict, findings: list[dict]) -> bool:
+    case_id = row.get("historicalCaseId")
+    return (
+        isinstance(case_id, str)
+        and bool(case_id.strip())
+        and any(
+            item["caseId"] == case_id
+            and item["decision"] in {"reuse", "modify"}
+            and isinstance(item.get("coveredAssertionIds"), list)
+            and row["assertionId"] in item["coveredAssertionIds"]
+            and any(
+                ref["stage"] == "case_names" and ref["pointId"] == row["pointId"]
+                for ref in item["pointRefs"]
+            )
+            for item in findings
+        )
+    )
+
+
+def _validate_links(evidence: list[dict], *, editing: bool) -> None:
+    if not isinstance(evidence, list):
+        raise ValueError("步骤证据须为数组")
+    required = {"caseId", "step", "action", "expected"}
+    for link in evidence:
+        if (
+            not isinstance(link, dict)
+            or not required <= link.keys()
+            or link.keys() - required - {"stepId", "reviewReason", "rebind"}
+        ):
+            raise ValueError("步骤证据字段无效")
+        if "rebind" in link and (not editing or link["rebind"] is not True):
+            raise ValueError("仅人工编辑时可显式重新绑定步骤")
+        if "reviewReason" in link and (
+            not isinstance(link["reviewReason"], str) or not link["reviewReason"].strip()
+        ):
+            raise ValueError("步骤复核原因不能为空")
+
+
+def _validate_steps(row: dict, cases: dict) -> None:
+    pairs = set()
+    for link in row["evidence"]:
+        if link.get("reviewReason") and row["status"] != "needs_review":
+            raise ValueError("未解决的断言必须标记待复核")
+        case = cases[link["caseId"]]
+        step = link["step"]
+        if (
+            not isinstance(case["test_steps"], list)
+            or not isinstance(case["expected_results"], list)
+            or type(step) is not int
+            or not 1 <= step <= len(case["test_steps"])
+            or len(case["test_steps"]) != len(case["expected_results"])
+            or (
+                "stepId" in link
+                and ("stepIds" not in case or case["stepIds"][step - 1] != link["stepId"])
+            )
+        ):
+            raise ValueError("断言引用的操作或同号预期不存在")
+        pair = (link["caseId"], step)
+        if pair in pairs or not any(
+            r["stage"] == "case_names" and r["pointId"] == row["pointId"]
+            for r in case["sourcePoints"]
+        ):
+            raise ValueError("断言证据重复或测试点来源不匹配")
+        pairs.add(pair)
+        action = case["test_steps"][step - 1]
+        expected = case["expected_results"][step - 1]
+        if not all(isinstance(v, str) and v.strip() for v in (action, expected)):
+            raise ValueError("操作和预期不能为空")
+        if (link["action"], link["expected"]) != (action, expected):
+            raise ValueError("断言证据与当前步骤不符")
 
 
 def validate_evidence(
     result: dict[str, Any],
-    criteria: list[dict[str, Any]],
+    points: list[dict[str, Any]],
     *,
     editing: bool = False,
     previous: dict[str, Any] | None = None,
@@ -97,33 +179,51 @@ def validate_evidence(
         raise ValueError("用例标识缺失或重复")
     for case in cases.values():
         validate_step_ids(case)
-    rows = result.get("acceptanceEvidence")
-    if not isinstance(rows, list) or len(rows) != len(criteria):
-        raise ValueError("验收条件与冻结版本不一致")
+    frozen = {(a["id"], p["id"]): a for p in points for a in p["assertions"]}
+    rows = result.get("assertionEvidence")
+    if not isinstance(rows, list) or len(rows) != len(frozen):
+        raise ValueError("断言与冻结版本不一致")
     previous = previous or {}
-    old_rows = {r["id"]: r for r in previous.get("acceptanceEvidence", [])}
+    old_rows = {(r["assertionId"], r["pointId"]): r for r in previous.get("assertionEvidence", [])}
     removed_cases = {c["case_id"] for c in previous.get("cases", [])} - cases.keys()
-    seen = set()
-    by_id = {c["id"]: c for c in criteria}
     for row in rows:
-        key = row["id"]
-        if key in seen or key not in by_id:
-            raise ValueError("验收条件标识重复或未知")
-        seen.add(key)
-        goal = by_id[key]
-        fields = {"id", "context", "action", "expected", "materialBlockIds", "pointIds"}
-        if any(row.get(k) != goal.get(k) for k in fields) or row.keys() - goal.keys() - {
-            "status",
-            "evidence",
-            "historicalCaseId",
-            "exclusionReason",
-            "reviewReason",
-        }:
-            raise ValueError("验收条件内容与冻结版本不一致")
-        if not isinstance(row["evidence"], list):
-            raise ValueError("步骤证据须为数组")
-        if "exclusionReason" in goal and (
-            row["status"] != "excluded" or row.get("exclusionReason") != goal["exclusionReason"]
+        if not isinstance(row, dict) or not {"status", "evidence"} <= row.keys():
+            raise ValueError("断言证据缺少状态或步骤列表")
+        key = row.get("assertionId"), row.get("pointId")
+        assertion = frozen.pop(key, None)
+        if assertion is None:
+            raise ValueError("断言标识重复或未知")
+        if (
+            row.get("check") != assertion["check"]
+            or row.get("materialBlockIds") != assertion["materialBlockIds"]
+            or row.keys()
+            - {
+                "assertionId",
+                "pointId",
+                "check",
+                "materialBlockIds",
+                "status",
+                "evidence",
+                "historicalCaseId",
+                "exclusionReason",
+                "reviewReason",
+            }
+        ):
+            raise ValueError("断言内容与冻结版本不一致")
+        if "reviewReason" in row and (
+            not isinstance(row["reviewReason"], str) or not row["reviewReason"].strip()
+        ):
+            raise ValueError("断言复核原因不能为空")
+        if row["status"] != "historical" and "historicalCaseId" in row:
+            raise ValueError("非历史断言不能带历史用例编号")
+        if row["status"] in {"mapped", "historical"} and (
+            row.get("reviewReason") or assertion.get("needsReview")
+        ):
+            raise ValueError("待复核断言不得计为覆盖")
+        _validate_links(row["evidence"], editing=editing)
+        if "exclusionReason" in assertion and (
+            row["status"] != "excluded"
+            or row.get("exclusionReason") != assertion["exclusionReason"]
         ):
             raise ValueError("上游排除原因不可更改")
         if editing and row["status"] in {"mapped", "needs_review"}:
@@ -131,34 +231,21 @@ def validate_evidence(
         evidence = row["evidence"]
         if row["status"] == "excluded":
             reason = row.get("exclusionReason")
-            if (
-                evidence
-                or "historicalCaseId" in row
-                or not isinstance(reason, str)
-                or not reason.strip()
-            ):
-                raise ValueError("已排除条件须注明原因且不能计入覆盖")
+            if evidence or not isinstance(reason, str) or not reason.strip():
+                raise ValueError("已排除断言须注明原因且不能计入覆盖")
             continue
         if "exclusionReason" in row:
-            raise ValueError("未排除条件不能带排除原因")
+            raise ValueError("未排除断言不能带排除原因")
         if row["status"] == "pending":
-            if evidence or "historicalCaseId" in row:
-                raise ValueError("待确认条件不能计入覆盖")
+            if evidence:
+                raise ValueError("待确认断言不能计入覆盖")
             continue
         if row["status"] == "historical":
-            if evidence or not any(
-                item["caseId"] == row["historicalCaseId"]
-                and item["decision"] in {"reuse", "modify"}
-                and any(
-                    r["stage"] == "case_names" and r["pointId"] in goal["pointIds"]
-                    for r in item["pointRefs"]
-                )
-                for item in result.get("historicalCaseFindings", [])
+            if evidence or not _has_historical_source(
+                row, result.get("historicalCaseFindings", [])
             ):
-                raise ValueError("历史条件没有对应的核验依据")
+                raise ValueError("历史断言没有对应的核验依据")
             continue
-        if row["status"] == "mapped" and (row.get("reviewReason") or goal.get("needsReview")):
-            raise ValueError("待复核条件不得计为覆盖")
         if (
             editing
             and row["status"] == "needs_review"
@@ -168,42 +255,5 @@ def validate_evidence(
         ):
             continue
         if row["status"] not in {"mapped", "needs_review"} or not evidence:
-            raise ValueError("验收条件缺少步骤证据")
-        pairs = set()
-        for number, link in enumerate(evidence, 1):
-            if (
-                "rebind" in link
-                or link["assertionId"] != f"{key}.{number}"
-                or not isinstance(link["assertion"], str)
-                or not link["assertion"].strip()
-            ):
-                raise ValueError("判据编号或内容无效")
-            if link.get("reviewReason") and row["status"] != "needs_review":
-                raise ValueError("未解决的判据必须标记待复核")
-            case = cases[link["caseId"]]
-            step = link["step"]
-            if (
-                not isinstance(case["test_steps"], list)
-                or not isinstance(case["expected_results"], list)
-                or type(step) is not int
-                or not 1 <= step <= len(case["test_steps"])
-                or len(case["test_steps"]) != len(case["expected_results"])
-                or (
-                    "stepId" in link
-                    and ("stepIds" not in case or case["stepIds"][step - 1] != link["stepId"])
-                )
-            ):
-                raise ValueError("验收条件引用的操作或同号预期不存在")
-            pair = (link["caseId"], step, link["assertion"])
-            if pair in pairs or not any(
-                r["stage"] == "case_names" and r["pointId"] in goal["pointIds"]
-                for r in case["sourcePoints"]
-            ):
-                raise ValueError("验收条件证据重复或测试点来源不匹配")
-            pairs.add(pair)
-            action = case["test_steps"][step - 1]
-            expected = case["expected_results"][step - 1]
-            if not all(isinstance(v, str) and v.strip() for v in (action, expected)):
-                raise ValueError("操作和预期不能为空")
-            if (link["action"], link["expected"]) != (action, expected):
-                raise ValueError("验收条件证据与当前步骤不符")
+            raise ValueError("断言缺少步骤证据")
+        _validate_steps(row, cases)

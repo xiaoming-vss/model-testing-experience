@@ -32,7 +32,7 @@ def fresh(key, point):
         test_steps=["1. 提交"],
         expected_results=["1. 成功"],
         sourcePoints=[dict(stage="case_names", pointId=point)],
-        criterionSteps={point: 1},
+        assertionSteps={point: 1},
     )
 
 
@@ -162,22 +162,16 @@ class ReconciliationTests(unittest.IsolatedAsyncioTestCase):
         points = traceable_points()
         point = points["testPoints"][0]
         point.update(materialBlockIds=["B1", "u"], materialQuestionIds=[])
-        goal = dict(
-            id="G1",
-            context="悬停",
-            action="查看",
-            expected="具体措辞",
-            pointIds=[point["id"]],
-            materialBlockIds=["u"],
-        )
-        points["acceptanceCriteria"] = [goal]
+        goal = point["assertions"][0]
+        goal.update(check="具体措辞", materialBlockIds=["u"])
         frozen = deepcopy(points)
-        with self.assertRaisesRegex(ModelContractError, "G1"):
+        with self.assertRaisesRegex(ModelContractError, "P1.a1"):
             validate_traceable_points(points, material)
-        with self.assertRaisesRegex(ModelContractError, "G1"):
-            attach_pending(dict(acceptanceEvidence=[dict(goal, status="mapped")]), material, points)
+        with self.assertRaisesRegex(ModelContractError, "P1.a1"):
+            attach_pending(dict(assertionEvidence=[dict(goal, status="mapped")]), material, points)
         self.assertEqual(points, frozen)
-        goal.update(pointIds=[], exclusionReason="待确认")
+        frozen["testPoints"][0]["assertions"][0]["exclusionReason"] = "待确认"
+        goal.update(exclusionReason="待确认")
         validate_traceable_points(points, material)
         data = {}
         attach_pending(data, material, points)

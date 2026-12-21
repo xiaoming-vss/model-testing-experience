@@ -20,6 +20,8 @@ from testing_agent_ai_worker.tasks.functional_case_generate.executor import Func
 from testing_agent_ai_worker.tasks.functional_case_generate.validation import context
 from tests.unit.tasks.functional_case_generate.fixtures import analysis, material
 
+from .fixtures import verified_review
+
 
 class FunctionalCaseExecutorTests(unittest.TestCase):
     def _make_task(
@@ -516,7 +518,11 @@ class FunctionalCaseExecutorTests(unittest.TestCase):
                 return json.dumps(
                     {
                         "cases": [
-                            dict(case(t["title"], t["module"]), generationTargetId=t["id"])
+                            dict(
+                                case(t["title"], t["module"]),
+                                generationTargetId=t["id"],
+                                assertionSteps={t["id"] + ".a1": 1},
+                            )
                             for t in goals
                         ]
                     }
@@ -524,7 +530,7 @@ class FunctionalCaseExecutorTests(unittest.TestCase):
             self.assertIn("独立审核测试规则", prompt)
             if not reviewing:
                 raise AgentOutputError("超时", reason="request_timeout")
-            return '{"issues":[]}'
+            return verified_review(prompt)
 
         def factory(**kwargs):
             agent = AsyncMock()

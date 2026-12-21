@@ -94,17 +94,17 @@ class BatchRecoveryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_different_number_is_not_evidence_of_direction(self):
         review = AsyncMock(return_value=json.dumps({"proofs": {}, "gaps": {"E1": "仅编号不同"}}))
-        g = dict(context="生成编号", action="再次提交", expected="新编号递增")
-        p = dict(title="再次提交编号不同", criteria=[g])
+        g = dict(check="新编号递增")
+        p = dict(title="再次提交编号不同", assertions=[g])
         self.assertEqual(
             await prove_claims({"P1": ("C1", p)}, {"C1": stored("old")}, [], review), {"P1"}
         )
         self.assertIn("mode=proof", review.await_args.args[0])
 
     async def test_unproven_second_assertion_only_rejects_its_owner(self):
-        g = dict(context="记录", action="提交", expected="成功")
-        p = dict(title="提交", criteria=[g, g])
-        second = dict(title="另一目标", criteria=[g])
+        g = dict(check="成功")
+        p = dict(title="提交", assertions=[g, g])
+        second = dict(title="另一目标", assertions=[g])
         proof = dict(caseId="L1", trigger=1, observation=1, triggerQuote="提交", resultQuote="成功")
         review = AsyncMock(
             return_value=json.dumps(
@@ -126,7 +126,7 @@ class BatchRecoveryTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_conflicting_or_missing_claims_do_not_retry_or_reject_a_proven_sibling(self):
-        point = dict(title="提交", criteria=[dict(context="记录", action="提交", expected="成功")])
+        point = dict(title="提交", assertions=[dict(check="成功")])
         proof = dict(caseId="L1", trigger=1, observation=1, triggerQuote="提交", resultQuote="成功")
         review = AsyncMock(
             return_value=json.dumps(
@@ -140,7 +140,7 @@ class BatchRecoveryTests(unittest.IsolatedAsyncioTestCase):
         review.assert_awaited_once()
 
     async def test_foreign_proof_id_or_invalid_schema_has_one_repair_then_no_credit(self):
-        point = dict(title="提交", criteria=[dict(context="记录", action="提交", expected="成功")])
+        point = dict(title="提交", assertions=[dict(check="成功")])
         proof = dict(caseId="L1", trigger=1, observation=1, triggerQuote="提交", resultQuote="成功")
         for reply in (dict(proofs={"E1": [proof]}, gaps={"E99": "未知"}), dict(proofs={}, gaps=[])):
             with self.subTest(reply=reply):

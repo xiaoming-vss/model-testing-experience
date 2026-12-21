@@ -19,8 +19,7 @@ def candidate_ranker(candidates: dict[str, dict]) -> Callable[[str], list[str]]:
         indexed[key] = evidence, _pairs(case["title"]), case["caseId"]
 
     def rank(target: str) -> list[str]:
-        goal = target.split("】")[-1]
-        terms = _pairs(goal)
+        terms = _pairs(target)
 
         def score(key: str) -> tuple:
             evidence, title, case_id = indexed[key]

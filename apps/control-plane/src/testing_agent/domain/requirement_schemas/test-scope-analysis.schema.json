@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:analyze-functional-requirements:1.0",
-  "title": "Test objects, business impact and risk",
+  "$id": "urn:analyze-functional-requirements:2.0",
+  "title": "Test objects, business impact, risk and material block coverage",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -10,11 +10,12 @@
     "testObjects",
     "impactAreas",
     "risks",
+    "nonTestableBlocks",
     "openQuestions"
   ],
   "properties": {
     "schemaVersion": {
-      "const": "1.0"
+      "const": "2.0"
     },
     "artifactType": {
       "const": "test_scope_impact_risk"
@@ -35,6 +36,12 @@
       "type": "array",
       "items": {
         "$ref": "#/$defs/risk"
+      }
+    },
+    "nonTestableBlocks": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/nonTestableBlock"
       }
     },
     "openQuestions": {
@@ -66,7 +73,9 @@
         "basisStatus",
         "name",
         "type",
-        "description"
+        "description",
+        "entries",
+        "exclusions"
       ],
       "properties": {
         "id": {
@@ -90,6 +99,19 @@
         },
         "description": {
           "$ref": "#/$defs/text"
+        },
+        "entries": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/ids"
+            },
+            {
+              "minItems": 1
+            }
+          ]
+        },
+        "exclusions": {
+          "$ref": "#/$defs/ids"
         }
       },
       "allOf": [
@@ -227,6 +249,22 @@
           }
         }
       ]
+    },
+    "nonTestableBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "blockId",
+        "reason"
+      ],
+      "properties": {
+        "blockId": {
+          "$ref": "#/$defs/text"
+        },
+        "reason": {
+          "$ref": "#/$defs/text"
+        }
+      }
     },
     "question": {
       "type": "object",

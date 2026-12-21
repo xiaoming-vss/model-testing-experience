@@ -15,7 +15,9 @@ from testing_agent_ai_worker.tasks.functional_case_generate.validation import (
     ValidationContext,
     context,
 )
-from tests.unit.tasks.functional_case_generate.fixtures import case, traceable_modules
+from tests.unit.tasks.functional_case_generate.fixtures import case
+
+from .fixtures import excluded_points
 
 
 class ParallelBatchesTests(unittest.IsolatedAsyncioTestCase):
@@ -92,7 +94,7 @@ class ParallelBatchesTests(unittest.IsolatedAsyncioTestCase):
                 result = await run_functional_detailed_case_batches(
                     source_text="{}",
                     requirement_analysis_json="{}",
-                    case_names_json=json.dumps(traceable_modules("A", "B", "C")),
+                    case_names_json=json.dumps(excluded_points("A", "B", "C")),
                     session_key="run",
                     skill_name="skill",
                     workspace=tmp,
@@ -145,7 +147,7 @@ class ParallelBatchesTests(unittest.IsolatedAsyncioTestCase):
                         run_functional_detailed_case_batches(
                             source_text="{}",
                             requirement_analysis_json="{}",
-                            case_names_json=json.dumps(traceable_modules("A", "B", "C")),
+                            case_names_json=json.dumps(excluded_points("A", "B", "C")),
                             session_key="run",
                             skill_name="skill",
                             from_config=lambda **_: Bot(),
@@ -187,7 +189,7 @@ class ParallelBatchesTests(unittest.IsolatedAsyncioTestCase):
                     run_functional_detailed_case_batches(
                         source_text="{}",
                         requirement_analysis_json="{}",
-                        case_names_json=json.dumps(traceable_modules("A", "B", "C")),
+                        case_names_json=json.dumps(excluded_points("A", "B", "C")),
                         session_key="run",
                         skill_name="skill",
                         from_config=lambda **_: Bot(),

@@ -77,8 +77,12 @@ def assess(material, scope, artifact, *, parent=None, cases=None):
     if not points:
         raise ValueError("empty points")
     ids = index(points)
-    criteria = artifact.get("acceptanceCriteria", [])
-    active = [c for c in criteria if "exclusionReason" not in c]
+    assertions = [
+        dict(assertion, pointId=point["id"])
+        for point in points
+        for assertion in point["assertions"]
+    ]
+    active = [a for a in assertions if "exclusionReason" not in a]
     result = {
         "inputsSha256": hashlib.sha256(
             json.dumps(
@@ -88,20 +92,16 @@ def assess(material, scope, artifact, *, parent=None, cases=None):
                 separators=(",", ":"),
             ).encode()
         ).hexdigest(),
-        "points": tally(normalize(p["name"]) for p in points),
+        "points": tally(normalize(p["title"]) for p in points),
         "modules": len({p["module"] for p in points}),
         "basis": dict(Counter(p["basis"] for p in points)),
-        "criteria": tally(
-            tuple(normalize(c[k]) for k in ("context", "action", "expected"))
-            for c in active
+        "assertions": tally(
+            (normalize(a["pointId"]), normalize(a["check"])) for a in active
         ),
-        "excludedCriteria": len(criteria) - len(active),
-        "pointsWithCriteria": coverage(
-            ids, (key for c in active for key in c["pointIds"])
-        ),
+        "excludedAssertions": len(assertions) - len(active),
+        "pointsWithAssertions": coverage(ids, (a["pointId"] for a in active)),
         "reviewStatus": artifact["reviewStatus"],
         "reviewIssues": len(artifact.get("reviewIssues", [])),
-        "coverageGaps": len(artifact["coverageGaps"]),
     }
     for group, field in (
         ("testObjects", "testObjectIds"),
@@ -113,9 +113,14 @@ def assess(material, scope, artifact, *, parent=None, cases=None):
         )
     if parent is not None:
         validate_traceable_test_points(parent, material, scope)
+        parent_assertions = [
+            assertion
+            for point in parent["testPoints"]
+            for assertion in point["assertions"]
+        ]
         result["revision"] = {
-            k: diff(parent.get(k, []), artifact.get(k, []))
-            for k in ("testPoints", "acceptanceCriteria")
+            "testPoints": diff(parent["testPoints"], points),
+            "assertions": diff(parent_assertions, assertions),
         }
     if cases is not None:
         if cases.get("historicalCaseFindings"):
@@ -145,13 +150,13 @@ def assess(material, scope, artifact, *, parent=None, cases=None):
             linked.update(refs)
         if not rows:
             raise ValueError("empty cases")
-        if criteria or "acceptanceEvidence" in cases:
-            validate_evidence(cases, criteria)
+        if assertions or "assertionEvidence" in cases:
+            validate_evidence(cases, points)
         result["cases"] = {
             "count": len(rows),
             "points": coverage(ids, linked),
             "evidence": dict(
-                Counter(row["status"] for row in cases.get("acceptanceEvidence", []))
+                Counter(row["status"] for row in cases.get("assertionEvidence", []))
             ),
         }
     return result

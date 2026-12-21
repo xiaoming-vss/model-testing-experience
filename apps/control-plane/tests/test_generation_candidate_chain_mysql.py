@@ -13,6 +13,7 @@ from support.mysql_initialization import seed_row
 from support.mysql_initialization import sessions as sessions
 from support.requirement_versions import (
     candidate_selection,
+    detailed_cases,
     material_artifact,
     points_artifact,
     scope_artifact,
@@ -213,8 +214,8 @@ async def trial_branch(sessions, chains):
             candidate_selection(analysis, "function", "requirement_analysis"),
             candidate_selection(points, "function", "case_names"),
         ),
-        "case output",
-        "text",
+        detailed_cases(),
+        "yaml",
     )
     return SimpleNamespace(material=material, analysis=analysis, points=points, final=final)
 

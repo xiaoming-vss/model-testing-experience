@@ -11,15 +11,15 @@ afterEach(() => {
 })
 
 const content = JSON.stringify({
-  schemaVersion: '1.0',
+  schemaVersion: '2.0', nonTestableBlocks: [{ blockId: 'b3', reason: '仅含目录' }],
   artifactType: 'test_scope_impact_risk',
   testObjects: [
     {
-      id: 'TO1', name: '存量记录迁移', type: '历史数据',
+      id: 'TO1', entries: ['记录详情'], exclusions: ['旧版本写入'], name: '存量记录迁移', type: '历史数据',
       description: '旧记录升级后仍需可读', basisStatus: 'confirmed', sourceBlockIds: ['b1', 'b2'],
     },
     {
-      id: 'TO2', name: '结果页导出', type: '页面交互',
+      id: 'TO2', entries: ['结果页'], exclusions: [], name: '结果页导出', type: '页面交互',
       description: '结果页提供导出入口', basisStatus: 'inferred', sourceBlockIds: ['b1'],
     },
   ],
@@ -128,4 +128,12 @@ describe('测试范围分析', () => {
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('TO1'))
     expect(notify.success).toHaveBeenCalledWith('ID 已复制')
   })
+})
+
+it('展示对象入口、排除项和不可测试块原因', () => {
+  render(<RequirementAnalysisDiagramView content={content} />)
+  expect(screen.getByText('记录详情')).toBeVisible()
+  expect(screen.getByText('旧版本写入')).toBeVisible()
+  fireEvent.click(screen.getByText(/不可测试材料块/))
+  expect(screen.getByText(/仅含目录/)).toBeVisible()
 })

@@ -25,7 +25,7 @@ class AgentQuality(unittest.TestCase):
             dict(removed=[], changed=[], added=["TP2"]),
         )
         self.assertEqual(summary["cases"]["points"]["missing"], ["TP2"])
-        self.assertEqual(summary["cases"]["evidence"], {"mapped": 1})
+        self.assertEqual(summary["cases"]["evidence"], {"mapped": 1, "excluded": 1})
 
 
 CHECK = """
@@ -37,12 +37,21 @@ material=material_artifact()
 scope=scope_artifact()
 parent=points_artifact()
 points=copy.deepcopy(parent)
-points['testPoints'].append(dict(points['testPoints'][0],id='TP2'))
-goal=dict(id="AC1",materialBlockIds=["B1"],pointIds=["TP1"],context="已填写",action="保存",expected="已展示")
-points['acceptanceCriteria']=[goal]
-case=dict(case_id="C1",sourcePoints=[dict(stage="case_names",pointId="TP1")],test_steps=["保存"],expected_results=["已展示"])
-link=dict(assertionId="AC1.1",assertion="展示",caseId="C1",step=1,action="保存",expected="已展示")
-payload=dict(cases=[case],acceptanceEvidence=[dict(goal,status="mapped",evidence=[link])])
+tp2=copy.deepcopy(points['testPoints'][0])
+tp2['id']='TP2'
+tp2['assertions']=[dict(id='TP2.a1',check='已展示',materialBlockIds=['B1'],exclusionReason='暂缓')]
+points['testPoints'].append(tp2)
+tp1=points['testPoints'][0]
+a1=tp1['assertions'][0]
+case=dict(case_id="C1",sourcePoints=[dict(stage="case_names",pointId=tp1['id'])],test_steps=["保存"],expected_results=["已展示"])
+link=dict(caseId="C1",step=1,action="保存",expected="已展示")
+payload=dict(
+    cases=[case],
+    assertionEvidence=[
+        dict(assertionId=a1['id'],pointId=tp1['id'],check=a1['check'],materialBlockIds=a1['materialBlockIds'],status="mapped",evidence=[link]),
+        dict(assertionId='TP2.a1',pointId='TP2',check='已展示',materialBlockIds=['B1'],status="excluded",exclusionReason='暂缓',evidence=[]),
+    ],
+)
 print(json.dumps(assess(material,scope,points,parent=parent,cases=payload)))
 for change in [dict(test_steps=[]),dict(sourcePoints=[dict(stage="case_names",pointId="unknown")]),dict(expected_results=["wrong"])]:
     try: assess(material,scope,points,cases=dict(payload,cases=[dict(case,**change)]))

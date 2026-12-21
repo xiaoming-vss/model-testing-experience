@@ -13,7 +13,6 @@ from testing_agent_ai_worker.tasks.adopted_feedback import (
     resolve_feedback,
     resolve_for_task,
 )
-from testing_agent_ai_worker.tasks.functional_case_generate.coverage import risk_findings
 from testing_agent_ai_worker.tasks.functional_case_generate.validation import validate_output
 from testing_agent_ai_worker.tasks.runtime_json import ModelContractError
 
@@ -119,13 +118,15 @@ class TestFeedback(unittest.IsolatedAsyncioTestCase):
         data = material()
         data["sources"] = [dict(type="user_confirmation", id="confirmed-1")]
         data["materialBlocks"][0]["sourceId"] = "confirmed-1"
-        scope = analysis()
+        scope = dict(analysis(), nonTestableBlocks=[])
         with self.assertRaises(ModelContractError):
             validate_output("requirement_analysis", json.dumps(scope), material=data)
         scope["testObjects"] = [
             dict(
                 id="O",
                 name="退款",
+                entries=["退款"],
+                exclusions=[],
                 type="规则",
                 description="未发货可退款",
                 basisStatus="confirmed",
@@ -133,18 +134,3 @@ class TestFeedback(unittest.IsolatedAsyncioTestCase):
             )
         ]
         validate_output("requirement_analysis", json.dumps(scope), material=data)
-
-    def test_risk_must_have_disposition_and_valid_target(self):
-        risks = [dict(id="R", sourceBlockIds=["B1"])]
-
-        def check(matches, exclusions=None):
-            return risk_findings(
-                dict(riskMatches=matches, riskExclusions=exclusions or {}), risks, [dict(id="P")]
-            )
-
-        self.assertEqual(check({"R": ["P"]}), [])
-        self.assertEqual(check({}, {"R": "已明确排除"}), [])
-        self.assertEqual(check({"R": []})[0]["riskIds"], ["R"])
-        for value in ({}, {"R": ["other"]}, {"R": ["P", "P"]}):
-            with self.assertRaises(ModelContractError):
-                check(value)

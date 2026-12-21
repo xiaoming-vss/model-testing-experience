@@ -1,6 +1,6 @@
 import { Background, BackgroundVariant, Handle, Position, ReactFlow, type NodeProps, type ReactFlowInstance } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
-import { CheckCircleFilled, FileTextOutlined, WarningOutlined } from '@ant-design/icons'
+import { CheckCircleFilled } from '@ant-design/icons'
 import { createContext, forwardRef, useContext, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import { saveFlowImage } from '@/shared/utils/flowImage'
 import { cx } from '@/shared/utils/cx'
@@ -14,19 +14,18 @@ import {
   type TraceableNodeData,
   type TraceableSelection,
 } from '../utils/traceablePointsGraph'
-import type { TraceableGap, TraceableIssue, TraceablePoint, TraceablePointsModel } from '../utils/traceablePointsModel'
+import type { PointDraft, TraceableIssue, TraceablePoint, TraceablePointsModel } from '../utils/traceablePointsModel'
 import styles from '../styles/traceable-points.module.css'
-import { TraceablePointDetailCard, traceableCardLabelClass, traceableCardMetaTextClass, type TraceableEvidenceRequest } from './TraceablePointDetailCard'
+import { TraceablePointDetailCard, traceableCardMetaTextClass, type TraceableEvidenceRequest } from './TraceablePointDetailCard'
 
 type GraphActions = {
   blockById: Map<string, Record<string, unknown>>
   sourceById: Map<string, Record<string, unknown>>
-  pointById: Map<string, TraceablePoint>
-  canRenamePoints: boolean
+  canEditPoints: boolean
   onSelect: (selection: TraceableSelection) => void
   onSceneSelect: (sceneId: string) => void
   onFindPoint: (pointId: string) => void
-  onRenamePoint: (pointId: string, name: string) => void
+  onEditPoint: (pointId: string, draft: PointDraft) => void
   onOpenEvidence: (request: TraceableEvidenceRequest) => void
 }
 
@@ -38,43 +37,6 @@ function useGraphActions() {
   return actions
 }
 
-function TraceableGapCard({ gap, pointById, onFindPoint, onOpenEvidence }: {
-  gap: TraceableGap
-  pointById: Map<string, TraceablePoint>
-  onFindPoint: (pointId: string) => void
-  onOpenEvidence: (request: TraceableEvidenceRequest) => void
-}) {
-  return <article className={styles.gapCard} aria-label="覆盖缺口详情">
-    <div className="flex flex-wrap items-center gap-1.5">
-      <span className="font-mono text-[10px] text-app-status-warning-text">{gap.id}</span>
-      <span className="inline-flex h-[20px] items-center rounded-[4px] border border-app-status-warning-border bg-app-surface px-1.5 text-[10.5px] leading-none text-app-status-warning-text">暂缓覆盖</span>
-      <span className="ml-auto text-[10px] text-app-surface-text-muted">{gap.relatedPointIds.length} 个测试点</span>
-    </div>
-    <h3 className="m-0 mt-2 text-[13px] leading-[1.45] font-semibold text-app-surface-text [overflow-wrap:anywhere]">{gap.description}</h3>
-    <div className="mt-2 flex items-start gap-1.5 rounded-[6px] border border-app-status-warning-border bg-app-surface px-2 py-1.5">
-      <WarningOutlined className="mt-px shrink-0 text-app-status-warning-text" aria-hidden />
-      <div className="min-w-0 text-[10.5px] leading-[1.55] text-app-surface-text"><strong className="mr-1 text-app-status-warning-text">暂缓覆盖</strong>{gap.blockedCoverage}</div>
-    </div>
-    <div className={styles.cardSection}>
-      <span className={traceableCardLabelClass}>关联测试点</span>
-      {gap.relatedPointIds.length
-        ? <div className="flex flex-wrap gap-1">
-          {gap.relatedPointIds.map((pointId) => {
-            const point = pointById.get(pointId)
-            return <button key={pointId} type="button" className="nodrag inline-flex max-w-full cursor-pointer items-center rounded-[4px] border border-app-surface-border bg-app-surface px-1.5 py-1 text-left text-[10.5px] leading-[1.4] text-app-surface-text hover:border-app-accent-border hover:bg-app-surface-hover" title={point?.name} onClick={() => onFindPoint(pointId)}>{point?.name ?? '关联测试点'}</button>
-          })}
-        </div>
-        : <span className={traceableCardMetaTextClass}>暂无关联测试点</span>}
-    </div>
-    <div className={styles.cardSection}>
-      <span className={traceableCardLabelClass}>材料依据</span>
-      {gap.refs.materialBlockIds.length
-        ? <button type="button" className="nodrag inline-flex h-6 cursor-pointer items-center gap-1 rounded-[5px] border border-app-accent-border bg-app-accent-surface px-2 text-[10.5px] text-app-accent" onClick={() => onOpenEvidence({ title: gap.id, blockIds: gap.refs.materialBlockIds, refs: gap.refs })}><FileTextOutlined aria-hidden />查看 {gap.refs.materialBlockIds.length} 块</button>
-        : <span className={traceableCardMetaTextClass}>暂无材料依据</span>}
-    </div>
-  </article>
-}
-
 const ISSUE_KIND_LABEL: Record<string, string> = {
   unsupported: '依据不足',
   missing: '遗漏',
@@ -82,14 +44,14 @@ const ISSUE_KIND_LABEL: Record<string, string> = {
   classification: '分类问题',
 }
 
-function targetKindLabel(kind: 'point' | 'gap' | 'missing') {
-  return kind === 'point' ? '测试点' : kind === 'gap' ? '覆盖缺口' : '遗漏项'
+function targetKindLabel(kind: 'point' | 'assertion' | 'missing') {
+  return kind === 'point' ? '测试点' : kind === 'assertion' ? '断言' : '遗漏项'
 }
 
 function TraceableIssueCard({ issue, targetLabel, targetKind, onFindPoint }: {
   issue: TraceableIssue
   targetLabel: string
-  targetKind: 'point' | 'gap' | 'missing'
+  targetKind: 'point' | 'assertion' | 'missing'
   onFindPoint: (pointId: string) => void
 }) {
   return <article className={styles.issueCard} aria-label="审查问题详情">
@@ -104,7 +66,7 @@ function TraceableIssueCard({ issue, targetLabel, targetKind, onFindPoint }: {
         <span className="text-[10.5px] leading-[1.55] text-app-surface-text [overflow-wrap:anywhere]">{issue.suggestion}</span>
       </div>
       : <p className="m-0 mt-2 text-[10.5px] text-app-surface-text-muted">暂无修改建议</p>}
-    {targetKind === 'point' && issue.pointId
+    {issue.pointId
       ? <button type="button" className="nodrag mt-2 inline-flex h-6 cursor-pointer items-center rounded-[5px] border border-app-accent-border bg-app-accent-surface px-2 text-[10.5px] text-app-accent" onClick={() => onFindPoint(issue.pointId!)}>查看关联测试点</button>
       : null}
   </article>
@@ -129,7 +91,6 @@ function TraceableReviewCard({ data }: { data: Extract<TraceableNodeData, { kind
     <p className="m-0 mt-2 text-[11px] leading-[1.6] text-app-surface-text-muted">{copy}</p>
     <div className="mt-4 flex flex-wrap gap-x-4 gap-y-1.5 text-[10.5px] text-app-surface-text-muted">
       <span><b className="text-[13px] text-app-surface-text">{data.pointCount}</b> 测试点</span>
-      <span><b className="text-[13px] text-app-surface-text">{data.gapCount}</b> 覆盖缺口</span>
       <span><b className="text-[13px] text-app-surface-text">{data.moduleCount}</b> 模块</span>
     </div>
     <div className="mt-3 flex items-center gap-1.5 border-t border-app-surface-border pt-2 text-[10.5px] text-app-surface-text-muted">
@@ -169,18 +130,19 @@ function PointGraphNode({ point, selected, highlighted }: { point: TraceablePoin
   const actions = useGraphActions()
   return <>
     <Handle type="target" position={Position.Left} className={styles.handle} />
-    <div className={styles.pointWrap}>
+    <div className={cx(styles.pointWrap, highlighted && styles.treeNodeWrapRelated)}>
       <div
-        className={cx('ai-case-name-tree-node point', styles.pointNode, highlighted && 'is-related', selected && 'is-selected')}
+        className={cx('ai-case-name-tree-node point', styles.pointNode, point.derived && styles.pointNodeDerived, selected && 'is-selected')}
         role="button"
         tabIndex={0}
         aria-pressed={selected}
-        aria-label={`测试点：${point.name}`}
-        title={point.name}
+        aria-label={`测试点：${point.title}`}
+        title={point.title}
         onClick={(event) => { event.stopPropagation(); actions.onSelect({ kind: 'point', id: point.id }) }}
         onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); actions.onSelect({ kind: 'point', id: point.id }) } }}
       >
-        <span className={cx('ai-case-name-tree-node-label', styles.pointName, point.derived && styles.pointNameInferred)}>{point.name}</span>
+        <span className={cx('ai-case-name-tree-node-label', styles.pointName)}>{point.title}</span>
+        <span className="ml-auto shrink-0 rounded-full bg-app-surface-hover px-1.5 text-xs text-app-surface-text-muted">{point.assertions.length} 断言</span>
       </div>
       {point.derived ? <span className={styles.inferredFlag} title="由材料规则推导">推断</span> : null}
     </div>
@@ -199,17 +161,10 @@ function TraceableNode({ data }: NodeProps<TraceableFlowNode>) {
         point={data.point}
         blockById={actions.blockById}
         sourceById={actions.sourceById}
-        canRename={actions.canRenamePoints && Boolean(data.point.rawId)}
+        canEdit={actions.canEditPoints && Boolean(data.point.rawId)}
         onOpenEvidence={actions.onOpenEvidence}
-        onRename={actions.onRenamePoint}
+        onEdit={actions.onEditPoint}
       />
-    </>
-  }
-  if (data.kind === 'gap') {
-    return <>
-      <Handle type="target" position={Position.Left} className={styles.handle} />
-      <TraceableGapCard gap={data.gap} pointById={actions.pointById} onFindPoint={actions.onFindPoint} onOpenEvidence={actions.onOpenEvidence} />
-      <Handle type="source" position={Position.Right} className={styles.handle} />
     </>
   }
   if (data.kind === 'review') return <><Handle type="target" position={Position.Left} className={styles.handle} /><TraceableReviewCard data={data} /></>
@@ -228,32 +183,29 @@ type TraceablePointsGraphProps = {
   mode: TraceableMode
   selection: TraceableSelection
   expandedSceneIds: ReadonlySet<string>
-  activeGap?: TraceableGap
   activeIssue?: TraceableIssue
   rootTitle: string
-  canRenamePoints?: boolean
+  canEditPoints?: boolean
   onSelect: (selection: TraceableSelection) => void
   onSceneSelect: (sceneId: string) => void
   onFindPoint: (pointId: string) => void
-  onRenamePoint: (pointId: string, name: string) => void
+  onEditPoint: (pointId: string, draft: PointDraft) => void
   onOpenEvidence: (request: TraceableEvidenceRequest) => void
 }
 
-export const TraceablePointsGraph = forwardRef<TraceablePointsGraphHandle, TraceablePointsGraphProps>(function TraceablePointsGraph({ model, mode, selection, expandedSceneIds, activeGap, activeIssue, rootTitle, canRenamePoints = false, onSelect, onSceneSelect, onFindPoint, onRenamePoint, onOpenEvidence }, ref) {
+export const TraceablePointsGraph = forwardRef<TraceablePointsGraphHandle, TraceablePointsGraphProps>(function TraceablePointsGraph({ model, mode, selection, expandedSceneIds, activeIssue, rootTitle, canEditPoints = false, onSelect, onSceneSelect, onFindPoint, onEditPoint, onOpenEvidence }, ref) {
   const graph = useMemo(() => buildTraceablePointsGraph({
     modules: model.modules,
     rootTitle,
     mode,
     expandedSceneIds,
     selection,
-    activeGap,
     activeIssue,
     issueCount: model.issues.length,
     totalPoints: model.points.length,
-    totalGaps: model.gaps.length,
     reviewStatus: model.reviewStatus,
     reviewLabel: model.reviewLabel,
-  }), [activeGap, activeIssue, expandedSceneIds, model, mode, rootTitle, selection])
+  }), [activeIssue, expandedSceneIds, model, mode, rootTitle, selection])
   const { canvasRef, canvasSize } = useGraphCanvas()
   const flowRef = useRef<ReactFlowInstance<TraceableFlowNode, TraceableFlowEdge> | null>(null)
   const [fitRequest, setFitRequest] = useState<{ mode: TraceableMode; tick: number } | null>(null)
@@ -277,14 +229,13 @@ export const TraceablePointsGraph = forwardRef<TraceablePointsGraphHandle, Trace
   const actions = useMemo<GraphActions>(() => ({
     blockById: model.blockById,
     sourceById: model.sourceById,
-    pointById: model.pointById,
-    canRenamePoints,
+    canEditPoints,
     onSelect,
     onSceneSelect,
     onFindPoint,
-    onRenamePoint,
+    onEditPoint,
     onOpenEvidence,
-  }), [canRenamePoints, model.blockById, model.pointById, model.sourceById, onFindPoint, onOpenEvidence, onRenamePoint, onSceneSelect, onSelect])
+  }), [canEditPoints, model.blockById, model.sourceById, onFindPoint, onOpenEvidence, onEditPoint, onSceneSelect, onSelect])
 
   useImperativeHandle(ref, () => ({
     saveImage: async () => {

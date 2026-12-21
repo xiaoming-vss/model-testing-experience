@@ -74,7 +74,7 @@ describe('GeneratedCasesReviewView', () => {
     render(<GeneratedCasesReviewView content={JSON.stringify({
       cases: [],
       historicalCaseFindings: [
-        { caseId: 'case-a', decision: 'reuse', title: '旧用例甲', pointRefs: [{ pointId: 'P1' }] },
+        { caseId: 'case-a', decision: 'reuse', title: '旧用例甲', pointRefs: [{ pointId: 'tp-1' }] },
         { caseId: 'case-b', decision: 'modify', title: '旧用例乙', modificationHint: '调整数量上限' },
         { caseId: 'case-c', decision: 'invalidate', title: '旧用例丙', reason: '旧规则已取消' },
       ],
@@ -84,7 +84,7 @@ describe('GeneratedCasesReviewView', () => {
     expect(within(history).getByText('可复用')).toBeInTheDocument()
     expect(within(history).getByText('需修改')).toBeInTheDocument()
     expect(within(history).getByText('建议失效')).toBeInTheDocument()
-    expect(within(history).getByText('关联测试点 P1')).toBeInTheDocument()
+    expect(within(history).getByText('关联测试点 tp-1')).toBeInTheDocument()
     expect(within(history).getByText('调整数量上限')).toBeInTheDocument()
   })
 
@@ -92,7 +92,7 @@ describe('GeneratedCasesReviewView', () => {
     render(<GeneratedCasesReviewView content={JSON.stringify({
       cases: JSON.parse(content).cases,
       historicalCaseFindings: [
-        { caseId: 'case-a', decision: 'reuse', title: '旧用例甲', pointRefs: [{ pointId: 'P1' }] },
+        { caseId: 'case-a', decision: 'reuse', title: '旧用例甲', pointRefs: [{ pointId: 'tp-1' }] },
         { caseId: 'case-b', decision: 'modify', title: '旧用例乙', modificationHint: '调整数量上限' },
         { caseId: 'case-c', decision: 'invalidate', title: '旧用例丙', reason: '旧规则已取消' },
       ],
@@ -145,13 +145,13 @@ describe('GeneratedCasesReviewView', () => {
   it('编辑用例名称更新内容并保留其他字段', async () => {
     const change = vi.fn()
     const data = JSON.parse(content)
-    data.cases[0].sourcePoints = [{ stage: 'case_names', pointId: 'P1' }]
-    data.acceptanceEvidence = [{ id: 'G1', evidence: [{ caseId: 'case-a', step: 1 }] }]
+    data.cases[0].sourcePoints = [{ stage: 'case_names', pointId: 'tp-1' }]
+    data.assertionEvidence = [{ assertionId: 'tp-1.a1', pointId: 'tp-1', evidence: [{ caseId: 'case-a', step: 1 }] }]
     render(<GeneratedCasesReviewView content={JSON.stringify(data)} onChange={change} />)
     fireEvent.click(screen.getByRole('button', { name: '编辑第一' }))
     const output = JSON.parse(change.mock.calls[0][0])
     expect(output.cases[0].sourcePoints).toEqual(data.cases[0].sourcePoints)
-    expect(output.acceptanceEvidence).toEqual(data.acceptanceEvidence)
+    expect(output.assertionEvidence).toEqual(data.assertionEvidence)
     expect(output.cases[0]).toMatchObject({ case_title: '新名称', case_id: 'case-a', case_type: '功能测试' })
   })
 
@@ -199,7 +199,7 @@ const draft = { caseId: 'C1', title: '新的校验', module: '登录', precondit
 const mixed = JSON.stringify({
   cases: [{ case_title: '找回密码', case_module: '登录' }],
   historicalCaseFindings: [
-    { caseId: 'C1', decision: 'modify', original, draft, reason: '校验方式调整', pointRefs: [{ pointId: 'P1' }] },
+    { caseId: 'C1', decision: 'modify', original, draft, reason: '校验方式调整', pointRefs: [{ pointId: 'tp-1' }] },
     { caseId: 'C2', decision: 'invalidate', original: { ...original, caseId: 'C2' } },
     { caseId: 'C3', decision: 'reuse', original: { ...original, caseId: 'C3' } },
   ],
@@ -262,32 +262,50 @@ it('联合覆盖展示分支步骤，拒绝成员后提示补测，待确认内�
     { caseId: 'C1', branch: '等待', steps: [1, 2] }, { caseId: 'C3', branch: '执行中', steps: [1] },
   ] }]
   data.pendingConfirmations = [{ blockId: 'b1', items: ['文案待定'] }]
-  data.acceptanceEvidence = [{ id: 'G1', status: 'needs_review', expected: '停留原阶段', evidence: [{ caseId: 'C1', step: 2 }] }]
+  data.assertionEvidence = [{ assertionId: 'tp-1.a1', pointId: 'tp-1', status: 'needs_review', check: '停留原阶段', evidence: [{ caseId: 'C1', step: 2 }] }]
   render(<GeneratedCasesReviewView content={JSON.stringify(data)} review={{ 'history:C1': 'reject' }} />)
   fireEvent.click(screen.getByText('覆盖复核 3 · 待核实 3'))
   const modal = within(await screen.findByRole('dialog'))
   expect(modal.getByText('联合覆盖待补测')).toBeInTheDocument()
   expect(modal.getByText(/已拒绝.*步骤 1、2.*等待.*执行中/)).toBeInTheDocument()
   expect(modal.getByText('文案待定')).toBeInTheDocument()
-  expect(modal.getByText(/G1 · 停留原阶段/)).toBeInTheDocument()
+  expect(modal.getByText(/tp-1.a1 · 停留原阶段/)).toBeInTheDocument()
 })
 
-it('删除预览列出判据和意见，清理独占与共享证据', async () => {
+it('删除预览列出断言和意见，清理独占与共享证据', async () => {
   const change = vi.fn()
   const data = JSON.parse(content)
   data.reviewIssues = [{ caseIds: ['case-a'], issue: '无需保留' }, { caseIds: ['case-b'], issue: '保留' }]
-  data.acceptanceEvidence = [{ id: 'G1', expected: '保存成功', status: 'mapped', evidence: [{ caseId: 'case-a' }] },
-    { id: 'G2', expected: '返回', status: 'mapped', evidence: [{ caseId: 'case-a' }, { caseId: 'case-b', assertionId: 'G2.2' }] }]
+  data.assertionEvidence = [{ assertionId: 'tp-1.a1', pointId: 'tp-1', check: '保存成功', status: 'mapped', evidence: [{ caseId: 'case-a' }] },
+    { assertionId: 'tp-1.a2', pointId: 'tp-1', check: '返回', status: 'mapped', evidence: [{ caseId: 'case-a' }, { caseId: 'case-b' }] }]
   render(<GeneratedCasesReviewView content={JSON.stringify(data)} onChange={change} allowDelete />)
   fireEvent.click(screen.getByText('删除第一'))
   expect(await screen.findByText(/移除审核意见.*无需保留/)).toBeInTheDocument()
-  expect(screen.getByText(/G1.*已排除/)).toBeInTheDocument()
-  expect(screen.getByText(/G2.*仅移除/)).toBeInTheDocument()
+  expect(screen.getByText(/tp-1.a1.*已排除/)).toBeInTheDocument()
+  expect(screen.getByText(/tp-1.a2.*仅移除/)).toBeInTheDocument()
   expect(change).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button', { name: '确认删除' }))
   await waitFor(() => expect(change).toHaveBeenCalled())
   const next = JSON.parse(change.mock.calls[0][0])
   expect(next.reviewIssues).toEqual([data.reviewIssues[1]])
-  expect(next.acceptanceEvidence).toMatchObject([{ status: 'excluded', evidence: [], exclusionReason: '人工删除用例 case-a' },
-    { status: 'mapped', evidence: [{ caseId: 'case-b', assertionId: 'G2.1' }] }])
+  expect(next.assertionEvidence).toMatchObject([{ status: 'excluded', evidence: [], exclusionReason: '人工删除用例 case-a' },
+    { status: 'mapped', evidence: [{ caseId: 'case-b' }] }])
+})
+
+it('覆盖复核列出待确认测试点及五种断言状态', async () => {
+  const data = JSON.parse(content)
+  data.pendingTestPoints = [{ pointId: 'tp-2', title: '验证重试', assertionIds: ['tp-2.a1'], reason: '次数待定' }]
+  data.assertionEvidence = ['mapped', 'historical', 'excluded', 'pending', 'needs_review'].map((status, i) => ({
+    assertionId: `tp-1.a${i + 1}`, pointId: 'tp-1', check: `校验 ${i + 1}`, status, evidence: [],
+    ...(status === 'historical' && { historicalCaseId: '旧用例编号' }),
+    ...(status === 'excluded' && { exclusionReason: '超出本次范围' }),
+  }))
+  render(<GeneratedCasesReviewView content={JSON.stringify(data)} />)
+  fireEvent.click(screen.getByText('覆盖复核 6 · 待核实 3'))
+  const modal = within(await screen.findByRole('dialog'))
+  for (const label of ['已绑定', '历史复用', '已排除', '待确认', '待复核']) expect(modal.getByText(label)).toBeInTheDocument()
+  expect(modal.getByText(/tp-2 · 验证重试/)).toBeInTheDocument()
+  expect(modal.getByText(/未计入覆盖 · tp-2.a1/)).toBeInTheDocument()
+  expect(modal.getByText(/旧用例编号/)).toBeInTheDocument()
+  expect(modal.getByText(/超出本次范围/)).toBeInTheDocument()
 })

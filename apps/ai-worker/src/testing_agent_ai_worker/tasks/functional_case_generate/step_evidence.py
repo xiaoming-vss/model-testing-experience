@@ -1,4 +1,4 @@
-"""Resolve acceptance criteria only against final, platform-issued case identities."""
+"""Resolve acceptance assertions only against final, platform-issued case identities."""
 
 from collections import defaultdict
 from typing import Any
@@ -6,8 +6,24 @@ from typing import Any
 from testing_agent_ai_worker.tasks.runtime_json import ModelContractError
 
 
-def target_criteria(targets: list[dict]) -> dict[str, set[str]]:
-    return {t["id"]: {g["id"] for g in t.get("criteria", [])} for t in targets}
+def point_assertions(artifact: dict) -> list[dict]:
+    return [dict(a, pointId=p["id"]) for p in artifact["testPoints"] for a in p["assertions"]]
+
+
+def evidence_row(assertion: dict, links: list[dict]) -> dict:
+    return {
+        "assertionId": assertion["id"],
+        "evidence": links,
+        **{
+            k: assertion[k]
+            for k in ("pointId", "check", "materialBlockIds", "exclusionReason", "reviewReason")
+            if k in assertion
+        },
+    }
+
+
+def target_assertions(targets: list[dict]) -> dict[str, set[str]]:
+    return {t["id"]: {g["id"] for g in t.get("assertions", [])} for t in targets}
 
 
 def check_steps(cases: list[dict], allowed: dict[str, set[str]]) -> None:
@@ -15,9 +31,9 @@ def check_steps(cases: list[dict], allowed: dict[str, set[str]]) -> None:
     found = set()
     for case in cases:
         owned = allowed[case["generationTargetId"]]
-        for key, step in case.get("criterionSteps", {}).items():
+        for key, step in case.get("assertionSteps", {}).items():
             if key not in owned:
-                raise ModelContractError(f"{key} 不属于本用例生成目标，请按目标 criteria 分配")
+                raise ModelContractError(f"{key} 不属于本用例生成目标，请按目标 assertions 分配")
             if type(step) is not int or not 1 <= step <= min(
                 len(case["test_steps"]), len(case["expected_results"])
             ):
@@ -25,9 +41,7 @@ def check_steps(cases: list[dict], allowed: dict[str, set[str]]) -> None:
             found.add(key)
     missing = set().union(*allowed.values()) - found
     if missing:
-        raise ModelContractError(
-            "以下验收条件缺少 criterionSteps 关联：" + "、".join(sorted(missing))
-        )
+        raise ModelContractError("以下断言缺少 assertionSteps 关联：" + "、".join(sorted(missing)))
 
 
 def missing_triggers(inputs: dict, steps: list[int]) -> list[dict]:
@@ -64,27 +78,27 @@ def missing_triggers(inputs: dict, steps: list[int]) -> list[dict]:
 
 def missing_checks(inputs: dict, verified: list[str]) -> list[dict]:
     """Unverified links become actionable repair requests, never assumed coverage."""
-    checks = {g["id"]: g for t in inputs["targets"] for g in t.get("criteria", [])}
+    checks = {g["id"]: g for t in inputs["targets"] for g in t.get("assertions", [])}
     if len(set(verified)) != len(verified) or not set(verified) <= checks.keys():
-        raise ModelContractError("verifiedCriteria 只能列本批已核对的验收条件编号，且不可重复")
+        raise ModelContractError("verifiedAssertions 只能列本批已核对的断言编号，且不可重复")
     issues = []
     for key in sorted(checks.keys() - set(verified)):
         g = checks[key]
-        cases = [c["case_id"] for c in inputs["cases"] if key in c.get("criterionSteps", {})]
+        cases = [c["case_id"] for c in inputs["cases"] if key in c.get("assertionSteps", {})]
         issues.append(
             {
                 "kind": "unmet_target",
                 "caseIds": cases,
-                "testPointIds": g["pointIds"][:1],
+                "testPointIds": [g["pointId"]],
                 "materialBlockIds": g["materialBlockIds"],
                 "materialQuestionIds": [],
                 "testObjectIds": [],
                 "impactAreaIds": [],
                 "riskIds": [],
                 "scopeQuestionIds": [],
-                "issue": f"{key} 未通过步骤核对：{g['context']} / {g['action']} / {g['expected']}",
+                "issue": f"{key} 未通过步骤核对：{g['check']}",
                 "impact": "现有步骤不足以确认该项结果",
-                "suggestion": "verifiedCriteria 中缺少该条件。",
+                "suggestion": "verifiedAssertions 中缺少该条件。",
             }
         )
     return issues
@@ -104,24 +118,26 @@ def ensure_step_ids(case: dict) -> list[str]:
 
 
 def build_evidence(
-    criteria: list[dict], cases: list[dict], findings: list[dict], issues: list[dict]
+    assertions: list[dict], cases: list[dict], findings: list[dict], issues: list[dict]
 ) -> list[dict[str, Any]]:
     """Copy exact step text so stale or renumbered references can be detected."""
-    by_id = {g["id"]: g for g in criteria}
+    by_id = {g["id"]: g for g in assertions}
     links = defaultdict(list)
     for case in cases:
         ids = ensure_step_ids(case)
         refs = {r["pointId"] for r in case.get("sourcePoints", []) if r["stage"] == "case_names"}
-        for key, step in case.pop("criterionSteps", {}).items():
-            if key not in by_id or not refs.intersection(by_id[key]["pointIds"]):
+        for key, step in case.pop("assertionSteps", {}).items():
+            if (
+                key not in by_id
+                or by_id[key]["pointId"] not in refs
+                or by_id[key].get("exclusionReason")
+            ):
                 raise ModelContractError("步骤证据与用例来源不一致")
             if not 1 <= step <= min(len(case["test_steps"]), len(case["expected_results"])):
-                raise ModelContractError("验收条件引用越界")
+                raise ModelContractError("断言引用越界")
             links[key].append(
                 {
                     "caseId": case["case_id"],
-                    "assertionId": f"{key}.{len(links[key]) + 1}",
-                    "assertion": by_id[key]["expected"],
                     "step": step,
                     "stepId": ids[step - 1],
                     "action": case["test_steps"][step - 1],
@@ -132,27 +148,33 @@ def build_evidence(
     for item in findings:
         if item["decision"] not in {"reuse", "modify"}:
             continue
-        for ref in item.get("pointRefs", []):
-            if ref["stage"] == "case_names":
-                historical.setdefault(ref["pointId"], item["caseId"])
+        owners = {r["pointId"] for r in item["pointRefs"] if r["stage"] == "case_names"}
+        for key in item["coveredAssertionIds"]:
+            if (
+                key not in by_id
+                or by_id[key]["pointId"] not in owners
+                or by_id[key].get("exclusionReason")
+            ):
+                raise ModelContractError("历史断言与来源不一致")
+            historical.setdefault(key, item["caseId"])
     disputed = {cid for i in issues for cid in i["caseIds"]}
     disputed_points = {pid for issue in issues for pid in issue.get("testPointIds", [])}
     result = []
-    for key, criterion in by_id.items():
-        row = {**criterion, "evidence": links[key]}
-        if criterion.get("exclusionReason"):
+    for key, assertion in by_id.items():
+        row = evidence_row(assertion, links[key])
+        if assertion.get("exclusionReason"):
             row["status"] = "excluded"
         elif links[key]:
             row["status"] = (
                 "needs_review"
-                if criterion.get("needsReview")
-                or disputed_points.intersection(criterion["pointIds"])
+                if assertion.get("needsReview")
+                or assertion["pointId"] in disputed_points
                 or any(link["caseId"] in disputed for link in links[key])
                 else "mapped"
             )
-        elif criterion["pointIds"] and criterion["pointIds"][0] in historical:
-            row.update(status="historical", historicalCaseId=historical[criterion["pointIds"][0]])
+        elif key in historical:
+            row.update(status="historical", historicalCaseId=historical[key])
         else:
-            raise ModelContractError(f"验收条件 {key} 缺少步骤证据，不能发布完整覆盖")
+            raise ModelContractError(f"断言 {key} 缺少步骤证据，不能发布完整覆盖")
         result.append(row)
     return result

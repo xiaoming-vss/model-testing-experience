@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react'
 import { parseJsonRecord, toRecord, toRecordArray } from '@/shared/utils/value'
 import { toDisplayText } from '../utils/functionalOutput'
 
+import { evidenceLabels, type Evidence } from '../utils/functionalDraft'
 import type { FunctionReview } from '../api/generationCandidates.contract'
 
 function auditRows(content: string, review?: FunctionReview) {
@@ -13,10 +14,10 @@ function auditRows(content: string, review?: FunctionReview) {
     ...toRecordArray(doc?.cases).map(row => [row.case_id, row.case_title] as const),
   ])
   const disputed = toRecordArray(doc?.pendingTestPoints).map(row => ({
-    title: [row.pointId, row.name].map(toDisplayText).join(' · '), type: '测试点待确认', pending: true,
+    title: [row.pointId, row.title].map(toDisplayText).join(' · '), type: '测试点待确认', pending: true,
     detail: toDisplayText(row.reason),
     context: [row.origin === 'review' ? '独立审查' : '正文生成', '未计入覆盖',
-      ...(Array.isArray(row.criterionIds) ? row.criterionIds.map(toDisplayText) : [])].join(' · '),
+      ...(Array.isArray(row.assertionIds) ? row.assertionIds.map(toDisplayText) : [])].join(' · '),
   }))
   const pending = toRecordArray(doc?.pendingConfirmations).map(row => ({
     title: '以下内容暂不作为验收依据', type: '需求待确认', pending: true,
@@ -46,12 +47,13 @@ function auditRows(content: string, review?: FunctionReview) {
     type: row.status === 'matched' ? '已有覆盖' : row.status === 'added' ? '已补充' : '缺口待核实',
     context: [row.blockId, row.pointId, names.get(row.caseId)].map(toDisplayText).filter(Boolean).join(' · '),
   }))
-  const criteria = toRecordArray(doc?.acceptanceEvidence).filter(row => row.status === 'needs_review').map(row => {
+  const assertions = (toRecordArray(doc?.assertionEvidence) as Evidence[]).map(row => {
     const links = toRecordArray(row.evidence)
     const notes = [...new Set(links.map(link => toDisplayText(link.reviewReason)).filter(Boolean))]
     return {
-      title: [row.id, row.expected].map(toDisplayText).join(' · '), type: '验收条件待复核', pending: true,
-      detail: [row.context, row.action, row.reviewReason, ...notes].map(toDisplayText).filter(Boolean).join('\n'),
+      title: [row.assertionId, row.check].join(' · '), type: evidenceLabels[row.status],
+      pending: row.status === 'needs_review' || row.status === 'pending',
+      detail: [row.pointId, names.get(row.historicalCaseId) ?? row.historicalCaseId, row.exclusionReason, row.reviewReason, ...notes].map(toDisplayText).filter(Boolean).join('\n'),
       context: [...new Set(links.map(link =>
         toDisplayText(names.get(link.caseId) ?? link.caseId) + ' · 步骤 ' + toDisplayText(link.step)))].join('、'),
     }
@@ -65,7 +67,7 @@ function auditRows(content: string, review?: FunctionReview) {
     title: row.common, detail: row.keep, type: '可共用检查', pending: false,
     context: Array.isArray(row.caseIds) ? row.caseIds.map(id => toDisplayText(names.get(id) ?? id)).join(' · ') : '',
   }))
-  return [...disputed, ...groups, ...pending, ...criteria, ...holds, ...checks, ...warnings, ...shared]
+  return [...disputed, ...groups, ...pending, ...assertions, ...holds, ...checks, ...warnings, ...shared]
 }
 
 export function CoverageAudit({ content, review }: { content: string; review?: FunctionReview }) {

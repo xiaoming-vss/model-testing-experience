@@ -57,27 +57,83 @@ def _check_group(value: dict[str, Any], index: int, groups: list[PointDraftGroup
 def merge_drafts(outputs: list[str], material: dict[str, Any], scope: dict[str, Any]) -> str:
     """Deduplicate exact content only; preserve semantic distinctions for global review."""
     result: dict[str, Any] = {
-        "schemaVersion": "1.0",
+        "schemaVersion": "2.0",
         "artifactType": "traceable_test_points",
         "reviewStatus": "self_review_only",
         "testPoints": [],
-        "coverageGaps": [],
     }
     seen = set()
     for output in outputs:
         for point in json.loads(output)["testPoints"]:
+            point["materialBlockIds"] = list(
+                dict.fromkeys(
+                    [
+                        *point["materialBlockIds"],
+                        *(b for a in point["assertions"] for b in a["materialBlockIds"]),
+                    ]
+                )
+            )
             content = {
                 key: sorted(value) if key.endswith("Ids") else value
                 for key, value in point.items()
                 if key != "id"
             }
+            content["assertions"] = [
+                {k: v for k, v in a.items() if k != "id"} for a in point["assertions"]
+            ]
             signature = json.dumps(content, ensure_ascii=False, sort_keys=True)
             if signature in seen:
                 continue
             seen.add(signature)
-            result["testPoints"].append({**point, "id": f"tp-{len(result['testPoints']) + 1}"})
+            point["id"] = f"tp-{len(result['testPoints']) + 1}"
+            for n, a in enumerate(point["assertions"], 1):
+                a["id"] = f"{point['id']}.a{n}"
+            result["testPoints"].append(point)
     validate_traceable_points(result, material, scope)
     return json.dumps(result, ensure_ascii=False)
+
+
+def group_material(material: dict, scope: dict, group: PointDraftGroup) -> dict:
+    assigned = set(group.object_ids)
+
+    def relevant(row: dict) -> bool:
+        refs = set(row["testObjectIds"])
+        return bool(assigned & refs) if assigned else len(refs) != 1
+
+    impacts = [r for r in scope["impactAreas"] if relevant(r)]
+    impact_ids = {r["id"] for r in impacts}
+    risks = [
+        r for r in scope["risks"] if relevant(r) or impact_ids.intersection(r["impactAreaIds"])
+    ]
+    if not assigned:
+        assigned = {oid for row in impacts + risks for oid in row["testObjectIds"]}
+    rows = impacts + risks + [o for o in scope["testObjects"] if o["id"] in assigned]
+    ids = {b for row in rows for b in row["sourceBlockIds"]}
+    users = {s["id"] for s in material.get("sources", []) if s.get("type") == "user_confirmation"}
+    ids.update(b["id"] for b in material["materialBlocks"] if b.get("sourceId") in users)
+    functions = []
+    for function in material.get("functions", []):
+        sections = []
+        for section in function.get("sections", []):
+            items = [
+                item
+                for item in section.get("items", [])
+                if ids.intersection(item.get("materialBlockIds", []))
+            ]
+            if items:
+                sections.append(dict(section, items=items))
+        if sections:
+            functions.append(dict(function, sections=sections))
+    return {
+        **material,
+        "functions": functions,
+        "materialBlocks": [b for b in material["materialBlocks"] if b["id"] in ids],
+        "outline": [
+            {k: v for k, v in b.items() if k in ("id", "type", "title", "parentId")}
+            for b in material["materialBlocks"]
+            if b["id"] not in ids
+        ],
+    }
 
 
 async def generate_point_drafts(
@@ -113,8 +169,26 @@ async def generate_point_drafts(
 
                 if execution:
                     token = context.set(replace(execution, report=report))
+                prefix, _, tail = prompt.partition("【需求材料】")
+                suffix = ""
+                if tail:
+                    _, end = json.JSONDecoder().raw_decode(tail.lstrip())
+                    suffix = tail.lstrip()[end:]
                 group_prompt = (
-                    prompt
+                    prefix
+                    + "【需求材料】"
+                    + json.dumps(group_material(material, scope, group), ensure_ascii=False)
+                    + (
+                        ""
+                        if tail
+                        else "【需求分析结果 JSON】" + json.dumps(scope, ensure_ascii=False)
+                    )
+                    + suffix
+                    + (
+                        "只生成分派对象范围的检查。"
+                        if group.object_ids
+                        else "只处理跨组流转、公共影响和风险，不重复单对象检查。"
+                    )
                     + "\n\n【程序分派的测试点初稿分组】\n"
                     + json.dumps(
                         {

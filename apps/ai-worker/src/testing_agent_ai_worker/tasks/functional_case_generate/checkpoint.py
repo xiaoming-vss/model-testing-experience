@@ -169,7 +169,6 @@ def execute_checkpoint_task(
                         "is_revision": True,
                         "point_revision": point_revision,
                         "previous_points": previous["testPoints"],
-                        "previous_criteria": previous.get("acceptanceCriteria"),
                     }
                     if point_revision
                     else {}

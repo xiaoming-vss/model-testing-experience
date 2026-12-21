@@ -22,6 +22,8 @@ from tests.unit.tasks.functional_case_generate.fixtures import (
     traceable_modules,
 )
 
+from .fixtures import excluded_points
+
 
 class FunctionalRevisionTests(unittest.TestCase):
     def test_declared_removal_cannot_supply_id_to_new_case(self):
@@ -56,7 +58,7 @@ class FunctionalRevisionTests(unittest.TestCase):
         result = asyncio.run(
             run_functional_detailed_case_batches(
                 requirement_analysis_json="{}",
-                case_names_json=json.dumps(traceable_modules("login")),
+                case_names_json=json.dumps(excluded_points("login")),
                 session_key="test",
                 skill_name="skill",
                 current_cases_json=json.dumps({"cases": [deleted, existing]}),
@@ -199,7 +201,7 @@ class FunctionalRevisionTests(unittest.TestCase):
                         calls[0]["point_revision"],
                         {
                             "instruction": "add error boundaries",
-                            "previousCriteria": {"P1": {"expectedResult": "展示首页"}},
+                            "previousPoints": {"P1": config["caseNames"]["testPoints"][0]},
                         },
                     )
                 self.assertIn("readable_requirement_material", calls[0]["input_text"])
@@ -272,7 +274,7 @@ class FunctionalRevisionTests(unittest.TestCase):
                     },
                     ensure_ascii=False,
                 ),
-                case_names_json=json.dumps(traceable_modules("login", "checkout")),
+                case_names_json=json.dumps(excluded_points("login", "checkout")),
                 session_key="session",
                 skill_name="mtx-generate-solution-test-cases",
                 current_cases_json=json.dumps(
@@ -321,7 +323,7 @@ class FunctionalRevisionTests(unittest.TestCase):
         result = asyncio.run(
             run_functional_detailed_case_batches(
                 requirement_analysis_json='{"purpose":"original"}',
-                case_names_json=json.dumps(traceable_modules("login")),
+                case_names_json=json.dumps(excluded_points("login")),
                 session_key="session",
                 skill_name="mtx-generate-solution-test-cases",
                 current_cases_json=json.dumps({"cases": previous}, ensure_ascii=False),

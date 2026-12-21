@@ -3,7 +3,7 @@
     {
       "case_module": "业务模块名称",
       "case_title": "【业务模块名称】本条用例的具体场景名称",
-      "case_type": "测试类型",
+      "case_type": "功能测试",
       "priority": "3",
       "precondition": [
         "1. 必要前置条件。"
@@ -13,7 +13,8 @@
       ],
       "expected_results": [
         "1. 与该步骤对应的可观察结果。"
-      ]
+      ],
+      "assertionSteps": {"tp-1.a1": 1}
     }
   ]
 }

@@ -13,17 +13,33 @@ export const TRACEABLE_REF_FIELDS = [
 export type TraceableRefField = (typeof TRACEABLE_REF_FIELDS)[number]['field']
 export type TraceableRefs = Record<TraceableRefField, string[]>
 
-export type TraceablePoint = {
+export type PointAssertion = {
+  id: string
+  check: string
+  materialBlockIds: string[]
+  exclusionReason?: string
+  needsReview?: boolean
+  reviewReason?: string
+}
+
+export type PointDraft = {
+  title: string
+  entry: string
+  precondition: string
+  assertions: PointAssertion[]
+}
+
+export type TraceablePoint = PointDraft & {
   /** 产物内 ID 仅用于内部关联和搜索，不在界面显示。 */
   id: string
   rawId: string
-  name: string
+  basis: string
+  confirmedCriteria?: { condition?: string; expectedResult?: string }
   module: string
   scene: string
   moduleId: string
   sceneId: string
   derived: boolean
-  point: Record<string, unknown>
   refs: TraceableRefs
   refCount: number
 }
@@ -42,16 +58,6 @@ export type TraceableModule = {
   points: TraceablePoint[]
 }
 
-export type TraceableGap = {
-  id: string
-  description: string
-  blockedCoverage: string
-  gap: Record<string, unknown>
-  refs: TraceableRefs
-  relatedPointIds: string[]
-  relatedSceneIds: string[]
-}
-
 export type TraceableIssue = {
   index: number
   kind: string
@@ -60,7 +66,6 @@ export type TraceableIssue = {
   issue: string
   suggestion: string
   pointId?: string
-  gapId?: string
   sceneId?: string
 }
 
@@ -70,7 +75,6 @@ export type TraceablePointsModel = {
   points: TraceablePoint[]
   pointById: Map<string, TraceablePoint>
   sceneById: Map<string, TraceableScene>
-  gaps: TraceableGap[]
   issues: TraceableIssue[]
   blocks: Record<string, unknown>[]
   blockById: Map<string, Record<string, unknown>>
@@ -105,12 +109,6 @@ function countRefs(refs: TraceableRefs) {
   return TRACEABLE_REF_FIELDS.reduce((sum, { field }) => sum + refs[field].length, 0)
 }
 
-/** derived 表示由材料规则推导；旧原型中的 inferred 也按相同含义处理。 */
-function isDerived(point: Record<string, unknown>) {
-  const basis = toDisplayText(point.basis)
-  return basis === 'derived' || basis === 'inferred'
-}
-
 export function buildTraceablePointsModel(content: string, materialContent?: string): TraceablePointsModel | null {
   let artifactValue: unknown
   let materialValue: unknown
@@ -118,7 +116,7 @@ export function buildTraceablePointsModel(content: string, materialContent?: str
   try { materialValue = materialContent ? JSON.parse(materialContent) : undefined } catch { materialValue = undefined }
 
   const artifact = toRecord(artifactValue)
-  if (!artifact || artifact.artifactType !== 'traceable_test_points') return null
+  if (!artifact || artifact.artifactType !== 'traceable_test_points' || artifact.schemaVersion !== '2.0') return null
   const material = toRecord(materialValue)
 
   const moduleGroups = new Map<string, { id: string; title: string; scenes: Map<string, TraceableScene> }>()
@@ -129,7 +127,7 @@ export function buildTraceablePointsModel(content: string, materialContent?: str
   toRecordArray(artifact.testPoints).forEach((point, index) => {
     const rawId = toDisplayText(point.id)
     const id = rawId || `point-${index}`
-    const name = toDisplayText(point.name) || '未命名测试点'
+    const title = toDisplayText(point.title) || '未命名测试点'
     const moduleTitle = toDisplayText(point.module) || '未分组模块'
     const sceneTitle = toDisplayText(point.dimension) || '未分组场景'
     let moduleGroup = moduleGroups.get(moduleTitle)
@@ -152,13 +150,17 @@ export function buildTraceablePointsModel(content: string, materialContent?: str
     const entry: TraceablePoint = {
       id,
       rawId,
-      name,
+      title,
+      entry: toDisplayText(point.entry),
+      precondition: toDisplayText(point.precondition),
+      assertions: toRecordArray(point.assertions) as PointAssertion[],
+      basis: toDisplayText(point.basis),
+      confirmedCriteria: toRecord(point.confirmedCriteria) ?? undefined,
       module: moduleTitle,
       scene: sceneTitle,
       moduleId: moduleGroup.id,
       sceneId: scene.id,
-      derived: isDerived(point),
-      point,
+      derived: point.basis === 'derived',
       refs,
       refCount: countRefs(refs),
     }
@@ -177,31 +179,12 @@ export function buildTraceablePointsModel(content: string, materialContent?: str
     }
   })
 
-  const gaps: TraceableGap[] = toRecordArray(artifact.coverageGaps).map((gap, index) => {
-    const id = toDisplayText(gap.id) || `gap-${index}`
-    const objectIds = new Set(traceableRefValues(gap, 'testObjectIds'))
-    const blockIds = new Set(traceableRefValues(gap, 'materialBlockIds'))
-    const relatedPointIds = points.filter(({ point }) => {
-      if (objectIds.size) return traceableRefValues(point, 'testObjectIds').some(value => objectIds.has(value))
-      if (blockIds.size) return traceableRefValues(point, 'materialBlockIds').some(value => blockIds.has(value))
-      return false
-    }).map(point => point.id)
-    return {
-      id,
-      description: toDisplayText(gap.description) || '未命名覆盖缺口',
-      blockedCoverage: toDisplayText(gap.blockedCoverage) || '未记录阻塞范围',
-      gap,
-      refs: traceableRefs(gap),
-      relatedPointIds,
-      relatedSceneIds: [...new Set(relatedPointIds.map(pointId => pointById.get(pointId)?.sceneId).filter((sceneId): sceneId is string => Boolean(sceneId)))],
-    }
-  })
-
+  const assertionParents = new Map(points.flatMap(point => point.assertions.map(item => [item.id, point] as const)))
   const issues: TraceableIssue[] = toRecordArray(artifact.reviewIssues).map((issue, index) => {
     const targetType = toDisplayText(issue.targetType)
     const targetId = toDisplayText(issue.targetId)
-    const point = targetType === 'testPoint' ? pointById.get(targetId) : undefined
-    const gap = targetType === 'coverageGap' ? gaps.find(entry => entry.id === targetId) : undefined
+    const point = targetType === 'testPoint' ? pointById.get(targetId)
+      : targetType === 'assertion' ? assertionParents.get(targetId) : undefined
     return {
       index,
       kind: toDisplayText(issue.kind),
@@ -210,7 +193,6 @@ export function buildTraceablePointsModel(content: string, materialContent?: str
       issue: toDisplayText(issue.issue) || '未记录问题描述',
       suggestion: toDisplayText(issue.suggestion),
       ...(point ? { pointId: point.id, sceneId: point.sceneId } : {}),
-      ...(gap ? { gapId: gap.id } : {}),
     }
   })
 
@@ -224,7 +206,6 @@ export function buildTraceablePointsModel(content: string, materialContent?: str
     points,
     pointById,
     sceneById,
-    gaps,
     issues,
     blocks,
     blockById: new Map(blocks.map(block => [toDisplayText(block.id), block])),

@@ -13,22 +13,22 @@ description: 独立审核功能用例，核对测试目标与步骤证据，识�
 
 ## module 模块审核
 
-只检查 targets 分派的目标。用 generationTargetId、pointRefs 和 sourcePoints 对照测试点原文，历史补测结合 ruleImpacts。otherModules 只标识其他批次的职责。核对与本目标相关的 coverageGaps 和 reviewIssues，不要求补齐其他模块或新增范围。
+只检查 targets 分派的目标。用 generationTargetId、pointRefs 和 sourcePoints 对照测试点原文，历史补测结合 ruleImpacts。otherModules 只标识其他批次的职责。核对与本目标相关的 reviewIssues，不要求补齐其他模块或新增范围。
 
 1. **能否检出错误**。从目标出发，设想某个入口、初态、边界或下游结果单独出错，按这些步骤能否发现？一条目标允许多条用例共同覆盖。标题、映射和准备条件都不能代替验证动作。
 2. **能否执行**。检查必要的角色、权限、初始数据、真实入口和独立对照。区分可准备的状态与要验证的变化。验证提交、拒绝、传播或回读时，在同一路径内执行操作，在正确时机观察同一对象。取消不能代替失败。静态展示允许直接查看。不要补造工具、按钮或精确文案。
 3. **能否判定**。核实每步操作和同号预期的需求依据。区分受理、执行中和完成，区分后台状态、界面文案和筛选条件。相同结果不能抵扣不同触发，多个明确的失败原因须分别验证。检查标题、关键条件和正文一致性，只报告影响执行、判定或维护的表达问题。
-4. **条件证据**。Schema 要求 verifiedCriteria 时，逐个检查 criteria 的初态、动作和结果，沿 criterionSteps 查找判定步骤及其前序动作。仅列完整满足的条件编号。未覆盖的条件以 unmet_target 说明缺口。triggerSteps 按 cases 顺序每条填写一个从 1 开始的真实触发步骤号，静态展示填查看步骤，缺触发或后续观察填 0。
+4. **断言证据**。Schema 要求 verifiedAssertions 时，按测试点 entry、precondition 逐个检查分派的 assertions[].check，沿 assertionSteps 查找判定步骤及其前序动作。仅列完整满足的 assertionId，排除项不得计入。未覆盖的断言以 unmet_target 说明缺口。triggerSteps 按 cases 顺序每条填写一个从 1 开始的真实触发步骤号，静态展示填查看步骤，缺触发或后续观察填 0。
 
-核对每个条件时，以判定步骤发生时的实际状态为准。若前序动作已使对象离开 context 要求的阶段，后面的观察不能验证该条件，即使预期相同也不得列入 verifiedCriteria，报告 unmet_target 并指出应在哪个动作前观察。目标标题要求的后续场景仍要保留。示例中出现的文案不可作为唯一通过标准。并列名称与分类须逐项核对对应关系。
+核对每个条件时，以判定步骤发生时的实际状态为准。若前序动作已使对象离开 precondition 要求的阶段，后面的观察不能验证该条件，即使预期相同也不得列入 verifiedAssertions，报告 unmet_target 并指出应在哪个动作前观察。目标标题要求的后续场景仍要保留。示例中出现的文案不可作为唯一通过标准。并列名称与分类须逐项核对对应关系。
 
 ### mode 为 recheck 时
 
-仅复核所给修订目标。逐条对照 previousIssues 与当前步骤，重新核验这些目标的全部条件、触发时机和可执行性。已解决的意见不再列出，仍存在、无法确认解决或新引入的问题都要列出并引用当前编号。不得仅因文本变动判定已解决。按首次模块审核的相同格式返回完整证据。
+仅复核所给修订目标。逐条对照 previousIssues 与当前步骤，重新核验这些目标的全部断言、触发时机和可执行性。已解决的意见不再列出，仍存在、无法确认解决或新引入的问题都要列出并引用当前编号。不得仅因文本变动判定已解决。按首次模块审核的相同格式返回完整证据。
 
 ## global 跨模块审核
 
-只报告涉及至少两个模块的重复或矛盾，列出双方编号。通过 generationTargetId 查目标模块和来源，省略的测试点名称沿用目标 title，压缩条件数组依次是初态、动作、预期。窗口外的目标不计遗漏。
+只报告涉及至少两个模块的重复或矛盾，列出双方编号。通过 generationTargetId 查目标模块和来源，省略的测试点名称沿用目标 title，结合入口、前提和内嵌断言比较实际结果。窗口外的目标不计遗漏。
 
 使用所给路径和条件比对，必要时查阅输入内的原文和确认决定。无需重做模块内逐条验收检查。比较对象、入口、字段、条件、时点和观察结果。只有完整路径等价且能检出同一组错误时才报重复。共用准备、相同示例名称或部分步骤重合不能证明重复。保留独有断言、互斥场景和不同分支。不同用例可以独立准备数据。
 
@@ -41,4 +41,4 @@ description: 独立审核功能用例，核对测试目标与步骤证据，识�
 按调用方 JSON Schema 返回单个对象，不附分析和代码围栏。无问题时 issues 为 []，其余必填字段仍须完整。无 Schema 时返回包含 issues 的 JSON 对象。
 
 - 每条意见给出 kind、issue、impact、suggestion。使用 unsupported_expectation、unmet_target、unreachable_step、missing_preparation、duplicate_candidate 或 readability。只有当前目标必需的业务判据确实缺失或同一条件的权威依据仍相互矛盾时才用 clarification，写明具体冲突和需确认事项。缺少操作资源、可修复的步骤问题和无关疑问不属于业务澄清。
-- caseIds 与 testPointIds 至少一项非空。只引用本批 cases 的 case_id（包括短编号）和原始测试点 ID，不能使用生成目标或条件编号替代。materialBlockIds、materialQuestionIds、testObjectIds、impactAreaIds、riskIds、scopeQuestionIds 逐类引用输入中的真实编号，无相关项填 []。
+- caseIds 与 testPointIds 至少一项非空。只引用本批 cases 的 case_id（包括短编号）和原始测试点 ID，不能使用生成目标或断言编号替代。materialBlockIds、materialQuestionIds、testObjectIds、impactAreaIds、riskIds、scopeQuestionIds 逐类引用输入中的真实编号，无相关项填 []。

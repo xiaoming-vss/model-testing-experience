@@ -2,6 +2,7 @@
 
 import re
 
+from .step_evidence import evidence_row, point_assertions
 from .target_batches import scoped_batch
 from .validation import OutputValidationError
 
@@ -24,7 +25,7 @@ def _ids(rows: list[dict]) -> set[str]:
 class PointDisputes:
     def __init__(self, artifact: dict, pending: dict[str, dict]):
         self.points = {p["id"]: p for p in artifact["testPoints"]}
-        self.goals = artifact.get("acceptanceCriteria", [])
+        self.assertions = point_assertions(artifact)
         self.pending = pending
 
     def _record(self, ids: set[str], reason: str, origin: str) -> bool:
@@ -35,13 +36,11 @@ class PointDisputes:
         for pid in sorted(ids):
             self.pending[pid] = dict(
                 pointId=pid,
-                name=self.points[pid]["name"],
+                title=self.points[pid]["title"],
                 reason=reason,
                 origin=origin,
-                criterionIds=[
-                    g["id"]
-                    for g in self.goals
-                    if "exclusionReason" not in g and g.get("pointIds", [])[:1] == [pid]
+                assertionIds=[
+                    g["id"] for g in self.points[pid]["assertions"] if "exclusionReason" not in g
                 ],
             )
         return True
@@ -50,7 +49,7 @@ class PointDisputes:
     def locate(batch: dict, reason: str) -> set[str]:
         refs = {p["id"] for p in batch["payload"]["testPoints"]}
         # Read the declared scope before the explanation, which can mention
-        # unrelated points for comparison. Accept an exact criterion owner too.
+        # unrelated points for comparison. Accept an exact assertion owner too.
         body = reason.split("：\n", 1)[-1].strip()
         first = body.splitlines()[0] if body else ""
 
@@ -64,12 +63,6 @@ class PointDisputes:
         if not ids:
             ids = {k for k in refs if mentioned(k, body)}
         if not ids and not re.search(r"(?<![A-Za-z0-9_-])tp-\d+", body):
-            ids = {
-                g["pointIds"][0]
-                for t in batch["targets"]
-                for g in t.get("criteria", [])
-                if g["pointIds"] and g["pointIds"][0] in refs and mentioned(g["id"], body)
-            }
             if not ids and len(refs) == 1 and body:
                 ids = refs
         return ids
@@ -106,28 +99,20 @@ class PointDisputes:
             active = [r for r in refs if r["pointId"] not in self.pending]
             if not active:
                 continue
-            titles = [self.points[r["pointId"]]["name"] for r in active]
-            criteria = [
-                g for g in target.get("criteria", []) if g["pointIds"][0] not in self.pending
+            titles = [self.points[r["pointId"]]["title"] for r in active]
+            assertions = [
+                g for g in target.get("assertions", []) if g["pointId"] not in self.pending
             ]
-            kept.append(dict(target, title="；".join(titles), pointRefs=active, criteria=criteria))
+            kept.append(
+                dict(target, title="；".join(titles), pointRefs=active, assertions=assertions)
+            )
         return scoped_batch(batch, kept)
 
     def active(self, artifact: dict) -> dict:
         points = [p for p in artifact["testPoints"] if p["id"] not in self.pending]
         if not points:
             raise OutputValidationError("全部测试点均需确认，请先补充业务依据")
-        return dict(
-            artifact,
-            testPoints=points,
-            acceptanceCriteria=[
-                g
-                for g in artifact.get("acceptanceCriteria", [])
-                if not g.get("pointIds")
-                or g["pointIds"][0] not in self.pending
-                or "exclusionReason" in g
-            ],
-        )
+        return dict(artifact, testPoints=points)
 
     def attach(self, content: dict) -> None:
         if not self.pending:
@@ -138,13 +123,10 @@ class PointDisputes:
         if covered.intersection(self.pending) or not covered:
             raise OutputValidationError("待确认测试点不能计入可执行覆盖")
         content["pendingTestPoints"] = [self.pending[k] for k in self.points if k in self.pending]
-        if self.goals:
-            evidence = {row["id"]: row for row in content.get("acceptanceEvidence", [])}
-            content["acceptanceEvidence"] = [
-                dict(g, status="pending", evidence=[])
-                if "exclusionReason" not in g
-                and g.get("pointIds")
-                and g["pointIds"][0] in self.pending
-                else evidence[g["id"]]
-                for g in self.goals
-            ]
+        evidence = {r["assertionId"]: r for r in content["assertionEvidence"]}
+        content["assertionEvidence"] = [
+            dict(evidence_row(a, []), status="excluded" if a.get("exclusionReason") else "pending")
+            if a["pointId"] in self.pending
+            else evidence[a["id"]]
+            for a in self.assertions
+        ]

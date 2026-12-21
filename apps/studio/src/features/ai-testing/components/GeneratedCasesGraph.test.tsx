@@ -11,12 +11,12 @@ const content = JSON.stringify({
     case_title: '验证保存',
     priority: 'P1',
     precondition: ['1. 已登录', '2. 已授权'],
-    sourcePoints: [{ pointId: 'P1' }],
+    sourcePoints: [{ pointId: 'tp-1' }],
     internalNote: '内部备注',
     steps: ['打开页面', '点击保存'],
     expected_results: ['保存成功'],
   }],
-  acceptanceEvidence: [{ evidence: [{ caseId: '0a8f76e9-5f2c-4b1e-9a3d-0123456789ab', step: 1, assertionId: 'G1.1' }] }],
+  assertionEvidence: [{ assertionId: 'tp-1.a1', pointId: 'tp-1', check: '校验成功', status: 'mapped', evidence: [{ caseId: '0a8f76e9-5f2c-4b1e-9a3d-0123456789ab', step: 1 }] }],
 })
 
 function setup(overrides: Partial<Parameters<typeof GeneratedCasesGraph>[0]> = {}) {
@@ -72,6 +72,7 @@ describe('GeneratedCasesGraph', () => {
     setup()
     expect(await screen.findByRole('article', { name: '用例详情' })).toBeInTheDocument()
     expect(screen.getByText('验证保存')).toBeInTheDocument()
+    expect(screen.getByText('已绑定 · 步骤 1 · 校验成功')).toBeInTheDocument()
     expect(screen.queryByText(/0a8f76e9|Source Points|object Object|验收条件|内部备注|用例来自候选产物/)).not.toBeInTheDocument()
     expect(screen.getAllByRole('listitem').map(item => item.textContent)).toEqual(['1.已登录', '2.已授权', '1.打开页面', '2.点击保存'])
     expect(screen.getByText('前置条件')).toBeInTheDocument()

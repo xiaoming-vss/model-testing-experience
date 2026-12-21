@@ -29,6 +29,8 @@
 
 ### 跨项目
 
+- [2026-12-21 功能测试生成全链路 v2.0 重构实施计划](2026-12-21-functional-pipeline-v2-plan.md)
+
 - [2026-12-21 DFMR 测试点生成前的验收条件分析与上游职责重叠](2026-12-21-dfmr-acceptance-inventory.md)
 
 - [2026-12-21 DFMR 测试点生成耗时与覆盖复核截断排查](2026-12-21-dfmr-test-point-latency.md)

@@ -11,3 +11,5 @@
 3. 按[待确认问题筛选](scope-analysis.md#待确认问题筛选)核对关键状态、权限、结果和规则交叉。每个问题都应说明答案会改变哪项验收判定，同一业务决策集中成一问。
 4. 逐项核对已答复的问题及其影响。对象说明应保留明确的本期范围决定，`openQuestions` 只保留尚待确认的关键部分。新增业务事实采用已审核材料版本。
 5. 检查固定 JSON、类型、枚举、ID 和引用；执行主 Skill 给出的校验脚本。结构检查不能代替业务依据判断。
+
+6. 核对 schemaVersion 为 "2.0"，各对象 entries 非空且不漏入口，exclusions 边界准确。四类 sourceBlockIds 去重后与 nonTestableBlocks[].blockId 无交集，合并恰好覆盖全部 materialBlocks，逐块复查 reason。

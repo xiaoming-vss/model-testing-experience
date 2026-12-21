@@ -78,3 +78,4 @@
 - [0079 外部功能链候选提交](adr/0079-agent-external-generation.md)
 - [0080 外部候选自检、澄清与连续修订](adr/0080-agent-candidate-self-check.md)
 - [0081 按功能测试目标生成只读计划](adr/0081-agent-goal-plan.md)
+- [0093 功能测试生成全链路 v2.0：结构化测试点内嵌断言与去重编排](adr/0093-functional-pipeline-v2-assertions.md)

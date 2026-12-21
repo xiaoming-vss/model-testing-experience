@@ -148,11 +148,13 @@ async def verify_matches(
     for group in groups:
         for pid in group["pointIds"]:
             goal = points[pid]
+            if any(a.get("needsReview") for a in goal.get("assertions", [])):
+                continue
             ranked = rank(
                 " ".join(
                     [
                         goal["title"],
-                        *(g["action"] + " " + g["expected"] for g in goal.get("criteria", [])),
+                        *(g["check"] for g in goal.get("assertions", [])),
                     ]
                 )
             )
@@ -178,6 +180,8 @@ async def verify_matches(
             data[k] = {
                 "case": key,
                 "target": point["title"],
+                "entry": point.get("entry", ""),
+                "precondition": point.get("precondition", ""),
                 "also": [a["assertion"] for a in point.get("also", [])],
                 **(
                     {"confirmedCriteria": point["confirmedCriteria"]}
@@ -252,7 +256,7 @@ async def verify_matches(
                     not pending
                     and compared > 0
                     and len(current) <= 24
-                    and sum(len(points[checks[k][0]].get("criteria", [])) for k in current) <= 56
+                    and sum(len(points[checks[k][0]].get("assertions", [])) for k in current) <= 56
                 ),
             )
         for k in accepted:
@@ -260,7 +264,7 @@ async def verify_matches(
             absent = missing.get(k, set())
             if not absent:
                 owners.setdefault(pid, owner)
-            elif len(absent) < len(points[pid]["criteria"]) and (
+            elif len(absent) < len(points[pid]["assertions"]) and (
                 pid not in partial or len(absent) < len(partial[pid][1])
             ):
                 partial[pid] = (owner, absent)

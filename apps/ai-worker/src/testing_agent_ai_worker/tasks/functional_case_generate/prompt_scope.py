@@ -27,8 +27,8 @@ def material_view(material: dict, entries: Iterable[dict]) -> dict:
     for entry in entries:
         direct.update(entry.get("materialBlockIds", []))
         direct.update(entry.get("sourceBlockIds", []))
-        for criterion in entry.get("criteria", []):
-            direct.update(criterion.get("materialBlockIds", []))
+        for assertion in entry.get("assertions", []):
+            direct.update(assertion.get("materialBlockIds", []))
     if not direct:
         return material
     parents = {b["id"]: b.get("parentId") for b in blocks}
@@ -68,8 +68,8 @@ def local_context(material: dict, scope: dict, entries: list[dict]) -> tuple[dic
 
     for entry in entries:
         collect(entry)
-        for criterion in entry.get("criteria", []):
-            collect(criterion)
+        for assertion in entry.get("assertions", []):
+            collect(assertion)
     if not direct:
         return view, scope, []
     relevant = [
@@ -140,7 +140,7 @@ def target_chunks(targets: list[dict]) -> Iterator[list[dict]]:
     conditions = chars = 0
     for target in targets:
         cost = size(target)
-        count = len(target.get("criteria", []))
+        count = len(target.get("assertions", []))
         if chunk and (len(chunk) >= 12 or conditions + count > 48 or chars + cost > 32000):
             yield chunk
             chunk = []
@@ -195,11 +195,9 @@ def cross_module_index(
     weights = {}
     for target in targets:
         key = target["id"]
-        row = {k: v for k, v in target.items() if k != "criteria" and v != []}
-        if target.get("criteria"):
-            row["criteria"] = [
-                [g["context"], g["action"], g["expected"]] for g in target["criteria"]
-            ]
+        row = {k: v for k, v in target.items() if k != "assertions" and v != []}
+        if target.get("assertions"):
+            row["assertions"] = [[g["id"], g["check"]] for g in target["assertions"]]
         selected_targets[key] = row
         weights[key] = size(row)
         for ref in target["pointRefs"]:
@@ -207,8 +205,8 @@ def cross_module_index(
                 continue
             p = point_by_id[ref["pointId"]]
             brief = {k: p[k] for k in ("id", "materialBlockIds", "confirmedCriteria") if k in p}
-            if p["name"] != target["title"]:
-                brief["name"] = p["name"]
+            if p["title"] != target["title"]:
+                brief["title"] = p["title"]
             selected_points[p["id"]] = brief
             weights[key] += size(brief)
 

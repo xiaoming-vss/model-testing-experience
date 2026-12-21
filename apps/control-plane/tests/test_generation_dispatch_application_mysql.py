@@ -16,7 +16,12 @@ from support.mysql_initialization import clean_schema as clean_schema
 from support.mysql_initialization import mysql as mysql
 from support.mysql_initialization import seed_row
 from support.mysql_initialization import sessions as sessions
-from support.requirement_versions import material_artifact, points_artifact, scope_artifact
+from support.requirement_versions import (
+    detailed_cases,
+    material_artifact,
+    points_artifact,
+    scope_artifact,
+)
 
 from testing_agent.core.errors import AppError
 from testing_agent.models import Base
@@ -56,7 +61,7 @@ from testing_agent.services.ui_generation_source import ResolvedUiSource
 DATA = b"requirement document"
 IMAGE = b"verified image bytes"
 STAGE = dict(requirement_id="req", kind="requirement_analysis", stage="extracting_text")
-CASES_YAML = "cases:\n  - case_id: graph-case\n    title: example\n"
+CASES_YAML = detailed_cases()
 GRAPH = {"schema_version": "2.0", "main_paths": [], "edges": []}
 FROZEN_REPOSITORY = {
     "bindingId": "ui-repo",

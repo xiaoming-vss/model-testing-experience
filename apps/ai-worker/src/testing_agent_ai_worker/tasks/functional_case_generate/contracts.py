@@ -50,9 +50,18 @@ class ScopeEntry(Contract):
 
 
 class ScopeObject(ScopeEntry):
+    entries: Annotated[list[Text], Field(min_length=1)]
+    exclusions: list[Text]
     name: Text
     type: Text
     description: Text
+
+    @field_validator("entries", "exclusions")
+    @classmethod
+    def unique_values(cls, values: list[str]) -> list[str]:
+        if len(values) != len(set(values)):
+            raise ValueError("duplicate entries or exclusions")
+        return values
 
 
 class ScopeImpact(ScopeEntry):
@@ -77,8 +86,28 @@ class ScopeQuestion(Contract):
     sourceQuestionIds: list[Text]
 
 
+class IgnoredBlock(Contract):
+    blockId: Text
+    reason: Text
+
+
+class Assignment(Contract):
+    blockId: Text
+    collection: Literal["testObjects", "risks", "openQuestions"]
+    targetId: Text
+
+
+class Reconciliation(Contract):
+    assignments: list[Assignment]
+    nonTestableBlocks: list[IgnoredBlock]
+    testObjects: list[ScopeObject] = Field(default_factory=list)
+    risks: list[ScopeRisk] = Field(default_factory=list)
+    openQuestions: list[ScopeQuestion] = Field(default_factory=list)
+
+
 class TestScopeAnalysisOutput(Contract):
-    schemaVersion: Literal["1.0"]
+    schemaVersion: Literal["2.0"]
+    nonTestableBlocks: list[IgnoredBlock]
     artifactType: Literal["test_scope_impact_risk"]
     testObjects: list[ScopeObject]
     impactAreas: list[ScopeImpact]
@@ -127,7 +156,7 @@ class EvidenceRefs(Contract):
 
 class TraceableReviewIssue(EvidenceRefs):
     kind: Literal["unsupported", "missing", "granularity", "classification"]
-    targetType: Literal["testPoint", "missing"]
+    targetType: Literal["testPoint", "assertion", "missing"]
     targetId: str | None
 
 
@@ -151,41 +180,12 @@ class CaseReview(Contract):
 
 
 class EvidenceReview(CaseReview):
-    verifiedCriteria: list[Text]
+    verifiedAssertions: list[Text]
     triggerSteps: list[Annotated[int, Field(ge=0)]]
 
 
 class TraceableReview(Contract):
     issues: list[TraceableReviewIssue]
-
-
-class AtomicCheck(Contract):
-    action: Text
-    expected: Text
-
-
-class CoverageGoal(Contract):
-    context: Text
-    checks: Annotated[list[AtomicCheck], Field(min_length=1)]
-    materialBlockIds: Annotated[list[Text], Field(min_length=1)]
-
-
-class CoverageInventory(Contract):
-    goals: list[CoverageGoal]
-
-
-class SourceInventory(CoverageInventory):
-    nonGoals: dict[Text, Text] = Field(default_factory=dict)
-
-
-class CoverageReview(TraceableReview):
-    matches: dict[Text, list[Text]]
-    excluded: dict[Text, Text]
-
-
-class RiskCoverageReview(CoverageReview):
-    riskMatches: dict[Text, list[Text]]
-    riskExclusions: dict[Text, Text]
 
 
 class TargetAudit(Contract):
@@ -221,7 +221,7 @@ class GeneratedCase(Contract):
     # issued by `case_ids.assign_case_ids` after validation.
     case_id: str | None = Field(default=None, exclude=True)
     stepIds: list[Text] = Field(default_factory=list, exclude_if=lambda value: not value)
-    criterionSteps: dict[Text, Annotated[int, Field(gt=0)]] = Field(
+    assertionSteps: dict[Text, Annotated[int, Field(gt=0)]] = Field(
         default_factory=dict, exclude_if=lambda value: not value
     )
     generationTargetId: Text | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -439,10 +439,7 @@ class RelationAnalysisOutput(Contract):
 CONTRACTS = {
     "requirement_analysis": TestScopeAnalysisOutput,
     "traceable_case_audit": TraceableReview,
-    "coverage_inventory": CoverageInventory,
-    "source_inventory": SourceInventory,
-    "coverage_review": CoverageReview,
-    "risk_coverage": RiskCoverageReview,
+    "scope_reconciliation": Reconciliation,
     "detailed_cases": DetailedCasesOutput,
     "case_planning": CasePlanningOutput,
     "shared_observations": SharedObservations,

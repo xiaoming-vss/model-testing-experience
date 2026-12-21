@@ -4,15 +4,12 @@ import { buildTraceablePointsGraph, type TraceableGraphInput, type TraceableSele
 
 const content = JSON.stringify({
   artifactType: 'traceable_test_points',
-  schemaVersion: '1.0',
+  schemaVersion: '2.0',
   reviewStatus: 'self_review_only',
   testPoints: [
-    { id: 'P1', module: '配置', dimension: '功能场景', name: '验证保存', basis: 'direct', materialBlockIds: ['B1'], testObjectIds: ['TO1'], impactAreaIds: [], riskIds: [], materialQuestionIds: [], scopeQuestionIds: [] },
-    { id: 'P2', module: '配置', dimension: '功能场景', name: '验证取消', basis: 'derived', materialBlockIds: ['B1'], testObjectIds: [], impactAreaIds: [], riskIds: [], materialQuestionIds: [], scopeQuestionIds: [] },
-    { id: 'P3', module: '导出', dimension: '异常场景', name: '验证失败', basis: 'direct', materialBlockIds: ['B1'], testObjectIds: ['TO1'], impactAreaIds: [], riskIds: [], materialQuestionIds: [], scopeQuestionIds: [] },
-  ],
-  coverageGaps: [
-    { id: 'G1', description: '状态待确认', blockedCoverage: '保存后状态', materialBlockIds: [], testObjectIds: ['TO1'], impactAreaIds: [], riskIds: [], materialQuestionIds: [], scopeQuestionIds: [] },
+    { id: 'tp-1', entry: '列表', precondition: '已登录', assertions: [{ id: 'tp-1.a1', check: '保存成功', materialBlockIds: ['B1'] }], module: '配置', dimension: '功能场景', title: '验证保存', basis: 'direct', materialBlockIds: ['B1'], testObjectIds: ['TO1'], impactAreaIds: [], riskIds: [], materialQuestionIds: [], scopeQuestionIds: [] },
+    { id: 'tp-2', entry: '列表', precondition: '已登录', assertions: [{ id: 'tp-2.a1', check: '已取消', materialBlockIds: ['B1'] }], module: '配置', dimension: '功能场景', title: '验证取消', basis: 'derived', materialBlockIds: ['B1'], testObjectIds: [], impactAreaIds: [], riskIds: [], materialQuestionIds: [], scopeQuestionIds: [] },
+    { id: 'tp-3', entry: '列表', precondition: '已登录', assertions: [{ id: 'tp-3.a1', check: '已下载', materialBlockIds: ['B1'] }], module: '导出', dimension: '异常场景', title: '验证失败', basis: 'direct', materialBlockIds: ['B1'], testObjectIds: ['TO1'], impactAreaIds: [], riskIds: [], materialQuestionIds: [], scopeQuestionIds: [] },
   ],
   reviewIssues: [],
 })
@@ -31,7 +28,6 @@ function input(overrides: Partial<TraceableGraphInput> = {}): TraceableGraphInpu
     selection: { kind: 'overview' },
     issueCount: data.issues.length,
     totalPoints: data.points.length,
-    totalGaps: data.gaps.length,
     reviewStatus: data.reviewStatus,
     reviewLabel: data.reviewLabel,
     ...overrides,
@@ -51,50 +47,32 @@ describe('traceablePointsGraph', () => {
     expect(collapsed.edges.every(edge => !edge.target.startsWith('point-'))).toBe(true)
 
     const sceneId = model().modules[0].scenes[0].id
-    expect(pointNodeIds({ kind: 'overview' }, new Set([sceneId]))).toEqual(['point-P1', 'point-P2'])
+    expect(pointNodeIds({ kind: 'overview' }, new Set([sceneId]))).toEqual(['point-tp-1', 'point-tp-2'])
   })
 
   it('选中测试点时用详情卡替换同一列的测试点节点', () => {
     const sceneId = model().modules[0].scenes[0].id
-    const graph = buildTraceablePointsGraph(input({ selection: { kind: 'point', id: 'P1' }, expandedSceneIds: new Set([sceneId]) }))
+    const graph = buildTraceablePointsGraph(input({ selection: { kind: 'point', id: 'tp-1' }, expandedSceneIds: new Set([sceneId]) }))
     const detail = graph.nodes.find(node => node.data.kind === 'detail')!
-    const sibling = graph.nodes.find(node => node.id === 'point-P2')!
+    const sibling = graph.nodes.find(node => node.id === 'point-tp-2')!
     expect(detail.position.x).toBe(sibling.position.x)
     expect(Math.abs(detail.position.y - sibling.position.y)).toBeGreaterThan(50)
   })
 
-  it('缺口模式展示缺口卡，并从关联场景连线', () => {
-    const data = model()
-    const graph = buildTraceablePointsGraph(input({ mode: 'gaps', activeGap: data.gaps[0], selection: { kind: 'gap', id: 'G1' } }))
-    const gap = graph.nodes.find(node => node.data.kind === 'gap')!
-    expect(gap.position.x).toBe(graph.pointColumnX)
-    expect(graph.nodes.some(node => node.data.kind === 'point')).toBe(false)
-    expect(graph.edges.filter(edge => edge.target === gap.id)).toHaveLength(2)
-    expect(graph.edges.find(edge => edge.target === gap.id)?.style).toMatchObject({ strokeDasharray: '4 4' })
-  })
-
   it('审查问题关联测试点时把问题卡放到下一列', () => {
     const data = model()
-    const issue = { index: 0, kind: 'missing', targetType: 'testPoint', targetId: 'P1', issue: '缺少边界', suggestion: '补充', pointId: 'P1', sceneId: data.points[0].sceneId }
+    const issue = { index: 0, kind: 'unsupported', targetType: 'assertion', targetId: 'tp-1.a1', issue: '缺少边界', suggestion: '补充', pointId: 'tp-1', sceneId: data.points[0].sceneId }
     const graph = buildTraceablePointsGraph(input({ mode: 'issues', activeIssue: issue, issueCount: 1 }))
-    const point = graph.nodes.find(node => node.id === 'point-P1')!
+    const point = graph.nodes.find(node => node.id === 'point-tp-1')!
     const issueNode = graph.nodes.find(node => node.data.kind === 'issue')!
+    expect(point.data).toMatchObject({ highlighted: true })
+    expect(issueNode.data).toMatchObject({ targetKind: 'assertion', targetLabel: '保存成功' })
     expect(point.position.x).toBe(graph.pointColumnX)
     expect(issueNode.position.x).toBeGreaterThan(point.position.x)
     expect(graph.nodes.filter(node => node.data.kind === 'point')).toHaveLength(1)
     expect(graph.edges.some(edge => edge.source === point.id && edge.target === issueNode.id)).toBe(true)
   })
 
-  it('审查问题关联缺口时同时展示缺口卡和问题卡', () => {
-    const data = model()
-    const issue = { index: 0, kind: 'unsupported', targetType: 'coverageGap', targetId: 'G1', issue: '缺口没有依据', suggestion: '', gapId: 'G1' }
-    const graph = buildTraceablePointsGraph(input({ mode: 'issues', activeIssue: issue, issueCount: 1, activeGap: data.gaps[0] }))
-    const gap = graph.nodes.find(node => node.data.kind === 'gap')!
-    const issueNode = graph.nodes.find(node => node.data.kind === 'issue')!
-    expect(gap.position.x).toBe(graph.pointColumnX)
-    expect(issueNode.position.x).toBeGreaterThan(gap.position.x)
-    expect(graph.edges.some(edge => edge.source === gap.id && edge.target === issueNode.id)).toBe(true)
-  })
 
   it('没有审查问题时展示审查结果卡，测试点页展示测试点分支', () => {
     const graph = buildTraceablePointsGraph(input({ mode: 'issues' }))

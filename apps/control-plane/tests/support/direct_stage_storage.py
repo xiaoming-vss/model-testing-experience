@@ -5,8 +5,9 @@ from testing_agent.models.ai_generation_stage import AiGenerationStage
 from testing_agent.services.stage_storage import DirectStageStorage
 
 SCOPE_ANALYSIS = {
-    "schemaVersion": "1.0",
+    "schemaVersion": "2.0",
     "artifactType": "test_scope_impact_risk",
+    "nonTestableBlocks": [],
     "testObjects": [],
     "impactAreas": [],
     "risks": [],
@@ -14,11 +15,10 @@ SCOPE_ANALYSIS = {
 }
 
 TRACEABLE_POINTS = {
-    "schemaVersion": "1.0",
+    "schemaVersion": "2.0",
     "artifactType": "traceable_test_points",
     "reviewStatus": "independent_reviewed",
     "testPoints": [],
-    "coverageGaps": [],
 }
 TRACEABLE_SOURCE = {"sourceContent": json.dumps({"materialBlocks": [], "questions": []})}
 TRACEABLE_CONFIG = {"requirementAnalysis": SCOPE_ANALYSIS}

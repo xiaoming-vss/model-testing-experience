@@ -23,6 +23,8 @@ def scope_with_objects(count=2):
         {
             "id": f"O{i}",
             "name": f"对象{i}",
+            "entries": ["登录"],
+            "exclusions": [],
             "type": "功能",
             "description": f"规则{i}",
             "basisStatus": "confirmed",
@@ -35,7 +37,7 @@ def scope_with_objects(count=2):
 
 def point_output(ids, name="【登录】验证登录"):
     value = traceable_points()
-    value["testPoints"][0].update(testObjectIds=ids, name=name)
+    value["testPoints"][0].update(testObjectIds=ids, title=name)
     return value
 
 
@@ -95,9 +97,9 @@ class ParallelPointTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(result["testPoints"]), 3)
         self.assertEqual(len({p["id"] for p in result["testPoints"]}), 3)
         self.assertEqual(result["reviewStatus"], "independent_reviewed")
-        coverage = next(prompt for prompt, phase in calls if "-coverage-" in phase)
+        coverage = next(prompt for prompt, phase in calls if "-global_coverage-" in phase)
         for point in result["testPoints"]:
-            self.assertIn(point["name"], coverage)
+            self.assertIn(point["title"], coverage)
             self.assertNotIn("confirmedCriteria", point)
         self.assertNotIn("登录成功", coverage)
         states = [event["moduleGeneration"] for event in events if "moduleGeneration" in event]
@@ -195,7 +197,7 @@ class ParallelPointTests(unittest.IsolatedAsyncioTestCase):
                 return json.dumps({"issues": [issue]})
             if phase.startswith("correct-"):
                 value = json.loads(prompt.split("【当前候选】\n")[1].split("\n\n")[0])
-                value["testPoints"][0]["name"] += "边界"
+                value["testPoints"][0]["title"] += "边界"
                 value["testPoints"][0]["confirmedCriteria"] = {"condition": "新增确认条件"}
                 return json.dumps(value)
             return '{"issues":[]}'

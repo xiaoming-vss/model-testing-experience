@@ -39,7 +39,7 @@ class RevisionReviewTests(unittest.IsolatedAsyncioTestCase):
         points = traceable_modules("登录", "支付", "注销")
         previous = dict(
             cases=[],
-            acceptanceEvidence=[],
+            assertionEvidence=[],
             reviewIssues=[
                 finding(["a"], "旧意见"),
                 finding(["b"], "未变"),
@@ -47,18 +47,14 @@ class RevisionReviewTests(unittest.IsolatedAsyncioTestCase):
                 finding(["a", "b"], "跨模块"),
             ],
         )
-        goals = []
         for i, (key, module) in enumerate(zip("abc", ["登录", "支付", "注销"], strict=True), 1):
             point = f"P{i}"
             goal = dict(
-                id=f"G{i}",
-                pointIds=[point],
+                assertionId=f"P{i}.a1",
+                pointId=point,
                 materialBlockIds=["B1"],
-                context=module,
-                action="提交",
-                expected="成功",
+                check="展示首页",
             )
-            goals.append(goal)
             previous["cases"].append(
                 dict(
                     case(module, module),
@@ -73,10 +69,10 @@ class RevisionReviewTests(unittest.IsolatedAsyncioTestCase):
                     expected_results=["1. 登录成功", "2. 提交成功"],
                     stepIds=["stable", "second"],
                 )
-            previous["acceptanceEvidence"].append(
+            previous["assertionEvidence"].append(
                 dict(goal, status="needs_review", evidence=[dict(caseId=key, step=1)])
             )
-        points["acceptanceCriteria"] = goals
+
         audits = []
 
         async def answer(prompt, *, session_key):
@@ -87,7 +83,7 @@ class RevisionReviewTests(unittest.IsolatedAsyncioTestCase):
                         dict(cases=[], removedCases=[dict(caseId="c", reason="不在本期范围")])
                     )
                 row = case(module, module)
-                row["criterionSteps"] = {"G1" if module == "登录" else "G2": 1}
+                row["assertionSteps"] = {"P1.a1" if module == "登录" else "P2.a1": 1}
                 if module == "登录":
                     if change_text:
                         row["expected_results"] = ["1. 新预期"]
@@ -95,7 +91,7 @@ class RevisionReviewTests(unittest.IsolatedAsyncioTestCase):
                         row.update(
                             test_steps=["1. 登录", "2. 提交"],
                             expected_results=["1. 登录成功", "2. 提交成功"],
-                            criterionSteps={"G1": 2},
+                            assertionSteps={"P1.a1": 2},
                         )
                 return json.dumps(dict(cases=[row]))
             self.assertIn(":evidence_review:", session_key)
@@ -104,7 +100,7 @@ class RevisionReviewTests(unittest.IsolatedAsyncioTestCase):
             return json.dumps(
                 dict(
                     issues=[finding(["a"], "复核仍未通过")],
-                    verifiedCriteria=["G1"],
+                    verifiedAssertions=["P1.a1"],
                     triggerSteps=[1],
                 )
             )
@@ -135,10 +131,10 @@ class RevisionReviewTests(unittest.IsolatedAsyncioTestCase):
             [i["issue"] for i in result["reviewIssues"]], ["未变", "跨模块", "复核仍未通过"]
         )
         self.assertEqual(
-            [r["status"] for r in result["acceptanceEvidence"]],
+            [r["status"] for r in result["assertionEvidence"]],
             ["needs_review", "needs_review", "excluded"],
         )
         self.assertEqual(result["cases"][1]["stepIds"], ["stable"])
         if not change_text:
-            self.assertEqual(result["acceptanceEvidence"][0]["evidence"][0]["stepId"], "second")
-        self.assertIn("不在本期范围", result["acceptanceEvidence"][2]["exclusionReason"])
+            self.assertEqual(result["assertionEvidence"][0]["evidence"][0]["stepId"], "second")
+        self.assertIn("不在本期范围", result["assertionEvidence"][2]["exclusionReason"])
