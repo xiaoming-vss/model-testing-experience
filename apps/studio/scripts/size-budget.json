@@ -34,7 +34,7 @@
       "maxLines": 417
     },
     "src/features/ai-testing/components/TraceablePointsView.tsx": {
-      "maxLinesPerFunction": 243
+      "maxLinesPerFunction": 211
     },
     "src/features/ai-testing/components/UiGenerationSourceConfig.tsx": {
       "maxLinesPerFunction": 278
@@ -46,8 +46,7 @@
       "maxLinesPerFunction": 206
     },
     "src/features/ai-testing/utils/traceablePointsGraph.ts": {
-      "maxLinesPerFunction": 174,
-      "maxLines": 388
+      "maxLines": 316
     },
     "src/features/api-automation/components/ApiCaseEditor.tsx": {
       "maxLinesPerFunction": 568,

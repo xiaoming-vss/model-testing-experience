@@ -171,6 +171,11 @@ export function TestScopeDetail({ category, entry, view, onJump, onCopy }: {
       <p className={JUDGEMENT_TEXT}>{entry.narrative}</p>
     </div>
 
+    {category.key === 'testObjects' && (['entries', 'exclusions'] as const).map(key =>
+      entry[key].length > 0 && <div key={key} className={RELATION_GRID}>
+        <strong>{key === 'entries' ? '适用入口' : '明确排除'}</strong>
+        <div className={RELATION_CHIPS}>{entry[key].map(value => <span key={value} className={TYPE_CHIP}>{value}</span>)}</div>
+      </div>)}
     <StatStrip entry={entry} category={category.key} />
     <RelationChips entry={entry} category={category.key} view={view} onJump={onJump} />
     <TestScopeEvidence entry={entry} blockById={view.blockById} />

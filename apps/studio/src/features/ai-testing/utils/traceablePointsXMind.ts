@@ -17,7 +17,7 @@ function topic(title: string, attached?: Topic[]): Topic {
 export async function saveTraceablePointsXMind(modules: TraceableModule[], requirementName: string) {
   const title = requirementName.trim() || '需求'
   const branches = modules.map(module => topic(module.title, module.scenes.map(scene =>
-    topic(scene.title, scene.points.map(point => topic(point.name))),
+    topic(scene.title, scene.points.map(point => topic(point.title, point.assertions.filter(item => !item.exclusionReason).map(item => topic(item.check))))),
   )))
   const sheet = { id: randomId(), class: 'sheet', title: '测试点', rootTopic: topic(title, branches) }
 

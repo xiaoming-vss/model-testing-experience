@@ -317,8 +317,8 @@ it('同一候选与正文仍需验证映射摘要，旧候选响应不能归并�
 })
 
 it.each([
-  ['requirement_analysis', '测试范围风险分析', { schemaVersion: '1.0', artifactType: 'test_scope_impact_risk', testObjects: [{ id: 'TO1', name: '导出转换数据', type: '功能', description: '选择类型导出', sourceBlockIds: ['b1'], basisStatus: 'confirmed' }], impactAreas: [], risks: [], openQuestions: [] }, '导出转换数据'],
-  ['case_names', '测试点', { artifactType: 'traceable_test_points', schemaVersion: '1.0', reviewStatus: 'independent_reviewed', testPoints: [{ id: 'P1', module: '导出', dimension: '功能场景', name: '【导出】验证导出成功', materialBlockIds: ['b1'] }], coverageGaps: [] }, '功能场景'],
+  ['requirement_analysis', '测试范围风险分析', { schemaVersion: '2.0', nonTestableBlocks: [], artifactType: 'test_scope_impact_risk', testObjects: [{ id: 'TO1', entries: ['导出页'], exclusions: [], name: '导出转换数据', type: '功能', description: '选择类型导出', sourceBlockIds: ['b1'], basisStatus: 'confirmed' }], impactAreas: [], risks: [], openQuestions: [] }, '导出转换数据'],
+  ['case_names', '测试点', { artifactType: 'traceable_test_points', schemaVersion: '2.0', reviewStatus: 'independent_reviewed', testPoints: [{ id: 'tp-1', module: '导出', dimension: '功能场景', title: '验证导出成功', entry: '导出页', precondition: '已登录', assertions: [{ id: 'tp-1.a1', check: '生成文件', materialBlockIds: ['b1'] }], materialBlockIds: ['b1'] }] }, '功能场景'],
   ['detailed_cases', '完整用例', { cases: [{ case_module: '导出', case_name: '导出成功', priority: 'P0', steps: '1. 点击导出', expected: '成功' }] }, '导出'],
 ] as const)('renders functional stage %s in the candidate workspace', async (stageName, label, artifact, expected) => {
   const functionalStage: GenerationChainStage = { ...stage, stage: stageName, label, upstreamStages: [] }
@@ -332,8 +332,8 @@ it.each([
 it('lets scope analysis fill the canvas reading pane edge to edge', async () => {
   const scopeStage: GenerationChainStage = { ...stage, stage: 'requirement_analysis', label: '测试范围风险分析', upstreamStages: [] }
   const artifact = {
-    schemaVersion: '1.0', artifactType: 'test_scope_impact_risk',
-    testObjects: [{ id: 'TO1', name: '导出转换数据', type: '功能', description: '选择类型导出', sourceBlockIds: ['b1'], basisStatus: 'confirmed' }],
+    schemaVersion: '2.0', nonTestableBlocks: [], artifactType: 'test_scope_impact_risk',
+    testObjects: [{ id: 'TO1', entries: ['导出页'], exclusions: [], name: '导出转换数据', type: '功能', description: '选择类型导出', sourceBlockIds: ['b1'], basisStatus: 'confirmed' }],
     impactAreas: [], risks: [], openQuestions: [],
   }
   vi.mocked(generationCandidatesApi.current).mockResolvedValue({ ...current, stage: 'requirement_analysis', content: JSON.stringify(artifact), format: 'json' })

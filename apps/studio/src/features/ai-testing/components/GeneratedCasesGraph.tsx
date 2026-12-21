@@ -114,6 +114,10 @@ function CaseDetailCard({ entry, editable, canDelete, onChangeCase, onDelete, on
     </div>
     <p className={styles.breadcrumb}>{entry.moduleName}</p>
     <h3 className={styles.detailTitle}>{testCase.displayName}</h3>
+    {entry.assertions.length > 0 && <section className={styles.cardSection}>
+      <strong>断言证据</strong>
+      <FieldList lines={entry.assertions} tone="default" />
+    </section>}
     {editable && onChangeCase
       ? <CaseEditor testCase={testCase} onChange={patch => onChangeCase(entry, patch)} />
       : testCase.detailFields.map(field => <DetailField key={field.key} field={field} />)}

@@ -1,26 +1,23 @@
 import { useRemovalPreview } from '../hooks/useRemovalPreview'
 import { randomId } from '@/shared/utils/crypto'
 import { Button, Input, Select } from 'antd'
-import { changePoint, pointGoals, readCases, rebindStep, stepIds, type CaseDraft } from '../utils/functionalDraft'
+import { deletePoint, readCases, rebindStep, stepIds, type CaseDraft } from '../utils/functionalDraft'
 
-export function PointCriteria({ artifact, selected, onChange }: {
-  artifact: Record<string, unknown>; selected?: string; onChange?: (value: string) => void
+import type { TraceablePoint } from '../utils/traceablePointsModel'
+
+export function PointRemoval({ artifact, selected, onChange }: {
+  artifact: Record<string, unknown>; selected?: TraceablePoint; onChange?: (value: string) => void
 }) {
   const { confirmRemoval, dialog } = useRemovalPreview()
-  const goals = pointGoals(artifact)
-  const notes = goals.filter(g => g.needsReview || g.exclusionReason)
+  if (!selected?.rawId || !onChange) return null
   const remove = () => {
-    if (!selected || !onChange) return
-    const impact = goals.filter(g => g.pointIds.includes(selected)).map(g =>
-      `${g.id} · ${g.expected} · ${g.pointIds.length > 1 ? '仅解除当前关联' : '将标记为已排除'}`)
-    confirmRemoval(`删除测试点 ${selected}？`, impact, () => onChange(changePoint(artifact, selected)))
+    const impact = selected.assertions.map(item => `删除断言 · ${item.check}`)
+    confirmRemoval(`删除测试点「${selected.title}」？`, impact, () => onChange(deletePoint(artifact, selected.rawId)))
   }
-  if (!notes.length && !(selected && onChange)) return null
-  return <div className="flex max-h-32 items-start gap-3 overflow-y-auto border-b border-app-surface-border px-3 py-2 text-xs">
+  return <div className="border-b border-app-surface-border px-3 py-2">
     {dialog}
-    {selected && onChange && <Button danger size="small" onClick={remove}
-      disabled={!goals.length && Array.isArray(artifact.testPoints) && artifact.testPoints.length === 1}>删除测试点</Button>}
-    <div>{notes.map(g => <div key={g.id}>{g.id} · {g.expected} · {g.exclusionReason ? `已排除 · ${g.exclusionReason}` : `待复核 · ${g.reviewReason ?? '请确认覆盖语义'}`}</div>)}</div>
+    <Button danger size="small" onClick={remove}
+      disabled={Array.isArray(artifact.testPoints) && artifact.testPoints.length === 1}>删除测试点</Button>
   </div>
 }
 
@@ -56,17 +53,17 @@ export function StepEditor({ row, onChange }: { row: CaseDraft; onChange: (patch
 
 export function EvidenceReview({ content, onChange }: { content: string; onChange?: (value: string) => void }) {
   const { doc } = readCases(content)
-  const pending = doc.acceptanceEvidence?.filter(g => g.status === 'needs_review')
+  const pending = doc.assertionEvidence?.filter(g => g.status === 'needs_review')
   if (!pending?.length) return null
   return <div className="max-h-40 overflow-y-auto px-3 py-2 text-xs">
-    {pending.map(goal => <div key={goal.id}>
-      <strong>{goal.id} · {goal.expected}</strong> {goal.reviewReason}
+    {pending.map(goal => <div key={goal.assertionId}>
+      <strong>{goal.assertionId} · {goal.check}</strong> {goal.reviewReason}
       {(goal.evidence.length ? goal.evidence : [null]).map((link, i) => <div key={i} className="flex flex-wrap items-center gap-2 text-app-surface-text">
         {link?.reviewReason}
-        {onChange && <Select className="min-w-64" size="small" aria-label={`重新绑定 ${goal.id} 步骤 ${i + 1}`} placeholder="重新绑定步骤"
-          options={doc.cases.flatMap((row, index) => Array.isArray(row.test_steps) && Array.isArray(row.expected_results) && row.sourcePoints?.some(ref => ref.stage === 'case_names' && goal.pointIds.includes(ref.pointId))
+        {onChange && <Select className="min-w-64" size="small" aria-label={`重新绑定 ${goal.assertionId} 步骤 ${i + 1}`} placeholder="重新绑定步骤"
+          options={doc.cases.flatMap((row, index) => Array.isArray(row.test_steps) && Array.isArray(row.expected_results) && row.sourcePoints?.some(ref => ref.stage === 'case_names' && goal.pointId === ref.pointId)
             ? row.test_steps.map((text, pos) => ({ value: `${index}:${pos}`, label: `${row.case_title} · ${pos + 1}. ${text} → ${row.expected_results[pos]}` })) : [])}
-          onChange={value => { const [index, pos] = value.split(':').map(Number); onChange(rebindStep(content, goal.id, i, index, pos)) }} />}
+          onChange={value => { const [index, pos] = value.split(':').map(Number); onChange(rebindStep(content, goal.assertionId, i, index, pos)) }} />}
       </div>)}
     </div>)}
   </div>

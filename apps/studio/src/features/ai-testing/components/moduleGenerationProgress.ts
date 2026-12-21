@@ -49,7 +49,7 @@ export function splitModuleTitle(title: string, points: boolean): { name: string
 
 function caseReviewPhase(progress: ModuleGenerationProgress): string | undefined {
   if (progress.stage === 'case_names' || progress.status !== 'merging' || !progress.reviewRound) return
-  if (progress.reviewRound > 1) return '复核已修订的验收条件'
+  if (progress.reviewRound > 1) return '复核已修订的断言'
   if (progress.issueCount) return `按 ${progress.issueCount} 条意见修订受影响的测试点`
   return '审核模块用例与跨模块一致性'
 }
