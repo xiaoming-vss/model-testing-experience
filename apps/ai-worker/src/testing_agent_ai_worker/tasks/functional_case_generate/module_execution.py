@@ -71,7 +71,7 @@ class ModuleProgress:
         self.concurrency = (
             (execution.detailed_case_concurrency if execution else 4)
             if stage == "detailed_cases"
-            else 2
+            else max(1, execution.point_draft_concurrency if execution else 4)
         )
         self.execution = execution
         self.stage = stage

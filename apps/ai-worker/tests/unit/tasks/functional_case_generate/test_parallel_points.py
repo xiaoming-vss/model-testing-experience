@@ -40,14 +40,16 @@ def point_output(ids, name="【登录】验证登录"):
 
 
 class ParallelPointTests(unittest.IsolatedAsyncioTestCase):
-    async def run_points(self, generate, *, scope=None, parallel=True):
+    async def run_points(self, generate, *, scope=None, parallel=True, **options):
         events = []
         with tempfile.TemporaryDirectory() as tmp:
             ref = Path(tmp) / "skills/points/references"
             ref.mkdir(parents=True)
             for filename in ["design-audit.md", "independent-review.md"]:
                 (ref / filename).write_text("review rules")
-            token = context.set(ValidationContext(Path(tmp) / "diagnostics", events.append))
+            token = context.set(
+                ValidationContext(Path(tmp) / "diagnostics", events.append, **options)
+            )
             try:
                 result = await generate_traceable_points(
                     generation_input="frozen material and scope",
@@ -87,7 +89,7 @@ class ParallelPointTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(active, 0)
             return '{"issues":[]}'
 
-        result, events = await self.run_points(generate)
+        result, events = await self.run_points(generate, point_draft_concurrency=2)
         self.assertEqual(peak, 2)
         self.assertEqual(len([p for _, p in calls if p.startswith("draft-")]), 3)
         self.assertEqual(len(result["testPoints"]), 3)
@@ -99,10 +101,35 @@ class ParallelPointTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("confirmedCriteria", point)
         self.assertNotIn("登录成功", coverage)
         states = [event["moduleGeneration"] for event in events if "moduleGeneration" in event]
+        self.assertTrue(all(state["concurrency"] == 2 for state in states))
         self.assertEqual(states[-1]["status"], "completed")
         self.assertEqual(states[-1]["stage"], "case_names")
         self.assertTrue(any(s["status"] == "reviewing" for s in states))
         self.assertTrue(all(m["pointCount"] == 1 for m in states[-1]["modules"]))
+
+    async def test_default_runs_four_groups_and_reports_the_same_limit(self):
+        active = peak = 0
+        ready = asyncio.Event()
+
+        async def generate(prompt, phase):
+            nonlocal active, peak
+            if not phase.startswith("draft-"):
+                return '{"issues":[]}'
+            active += 1
+            peak = max(peak, active)
+            if active == 4:
+                ready.set()
+            await asyncio.wait_for(ready.wait(), 1)
+            active -= 1
+            index = int(phase.rsplit("-", 1)[1])
+            ids = [f"O{4 * index + 1}"] if index < 4 else []
+            return json.dumps(point_output(ids, f"【登录】验证规则{index}"))
+
+        _, events = await self.run_points(generate, scope=scope_with_objects(13))
+        self.assertEqual(peak, 4)
+        self.assertEqual(
+            {e["moduleGeneration"]["concurrency"] for e in events if "moduleGeneration" in e}, {4}
+        )
 
     async def test_group_boundary_violation_is_repaired_before_review(self):
         group_calls = {}
@@ -139,7 +166,7 @@ class ParallelPointTests(unittest.IsolatedAsyncioTestCase):
                 canceled.append(phase)
 
         with self.assertRaisesRegex(RuntimeError, "group failed"):
-            await asyncio.wait_for(self.run_points(generate), 2)
+            await asyncio.wait_for(self.run_points(generate, point_draft_concurrency=2), 2)
         self.assertEqual(len(canceled), 1)
 
     async def test_correction_does_not_regenerate_groups_and_keeps_ids(self):
@@ -264,16 +291,16 @@ class ParallelPointTests(unittest.IsolatedAsyncioTestCase):
         async def generate(_prompt, phase):
             nonlocal count
             count += 1
-            if count == 2:
+            if count == 4:
                 started.set()
             try:
                 await asyncio.Event().wait()
             finally:
                 stopped.append(phase)
 
-        task = asyncio.create_task(self.run_points(generate))
+        task = asyncio.create_task(self.run_points(generate, scope=scope_with_objects(3)))
         await asyncio.wait_for(started.wait(), 1)
         task.cancel()
         with self.assertRaises(asyncio.CancelledError):
             await task
-        self.assertEqual(len(stopped), 2)
+        self.assertEqual(len(stopped), 4)

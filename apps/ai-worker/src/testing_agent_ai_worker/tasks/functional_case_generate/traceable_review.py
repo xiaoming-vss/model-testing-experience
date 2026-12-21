@@ -8,6 +8,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
+from testing_agent_ai_worker.agent.prompt import build_skill_message
 from testing_agent_ai_worker.tasks.runtime_json import ModelContractError
 
 from .coverage import account_for_goals, criterion_rows, preserve_unaffected, risk_findings
@@ -87,6 +88,7 @@ async def generate_traceable_points(
     skill_name: str,
     autonomous_review: bool = False,
     parallel_draft: bool = False,
+    point_rules: tuple[str, str] | None = None,
     goals: dict[str, dict] | None = None,
     previous_exclusions: list[dict] | None = None,
     point_revision: PointRevision | None = None,
@@ -101,6 +103,7 @@ async def generate_traceable_points(
     try:
         result = await _generate_reviewed_points(
             generation_input=generation_input,
+            point_rules=point_rules,
             material=material,
             scope=scope,
             workspace=workspace,
@@ -157,6 +160,7 @@ async def _generate_reviewed_points(
     point_revision: PointRevision | None,
     goals: dict[str, dict],
     previous_exclusions: list[dict],
+    point_rules: tuple[str, str] | None,
     groups: list[PointDraftGroup],
     progress: ModuleProgress | None,
 ) -> str:
@@ -219,9 +223,15 @@ async def _generate_reviewed_points(
 
     if goals:
         generation_input += "\n【独立推导的覆盖清单】\n" + json.dumps(goals, ensure_ascii=False)
+    draft_input = correction_input = generation_input
+    if point_rules:
+        core, group_rules = point_rules
+        loader = build_skill_message(skill_name=skill_name, body_text="", extra_instruction="")
+        correction_input = core + generation_input.removeprefix(loader)
+        draft_input = correction_input + "\n\n" + group_rules
     if groups and progress:
         raw = await generate_point_drafts(
-            prompt=generation_input,
+            prompt=draft_input,
             material=material,
             scope=scope,
             groups=groups,
@@ -396,7 +406,7 @@ async def _generate_reviewed_points(
         previous = candidate
         correction = "\n\n".join(
             [
-                generation_input,
+                correction_input,
                 "【当前候选】\n" + json.dumps(candidate, ensure_ascii=False),
                 "【尚未解决的审查意见】\n" + json.dumps(history, ensure_ascii=False),
             ]

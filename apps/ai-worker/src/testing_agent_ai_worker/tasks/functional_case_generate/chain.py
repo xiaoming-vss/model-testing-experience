@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import inspect
 import json
 import re
 from collections.abc import Callable
@@ -86,15 +88,58 @@ def _build_functional_relation_body(
     )
 
 
+POINT_RULE_FILES = (
+    "SKILL.md",
+    "prompts/test-point-design.md",
+    "prompts/test-point-self-review.md",
+    "references/input-fields.md",
+    "references/classification.md",
+    "references/design-method.md",
+    "references/decision-examples.md",
+)
+PARALLEL_RULE_FILE = "references/parallel-generation.md"
+
+
+def _point_rules(directory: Path, parallel: bool) -> tuple[str, str] | None:
+    """Load one immutable rule set per run, retaining local loading for partial skills."""
+    try:
+        core = [(directory / name).read_text(encoding="utf-8") for name in POINT_RULE_FILES]
+        group = (directory / PARALLEL_RULE_FILE).read_text(encoding="utf-8") if parallel else ""
+    except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
+        return None
+    if not all(text.strip() for text in core) or (parallel and not group.strip()):
+        return None
+    instruction = "平台已提供完整规则与输入，并负责校验。直接返回 JSON，不调用工具或读写文件。"
+    return "\n\n".join([instruction, *core]), group
+
+
+def _no_tool_options(factory: Callable[..., Any]) -> dict[str, Any]:
+    try:
+        inspect.signature(factory).bind_partial(tools=())
+    except (TypeError, ValueError):
+        return {}
+    return {"tools": ()}
+
+
 async def _run_traceable_phase(
-    *, factory, bot, config_path, workspace, session_key, prompt, phase, media_args
+    *, factory, bot, config_path, workspace, session_key, prompt, phase, media_args, inline=False
 ):
     phase_session = session_key if phase == "generate" else f"{session_key}:{phase}"
+    options = (
+        _no_tool_options(factory) if inline and phase.startswith(("draft-", "correct-")) else {}
+    )
+    if inline and phase.startswith("correct-"):
+        async with factory(config_path=config_path, workspace=workspace, **options) as reviser:
+            return await reviser.run(prompt, session_key=phase_session, **media_args)
     if phase.startswith("draft-"):
         _, dispatch, index = phase.split("-")
         with module_dispatch(workspace, f"points-{dispatch}-{index}") as directory:
-            child_workspace = prepare_module_workspace(directory, int(index))
-            async with factory(config_path=config_path, workspace=child_workspace) as child:
+            child_workspace = prepare_module_workspace(
+                directory, int(index), copy_skills=not inline
+            )
+            async with factory(
+                config_path=config_path, workspace=child_workspace, **options
+            ) as child:
                 return await child.run(prompt, session_key=phase_session, **media_args)
     if phase.startswith("audit-"):
         # Agent contexts serialize their own calls; separate contexts permit independent reviews.
@@ -164,6 +209,12 @@ async def run_functional_skill_step(
                 )
             if not workspace:
                 raise UserFacingError("测试点生成缺少工作目录")
+            parallel = not is_revision and point_revision is None
+            point_rules = await asyncio.to_thread(
+                _point_rules,
+                Path(workspace) / "skills" / skill_name,
+                parallel and len(scope.get("testObjects", [])) >= 2,
+            )
             goals = {}
             previous_exclusions = []
             if is_revision:
@@ -200,7 +251,8 @@ async def run_functional_skill_step(
                 goals=goals,
                 previous_exclusions=previous_exclusions,
                 generation_input=message,
-                parallel_draft=not is_revision,
+                parallel_draft=parallel,
+                point_rules=point_rules,
                 point_revision=point_revision,
                 skill_name=skill_name,
                 material=projected,
@@ -216,6 +268,7 @@ async def run_functional_skill_step(
                     prompt=prompt,
                     phase=phase,
                     media_args=media_args,
+                    inline=point_rules is not None,
                 ),
             )
         analysis_material = (

@@ -135,11 +135,13 @@ class FunctionalCaseExecutor(TaskExecutor):
         skill_runner=run_functional_skill_step,
         detailed_batch_runner=run_functional_detailed_case_batches,
         attachment_downloader=None,
+        point_draft_concurrency: int = 4,
         detailed_case_concurrency: int = 4,
         review_concurrency: int = 4,
         review_limiter: BoundedSemaphore | None = None,
     ) -> None:
         self.agent_config = agent_config
+        self.point_draft_concurrency = point_draft_concurrency
         self.detailed_case_concurrency = detailed_case_concurrency
         self.review_concurrency = review_concurrency
         self.review_limiter = review_limiter or BoundedSemaphore(review_concurrency)
@@ -208,6 +210,7 @@ class FunctionalCaseExecutor(TaskExecutor):
                     report=report,
                     task_id=str(task.task_id),
                     run_id=str(task.attempt_id),
+                    point_draft_concurrency=self.point_draft_concurrency,
                     detailed_case_concurrency=self.detailed_case_concurrency,
                     review_concurrency=self.review_concurrency,
                     review_limiter=self.review_limiter,

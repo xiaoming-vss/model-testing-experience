@@ -16,6 +16,7 @@ worker_id = {{ .Values.config.worker.worker_id | default "" | toJson }}
 poll_interval_seconds = {{ int64 .Values.config.worker.poll_interval_seconds }}
 heartbeat_interval_seconds = {{ int64 .Values.config.worker.heartbeat_interval_seconds }}
 max_concurrent_tasks = {{ int64 .Values.config.worker.max_concurrent_tasks }}
+point_draft_concurrency = {{ int64 .Values.config.worker.point_draft_concurrency | default 4 }}
 detailed_case_concurrency = {{ int64 .Values.config.worker.detailed_case_concurrency | default 4 }}
 traceable_review_concurrency = {{ int64 .Values.config.worker.traceable_review_concurrency | default 4 }}
 traceable_review_global_concurrency = {{ int64 .Values.config.worker.traceable_review_global_concurrency | default 4 }}

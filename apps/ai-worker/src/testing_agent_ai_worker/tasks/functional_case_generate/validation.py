@@ -53,6 +53,7 @@ class ValidationContext:
     report: Callable[[dict], None | Awaitable[None]]
     task_id: str = ""
     run_id: str = ""
+    point_draft_concurrency: int = 4
     detailed_case_concurrency: int = 4
     review_draft: dict | None = None
     review_concurrency: int = 4

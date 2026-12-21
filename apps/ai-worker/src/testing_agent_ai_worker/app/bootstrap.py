@@ -135,6 +135,7 @@ def build_task_runner(
             api_match_executor=ApiInterfaceMatchExecutor(agent_config=settings.agent.active),
             functional_executor=FunctionalCaseExecutor(
                 agent_config=settings.agent.active,
+                point_draft_concurrency=settings.worker.point_draft_concurrency,
                 detailed_case_concurrency=settings.worker.detailed_case_concurrency,
                 review_concurrency=settings.worker.traceable_review_concurrency,
                 review_limiter=threading.BoundedSemaphore(

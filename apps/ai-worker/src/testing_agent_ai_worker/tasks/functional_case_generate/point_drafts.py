@@ -89,8 +89,8 @@ async def generate_point_drafts(
     progress: ModuleProgress,
     generate: Callable[[str, str], Awaitable[Any]],
 ) -> str:
-    """Generate at most two isolated groups concurrently, then merge before review."""
-    slots = asyncio.Semaphore(2)
+    """Generate isolated groups concurrently, then merge before review."""
+    slots = asyncio.Semaphore(progress.concurrency)
     dispatch = uuid4().hex
     execution = context.get()
     stopping = False

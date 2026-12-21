@@ -180,6 +180,8 @@ browser_executable_path = ""
 
 [ai_worker.worker]
 max_concurrent_tasks = 2
+# 每次测试点初稿的分组并发，范围 1 至 32
+point_draft_concurrency = 4
 # 每次完整用例生成的正文并发，范围 1 至 32
 detailed_case_concurrency = 4
 # 单次测试点审查及本 Worker 进程的并发上限
