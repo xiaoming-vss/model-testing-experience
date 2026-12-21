@@ -1,7 +1,7 @@
 # 功能测试链路排查：Skill 业务规则归属与编辑后的关联维护
 
 - 日期为 2026-12-21。
-- 状态为已完成代码整改与自动化回归，待默认技能同步与真实环境验收。
+- 状态为已完成代码整改、自动化回归与默认技能 S3 同步回读，待重启本地 Worker 及真实环境验收。
 - 负责人为平台维护团队，涉及 Studio、控制面和 AI Worker。
 - 来源为本次需求讨论、当前工作区实现、现有回归用例和内存样例验证。前三节保留排查时的行为、内存复现和当时的建议。现行处理见文末[整改落地对照](#四整改落地对照)。
 - 关联依据包括 [ADR 0086 独立审核](../control-plane/adr/0086-functional-skill-review.md)、[ADR 0087 审核草稿](../control-plane/adr/0087-functional-review-draft.md)、[ADR 0088 定向复核](../control-plane/adr/0088-functional-target-recheck.md)、[ADR 0089 业务规则归属](../control-plane/adr/0089-functional-skill-inputs.md)。
@@ -148,4 +148,4 @@
 | P1 | 规则和入口 | 业务修补交给技能，程序校验冻结引用。支持单条编辑、删除和证据重绑。[ADR 0092](../control-plane/adr/0092-functional-revision-and-upstream-drift.md) |
 | P2 | 跨阶段回归 | 已串联候选编辑、采用切换、图谱读取、导入预览和引用解除。[验收记录及技能摘要](2026-12-21-functional-traceability-verification.md) |
 
-本地运行验收待技能存储可用并完成同步回读后执行。另需在隔离 MySQL、真实浏览器和真实 LLM 上验证并发、交互与业务判断。
+本分支合入 `dev` 后，5 个变更默认技能（共 61 个文件）已完成本地真实 S3 同步并逐文件回读核对路径、大小与 SHA-256。待重启本地 AI Worker 加载新代码后，在隔离 MySQL、真实浏览器和真实 LLM 上验证并发、交互与业务判断。

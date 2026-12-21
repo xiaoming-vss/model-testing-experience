@@ -1,7 +1,7 @@
 # 功能候选跨阶段回归与技能清单
 
 - 日期：2026-12-21
-- 状态：自动化回归已执行，技能发布回读与真实环境验收待完成
+- 状态：自动化回归与默认技能真实 S3 同步回读已完成，待重启本地 AI Worker 并执行真实环境验收
 - 负责人：平台维护团队
 - 来源：分支 `xiaoming-vss/func-skills-traceability`，比较基线 `dev` 的 `8893455f`，前三阶段提交 `1521c387`、`e3603a67`、`3975c720`
 - 关联：[排查与整改对照](2026-12-21-functional-skills-and-traceability.md)、[引用保护](../control-plane/adr/0090-candidate-references-and-revisions.md)、[编辑证据](../control-plane/adr/0091-functional-edit-evidence.md)、[修订及版本差异](../control-plane/adr/0092-functional-revision-and-upstream-drift.md)
@@ -31,9 +31,9 @@
 
 ## 技能发布状态
 
-按[默认技能初始化与覆盖更新](../control-plane/skills.md#初始化与覆盖更新)，在 `apps/control-plane` 执行 `uv run --locked python -m testing_agent.cli.skills default-skills`，返回“S3 文件存储未启用”。未发布，未回读。**本地运行验收待技能存储可用并完成同步回读后执行**。
+合并到 `dev`（`4c4ee022`）并确认本地 AI 任务队列无 `pending`/`claimed`/`running` 任务后，已在主仓库 `apps/control-plane` 使用启用了真实 S3 的本地配置执行 `uv run --locked python -m testing_agent.cli.skills default-skills`（共同步 28 个默认技能）。随后对本次发生变更的 5 个默认技能、共 61 个文件逐项从真实 S3 下载字节并核对相对路径、文件大小、数据库 manifest 摘要与工作树 SHA-256，全部一致（`ALL_OK: 5 skills, 61 files verified from real S3`）。本地正在运行的 `mtx-ai-worker` 进程需重启以加载合入后的新代码，随后可开展真实环境运行验收。
 
-以下是 `git diff --name-only dev..HEAD -- apps/control-plane/default-skills/` 列出的 5 个技能、8 个变更文件的工作树字节摘要。路径相对于仓库根目录。已核对工作树与分支提交内容一致。
+以下是 `git diff --name-only 8893455f..4c4ee022 -- apps/control-plane/default-skills/` 列出的 5 个技能、8 个变更文件的工作树与 S3 回读 SHA-256 摘要（路径相对于仓库根目录）：
 
 | 文件 | 工作树 SHA-256 |
 |---|---|
@@ -48,7 +48,7 @@
 
 ## 外部验收
 
-1. 启用本地 Worker 实际使用的技能存储后同步并回读完整技能目录，逐项核对路径、大小和 SHA-256，再开展本地运行验收。
+1. 重启本地 `mtx-ai-worker`（及按需重启控制面）以加载 `dev` 新代码，并基于已同步校验的默认技能开展本地运行验收。
 2. 使用可丢弃的空 MySQL 测试库验证并发采用、派发、回写和处置期间的事务锁及回滚。使用隔离存储执行真实文件读写与签名下载中断恢复。
 3. 在真实浏览器核对宽窄屏和浅深色下的漂移提示、生成确认、删除预览、步骤重绑与保存后回读。
 4. 使用已发布技能和真实模型核验混合依据、排除恢复、定向复核的结论与成本，并执行 Pi 工具、子任务和恢复冒烟。
