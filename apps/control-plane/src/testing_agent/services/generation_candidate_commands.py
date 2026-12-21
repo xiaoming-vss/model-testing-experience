@@ -172,7 +172,7 @@ class CandidateCommands:
                     reconcile_point_edit(original, edited)
                     content = json.dumps(edited, ensure_ascii=False)
             except (KeyError, TypeError, AttributeError, json.JSONDecodeError) as exc:
-                raise dynamic_error(ErrBadRequest, "测试点或判据结构无效") from exc
+                raise dynamic_error(ErrBadRequest, "测试点或断言结构无效") from exc
             except ValueError as exc:
                 raise dynamic_error(ErrBadRequest, str(exc)) from exc
         if kind == "function" and stage == "detailed_cases":

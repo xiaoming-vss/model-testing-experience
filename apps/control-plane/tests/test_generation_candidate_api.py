@@ -638,9 +638,12 @@ def test_point_edit_compares_saved_candidate_even_when_form_drops_reviews(api): 
         scopeQuestionIds=[],
     )
     point = dict(
-        id="P1",
+        id="tp-1",
         module="登录",
-        name="【登录】验证提交",
+        entry="登录",
+        precondition="访客",
+        assertions=[dict(id="tp-1.a1", check="成功", materialBlockIds=["B1"])],
+        title="【登录】验证提交",
         dimension="功能场景",
         basis="direct",
         confirmedCriteria=dict(expectedResult="成功"),
@@ -654,20 +657,10 @@ def test_point_edit_compares_saved_candidate_even_when_form_drops_reviews(api): 
         suggestion="补充",
         **refs,
     )
-    goal = dict(
-        id="G1",
-        context="访客",
-        action="提交",
-        expected="成功",
-        pointIds=["P1"],
-        materialBlockIds=["B1"],
-    )
     saved = dict(
-        schemaVersion="1.0",
+        schemaVersion="2.0",
         artifactType="traceable_test_points",
         testPoints=[point],
-        coverageGaps=[],
-        acceptanceCriteria=[goal],
         reviewIssues=[issue],
         reviewStatus="independent_review_failed",
     )
@@ -696,15 +689,12 @@ def test_point_edit_compares_saved_candidate_even_when_form_drops_reviews(api): 
             ),
         )
 
-    assert update(dict(saved, acceptanceCriteria=[])).status_code == 400
-    assert update(dict(saved, testPoints=[], acceptanceCriteria=[])).status_code == 400
-    response = update(
-        dict(saved, testPoints=[dict(point, name="【登录】验证取消")], reviewIssues=[])
-    )
+    assert update(dict(saved, testPoints=[dict(point, assertions=[])])).status_code == 400
+    response = update(dict(saved, testPoints=[dict(point, title="验证取消")], reviewIssues=[]))
     assert response.status_code == 200, response.text
     result = json.loads(response.json()["data"]["content"])
     assert result["reviewIssues"] == [issue]
-    assert result["acceptanceCriteria"][0]["needsReview"]
+    assert result["reviewStatus"] == "self_review_only"
     assert "confirmedCriteria" not in result["testPoints"][0]
 
 

@@ -5,6 +5,12 @@ from pathlib import Path
 
 import pytest
 from support.requirement_analysis import example
+from support.requirement_versions import (
+    detailed_cases,
+    frozen_point,
+    points_artifact,
+    scope_artifact,
+)
 
 from testing_agent.core.errors import AppError
 from testing_agent.services.generation_artifact_validation import validate_generation_artifact
@@ -54,8 +60,9 @@ async def test_function_stage_rejects_invalid_json():
 
 async def test_test_scope_edit_validates_references_and_rejects_legacy():
     value = {
-        "schemaVersion": "1.0",
+        "schemaVersion": "2.0",
         "artifactType": "test_scope_impact_risk",
+        "nonTestableBlocks": [],
         "testObjects": [
             {
                 "id": "TO1",
@@ -64,6 +71,8 @@ async def test_test_scope_edit_validates_references_and_rejects_legacy():
                 "description": "关注记录",
                 "sourceBlockIds": ["b1"],
                 "basisStatus": "confirmed",
+                "entries": ["保存"],
+                "exclusions": [],
             }
         ],
         "impactAreas": [],
@@ -91,8 +100,9 @@ def test_downstream_rejects_old_analysis_and_accepts_current_contract():
     from testing_agent.domain.test_scope_analysis import parse_test_scope
 
     current = {
-        "schemaVersion": "1.0",
+        "schemaVersion": "2.0",
         "artifactType": "test_scope_impact_risk",
+        "nonTestableBlocks": [],
         "testObjects": [],
         "impactAreas": [],
         "risks": [],
@@ -112,8 +122,8 @@ async def test_function_review_metadata_stays_in_candidate_only():
     case = {"case_id": "C1", "case_title": "保存", "case_module": "编辑"}
     baseline = validate_function_candidate_cases([case])
     data = {
-        "cases": [{**case, "sourcePoints": [{"stage": "case_names", "pointId": "P1"}]}],
-        "reviewIssues": [{"kind": "unmet_target", "caseIds": ["C1"], "testPointIds": ["P1"]}],
+        "cases": [{**case, "sourcePoints": [{"stage": "case_names", "pointId": "tp-1"}]}],
+        "reviewIssues": [{"kind": "unmet_target", "caseIds": ["C1"], "testPointIds": ["tp-1"]}],
     }
     content, format_ = await validate_generation_artifact(
         "function", "detailed_cases", json.dumps(data), {}
@@ -124,26 +134,20 @@ async def test_function_review_metadata_stays_in_candidate_only():
 
 
 async def test_condition_links_are_bound_to_frozen_points_and_paired_steps():
-    goal = {
-        "id": "G1",
-        "context": "会员",
-        "action": "续费",
-        "expected": "有效期增加",
-        "pointIds": ["P1"],
-        "materialBlockIds": ["A"],
+    goal = dict(assertionId="tp-1.a1", pointId="tp-1", check="有效期增加", materialBlockIds=["A"])
+    snapshot = {
+        "source": {},
+        "config": {"caseNames": json.dumps({"testPoints": [frozen_point(goal)]})},
     }
-    snapshot = {"source": {}, "config": {"caseNames": json.dumps({"acceptanceCriteria": [goal]})}}
     case = {
         "case_id": "C1",
         "case_module": "会员",
         "case_title": "续费",
-        "sourcePoints": [{"stage": "case_names", "pointId": "P1"}],
+        "sourcePoints": [{"stage": "case_names", "pointId": "tp-1"}],
         "test_steps": ["1. 续费"],
         "expected_results": ["1. 有效期增加"],
     }
     link = {
-        "assertionId": "G1.1",
-        "assertion": "有效期增加",
         "caseId": "C1",
         "step": 1,
         "action": "1. 续费",
@@ -155,7 +159,7 @@ async def test_condition_links_are_bound_to_frozen_points_and_paired_steps():
         return await validate_generation_artifact(
             "function",
             "detailed_cases",
-            json.dumps({"cases": [case], "acceptanceEvidence": rows}),
+            json.dumps({"cases": [case], "assertionEvidence": rows}),
             snapshot,
             editing=editing,
         )
@@ -163,7 +167,7 @@ async def test_condition_links_are_bound_to_frozen_points_and_paired_steps():
     await verify([evidence])
     for rows in (
         [],
-        [dict(evidence, expected="通过")],
+        [dict(evidence, check="通过")],
         [dict(evidence, evidence=[])],
         [dict(evidence, evidence=[link, link])],
     ):
@@ -181,7 +185,7 @@ async def test_condition_links_are_bound_to_frozen_points_and_paired_steps():
             await verify([dict(evidence, evidence=[{**link, **change}])])
     case["expected_results"][0] = "1. 有效期延长一个月"
     updated, _ = await verify([evidence], editing=True)
-    row = json.loads(updated)["acceptanceEvidence"][0]
+    row = json.loads(updated)["assertionEvidence"][0]
     assert row["status"] == "needs_review"
     assert row["evidence"][0]["expected"] == case["expected_results"][0]
 
@@ -201,7 +205,7 @@ async def test_current_library_and_repairs_require_real_source_links():
     source = {
         "source": {"sourceContent": json.dumps({"materialBlocks": [{"id": "b"}]})},
         "config": {
-            "caseNames": {"testPoints": [{"id": "p"}]},
+            "caseNames": points_artifact(),
             "historyCasePlanning": {"currentCases": [original]},
         },
     }
@@ -212,10 +216,22 @@ async def test_current_library_and_repairs_require_real_source_links():
         "caseId": "c",
         "caseSnapshotId": original["caseSnapshotId"],
         "original": original,
-        "pointRefs": [ref, {"stage": "case_names", "pointId": "p"}],
+        "coveredAssertionIds": ["tp-1.a1"],
+        "pointRefs": [ref, {"stage": "case_names", "pointId": "tp-1"}],
     }
     artifact = {
         "historicalCaseFindings": [finding],
+        "assertionEvidence": [
+            dict(
+                assertionId="tp-1.a1",
+                pointId="tp-1",
+                check="展示结果",
+                materialBlockIds=["B1"],
+                historicalCaseId="c",
+                status="historical",
+                evidence=[],
+            )
+        ],
         "cases": [],
         "coverageChecks": [
             {"caseId": "c", "blockId": "b", "target": "提交成功", "status": "matched"}
@@ -277,26 +293,26 @@ async def test_pending_cannot_hide_confirmed_requirements_or_claim_evidence():
 
     item = dict(text="文案", status="unconfirmed", materialBlockIds=["b"])
     material = dict(functions=[dict(sections=[dict(items=[item])])])
-    goal = dict(id="G", materialBlockIds=["b"], pointIds=["p"])
+    goal = dict(assertionId="tp-1.a1", check="文案", materialBlockIds=["b"], pointId="tp-1")
     artifact = dict(
         cases=[],
-        acceptanceEvidence=[dict(goal, status="pending", evidence=[])],
+        assertionEvidence=[dict(goal, status="pending", evidence=[])],
         pendingConfirmations=[dict(blockId="b", items=["文案"])],
     )
     validate_pending(artifact, material, {})
-    validate_evidence(artifact, [goal])
+    validate_evidence(artifact, [frozen_point(goal)])
     with pytest.raises(ValueError):
         validate_pending(
             artifact,
             material,
-            dict(testPoints=[dict(id="p", confirmedCriteria=dict(expectedResult="已确认"))]),
+            dict(testPoints=[dict(id="tp-1", confirmedCriteria=dict(expectedResult="已确认"))]),
         )
     item["status"] = "confirmed"
     with pytest.raises(ValueError):
         validate_pending(artifact, material, {})
-    artifact["acceptanceEvidence"][0]["evidence"] = [{}]
+    artifact["assertionEvidence"][0]["evidence"] = [{}]
     with pytest.raises(ValueError):
-        validate_evidence(artifact, [goal])
+        validate_evidence(artifact, [frozen_point(goal)])
 
 
 @pytest.mark.parametrize("history", [None, {}, {"currentCases": []}])
@@ -309,19 +325,12 @@ async def test_external_case_checks_frozen_links_once(history, monkeypatch):
     check = Mock(wraps=shared.validate_coverage_links)
     monkeypatch.setattr(shared, "validate_coverage_links", check)
     monkeypatch.setattr(external, "validate_coverage_links", check)
-    config = {"caseNames": {"testPoints": [{"id": "P1"}]}}
+    config = {"caseNames": points_artifact()}
     if history is not None:
         config["historyCasePlanning"] = history
     snapshot = {"config": config, "source": {"sourceContent": "{}"}}
-    case = {
-        "case_id": "C1",
-        "case_title": "保存",
-        "case_module": "编辑",
-        "test_steps": ["保存"],
-        "expected_results": ["成功"],
-        "sourcePoints": [{"stage": "case_names", "pointId": "P1"}],
-    }
-    artifact = {"cases": [case], "historicalCaseFindings": []}
+    artifact = dict(json.loads(detailed_cases()), historicalCaseFindings=[])
+    case = artifact["cases"][0]
     await external.validate_external("detailed_cases", json.dumps(artifact), snapshot, {})
     check.assert_called_once()
     case["sourcePoints"].append({"stage": "case_names", "pointId": "unknown"})
@@ -334,23 +343,14 @@ async def test_external_pending_only_point_does_not_require_fabricated_coverage(
 
     item = dict(text="文案", status="unconfirmed", materialBlockIds=["b"])
     material = dict(functions=[dict(sections=[dict(items=[item])])])
-    goal = dict(id="G", materialBlockIds=["b"], pointIds=["P2"])
-    point = dict(id="P2", materialBlockIds=["b"])
-    points = dict(testPoints=[{"id": "P1"}, point], acceptanceCriteria=[goal])
+    goal = dict(assertionId="tp-2.a1", check="文案", materialBlockIds=["b"], pointId="tp-2")
+    point = dict(frozen_point(goal), materialBlockIds=["b"])
+    points = points_artifact()
+    points["testPoints"].append(point)
     snapshot = dict(config=dict(caseNames=points), source=dict(sourceContent=json.dumps(material)))
-    case = dict(
-        case_id="C1",
-        case_title="保存",
-        case_module="编辑",
-        test_steps=["保存"],
-        expected_results=["成功"],
-        sourcePoints=[dict(stage="case_names", pointId="P1")],
-    )
-    artifact = dict(
-        cases=[case],
-        acceptanceEvidence=[dict(goal, status="pending", evidence=[])],
-        pendingConfirmations=[dict(blockId="b", items=["文案"])],
-    )
+    artifact = json.loads(detailed_cases())
+    artifact["assertionEvidence"].append(dict(goal, status="pending", evidence=[]))
+    artifact["pendingConfirmations"] = [dict(blockId="b", items=["文案"])]
     await validate_external("detailed_cases", json.dumps(artifact), snapshot, {})
     point["materialBlockIds"].append("confirmed")
     with pytest.raises(ExternalInputError):
@@ -360,3 +360,20 @@ async def test_external_pending_only_point_does_not_require_fabricated_coverage(
     snapshot["source"]["sourceContent"] = json.dumps(material)
     with pytest.raises(ExternalInputError):
         await validate_external("detailed_cases", json.dumps(artifact), snapshot, {})
+
+
+def test_material_blocks_form_a_complete_disjoint_partition():
+    from testing_agent.domain.test_scope_analysis import validate_test_scope
+
+    material = dict(materialBlocks=[dict(id="B1"), dict(id="B2")])
+    scope = scope_artifact()
+    with pytest.raises(ValueError, match="遗漏"):
+        validate_test_scope(scope, material)
+    ignored = dict(blockId="B2", reason="目录")
+    scope["nonTestableBlocks"] = [ignored]
+    validate_test_scope(scope, material)
+    for key in ("B1", "B2", "unknown"):
+        with pytest.raises(ValueError):
+            validate_test_scope(
+                dict(scope, nonTestableBlocks=[ignored, dict(blockId=key, reason="标题")]), material
+            )

@@ -15,7 +15,7 @@ from testing_agent.services.agent_review_view import view
 def test_upstream_answer_never_promotes_downstream_candidate(route):
     candidate = SimpleNamespace(candidate_id="C", snapshot_id="S", source_snapshot_json={})
     grant = SimpleNamespace(grant_id="G", user_id="U")
-    question = dict(id="Q", question="是否允许撤回", critical=False, location="TP1", route=route)
+    question = dict(id="Q", question="是否允许撤回", critical=False, location="tp-1", route=route)
     report = dict(summary="待核对", suggestion="补充结果", questions=[question])
     check = record(candidate, None, Record(content=json.dumps(report)), grant)
     answer = dict(id="Q", answer="不允许", source="document", evidence="B1")
