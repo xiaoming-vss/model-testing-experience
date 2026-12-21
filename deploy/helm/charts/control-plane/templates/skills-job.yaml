@@ -29,6 +29,7 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- include "control-plane.initConfig" . | nindent 6 }}
       containers:
         - name: skills-sync
           image: {{ include "control-plane.image" . | quote }}
@@ -53,6 +54,10 @@ spec:
             {{- toYaml .Values.skillsSync.resources | nindent 12 }}
       volumes:
         - name: config
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+        - name: config-template
           configMap:
             name: {{ include "control-plane.fullname" . }}-config
             defaultMode: 0444

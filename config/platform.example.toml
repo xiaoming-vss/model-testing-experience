@@ -141,10 +141,12 @@ stream_idle_timeout_seconds = 300
 provider_request_timeout_seconds = 300
 
 [ai_worker.agent.pi]
+reasoning = true
+thinking_level = "max"
 stream_idle_timeout_seconds = 300
 run_timeout_seconds = 1800
 context_window_tokens = 500000
-max_output_tokens = 65536
+max_output_tokens = 131072
 api = "openai-completions"
 
 # 代码风险分析与仓库画像当前仅支持 Pi 后端；

@@ -69,9 +69,9 @@ class PiConfig(BaseModel):
         "openai-completions"
     )
     context_window_tokens: int = Field(default=500000, gt=0)
-    max_output_tokens: int = Field(default=65536, gt=0)
-    reasoning: bool = False
-    thinking_level: Literal["off", "minimal", "low", "medium", "high", "xhigh", "max"] = "off"
+    max_output_tokens: int = Field(default=131072, gt=0)
+    reasoning: bool = True
+    thinking_level: Literal["off", "minimal", "low", "medium", "high", "xhigh", "max"] = "max"
 
 
 AgentBackendConfig: TypeAlias = NanobotConfig | PiConfig

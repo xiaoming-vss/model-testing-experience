@@ -2,7 +2,7 @@
 
 - 状态：现行
 - 负责人：release owner
-- 最近复核：2026-11-19
+- 最近复核：2026-12-17
 - 复核周期：每季度
 - 适用范围：Compose 与 Kubernetes 的平台发布、升级和回滚
 - 变更/废弃：按[规范变更检查清单](agents/domain.md#规范变更检查清单)执行。
@@ -26,8 +26,8 @@
 | 代码与测试 | 按[验证命令矩阵](commands.md#按变更选择入口)执行受影响项目和根目录检查；跨项目协议同时验证生产方和消费方 | 实际命令、通过/失败/跳过数量 |
 | 文档 | 运行 `python3 scripts/check_docs.py`；新增 ADR 或规范变更已完成复核 | 结果 |
 | 锁文件与镜像 | `scripts/build_images.sh` 通过；记录六个镜像的 ID 和 registry digest | 构建日志、digest 清单 |
-| 配置 | 使用 `config/platform.example.toml` 核对新增字段；本地 `config/platform.toml` 不提交；外部 MySQL/Redis 使用对应 overlay | 配置差异摘要 |
-| K8s values | 填写目标 namespace 和镜像 digest 后运行 strict 配置一致性检查 | 检查退出码 |
+| 本地与 Compose 配置 | 使用 `config/platform.example.toml` 核对新增字段；本地 `config/platform.toml` 不提交；外部 MySQL/Redis 使用对应 overlay | 配置差异摘要 |
+| K8s values | 核对 namespace、镜像 digest 和 Secret 键名；执行 Helm lint、渲染和配置测试 | 检查退出码 |
 | 数据库 | 确认只有唯一 baseline `20261103_0001_v1_baseline` 或已按发布策略新增 revision；空库 `alembic upgrade head` 可完成 | `alembic current` / `heads` 输出 |
 | 备份 | 迁移数据库、修改桶/前缀或扩大回收范围前完成联合备份并 verify | 快照路径、verify 结果 |
 | 技能 | 确认 `apps/control-plane/default-skills/` 已进入镜像；K8s `skillsSync` 成功，或 Compose 已执行技能同步 | 技能数量/签名、同步日志 |

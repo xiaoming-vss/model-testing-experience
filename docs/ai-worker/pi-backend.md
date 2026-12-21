@@ -13,14 +13,16 @@ Pi 是 `apps/ai-worker` 内的一个执行底座，不是独立项目。业务�
 backend = "pi" # nanobot（默认）或 pi
 
 [ai_worker.agent.pi]
+reasoning = true
+thinking_level = "max"
 api = "openai-completions"
 context_window_tokens = 500000
-max_output_tokens = 65536
+max_output_tokens = 131072
 stream_idle_timeout_seconds = 300
 run_timeout_seconds = 1800
 ```
 
-模型上下文和输出上限应符合部署所用模型；支持 `openai-completions`、`openai-responses`、`anthropic-messages` 接口。推理模型可配置 `reasoning = true` 和 `thinking_level`。模型 ID、地址和 key 从平台任务凭据获取，不写入镜像或模板。
+模型上下文和输出上限应符合部署所用模型；支持 `openai-completions`、`openai-responses`、`anthropic-messages` 接口。Pi 默认开启推理并请求最高档。DeepSeek 官方 OpenAI 兼容端点的 Flash、Pro 及 V4 同名模型显式声明 max。其他模型由 Pi 按其声明的能力选择支持的档位，部分服务只提供思考开关。可通过 `thinking_level` 显式覆盖，非推理模型可设 `reasoning = false`。模型 ID、地址和 key 从平台任务凭据获取，不写入镜像或模板。
 
 ```sh
 python3 scripts/manage.py configure --mode docker

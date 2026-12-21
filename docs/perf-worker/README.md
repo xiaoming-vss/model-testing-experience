@@ -163,7 +163,7 @@ k6 退出码语义：`0` 执行完成，`99` 阈值不达标但执行完成，�
 
 ## 当前限制
 
-- 已接入控制面 poll 模式和 Compose；Helm chart 和 K8s 部署尚未提供。
+- 已接入控制面 poll 模式和 Compose；K8s 通过[独立 Helm Chart](../deployment-k8s.md#perf-worker)部署。
 - 一个 Worker 同时只执行一个 k6 任务；压测并发通过增加 Worker 实例完成。
 - 不引入 Redis 唤醒，领取延迟由 2 秒轮询决定。
 - 步骤按线性顺序执行，不支持任意条件分支和循环。

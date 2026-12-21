@@ -6,7 +6,7 @@
 
 This monorepo contains six deployed applications under apps/ (studio, control-plane, ai-worker, api-ui-worker, integration-worker and perf-worker) and a standalone Go client (cli). Preserve each project's dependency files, lockfile, Dockerfile and startup entry point. Read the target project's AGENTS.md, then use [CONTEXT-MAP.md](CONTEXT-MAP.md) to find its context and relevant ADRs before business-code changes. All substantive documentation lives under docs/<project>/; app READMEs are navigation and startup entry points.
 
-Deployment source of truth: config/platform.example.toml plus local ignored config/platform.toml. Generate runtime configuration through scripts/manage.py. Do not commit secrets, generated configuration, databases, worker runtime state or dependency directories.
+Kubernetes uses independently maintained charts under `deploy/helm/charts` and existing Secrets (see [ADR 0083](docs/control-plane/adr/0083-kubernetes-chart-configuration.md)). Local and Compose deployment source of truth: config/platform.example.toml plus local ignored config/platform.toml. Generate runtime configuration through scripts/manage.py. Do not commit secrets, generated configuration, databases, worker runtime state or dependency directories.
 
 When publishable files under `apps/control-plane/default-skills/` change, [sync the default skills](docs/control-plane/skills.md#初始化与覆盖更新) to the skill store used by the local AI Worker before local runtime acceptance. Read back the published files and verify their paths and SHA-256 digests against the working tree. If sync or verification is blocked, report the blocker and mark local runtime acceptance as pending.
 

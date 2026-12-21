@@ -2,7 +2,7 @@
 
 - 状态：现行
 - 负责人：platform maintainers
-- 最近复核：2026-12-15
+- 最近复核：2026-12-17
 - 复核周期：每季度
 - 适用范围：全仓库检查、测试、构建与部署校验命令
 - 变更/废弃：按[规范变更检查清单](agents/domain.md#规范变更检查清单)执行；影响跨项目契约时先记录 ADR 并通知消费方。
@@ -38,8 +38,7 @@
 | 全库检查与测试数据专项同步 | `python3 scripts/manage.py migrate --check` / `python3 scripts/manage.py migrate --sync-test-data` | 已盖戳 MySQL；写入结构前按[部署流程](deployment.md#已盖戳-mysql-的测试数据结构同步)备份并停写 |
 | K8s chart 静态检查 | `for chart in deploy/helm/charts/*; do helm lint "$chart"; done` | 已安装 Helm；K8s 不是本地默认部署方式 |
 | Helm chart 模板检查 | `python3 -m unittest tests.test_helm_charts -v` | 已安装 Helm；复制自检不依赖 Helm，渲染用例在未安装时跳过 |
-| K8s values 模板一致性检查 | `python3 scripts/check_k8s_config.py` | Python 3.11+；对比 `config/platform.example.toml` 与 chart 默认 values，不访问集群 |
-| K8s values 部署一致性检查 | `python3 scripts/check_k8s_config.py --platform-config config/platform.toml --values-dir .runtime/k8s` | 已执行 `init` 并填写实际 values；strict，关键字段缺失或漂移时非零 |
+| K8s 配置与 Secret 检查 | `python3 -m unittest tests.test_k8s_config -v` | Python 3.11+、Helm、PyYAML；执行模板中的初始化命令，校验 TOML、Secret 引用、Hook 和应用字段，不访问集群 |
 | 文档一致性检查 | `python3 scripts/check_docs.py` | 默认不访问外部网络；`--check-urls` 可选检查外部链接 |
 | 文档检查脚本测试 | `python3 -m unittest tests.test_documents -v` | — |
 | Agent CLI 查询来源核对 | `python3 -m unittest tests.test_agent_cli_sources -v` | 需要已初始化的控制面 .venv。检查 [P0 清单](records/2026-12-15-agent-cli-operations.json) 以及十七项 Agent GET、五项生成 POST 与四项创建相关 POST 路由与本地 OpenAPI |

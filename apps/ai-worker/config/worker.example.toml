@@ -34,9 +34,9 @@ executable = "pi"
 run_timeout_seconds = 1800
 api = "openai-completions"
 context_window_tokens = 500000
-max_output_tokens = 65536
-reasoning = false
-thinking_level = "off"
+max_output_tokens = 131072
+reasoning = true
+thinking_level = "max"
 
 # 当前仅支持 Pi 后端；[agent].backend 为 nanobot 时任务会明确失败。
 [code_risk_analysis]

@@ -77,7 +77,7 @@ executable = "pi"
 run_timeout_seconds = 1800
 api = "openai-completions"
 context_window_tokens = 500000
-max_output_tokens = 65536
+max_output_tokens = 131072
 ```
 
 Nanobot 后端启动时还会写入 `NANOBOT_STREAM_IDLE_TIMEOUT_S` 与 `NANOBOT_OPENAI_COMPAT_TIMEOUT_S`。

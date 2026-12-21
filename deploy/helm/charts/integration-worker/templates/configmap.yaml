@@ -1,5 +1,3 @@
-# integration-worker 运行配置；由 values.config 渲染成 TOML，
-# 挂载到容器的 /app/config/local.toml。
 apiVersion: v1
 kind: ConfigMap
 metadata:

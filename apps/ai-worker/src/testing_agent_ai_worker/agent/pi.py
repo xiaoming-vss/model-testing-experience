@@ -14,6 +14,7 @@ import threading
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, Literal
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from testing_agent_ai_worker.agent.base import AgentResult, incomplete_output_error
@@ -163,6 +164,15 @@ class Pi:
                 "input": ["text", "image"],
                 "reasoning": c["reasoning"],
             }
+            # Pi clamps custom models to high unless extended levels are declared.
+            if (
+                c["reasoning"]
+                and c["api"] == "openai-completions"
+                and urlsplit(c["base_url"]).hostname == "api.deepseek.com"
+                and c["model"].lower()
+                in {"deepseek-flash", "deepseek-pro", "deepseek-v4-flash", "deepseek-v4-pro"}
+            ):
+                model["thinkingLevelMap"] = {"max": "max"}
             models = {
                 "providers": {
                     "platform": {

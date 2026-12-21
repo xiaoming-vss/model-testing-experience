@@ -24,6 +24,7 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- include "control-plane.initConfig" . | nindent 6 }}
       containers:
         - name: migrate
           image: {{ include "control-plane.image" . | quote }}
@@ -47,10 +48,12 @@ spec:
             {{- toYaml .Values.migration.resources | nindent 12 }}
       volumes:
         - name: config
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+        - name: config-template
           configMap:
             name: {{ include "control-plane.fullname" . }}-migrate-config
-            # 迁移 Job 以非 root UID 运行，且不再设置 fsGroup，
-            # 需要 0444 才能读取 ConfigMap 文件。
             defaultMode: 0444
         - name: tmp
           emptyDir: {}

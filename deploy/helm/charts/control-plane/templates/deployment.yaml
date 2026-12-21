@@ -40,6 +40,7 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- include "control-plane.initConfig" . | nindent 6 }}
       containers:
         - name: control-plane
           image: {{ include "control-plane.image" . | quote }}
@@ -50,7 +51,7 @@ spec:
           {{- if not $scheduler }}
           ports:
             - name: http
-              containerPort: {{ .Values.service.port }}
+              containerPort: 9000
               protocol: TCP
           {{- end }}
           env:
@@ -72,10 +73,12 @@ spec:
             {{- toYaml .Values.resources | nindent 12 }}
       volumes:
         - name: config
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+        - name: config-template
           configMap:
             name: {{ include "control-plane.fullname" . }}-config
-            # 控制面以非 root UID 运行，且不再设置 fsGroup，
-            # 需要 0444 才能读取 ConfigMap 文件。
             defaultMode: 0444
         - name: tmp
           emptyDir: {}

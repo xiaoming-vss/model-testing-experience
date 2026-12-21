@@ -1,365 +1,109 @@
 # Kubernetes 部署
 
-平台采用 **chart-per-service**：每个服务一个独立 Helm chart，独立安装、独立升级、独立 values。仓库不再提供 umbrella chart；服务之间通过 K8s Service 名称通信。
-
-- `deploy/helm/charts/<service>/`：每个服务的完整 chart，包含工作负载、Service、ConfigMap、PVC 等资源，以及该 chart 自己的 `values.yaml`。
-- 每个 chart 都可以单独 `helm install`，不依赖其他 chart 的发布。
-- 六个项目独立发布，性能节点从现有配置 Secret 读取运行设置。
+六个服务各自维护一份可单独安装、升级和打包的 [Helm Chart](../deploy/helm/charts)。从 0.2.0 起，K8s 直接使用 Chart 内置配置和目标命名空间的 Secret。部署机只需 Helm 和 kubectl，无需运行 manage.py、生成 values 或复制本地 TOML。
 
 ## 前置条件
 
-- Kubernetes 1.30+，自建 kubeadm 集群或等价环境
-- Helm 3.16+
-- 外部 MySQL、Redis、S3 兼容存储；本仓库不部署这些有状态服务
-- 已构建并推送到镜像仓库的六个镜像：
-  - `mtx/control-plane`
-  - `mtx/studio`
-  - `mtx/ai-worker`
-  - `mtx/api-ui-worker`
-  - `mtx/integration-worker`
-  - `mtx/perf-worker`
-- 一个可用 namespace；平台服务全部部署在同一 namespace
-
-
-- Studio 使用 NodePort，默认 `30080`；不需要 Ingress
-
-## 目录结构
-
-```text
-deploy/helm/charts/
-  control-plane/
-    Chart.yaml
-    values.yaml
-    templates/
-  studio/
-  ai-worker/
-  api-ui-worker/
-  integration-worker/
-  perf-worker/
-```
-
-每个 chart 的 `values.yaml` 就是该服务唯一的部署 values。不存在全局 values 文件；多个服务共享的关键配置必须与 `config/platform.toml` 保持一致，字段清单、校验规则和允许差异见[配置事实源与一致性策略](#配置事实源与一致性策略)。
-
-原 umbrella 的 `values.yaml` 不能直接给单个 chart 使用：单个 chart 只认自己顶层的 key。迁移时把原 `control-plane:`、`studio:` 等 section 的内容分别拆成对应 chart 的 values 文件；所有服务的 `configToml` 都已改成结构化 `config`，studio 的 `apiUpstream` 改成 `config.apiUpstream`。
+- Kubernetes 1.30+、Helm 3.16+、同一命名空间和可供 Worker 使用的 RWO StorageClass。
+- 六个镜像已推送，架构匹配节点。默认仓库为 `crpi-dkip02fuesikq3zy.cn-hangzhou.personal.cr.aliyuncs.com/xiaoming-x/<服务名>`，示例 tag 为 `v1.0.0`，请核对实际发布版本。
+- 外部 MySQL 数据库及迁移权限。已有库先备份并核对[测试数据结构](deployment.md#已盖戳-mysql-的测试数据结构同步)。安装会执行迁移。
+- Redis 可留空，实时通知降级为轮询。默认技能、文件和产物需要启用 S3，准备可由浏览器和 Worker 访问的端点、桶和 CORS。
 
 ## 配置事实源与一致性策略
 
-决策日期：2026-11-19；状态：已接受。
+2026-11-19 的 K8s 与本地 values 逐字段比较方案已于 2026-12-17 废弃，见 [ADR 0083](control-plane/adr/0083-kubernetes-chart-configuration.md)。本地与 Compose 继续使用 platform.toml。修改应用配置时同步维护对应 Chart 和[渲染测试](commands.md#根目录与部署编排)。
 
-`config/platform.example.toml` 与本地 `config/platform.toml` 是平台配置的唯一事实源；Helm values 是同一配置在具体集群上的投影。两者不生成同一份文件，但关键字段必须一致，并由脚本校验。
-
-### 候选方案
-
-| 方案 | 做法 | 优点 | 缺点 |
+| 服务 | 工作负载 | 配置入口 | 使用的运行 Secret 键 |
 | --- | --- | --- | --- |
-| A 生成 | `manage.py` 从 `platform.toml` 生成完整 values | 单一事实源最彻底 | 需覆盖 Helm 合并语义、Secret、镜像和存储等集群字段；chart 独立 values 退化；成本最高 |
-| B 校验（选定） | 脚本读取 `platform.toml` 与各 chart values，比较关键字段 | 直接阻止会导致启动失败、认证失败或数据不可达的漂移；保留独立安装升级；成本低 | 非关键字段仍可不同，需要维护字段清单 |
-| C 例外清单 | 文档列出字段，人工核对 | 最轻 | 不可验证，无法发现漂移 |
+| control-plane | Deployment、可选调度器、迁移和技能 Job | /app/config/local.toml | 下表全部适用键 |
+| studio | Deployment | ConfigMap 的 API_UPSTREAM | 无 |
+| ai-worker | StatefulSet | /app/config/worker.toml | WORKER_TOKEN |
+| api-ui-worker | Deployment | /app/config.toml | WORKER_TOKEN、REDIS_URL |
+| integration-worker | Deployment | /app/config/local.toml | INTEGRATION_WORKER_TOKEN |
+| perf-worker | StatefulSet | /app/config/local.toml | PERF_WORKER_TOKEN |
 
-### 判断标准与结论
+五个后端通过 Chart 内置的 TOML 模板创建 ConfigMap。Pod 的 `init-config` 使用同一个应用镜像，按键通过 `secretKeyRef` 读取凭据，转义并校验 TOML 后写到内存卷，文件权限为 0600。应用只读挂载最终文件。控制面迁移使用单独的 pre-install/pre-upgrade ConfigMap，先于迁移 Job 创建。普通配置变更通过 checksum 自动滚动。
 
-按“漂移是否会造成启动失败、认证失败或数据不可达”划分，而不是要求所有字段相同。chart 的副本数、资源、镜像 tag、存储大小、Service/NodePort 属于集群自身的发布参数，不属于平台共享配置。
+## 准备 Secret
 
-选定 B：`platform.toml` 是共享语义的唯一事实源；K8s values 可以覆盖与集群绑定、且不影响共享语义的字段。检查命令为 `python3 scripts/check_k8s_config.py`：默认对比平台示例与 chart 默认 values，部署时加 `--platform-config config/platform.toml --values-dir .runtime/k8s`。命令与前置条件见[验证命令矩阵](commands.md#根目录与部署编排)。
-
-### 必须一致的关键字段
-
-| 语义 | `config/platform.toml` | Helm values |
-| --- | --- | --- |
-| Worker 令牌 | `shared.worker_token` | control-plane `config.security.worker.key`；ai-worker `config.platform.worker_token`；api-ui-worker `config.control_plane.worker_token` |
-| 集成 Worker 令牌 | `shared.integration_worker_token` | control-plane `config.security.integration_worker.key`；integration-worker `config.control_plane.worker_token` |
-| 性能 Worker 令牌 | `shared.perf_worker_token` | control-plane `config.security.perf_worker.key`；perf-worker 从生成配置的 Secret 读取相同值 |
-| JWT 密钥 | `shared.jwt_key` | control-plane `config.security.jwt.key` |
-| 集成接口密钥 | `shared.integration_key` | control-plane `config.security.integration.key` |
-| Worker 领取协议 | `control_plane.worker_protocol` 的三个开关和 `signing_kid` | control-plane `config.worker_protocol` 同名字段 |
-| API 接口配置 | `control_plane.api_interface_match` 的三个开关 | control-plane `config.api_interface_match` 同名字段 |
-| 超级管理员 | `control_plane.security.super_admin.username` / `email` / `initial_password` | control-plane `config.security.super_admin.username` / `email` / `initial_password` |
-| 集成运行代次 | `shared.integration_runtime_generation`（启用时） | control-plane `config.integration_execution.runtime_generation`（启用时） |
-| 数据库 | `database.url`（非空时） | control-plane `config.data.db.user.dsn` |
-| Redis | `redis.url`（非空时） | control-plane `config.test_run_notifications.redis_url`；api-ui-worker `config.notifications.redis_url` |
-| S3 | `control_plane.storage.s3.*` | control-plane `config.storage.s3.*`（`enabled` / `endpoint` / `region` / `bucket` / `access_key` / `secret_key` / `prefix`） |
-| AI 执行底座 | `ai_worker.agent.backend` | ai-worker `config.agent.backend` |
-
-校验规则：
-
-- 密钥、令牌只比较相等性，不输出原值；空值和 `GENERATE`、`change-me` 等占位值按未配置处理并报告，不视为一致。
-- `database.url` 或 `redis.url` 为空表示 Compose 使用内置服务。此时 K8s 必须显式填写外部数据库地址，Redis 可以留空降级；不拿 Compose 内置地址与 K8s 地址比较。
-- 超级管理员的 `initial_password` 必填：留空、少于 8 个字符或使用示例里的占位值都按未配置处理。规则取自控制面 `core/secrets.py`，`manage.py` 和服务启动校验使用同一份，不会出现检查通过而控制面启动失败的情况。它仅在首次启动 seed 时使用，允许每个集群独立设置，不比较相等性。
-- `agent.backend` 必须一致；ai-worker chart 默认值与平台示例同为 `nanobot`，切换为 `pi` 时两侧同步修改。
-- Worker 领取协议的三项开关默认关闭。`config.worker_protocol` 使用映射，`signing_kid` 和 `verification_secret` 使用字符串。给可能被 YAML 解析为数字或布尔值的名称加引号，例如 `"0x20"` 或 `"on"`。非空签发 ID 始终要求有效的 Kubernetes Secret 名称，包括关闭广告后的回滚。所有控制面副本和 Job 共用 Secret 内的 `verification-keys.json`，控制面启动校验内容。保留历史回执所需的验证密钥和两项遗留流量门禁见 [ADR 0053](control-plane/adr/0053-worker-lease-proof-and-checkpoint-receipt.md)。
-- API 接口配置的三个开关使用布尔值，样例只启用统一手工配置。关闭 `unified_config_enabled` 时配置只读。自动捕获与历史确认派发的 Worker 能力要求见[接口配置契约](control-plane/api-interface-config-contract.md)。
-
-### 明确例外（允许不同）
-
-| 字段 | 原因 |
-| --- | --- |
-| 镜像仓库/tag/pullPolicy、`replicaCount`、`resources`、调度字段、`terminationGracePeriodSeconds` | 集群发布参数 |
-| Service type/port/nodePort、`healthPort`、PVC 容量/StorageClass、emptyDir 上限 | 集群资源与暴露方式 |
-| `config.apiUpstream`、各 Worker 的 `base_url` | K8s 内使用 Service DNS（`http://control-plane:9000`），不是浏览器或 Compose 地址 |
-| `/data/runtime`、`/app/logs`、`/app/artifacts`、`/app/runtime` 等容器路径 | chart 挂载约定 |
-| control-plane `config.http.host` | K8s 固定为 `0.0.0.0` |
-| 非安全、非连通性的调优字段（连接池、超时、保留天数、导入预算等） | 允许按集群容量覆盖 |
-
-预检比较平台值和控制面性能令牌，不读取集群 Secret。更新令牌时同步重新生成性能节点配置并滚动发布。
-
-## Values 的 key
-
-### 所有 chart 共有
-
-| key | 说明 |
-| --- | --- |
-| `replicaCount` | 副本数 |
-| `image.registry` | 镜像仓库地址；为空时直接使用 `image.repository` |
-| `image.repository` | 镜像仓库名，例如 `mtx/control-plane` |
-| `image.tag` | 镜像 tag |
-| `image.pullPolicy` | 拉取策略，默认 `Always` |
-| `imagePullSecrets` | 拉取私有镜像的 Secret 列表，每项为 `{name: <secret>}` |
-| `resources` | 容器 resources |
-| `nodeSelector` | Pod 调度 |
-| `tolerations` | Pod 容忍 |
-| `affinity` | Pod 亲和性 |
-| `podAnnotations` | Pod template annotations |
-| `terminationGracePeriodSeconds` | 优雅退出时间 |
-| `podSecurityContext` / `securityContext` | 安全上下文；control-plane 不设置，其他 chart 使用默认值 |
-| `nameOverride` / `fullnameOverride` | 覆盖资源名前缀；Service 名固定为 `control-plane` / `studio` / `ai-worker` 等，不受这两个 key 影响 |
-
-### control-plane
-
-| key | 说明 |
-| --- | --- |
-| `config` | 结构化控制面配置，chart 渲染为 ConfigMap 的 `local.toml`；包含 `env`、`http`、`security`、`integration_execution`、`data.db.user`、`storage.s3`、`asset_import` |
-| `config.worker_protocol.verification_secret` | 已存在的同命名空间 Secret 名称。仅控制面 Deployment 和 Job 注入其中的密钥环 |
-| `service.type` | Service 类型，默认 `ClusterIP` |
-| `service.port` | Service 端口，默认 `9000` |
-| `migration.enabled` | 是否在 pre-install/pre-upgrade 执行迁移 |
-| `migration.backoffLimit` | 迁移 Job 重试次数 |
-| `migration.activeDeadlineSeconds` | 迁移 Job 超时 |
-| `migration.resources` | 迁移 Job 的 resources |
-| `skillsSync.enabled` | 是否在 post-install/post-upgrade 同步内置默认技能；`config.storage.s3.enabled=false` 时也会跳过 |
-| `skillsSync.backoffLimit` | 技能同步 Job 重试次数 |
-| `skillsSync.activeDeadlineSeconds` | 技能同步 Job 超时 |
-| `skillsSync.resources` | 技能同步 Job 的 resources |
-
-默认技能随控制面镜像内置在 `/app/default-skills`（数量以 `apps/control-plane/default-skills/` 目录为准）。`skillsSync` Job 在迁移完成后把它们发布到 S3 和数据库；同步按内容签名跳过未变化的技能，重复升级不会产生新的 S3 批次。更新技能时修改 `apps/control-plane/default-skills/`，重建控制面镜像后 `helm upgrade`。
-
-### studio
-
-| key | 说明 |
-| --- | --- |
-| `config.apiUpstream` | nginx 反向代理的控制面地址，默认 `http://control-plane:9000` |
-| `service.type` | Service 类型，默认 `NodePort` |
-| `service.port` | Service 端口，默认 `80` |
-| `service.nodePort` | NodePort，默认 `30080` |
-
-### ai-worker
-
-| key | 说明 |
-| --- | --- |
-| `config` | 结构化 ai-worker 配置，chart 渲染为 ConfigMap 的 `worker.toml`；包含 `worker`、`platform`、`agent`、`code_risk_analysis`、`repository_profile`、`ui_generation`、`logging` |
-| `healthPort` | 健康检查端口，默认 `8080` |
-| `persistence.runtimeSize` | `/data/runtime` PVC 容量 |
-| `persistence.logsSize` | `/app/logs` PVC 容量 |
-| `persistence.storageClass` | PVC StorageClass；为空使用集群默认 |
-
-### api-ui-worker
-
-| key | 说明 |
-| --- | --- |
-| `config` | 结构化 api-ui-worker 配置，chart 渲染为 ConfigMap 的 `config.toml`；包含 `mode`、`control_plane`、`notifications`、`worker`、`ui`、`once` |
-| `healthPort` | 健康检查端口，默认 `8080` |
-| `artifactsSizeLimit` | `/app/artifacts` emptyDir 上限 |
-| `shmSizeLimit` | `/dev/shm` 内存 emptyDir 上限，默认 `1Gi` |
-
-### integration-worker
-
-| key | 说明 |
-| --- | --- |
-| `config` | 结构化 integration-worker 配置，chart 渲染为 ConfigMap 的 `local.toml`；包含 `control_plane`、`worker` |
-| `persistence.runtimeSize` | `/app/runtime` PVC 容量 |
-| `persistence.storageClass` | PVC StorageClass；为空使用集群默认 |
-
-## 准备配置
-
-Docker Compose 仍然使用 `manage.py` 生成的 TOML：
-
-```sh
-python3 scripts/manage.py configure --mode docker
-```
-
-生成的 `.runtime/docker/<service>.toml` 已经使用容器内路径、`env = "production"` 和 `[http].host = "0.0.0.0"`。
-
-所有 K8s chart 都已改为结构化 `config`，**不再读取** `.runtime/docker/*.toml`；这些文件只服务 Docker Compose。K8s 部署时直接填写各服务的 `config`，结构与对应 TOML 一一对应。
-
-control-plane 需要确认：
-
-1. 把 `config.data.db.user.dsn` 改成 K8s 可访问的 MySQL 地址。
-2. 把 `config.test_run_notifications.redis_url` 改成 K8s 可访问的 Redis 地址；Redis 为空时实时功能降级。
-3. 把 `config.storage.s3` 的 endpoint、bucket、access_key、secret_key 改成实际值；endpoint 必须同时被浏览器和 Worker 访问到。
-4. 确认 `config.security.jwt.key`、`config.security.integration.key`、`config.security.worker.key`、`config.security.integration_worker.key` 在各副本/各服务间一致。
-5. 确认 `config.security.super_admin.username`、`email`、`initial_password` 已填写；`initial_password` 至少 8 个字符且不能是占位值，否则控制面启动失败。首次启动会 seed 超级管理员。
-6. 确认 `config.http.host = "0.0.0.0"`；本地生成配置的 `127.0.0.1` 会导致探针和 Studio 代理无法访问。
-
-Worker 需要额外确认：
-
-- ai-worker：`config.platform.worker_token` 与控制面 `security.worker.key` 一致；`config.agent.backend` 与 `ai_worker.agent.backend` 一致（默认 `nanobot`）；路径使用 `/data/runtime` 和 `/app/logs`。
-- api-ui-worker：`config.control_plane.worker_token` 与控制面一致；`config.notifications.redis_url` 在集群内可达；`config.ui.artifacts_dir` 为 `/app/artifacts`。
-- integration-worker：`config.control_plane.worker_token` 与控制面 `security.integration_worker.key` 一致；`config.worker.health_file` / `evidence_file` 位于 `/app/runtime`。
-
-然后为每个 chart 准备独立的 values 文件：
-
-```sh
-mkdir -p .runtime/k8s
-cp deploy/helm/charts/control-plane/values.yaml .runtime/k8s/control-plane-values.yaml
-cp deploy/helm/charts/studio/values.yaml .runtime/k8s/studio-values.yaml
-cp deploy/helm/charts/ai-worker/values.yaml .runtime/k8s/ai-worker-values.yaml
-cp deploy/helm/charts/api-ui-worker/values.yaml .runtime/k8s/api-ui-worker-values.yaml
-cp deploy/helm/charts/integration-worker/values.yaml .runtime/k8s/integration-worker-values.yaml
-```
-
-每个 values 文件至少填：
-
-```yaml
-image:
-  registry: registry.example.com
-  tag: "2026-11-10"
-
-imagePullSecrets:
-  - name: mtx-registry
-```
-
-各服务都在 `config` 下填结构化配置，结构与对应 TOML 一一对应。
-
-填写完成后运行一致性检查（strict 模式，缺少关键字段会失败）：
-
-```sh
-python3 scripts/check_k8s_config.py \
-  --platform-config config/platform.toml \
-  --values-dir .runtime/k8s
-```
-
-脚本只输出字段名和 empty/placeholder/differs 状态，不打印密钥、DSN 或 token 原值。
-
-注意：
-
-- `config` 会以明文写入 ConfigMap。DB 密码、JWT 密钥、S3 `secret_key`、Worker token 因此也会以明文出现在 `kubectl get configmap` 和 etcd 中；生产环境请开启 etcd encryption at rest 并收紧 ConfigMap 的 RBAC，或改回 Secret。
-- `control-plane.config` 渲染出的 TOML 同时被控制面 Deployment 和 migrate Job 使用；migrate Job 只需要数据库 DSN，但复用完整配置可以保证一致。
-- ai-worker 的 `config` 渲染出的 TOML 挂到 `/app/config/worker.toml`；镜像内的其他 config 文件不会被覆盖。
-- api-ui-worker 的 `config` 渲染出的 TOML 挂到 `/app/config.toml`。
-- integration-worker 的 `config` 渲染出的 TOML 挂到 `/app/config/local.toml`，`APP_CONF` 与 `--config` 都指向它。
-- 这些 ConfigMap 使用 `subPath` 挂载；修改 values 后 `checksum/config` 会触发对应 Deployment/StatefulSet 滚动更新。
-
-## 环境与 values 覆盖
-
-仓库只提供 chart 默认 values 和以下覆盖示例，不提交任何真实生产 values 或秘密。开发与生产的建议差异：
-
-| 维度 | dev | prod |
-| --- | --- | --- |
-| namespace | `mtx-dev` | 独立生产 namespace（示例 `mtx-prod`），由发布记录固定 |
-| values 文件 | `.runtime/k8s/<service>-values.yaml`，从仓库默认值复制 | 仓库外受控目录，由部署流水线从外部配置/秘密管理器生成 |
-| 镜像 | 本地或 CI tag，`pullPolicy: Always` | 与发布版本一致的 tag + digest，`pullPolicy: IfNotPresent` |
-| 副本 | control-plane 2；Worker 和 Studio 1 | control-plane ≥ 3；无状态 Worker 按队列扩容；integration-worker 保持 1 |
-| 资源 | 可留空 | 每个服务显式 requests/limits，并配置调度和 PDB |
-| MySQL | 内置或共享测试库 | 外部高可用 MySQL，独立应用账号，连接池按副本计算 |
-| Redis | 内置或共享测试实例 | 外部 Redis（`redis.url`），启用认证/TLS 和隔离网络 |
-| S3 | 测试桶/前缀 | 生产桶/独立前缀，最小权限、CORS 和备份策略 |
-| 集成执行 | `enabled: false` 或单项目灰度 | 仅白名单 `project_ids` 启用，使用独立令牌和 `runtime_generation` |
-| 暴露 | NodePort + HTTP | Ingress/内部负载均衡 + TLS；chart 本身不含 Ingress |
-| 备份/演练 | 可选 | 每日及变更前备份，至少季度恢复演练 |
-
-生产覆盖示例（仅展示覆盖形式，DSN、密钥、令牌和 S3 凭据由流水线注入，不能写入本文件）：
-
-```yaml
-# control-plane 生产覆盖示例
-replicaCount: 3
-image:
-  registry: registry.example.com
-  tag: "2026.11.0"
-  pullPolicy: IfNotPresent
-resources:
-  requests:
-    cpu: 500m
-    memory: 1Gi
-  limits:
-    cpu: "2"
-    memory: 2Gi
-config:
-  data:
-    db:
-      user:
-        pool_size: 40
-        max_overflow: 20
-  integration_execution:
-    enabled: true
-    project_ids: [123]
-    runtime_generation: "<由流水线注入>"
-```
-
-Worker 覆盖示例：
-
-```yaml
-# ai-worker 生产覆盖示例
-replicaCount: 2
-image:
-  registry: registry.example.com
-  tag: "2026.11.0"
-  pullPolicy: IfNotPresent
-config:
-  platform:
-    worker_token: "<由流水线注入>"
-```
-
-## 秘密处理
-
-- 真实 DSN、JWT/integration key、Worker 令牌、S3 凭据和初始管理员口令只由外部秘密管理器或 CI 在部署时注入；不要写入仓库、命令历史或发布记录。
-- `imagePullSecrets` 使用预先创建的 Kubernetes Secret；生产 values 只引用 Secret 名称。
-- 当前 chart 把 `config` 渲染为 ConfigMap，秘密会出现在 ConfigMap 中。生产必须开启 etcd encryption at rest、限制 ConfigMap/Pod 的 RBAC，并在发布记录中注明该限制；后续若改为 Secret 引用，按配置变更流程更新本文件和 chart。
-- 发布前按[发布检查清单](release-checklist.md)确认 values 来源、权限、备份和回滚材料。
-
-## 安装
-
-每个 chart 独立安装。建议先安装 control-plane，再安装 Studio 和 Worker。以下命令以 `mtx-dev` 和 `.runtime/k8s/` 为例；生产执行时替换为发布记录中的 namespace、仓库外 values 路径和镜像 digest。
+先创建命名空间。在其中准备镜像拉取 Secret `aliyun-registry` 和运行 Secret `mtx-runtime`。已有命名空间可跳过创建步骤。私有仓库认证文件应只含目标仓库的可用登录凭据。
 
 ```sh
 kubectl create namespace mtx-dev
-
-helm upgrade --install control-plane deploy/helm/charts/control-plane \
-  -n mtx-dev \
-  -f .runtime/k8s/control-plane-values.yaml
-
-helm upgrade --install studio deploy/helm/charts/studio \
-  -n mtx-dev \
-  -f .runtime/k8s/studio-values.yaml
-
-helm upgrade --install ai-worker deploy/helm/charts/ai-worker \
-  -n mtx-dev \
-  -f .runtime/k8s/ai-worker-values.yaml
-
-helm upgrade --install api-ui-worker deploy/helm/charts/api-ui-worker \
-  -n mtx-dev \
-  -f .runtime/k8s/api-ui-worker-values.yaml
-
-helm upgrade --install integration-worker deploy/helm/charts/integration-worker \
-  -n mtx-dev \
-  -f .runtime/k8s/integration-worker-values.yaml
+kubectl -n mtx-dev create secret generic aliyun-registry \
+  --type=kubernetes.io/dockerconfigjson \
+  --from-file=.dockerconfigjson=/secure/mtx/registry.json
 ```
 
-各 chart 没有相互依赖，可以单独安装、单独升级、单独卸载。worker 和 Studio 在 control-plane Ready 之后再启动即可。
+运行 Secret 类型为 Opaque。每个键的值都是原始字符串，勿附加引号、TOML 字段名或换行。可由秘密管理系统提供，或在受控目录为每个键准备一个同名文件。
 
-control-plane chart 内部的安装顺序由 Helm hook 保证：
-
-1. `control-plane-migrate-config` ConfigMap（pre-install/pre-upgrade）
-2. `control-plane-migrate` Job 应用 Alembic 基线并检查测试数据结构。已有库先按[结构同步流程](deployment.md#已盖戳-mysql-的测试数据结构同步)准备。
-3. 控制面 Deployment/Service
-4. `control-plane-skills-sync` Job（post-install/post-upgrade；`skillsSync.enabled=true` 且启用 S3 时发布默认技能）
-
-首次安装等 `control-plane-skills-sync` Job 成功后再依赖默认技能；它失败不会回滚控制面，但默认技能不会出现在 Skill 库。
-
-如果迁移失败，control-plane release 失败，控制面不会启动。查看：
+| 键 | 值 |
+| --- | --- |
+| DATABASE_DSN | 完整的 `mysql+asyncmy://用户:密码@主机:3306/数据库?charset=utf8mb4`，特殊字符按 URL 编码 |
+| REDIS_URL | 完整 redis:// 或 rediss:// 地址；不用时保留此键，值为空 |
+| ADMIN_PASSWORD | 初始管理员强密码，至少 8 个字符，不能使用占位值 |
+| JWT_KEY、INTEGRATION_KEY | 两个独立随机密钥，各至少 32 个字符 |
+| WORKER_TOKEN、INTEGRATION_WORKER_TOKEN、PERF_WORKER_TOKEN | 三个独立令牌，各至少 32 个字符；即使暂不安装某个 Worker，控制面也需要这三个键 |
+| S3_ACCESS_KEY、S3_SECRET_KEY | 仅启用 S3 时需要 |
 
 ```sh
-kubectl get job -n mtx-dev
-kubectl logs -n mtx-dev job/control-plane-migrate
+# 此目录只放上表的键文件，不放镜像认证文件。
+kubectl -n mtx-dev create secret generic mtx-runtime --from-file=/secure/mtx/runtime/
+kubectl -n mtx-dev describe secret mtx-runtime
 ```
+
+如需按服务拆分 Secret，分别修改各自的 `existingSecret`，保持共享键值一致。不要将凭据传给 Helm，也不要在普通 URL 中嵌入密码。限制 Secret、Pod 与 Helm 发布记录的读取权限。领取证明功能另用 `config.worker_protocol.verification_secret` 的 `verification-keys.json`，非空 signing_kid 必须保留对应密钥环，详见 [ADR 0053](control-plane/adr/0053-worker-lease-proof-and-checkpoint-receipt.md)。
+
+## 环境与 values 覆盖
+
+在各 Chart 的 values.yaml 维护常用参数。也可通过 `-f` 传入仅包含环境差异的非敏感文件。镜像和拉取凭据由 `image.registry`、`image.repository`、`image.tag`、`imagePullSecrets` 控制。公开仓库可将后者设为空列表。生产应核对镜像 digest、配置资源限制并提供 HTTPS 入口。
+
+- 控制面使用 `config.security.super_admin.username` 和 `email` 初始化管理员。Agent 授权需要 `config.agent_origin`，只填 HTTPS 源，不带路径和尾斜杠。数据库连接池的等待和回收时间位于 `config.data.db.user`。性能报告仅允许读取 `config.perf_reports.trusted_write_urls` 指定的受信监控地址。
+- 开启对象存储时设置 `config.storage.s3.enabled`、endpoint、region、bucket 和 prefix。启用集成执行前配置 `config.integration_execution.runtime_generation` 和项目范围。
+- Studio 和 Worker 默认访问 `http://control-plane:9000`。修改控制面 Service 端口时同步调整各服务的上游地址。
+- AI Worker 通过 `config.agent.backend` 选择 nanobot 或 pi，通过 `config.worker` 调整并发。浏览器探索时间、最大状态数、证书校验和可执行路径见 `config.ui_generation`。默认校验证书。
+- API/UI Worker 按负载调整 `shmSizeLimit`、`artifactsSizeLimit` 和跟踪开关。集成 Worker 共享单个 RWO 卷，保持一个副本。
+
+### perf-worker
+
+固定 poll 模式、自动节点身份、镜像内 k6 版本和 /app/runtime 路径。通过 `config.runner` 调整执行预算，`storage.storageClass` 指定存储，`nodeSelector` 可隔离压测节点。缩容或重启前排空任务、确认结果已回传并保留 PVC。不再需要包含 local.toml 的专用 Secret。
+
+## 安装
+
+先核对当前集群和数据库。以下命令从仓库根目录运行，使用各 Chart 的 values.yaml。若使用单独的覆盖文件，lint、template 和安装时应传相同的 `-f`。
+
+```sh
+kubectl config current-context
+(
+  set -e
+  for chart in deploy/helm/charts/*; do
+    helm lint "$chart"
+    helm template "$(basename "$chart")" "$chart" -n mtx-dev >/dev/null
+  done
+  for service in control-plane studio ai-worker api-ui-worker integration-worker perf-worker; do
+    helm upgrade --install "$service" "deploy/helm/charts/$service" \
+      -n mtx-dev --reset-values --wait --timeout 15m
+  done
+)
+helm list -n mtx-dev
+kubectl get pods,svc,pvc,jobs -n mtx-dev
+```
+
+控制面先执行迁移，再创建服务。启用 S3 和 skillsSync 时，安装后 Hook 同步内置技能。失败时查看对应 Job 日志，修复后重新升级。安装完成后登录 Studio，检查技能、文件上传下载和各类任务领取与回传。
+
+## 升级和回滚
+
+从 0.1.x 升级时先迁移凭据、备份数据库，再从新 values 对照迁入需要的普通配置。旧版 .runtime/k8s 文件和 `--reuse-values` 可能携带明文凭据，禁止继续使用。旧 Helm 历史和 ConfigMap 可能留有凭据，应按发布策略限制访问并轮换。升级单个服务时使用上面的安装命令并指定该服务。
+
+更新同名 Secret 的内容后，先排空在途任务，再执行以下操作。仅变更部分键时可只重启消费方。轮换共享令牌时协调控制面和 Worker，避免认证中断。
+
+```sh
+kubectl -n mtx-dev rollout restart deployment/control-plane deployment/api-ui-worker deployment/integration-worker
+kubectl -n mtx-dev rollout restart statefulset/ai-worker statefulset/perf-worker
+# 若启用了独立调度器，还要重启 deployment/control-plane-scheduler。
+```
+
+回滚前核对 Secret、应用与数据库兼容性。使用 `helm history` 确认版本后执行 `helm rollback <服务名> <修订号> -n mtx-dev`。Helm 不回滚外部 Secret 或数据库，必要时按[发布检查清单](release-checklist.md)恢复。
 
 ## 访问
 
@@ -396,8 +140,8 @@ control-plane 只创建 ClusterIP Service，不对外暴露；Studio 通过 `API
 | api-ui-worker | `/dev/shm` | emptyDir，`medium: Memory`，默认 1Gi |
 | integration-worker | `/app/runtime` | 单块 RWO PVC，Deployment `strategy: Recreate` |
 | control-plane | `/tmp` | emptyDir |
-| perf-worker | 运行数据与配置 | 每个副本独享 RWO PVC，配置只读挂载自专用 Secret |
-| 其余服务 | 配置 | ConfigMap `subPath` 只读挂载；Studio 使用 ConfigMap 注入 `API_UPSTREAM` |
+| perf-worker | 运行数据 | 每个副本独享 RWO PVC |
+| 后端服务 | 配置 | 内存卷只读挂载；Studio 使用 ConfigMap 注入 `API_UPSTREAM` |
 
 PVC 的 `storageClassName` 为空时使用集群默认 StorageClass。
 
@@ -409,31 +153,6 @@ PVC 的 `storageClassName` 为空时使用集群默认 StorageClass。
 - studio：官方 nginx 镜像默认 root；不启用 PSA/NetworkPolicy，仅保证无 privileged/hostPath。
 - 首期不启用 PSA 和 NetworkPolicy；生产收紧时再按 namespace 标签和 CNI 能力补齐。
 
-## 升级和回滚
-
-发布前按[发布检查清单](release-checklist.md)核对测试、镜像 digest、数据库 baseline、技能同步和备份。每个 chart 独立升级：
-
-```sh
-helm upgrade control-plane deploy/helm/charts/control-plane \
-  -n mtx-dev \
-  -f .runtime/k8s/control-plane-values.yaml
-
-helm upgrade ai-worker deploy/helm/charts/ai-worker \
-  -n mtx-dev \
-  -f .runtime/k8s/ai-worker-values.yaml
-```
-
-回滚单个 release：
-
-```sh
-helm rollback control-plane <revision> -n mtx-dev
-```
-
-- control-plane chart 在升级前执行迁移 hook，升级后执行默认技能同步 hook（`skillsSync`）；技能同步失败会使本次 upgrade 报错，修复后重新 upgrade 即可重试。
-- 配置 ConfigMap 变化会通过 `checksum/config` 触发对应工作负载滚动。
-- 数据库迁移是向前的；回滚应用镜像前先确认 schema 兼容性，必要时从备份恢复数据库。
-- `helm rollback` 不会自动回滚数据库。
-
 ## 已知限制
 
 - control-plane `/v1/health` 不检查 MySQL；数据库故障时 Pod 仍 Ready。
@@ -443,17 +162,16 @@ helm rollback control-plane <revision> -n mtx-dev
 - 无 Ingress/TLS；Studio 通过 NodePort 暴露。
 - 无 Prometheus/Loki 接入；日志走 stdout，ai-worker 本地日志在 PVC。
 - S3 endpoint 必须浏览器可达，否则预签名上传/下载失败。
-- 各 chart 的 values 由用户分别维护；关键字段必须与 `config/platform.toml` 一致，部署前运行 `python3 scripts/check_k8s_config.py --platform-config config/platform.toml --values-dir .runtime/k8s`，清单和例外见[配置事实源与一致性策略](#配置事实源与一致性策略)。
 
 ## 排障
 
 **Pod 起不来，日志提示配置缺失**
 
-检查对应 ConfigMap 是否存在、各服务的 `config` 是否为空、`subPath` 路径是否匹配。
+检查 Pod 事件、ConfigMap 和 Secret 键名。通过 `kubectl logs -n mtx-dev <Pod名> -c init-config` 查看初始化错误。
 
 **控制面 CrashLoopBackOff**
 
-先确认 migrate Job 成功、`alembic_version` 正确、`security.super_admin.username/email/initial_password` 已填写且 `initial_password` 不是占位值；控制面启动时会 seed 超级管理员。
+先确认 migrate Job 成功、`alembic_version` 正确、`security.super_admin.username/email` 已填写且 `ADMIN_PASSWORD` 不是占位值；控制面启动时会 seed 超级管理员。
 
 **Studio 502**
 
@@ -470,15 +188,3 @@ helm rollback control-plane <revision> -n mtx-dev
 ## 独立调度与链路追踪
 
 控制面 chart 默认 `scheduler.enabled=false`，保持原合并模式。开启后原 Deployment 使用 `--role api`，另一个 Deployment 使用 `--role scheduler`，`scheduler.replicaCount` 默认 2，最少 1。两者复用配置和密钥，Service 只选择 API。调度进程需连接同一个 MySQL 主库，选主连接独占。观察调度日志和过期任务恢复，再确认旧合并进程已退出。切换或回滚时注意短暂重叠。可填 `tracing.endpoint` 指向受信任的 OTLP HTTP 接收端完整路径，禁止在地址中放凭据。
-
-### perf-worker
-
-先确认平台性能令牌与控制面一致，`worker.id` 留空，生成的配置使用 `poll`、集群可访问的控制面地址和 `/app/runtime` 路径。在目标命名空间创建专用 Secret 并安装 chart。
-
-```bash
-python3 scripts/manage.py configure --mode docker
-kubectl create secret generic perf-worker-config --from-file=local.toml=.runtime/docker/perf-worker.toml
-helm upgrade --install perf-worker deploy/helm/charts/perf-worker --set replicaCount=2
-```
-
-按集群覆盖镜像、存储类和 `nodeSelector`。StatefulSet 每个副本分配独立 RWO 卷，不开放入站端口。更新 Secret 后排空并滚动重启。缩容前先确认已回传结果，保留 PVC 以便核对。终止宽限期应覆盖 Worker 关闭和 k6 进程组停止时长。

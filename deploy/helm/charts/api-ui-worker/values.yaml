@@ -1,21 +1,15 @@
-# api-ui-worker chart 的默认 values。
-# 部署时复制本文件到 Git 外（例如 .runtime/k8s/api-ui-worker-values.yaml），
-# 只覆盖需要修改的字段即可；Helm 会与这里的默认值合并。
-
 # API/UI 测试执行 Worker 副本数。
 replicaCount: 1
 
 # 容器镜像。registry 为空时直接使用 repository。
 image:
-  registry: ""
-  repository: mtx/api-ui-worker
-  tag: local
-  pullPolicy: Always
+  registry: crpi-dkip02fuesikq3zy.cn-hangzhou.personal.cr.aliyuncs.com
+  repository: xiaoming-x/api-ui-worker
+  tag: "v1.0.0"
+  pullPolicy: IfNotPresent
 
-# 拉取私有镜像使用的 Secret，例如：
-# imagePullSecrets:
-#   - name: mtx-registry
-imagePullSecrets: []
+imagePullSecrets:
+  - name: aliyun-registry
 nameOverride: ""
 fullnameOverride: ""
 
@@ -28,38 +22,17 @@ artifactsSizeLimit: 5Gi
 # /dev/shm 内存 emptyDir 上限；Chromium 需要足够的共享内存。
 shmSizeLimit: 1Gi
 
-# 结构化 api-ui-worker 配置。chart 会把它渲染成 ConfigMap 的 config.toml，
-# 结构与 worker TOML 一一对应。
+existingSecret: mtx-runtime
 config:
-  # poll 持续轮询任务；once 执行一次 snapshot_file 后退出。
-  mode: poll
-
-  # 控制面地址和 Worker 令牌。worker_token 必须与控制面的
-  # security.worker.key 一致。
   control_plane:
     base_url: http://control-plane:9000
-    worker_token: ""
-
-  # 实时通知使用的 Redis；留空时降级为轮询。
-  notifications:
-    redis_url: ""
-
   worker:
-    # 留空时根据 Pod hostname 和进程号自动生成，保证多副本不冲突。
-    id: ""
     poll_interval_ms: 3000
     request_timeout_ms: 15000
     heartbeat_interval_ms: 10000
-
   ui:
-    # 与 Deployment 挂载的 emptyDir 路径保持一致。
-    artifacts_dir: /app/artifacts
     trace_enabled: true
 
-  once:
-    snapshot_file: ""
-
-# 容器资源限制和调度配置。
 resources: {}
 podAnnotations: {}
 nodeSelector: {}

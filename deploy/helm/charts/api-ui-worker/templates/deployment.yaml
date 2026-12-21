@@ -29,6 +29,7 @@ spec:
       {{- end }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- include "api-ui-worker.initConfig" . | nindent 6 }}
       containers:
         - name: api-ui-worker
           image: {{ include "api-ui-worker.image" . | quote }}
@@ -80,6 +81,10 @@ spec:
             {{- toYaml .Values.securityContext | nindent 12 }}
       volumes:
         - name: config
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+        - name: config-template
           configMap:
             name: {{ include "api-ui-worker.fullname" . }}-config
             defaultMode: 0440

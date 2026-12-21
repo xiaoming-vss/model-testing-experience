@@ -1,0 +1,39 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "required": ["config"],
+  "properties": {
+    "config": {
+      "type": "object",
+      "required": ["worker_protocol", "api_interface_match"],
+      "properties": {
+        "worker_protocol": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["advertise_v1", "strict_reads", "strict_checkpoints", "signing_kid", "verification_secret"],
+          "properties": {
+            "advertise_v1": {"type": "boolean"},
+            "strict_reads": {"type": "boolean"},
+            "strict_checkpoints": {"type": "boolean"},
+            "signing_kid": {"type": "string", "pattern": "^[A-Za-z0-9_-]{0,32}$"},
+            "verification_secret": {
+              "type": "string",
+              "maxLength": 253,
+              "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
+            }
+          }
+        },
+        "api_interface_match": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["unified_config_enabled", "enabled", "generation_enabled"],
+          "properties": {
+            "unified_config_enabled": {"type": "boolean"},
+            "enabled": {"type": "boolean"},
+            "generation_enabled": {"type": "boolean"}
+          }
+        }
+      }
+    }
+  }
+}

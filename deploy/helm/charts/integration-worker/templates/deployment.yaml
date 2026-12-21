@@ -29,6 +29,7 @@ spec:
       {{- end }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- include "integration-worker.initConfig" . | nindent 6 }}
       containers:
         - name: integration-worker
           image: {{ include "integration-worker.image" . | quote }}
@@ -83,6 +84,10 @@ spec:
             {{- toYaml .Values.securityContext | nindent 12 }}
       volumes:
         - name: config
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+        - name: config-template
           configMap:
             name: {{ include "integration-worker.fullname" . }}-config
             defaultMode: 0440

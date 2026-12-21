@@ -1,100 +1,56 @@
-# ai-worker chart 的默认 values。
-# 部署时复制本文件到 Git 外（例如 .runtime/k8s/ai-worker-values.yaml），
-# 只覆盖需要修改的字段即可；Helm 会与这里的默认值合并。
-
 # AI Worker 副本数。每个副本会创建自己的 runtime/logs PVC。
 replicaCount: 1
 
 # 容器镜像。registry 为空时直接使用 repository。
 image:
-  registry: ""
-  repository: mtx/ai-worker
-  tag: local
-  pullPolicy: Always
+  registry: crpi-dkip02fuesikq3zy.cn-hangzhou.personal.cr.aliyuncs.com
+  repository: xiaoming-x/ai-worker
+  tag: "v1.0.0"
+  pullPolicy: IfNotPresent
 
-# 拉取私有镜像使用的 Secret，例如：
-# imagePullSecrets:
-#   - name: mtx-registry
-imagePullSecrets: []
+imagePullSecrets:
+  - name: aliyun-registry
 nameOverride: ""
 fullnameOverride: ""
 
 # 健康检查端口；设置后进程会启动 /healthz。
 healthPort: 8080
 
-# 结构化 ai-worker 配置。chart 会把它渲染成 ConfigMap 的 worker.toml，
-# 结构与 worker TOML 一一对应。
+existingSecret: mtx-runtime
 config:
   worker:
-    # 留空时使用 "ai-worker-<Pod 名>"，每个副本唯一。控制面按该 ID 校验任务归属，
-    # 多副本不要配置成相同的值。
-    worker_id: ""
-    poll_interval_seconds: 5
-    heartbeat_interval_seconds: 15
     max_concurrent_tasks: 2
-    # 单次测试点审查及本 Worker 进程的并发上限
     point_draft_concurrency: 4
     detailed_case_concurrency: 4
     traceable_review_concurrency: 4
     traceable_review_global_concurrency: 4
-    run_once: false
-
-  # 控制面地址和 Worker 令牌。worker_token 必须与控制面的
-  # security.worker.key 一致。
   platform:
     base_url: http://control-plane:9000
-    worker_token: ""
-    request_timeout_seconds: 60
-
-  # 执行底座。backend 只决定实际渲染和生效的子配置。
-  # 默认值与 config/platform.example.toml 保持一致；K8s 集群改用 pi 时，
-  # 同步修改 platform.toml 的 [ai_worker.agent].backend，再运行配置一致性检查。
   agent:
     backend: nanobot
 
     nanobot:
-      runtime_root: /data/runtime
       stream_idle_timeout_seconds: 300
-      # 与 config/platform.example.toml 保持一致；留空时使用服务默认值。
       provider_request_timeout_seconds: 300
 
     pi:
-      runtime_root: /data/runtime
       stream_idle_timeout_seconds: 300
-      executable: pi
       run_timeout_seconds: 1800
       api: openai-completions
       context_window_tokens: 500000
-      max_output_tokens: 65536
-      reasoning: false
-      thinking_level: off
-
-  code_risk_analysis:
-    git_timeout_seconds: 300
-    workspace_retention_hours: 24
-    max_diff_chars: 1000000
-    max_repos: 20
-
-  repository_profile:
-    git_timeout_seconds: 300
-    workspace_retention_hours: 24
-    max_repos: 20
-    max_output_chars: 100000
+      max_output_tokens: 131072
+      reasoning: true
+      thinking_level: "max"
 
   ui_generation:
-    git_timeout_seconds: 300
-    workspace_retention_hours: 24
-    max_repo_size_mb: 500
-    max_repo_files: 200000
-
+    browser_exploration_seconds: 900
+    browser_max_states: 12
+    browser_ignore_https_errors: false
+    browser_executable_path: ""
   logging:
     level: INFO
-    console: true
-    dir: /app/logs
-    filename: worker.log
     retention_days: 7
 
-# /data/runtime 和 /app/logs 的 PVC 配置。
 persistence:
   runtimeSize: 20Gi
   logsSize: 10Gi

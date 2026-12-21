@@ -1,349 +1,193 @@
-from __future__ import annotations
+"""Exercise the packaged Pod configuration path without a cluster or real credentials."""
 
+import shutil
 import subprocess
 import sys
 import tempfile
-from pathlib import Path
+import tomllib
 import unittest
+from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / "scripts" / "check_k8s_config.py"
+from scripts import manage
+from tests.test_helm_charts import CHART_NAMES, ROOT, _template
 
-PLATFORM_TOML = """
-[shared]
-worker_token = "worker-token-000000000000000000"
-integration_worker_token = "integration-token-000000000000"
-perf_worker_token = "perf-token-0000000000000000000"
-jwt_key = "jwt-key-0000000000000000000000"
-integration_key = "integration-key-00000000000000"
-integration_runtime_generation = "runtime-generation-000000000"
-
-[database]
-url = "mysql+asyncmy://user:pass@db.internal:3306/mtx"
-
-[redis]
-url = "redis://redis.internal:6379/0"
-
-[control_plane.security.super_admin]
-username = "admin"
-email = "admin@example.com"
-initial_password = "initial-password-000000000000"
-
-[control_plane.integration_execution]
-enabled = false
-
-[control_plane.api_interface_match]
-unified_config_enabled = true
-
-[control_plane.storage.s3]
-enabled = false
-
-[ai_worker.agent]
-backend = "nanobot"
-"""
-
-CONTROL_PLANE_VALUES = """
-config:
-  security:
-    jwt:
-      key: "jwt-key-0000000000000000000000"
-    worker:
-      key: "worker-token-000000000000000000"
-    integration:
-      key: "integration-key-00000000000000"
-    integration_worker:
-      key: "integration-token-000000000000"
-    perf_worker:
-      key: "perf-token-0000000000000000000"
-    super_admin:
-      username: "admin"
-      email: "admin@example.com"
-      initial_password: "initial-password-000000000000"
-  integration_execution:
-    enabled: false
-  data:
-    db:
-      user:
-        dsn: "mysql+asyncmy://user:pass@db.internal:3306/mtx"
-  test_run_notifications:
-    redis_url: "redis://redis.internal:6379/0"
-  storage:
-    s3:
-      enabled: false
-"""
-
-AI_WORKER_VALUES = """
-config:
-  platform:
-    worker_token: "worker-token-000000000000000000"
-  agent:
-    backend: "nanobot"
-"""
-
-API_UI_WORKER_VALUES = """
-config:
-  control_plane:
-    worker_token: "worker-token-000000000000000000"
-  notifications:
-    redis_url: "redis://redis.internal:6379/0"
-"""
-
-INTEGRATION_WORKER_VALUES = """
-config:
-  control_plane:
-    worker_token: "integration-token-000000000000"
-"""
+try:
+    import yaml
+except ImportError:
+    yaml = None
 
 
-class K8sConfigCheckTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.tmp = tempfile.TemporaryDirectory()
-        self.root = Path(self.tmp.name)
-        self.platform = self.root / "platform.toml"
-        self.platform.write_text(PLATFORM_TOML, encoding="utf-8")
-        self.values = self.root / "values"
-        self.values.mkdir()
-        self.write_values()
+def fields(data, prefix=""):
+    keys = set()
+    for key, value in data.items():
+        path = prefix + key
+        if isinstance(value, dict):
+            keys.update(fields(value, path + "."))
+        else:
+            keys.add(path)
+    return keys
 
-    def tearDown(self) -> None:
-        self.tmp.cleanup()
 
-    def write_values(self, **overrides: str) -> None:
-        files = {
-            "control-plane-values.yaml": CONTROL_PLANE_VALUES,
-            "ai-worker-values.yaml": AI_WORKER_VALUES,
-            "api-ui-worker-values.yaml": API_UI_WORKER_VALUES,
-            "integration-worker-values.yaml": INTEGRATION_WORKER_VALUES,
-        }
-        files.update(overrides)
-        for name, content in files.items():
-            (self.values / name).write_text(content, encoding="utf-8")
-
-    def run_check(self) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            [
-                sys.executable,
-                str(SCRIPT),
-                "--platform-config",
-                str(self.platform),
-                "--values-dir",
-                str(self.values),
-            ],
-            cwd=ROOT,
+def initialize(template, command, credentials):
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        (root / "template").mkdir()
+        (root / "runtime-config").mkdir()
+        (name,) = template
+        (root / "template" / name).write_text(template[name])
+        python, isolated, flag, program = command
+        assert (python, isolated, flag) == ("python", "-I", "-c")
+        program = program.replace('Path("/', 'Path("')
+        subprocess.run(
+            [sys.executable, isolated, flag, program],
+            cwd=root,
+            env=credentials,
             capture_output=True,
-            text=True,
-            check=False,
+            check=True,
         )
+        result = root / "runtime-config" / name
+        assert result.stat().st_mode & 0o777 == 0o600
+        return tomllib.loads(result.read_text())
 
-    def test_matching_values_pass(self) -> None:
-        result = self.run_check()
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("0 failure(s)", result.stdout)
 
-    def test_interface_configuration_flags_must_agree(self) -> None:
-        self.write_values(**{
-            "control-plane-values.yaml": CONTROL_PLANE_VALUES
-            + "\n  api_interface_match:\n    unified_config_enabled: false\n"
-        })
-        result = self.run_check()
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("unified_config_enabled differs from platform config", result.stdout)
-        self.write_values(**{
-            "control-plane-values.yaml": CONTROL_PLANE_VALUES
-            + "\n  api_interface_match:\n    unified_config_enabled: true\n"
-        })
-        result = self.run_check()
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+@unittest.skipUnless(shutil.which("helm") and yaml, "Helm and PyYAML required")
+class RuntimeConfigTests(unittest.TestCase):
+    def render(self, service, *options):
+        return list(yaml.safe_load_all(_template(service, *options)))
 
-    def test_worker_protocol_strict_switches_require_advertisement(self) -> None:
-        for name in ("strict_reads", "strict_checkpoints"):
-            with self.subTest(switch=name):
-                self.platform.write_text(
-                    PLATFORM_TOML + f"\n[control_plane.worker_protocol]\n{name} = true\n",
-                    encoding="utf-8",
+    def configs(self, service, *options):
+        docs = self.render(service, *options)
+        maps = {d["metadata"]["name"]: d["data"] for d in docs if d["kind"] == "ConfigMap"}
+        configs = []
+        for doc in docs:
+            if doc["kind"] not in ("Deployment", "StatefulSet", "Job"):
+                continue
+            spec = doc["spec"]["template"]["spec"]
+            volumes = {v["name"]: v for v in spec["volumes"]}
+            self.assertEqual(volumes["config"]["emptyDir"]["medium"], "Memory")
+            template = maps[volumes["config-template"]["configMap"]["name"]]
+            (init,) = spec["initContainers"]
+            (main,) = spec["containers"]
+            self.assertEqual(init["image"], main["image"])
+            mounts = {v["name"]: v for v in main["volumeMounts"]}
+            self.assertNotIn("config-template", mounts)
+            self.assertTrue(mounts["config"]["readOnly"])
+            self.assertEqual(mounts["config"].get("subPath", "local.toml"), next(iter(template)))
+            credentials = {}
+            for env in init["env"]:
+                key = env["name"]
+                self.assertEqual(
+                    env["valueFrom"]["secretKeyRef"], {"name": "mtx-runtime", "key": key}
                 )
-                self.write_values(
-                    **{"control-plane-values.yaml": CONTROL_PLANE_VALUES
-                       + f"\n  worker_protocol:\n    {name}: true\n"}
-                )
-                result = self.run_check()
-                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                self.assertIn("Worker protocol strict switches require advertise_v1", result.stdout)
+                credentials[key] = key + '"\\\n$JWT_KEY ✨\x7f'
+            config = initialize(template, init["command"], credentials)
+            self.assertTrue(set(credentials.values()).issubset(leaves(config)))
+            configs.append(config)
+        self.assertTrue(configs)
+        return configs
 
-    def test_worker_protocol_signing_kid_and_secret_during_rollout(self) -> None:
-        cases = (
-            (False, "", "", None),
-            (False, "", "worker-protocol-keys", None),
-            (False, "current_2", "worker-protocol-keys", None),
-            (True, "current_2", "worker-protocol-keys", None),
-            (True, "", "worker-protocol-keys", "advertisement requires signing_kid"),
-            (False, "current_2", "", "signing_kid requires verification_secret"),
-            (False, "bad.kid", "worker-protocol-keys", "signing_kid has an invalid format"),
-            (False, " ", "worker-protocol-keys", "signing_kid has an invalid format"),
-            (False, "a" * 33, "worker-protocol-keys", "signing_kid has an invalid format"),
-            (False, "current_2", "INVALID Secret", "verification_secret must be a valid Secret name"),
-        )
-        for advertise, kid, secret, error in cases:
-            with self.subTest(advertise=advertise, kid=kid, secret=secret):
-                flag = str(advertise).lower()
-                self.platform.write_text(
-                    PLATFORM_TOML
-                    + f'\n[control_plane.worker_protocol]\nadvertise_v1 = {flag}\nsigning_kid = "{kid}"\n',
-                    encoding="utf-8",
-                )
-                self.write_values(
-                    **{
-                        "control-plane-values.yaml": CONTROL_PLANE_VALUES
-                        + "\n  worker_protocol:\n"
-                        + f'    advertise_v1: {flag}\n    signing_kid: "{kid}"\n'
-                        + f'    verification_secret: "{secret}"\n'
-                    }
-                )
-                result = self.run_check()
-                self.assertEqual(result.returncode, int(error is not None), result.stdout + result.stderr)
-                if error is not None:
-                    self.assertIn(error, result.stdout)
-
-    def test_worker_protocol_checks_helm_yaml_types(self) -> None:
-        cases = (
-            ("0x20", '    signing_kid: 0x20\n', "signing_kid has an invalid format"),
-            ("1e3", '    signing_kid: 1e3\n', "signing_kid has an invalid format"),
-            ("1_000", '    signing_kid: 1_000\n', "signing_kid has an invalid format"),
-            ("", '    verification_secret: on\n', "verification_secret must be a valid Secret name"),
-            ("", "null", "worker_protocol must be a mapping"),
-            ("", "~", "worker_protocol must be a mapping"),
-            ("", "[]", "worker_protocol must be a mapping"),
-            ("0x20", '    signing_kid: "0x20"\n    verification_secret: "on"\n', None),
-            ("on", "    signing_kid: 'on'\n    verification_secret: 'worker-keys'\n", None),
-            ("", '    verification_secret: "on"\n', None),
-        )
-        for kid, values, error in cases:
-            with self.subTest(kid=kid, values=values):
-                self.platform.write_text(
-                    PLATFORM_TOML + f'\n[control_plane.worker_protocol]\nsigning_kid = "{kid}"\n',
-                    encoding="utf-8",
-                )
-                if values.startswith(" "):
-                    values = "\n" + values
-                    if "verification_secret" not in values:
-                        values += '    verification_secret: "worker-keys"\n'
-                else:
-                    values = f" {values}\n"
-                self.write_values(
-                    **{"control-plane-values.yaml": CONTROL_PLANE_VALUES + "\n  worker_protocol:" + values}
-                )
-                result = self.run_check()
-                self.assertEqual(result.returncode, int(error is not None), result.stdout + result.stderr)
-                if error is not None:
-                    self.assertIn(error, result.stdout)
-
-    def test_admin_password_the_control_plane_refuses_fails_the_check(self) -> None:
-        # The service does not start without it, so an empty value is not "configured elsewhere".
-        for password in ("", "short", "changeme", "test-jwt", "worker-token"):
-            for side in ("control-plane values", "platform"):
-                with self.subTest(password=password or "<empty>", side=side):
-                    if side == "platform":
-                        self.platform.write_text(
-                            PLATFORM_TOML.replace(
-                                "initial-password-000000000000", password
-                            ),
-                            encoding="utf-8",
+    def test_backend_config_fields_match_applications(self):
+        example = manage._generate_nested(manage.read(ROOT / "config/platform.example.toml"))
+        expected = manage.configurations(example, "docker")
+        # Only configured explicitly in production (no local loopback fallback).
+        expected["control-plane"].setdefault("perf_reports", {"trusted_write_urls": []})
+        for service in CHART_NAMES:
+            if service == "studio":
+                continue
+            with self.subTest(service=service):
+                for config in self.configs(service):
+                    self.assertEqual(fields(expected[service]), fields(config))
+                    if service.endswith("-worker"):
+                        token = config.get("platform", config.get("control_plane"))["worker_token"]
+                        self.assertTrue(
+                            token.startswith(
+                                {
+                                    "perf-worker": "PERF_WORKER_TOKEN",
+                                    "integration-worker": "INTEGRATION_WORKER_TOKEN",
+                                }.get(service, "WORKER_TOKEN")
+                            )
                         )
-                    else:
-                        self.write_values(
-                            **{
-                                "control-plane-values.yaml": CONTROL_PLANE_VALUES.replace(
-                                    "initial-password-000000000000", password
-                                )
-                            }
-                        )
-                    result = self.run_check()
-                    self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-                    self.assertIn(f"Super admin initial_password: {side}", result.stdout)
-                    self.assertNotIn("initial-password-000000000000", result.stdout)
 
-    def test_template_defaults_pass(self) -> None:
-        result = subprocess.run(
-            [sys.executable, str(SCRIPT)],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-            check=False,
+    def test_scheduler_and_both_hooks_use_same_config(self):
+        configs = self.configs(
+            "control-plane",
+            "--set",
+            "scheduler.enabled=true,config.storage.s3.enabled=true",
+            "--set",
+            "config.agent_origin=https://mtx.example.com",
+            "--set",
+            "config.data.db.user.pool_timeout_seconds=15,config.data.db.user.pool_recycle_seconds=1200",
         )
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("0 failure(s)", result.stdout)
+        self.assertEqual(4, len(configs))
+        for config in configs:
+            self.assertEqual(configs[0], config)
+            self.assertEqual(config["agent_origin"], "https://mtx.example.com")
+            db = config["data"]["db"]["user"]
+            self.assertEqual((db["pool_timeout_seconds"], db["pool_recycle_seconds"]), (15, 1200))
+            self.assertTrue(db["dsn"].startswith("DATABASE_DSN"))
+            self.assertTrue(config["storage"]["s3"]["secret_key"].startswith("S3_SECRET_KEY"))
 
-    def test_database_drift_fails(self) -> None:
-        self.write_values(
-            **{
-                "control-plane-values.yaml": CONTROL_PLANE_VALUES.replace(
-                    "db.internal:3306/mtx", "db.other:3306/mtx"
-                )
-            }
+    def test_pi_browser_overrides(self):
+        (config,) = self.configs(
+            "ai-worker",
+            "--set",
+            "config.agent.backend=pi",
+            "--set",
+            "config.ui_generation.browser_exploration_seconds=120,config.ui_generation.browser_max_states=8",
+            "--set",
+            "config.ui_generation.browser_ignore_https_errors=true,config.ui_generation.browser_executable_path=/bin/browser",
         )
-        result = self.run_check()
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("Database", result.stdout)
+        self.assertEqual(config["agent"]["pi"]["thinking_level"], "max")
+        ui = config["ui_generation"]
+        self.assertEqual(ui["browser_exploration_seconds"], 120)
+        self.assertEqual(ui["browser_max_states"], 8)
+        self.assertIs(ui["browser_ignore_https_errors"], True)
+        self.assertEqual(ui["browser_executable_path"], "/bin/browser")
 
-    def test_redis_drift_fails(self) -> None:
-        self.write_values(
-            **{
-                "api-ui-worker-values.yaml": API_UI_WORKER_VALUES.replace(
-                    "redis.internal:6379/0", "redis.other:6379/0"
-                )
-            }
-        )
-        result = self.run_check()
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("Redis", result.stdout)
+    def test_invalid_rollout_and_legacy_values_are_rejected(self):
+        for service, option in (
+            ("control-plane", "config.api_interface_match.generation_enabled=true"),
+            ("control-plane", "config.worker_protocol.strict_reads=true"),
+            ("control-plane", "config.worker_protocol.strict_checkpoints=true"),
+            ("control-plane", "config.worker_protocol.advertise_v1=true"),
+            ("control-plane", "config.worker_protocol.signing_kid=test"),
+            ("control-plane", "config.worker_protocol.verification_secret=INVALID"),
+            ("control-plane", "config.worker_protocol.signing_kid=123"),
+            ("control-plane", "config.security.jwt.key=old"),
+            ("control-plane", "config.data.db.user.dsn=old"),
+            ("ai-worker", "config.platform.worker_token=old"),
+            ("api-ui-worker", "config.notifications.redis_url=old"),
+            ("integration-worker", "config.control_plane.worker_token=old"),
+            ("perf-worker", "configSecret=old"),
+        ):
+            with self.subTest(option=option), self.assertRaises(AssertionError):
+                _template(service, "--set", option)
 
-    def test_s3_enabled_drift_fails(self) -> None:
-        self.write_values(
-            **{
-                "control-plane-values.yaml": CONTROL_PLANE_VALUES.replace(
-                    "s3:\n      enabled: false", "s3:\n      enabled: true"
-                )
-            }
-        )
-        result = self.run_check()
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("S3", result.stdout)
+    def test_empty_redis_is_allowed_but_empty_token_fails_closed(self):
+        docs = self.render("api-ui-worker")
+        template = next(d["data"] for d in docs if d["kind"] == "ConfigMap")
+        spec = next(d for d in docs if d["kind"] == "Deployment")["spec"]["template"]["spec"]
+        command = spec["initContainers"][0]["command"]
+        credentials = {"REDIS_URL": "", "WORKER_TOKEN": "synthetic-token"}
+        config = initialize(template, command, credentials)
+        self.assertEqual(config["notifications"]["redis_url"], "")
+        credentials.update(REDIS_URL="sensitive-marker", WORKER_TOKEN="")
+        with self.assertRaises(subprocess.CalledProcessError) as error:
+            initialize(template, command, credentials)
+        self.assertNotIn(b"sensitive-marker", error.exception.stderr + error.exception.stdout)
+        self.assertIn(b"WORKER_TOKEN", error.exception.stderr)
 
-    def test_worker_token_drift_fails_without_printing_secret(self) -> None:
-        token = "worker-token-000000000000000000"
-        self.write_values(
-            **{
-                "ai-worker-values.yaml": AI_WORKER_VALUES.replace(
-                    token, "worker-token-different-00000000"
-                )
-            }
-        )
-        result = self.run_check()
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("Worker token", result.stdout)
-        self.assertNotIn(token, result.stdout)
-        self.assertNotIn(token, result.stderr)
-
-    def test_performance_token_drift_is_reported_without_values(self):
-        token = "perf-token-0000000000000000000"
-        self.write_values(**{"control-plane-values.yaml": CONTROL_PLANE_VALUES.replace(token, "other-token")})
-        result = self.run_check()
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("Performance worker token", result.stdout)
-        self.assertNotIn(token, result.stdout + result.stderr)
-
-    def test_agent_backend_drift_fails(self) -> None:
-        self.write_values(
-            **{
-                "ai-worker-values.yaml": AI_WORKER_VALUES.replace(
-                    "backend: \"nanobot\"", "backend: \"pi\""
-                )
-            }
-        )
-        result = self.run_check()
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("AI backend", result.stdout)
+    def test_studio_only_gets_configmap(self):
+        docs = self.render("studio", "--set", "service.port=8081")
+        spec = next(d for d in docs if d["kind"] == "Deployment")["spec"]["template"]["spec"]
+        self.assertNotIn("initContainers", spec)
+        self.assertEqual(spec["containers"][0]["ports"][0]["containerPort"], 80)
+        self.assertIn("configMapRef", spec["containers"][0]["envFrom"][0])
 
 
-if __name__ == "__main__":
-    unittest.main()
+def leaves(data):
+    for value in data.values():
+        if isinstance(value, dict):
+            yield from leaves(value)
+        elif isinstance(value, str):
+            yield value

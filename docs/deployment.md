@@ -35,7 +35,7 @@ AI 与 API/UI Worker 的领取证明、检查点及心跳能力默认关闭。�
 | 维度 | 开发/验证 | 生产 |
 | --- | --- | --- |
 | 部署方式 | 本机 Compose，`shared.bind_host = 127.0.0.1` | Kubernetes chart-per-service 或受控 Compose |
-| namespace / 配置 | `mtx-dev`；`.runtime/k8s/*-values.yaml` | 独立 namespace；values 位于仓库外受控目录，由部署流水线生成 |
+| namespace / 配置 | `mtx-dev`；各 Chart 内置 values | 独立 namespace；按环境覆盖非敏感 values，凭据引用既有 Secret |
 | 数据库 / Redis | 内置或共享测试实例 | 外部高可用 MySQL、外部 Redis；启用备份和最小权限账号 |
 | S3 | 测试桶、测试前缀 | 生产桶、独立前缀、CORS、最小权限和备份策略 |
 | 集成执行 | 默认关闭或单项目灰度 | 仅白名单项目启用，独立 Worker 令牌和运行代次 |
@@ -48,7 +48,7 @@ AI 与 API/UI Worker 的领取证明、检查点及心跳能力默认关闭。�
 
 ## Kubernetes
 
-平台提供 chart-per-service 的 Helm 部署方式，每个服务一个独立 chart 和独立 values，见 [Kubernetes 部署](deployment-k8s.md)。当前只覆盖平台本身，不包含性能 Worker；MySQL、Redis、S3 使用外部地址。
+平台提供 chart-per-service 的 Helm 部署方式，每个服务一个独立 chart 和独立 values，见 [Kubernetes 部署](deployment-k8s.md)。覆盖六个服务，包含性能 Worker；MySQL、Redis、S3 使用外部地址。
 
 ## Docker 整体启动
 

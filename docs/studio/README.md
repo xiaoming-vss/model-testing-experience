@@ -6,6 +6,8 @@
 
 [UI 用例三阶段原文审核](../control-plane/ui-three-stage-generation.md)
 
+专题规划：[Agent 前端开发约束与规范站落地规划（提案）](records/2026-12-17-agent-frontend-plan.md)。
+
 React 单页应用，提供项目、迭代、需求、功能/API/UI/性能测试资产、AI 任务与执行报告的完整工作台。整体设计说明见 [DESIGN](DESIGN.md)，领域术语见 [CONTEXT](CONTEXT.md)，结构与代码规范见 [STRUCTURE](STRUCTURE.md)，界面布局与交互规范见 [UI-GUIDELINES](UI-GUIDELINES.md)。
 
 需求分析第一阶段的来源与事实核对见 [材料对照视图](requirement-material-comparison.md)，第二阶段的模块、流程和规则核对见 [需求理解对照视图](requirement-understanding-comparison.md)。禅道同步的异步提交、轮询与恢复交互见 [集成任务交互](zentao-sync-jobs.md)。

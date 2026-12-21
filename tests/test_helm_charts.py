@@ -120,10 +120,11 @@ class SchedulerDeploymentTests(unittest.TestCase):
         self.assertNotIn("app.kubernetes.io/name: control-plane-scheduler", web)
         self.assertNotIn('"--role"', _template("control-plane"))
 
-    def test_performance_nodes_use_separate_volumes_and_external_config(self):
-        rendered = _template("perf-worker", "--set", "configSecret=mtx-perf-test",
+    def test_performance_nodes_use_separate_volumes_and_external_token(self):
+        rendered = _template("perf-worker", "--set", "existingSecret=mtx-perf-test",
                              "--set", "replicaCount=2")
-        self.assertIn('secretName: "mtx-perf-test"', rendered)
+        self.assertIn('name: "mtx-perf-test"', rendered)
         self.assertIn("replicas: 2", rendered)
         self.assertIn("volumeClaimTemplates:", rendered)
-        self.assertNotIn("worker_token", rendered)
+        self.assertIn("worker_token = $PERF_WORKER_TOKEN", rendered)
+        self.assertIn('mode = "poll"', rendered)

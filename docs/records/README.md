@@ -29,6 +29,10 @@
 
 ### 跨项目
 
+- [2026-12-21 DFMR 测试点生成前的验收条件分析与上游职责重叠](2026-12-21-dfmr-acceptance-inventory.md)
+
+- [2026-12-21 DFMR 测试点生成耗时与覆盖复核截断排查](2026-12-21-dfmr-test-point-latency.md)
+
 - [2026-12-21 功能候选跨阶段回归与技能清单](2026-12-21-functional-traceability-verification.md)
 
 - [2026-12-21 功能测试链路排查：Skill 业务规则归属与编辑后的关联维护](2026-12-21-functional-skills-and-traceability.md)

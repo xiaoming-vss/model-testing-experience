@@ -1,21 +1,15 @@
-# studio chart 的默认 values。
-# 部署时复制本文件到 Git 外（例如 .runtime/k8s/studio-values.yaml），
-# 只覆盖需要修改的字段即可；Helm 会与这里的默认值合并。
-
 # 前端副本数。
 replicaCount: 1
 
 # 容器镜像。registry 为空时直接使用 repository。
 image:
-  registry: ""
-  repository: mtx/studio
-  tag: local
-  pullPolicy: Always
+  registry: crpi-dkip02fuesikq3zy.cn-hangzhou.personal.cr.aliyuncs.com
+  repository: xiaoming-x/studio
+  tag: "v1.0.0"
+  pullPolicy: IfNotPresent
 
-# 拉取私有镜像使用的 Secret，例如：
-# imagePullSecrets:
-#   - name: mtx-registry
-imagePullSecrets: []
+imagePullSecrets:
+  - name: aliyun-registry
 nameOverride: ""
 fullnameOverride: ""
 

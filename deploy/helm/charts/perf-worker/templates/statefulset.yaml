@@ -14,10 +14,11 @@ spec:
     metadata:
       labels:
         {{- include "perf-worker.selectorLabels" . | nindent 8 }}
-      {{- with .Values.podAnnotations }}
       annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
-      {{- end }}
+        {{- end }}
     spec:
       automountServiceAccountToken: false
       terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
@@ -29,6 +30,7 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- include "perf-worker.initConfig" . | nindent 6 }}
       containers:
         - name: perf-worker
           image: {{ include "perf-worker.image" . | quote }}
@@ -48,12 +50,13 @@ spec:
             {{- toYaml .Values.resources | nindent 12 }}
       volumes:
         - name: config
-          secret:
-            secretName: {{ required "configSecret is required" .Values.configSecret | quote }}
-            defaultMode: 0440
-            items:
-              - key: local.toml
-                path: local.toml
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+        - name: config-template
+          configMap:
+            name: {{ include "perf-worker.fullname" . }}-config
+            defaultMode: 0444
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

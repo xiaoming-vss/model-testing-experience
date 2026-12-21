@@ -9,7 +9,7 @@
 
 控制面通过运行所属项目校验 read 权限。仅开放手动运行的报告。Studio 的历史列表和控制台使用同一个新标签页链接。旧运行可查询保留期内的时序，旧摘要缺少的接口统计显示为空。测试集继续使用原有报告。
 
-用户仍选择一个监控接入。部署者在 `config/platform.toml` 的 `[control_plane.perf_reports]` 配置 `trusted_write_urls`，值为受信写入 URL 字符串数组，由 manage.py 生成运行配置。生产默认不允许读取。local 模式未显式配置时只信任主机 127.0.0.1 或 localhost、端口 19091、HTTP 标准写入路径。显式空数组关闭读取。只列出由管理员控制的稳定地址，建议使用固定地址并通过部署出站策略限制实际目标。不要信任用户控制的 DNS 名称或可转发任意请求的代理。
+Kubernetes 在控制面 Chart 的 `config.perf_reports.trusted_write_urls` 配置，默认空数组。用户仍选择一个监控接入。本地及 Compose 部署者在 `config/platform.toml` 的 `[control_plane.perf_reports]` 配置 `trusted_write_urls`，值为受信写入 URL 字符串数组，由 manage.py 生成运行配置。生产默认不允许读取。local 模式未显式配置时只信任主机 127.0.0.1 或 localhost、端口 19091、HTTP 标准写入路径。显式空数组关闭读取。只列出由管理员控制的稳定地址，建议使用固定地址并通过部署出站策略限制实际目标。不要信任用户控制的 DNS 名称或可转发任意请求的代理。
 
 仅当当前接入启用、项目和接入 ID 匹配、写入地址与运行快照和受信清单均一致，才将末尾 /api/v1/write 替换为同源 /api/v1/query。禁用环境代理与跳转。复用 none、basic、bearer 或限定头 Authorization、X-Scope-OrgID、X-API-Key、X-Tenant-ID。接入需授予读取权限。查询失败保留执行结果，禁止通过报告请求指定监控目标或 PromQL。
 
