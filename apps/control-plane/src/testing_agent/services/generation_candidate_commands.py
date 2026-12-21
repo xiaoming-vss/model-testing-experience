@@ -32,6 +32,7 @@ from testing_agent.repositories.generation_candidate_storage import (
     CandidateEditSnapshot,
     delete_candidate_if_unchanged,
     edit_unfrozen_candidate_if_unchanged,
+    find_candidate_blocking_references,
     reject_candidate_if_unchanged,
 )
 from testing_agent.schemas.generation_candidates import (
@@ -474,6 +475,24 @@ class CandidateCommands:
         )
         if not replay and stage == "interface_config":
             require_config_write()
+        if not replay:
+            refs = await find_candidate_blocking_references(
+                self.session, requirement_id=requirement_id, candidate_id=candidate_id, lock=True
+            )
+            if refs:
+                labels = {
+                    "current": "当前采用",
+                    "downstream": "下游候选",
+                    "revision_parent": "修订分支",
+                    "active_attempt": "在途任务",
+                }
+                affected = "、".join(
+                    f"{ref.chain_kind}/{ref.stage} {labels[ref.relation]} "
+                    f"{(ref.candidate_id or ref.attempt_id or '')[:8]}"
+                    for ref in refs
+                )
+                await self.session.rollback()
+                raise dynamic_error(ErrBadRequest, f"候选仍被引用，无法拒绝或删除：{affected}")
         if replay:
             token = receipt.result_candidate_token
         elif body.action == "reject":

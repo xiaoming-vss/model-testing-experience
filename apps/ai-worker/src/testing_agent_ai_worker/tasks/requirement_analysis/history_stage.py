@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from testing_agent_ai_worker.agent.cancellation import run_task_async
+from testing_agent_ai_worker.agent.prompt import distinct_instruction
 from testing_agent_ai_worker.core.errors import UserFacingError
 from testing_agent_ai_worker.historical_requirement_artifacts import (
     validate_historical_input,
@@ -58,8 +59,9 @@ def execute_history_stage(
         config = json.loads(task.config_json or "{}")
         if not isinstance(config, dict):
             raise UserFacingError("configJson 必须是对象")
-        instructions = [task.payload.extra_instruction, "正式响应只返回本阶段完整 JSON 对象。"]
         revision = config.get("revisionInstruction")
+        extra_instruction = distinct_instruction(task.payload.extra_instruction, revision)
+        instructions = [extra_instruction, "正式响应只返回本阶段完整 JSON 对象。"]
         if revision:
             previous = validate_historical_output(
                 config.get("historicalRequirementRelations"), source

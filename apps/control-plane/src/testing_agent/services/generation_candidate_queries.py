@@ -14,6 +14,7 @@ from testing_agent.repositories.function_history_changes import imported_review
 from testing_agent.repositories.generation_candidate_storage import (
     candidate_stage_scope,
     current_source_candidate_id,
+    find_candidate_blocking_references,
     get_stage_candidate,
     list_candidate_summaries,
     read_current_stage,
@@ -270,6 +271,9 @@ class CandidateQueries:
                 "created_by": candidate.created_by,
                 "created_at": candidate.created_at,
                 "is_current": is_current,
+                "blocking_references": await find_candidate_blocking_references(
+                    self.session, requirement_id=requirement_id, candidate_id=candidate_id
+                ),
                 "api_match_context": (
                     (candidate.source_snapshot_json or {}).get("source") or {}
                 ).get("apiMatchContext"),

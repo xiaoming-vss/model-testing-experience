@@ -2,10 +2,11 @@ import { Button, Dropdown, Modal, type MenuProps } from 'antd'
 import { DownOutlined, LoadingOutlined, MoreOutlined } from '@ant-design/icons'
 import { DockGenerateInlineAction, type DockGenerateConfig } from './CandidateDockActions'
 import { generationTooltipText } from './candidateMeta'
-import type { CandidateSummary } from '../api/generationCandidates.contract'
+import type { CandidateDetail } from '../api/generationCandidates.contract'
 
 type Props = {
-  candidate: CandidateSummary
+  candidate: CandidateDetail
+  stageLabel: (stage: string) => string
   continueLabel: string
   reviewOnly?: boolean
   canAdopt: boolean
@@ -28,11 +29,13 @@ type Props = {
 }
 
 export function CandidateStageActions({
-  candidate, continueLabel, reviewOnly, canAdopt, canContinue, canEdit, canRevise, canDispose,
+  candidate, stageLabel, continueLabel, reviewOnly, canAdopt, canContinue, canEdit, canRevise, canDispose,
   loading, editing, revisionOpen, revisionDirty, currentActive, generate, onAdopt, onEdit, onSave, onCancelEdit, onRevise, onDispose,
 }: Props) {
+  const references = candidate.blockingReferences ?? []
+  const disabled = references.length > 0
   const disposeItems: MenuProps['items'] = canDispose
-    ? [...(candidate.disposition === 'available' ? [{ key: 'reject', label: '拒绝候选' }] : []), { key: 'delete', label: '删除候选', danger: true }]
+    ? [...(candidate.disposition === 'available' ? [{ key: 'reject', disabled, label: '拒绝候选' }] : []), { key: 'delete', disabled, label: '删除候选', danger: true }]
     : []
   const menuItems: MenuProps['items'] = [
     ...(canContinue ? [{ key: 'continue', label: continueLabel, disabled: loading || revisionOpen || revisionDirty || !candidate.currentAttemptId }] : []),
@@ -40,10 +43,17 @@ export function CandidateStageActions({
   ]
   function handleMenu({ key }: { key: string }) {
     if (key === 'continue') { onAdopt(true); return }
+    if (disabled) return
     if (key === 'reject') Modal.confirm({ title: '拒绝这个候选？', okText: '确定', cancelText: '取消', onOk: () => onDispose('reject') })
     if (key === 'delete') Modal.confirm({ title: '删除这个候选？', content: '删除后不可恢复；当前采用内容不受影响。', okText: '确定', cancelText: '取消', onOk: () => onDispose('delete') })
   }
   return <>
+    {disabled && <div role="note" className="text-xs break-words">
+      此版本被引用，无法拒绝或删除
+      {references.map(ref => <div key={`${ref.relation}-${ref.candidateId ?? ref.attemptId}`}>
+        {stageLabel(ref.stage)} · {{ current: '当前采用', downstream: '下游候选', revision_parent: '修订分支', active_attempt: '在途任务' }[ref.relation]} {(ref.candidateId ?? ref.attemptId)?.slice(0, 8)}
+      </div>)}
+    </div>}
     <div className="gc-candidate-dock-head">
       <span className="gc-candidate-dock-label">候选 {candidate.candidateId.slice(0, 8)}</span>
       {!editing && generate ? (

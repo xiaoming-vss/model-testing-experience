@@ -87,7 +87,15 @@ class TwoStageTests(unittest.TestCase):
                 "revisionAttachments": [{"fileId": "image-1", "filename": "login.png"}],
             },
         )
-        self.run_stage(task, runner, [], attachment_downloader=Downloader())
+        for extra in (" 按截图补充 ", "独立补充"):
+            task.payload.extra_instruction = extra
+            self.run_stage(task, runner, [], attachment_downloader=Downloader())
+            call = captured[-1]
+            self.assertEqual(
+                (call["input_text"] + call["extra_instruction"]).count("按截图补充"), 1
+            )
+            self.assertEqual(call["extra_instruction"].count("独立补充"), int(extra == "独立补充"))
+            self.assertEqual(call["media"], ["/tmp/image.png"])
         self.assertEqual(downloads[0][0], "worker")
         self.assertEqual(captured[0]["media"], ["/tmp/image.png"])
         self.assertEqual(

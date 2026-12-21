@@ -1112,3 +1112,16 @@ it('测试点已有采用内容时运行中同样不叠加进度，点击生成�
   expect(within(panel).getByText('子 Agent 执行进度')).toBeVisible()
   expect(within(panel).getByText('作业标签管理')).toBeVisible()
 })
+
+it('被下游引用时禁止处置并允许切换采用', async () => {
+  setup()
+  vi.mocked(generationCandidatesApi.detail).mockResolvedValue({ ...candidate, content: 'candidate body', format: 'text',
+    blockingReferences: [{ chainKind: 'function', stage: 'case_names', relation: 'downstream', candidateId: '123456789', isCurrent: false }] })
+  fireEvent.click(await screen.findByRole('button', { name: /候选 candidat/ }))
+  expect(await screen.findByText(/下游候选 12345678/)).toBeVisible()
+  expect(screen.getByRole('button', { name: '采用' })).toBeEnabled()
+  fireEvent.click(screen.getByRole('button', { name: '更多操作' }))
+  for (const name of ['拒绝候选', '删除候选']) {
+    expect(await screen.findByRole('menuitem', { name })).toHaveAttribute('aria-disabled', 'true')
+  }
+})

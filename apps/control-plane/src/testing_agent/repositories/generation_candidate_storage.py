@@ -25,6 +25,7 @@ from testing_agent.models.generation_candidates import (
     RequirementGenerationChain,
 )
 from testing_agent.repositories.requirement_design import requirement_scope
+from testing_agent.schemas.generation_candidates import CandidateReferenceView
 from testing_agent.schemas.requirement_design import DesignKind
 
 
@@ -431,3 +432,117 @@ async def clear_current_if_unchanged(
         )
     )
     return token if cast(CursorResult[Any], result).rowcount == 1 else None
+
+
+def _references_candidate(manifest: object, candidate_id: str) -> bool:
+    if not isinstance(manifest, dict):
+        return False
+    for key in ("selectedSources", "sources"):
+        rows = manifest.get(key)
+        if isinstance(rows, list) and any(
+            isinstance(row, dict) and row.get("candidateId") == candidate_id for row in rows
+        ):
+            return True
+    return False
+
+
+async def find_candidate_blocking_references(
+    session: AsyncSession, *, requirement_id: str, candidate_id: str, lock: bool = False
+) -> list[CandidateReferenceView]:
+    """Writers hold the requirement lock. Read attempts before results so completion
+    cannot move a reference from an active attempt to a candidate between scans.
+    """
+    chain, stage = RequirementGenerationChain, AiGenerationStage
+    attempt, candidate, slot = AiGenerationAttempt, AiGenerationCandidate, AiGenerationStageContent
+    # Claim commits before the first heartbeat. Keep that lease window protected too.
+    inputs = attempt.input_snapshot_json
+    attempts = (
+        select(
+            chain.kind,
+            stage.stage,
+            attempt.id,
+            inputs["candidateInput"],
+            inputs["revisionParent"]["candidateId"].as_string(),
+        )
+        .select_from(chain)
+        .join(stage, stage.task_id == chain.task_id)
+        .join(attempt, attempt.stage_id == stage.id)
+        .where(
+            chain.requirement_id == requirement_id,
+            attempt.status.in_(("pending", "claimed", "running")),
+        )
+        .order_by(attempt.id)
+    )
+    snapshot = candidate.source_snapshot_json
+    candidates = (
+        select(
+            chain.kind,
+            stage.stage,
+            candidate.candidate_id,
+            candidate.source_manifest_json,
+            snapshot["candidateProtocol"].as_string(),
+            snapshot["revisionParent"]["candidateId"].as_string(),
+        )
+        .select_from(chain)
+        .join(candidate, candidate.chain_id == chain.chain_id)
+        .join(stage, stage.id == candidate.stage_id)
+        .where(chain.requirement_id == requirement_id)
+        .order_by(candidate.candidate_id)
+    )
+    slots = (
+        select(chain.kind, slot.stage, slot.source_candidate_id)
+        .select_from(chain)
+        .join(slot, slot.chain_id == chain.chain_id)
+        .where(chain.requirement_id == requirement_id)
+        .order_by(slot.stage_id)
+    )
+    if lock:
+        attempts = attempts.with_for_update()
+        candidates = candidates.with_for_update()
+        slots = slots.with_for_update()
+    refs: list[CandidateReferenceView] = []
+    for kind, name, attempt_id, manifest, parent_id in await session.execute(attempts):
+        if _references_candidate(manifest, candidate_id) or parent_id == candidate_id:
+            refs.append(
+                CandidateReferenceView(
+                    chain_kind=kind, stage=name, attempt_id=attempt_id, relation="active_attempt"
+                )
+            )
+    rows = (await session.execute(candidates)).all()
+    current = set()
+    for kind, name, source_id in await session.execute(slots):
+        current.add(source_id)
+        if source_id == candidate_id:
+            refs.append(
+                CandidateReferenceView(
+                    chain_kind=kind,
+                    stage=name,
+                    candidate_id=source_id,
+                    relation="current",
+                    is_current=True,
+                )
+            )
+    for kind, name, other_id, manifest, protocol, parent_id in rows:
+        if other_id == candidate_id:
+            continue
+        if _references_candidate(manifest, candidate_id):
+            refs.append(
+                CandidateReferenceView(
+                    chain_kind=kind,
+                    stage=name,
+                    candidate_id=other_id,
+                    relation="downstream",
+                    is_current=other_id in current,
+                )
+            )
+        if protocol == "single-current/2" and parent_id == candidate_id:
+            refs.append(
+                CandidateReferenceView(
+                    chain_kind=kind,
+                    stage=name,
+                    candidate_id=other_id,
+                    relation="revision_parent",
+                    is_current=other_id in current,
+                )
+            )
+    return refs

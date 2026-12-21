@@ -21,6 +21,7 @@ def test_revision_snapshot_preserves_inputs_and_records_parent(database):  # noq
     seed_graph(sync)
     parent = sync.query(AiGenerationCandidate).filter_by(candidate_id="p").one()
     parent.current_attempt_id = "attempt-p"
+    parent.source_snapshot_json["source"]["instruction"] = "上轮要求"
     original = deepcopy(parent.source_snapshot_json)
     request = CandidateRevisionRequest(
         expected_candidate_token=parent.candidate_token,
@@ -42,6 +43,8 @@ def test_revision_snapshot_preserves_inputs_and_records_parent(database):  # noq
         attachment_hashes={"image": "digest"},
     )
     snapshot = build_revision_snapshot(**options)
+    assert "instruction" not in snapshot["source"]
+    assert snapshot["revisionInstruction"] == request.instruction
     assert snapshot["candidateProtocol"] == "single-current/2"
     assert (
         snapshot["candidateInput"]["selectedSources"]

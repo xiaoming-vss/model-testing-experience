@@ -77,16 +77,12 @@ class BatchRecoveryTests(unittest.IsolatedAsyncioTestCase):
             sources=[dict(type="user_confirmation", id="reply")],
             materialBlocks=[dict(id="a", sourceId="reply", content=dict(text="退货时退款"))],
         )
-        scope = dict(
-            testObjects=[
-                dict(id="obj", basisStatus="confirmed", description="本轮答复：保留订单"),
-                dict(id="unknown", basisStatus="unconfirmed", description="本轮答复：不确定"),
-            ]
-        )
-        projected = with_decisions(material, scope)
-        self.assertEqual([i["id"] for i in projected["effectiveDecisions"]], ["a", "obj"])
-        self.assertEqual(with_decisions(projected, scope), projected)
-        self.assertNotIn("effectiveDecisions", material)
+        existing = {"id": "old", "statement": "保留订单"}
+        material["effectiveDecisions"] = [existing, existing]
+        projected = with_decisions(material)
+        self.assertEqual([i["id"] for i in projected["effectiveDecisions"]], ["old", "a"])
+        self.assertEqual(with_decisions(projected), projected)
+        self.assertEqual(material["effectiveDecisions"], [existing, existing])
 
     async def test_conflicting_paths_removed_before_any_later_reuse(self):
         library = [stored("x"), stored("y")]

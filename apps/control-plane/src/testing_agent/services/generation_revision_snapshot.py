@@ -100,7 +100,7 @@ def build_revision_snapshot(
         )
         if attachments:
             config["revisionAttachments"] = [dict(item) for item in attachments]
-        snapshot["source"]["instruction"] = request.instruction
+        snapshot["source"].pop("instruction", None)
         if verified_bindings:
             snapshot["source"]["bindings"] = deepcopy(verified_bindings)
         snapshot.update(

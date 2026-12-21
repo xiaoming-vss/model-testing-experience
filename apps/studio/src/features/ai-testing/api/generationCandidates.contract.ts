@@ -67,7 +67,17 @@ export type AgentCheck = {
   childId: string | null
 }
 
+export type CandidateReference = {
+  chainKind: CandidateChainKind
+  stage: string
+  candidateId?: string | null
+  attemptId?: string | null
+  relation: 'current' | 'downstream' | 'revision_parent' | 'active_attempt'
+  isCurrent: boolean
+}
+
 export type CandidateDetail = CandidateSummary & {
+  blockingReferences?: CandidateReference[]
   agentCheck?: AgentCheck
   perfReview?: PerfReview
   apiMatchContext?: ApiMatchContext

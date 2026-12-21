@@ -52,6 +52,8 @@ def worker_payloads(
         else ""
     )
     run = deepcopy(source)
+    if authority.revision_instruction and run.get("instruction") == authority.revision_instruction:
+        run.pop("instruction")
     run.pop("runId", None)
     run.pop("apiInterfaceConfigRun", None)
     run.pop("apiInterfaceConfigRef", None)

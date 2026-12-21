@@ -19,3 +19,8 @@ def build_skill_message(*, skill_name: str, body_text: str, extra_instruction: s
     if extra_instruction.strip():
         parts.append(extra_instruction.strip())
     return "\n\n".join(part for part in parts if part)
+
+
+def distinct_instruction(extra_instruction: str, revision: str | None) -> str:
+    """Historical snapshots can supply the revision through both channels."""
+    return "" if revision and extra_instruction.strip() == revision.strip() else extra_instruction

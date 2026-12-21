@@ -15,7 +15,7 @@ from typing import Any
 from uuid import uuid4
 
 from testing_agent_ai_worker.agent import create_agent
-from testing_agent_ai_worker.agent.prompt import build_skill_message
+from testing_agent_ai_worker.agent.prompt import build_skill_message, distinct_instruction
 from testing_agent_ai_worker.core.errors import AgentOutputError
 from testing_agent_ai_worker.tasks.runtime_json import strip_json_fence
 
@@ -235,7 +235,7 @@ async def run_functional_detailed_case_batches(
     original_points = json.loads(_normalize_json_text(case_names_json))
     original_material = json.loads(source_text) if source_text.lstrip().startswith("{") else {}
     if original_material:
-        original_material = with_decisions(original_material, json.loads(requirement_analysis_json))
+        original_material = with_decisions(original_material)
         if original_material.get("effectiveDecisions"):
             source_text = json.dumps(original_material, ensure_ascii=False)
     source_text = prompt_material(source_text)
@@ -395,7 +395,7 @@ async def run_functional_detailed_case_batches(
         return build_skill_message(
             skill_name=skill_name,
             body_text=body + "\n\n【程序分派的模块】\n" + batch["model_name"],
-            extra_instruction=extra_instruction,
+            extra_instruction=distinct_instruction(extra_instruction, revision_instruction),
         )
 
     progress = ModuleProgress([batch["model_name"] for batch in batches], execution)

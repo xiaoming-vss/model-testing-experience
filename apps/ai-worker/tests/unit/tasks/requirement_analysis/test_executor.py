@@ -160,6 +160,26 @@ class RequirementAnalysisExecutorTests(unittest.TestCase):
             self.assertEqual(json.loads(calls[0]["input_text"]), source)
             self.assertEqual(downloads, [])
 
+            executor.attachment_downloader = SimpleNamespace(
+                download=lambda **_: [{"sourcePath": "/tmp/old.png"}]
+            )
+            task.config_json = json.dumps(
+                {
+                    "revisionInstruction": "重新核对",
+                    "historicalRequirementRelations": output,
+                    "revisionAttachments": [{"fileId": "old"}],
+                }
+            )
+            for extra in (" 重新核对 ", "独立补充"):
+                task.payload.extra_instruction = extra
+                executor.execute(task, datetime.now().astimezone(), lambda _: None)
+                call = calls.pop()
+                self.assertEqual(call["extra_instruction"].count("重新核对"), 1)
+                self.assertEqual(
+                    call["extra_instruction"].count("独立补充"), int(extra == "独立补充")
+                )
+                self.assertEqual(call["media"], ["/tmp/old.png"])
+            task.config_json = "{}"
             output["materialSnapshotId"] = "unexpected"
             with self.assertRaisesRegex(ValueError, "结构或引用校验"):
                 executor.execute(task, datetime.now().astimezone(), lambda _: None)

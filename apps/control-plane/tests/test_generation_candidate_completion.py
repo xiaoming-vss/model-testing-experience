@@ -208,10 +208,19 @@ def test_worker_snapshot_exposes_candidate_manifest_outside_model_inputs():
     inputs["candidateProtocol"] = "single-current/2"
     inputs["revisionParent"] = {"candidateId": "parent"}
     authority.revision_instruction = "补充边界"
+    inputs["source"]["instruction"] = "补充边界"
     claim, detailed = worker_payloads(authority, worker, stage_name="case_names", lease_seconds=30)
     assert detailed["candidateProtocol"] == "single-current/1"
     assert "revisionParent" not in detailed
     assert "补充边界" in claim["configJson"]
+    assert "instruction" not in detailed["run"]
+    inputs["source"]["instruction"] = "独立补充"
+    assert (
+        worker_payloads(authority, worker, stage_name="case_names", lease_seconds=30)[1]["run"][
+            "instruction"
+        ]
+        == "独立补充"
+    )
     legacy = WorkerSnapshotResponse.model_validate({"run": {}}).model_dump(
         mode="json", by_alias=True
     )

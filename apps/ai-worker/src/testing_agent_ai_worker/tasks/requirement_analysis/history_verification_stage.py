@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from testing_agent_ai_worker.agent.cancellation import run_task_async
+from testing_agent_ai_worker.agent.prompt import distinct_instruction
 from testing_agent_ai_worker.core.errors import UserFacingError
 from testing_agent_ai_worker.historical_test_case_artifacts import (
     VERIFICATION_RUN_RESULT,
@@ -50,6 +51,7 @@ def execute_history_verification_stage(
     if not isinstance(config, dict):
         raise UserFacingError("configJson 必须是对象")
     revision = config.get("revisionInstruction")
+    extra_instruction = distinct_instruction(task.payload.extra_instruction, revision)
     prior = {}
     if revision:
         previous = validate_verification_run_output(
@@ -82,7 +84,7 @@ def execute_history_verification_stage(
         return read_history_model_output(response, "历史用例核验")
 
     def run_pass(batch: dict[str, Any], pass_name: str) -> dict[str, Any]:
-        instructions = [task.payload.extra_instruction, "正式响应只返回本阶段完整 JSON 对象。"]
+        instructions = [extra_instruction, "正式响应只返回本阶段完整 JSON 对象。"]
         if revision:
             previous = prior[batch["batchId"]][pass_name]
             if previous is not None:
@@ -161,7 +163,7 @@ def execute_history_verification_stage(
 
         def supplemental(payload: dict[str, Any]) -> object:
             instructions = [
-                task.payload.extra_instruction,
+                extra_instruction,
                 "按全局补测模式仅返回 groups JSON 对象。",
             ]
             if revision:
@@ -174,7 +176,7 @@ def execute_history_verification_stage(
 
         def draft(payload: dict[str, Any], session: str) -> object:
             instructions = [
-                task.payload.extra_instruction,
+                extra_instruction,
                 "按草稿独立复核模式返回 accepted 和 drafts。"
                 if payload["mode"] == "draftReview"
                 else "按修改草稿模式返回完整 drafts JSON 对象。",

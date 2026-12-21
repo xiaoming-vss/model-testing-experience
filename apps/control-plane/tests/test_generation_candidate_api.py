@@ -533,3 +533,82 @@ def test_edit_unreferenced_candidate_validates_and_never_replaces_current(api): 
     assert "newer" in newer["content"] and newer["candidateToken"] != result["candidateToken"]
     current = api.get(base + "/a", headers=owner).json()["data"]
     assert current["isCurrent"] and current["frozenAt"] is not None
+
+
+@pytest.mark.parametrize(
+    "relation", ["downstream", "revision_parent", "pending", "claimed", "running"]
+)
+def test_protect_referenced_candidate_after_switch(api, relation):  # noqa: F811
+    user, owner = account(api, "candidate-reference")
+    seed_candidates(api, project(api, owner), user["userId"], with_derived=True, with_attempt=True)
+    base = "/v1/requirements/candidate-req/generation/function/stages/case_names/candidates"
+    assert (
+        api.get(base + "/a", headers=owner).json()["data"]["blockingReferences"][0]["relation"]
+        == "current"
+    )
+
+    async def switch():
+        async with api.app.state.test_sessions() as session:
+            slot = await session.get(AiGenerationStageContent, "candidate-stage")
+            slot.source_candidate_id = "b"
+            old = await session.get(AiGenerationCandidate, "a")
+            old.frozen_at = datetime.now(UTC)
+            child = await session.get(AiGenerationCandidate, "c")
+            parent = {"revisionParent": {"candidateId": "a"}}
+            if relation == "downstream":
+                session.add(
+                    AiGenerationStage(
+                        id="next-stage", task_id="candidate-task", stage="detailed_cases"
+                    )
+                )
+                await session.flush()
+                session.add(
+                    AiGenerationStageContent(
+                        stage_id="next-stage",
+                        chain_id="candidate-chain",
+                        stage="detailed_cases",
+                        content_token="next-token",
+                    )
+                )
+                child.stage_id = "next-stage"
+                child.source_manifest_json = {"sources": [{"candidateId": "a"}]}
+            elif relation == "revision_parent":
+                child.source_snapshot_json = {"candidateProtocol": "single-current/2", **parent}
+            else:
+                attempt = await session.get(AiGenerationAttempt, "candidate-attempt-b")
+                attempt.status = relation
+                attempt.input_snapshot_json = (
+                    parent
+                    if relation == "running"
+                    else {"candidateInput": {"selectedSources": [{"candidateId": "a"}]}}
+                )
+            await session.commit()
+
+    asyncio.run(switch())
+    refs = api.get(base + "/a", headers=owner).json()["data"]["blockingReferences"]
+    active = relation in ("pending", "claimed", "running")
+    assert [ref["relation"] for ref in refs] == ["active_attempt" if active else relation]
+    affected_stage = "detailed_cases" if relation == "downstream" else "case_names"
+    assert refs[0]["stage"] == affected_stage
+    assert refs[0]["attemptId" if active else "candidateId"] == (
+        "candidate-attempt-b" if active else "c"
+    )
+
+    def dispose(target, action):
+        url = base.replace("case_names", affected_stage) if target == "c" else base
+        return api.post(
+            f"{url}/{target}/disposition",
+            headers=owner,
+            json={
+                "action": action,
+                "expectedCandidateToken": f"token-{target}",
+                "requestId": str(uuid4()),
+            },
+        )
+
+    for action in ("reject", "delete"):
+        blocked = dispose("a", action)
+        assert blocked.status_code == 400 and affected_stage in blocked.text
+    if not active:
+        assert dispose("c", "delete").status_code == 200
+        assert dispose("a", "delete").status_code == 200

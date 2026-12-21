@@ -187,7 +187,17 @@ class CandidateListView(CandidateContract):
     page_size: int
 
 
+class CandidateReferenceView(CandidateContract):
+    chain_kind: ChainKind
+    stage: Identifier
+    candidate_id: Identifier | None = None
+    attempt_id: Identifier | None = None
+    relation: Literal["current", "downstream", "revision_parent", "active_attempt"]
+    is_current: bool = False
+
+
 class CandidateDetailView(CandidateSummaryView):
+    blocking_references: list[CandidateReferenceView] = Field(default_factory=list)
     agent_check: CheckView | None = Field(default=None, exclude_if=lambda v: v is None)
     perf_review: dict[str, JsonValue] | None = Field(default=None, exclude_if=lambda v: v is None)
     content: str

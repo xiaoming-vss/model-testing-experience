@@ -4,6 +4,7 @@ import json
 from datetime import datetime
 from pathlib import Path
 
+from testing_agent_ai_worker.agent.prompt import distinct_instruction
 from testing_agent_ai_worker.core.errors import UserFacingError
 from testing_agent_ai_worker.models.execution import TaskResult, TaskStatus
 from testing_agent_ai_worker.platform.revision_attachments import (
@@ -45,6 +46,7 @@ def execute_material_stage(
     if not isinstance(config, dict):
         raise UserFacingError("configJson 必须是对象")
     revision = str(config.get("revisionInstruction") or "").strip()
+    extra_instruction = distinct_instruction(task.payload.extra_instruction, revision)
     body = {"workflowVersion": 2, "outputProfile": "json"}
     media = []
     confirmation_references = []
@@ -123,7 +125,7 @@ def execute_material_stage(
             "skill_name": name,
             "config_path": config_path,
             "workspace": str(workspace),
-            "extra_instruction": task.payload.extra_instruction,
+            "extra_instruction": extra_instruction,
         },
     )
     config_json = build_config_json(first_step_output=artifact)

@@ -87,6 +87,7 @@ class FunctionalRevisionTests(unittest.TestCase):
                 }
             ),
             payload=TaskPayload(
+                extra_instruction=" add error boundaries ",
                 source_content=json.dumps(material(), ensure_ascii=False),
                 source_type="requirement",
                 source_format="requirement_understanding_json",
@@ -128,11 +129,10 @@ class FunctionalRevisionTests(unittest.TestCase):
             skill_runner=skill,
             attachment_downloader=self.downloader(downloads),
         )
-        executor.execute(
-            self.with_attachment("requirement_analysis"),
-            datetime.now().astimezone(),
-            lambda _: None,
-        )
+        task = self.with_attachment("requirement_analysis")
+        task.payload.extra_instruction = "independent"
+        executor.execute(task, datetime.now().astimezone(), lambda _: None)
+        self.assertEqual(calls[0]["extra_instruction"], "independent")
         self.assertEqual(downloads[0][0], "task")
         self.assertEqual(calls[0]["media"], ["/tmp/revision-attachments/image-1.png"])
         self.assertIn("【本轮优化依据图片】", calls[0]["input_text"])
@@ -158,6 +158,7 @@ class FunctionalRevisionTests(unittest.TestCase):
         )
         self.assertEqual(calls[0]["media"], ["/tmp/revision-attachments/image-1.png"])
         self.assertIn("login.png", calls[0]["revision_instruction"])
+        self.assertEqual(calls[0]["extra_instruction"], "")
 
     def test_checkpoint_revision_uses_current_output_and_clears_instruction(self):
         for stage, expected in [
@@ -197,7 +198,12 @@ class FunctionalRevisionTests(unittest.TestCase):
                         },
                     )
                 self.assertIn("readable_requirement_material", calls[0]["input_text"])
-                self.assertIn("add error boundaries", calls[0]["input_text"])
+                self.assertEqual(
+                    (calls[0]["input_text"] + calls[0]["extra_instruction"]).count(
+                        "add error boundaries"
+                    ),
+                    1,
+                )
                 self.assertEqual(progress[0].stage_status, "waiting_review")
                 self.assertEqual(progress[0].current_stage, stage)
                 self.assertNotIn(
@@ -246,7 +252,19 @@ class FunctionalRevisionTests(unittest.TestCase):
 
         result = asyncio.run(
             run_functional_detailed_case_batches(
-                requirement_analysis_json='{"purpose":"original"}',
+                source_text=json.dumps({"effectiveDecisions": [{"id": "old"}]}),
+                requirement_analysis_json=json.dumps(
+                    {
+                        "testObjects": [
+                            {
+                                "id": "obj",
+                                "basisStatus": "confirmed",
+                                "description": "本轮询接口每分钟刷新一次",
+                            }
+                        ]
+                    },
+                    ensure_ascii=False,
+                ),
                 case_names_json=json.dumps(traceable_modules("login", "checkout")),
                 session_key="session",
                 skill_name="mtx-generate-solution-test-cases",
@@ -259,6 +277,7 @@ class FunctionalRevisionTests(unittest.TestCase):
                         ]
                     }
                 ),
+                extra_instruction=" add errors ",
                 revision_instruction="add errors",
                 from_config=lambda **kwargs: Bot(),
             )
@@ -267,7 +286,9 @@ class FunctionalRevisionTests(unittest.TestCase):
         for call in calls:
             present = {name for name in existing_cases if name in call}
             self.assertEqual(len(present), 1, call)
-        self.assertTrue(all("add errors" in call for call in calls))
+            self.assertEqual(call.count("add errors"), 1)
+            self.assertNotIn("confirmed_scope", call)
+            self.assertEqual(call.count("本轮询接口每分钟刷新一次"), 1)
         self.assertEqual(len(json.loads(result)["cases"]), 3)
 
     def run_revision(self, answers):
@@ -297,6 +318,7 @@ class FunctionalRevisionTests(unittest.TestCase):
                 session_key="session",
                 skill_name="mtx-generate-solution-test-cases",
                 current_cases_json=json.dumps({"cases": previous}, ensure_ascii=False),
+                extra_instruction=" add errors ",
                 revision_instruction="add errors",
                 from_config=lambda **kwargs: Bot(),
             )
@@ -314,6 +336,7 @@ class FunctionalRevisionTests(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertIn("未保留也未声明删除的当前用例：验证登录成功（case-a）", calls[1])
         self.assertIn("removedCases", calls[0])
+        self.assertEqual(calls[0].count("add errors"), 1)
         # Both cases survive and keep the identity the platform issued before.
         self.assertEqual(
             sorted((item["case_id"], item["case_title"]) for item in cases),

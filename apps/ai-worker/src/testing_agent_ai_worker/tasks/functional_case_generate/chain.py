@@ -142,7 +142,7 @@ async def run_functional_skill_step(
             return (await bot.run(message, session_key=session_key, **media_args)).content
         if stage == "case_names":
             material, scope = _traceable_inputs(input_text)
-            projected = with_decisions(generation_material(material), scope)
+            projected = with_decisions(generation_material(material))
             if projected is not material:
                 decoder = json.JSONDecoder()
                 original = input_text.split("【需求材料】", 1)[1].lstrip()

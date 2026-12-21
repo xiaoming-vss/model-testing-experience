@@ -364,7 +364,7 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
       const questions = getRevisionQuestions(candidate.content)
       const initial = stage.stage === 'requirement_review' ? ''
         : kind === 'requirement_analysis' && questions.length ? createQuestionRevisionDraft(questions)
-          : buildRevisionTemplate(questions, stage.label, '答复')
+          : buildRevisionTemplate(questions, '答复')
       revisionCandidate.current = candidate.candidateId
       setRevisionInitial(initial)
       setRevisionInstruction(initial)
@@ -478,7 +478,7 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
   const canDispose = Boolean(candidate && access.can('write') && !selectedIsAdopted)
   const candidateActions = candidate && (!selectedIsAdopted || edit !== null || revisionOpen) ? <section className="gc-candidate-dock" aria-label="阶段操作">
     <CandidateStageActions
-      candidate={candidate} continueLabel={stage.stage === 'historical_requirement_relations' ? '采用并核验历史用例' : '采用并生成下一阶段'}
+      candidate={candidate} stageLabel={stageLabel} continueLabel={stage.stage === 'historical_requirement_relations' ? '采用并核验历史用例' : '采用并生成下一阶段'}
       reviewOnly={isUiCollection} canAdopt={canAdopt} canContinue={canAdopt && canExecute && Boolean(stage.continuationStage)} canEdit={canEdit} canRevise={canRevise} canDispose={canDispose}
       loading={loading} editing={edit !== null} revisionOpen={revisionOpen} revisionDirty={revisionDirty} currentActive={Boolean(current.data?.active)}
       generate={canExecute ? generateConfig : undefined} onAdopt={adopt} onEdit={startEdit} onSave={save} onCancelEdit={cancelEdit} onRevise={openRevision} onDispose={dispose}

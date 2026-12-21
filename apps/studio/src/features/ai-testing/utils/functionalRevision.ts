@@ -24,13 +24,9 @@ export function revisionQuestionHeading(question: RevisionQuestion): string {
   return `【${question.id}】${question.question}`
 }
 
-export function buildRevisionTemplate(questions: RevisionQuestion[], stageLabel: string, answerLabel = '补充'): string {
+export function buildRevisionTemplate(questions: RevisionQuestion[], answerLabel = '补充'): string {
   if (!questions.length) return ''
-  return [
-    `请根据以下补充信息优化当前${stageLabel}：`,
-    '仅依据已补充的信息修订；未填写或仍为占位文字的项目继续保留为待确认，不要推测答案。',
-    ...questions.map((question) => `${revisionQuestionHeading(question)}\n${answerLabel}：[请填写已确认的信息]`),
-  ].join('\n\n')
+  return questions.map((question) => `${revisionQuestionHeading(question)}\n${answerLabel}：[请填写已确认的信息]`).join('\n\n')
 }
 
 const QUESTION_DRAFT_PREFIX = 'mtx-question-revision:'
@@ -56,14 +52,19 @@ export function updateQuestionRevisionDraft(draft: QuestionRevisionDraft): strin
 /** 只提交已填写的答复；未填写的条目仍保留在上游材料中。 */
 export function revisionInstructionText(value: string): string {
   const draft = parseQuestionRevisionDraft(value)
-  if (!draft) return value.trim()
+  if (!draft) {
+    if (!/^【[^】]+】/m.test(value)) return value.trim()
+    return value.replace(/^请根据以下补充信息优化当前[^\n]+：\r?\n+/, '')
+      .replace(/^仅依据已补充的信息修订；未填写或仍为占位文字的项目继续保留为待确认，不要推测答案。\s*/, '')
+      .replace(/^【[^】\n]+】[^\n]*\r?\n(?:答复|补充)：[ \t]*\[请填写已确认的信息\][ \t]*\r?$(?:\r?\n)*/gm, '')
+      .trim()
+  }
   const answered = draft.questions.flatMap((question, index) => {
     const answer = draft.answers[index]?.trim()
     return answer ? [`${revisionQuestionHeading(question)}\n答复：${answer}`] : []
   })
   if (!answered.length) return draft.instruction.trim()
   return [
-    '请根据以下补充信息优化当前材料整理结果。仅依据已补充的信息修订；未填写的问题继续保留为待确认，不要推测答案。',
     ...answered,
     ...(draft.instruction.trim() ? [`其他优化要求：${draft.instruction.trim()}`] : []),
   ].join('\n\n')

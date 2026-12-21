@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from datetime import datetime
+from types import SimpleNamespace
 
 from testing_agent_ai_worker.agent.base import AgentResult
 from testing_agent_ai_worker.config.models import PiConfig
@@ -86,7 +87,7 @@ def response(source, *, request_full=False):
 
 
 class HistoricalVerificationStageTests(unittest.TestCase):
-    def execute(self, source, runner, progress):
+    def execute(self, source, runner, progress, previous=None, extra=""):
         task = Task(
             task_id="worker",
             attempt_id="verify-attempt",
@@ -96,9 +97,22 @@ class HistoricalVerificationStageTests(unittest.TestCase):
             requirement_id=IDENTITY["requirementId"],
             payload=TaskPayload(source_content=json.dumps(source)),
         )
+        if previous:
+            task.config_json = json.dumps(
+                {
+                    "revisionInstruction": "重新核验",
+                    "historicalTestCaseVerification": previous,
+                    "revisionAttachments": [{"fileId": "old"}],
+                }
+            )
+            task.payload.extra_instruction = extra
         with tempfile.TemporaryDirectory() as root:
             executor = RequirementAnalysisExecutor(
-                agent_config=PiConfig(runtime_root=root), skill_runner=runner
+                agent_config=PiConfig(runtime_root=root),
+                skill_runner=runner,
+                attachment_downloader=SimpleNamespace(
+                    download=lambda **_: [{"sourcePath": "/tmp/old.png"}]
+                ),
             )
             return executor.execute(task, datetime.now().astimezone(), progress.append)
 
@@ -144,6 +158,17 @@ class HistoricalVerificationStageTests(unittest.TestCase):
             artifact["batches"][1]["firstPass"]["supplementalPoints"],
             [{"pointId": "point-1", "title": "验证已发货未签收的订单可以修改地址"}],
         )
+
+        for extra in (" 重新核验 ", "独立补充"):
+            calls.clear()
+            self.execute(source, runner, [], previous=artifact, extra=extra)
+            self.assertEqual(len(calls), 3)
+            for call, _ in calls:
+                self.assertEqual(call["extra_instruction"].count("重新核验"), 1)
+                self.assertEqual(
+                    call["extra_instruction"].count("独立补充"), int(extra == "独立补充")
+                )
+                self.assertEqual(call["media"], ["/tmp/old.png"])
 
     def test_empty_adopted_relation_result_succeeds_without_model_call(self):
         result = self.execute(frozen_input([], []), lambda **_: self.fail("unexpected call"), [])

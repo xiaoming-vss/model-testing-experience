@@ -6,6 +6,7 @@ import json
 from datetime import datetime
 
 from testing_agent_ai_worker.agent.cancellation import run_task_async
+from testing_agent_ai_worker.agent.prompt import distinct_instruction
 from testing_agent_ai_worker.core.errors import UserFacingError
 from testing_agent_ai_worker.models.execution import TaskResult, TaskStatus, report_checkpoint
 from testing_agent_ai_worker.models.task import Task
@@ -78,6 +79,7 @@ def execute_checkpoint_task(
     if stage != "relation_analysis":
         revision = _optional_config_json_text(config, "revisionInstruction").strip()
     media: list[str] = []
+    extra_instruction = distinct_instruction(task.payload.extra_instruction, revision)
     attachment_note = ""
     if revision:
         images = load_revision_images(
@@ -123,7 +125,7 @@ def execute_checkpoint_task(
                 skill_name=skill_name,
                 config_path=config_path,
                 workspace=str(workspace),
-                extra_instruction=task.payload.extra_instruction,
+                extra_instruction=extra_instruction,
                 **({"media": media} if media else {}),
             )
         )
@@ -160,7 +162,7 @@ def execute_checkpoint_task(
                 skill_name=skill_name,
                 config_path=config_path,
                 workspace=str(workspace),
-                extra_instruction=task.payload.extra_instruction,
+                extra_instruction=extra_instruction,
                 **({"media": media} if media else {}),
                 **(
                     {
@@ -200,7 +202,7 @@ def execute_checkpoint_task(
                 skill_name=skill_name,
                 config_path=config_path,
                 workspace=str(workspace),
-                extra_instruction=task.payload.extra_instruction,
+                extra_instruction=extra_instruction,
                 **({"review_draft": draft} if draft else {}),
                 **(
                     {"history_planning": config["historyCasePlanning"]}
