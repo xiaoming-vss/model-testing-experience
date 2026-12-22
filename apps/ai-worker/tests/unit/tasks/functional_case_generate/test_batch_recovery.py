@@ -170,8 +170,9 @@ class BatchRecoveryTests(unittest.IsolatedAsyncioTestCase):
             (skills / "reference.md").rename(path)
             path.write_text("second")
             self.assertIsNone(BatchCheckpoint(root / "cache", skill_digest(skills)).read("key"))
-            (cache.root / "key.json").write_text("broken")
-            self.assertIsNone(BatchCheckpoint(root / "cache", identity).read("key"))
+            for damaged in ("broken", "[" * 10000 + "]" * 10000):
+                (cache.root / "key.json").write_text(damaged)
+                self.assertIsNone(BatchCheckpoint(root / "cache", identity).read("key"))
 
     def test_batch_budget_includes_format_repairs_and_elapsed_time(self):
         from unittest.mock import patch

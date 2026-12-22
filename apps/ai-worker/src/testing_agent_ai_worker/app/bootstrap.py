@@ -18,6 +18,7 @@ from testing_agent_ai_worker.agent import (
 from testing_agent_ai_worker.agent.temp_configs import sweep_task_configs
 from testing_agent_ai_worker.config.loader import load_settings
 from testing_agent_ai_worker.config.models import Settings
+from testing_agent_ai_worker.core.errors import safe_traceback
 from testing_agent_ai_worker.platform.http_client import PlatformHttpClient
 from testing_agent_ai_worker.platform.result_sink import HttpResultSink
 from testing_agent_ai_worker.platform.revision_attachments import (
@@ -315,20 +316,25 @@ def _recover_outbox_periodically(
     task_runner: WorkerRunner, stop: threading.Event, first_done: threading.Event
 ) -> None:
     recover = getattr(task_runner, "recover_outbox", None)
-    try:
-        if recover is None:
-            return
-        recover(stopped=stop.is_set)
-    finally:
+    if recover is None:
         first_done.set()
+        return
     outbox = getattr(task_runner, "outbox", None)
     while not stop.is_set():
+        try:
+            recover(stopped=stop.is_set)
+        except Exception as exc:
+            logging.getLogger(__name__).error(
+                "result outbox maintenance failed: error_type=%s\n%s",
+                type(exc).__name__,
+                safe_traceback(exc),
+            )
+        finally:
+            first_done.set()
         if isinstance(outbox, ResultOutbox):
             outbox.wait_for_save(1)
         else:
             stop.wait(1)
-        if not stop.is_set():
-            recover(stopped=stop.is_set)
 
 
 def _recover_checkpoints(
@@ -417,9 +423,20 @@ def _run_worker_iteration(
         raise
 
     def _release_slot(completed_future) -> None:
-        # 消费一次异常,避免「exception was never retrieved」告警。
-        completed_future.exception()
-        free_slots.release()
+        try:
+            if completed_future.cancelled():
+                return
+            error = completed_future.exception()
+            if error is not None:
+                logging.getLogger(__name__).error(
+                    "task worker failed: task_id=%s attempt_id=%s error_type=%s\n%s",
+                    task.task_id,
+                    task.attempt_id,
+                    type(error).__name__,
+                    safe_traceback(error),
+                )
+        finally:
+            free_slots.release()
 
     future.add_done_callback(_release_slot)
     return True

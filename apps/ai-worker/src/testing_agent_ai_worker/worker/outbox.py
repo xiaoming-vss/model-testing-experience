@@ -373,7 +373,7 @@ class ResultOutbox(_ScopedOutbox):
                         continue
                     try:
                         entry = self._read_entry(path)
-                    except (ValueError, TypeError):
+                    except (ValueError, TypeError, RecursionError):
                         path.unlink()
                         self._finish_attempt(path)
                         discarded += 1
@@ -383,6 +383,7 @@ class ResultOutbox(_ScopedOutbox):
                         self._finish_attempt(path)
                         continue
                     if entry is None:
+                        self._finish_attempt(path)
                         continue
                     if entry.lease_deadline is None or time.monotonic() >= entry.lease_deadline:
                         path.replace(path.with_suffix(".expired"))

@@ -10,7 +10,10 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from testing_agent_ai_worker.app.bootstrap import _sweep_task_artifacts_periodically
+from testing_agent_ai_worker.app.bootstrap import (
+    _recover_outbox_periodically,
+    _sweep_task_artifacts_periodically,
+)
 from testing_agent_ai_worker.config.loader import load_settings
 from testing_agent_ai_worker.config.models import (
     AgentConfig,
@@ -725,6 +728,29 @@ class WorkerMainTests(unittest.TestCase):
             sorted(t.task_id for t in task_runner.finished),
         )
 
+    def test_recovery_survives_unexpected_error_without_logging_input(self) -> None:
+        stop, first = threading.Event(), threading.Event()
+
+        class Runner:
+            calls = 0
+
+            def recover_outbox(self, *, stopped):
+                self.calls += 1
+                if self.calls == 1:
+                    raise RuntimeError("SECRET-MARKER")
+                stop.set()
+
+        runner = Runner()
+        with (
+            patch.object(stop, "wait", return_value=False),
+            self.assertLogs("testing_agent_ai_worker.app.bootstrap", level="ERROR") as logs,
+        ):
+            _recover_outbox_periodically(runner, stop, first)
+        self.assertTrue(first.is_set())
+        self.assertEqual(runner.calls, 2)
+        self.assertIn("RuntimeError", logs.output[0])
+        self.assertNotIn("SECRET-MARKER", logs.output[0])
+
     def test_task_exception_does_not_stop_sibling_tasks(self) -> None:
         class _ExplodingOnBadTaskRunner:
             def __init__(self) -> None:
@@ -732,7 +758,7 @@ class WorkerMainTests(unittest.TestCase):
 
             def process_task(self, task: Task) -> None:
                 if task.task_id == "task-bad":
-                    raise RuntimeError("boom")
+                    raise RuntimeError("SECRET-MARKER")
                 self.finished_task_ids.append(task.task_id)
 
         task_runner = _ExplodingOnBadTaskRunner()
@@ -741,7 +767,10 @@ class WorkerMainTests(unittest.TestCase):
         )
         output = io.StringIO()
 
-        with redirect_stdout(output):
+        with (
+            redirect_stdout(output),
+            self.assertLogs("testing_agent_ai_worker.app.bootstrap", level="ERROR") as logs,
+        ):
             exit_code = run_worker(
                 settings=Settings(
                     worker=WorkerConfig(
@@ -757,6 +786,10 @@ class WorkerMainTests(unittest.TestCase):
                 max_iterations=10,
             )
 
+        self.assertIn("task_id=task-bad", logs.output[0])
+        self.assertIn("RuntimeError", logs.output[0])
+        self.assertIn("in process_task", logs.output[0])
+        self.assertNotIn("SECRET-MARKER", logs.output[0])
         self.assertEqual(0, exit_code)
         self.assertEqual(["task-good"], task_runner.finished_task_ids)
 
