@@ -125,7 +125,7 @@
       "maxLinesPerFunction": 171
     },
     "src/features/performance/components/PerfStepsEditor.tsx": {
-      "maxLinesPerFunction": 271,
+      "maxLinesPerFunction": 262,
       "maxLines": 653
     },
     "src/features/performance/components/StartPerfRunModal.tsx": {
