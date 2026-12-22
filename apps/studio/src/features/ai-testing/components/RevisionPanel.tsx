@@ -1,20 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { RevisionAttachment } from '../hooks/useRevisionAttachments'
-import { RevisionSidePanel } from './RevisionSidePanel'
+import { RevisionSidePanel, type RevisionSidePanelProps } from './RevisionSidePanel'
 
-type Props = {
-  host?: HTMLElement | null
-  projectId?: string
-  value: string
-  onChange: (value: string) => void
-  attachments?: RevisionAttachment[]
-  onAddAttachment?: (attachment: RevisionAttachment) => void
-  onRemoveAttachment?: (fileId: string) => void
-  onSubmit: (connectionId: string) => void
-  onCancel: () => void
-  loading: boolean
-}
+type Props = Omit<RevisionSidePanelProps, 'footerContainer' | 'rail'> & { host?: HTMLElement | null }
 
 /** 阅读态由右侧阶段栏接管优化面板；没有宿主时仍渲染在正文下方。 */
 export function RevisionPanel({ host, ...panelProps }: Props) {

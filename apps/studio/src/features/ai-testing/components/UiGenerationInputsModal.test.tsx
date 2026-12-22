@@ -1,3 +1,5 @@
+import { api } from '@/services/api'
+import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -55,20 +57,22 @@ function mount({
   onOpenProfile?: () => void
 } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  vi.spyOn(api, 'getLlmConnections').mockResolvedValue({ items: [{ status: 'active', connectionId: 'llm', name: '模型' }] } as never)
+  vi.spyOn(api, 'getGitlabConnections').mockResolvedValue({ items: [{ status: 'active', connectionId: 'gitlab', name: '源码' }] } as never)
   clients.push(client)
   const onClose = vi.fn()
   render(
-    <TestThemeProvider>
+    <MemoryRouter><TestThemeProvider>
       <QueryClientProvider client={client}>
         <UiGenerationInputsModal
-          requirementId="req"
+          projectId="project" requirementId="req"
           sourceOptions={{ data: options, loading: false }}
           onOpenProfile={onOpenProfile}
           onSubmit={onSubmit}
           onClose={onClose}
         />
       </QueryClientProvider>
-    </TestThemeProvider>,
+    </TestThemeProvider></MemoryRouter>,
   )
   return { onClose, onSubmit, onOpenProfile }
 }
@@ -85,13 +89,15 @@ it('默认使用最新画像版本和唯一前端仓库，提交仓库来源与�
   expect(document.querySelector('input[type="file"]')).toBeNull()
   await user.click(screen.getByRole('button', { name: '下一步：测试环境' }))
   await fillBrowser(user)
-  await user.click(screen.getByRole('button', { name: '核对配置' }))
+  await user.click(screen.getByRole('button', { name: '核对并运行' }))
+  await user.type(screen.getByLabelText('生成要求（选填）'), '核对登录页')
   expect(screen.queryByText(browser.loginNote)).not.toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: '上一步' }))
   expect(await screen.findByLabelText('测试环境 URL')).toHaveValue(browser.url)
-  await user.click(screen.getByRole('button', { name: '核对配置' }))
+  await user.click(screen.getByRole('button', { name: '核对并运行' }))
   await user.click(await screen.findByRole('button', { name: '开始生成' }))
   await waitFor(() => expect(onSubmit).toHaveBeenCalledWith({
+    connectionId: 'llm', gitlabConnectionId: 'gitlab', instruction: '核对登录页',
     uiSurfaceBrowser: browser,
     browserRevision: expect.any(String),
     sourceProfileCandidateId: 'pv2',
@@ -120,7 +126,7 @@ it('候选生成使用当前画像并提交独立测试环境', async () => {
   await waitFor(() => expect(screen.getByRole('button', { name: '下一步：测试环境' })).toBeEnabled())
   await user.click(screen.getByRole('button', { name: '下一步：测试环境' }))
   await fillBrowser(user)
-  await user.click(screen.getByRole('button', { name: '核对配置' }))
+  await user.click(screen.getByRole('button', { name: '核对并运行' }))
   await user.click(screen.getByRole('button', { name: '开始生成' }))
   await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ sourceProfileCandidateId: 'candidate-a', sourceRepositoryId: 'repo-web', uiSurfaceBrowser: browser })))
 })
@@ -147,7 +153,7 @@ it('多个前端仓库时必须先选择一个才能开始生成', async () => {
   await waitFor(() => expect(screen.getByRole('button', { name: '下一步：测试环境' })).toBeEnabled())
   await user.click(screen.getByRole('button', { name: '下一步：测试环境' }))
   await fillBrowser(user)
-  await user.click(screen.getByRole('button', { name: '核对配置' }))
+  await user.click(screen.getByRole('button', { name: '核对并运行' }))
   await user.click(await screen.findByRole('button', { name: '开始生成' }))
   await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
     sourceRepositoryId: 'repo-admin',
@@ -186,7 +192,7 @@ it('可以切换最新 HEAD 并检查分支更新', async () => {
   })
   await user.click(screen.getByRole('button', { name: '下一步：测试环境' }))
   await fillBrowser(user)
-  await user.click(screen.getByRole('button', { name: '核对配置' }))
+  await user.click(screen.getByRole('button', { name: '核对并运行' }))
   await user.click(await screen.findByRole('button', { name: '开始生成' }))
   await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
     sourceCommitMode: 'latest',

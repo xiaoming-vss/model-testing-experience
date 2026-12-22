@@ -4,7 +4,7 @@ import { randomId } from '@/shared/utils/crypto'
 import { notify } from '@/shared/utils/toast'
 import { generationCandidatesApi } from '../api/generationCandidates.api'
 import type { CandidateDetail } from '../api/generationCandidates.contract'
-import { LlmConnectionSelectModal } from './LlmConnectionSelectModal'
+import { StageRunModal } from './StageRunModal'
 
 export function PerfAuditAction({projectId,requirementId,stage,candidate,disabled,perform}: {
   projectId: string; requirementId: string; stage: string; candidate: CandidateDetail
@@ -27,8 +27,9 @@ export function PerfAuditAction({projectId,requirementId,stage,candidate,disable
   }
   return <>
     <Button block disabled={disabled} onClick={()=>setOpen(true)}>AI 审查与修正</Button>
-    <LlmConnectionSelectModal open={open} projectId={projectId} onClose={()=>setOpen(false)} onConfirm={start}>
-      独立审查版本 {candidate.candidateId.slice(0,8)}，最多修正一轮，再单独复核。仅保存新候选。
-    </LlmConnectionSelectModal>
+    <StageRunModal open={open} projectId={projectId} title="AI 审查与修正" okText="开始审查"
+      showInstruction={false} gitlabMode="none" onCancel={() => setOpen(false)} onConfirm={({ connectionId }) => start(connectionId)}>
+      独立审查版本 {candidate.candidateId.slice(0,8)}，最多修正一轮，再单独复核。结果仅保存为新候选，保留原版本。
+    </StageRunModal>
   </>
 }
