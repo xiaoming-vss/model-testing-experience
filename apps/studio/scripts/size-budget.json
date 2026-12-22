@@ -103,8 +103,8 @@
       "maxLinesPerFunction": 184
     },
     "src/features/interface-library/components/OpenApiImportModal.tsx": {
-      "maxLinesPerFunction": 617,
-      "maxLines": 715
+      "maxLinesPerFunction": 613,
+      "maxLines": 713
     },
     "src/features/interface-library/components/SoftwareRepositoryEditorDrawer.tsx": {
       "maxLinesPerFunction": 241
