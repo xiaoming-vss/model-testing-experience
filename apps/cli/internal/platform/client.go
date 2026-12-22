@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"mtx.local/cli/internal/output"
@@ -19,6 +21,15 @@ func ValidSite(site string) bool {
 	u, e := url.Parse(site)
 	if e != nil || u.Hostname() == "" || u.User != nil || site != u.Scheme+"://"+u.Host {
 		return false
+	}
+	if strings.HasSuffix(u.Host, ":") {
+		return false
+	}
+	if port := u.Port(); port != "" {
+		n, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || n == 0 {
+			return false
+		}
 	}
 	return u.Scheme == "https" || u.Scheme == "http" && slices.Contains([]string{"localhost", "127.0.0.1", "::1"}, u.Hostname())
 }
@@ -32,7 +43,11 @@ func (c Client) Request(ctx context.Context, path, token string, body any) (outp
 	var b []byte
 	if body != nil {
 		method = "POST"
-		b, _ = json.Marshal(body)
+		var err error
+		b, err = json.Marshal(body)
+		if err != nil {
+			return output.Result{}, 2
+		}
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.Site+path, bytes.NewReader(b))
 	if err != nil {

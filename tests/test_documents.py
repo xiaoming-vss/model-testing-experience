@@ -61,6 +61,12 @@ class DocumentationCheckTests(unittest.TestCase):
         self.write(".agents/skills/review/rules.md", "# Rules\n")
         self.assertTrue(any("文档锚点不存在" in issue for issue in self.issues()))
 
+    def test_generated_config_and_virtualenv_are_optional(self):
+        self.write("docs/deployment.md", "Use `config/platform.toml` and `apps/api-ui-worker/.venv/bin/python`.\n")
+        self.assertEqual(self.issues(), [])
+        self.write("docs/deployment.md", "Copy `config/platform.example.toml`.\n")
+        self.assertTrue(any("platform.example.toml" in issue for issue in self.issues()))
+
     def test_missing_source_path_fails(self):
         self.write("docs/studio/README.md", "Use `src/missing.ts`.\n")
         self.assertTrue(any("src/missing.ts" in issue for issue in self.issues()))

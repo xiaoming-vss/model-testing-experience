@@ -47,8 +47,8 @@ HISTORICAL_MARKERS = (
 # Referenced as a forbidden file that the CSS structure gate must keep absent.
 ALLOWED_MISSING_PATHS = {"src/App.css", "deploy/zentao-mcp/config/"}
 # Runtime configuration generated or copied at deployment time, not tracked files.
-GENERATED_CONFIG_NAMES = {"local.toml", "worker.toml", "config.yaml", "bug-options-openapi.json"}
-SKIP_PATH_PARTS = (".scratch/", ".codex-", "node_modules/", "/app/")
+GENERATED_CONFIG_NAMES = {"platform.toml", "local.toml", "worker.toml", "config.yaml", "bug-options-openapi.json"}
+SKIP_PATH_PARTS = (".scratch/", ".codex-", "node_modules/", "/.venv/", "/app/")
 
 
 @dataclass(frozen=True)

@@ -76,7 +76,7 @@ def read(path):
         return tomllib.load(stream)
 
 
-def write(path, content, *, container=False, permissions=None):
+def write(path, content, *, container=False, permissions=None, exclusive=False):
     path.parent.mkdir(parents=True, exist_ok=True)
     # Atomic replacement prevents readers seeing a partly generated file.
     with tempfile.NamedTemporaryFile(
@@ -91,7 +91,11 @@ def write(path, content, *, container=False, permissions=None):
         stream.write(content)
     try:
         temp.chmod(permissions if permissions is not None else (0o644 if container else 0o600))
-        temp.replace(path)
+        if exclusive:
+            # Publish the complete file only if another init has not won the race.
+            os.link(temp, path)
+        else:
+            temp.replace(path)
     finally:
         temp.unlink(missing_ok=True)
 
@@ -110,7 +114,11 @@ def init(root=ROOT):
         print("Existing config/platform.toml preserved.")
         return
     data = _generate_nested(read(root / "config/platform.example.toml"))
-    write(path, toml_text(data))
+    try:
+        write(path, toml_text(data), exclusive=True)
+    except FileExistsError:
+        print("Existing config/platform.toml preserved.")
+        return
     print("Created config/platform.toml with fresh local credentials.")
 
 
@@ -195,10 +203,10 @@ def upgrade_config(root=ROOT):
     # The service refuses these at startup; replace them while upgrading.
     if password_is_insecure(initial_password):
         super_admin["initial_password"] = secrets.token_hex(16)
+    validate(data)
     if data == original:
         print("Unified configuration already has current settings.")
         return
-    validate(data)
     write(path, toml_text(data), permissions=path.stat().st_mode & 0o777)
     print("Added missing settings; existing credentials preserved.")
 
@@ -305,7 +313,9 @@ def validate(data):
     port_keys = ["studio_port", "control_plane_port"]
     if not external:
         port_keys.append("mysql_port")
-    ports = [shared[k] for k in port_keys] + [shared.get("redis_port", 16379)]
+    ports = [shared[k] for k in port_keys]
+    if not external_redis_url(data):
+        ports.append(shared.get("redis_port", 16379))
     if any(type(p) is not int or not 1 <= p <= 65535 for p in ports) or len(
         set(ports)
     ) != len(ports):
@@ -314,12 +324,27 @@ def validate(data):
 
 def external_redis_url(data):
     """Return a validated external Redis URL, or an empty string for the bundled service."""
-    raw = (data.get("redis", {}).get("url", "") or "").strip()
+    raw = data.get("redis", {}).get("url", "")
+    if not isinstance(raw, str):
+        raise ValueError("redis.url must be a string")
+    raw = raw.strip()
     if not raw:
         return ""
-    parsed = urlsplit(raw)
-    if parsed.scheme not in {"redis", "rediss"} or not parsed.hostname:
-        raise ValueError("redis.url must use redis:// or rediss:// and include a host")
+    error = "redis.url must use redis:// or rediss:// and include a valid host and optional port"
+    try:
+        parsed = urlsplit(raw)
+        valid = (
+            parsed.scheme in {"redis", "rediss"}
+            and parsed.hostname
+            and not parsed.netloc.endswith(":")
+            and parsed.port != 0
+            and not parsed.fragment
+            and not any(char.isspace() for char in raw)
+        )
+    except ValueError:
+        raise ValueError(error) from None
+    if not valid:
+        raise ValueError(error)
     return raw
 
 
@@ -375,8 +400,8 @@ def configurations(data, mode, root=ROOT):
         result["control-plane"]["agent_origin"] = ""
     result["control-plane"].setdefault("security", {}).pop("ldap", None)
     backend = selected_agent_backend(data)
-    agent_overrides = data.get("ai_worker", {}).get("agent", {})
-    backend_overrides = agent_overrides.get(backend, {}) or {}
+    # Only upgrade-config migrates the retired top-level nanobot table.
+    result["ai-worker"].pop("nanobot", None)
     result["ai-worker"] = merge(
         result["ai-worker"],
         {
@@ -384,7 +409,6 @@ def configurations(data, mode, root=ROOT):
             "agent": {
                 "backend": backend,
                 backend: {
-                    **backend_overrides,
                     "runtime_root": "/data/runtime" if docker else "runtime",
                 },
             },
