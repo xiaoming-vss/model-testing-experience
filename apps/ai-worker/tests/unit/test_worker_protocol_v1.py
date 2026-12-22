@@ -792,6 +792,62 @@ class WorkerWireTests(unittest.TestCase):
                 self.assertEqual(posted_result[0]["configJson"], "")
                 self.assertEqual(sum("/checkpoints/" in path for path in calls), 1)
 
+    def test_restart_after_failure_write_or_delivery_before_checkpoint_commit(self):
+        for response in (None, 204, 404, 409):
+            with self.subTest(response=response):
+                task = self.task(task_id=f"task-{response}", attempt_id=f"attempt-{response}")
+                completed = []
+                posts = []
+
+                def http(request):
+                    if "/checkpoints/" in request.url.path:
+                        posts.append(request.url.path)
+                        return httpx.Response(422)
+                    if request.url.path.endswith("/completed"):
+                        completed.append(json.loads(request.content))
+                        return httpx.Response(response or 204)
+                    return httpx.Response(204)
+
+                runner = self.runner(lambda task, reporter: reporter.checkpoint(candidate(task)))
+                persist = self.checkpoints._persist
+
+                def crash(path, entry, cutoff):
+                    if entry.state == "failure_saved":
+                        if response is not None:
+                            runner.recover_outbox()
+                        raise OSError("crash before checkpoint commit")
+                    persist(path, entry, cutoff)
+
+                with self.wire(http):
+                    with patch.object(self.checkpoints, "_persist", side_effect=crash):
+                        runner.process_task(task)
+                    pending = next(self.checkpoints.directory.glob("*.json"))
+                    self.assertEqual(
+                        json.loads(pending.read_bytes())["checkpoint"]["state"],
+                        "validation_rejected",
+                    )
+                    self.assertEqual(len(completed), int(response is not None))
+                    self.results = ResultOutbox(
+                        self.root / "result-outbox",
+                        worker_id=WORKER,
+                        platform_url=ORIGIN,
+                        completed_path=self.result_sink.completed_path_template,
+                    )
+                    self.checkpoints = self.outbox()
+                    with patch.object(
+                        self.results, "_write_entry", side_effect=AssertionError("duplicate write")
+                    ) as write:
+                        self.checkpoints.recover(stopped=lambda: False)
+                        write.assert_not_called()
+                    self.runner(None).recover_outbox()
+                    self.checkpoints.recover(stopped=lambda: False)
+                    self.runner(None).recover_outbox()
+                self.assertEqual(len(posts), 1)
+                self.assertEqual(len(completed), 1)
+                self.assertEqual(completed[0]["attemptId"], task.attempt_id)
+                self.assertFalse(pending.exists())
+                self.assertFalse(list(self.results.directory.glob("*.json")))
+
     def test_checkpoint_disk_failure_sends_fixed_failure_without_candidate(self):
         completed = []
 
