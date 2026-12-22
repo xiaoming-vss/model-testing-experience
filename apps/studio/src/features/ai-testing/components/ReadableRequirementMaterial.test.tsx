@@ -73,3 +73,9 @@ it('切换功能与问题列表时更新详情，整体问题并入待确认页'
   expect(within(questionDetail).getByText('总体范围？')).toBeInTheDocument()
   expect(within(questionDetail).getByText('暂无材料依据')).toBeInTheDocument()
 })
+
+it('rejects an object-valued question reason before rendering it as text', () => {
+  const questions = [{ ...artifact.questions[0], reason: { invalid: true } }]
+  render(<ReadableRequirementMaterial content={{ ...artifact, questions }} />)
+  expect(screen.getByText('材料整理内容不完整，请检查 JSON')).toBeInTheDocument()
+})

@@ -1,4 +1,5 @@
-import { asArray, asNumber, asRecord, asString } from './uiStageVisualUtils'
+import { parseJsonRecord, toRecord, toRecordArray } from '@/shared/utils/value'
+import { asArray, asNumber, asString } from './uiStageVisualUtils'
 
 export type SurfacePage = {
   pageId: string
@@ -82,15 +83,10 @@ function jsonArray(value: unknown): unknown[] {
 }
 
 export function parseSurface(raw: string): SurfaceData | null {
-  let parsed: Record<string, unknown> | null
-  try {
-    parsed = asRecord(JSON.parse(raw))
-  } catch {
-    return null
-  }
+  const parsed = parseJsonRecord(raw)
   if (!parsed) return null
 
-  const pages = asArray<Record<string, unknown>>(parsed.pages).flatMap((page) => {
+  const pages = toRecordArray(parsed.pages).flatMap((page) => {
     const pageId = asString(page.pageId)
     if (!pageId) return []
     return [{
@@ -100,16 +96,16 @@ export function parseSurface(raw: string): SurfaceData | null {
     }]
   })
 
-  const controls: SurfaceControl[] = asArray<Record<string, unknown>>(parsed.controls).flatMap((control, index) => {
+  const controls: SurfaceControl[] = toRecordArray(parsed.controls).flatMap((control, index) => {
     const controlId = asString(control.controlId)
     if (!controlId) return []
     const conditions = jsonArray(control.conditions).flatMap((condition) => {
-      const record = asRecord(condition)
+      const record = toRecord(condition)
       const description = asString(record?.description)
       return description ? [{ description, sourceRef: asString(record?.sourceRef) || undefined }] : []
     })
     const locators = jsonArray(control.locatorCandidates).flatMap((candidate) => {
-      const record = asRecord(candidate)
+      const record = toRecord(candidate)
       const locatorValue = asString(record?.locatorValue)
       if (!record || !locatorValue) return []
       return [{
@@ -121,7 +117,8 @@ export function parseSurface(raw: string): SurfaceData | null {
         evidenceType: asString(record.evidenceType) || undefined,
       }]
     })
-    const verification = asRecord(control.verification)
+    const verification = toRecord(control.verification)
+    const locator = toRecord(verification?.locator)
     const status = asString(verification?.status)
     const verificationStatus = status === 'confirmed' || status === 'ambiguous' || status === 'missing' || status === 'not_checked'
       ? status : undefined
@@ -144,20 +141,20 @@ export function parseSurface(raw: string): SurfaceData | null {
         tag: asString(verification?.tag),
         label: asString(verification?.label),
         reason: asString(verification?.reason),
-        locator: asRecord(asRecord(verification?.locator)) ? {
-          locatorType: asString(asRecord(verification?.locator)?.locatorType) || undefined,
-          locatorValue: asString(asRecord(verification?.locator)?.locatorValue),
+        locator: locator ? {
+          locatorType: asString(locator.locatorType) || undefined,
+          locatorValue: asString(locator.locatorValue),
         } : undefined,
       },
-      extra: asRecord(control.extra) ?? {},
+      extra: toRecord(control.extra) ?? {},
     }]
   })
 
-  const runtimeVerification = asRecord(parsed.runtimeVerification)
-  const runtimeControls = asArray<Record<string, unknown>>(asRecord(runtimeVerification)?.controls).flatMap((control, index) => {
+  const runtimeVerification = toRecord(parsed.runtimeVerification)
+  const runtimeControls = toRecordArray(runtimeVerification?.controls).flatMap((control, index) => {
     const controlId = asString(control.runtimeControlId)
     if (!controlId) return []
-    const locator = asRecord(control.locator)
+    const locator = toRecord(control.locator)
     const locatorValue = asString(locator?.locatorValue)
     if (!locatorValue) return []
     const tag = asString(control.tag) || 'unknown'
@@ -195,18 +192,18 @@ export function parseSurface(raw: string): SurfaceData | null {
   })
   controls.push(...runtimeControls)
 
-  const unknowns = asArray<Record<string, unknown>>(parsed.unknowns).flatMap((unknown) => {
+  const unknowns = toRecordArray(parsed.unknowns).flatMap((unknown) => {
     const topic = asString(unknown.topic)
     if (!topic) return []
     return [{
       topic,
       reason: asString(unknown.reason),
       sourceRef: asString(unknown.sourceRef),
-      affectedIds: asArray<unknown>(unknown.affectedIds).map(asString).filter(Boolean),
+      affectedIds: asArray(unknown.affectedIds).map(asString).filter(Boolean),
     }]
   })
 
-  const interactions = asArray<Record<string, unknown>>(parsed.interactions).flatMap((interaction) => {
+  const interactions = toRecordArray(parsed.interactions).flatMap((interaction) => {
     const interactionId = asString(interaction.interactionId)
     if (!interactionId) return []
     return [{

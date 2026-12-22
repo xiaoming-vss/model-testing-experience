@@ -1,3 +1,4 @@
+import { prefersReducedMotion } from '../../utils/prefersReducedMotion'
 import { Empty } from 'antd'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { normalizeApiConfigCases } from '../../utils/apiConfigDiagram'
@@ -5,7 +6,7 @@ import { buildApiConfigContract } from '../../utils/apiConfigContract'
 import { ApiConfigDetail } from './ApiConfigDetail'
 import { ApiConfigInterfaceRail } from './ApiConfigInterfaceRail'
 import { VIEW_GRID } from './apiConfigClasses'
-import { prefersReducedMotion, useApiConfigDetail } from './useApiConfigDetail'
+import { useApiConfigDetail } from './useApiConfigDetail'
 
 function ApiConfigState({ title, description }: { title: string; description: string }) {
   return <div className="flex min-h-[240px] flex-col items-center justify-center gap-3 p-6">

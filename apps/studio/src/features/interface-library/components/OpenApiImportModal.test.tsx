@@ -144,7 +144,7 @@ describe('OpenApiImportModal', () => {
 
   it('previews the file diff and commits selected items with versions and base path', async () => {
     const user = userEvent.setup()
-    renderModal()
+    const { rerender } = renderModal()
     const file = await chooseFile(user)
 
     await user.click(screen.getByRole('button', { name: '预览差异' }))
@@ -164,6 +164,9 @@ describe('OpenApiImportModal', () => {
     expect(screen.getByRole('status', { name: '已选 2 / 2' })).toBeInTheDocument()
     expect(screen.getByText(/保留库内标签和分组/)).toBeInTheDocument()
 
+    // Background cache refresh must neither reset the selection nor upgrade its optimistic lock.
+    rerender(<OpenApiImportModal open repositories={[{ ...app, version: 5 }]} defaultSoftwareRepositoryId="app-1"
+      onClose={vi.fn()} onImported={vi.fn()} />)
     await user.click(screen.getByRole('checkbox', { name: /同时更新软件仓库 base path/ }))
     await user.click(screen.getByRole('button', { name: '导入选中 2 项' }))
 

@@ -22,23 +22,19 @@ type Props = {
 export function DebouncedSearchInput({ ariaLabel, placeholder, className, inputRef, prefix, suffix, delayMs = 300, resetKey = 0, onCommit }: Props) {
   const ownRef = useRef<InputRef>(null)
   const ref = inputRef ?? ownRef
-  const [value, setValue] = useState('')
+  const [value, setValue] = useState<string | null>(null)
   const commitRef = useRef(onCommit)
-  const mountedRef = useRef(false)
   useEffect(() => { commitRef.current = onCommit })
 
   useEffect(() => {
-    // 首次挂载不提交空值；否则列表会在用户立即翻页时被重置回第一页。
-    if (!mountedRef.current) {
-      mountedRef.current = true
-      return
-    }
+    // null 表示首次挂载或外部重置。用户主动清空时仍提交空字符串。
+    if (value === null) return
     const timer = setTimeout(() => commitRef.current(value.trim()), delayMs)
     return () => clearTimeout(timer)
   }, [delayMs, value])
 
   useEffect(() => {
-    if (resetKey > 0) setValue('')
+    setValue(null)
   }, [resetKey])
 
   return <Input
@@ -49,7 +45,7 @@ export function DebouncedSearchInput({ ariaLabel, placeholder, className, inputR
     suffix={suffix}
     aria-label={ariaLabel}
     placeholder={placeholder}
-    value={value}
+    value={value ?? ''}
     onChange={(event) => setValue(event.target.value)}
   />
 }

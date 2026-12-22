@@ -1,7 +1,7 @@
 import { Pagination, Typography } from 'antd'
 import zhCN from 'antd/es/locale/zh_CN'
 import { useEffect, useId } from 'react'
-import { footerRange, PAGE_SIZE_OPTIONS } from '@/shared/utils/pagination'
+import { clampPage, footerRange, PAGE_SIZE_OPTIONS } from '@/shared/utils/pagination'
 import '@/shared/styles/pagination.css'
 
 interface ListPaginationProps {
@@ -17,7 +17,7 @@ interface ListPaginationProps {
 /** Shared list pagination. Footer mode also renders the range sentence. */
 export function ListPagination({ current, pageSize, total, loading = false, compact = false, onChange }: ListPaginationProps) {
   const pageSizeControlId = useId()
-  const validPage = Math.max(1, Math.min(current, Math.ceil(total / pageSize) || 1))
+  const validPage = clampPage(current, total, pageSize)
 
   useEffect(() => {
     if (!loading && current !== validPage) onChange(validPage, pageSize)

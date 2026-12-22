@@ -116,8 +116,8 @@ export function TestOrderDrawer({
           >
             <PagedSelect placeholder="不带入" disabled={!open || !projectId}
               scopeKey={projectId ?? ''} queryKey={['testOrders', projectId, 'forRetest']}
-              loadPage={async (page, keyword) => {
-                const result = await api.getProjectTestOrders(projectId!, { page, pageSize: 20, keyword })
+              loadPage={async (page, keyword, pageSize) => {
+                const result = await api.getProjectTestOrders(projectId!, { page, pageSize, keyword })
                 return { total: result.total, page: result.page, items: listItems(result).map((item) => ({
                   label: `${item.name}${item.testedVersion ? ` · ${item.testedVersion}` : ''}`, value: item.orderId!,
                 })) }

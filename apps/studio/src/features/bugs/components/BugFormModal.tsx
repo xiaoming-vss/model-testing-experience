@@ -86,8 +86,8 @@ export function BugFormModal(props: Omit<BugFormProps, 'bug'>) {
             <PagedSelect placeholder="选择测试单（可选）" disabled={!open || !activeProjectId}
               scopeKey={activeProjectId ?? ''} queryKey={['testOrders', activeProjectId, 'forBug']}
               onChange={() => form.setFieldValue('sourceEntryId', undefined)}
-              loadPage={async (page, keyword) => {
-                const result = await api.getProjectTestOrders(activeProjectId!, { page, pageSize: 20, keyword })
+              loadPage={async (page, keyword, pageSize) => {
+                const result = await api.getProjectTestOrders(activeProjectId!, { page, pageSize, keyword })
                 return { total: result.total, page: result.page, items: listItems(result).map((item) => ({ label: item.name, value: item.orderId! })) }
               }} />
           </Form.Item> : null}
@@ -95,8 +95,8 @@ export function BugFormModal(props: Omit<BugFormProps, 'bug'>) {
         {!source && selectedOrderId ? <Form.Item label="关联执行记录" name="sourceEntryId">
           <PagedSelect placeholder="选择测试单中的执行条目" disabled={!open}
             scopeKey={selectedOrderId} queryKey={['testOrderEntries', selectedOrderId, 'forBug']}
-            loadPage={async (page, keyword) => {
-              const result = await api.getTestOrderEntries(selectedOrderId, { page, pageSize: 20, keyword })
+            loadPage={async (page, keyword, pageSize) => {
+              const result = await api.getTestOrderEntries(selectedOrderId, { page, pageSize, keyword })
               return { total: result.total, page: result.page, items: listItems(result).map((item) => ({ label: item.caseTitle || item.caseId || '', value: item.entryId! })) }
             }} />
         </Form.Item> : null}

@@ -1,4 +1,3 @@
-import { parseDocument } from 'yaml'
 import { toRecord } from '@/shared/utils/value'
 
 export type PerfLoadModel = 'vus' | 'arrival_rate' | 'request_rate' | 'staged_vus' | 'mixed_arrival'
@@ -121,16 +120,6 @@ export function formatPerfLoadDuration(seconds: number) {
   return rest ? `${minutes}m${rest}s` : `${minutes}m`
 }
 
-function parseYamlRoot(yamlText: string): Record<string, unknown> | null {
-  try {
-    const document = parseDocument(yamlText)
-    if (document.errors.length > 0) return null
-    return toRecord(document.toJS())
-  } catch {
-    return null
-  }
-}
-
 function readStages(value: unknown): PerfLoadStage[] {
   if (!Array.isArray(value)) return []
   return value.flatMap(item => {
@@ -144,14 +133,23 @@ function readStages(value: unknown): PerfLoadStage[] {
   })
 }
 
-export function readPerfLoadFromYaml(yamlText: string): PerfLoadFormValues | null {
-  const root = parseYamlRoot(yamlText)
-  const caseNode = toRecord(root?.case)
-  const load = toRecord(caseNode?.load)
+export function readPerfLoad(caseNode: Record<string, unknown>, specVersion: unknown): PerfLoadFormValues | null {
+  const load = toRecord(caseNode.load)
   if (!load) return null
 
-  if (load.model === 'mixed_arrival' && root?.specVersion === '1.1' && Array.isArray(caseNode?.chains)) {
-    const chains = caseNode.chains.map(({scenarioId,weightPct,preAllocatedVUs,maxVUs,dataNames}) => ({scenarioId,weightPct,preAllocatedVUs,maxVUs,dataNames:dataNames ?? []}))
+  if (load.model === 'mixed_arrival') {
+    if (specVersion !== '1.1' || !Array.isArray(caseNode.chains)) return null
+    const chains: PerfChain[] = []
+    for (const item of caseNode.chains) {
+      const chain = toRecord(item)
+      if (!chain) return null
+      const { scenarioId, weightPct, preAllocatedVUs, maxVUs } = chain
+      const dataNames = chain.dataNames ?? []
+      if (typeof scenarioId !== 'string' || typeof weightPct !== 'number'
+        || typeof preAllocatedVUs !== 'number' || typeof maxVUs !== 'number'
+        || !Array.isArray(dataNames) || !dataNames.every(name => typeof name === 'string')) return null
+      chains.push({ scenarioId, weightPct, preAllocatedVUs, maxVUs, dataNames })
+    }
     return { ...DEFAULT_LOAD, model:'mixed_arrival', rate:Number(load.ratePerSecond), durationSeconds:Number(load.durationSec), chains }
   }
   const model = load.model === 'arrival_rate'

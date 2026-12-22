@@ -1,3 +1,4 @@
+import { prefersReducedMotion } from '../../utils/prefersReducedMotion'
 import { Button, Empty } from 'antd'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { notify } from '@/shared/utils/toast'
@@ -10,12 +11,6 @@ function DesignState({ title, description, onShowRaw }: { title: string; descrip
     <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={<div className="flex flex-col gap-y-1"><strong className="text-[13px] text-[var(--ai-text)]">{title}</strong><span className="text-[12px] text-[var(--ai-text-secondary)]">{description}</span></div>} />
     {onShowRaw ? <Button size="small" onClick={onShowRaw}>查看原文</Button> : null}
   </div>
-}
-
-function prefersReducedMotion() {
-  return typeof window !== 'undefined'
-    && typeof window.matchMedia === 'function'
-    && window.matchMedia('(prefers-reduced-motion: reduce)').matches
 }
 
 export function ApiDesignDiagramView({ content, onShowRaw }: { content: string; onShowRaw?: () => void }) {

@@ -34,6 +34,7 @@ import {
   type PerfExtractRow,
   type PerfExtractSource,
   type PerfHeaderRow,
+  HTTP_METHODS,
   type PerfHttpMethod,
   type PerfStepFormValues,
 } from '../utils/perfCaseForm'
@@ -60,8 +61,17 @@ const CHECK_OP_OPTIONS: { value: PerfCheckOp; label: string }[] = [
 
 const STATUS_CHECK_OPS: PerfCheckOp[] = ['eq', 'ne', 'gte', 'lte']
 
-const METHOD_OPTIONS = (['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'] satisfies PerfHttpMethod[])
-  .map(method => ({ value: method, label: method }))
+const methodClasses: Record<PerfHttpMethod, string> = {
+  GET: workbenchStyles.methodGET,
+  POST: workbenchStyles.methodPOST,
+  PUT: workbenchStyles.methodPUT,
+  PATCH: workbenchStyles.methodPATCH,
+  DELETE: workbenchStyles.methodDELETE,
+  HEAD: '',
+  OPTIONS: '',
+}
+
+const METHOD_OPTIONS = HTTP_METHODS.map(method => ({ value: method, label: method }))
 
 const BODY_MODES = [{ value: 'none', label: 'none' }, { value: 'json', label: 'JSON' }, { value: 'text', label: 'raw' }] as const
 
@@ -550,16 +560,6 @@ export function PerfStepEditor({
         ? <span className="text-[11px] text-app-surface-text-muted">断言 {step.checks.length} · 提取 {step.extract.length}</span>
         : null
 
-  const methodToneClass = step.method === 'GET'
-    ? workbenchStyles.methodGET
-    : step.method === 'POST'
-      ? workbenchStyles.methodPOST
-      : step.method === 'DELETE'
-        ? workbenchStyles.methodDELETE
-        : step.method === 'PUT' || step.method === 'PATCH'
-          ? workbenchStyles.methodPUT
-          : ''
-
   return <div className={`${workbenchStyles.workbenchPanel} flex h-full min-h-0 flex-col overflow-hidden ${className ?? ''}`}>
     <div className="flex-none border-b border-[var(--srf-divider)] px-4 pb-3 pt-3">
       <div className="flex flex-wrap items-center justify-between gap-2.5">
@@ -615,7 +615,7 @@ export function PerfStepEditor({
         <Select
           variant="borderless"
           aria-label={`步骤 ${stepIndex + 1} 请求方法`}
-          className={`${workbenchStyles.methodSelect} ${methodToneClass}`}
+          className={`${workbenchStyles.methodSelect} ${methodClasses[step.method]}`}
           value={step.method}
           disabled={!canWrite}
           options={METHOD_OPTIONS}

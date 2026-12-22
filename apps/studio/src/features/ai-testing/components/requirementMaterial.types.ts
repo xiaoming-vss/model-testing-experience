@@ -26,7 +26,7 @@ export type MaterialFeature = {
 export type MaterialQuestion = {
   id: string
   question: string
-  reason: string
+  reason?: string | null
   materialBlockIds: string[]
   functionIds: string[]
 }

@@ -168,3 +168,8 @@ it('混合业务保留链身份，提取变量仅在当前链可用', () => {
   roundtrip.load.chains![0].weightPct=40
   expect(perfCaseFormErrors(roundtrip)).toContain('业务链配比之和必须为 100%')
 })
+
+it('rejects a malformed mixed load chain without throwing or dropping steps', () => {
+  const yaml = JSON.stringify({ specVersion: '1.1', case: { load: { model: 'mixed_arrival' }, chains: [null] } })
+  expect(readPerfCaseForm(yaml, SUMMARY)).toBeNull()
+})

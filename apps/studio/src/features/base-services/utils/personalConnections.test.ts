@@ -1,5 +1,6 @@
+import { normalizeInstanceUrl } from '@/shared/utils/normalizeInstanceUrl'
 import { expect, it } from 'vitest'
-import { normalizeInstanceUrl, personalConnectionForInstance } from './personalConnections'
+import { personalConnectionForInstance } from './personalConnections'
 it('实例规范化保留路径并拒绝 URL 中的账号密码', () => {
   expect(normalizeInstanceUrl('HTTPS://GitLab.Example:443/root/')).toBe('https://gitlab.example/root')
   expect(normalizeInstanceUrl('https://user:secret@gitlab.example')).toBe('')
