@@ -523,6 +523,32 @@ class ManagementTests(unittest.TestCase):
         self.assertEqual(local.read_bytes(), before)
         self.assertEqual((self.root / ".runtime").stat().st_mode & 0o777, 0o700)
 
+    def test_compose_uses_generated_snapshot_after_config_changes(self):
+        path = self.root / "config/platform.toml"
+        original = path.read_text()
+        self.data["database"]["url"] = "mysql+asyncmy://app:secret@db.example.com/db"
+        manage.write(path, manage.toml_text(self.data))
+        configure = manage.configure
+        compose = manage.compose_command
+
+        def generate(mode):
+            snapshot = configure(mode, self.root)
+            path.write_text(original)
+            return snapshot
+
+        with (
+            patch.object(manage.sys, "argv", ["manage.py", "compose", "config"]),
+            patch.object(manage, "configure", side_effect=generate),
+            patch.object(manage, "compose_command", side_effect=lambda **kw: compose(self.root, **kw)),
+            patch.object(manage, "read", wraps=manage.read) as read,
+            patch.object(manage.subprocess, "call", return_value=0) as call,
+            self.assertRaises(SystemExit),
+        ):
+            manage.main()
+        self.assertEqual(sum(c.args == (path,) for c in read.call_args_list), 1)
+        self.assertIn(str(self.root / "deploy/compose.external-db.yaml"), call.call_args.args[0])
+        self.assertIn("MYSQL_ROOT_PASSWORD='unused-external-database'", (self.root / ".runtime/compose.env").read_text())
+
     def test_compose_global_options_are_forwarded(self):
         with (
             patch.object(
