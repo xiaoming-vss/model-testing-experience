@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 import os
 from pathlib import Path
 from typing import Any, TypeVar
@@ -136,7 +137,7 @@ class ControlPlaneClient:
         destination.parent.mkdir(parents=True, exist_ok=True)
         last_error: Exception | None = None
         for attempt in range(self._attempts):
-            part = destination.with_name(destination.name + f".part-{attempt}")
+            part = destination.with_name(destination.name + f".part-{uuid4().hex}")
             try:
                 await self._download_once(task_id, file, worker_id, part, max_bytes)
                 os.chmod(part, 0o600)
@@ -144,18 +145,23 @@ class ControlPlaneClient:
                 return
             except (ControlPlaneError, DataFileError, httpx.HTTPError, OSError) as exc:
                 last_error = exc
-                try:
-                    part.unlink(missing_ok=True)
-                except OSError:
-                    pass
                 if (
                     isinstance(exc, ControlPlaneError)
                     and exc.status_code
                     and not _retryable(exc.status_code)
                 ):
                     raise
-                if attempt + 1 < self._attempts:
-                    await _backoff(attempt)
+            finally:
+                try:
+                    part.unlink(missing_ok=True)
+                except OSError as error:
+                    logging.getLogger(__name__).warning(
+                        "Partial download cleanup failed task_id=%s error=%s",
+                        task_id,
+                        type(error).__name__,
+                    )
+            if attempt + 1 < self._attempts:
+                await _backoff(attempt)
         if isinstance(last_error, ControlPlaneError | DataFileError):
             raise last_error
         raise DataFileError(f"下载数据文件失败: {file.filename}") from last_error

@@ -137,7 +137,9 @@ def remote():
 @pytest.fixture
 def cp(tmp_path, remote, request):
     cp_root = ROOT / "apps/control-plane"
-    interpreter = cp_root / ".venv/bin/python"
+    interpreter = Path(
+        os.environ.get("MTX_TEST_CONTROL_PLANE_PYTHON", cp_root / ".venv/bin/python")
+    )
     if not interpreter.exists():
         pytest.skip("Cross-process CP fixture requires the control-plane dev environment")
     with socket.socket() as probe:

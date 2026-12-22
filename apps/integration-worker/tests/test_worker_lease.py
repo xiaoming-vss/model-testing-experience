@@ -41,3 +41,14 @@ async def test_heartbeat_failure_immediately_stops_new_writes():
     execution = Execution(claim, ExecutionWindow(time.monotonic() + 60))
     await maintain_lease(Repository(), execution, 0.001, lambda: None)
     assert execution.window.lost and not execution.window.active()
+
+
+async def test_health_write_error_cannot_mask_rejection():
+    from unittest.mock import AsyncMock, Mock
+
+    claim = Mock(lease_seconds=60, job_id="job")
+    execution = Execution(claim, ExecutionWindow(time.monotonic() + 60))
+    repository = Mock(heartbeat=AsyncMock(side_effect=ControlPlaneError(409)))
+    await maintain_lease(repository, execution, 0, Mock(side_effect=OSError()))
+    assert execution.window.lost and execution.window.stopped
+    repository.heartbeat.assert_awaited_once()

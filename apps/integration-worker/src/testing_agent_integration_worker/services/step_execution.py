@@ -155,7 +155,7 @@ class StepExecution:
                             outcome = await self.readback(gateway, view, step, data)
                     status = "failed" if outcome.error_code == "remote_rejected" else "succeeded"
             except McpCallError as error:
-                uncertain = write_confirmed or error.uncertain
+                uncertain = wrote and (write_confirmed or error.uncertain)
                 if uncertain:
                     status, outcome = "unknown", RemoteResult(error_code="remote_uncertain")
                 elif wrote:
@@ -170,7 +170,10 @@ class StepExecution:
             except LeaseLost:
                 outcome = RemoteResult(error_code="lease_lost")
             except (TimeoutError, WriteUncertain):
-                outcome = RemoteResult(error_code="remote_uncertain")
+                status = "unknown" if wrote else "failed"
+                outcome = RemoteResult(
+                    error_code="remote_uncertain" if wrote else "remote_unavailable"
+                )
             except asyncio.CancelledError:
                 # A canceled HTTP await does not establish that the external write was not applied.
                 outcome = RemoteResult(error_code="remote_uncertain" if wrote else "lease_lost")

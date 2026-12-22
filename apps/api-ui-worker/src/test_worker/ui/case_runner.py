@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -24,7 +23,7 @@ from ..core import logger
 from ..core.reporting import now_iso
 from .browser_cancellation import (
     await_browser_start,
-    close_browser_resource,
+    finish_browser_session,
 )
 from .browser_options import (
     context_options_from_suite,
@@ -89,13 +88,12 @@ class UiCaseRunner:
             )
             browser = await await_browser_start(p.chromium.launch(**launch_options))
 
-            trace_path = ""
             step_results: list[UiStepRunResult] = []
             error_message = ""
             status: UiCaseRunStatus = "success"
             success = True
             context = None
-            trace_stopped = False
+            trace_started = False
 
             try:
                 # 创建浏览器上下文
@@ -104,6 +102,7 @@ class UiCaseRunner:
                 # 开启 trace
                 if self._config.trace_enabled:
                     await context.tracing.start(screenshots=True, snapshots=True)
+                    trace_started = True
 
                 # 创建页面
                 page = await context.new_page()
@@ -137,12 +136,6 @@ class UiCaseRunner:
                     status = "failed"
                     error_message = failure
 
-                # 保存 trace
-                if self._config.trace_enabled:
-                    trace_path = str(Path(artifact_dir) / "trace.zip")
-                    await context.tracing.stop(path=trace_path)
-                    trace_stopped = True
-
             except ExecutionLeaseLost:
                 raise
             except Exception as e:
@@ -151,26 +144,16 @@ class UiCaseRunner:
                 error_message = str(e)
 
             finally:
-                # 停止 trace
-                if context and self._config.trace_enabled and not trace_stopped:
-                    candidate = str(Path(artifact_dir) / "trace.zip")
-                    if await close_browser_resource(
-                        context.tracing.stop(path=candidate), snapshot.task_id, "trace"
-                    ):
-                        trace_path = candidate
-
-                # 关闭上下文
-                if context:
-                    await close_browser_resource(
-                        context.close(), snapshot.task_id, "context"
-                    )
-
-                # 关闭浏览器
-                closed = await close_browser_resource(
-                    browser.close(), snapshot.task_id, "browser"
+                trace_path = await finish_browser_session(
+                    browser,
+                    context,
+                    snapshot.task_id,
+                    str(Path(artifact_dir) / "trace.zip") if trace_started else None,
                 )
-                if not closed and sys.exc_info()[0] is None:
-                    raise RuntimeError("浏览器关闭异常，请检查 Worker 资源后手动重试")
+            if trace_started and not trace_path and not error_message:
+                success = False
+                status = "error"
+                error_message = "浏览器 Trace 保存失败"
 
         return UiCaseRunResult(
             task_id=snapshot.task_id,
@@ -182,6 +165,6 @@ class UiCaseRunner:
             finished_at=now_iso(),
             duration_ms=int((datetime.now().timestamp() - started_at) * 1000),
             step_results=step_results,
-            trace_path=trace_path or None,
+            trace_path=trace_path,
             error_message=error_message or None,
         )

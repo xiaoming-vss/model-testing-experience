@@ -1,11 +1,12 @@
 """Drain Playwright operations when a user interrupts an active browser step."""
 
 import asyncio
+import sys
 from collections.abc import Awaitable
 from contextlib import suppress
 from typing import Any, TypeVar
 
-from playwright.async_api import Page
+from playwright.async_api import Browser, BrowserContext, Page
 
 from ..core import logger
 
@@ -91,3 +92,31 @@ async def await_browser_operation(operation: Awaitable[T], page: Page) -> T:
             with suppress(Exception, asyncio.CancelledError):
                 await pending
         raise
+
+
+async def finish_browser_session(
+    browser: Browser,
+    context: BrowserContext | None,
+    task_id: str,
+    trace_path: str | None,
+) -> str | None:
+    """Only publish a trace after a successful stop, even during cancellation."""
+    prior_error = sys.exception() is not None
+    try:
+        if (
+            context is not None
+            and trace_path
+            and await close_browser_resource(
+                context.tracing.stop(path=trace_path), task_id, "trace"
+            )
+        ):
+            return trace_path
+        return None
+    finally:
+        try:
+            if context is not None:
+                await close_browser_resource(context.close(), task_id, "context")
+        finally:
+            closed = await close_browser_resource(browser.close(), task_id, "browser")
+            if not closed and not prior_error and sys.exception() is None:
+                raise RuntimeError("浏览器关闭异常，请检查 Worker 资源后手动重试")

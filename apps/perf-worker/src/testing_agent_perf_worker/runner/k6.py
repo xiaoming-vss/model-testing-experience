@@ -56,15 +56,21 @@ class K6Runner:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 env=_minimal_env(),
+                start_new_session=True,
             )
         except OSError as exc:
             raise ExecutionError(f"无法启动 k6: {binary}") from exc
         try:
             stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=10)
         except TimeoutError:
-            process.kill()
-            await process.wait()
             raise ExecutionError("读取 k6 版本超时") from None
+        finally:
+            if process.returncode is None:
+                _signal_group(process, signal.SIGKILL)
+                await process.wait()
+
+        if process.returncode != 0:
+            raise ExecutionError("读取 k6 版本失败")
 
         output = (stdout + stderr).decode("utf-8", errors="replace")
         match = _VERSION_RE.search(output)
@@ -87,6 +93,8 @@ class K6Runner:
 
         binary = self._resolve_binary()
         k6_version = await self.check_version()
+        if stop_event is not None and stop_event.is_set():
+            raise ExecutionError("任务在启动前已停止")
         env = self._build_env(compiled, workspace)
         secrets = self._secrets(compiled)
         command = [

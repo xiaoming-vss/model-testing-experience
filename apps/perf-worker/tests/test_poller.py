@@ -686,3 +686,40 @@ async def test_rejected_claim_and_completion_log_their_status_code(
         for message in messages
     )
     assert sum(message == "claim rejected status=401" for message in messages) == 2
+
+
+@pytest.mark.parametrize("stop", [True, False])
+async def test_runner_start_error_does_not_crash_polling(tmp_path, monkeypatch, stop):
+    client = FakeClient()
+    poller = PerfPoller(_settings(tmp_path), client=client)
+
+    class FailingRunner(FakeRunner):
+        async def run(self, *args):
+            if stop:
+                poller._request_stop(StopReason.USER)
+            raise poller_module.ExecutionError("启动失败")
+
+    monkeypatch.setattr(poller_module, "K6Runner", FailingRunner)
+    await poller._execute(_CLAIM)
+    assert len(client.completions) == 1
+    assert client.completions[0]["status"] == ("canceled" if stop else "failed")
+    assert not poller._active
+
+
+async def test_unexpected_heartbeat_failure_stops_run_without_logging_secrets(
+    tmp_path, monkeypatch, caplog
+):
+    async def no_sleep(_seconds):
+        pass
+
+    class BrokenClient(FakeClient):
+        async def heartbeat(self, *_):
+            raise RuntimeError("SECRET")
+
+    monkeypatch.setattr(poller_module.asyncio, "sleep", no_sleep)
+    poller = PerfPoller(_settings(tmp_path), client=BrokenClient())
+    window = ExecutionWindow.start(60, 5)
+    await poller._heartbeat("task-1", window)
+    assert window.lost and poller.stop_event.is_set()
+    assert poller.stop_reason is StopReason.LEASE_LOST
+    assert "RuntimeError" in caplog.text and "SECRET" not in caplog.text

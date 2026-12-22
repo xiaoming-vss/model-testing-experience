@@ -5,11 +5,18 @@ from pathlib import Path
 
 import httpx
 
+from ..core import logger
+
+
+def _digest(path: Path) -> str:
+    with path.open("rb") as source:
+        return hashlib.file_digest(source, "sha256").hexdigest()
+
 
 class ArtifactUploader:
     def __init__(self, config, request):
         self.config, self.request = config, request
-        self.uploaded = {}
+        self.uploaded: dict[tuple[str, str, str], str] = {}
 
     def publish(self, task_id, value):
         if isinstance(value, list):
@@ -31,11 +38,7 @@ class ArtifactUploader:
             or not path.is_file()
         ):
             raise ValueError("Artifact is missing or outside the task workspace")
-        digest = hashlib.sha256()
-        with path.open("rb") as source:
-            for chunk in iter(lambda: source.read(1024 * 1024), b""):
-                digest.update(chunk)
-        key = (task_id, str(path), digest.hexdigest())
+        key = (task_id, str(path), _digest(path))
         if key in self.uploaded:
             return self.uploaded[key]
         endpoint = f"/internal/ui-worker/tasks/{task_id}/files"
@@ -68,9 +71,18 @@ class ArtifactUploader:
         self.uploaded[key] = completed["path"]
         return completed["path"]
 
-    def cleanup(self, task_id):
-        # Only remove verified uploads after the platform accepts the final result.
+    def cleanup(self, task_id: str) -> None:
+        # A local cleanup failure cannot undo an accepted completion.
         for key in list(self.uploaded):
-            if key[0] == task_id:
-                Path(key[1]).unlink(missing_ok=True)
-                del self.uploaded[key]
+            if key[0] != task_id:
+                continue
+            del self.uploaded[key]
+            path = Path(key[1])
+            try:
+                if path.is_file() and not path.is_symlink() and _digest(path) == key[2]:
+                    path.unlink(missing_ok=True)
+            except OSError as error:
+                logger.warn(
+                    "artifact cleanup failed",
+                    {"taskId": task_id, "errorType": type(error).__name__},
+                )

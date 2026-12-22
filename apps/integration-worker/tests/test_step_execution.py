@@ -76,7 +76,7 @@ def _view() -> JobInput:
     )
 
 
-async def _run(permit: Permit, gateway: Gateway, tmp_path, *, write=None) -> tuple[Any, list]:
+async def _run(permit: Permit, gateway: Gateway, tmp_path) -> tuple[Any, list]:
     control_plane = ControlPlane(permit)
     steps = StepExecution(
         control_plane, lambda _access: gateway, EvidenceRepository(tmp_path / "evidence.json")
@@ -115,10 +115,11 @@ def _step():
     return JobStep(stepKey="create", kind="create_bug", status="pending", dependencies=[], input={})
 
 
-async def test_mcp_failure_before_the_write_is_unavailable_not_rejected(tmp_path):
-    event, _ = await _run(
-        _permit(), Gateway(connect_error=McpCallError("MCP 请求超时或连接失败")), tmp_path
-    )
+@pytest.mark.parametrize(
+    "error", [TimeoutError(), McpCallError("连接失败"), McpCallError("连接失败", uncertain=True)]
+)
+async def test_mcp_failure_before_the_write_is_unavailable_not_rejected(tmp_path, error):
+    event, _ = await _run(_permit(), Gateway(connect_error=error), tmp_path)
 
     # Nothing reached Zentao, so the user is told the remote is unavailable, not that
     # Zentao refused an operation.

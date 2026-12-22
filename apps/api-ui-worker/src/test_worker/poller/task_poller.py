@@ -89,11 +89,14 @@ class TaskLease:
         self.renewed = asyncio.Event()
         self.lost = False
 
-    def renew(self) -> None:
+    def request_started(self) -> float:
+        return self._clock()
+
+    def renew(self, started: float) -> None:
         if self.is_expired():
             self.expire()
             return
-        self._deadline = self._clock() + self.lease_seconds
+        self._deadline = started + self.lease_seconds
         self.renewed.set()
 
     def expire(self) -> None:
@@ -477,6 +480,7 @@ class TaskPoller:
             task.lease_seconds if task.lease_seconds > 0 else DEFAULT_LEASE_SECONDS
         )
         snapshot_window = lease.snapshot_window()
+        started = lease.request_started()
         try:
             # 上报任务开始
             await _through_lease(
@@ -493,7 +497,7 @@ class TaskPoller:
             # Stopped or reclaimed between claim and start: nothing has run.
             self._log_lease_lost("ui", task.task_id, error)
             return
-        lease.renew()
+        lease.renew(started)
 
         # 启动心跳定时器
         heartbeat_task = asyncio.create_task(
@@ -624,9 +628,15 @@ class TaskPoller:
         prefix = "api " if domain == "api" else ""
         while True:
             try:
-                await asyncio.sleep(self._config.heartbeat_interval_ms / 1000)
-                if task_id in self._finishing_tasks:
+                await asyncio.sleep(
+                    min(
+                        self._config.heartbeat_interval_ms / 1000,
+                        lease.lease_seconds / 3,
+                    )
+                )
+                if task_id in self._finishing_tasks or lease.is_expired():
                     break
+                started = lease.request_started()
                 if domain == "api":
                     await asyncio.to_thread(
                         self._control_plane_client.report_api_task_heartbeat,
@@ -641,7 +651,7 @@ class TaskPoller:
                             worker_id=self._config.worker_id, heartbeat_at=now_iso()
                         ),
                     )
-                lease.renew()
+                lease.renew(started)
             except asyncio.CancelledError:
                 break
             except Exception as e:
@@ -730,6 +740,7 @@ class TaskPoller:
         started_at = now_iso()
         lease = TaskLease(task.get("leaseSeconds", 0) or DEFAULT_LEASE_SECONDS)
         snapshot_window = lease.snapshot_window()
+        started = lease.request_started()
         try:
             await _through_lease(
                 lambda: asyncio.to_thread(
@@ -742,7 +753,7 @@ class TaskPoller:
             # Stopped or reclaimed between claim and start: nothing has run.
             self._log_lease_lost("api", task_id, error)
             return
-        lease.renew()
+        lease.renew(started)
         heartbeat_task = asyncio.create_task(
             self._heartbeat_loop("api", task_id, lease)
         )

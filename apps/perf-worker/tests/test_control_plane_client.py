@@ -304,3 +304,32 @@ async def test_malformed_response_is_a_safe_protocol_error(tmp_path, operation, 
         assert "private-input" not in str(caught.value)
     finally:
         await client.close()
+
+
+async def test_canceled_download_removes_partial_and_keeps_previous_file(tmp_path):
+    import asyncio
+
+    class Interrupted(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b"x" * (1024 * 1024)
+            raise asyncio.CancelledError
+
+    client = ControlPlaneClient(
+        _settings(tmp_path),
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, stream=Interrupted())),
+    )
+    destination = tmp_path / "users.csv"
+    destination.write_bytes(b"previous")
+    try:
+        with pytest.raises(asyncio.CancelledError):
+            await client.download_data_file(
+                "task",
+                DataFileRef(file_id="f", filename="users.csv", size=1, sha256="a" * 64),
+                "worker",
+                destination,
+                max_bytes=2 * 1024 * 1024,
+            )
+    finally:
+        await client.close()
+    assert destination.read_bytes() == b"previous"
+    assert list(tmp_path.iterdir()) == [destination]
