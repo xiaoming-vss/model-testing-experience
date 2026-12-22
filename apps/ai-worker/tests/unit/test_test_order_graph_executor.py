@@ -72,10 +72,10 @@ class _RecordingSkillRunner:
         self.outputs = outputs
         self.calls: list[dict[str, object]] = []
 
-    def __call__(self, **kwargs):
+    async def __call__(self, **kwargs):
         self.calls.append(kwargs)
         index = min(len(self.calls) - 1, len(self.outputs) - 1)
-        return self.outputs[index]
+        return AgentResult(self.outputs[index], "stop")
 
 
 def _body_payload(call: dict[str, object]) -> dict:
@@ -246,12 +246,12 @@ class TestOrderGraphExecutorTest(unittest.TestCase):
             ],
         }
 
-        def runner(**kwargs):
+        async def runner(**kwargs):
             if kwargs["session_key"].endswith("-round-1"):
-                return json.dumps(GRAPH_WITH_EDGE)
+                return AgentResult(json.dumps(GRAPH_WITH_EDGE), "stop")
             path = re.search(r"保存到 (.+?/change-review\.json)", kwargs["input_text"])[1]
             Path(path).write_text(json.dumps(review), encoding="utf-8")
-            return json.dumps(replacement)
+            return AgentResult(json.dumps(replacement), "stop")
 
         result, _ = self._execute(self._task(make_graph_input(case_ids)), self._executor(runner))
         self.assertEqual(result.status, TaskStatus.SUCCESS)
@@ -348,7 +348,7 @@ class TestOrderGraphExecutorTest(unittest.TestCase):
         graph_text = json.dumps(GRAPH_WITH_EDGE, ensure_ascii=False)
 
         class AgentStep:
-            def __call__(self, **kwargs):
+            async def __call__(self, **kwargs):
                 return AgentResult(content=graph_text, finish_reason="stop")
 
         result, _ = self._execute(
@@ -364,7 +364,7 @@ class TestOrderGraphExecutorTest(unittest.TestCase):
         class IncompleteRun:
             calls = 0
 
-            def __call__(self, **kwargs):
+            async def __call__(self, **kwargs):
                 self.calls += 1
                 raise AgentOutputError(message)
 
@@ -377,7 +377,7 @@ class TestOrderGraphExecutorTest(unittest.TestCase):
 
     def test_third_party_exception_text_is_not_echoed(self) -> None:
         class Broken:
-            def __call__(self, **kwargs):
+            async def __call__(self, **kwargs):
                 raise ConnectionError("SECRET provider detail")
 
         result, _ = self._execute(self._task(make_graph_input(["C01"])), self._executor(Broken()))

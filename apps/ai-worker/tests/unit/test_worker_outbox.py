@@ -327,6 +327,30 @@ class ResultOutboxTests(unittest.TestCase):
             self.assertFalse(drain.is_alive())
             self.assertFalse(writer.is_alive())
 
+    def test_deeply_nested_record_cannot_block_later_results(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            outbox = _outbox(directory)
+            deadline = time.monotonic() + 30
+            path = outbox.save(_result("a"), lease_deadline=deadline)
+            path.write_text("[" * 10000 + "]" * 10000)
+            outbox.save(_result("b"), lease_deadline=deadline)
+            delivered = []
+            outcome = outbox.drain(lambda result, _: delivered.append(result.task_id))
+            self.assertEqual(outcome.discarded, 1)
+            self.assertEqual(delivered, ["b"])
+            self.assertTrue(outbox.wait_for_recovery(0))
+
+    def test_replaced_record_retires_local_wait_without_sending_foreign_result(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            outbox = _outbox(directory)
+            path = outbox.save(_result(), lease_deadline=time.monotonic() + 30)
+            payload = json.loads(path.read_text())
+            payload["clockIdentity"] = "another-boot"
+            path.write_text(json.dumps(payload))
+            outbox.drain(lambda *_: self.fail("unexpected delivery"))
+            self.assertTrue(path.exists())
+            self.assertTrue(outbox.wait_for_recovery(0))
+
     def test_corrupt_entry_is_discarded(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             outbox = _outbox(temp_dir)

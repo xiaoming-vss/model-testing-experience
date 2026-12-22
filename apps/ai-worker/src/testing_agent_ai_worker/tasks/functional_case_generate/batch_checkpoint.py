@@ -74,7 +74,7 @@ class BatchCheckpoint:
             value = entry["value"]
             if isinstance(value, str) and entry["digest"] == digest([key, value]):
                 return value
-        except (OSError, ValueError, KeyError, TypeError):
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):
             pass
         return None
 

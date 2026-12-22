@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from testing_agent_ai_worker.agent.base import AgentResult, incomplete_output_error
-from testing_agent_ai_worker.agent.cancellation import LeaseLostError, ensure_task_active
+from testing_agent_ai_worker.agent.cancellation import ensure_task_active
 from testing_agent_ai_worker.core.errors import UserFacingError
 
 PINNED_VERSION = "1.3.0"
@@ -126,12 +126,10 @@ class Pi:
         *,
         session_key: str,
         media: list[str] | None = None,
-        delegation_kind: Literal[
-            "test_points", "detailed_cases", "test_point_review"
-        ] = "test_points",
+        delegation_kind: Literal["test_points", "test_point_review"] = "test_points",
     ) -> AgentResult:
         """Enable the bundled delegation tool for this call only."""
-        if delegation_kind not in {"test_points", "detailed_cases", "test_point_review"}:
+        if delegation_kind not in {"test_points", "test_point_review"}:
             raise ValueError("Unsupported subagent task")
         async with self._lock:
             return await self._run(
@@ -144,8 +142,7 @@ class Pi:
         session_key: str,
         media: list[str],
         *,
-        delegation_kind: Literal["test_points", "detailed_cases", "test_point_review"]
-        | None = None,
+        delegation_kind: Literal["test_points", "test_point_review"] | None = None,
     ) -> AgentResult:
         c = self.config
         runtime = Path(c["runtime_root"]).resolve()
@@ -263,22 +260,20 @@ class Pi:
 
             spawn = asyncio.create_task(spawn_rpc())
             process: asyncio.subprocess.Process | None = None
-            cancelled = False
+            completed = False
             try:
                 process = await asyncio.shield(spawn)
                 with _CHILD_LOCK:
                     _CHILDREN.add(process.pid)
                 ensure_task_active()
                 async with asyncio.timeout(c["run_timeout_seconds"]):
-                    return await self._exchange(process, message, images)
+                    result = await self._exchange(process, message, images)
+                completed = True
+                return result
             except asyncio.CancelledError:
-                cancelled = True
                 if process is None:
                     # A child may already exist while its pipe transports are being attached.
                     process = await spawn
-                raise
-            except LeaseLostError:
-                cancelled = True
                 raise
             except TimeoutError as error:
                 # A bare TimeoutError would reach the platform as an empty failure reason.
@@ -289,7 +284,7 @@ class Pi:
                 ) from error
             finally:
                 if process is not None:
-                    await self._close(process, kill_group_first=cancelled)
+                    await self._close(process, kill_group_first=not completed)
 
     async def _exchange(
         self, process: asyncio.subprocess.Process, message: str, images: list[dict[str, str]]
@@ -318,11 +313,13 @@ class Pi:
                 raise RuntimeError("Pi exited before completing the run")
             try:
                 event = json.loads(line)
-            except (ValueError, UnicodeError):
+            except (ValueError, RecursionError):
                 raise RuntimeError("Invalid Pi RPC record") from None
+            if not isinstance(event, dict):
+                raise RuntimeError("Invalid Pi RPC record")
             kind = event.get("type")
             if kind == "response" and event.get("id") == request_id:
-                if not event.get("success"):
+                if event.get("success") is not True:
                     raise RuntimeError("Pi rejected the prompt")
                 if event.get("data", {}).get("disposition") == "handled":
                     raise RuntimeError("Pi handled a command without generating an artifact")
@@ -345,19 +342,6 @@ class Pi:
                     if isinstance(value, (int, float)):
                         child_key = f"subagent_{key}"
                         usage[child_key] = usage.get(child_key, 0) + value
-                clarifications = details.get("clarifications", [])
-                if clarifications:
-                    questions = [
-                        item.removeprefix("CLARIFICATION_REQUIRED:").strip()[:2000]
-                        for item in clarifications
-                        if isinstance(item, str) and item.startswith("CLARIFICATION_REQUIRED:")
-                    ]
-                    if questions:
-                        return AgentResult(
-                            content="CLARIFICATION_REQUIRED: " + "\n".join(questions),
-                            finish_reason="stop",
-                            usage=usage,
-                        )
         if last is None:
             raise incomplete_output_error("empty_final_response")
         reason = last.get("stopReason", "")

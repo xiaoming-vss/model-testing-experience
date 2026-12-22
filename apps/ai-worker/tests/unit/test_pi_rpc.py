@@ -30,6 +30,8 @@ if m=='timeout':time.sleep(60)
 if m=='reject':
  emit({'type':'response','id':r['id'],'success':False,'error':'SECRET'});time.sleep(60)
 response={'type':'response','id':r['id'],'success':True,'data':{'disposition':'handled' if m=='handled' else 'started'}}
+if m=='bad_ack':response['success']='false'
+if m=='bad_record':emit(None)
 if m!='fast':emit(response)
 if m=='handled':time.sleep(60)
 session=Path(sys.argv[sys.argv.index('--session')+1])
@@ -140,7 +142,16 @@ class PiRpcTests(unittest.IsolatedAsyncioTestCase):
             await self.client().run("length", session_key="run")
 
     async def test_errors_never_expose_provider_details(self):
-        for message in ["error", "aborted", "reject", "handled", "invalid", "crash"]:
+        for message in [
+            "error",
+            "aborted",
+            "reject",
+            "handled",
+            "invalid",
+            "crash",
+            "bad_ack",
+            "bad_record",
+        ]:
             with self.subTest(message=message), self.assertRaises(RuntimeError) as caught:
                 await self.client().run(message, session_key=message)
             self.assertNotIn("SECRET", str(caught.exception))
@@ -148,7 +159,8 @@ class PiRpcTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_idle_timeout_reaps_process(self):
         with self.assertRaisesRegex(TimeoutError, "模型输出空闲超过 0.3 秒"):
-            await self.client().run("timeout", session_key="run")
+            async with asyncio.timeout(2):
+                await self.client().run("timeout", session_key="run")
         pid = int((self.workspace / "pid").read_text())
         with self.assertRaises(ProcessLookupError):
             os.kill(pid, 0)
@@ -158,7 +170,8 @@ class PiRpcTests(unittest.IsolatedAsyncioTestCase):
         self.config.update(run_timeout_seconds=0.2, stream_idle_timeout_seconds=30)
         self.save()
         with self.assertRaisesRegex(TimeoutError, "模型执行超过 0.2 秒"):
-            await self.client().run("timeout", session_key="run")
+            async with asyncio.timeout(2):
+                await self.client().run("timeout", session_key="run")
         self.config["run_timeout_seconds"] = 30
         self.save()
         pending = asyncio.create_task(self.client().run("timeout", session_key="cancel"))
