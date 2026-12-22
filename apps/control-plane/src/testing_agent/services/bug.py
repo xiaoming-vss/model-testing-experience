@@ -106,7 +106,7 @@ class BugService:
         await require_project_id(self.repository.session, user_id, bug.project_id, action)
         return bug
 
-    async def _lock_bug(self, bug_id: str, project_id: str) -> Bug:
+    async def lock_bug(self, bug_id: str, project_id: str) -> Bug:
         bug = await self.repository.get_bug(bug_id, for_update=True)
         if bug is None or bug.project_id != project_id:
             raise ErrBugNotFound()
@@ -331,7 +331,7 @@ class BugService:
         bug = await self.get_accessible_entity(user_id, bug_id, action="bug_handle")
         project_id = bug.project_id
         await lock_project_access(self.repository.session, user_id, project_id, "bug_handle")
-        bug = await self._lock_bug(bug_id, project_id)
+        bug = await self.lock_bug(bug_id, project_id)
         action = body.action.strip()
         if action not in BugAction.values():
             raise ErrBadRequest()
@@ -425,7 +425,7 @@ class BugService:
             is None
         ):
             raise ErrBugAssigneeInvalid()
-        bug = await self._lock_bug(bug_id, project.project_id)
+        bug = await self.lock_bug(bug_id, project.project_id)
         if assignee != bug.assignee_user_id:
             previous = bug.assignee_user_id
             bug.assignee_user_id = assignee
@@ -454,7 +454,7 @@ class BugService:
 
         project_id = bug.project_id
         await lock_project_access(self.repository.session, user_id, project_id, "write")
-        bug = await self._lock_bug(bug_id, project_id)
+        bug = await self.lock_bug(bug_id, project_id)
         changes: list[dict[str, str]] = []
 
         async def apply(field: str, label: str, new_value: Any, resolver=None) -> None:

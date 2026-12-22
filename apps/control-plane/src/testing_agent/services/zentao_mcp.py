@@ -29,7 +29,15 @@ class ZentaoMcpAccess:
     def __init__(self, connections):
         self.catalog = SharedServiceService(connections)
 
-    async def resolve(self, user_id, project_id, expected_instance="", mcp_service_id=""):
+    async def resolve(
+        self,
+        user_id,
+        project_id,
+        expected_instance="",
+        mcp_service_id="",
+        *,
+        before_discovery: Callable[[], Awaitable[None]] | None = None,
+    ):
         await self.catalog.project(user_id, project_id)
         service = await select_mcp_service(
             self.catalog.session, project_id, mcp_service_id, expected_instance
@@ -40,14 +48,25 @@ class ZentaoMcpAccess:
         token = self.catalog.connections.credentials.mcp_token(
             own, user_id=user_id, project_id=project_id
         )
-        info = await discover_instance(service.base_url, token, client_factory=McpClient)
+        endpoint, service_id, connection_id = (
+            service.base_url,
+            service.service_id,
+            own.connection_id,
+        )
+        if before_discovery:
+            await before_discovery()
+        info = await discover_instance(endpoint, token, client_factory=McpClient)
+        if before_discovery:
+            service = await select_mcp_service(self.catalog.session, project_id, service_id)
+            if service.base_url != endpoint:
+                raise AppError(409, "禅道服务已变化，请重新预览", 409)
         await validate_identity(self.catalog.session, service, info)
         if expected_instance and instance_key(expected_instance) != instance_key(
             info["instanceUrl"]
         ):
             raise AppError(400, "MCP 实际连接的禅道实例与已有绑定不一致", 400)
         return ZentaoMcpConnection(
-            own.connection_id,
+            connection_id,
             info["instanceUrl"],
             service.base_url,
             token,
