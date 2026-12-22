@@ -1,11 +1,11 @@
 """Best-effort step progress; final results remain authoritative."""
 
-import asyncio
 from dataclasses import asdict
 from typing import Any
 
 from ..contracts.types import UiStepDefinition, UiStepRunResult
 from ..core import logger
+from ..core.reporting import report_in_thread
 from ..control_plane.client import raise_if_lease_lost
 
 
@@ -32,7 +32,7 @@ async def report_steps(
             }
         )
     try:
-        await asyncio.to_thread(client.report_ui_steps, task_id, item_id, steps)
+        await report_in_thread(task_id, client.report_ui_steps, task_id, item_id, steps)
     except Exception as error:
         # Progress also carries artifact tickets: a 400/422 is a payload problem and
         # must not abandon the run, so only the control plane's lease rejection does.
