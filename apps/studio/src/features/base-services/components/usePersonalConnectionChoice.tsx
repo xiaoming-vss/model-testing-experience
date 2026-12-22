@@ -1,8 +1,8 @@
+import { normalizeInstanceUrl } from '@/shared/utils/normalizeInstanceUrl'
 import { useEffect, useRef, useState } from 'react'
 import { Alert, Modal, Select } from 'antd'
 import { interfaceLibraryApi } from '@/features/interface-library/api/interfaceLibrary.api'
 import { api, listItems } from '@/services/api'
-import { normalizeInstanceUrl } from '../utils/personalConnections'
 
 type Choice = { connectionId: string; name: string; baseUrl: string; status: string }
 export function usePersonalConnectionChoice() {

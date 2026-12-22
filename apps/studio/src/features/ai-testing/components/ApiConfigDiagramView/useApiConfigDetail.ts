@@ -1,13 +1,10 @@
+import { prefersReducedMotion } from '../../utils/prefersReducedMotion'
 import { useEffect, useId, useState } from 'react'
 import { notify } from '@/shared/utils/toast'
 import type { ApiConfigCaseView } from '../../utils/apiConfigDiagram'
 import type { ApiConfigContractView } from '../../utils/apiConfigContract'
 import styles from '../../styles/api-config.module.css'
 import { apiConfigFieldId } from './apiConfigClasses'
-
-export function prefersReducedMotion() {
-  return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-}
 
 export function useApiConfigDetail(apiCase?: ApiConfigCaseView, contract?: ApiConfigContractView, focusField = false) {
   const idPrefix = useId()

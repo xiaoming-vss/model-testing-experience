@@ -7,11 +7,28 @@ import type { RequirementMaterial } from './requirementMaterial.types'
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 const references = (value: unknown) => Array.isArray(value) && value.every(item => typeof item === 'string')
 
+function isMaterial(value: Record<string, unknown>): value is RequirementMaterial {
+  return value.artifactType === 'readable_requirement_material' && typeof value.title === 'string'
+    && Array.isArray(value.sources) && value.sources.every(s => record(s)
+      && typeof s.id === 'string' && typeof s.name === 'string' && (s.location === null || typeof s.location === 'string'))
+    && Array.isArray(value.materialBlocks) && value.materialBlocks.every(b => record(b)
+      && typeof b.id === 'string' && typeof b.sourceId === 'string' && typeof b.kind === 'string'
+      && typeof b.locator === 'string' && record(b.content))
+    && Array.isArray(value.functions) && value.functions.every(f => record(f)
+      && typeof f.id === 'string' && typeof f.name === 'string'
+      && Array.isArray(f.sections) && f.sections.every(s => record(s) && typeof s.title === 'string'
+        && Array.isArray(s.items) && s.items.every(i => record(i) && typeof i.text === 'string'
+          && typeof i.status === 'string' && references(i.materialBlockIds))))
+    && Array.isArray(value.questions) && value.questions.every(q => record(q)
+      && typeof q.id === 'string' && typeof q.question === 'string' && (q.reason == null || typeof q.reason === 'string')
+      && references(q.materialBlockIds) && references(q.functionIds))
+}
+
 function parse(content: unknown): RequirementMaterial {
   const value = parseRequirementArtifact(content)
-  if (!value || value.artifactType !== 'readable_requirement_material' || !Array.isArray(value.sources) || !Array.isArray(value.materialBlocks) || !Array.isArray(value.functions) || !Array.isArray(value.questions)) throw new Error('材料整理结果不符合当前格式，请检查 JSON')
-  if (typeof value.title !== 'string' || value.sources.some(s => !record(s) || typeof s.id !== 'string' || typeof s.name !== 'string' || !(s.location === null || typeof s.location === 'string')) || value.materialBlocks.some(b => !record(b) || typeof b.id !== 'string' || typeof b.sourceId !== 'string' || typeof b.kind !== 'string' || typeof b.locator !== 'string' || !record(b.content)) || value.functions.some(f => !record(f) || typeof f.id !== 'string' || typeof f.name !== 'string' || !Array.isArray(f.sections) || f.sections.some(s => !record(s) || typeof s.title !== 'string' || !Array.isArray(s.items) || s.items.some(i => !record(i) || typeof i.text !== 'string' || typeof i.status !== 'string' || !references(i.materialBlockIds)))) || value.questions.some(q => !record(q) || typeof q.id !== 'string' || typeof q.question !== 'string' || !references(q.materialBlockIds) || !references(q.functionIds))) throw new Error('材料整理内容不完整，请检查 JSON')
-  return value as unknown as RequirementMaterial
+  if (!value || value.artifactType !== 'readable_requirement_material') throw new Error('材料整理结果不符合当前格式，请检查 JSON')
+  if (!isMaterial(value)) throw new Error('材料整理内容不完整，请检查 JSON')
+  return value
 }
 
 export function ReadableRequirementMaterial({ content, editable, onChange }: { content: unknown; editable?: boolean; onChange?: (content: string) => void }) {
