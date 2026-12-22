@@ -45,7 +45,7 @@ func Online(catalogue catalog.Contract, args []string, in io.Reader, log io.Writ
 		if !ok {
 			return output.Result{}, 3
 		}
-		return auth.Logout(client, store, token)
+		return auth.Logout(client, store, token, log)
 	}
 	request, failure := services.Prepare(catalogue, command, flags)
 	if failure != nil {

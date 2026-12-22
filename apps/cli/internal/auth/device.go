@@ -84,6 +84,9 @@ func Login(client platform.Client, store credentials.Store, opts Options, log io
 				return output.Result{}, 3
 			}
 
+			if err := store.ClearPending(); err != nil {
+				fmt.Fprintln(log, "Warning: login succeeded, but pending device code cleanup failed. Remove the pending MTX entry for this site and profile from your keyring.")
+			}
 			return output.Result{Code: 0, Message: "ok", Data: map[string]any{"profile": store.Profile, "expiresAt": d["expiresAt"]}}, 0
 		default:
 			return output.Result{}, 8
@@ -92,11 +95,13 @@ func Login(client platform.Client, store credentials.Store, opts Options, log io
 	return output.Result{}, 3
 }
 
-func Logout(client platform.Client, store credentials.Store, token string) (output.Result, int) {
+type accessStore interface{ ClearAccess() error }
+
+func Logout(client platform.Client, store accessStore, token string, log io.Writer) (output.Result, int) {
 	r, status := client.Call("/v1/agent/session/revoke", token, struct{}{})
 	if status == 0 {
-		if store.Profile != "" {
-			store.ClearAccess()
+		if err := store.ClearAccess(); err != nil {
+			fmt.Fprintln(log, "Warning: session revoked remotely, but local credential cleanup failed. Remove the MTX access entry for this site and profile from your keyring.")
 		}
 		r.Data = map[string]bool{"revoked": true}
 	}

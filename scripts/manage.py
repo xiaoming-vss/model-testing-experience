@@ -520,9 +520,10 @@ def configure(mode, root=ROOT):
             ),
         )
     print(f"Generated {mode} configuration.")
+    return data
 
 
-def compose_command(root=ROOT):
+def compose_command(root=ROOT, *, config=None):
     command = [
         "docker",
         "compose",
@@ -533,7 +534,7 @@ def compose_command(root=ROOT):
         "-f",
         str(root / "compose.yaml"),
     ]
-    data = read(root / "config/platform.toml")
+    data = config if config is not None else read(root / "config/platform.toml")
     if external_database_url(data):
         command.extend(["-f", str(root / "deploy/compose.external-db.yaml")])
     if external_redis_url(data):
@@ -586,9 +587,9 @@ def main():
         configure(args.mode)
         return
     if args.action == "compose":
-        configure("docker")
-        raise SystemExit(subprocess.call(compose_command() + args.args, cwd=ROOT))
-    configure("local")
+        config = configure("docker")
+        raise SystemExit(subprocess.call(compose_command(config=config) + args.args, cwd=ROOT))
+    config = configure("local")
     name = "control-plane" if args.action in ("migrate", "db") else args.service
     commands = {
         "control-plane": ["uv", "run", "--locked", "mtx-control-plane"],
@@ -606,9 +607,7 @@ def main():
     if args.action == "db":
         command = ["uv", "run", "--locked", "python", "-m", "testing_agent.db.admin", *args.args]
     env = os.environ.copy()
-    if name == "ai-worker" and selected_agent_backend(
-        read(ROOT / "config/platform.toml")
-    ) == "pi":
+    if name == "ai-worker" and selected_agent_backend(config) == "pi":
         env["PATH"] = (
             str(ROOT / PROJECTS[name] / "node_modules/.bin") + os.pathsep + env.get("PATH", "")
         )

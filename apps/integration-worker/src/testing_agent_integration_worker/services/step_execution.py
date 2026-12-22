@@ -26,6 +26,9 @@ from testing_agent_integration_worker.schemas.step import RemoteResult, ResultEv
 logger = logging.getLogger(__name__)
 
 
+RECOVERY_BATCH_SIZE = 8
+
+
 class StepExecution:
     def __init__(self, control_plane, gateway_factory, evidence, *, progress=lambda: None):
         self.control_plane = control_plane
@@ -33,21 +36,43 @@ class StepExecution:
         self.evidence = evidence
         self.progress = progress
 
+    async def _deliver_evidence(self, item: Evidence) -> dict[str, Any]:
+        try:
+            return await self.control_plane.result(
+                item.job_id, item.step_key, item.event, evidence=True
+            )
+        except ControlPlaneError as error:
+            self._handle_rejection(item, error.status)
+            raise
+
+    def _handle_rejection(self, item: Evidence, status: int) -> None:
+        event = item.event
+        permanent = 400 <= status < 500 and status not in {408, 425, 429}
+        if permanent:
+            self.evidence.quarantine(event.event_id, status)
+        else:
+            self.evidence.defer(event.event_id)
+        logger.log(
+            logging.WARNING if permanent else logging.INFO,
+            "Evidence %s job=%s step=%s operation=%s event=%s worker=%s generation=%s status=%s",
+            "quarantined" if permanent else "pending",
+            item.job_id,
+            item.step_key,
+            event.operation_id,
+            event.event_id,
+            event.worker_id,
+            event.claim_generation,
+            status,
+        )
+
     async def replay_evidence(self) -> None:
-        for item in list(self.evidence.items.values()):
+        for item in self.evidence.batch(RECOVERY_BATCH_SIZE):
             self.progress()
             try:
-                await self.control_plane.result(
-                    item.job_id, item.step_key, item.event, evidence=True
-                )
-                self.evidence.acknowledge(item.event.event_id)
-            except ControlPlaneError as error:
-                logger.info(
-                    "Evidence pending job=%s step=%s status=%s",
-                    item.job_id,
-                    item.step_key,
-                    error.status,
-                )
+                await self._deliver_evidence(item)
+            except ControlPlaneError:
+                continue
+            self.evidence.acknowledge(item.event.event_id)
 
     async def report(self, item: Evidence) -> dict[str, Any]:
         self.evidence.record(item)
@@ -55,10 +80,9 @@ class StepExecution:
             response = await self.control_plane.result(item.job_id, item.step_key, item.event)
         except ControlPlaneError as error:
             if error.status not in {403, 404, 409}:
+                self._handle_rejection(item, error.status)
                 raise
-            response = await self.control_plane.result(
-                item.job_id, item.step_key, item.event, evidence=True
-            )
+            response = await self._deliver_evidence(item)
         self.evidence.acknowledge(item.event.event_id)
         return response
 

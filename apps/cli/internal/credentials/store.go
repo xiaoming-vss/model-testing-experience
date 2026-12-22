@@ -35,13 +35,17 @@ func (c Store) key(action, kind, secret string) (string, error) {
 func (c Store) Pending() (string, error)      { return c.key("lookup", "pending", "") }
 func (c Store) SavePending(code string) error { _, err := c.key("store", "pending", code); return err }
 func (c Store) SaveAccess(token string) error {
-	if _, err := c.key("store", "access", token); err != nil {
-		return err
-	}
-	_, _ = c.key("clear", "pending", "")
-	return nil
+	_, err := c.key("store", "access", token)
+	return err
 }
-func (c Store) ClearAccess() { _, _ = c.key("clear", "access", "") }
+func (c Store) ClearPending() error { _, err := c.key("clear", "pending", ""); return err }
+func (c Store) ClearAccess() error {
+	if c.Profile == "" {
+		return nil
+	} // PAT supplied via stdin.
+	_, err := c.key("clear", "access", "")
+	return err
+}
 func (c Store) Token(in io.Reader) (string, bool) {
 	if c.Profile == "" {
 		b, err := io.ReadAll(io.LimitReader(in, 257))
