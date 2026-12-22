@@ -808,7 +808,8 @@ def test_sigterm_while_snapshot_stream_closes_preserves_the_header_decision(
     asyncio.run(execute())
 
 
-def test_renewal_does_not_extend_lease_by_response_latency():
+@pytest.mark.parametrize("arrival", [13.0, 14.0])
+def test_renewal_does_not_extend_lease_by_response_latency(arrival):
     now = 0.0
     lease = TaskLease(10, clock=lambda: now)
     now = 3.0
@@ -816,6 +817,35 @@ def test_renewal_does_not_extend_lease_by_response_latency():
     now = 9.0
     lease.renew(started)
     assert lease.remaining_seconds() == 4
-    now = 13.0
+    now = arrival
     lease.renew(12.0)
     assert lease.lost
+
+
+@pytest.mark.parametrize("domain", ["api", "ui"])
+def test_short_lease_clamps_heartbeat(monkeypatch, domain):
+    lease = TaskLease(1)
+    poller = TaskPoller(SimpleConfig(heartbeat_interval_ms=10000), None, None, None)
+
+    async def observe(delay):
+        assert 0 < delay <= 1 / 3
+        lease.finishing = True
+
+    monkeypatch.setattr(asyncio, "sleep", observe)
+    asyncio.run(poller._heartbeat_loop(domain, "task", lease))
+    assert lease.finishing
+
+
+@pytest.mark.parametrize("domain", ["api", "ui"])
+@pytest.mark.parametrize("failed", [True, False])
+def test_user_stop_wins_when_operation_finishes_in_same_turn(
+    monkeypatch, domain, failed
+):
+    poller = TaskPoller(SimpleConfig(heartbeat_interval_ms=10000), None, None, None)
+    monkeypatch.setattr(poller, "_wait_for_stop", AsyncMock(return_value=None))
+    operation = AsyncMock(
+        return_value="completed", side_effect=RuntimeError if failed else None
+    )
+    with pytest.raises(task_poller.UserStopped):
+        asyncio.run(poller._run_until_stopped(domain, "task", operation))
+    operation.assert_awaited_once()
