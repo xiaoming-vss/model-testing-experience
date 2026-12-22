@@ -181,10 +181,6 @@
     "src/features/ui-automation/components/UiTestSuiteSection.tsx": {
       "maxLinesPerFunction": 286
     },
-    "src/features/ui-automation/hooks/useUiTestSuiteCasePage.tsx": {
-      "maxLinesPerFunction": 863,
-      "maxLines": 913
-    },
     "src/shared/components/RichTextEditor/RichTextEditor.tsx": {
       "maxLinesPerFunction": 247
     }

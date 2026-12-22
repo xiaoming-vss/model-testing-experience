@@ -1,3 +1,4 @@
+import { useParams } from 'react-router-dom'
 import { Text } from '@/features/ui-automation/utils/detailView'
 import { ProjectAccessScope } from '@/domain/projects/components/ProjectAccessScope'
 import { UiSuiteCaseOverlays } from '@/features/ui-automation/components/UiSuiteCaseOverlays'
@@ -8,6 +9,11 @@ import suiteStyles from '@/features/ui-automation/styles/ui-suite.module.css'
 import shellStyles from '@/features/ui-automation/styles/ui-detail-shell.module.css'
 
 export function UiTestSuiteCasePage() {
+  const { suiteId } = useParams()
+  return <UiSuiteSession key={suiteId} />
+}
+
+function UiSuiteSession() {
   const page = useUiTestSuiteCasePage()
   const { suiteQuery } = page
 
