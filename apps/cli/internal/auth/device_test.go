@@ -1,13 +1,19 @@
 package auth
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
+	"mtx.local/cli/internal/credentials"
+	"mtx.local/cli/internal/output"
 	"mtx.local/cli/internal/platform"
 )
 
@@ -42,6 +48,43 @@ func TestLogoutCleanupWarning(t *testing.T) {
 			if !strings.Contains(warning, "revoked remotely") || !strings.Contains(warning, "keyring") || strings.Contains(warning, "private") {
 				t.Fatalf("unexpected warning %q", warning)
 			}
+		})
+	}
+}
+
+type pollingClient struct {
+	platform.Client
+	block bool
+	calls int
+}
+
+func (c *pollingClient) Request(ctx context.Context, _ string, _ string, _ any) (output.Result, int) {
+	c.calls++
+	if c.block {
+		<-ctx.Done()
+		return output.Result{}, 6
+	}
+	return output.Result{Data: map[string]any{"state": "pending", "interval": float64(60)}}, 0
+}
+
+func TestPollDeadline(t *testing.T) {
+	for _, phase := range []string{"wait", "request", "cancel"} {
+		t.Run(phase, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				parent, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				expected := time.Second
+				if phase == "cancel" {
+					expected = time.Millisecond
+					time.AfterFunc(expected, cancel)
+				}
+				client := &pollingClient{block: phase == "request"}
+				_, status := pollDevice(parent, start.Add(time.Second), client, credentials.Store{}, io.Discard, "secret")
+				if status != 3 || client.calls != 1 || time.Since(start) != expected {
+					t.Fatalf("status=%d calls=%d elapsed=%s", status, client.calls, time.Since(start))
+				}
+			})
 		})
 	}
 }
