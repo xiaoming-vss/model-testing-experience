@@ -28,7 +28,10 @@ class Health:
 def healthy(path: Path, max_age: float) -> bool:
     try:
         data = json.loads(path.read_text())
-        os.kill(int(data["pid"]), 0)
+        pid = data["pid"]
+        if type(pid) is not int or pid <= 0:
+            return False
+        os.kill(pid, 0)
         return 0 <= time.time() - float(data["progressAt"]) <= max_age
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OverflowError, OSError, ValueError, KeyError, TypeError):
         return False

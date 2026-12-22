@@ -376,3 +376,27 @@ async def test_field_readback_compares_remote_values_with_the_frozen_target(remo
     assert result.opened_build == remote["openedBuild"]
     assert result.assigned_to == remote["assignedTo"]
     assert result.error_code == error_code
+
+
+@pytest.mark.parametrize("write", [True, False])
+async def test_mcp_total_timeout_preserves_write_uncertainty(write):
+    import asyncio
+
+    from testing_agent_integration_worker.gateways.mcp import McpClient
+
+    calls = []
+
+    async def hang(request):
+        calls.append(request)
+        await asyncio.sleep(1)
+        raise AssertionError
+
+    client = McpClient("http://mcp.test", "token", transport=httpx.MockTransport(hang))
+    try:
+        with pytest.raises(McpCallError) as error:
+            await client.call("tool", {}, write=write, timeout=0.01)
+        assert error.value.uncertain is write
+        assert len(calls) == 1
+        assert client.http.timeout.read == 30
+    finally:
+        await client.http.aclose()
