@@ -3,7 +3,9 @@
 import json
 import os
 import tempfile
+from itertools import islice
 from pathlib import Path
+from uuid import uuid4
 
 from pydantic import Field
 
@@ -52,3 +54,16 @@ class EvidenceRepository:
     def acknowledge(self, event_id: str) -> None:
         self.items.pop(event_id, None)
         self.save()
+
+    def batch(self, limit: int) -> list[Evidence]:
+        return list(islice(self.items.values(), limit))
+
+    def defer(self, event_id: str) -> None:
+        # Rotate in memory so a transient failure cannot monopolize the next batch.
+        self.items[event_id] = self.items.pop(event_id)
+
+    def quarantine(self, event_id: str, status: int) -> None:
+        # Publish a private, schema-validated copy before removing the pending event.
+        archive = self.path.parent / "quarantined" / f"{status}-{uuid4().hex}.json"
+        EvidenceRepository(archive).record(self.items[event_id])
+        self.acknowledge(event_id)
