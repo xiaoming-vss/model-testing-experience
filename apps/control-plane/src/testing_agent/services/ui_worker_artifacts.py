@@ -13,7 +13,9 @@ from testing_agent.schemas.worker_files import (
     WorkerFileRequest,
 )
 from testing_agent.services.stored_file import StoredFileService
+from testing_agent.services.worker import find_task
 from testing_agent.services.worker_authorization import ExecutionAuthority
+from testing_agent.services.worker_domains.read_access import ReadIdentity, authorize_read_lease
 from testing_agent.services.worker_task import WorkerTaskService
 
 
@@ -21,9 +23,19 @@ class UiWorkerArtifactService:
     def __init__(self, tasks: WorkerTaskService, files: StoredFileService):
         self.tasks = tasks
         self.files = files
+        self._identity: ReadIdentity | None = None
+        self._http_request = False
+
+    def bind_identity(self, identity: ReadIdentity | None) -> None:
+        self._identity = identity
+        self._http_request = True
 
     async def _authority(self, task_id: str, worker_id: str) -> ExecutionAuthority:
-        return await self.tasks.ui_artifact_authority(task_id, worker_id)
+        authority = await self.tasks.ui_artifact_authority(task_id, worker_id)
+        if self._http_request:
+            task = await find_task(self.files.session, "ui", task_id)
+            authorize_read_lease(task, self._identity, self.tasks.protocol)
+        return authority
 
     async def initiate(self, task_id: str, body: WorkerFileRequest) -> dict:
         actor = await self._authority(task_id, body.worker_id)

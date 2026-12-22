@@ -2,9 +2,10 @@ from __future__ import annotations
 
 from fastapi import Depends, Response
 
-from testing_agent.api.deps import get_worker_task_service
+from testing_agent.api.deps import get_ui_worker_artifact_service, get_worker_task_service
 from testing_agent.api.worker_read import execution_read_identity
 from testing_agent.schemas.workers import WorkerClaimRequest, WorkerTaskEventRequest
+from testing_agent.services.ui_worker_artifacts import UiWorkerArtifactService
 from testing_agent.services.worker_domains.read_access import ReadIdentity
 from testing_agent.services.worker_task import WorkerTaskService
 
@@ -99,3 +100,11 @@ async def control_state(
     service: WorkerTaskService = Depends(get_worker_task_service),
 ):
     return await service.control_state("ui", task_id, worker_id)
+
+
+def bind_artifact_identity(
+    identity: ReadIdentity | None = Depends(execution_read_identity),
+    artifacts: UiWorkerArtifactService = Depends(get_ui_worker_artifact_service),
+) -> None:
+    # FastAPI shares this service only within the current request.
+    artifacts.bind_identity(identity)

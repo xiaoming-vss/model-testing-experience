@@ -32,7 +32,13 @@ from ..control_plane.client import (
     raise_if_lease_lost,
 )
 from ..core import logger
-from ..core.reporting import ReportDeliveryError, deliver, now_iso
+from ..core.reporting import (
+    ReportAttempt,
+    ReportDeliveryError,
+    current_attempt,
+    deliver,
+    now_iso,
+)
 from ..ui.case_runner import UiCaseRunner
 from ..ui.suite_runner import UiSuiteRunner
 from .task_notifications import listen_for_tasks, publish_worker_presence, wait_for_task
@@ -88,6 +94,7 @@ class TaskLease:
         self._deadline = clock() + self.lease_seconds
         self.renewed = asyncio.Event()
         self.lost = False
+        self.finishing = False
 
     def request_started(self) -> float:
         return self._clock()
@@ -194,7 +201,6 @@ class TaskPoller:
         self._config = config
         self._busy = asyncio.Event()
         self._presence_refresh = asyncio.Event()
-        self._finishing_tasks: set[str] = set()
         self._control_plane_client = control_plane_client
         self._case_runner = case_runner
         self._suite_runner = suite_runner
@@ -410,7 +416,7 @@ class TaskPoller:
     ) -> None:
         if lease.is_expired():
             raise ExecutionLeaseLost()
-        self._finishing_tasks.add(task_id)
+        lease.finishing = True
         try:
             # The execution already finished. A failed report is not an execution
             # failure and must not synthesize a second error result.
@@ -425,14 +431,25 @@ class TaskPoller:
                     raise ExecutionLeaseLost()
                 callback(task_id, result)
 
+            delivery = asyncio.create_task(deliver(task_id, report))
+            lease_loss = asyncio.create_task(self._wait_for_lease_loss(lease, task_id))
             try:
-                await deliver(task_id, report)
+                done, _ = await asyncio.wait(
+                    {delivery, lease_loss}, return_when=asyncio.FIRST_COMPLETED
+                )
+                if lease_loss in done:
+                    await lease_loss
+                await delivery
             except ReportDeliveryError as error:
                 if isinstance(error.__cause__, ExecutionLeaseLost):
                     raise error.__cause__ from None
                 raise
+            finally:
+                delivery.cancel()
+                lease_loss.cancel()
+                await asyncio.gather(delivery, lease_loss, return_exceptions=True)
         finally:
-            self._finishing_tasks.discard(task_id)
+            lease.finishing = False
 
     @staticmethod
     def _log_lease_lost(domain: str, task_id: str, error: ExecutionLeaseLost) -> None:
@@ -503,6 +520,8 @@ class TaskPoller:
         heartbeat_task = asyncio.create_task(
             self._heartbeat_loop("ui", task.task_id, lease)
         )
+        attempt = ReportAttempt(task.task_id, lease.is_expired, snapshot_headers)
+        token = current_attempt.set(attempt)
 
         try:
             # 获取任务快照
@@ -614,6 +633,8 @@ class TaskPoller:
             await self._report_task_error(task, str(e), lease=lease)
 
         finally:
+            attempt.close()
+            current_attempt.reset(token)
             lease.expire()
             # 取消心跳定时器
             heartbeat_task.cancel()
@@ -634,7 +655,7 @@ class TaskPoller:
                         lease.lease_seconds / 3,
                     )
                 )
-                if task_id in self._finishing_tasks or lease.is_expired():
+                if lease.finishing or lease.is_expired():
                     break
                 started = lease.request_started()
                 if domain == "api":
@@ -663,7 +684,7 @@ class TaskPoller:
                     )
                 else:
                     lease.expire()
-                    if task_id not in self._finishing_tasks:
+                    if not lease.finishing:
                         logger.warn(
                             f"{prefix}task lease rejected",
                             {"taskId": task_id, "statusCode": rejected},
@@ -757,6 +778,8 @@ class TaskPoller:
         heartbeat_task = asyncio.create_task(
             self._heartbeat_loop("api", task_id, lease)
         )
+        attempt = ReportAttempt(task_id, lease.is_expired, snapshot_headers)
+        token = current_attempt.set(attempt)
 
         try:
             snapshot = await _read_snapshot(
@@ -856,6 +879,8 @@ class TaskPoller:
             )
             await self._report_api_task_error(task, str(e), started_at, lease=lease)
         finally:
+            attempt.close()
+            current_attempt.reset(token)
             lease.expire()
             heartbeat_task.cancel()
             try:

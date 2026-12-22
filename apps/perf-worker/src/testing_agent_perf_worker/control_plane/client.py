@@ -89,14 +89,21 @@ class ControlPlaneClient:
         )
         return self._parse(response, SnapshotResponse)
 
-    async def started(self, task_id: str, worker_id: str, started_at: str) -> None:
-        await self._request(
+    async def started(
+        self, task_id: str, worker_id: str, started_at: str
+    ) -> HeartbeatResponse | None:
+        response = await self._request(
             "POST",
             f"tasks/{task_id}/started",
+            headers={"Prefer": "return=representation"},
             json=StartedRequest(worker_id=worker_id, started_at=started_at).model_dump(
                 by_alias=True
             ),
         )
+
+        if not response.content.strip() or self._json(response) == {}:
+            return None
+        return self._parse(response, HeartbeatResponse)
 
     async def heartbeat(self, task_id: str, worker_id: str) -> HeartbeatResponse:
         response = await self._request(

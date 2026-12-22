@@ -234,13 +234,34 @@ class PerfPoller:
 
             self.health.progress("starting")
             try:
-                await self.client.started(claim.task_id, self.worker_id, started_iso)
+                request_started = time.monotonic()
+                state = await self.client.started(claim.task_id, self.worker_id, started_iso)
             except LeaseLostError:
                 self._request_stop(StopReason.LEASE_LOST, force=True)
                 return
             except ControlPlaneError as exc:
                 await self._preflight_failed(
                     claim, started_iso, f"上报运行开始失败: {exc}", workspace, window
+                )
+                return
+
+            if state is not None:
+                if not window.renew(state.lease_seconds, started_monotonic=request_started):
+                    self._request_stop(StopReason.LEASE_LOST, force=True)
+                    return
+                if state.stop_requested:
+                    self._request_stop(StopReason.USER)
+            if not window.alive():
+                self._request_stop(StopReason.LEASE_LOST, force=True)
+                return
+            if self.stop_event.is_set():
+                await self._report(
+                    claim,
+                    _stop_result(
+                        claim.run_id, self.stop_reason or StopReason.SHUTDOWN, started_iso
+                    ),
+                    workspace,
+                    window,
                 )
                 return
 

@@ -370,8 +370,9 @@ def test_completion_cleanup_does_not_log_expected_missing_heartbeat(monkeypatch)
             None,
             None,
         )
-        poller._finishing_tasks.add("task")
-        await asyncio.wait_for(poller._heartbeat_loop("ui", "task", TaskLease(5)), 1)
+        lease = TaskLease(5)
+        lease.finishing = True
+        await asyncio.wait_for(poller._heartbeat_loop("ui", "task", lease), 1)
 
     monkeypatch.setattr(task_poller.logger, "warn", lambda *args: warnings.append(args))
     asyncio.run(run())

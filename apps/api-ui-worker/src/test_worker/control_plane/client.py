@@ -25,6 +25,7 @@ from ..contracts.types import (
     UiWorkerTaskSnapshotResponse,
     WorkerConfig,
 )
+from ..core.reporting import ExecutionLeaseLost as ExecutionLeaseLost, current_attempt
 from .artifacts import ArtifactUploader
 
 CONTROL_PLANE_ROUTE_LIMIT = 200
@@ -107,14 +108,6 @@ class ControlPlaneRequestError(Exception):
 LEASE_LOST_STATUSES = frozenset({401, 403, 404, 409, 410})
 
 
-class ExecutionLeaseLost(Exception):
-    """This worker's execution authority ended; ``status_code`` is None for a local expiry."""
-
-    def __init__(self, status_code: int | None = None) -> None:
-        super().__init__("执行租约已失效")
-        self.status_code = status_code
-
-
 def lease_rejection_status(error: Exception) -> int | None:
     """The status of the control plane's rejection of this execution, if that is ``error``."""
     if (
@@ -181,7 +174,6 @@ class ControlPlaneClient:
             config: 工作配置
         """
         self._config = config
-        self._artifacts = ArtifactUploader(config, self._request)
         self._client = httpx.Client(
             base_url=config.control_plane_base_url.rstrip("/"),
             headers={
@@ -560,7 +552,7 @@ class ControlPlaneClient:
         if item_id is not None:
             path += f"/suite-items/{item_id}"
         body = self._to_camel_case({"step_results": steps})
-        body = self._artifacts.publish(task_id, body)
+        body = ArtifactUploader(self._config, self._request).publish(task_id, body)
         self._request(
             "POST",
             path + "/steps",
@@ -603,7 +595,7 @@ class ControlPlaneClient:
         result = self._serialize(payload)
         body = {
             "workerId": self._config.worker_id,
-            **self._artifacts.publish(task_id, result),
+            **ArtifactUploader(self._config, self._request).publish(task_id, result),
         }
         self._request(
             "POST",
@@ -622,14 +614,15 @@ class ControlPlaneClient:
             payload: 完成负载
         """
         result = self._serialize(payload)
+        artifacts = ArtifactUploader(self._config, self._request)
         body = {
             "workerId": self._config.worker_id,
-            **self._artifacts.publish(task_id, result),
+            **artifacts.publish(task_id, result),
         }
         self._request(
             "POST", f"/internal/ui-worker/tasks/{task_id}/completed", body, timeout=300
         )
-        self._artifacts.cleanup(task_id)
+        artifacts.cleanup(task_id)
 
     def _request(
         self,
@@ -639,6 +632,7 @@ class ControlPlaneClient:
         *,
         timeout: float | None = None,
         retries: int = 0,
+        headers: dict[str, str] | None = None,
     ) -> dict[str, Any] | None:
         """
         发送 HTTP 请求
@@ -659,6 +653,12 @@ class ControlPlaneClient:
         attempt = 0
         while True:
             kwargs: dict[str, Any] = {}
+            scope = current_attempt.get()
+            if scope is not None and method == "POST" and "/tasks/" in pathname:
+                task_id = pathname.split("/tasks/", 1)[1].split("/", 1)[0]
+                scope.check(task_id)
+            if headers:
+                kwargs["headers"] = headers
             if body is not None:
                 kwargs["json"] = body
             if timeout is not None:
