@@ -20,7 +20,7 @@ func TestRejectUnrelatedResponses(t *testing.T) {
 		t.Fatal(err)
 	}
 	file := filepath.Join(t.TempDir(), "payload.json")
-	if err := os.WriteFile(file, []byte("{}"), 0600); err != nil {
+	if err := os.WriteFile(file, []byte(pointDraft), 0600); err != nil {
 		t.Fatal(err)
 	}
 	attempt := strings.Repeat("a", 64)

@@ -20,8 +20,8 @@ func advice(msg string) string {
 		return "match the indicated path and rule in outputSchema"
 	case strings.HasPrefix(msg, "source:cases"):
 		return "link every frozen point using sourcePoints or verified pointRefs"
-	case strings.HasPrefix(msg, "source_or_content:cases"), msg == "source:acceptanceEvidence":
-		return "check history, exact frozen criteria and 1-based step evidence"
+	case strings.HasPrefix(msg, "source_or_content:cases"), msg == "source:assertionEvidence":
+		return "check history, frozen assertion IDs and 1-based step evidence"
 	case strings.HasPrefix(msg, "source_or_content:"):
 		return "check the indicated field and references against frozen sources"
 	case msg == "stage_active":
@@ -97,8 +97,8 @@ func (c Scope) Guard(cmd, token string, flags map[string]string, body any, send 
 	if strings.HasSuffix(cmd, ".submit") || strings.HasSuffix(cmd, ".validate") {
 		ticket := flags["attempt"]
 		rules, found := j.Tickets[ticket]
-		if !found {
-			return output.Result{Code: 5, Message: "missing local preparation for this identity, stage and attempt; check resume before preparing", Data: nil}, 5
+		if !found || rules.Version != validation.ContractVersion {
+			return output.Result{Code: 5, Message: "missing or outdated preparation; check resume and reconcile uncertain writes before preparing again", Data: nil}, 5
 		}
 		raw := body.(map[string]string)["content"]
 		hash = validation.Digest(raw)
@@ -108,13 +108,6 @@ func (c Scope) Guard(cmd, token string, flags map[string]string, body any, send 
 		}
 		if strings.HasSuffix(cmd, ".validate") {
 			checks := map[string]any{"sent": false, "attemptId": ticket, "sha256": hash}
-			if flags["stage"] == "case_names" {
-				var out map[string]any
-				_ = json.Unmarshal([]byte(raw), &out)
-				if len(arr(out["acceptanceCriteria"])) == 0 {
-					checks["warning"] = "acceptanceCriteria absent: downstream step evidence cannot be checked; include confirmed criteria for detailed_cases"
-				}
-			}
 			return output.Result{Code: 0, Message: "local checks passed; server validation still required", Data: checks}, 0
 		}
 	}

@@ -22,7 +22,7 @@ func TestExternalSubmission(t *testing.T) {
 	}
 	attempt := strings.Repeat("a", 64)
 	path := filepath.Join(t.TempDir(), "points output.json")
-	const data = "{\"testPoints\":[]}\n"
+	const data = pointDraft + "\n"
 	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
 		t.Fatal(err)
 	}

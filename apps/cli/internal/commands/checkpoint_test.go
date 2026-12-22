@@ -29,11 +29,27 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
+const pointDraft = `{"schemaVersion":"2.0","artifactType":"traceable_test_points","reviewStatus":"self_review_only","testPoints":[{"id":"tp-1","module":"保存","dimension":"功能场景","title":"private output","entry":"保存","precondition":"已填写","assertions":[{"id":"tp-1.a1","check":"展示结果","materialBlockIds":["B1"]}],"basis":"direct","materialBlockIds":["B1"],"testObjectIds":["TO1"],"impactAreaIds":[],"riskIds":[],"materialQuestionIds":[],"scopeQuestionIds":[]}]}`
+const pointInputs = `{"material":{"materialBlocks":[{"id":"B1","text":"private material"}]},"requirementAnalysis":{"testObjects":[{"id":"TO1"}]}}`
+
+func pointSchema(t *testing.T) string {
+	t.Helper()
+	data, err := catalog.FunctionalSchema("case_names")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
 func seedPreparation(t *testing.T, site, token, cmd, attempt string, flags map[string]string) {
 	t.Helper()
 	scope := checkpoint.Scope{Site: site}
 	r, code := scope.Guard(cmd, token, flags, nil, func() (output.Result, int) {
-		return output.Result{Code: 0, Message: "ok", Data: map[string]any{"attemptId": attempt, "outputSchema": `{"type":"object"}`, "inputs": "{}"}}, 0
+		return output.Result{Code: 0, Message: "ok", Data: map[string]any{"attemptId": attempt, "stage": "case_names", "outputSchema": pointSchema(t), "inputs": pointInputs}}, 0
 	})
 	if code != 0 {
 		t.Fatal(r)
@@ -42,8 +58,8 @@ func seedPreparation(t *testing.T, site, token, cmd, attempt string, flags map[s
 func TestCheckpointAcrossCalls(t *testing.T) {
 	const ticket = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	const secret = "mtx_pat_unit"
-	schema := `{"type":"object","properties":{"testPoints":{"type":"array","minItems":1}},"required":["testPoints"],"additionalProperties":false}`
-	packet := map[string]any{"requirementId": "R", "stage": "case_names", "attemptId": ticket, "instructions": "private prompt", "outputSchema": schema, "inputs": `{"material":{"text":"private material"}}`, "skill": "s", "rulesHash": validation.RulesDigest("s", "private prompt", schema)}
+	schema := pointSchema(t)
+	packet := map[string]any{"requirementId": "R", "stage": "case_names", "attemptId": ticket, "instructions": "private prompt", "outputSchema": schema, "inputs": pointInputs, "skill": "s", "rulesHash": validation.RulesDigest("s", "private prompt", schema)}
 	posts := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "GET" {
@@ -86,7 +102,7 @@ func TestCheckpointAcrossCalls(t *testing.T) {
 	call("resume", "mtx_pat_other", 5)
 	write(`{"testPoints":[]}`)
 	call("submit", secret, 2)
-	write(`{"testPoints":[{"id":"P1","name":"private output"}]}`)
+	write(pointDraft)
 	call("validate", secret, 0)
 	if posts != 0 {
 		t.Fatal("preflight reached server")
@@ -96,9 +112,9 @@ func TestCheckpointAcrossCalls(t *testing.T) {
 		t.Fatal("lost intent")
 	}
 	call("prepare", secret, 5)
-	write(`{"testPoints":[{"id":"P1","name":"changed"}]}`)
+	write(strings.Replace(pointDraft, "private output", "changed", 1))
 	call("submit", secret, 5)
-	write(`{"testPoints":[{"id":"P1","name":"private output"}]}`)
+	write(pointDraft)
 	call("submit", secret, 0)
 	if call("resume", secret, 0)["candidateId"] != "C" || posts != 2 {
 		t.Fatal("lost receipt")

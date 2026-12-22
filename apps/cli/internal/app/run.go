@@ -12,7 +12,7 @@ import (
 	"mtx.local/cli/internal/skills"
 )
 
-const version = "0.8.0"
+const version = "0.9.0"
 
 func Run(args []string, in io.Reader, out, diagnostic io.Writer) int {
 	c, err := catalog.Load()

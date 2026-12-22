@@ -23,7 +23,7 @@ func creationAdvice(code string) string {
 	}
 }
 
-var safeExternalError = regexp.MustCompile(`^(invalid_review|duplicate_question|unknown_question|answer_exists|ask_user|check_exists|check_required|upstream_changed|unchanged_revision|review_(unchecked|ask_user|investigate|upstream|limit|user_decision|revised)|invalid_json|rules_unavailable|stale_or_foreign_packet|attempt_content_changed|stage_active|upstream_unavailable|candidate_changed|schema:[a-zA-Z0-9_.$]{1,160}:[a-zA-Z]+|source_or_content:(cases|testObjects|testPoints|reviewIssues|coverageGaps)(\.[0-9]+(\.[a-zA-Z]+)?)?|steps:cases\.[0-9]+\.expected_results|duplicate:cases\.case_id|source:acceptanceEvidence|source:cases\.sourcePoints)$`)
+var safeExternalError = regexp.MustCompile(`^(invalid_review|duplicate_question|unknown_question|answer_exists|ask_user|check_exists|check_required|upstream_changed|unchanged_revision|review_(unchecked|ask_user|investigate|upstream|limit|user_decision|revised)|invalid_json|rules_unavailable|stale_or_foreign_packet|attempt_content_changed|stage_active|upstream_unavailable|candidate_changed|schema:[a-zA-Z0-9_.$]{1,160}:[a-zA-Z]+|source_or_content:(cases|testObjects|testPoints|reviewIssues|nonTestableBlocks|assertionEvidence|historicalCaseFindings|pendingTestPoints|pendingConfirmations|impactAreas|risks|openQuestions)(\.[0-9]+(\.[a-zA-Z]+)?)?|steps:cases\.[0-9]+\.expected_results|duplicate:cases\.case_id|source:assertionEvidence|source:cases\.sourcePoints)$`)
 
 func IsRejection(message string) bool { return safeExternalError.MatchString(message) }
 

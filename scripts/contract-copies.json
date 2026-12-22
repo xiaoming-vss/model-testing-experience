@@ -1,6 +1,12 @@
 {
   "groups": [
     {
+      "canonical": "apps/control-plane/default-skills/mtx-generate-solution-test-cases/references/output.schema.json",
+      "targets": [
+        "apps/cli/internal/catalog/functional/detailed_cases.json"
+      ]
+    },
+    {
       "canonical": "apps/perf-worker/src/testing_agent_perf_worker/contracts/perf_http.py",
       "targets": [
         "apps/control-plane/src/testing_agent/domain/perf_http.py"
@@ -45,14 +51,16 @@
       "canonical": "apps/control-plane/src/testing_agent/domain/requirement_schemas/test-scope-analysis.schema.json",
       "targets": [
         "apps/control-plane/default-skills/mtx-generate-traceable-test-points/references/scope.schema.json",
-        "apps/control-plane/default-skills/mtx-analyze-functional-requirements/references/output.schema.json"
+        "apps/control-plane/default-skills/mtx-analyze-functional-requirements/references/output.schema.json",
+        "apps/cli/internal/catalog/functional/requirement_analysis.json"
       ]
     },
     {
       "canonical": "apps/control-plane/src/testing_agent/domain/requirement_schemas/traceable-test-points.schema.json",
       "targets": [
         "apps/ai-worker/src/testing_agent_ai_worker/requirement_schemas/traceable-test-points.schema.json",
-        "apps/control-plane/default-skills/mtx-generate-traceable-test-points/references/output.schema.json"
+        "apps/control-plane/default-skills/mtx-generate-traceable-test-points/references/output.schema.json",
+        "apps/cli/internal/catalog/functional/case_names.json"
       ]
     },
     {

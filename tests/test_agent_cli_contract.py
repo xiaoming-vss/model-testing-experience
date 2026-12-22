@@ -1,6 +1,7 @@
 """Cross-check the built CLI's wire schemas in the two existing consumer environments."""
 
 import json
+import os
 import subprocess
 import tempfile
 import unittest
@@ -12,6 +13,41 @@ CASES = ROOT / "tests/fixtures/agent_v1.json"
 
 
 class AgentContract(unittest.TestCase):
+    def test_functional_v2(self):
+        cp = ROOT / "apps/control-plane"
+        subprocess.run(
+            ["python3", "scripts/sync_contract_copies.py", "--check"],
+            cwd=ROOT,
+            check=True,
+        )
+        with tempfile.TemporaryDirectory() as temp:
+            binary = Path(temp) / "mtx"
+            subprocess.run(
+                ["go", "build", "-buildvcs=false", "-o", binary, "./cmd/mtx"],
+                cwd=CLI,
+                check=True,
+            )
+            subprocess.run(
+                [
+                    cp / ".venv/bin/python",
+                    "-m",
+                    "pytest",
+                    "-q",
+                    "-p",
+                    "no:cacheprovider",
+                    "-c",
+                    cp / "pyproject.toml",
+                    ROOT / "tests/fixtures/agent_functional_v2.py",
+                ],
+                cwd=cp,
+                check=True,
+                env=dict(
+                    os.environ,
+                    MTX_TEST_BINARY=str(binary),
+                    PYTHONPATH=os.pathsep.join(map(str, (cp / "tests", cp / "src"))),
+                ),
+            )
+
     def test_shared_examples(self):
         subprocess.run(
             ["python3", "scripts/generate_agent_contract.py", "--check"],

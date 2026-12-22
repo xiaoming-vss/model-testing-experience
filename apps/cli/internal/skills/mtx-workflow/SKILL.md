@@ -64,17 +64,20 @@ description: 在项目中新建迭代、录入需求，或在 MTX 中按需求�
 
 ## 生成和交接
 
-**外部生成**仅支持功能链三个阶段。若需要 extracting_text 材料整理，等待用户在平台完成并采用，除非用户已明确允许为该步调用平台模型。对功能阶段执行 `mtx external prepare --requirement R --stage STAGE`，保留 attemptId 和 rulesHash，解析 inputs 和 outputSchema，按 instructions 的专业规则生成一个完整 JSON 对象。以本次 outputSchema 的 required、枚举、引用和附加字段限制为准。范围分析保留材料块来源，测试点引用本次已采用的范围对象，完整用例沿用已采用的测试点和冻结验收条件，逐步骤对应预期。输出文件只放产物，不包装在 data 或 Markdown 中。用受控目录的 UTF-8 普通文件提交，最大 2 MiB。执行 `mtx external submit --requirement R --stage STAGE --attempt A --file output.json`。仅在明确校验失败后修正并用原编号重交。提交结果不明时仅可用同一授权、原编号和完全相同的文件重放。来源变化时重新核对计划和材料。不能将业务推断填作人工确认。
+**外部生成**仅支持功能链三个阶段。若需要 extracting_text 材料整理，等待用户在平台完成并采用，除非用户已明确允许为该步调用平台模型。对功能阶段执行 `mtx external prepare --requirement R --stage STAGE`，保留 attemptId 和 rulesHash，解析 inputs 和 outputSchema，按 instructions 的专业规则生成一个完整 JSON 对象。以本次 outputSchema 的 required、枚举、引用和附加字段限制为准。范围分析保留材料块来源，测试点引用本次已采用的范围对象，完整用例沿用已采用的测试点和冻结断言，逐步骤对应预期。输出文件只放产物，不包装在 data 或 Markdown 中。用受控目录的 UTF-8 普通文件提交，最大 2 MiB。执行 `mtx external submit --requirement R --stage STAGE --attempt A --file output.json`。仅在明确校验失败后修正并用原编号重交。提交结果不明时仅可用同一授权、原编号和完全相同的文件重放。来源变化时重新核对计划和材料。不能将业务推断填作人工确认。
 
-### 测试点交接
+### 功能链 v2.0（CLI 0.9.0 起）
 
-原目标为完整用例时，在测试点中为有依据的可验收规则生成 acceptanceCriteria。每项明确 id、context、action、expected、materialBlockIds 和 pointIds。不得用臆测补齐。检查 validate 的 warning，确有已确认行为却遗漏条件时先补齐再提交，若只有未确认规则则报告缺口。只读验收或已采用的上游不能自行重写。
+升级前已发出的写请求先用 resume 和平台回读核实，未决结果不得换号重发。旧准备包不能用于新提交。只有确定没有未决写入后才重新 prepare。每次提交前必须用同一准备编号运行 external validate 或 review validate，校验通过后提交同一文件。平台仍会核对来源及权限。
 
-### 完整用例提交前逐项核对
+1. 范围分析按 schemaVersion 2.0 输出。每个 testObject 填写非空 entries 和明确的 exclusions 数组。testObjects、impactAreas、risks、openQuestions 的 sourceBlockIds 并集与 nonTestableBlocks 互斥并覆盖全部材料块。后者逐条写 blockId、reason。
+2. 测试点按 schemaVersion 2.0 输出，reviewStatus 只能是 self_review_only，不代填人工确认。每个 tp-N 写明 module、dimension、title、entry、precondition、basis 和六类来源引用。将可独立判定的预期放在该点 assertions 内，每条包含 id（如 tp-1.a1）、check、materialBlockIds，材料块必须属于本点。已排除断言保留 exclusionReason。只靠未确认材料无法确定判据时先问用户。不要把操作步骤塞进断言。
+3. 完整用例按本次 outputSchema 输出。每个新增用例有唯一 case_id、非空 sourcePoints（stage 为 case_names，pointId 取自冻结测试点），test_steps 与 expected_results 等长。逐条遍历 inputs.caseNames.testPoints[].assertions，为每条断言生成且仅生成一条 assertionEvidence，原样保留 assertionId（取断言 id）、pointId、check、materialBlockIds，填写 status 和 evidence。不要把断言编号放到 evidence 的步骤对象中。
+4. mapped 与 needs_review 的每条步骤证据填写 caseId、step（从 1 开始）、action、expected，逐字匹配同号操作和预期。存在 stepId 时核对 stepIds。不得重复引用同一用例的同一步，待复核断言不能冒充已覆盖。excluded 保留排除原因和空证据。pending 仅用于有依据的待确认项，保留空证据并按材料原文填写 pendingConfirmations 或符合规则的 pendingTestPoints。混合点仍须覆盖可执行断言。
+5. inputs.historyCasePlanning 为对象时必须提供 historicalCaseFindings 数组，允许空数组。historical 需空证据和 historicalCaseId，对应已核实的 reuse 或 modify 记录，pointRefs 指向本点，coveredAssertionIds 包含本断言。未覆盖的断言仍需补测。不可编造历史来源。
 
-- 在本地组装并校验一个完整产物。禁止用占位对象、删减版或无关字段试探真实写入接口。先检查本次 inputs.caseNames 的所有 testPoints，逐个核实 id 出现在 cases 的 sourcePoints 或有效复用记录的 pointRefs 中。仅当测试点只关联待确认材料且所有关联条件均为 pending 时，可暂不关联用例，保留空证据并填写 pendingConfirmations。来源为 case_names 时使用 stage 和 pointId。出现 source:cases.sourcePoints 表示覆盖不全，不能只交一条样本。
-- 若 inputs.historyCasePlanning 是对象，产物必须包含 historicalCaseFindings 数组。无复用或历史结论时也要提供空数组。不要自造历史引用。若冻结了 acceptanceCriteria，逐条原样复制到 acceptanceEvidence，每条仅补 status 和 evidence，不加 conditionId 等其他字段。mapped 的每项写 assertionId、assertion、caseId、step、action、expected，序号从 1 开始，操作和预期从对应步骤逐字取值。不把空白字符、边界或截图示例自行解释为确认规则。
-- source_or_content:cases 是通用业务校验错误。先对照上述来源、历史、冻结条件与步骤证据，再核对本次 schema。相同校验错误连续两次且没有新依据时停止提交，报告缺口。不要用 generation progress 查询外部 attemptId，它只能用于平台生成。没有真实候选编号和快照前不得调用 review。
+source:cases.sourcePoints 表示来源覆盖不全。source:assertionEvidence 或 source_or_content:cases 时逐项核对断言、来源、状态、历史和步骤。相同错误连续两次且无新依据时停止并报告缺口。外部 attemptId 只能用相应的 external 或 review 命令恢复。取得真实候选及快照后才能自检。
+
 - CLI 退出 2 先用 schema 核对参数和文件。退出 3 停止写入，等待恢复授权并重查身份。退出 6 或 8 时先判断写入是否可能已生效，按操作类型恢复，不另起任务。
 
 **平台生成**用 `mtx generation models --project P` 核对本人连接。每次新任务生成并保存一个唯一 UUID。执行 `mtx generation run --requirement R --kind K --stage STAGE --connection L --request-id UUID`，按返回的 attemptId 等待。派发回执不明时只用同一请求 UUID 和原参数恢复。失败或取消时报告脱敏原因。仅用户明确要求时才可取消同一授权发起的任务。成功后使用回执中的 candidateId。没有候选编号时回查阶段，禁止猜测。
