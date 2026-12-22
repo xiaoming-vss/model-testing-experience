@@ -11,7 +11,6 @@ import hashlib
 import os
 import re
 import shutil
-import signal
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
@@ -20,6 +19,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from testing_agent_ai_worker.agent.paths import resolve_runtime_paths, resolve_task_workspace
 from testing_agent_ai_worker.config.models import AgentBackendConfig
+from testing_agent_ai_worker.core.children import run_child
 from testing_agent_ai_worker.models.task import GitlabCredentials, RepositoryBinding, Task
 from testing_agent_ai_worker.tasks.retention import (
     retain_failed_workspace as retain_failed_workspace,
@@ -71,28 +71,16 @@ class SubprocessGitRunner:
         env: dict[str, str] | None = None,
         timeout: float = 300.0,
     ) -> str:
-        process = subprocess.Popen(
-            ["git", *args],
-            cwd=str(cwd) if cwd is not None else None,
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            start_new_session=True,
-        )
         try:
-            stdout, stderr = process.communicate(timeout=timeout)
+            process = run_child(
+                ["git", *args], cwd=str(cwd) if cwd is not None else None, env=env, timeout=timeout
+            )
         except subprocess.TimeoutExpired as exc:
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            process.communicate()
             raise GitWorkspaceError(f"Git 操作超时（{timeout:.0f}s）") from exc
         if process.returncode != 0:
-            detail = truncate((stderr or stdout or "").strip())
+            detail = truncate((process.stderr or process.stdout or "").strip())
             raise GitWorkspaceError(f"Git 操作失败: {detail or '未知错误'}")
-        return stdout
+        return process.stdout
 
 
 def task_run_root(agent_config: AgentBackendConfig, task: Task) -> Path:

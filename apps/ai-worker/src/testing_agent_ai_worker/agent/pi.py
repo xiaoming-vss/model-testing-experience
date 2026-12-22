@@ -8,9 +8,7 @@ import hashlib
 import json
 import mimetypes
 import os
-import signal
 import subprocess
-import threading
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, Literal
@@ -19,6 +17,7 @@ from uuid import uuid4
 
 from testing_agent_ai_worker.agent.base import AgentResult, incomplete_output_error
 from testing_agent_ai_worker.agent.cancellation import ensure_task_active
+from testing_agent_ai_worker.core.children import children, kill_group, run_child
 from testing_agent_ai_worker.core.errors import UserFacingError
 
 PINNED_VERSION = "1.3.0"
@@ -40,8 +39,6 @@ PI_ENV_ALLOWLIST = (
     "PATHEXT",
 )
 PI_ENV_PREFIX = "PI_"
-_CHILDREN: set[int] = set()
-_CHILD_LOCK = threading.Lock()
 
 
 def pi_subprocess_env(overrides: dict[str, str]) -> dict[str, str]:
@@ -55,27 +52,12 @@ def pi_subprocess_env(overrides: dict[str, str]) -> dict[str, str]:
 
 def check_runtime(executable: str) -> None:
     try:
-        result = subprocess.run(
-            [executable, "--version"],
-            capture_output=True,
-            text=True,
-            timeout=15,
-            check=True,
-            env=pi_subprocess_env({}),
-        )
+        result = run_child([executable, "--version"], env=pi_subprocess_env({}), timeout=15)
+        result.check_returncode()
     except (OSError, subprocess.SubprocessError):
         raise RuntimeError("Pi CLI unavailable; install the pinned npm dependency") from None
     if result.stdout.strip() != PINNED_VERSION:
         raise RuntimeError(f"Pi CLI version must be {PINNED_VERSION}")
-
-
-def terminate_children() -> None:
-    with _CHILD_LOCK:
-        for pid in tuple(_CHILDREN):
-            try:
-                os.killpg(pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
 
 
 class Pi:
@@ -247,24 +229,27 @@ class Pi:
 
             async def spawn_rpc() -> asyncio.subprocess.Process:
                 ensure_task_active()
-                return await asyncio.create_subprocess_exec(
-                    *command,
-                    cwd=self.workspace,
-                    env=env,
-                    stdin=asyncio.subprocess.PIPE,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.DEVNULL,
-                    start_new_session=True,
-                    limit=32 * 1024 * 1024,
-                )
+                with children.spawning():
+                    child = await asyncio.create_subprocess_exec(
+                        *command,
+                        cwd=self.workspace,
+                        env=env,
+                        stdin=asyncio.subprocess.PIPE,
+                        stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.DEVNULL,
+                        start_new_session=True,
+                        limit=32 * 1024 * 1024,
+                    )
+                    if not children.register(child.pid):
+                        await self._close(child, kill_group_first=True)
+                        raise RuntimeError("Worker shutting down")
+                    return child
 
             spawn = asyncio.create_task(spawn_rpc())
             process: asyncio.subprocess.Process | None = None
             completed = False
             try:
                 process = await asyncio.shield(spawn)
-                with _CHILD_LOCK:
-                    _CHILDREN.add(process.pid)
                 ensure_task_active()
                 async with asyncio.timeout(c["run_timeout_seconds"]):
                     result = await self._exchange(process, message, images)
@@ -377,10 +362,7 @@ class Pi:
                     pass
         finally:
             # Also reap tool subprocesses which survived the main Pi process.
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            kill_group(process.pid)
             try:
                 async with asyncio.timeout(3):
                     # A paused stdout transport must drain before asyncio can reap the child.
@@ -389,5 +371,4 @@ class Pi:
                             pass
                     await process.wait()
             finally:
-                with _CHILD_LOCK:
-                    _CHILDREN.discard(process.pid)
+                children.discard(process.pid)

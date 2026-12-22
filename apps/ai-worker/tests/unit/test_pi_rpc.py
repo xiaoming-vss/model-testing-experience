@@ -3,14 +3,14 @@
 import asyncio
 import json
 import os
-import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from testing_agent_ai_worker.agent.pi import _CHILDREN, Pi, check_runtime
+from testing_agent_ai_worker.agent.pi import Pi, check_runtime
 from testing_agent_ai_worker.config.models import PiConfig
+from testing_agent_ai_worker.core.children import ChildRegistry, children
 from testing_agent_ai_worker.core.errors import AgentOutputError
 
 PEER = r"""#!/usr/bin/env python3
@@ -155,7 +155,7 @@ class PiRpcTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(message=message), self.assertRaises(RuntimeError) as caught:
                 await self.client().run(message, session_key=message)
             self.assertNotIn("SECRET", str(caught.exception))
-        self.assertFalse(_CHILDREN)
+        self.assertFalse(children.pids)
 
     async def test_idle_timeout_reaps_process(self):
         with self.assertRaisesRegex(TimeoutError, "模型输出空闲超过 0.3 秒"):
@@ -164,7 +164,7 @@ class PiRpcTests(unittest.IsolatedAsyncioTestCase):
         pid = int((self.workspace / "pid").read_text())
         with self.assertRaises(ProcessLookupError):
             os.kill(pid, 0)
-        self.assertFalse(_CHILDREN)
+        self.assertFalse(children.pids)
 
     async def test_total_deadline_and_cancellation_reap_process(self):
         self.config.update(run_timeout_seconds=0.2, stream_idle_timeout_seconds=30)
@@ -179,7 +179,42 @@ class PiRpcTests(unittest.IsolatedAsyncioTestCase):
         pending.cancel()
         with self.assertRaises(asyncio.CancelledError):
             await pending
-        self.assertFalse(_CHILDREN)
+        self.assertFalse(children.pids)
+
+    async def test_shutdown_before_spawn_refuses_pi(self):
+        registry = ChildRegistry()
+        registry.shutdown(lambda: None)
+        with (
+            patch("testing_agent_ai_worker.agent.pi.children", registry),
+            patch.object(asyncio, "create_subprocess_exec") as spawn,
+            self.assertRaisesRegex(RuntimeError, "shutting down"),
+        ):
+            await self.client().run("timeout", session_key="stop")
+        spawn.assert_not_awaited()
+
+    async def test_shutdown_between_spawn_and_registration_reaps_before_exit(self):
+        registry = ChildRegistry()
+        spawn = asyncio.create_subprocess_exec
+        exits = []
+        processes = []
+
+        async def interrupted(*args, **kwargs):
+            child = await spawn(*args, **kwargs)
+            processes.append(child)
+            registry.shutdown(lambda: exits.append(child.returncode))
+            self.assertFalse(exits)
+            return child
+
+        with (
+            patch("testing_agent_ai_worker.agent.pi.children", registry),
+            patch.object(asyncio, "create_subprocess_exec", interrupted),
+            self.assertRaisesRegex(RuntimeError, "shutting down"),
+        ):
+            await self.client().run("timeout", session_key="stop")
+        self.assertEqual(exits, [-9])
+        self.assertFalse(registry.pids)
+        with self.assertRaises(ProcessLookupError):
+            os.killpg(processes[0].pid, 0)
 
     def test_startup_version_check(self):
         check_runtime(self.config["executable"])
@@ -196,9 +231,9 @@ class PiRpcTests(unittest.IsolatedAsyncioTestCase):
                     "PI_ALLOWED_SETTING": "visible",
                 },
             ),
-            patch("testing_agent_ai_worker.agent.pi.subprocess.run") as run,
+            patch("testing_agent_ai_worker.agent.pi.run_child") as run,
         ):
-            run.return_value = subprocess.CompletedProcess([], 0, stdout="1.3.0\n")
+            run.return_value.stdout = "1.3.0\n"
             check_runtime(self.config["executable"])
 
         env = run.call_args.kwargs["env"]

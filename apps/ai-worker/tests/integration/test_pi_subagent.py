@@ -9,8 +9,9 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from testing_agent_ai_worker.agent.pi import _CHILDREN, Pi
+from testing_agent_ai_worker.agent.pi import Pi
 from testing_agent_ai_worker.config.models import PiConfig
+from testing_agent_ai_worker.core.children import children as registry
 from testing_agent_ai_worker.core.errors import UserFacingError
 
 
@@ -93,7 +94,7 @@ class PiSubagentSmoke(unittest.IsolatedAsyncioTestCase):
                 pending = asyncio.create_task(bot.run_with_subagents("材料", session_key="run"))
                 try:
                     self.assertTrue(await asyncio.to_thread(child_started.wait, 15))
-                    pgid = next(iter(_CHILDREN))
+                    pgid = next(iter(registry.pids))
                     self.assertGreaterEqual(len(live_group(pgid)), 2)
                     pending.cancel()
                     with self.assertRaises(asyncio.CancelledError):
