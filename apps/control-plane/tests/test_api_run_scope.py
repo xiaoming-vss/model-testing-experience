@@ -859,3 +859,75 @@ async def test_collection_expiry_between_items_cannot_report_success(db):
     assert await _expire_collections(db, workers) == 1
     assert (run.success_count, run.skipped_count) == (1, 1)
     assert run.status == task.status == "error"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("run_database", ["sqlite", "mysql"], indirect=True)
+async def test_project_revocation_locks_only_matching_tasks_in_pk_order(run_database):
+    db = run_database
+    seed(db)
+    cases, _ = services(db)
+    tasks = []
+    for project_id in ("p1", "p2", "p1"):
+        result = await cases.run("u1", "api-case", RunApiCaseRequest(environmentId="env"))
+        run_id = result["runId"]
+        run = db.scalar(select(ApiCaseRun).where(ApiCaseRun.run_id == run_id))
+        task = db.scalar(select(WorkerTask).where(WorkerTask.run_id == run_id))
+        run.project_id = project_id
+        task.project_id = None  # Legacy rows must still follow the frozen run ownership.
+        tasks.append(task)
+        db.commit()
+
+    expected = [("api", task.run_id, task.task_id) for task in (tasks[0], tasks[2])]
+    if db.get_bind().dialect.name == "mysql":
+        engine, sessions = async_sessions(db.get_bind(), isolation_level="REPEATABLE READ")
+        try:
+            async with sessions() as revoker, sessions() as other:
+                assert await revoke_executions(revoker, project_id="p1") == expected
+                unlocked = await other.scalars(
+                    select(WorkerTask.id).order_by(WorkerTask.id).with_for_update(skip_locked=True)
+                )
+                assert list(unlocked) == [tasks[1].id]
+                await revoker.commit()
+        finally:
+            await engine.dispose()
+    else:
+        assert await revoke_executions(AsyncSessionAdapter(db), project_id="p1") == expected
+        db.commit()
+    db.expire_all()
+    assert [task.status for task in tasks] == ["failed", "pending", "failed"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("run_database", ["mysql"], indirect=True)
+async def test_revocation_rechecks_status_and_owner_after_repeatable_read_snapshot(run_database):
+    db = run_database
+    seed(db)
+    cases, _ = services(db)
+    run_ids = [
+        (await cases.run("u1", "api-case", RunApiCaseRequest(environmentId="env")))["runId"]
+        for _ in range(3)
+    ]
+    engine, sessions = async_sessions(db.get_bind(), isolation_level="REPEATABLE READ")
+    try:
+        async with sessions() as revoker:
+            tasks = list(await revoker.scalars(select(WorkerTask).order_by(WorkerTask.id)))
+            runs = list(await revoker.scalars(select(ApiCaseRun).order_by(ApiCaseRun.id)))
+            assert [run.run_id for run in runs] == run_ids
+            db.scalar(
+                select(WorkerTask).where(WorkerTask.run_id == run_ids[0])
+            ).status = "completed"
+            db.scalar(select(ApiCaseRun).where(ApiCaseRun.run_id == run_ids[1])).project_id = "p2"
+            db.commit()
+            assert await revoke_executions(revoker, actor="u1", project_id="p1") == [
+                ("api", run_ids[2], tasks[2].task_id)
+            ]
+            await revoker.commit()
+        db.expire_all()
+        assert list(db.scalars(select(WorkerTask.status).order_by(WorkerTask.id))) == [
+            "completed",
+            "pending",
+            "failed",
+        ]
+    finally:
+        await engine.dispose()

@@ -8,7 +8,9 @@ from sqlalchemy import and_, exists, or_, select
 
 from testing_agent.core.enums import RunStatus
 from testing_agent.core.errors import AppError, ErrForbidden
+from testing_agent.models.ai_generate_task import AiGenerateTask
 from testing_agent.models.ai_generation_attempt import AiGenerationAttempt
+from testing_agent.models.ai_generation_stage import AiGenerationStage
 from testing_agent.models.api_case_run import ApiCaseRun
 from testing_agent.models.api_collection_run import ApiCollectionRun
 from testing_agent.models.perf_run import PerfRun
@@ -34,36 +36,28 @@ class ExecutionAuthority:
     run: Any
 
 
-async def execution_authority(session, task) -> ExecutionAuthority:
-    if task.domain == "perf":
-        run = await session.scalar(
-            select(PerfRun)
-            .where(PerfRun.run_id == task.run_id)
-            .execution_options(populate_existing=True)
-        )
-        if run is None or not run.project_id:
-            raise ErrForbidden()
-        return ExecutionAuthority(run.trigger_user_id, run.project_id, run)
-    if task.domain not in {"api", "ui"}:
-        raise ErrForbidden()
+async def execution_authority(session, task, *, for_update: bool = False) -> ExecutionAuthority:
     model: Any
-    if task.domain == "api":
+    if task.domain == "perf":
+        model, key = PerfRun, "run_id"
+    elif task.domain == "api":
         model, key = (
             (ApiCollectionRun, "collection_run_id")
             if task.task_type == "api_collection_run"
             else (ApiCaseRun, "run_id")
         )
-    else:
+    elif task.domain == "ui":
         model, key = (
             (UiTestSuiteRun, "suite_run_id")
             if task.task_type == "suite_run"
             else (UiTestCaseRun, "run_id")
         )
-    run = await session.scalar(
-        select(model)
-        .where(getattr(model, key) == task.run_id)
-        .execution_options(populate_existing=True)
-    )
+    else:
+        raise ErrForbidden()
+    query = select(model).where(getattr(model, key) == task.run_id)
+    if for_update:
+        query = query.with_for_update()
+    run = await session.scalar(query.execution_options(populate_existing=True))
     if run is None or not run.project_id:
         raise ErrForbidden()
     return ExecutionAuthority(run.trigger_user_id, run.project_id, run)
@@ -142,54 +136,83 @@ async def authorize_execution(
     return authority
 
 
-def _actor_execution_filter(actor: str):
-    """Restrict the revocation lock set to tasks started by this actor.
+def _execution_filter(actor: str, project_id: str, connection_id: str):
+    # Legacy queue rows can lack project_id. Scope by the dispatch owner instead.
+    attempt = exists().where(
+        AiGenerationAttempt.id == WorkerTask.run_id,
+        AiGenerationAttempt.worker_task_id == WorkerTask.task_id,
+        AiGenerationStage.id == AiGenerationAttempt.stage_id,
+        AiGenerateTask.task_id == AiGenerationStage.task_id,
+        AiGenerateTask.task_type == WorkerTask.task_type,
+    )
+    if actor:
+        attempt = attempt.where(AiGenerationAttempt.requested_by == actor)
+    if project_id:
+        attempt = attempt.where(AiGenerateTask.project_id == project_id)
+    ai = and_(WorkerTask.domain == "ai", attempt)
+    if connection_id:
+        return ai
 
-    Locking every active queue row blocked unrelated runs while a member was
-    removed. Filtering by the recorded trigger user keeps the lock window
-    proportional to the revoked actor's own work.
-    """
+    def owned(model, key):
+        match = exists().where(key == WorkerTask.run_id)
+        if actor:
+            match = match.where(model.trigger_user_id == actor)
+        if project_id:
+            match = match.where(model.project_id == project_id)
+        return match
+
     return or_(
-        and_(
-            WorkerTask.domain == "ai",
-            exists().where(
-                AiGenerationAttempt.id == WorkerTask.run_id,
-                AiGenerationAttempt.requested_by == actor,
-            ),
-        ),
+        ai,
         and_(
             WorkerTask.domain == "api",
             or_(
-                exists().where(
-                    ApiCaseRun.run_id == WorkerTask.run_id,
-                    ApiCaseRun.trigger_user_id == actor,
+                and_(
+                    WorkerTask.task_type == "api_collection_run",
+                    owned(ApiCollectionRun, ApiCollectionRun.collection_run_id),
                 ),
-                exists().where(
-                    ApiCollectionRun.collection_run_id == WorkerTask.run_id,
-                    ApiCollectionRun.trigger_user_id == actor,
+                and_(
+                    WorkerTask.task_type != "api_collection_run",
+                    owned(ApiCaseRun, ApiCaseRun.run_id),
                 ),
             ),
         ),
         and_(
             WorkerTask.domain == "ui",
             or_(
-                exists().where(
-                    UiTestCaseRun.run_id == WorkerTask.run_id,
-                    UiTestCaseRun.trigger_user_id == actor,
+                and_(
+                    WorkerTask.task_type == "suite_run",
+                    owned(UiTestSuiteRun, UiTestSuiteRun.suite_run_id),
                 ),
-                exists().where(
-                    UiTestSuiteRun.suite_run_id == WorkerTask.run_id,
-                    UiTestSuiteRun.trigger_user_id == actor,
+                and_(
+                    WorkerTask.task_type != "suite_run", owned(UiTestCaseRun, UiTestCaseRun.run_id)
                 ),
             ),
         ),
-        and_(
-            WorkerTask.domain == "perf",
-            exists().where(
-                PerfRun.run_id == WorkerTask.run_id,
-                PerfRun.trigger_user_id == actor,
-            ),
-        ),
+        and_(WorkerTask.domain == "perf", owned(PerfRun, PerfRun.run_id)),
+    )
+
+
+class _CurrentIdentityRead:
+    """Apply current-read semantics to the shared stage identity query."""
+
+    def __init__(self, session):
+        self.session = session
+
+    async def execute(self, query):
+        return await self.session.execute(
+            query.with_for_update().execution_options(populate_existing=True)
+        )
+
+
+async def _matches_ai(session, task, actor, project_id, connection_id) -> bool:
+    from testing_agent.services.stage_storage.authorization import direct_revocation_identity
+
+    identity = await direct_revocation_identity(session, task)
+    return bool(
+        identity
+        and (not actor or identity.actor_id == actor)
+        and (not project_id or identity.project_id == project_id)
+        and (not connection_id or connection_id in identity.connection_ids)
     )
 
 
@@ -204,48 +227,52 @@ async def revoke_executions(
             session, actor=actor, project_id=project_id, connection_id=connection_id
         )
 
-    candidate = select(WorkerTask).where(
-        WorkerTask.status.in_(
-            (RunStatus.PENDING.value, RunStatus.CLAIMED.value, RunStatus.RUNNING.value)
+    active = (RunStatus.PENDING.value, RunStatus.CLAIMED.value, RunStatus.RUNNING.value)
+    candidates = await session.execute(
+        select(
+            WorkerTask.id,
+            WorkerTask.domain,
+            WorkerTask.task_id,
+            WorkerTask.run_id,
+            WorkerTask.task_type,
         )
+        .where(WorkerTask.status.in_(active), _execution_filter(actor, project_id, connection_id))
+        .order_by(WorkerTask.id)
     )
-    if actor:
-        candidate = candidate.where(_actor_execution_filter(actor))
-    tasks = list((await session.scalars(candidate.with_for_update())).all())
+    ids = []
+    for row in candidates:
+        # Connection dependencies include nested source bindings in the dispatch snapshot.
+        if row.domain != "ai" or await _matches_ai(session, row, actor, project_id, connection_id):
+            ids.append(row.id)
+
     notifications = []
-    for task in tasks:
+    for pk in ids:
+        # Exact PK lookups avoid a secondary-index range lock even for large batches.
+        task = await session.scalar(
+            select(WorkerTask)
+            .where(WorkerTask.id == pk, WorkerTask.status.in_(active))
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if task is None:
+            continue
         if task.domain == "ai":
-            from testing_agent.services.stage_storage.authorization import (
-                direct_revocation_identity,
-            )
             from testing_agent.services.stage_storage.worker_service import DirectStageWorkerService
 
-            direct = DirectStageWorkerService(session)
-            if await direct.is_direct(task):
-                identity = await direct_revocation_identity(session, task)
-                if identity is None:
-                    continue
-                if actor and identity.actor_id != actor:
-                    continue
-                if project_id and identity.project_id != project_id:
-                    continue
-                if connection_id and connection_id not in identity.connection_ids:
-                    continue
-                await direct.retire_authorization(task)
-            # Unknown legacy AI entries are handled by the coordinated cutover,
-            # and must never fall back to the retired ledger during revocation.
+            if await _matches_ai(
+                _CurrentIdentityRead(session), task, actor, project_id, connection_id
+            ):
+                await DirectStageWorkerService(session).retire_authorization(task)
+            continue
+        if connection_id:
             continue
         try:
-            authority = await execution_authority(session, task)
+            authority = await execution_authority(session, task, for_update=True)
         except AppError:
             continue
         if actor and authority.actor != actor:
             continue
         if project_id and authority.project_id != project_id:
-            continue
-        if connection_id:
-            # These runs record no connection dependency, so revoking one connection
-            # does not terminate them; AI runs are matched above by their own identity.
             continue
         await fail_authorization(session, task, authority)
         if task.domain in {"api", "ui"}:

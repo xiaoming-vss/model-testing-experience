@@ -454,3 +454,20 @@ async def test_persisted_checkpoint_receipt_survives_replica_rotation_and_is_att
         assert (await client.get(path, headers=headers)).status_code == 404
         replay = await client.post(path, json=body)
         assert replay.status_code == 409 and replay.json()["code"] == 409
+
+
+async def test_connection_revocation_locks_only_dependent_ai_task(mysql, sessions):
+    await seed_running(mysql, sessions)
+    query = (
+        select(WorkerTask.status)
+        .where(WorkerTask.domain == "ai", WorkerTask.task_id == TASK)
+        .with_for_update(skip_locked=True)
+    )
+    async with sessions() as revoker, sessions() as other:
+        await revoke_executions(revoker, actor="u", connection_id="unrelated")
+        assert await other.scalar(query) == "running"
+        await other.rollback()
+        await revoke_executions(revoker, actor="u", connection_id="llm")
+        assert await other.scalar(query) is None
+        await revoker.commit()
+        assert await other.scalar(query) == "failed"
