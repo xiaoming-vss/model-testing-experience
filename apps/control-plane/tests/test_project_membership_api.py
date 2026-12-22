@@ -767,3 +767,107 @@ def test_admin_transfer_keeps_actual_previous_owner_as_member(api):
         target["userId"]: "owner",
     }
     assert api.get(path, headers=owner).json()["data"]["role"] == "member"
+
+
+def update_account(api, uid, **values):
+    from sqlalchemy import update
+
+    from testing_agent.models.user import User
+
+    async def change():
+        async with api.app.state.test_sessions() as session:
+            await session.execute(update(User).where(User.user_id == uid).values(**values))
+            await session.commit()
+
+    asyncio.run(change())
+
+
+def test_local_member_candidates(api, monkeypatch):
+    from testing_agent.core.ldap_directory import LdapDirectory
+
+    owner_user, owner = account(api, "owner")
+    path = f"/v1/projects/{project(api, owner)}"
+    admin, operator = account(api, "operator")
+    update_account(api, admin["userId"], is_super_admin=True, super_admin_slot=1)
+    candidate, outsider = account(api, "alpha")
+    update_account(api, candidate["userId"], email="Contact%_@example.test")
+    legacy, _ = account(api, "legacy")
+    update_account(api, legacy["userId"], email=None)
+    for status in ("disabled", "pending_ldap"):
+        user, _ = account(api, status.replace("_", ""))
+        update_account(api, user["userId"], status=status)
+    for role in ("member", "viewer", "developer"):
+        _, headers = account(api, role)
+        added = api.post(path + "/members", headers=owner, json={"name": role, "role": role})
+        assert added.json()["data"]["email"] == f"{role}@example.test"
+        assert api.get(path + "/member-candidates", headers=headers).status_code in (403, 404)
+        denied = api.post(
+            path + "/members/batch",
+            headers=headers,
+            json={"userIds": [candidate["userId"]], "role": role},
+        )
+        assert denied.status_code == 403
+    url = path + "/member-candidates"
+    assert api.get(url, headers=outsider).status_code in (403, 404)
+    monkeypatch.setattr(LdapDirectory, "_run", lambda *args: pytest.fail("directory lookup"))
+
+    def names(headers, **params):
+        result = api.get(url, headers=headers, params=params)
+        assert result.status_code == 200, result.text
+        return [item["name"] for item in result.json()["data"]["items"]]
+
+    assert names(operator) == names(owner) == ["alpha", "legacy", "operator"]
+    assert names(owner, limit=1) == ["alpha"]
+    for term in (" LPHA ", "cONtaCT", "%", "_"):
+        assert names(owner, search=term) == ["alpha"]
+    for limit in (0, 51):
+        assert api.get(url, headers=owner, params={"limit": limit}).status_code in (400, 422)
+    api.post(
+        path + "/members/batch",
+        headers=owner,
+        json={"userIds": [legacy["userId"]], "role": "member"},
+    )
+    items = api.get(path + "/members", headers=owner).json()["data"]["items"]
+    emails = {item["userId"]: item["email"] for item in items}
+    assert emails[legacy["userId"]] is None
+    assert emails[owner_user["userId"]] == "owner@example.test"
+
+
+@pytest.mark.parametrize("role", ["member", "viewer", "developer"])
+def test_batch_members_in_requested_order(api, role):
+    _, owner = account(api, "owner")
+    path = f"/v1/projects/{project(api, owner)}/members/batch"
+    ids = [account(api, name)[0]["userId"] for name in ("zeta", "alpha")]
+    response = api.post(path, headers=owner, json={"userIds": [*ids, *ids], "role": role})
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["items"] == [
+        {"userId": uid, "name": name, "email": f"{name}@example.test", "role": role}
+        for uid, name in zip(ids, ("zeta", "alpha"), strict=True)
+    ]
+
+
+def test_member_batch_rejects_entire_request(api):
+    user, owner = account(api, "owner")
+    path = f"/v1/projects/{project(api, owner)}/members"
+    valid = account(api, "valid")[0]["userId"]
+    existing = account(api, "existing")[0]["userId"]
+    invalid = account(api, "invalid")[0]["userId"]
+
+    def add(ids):
+        return api.post(path + "/batch", headers=owner, json={"userIds": ids, "role": "member"})
+
+    assert add([existing]).status_code == 200
+    for ids in ([], ["  "], [123], [valid] * 51):
+        assert add(ids).status_code in (400, 422)
+    assert add([valid, "missing"]).status_code == 404
+    for status in ("disabled", "pending_ldap"):
+        update_account(api, invalid, status=status)
+        rejected = add([valid, invalid])
+        assert rejected.status_code == 403
+        assert rejected.json()["code"] == 1004
+    for uid in (existing, user["userId"]):
+        rejected = add([valid, uid])
+        assert rejected.status_code == 409
+        assert rejected.json()["code"] == 2006
+    items = api.get(path, headers=owner).json()["data"]["items"]
+    assert {item["userId"] for item in items} == {existing, user["userId"]}

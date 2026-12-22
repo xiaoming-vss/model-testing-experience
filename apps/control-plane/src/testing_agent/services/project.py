@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import builtins
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
+from testing_agent.core.enums import AccountStatus
 from testing_agent.core.errors import (
     AppError,
     ErrAccountDisabled,
@@ -23,7 +25,10 @@ from testing_agent.schemas.project import (
     ProjectResponse,
     UpdateProjectRequest,
 )
-from testing_agent.schemas.project_member import AddProjectMemberRequest
+from testing_agent.schemas.project_member import (
+    AddProjectMemberRequest,
+    AddProjectMembersBatchRequest,
+)
 from testing_agent.services.common import list_payload
 from testing_agent.services.name_conflict import rollback_on_name_conflict
 from testing_agent.services.project_access import (
@@ -144,23 +149,48 @@ class ProjectService:
         project = await self._locked_project(user_id, project_id)
         if target is None:
             raise ErrNotFound()
-        if (target.status or "active") != "active":
+        return (await self._insert_members(project, [target], body.role))[0]
+
+    async def member_candidates(
+        self, user_id: str, project_id: str, search: str, limit: int
+    ) -> dict:
+        project = await self.get_accessible_entity(user_id, project_id, action="manage")
+        users = await self.projects.member_candidates(project, search.strip(), limit)
+        return list_payload([self._identity(user) for user in users])
+
+    @staticmethod
+    def _identity(user: User) -> dict:
+        return {"userId": user.user_id, "name": user.nickname, "email": user.email}
+
+    async def add_members(
+        self, user_id: str, project_id: str, body: AddProjectMembersBatchRequest
+    ) -> dict:
+        users = await self.projects.lock_users(body.user_ids)
+        project = await self._locked_project(user_id, project_id)
+        if any(uid not in users for uid in body.user_ids):
+            raise ErrNotFound()
+        targets = [users[uid] for uid in body.user_ids]
+        return list_payload(await self._insert_members(project, targets, body.role))
+
+    async def _insert_members(
+        self, project: Project, targets: builtins.list[User], role: str
+    ) -> builtins.list[dict]:
+        if any((user.status or AccountStatus.ACTIVE) != AccountStatus.ACTIVE for user in targets):
             raise ErrAccountDisabled()
-        existing = await session.scalar(
-            select(ProjectMember.id).where(
-                ProjectMember.project_id == project_id,
-                ProjectMember.user_id == target.user_id,
-            )
-        )
-        if existing is not None or target.user_id == project.user_id:
+        ids = [user.user_id for user in targets]
+        if project.user_id in ids or await self.projects.has_locked_member(project.project_id, ids):
             raise AppError(2006, "用户已是项目成员", 409)
-        session.add(ProjectMember(project_id=project_id, user_id=target.user_id, role=body.role))
+        session = self.projects.session
+        items = [{**self._identity(user), "role": role} for user in targets]
+        session.add_all(
+            ProjectMember(project_id=project.project_id, user_id=uid, role=role) for uid in ids
+        )
         try:
             await session.commit()
         except IntegrityError as exc:
             await session.rollback()
             raise AppError(2006, "用户已是项目成员", 409) from exc
-        return {"userId": target.user_id, "name": target.nickname, "role": body.role}
+        return items
 
     async def list_members(self, user_id: str, project_id: str) -> dict:
         project = await self.projects.get_active_by_id(project_id)
@@ -170,9 +200,9 @@ class ProjectService:
         owner = await self.projects.owner(project.user_id)
         items = []
         if owner is not None:
-            items.append({"userId": owner.user_id, "name": owner.nickname, "role": "owner"})
+            items.append({**self._identity(owner), "role": "owner"})
         items.extend(
-            {"userId": user.user_id, "name": user.nickname, "role": role}
+            {**self._identity(user), "role": role}
             for user, role in await self.projects.member_rows(project_id)
         )
         return list_payload(items)
@@ -240,17 +270,8 @@ class ProjectService:
 
     async def transfer(self, user_id: str, project_id: str, target_id: str) -> dict:
         session = self.projects.session
-        users = list(
-            (
-                await session.scalars(
-                    select(User)
-                    .where(User.user_id.in_((user_id, target_id)))
-                    .order_by(User.user_id)
-                    .with_for_update()
-                )
-            ).all()
-        )
-        target = next((user for user in users if user.user_id == target_id), None)
+        users = await self.projects.lock_users([user_id, target_id])
+        target = users.get(target_id)
         project = await self._locked_project(user_id, project_id)
         member = await session.scalar(
             select(ProjectMember).where(

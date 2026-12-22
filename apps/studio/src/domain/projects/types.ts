@@ -1,6 +1,7 @@
 export type ProjectRole = 'owner' | 'member' | 'viewer' | 'developer'
 export type ProjectAction = 'read' | 'write' | 'execute' | 'review' | 'manage' | 'project_read' | 'bug_read' | 'bug_handle'
-export type ProjectMember = { userId: string; name: string; role: ProjectRole }
+export type ProjectMemberCandidate = { userId: string; name: string; email?: string | null }
+export type ProjectMember = ProjectMemberCandidate & { role: ProjectRole }
 
 export type ZentaoBinding = {
   mcpServiceId?: string

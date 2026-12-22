@@ -39,6 +39,7 @@ uv run --locked --extra dev pytest tests/test_architecture_layers.py -q
 | 原位置 | 迁移后 | 回归入口 |
 | --- | --- | --- |
 | `services/project.py::list_members` 的 owner/member 查询 | `ProjectRepository.owner`、`ProjectRepository.member_rows` | `test_project_membership_api.py` |
+| `services/project.py::member_candidates` 的本地活跃账号查询（排除所有者与已有成员，不访问目录） | `ProjectRepository.member_candidates` | `test_project_membership_api.py` |
 | `services/worker_skills.py::authorized_skill` 的默认技能查询 | `WorkerTaskRepository.default_skill` | `test_worker_contract.py` |
 | `services/code_risk_analysis.py::gitlab_credentials_payload` | `IntegrationConnectionRepository.get_active_for_user` | `test_code_risk_snapshot.py`、`test_code_risk_credentials.py`、`test_code_risk_worker_api.py`、`test_code_risk_latest_runs.py` |
 | `services/environment_access.py::authorized_environment_vars` | `ApiEnvironmentVarRepository.list_by_environment` | `test_ai_task_snapshots.py`、`test_ui_variables.py` |

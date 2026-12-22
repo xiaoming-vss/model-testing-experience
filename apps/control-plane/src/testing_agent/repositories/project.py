@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from sqlalchemy import and_, or_, select
 
+from testing_agent.core.enums import AccountStatus
 from testing_agent.models.project import Project
 from testing_agent.models.project_member import ProjectMember
 from testing_agent.models.user import User
@@ -45,3 +46,39 @@ class ProjectRepository(ResourceRepository):
             .order_by(User.nickname)
         )
         return [(user, role) for user, role in rows]
+
+    async def member_candidates(self, project: Project, search: str, limit: int) -> list[User]:
+        membership = select(ProjectMember.id).where(
+            ProjectMember.project_id == project.project_id, ProjectMember.user_id == User.user_id
+        )
+        query = select(User).where(
+            User.status == AccountStatus.ACTIVE,
+            User.user_id != project.user_id,
+            ~membership.exists(),
+        )
+        if search:
+            query = query.where(
+                or_(
+                    User.nickname.icontains(search, autoescape=True, escape="\\"),
+                    User.email.icontains(search, autoescape=True, escape="\\"),
+                )
+            )
+        return list(await self.session.scalars(query.order_by(User.nickname, User.id).limit(limit)))
+
+    async def lock_users(self, ids: list[str]) -> dict[str, User]:
+        users = await self.session.scalars(
+            select(User)
+            .where(User.user_id.in_(ids))
+            .order_by(User.user_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        return {user.user_id: user for user in users}
+
+    async def has_locked_member(self, project_id: str, ids: list[str]) -> bool:
+        existing = await self.session.scalar(
+            select(ProjectMember.id)
+            .where(ProjectMember.project_id == project_id, ProjectMember.user_id.in_(ids))
+            .with_for_update()
+        )
+        return existing is not None

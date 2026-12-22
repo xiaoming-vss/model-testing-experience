@@ -3,6 +3,8 @@ import type {
   CreateTestReportGenerateRunPayload,
   Project,
   ProjectMember,
+  ProjectMemberCandidate,
+  ProjectRole,
   ProjectUpdatePayload,
   Sprint,
   SprintCreatePayload,
@@ -14,8 +16,10 @@ import type {
 
 export const projectsApi = {
   getProjectMembers: (projectId: string) => request<ListResponse<ProjectMember>>(`/v1/projects/${projectId}/members`),
-  addProjectMember: (projectId: string, body: { name: string; role: 'member' | 'viewer' | 'developer' }) =>
-    request<ProjectMember>(`/v1/projects/${projectId}/members`, { method: 'POST', body: JSON.stringify(body) }),
+  getProjectMemberCandidates: (projectId: string, params: { search?: string; limit?: number } = {}) =>
+    request<ListResponse<ProjectMemberCandidate>>(`/v1/projects/${projectId}/member-candidates${buildQuery(params)}`),
+  addProjectMembers: (projectId: string, body: { userIds: string[]; role: Exclude<ProjectRole, 'owner'> }) =>
+    request<ListResponse<ProjectMember>>(`/v1/projects/${projectId}/members/batch`, { method: 'POST', body: JSON.stringify(body) }),
   updateProjectMember: (projectId: string, userId: string, role: 'member' | 'viewer' | 'developer') =>
     request<ProjectMember>(`/v1/projects/${projectId}/members/${userId}`, { method: 'PATCH', body: JSON.stringify({ role }) }),
   removeProjectMember: (projectId: string, userId: string) =>

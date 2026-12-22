@@ -1,12 +1,13 @@
 from __future__ import annotations
 
-from fastapi import Depends
+from fastapi import Depends, Query
 
 from testing_agent.api.deps import get_current_user_id, get_project_service
 from testing_agent.core.errors import success_payload
 from testing_agent.schemas.project import CreateProjectRequest, UpdateProjectRequest
 from testing_agent.schemas.project_member import (
     AddProjectMemberRequest,
+    AddProjectMembersBatchRequest,
     ChangeProjectMemberRequest,
     TransferProjectRequest,
 )
@@ -60,6 +61,25 @@ async def add_project_member(
     service: ProjectService = Depends(get_project_service),
 ):
     return success_payload(await service.add_member(user_id, project_id, body))
+
+
+async def list_project_member_candidates(
+    project_id: str,
+    search: str = "",
+    limit: int = Query(20, ge=1, le=50),
+    user_id: str = Depends(get_current_user_id),
+    service: ProjectService = Depends(get_project_service),
+) -> dict:
+    return success_payload(await service.member_candidates(user_id, project_id, search, limit))
+
+
+async def add_project_members(
+    project_id: str,
+    body: AddProjectMembersBatchRequest,
+    user_id: str = Depends(get_current_user_id),
+    service: ProjectService = Depends(get_project_service),
+) -> dict:
+    return success_payload(await service.add_members(user_id, project_id, body))
 
 
 async def list_project_members(

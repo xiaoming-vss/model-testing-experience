@@ -29,14 +29,19 @@ it.each(['owner', 'member', 'viewer'] as const)('%s 按服务器能力控制操�
 })
 it('所有者可添加开发成员，并在转移后失去管理入口', async () => {
   let role: ProjectRole = 'owner'
-  const members = [{ userId: 'owner', name: '自己', role: 'owner' }, { userId: 'u2', name: '同事', role: 'member' }]
+  const members = [{ userId: 'owner', name: '自己', email: 'owner@example.test', role: 'owner' }, { userId: 'u2', name: '同事', role: 'member' }]
   const requests: { path: string; method?: string; body: unknown }[] = []
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const path = String(input)
     requests.push({ path, method: init?.method, body: init?.body ? JSON.parse(String(init.body)) : null })
     if (path.endsWith('/transfer-ownership')) { role = 'member'; return response({}) }
+    if (path.endsWith('/auth/config')) return response({ ldapEnabled: false })
+    if (path.endsWith('/members/batch')) return response({ items: [], total: 0 })
+    if (path.includes('/member-candidates')) return response({ items: path.endsWith('?search=new') ? [
+      { userId: 'a', name: '新人甲', email: 'new-a@example.test' },
+      { userId: 'b', name: '新人乙', email: 'new-b@example.test' },
+    ] : [] })
     if (path.endsWith('/members')) {
-      if (init?.method === 'POST') return response({})
       return response({ items: members, total: members.length })
     }
     return response({ projectId: 'p', name: '协作项目', role, permissions: permissions[role] })
@@ -45,12 +50,20 @@ it('所有者可添加开发成员，并在转移后失去管理入口', async (
   await screen.findByText('同事')
   await userEvent.click(screen.getByRole('combobox', { name: '新成员角色' }))
   await userEvent.click(await screen.findByText('开发（仅 Bug）', { selector: '.ant-select-item-option-content' }))
-  fireEvent.change(screen.getByRole('textbox', { name: '成员用户名' }), { target: { value: '新同事' } })
-  await userEvent.click(screen.getByRole('button', { name: '添加成员' }))
-  await waitFor(() => expect(requests).toContainEqual({ path: '/v1/projects/p/members', method: 'POST', body: { name: '新同事', role: 'developer' } }))
+  expect(screen.getByText('owner@example.test')).toBeInTheDocument()
+  expect(screen.getByText('同事').closest('td')).toHaveTextContent(/^同事$/)
+  const picker = screen.getByRole('combobox', { name: '搜索成员' })
+  await userEvent.click(picker)
+  await userEvent.type(picker, 'new')
+  await userEvent.click(await screen.findByText('new-a@example.test'))
+  await userEvent.click(await screen.findByText('新人乙'))
+  await userEvent.click(screen.getByRole('button', { name: '添加成员 (2)' }))
+  await waitFor(() => expect(requests).toContainEqual({ path: '/v1/projects/p/members/batch', method: 'POST', body: { userIds: ['a', 'b'], role: 'developer' } }))
+  await waitFor(() => expect(screen.getByRole('button', { name: '添加成员' })).toBeDisabled())
   await userEvent.click(screen.getByRole('button', { name: '转移所有权' }))
   await userEvent.click(await screen.findByRole('button', { name: /OK|确\s*定/ }))
   await waitFor(() => expect(screen.getByRole('button', { name: '添加成员' })).toBeDisabled())
+  await waitFor(() => expect(picker).toBeDisabled())
   expect(await screen.findByRole('button', { name: '退出项目' })).toBeInTheDocument()
 })
 it('权限撤销后隐藏已缓存的项目内容', async () => {
@@ -93,4 +106,36 @@ it('退出其他项目后保留当前项目和已加载的数据', async () => {
   await waitFor(() => expect(close).toHaveBeenCalled())
   expect(useWorkbenchStore.getState().activeProjectId).toBe('current')
   expect(client.getQueryData(['requirementsPool', 'current'])).toEqual({ total: 3 })
+})
+
+it('普通成员不能搜索或添加成员', async () => {
+  const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async input => String(input).endsWith('/members')
+    ? response({ items: [] }) : response({ projectId: 'p', role: 'member', permissions: permissions.member }))
+  harness(<ProjectMembersModal projectId="p" onClose={() => {}} />)
+  await screen.findByRole('button', { name: '退出项目' })
+  expect(screen.getByRole('combobox', { name: '搜索成员' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: '添加成员' })).toBeDisabled()
+  expect(fetch.mock.calls.some(([url]) => String(url).includes('/member-candidates'))).toBe(false)
+})
+
+it.each([
+  [true, '未找到已登录平台的活跃用户；若为 AD/LDAP 账号，请先让对方登录一次平台'],
+  [false, '未找到匹配的活跃用户，请确认对方已注册账号'],
+] as const)('根据 LDAP 配置 %s 提示空结果并标记已加入成员', async (ldapEnabled, guidance) => {
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+    const path = String(input)
+    if (path.endsWith('/auth/config')) return response({ ldapEnabled })
+    if (path.includes('/member-candidates')) return response({ items: [] })
+    if (path.endsWith('/members')) return response({ items: [{ userId: 'o', name: '自己', email: 'Owner@example.test', role: 'owner' }] })
+    return response({ projectId: 'p', role: 'owner', permissions: permissions.owner })
+  })
+  harness(<ProjectMembersModal projectId="p" onClose={() => {}} />)
+  await screen.findByText('自己')
+  const picker = screen.getByRole('combobox', { name: '搜索成员' })
+  await waitFor(() => expect(picker).toBeEnabled())
+  await userEvent.click(picker)
+  expect(picker).toHaveAttribute('aria-expanded', 'true')
+  expect(await screen.findByText(guidance)).toBeInTheDocument()
+  await userEvent.type(picker, 'OWNER')
+  expect((await screen.findByText('已在项目中')).closest('[role="option"]')).toHaveAttribute('aria-disabled', 'true')
 })
