@@ -13,7 +13,10 @@ from support.requirement_versions import (
 )
 
 from testing_agent.core.errors import AppError
-from testing_agent.services.generation_artifact_validation import validate_generation_artifact
+from testing_agent.services.generation_artifact_validation import (
+    strict_json_object,
+    validate_generation_artifact,
+)
 
 
 async def test_requirement_artifact_requires_its_contract():
@@ -377,3 +380,23 @@ def test_material_blocks_form_a_complete_disjoint_partition():
             validate_test_scope(
                 dict(scope, nonTestableBlocks=[ignored, dict(blockId=key, reason="标题")]), material
             )
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["1e999", "-1e999", "NaN", "Infinity"],
+)
+def test_invalid_nested_json_is_a_business_error(value):
+    with pytest.raises(AppError) as error:
+        strict_json_object('{"nested":[' + value + "]}")
+    assert error.value.http_code == 400
+
+
+def test_excessive_json_nesting_is_a_business_error(monkeypatch):
+    def too_deep(*args, **kwargs):
+        raise RecursionError
+
+    monkeypatch.setattr(json, "loads", too_deep)
+    with pytest.raises(AppError) as error:
+        strict_json_object('{"nested":[]}')
+    assert error.value.http_code == 400

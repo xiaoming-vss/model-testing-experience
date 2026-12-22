@@ -3,14 +3,7 @@
 import json
 from hashlib import sha256
 
-
-def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    result: dict[str, object] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("duplicate JSON object key")
-        result[key] = value
-    return result
+from testing_agent.domain.generation_json import parse_generation_json
 
 
 def generation_content_hash(content: str, artifact_format: str) -> str:
@@ -22,7 +15,7 @@ def generation_content_hash(content: str, artifact_format: str) -> str:
     """
     if artifact_format == "json":
         normalized = json.dumps(
-            json.loads(content, object_pairs_hook=_unique_object),
+            parse_generation_json(content),
             ensure_ascii=False,
             sort_keys=True,
             separators=(",", ":"),

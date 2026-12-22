@@ -141,3 +141,26 @@ async def test_zentao_export_preserves_multiline_step_boundaries():
     payload = export_payload(case, {"module": 0, "story": 4})
     assert payload["steps"] == ["输入账号\n输入密码", "提交"]
     assert payload["expects"] == ["保持页面\n展示输入", "成功"]
+
+
+async def test_legacy_partial_edit_keeps_untouched_structured_sections(db):
+    prepare(db)
+    service = FunctionTestCaseService(FunctionTestCaseRepository(AsyncSessionAdapter(db)))
+    content = {
+        "preconditions": ["1. 原始编号\n2. 同一段"],
+        "steps": [{"action": "1. 打开\n2. 保持", "expected": "1. 可见\n2. 成功"}],
+    }
+    created = await service.create(
+        "u1", "function-suite", FunctionCaseRequest(title="部分编辑", content=content)
+    )
+    case_id = created["caseId"]
+    edited = await service.update("u1", case_id, {"steps": "修改", "expectedResults": "成功"})
+    assert edited["content"]["preconditions"] == content["preconditions"]
+    await service.update("u1", case_id, {"content": content})
+    edited = await service.update("u1", case_id, {"preconditions": ""})
+    assert edited["content"] == {"preconditions": [], "steps": content["steps"]}
+
+
+def test_oversized_numbering_is_preserved_as_plain_text():
+    text = "9" * 5000 + ". 原文"
+    assert from_legacy(text)["preconditions"] == [text]
