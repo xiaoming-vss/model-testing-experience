@@ -85,7 +85,21 @@ async def test_write_scope_requires_parent_first_locking_getters(scope, monkeypa
     locked = []
 
     class Repository:
-        session = object()
+        @property
+        def session(self):
+            return self
+
+        async def scalar(self, query):
+            entity = query.column_descriptions[0]["entity"]
+            lock = query._for_update_arg
+            assert lock is not None
+            if entity is Project:
+                assert not lock.read
+                locked.append("project")
+                return SimpleNamespace(project_id="p", user_id="owner")
+            assert lock.read
+            locked.append(entity.__tablename__)
+            return False if entity.__tablename__ == "users" else "member"
 
         async def get_project(self, project_id):
             raise AssertionError("write scope used the unlocked project getter")
@@ -95,10 +109,6 @@ async def test_write_scope_requires_parent_first_locking_getters(scope, monkeypa
 
         async def get_requirement(self, requirement_id):
             return SimpleNamespace(sprint_id="s")
-
-        async def get_project_for_update(self, project_id):
-            locked.append("project")
-            return SimpleNamespace(project_id=project_id, user_id="u")
 
         async def get_sprint_for_update(self, sprint_id):
             locked.append("sprint")
@@ -111,9 +121,11 @@ async def test_write_scope_requires_parent_first_locking_getters(scope, monkeypa
     access = GenerationAccess(Repository())
     ensure = getattr(access, f"ensure_{scope}_access")
     await ensure("u", "id", action="write")
-    order = ["project", "sprint", "requirement"]
-    assert locked == order[: order.index(scope) + 1]
+    order = ["users", "project", "project_members", "sprint", "requirement"]
+    assert locked == order[: max(3, order.index(scope) + 1)]
 
+    if scope == "project":
+        return
     monkeypatch.delattr(Repository, f"get_{scope}_for_update")
     with pytest.raises(AttributeError, match=f"get_{scope}_for_update"):
         await ensure("u", "id", action="write")
