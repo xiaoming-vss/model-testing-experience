@@ -144,6 +144,18 @@ def test_perf_run_claim_execute_and_complete(api):
     assert completed.status_code == 200, completed.text
     assert completed.json()["status"] == "success"
 
+    mismatch = api.post(
+        f"/internal/perf-worker/tasks/{task_id}/completed",
+        headers=worker_headers(),
+        json={
+            "workerId": "worker-1",
+            "runId": "different",
+            "status": "failed",
+            "outcome": "execution_error",
+        },
+    )
+    assert mismatch.status_code == 400
+
     duplicate = api.post(
         f"/internal/perf-worker/tasks/{task_id}/completed",
         headers=worker_headers(),

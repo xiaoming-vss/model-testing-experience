@@ -254,3 +254,35 @@ async def test_wrong_event_identity_is_rejected_before_terminal_replay(
     with pytest.raises(AppError) as stage:
         await getattr(direct, event)(task, body)
     assert queued.value.code == stage.value.code == ErrBadRequest.code
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("domain", ["api", "ui"])
+async def test_heartbeat_only_renews_lease(monkeypatch, domain):
+    now = datetime.now(UTC)
+    task = _finished_task(
+        status="running",
+        started_at=now,
+        finished_at=None,
+        error_message="",
+        lease_expires_at=now + timedelta(seconds=1),
+    )
+    monkeypatch.setattr(module, "find_task", AsyncMock(return_value=task))
+    monkeypatch.setattr(module, "authorize_execution", AsyncMock())
+    service = WorkerTaskService(SimpleNamespace(session=object(), commit=AsyncMock()))
+    await service.heartbeat(
+        domain,
+        task.task_id,
+        _event(started_at="2025-01-01", finished_at="2025-01-02", error_message="unexpected"),
+    )
+    assert task.started_at == now
+    assert task.finished_at is None
+    assert task.error_message == ""
+    assert task.lease_expires_at > now + timedelta(seconds=1)
+
+
+@pytest.mark.asyncio
+async def test_event_time_is_normalized_before_database_storage():
+    task = _finished_task(status="running")
+    await apply_event_to_task(task, _event(finished_at="2026-10-05T08:00:00+08:00"), "success")
+    assert task.finished_at.replace(tzinfo=None) == datetime(2026, 10, 5)
