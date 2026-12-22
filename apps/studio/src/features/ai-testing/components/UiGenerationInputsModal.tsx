@@ -1,3 +1,5 @@
+import { useExecutionConfig, type ExecutionConfigResult } from '../hooks/useExecutionConfig'
+import { ExecutionConfigSection } from './ExecutionConfigSection'
 import { Alert, Button, Input, Modal, Steps } from 'antd'
 import { useEffect, useRef, useState } from 'react'
 import { getErrorMessage } from '@/utils/format'
@@ -7,18 +9,20 @@ import { randomId } from '@/shared/utils/crypto'
 import { UiGenerationSourceConfig, type UiGenerationSourceOptionsState } from './UiGenerationSourceConfig'
 import taskStyles from '../styles/ai-task-detail.module.css'
 
-const steps = [{ title: '选择源码' }, { title: '测试环境' }, { title: '核对配置' }]
+const steps = [{ title: '选择源码' }, { title: '测试环境' }, { title: '核对并运行' }]
 
 export function UiGenerationInputsModal({
-  requirementId, sourceOptions, busy = false, onOpenProfile, onClose, onSubmit,
+  projectId, requirementId, sourceOptions, busy = false, onOpenProfile, onClose, onSubmit,
 }: {
+  projectId: string
   requirementId: string
   sourceOptions: UiGenerationSourceOptionsState
   busy?: boolean
   onOpenProfile?: () => void
   onClose: () => void
-  onSubmit: (inputs: UiGenerationRunInputs) => Promise<unknown>
+  onSubmit: (inputs: UiGenerationRunInputs & ExecutionConfigResult) => Promise<unknown>
 }) {
+  const execConfig = useExecutionConfig({ projectId, enabled: true, gitlabMode: 'single' })
   const [step, setStep] = useState(0)
   const [browser, setBrowser] = useState<UiSurfaceBrowserInput>({ url: '', loginNote: '' })
   const browserRevision = useRef(randomId())
@@ -39,12 +43,13 @@ export function UiGenerationInputsModal({
   useEffect(() => { stepTop.current?.closest('.ant-modal-body')?.scrollTo?.(0, 0) }, [step])
 
   async function submit() {
-    if (submitting.current || !canSubmit || !profile || !repository) return
+    if (submitting.current || !canSubmit || !execConfig.ready || !profile || !repository) return
     submitting.current = true
     setSaving(true)
     setError(undefined)
     try {
       await onSubmit({
+        ...execConfig.getResult(),
         browserRevision: browserRevision.current,
         uiSurfaceBrowser: { url: browser.url.trim(), loginNote: browser.loginNote.trim() },
         sourceProfileCandidateId: profile.candidateId,
@@ -66,11 +71,14 @@ export function UiGenerationInputsModal({
   }
 
   const footer = <div className="gc-ui-input-actions flex flex-wrap justify-end gap-2 border-t border-[var(--app-surface-divider)] pt-3">
+    {step === 2 && !saving && <span className="mr-auto self-center text-xs text-[var(--app-surface-text-muted)]">
+      {!canContinueSource ? '请重新确认源码。' : busy ? '正在运行中…' : execConfig.blockingReason}
+    </span>}
     <Button onClick={onClose} disabled={saving}>取消</Button>
     {step > 0 ? <Button onClick={() => changeStep(step - 1)} disabled={saving}>上一步</Button> : null}
     {step === 0 ? <Button type="primary" disabled={!canContinueSource || busy} onClick={() => changeStep(1)}>下一步：测试环境</Button>
-      : step === 1 ? <Button type="primary" disabled={!canSubmit} onClick={() => changeStep(2)}>核对配置</Button>
-        : <Button type="primary" disabled={!canSubmit} loading={saving} onClick={() => void submit()}>
+      : step === 1 ? <Button type="primary" disabled={!canSubmit} onClick={() => changeStep(2)}>核对并运行</Button>
+        : <Button type="primary" disabled={!canSubmit || !execConfig.ready} loading={saving} onClick={() => void submit()}>
           开始生成
         </Button>}
   </div>
@@ -109,6 +117,7 @@ export function UiGenerationInputsModal({
         <dt>测试环境</dt><dd>{browser.url.trim()}</dd>
       </dl>
       <Alert showIcon type="info" title="将以本次输入生成一份候选，已有候选和当前内容会保留。" />
+      <ExecutionConfigSection config={execConfig} withTopDivider showInstruction disabled={saving || busy} onNavigateAway={onClose} />
     </div> : null}
   </Modal>
 }
