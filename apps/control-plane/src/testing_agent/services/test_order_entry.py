@@ -143,14 +143,17 @@ class TestOrderEntryService:
                 raise ErrBadRequest()
             entry.status = status
 
-        if entry.status in TEST_ORDER_ENTRY_TERMINAL_STATUSES:
-            entry.executor_user_id = user_id
-            entry.executed_at = datetime.now(UTC)
+            if status in TEST_ORDER_ENTRY_TERMINAL_STATUSES:
+                entry.executor_user_id = user_id
+                entry.executed_at = datetime.now(UTC)
+            else:
+                entry.executor_user_id = ""
+                entry.executed_at = None
         await self.repository.commit()
         return dump(TestOrderEntryResponse, entry)
 
     async def batch_mark_passed(self, user_id: str, order_id: str, entry_ids: list[str]) -> dict:
-        """批量标记通过：只对未执行的条目生效，并把每个步骤都记为通过。"""
+        """批量标记通过：只对未执行的条目生效，按整条用例记录判定。"""
         _project, role = await self.orders.lock_execution_access(
             user_id, order_id, action="execute"
         )
