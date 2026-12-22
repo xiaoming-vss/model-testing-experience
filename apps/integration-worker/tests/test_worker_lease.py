@@ -52,3 +52,16 @@ async def test_health_write_error_cannot_mask_rejection():
     await maintain_lease(repository, execution, 0, Mock(side_effect=OSError()))
     assert execution.window.lost and execution.window.stopped
     repository.heartbeat.assert_awaited_once()
+
+
+async def test_short_lease_clamps_heartbeat(monkeypatch):
+    from unittest.mock import AsyncMock, Mock
+
+    claim = Mock(lease_seconds=1, job_id="job")
+    execution = Execution(claim, ExecutionWindow(time.monotonic() + 1))
+    repository = Mock(heartbeat=AsyncMock(side_effect=ControlPlaneError(409)))
+    sleep = AsyncMock()
+    monkeypatch.setattr("asyncio.sleep", sleep)
+    await maintain_lease(repository, execution, 10, lambda: None)
+    sleep.assert_awaited_once()
+    assert 0 < sleep.await_args.args[0] <= 1 / 3

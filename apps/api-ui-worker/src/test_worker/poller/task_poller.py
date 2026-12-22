@@ -382,9 +382,6 @@ class TaskPoller:
                 await lease_loss
             if stopping in done:
                 await stopping
-                running.cancel()
-                with suppress(asyncio.CancelledError):
-                    await running
                 raise UserStopped()
             result = await running
         finally:

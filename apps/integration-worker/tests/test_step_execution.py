@@ -10,7 +10,7 @@ from testing_agent_integration_worker.domain.execution import Execution, Executi
 from testing_agent_integration_worker.gateways.mcp import McpCallError
 from testing_agent_integration_worker.repositories.evidence import EvidenceRepository
 from testing_agent_integration_worker.schemas.job import Access, ClaimJob, JobInput
-from testing_agent_integration_worker.schemas.step import Operation, Permit
+from testing_agent_integration_worker.schemas.step import Operation, Permit, RemoteResult
 from testing_agent_integration_worker.services.step_execution import StepExecution
 
 TARGET = {"instanceUrl": "http://zentao.fixture/sub", "mcpServiceId": "service-1"}
@@ -76,7 +76,7 @@ def _view() -> JobInput:
     )
 
 
-async def _run(permit: Permit, gateway: Gateway, tmp_path) -> tuple[Any, list]:
+async def _run(permit: Permit, gateway: Gateway, tmp_path, window=None) -> tuple[Any, list]:
     control_plane = ControlPlane(permit)
     steps = StepExecution(
         control_plane, lambda _access: gateway, EvidenceRepository(tmp_path / "evidence.json")
@@ -98,7 +98,7 @@ async def _run(permit: Permit, gateway: Gateway, tmp_path) -> tuple[Any, list]:
     logger.addHandler(handler)
     try:
         await steps.execute(
-            Execution(claim, ExecutionWindow(time.monotonic() + 60)),
+            Execution(claim, window or ExecutionWindow(time.monotonic() + 60)),
             _view(),
             _step(),
             Access(endpoint="http://mcp.test", token="secret"),
@@ -176,3 +176,19 @@ async def test_instance_change_after_permit_preserves_error_code(tmp_path):
     event, _ = await _run(_permit(), ChangedGateway(write=unexpected_write), tmp_path)
     assert event.status == "failed"
     assert event.result.error_code == "baseline_changed"
+
+
+@pytest.mark.parametrize("expected", ["succeeded", "failed", "unknown"])
+async def test_stop_during_write_preserves_remote_outcome(tmp_path, expected):
+    window = ExecutionWindow(time.monotonic() + 60)
+
+    def finish():
+        window.stopped = True
+        if expected == "unknown":
+            raise TimeoutError
+        if expected == "failed":
+            raise McpCallError("rejected")
+        return RemoteResult()
+
+    event, _ = await _run(_permit(), Gateway(write=finish), tmp_path, window)
+    assert window.stopped and event.status == expected

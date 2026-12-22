@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"strings"
@@ -60,9 +61,22 @@ func Login(client platform.Client, store credentials.Store, opts Options, log io
 			return output.Result{}, 3
 		}
 	}
-	deadline := time.Now().Add(10 * time.Minute)
-	for time.Now().Before(deadline) {
-		r, status := client.Call("/v1/agent-auth/exchange", "", map[string]string{"deviceCode": secret})
+	return pollDevice(context.Background(), time.Now().Add(10*time.Minute), client, store, log, secret)
+}
+
+type deviceClient interface {
+	Request(context.Context, string, string, any) (output.Result, int)
+	Call(string, string, any) (output.Result, int)
+}
+
+func pollDevice(parent context.Context, deadline time.Time, client deviceClient, store credentials.Store, log io.Writer, secret string) (output.Result, int) {
+	ctx, cancel := context.WithDeadline(parent, deadline)
+	defer cancel()
+	for ctx.Err() == nil {
+		r, status := client.Request(ctx, "/v1/agent-auth/exchange", "", map[string]string{"deviceCode": secret})
+		if ctx.Err() != nil {
+			break
+		}
 		if status != 0 {
 			return r, status
 		}
@@ -73,7 +87,13 @@ func Login(client platform.Client, store credentials.Store, opts Options, log io
 			if wait < 5 || wait > 60 {
 				return output.Result{}, 8
 			}
-			time.Sleep(time.Duration(wait) * time.Second)
+			timer := time.NewTimer(time.Duration(wait) * time.Second)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return output.Result{}, 3
+			case <-timer.C:
+			}
 		case "issued":
 			token, _ := d["accessToken"].(string)
 			if !credentials.ValidDeviceToken(token) {
