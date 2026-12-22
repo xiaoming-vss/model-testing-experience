@@ -40,6 +40,9 @@ func Prepare(c catalog.Contract, command string, flags map[string]string) (*Requ
 	if (strings.HasPrefix(command, "review.") || strings.HasPrefix(command, "external.")) && !slices.Contains([]string{"requirement_analysis", "case_names", "detailed_cases"}, flags["stage"]) {
 		return nil, &output.Result{Code: 2}
 	}
+	if (command == "generation.wait" || command == "generation.progress" || command == "generation.cancel") && validation.DigestID(flags["attempt"]) {
+		return nil, &output.Result{Code: 2, Message: "external attempts use external resume or review resume, not platform run commands", Data: nil}
+	}
 	body, message, ok := payload(wire, flags)
 	if !ok {
 		return nil, &output.Result{Code: 2, Message: message}

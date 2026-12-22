@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"time"
+	"unicode"
 
 	"mtx.local/cli/internal/validation"
 )
@@ -45,8 +46,17 @@ func (c Store) Token(in io.Reader) (string, bool) {
 	if c.Profile == "" {
 		b, err := io.ReadAll(io.LimitReader(in, 257))
 		token := strings.TrimSpace(string(b))
-		return token, err == nil && len(b) <= 256 && strings.HasPrefix(token, "mtx_pat_")
+		return token, err == nil && len(b) <= 256 && validToken(token, "mtx_pat_")
 	}
 	token, err := c.key("lookup", "access", "")
-	return token, err == nil && strings.HasPrefix(token, "mtx_device_")
+	return token, err == nil && ValidDeviceToken(token)
 }
+
+func validToken(token, prefix string) bool {
+	suffix, ok := strings.CutPrefix(token, prefix)
+	return ok && suffix != "" && strings.IndexFunc(suffix, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r)
+	}) == -1
+}
+
+func ValidDeviceToken(token string) bool { return validToken(token, "mtx_device_") }

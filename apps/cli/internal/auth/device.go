@@ -76,7 +76,7 @@ func Login(client platform.Client, store credentials.Store, opts Options, log io
 			time.Sleep(time.Duration(wait) * time.Second)
 		case "issued":
 			token, _ := d["accessToken"].(string)
-			if !strings.HasPrefix(token, "mtx_device_") {
+			if !credentials.ValidDeviceToken(token) {
 				return output.Result{}, 8
 			}
 			if e := store.SaveAccess(token); e != nil {

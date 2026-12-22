@@ -151,3 +151,17 @@ func TestGoalPlanIsReadOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestExternalAttemptRejectedBeforeReadingPAT(t *testing.T) {
+	c, err := catalog.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, op := range []string{"wait", "progress", "cancel"} {
+		in := strings.NewReader("invalid")
+		args := []string{"generation", op, "--attempt", strings.Repeat("a", 64), "--site", "https://example.org", "--pat-stdin"}
+		if _, status := Online(c, args, in, io.Discard); status != 2 || in.Len() != len("invalid") {
+			t.Fatalf("%s status=%d remaining=%d", op, status, in.Len())
+		}
+	}
+}

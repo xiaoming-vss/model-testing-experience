@@ -14,9 +14,6 @@ import (
 func (r *Request) Execute(client platform.Client, profile, token string) (output.Result, int) {
 	scope := checkpoint.Scope{Site: client.Site, Profile: profile}
 	command, flags := r.command, r.flags
-	if (command == "generation.wait" || command == "generation.progress" || command == "generation.cancel") && validation.DigestID(flags["attempt"]) {
-		return output.Result{Code: 2, Message: "external attempts use external resume or review resume, not platform run commands", Data: nil}, 2
-	}
 	if command == "generation.wait" {
 		seconds := 60
 		if flags["timeout"] != "" {
