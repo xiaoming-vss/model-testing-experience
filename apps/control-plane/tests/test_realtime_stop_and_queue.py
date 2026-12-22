@@ -722,7 +722,7 @@ async def test_revocation_lock_scope_is_limited_to_the_actor(db):
     from testing_agent.core.enums import RUN_ACTIVE_STATUSES
     from testing_agent.models.project_member import ProjectMember
     from testing_agent.schemas.api_run import RunApiCollectionRequest
-    from testing_agent.services.worker_authorization import _actor_execution_filter
+    from testing_agent.services.worker_authorization import _execution_filter
 
     seed(db)
     db.add(ProjectMember(project_id="p1", user_id="u2", role="member"))
@@ -743,7 +743,7 @@ async def test_revocation_lock_scope_is_limited_to_the_actor(db):
         db.scalars(
             select(WorkerTask.task_id).where(
                 WorkerTask.status.in_(RUN_ACTIVE_STATUSES),
-                _actor_execution_filter("u2"),
+                _execution_filter("u2", "", ""),
             )
         ).all()
     )

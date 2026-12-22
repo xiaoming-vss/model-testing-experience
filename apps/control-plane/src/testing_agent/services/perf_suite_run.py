@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import logging
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Protocol, cast
 
 from testing_agent.core.enums import PERF_RUN_TERMINAL_STATUSES, PerfRunStatus
 from testing_agent.core.errors import ErrBadRequest, ErrForbidden, ErrNotFound
+from testing_agent.core.http_diagnostics import safe_exception_trace
 from testing_agent.core.sid import new_id
 from testing_agent.core.utc import as_utc
 from testing_agent.domain.perf_run_context import PerfRunContext
@@ -27,6 +30,14 @@ from testing_agent.schemas.perf_suite_run import (
 from testing_agent.services.perf_queue import perf_task
 from testing_agent.services.perf_run_halt import STOP_MESSAGE, halt_perf_run
 from testing_agent.services.project_access import ProjectAction, require_project_id
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class SuiteSweepCursor:
+    after_id: int = 0
+
 
 SUITE_TERMINAL_STATUSES = {
     PerfRunStatus.COMPLETED.value,
@@ -387,15 +398,36 @@ class PerfSuiteRunService:
         item.finished_at = child.finished_at or now
         item.duration_ms = child.duration_ms
 
-    async def reconcile_active(self) -> int:
+    async def reconcile_active(self, cursor: SuiteSweepCursor | None = None) -> int:
         """Advance active suite runs whose completion hook was lost or interrupted."""
         repaired = 0
-        candidates = await self.repository.list_reconciliation_candidates()
+        limit = 100
+        candidates = await self.repository.list_reconciliation_candidates(
+            after_id=cursor.after_id if cursor else 0, limit=limit
+        )
         # End discovery before taking any parent locks. Each repair commits separately.
         await self.repository.commit()
-        for suite_run_id in candidates:
-            if await self._reconcile_run(suite_run_id):
-                repaired += 1
+        # Rotate even when a whole page fails or its parent locks are busy.
+        if cursor is not None:
+            cursor.after_id = candidates[-1][0] if len(candidates) == limit else 0
+        for _, suite_run_id in candidates:
+            try:
+                if await self._reconcile_run(suite_run_id):
+                    repaired += 1
+            except Exception as exc:
+                await self.repository.rollback()
+                trace = safe_exception_trace(exc)
+                logger.error(
+                    "Performance suite repair failed for %s (%s): %s",
+                    suite_run_id,
+                    type(exc).__name__,
+                    trace,
+                    extra={
+                        "suite_run_id": suite_run_id,
+                        "error_type": type(exc).__name__,
+                        "stack_trace": trace,
+                    },
+                )
         return repaired
 
     async def list_runs(

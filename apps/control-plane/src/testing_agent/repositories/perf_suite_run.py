@@ -62,7 +62,9 @@ class PerfSuiteRunRepository(ResourceRepository):
         ).all()
         return {row.suite_id: row for row in rows}
 
-    async def list_reconciliation_candidates(self, *, limit: int = 100) -> list[str]:
+    async def list_reconciliation_candidates(
+        self, *, after_id: int = 0, limit: int = 100
+    ) -> list[tuple[int, str]]:
         active_items = select(PerfSuiteRunItem.id).where(
             PerfSuiteRunItem.suite_run_id == PerfSuiteRun.suite_run_id,
             PerfSuiteRunItem.status.in_(ACTIVE_ITEM_STATUSES),
@@ -72,17 +74,17 @@ class PerfSuiteRunRepository(ResourceRepository):
             PerfRun.status.not_in(PERF_RUN_TERMINAL_STATUSES),
         )
         stale_item = active_items.where(~live_child.exists())
-        return list(
-            await self.session.scalars(
-                select(PerfSuiteRun.suite_run_id)
-                .where(
-                    PerfSuiteRun.status.in_(["queued", "running", "stopping"]),
-                    ~active_items.exists() | stale_item.exists(),
-                )
-                .order_by(PerfSuiteRun.id)
-                .limit(limit)
+        rows = await self.session.execute(
+            select(PerfSuiteRun.id, PerfSuiteRun.suite_run_id)
+            .where(
+                PerfSuiteRun.id > after_id,
+                PerfSuiteRun.status.in_(["queued", "running", "stopping"]),
+                ~active_items.exists() | stale_item.exists(),
             )
+            .order_by(PerfSuiteRun.id)
+            .limit(limit)
         )
+        return [(row.id, row.suite_run_id) for row in rows]
 
     async def list_by_project(
         self,

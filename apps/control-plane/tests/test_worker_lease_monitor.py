@@ -81,7 +81,7 @@ async def test_suite_reconcile_failure_does_not_break_sweep(monkeypatch, caplog)
 async def test_monitor_recovers_on_startup_and_retries_next_interval(monkeypatch):
     calls = []
 
-    async def sweep():
+    async def sweep(*, suite_cursor):
         calls.append("sweep")
         if calls.count("sweep") == 1:
             raise RuntimeError("temporary")
