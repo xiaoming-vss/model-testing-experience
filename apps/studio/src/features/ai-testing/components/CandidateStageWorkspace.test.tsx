@@ -739,9 +739,8 @@ it('passes an explicitly selected candidate as the trial upstream', async () => 
   vi.mocked(generationCandidatesApi.current).mockResolvedValue(current)
   vi.mocked(generationCandidatesApi.list).mockResolvedValue({ items: [candidate], total: 1, page: 1, pageSize: 20 })
   vi.mocked(generationCandidatesApi.run).mockResolvedValue({ requestId: 'request', attemptId: 'attempt', replayed: false })
-  const chooseConnection = vi.fn(async () => ({ connectionId: 'separate-dialog', instruction: '' }))
   const client = createClient()
-  render(<MemoryRouter><QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="function" stage={sourceStage} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} chooseConnection={chooseConnection} /></QueryClientProvider></MemoryRouter>)
+  render(<MemoryRouter><QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="function" stage={sourceStage} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} /></QueryClientProvider></MemoryRouter>)
   const generateButton = await screen.findByRole('button', { name: '生成新版本' })
   await waitFor(() => expect(generateButton).toBeEnabled())
   fireEvent.click(generateButton)
@@ -756,7 +755,6 @@ it('passes an explicitly selected candidate as the trial upstream', async () => 
   await waitFor(() => expect(generationCandidatesApi.run).toHaveBeenCalledWith('req', 'function', 'case_names', expect.objectContaining({
     connectionId: 'llm', generationMode: 'trial', sourceSelections: [expect.objectContaining({ sourceKind: 'candidate', candidateId: 'candidate-b', snapshotId: 'snapshot-b', expectedCandidateToken: 'token-b' })],
   })))
-  expect(chooseConnection).not.toHaveBeenCalled()
 })
 
 it('defaults to the current upstream without a separate source mode choice', async () => {

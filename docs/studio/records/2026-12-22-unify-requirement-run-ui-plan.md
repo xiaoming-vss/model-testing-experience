@@ -1,6 +1,6 @@
 # 需求详情生成运行与继续优化交互统一方案（2026-12-22）
 
-- 状态：实施中
+- 状态：已实施
 - 负责人：studio maintainers
 - 最近复核：2026-12-22
 - 适用范围：`apps/studio/src/features/ai-testing/`、`docs/studio/UI-GUIDELINES.md`

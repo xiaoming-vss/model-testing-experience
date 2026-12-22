@@ -27,7 +27,7 @@ export function StageRunModal({
   return <Modal open={open} title={title} width={520} centered destroyOnHidden mask={{ closable: false }}
     rootClassName={taskStyles.scope} onCancel={onCancel} closable={!confirmLoading} keyboard={!confirmLoading}
     footer={<div className="grid grid-cols-[1fr_auto_auto] items-center gap-2">
-      <span className="text-left text-xs text-[var(--srf-text-muted)]">
+      <span className="text-left text-xs text-[var(--srf-text-muted,var(--app-surface-text-muted))]">
         {disabled && (confirmDisabledReason || config.blockingReason)}
       </span>
       <Button disabled={confirmLoading} onClick={onCancel}>取消</Button>

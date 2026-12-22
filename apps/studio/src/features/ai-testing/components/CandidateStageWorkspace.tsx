@@ -86,7 +86,6 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
   inspectorContainer?: HTMLElement | null
   inspectorActionContainer?: HTMLElement | null
   onClose: () => void
-  chooseConnection?: () => Promise<{ connectionId: string; instruction: string }>
   chooseGitlab?: (projectId: string) => Promise<string>
   gitlabDialog?: ReactNode
   uiSourceOptions?: UiGenerationSourceOptionsState
@@ -99,6 +98,11 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
   const [uiSourceCheck, setUiSourceCheck] = useState<(UiGenerationSourceCheck & { candidateId: string }) | null>(null)
   const [page, setPage] = useState(1)
   const [selectedId, setSelectedId] = useState(initialCandidateId ?? perfTarget?.candidateId ?? 'current')
+  const [trackedInitialId, setTrackedInitialId] = useState(initialCandidateId)
+  if (trackedInitialId !== initialCandidateId) {
+    setTrackedInitialId(initialCandidateId)
+    if (initialCandidateId) setSelectedId(initialCandidateId)
+  }
   const [edit, setEdit] = useState<string | null>(null)
   const [editBaseline, setEditBaseline] = useState('')
   const [revisionOpen, setRevisionOpen] = useState(false)
@@ -251,12 +255,12 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
     onClose()
     queueMicrotask(() => { closeConfirmed.current = false })
   }
-  async function executeRun(config: ExecutionConfigResult | (ExecutionConfigResult & UiGenerationRunInputs)) {
+  async function executeRun(config: ExecutionConfigResult | (ExecutionConfigResult & UiGenerationRunInputs), guardOverride?: CandidateRunSourceGuard) {
     const { connectionId, instruction, gitlabConnectionId } = config
     const inputs = 'browserRevision' in config ? config : undefined
     if (runBlockedReason) throw new Error(runBlockedReason)
     if (withCode && !perfRepositories.every(id => perfSources.some(r => r.repositoryId === id))) throw new Error('仓库画像已变化，请重新选择')
-    const guard = generation?.guard
+    const guard = guardOverride ?? generation?.guard
     if (runMode === 'current') guard?.onStart()
     const input = { connectionId, instruction, generationMode: runMode,
       ...(kind === 'perf' && includeReference ? {includePerfReference:true} : {}),
@@ -542,8 +546,9 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
       gitlabMode={kind === 'ui' || withCode ? 'single' : 'none'} confirmLoading={loading}
       confirmDisabled={Boolean(runBlockedReason)} confirmDisabledReason={runBlockedReason}
       onCancel={() => setGeneration(null)} onConfirm={exec => {
+        const guard = generation.guard
         setGeneration(null)
-        perform(() => executeRun(exec))
+        perform(() => executeRun(exec, guard))
       }}>
       {stage.upstreamStages.length > 0 || stage.stage === 'perf_scenarios' || stage.stage === 'perf_cases'
         ? <div className="flex flex-col gap-2">

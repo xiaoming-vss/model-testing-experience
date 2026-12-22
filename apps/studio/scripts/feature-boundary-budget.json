@@ -1,7 +1,6 @@
 {
   "violations": {
     "src/features/admin/pages/AccountManagementPage.tsx -> auth/hooks/useCurrentUser": 1,
-    "src/features/ai-testing/hooks/useRequirementCodeRiskWorkspace.tsx -> base-services/components/usePersonalConnectionChoice": 1,
     "src/features/ai-testing/hooks/useRequirementRepositoryProfileWorkspace.ts -> base-services/components/usePersonalConnectionChoice": 1,
     "src/features/base-services/pages/BaseServicesPage.tsx -> performance/components/PerfMonitoringPanel": 1,
     "src/features/profile/pages/ProfilePage.tsx -> auth/store/auth.store": 1,

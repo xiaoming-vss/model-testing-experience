@@ -32,12 +32,10 @@ import {
   resolveContinuation,
   saveSourceIsCurrent,
   type ConfigSaveSource,
-  type InterfaceConfigWorkspaceProps as BaseWorkspaceProps,
+  type InterfaceConfigWorkspaceProps,
 } from './configWorkspaceModel'
 
-export { configSaveSource, type ConfigSaveSource }
-export type InterfaceConfigWorkspaceProps = Omit<BaseWorkspaceProps, 'chooseConnection'> &
-  Pick<Parameters<typeof useConnectionSession>[0], 'chooseConnection'>
+export { configSaveSource, type ConfigSaveSource, type InterfaceConfigWorkspaceProps }
 
 function useLatestView(view: LatestViewState) {
   const latest = useRef(view)
