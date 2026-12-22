@@ -79,3 +79,33 @@ def test_failed_artifact_upload_preserves_original_and_does_not_complete(tmp_pat
         assert len(calls) == 1
         with pytest.raises(ValueError, match="outside"):
             uploader.upload("t", str(tmp_path.parent / "outside"))
+
+
+def test_accepted_report_cleanup_preserves_replacements_and_continues_after_os_error(
+    tmp_path, monkeypatch, capsys
+):
+    import hashlib
+    from pathlib import Path
+
+    uploader = ArtifactUploader(SimpleNamespace(artifacts_root_dir=str(tmp_path)), None)
+    digest = hashlib.sha256(b"uploaded").hexdigest()
+    locked, changed, ordinary = [
+        tmp_path / name for name in ("locked", "changed", "ordinary")
+    ]
+    for path in (locked, changed, ordinary):
+        path.write_bytes(b"uploaded")
+        uploader.uploaded["t", str(path), digest] = "/files/f"
+    changed.write_bytes(b"replacement")
+    unlink = Path.unlink
+
+    def remove(path, **kwargs):
+        if path == locked:
+            raise PermissionError("SECRET")
+        unlink(path, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", remove)
+    uploader.cleanup("t")
+    assert locked.exists() and changed.read_bytes() == b"replacement"
+    assert not ordinary.exists() and not uploader.uploaded
+    log = capsys.readouterr().out
+    assert "PermissionError" in log and "SECRET" not in log

@@ -806,3 +806,16 @@ def test_sigterm_while_snapshot_stream_closes_preserves_the_header_decision(
         runner.run.assert_not_called()
 
     asyncio.run(execute())
+
+
+def test_renewal_does_not_extend_lease_by_response_latency():
+    now = 0.0
+    lease = TaskLease(10, clock=lambda: now)
+    now = 3.0
+    started = lease.request_started()
+    now = 9.0
+    lease.renew(started)
+    assert lease.remaining_seconds() == 4
+    now = 13.0
+    lease.renew(12.0)
+    assert lease.lost
