@@ -416,3 +416,18 @@ def test_case_methods_are_canonical_before_snapshot(line):
 def test_invalid_case_method_rejected_before_queue(value):
     with pytest.raises(AppError, match="method"):
         parse_case_yaml(PERF_YAML.replace("method: GET", f"method: {value}"))
+
+
+@pytest.mark.parametrize(
+    "original,replacement",
+    [
+        ("model: vus", "model: []"),
+        ("model: vus", "model: staged_vus\n    profile: {}"),
+        ("source: user_confirmed", "source: {}"),
+        ("vus: 1", "vus: .nan"),
+        ("vus: 1", "vus: .inf"),
+    ],
+)
+def test_yaml_invalid_fields_raise_validation_error(original, replacement):
+    with pytest.raises(AppError):
+        parse_case_yaml(_SECRET_YAML.replace(original, replacement))

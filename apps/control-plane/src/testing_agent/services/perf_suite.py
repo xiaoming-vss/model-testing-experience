@@ -6,6 +6,7 @@ from typing import Any
 from sqlalchemy.exc import IntegrityError
 
 from testing_agent.core.errors import (
+    AppError,
     ErrBadRequest,
     ErrNotFound,
     ErrPerfCaseNameAlreadyUse,
@@ -82,7 +83,7 @@ class PerfSuiteService:
         for case in cases:
             try:
                 parsed = parse_case_yaml(case.yaml)
-            except Exception:
+            except AppError:
                 continue
             case_spec = parsed.get("case") or {}
             steps = case_spec.get("steps") or []
