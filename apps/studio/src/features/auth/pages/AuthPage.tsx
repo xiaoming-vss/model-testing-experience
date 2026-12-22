@@ -9,7 +9,7 @@ import { MtxLogo } from '@/shared/components/MtxLogo/MtxLogo'
 import { message } from '@/shared/utils/feedback'
 import { getErrorMessage } from '@/utils/format'
 import { cx } from '@/shared/utils/cx'
-import { useAuthStore } from '../store/auth.store'
+import { useAuthStore } from '@/domain/auth/store/auth.store'
 import styles from '@/shared/styles/account.module.css'
 
 const { Text } = Typography

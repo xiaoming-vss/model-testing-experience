@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { act, cleanup, renderHook } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { TOKEN_KEY, useAuthStore } from '../store/auth.store'
+import { TOKEN_KEY, useAuthStore } from '@/domain/auth/store/auth.store'
 import { useLogout } from './useLogout'
 
 vi.mock('@/shared/utils/feedback', () => ({ message: { error: vi.fn() } }))

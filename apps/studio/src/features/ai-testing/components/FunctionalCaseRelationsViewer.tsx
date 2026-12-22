@@ -6,12 +6,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   FunctionalCaseRelationsGraph,
   type FunctionalCaseRelationsGraphHandle,
-} from './FunctionalCaseRelationsGraph'
+} from '@/domain/case-relations/components/FunctionalCaseRelationsGraph'
 import {
   buildRelationsGraphModel,
   parseCaseRelationsContent,
   parseDetailedCaseMeta,
-} from '../utils/caseRelationsGraph'
+} from '@/domain/case-relations/utils/caseRelationsGraph'
 import type { CandidateRelationsView } from '../api/generationCandidates.contract'
 import { JsonEditor } from '@/shared/components/JsonEditor/JsonEditor'
 import { ProjectAccessScope } from '@/domain/projects/components/ProjectAccessScope'

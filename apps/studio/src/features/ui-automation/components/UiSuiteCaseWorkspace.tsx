@@ -91,7 +91,7 @@ export function UiSuiteCaseWorkspace({ page }: { page: UiTestSuiteCasePageModel 
           return
         }
 
-        updateCaseMutation.mutate(completeValues)
+        updateCaseMutation.mutate({ values: completeValues, editingCase })
       }}
     >
       <UiSuiteCaseToolbar page={page} />

@@ -1,4 +1,4 @@
-import { useAuthStore } from '@/features/auth/store/auth.store'
+import { useAuthStore } from '@/domain/auth/store/auth.store'
 import { clearPerfCaseDrafts } from '@/features/performance/utils/perfDraftStore'
 import { useWorkbenchStore } from '@/domain/projects/store/workbench.store'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'

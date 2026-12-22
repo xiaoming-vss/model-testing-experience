@@ -15,7 +15,7 @@ import type { ListResponse } from '@/shared/api/request'
 import { RequirementDesignWorkspace } from './RequirementDesignWorkspace'
 
 vi.mock('@/domain/projects/hooks/useProjectAccess', () => ({ useProjectAccess: () => ({ can: () => true }) }))
-vi.mock('@/features/base-services/components/usePersonalConnectionChoice', () => ({
+vi.mock('@/features/ai-testing/hooks/usePersonalConnectionChoice', () => ({
   usePersonalConnectionChoice: () => ({ choose: async () => 'gl-1', forRequirement: async () => ({}), dialog: null }),
 }))
 vi.mock('../api/generationChain.api', () => ({

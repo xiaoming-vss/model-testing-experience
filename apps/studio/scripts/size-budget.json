@@ -1,5 +1,8 @@
 {
   "files": {
+    "src/domain/llm/components/LlmConnectionSelectModal.tsx": {
+      "maxLinesPerFunction": 167
+    },
     "src/domain/projects/components/DynamicValuePickerModal.tsx": {
       "maxLinesPerFunction": 193
     },
@@ -19,9 +22,6 @@
     },
     "src/features/ai-testing/components/GeneratedCasesReviewView.tsx": {
       "maxLinesPerFunction": 221
-    },
-    "src/features/ai-testing/components/LlmConnectionSelectModal.tsx": {
-      "maxLinesPerFunction": 167
     },
     "src/features/ai-testing/components/RequirementGenerationPanorama.tsx": {
       "maxLinesPerFunction": 237
@@ -85,7 +85,7 @@
       "maxLinesPerFunction": 245
     },
     "src/features/base-services/components/RequirementCodeBindingModal.tsx": {
-      "maxLinesPerFunction": 322
+      "maxLinesPerFunction": 316
     },
     "src/features/base-services/components/SharedServicesPanel.tsx": {
       "maxLinesPerFunction": 153
@@ -103,8 +103,8 @@
       "maxLinesPerFunction": 184
     },
     "src/features/interface-library/components/OpenApiImportModal.tsx": {
-      "maxLinesPerFunction": 617,
-      "maxLines": 715
+      "maxLinesPerFunction": 613,
+      "maxLines": 713
     },
     "src/features/interface-library/components/SoftwareRepositoryEditorDrawer.tsx": {
       "maxLinesPerFunction": 241
@@ -143,10 +143,10 @@
     },
     "src/features/projects/pages/ProjectsPage.tsx": {
       "maxLinesPerFunction": 350,
-      "maxLines": 423
+      "maxLines": 414
     },
     "src/features/requirements/components/RequirementDrawer.tsx": {
-      "maxLinesPerFunction": 222
+      "maxLinesPerFunction": 208
     },
     "src/features/test-cases/hooks/useCaseLibraryPage.ts": {
       "maxLinesPerFunction": 471,
@@ -180,10 +180,6 @@
     },
     "src/features/ui-automation/components/UiTestSuiteSection.tsx": {
       "maxLinesPerFunction": 286
-    },
-    "src/features/ui-automation/hooks/useUiTestSuiteCasePage.tsx": {
-      "maxLinesPerFunction": 863,
-      "maxLines": 913
     },
     "src/shared/components/RichTextEditor/RichTextEditor.tsx": {
       "maxLinesPerFunction": 247

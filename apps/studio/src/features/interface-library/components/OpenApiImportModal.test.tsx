@@ -1,3 +1,6 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { InterfaceOpenApiImportModal } from './InterfaceOpenApiImportModal'
+import type { InterfaceDetailPageModel } from '../hooks/useInterfaceDetailPage'
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -122,7 +125,7 @@ function renderModal(
       repositories={[app]}
       defaultSoftwareRepositoryId="app-1"
       onClose={vi.fn()}
-      onImported={vi.fn()}
+      onImported={vi.fn()} onViewLibrary={vi.fn()}
     />,
   )
 }
@@ -141,6 +144,31 @@ describe('OpenApiImportModal', () => {
   })
 
   afterEach(cleanup)
+
+  it('refreshes caches before the success dialog closes without navigation', async () => {
+    const user = userEvent.setup()
+    const client = new QueryClient()
+    const keys = [['apiInterfaces', 'tree', 'app-1'], ['softwareRepositories', app.projectId], ['apiInterface', app.projectId, 'api-2']]
+    keys.forEach(key => client.setQueryData(key, {}))
+    const page = {
+      importOpen: true, setImportOpen: vi.fn(), repositories: [app], projectId: app.projectId,
+      draft: { softwareRepositoryId: 'app-1' }, navigate: vi.fn(), confirmNavigation: vi.fn(),
+    }
+    vi.mocked(interfaceLibraryApi.previewOpenApiImport).mockResolvedValue(preview(true))
+    vi.mocked(interfaceLibraryApi.commitOpenApiImport).mockResolvedValue(DEFAULT_COMMIT_RESULT)
+    render(<QueryClientProvider client={client}>
+      <InterfaceOpenApiImportModal page={page as unknown as InterfaceDetailPageModel} />
+    </QueryClientProvider>)
+    await chooseFile(user)
+    await user.click(screen.getByRole('button', { name: '预览差异' }))
+    await user.click(await screen.findByRole('button', { name: '导入选中 2 项' }))
+    await screen.findByText('查看接口库')
+    keys.forEach(key => expect(client.getQueryState(key)?.isInvalidated).toBe(true))
+    await user.keyboard('{Escape}')
+    expect(page.setImportOpen).toHaveBeenCalledWith(false)
+    expect(page.confirmNavigation).not.toHaveBeenCalled()
+    expect(page.navigate).not.toHaveBeenCalled()
+  })
 
   it('previews the file diff and commits selected items with versions and base path', async () => {
     const user = userEvent.setup()
@@ -166,7 +194,7 @@ describe('OpenApiImportModal', () => {
 
     // Background cache refresh must neither reset the selection nor upgrade its optimistic lock.
     rerender(<OpenApiImportModal open repositories={[{ ...app, version: 5 }]} defaultSoftwareRepositoryId="app-1"
-      onClose={vi.fn()} onImported={vi.fn()} />)
+      onClose={vi.fn()} onImported={vi.fn()} onViewLibrary={vi.fn()} />)
     await user.click(screen.getByRole('checkbox', { name: /同时更新软件仓库 base path/ }))
     await user.click(screen.getByRole('button', { name: '导入选中 2 项' }))
 

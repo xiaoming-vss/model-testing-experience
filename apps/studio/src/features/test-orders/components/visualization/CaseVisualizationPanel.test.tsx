@@ -7,7 +7,7 @@ import { CaseVisualizationPanel } from './CaseVisualizationPanel'
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), generate: vi.fn(), choose: vi.fn() }))
 vi.mock('../../api/caseVisualization.api', async importOriginal => ({ ...await importOriginal<typeof import('../../api/caseVisualization.api')>(), caseVisualizationApi: { get: mocks.get, generate: mocks.generate } }))
-vi.mock('@/features/ai-testing/hooks/usePersonalLlmChoice', () => ({ usePersonalLlmChoice: () => ({ choose: mocks.choose, dialog: null }) }))
+vi.mock('@/domain/llm/hooks/usePersonalLlmChoice', () => ({ usePersonalLlmChoice: () => ({ choose: mocks.choose, dialog: null }) }))
 const output = examples[0].output as Visualization
 const ready: VisualizationState = { executionEntryId: 'entry-example', snapshotHash: 'hash', unavailableReason: null, latestRun: { runId: 'run', status: 'success', artifactStatus: 'ready', errorMessage: null }, effectiveArtifact: { artifactId: 'artifact', runId: 'run', schemaVersion: '1.0', status: 'ready', content: output } }
 function setup(mode: 'text' | 'visual' = 'text') {

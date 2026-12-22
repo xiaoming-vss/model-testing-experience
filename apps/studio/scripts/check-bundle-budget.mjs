@@ -9,7 +9,7 @@ const INITIAL_JS_GZIP_BUDGET_KB = 260
 const INITIAL_CSS_GZIP_BUDGET_KB = 60
 const ROUTE_BUDGETS = {
   login: { entries: ['index.html', 'src/features/auth/pages/AuthPage.tsx'], js: 280, css: 50 },
-  projects: { entries: ['index.html', 'src/app/layouts/AppShell.tsx', 'src/features/projects/pages/ProjectsPage.tsx'], js: 530, css: 55 },
+  projects: { entries: ['index.html', 'src/app/layouts/AppShell.tsx', 'src/app/pages/ProjectsPage.tsx'], js: 530, css: 55 },
   requirementDetail: { entries: ['index.html', 'src/app/pages/RequirementDetailPage.tsx'], js: 1030, css: 65 },
   testOrderWorkspace: { entries: ['index.html', 'src/features/test-orders/pages/TestOrderWorkspacePage.tsx'], js: 660, css: 55 },
   uiSuiteCase: { entries: ['index.html', 'src/features/ui-automation/pages/UiTestSuiteCasePage.tsx'], js: 715, css: 55 },

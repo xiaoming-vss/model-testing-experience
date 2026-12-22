@@ -1,7 +1,9 @@
+import type { RequirementFormValues, RequirementDrawerProps, RequirementCodeBindingModalProps } from '@/domain/requirements/editor'
+import { buildRequirementFormDefaults } from '../utils/requirementForm'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Empty, Form, Spin } from 'antd'
 import dayjs from 'dayjs'
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { type ComponentType, lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { ProjectActionButton } from '@/domain/projects/components/ProjectActionButton'
 import { useActiveProject } from '@/domain/projects/hooks/useActiveProject'
@@ -9,11 +11,9 @@ import { useProjectAccess } from '@/domain/projects/hooks/useProjectAccess'
 import { useSprintBoundaryRefresh } from '@/domain/projects/hooks/useSprintBoundaryRefresh'
 import { useSprintFilter } from '@/domain/projects/hooks/useSprintFilter'
 import { useWorkbenchStore } from '@/domain/projects/store/workbench.store'
-import { RequirementCodeBindingModal } from '@/features/base-services/components/RequirementCodeBindingModal'
 import { refreshRequirementAfterEdit } from '@/features/requirements/api/requirementEditCache'
 import type { RequirementListItem } from '@/features/requirements/types'
-import { RequirementDrawer, type RequirementFormValues } from '@/features/requirements/components/RequirementDrawer'
-import { normalizeRequirementDocumentType } from '@/features/requirements/utils/requirementDocument'
+import { normalizeRequirementDocumentType } from '@/domain/requirements/requirementDocument'
 import { api, listItems, listTotal, type Sprint } from '@/services/api'
 import { ActionButton } from '@/shared/components/ActionButton'
 import { ListEmptyState } from '@/shared/components/ListEmptyState'
@@ -62,21 +62,12 @@ function toPickerValue(value?: string) {
   return parsed.isValid() ? parsed : undefined
 }
 
-function buildRequirementFormDefaults(requirement: RequirementListItem | undefined, defaultSprintId: string | undefined): RequirementFormValues {
-  const documentType = normalizeRequirementDocumentType(requirement?.documentType) ?? 'richtext'
-  if (requirement) {
-    return {
-      sprintId: requirement.sprintId ?? '', name: requirement.name, documentType, documentContent: '', file: undefined,
-      documentFileName: requirement.documentFilename, documentFilename: requirement.documentFilename, documentDownloadUrl: requirement.documentDownloadUrl,
-    }
-  }
-  return {
-    sprintId: defaultSprintId, name: '', documentType: 'richtext', documentContent: '', file: undefined,
-    documentFileName: undefined, documentFilename: undefined, documentDownloadUrl: undefined,
-  }
+type ProjectsPageProps = {
+  RequirementDrawer: ComponentType<RequirementDrawerProps>
+  RequirementCodeBindingModal: ComponentType<RequirementCodeBindingModalProps>
 }
 
-export function ProjectsPage() {
+export function ProjectsPage({ RequirementDrawer, RequirementCodeBindingModal }: ProjectsPageProps) {
   const { can } = useProjectAccess()
   const queryClient = useQueryClient()
   const openProjectModal = useWorkbenchStore(state => state.openProjectModal)

@@ -58,6 +58,8 @@ export type {
   ZentaoRemoteOption,
 } from '@/features/base-services/types'
 export type {
+  CreateFunctionTestCasePayload,
+  FunctionCaseContent,
   FunctionCaseLibraryItem,
   FunctionTestCase,
   FunctionTestSuite,

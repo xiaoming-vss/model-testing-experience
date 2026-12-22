@@ -2,7 +2,7 @@ import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-quer
 import { act, cleanup, render, renderHook, waitFor } from '@testing-library/react'
 import { StrictMode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { useAuthStore } from '@/features/auth/store/auth.store'
+import { useAuthStore } from '@/domain/auth/store/auth.store'
 import { QueryProvider } from './QueryProvider'
 import { usePerfCaseEditor } from '@/features/performance/hooks/usePerfCaseEditor'
 import { buildDefaultPerfYaml } from '@/features/performance/utils/perf'

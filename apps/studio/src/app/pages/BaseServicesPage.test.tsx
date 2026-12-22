@@ -6,7 +6,7 @@ import { BaseServicesPage } from './BaseServicesPage'
 vi.mock('@/domain/projects/hooks/useActiveProject', () => ({
   useActiveProject: () => ({ activeProjectId: 'project-1' }),
 }))
-vi.mock('../components/SharedServicesPanel', () => ({
+vi.mock('@/features/base-services/components/SharedServicesPanel', () => ({
   SharedServicesPanel: ({ provider }: { provider: string }) => <div>服务目录：{provider}</div>,
 }))
 vi.mock('@/features/performance/components/PerfMonitoringPanel', () => ({

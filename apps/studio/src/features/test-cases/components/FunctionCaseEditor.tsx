@@ -3,7 +3,7 @@ import { AutoComplete, Form, Input, Select } from 'antd'
 import type { FormInstance } from 'antd'
 import { formatTime } from '@/utils/format'
 import type { FunctionCaseLibraryItem } from '../types'
-import type { FunctionCaseFormValues } from '../utils/caseForm'
+import type { FunctionCaseFormValues } from '@/domain/cases/utils/caseForm'
 import { CASE_TYPE_PRESETS } from '../utils/caseTone'
 import { FunctionCaseContentEditor } from './FunctionCaseContentEditor'
 

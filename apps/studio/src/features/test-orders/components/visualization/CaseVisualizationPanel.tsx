@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Alert, Button, Segmented, Spin, Tag } from 'antd'
-import { usePersonalLlmChoice } from '@/features/ai-testing/hooks/usePersonalLlmChoice'
+import { usePersonalLlmChoice } from '@/domain/llm/hooks/usePersonalLlmChoice'
 import { usePendingRequestId } from '@/shared/hooks/usePendingRequestId'
 import { cx } from '@/shared/utils/cx'
 import { getErrorMessage } from '@/utils/format'

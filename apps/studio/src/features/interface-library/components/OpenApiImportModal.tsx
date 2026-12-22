@@ -1,3 +1,4 @@
+import { importVersions } from '../utils/importVersions'
 import { FileTextOutlined, InfoCircleOutlined, InboxOutlined, SearchOutlined, WarningOutlined } from '@ant-design/icons'
 import { Alert, Button, Checkbox, Empty, Input, Modal, Segmented, Select, Space, Steps, Tag, Upload } from 'antd'
 import type { UploadFile } from 'antd'
@@ -20,6 +21,7 @@ type Props = {
   repositories: SoftwareRepository[]
   defaultSoftwareRepositoryId?: string
   onClose: () => void
+  onViewLibrary: (repositoryId: string) => void
   onImported: () => void
 }
 
@@ -53,6 +55,7 @@ function ImportSession({
   defaultSoftwareRepositoryId = '',
   onClose,
   onImported,
+  onViewLibrary,
 }: Props) {
   const [step, setStep] = useState(0)
   const [mode, setMode] = useState<ImportMode>('upload')
@@ -225,21 +228,16 @@ function ImportSession({
     setSubmitting(true)
     setError('')
     try {
-      const expectedItems: Record<string, number> = {}
-      selectedItems.forEach(item => {
-        if (item.existingVersion !== null && item.existingVersion !== undefined) {
-          expectedItems[item.key] = item.existingVersion
-        }
-      })
       const data = await interfaceLibraryApi.commitOpenApiImport(softwareRepositoryId, {
         file: source,
         sourceDigest: preview.source.digest,
         selectedKeys: selectedItems.map(item => item.key),
-        expectedItems,
+        expectedItems: importVersions(selectedItems),
         applyBasePath: basePathBlocked ? false : applyBasePath,
         expectedSoftwareRepositoryVersion:
           applyBasePath && !basePathBlocked ? preview.repositoryVersion : undefined,
       })
+      onImported()
       setResult(data)
       setStep(2)
     } catch (err) {
@@ -327,7 +325,7 @@ function ImportSession({
           </>
         ) : null}
         {step === 2 ? (
-          <Button type="primary" onClick={onImported}>查看接口库</Button>
+          <Button type="primary" onClick={() => onViewLibrary(softwareRepositoryId)}>查看接口库</Button>
         ) : null}
       </div>
     </div>

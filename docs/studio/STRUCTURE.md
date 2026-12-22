@@ -79,8 +79,8 @@ shared/       通用能力：无业务语义的工具、组件、请求封装、
 
 | # | 规则 | 拦住的问题 | 检查 |
 | --- | --- | --- | --- |
-| S3 | feature 之间**只允许** import 对方的 `api/` 与 `types.ts`。`components/`、`hooks/`、`utils/`、`styles/`、`config/`、`store/` 都是内部实现，不得跨 feature 引用 | `test-orders/components/TestOrderGraphViewer.tsx:7,8,14,18,24` 引用了 ai-testing 的图谱组件、hook、两个 utils，还 import 了它的 CSS；`test-orders/types.ts:1` 借用 ai-testing 类型 | ESLint + `npm run check:boundaries`：检查别名和相对路径，拒绝非字面量模块导入；存量违规按文件与目标记录，删除违规后须同步收紧基线 |
-| S4 | **归属判定（一句话）：被 2 个以上 feature 使用的代码必须上提。** 无业务语义 → `shared/`；有业务语义 → 提到 `app/` 或 `domain/` 领域模块 | 用例关系图谱 `ai-testing/utils/caseRelationsGraph.ts`（483 行）被 test-orders 引用却留在 ai-testing；`projects` 的平台能力已上提到 `src/domain/projects/`（项目/权限/迭代/环境），普通 feature 不再引用其 hooks/components/store 内部路径 | 评审 + 定期依赖图核对（**待强制**） |
+| S3 | feature 之间**只允许** import 对方的 `api/` 与 `types.ts`。`components/`、`hooks/`、`utils/`、`styles/`、`config/`、`store/` 都是内部实现，不得跨 feature 引用 | 跨功能页面由 `src/app/pages/ProjectsPage.tsx` 和 `src/app/pages/BaseServicesPage.tsx` 装配，分别组合需求抽屉、代码绑定弹窗和性能监控面板 | ESLint + `npm run check:boundaries` 检查别名和相对路径，拒绝非字面量模块导入。存量豁免已清零 |
+| S4 | **归属判定（一句话）：被 2 个以上 feature 使用的代码必须上提。** 无业务语义 → `shared/`；有业务语义 → 提到 `app/` 或 `domain/` 领域模块 | 用例关系图谱及布线 worker 归属 `src/domain/case-relations/`，模型授权选择归属 `src/domain/llm/`，登录状态归属 `src/domain/auth/`，用例表单和需求文档工具分别归属 `src/domain/cases/` 和 `src/domain/requirements/`。`projects` 的平台能力已上提到 `src/domain/projects/`（项目/权限/迭代/环境），普通 feature 不再引用其 hooks/components/store 内部路径 | 评审 + 定期依赖图核对（**待强制**） |
 | S5 | `shared/` 准入两条：**无业务语义** + **全站唯一实现**。「全站唯一实现」必须列成显式清单，新增条目需评审 | 文件下载已统一到 `shared/utils/download.ts` 的 `saveBlob`；对象解析已统一到 `shared/utils/value.ts` 的 `toRecord` / `toRecordArray` | 清单见本节末（**待强制**） |
 
 `shared/` 的「全站唯一实现」清单（新增需评审）：
@@ -440,7 +440,7 @@ UI 测试列表点测试集名称进来的页面按设计稿重做：顶栏（�
 
 | # | 规则 | 拦住的问题 | 检查 |
 | --- | --- | --- | --- |
-| S11 | feature 目录固定为 `api/`、`components/`、`hooks/`、`pages/`、`styles/`、`utils/`，加一个 `types.ts`。新增目录名需走 ADR（`docs/studio/adr/`） | 现有例外为 `ai-testing/workers`、`api-automation/config`、`ui-automation/config`、`ui-automation/constants`、`auth/store`、`test-orders/fixtures`，用途和约束见 [ADR 0005](adr/0005-feature-directory-exceptions.md)；无引用的 `ai-testing/__fixtures__` 已删除 | 扫描脚本白名单（**待强制**）；新例外必须更新 ADR 并在此登记 |
+| S11 | feature 目录固定为 `api/`、`components/`、`hooks/`、`pages/`、`styles/`、`utils/`，加一个 `types.ts`。新增目录名需走 ADR（`docs/studio/adr/`） | 现有例外为 `api-automation/config`、`ui-automation/config`、`ui-automation/constants`、`test-orders/fixtures`，用途和约束见 [ADR 0005](adr/0005-feature-directory-exceptions.md)；无引用的 `ai-testing/__fixtures__` 已删除 | 扫描脚本白名单（**待强制**）；新例外必须更新 ADR 并在此登记 |
 | S12 | 组件目录与散文件的取舍：有子文件（样式、测试、index）的组件用目录，单文件组件用散文件。同类依赖不得散落 | `shared/components/` 中 `ActionButton/`、`JsonEditor/`、`MtxLogo/`、`TextCodeEditor/` 是目录，而 `codeEditorTheme.ts` 是散文件——它实际是 `JsonEditor`(`JsonEditor.tsx:18`) 与 `TextCodeEditor`(`TextCodeEditor.tsx:16`) 两个组件的共享依赖，却与四个组件目录并列成同级散文件 | 评审（**待强制**） |
 | S13 | 死代码零容忍：无人引用的 CSS、失效的 lint 覆盖块、空目录，发现即删 | `app/styles/shell.css` 拆分前保留 `.project-requirement-list-*`、`.workbench-project-toolbar`、`.sprint-card-title/value/description` 等零引用选择器（需求列表已改为卡片），2026-11-17 阶段 4 已随 `workbench.css` 拆分删除；`eslint.config.js:25-30` 针对已不存在的 `src/components/**`、`src/pages/**` 关闭规则，该放行从未生效。2026-09-23 按这条规则扫了一轮：删掉 82 条无人引用的规则、瘦身 42 条选择器列表，6 个文件共减约 1500 行（`testing/styles/index.css` 2579 → 1844、`test-cases/styles/index.css` 378 → 268、`ui-automation/styles/index.css` 934 → 755、`src/index.css` 159 → 92、`shared/styles/page-frame.css` 1444 → 1135、`test-orders/styles/workspace-v2.css` 579 → 508）。删完在四个列表页做了逐元素计算样式比对，零差异（判据见 README 的那一段） | 扫描脚本孤儿检查（**待强制**）；**扫描器不能自动决定删什么**：`segment-${key}`、`tone-${tone}` 这类拼接会被误判成死类（实测把 `.segment-passed`、`.tone-orange` 判死过），`.ant-*` / `.cm-*` / `.react-flow*` / `.recharts*` 是三方类名同样会被判死；必须逐个类名回到 TS 里确认零引用、且不是 `前缀-${...}` 的动态分支，再按显式白名单删 |
 
@@ -454,7 +454,7 @@ UI 测试列表点测试集名称进来的页面按设计稿重做：顶栏（�
 | C4 | API 模块：每 feature 一个 `api/`，≤ 300 行，超了按领域拆；组件**不得**直接调请求层 | `features/ai-testing/api/aiTesting.api.ts` 曾以 329 行混了 6 个不相关领域共 47 个方法（AI 技能库、API/功能/UI 用例生成、需求分析、代码风险）；预发布清理后保留 6 个代码风险方法并复用技能库接口 | ESLint `max-lines`（**已强制**，`.ts` 300 行）+ 评审 |
 | C5 | **写工具函数前必须先搜 `shared/utils/`**；同语义函数只允许一处实现 | `normalizeText` 与 `toRecord` 的重复实现已统一到 `shared/utils/`；`orderNo` 缺失值兜底与比较统一由 `shared/utils/order.ts` 的 `orderNoOrMax` / `compareByOrderNo` 提供；完整时间与紧凑时间分别由 `utils/format.tsx` 的 `formatTime` / `formatCompactTime` 提供，调用方不再各自实现 | 评审 + 定期重复扫描（**待强制**） |
 | C6 | 复制阈值：同一段逻辑出现到**第三处**必须抽取。适用于页面骨架、弹窗、Drawer、表格皮肤 | 表格的共用尺寸和底色现已收敛至 `shared/styles/list-table.css`，旧 AI 详情页的运行操作与删除逻辑已随页面一并删除；仍待处理：3 个导入冲突弹窗（84/72/175 行，前两个约 95% 相同） | 列表样式与运行操作由相应测试覆盖；其余依赖评审（**待强制**） |
-| C7 | 命名契约：导出名的前缀必须与适用范围一致。**跨 feature 使用的东西不得带某个 feature 的前缀** | `features/ai-testing/utils/taskStatus.tsx` 的 3 个导出全部带 `ApiCase*` 前缀，但该模块仍被**跨 feature** 的 `features/test-orders/components/TestOrderGraphViewer.tsx` 引用——前缀与适用范围不符 | 评审（**待强制**） |
+| C7 | 命名契约：导出名的前缀必须与适用范围一致。**跨 feature 使用的东西不得带某个 feature 的前缀** | 测试单图谱通过 `src/domain/runs/status.ts` 使用 `isRunInProgress` 和 `runStatusMeta`，避免引入 AI 生成任务的专属命名 | 评审（**待强制**） |
 | C8 | 类型归属：`features/<f>/types.ts` 每 feature 一个。通用类型放 `shared/` | 同 C1 | ESLint `max-lines`（**已强制**，`.ts` 300 行） |
 
 ## 六、新增模块检查清单
@@ -490,6 +490,6 @@ UI 测试列表点测试集名称进来的页面按设计稿重做：顶栏（�
 
 以下为尚未落地的自动检查；已接入 `npm run verify` 的 S3、S8、S15、S16 与 C1/C3/C4/C8 的 ESLint 体积门槛见各条「检查」列。
 
-1. **收敛 S3 存量依赖** —— `check:boundaries` 已覆盖 S1 和 S3；现存豁免按文件与目标登记，需随迁移逐项删除。
+1. **保持 S3 零违规** —— `scripts/feature-boundary-budget.json` 中的违规清单为空，ESLint 对所有 feature 的生产代码执行跨功能导入限制。
 2. **S6–S13 的剩余扫描** —— 位置、前缀、token 和孤儿文件尚未全部机械化；CSS 结构与预算已由 `check:css:all` 覆盖可判定部分。
 3. **把检查挂到会自动跑的地方** —— 没有 CI 和 hook 的话，上面几条依然只是文档。

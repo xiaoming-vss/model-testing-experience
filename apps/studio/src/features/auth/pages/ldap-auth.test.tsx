@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 import { api } from '@/services/api'
 import { AuthPage } from './AuthPage'
-import { useAuthStore } from '../store/auth.store'
+import { useAuthStore } from '@/domain/auth/store/auth.store'
 import { ProfilePage } from '@/features/profile/pages/ProfilePage'
 
 function page(mode: 'login' | 'register' = 'login') {

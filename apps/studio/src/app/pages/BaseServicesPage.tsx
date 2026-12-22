@@ -1,11 +1,11 @@
 import '@/shared/styles/surface-tokens.css'
-import { SharedServicesPanel } from '../components/SharedServicesPanel'
+import { SharedServicesPanel } from '@/features/base-services/components/SharedServicesPanel'
 import { PerfMonitoringPanel } from '@/features/performance/components/PerfMonitoringPanel'
 import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useActiveProject } from '@/domain/projects/hooks/useActiveProject'
-import { BASE_SERVICE_TABS, resolveBaseServiceTab } from '../baseServiceTabs'
+import { BASE_SERVICE_TABS, resolveBaseServiceTab } from '@/features/base-services/baseServiceTabs'
 
 export function BaseServicesPage({ skillLibrary }: { skillLibrary: ReactNode }) {
   const [toolbarActions, setToolbarActions] = useState<HTMLDivElement | null>(null)

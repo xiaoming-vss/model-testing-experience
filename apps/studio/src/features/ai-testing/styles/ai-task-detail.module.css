@@ -185,8 +185,7 @@
 
 /* ===== UI 生成弹窗：AntD Modal 尺寸与滚动 ===== */
 
-.scope :global(.gc-ui-input-modal :is(.ant-modal-container, .ant-modal-content)),
-.scope:global(.llm-connection-select-modal-expanded) :global(:is(.ant-modal-container, .ant-modal-content)) {
+.scope :global(.gc-ui-input-modal :is(.ant-modal-container, .ant-modal-content)) {
   display: flex;
   flex-direction: column;
   max-height: calc(100dvh - 48px);
@@ -205,24 +204,4 @@
 
 @media (max-width: 640px) {
   .scope :global(.gc-ui-input-steps .ant-steps-item-title) { font-size: 12px; }
-}
-
-.scope:global(.llm-connection-select-modal-expanded) :global(.ant-modal-body) {
-  min-height: 0;
-  overflow: auto;
-}
-
-.scope:global(.llm-connection-select-modal-expanded) :global(.ant-modal-header),
-.scope:global(.llm-connection-select-modal-expanded) :global(.ant-modal-footer) {
-  flex: 0 0 auto;
-}
-
-/* 模型连接选择弹窗。 */
-.scope:global(.llm-connection-select-modal) :global(:is(.ant-modal-container, .ant-modal-content)) {
-  overflow: hidden;
-}
-
-.scope:global(.llm-connection-select-modal) :global(.ant-modal-header),
-.scope:global(.llm-connection-select-modal) :global(.ant-modal-footer) {
-  background: transparent;
 }

@@ -1,6 +1,6 @@
 import { request } from '@/shared/api/request'
 import type { AuthConfig, AuthMethod, LoginResponse, User } from '../types'
-import { useAuthStore } from '../store/auth.store'
+import { useAuthStore } from '@/domain/auth/store/auth.store'
 
 export function getAuthenticatedUserId() {
   const user = useAuthStore.getState().user

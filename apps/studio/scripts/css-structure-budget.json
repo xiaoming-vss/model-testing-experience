@@ -76,10 +76,10 @@
       "layoutDeclarations": 22
     },
     "src/features/ai-testing/styles/ai-task-detail.module.css": {
-      "rules": 39,
-      "declarations": 132,
-      "selectors": 43,
-      "layoutDeclarations": 41
+      "rules": 35,
+      "declarations": 127,
+      "selectors": 36,
+      "layoutDeclarations": 37
     },
     "src/features/ai-testing/styles/api-config.module.css": {
       "rules": 5,
@@ -344,6 +344,12 @@
       "declarations": 88,
       "selectors": 1,
       "layoutDeclarations": 0
+    },
+    "src/domain/llm/styles/connection.module.css": {
+      "rules": 5,
+      "declarations": 9,
+      "selectors": 7,
+      "layoutDeclarations": 8
     }
   },
   "duplicateBodies": {
