@@ -108,9 +108,3 @@ class RequirementRepository(ResourceRepository):
             .limit(page_size)
         )
         return total or 0, list(result.mappings().all())
-
-    def add(self, requirement: Requirement) -> None:
-        self.session.add(requirement)
-
-    async def refresh(self, requirement: Requirement) -> None:
-        await self.session.refresh(requirement)

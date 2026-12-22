@@ -13,7 +13,7 @@ from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
 
 from testing_agent.core.errors import AppError, ErrNotFound
-from testing_agent.models.agent import AgentCreationReceipt
+from testing_agent.models.agent import AgentCreationReceipt, AgentGrant
 from testing_agent.schemas.agent_creation import CreateRequest, PreviewRequest, RequirementDraft
 from testing_agent.schemas.requirement import CreateRequirementRequest
 from testing_agent.schemas.sprint import CreateSprintRequest
@@ -74,8 +74,7 @@ class AgentCreation:
         self.requirements = requirements
         self.sprints = requirements.sprints
 
-    async def authorize(self, header, kind, parent):
-        grant = await self.access.authenticate(header)
+    async def authorize(self, grant: AgentGrant, kind: str, parent: str) -> str:
         pid = parent
         if kind == "requirement":
             sprint = await self.sprints.sprints.get_active_by_id(parent)
@@ -86,7 +85,7 @@ class AgentCreation:
         if not any(p.project_id == pid and p.operation == kind + ":create" for p in pairs):
             raise ErrNotFound()
         await lock_project_access(self.repo.session, grant.user_id, pid, "write")
-        return grant, pid
+        return pid
 
     async def check_name(self, kind: str, parent: str, name: str) -> None:
         existing = (
@@ -135,13 +134,13 @@ class AgentCreation:
         commit = isinstance(body, CreateRequest)
         op = kind + (".create" if commit else ".preview")
         try:
-            grant, pid = await self.authorize(header, kind, parent)
+            pid = await self.authorize(grant, kind, parent)
             draft, summary, checksum = parse_draft(kind, body.content)
             request_id = str(body.request_id)
             binding = hashlib.sha256(
                 json.dumps([gid, kind, pid, parent, request_id, checksum]).encode()
             ).hexdigest()
-            result = dict(requestId=request_id, projectId=pid)
+            result: dict[str, str | bool] = dict(requestId=request_id, projectId=pid)
             if not isinstance(body, CreateRequest):
                 await self.check_name(kind, parent, draft.name)
                 expiry = f"{int(now().timestamp()) + 600:016x}"
@@ -164,7 +163,8 @@ class AgentCreation:
                     await self.check_name(kind, parent, draft.name)
                     if isinstance(draft, RequirementDraft) and draft.document_content:
                         fid = await self.stage_document(uid, pid, draft.document_content)
-                        grant, current = await self.authorize(header, kind, parent)
+                        grant = await self.access.authenticate(header)
+                        current = await self.authorize(grant, kind, parent)
                         if (
                             current != pid
                             or grant.grant_id != gid

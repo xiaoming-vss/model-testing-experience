@@ -13,6 +13,7 @@ from testing_agent.core.errors import (
     ErrProjectNameAlreadyUse,
 )
 from testing_agent.core.sid import new_id
+from testing_agent.domain.project_policy import effective_project_role
 from testing_agent.models.project import Project
 from testing_agent.models.project_member import ProjectMember
 from testing_agent.models.user import User
@@ -24,11 +25,11 @@ from testing_agent.schemas.project import (
 )
 from testing_agent.schemas.project_member import AddProjectMemberRequest
 from testing_agent.services.common import list_payload
+from testing_agent.services.name_conflict import rollback_on_name_conflict
 from testing_agent.services.project_access import (
     ProjectAction,
     allowed_actions,
     is_super_admin,
-    project_role,
     require_project_access,
 )
 from testing_agent.services.resource_deletion import ResourceDeletion, SqlResourceDeletion
@@ -75,27 +76,26 @@ class ProjectService:
             description=body.description,
         )
         self.projects.add(project)
-        await self.projects.commit()
+        async with rollback_on_name_conflict(self.projects):
+            await self.projects.commit()
         await self.projects.refresh(project)
         return dump_project(project, super_admin=bool(user.is_super_admin))
 
     async def list(self, user_id: str) -> dict[str, Any]:
         super_admin = await is_super_admin(self.projects.session, user_id)
-        rows = (
-            await self.projects.list_all_active()
-            if super_admin
-            else await self.projects.list_active_by_user(user_id)
-        )
+        rows = await self.projects.list_with_membership(user_id, super_admin=super_admin)
         return list_payload(
             [
                 dump_project(
                     row,
-                    "owner"
-                    if super_admin
-                    else await project_role(self.projects.session, user_id, row),
+                    effective_project_role(
+                        is_owner=row.user_id == user_id,
+                        member_role=role,
+                        is_super_admin=super_admin,
+                    ),
                     super_admin,
                 )
-                for row in rows
+                for row, role in rows
             ]
         )
 
@@ -121,7 +121,8 @@ class ProjectService:
             if body.description is None:
                 raise ErrBadRequest()
             project.description = body.description
-        await self.projects.commit()
+        async with rollback_on_name_conflict(self.projects):
+            await self.projects.commit()
         await self.projects.refresh(project)
         return dump_project(project, "owner", await is_super_admin(self.projects.session, user_id))
 
@@ -265,11 +266,9 @@ class ProjectService:
             raise ErrProjectNameAlreadyUse()
         await session.delete(member)
         await session.flush()
-        session.add(ProjectMember(project_id=project_id, user_id=user_id, role="member"))
+        session.add(ProjectMember(project_id=project_id, user_id=project.user_id, role="member"))
         project.user_id = target_id
-        try:
+        async with rollback_on_name_conflict(self.projects):
             await session.commit()
-        except IntegrityError as exc:
-            await session.rollback()
-            raise ErrProjectNameAlreadyUse() from exc
-        return dump_project(project, "member", await is_super_admin(session, user_id))
+        admin = await is_super_admin(session, user_id)
+        return dump_project(project, "owner" if admin else "member", admin)

@@ -57,7 +57,7 @@ class FunctionTestSuiteRepository(ResourceRepository):
             .where(
                 FunctionTestSuite.requirement_id == requirement_id,
             )
-            .order_by(FunctionTestSuite.created_at.desc())
+            .order_by(FunctionTestSuite.created_at.desc(), FunctionTestSuite.id.desc())
         )
 
     async def list_by_project(
@@ -80,9 +80,3 @@ class FunctionTestSuiteRepository(ResourceRepository):
         return await self._with_case_counts(
             statement.order_by(FunctionTestSuite.created_at.desc(), FunctionTestSuite.id.desc())
         )
-
-    def add(self, suite: FunctionTestSuite) -> None:
-        self.session.add(suite)
-
-    async def refresh(self, suite: FunctionTestSuite) -> None:
-        await self.session.refresh(suite)

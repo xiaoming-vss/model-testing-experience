@@ -111,7 +111,9 @@ class FunctionTestCaseRepository(ResourceRepository):
         return list(
             (
                 await self.session.scalars(
-                    select(FunctionTestCase).where(*conditions).order_by(FunctionTestCase.order_no)
+                    select(FunctionTestCase)
+                    .where(*conditions)
+                    .order_by(FunctionTestCase.order_no, FunctionTestCase.id)
                 )
             ).all()
         )
@@ -243,9 +245,3 @@ class FunctionTestCaseRepository(ResourceRepository):
             .order_by(ResourceBinding.id.asc())
             .limit(1)
         )
-
-    def add(self, case: FunctionTestCase) -> None:
-        self.session.add(case)
-
-    async def refresh(self, case: FunctionTestCase) -> None:
-        await self.session.refresh(case)
