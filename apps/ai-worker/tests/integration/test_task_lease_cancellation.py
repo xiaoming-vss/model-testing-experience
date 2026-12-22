@@ -16,8 +16,8 @@ import httpx
 
 from testing_agent_ai_worker.agent import create_agent
 from testing_agent_ai_worker.agent.cancellation import TaskCancellation, run_task_async
-from testing_agent_ai_worker.agent.pi import _CHILDREN
 from testing_agent_ai_worker.config.models import PiConfig
+from testing_agent_ai_worker.core.children import children
 from testing_agent_ai_worker.models.execution import TaskResult, TaskStatus
 from testing_agent_ai_worker.models.task import Task, TaskPayload
 from testing_agent_ai_worker.platform.result_sink import HeartbeatAck
@@ -232,7 +232,7 @@ else:
                 self.assertTrue(live_process(pgid) and live_process(child))
                 sink.terminal.set()
                 self.assertIsNone(terminal.result(2))
-                self.assertNotIn(pgid, _CHILDREN)
+                self.assertNotIn(pgid, children.pids)
                 self.assertFalse(live_process(pgid) or live_process(child))
                 self.assertTrue(live_process(keep_pid))
                 self.assertFalse(sibling.done())

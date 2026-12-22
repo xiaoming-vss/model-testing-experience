@@ -294,6 +294,7 @@ class CheckpointOutbox(_ScopedOutbox):
                         finished_at=entry.failed_at,
                     ),
                     lease_deadline=cutoff,
+                    checkpoint_failure=True,
                 )
                 entry.state = "failure_saved"
             else:

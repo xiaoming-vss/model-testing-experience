@@ -34,7 +34,9 @@ PENDING_LEASE_GRACE_SECONDS = 60
 MAX_PENDING_OBSERVATIONS = 4096
 OUTBOX_VERSION = 3
 _SCOPE_NAME = re.compile(r"v3-[a-f0-9]{64}")
-_RECORD_NAME = re.compile(r"([A-Za-z0-9_.-]+\.[a-f0-9]{12})\.(?:json|rejected|expired|lock)")
+_RECORD_NAME = re.compile(
+    r"([A-Za-z0-9_.-]+\.[a-f0-9]{12})\.(?:json|rejected|expired|delivered|lock)"
+)
 _TEMP_NAME = re.compile(r"([A-Za-z0-9_.-]+\.[a-f0-9]{12})\.[a-z0-9_]+\.tmp")
 _LEGACY_TEMP_NAME = re.compile(r"\.result-[a-z0-9_]+\.tmp")
 LOGGER = logging.getLogger(__name__)
@@ -44,6 +46,7 @@ LOGGER = logging.getLogger(__name__)
 class OutboxEntry:
     result: TaskResult
     lease_deadline: float | None
+    checkpoint_failure: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -319,6 +322,7 @@ class ResultOutbox(_ScopedOutbox):
         lease_deadline: float,
         rejected: bool = False,
         expired: bool = False,
+        checkpoint_failure: bool = False,
     ) -> Path:
         """Write one result atomically with owner-only permissions."""
 
@@ -340,6 +344,14 @@ class ResultOutbox(_ScopedOutbox):
             "result": result.model_dump(mode="json"),
         }
         with self._entry_lock(target, blocking=True):
+            if checkpoint_failure:
+                # Recovery may follow either the write or the drain. Never reset
+                # the original lease or resurrect a settled attempt.
+                for suffix in (".json", ".delivered", ".rejected", ".expired"):
+                    existing = target.with_suffix(suffix)
+                    if existing.exists():
+                        return existing
+                payload["checkpointFailure"] = True
             self._write_entry(target, payload)
             if target.suffix != ".json":
                 pending = target.with_suffix(".json")
@@ -404,7 +416,11 @@ class ResultOutbox(_ScopedOutbox):
                             failed += 1
                         continue
                     else:
-                        path.unlink()
+                        if entry.checkpoint_failure:
+                            # Atomic local receipt until the diagnostic retention sweep.
+                            path.replace(path.with_suffix(".delivered"))
+                        else:
+                            path.unlink()
                         delivered += 1
                     finally:
                         self._finish_attempt(path)
@@ -434,6 +450,7 @@ class ResultOutbox(_ScopedOutbox):
         return OutboxEntry(
             result=TaskResult.model_validate(payload.get("result")),
             lease_deadline=self._local_lease_deadline(payload),
+            checkpoint_failure=payload.get("checkpointFailure") is True,
         )
 
     @staticmethod
