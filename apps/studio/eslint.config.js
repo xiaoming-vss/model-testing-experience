@@ -9,9 +9,6 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = path.dirname(fileURLToPath(import.meta.url))
-const featureBoundaryBudget = JSON.parse(
-  fs.readFileSync(path.join(root, 'scripts/feature-boundary-budget.json'), 'utf8'),
-)
 const sizeBudget = JSON.parse(
   fs.readFileSync(path.join(root, 'scripts/size-budget.json'), 'utf8'),
 )
@@ -30,7 +27,6 @@ const sizeBudgets = Object.entries(sizeBudget.files).map(([file, budget]) => ({
 const featureNames = fs.readdirSync(path.join(root, 'src/features'), { withFileTypes: true })
   .filter((entry) => entry.isDirectory())
   .map((entry) => entry.name)
-const boundaryBaselineFiles = [...new Set(Object.keys(featureBoundaryBudget.violations ?? {}).map(key => key.split(' -> ')[0]))]
 const featureInternalDirs = [
   'components', 'pages', 'hooks', 'utils', 'styles', 'config', 'constants',
   'store', 'workers', 'fixtures', '__fixtures__',
@@ -112,10 +108,5 @@ export default defineConfig([
       }],
     },
   })),
-  {
-    // Existing violations are ratcheted by scripts/check-feature-boundaries.mjs.
-    files: boundaryBaselineFiles,
-    rules: { 'no-restricted-imports': 'off' },
-  },
   ...sizeBudgets,
 ])

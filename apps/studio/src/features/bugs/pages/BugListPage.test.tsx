@@ -1,6 +1,6 @@
 import { seedOwnerProject } from '@/test/projectAccess'
 import { useWorkbenchStore } from '@/domain/projects/store/workbench.store'
-import { useAuthStore } from '@/features/auth/store/auth.store'
+import { useAuthStore } from '@/domain/auth/store/auth.store'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'

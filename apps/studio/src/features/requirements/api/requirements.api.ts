@@ -9,7 +9,7 @@ import type {
   RequirementDocumentUploadPayload,
   RequirementUpdatePayload,
 } from '../types'
-import { normalizeRequirementDocumentType } from '../utils/requirementDocument'
+import { normalizeRequirementDocumentType } from '@/domain/requirements/requirementDocument'
 
 function buildRequirementJsonBody(body: RequirementCreatePayload | RequirementUpdatePayload) {
   const payload: Record<string, string> = {}

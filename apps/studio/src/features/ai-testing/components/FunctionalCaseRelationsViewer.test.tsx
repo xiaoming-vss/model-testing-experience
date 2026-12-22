@@ -15,7 +15,7 @@ vi.mock('@/shared/components/JsonEditor/JsonEditor', () => ({
     <textarea aria-label="图谱 JSON" value={value} readOnly />
   ),
 }))
-vi.mock('./FunctionalCaseRelationsGraph', () => ({
+vi.mock('@/domain/case-relations/components/FunctionalCaseRelationsGraph', () => ({
   FunctionalCaseRelationsGraph: ({ content }: { content: string }) => (
     <div data-testid="relations-content">{content}</div>
   ),

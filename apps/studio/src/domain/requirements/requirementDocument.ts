@@ -1,4 +1,4 @@
-import type { Requirement } from '@/features/requirements/types'
+import type { Requirement } from '@/services/api'
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? ''
 const API_PROXY_TARGET = import.meta.env.VITE_API_PROXY_TARGET ?? ''
 

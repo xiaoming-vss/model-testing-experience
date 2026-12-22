@@ -31,7 +31,7 @@ export const useAuthStore = create<AuthState>((set) => ({
   },
 }))
 
-// shared/api must not import a feature store; the auth feature registers the
+// shared/api must not import a feature store; the auth domain registers the
 // request-layer bridge once when this module is loaded.
 configureRequestAuth({
   getToken: () => useAuthStore.getState().token,

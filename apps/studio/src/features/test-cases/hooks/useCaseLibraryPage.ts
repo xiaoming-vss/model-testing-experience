@@ -9,7 +9,7 @@ import {
   buildCaseFormValues,
   createDefaultCaseFormValues,
   type FunctionCaseFormValues,
-} from '@/features/test-cases/utils/caseForm'
+} from '@/domain/cases/utils/caseForm'
 import {
   ApiError,
   api,

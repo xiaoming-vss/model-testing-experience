@@ -3,7 +3,7 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, expect, it, vi } from 'vitest'
-import { useAuthStore } from '@/features/auth/store/auth.store'
+import { useAuthStore } from '@/domain/auth/store/auth.store'
 import { useWorkbenchStore } from '@/domain/projects/store/workbench.store'
 import { AppShell } from './AppShell'
 import { TestThemeProvider } from '@/test/TestThemeProvider'

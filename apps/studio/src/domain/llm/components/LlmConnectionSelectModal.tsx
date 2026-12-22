@@ -1,5 +1,5 @@
 import { ProjectActionButton } from '@/domain/projects/components/ProjectActionButton'
-import taskStyles from '../styles/ai-task-detail.module.css'
+import taskStyles from '../styles/connection.module.css'
 import { LinkOutlined } from '@ant-design/icons'
 import { Alert, Button, Empty, Input, Modal, Radio, Space, Spin, Switch, Tag, Typography, theme } from 'antd'
 import { useQuery } from '@tanstack/react-query'

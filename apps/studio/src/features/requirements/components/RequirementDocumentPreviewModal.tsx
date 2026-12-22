@@ -15,14 +15,14 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import { useAuthStore } from '@/features/auth/store/auth.store'
+import { useAuthStore } from '@/domain/auth/store/auth.store'
 import type { Requirement } from '@/features/requirements/types'
 import {
   getRequirementDocumentDisplayName,
   isWordRequirementDocument as isWordDocument,
   resolveRequirementDocumentPreviewUrl,
   resolveRequirementDocumentUrl,
-} from '@/features/requirements/utils/requirementDocument'
+} from '@/domain/requirements/requirementDocument'
 import { api } from '@/services/api'
 import { message } from '@/shared/utils/feedback'
 import { getErrorMessage } from '@/utils/format'

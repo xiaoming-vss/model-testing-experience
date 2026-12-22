@@ -3,7 +3,7 @@ import { ApiError } from '@/shared/api/request'
 import { message } from '@/shared/utils/feedback'
 import { getErrorMessage } from '@/utils/format'
 import { authApi } from '../api/auth.api'
-import { useAuthStore } from '../store/auth.store'
+import { useAuthStore } from '@/domain/auth/store/auth.store'
 
 export function useLogout() {
   const queryClient = useQueryClient()
