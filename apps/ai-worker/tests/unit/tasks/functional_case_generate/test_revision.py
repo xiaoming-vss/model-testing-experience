@@ -5,6 +5,7 @@ import unittest
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 from testing_agent_ai_worker.config.models import PiConfig
 from testing_agent_ai_worker.models.task import Task, TaskPayload
@@ -129,7 +130,7 @@ class FunctionalRevisionTests(unittest.TestCase):
     def test_checkpoint_revision_passes_images_as_media(self):
         downloads, calls = [], []
 
-        def skill(**kwargs):
+        async def skill(**kwargs):
             calls.append(kwargs)
             return '{"updated":true}'
 
@@ -150,14 +151,14 @@ class FunctionalRevisionTests(unittest.TestCase):
     def test_final_revision_passes_images_to_detailed_batches(self):
         downloads, calls = [], []
 
-        def batches(**kwargs):
+        async def batches(**kwargs):
             calls.append(kwargs)
             return '{"cases":[{"name":"revised"}]}'
 
         executor = FunctionalCaseExecutor(
             agent_config=PiConfig(),
             detailed_batch_runner=batches,
-            skill_runner=lambda **kwargs: self.fail("must not rerun upstream"),
+            skill_runner=AsyncMock(side_effect=AssertionError("must not rerun upstream")),
             attachment_downloader=self.downloader(downloads),
         )
         executor.execute(
@@ -177,7 +178,7 @@ class FunctionalRevisionTests(unittest.TestCase):
             with self.subTest(stage=stage):
                 calls, progress = [], []
 
-                def skill(**kwargs):
+                async def skill(**kwargs):
                     calls.append(kwargs)
                     return '{"updated":true}'
 
@@ -265,9 +266,9 @@ class FunctionalRevisionTests(unittest.TestCase):
             for name in ("design-audit.md", "independent-review.md"):
                 (ref / name).write_text("审查规则")
 
-            def skill(**kwargs):
+            async def skill(**kwargs):
                 kwargs["workspace"] = tmp
-                return run_functional_skill_step(**kwargs, from_config=lambda **_: bot)
+                return await run_functional_skill_step(**kwargs, from_config=lambda **_: bot)
 
             FunctionalCaseExecutor(agent_config=PiConfig(), skill_runner=skill).execute(
                 task, datetime.now().astimezone(), progress.append
@@ -297,14 +298,14 @@ class FunctionalRevisionTests(unittest.TestCase):
     def test_final_revision_uses_current_cases_and_clears_instruction(self):
         calls = []
 
-        def batches(**kwargs):
+        async def batches(**kwargs):
             calls.append(kwargs)
             return '{"cases":[{"name":"revised"}]}'
 
         executor = FunctionalCaseExecutor(
             agent_config=PiConfig(),
             detailed_batch_runner=batches,
-            skill_runner=lambda **kwargs: self.fail("must not rerun upstream"),
+            skill_runner=AsyncMock(side_effect=AssertionError("must not rerun upstream")),
         )
         result = executor.execute(
             self.task("detailed_cases"),
@@ -451,7 +452,7 @@ class FunctionalRevisionTests(unittest.TestCase):
         self.assertEqual([item["case_id"] for item in cases], ["case-b"])
 
     def test_revision_summary_reports_how_many_cases_were_removed(self):
-        def batches(**kwargs):
+        async def batches(**kwargs):
             return json.dumps({"cases": [{"case_id": "case-b", **case("验证登录失败", "login")}]})
 
         task = self.task("detailed_cases")
@@ -469,7 +470,7 @@ class FunctionalRevisionTests(unittest.TestCase):
         result = FunctionalCaseExecutor(
             agent_config=PiConfig(),
             detailed_batch_runner=batches,
-            skill_runner=lambda **kwargs: self.fail("must not rerun upstream"),
+            skill_runner=AsyncMock(side_effect=AssertionError("must not rerun upstream")),
         ).execute(task, datetime.now().astimezone(), lambda _: None)
 
         summary = json.loads(result.result_summary_json)

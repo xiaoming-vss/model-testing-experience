@@ -31,6 +31,7 @@ from testing_agent_ai_worker.models.task import Task
 from testing_agent_ai_worker.platform.http_client import RequestStartExpired, lease_rejected
 from testing_agent_ai_worker.platform.result_sink import ResultSink
 from testing_agent_ai_worker.platform.task_reads import TaskReadLease, bind_task_reads
+from testing_agent_ai_worker.tasks.retention import cleanup_delivered_batch
 from testing_agent_ai_worker.worker.checkpoint_outbox import (
     PERSISTENCE_FAILURE,
     CheckpointEntry,
@@ -398,7 +399,7 @@ class WorkerRunner:
 
         if result is not None:
             if self._submit_result(task, result, lease_state, stopped):
-                reporter.after_delivery.close()
+                cleanup_delivered_batch(result._completed_batch)
         elif checkpoint_outbox is not None:
             LOGGER.error(
                 "task returned no result or checkpoint: task_id=%s attempt_id=%s stage=%s",

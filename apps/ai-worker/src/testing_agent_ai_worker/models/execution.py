@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from contextlib import ExitStack
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
+from pathlib import Path
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr
 
 from .task import Task
 
@@ -33,6 +33,8 @@ class TaskResult(BaseModel):
     error_message: str | None = None
     started_at: datetime
     finished_at: datetime
+    # Local acknowledgement metadata, never part of the platform result.
+    _completed_batch: Path | None = PrivateAttr(default=None)
 
     @classmethod
     def failed(cls, task: Task, started_at: datetime, message: str) -> TaskResult:
@@ -72,7 +74,6 @@ class TaskCheckpoint(BaseModel):
 class TaskReporter:
     progress: Callable[[TaskProgress], None]
     checkpoint: Callable[[TaskCheckpoint], None]
-    after_delivery: ExitStack = field(default_factory=ExitStack)
 
     def __call__(self, event: TaskProgress) -> None:
         self.progress(event)

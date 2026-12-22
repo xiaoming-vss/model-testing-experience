@@ -18,13 +18,14 @@ from typing import Protocol, Sequence
 from urllib.parse import urlsplit, urlunsplit
 
 from testing_agent_ai_worker.agent.paths import resolve_runtime_paths, resolve_task_workspace
-from testing_agent_ai_worker.config.models import AgentBackendConfig
+from testing_agent_ai_worker.agent.pi_sessions import sweep_sessions
+from testing_agent_ai_worker.config.models import AgentBackendConfig, PiConfig
 from testing_agent_ai_worker.core.children import run_child
 from testing_agent_ai_worker.models.task import GitlabCredentials, RepositoryBinding, Task
+from testing_agent_ai_worker.tasks.retention import RETENTION_HOURS, sweep_model_artifacts
 from testing_agent_ai_worker.tasks.retention import (
     retain_failed_workspace as retain_failed_workspace,
 )
-from testing_agent_ai_worker.tasks.retention import sweep_model_artifacts
 
 # Git needs PATH plus temporary/locale settings. HOME and every credential are
 # supplied explicitly by git_env(); unrelated worker secrets never inherit.
@@ -120,7 +121,10 @@ def sweep_expired_workspaces(
 def sweep_task_artifacts(agent_config: AgentBackendConfig) -> None:
     now = datetime.now(UTC)
     sweep_expired_workspaces(agent_config, now=now)
-    sweep_model_artifacts(resolve_runtime_paths(agent_config).workspaces_dir, now)
+    paths = resolve_runtime_paths(agent_config)
+    sweep_model_artifacts(paths.workspaces_dir, now)
+    if isinstance(agent_config, PiConfig):
+        sweep_sessions(paths.runtime_root / "sessions", now.timestamp() - RETENTION_HOURS * 3600)
 
 
 def prepare_task_run_root(
