@@ -8,7 +8,11 @@ from typing import Any
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from testing_agent.core.enums import RUN_TERMINAL_STATUSES, PerfRunStatus
+from testing_agent.core.enums import (
+    PERF_RUN_TERMINAL_STATUSES,
+    RUN_TERMINAL_STATUSES,
+    PerfRunStatus,
+)
 from testing_agent.core.errors import (
     AppError,
     ErrBadRequest,
@@ -159,24 +163,34 @@ class PerfWorkerService:
         if task.worker_id and task.worker_id != worker_id:
             raise ErrForbidden()
 
-    async def started(self, task_id: str, worker_id: str, started_at: str) -> None:
+    async def started(self, task_id: str, worker_id: str, started_at: str) -> dict[str, Any]:
         task = await find_task(self.session, "perf", task_id)
         if task.status in RUN_TERMINAL_STATUSES:
             self._ensure_terminal_worker(task, worker_id)
             await self.repository.commit()
-            return
+            return PerfHeartbeatResponse(stop_requested=True, lease_seconds=0).model_dump(
+                by_alias=True
+            )
         await authorize_execution(self.session, task)
         ensure_worker_match(task, worker_id)
-        if task.status == "stopping":
+        run = await get_run(self.session, task)
+        if run is None:
+            raise ErrNotFound()
+        if run.status in PERF_RUN_TERMINAL_STATUSES:
             await self.repository.commit()
-            return
+            return PerfHeartbeatResponse(stop_requested=True, lease_seconds=0).model_dump(
+                by_alias=True
+            )
+        if task.status == "stopping" or run.status == "stopping":
+            renew_task_lease(task, PERF_LEASE_SECONDS)
+            await self.repository.commit()
+            return PerfHeartbeatResponse(
+                stop_requested=True, lease_seconds=PERF_LEASE_SECONDS
+            ).model_dump(by_alias=True)
         parsed = parse_event_time(started_at)
         if started_at and parsed is None:
             raise ErrBadRequest()
         now = datetime.now(UTC)
-        run = await get_run(self.session, task)
-        if run is None:
-            raise ErrNotFound()
         if run.status == PerfRunStatus.QUEUED.value:
             run.status = PerfRunStatus.RUNNING.value
         run.started_at = parsed or now
@@ -189,6 +203,9 @@ class PerfWorkerService:
         task.started_at = parsed or now
         await self.repository.commit()
         await on_child_started_after_commit(self.session, task.run_id)
+        return PerfHeartbeatResponse(
+            stop_requested=False, lease_seconds=PERF_LEASE_SECONDS
+        ).model_dump(by_alias=True)
 
     async def heartbeat(self, task_id: str, worker_id: str) -> dict[str, Any]:
         task = await find_task(self.session, "perf", task_id)

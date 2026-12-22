@@ -333,3 +333,28 @@ async def test_canceled_download_removes_partial_and_keeps_previous_file(tmp_pat
         await client.close()
     assert destination.read_bytes() == b"previous"
     assert list(tmp_path.iterdir()) == [destination]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(204),
+        httpx.Response(200, json={}),
+        httpx.Response(200, json={"stopRequested": True, "leaseSeconds": 30}),
+    ],
+)
+async def test_started_negotiates_lease_status(tmp_path, response):
+    def handler(request):
+        assert request.headers["Prefer"] == "return=representation"
+        return response
+
+    client = ControlPlaneClient(_settings(tmp_path), transport=httpx.MockTransport(handler))
+    try:
+        state = await client.started("t", "w", "")
+        if response.content and response.json():
+            assert state and state.stop_requested and state.lease_seconds == 30
+        else:
+            assert state is None
+    finally:
+        await client.close()

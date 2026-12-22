@@ -723,3 +723,42 @@ async def test_unexpected_heartbeat_failure_stops_run_without_logging_secrets(
     assert window.lost and poller.stop_event.is_set()
     assert poller.stop_reason is StopReason.LEASE_LOST
     assert "RuntimeError" in caplog.text and "SECRET" not in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("seconds", [0, 60])
+async def test_stop_during_started_skips_launch(tmp_path, seconds, monkeypatch):
+    client = FakeClient()
+
+    async def started(*args):
+        return HeartbeatResponse(stop_requested=True, lease_seconds=seconds)
+
+    monkeypatch.setattr(client, "started", started)
+    monkeypatch.setattr(
+        "testing_agent_perf_worker.worker.poller.compile_run_spec",
+        lambda *a, **kw: pytest.fail("unexpected compile"),
+    )
+    poller = PerfPoller(_settings(tmp_path), client=client)  # type: ignore[arg-type]
+    await poller._execute(_CLAIM)
+    assert [item["status"] for item in client.completions] == (["canceled"] if seconds else [])
+
+
+@pytest.mark.asyncio
+async def test_started_response_cannot_extend_window_by_transport_delay(tmp_path, monkeypatch):
+    client = FakeClient()
+    now = 100.0
+    monkeypatch.setattr(poller_module, "time", type("Clock", (), {"monotonic": lambda: now}))
+
+    async def started(*args):
+        nonlocal now
+        now += 3
+        return HeartbeatResponse(stop_requested=False, lease_seconds=2)
+
+    monkeypatch.setattr(client, "started", started)
+    monkeypatch.setattr(
+        poller_module, "compile_run_spec", lambda *a, **kw: pytest.fail("expired start")
+    )
+    poller = PerfPoller(_settings(tmp_path), client=client)  # type: ignore[arg-type]
+    await poller._execute(_CLAIM)
+    assert poller.stop_reason == StopReason.LEASE_LOST
+    assert not client.completions
