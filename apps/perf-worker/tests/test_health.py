@@ -85,7 +85,7 @@ def test_malformed_health_files_fail_closed(tmp_path):
     health = HealthFile(tmp_path / "health", 90)
     health.path.write_bytes(b"\xff")
     assert not health.healthy()
-    for pid in [True, 2**100]:
+    for pid in [-1, True, 2**100, "1"]:
         health.path.write_text(
             json.dumps({"pid": pid, "progressAt": datetime.now(UTC).isoformat()})
         )

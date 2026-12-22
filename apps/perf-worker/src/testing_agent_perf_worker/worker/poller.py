@@ -36,7 +36,7 @@ from ..core.errors import (
 )
 from ..core.io import write_secure_text
 from ..runner.k6 import K6Execution, K6Runner
-from ..runner.workspace import Workspace
+from ..runner.workspace import Workspace, cleanup_confirmed
 from ..worker.health import HealthFile
 from ..worker.lease import ExecutionWindow
 
@@ -85,7 +85,15 @@ class PerfPoller:
         try:
             await K6Runner(self.settings).check_version()
             self.health.progress("polling")
+            next_cleanup = 0.0
             while not self.shutdown_event.is_set():
+                if loop.time() >= next_cleanup:
+                    await asyncio.to_thread(
+                        cleanup_confirmed, Path(self.settings.runner.workspace_root)
+                    )
+                    next_cleanup = loop.time() + 3600
+                    if self.shutdown_event.is_set():
+                        break
                 try:
                     claim = await self.client.claim(self.worker_id)
                 except LeaseLostError as exc:
@@ -308,7 +316,7 @@ class PerfPoller:
                         preflight_error = str(exc)
             if execution is not None and compiled is not None:
                 result = self._apply_stop_reason(
-                    build_result(snapshot.run_spec, compiled, execution), execution
+                    build_result(snapshot.run_spec, compiled, execution)
                 )
             elif self.stop_reason is not None:
                 result = _stop_result(claim.run_id, self.stop_reason, started_iso)
@@ -416,8 +424,9 @@ class PerfPoller:
             self.stop_reason = reason
         self.stop_event.set()
 
-    def _apply_stop_reason(self, result: RunResult, execution: K6Execution) -> RunResult:
-        if not execution.stopped or self.stop_reason is None:
+    def _apply_stop_reason(self, result: RunResult) -> RunResult:
+        # A stop may arrive as k6 exits successfully, before the result is frozen.
+        if self.stop_reason is None:
             return result
         status, outcome, _before, after = _STOP_RESULTS[self.stop_reason]
         return result.model_copy(
@@ -431,15 +440,26 @@ class PerfPoller:
         workspace: Workspace | None,
         window: ExecutionWindow,
     ) -> None:
+        reported_text = result.model_dump_json(by_alias=True, indent=2)
         if workspace is not None:
-            workspace.write_result(result.model_dump_json(by_alias=True, indent=2))
+            workspace.write_result(reported_text)
         payload = result.model_dump(by_alias=True, mode="json")
         payload["workerId"] = self.worker_id
         attempt = 0
         while window.alive():
             try:
                 async with asyncio.timeout(window.remaining_seconds()):
-                    await self.client.complete(claim.task_id, payload)
+                    receipt = await self.client.complete(claim.task_id, payload)
+                if receipt.get("taskId") != claim.task_id or receipt.get("status") not in (
+                    "success",
+                    "failed",
+                    "error",
+                    "canceled",
+                ):
+                    logger.warning("Completion not confirmed task_id=%s", claim.task_id)
+                    return
+                if workspace is not None:
+                    workspace.confirm(reported_text)
                 return
             except TimeoutError:
                 logger.error("completion abandoned after lease loss task_id=%s", claim.task_id)

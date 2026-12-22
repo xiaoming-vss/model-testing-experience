@@ -55,7 +55,7 @@ def test_run_once_completes(tmp_path: Path) -> None:
 
     result = asyncio.run(run_once(settings, FIXTURES / "case.yaml"))
 
-    workspace = Path(settings.runner.workspace_root) / "fixture-run-001"
+    (workspace,) = Path(settings.runner.workspace_root).glob("fixture-run-001-*")
     assert result.status is RunStatus.COMPLETED
     assert result.outcome is RunOutcome.PASSED
     assert result.summary is not None
