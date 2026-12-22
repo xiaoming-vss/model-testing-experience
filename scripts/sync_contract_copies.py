@@ -39,9 +39,14 @@ def main() -> None:
             else:
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 destination.write_bytes(content)
-        if not args.check:
-            for directory in group.get("ensure_init", []):
-                (ROOT / directory / "__init__.py").touch()
+        for directory in group.get("ensure_init", []):
+            marker = ROOT / directory / "__init__.py"
+            if args.check:
+                if not marker.is_file():
+                    drift.append(str(marker.relative_to(ROOT)))
+            elif not marker.exists():
+                marker.parent.mkdir(parents=True, exist_ok=True)
+                marker.touch()
     if drift:
         raise SystemExit("Contract drift: " + ", ".join(drift))
     print(f"{len(groups)} contract groups are synchronized.")
