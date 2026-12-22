@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import inspect
 import json
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 
 from testing_agent_ai_worker.agent.base import AgentResult
@@ -22,10 +22,7 @@ from testing_agent_ai_worker.worker.runner import TaskExecutor
 TEST_REPORT_SKILL_NAME = TEST_REPORT_SKILL
 
 
-def _resolve_report_text(result) -> str:
-    """Bridge sync test doubles and the async skill step; a returned result is complete."""
-
-    resolved = run_task_async(result) if inspect.isawaitable(result) else result
+def _report_text(resolved: AgentResult) -> str:
     if not isinstance(resolved, AgentResult):
         raise UserFacingError("测试报告技能没有返回模型结果")
     if not resolved.content.strip():
@@ -40,7 +37,7 @@ class TestReportExecutor(TaskExecutor):
         self,
         *,
         agent_config: AgentBackendConfig,
-        skill_runner=run_skill_step,
+        skill_runner: Callable[..., Awaitable[AgentResult]] = run_skill_step,
         skill_name: str = TEST_REPORT_SKILL_NAME,
     ) -> None:
         self.agent_config = agent_config
@@ -78,7 +75,7 @@ class TestReportExecutor(TaskExecutor):
         )
 
         with task_config_path(agent_config=self.agent_config, task=task) as config_path:
-            report_text = _resolve_report_text(
+            result = run_task_async(
                 self.skill_runner(
                     input_text=input_text,
                     session_key=self._resolve_report_session_key(task),
@@ -89,6 +86,7 @@ class TestReportExecutor(TaskExecutor):
                 )
             )
 
+        report_text = _report_text(result)
         return TaskResult(
             task_id=task.task_id,
             attempt_id=task.attempt_id,

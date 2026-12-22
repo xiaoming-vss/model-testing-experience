@@ -197,7 +197,7 @@ class ApiStageExecutionTests(unittest.TestCase):
         ]
         calls = []
 
-        def stage_runner(**kwargs):
+        async def stage_runner(**kwargs):
             calls.append(kwargs)
             return outputs[len(calls) - 1]
 
@@ -254,7 +254,7 @@ class ApiStageExecutionTests(unittest.TestCase):
                 captured["download"] = kwargs
                 return [{"sourcePath": "/tmp/example.png"}]
 
-        def runner(**kwargs):
+        async def runner(**kwargs):
             captured.update(kwargs)
             return '{"login":{"path":"/login","method":"POST"}}'
 

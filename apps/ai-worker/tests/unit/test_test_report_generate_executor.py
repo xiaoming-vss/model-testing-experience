@@ -21,7 +21,7 @@ class _RecordingSkillRunner:
         self.output = output
         self.calls: list[dict[str, object]] = []
 
-    def __call__(self, **kwargs):
+    async def __call__(self, **kwargs):
         self.calls.append(kwargs)
         return AgentResult(content=self.output, finish_reason="stop")
 
@@ -95,7 +95,7 @@ class TestReportExecutorTest(unittest.TestCase):
 
     def test_incomplete_model_run_is_not_published(self) -> None:
         class IncompleteRun:
-            def __call__(self, **kwargs):
+            async def __call__(self, **kwargs):
                 raise AgentOutputError(
                     "模型在限定轮次内没有完成生成，请缩小任务范围或简化指令后重试"
                 )
