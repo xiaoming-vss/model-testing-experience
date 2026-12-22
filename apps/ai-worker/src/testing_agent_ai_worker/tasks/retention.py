@@ -159,6 +159,15 @@ def active_batches(workspace: Path) -> Iterator[Path]:
         os.close(fd)
 
 
+def cleanup_delivered_batch(completed: Path | None) -> None:
+    if completed is None:
+        return
+    try:
+        remove_batches(completed.parent.parent, completed=completed)
+    except OSError as exc:
+        LOGGER.warning("delivered batch cleanup failed: error_type=%s", type(exc).__name__)
+
+
 def remove_batches(workspace: Path, *, completed: Path | None = None, cutoff: float = 0) -> None:
     """Skip live tasks and only remove our own completed or expired batch directories."""
     root = workspace / "functional-batches"
@@ -176,7 +185,14 @@ def remove_batches(workspace: Path, *, completed: Path | None = None, cutoff: fl
                 ):
                     continue
                 if path == completed or (completed is None and _abandoned(path, cutoff)):
-                    _remove_artifact(path)
+                    batch_fd = os.open(path, os.O_DIRECTORY | os.O_NOFOLLOW)
+                    try:
+                        fcntl.flock(batch_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        _remove_artifact(path)
+                    except BlockingIOError:
+                        continue
+                    finally:
+                        os.close(batch_fd)
             if not any(root.iterdir()):
                 root.rmdir()
         finally:

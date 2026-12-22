@@ -56,6 +56,34 @@ def _drain_while_paused(directory, entered, release):
 
 
 class ResultOutboxTests(unittest.TestCase):
+    def test_cleanup_error_cannot_retry_a_delivered_result(self):
+        with tempfile.TemporaryDirectory() as temp:
+            workspaces = Path(temp).resolve() / "workspaces"
+            outbox = _outbox(temp, workspaces=workspaces)
+            result = _result()
+            task_key = hashlib.sha256(result.task_id.encode()).hexdigest()[:24]
+            result._completed_batch = (
+                workspaces
+                / ("project-" + "a" * 24)
+                / f"task-{task_key}"
+                / "functional-batches"
+                / ("b" * 64)
+            )
+            path = outbox.save(result, lease_deadline=time.monotonic() + 30)
+            with (
+                patch(
+                    "testing_agent_ai_worker.tasks.retention.remove_batches",
+                    side_effect=OSError("SECRET-MARKER"),
+                ) as cleanup,
+                self.assertLogs("testing_agent_ai_worker.tasks.retention", level="WARNING") as logs,
+            ):
+                outcome = outbox.drain(lambda result, deadline: None)
+            cleanup.assert_called_once()
+            self.assertNotIn("SECRET-MARKER", str(logs.output))
+            self.assertEqual(outcome.delivered, 1)
+            self.assertEqual(outcome.failed, 0)
+            self.assertFalse(path.exists())
+
     def test_recovery_waits_for_each_saved_record_to_be_attempted(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             outbox = _outbox(temp_dir)

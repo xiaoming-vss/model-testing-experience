@@ -261,7 +261,7 @@ class RelationCheckpointTests(unittest.TestCase):
     def _assert_relation_stage_inputs(self, legacy_config):
         calls, progress = [], []
 
-        def skill_runner(**kwargs):
+        async def skill_runner(**kwargs):
             calls.append(kwargs)
             return json.dumps(relation_output())
 
@@ -327,7 +327,7 @@ class RelationCheckpointTests(unittest.TestCase):
         self.assertEqual(summary["linkedCaseCount"], 6)
 
     def test_relation_stage_fails_without_platform_case_ids(self):
-        def unexpected_skill_runner(**kwargs):
+        async def unexpected_skill_runner(**kwargs):
             raise AssertionError("缺少平台 case_id 时不应调用模型")
 
         with tempfile.TemporaryDirectory() as tmp:

@@ -113,6 +113,7 @@ def build_task_runner(
         worker_id=result_sink.worker_id,
         platform_url=resolved_client.base_url,
         completed_path=result_sink.completed_path_template,
+        workspaces=resolve_runtime_paths(settings.agent.active).workspaces_dir,
     )
     return WorkerRunner(
         executor=WorkerTaskDispatcherExecutor(

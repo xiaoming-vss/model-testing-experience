@@ -17,6 +17,7 @@ from uuid import uuid4
 
 from testing_agent_ai_worker.agent.base import AgentResult, incomplete_output_error
 from testing_agent_ai_worker.agent.cancellation import ensure_task_active
+from testing_agent_ai_worker.agent.pi_sessions import active_session
 from testing_agent_ai_worker.core.children import children, kill_group, run_child
 from testing_agent_ai_worker.core.errors import UserFacingError
 
@@ -134,7 +135,7 @@ class Pi:
             hashlib.sha256((str(self.workspace) + "\0" + session_key).encode()).hexdigest()
             + ".jsonl"
         )
-        with TemporaryDirectory(prefix="pi-agent-", dir=runtime) as temp:
+        with active_session(session), TemporaryDirectory(prefix="pi-agent-", dir=runtime) as temp:
             agent_dir = Path(temp)
             model = {
                 "id": c["model"],

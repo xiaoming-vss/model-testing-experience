@@ -25,8 +25,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
-from testing_agent_ai_worker.models.execution import TaskResult
+from testing_agent_ai_worker.models.execution import TaskResult, TaskStatus
 from testing_agent_ai_worker.platform.http_client import RequestStartExpired, lease_rejected
+from testing_agent_ai_worker.tasks.retention import cleanup_delivered_batch
 
 DEFAULT_RETENTION_SECONDS = 7 * 24 * 60 * 60
 # The AI claim and renewal paths in Control Plane grant at most 30 seconds.
@@ -47,6 +48,7 @@ class OutboxEntry:
     result: TaskResult
     lease_deadline: float | None
     checkpoint_failure: bool = False
+    completed_batch: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -282,6 +284,7 @@ class ResultOutbox(_ScopedOutbox):
         worker_id: str,
         platform_url: str,
         completed_path: str,
+        workspaces: Path | None = None,
         retention_seconds: float = DEFAULT_RETENTION_SECONDS,
     ) -> None:
         super().__init__(
@@ -291,6 +294,7 @@ class ResultOutbox(_ScopedOutbox):
             endpoint_path=completed_path,
             retention_seconds=retention_seconds,
         )
+        self._workspaces = workspaces
         self._recovery = threading.Condition()
         self._saved = self._polled = 0
         self._awaiting_attempt: set[Path] = set()
@@ -343,6 +347,9 @@ class ResultOutbox(_ScopedOutbox):
             ).isoformat(),
             "result": result.model_dump(mode="json"),
         }
+        batch = result._completed_batch
+        if batch is not None and self._workspaces and batch.is_relative_to(self._workspaces):
+            payload["completedBatch"] = batch.relative_to(self._workspaces).as_posix()
         with self._entry_lock(target, blocking=True):
             if checkpoint_failure:
                 # Recovery may follow either the write or the drain. Never reset
@@ -422,6 +429,7 @@ class ResultOutbox(_ScopedOutbox):
                         else:
                             path.unlink()
                         delivered += 1
+                        cleanup_delivered_batch(entry.completed_batch)
                     finally:
                         self._finish_attempt(path)
             except FileNotFoundError:
@@ -447,8 +455,22 @@ class ResultOutbox(_ScopedOutbox):
             or payload.get("clockIdentity") != self._clock_identity
         ):
             return None
+        result = TaskResult.model_validate(payload.get("result"))
+        batch = payload.get("completedBatch")
+        completed = None
+        task_key = hashlib.sha256(result.task_id.encode()).hexdigest()[:24]
+        if (
+            self._workspaces
+            and result.status == TaskStatus.SUCCESS
+            and isinstance(batch, str)
+            and re.fullmatch(
+                rf"project-[a-f0-9]{{24}}/task-{task_key}/functional-batches/[a-f0-9]{{64}}", batch
+            )
+        ):
+            completed = self._workspaces / batch
         return OutboxEntry(
-            result=TaskResult.model_validate(payload.get("result")),
+            result=result,
+            completed_batch=completed,
             lease_deadline=self._local_lease_deadline(payload),
             checkpoint_failure=payload.get("checkpointFailure") is True,
         )

@@ -7,6 +7,7 @@ from typing import Any
 
 import yaml
 
+from testing_agent_ai_worker.agent.base import AgentResult
 from testing_agent_ai_worker.agent.paths import resolve_task_workspace
 from testing_agent_ai_worker.config.models import (
     CodeRiskAnalysisConfig,
@@ -97,10 +98,14 @@ class _RecordingPromptRunner:
         self.output = output
         self.calls: list[dict[str, Any]] = []
 
-    def __call__(self, **kwargs):
+    async def __call__(self, **kwargs) -> AgentResult:
         self.calls.append(kwargs)
         if self.output is not None:
-            return self.output
+            return AgentResult(self.output, "stop")
+        return AgentResult(self.valid_report(), "stop")
+
+    @staticmethod
+    def valid_report() -> str:
         return (
             "changeOverview:\n"
             "  summary: 鉴权变更\n"
@@ -115,19 +120,6 @@ class _RecordingPromptRunner:
             "  - gap: 缺少失败路径\n"
             "    suggestion: 增加失败用例\n"
         )
-
-
-class _AsyncPromptRunner:
-    def __init__(self, output: str) -> None:
-        self.output = output
-        self.calls: list[dict[str, Any]] = []
-
-    def __call__(self, **kwargs):
-        self.calls.append(kwargs)
-        return self._result()
-
-    async def _result(self):
-        return self.output
 
 
 class CodeRiskAnalysisExecutorTests(unittest.TestCase):
@@ -202,13 +194,13 @@ class CodeRiskAnalysisExecutorTests(unittest.TestCase):
     def test_execute_success_builds_workspace_prompt_and_receipt(self) -> None:
         runner = _RecordingPromptRunner()
 
-        def check_skill_and_run(**kwargs):
+        async def check_skill_and_run(**kwargs):
             skill = Path(kwargs["workspace"]) / "skills" / CODE_RISK_SKILL
             self.assertEqual((skill / "SKILL.md").read_text(encoding="utf-8"), "代码风险分析规则")
             self.assertEqual(
                 (skill / "references" / "rules.md").read_text(encoding="utf-8"), "证据要求"
             )
-            return runner(**kwargs)
+            return await runner(**kwargs)
 
         executor = self._executor(prompt_runner=check_skill_and_run)
         progresses = []
@@ -245,7 +237,7 @@ class CodeRiskAnalysisExecutorTests(unittest.TestCase):
         self.assertEqual([], runner.calls)
 
     def test_execute_accepts_awaitable_prompt_result(self) -> None:
-        runner = _AsyncPromptRunner(
+        runner = _RecordingPromptRunner(
             "changeOverview: {}\nrisks: []\naffectedCases: []\ncoverageGaps: []\n"
         )
         executor = self._executor(prompt_runner=runner)
@@ -256,7 +248,7 @@ class CodeRiskAnalysisExecutorTests(unittest.TestCase):
         self.assertEqual(1, len(runner.calls))
 
     def test_execute_repairs_invalid_report_at_most_twice(self) -> None:
-        valid_report = _RecordingPromptRunner()()
+        valid_report = _RecordingPromptRunner.valid_report()
         runner = ScriptedPromptRunner(
             [
                 valid_report.replace("evidence: [src/login.py]", "evidence: []"),

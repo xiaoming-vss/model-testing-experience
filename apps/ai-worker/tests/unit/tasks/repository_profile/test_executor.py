@@ -5,6 +5,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from testing_agent_ai_worker.agent.base import AgentResult
 from testing_agent_ai_worker.agent.paths import resolve_task_workspace
 from testing_agent_ai_worker.config.models import NanobotConfig, PiConfig
 from testing_agent_ai_worker.models.execution import TaskStatus
@@ -86,14 +87,14 @@ class _PromptRunner:
         self.fail = fail
         self.calls: list[dict[str, Any]] = []
 
-    def __call__(self, **kwargs):
+    async def __call__(self, **kwargs) -> AgentResult:
         self.calls.append(kwargs)
         skill = Path(kwargs["workspace"]) / "skills/mtx-repository-profile-analysis/SKILL.md"
         if not skill.is_file():
             raise AssertionError("Pi workspace is missing the downloaded repository profile skill")
         if self.fail:
             raise RuntimeError("model failed")
-        return self.output
+        return AgentResult(self.output, "stop")
 
 
 class RepositoryProfileExecutorTests(unittest.TestCase):
