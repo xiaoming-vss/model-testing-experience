@@ -230,3 +230,43 @@ time.sleep(30)
             await asyncio.sleep(0.05)
         else:
             pytest.fail(f"k6 process {pid} survived cancellation")
+
+
+async def test_stop_during_version_check_prevents_run(tmp_path, monkeypatch):
+    fake = write_fake_k6(tmp_path, "fake-pass.py", fake_pass_body())
+    runner = K6Runner(make_settings(tmp_path, fake))
+    stop = asyncio.Event()
+
+    async def check():
+        stop.set()
+        return FAKE_VERSION
+
+    monkeypatch.setattr(runner, "check_version", check)
+    with pytest.raises(ExecutionError, match="启动前已停止"):
+        await runner.run(make_compiled_plan(), _workspace(tmp_path), stop)
+
+
+async def test_cancel_version_probe_reaps_process(tmp_path):
+    fake = tmp_path / "probe"
+    pid_file = tmp_path / "pid"
+    fake.write_text(f'#!/bin/sh\necho $$ > "{pid_file}"\nexec sleep 30\n')
+    fake.chmod(0o700)
+    task = asyncio.create_task(K6Runner(make_settings(tmp_path, fake)).check_version())
+    try:
+        async with asyncio.timeout(3):
+            while not pid_file.exists() or not pid_file.read_text().strip():
+                await asyncio.sleep(0.01)
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(pid_file.read_text()), 0)
+
+
+async def test_nonzero_version_probe_is_rejected(tmp_path):
+    fake = tmp_path / "probe"
+    fake.write_text(f"#!/bin/sh\necho k6 v{FAKE_VERSION}\nexit 1\n")
+    fake.chmod(0o700)
+    with pytest.raises(ExecutionError, match="读取 k6 版本失败"):
+        await K6Runner(make_settings(tmp_path, fake)).check_version()

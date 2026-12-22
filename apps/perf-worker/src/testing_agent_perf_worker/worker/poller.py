@@ -9,6 +9,7 @@ import os
 import signal
 import socket
 import time
+import traceback
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
@@ -187,7 +188,7 @@ class PerfPoller:
                 # synthesized result would only be rejected again.
                 self._request_stop(StopReason.LEASE_LOST, force=True)
                 return
-            except (ControlPlaneError, PerfWorkerError) as exc:
+            except PerfWorkerError as exc:
                 await self._preflight_failed(
                     claim, started_iso, f"获取运行快照失败: {exc}", None, window
                 )
@@ -278,9 +279,12 @@ class PerfPoller:
                 if compiled is None:
                     preflight_error = "执行计划未生成"
                 else:
-                    execution = await K6Runner(self.settings).run(
-                        compiled, workspace, self.stop_event
-                    )
+                    try:
+                        execution = await K6Runner(self.settings).run(
+                            compiled, workspace, self.stop_event
+                        )
+                    except ExecutionError as exc:
+                        preflight_error = str(exc)
             if execution is not None and compiled is not None:
                 result = self._apply_stop_reason(
                     build_result(snapshot.run_spec, compiled, execution), execution
@@ -346,14 +350,19 @@ class PerfPoller:
             )
 
     async def _heartbeat(self, task_id: str, window: ExecutionWindow) -> None:
-        interval = max(
-            min(
-                self.settings.worker.heartbeat_interval_seconds,
-                window.lease_seconds / 3,
-            ),
-            1,
-        )
+        try:
+            await self._maintain_lease(task_id, window)
+        except Exception as exc:
+            # A failed background task must never leave k6 running unsupervised.
+            window.lose()
+            self._request_stop(StopReason.LEASE_LOST, force=True)
+            _log_failure("heartbeat", task_id, exc)
+
+    async def _maintain_lease(self, task_id: str, window: ExecutionWindow) -> None:
         while True:
+            interval = min(
+                self.settings.worker.heartbeat_interval_seconds, window.lease_seconds / 3
+            )
             await asyncio.sleep(min(interval, window.remaining_seconds()))
             if not window.alive():
                 window.lose()
@@ -437,8 +446,8 @@ class PerfPoller:
                     exc.status_code,
                     attempt + 1,
                 )
-            except Exception:
-                logger.exception("completion failed task_id=%s", claim.task_id)
+            except Exception as exc:
+                _log_failure("completion", claim.task_id, exc)
                 return
             if not window.alive():
                 logger.error("completion abandoned after lease loss task_id=%s", claim.task_id)
@@ -476,6 +485,14 @@ _STOP_RESULTS: dict[StopReason, tuple[RunStatus, RunOutcome, str, str]] = {
         "控制面执行租约已失效，执行已停止",
     ),
 }
+
+
+def _log_failure(stage: str, task_id: str, exc: Exception) -> None:
+    frames = traceback.StackSummary.extract(
+        traceback.walk_tb(exc.__traceback__), lookup_lines=False
+    )
+    locations = "\n".join(f"{frame.filename}:{frame.lineno} in {frame.name}" for frame in frames)
+    logger.error("%s failed task_id=%s error=%s\n%s", stage, task_id, type(exc).__name__, locations)
 
 
 def _stop_result(run_id: str, reason: StopReason, started_at: str) -> RunResult:
