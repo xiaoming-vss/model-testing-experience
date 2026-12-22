@@ -1,5 +1,6 @@
 """UI step variables: import rules, pre-run check and worker resolution."""
 
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -407,6 +408,7 @@ async def test_resolve_returns_current_values_case_sensitively(monkeypatch) -> N
             task_type="case_debug",
             run_id="run-1",
             worker_id="worker-1",
+            lease_expires_at=datetime.now(UTC) + timedelta(minutes=1),
             status="running",
         )
     )
@@ -493,6 +495,7 @@ def _ui_run_database(monkeypatch):
             task_type="case_debug",
             run_id="run-1",
             worker_id="worker-1",
+            lease_expires_at=datetime.now(UTC) + timedelta(minutes=1),
             status="running",
         )
     )

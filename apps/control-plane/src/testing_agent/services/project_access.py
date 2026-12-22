@@ -90,13 +90,18 @@ async def require_project_access(
 
 
 async def lock_project_access(
-    session: AsyncSession, user_id: str, project_id: str, action: ProjectAction
+    session: AsyncSession,
+    user_id: str,
+    project_id: str,
+    action: ProjectAction,
+    *,
+    exclusive: bool = False,
 ) -> tuple[Project, str]:
     """Keep current authorization through the caller's write transaction."""
     repository = ProjectAccessRepository(session)
     # Ownership transfer locks users before the project.
     admin = await repository.is_super_admin(user_id, for_share=True)
-    project = await repository.project(project_id, for_share=True)
+    project = await repository.project(project_id, lock=exclusive, for_share=not exclusive)
     if project is None:
         raise ErrNotFound()
     role = await _project_role(repository, user_id, project, admin=admin, for_share=True)

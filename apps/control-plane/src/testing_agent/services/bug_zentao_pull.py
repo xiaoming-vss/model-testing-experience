@@ -7,6 +7,7 @@
 import json
 from datetime import UTC, datetime
 from hashlib import sha256
+from typing import NamedTuple
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -17,6 +18,7 @@ from testing_agent.domain import zentao_bug_mapping as mapping
 from testing_agent.models.bug_activity import BugActivity
 from testing_agent.models.bug_zentao_push import BugZentaoPush
 from testing_agent.models.bug_zentao_sync_baseline import BugZentaoSyncBaseline
+from testing_agent.models.resource_binding import ResourceBinding
 from testing_agent.repositories.zentao_bug_import import assignable_member, duplicate_local_id
 from testing_agent.schemas.bug_zentao_pull import (
     ZentaoPullGroupRequest,
@@ -24,12 +26,32 @@ from testing_agent.schemas.bug_zentao_pull import (
     ZentaoRemoteGroupPreview,
 )
 from testing_agent.services.mcp_client import McpCallError, McpClient
+from testing_agent.services.project_access import lock_project_access
 from testing_agent.services.service_instance import instance_key
 from testing_agent.services.zentao_mcp import ZentaoMcpAccess
+from testing_agent.services.zentao_mcp_selection import binding_service_id
 
 
 def digest_of(payload: dict) -> str:
     return sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+class PullMapping(NamedTuple):
+    remote_bug_id: int
+    instance_url: str
+    source: str
+    row_id: int
+    operation_id: str
+    service_id: str
+    instance_key: str | None
+
+
+class PullBinding(NamedTuple):
+    remote_project_id: int
+    binding_id: str
+    instance_key: str
+    connection_id: str
+    service_id: str
 
 
 class BugZentaoPullService:
@@ -45,17 +67,36 @@ class BugZentaoPullService:
     async def _context(self, user_id: str, bug_id: str):
         """写权限 + 已关联校验 + 原实例访问材料（R09/R15/R17）。"""
         bug = await self.bugs.get_accessible_entity(user_id, bug_id, action="write")
-        push = await self.session.scalar(
-            select(BugZentaoPush)
-            .where(BugZentaoPush.bug_id == bug.bug_id)
-            .execution_options(populate_existing=True)
+        project_id = bug.project_id
+        push = await self._mapping(bug_id, lock=False)
+        binding = await self._binding(project_id, push.instance_url, lock=False)
+        local = self._local_groups(bug)
+        access = await ZentaoMcpAccess(self.connections).resolve(
+            user_id,
+            project_id,
+            expected_instance=push.instance_url,
+            before_discovery=self.session.rollback,
         )
+        # Identity validation opened another read transaction. Release it before MCP.
+        await self.session.rollback()
+        return project_id, push, binding, local, access
+
+    async def _mapping(self, bug_id: str, *, lock: bool) -> PullMapping:
+        query = select(BugZentaoPush).where(BugZentaoPush.bug_id == bug_id)
+        if lock:
+            query = query.with_for_update()
+        push = await self.session.scalar(query.execution_options(populate_existing=True))
         if push is None or push.status != "succeeded" or not push.remote_bug_id:
             raise AppError(409, "Bug 尚未关联禅道，请先推送或导入", 409)
-        access = await ZentaoMcpAccess(self.connections).resolve(
-            user_id, bug.project_id, expected_instance=push.instance_url
+        return PullMapping(
+            push.remote_bug_id,
+            push.instance_url,
+            push.source,
+            push.id,
+            push.operation_id,
+            push.service_id,
+            push.instance_key,
         )
-        return bug, push, access
 
     async def _remote(
         self, access, remote_bug_id: int, expected_project_id: int
@@ -81,18 +122,26 @@ class BugZentaoPullService:
             )
         return detail, snapshot
 
-    async def _bound_project_id(self, project_id: str) -> int:
-        from testing_agent.models.resource_binding import ResourceBinding
-
-        binding = await self.session.scalar(
-            select(ResourceBinding).where(
-                ResourceBinding.provider == "zentao",
-                ResourceBinding.status == "active",
-                ResourceBinding.local_resource_type == "project",
-                ResourceBinding.local_resource_id == project_id,
-            )
+    async def _binding(self, project_id: str, instance: str, *, lock: bool) -> PullBinding:
+        query = select(ResourceBinding).where(
+            ResourceBinding.provider == "zentao",
+            ResourceBinding.status == "active",
+            ResourceBinding.local_resource_type == "project",
+            ResourceBinding.local_resource_id == project_id,
+            ResourceBinding.remote_resource_type == "project",
         )
-        return int(binding.remote_resource_id) if binding else 0
+        if lock:
+            query = query.with_for_update()
+        binding = await self.session.scalar(query.execution_options(populate_existing=True))
+        if not binding or instance_key(binding.instance_url) != instance_key(instance):
+            raise AppError(409, "禅道项目绑定已变化，请重新预览", 409)
+        return PullBinding(
+            int(binding.remote_resource_id),
+            binding.binding_id,
+            binding.instance_key,
+            binding.connection_id,
+            binding_service_id(binding),
+        )
 
     @staticmethod
     def _remote_payload(snapshot: dict, description: dict) -> dict:
@@ -110,16 +159,16 @@ class BugZentaoPullService:
     # ----------------------------------------------------------------- preview
 
     async def preview(self, user_id: str, bug_id: str) -> dict:
-        bug, push, access = await self._context(user_id, bug_id)
+        _, identity, binding, local, access = await self._context(user_id, bug_id)
         detail, snapshot = await self._remote(
-            access, int(push.remote_bug_id), await self._bound_project_id(bug.project_id)
+            access, identity.remote_bug_id, binding.remote_project_id
         )
         description = mapping.remote_description(detail.get("steps"))
         remote_digest = digest_of(self._remote_payload(snapshot, description))
         baselines = {
             row.field_group: row
             for row in await self.session.scalars(
-                select(BugZentaoSyncBaseline).where(BugZentaoSyncBaseline.bug_id == bug.bug_id)
+                select(BugZentaoSyncBaseline).where(BugZentaoSyncBaseline.bug_id == bug_id)
             )
         }
         remote_status, status_mappable = self._remote_status(snapshot)
@@ -132,20 +181,20 @@ class BugZentaoPullService:
         groups = [
             self._group(
                 "profile",
-                self._local_profile(bug),
+                local["profile"],
                 remote_profile,
                 baselines.get("profile"),
                 mappable=profile_mappable,
             ),
             self._group(
                 "description",
-                {"digest": self._local_digest(bug.description_html)},
+                local["description"],
                 description_remote,
                 baselines.get("description"),
             ),
             self._group(
                 "status",
-                self._local_status(bug),
+                local["status"],
                 remote_status,
                 baselines.get("status"),
                 mappable=status_mappable,
@@ -157,7 +206,7 @@ class BugZentaoPullService:
                 {
                     "group": "assignee",
                     "state": "manual",
-                    "local": {"userId": bug.assignee_user_id},
+                    "local": local["assignee"],
                     "remote": {"account": account},
                     "baseline": self._baseline_payload(baselines.get("assignee")),
                     "reason": (
@@ -169,21 +218,21 @@ class BugZentaoPullService:
             )
         )
         return {
-            "remoteBugId": int(push.remote_bug_id),
+            "remoteBugId": identity.remote_bug_id,
             "remoteDigest": remote_digest,
-            "localDigest": digest_of(self._local_groups(bug)),
-            "linkedSource": push.source,
+            "localDigest": digest_of(local),
+            "linkedSource": identity.source,
             "groups": [group.model_dump(by_alias=True, mode="json") for group in groups],
         }
 
     # ------------------------------------------------------------------- apply
 
     async def apply(self, user_id: str, bug_id: str, body: ZentaoPullRequest) -> dict:
-        bug, push, access = await self._context(user_id, bug_id)
+        project_id, identity, binding, _, access = await self._context(user_id, bug_id)
         # Read the remote side before taking any local lock; a slow MCP call must
         # not block concurrent editing of the same Bug.
         detail, snapshot = await self._remote(
-            access, int(push.remote_bug_id), await self._bound_project_id(bug.project_id)
+            access, identity.remote_bug_id, binding.remote_project_id
         )
         description = mapping.remote_description(detail.get("steps"))
         remote_digest = digest_of(self._remote_payload(snapshot, description))
@@ -191,8 +240,12 @@ class BugZentaoPullService:
             raise AppError(409, "远端内容已变化，请重新预览后再应用（A09）", 409)
         # Recheck permission and both local content + version once the network
         # wait is over, then keep the lock through the local write.
-        await self.bugs.get_accessible_entity(user_id, bug_id, action="write")
-        await self.session.refresh(bug, with_for_update=True)
+        await lock_project_access(self.session, user_id, project_id, "write", exclusive=True)
+        current = await self._binding(project_id, identity.instance_url, lock=True)
+        push = await self._mapping(bug_id, lock=True)
+        if current != binding or push != identity:
+            raise AppError(409, "禅道关联已变化，请重新预览", 409)
+        bug = await self.bugs.lock_bug(bug_id, project_id)
         if digest_of(self._local_groups(bug)) != body.local_digest:
             raise AppError(409, "本地内容已变化，请重新预览后再应用（R31）", 409)
         operation_id = new_id()

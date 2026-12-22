@@ -250,6 +250,7 @@ async def test_worker_string_summary_reaches_stage_projection(db):
         task_id="modules-worker",
         run_id=attempt.id,
         worker_id="node",
+        lease_expires_at=datetime.now(UTC) + timedelta(minutes=1),
         status="running",
     )
     body = WorkerProgressRequest.model_validate(

@@ -1,3 +1,5 @@
+from datetime import UTC, datetime, timedelta
+
 import pytest
 from support.perf_data_cases import YAML_WITH_FILE
 from support.stored_files import (
@@ -137,6 +139,7 @@ async def test_perf_worker_streams_frozen_data_file(files):
             task_type="perf_run",
             run_id="run-1",
             status="claimed",
+            lease_expires_at=datetime.now(UTC) + timedelta(minutes=1),
             worker_id="worker-1",
         )
     )

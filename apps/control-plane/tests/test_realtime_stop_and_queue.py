@@ -260,6 +260,7 @@ async def test_stop_winning_the_lock_prevents_late_success_from_overwriting_canc
         run_id="run",
         status="stopping",
         worker_id="worker",
+        lease_expires_at=datetime.now(UTC) + timedelta(minutes=1),
     )
     db.add_all([run, task])
     db.commit()
@@ -786,6 +787,7 @@ async def test_suite_item_replays_are_idempotent_and_final_counts_reconcile(run_
     item = db.scalar(select(item_model).where(getattr(item_model, field) == run_id))
     task = db.scalar(select(WorkerTask).where(WorkerTask.run_id == run_id))
     task.worker_id, task.status = "worker", "running"
+    task.lease_expires_at = datetime.now(UTC) + timedelta(minutes=1)
     db.commit()
 
     ids = (task.task_id, item.item_id)

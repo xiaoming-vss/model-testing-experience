@@ -12,7 +12,10 @@ from testing_agent.schemas.generation_candidates import CandidateRunRequest
 from testing_agent.schemas.requirement_design import DesignKind
 from testing_agent.services.agent_access import AgentAccess, now, project_action
 from testing_agent.services.common import list_payload
-from testing_agent.services.generation_application_scope import GenerationApplicationScope
+from testing_agent.services.generation_application_scope import (
+    GenerationApplicationScope,
+    GenerationParentIdentity,
+)
 from testing_agent.services.generation_chain import GenerationChainService
 from testing_agent.services.generation_dispatch_application import CandidateDispatchApplication
 from testing_agent.services.stage_storage.module_progress import module_progress_view
@@ -110,17 +113,15 @@ class AgentPlatformGeneration(AgentGenerationAccess):
                 raise ErrBadRequest()
             await self.repo.rollback()
 
-            async def recheck():
-                original = await self.access.authenticate(header)
-                if (original.user_id, original.grant_id) != (uid, gid) or await scope.authorize(
-                    rid, uid
-                ) != parent:
+            async def recheck(current: GenerationParentIdentity) -> None:
+                nonlocal grant
+                grant = await self.access.authenticate(header)
+                if (grant.user_id, grant.grant_id) != (uid, gid) or current != parent:
                     raise ErrNotFound()
                 await self.check(gid, parent.project_id, "generation:run")
-                self.audit(original, "generation.run")
 
-            async def bind(attempt_id: str):
-                await recheck()
+            async def bind(attempt_id: str) -> None:
+                self.audit(grant, "generation.run")
                 self.repo.add(AgentGenerationRun(attempt_id=attempt_id, grant_id=gid))
 
             receipt = await CandidateDispatchApplication(self.chain).run(
@@ -128,6 +129,7 @@ class AgentPlatformGeneration(AgentGenerationAccess):
                 kind=kind,
                 stage=stage,
                 actor_id=uid,
+                before_project_lock=recheck,
                 on_queued=bind,
                 request=CandidateRunRequest(
                     connection_id=body.connection_id,
@@ -136,9 +138,12 @@ class AgentPlatformGeneration(AgentGenerationAccess):
                 ),
             )
             if receipt.replayed:
-                await recheck()
-                if not await self.runs.owned(gid, uid, receipt.attempt_id):
+                await recheck(parent)
+                if await scope.authorize(rid, uid) != parent or not await self.runs.owned(
+                    gid, uid, receipt.attempt_id
+                ):
                     raise ErrNotFound()
+                self.audit(grant, "generation.run")
                 await self.repo.commit()
             return receipt
 

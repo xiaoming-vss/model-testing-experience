@@ -8368,6 +8368,55 @@ def test_agent_candidate_read_scopes_and_current_pointer(workflow, monkeypatch):
     assert imported_case_count(w) == 0
 
 
+def checked_grant_order(request, *, phases=1):
+    from testing_agent.repositories.agent import AgentRepository
+    from testing_agent.services.generation_application_scope import GenerationApplicationScope
+
+    grant = AgentRepository.grant
+    lock = GenerationApplicationScope.lock_parents
+    order = []
+
+    async def lock_grant(repository, **kwargs):
+        row = await grant(repository, **kwargs)
+        order.append("grant")
+        return row
+
+    async def parents(scope, *args):
+        order.append("parents")
+        return await lock(scope, *args)
+
+    with (
+        patch.object(AgentRepository, "grant", lock_grant),
+        patch.object(GenerationApplicationScope, "lock_parents", parents),
+    ):
+        result = request()
+    assert order == ["grant"] + ["grant", "parents"] * phases
+    return result
+
+
+def revoke_during_preparation(w, module, headers, request):
+    from testing_agent.models.agent import AgentGrant
+    from testing_agent.services.agent_access import digest
+
+    prepare = module.prepare_requirement_document
+
+    async def revoke(*args, **kwargs):
+        async with w.api.app.state.test_sessions() as session:
+            token = headers["Authorization"].removeprefix("Bearer ")
+            grant = await session.scalar(
+                sa.select(AgentGrant).where(AgentGrant.digest == digest(token))
+            )
+            grant.revoked_at = datetime.now(UTC)
+            await session.commit()
+        return await prepare(*args, **kwargs)
+
+    with patch.object(module, "prepare_requirement_document", revoke):
+        assert request().status_code == 401
+
+
+@pytest.mark.parametrize(
+    "api", ["sqlite", pytest.param("mysql", marks=pytest.mark.mysql)], indirect=True
+)
 def test_agent_platform_generation_grant_ownership(workflow):
     w = workflow
     w.api.app.state.settings = replace(w.api.app.state.settings, agent_origin="https://studio.test")
@@ -8395,23 +8444,12 @@ def test_agent_platform_generation_grant_ownership(workflow):
         return w.api.post(stage + "/runs", headers=headers, json=body)
 
     assert run(reader).status_code == 404
-    from testing_agent.core.errors import ErrUnauthorized
-    from testing_agent.services.agent_access import AgentAccess
+    from testing_agent.services import generation_dispatch_application
 
-    authenticate = AgentAccess.authenticate
-    checks = 0
-
-    async def revoked_before_commit(access, header):
-        nonlocal checks
-        checks += 1
-        if checks == 2:
-            raise ErrUnauthorized()
-        return await authenticate(access, header)
-
-    with patch.object(AgentAccess, "authenticate", revoked_before_commit):
-        assert run(owner).status_code == 401
+    revoked = grant("read", "run")
+    revoke_during_preparation(w, generation_dispatch_application, revoked, partial(run, revoked))
     assert read(w, stage, headers=owner)["activeRunId"] is None
-    first = run(owner)
+    first = checked_grant_order(lambda: run(owner), phases=2)
     assert first.status_code == 200, first.text
     result = first.json()["data"]
     assert not result["replayed"]
@@ -8580,7 +8618,19 @@ def test_agent_external_function_stages(workflow):
                 invalid_map = dict(mapped, evidence=[bad_link])
                 assert submit(dict(artifact, assertionEvidence=[invalid_map])).status_code == 400
         assert read(w, base + "/candidates", headers=owner)["total"] == 0
-        result = submit(artifact)
+        if stage == "requirement_analysis":
+            from testing_agent.services import agent_external_generation
+
+            revoked = grant("generation:external", "case:read")
+            revoked_packet = read(w, url, headers=revoked)
+            revoke_during_preparation(
+                w,
+                agent_external_generation,
+                revoked,
+                partial(submit, artifact, headers=revoked, packet=revoked_packet),
+            )
+        assert read(w, base + "/candidates", headers=owner)["total"] == 0
+        result = checked_grant_order(partial(submit, artifact))
         assert result.status_code == 200, result.text
         receipt = result.json()["data"]
         assert not receipt["replayed"]
