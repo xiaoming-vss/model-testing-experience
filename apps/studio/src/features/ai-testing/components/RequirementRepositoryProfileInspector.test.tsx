@@ -1,3 +1,6 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter } from 'react-router-dom'
+import { seedOwnerProject } from '@/test/projectAccess'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { TestThemeProvider } from '@/test/TestThemeProvider'
@@ -38,7 +41,7 @@ function workspace(isCurrent: boolean) {
       dispose: { mutate: vi.fn(), isPending: false },
       start: { mutate: vi.fn(), isPending: false },
       runDisabledReason: undefined,
-      personalLlm: { dialog: null }, personalGitlab: { dialog: null },
+      runModalOpen: false, openRunModal: vi.fn(), closeRunModal: vi.fn(),
     } as unknown as RequirementRepositoryProfileWorkspace,
     adopt,
   }
@@ -76,4 +79,40 @@ it('没有审核权限时采用操作不可用', () => {
   </TestThemeProvider>)
 
   expect(screen.getByRole('button', { name: '采用' })).toBeDisabled()
+})
+
+it.each([[true, '生成新版本'], [false, '另生成版本']] as const)('画像操作打开确认弹窗，当前采用状态为 %s', (current, label) => {
+  const { value } = workspace(current)
+  render(<TestThemeProvider>
+    <RequirementRepositoryProfileInspector workspace={value} showRun canGenerate />
+  </TestThemeProvider>)
+  fireEvent.click(screen.getByRole('button', { name: label }))
+  expect(value.openRunModal).toHaveBeenCalledOnce()
+  expect(value.start.mutate).not.toHaveBeenCalled()
+})
+
+it('画像弹窗展示仓库数量并提交模型、生成要求和实例授权', () => {
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } })
+  seedOwnerProject(client)
+  const instanceUrl = 'https://git.test'
+  client.setQueryData(['llmConnections', 'project-1', 'select'], [
+    { connectionId: 'model', name: '模型甲', status: 'active' },
+  ])
+  client.setQueryData(['gitlabConnections', 'project-1', 'select'], [
+    { connectionId: 'gitlab', baseUrl: instanceUrl, status: 'active' },
+  ])
+  const { value } = workspace(true)
+  Object.assign(value, { projectId: 'project-1', runModalOpen: true, bindings: [{ repository: { instanceUrl } }] })
+  render(<QueryClientProvider client={client}><MemoryRouter><TestThemeProvider>
+    <RequirementRepositoryProfileInspector workspace={value} showRun canGenerate />
+  </TestThemeProvider></MemoryRouter></QueryClientProvider>)
+  expect(screen.getByRole('dialog')).toHaveStyle({ width: '520px' })
+  expect(screen.getByText(/分析已关联的 1 个软件仓库/)).toBeInTheDocument()
+  expect(screen.getByText('模型甲')).toBeInTheDocument()
+  expect(screen.queryByText(/GitLab/)).toBeNull()
+  fireEvent.change(screen.getByLabelText('生成要求（选填）'), { target: { value: '关注服务职责' } })
+  fireEvent.click(screen.getByRole('button', { name: '开始分析' }))
+  expect(value.start.mutate).toHaveBeenCalledWith({
+    connectionId: 'model', instruction: '关注服务职责', gitlabConnectionIds: { [instanceUrl]: 'gitlab' },
+  })
 })

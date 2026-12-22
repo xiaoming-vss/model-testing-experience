@@ -1,5 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query'
 import type { useProjectAccess } from '@/domain/projects/hooks/useProjectAccess'
+import type { useConnectionSession } from './useConfigConnectionSession'
 import {
   configLegacySource,
   type ConfigContinuation,
@@ -23,7 +24,7 @@ export type InterfaceConfigWorkspaceProps = {
   requirementId: string
   open: boolean
   onClose: () => void
-  chooseConnection: (options?: { alwaysConfirm?: boolean; signal?: AbortSignal }) => Promise<string>
+  chooseConnection: Parameters<typeof useConnectionSession>[0]['chooseConnection']
   onOpenExtraction: (target: ConfigExtractionTarget) => void
   onRecordExtraction?: (identity: ConfigContinuationIdentity) => void
   inspectorContainer?: HTMLElement | null

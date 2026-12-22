@@ -61,6 +61,9 @@ function mockRequests({ successful = true, legacy = false } = {}) {
       dispatched.push(legacy ? 'manual' : serverVersion)
       return reply({ requestId: body.requestId, attemptId: 'ordinary-generation', replayed: false })
     }
+    if (path === '/v1/projects/project/integrations/llm/connections') {
+      return reply({ items: [{ connectionId: 'model', name: '模型 A', modelId: 'gpt-4o', status: 'active' }] })
+    }
     if (path.endsWith('/generation')) return reply({ chains: [] })
     throw Error(`Unexpected request ${input}`)
   })
@@ -69,16 +72,17 @@ function mockRequests({ successful = true, legacy = false } = {}) {
     adoptB: () => { serverVersion = 'b' }, holdCurrentRead: (read: Promise<void>) => { currentRead = read } }
 }
 
-function mount(chooseConnection = async () => ({ connectionId: 'model', instruction: '' })) {
+function mount() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } })
   clients.push(client)
   const side = document.body.appendChild(document.createElement('div'))
   const dock = document.body.appendChild(document.createElement('div'))
   portals.push(side, dock)
+  const chooseConnection = vi.fn(async () => ({ connectionId: 'model', instruction: '' }))
   const props = { open: true, projectId: 'project', requirementId: 'req', onClose: () => undefined,
-    inspectorContainer: side, inspectorActionContainer: dock, chooseConnection }
+    inspectorContainer: side, inspectorActionContainer: dock }
   const view = (active: boolean) => <TestThemeProvider><QueryClientProvider client={client}><MemoryRouter>
-    <PaneActiveContext.Provider value={active}><ConfigExtractionRecovery {...props} actorId="actor"
+    <PaneActiveContext.Provider value={active}><ConfigExtractionRecovery {...props} chooseConnection={chooseConnection} actorId="actor"
       fallback={guard => <CandidateStageWorkspace {...props} kind="api" stage={{ ...stage, upstreamStages: [] }} runSourceGuard={guard} />} />
     </PaneActiveContext.Provider>
   </MemoryRouter></QueryClientProvider></TestThemeProvider>
@@ -116,6 +120,12 @@ it.each(['window focus', 'document visibility', 'Studio pane visibility'])('refr
   expect(server.posts).toEqual([])
 })
 
+const confirmRun = async () => {
+  const ok = await screen.findByRole('button', { name: '开始生成' })
+  await waitFor(() => expect(ok).toBeEnabled())
+  fireEvent.click(ok)
+}
+
 it('keeps the observed A token on an immediate click and waits for an explicit B generation', async () => {
   const server = mockRequests()
   mount()
@@ -125,6 +135,7 @@ it('keeps the observed A token on an immediate click and waits for an explicit B
   server.holdCurrentRead(new Promise<void>(resolve => { release = resolve }))
   server.adoptB()
   act(() => { window.dispatchEvent(new Event('focus')); fireEvent.click(buttonA) })
+  await confirmRun()
   await waitFor(() => expect(server.posts).toHaveLength(1))
   expect(server.posts[0]).toMatchObject({ generationMode: 'current', requiredCurrentSource: {
     chainKind: 'api', stage: 'interface_config', sourceKind: 'current', expectedCurrentToken: 'token-a',
@@ -137,6 +148,7 @@ it('keeps the observed A token on an immediate click and waits for an explicit B
   expect(screen.getByText('当前采用的接口配置 config-b')).toBeVisible()
   expect(server.posts).toHaveLength(1)
   fireEvent.click(await generate())
+  await confirmRun()
   await waitFor(() => expect(server.dispatched).toEqual(['b']))
   expect(server.posts[1]).toMatchObject({ requiredCurrentSource: { expectedCurrentToken: 'token-b' } })
   expect(server.posts[1]).not.toHaveProperty('continuationRetry')
@@ -144,15 +156,15 @@ it('keeps the observed A token on an immediate click and waits for an explicit B
 
 it('retains the clicked A token if B becomes current while the model picker is open', async () => {
   const server = mockRequests()
-  let choose!: (model: { connectionId: string; instruction: string }) => void
-  mount(() => new Promise(resolve => { choose = resolve }))
+  mount()
   expect(await screen.findByRole('heading', { name: '接口 A' })).toBeVisible()
   fireEvent.click(await generate())
-  await waitFor(() => expect(choose).toBeDefined())
+  const ok = await screen.findByRole('button', { name: '开始生成' })
+  await waitFor(() => expect(ok).toBeEnabled())
   server.adoptB()
   act(() => { window.dispatchEvent(new Event('focus')) })
   expect(await screen.findByRole('heading', { name: '接口 B' })).toBeVisible()
-  await act(async () => { choose({ connectionId: 'model', instruction: '' }) })
+  fireEvent.click(ok)
   expect(await screen.findByText('上次生成使用的接口配置已变化，请核对当前版本后重新开始生成。')).toBeVisible()
   expect(server.posts).toHaveLength(1)
   expect(server.posts[0]).toMatchObject({ requiredCurrentSource: { expectedCurrentToken: 'token-a' } })
@@ -164,6 +176,7 @@ it.each([true, false])('ordinary generation before an extraction keeps the corre
   const server = mockRequests({ successful: false, legacy })
   mount()
   fireEvent.click(await generate())
+  await confirmRun()
   await waitFor(() => expect(server.posts).toHaveLength(1))
   expect(server.dispatched).toEqual([legacy ? 'manual' : 'a'])
   if (legacy) expect(server.posts[0]).not.toHaveProperty('requiredCurrentSource')

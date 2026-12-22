@@ -1,3 +1,4 @@
+import { MemoryRouter } from 'react-router-dom'
 import { interfaceConfigApi } from '../api/interfaceConfig.api'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -22,13 +23,14 @@ vi.mock('@/domain/projects/hooks/useProjectRequirementOptions', () => {
     useProjectRequirementOptions: () => ({ requirementNameMap: none, requirementSprintMap: none, sprintNameMap: none }),
   }
 })
+let authorization = 'gitlab'
 vi.mock('./UiGenerationInputsModal', () => ({
   UiGenerationInputsModal: ({ onSubmit }: { onSubmit: (inputs: unknown) => Promise<unknown> }) =>
-    <button onClick={() => void onSubmit({ browserRevision: 'same-browser', uiSurfaceBrowser: { url: 'https://test.example.test', loginNote: '账号 test，密码 fixture' }, sourceProfileCandidateId: 'profile-a', sourceRepositoryId: 'repo-a', sourceCommitMode: 'profile' }).catch(() => undefined)}>确认 UI 输入</button>,
+    <button onClick={() => void onSubmit({ connectionId: 'llm', instruction: '盘点', gitlabConnectionId: authorization, browserRevision: 'same-browser', uiSurfaceBrowser: { url: 'https://test.example.test', loginNote: '账号 test，密码 fixture' }, sourceProfileCandidateId: 'profile-a', sourceRepositoryId: 'repo-a', sourceCommitMode: 'profile' }).catch(() => undefined)}>确认 UI 输入</button>,
 }))
 vi.mock('./RevisionSidePanel', () => ({
-  RevisionSidePanel: ({ value, onChange, onAddAttachment, onSubmit, onCancel }: { value: string; onChange: (value: string) => void; onAddAttachment?: (item: { fileId: string; name: string }) => void; onSubmit: (connectionId: string) => void; onCancel: () => void }) =>
-    <div>{parseQuestionRevisionDraft(value) ? <textarea aria-label="补充答复" value={parseQuestionRevisionDraft(value)!.answers[0]} onChange={event => { const draft = parseQuestionRevisionDraft(value)!; onChange(updateQuestionRevisionDraft({ ...draft, answers: [event.target.value, ...draft.answers.slice(1)] })) }} /> : <textarea aria-label="优化指令" value={value} onChange={event => onChange(event.target.value)} />}{onAddAttachment ? <button onClick={() => onAddAttachment({ fileId: 'image', name: 'image.png' })}>添加图片</button> : null}<button onClick={onCancel}>取消优化</button><button onClick={() => onSubmit('llm')}>提交优化</button></div>,
+  RevisionSidePanel: ({ value, onChange, onAddAttachment, onSubmit, onCancel }: { value: string; onChange: (value: string) => void; onAddAttachment?: (item: { fileId: string; name: string }) => void; onSubmit: (result: { connectionId: string }) => void; onCancel: () => void }) =>
+    <div>{parseQuestionRevisionDraft(value) ? <textarea aria-label="补充答复" value={parseQuestionRevisionDraft(value)!.answers[0]} onChange={event => { const draft = parseQuestionRevisionDraft(value)!; onChange(updateQuestionRevisionDraft({ ...draft, answers: [event.target.value, ...draft.answers.slice(1)] })) }} /> : <textarea aria-label="优化指令" value={value} onChange={event => onChange(event.target.value)} />}{onAddAttachment ? <button onClick={() => onAddAttachment({ fileId: 'image', name: 'image.png' })}>添加图片</button> : null}<button onClick={onCancel}>取消优化</button><button onClick={() => onSubmit({ connectionId: 'llm' })}>提交优化</button></div>,
 }))
 vi.mock('@/shared/components/TextCodeEditor/TextCodeEditor', () => ({
   TextCodeEditor: ({ value, onChange, readOnly, ariaLabel }: { value: string; onChange?: (value: string) => void; readOnly: boolean; ariaLabel: string }) =>
@@ -91,12 +93,12 @@ function setup(overrides: Partial<CurrentStage> = {}, workspaceStage = stage, wo
   vi.mocked(generationCandidatesApi.detail).mockResolvedValue(initialCandidate ?? { ...candidate, content: 'candidate body', format: 'text' })
   const client = createClient()
   const onClose = vi.fn()
-  render(<QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind={workspaceKind} stage={workspaceStage} initialCandidateId={initialCandidate?.candidateId} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={onClose} chooseConnection={async () => ({ connectionId: 'llm', instruction: '' })} /></QueryClientProvider>)
+  render(<MemoryRouter><QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind={workspaceKind} stage={workspaceStage} initialCandidateId={initialCandidate?.candidateId} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={onClose} /></QueryClientProvider></MemoryRouter>)
   return { client, onClose }
 }
 
 async function findGenerateDialog() {
-  const title = await screen.findByText('生成新版本', { selector: '.ant-modal-title' })
+  const title = await screen.findByText(/^生成新版本 · /, { selector: '.ant-modal-title' })
   return title.closest('[role="dialog"]') as HTMLElement
 }
 
@@ -115,7 +117,7 @@ it('shows the adopted candidate in the current card', async () => {
   vi.mocked(generationCandidatesApi.current).mockResolvedValue({ ...current, candidateId: 'adopted-1' })
   vi.mocked(generationCandidatesApi.list).mockResolvedValue({ items: [adopted, candidate], total: 2, page: 1, pageSize: 20 })
   const client = createClient()
-  render(<QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="requirement_analysis" stage={stage} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} chooseConnection={async () => ({ connectionId: 'llm', instruction: '' })} /></QueryClientProvider>)
+  render(<MemoryRouter><QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="requirement_analysis" stage={stage} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} /></QueryClientProvider></MemoryRouter>)
   const currentCard = await screen.findByRole('region', { name: '当前查看' })
   await waitFor(() => expect(currentCard).toHaveTextContent('adopted-'))
   expect(currentCard).toHaveTextContent('当前采用')
@@ -135,7 +137,7 @@ it('refreshes candidates when a running attempt completes', async () => {
     .mockResolvedValue({ items: [next], total: 1, page: 1, pageSize: 20 })
   vi.mocked(generationCandidatesApi.current).mockResolvedValue({ ...current, active: true })
   const client = createClient()
-  render(<QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="requirement_analysis" stage={stage} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} chooseConnection={async () => ({ connectionId: 'llm', instruction: '' })} /></QueryClientProvider>)
+  render(<MemoryRouter><QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="requirement_analysis" stage={stage} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} /></QueryClientProvider></MemoryRouter>)
   expect(await screen.findByText('本次运行 · 完成后显示为候选')).toBeInTheDocument()
   expect(screen.queryByText('暂无其他候选，生成后会显示在这里。')).not.toBeInTheDocument()
   act(() => client.setQueryData(['candidateWorkflow', 'req', 'requirement_analysis', 'extracting_text', 'current'], { ...current, active: false }))
@@ -158,6 +160,11 @@ it('allows a new run while an existing candidate is awaiting a decision', async 
   expect(await screen.findByRole('button', { name: /候选 candidat/ })).toBeInTheDocument()
   expect(screen.queryByRole('combobox', { name: /选择 .* 来源/ })).not.toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: '生成新版本' }))
+  const dialog = await findGenerateDialog()
+  expect(generationCandidatesApi.run).not.toHaveBeenCalled()
+  const confirm = within(dialog).getByRole('button', { name: '开始生成' })
+  await waitFor(() => expect(confirm).toBeEnabled())
+  fireEvent.click(confirm)
   await waitFor(() => expect(generationCandidatesApi.run).toHaveBeenCalledWith(
     'req', 'requirement_analysis', 'extracting_text', expect.objectContaining({ generationMode: 'current' }),
   ))
@@ -214,8 +221,8 @@ it('lets historical test case verification fill the canvas reading pane edge to 
   vi.mocked(generationCandidatesApi.list).mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 })
   const client = createClient()
   const inspector = document.createElement('div')
-  render(<QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="requirement_analysis" stage={verificationStage} open
-    inspectorContainer={inspector} inspectorActionContainer={inspector} onClose={() => {}} chooseConnection={async () => ({ connectionId: 'llm', instruction: '' })} /></QueryClientProvider>)
+  render(<MemoryRouter><QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="requirement_analysis" stage={verificationStage} open
+    inspectorContainer={inspector} inspectorActionContainer={inspector} onClose={() => {}} /></QueryClientProvider></MemoryRouter>)
 
   const rail = await screen.findByRole('complementary', { name: '历史用例核验导航' })
   expect(rail.closest('.p-0')).toBeInTheDocument()
@@ -235,7 +242,7 @@ it.each([
   vi.mocked(generationCandidatesApi.current).mockResolvedValue({ ...current, stage: stageName, content: body, format })
   vi.mocked(generationCandidatesApi.list).mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 })
   const client = createClient()
-  render(<QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind={kind} stage={visualStage} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} chooseConnection={async () => ({ connectionId: 'llm', instruction: '' })} /></QueryClientProvider>)
+  render(<MemoryRouter><QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind={kind} stage={visualStage} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} /></QueryClientProvider></MemoryRouter>)
   expect((await screen.findAllByText(expected)).length).toBeGreaterThan(0)
   fireEvent.click(screen.getByRole('radio', { name: format === 'yaml' ? 'YAML' : 'JSON' }))
   if (stageName === 'generate') {
@@ -325,7 +332,7 @@ it.each([
   vi.mocked(generationCandidatesApi.current).mockResolvedValue({ ...current, stage: stageName, content: JSON.stringify(artifact), format: 'json' })
   vi.mocked(generationCandidatesApi.list).mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 })
   const client = createClient()
-  render(<QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="function" stage={functionalStage} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} chooseConnection={async () => ({ connectionId: 'llm', instruction: '' })} /></QueryClientProvider>)
+  render(<MemoryRouter><QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="function" stage={functionalStage} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} /></QueryClientProvider></MemoryRouter>)
   expect((await screen.findAllByText(expected)).length).toBeGreaterThan(0)
 })
 
@@ -340,8 +347,8 @@ it('lets scope analysis fill the canvas reading pane edge to edge', async () => 
   vi.mocked(generationCandidatesApi.list).mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 })
   const client = createClient()
   const inspector = document.createElement('div')
-  render(<QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="function" stage={scopeStage} open
-    inspectorContainer={inspector} inspectorActionContainer={inspector} onClose={() => {}} chooseConnection={async () => ({ connectionId: 'llm', instruction: '' })} /></QueryClientProvider>)
+  render(<MemoryRouter><QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="function" stage={scopeStage} open
+    inspectorContainer={inspector} inspectorActionContainer={inspector} onClose={() => {}} /></QueryClientProvider></MemoryRouter>)
 
   const detail = await screen.findByRole('region', { name: '测试对象详情' })
   const root = detail.closest('.testScopeRoot')
@@ -355,7 +362,7 @@ it('does not offer a next-stage action for a final candidate', async () => {
   vi.mocked(generationCandidatesApi.list).mockResolvedValue({ items: [candidate], total: 1, page: 1, pageSize: 20 })
   vi.mocked(generationCandidatesApi.detail).mockResolvedValue({ ...candidate, content: 'name: example', format: 'yaml' })
   const client = createClient()
-  render(<QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="api" stage={final} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} chooseConnection={async () => ({ connectionId: 'llm', instruction: '' })} /></QueryClientProvider>)
+  render(<MemoryRouter><QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="api" stage={final} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} /></QueryClientProvider></MemoryRouter>)
   fireEvent.click(await screen.findByRole('button', { name: /候选 candidat/ }))
   expect(await screen.findByRole('button', { name: '采用' })).toBeEnabled()
   fireEvent.click(await screen.findByRole('button', { name: '更多操作' }))
@@ -374,7 +381,7 @@ it('shows the frozen source selection for the selected current content or candid
     sourceTrace: [{ chainKind: 'function', stage: 'requirement_analysis', sourceKind: 'candidate', candidateId: 'candidate-source', snapshotId: 'snapshot-candidate' }],
   })
   const client = createClient()
-  render(<QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="function" stage={downstream} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} chooseConnection={async () => ({ connectionId: 'llm', instruction: '' })} /></QueryClientProvider>)
+  render(<MemoryRouter><QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="function" stage={downstream} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} /></QueryClientProvider></MemoryRouter>)
   expect(await screen.findByTitle(/当前采用内容 current-source/)).toBeInTheDocument()
   fireEvent.click(await screen.findByRole('button', { name: /候选 candidat/ }))
   expect(await screen.findByTitle(/候选 candidate-source/)).toBeInTheDocument()
@@ -476,7 +483,7 @@ it('deletes a rejected candidate with its post-rejection token and offers no rej
   vi.mocked(generationCandidatesApi.list).mockResolvedValue({ items: [rejected], total: 1, page: 1, pageSize: 20 })
   vi.mocked(generationCandidatesApi.detail).mockResolvedValue({ ...rejected, content: 'candidate body', format: 'text' })
   vi.mocked(generationCandidatesApi.dispose).mockResolvedValue({ requestId: 'request', candidateId: 'candidate-b', candidateToken: null, disposition: 'deleted' })
-  render(<QueryClientProvider client={createClient()}><CandidateStageWorkspace requirementId="req" projectId="project" kind="requirement_analysis" stage={stage} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} chooseConnection={async () => ({ connectionId: 'llm', instruction: '' })} /></QueryClientProvider>)
+  render(<MemoryRouter><QueryClientProvider client={createClient()}><CandidateStageWorkspace requirementId="req" projectId="project" kind="requirement_analysis" stage={stage} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} /></QueryClientProvider></MemoryRouter>)
   fireEvent.click(await screen.findByRole('button', { name: /候选 candidat/ }))
   fireEvent.click(await screen.findByRole('button', { name: /更多操作/ }))
   expect(await screen.findByRole('menuitem', { name: '删除候选' })).toBeInTheDocument()
@@ -519,8 +526,8 @@ it('opens revision in the right rail instead of below the reading body', async (
   expect(await screen.findByRole('button', { name: '继续优化' })).toBeInTheDocument()
 })
 
-it('retains answers to pending questions and submits only the readable instruction', async () => {
-  setup()
+it.each([['function', 'requirement_analysis'], ['requirement_analysis', 'extracting_text']] as const)('retains answers and submits readable instructions for %s', async (kind, name) => {
+  setup({}, { ...stage, stage: name }, kind)
   const material = { ...JSON.parse(readableMaterial), questions: [{ id: 'Q1', question: '何时生效？', status: 'open' }] }
   vi.mocked(generationCandidatesApi.detail).mockResolvedValue({ ...candidate, content: JSON.stringify(material), format: 'json' })
   vi.mocked(generationCandidatesApi.revise).mockResolvedValue({ attemptId: 'next', requestId: 'req', replayed: false })
@@ -532,7 +539,7 @@ it('retains answers to pending questions and submits only the readable instructi
   expect(screen.getByLabelText('补充答复')).toHaveValue('立即生效')
   fireEvent.click(screen.getByRole('button', { name: '提交优化' }))
   await waitFor(() => expect(generationCandidatesApi.revise).toHaveBeenCalledWith(
-    'req', 'requirement_analysis', 'extracting_text', 'candidate-b',
+    'req', kind, name, 'candidate-b',
     expect.objectContaining({ instruction: expect.stringContaining('何时生效？\n答复：立即生效') }),
   ))
 })
@@ -544,7 +551,7 @@ it('uses free-form instructions when revising requirement review', async () => {
   vi.mocked(generationCandidatesApi.detail).mockResolvedValue({ ...candidate, content: JSON.stringify({ questions: [{ id: 'Q1', question: '待补充？' }] }), format: 'json' })
   vi.mocked(generationCandidatesApi.revise).mockResolvedValue({ attemptId: 'next', requestId: 'req', replayed: false })
   const client = createClient()
-  render(<QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="requirement_analysis" stage={reviewStage} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} chooseConnection={async () => ({ connectionId: 'llm', instruction: '' })} /></QueryClientProvider>)
+  render(<MemoryRouter><QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="requirement_analysis" stage={reviewStage} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} /></QueryClientProvider></MemoryRouter>)
   fireEvent.click(await screen.findByRole('button', { name: /候选 candidat/ }))
   fireEvent.click(await screen.findByRole('button', { name: '继续优化' }))
   expect(screen.queryByLabelText('补充答复')).not.toBeInTheDocument()
@@ -575,10 +582,15 @@ it('reports adoption separately when starting the next stage fails', async () =>
   vi.mocked(generationCandidatesApi.checkAdoption).mockResolvedValue({ canAdopt: true, lineageHash: 'lineage', blockingSources: [] })
   vi.mocked(generationCandidatesApi.adopt).mockResolvedValue({ requestId: 'r', candidateId: 'candidate-b', contentToken: 'new', replayed: false, continuationError: '上游已变化，请刷新后重试' })
   const client = createClient()
-  render(<QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="function" stage={pointStage} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} chooseConnection={async () => ({ connectionId: 'llm', instruction: '补充场景' })} /></QueryClientProvider>)
+  render(<MemoryRouter><QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="function" stage={pointStage} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} /></QueryClientProvider></MemoryRouter>)
   fireEvent.click(await screen.findByRole('button', { name: /候选 candidat/ }))
   fireEvent.click(await screen.findByRole('button', { name: '更多操作' }))
   fireEvent.click(await screen.findByRole('menuitem', { name: '采用并生成下一阶段' }))
+  const confirm = await screen.findByRole('button', { name: '采用并开始生成' })
+  expect(generationCandidatesApi.adopt).not.toHaveBeenCalled()
+  fireEvent.change(screen.getByLabelText('生成要求（选填）'), { target: { value: '补充场景' } })
+  await waitFor(() => expect(confirm).toBeEnabled())
+  fireEvent.click(confirm)
   await waitFor(() => expect(notify.warning).toHaveBeenCalledWith({ title: '已采用该候选，下一阶段未启动', description: '上游已变化，请刷新后重试' }))
   expect(generationCandidatesApi.adopt).toHaveBeenCalledWith('req', 'function', 'case_names', expect.objectContaining({
     continueAfter: true, connectionId: 'llm', instruction: '补充场景', expectedCurrentToken: 'current-token',
@@ -596,10 +608,15 @@ it.each([
   vi.mocked(generationCandidatesApi.checkAdoption).mockResolvedValue({ canAdopt: true, lineageHash: 'lineage', blockingSources: [] })
   vi.mocked(generationCandidatesApi.adopt).mockResolvedValue({ requestId: 'r', candidateId: 'candidate-b', contentToken: 'new', replayed: false, continuationAttemptId: 'next' })
   const client = createClient()
-  render(<QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="api" stage={apiStage} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} chooseConnection={async () => ({ connectionId: 'llm', instruction: '覆盖边界' })} /></QueryClientProvider>)
+  render(<MemoryRouter><QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="api" stage={apiStage} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} /></QueryClientProvider></MemoryRouter>)
   fireEvent.click(await screen.findByRole('button', { name: /候选 candidat/ }))
   fireEvent.click(await screen.findByRole('button', { name: '更多操作' }))
   fireEvent.click(await screen.findByRole('menuitem', { name: '采用并生成下一阶段' }))
+  const confirm = await screen.findByRole('button', { name: '采用并开始生成' })
+  expect(generationCandidatesApi.adopt).not.toHaveBeenCalled()
+  fireEvent.change(screen.getByLabelText('生成要求（选填）'), { target: { value: '覆盖边界' } })
+  await waitFor(() => expect(confirm).toBeEnabled())
+  fireEvent.click(confirm)
   await waitFor(() => expect(generationCandidatesApi.adopt).toHaveBeenCalledWith(
     'req', 'api', stageName, expect.objectContaining({
       candidateId: 'candidate-b', expectedCurrentToken: 'current-token', expectedAttemptId: 'attempt-b',
@@ -658,7 +675,7 @@ it('edits a generated test case through the candidate visual form', async () => 
   vi.mocked(generationCandidatesApi.detail).mockResolvedValue({ ...candidate, content: body, format: 'json' })
   vi.mocked(generationCandidatesApi.edit).mockResolvedValue({} as never)
   const client = createClient()
-  render(<QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="function" stage={caseStage} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} chooseConnection={async () => ({ connectionId: 'llm', instruction: '' })} /></QueryClientProvider>)
+  render(<MemoryRouter><QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="function" stage={caseStage} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} /></QueryClientProvider></MemoryRouter>)
   fireEvent.click(await screen.findByRole('button', { name: /候选 candidat/ }))
   fireEvent.click(await screen.findByRole('button', { name: '编辑' }))
   fireEvent.change(await screen.findByRole('textbox', { name: '用例名称' }), { target: { value: '新名称' } })
@@ -691,7 +708,7 @@ it('deletes a generated case while editing the candidate', async () => {
   vi.mocked(generationCandidatesApi.detail).mockResolvedValue({ ...candidate, content: body, format: 'json' })
   vi.mocked(generationCandidatesApi.edit).mockResolvedValue({} as never)
   const client = createClient()
-  render(<QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="function" stage={caseStage} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} chooseConnection={async () => ({ connectionId: 'llm', instruction: '' })} /></QueryClientProvider>)
+  render(<MemoryRouter><QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="function" stage={caseStage} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} /></QueryClientProvider></MemoryRouter>)
   fireEvent.click(await screen.findByRole('button', { name: /候选 candidat/ }))
   fireEvent.click(await screen.findByRole('button', { name: '编辑' }))
   fireEvent.click(await screen.findByRole('button', { name: '删除用例：删除' }))
@@ -722,9 +739,8 @@ it('passes an explicitly selected candidate as the trial upstream', async () => 
   vi.mocked(generationCandidatesApi.current).mockResolvedValue(current)
   vi.mocked(generationCandidatesApi.list).mockResolvedValue({ items: [candidate], total: 1, page: 1, pageSize: 20 })
   vi.mocked(generationCandidatesApi.run).mockResolvedValue({ requestId: 'request', attemptId: 'attempt', replayed: false })
-  const chooseConnection = vi.fn(async () => ({ connectionId: 'separate-dialog', instruction: '' }))
   const client = createClient()
-  render(<QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="function" stage={sourceStage} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} chooseConnection={chooseConnection} /></QueryClientProvider>)
+  render(<MemoryRouter><QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="function" stage={sourceStage} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} /></QueryClientProvider></MemoryRouter>)
   const generateButton = await screen.findByRole('button', { name: '生成新版本' })
   await waitFor(() => expect(generateButton).toBeEnabled())
   fireEvent.click(generateButton)
@@ -739,7 +755,6 @@ it('passes an explicitly selected candidate as the trial upstream', async () => 
   await waitFor(() => expect(generationCandidatesApi.run).toHaveBeenCalledWith('req', 'function', 'case_names', expect.objectContaining({
     connectionId: 'llm', generationMode: 'trial', sourceSelections: [expect.objectContaining({ sourceKind: 'candidate', candidateId: 'candidate-b', snapshotId: 'snapshot-b', expectedCandidateToken: 'token-b' })],
   })))
-  expect(chooseConnection).not.toHaveBeenCalled()
 })
 
 it('defaults to the current upstream without a separate source mode choice', async () => {
@@ -748,7 +763,7 @@ it('defaults to the current upstream without a separate source mode choice', asy
   vi.mocked(generationCandidatesApi.list).mockResolvedValue({ items: [candidate], total: 1, page: 1, pageSize: 20 })
   vi.mocked(generationCandidatesApi.run).mockResolvedValue({ requestId: 'request', attemptId: 'attempt', replayed: false })
   const client = createClient()
-  render(<QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="function" stage={sourceStage} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} chooseConnection={async () => ({ connectionId: 'separate-dialog', instruction: '' })} /></QueryClientProvider>)
+  render(<MemoryRouter><QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="function" stage={sourceStage} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} /></QueryClientProvider></MemoryRouter>)
   const generateButton = await screen.findByRole('button', { name: '生成新版本' })
   await waitFor(() => expect(generateButton).toBeEnabled())
   fireEvent.click(generateButton)
@@ -772,7 +787,7 @@ it('blocks normal generation without an adopted upstream but allows a candidate 
   vi.mocked(generationCandidatesApi.list).mockResolvedValue({ items: [candidate], total: 1, page: 1, pageSize: 20 })
   vi.mocked(generationCandidatesApi.run).mockResolvedValue({ requestId: 'request', attemptId: 'attempt', replayed: false })
   const client = createClient()
-  render(<QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="function" stage={pointStage} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} chooseConnection={async () => ({ connectionId: 'llm', instruction: '' })} /></QueryClientProvider>)
+  render(<MemoryRouter><QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="function" stage={pointStage} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} /></QueryClientProvider></MemoryRouter>)
   const generateButton = await screen.findByRole('button', { name: '生成新版本' })
   await waitFor(() => expect(generateButton).toBeEnabled())
   fireEvent.click(generateButton)
@@ -793,13 +808,13 @@ it('UI 首阶段把当前画像、仓库、测试环境和个人授权作为候�
   const uiStage: GenerationChainStage = { ...stage, stage: 'ui_surface', label: 'UI 元素盘点' }
   vi.mocked(generationCandidatesApi.current).mockResolvedValue({ ...current, stage: 'ui_surface' })
   vi.mocked(generationCandidatesApi.list).mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 })
-  let authorization = 'gitlab'
+  authorization = 'gitlab'
   vi.mocked(generationCandidatesApi.run)
     .mockRejectedValueOnce(new Error('timeout'))
     .mockRejectedValueOnce(new Error('timeout'))
     .mockResolvedValue({ requestId: 'request', attemptId: 'attempt', replayed: false })
   const client = createClient()
-  render(<QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="ui" stage={uiStage} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} chooseConnection={async () => ({ connectionId: 'llm', instruction: '' })} chooseGitlab={async () => authorization} /></QueryClientProvider>)
+  render(<MemoryRouter><QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="ui" stage={uiStage} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} /></QueryClientProvider></MemoryRouter>)
   await waitFor(() => expect(screen.getByRole('button', { name: '生成新版本' })).toBeEnabled())
   fireEvent.click(screen.getByRole('button', { name: '生成新版本' }))
   fireEvent.click(screen.getByRole('button', { name: '确认 UI 输入' }))
@@ -827,7 +842,7 @@ it('检查候选冻结 commit，不改变候选来源', async () => {
   } })
   vi.mocked(generationCandidatesApi.checkUiSource).mockResolvedValue({ pinnedCommit: 'fixed', currentCommit: 'new', branch: 'main', changed: true })
   const client = createClient()
-  render(<QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="ui" stage={uiStage} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} chooseConnection={async () => ({ connectionId: 'llm', instruction: '' })} chooseGitlab={async () => 'gitlab'} /></QueryClientProvider>)
+  render(<MemoryRouter><QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="ui" stage={uiStage} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} chooseGitlab={async () => 'gitlab'} /></QueryClientProvider></MemoryRouter>)
   fireEvent.click(await screen.findByRole('button', { name: /候选 candidat/ }))
   fireEvent.click(await screen.findByRole('button', { name: '检查分支更新' }))
   expect(await screen.findByText('分支已有新提交，候选仍使用冻结的 commit。')).toBeInTheDocument()
@@ -845,7 +860,7 @@ it('shows both sides of an import conflict before confirming the overwrite', asy
     conflicts: [{ normalizedName: '登录', existingCase: { title: '已有用例' }, generatedCase: { title: '新用例' } }],
   })
   const client = createClient()
-  render(<QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="function" stage={final} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} chooseConnection={async () => ({ connectionId: 'llm', instruction: '' })} /></QueryClientProvider>)
+  render(<MemoryRouter><QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="function" stage={final} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} /></QueryClientProvider></MemoryRouter>)
   fireEvent.click(await screen.findByRole('button', { name: '预览并导入' }))
   expect(await screen.findByText('登录')).toBeInTheDocument()
   expect(screen.getByText(/已有用例/, { selector: 'pre' })).toBeInTheDocument()
@@ -859,7 +874,7 @@ it('requires a formal target before previewing an API import', async () => {
   vi.mocked(generationCandidatesApi.list).mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 })
   vi.spyOn(api, 'getApiCollections').mockResolvedValue({ items: [{ collectionId: 'collection-a', name: '接口用例集' }] } as never)
   const client = createClient()
-  render(<QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="api" stage={final} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} chooseConnection={async () => ({ connectionId: 'llm', instruction: '' })} /></QueryClientProvider>)
+  render(<MemoryRouter><QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="api" stage={final} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} /></QueryClientProvider></MemoryRouter>)
 
   fireEvent.click(await screen.findByRole('button', { name: '预览并导入' }))
   expect(await screen.findByRole('combobox', { name: '正式导入目标' })).toBeInTheDocument()
@@ -879,7 +894,7 @@ it('does not offer import for stale adopted current content', async () => {
   })
   vi.mocked(generationCandidatesApi.list).mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 })
   const client = createClient()
-  render(<QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="function" stage={final} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} chooseConnection={async () => ({ connectionId: 'llm', instruction: '' })} /></QueryClientProvider>)
+  render(<MemoryRouter><QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="function" stage={final} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} /></QueryClientProvider></MemoryRouter>)
 
   expect(await screen.findByText(/已采用 · 待更新/)).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '预览并导入' })).not.toBeInTheDocument()
@@ -903,8 +918,8 @@ it('moves the final-stage import entry into the sidebar footer and previews in a
   inspector.dataset.testInspector = 'true'
   document.body.append(inspector)
   const client = createClient()
-  render(<QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="function" stage={final} open
-    inspectorContainer={inspector} inspectorActionContainer={inspector} onClose={() => {}} chooseConnection={async () => ({ connectionId: 'llm', instruction: '' })} /></QueryClientProvider>)
+  render(<MemoryRouter><QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="function" stage={final} open
+    inspectorContainer={inspector} inspectorActionContainer={inspector} onClose={() => {}} /></QueryClientProvider></MemoryRouter>)
 
   const trigger = await within(inspector).findByRole('button', { name: '预览并导入' })
   const importRegion = within(inspector).getByRole('region', { name: '导入正式用例' })
@@ -1136,4 +1151,53 @@ it('上游版本变化只提示，确认生成前默认使用最新采用内容'
   await waitFor(() => expect(within(dialog).getByRole('combobox', { name: '选择 测试范围风险分析 来源' }).closest('.ant-select')).toHaveTextContent('当前采用内容'))
   expect(generationCandidatesApi.run).not.toHaveBeenCalled()
   expect(generationCandidatesApi.adopt).not.toHaveBeenCalled()
+})
+
+it('从上游变更提示直接进入 UI 盘点向导', async () => {
+  setup({ upstreamDrift: [{ chainKind: 'requirement_analysis', stage: 'extracting_text', usedCandidateId: 'old-id', usedSnapshotId: 's1', currentCandidateId: 'new-id', currentSnapshotId: 's2', status: 'outdated' }] },
+    { ...stage, stage: 'ui_surface', label: 'UI 元素盘点', upstreamStages: ['extracting_text'] }, 'ui')
+  fireEvent.click(await screen.findByRole('button', { name: '基于最新上游生成新候选' }))
+  expect(screen.getByRole('button', { name: '确认 UI 输入' })).toBeVisible()
+  expect(screen.queryByText('执行配置')).toBeNull()
+  expect(generationCandidatesApi.run).not.toHaveBeenCalled()
+})
+
+it('性能审查预选唯一模型并保留固定审查指令', async () => {
+  setup({}, { ...stage, stage: 'perf_scenarios', label: '性能场景分析' }, 'perf')
+  vi.mocked(generationCandidatesApi.revise).mockResolvedValue({ attemptId: 'next', requestId: 'req', replayed: false })
+  fireEvent.click(await screen.findByRole('button', { name: /候选 candidat/ }))
+  fireEvent.click(await screen.findByRole('button', { name: 'AI 审查与修正' }))
+  const confirm = await screen.findByRole('button', { name: '开始审查' })
+  expect(screen.queryByLabelText('生成要求（选填）')).toBeNull()
+  expect(confirm.closest('[role="dialog"]')).toHaveTextContent('独立审查版本 candidat')
+  await waitFor(() => expect(confirm).toBeEnabled())
+  fireEvent.click(confirm)
+  await waitFor(() => expect(generationCandidatesApi.revise).toHaveBeenCalledWith('req', 'perf', 'perf_scenarios', 'candidate-b',
+    expect.objectContaining({ connectionId: 'llm', perfReviewOnly: true, instruction: expect.stringContaining('独立审查') })))
+})
+
+it('确认期间接口配置刷新仍校验点击时的来源令牌', async () => {
+  vi.mocked(generationCandidatesApi.current).mockResolvedValue(current)
+  vi.mocked(generationCandidatesApi.list).mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 })
+  vi.mocked(generationCandidatesApi.run).mockResolvedValue({ requestId: 'request', attemptId: 'next', replayed: false })
+  const client = createClient()
+  const view = (token: string) => <MemoryRouter><QueryClientProvider client={client}>
+    <CandidateStageWorkspace requirementId="req" projectId="project" kind="api" open
+      stage={{ ...stage, stage: 'interface_extract', label: '接口配置提取' }}
+      inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}}
+      runSourceGuard={{
+        source: { chainKind: 'api', stage: 'interface_config', sourceKind: 'current', expectedCurrentToken: token },
+        onStart: vi.fn(), onError: error => { throw error },
+      }} />
+  </QueryClientProvider></MemoryRouter>
+  const { rerender } = render(view('token-a'))
+  const start = await screen.findByRole('button', { name: '生成新版本' })
+  await waitFor(() => expect(start).toBeEnabled())
+  fireEvent.click(start)
+  const confirm = await screen.findByRole('button', { name: '开始生成' })
+  rerender(view('token-b'))
+  await waitFor(() => expect(confirm).toBeEnabled())
+  fireEvent.click(confirm)
+  await waitFor(() => expect(generationCandidatesApi.run).toHaveBeenCalledWith('req', 'api', 'interface_extract',
+    expect.objectContaining({ requiredCurrentSource: expect.objectContaining({ expectedCurrentToken: 'token-a' }) })))
 })

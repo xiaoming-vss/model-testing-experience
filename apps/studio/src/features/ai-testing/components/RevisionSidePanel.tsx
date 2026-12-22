@@ -1,9 +1,9 @@
-import { Alert, Button, Input, Select, Spin } from 'antd'
+import { Button, Input } from 'antd'
 import { PictureOutlined } from '@ant-design/icons'
-import { useQuery } from '@tanstack/react-query'
+import { useExecutionConfig, type GitlabAuthMode } from '../hooks/useExecutionConfig'
+import { ExecutionConfigSection } from './ExecutionConfigSection'
 import { useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { api, listItems } from '@/services/api'
 import { downloadStoredFile, uploadStoredFile } from '@/shared/api/files'
 import { ActionButton } from '@/shared/components/ActionButton'
 import { message } from '@/shared/utils/feedback'
@@ -15,7 +15,9 @@ import { parseQuestionRevisionDraft, revisionInstructionText, updateQuestionRevi
 const MAX_ATTACHMENTS = 6
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024
 const IMAGE_TYPES = ['image/png', 'image/jpeg']
-type Props = {
+export type RevisionSidePanelProps = {
+  candidateId?: string
+  gitlabMode?: GitlabAuthMode
   footerContainer?: HTMLElement | null
   rail?: boolean
   projectId?: string
@@ -25,28 +27,34 @@ type Props = {
   attachments?: RevisionAttachment[]
   onAddAttachment?: (attachment: RevisionAttachment) => void
   onRemoveAttachment?: (fileId: string) => void
-  onSubmit: (connectionId: string) => void
+  onSubmit: (result: { connectionId: string; gitlabConnectionId?: string }) => void
   onCancel: () => void
   loading: boolean
 }
 
-export function RevisionSidePanel({ footerContainer, rail, projectId, value, onChange, attachments, onAddAttachment, onRemoveAttachment, onSubmit, onCancel, loading }: Props) {
-  const [selectedId, setSelectedId] = useState<string>()
+export function RevisionSidePanel({ footerContainer, rail, projectId, candidateId, gitlabMode, value, onChange, attachments, onAddAttachment, onRemoveAttachment, onSubmit, onCancel, loading }: RevisionSidePanelProps) {
+  const execConfig = useExecutionConfig({ projectId, enabled: true, gitlabMode })
   const [uploading, setUploading] = useState(0)
   const [questionIndex, setQuestionIndex] = useState(0)
   const draft = parseQuestionRevisionDraft(value)
   const currentIndex = Math.min(questionIndex, Math.max(0, (draft?.questions.length ?? 0) - 1))
   const answered = draft?.answers.filter(answer => answer.trim()).length ?? 0
   const fileInputRef = useRef<HTMLInputElement>(null)
-  const connections = useQuery({ queryKey: ['llmConnections', projectId, 'select'], queryFn: () => api.getLlmConnections(projectId!), enabled: Boolean(projectId) })
-  const choices = listItems(connections.data).filter(item => item.status === 'active')
-  const connectionId = choices.some(item => item.connectionId === selectedId) ? selectedId : choices.length === 1 ? choices[0].connectionId : undefined
   const busy = loading || uploading > 0
   const imageAttachments = attachments ?? []
   const attachmentsEnabled = Boolean(onAddAttachment && onRemoveAttachment)
   const sourceHint = '基于所选候选派生新候选，原候选和当前内容会保留。'
   const canAdd = attachmentsEnabled && Boolean(projectId) && !loading && imageAttachments.length + uploading < MAX_ATTACHMENTS
-  const actions = <div className="revision-footer-actions flex justify-end gap-2"><Button disabled={loading} onClick={onCancel}>取消优化</Button><ProjectActionButton action="execute" type="primary" loading={loading} disabled={busy || !connectionId || !revisionInstructionText(value)} onClick={() => connectionId && onSubmit(connectionId)}>提交优化</ProjectActionButton></div>
+  const reason = !revisionInstructionText(value) ? '请填写优化指令或答复' : execConfig.blockingReason
+  const actions = <div className="revision-footer-actions flex w-full items-center justify-end gap-2">
+    <span className="mr-auto text-xs text-[var(--app-surface-text-muted)]">{uploading ? '图片上传中…' : reason}</span>
+    <Button disabled={loading} onClick={onCancel}>取消优化</Button>
+    <ProjectActionButton action="execute" projectId={projectId} type="primary" loading={loading} disabled={busy || Boolean(reason)}
+      onClick={() => {
+        const { connectionId, gitlabConnectionId } = execConfig.getResult()
+        onSubmit({ connectionId, gitlabConnectionId })
+      }}>提交优化</ProjectActionButton>
+  </div>
 
   async function uploadImages(files: File[]) {
     if (loading || !onAddAttachment) return
@@ -95,7 +103,7 @@ export function RevisionSidePanel({ footerContainer, rail, projectId, value, onC
     event.preventDefault()
     void uploadImages(files)
   }}>
-    <header className="flex flex-col gap-1.5"><strong className="text-[17px]">继续优化</strong><span className="text-[12px] text-[var(--ai-text-secondary,var(--app-list-label))]">对照左侧当前内容，补充修改要求</span></header>
+    <header className="flex flex-col gap-1.5"><strong className="text-[17px]">继续优化{candidateId && ` · ${candidateId.slice(0, 8)}`}</strong><span className="text-[12px] text-[var(--ai-text-secondary,var(--app-list-label))]">{sourceHint}</span></header>
     {draft && draft.questions.length > 0 ? <div className="revision-questions flex min-w-0 flex-col gap-3">
       <div className="revision-question-progress flex justify-between gap-2 text-xs text-[var(--ai-text-secondary,var(--app-list-label))]"><span>已填写 {answered} / {draft.questions.length}</span><span>未填写 {draft.questions.length - answered}</span></div>
       <div className="revision-question-track h-1 overflow-hidden rounded bg-[var(--ai-border,var(--app-revision-border))]" aria-hidden="true"><span style={{ width: `${answered / draft.questions.length * 100}%` }} className="block h-full bg-[var(--ant-color-primary)]" /></div>
@@ -121,11 +129,9 @@ export function RevisionSidePanel({ footerContainer, rail, projectId, value, onC
           if (files.length) void uploadImages(files)
         }} />
       </div>
-      {uploading > 0 ? <span className="revision-side-hint text-[12px] text-[var(--ai-text-secondary,var(--app-list-label))]">图片上传中…</span> : null}
-      <span className="revision-side-hint text-[12px] text-[var(--ai-text-secondary,var(--app-list-label))]">支持 PNG/JPEG，最多 {MAX_ATTACHMENTS} 张、单张 {MAX_IMAGE_BYTES / 1024 / 1024} MB，需所选模型支持图片输入；图片随本次优化提交，作为补充依据。{sourceHint}</span>
-    </> : <span className="revision-side-hint text-[12px] text-[var(--ai-text-secondary,var(--app-list-label))]">{sourceHint}</span>}
-    <label>本次使用的模型</label>
-    {connections.isLoading ? <Spin /> : connections.error ? <Alert type="error" showIcon title={getErrorMessage(connections.error)} /> : <Select aria-label="本次使用的模型" value={connectionId} disabled={loading} placeholder={choices.length ? '请选择本人 LLM 授权' : '暂无可用授权，请在基础服务中配置'} options={choices.map(item => ({ value: item.connectionId, label: `${item.name} · ${item.modelId}` }))} onChange={setSelectedId} />}
+      <span className="revision-side-hint text-[12px] text-[var(--ai-text-secondary,var(--app-list-label))]">支持 PNG/JPEG，最多 {MAX_ATTACHMENTS} 张、单张 {MAX_IMAGE_BYTES / 1024 / 1024} MB，需所选模型支持图片输入；图片随本次优化提交，作为补充依据。</span>
+    </> : null}
+    <ExecutionConfigSection config={execConfig} showTitle={false} showInstruction={false} withTopDivider disabled={loading} onNavigateAway={onCancel} />
     {footerContainer === undefined ? actions : footerContainer ? createPortal(actions, footerContainer) : null}
 
   </aside>

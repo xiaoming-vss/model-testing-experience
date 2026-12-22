@@ -1,10 +1,11 @@
 import { useCandidateDetail } from '../hooks/useCandidateDetail'
-import { useGenerationModels } from '../hooks/useGenerationModels'
+import type { ExecutionConfigResult } from '../hooks/useExecutionConfig'
+import { StageRunModal } from './StageRunModal'
 import { CandidateSelfCheck } from './CandidateSelfCheck'
 import { PerfAuditAction } from './PerfAuditAction'
 import { PerfCandidateView } from './PerfCandidateView'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Checkbox, Empty, Input, Modal, Pagination, Radio, Select, Spin } from 'antd'
+import { Alert, Button, Checkbox, Empty, Pagination, Radio, Select, Spin } from 'antd'
 import { CandidateGenerateDock } from './CandidateDockActions'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -48,7 +49,7 @@ import { ApiDesignDiagramView } from './ApiDesignDiagramView'
 import { UiStageVisual } from './uiStageVisual/UiStageVisual'
 import type { UiGenerationStage } from '../utils/uiGenerationStage'
 import { ModuleGenerationProgressPanel } from './ModuleGenerationProgressPanel'
-import { buildRevisionTemplate, createQuestionRevisionDraft, getRevisionQuestions, revisionInstructionText } from '../utils/functionalRevision'
+import { createQuestionRevisionDraft, getRevisionQuestions, revisionInstructionText } from '../utils/functionalRevision'
 import { preparationLabel } from '../utils/generationStageDisplay'
 import { formatJsonArtifact } from '../utils/artifactFormat'
 import { stageContentStats } from '../utils/stageContentStats'
@@ -75,7 +76,7 @@ function canRenderVisual(kind: CandidateChainKind, content: string) {
 }
 
 /** A single stage workspace; it reads current content and candidates separately. */
-export function CandidateStageWorkspace({ requirementId, requirementName = requirementId, projectId, kind, stage, open, onClose, chooseConnection, chooseGitlab, gitlabDialog, uiSourceOptions, onOpenProfile, inspectorContainer, inspectorActionContainer, initialCandidateId, perfTarget, openPerf, runSourceGuard }: {
+export function CandidateStageWorkspace({ requirementId, requirementName = requirementId, projectId, kind, stage, open, onClose, chooseGitlab, gitlabDialog, uiSourceOptions, onOpenProfile, inspectorContainer, inspectorActionContainer, initialCandidateId, perfTarget, openPerf, runSourceGuard }: {
   requirementId: string; requirementName?: string
   projectId: string
   kind: CandidateChainKind
@@ -85,7 +86,6 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
   inspectorContainer?: HTMLElement | null
   inspectorActionContainer?: HTMLElement | null
   onClose: () => void
-  chooseConnection: () => Promise<{ connectionId: string; instruction: string }>
   chooseGitlab?: (projectId: string) => Promise<string>
   gitlabDialog?: ReactNode
   uiSourceOptions?: UiGenerationSourceOptionsState
@@ -98,6 +98,11 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
   const [uiSourceCheck, setUiSourceCheck] = useState<(UiGenerationSourceCheck & { candidateId: string }) | null>(null)
   const [page, setPage] = useState(1)
   const [selectedId, setSelectedId] = useState(initialCandidateId ?? perfTarget?.candidateId ?? 'current')
+  const [trackedInitialId, setTrackedInitialId] = useState(initialCandidateId)
+  if (trackedInitialId !== initialCandidateId) {
+    setTrackedInitialId(initialCandidateId)
+    if (initialCandidateId) setSelectedId(initialCandidateId)
+  }
   const [edit, setEdit] = useState<string | null>(null)
   const [editBaseline, setEditBaseline] = useState('')
   const [revisionOpen, setRevisionOpen] = useState(false)
@@ -112,10 +117,9 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
   const [viewMode, setViewMode] = useState<'visual' | 'raw'>('visual')
   const [choices, setChoices] = useState<Record<string, SourceChoice>>({})
   const [sourcePages, setSourcePages] = useState<Record<string, number>>({})
-  const [generateOpen, setGenerateOpen] = useState(false)
-  const [connectionId, setConnectionId] = useState('')
-  const [instruction, setInstruction] = useState('')
-  const [pendingModel, setPendingModel] = useState<{ connectionId: string; instruction: string } | null>(null)
+  // 打开确认框后即使接口配置刷新，仍校验用户点击时看到的版本。
+  const [generation, setGeneration] = useState<{ guard?: CandidateRunSourceGuard } | null>(null)
+  const [continuation, setContinuation] = useState<CandidateAdoptBody | null>(null)
   const [check, setCheck] = useState<AdoptionCheck | null>(null)
   const pendingIds = useRef<Record<string, { key: string; id: string }>>({})
   const closeConfirmed = useRef(false)
@@ -212,11 +216,11 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
   const upstreamLoading = sources.some(source => source.isPending)
   const upstreamFailed = sources.some(source => source.isError)
   const missingCurrentUpstream = sources.some(source => !source.data?.slot.candidateId || source.data.slot.invalidatedAt || source.data.count === 0)
-  const {llmConnections,activeModels,selectedModelId} = useGenerationModels(projectId,generateOpen,connectionId)
-  const runBlocked = upstreamLoading || upstreamFailed || !selectedModelId || llmConnections.isPending || llmConnections.isError || (runMode === 'current'
-    ? missingCurrentUpstream
-    : selectedSourceList.length !== stage.upstreamStages.length)
-  const generateActionDisabled = !current.data || current.data.active || (!trialAvailable && (upstreamLoading || upstreamFailed || missingCurrentUpstream))
+  const runBlockedReason = upstreamLoading ? '正在读取上游来源…' : upstreamFailed ? '上游来源读取失败，请刷新后重试。'
+    : runMode === 'current' && missingCurrentUpstream ? '请先采用有效的上游内容，或选择候选进行试生成。'
+    : selectedSourceList.length !== stage.upstreamStages.length ? '请为每个上游阶段选择一份来源。' : undefined
+  const generateActionDisabled = !current.data || current.data.active || (stage.stage === 'ui_surface' && Boolean(runBlockedReason))
+  const withCode = stage.stage === 'perf_scenarios' && perfRepositories.length > 0
   function idFor(action: string, body: unknown) {
     const key = JSON.stringify(body)
     if (pendingIds.current[action]?.key !== key) pendingIds.current[action] = { key, id: randomId() }
@@ -251,47 +255,32 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
     onClose()
     queueMicrotask(() => { closeConfirmed.current = false })
   }
-  async function executeRun(inputs?: UiGenerationRunInputs, modelOverride?: { connectionId: string; instruction: string }) {
-      if (runMode === 'trial' && selectedSourceList.length !== stage.upstreamStages.length) throw new Error('请为每个上游阶段选择一份来源')
-      const model = modelOverride ?? await chooseConnection()
-      if (kind === 'ui' && !chooseGitlab) throw new Error('GitLab 授权选择不可用，请刷新页面')
-      const withCode = stage.stage === 'perf_scenarios' && perfRepositories.length > 0
-      if (withCode && (!chooseGitlab || !perfRepositories.every(id => perfSources.some(r => r.repositoryId === id)))) throw new Error('仓库画像已变化，请重新选择')
-      const gitlabConnectionId = kind === 'ui' || withCode ? await chooseGitlab!(projectId) : undefined
-      const input = { connectionId: model.connectionId, instruction: model.instruction, generationMode: runMode,
-        ...(kind === 'perf' && includeReference ? {includePerfReference:true} : {}),
-        ...(withCode ? { perfRepositoryIds: perfRepositories, sourceProfileCandidateId: perfProfile?.candidateId } : {}),
-        ...(inputs ? { uiSurfaceBrowser: inputs.uiSurfaceBrowser, sourceRepositoryId: inputs.sourceRepositoryId, sourceProfileCandidateId: inputs.sourceProfileCandidateId, sourceCommitMode: inputs.sourceCommitMode } : {}),
-        ...(gitlabConnectionId ? { gitlabConnectionId } : {}),
-        ...(runMode === 'trial' ? { sourceSelections: selectedSourceList } : runSourceGuard ? { requiredCurrentSource: runSourceGuard.source } : {}) } as CandidateRunBody
-      const requestId = idFor('run', inputs ? { ...input, uiSurfaceBrowser: inputs.browserRevision } : input)
-      const result = await generationCandidatesApi.run(requirementId, kind, stage.stage, { ...input, requestId }).catch(input.requiredCurrentSource ? runSourceGuard?.onError : undefined)
-      if (inputs?.uiSurfaceBrowser && result?.attemptId) {
-        pendingCandidateAttempt.current = result.attemptId
-        setPage(1)
-      }
-      delete pendingIds.current.run
-      notify.success({ title: '已开始生成', description: '当前采用内容和已有候选会保留。' })
+  async function executeRun(config: ExecutionConfigResult | (ExecutionConfigResult & UiGenerationRunInputs), guardOverride?: CandidateRunSourceGuard) {
+    const { connectionId, instruction, gitlabConnectionId } = config
+    const inputs = 'browserRevision' in config ? config : undefined
+    if (runBlockedReason) throw new Error(runBlockedReason)
+    if (withCode && !perfRepositories.every(id => perfSources.some(r => r.repositoryId === id))) throw new Error('仓库画像已变化，请重新选择')
+    const guard = guardOverride ?? generation?.guard
+    if (runMode === 'current') guard?.onStart()
+    const input = { connectionId, instruction, generationMode: runMode,
+      ...(kind === 'perf' && includeReference ? {includePerfReference:true} : {}),
+      ...(withCode ? { perfRepositoryIds: perfRepositories, sourceProfileCandidateId: perfProfile?.candidateId } : {}),
+      ...(inputs ? { uiSurfaceBrowser: inputs.uiSurfaceBrowser, sourceRepositoryId: inputs.sourceRepositoryId, sourceProfileCandidateId: inputs.sourceProfileCandidateId, sourceCommitMode: inputs.sourceCommitMode } : {}),
+      ...(gitlabConnectionId ? { gitlabConnectionId } : {}),
+      ...(runMode === 'trial' ? { sourceSelections: selectedSourceList } : guard ? { requiredCurrentSource: guard.source } : {}) } as CandidateRunBody
+    const requestId = idFor('run', inputs ? { ...input, uiSurfaceBrowser: inputs.browserRevision } : input)
+    const result = await generationCandidatesApi.run(requirementId, kind, stage.stage, { ...input, requestId }).catch(input.requiredCurrentSource ? guard?.onError : undefined)
+    if (inputs?.uiSurfaceBrowser && result?.attemptId) {
+      pendingCandidateAttempt.current = result.attemptId
+      setPage(1)
+    }
+    delete pendingIds.current.run
+    notify.success({ title: '已开始生成', description: '当前采用内容和已有候选会保留。' })
   }
   function run() {
-    if (!trialAvailable) {
-      if (kind === 'ui' && stage.stage === 'ui_surface') { setUiInputsOpen(true); return }
-      runSourceGuard?.onStart(); perform(() => executeRun())
-      return
-    }
-    openLatest()
-  }
-  function openLatest() {
     setChoices({}); setSourcePages({})
-    setConnectionId(''); setInstruction(''); setPendingModel(null)
-    setGenerateOpen(true)
-  }
-  function startGeneration() {
-    if (!selectedModelId) return
-    const model = { connectionId: selectedModelId, instruction }
-    setGenerateOpen(false)
-    if (kind === 'ui' && stage.stage === 'ui_surface') { setPendingModel(model); setUiInputsOpen(true); return }
-    perform(() => executeRun(undefined, model))
+    if (kind === 'ui' && stage.stage === 'ui_surface') setUiInputsOpen(true)
+    else setGeneration({ guard: runSourceGuard })
   }
   function adoptionBody(): CandidateAdoptBody {
     if (!candidate?.currentAttemptId || !current.data?.currentToken) throw new Error('候选或当前内容已变化，请刷新后重试')
@@ -301,23 +290,24 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
   }
   function adopt(continueAfter = false) {
     perform(async () => {
-      let body = adoptionBody()
+      const body = adoptionBody()
       const checked = await generationCandidatesApi.checkAdoption(requirementId, kind, stage.stage, body)
       setCheck(checked)
       if (!checked.canAdopt) return
-      if (continueAfter) {
-        const model = await chooseConnection()
-        if (kind === 'ui' && !chooseGitlab) throw new Error('GitLab 授权选择不可用，请刷新页面')
-        const gitlabConnectionId = kind === 'ui' ? await chooseGitlab!(projectId) : undefined
-        const continuation = { continueAfter: true, connectionId: model.connectionId, instruction: model.instruction, ...(gitlabConnectionId ? { gitlabConnectionId } : {}) }
-        body = { ...body, ...continuation, requestId: idFor('adopt-continue', { ...body, ...continuation }) }
-      }
-      const result = await generationCandidatesApi.adopt(requirementId, kind, stage.stage, body)
-      delete pendingIds.current[continueAfter ? 'adopt-continue' : 'adopt']
-      setCheck(null); if (!initialCandidateId) setSelectedId('current'); setPreview(null)
-      if (result.continuationError) notify.warning({ title: '已采用该候选，下一阶段未启动', description: result.continuationError })
-      else notify.success({ title: '已采用该候选', description: continueAfter ? '下一阶段已开始生成。' : '正式用例尚未改变。' })
+      if (continueAfter) setContinuation(body)
+      else await submitAdoption(body)
     })
+  }
+  async function submitAdoption(body: CandidateAdoptBody, exec?: ExecutionConfigResult) {
+    if (exec) {
+      const next = { ...body, continueAfter: true, connectionId: exec.connectionId, instruction: exec.instruction, gitlabConnectionId: exec.gitlabConnectionId }
+      body = { ...next, requestId: idFor('adopt-continue', next) }
+    }
+    const result = await generationCandidatesApi.adopt(requirementId, kind, stage.stage, body)
+    delete pendingIds.current[exec ? 'adopt-continue' : 'adopt']
+    setCheck(null); if (!initialCandidateId) setSelectedId('current'); setPreview(null)
+    if (result.continuationError) notify.warning({ title: '已采用该候选，下一阶段未启动', description: result.continuationError })
+    else notify.success({ title: '已采用该候选', description: exec ? '下一阶段已开始生成。' : '正式用例尚未改变。' })
   }
   function save() {
     perform(async () => {
@@ -344,12 +334,10 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
   function cancelEdit() {
     if (!editingDirty || window.confirm('放弃未保存的修改？')) setEdit(null)
   }
-  function revise(connectionId: string) {
+  function revise({ connectionId, gitlabConnectionId }: Pick<ExecutionConfigResult, 'connectionId' | 'gitlabConnectionId'>) {
     perform(async () => {
       const instruction = revisionInstructionText(revisionInstruction)
       if (!candidate?.currentAttemptId || !instruction) throw new Error('候选或优化指令已变化，请刷新后重试')
-      if (kind === 'ui' && !chooseGitlab) throw new Error('GitLab 授权选择不可用，请刷新页面')
-      const gitlabConnectionId = kind === 'ui' ? await chooseGitlab!(projectId) : undefined
       const body = { expectedCandidateToken: candidate.candidateToken, expectedAttemptId: candidate.currentAttemptId,
         connectionId, instruction, attachmentFileIds: revisionAttachments.attachments.map(item => item.fileId),
         ...(gitlabConnectionId ? { gitlabConnectionId } : {}) }
@@ -362,9 +350,7 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
     if (!candidate) return
     if (revisionCandidate.current !== candidate.candidateId) {
       const questions = getRevisionQuestions(candidate.content)
-      const initial = stage.stage === 'requirement_review' ? ''
-        : kind === 'requirement_analysis' && questions.length ? createQuestionRevisionDraft(questions)
-          : buildRevisionTemplate(questions, '答复')
+      const initial = stage.stage !== 'requirement_review' && questions.length ? createQuestionRevisionDraft(questions) : ''
       revisionCandidate.current = candidate.candidateId
       setRevisionInitial(initial)
       setRevisionInstruction(initial)
@@ -465,7 +451,7 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
     {candidateGrid}
     <div className="gc-candidate-info-group">
       <CandidateEvidenceCard sourceTrace={sourceTrace} stage={stage} kind={kind} selectedIsCurrent={selectedIsCurrent}
-        current={current.data} candidate={candidate} stageLabel={stageLabel} onLatest={access.can('execute') && !loading ? openLatest : undefined} />
+        current={current.data} candidate={candidate} stageLabel={stageLabel} onLatest={access.can('execute') && !loading ? run : undefined} />
       <RecentCandidates items={candidates.data?.items ?? []} />
     </div>
   </>
@@ -526,7 +512,7 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
                         : <ApiDesignDiagramView content={content} onShowRaw={() => setViewMode('raw')} />
                       : <UiStageVisual stage={stage.stage as UiGenerationStage} content={content} onShowRaw={() => setViewMode('raw')} />}</div>
           </div> : !detail.isPending && !current.isPending && !showModuleProgress ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="此阶段还没有可查看的内容" /> : null}
-          {open && revisionOpen && candidate ? <RevisionPanel host={sidebarMode ? revisionHost : undefined} {...revisionProps} /> : null}
+          {open && revisionOpen && candidate ? <RevisionPanel candidateId={candidate.candidateId} gitlabMode={kind === 'ui' ? 'single' : 'none'} host={sidebarMode ? revisionHost : undefined} {...revisionProps} /> : null}
         </section>
     </div>
   </GenerationArtifactFrame>
@@ -548,11 +534,24 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
       onClose={closeImport}
     />
     {gitlabDialog}
-    {generateOpen ? <Modal open centered destroyOnHidden width={520} title="生成新版本" okText="开始生成" cancelText="取消"
-      onCancel={() => setGenerateOpen(false)} onOk={startGeneration} confirmLoading={loading}
-      okButtonProps={{ disabled: runBlocked }} mask={{ closable: false }}>
-      <div className="flex flex-col gap-4">
-        <div className="flex flex-col gap-2">
+    {continuation && <StageRunModal open projectId={projectId} title={`采用并生成 · ${stageLabel(stage.continuationStage ?? '')}`}
+      okText="采用并开始生成" showInstruction gitlabMode={kind === 'ui' ? 'single' : 'none'} confirmLoading={loading}
+      onCancel={() => setContinuation(null)} onConfirm={exec => {
+        setContinuation(null)
+        perform(() => submitAdoption(continuation, exec))
+      }}>
+      <span>将采用候选 {continuation.candidateId.slice(0, 8)} 作为当前内容，并立即启动下一阶段。</span>
+    </StageRunModal>}
+    {generation && <StageRunModal open projectId={projectId} title={`生成新版本 · ${stage.label}`} okText="开始生成" showInstruction
+      gitlabMode={kind === 'ui' || withCode ? 'single' : 'none'} confirmLoading={loading}
+      confirmDisabled={Boolean(runBlockedReason)} confirmDisabledReason={runBlockedReason}
+      onCancel={() => setGeneration(null)} onConfirm={exec => {
+        const guard = generation.guard
+        setGeneration(null)
+        perform(() => executeRun(exec, guard))
+      }}>
+      {stage.upstreamStages.length > 0 || stage.stage === 'perf_scenarios' || stage.stage === 'perf_cases'
+        ? <div className="flex flex-col gap-2">
           {kind === 'perf' && stage.stage !== 'perf_plans' && <Checkbox checked={includeReference} onChange={event => setIncludeReference(event.target.checked)}>
             {stage.stage === 'perf_scenarios' ? '参考当前采用的功能用例' : '参考当前采用的 API 用例'}
           </Checkbox>}
@@ -562,7 +561,6 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
               placeholder="仅分析需求和接口" options={perfSources.map(r => ({value:r.repositoryId,label:r.pathWithNamespace+' · '+r.commit.slice(0,8)}))} />
             {uiSourceOptions?.error ? <Alert type="warning" title="仓库画像读取失败，可重试或仅分析需求和接口" action={<Button onClick={uiSourceOptions.reload}>重试</Button>}/> : null}
           </>}
-          {upstreamLoading ? <span className={candidateStyles.dialogHint}>正在读取上游来源…</span> : null}
           {stage.upstreamStages.map((name, index) => {
             const info = sources[index]
             const upstreamKind = sourceKind(name, kind)
@@ -585,25 +583,11 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
               else { const item = info.data?.list.items.find(candidateItem => candidateItem.candidateId === value); if (item) setChoices(old => ({ ...old, [name]: { chainKind: upstreamKind, stage: name, sourceKind: 'candidate', candidateId: item.candidateId, snapshotId: item.snapshotId, expectedCandidateToken: item.candidateToken } })) }
             }} />{(info.data?.list.total ?? 0) > PAGE_SIZE ? <Pagination size="small" current={sourcePages[name] ?? 1} pageSize={PAGE_SIZE} total={info.data?.list.total} onChange={next => setSourcePages(old => ({ ...old, [name]: next }))} showSizeChanger={false} /> : null}{info.error ? <span className={candidateStyles.dialogHint}>来源读取失败：{getErrorMessage(info.error)}</span> : null}</div>
           })}
-          {upstreamFailed ? <Alert showIcon type="error" title="上游来源读取失败，请刷新后重试。" />
-            : !upstreamLoading && runMode === 'current' && missingCurrentUpstream ? <Alert showIcon type="info" title="请先采用有效的上游内容，或选择候选进行试生成。" /> : null}
-        </div>
-        <section className="flex flex-col gap-2 border-t border-[var(--app-surface-divider)] pt-4">
-          <strong className="text-[12.5px] font-semibold text-[var(--app-surface-text)]">使用的模型</strong>
-          {llmConnections.isPending ? <span className={candidateStyles.dialogHint}>正在读取本人 LLM 授权…</span>
-            : llmConnections.error ? <Alert showIcon type="error" title={getErrorMessage(llmConnections.error)} />
-              : activeModels.length === 0 ? <Alert showIcon type="warning" title="暂无可用的本人 LLM 授权，请先在基础服务中配置。" />
-                : <Select className="w-full" aria-label="本次使用的模型" placeholder="请选择本人 LLM 授权" value={selectedModelId || undefined} options={activeModels.map(item => ({ value: item.connectionId, label: item.modelId ? `${item.name} · ${item.modelId}` : item.name }))} onChange={setConnectionId} />}
-          <label className="flex flex-col gap-1">
-            <span className={candidateStyles.dialogHint}>生成要求（选填）</span>
-            <Input.TextArea aria-label="生成要求（选填）" value={instruction} onChange={event => setInstruction(event.target.value)} autoSize={{ minRows: 3, maxRows: 8 }} placeholder="补充本次生成需要关注的内容" />
-          </label>
-        </section>
-      </div>
-    </Modal> : null}
+        </div> : null}
+    </StageRunModal>}
     {uiInputsOpen && kind === 'ui' && stage.stage === 'ui_surface' ? <UiGenerationInputsModal
-      requirementId={requirementId} sourceOptions={uiSourceOptions ?? { loading: false }}
+      projectId={projectId} requirementId={requirementId} sourceOptions={uiSourceOptions ?? { loading: false }}
       busy={loading} onOpenProfile={onOpenProfile} onClose={() => setUiInputsOpen(false)}
-      onSubmit={inputs => operation.mutateAsync(() => executeRun(inputs, pendingModel ?? undefined))} /> : null}
+      onSubmit={inputs => operation.mutateAsync(() => executeRun(inputs))} /> : null}
   </>
 }

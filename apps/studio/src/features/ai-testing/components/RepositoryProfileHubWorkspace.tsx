@@ -1,3 +1,4 @@
+import type { useStageRunPrompt } from './StageRunModal'
 import { LoadingOutlined } from '@ant-design/icons'
 import { Segmented, Spin } from 'antd'
 import { useQueryClient } from '@tanstack/react-query'
@@ -64,7 +65,7 @@ export function RepositoryProfileHubWorkspace({
   requirementId: string
   profileWorkspace: RequirementRepositoryProfileWorkspace
   apiConfigStage?: GenerationChainStage
-  chooseConnection: (options?: { alwaysConfirm?: boolean; signal?: AbortSignal }) => Promise<string>
+  chooseConnection: ReturnType<typeof useStageRunPrompt>['prompt']
   onOpenExtraction: (target: ConfigExtractionTarget) => void
   onRecordExtraction?: (identity: ConfigContinuationIdentity) => void
   headerActionContainer?: HTMLElement | null

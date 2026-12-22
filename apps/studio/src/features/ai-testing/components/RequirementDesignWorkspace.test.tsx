@@ -4,7 +4,9 @@ import userEvent from '@testing-library/user-event'
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 import { TestThemeProvider } from '@/test/TestThemeProvider'
+import { api } from '@/services/api'
 import { aiTestingApi } from '../api/aiTesting.api'
+import { generationCandidatesApi } from '../api/generationCandidates.api'
 import { interfaceLibraryApi } from '@/features/interface-library/api/interfaceLibrary.api'
 import { generationChainApi } from '../api/generationChain.api'
 import { requirementDesignApi } from '../api/requirementDesign.api'
@@ -12,12 +14,9 @@ import type { GenerationChain } from '../api/generationChain.api'
 import type { ListResponse } from '@/shared/api/request'
 import { RequirementDesignWorkspace } from './RequirementDesignWorkspace'
 
-vi.mock('../hooks/usePersonalLlmChoice', () => ({
-  usePersonalLlmChoice: () => ({ choose: async () => 'mine', chooseRun: async () => ({ connectionId: 'mine', checkpointEnabled: true }), dialog: null }),
-}))
 vi.mock('@/domain/projects/hooks/useProjectAccess', () => ({ useProjectAccess: () => ({ can: () => true }) }))
 vi.mock('@/features/base-services/components/usePersonalConnectionChoice', () => ({
-  usePersonalConnectionChoice: () => ({ forRequirement: async () => ({}), dialog: null }),
+  usePersonalConnectionChoice: () => ({ choose: async () => 'gl-1', forRequirement: async () => ({}), dialog: null }),
 }))
 vi.mock('../api/generationChain.api', () => ({
   generationChainApi: {
@@ -60,7 +59,7 @@ afterEach(() => { cleanup(); clients.forEach(client => client.clear()); clients.
 beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(180)
   vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(100)
-  vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ code: 0, message: 'ok', data: { items: [], total: 0 } }), { headers: { 'Content-Type': 'application/json' } }))
+  vi.spyOn(globalThis, 'fetch').mockImplementation(() => Promise.resolve(new Response(JSON.stringify({ code: 0, message: 'ok', data: { items: [], total: 0 } }), { headers: { 'Content-Type': 'application/json' } })))
   vi.spyOn(aiTestingApi, 'getCodeRiskTasks').mockResolvedValue(listPayload([]))
   vi.spyOn(interfaceLibraryApi, 'getRequirementSoftwareRepositories').mockResolvedValue(listPayload([]))
   vi.mocked(generationChainApi.overview).mockResolvedValue({
@@ -110,7 +109,16 @@ it('文档与代码风险从泳道入口打开，未配置 API 链打开统一�
 
 it('代码风险弹窗提供发起入口，首次运行自动创建任务并复用本人授权', async () => {
   vi.mocked(interfaceLibraryApi.getRequirementSoftwareRepositories).mockResolvedValue(listPayload([
-    { softwareRepositoryId: 'repo-1', softwareRepositoryName: '订单服务', branch: 'dev', baselineBranch: 'main' } as never,
+    { softwareRepositoryId: 'repo-1', softwareRepositoryName: '订单服务', branch: 'dev', baselineBranch: 'main', repository: { instanceUrl: 'https://git.example.com' } } as never,
+  ]))
+  vi.spyOn(generationCandidatesApi, 'current').mockResolvedValue({
+    stage: 'extracting_text', currentToken: 'mat-token', candidateId: 'mat-1', content: '{}', format: 'json', invalidatedAt: null, invalidatedReason: null, active: false,
+  })
+  vi.spyOn(api, 'getLlmConnections').mockResolvedValue(listPayload([
+    { connectionId: 'mine', name: '我的模型', modelId: 'gpt-5', status: 'active' } as never,
+  ]))
+  vi.spyOn(api, 'getGitlabConnections').mockResolvedValue(listPayload([
+    { connectionId: 'gl-1', name: '我的 GitLab', baseUrl: 'https://git.example.com', status: 'active' } as never,
   ]))
   const create = vi.spyOn(aiTestingApi, 'createCodeRiskTask').mockResolvedValue({ taskId: 'risk-task' } as never)
   const run = vi.spyOn(aiTestingApi, 'runCodeRiskTask').mockResolvedValue({ runId: 'risk-run' } as never)
@@ -121,10 +129,14 @@ it('代码风险弹窗提供发起入口，首次运行自动创建任务并复�
   const start = await within(await screen.findByRole('dialog')).findByRole('button', { name: /发起分析/ })
   await waitFor(() => expect(start).toBeEnabled())
   await user.click(start)
+  const confirm = await screen.findByRole('button', { name: '开始分析' })
+  await waitFor(() => expect(confirm).toBeEnabled())
+  await user.click(confirm)
 
-  expect(create).toHaveBeenCalledWith('project', { requirementId: 'req' })
+  await waitFor(() => expect(create).toHaveBeenCalledWith('project', { requirementId: 'req' }))
   await waitFor(() => expect(run).toHaveBeenCalledWith('risk-task', expect.objectContaining({
-    llmConnectionId: 'mine', instruction: undefined, triggerType: 'manual', gitlabConnectionIds: {},
+    llmConnectionId: 'mine', instruction: undefined, triggerType: 'manual',
+    gitlabConnectionIds: { 'https://git.example.com': 'gl-1' },
   })))
 })
 

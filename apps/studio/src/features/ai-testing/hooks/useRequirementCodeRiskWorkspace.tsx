@@ -1,5 +1,4 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Typography } from 'antd'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { listTotal } from '@/shared/api/request'
 import { listItems } from '@/services/api'
@@ -10,12 +9,9 @@ import { message } from '@/shared/utils/feedback'
 import { randomId } from '@/shared/utils/crypto'
 import { getErrorMessage } from '@/utils/format'
 import { RUN_HISTORY_POLL_INTERVAL } from '@/domain/runs/polling'
-import { usePersonalLlmChoice } from './usePersonalLlmChoice'
-import { usePersonalConnectionChoice } from '@/features/base-services/components/usePersonalConnectionChoice'
+import type { ExecutionConfigResult } from './useExecutionConfig'
 import { isApiCaseGenerateTaskRunInProgress } from '../utils/taskStatus'
 import type { CodeRiskTaskRun } from '../types'
-
-const { Text } = Typography
 
 /** 单个任务的运行摘要一次取满；超出后仅计数准确，明细仍可在任务详情查看。 */
 const RUNS_PAGE_SIZE = 100
@@ -40,20 +36,11 @@ export function useRequirementCodeRiskWorkspace(requirementId: string, projectId
     queryFn: () => generationCandidatesApi.current(requirementId, 'requirement_analysis', 'extracting_text'),
     enabled: active && Boolean(requirementId),
   })
-  const currentAvailable = Boolean(currentMaterialQuery.data?.candidateId && !currentMaterialQuery.data.invalidatedAt)
-  const understandingRunOptions = {
-    confirmDisabled: !currentAvailable,
-    render: () => <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-      <Text strong>当前材料整理</Text>
-      <Text type="secondary">代码风险分析使用当前采用的材料整理，发起前会重新校验来源。</Text>
-      {currentMaterialQuery.isPending ? <Text type="secondary">正在读取当前材料…</Text>
-        : currentMaterialQuery.error ? <Alert showIcon type="error" title={getErrorMessage(currentMaterialQuery.error)} />
-          : currentAvailable ? <Text>已采用，来源将在发起时校验。</Text>
-            : <Alert showIcon type="info" title="请先采用有效的材料整理结果。" />}
-    </div>,
-  }
-  const personalLlm = usePersonalLlmChoice(projectId, understandingRunOptions)
-  const personalGitlab = usePersonalConnectionChoice()
+  const [runModalOpen, setRunModalOpen] = useState(false)
+  const currentMaterialReason = currentMaterialQuery.isPending ? '正在读取当前材料…'
+    : currentMaterialQuery.error ? '当前材料读取失败'
+    : !currentMaterialQuery.data?.candidateId || currentMaterialQuery.data.invalidatedAt
+      ? '请先采用有效的材料整理结果' : undefined
 
   const tasksQuery = useQuery({
     queryKey: ['codeRiskTasks', projectId, requirementId],
@@ -74,8 +61,9 @@ export function useRequirementCodeRiskWorkspace(requirementId: string, projectId
     queryFn: () => interfaceLibraryApi.getRequirementSoftwareRepositories(requirementId),
     enabled: active && Boolean(requirementId),
   })
+  const bindings = listItems(bindingsQuery.data)
   const hasRunnableBindings = bindingsQuery.data
-    ? listItems(bindingsQuery.data).some(
+    ? bindings.some(
         binding => binding.branch.trim() && binding.baselineBranch.trim(),
       )
     : true
@@ -111,9 +99,7 @@ export function useRequirementCodeRiskWorkspace(requirementId: string, projectId
   }, [client, projectId, requirementId])
 
   const start = useMutation({
-    mutationFn: async () => {
-      const { connectionId, instruction } = await personalLlm.chooseRun(false)
-      const gitlabConnectionIds = await personalGitlab.forRequirement(projectId, requirementId)
+    mutationFn: async ({ connectionId, instruction, gitlabConnectionIds = {} }: ExecutionConfigResult) => {
       let taskId = requirementTasks[0]?.taskId
       if (!taskId) {
         const task = await aiTestingApi.createCodeRiskTask(projectId, { requirementId })
@@ -136,13 +122,14 @@ export function useRequirementCodeRiskWorkspace(requirementId: string, projectId
       })
     },
     onSuccess: run => {
+      setRunModalOpen(false)
       requestId.current = undefined
       setSelectedRunId(run.runId)
       setPage(1)
       refresh()
       message.success('已发起分析')
     },
-    onError: reason => { if (getErrorMessage(reason) !== '已取消操作') message.error(getErrorMessage(reason)) },
+    onError: reason => message.error(getErrorMessage(reason)),
   })
 
   const remove = useMutation({
@@ -158,7 +145,7 @@ export function useRequirementCodeRiskWorkspace(requirementId: string, projectId
   const busy = start.isPending || remove.isPending
   const runDisabledReason = tasksQuery.isPending || bindingsQuery.isPending ? '正在读取运行信息，请稍候。'
     : !hasRunnableBindings
-      ? bindingsQuery.data && listItems(bindingsQuery.data).length > 0
+      ? bindings.length > 0
         ? '需求关联的软件仓库缺少工作分支或基线分支，请重新设置分支后再运行。'
         : '该需求未关联软件仓库，请先在需求列表完成「关联软件仓库」。'
     : busy ? '正在处理当前操作，请完成后再运行。'
@@ -169,7 +156,11 @@ export function useRequirementCodeRiskWorkspace(requirementId: string, projectId
     page, pageSize, setPage, setPageSize,
     pagedRows, total,
     selectedRunId, setSelectedRunId, runsLoading, runsFetching, runsError,
-    runDisabledReason, start, remove, refresh, personalLlm, personalGitlab,
+    runDisabledReason, start, remove, refresh,
+    bindings, bindingsLoading: bindingsQuery.isPending, bindingsError: bindingsQuery.error,
+    currentMaterialAvailable: !currentMaterialReason, currentMaterialReason,
+    currentMaterialError: currentMaterialQuery.error, currentMaterialLoading: currentMaterialQuery.isPending,
+    projectId, runModalOpen, openRunModal: () => setRunModalOpen(true), closeRunModal: () => setRunModalOpen(false),
   }
 }
 

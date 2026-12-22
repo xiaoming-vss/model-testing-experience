@@ -8,21 +8,12 @@ import { generationCandidatesApi } from '../api/generationCandidates.api'
 import { profileCandidatesApi } from '../api/profileCandidates.api'
 import { repositoryProfileApi } from '../api/repositoryProfile.api'
 import { useRequirementRepositoryProfileWorkspace } from './useRequirementRepositoryProfileWorkspace'
-import { usePersonalLlmChoice } from './usePersonalLlmChoice'
 
-vi.mock('./usePersonalLlmChoice', () => ({ usePersonalLlmChoice: vi.fn() }))
-vi.mock('@/features/base-services/components/usePersonalConnectionChoice', () => ({
-  usePersonalConnectionChoice: () => ({
-    forRequirement: async () => ({ repo: 'gitlab' }),
-    dialog: null,
-  }),
-}))
+const config = { connectionId: 'llm', instruction: '关注权限', gitlabConnectionIds: { 'https://git.test': 'gitlab' } }
+
 vi.mock('@/shared/utils/feedback', () => ({ message: { error: vi.fn(), success: vi.fn() } }))
 
 beforeEach(() => {
-  vi.mocked(usePersonalLlmChoice).mockReturnValue({
-    chooseRun: async () => ({ connectionId: 'llm', instruction: '' }),
-  } as never)
   vi.spyOn(interfaceLibraryApi, 'getRequirementSoftwareRepositories').mockResolvedValue([
     { softwareRepositoryId: 'repo-1', softwareRepositoryName: 'repo-1', branch: 'main', baselineBranch: 'main' },
   ] as never)
@@ -56,7 +47,7 @@ it('候选模式使用已采用材料并移除旧版本参数', async () => {
   const { result, unmount, client } = renderWorkspace()
   await waitFor(() => expect(result.current.currentMaterialAvailable).toBe(true))
   await waitFor(() => expect(result.current.runDisabledReason).toBeUndefined())
-  await act(async () => { await result.current.start.mutateAsync() })
+  await act(async () => { await result.current.start.mutateAsync(config) })
   expect(launch).toHaveBeenCalledWith('task', expect.not.objectContaining({ requirementMaterialVersionId: expect.anything() }))
   unmount()
   client.clear()
@@ -115,16 +106,22 @@ it('网络失败后复用请求标识，成功后下一次运行使用新标识'
   const { result, unmount, client } = renderWorkspace()
   await waitFor(() => expect(result.current.runDisabledReason).toBeUndefined())
 
+  act(() => result.current.openRunModal())
   await act(async () => {
-    await expect(result.current.start.mutateAsync()).rejects.toThrow('network unavailable')
+    await expect(result.current.start.mutateAsync(config)).rejects.toThrow('network unavailable')
   })
+  expect(result.current.runModalOpen).toBe(true)
   await act(async () => {
-    await result.current.start.mutateAsync()
+    await result.current.start.mutateAsync(config)
   })
+  expect(result.current.runModalOpen).toBe(false)
   await act(async () => {
-    await result.current.start.mutateAsync()
+    await result.current.start.mutateAsync(config)
   })
 
+  expect(launch).toHaveBeenCalledWith('task', expect.objectContaining({
+    llmConnectionId: 'llm', instruction: config.instruction, gitlabConnectionIds: config.gitlabConnectionIds,
+  }))
   const ids = launch.mock.calls.map(([, body]) => body.requestId)
   expect(ids[0]).toBeTruthy()
   expect(ids[1]).toBe(ids[0])

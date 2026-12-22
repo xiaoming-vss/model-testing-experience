@@ -1,3 +1,4 @@
+import { StageRunModal } from './StageRunModal'
 import { ActionButton } from '@/shared/components/ActionButton'
 import { ListPagination } from '@/shared/components/ListPagination'
 import { tableFooterClass } from '@/shared/utils/surfaceClasses'
@@ -34,8 +35,18 @@ export function RequirementCodeRiskPanel({ workspace, canWrite }: {
   }
   const hasRuns = workspace.total > 0
   return <>
-    {workspace.personalLlm.dialog}
-    {workspace.personalGitlab.dialog}
+    {workspace.runModalOpen && <StageRunModal open title="发起代码风险分析" okText="开始分析"
+      projectId={workspace.projectId} gitlabMode="by-instance" showInstruction
+      gitlabInstances={workspace.bindings.map(binding => binding.repository?.instanceUrl ?? '')}
+      gitlabInstancesLoading={workspace.bindingsLoading} gitlabInstancesError={workspace.bindingsError}
+      confirmDisabled={!workspace.currentMaterialAvailable} confirmDisabledReason={workspace.currentMaterialReason}
+      confirmLoading={workspace.start.isPending} onCancel={workspace.closeRunModal}
+      onConfirm={result => workspace.start.mutate(result)}>
+      {workspace.currentMaterialLoading ? <span>正在读取当前材料…</span>
+        : workspace.currentMaterialError ? <Alert showIcon type="error" title={getErrorMessage(workspace.currentMaterialError)} />
+        : workspace.currentMaterialAvailable ? <span>已采用当前材料整理，发起分析时将重新校验来源。</span>
+        : <Alert showIcon type="warning" title="尚未采用有效的材料整理结果" />}
+    </StageRunModal>}
     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--app-surface-divider)] px-4 py-3">
       <span className="text-[12px] leading-[18px] text-[var(--app-surface-text-muted)]">
         运行记录按当前需求汇总；发起时使用当前采用的材料整理。
@@ -45,7 +56,7 @@ export function RequirementCodeRiskPanel({ workspace, canWrite }: {
         <span>
           <ProjectActionButton action="execute" operation={hasRuns ? 'run' : 'create'} type="primary"
             loading={workspace.start.isPending} disabled={Boolean(workspace.runDisabledReason)}
-            onClick={() => workspace.start.mutate()}>
+            onClick={workspace.openRunModal}>
             {hasRuns ? '重新分析' : '发起分析'}
           </ProjectActionButton>
         </span>
