@@ -1,4 +1,5 @@
 import json
+from unittest.mock import AsyncMock, Mock, call
 
 import httpx
 import pytest
@@ -10,6 +11,10 @@ from testing_agent_integration_worker.repositories.control_plane import ControlP
 from testing_agent_integration_worker.repositories.evidence import Evidence, EvidenceRepository
 from testing_agent_integration_worker.schemas.job import Identity
 from testing_agent_integration_worker.schemas.step import RemoteResult, ResultEvent
+from testing_agent_integration_worker.services.step_execution import (
+    RECOVERY_BATCH_SIZE,
+    StepExecution,
+)
 
 
 async def test_response_loss_reuses_the_exact_claim_request():
@@ -100,3 +105,56 @@ async def test_invalid_responses_are_rejected_without_echoing_input(operation, b
         assert "private-marker" not in str(caught.value)
     finally:
         await repository.close()
+
+
+def pending_event(index):
+    return Evidence(
+        jobId="job",
+        stepKey="create_bug",
+        event=ResultEvent(
+            workerId="worker",
+            claimGeneration=2,
+            runtimeGeneration="epoch",
+            eventId=str(index),
+            operationId=f"operation-{index}",
+            status="unknown",
+            result=RemoteResult(errorCode="remote_uncertain"),
+        ),
+    )
+
+
+@pytest.mark.parametrize("statuses", [[422], [409, 403]])
+async def test_permanent_rejection_archives_original_event_once(tmp_path, statuses):
+    path = tmp_path / "evidence.json"
+    item = pending_event(1)
+    cp = Mock(result=AsyncMock(side_effect=[ControlPlaneError(code) for code in statuses]))
+    steps = StepExecution(cp, None, EvidenceRepository(path))
+    with pytest.raises(ControlPlaneError):
+        await steps.report(item)
+    await StepExecution(cp, None, EvidenceRepository(path)).replay_evidence()
+    assert cp.result.await_count == len(statuses)
+    (archive,) = (tmp_path / "quarantined").glob("*.json")
+    assert archive.stat().st_mode & 0o777 == 0o600
+    assert EvidenceRepository(archive).items == {"1": item}
+    assert not EvidenceRepository(path).items
+
+
+@pytest.mark.parametrize("status", [0, 408, 425, 429, 503])
+async def test_recovery_rotates_bounded_batch_and_preserves_transient_events(tmp_path, status):
+    path = tmp_path / "evidence.json"
+    repo = EvidenceRepository(path)
+    items = [pending_event(i) for i in range(RECOVERY_BATCH_SIZE + 1)]
+    for item in items:
+        repo.record(item)
+    cp = Mock(result=AsyncMock(side_effect=ControlPlaneError(status)))
+    steps = StepExecution(cp, None, repo)
+    await steps.replay_evidence()
+    assert cp.result.await_count == RECOVERY_BATCH_SIZE
+    assert EvidenceRepository(path).items == repo.items
+    cp.result.reset_mock()
+    cp.result.side_effect = [ControlPlaneError(422)] + [{}] * (RECOVERY_BATCH_SIZE - 1)
+    await steps.replay_evidence()
+    assert cp.result.await_args_list[0] == call("job", "create_bug", items[-1].event, evidence=True)
+    assert list(EvidenceRepository(path).items.values()) == [items[-2]]
+    (archive,) = (tmp_path / "quarantined").glob("*.json")
+    assert list(EvidenceRepository(archive).items.values()) == [items[-1]]

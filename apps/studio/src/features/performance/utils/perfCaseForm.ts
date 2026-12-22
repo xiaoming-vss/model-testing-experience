@@ -1,12 +1,12 @@
 import { parseDocument } from 'yaml'
 import { toRecord } from '@/shared/utils/value'
 import {
-  readPerfLoadFromYaml,
+  readPerfLoad,
   serializePerfLoad,
   type PerfLoadFormValues,
 } from './perfLoadModel'
 
-export type PerfHttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD' | 'OPTIONS'
+export type PerfHttpMethod = typeof HTTP_METHODS[number]
 export type PerfFailurePolicy = 'abort_iteration' | 'continue' | 'abort_test'
 export type PerfCheckType = 'status' | 'json' | 'header' | 'body'
 export type PerfCheckOp = 'eq' | 'ne' | 'exists' | 'regex' | 'contains' | 'in' | 'gte' | 'lte'
@@ -65,7 +65,7 @@ export type PerfCaseFormValues = {
   data: PerfDataEntryFormValues[]
 }
 
-const HTTP_METHODS: PerfHttpMethod[] = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
+export const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'] as const
 const CHECK_TYPES: PerfCheckType[] = ['status', 'json', 'header', 'body']
 const CHECK_OPS: PerfCheckOp[] = ['eq', 'ne', 'exists', 'regex', 'contains', 'in', 'gte', 'lte']
 const STATUS_CHECK_OPS: PerfCheckOp[] = ['eq', 'ne', 'gte', 'lte']
@@ -242,7 +242,7 @@ export function readPerfCaseForm(
 ): PerfCaseFormValues | null {
   const root = parseYamlRoot(yamlText)
   const caseNode = toRecord(root?.case)
-  const load = readPerfLoadFromYaml(yamlText)
+  const load = caseNode && readPerfLoad(caseNode, root?.specVersion)
   if (!caseNode || !load) return null
   return {
     name: stringValue(caseNode.name).trim() || summary.name,

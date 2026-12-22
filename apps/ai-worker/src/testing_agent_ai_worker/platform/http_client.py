@@ -18,6 +18,8 @@ from typing import Any
 
 import httpx
 
+from testing_agent_ai_worker.core.children import children
+
 # The control plane answers with one of these only when this worker no longer holds the
 # execution: the lease expired or was taken over, the attempt is gone, or the worker token
 # is no longer accepted. A 400 or 422 means the request itself is wrong.
@@ -95,6 +97,7 @@ def _request_trace(
     business_method = method.encode("ascii")
 
     async def check(event: str, info: dict[str, Any]) -> None:
+        children.ensure_running()
         # An HTTPS proxy's CONNECT inherits the trace but belongs to connection setup.
         if (
             event == "http11.send_request_headers.started"
@@ -225,6 +228,7 @@ class PlatformHttpClient:
                     http2=False,
                     follow_redirects=False,
                 ) as client:
+                    children.ensure_running()
                     if (
                         start_before_monotonic is None
                         and deadline_monotonic is None

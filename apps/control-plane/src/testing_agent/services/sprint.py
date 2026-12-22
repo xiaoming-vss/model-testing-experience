@@ -21,6 +21,7 @@ from testing_agent.schemas.sprint import (
     UpdateSprintRequest,
 )
 from testing_agent.services.common import list_payload
+from testing_agent.services.name_conflict import rollback_on_name_conflict
 from testing_agent.services.project import ProjectService
 from testing_agent.services.project_access import ProjectAction, lock_project_access
 from testing_agent.services.resource_deletion import ResourceDeletion, SqlResourceDeletion
@@ -114,7 +115,8 @@ class SprintService:
 
     async def create(self, user_id: str, project_id: str, body: CreateSprintRequest) -> dict:
         sprint = await self.stage_create(user_id, project_id, body)
-        await self.sprints.commit()
+        async with rollback_on_name_conflict(self.sprints):
+            await self.sprints.commit()
         await self.sprints.refresh(sprint)
         return dump_sprint(sprint)
 
@@ -181,7 +183,8 @@ class SprintService:
             sprint.description = body.description
         sprint.start_time = start_time
         sprint.end_time = end_time
-        await self.sprints.commit()
+        async with rollback_on_name_conflict(self.sprints):
+            await self.sprints.commit()
         await self.sprints.refresh(sprint)
         return dump_sprint(sprint)
 

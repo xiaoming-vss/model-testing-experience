@@ -25,7 +25,7 @@ class ProjectSkillSpaceRepository(ResourceRepository):
                             ProjectSkillSpace.is_default.is_(True),
                         ),
                     )
-                    .order_by(ProjectSkillSpace.created_at.desc())
+                    .order_by(ProjectSkillSpace.created_at.desc(), ProjectSkillSpace.id.desc())
                 )
             ).all()
         )
@@ -40,9 +40,3 @@ class ProjectSkillSpaceRepository(ResourceRepository):
                 ProjectSkillSpace.skill_space_id == skill_space_id,
             )
         )
-
-    def add(self, skill: ProjectSkillSpace) -> None:
-        self.session.add(skill)
-
-    async def refresh(self, skill: ProjectSkillSpace) -> None:
-        await self.session.refresh(skill)

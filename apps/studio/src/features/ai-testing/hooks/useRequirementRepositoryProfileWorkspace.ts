@@ -12,7 +12,7 @@ import { profileCandidatesApi } from '../api/profileCandidates.api'
 import { repositoryProfileApi } from '../api/repositoryProfile.api'
 import { isApiCaseGenerateTaskRunInProgress } from '../utils/taskStatus'
 import type { ExecutionConfigResult } from './useExecutionConfig'
-import { usePersonalConnectionChoice } from '@/features/base-services/components/usePersonalConnectionChoice'
+import { usePersonalConnectionChoice } from '@/features/ai-testing/hooks/usePersonalConnectionChoice'
 import type { RepositoryProfile, RepositoryProfileTaskRun, RepositoryProfileCandidateView } from '../types'
 
 const LATEST_RUN_PAGE_SIZE = 1

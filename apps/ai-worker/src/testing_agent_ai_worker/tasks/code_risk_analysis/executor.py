@@ -5,11 +5,12 @@ from __future__ import annotations
 import json
 import logging
 import shutil
+from collections.abc import Awaitable, Callable
 from datetime import datetime
-from typing import Any, Callable
 
 import yaml
 
+from testing_agent_ai_worker.agent.base import AgentResult
 from testing_agent_ai_worker.agent.config_builder import task_config_path
 from testing_agent_ai_worker.agent.paths import resolve_task_workspace
 from testing_agent_ai_worker.agent.prompt_step import run_agent_prompt
@@ -66,7 +67,7 @@ class CodeRiskAnalysisExecutor(TaskExecutor):
         credentials_fetcher: Callable[[Task], list[GitlabCredentials]] | None = None,
         workspace_preparer: Callable[..., CodeWorkspace] | None = None,
         context_builder: Callable[..., ContextPackage] | None = None,
-        prompt_runner: Callable[..., Any] | None = None,
+        prompt_runner: Callable[..., Awaitable[AgentResult]] | None = None,
         client: PlatformHttpClient | None = None,
     ) -> None:
         self.agent_config = agent_config

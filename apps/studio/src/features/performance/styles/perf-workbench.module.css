@@ -136,9 +136,12 @@
   color: var(--srf-accent);
 }
 
-.methodPUT:global(.ant-select .ant-select-selection-item),
-.methodPATCH:global(.ant-select .ant-select-selection-item) {
+.methodPUT:global(.ant-select .ant-select-selection-item) {
   color: var(--srf-result-blocked);
+}
+
+.methodPATCH:global(.ant-select .ant-select-selection-item) {
+  color: var(--app-http-method-patch);
 }
 
 .methodDELETE:global(.ant-select .ant-select-selection-item) {

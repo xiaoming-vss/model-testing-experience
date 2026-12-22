@@ -9,15 +9,24 @@ from sqlalchemy import select
 from support.bug_zentao_push_api import INSTANCE
 from support.bug_zentao_push_api import migration_mode as migration_mode
 from support.function_case_library import make_sprint
-from support.project_api import account, project
-from support.project_api import api as api
+from support.mysql_initialization import mysql as mysql
+from support.project_api import account, project, project_api_session
 
 from testing_agent.models.bug import Bug
 from testing_agent.models.bug_activity import BugActivity
 from testing_agent.models.bug_zentao_push import BugZentaoPush
 from testing_agent.models.bug_zentao_sync_baseline import BugZentaoSyncBaseline
+from testing_agent.models.resource_binding import ResourceBinding
 from testing_agent.services.mcp_client import McpClient
 from testing_agent.services.service_instance import instance_key
+
+
+@pytest.fixture
+def api(tmp_path, monkeypatch, request):
+    database = (
+        request.getfixturevalue("mysql") if getattr(request, "param", None) == "mysql" else None
+    )
+    yield from project_api_session(tmp_path, monkeypatch, database=database)
 
 
 def remote_detail(number=50, **overrides):
@@ -126,6 +135,7 @@ def setup(api, monkeypatch):
         "owner": owner,
         "owner_id": owner_user["userId"],
         "pid": pid,
+        "sid": sid,
         "sprint": sprint,
         "remote": remote,
         "bug": bug,
@@ -153,6 +163,20 @@ def create_linked_bug(api, owner_user, owner, pid, sprint):
 
     async def seed():
         async with api.app.state.test_sessions() as session:
+            session.add(
+                ResourceBinding(
+                    binding_id="project-binding",
+                    user_id=owner_user["userId"],
+                    provider="zentao",
+                    instance_url=INSTANCE,
+                    instance_key=instance_key(INSTANCE),
+                    connection_id="original",
+                    local_resource_type="project",
+                    local_resource_id=pid,
+                    remote_resource_type="project",
+                    remote_resource_id="10",
+                )
+            )
             session.add(
                 BugZentaoPush(
                     bug_id=bug["bugId"],
@@ -411,3 +435,77 @@ def test_linked_bug_is_required_and_write_permission_enforced(api, setup):
     response = api.get(orphan, headers=field["owner"])
     assert response.status_code == 409
     assert "尚未关联" in response.json()["message"]
+
+
+@pytest.mark.parametrize(
+    "api", ["sqlite", pytest.param("mysql", marks=pytest.mark.mysql)], indirect=True
+)
+@pytest.mark.parametrize("change", ["membership", "binding", "mapping", "content"])
+def test_pull_rechecks_after_remote_io(api, setup, monkeypatch, change):
+    from testing_agent.models.project_member import ProjectMember
+    from testing_agent.services.bug_zentao_pull import BugZentaoPullService
+
+    if change == "membership":
+        _, member = account(api, "pull-member")
+        path = f"/v1/projects/{setup['pid']}"
+        assert (
+            api.post(
+                f"{path}/members",
+                headers=setup["owner"],
+                json={"name": "pull-member", "role": "member"},
+            ).status_code
+            == 200
+        )
+        assert (
+            api.put(
+                f"{path}/services/mcp/{setup['sid']}/authorization",
+                headers=member,
+                json={"token": "member-token"},
+            ).status_code
+            == 200
+        )
+        setup = {**setup, "owner": member}
+    data = preview(api, setup)
+    fetch = BugZentaoPullService._remote
+
+    async def concurrent_edit(service, *args):
+        assert not service.session.in_transaction()
+        result = await fetch(service, *args)
+        async with api.app.state.test_sessions() as session:
+            if change == "membership":
+                membership = await session.scalar(select(ProjectMember))
+                await session.delete(membership)
+            elif change == "binding":
+                binding = await session.scalar(select(ResourceBinding))
+                binding.remote_resource_id = "11"
+            elif change == "mapping":
+                push = await session.scalar(select(BugZentaoPush))
+                push.remote_bug_id = 51
+            else:
+                bug = await session.scalar(select(Bug))
+                bug.title = "并发修改"
+            await session.commit()
+        return result
+
+    monkeypatch.setattr(BugZentaoPullService, "_remote", concurrent_edit)
+    response = api.post(
+        setup["pull_url"],
+        headers=setup["owner"],
+        json={
+            "remoteDigest": data["remoteDigest"],
+            "localDigest": data["localDigest"],
+            "groups": [{"group": "profile", "action": "apply_remote"}],
+        },
+    )
+    assert response.status_code == (403 if change == "membership" else 409), response.text
+
+    async def verify():
+        async with api.app.state.test_sessions() as session:
+            assert await session.scalar(select(BugZentaoSyncBaseline)) is None
+            assert (
+                await session.scalar(select(BugActivity).where(BugActivity.action == "zentao_pull"))
+                is None
+            )
+            assert (await session.scalar(select(Bug))).priority == "medium"
+
+    asyncio.run(verify())

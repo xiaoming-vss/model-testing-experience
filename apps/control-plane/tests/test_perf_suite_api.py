@@ -745,3 +745,52 @@ def test_serial_dispatch_uses_frozen_mixed_child_capability(api):
         json={"workerId": "new", "capabilities": ["perf-spec-1.1"]},
     )
     assert claim.json()["runId"] == run["items"][1]["childRunId"]
+
+
+def test_suite_sweep_rolls_back_failed_candidate_and_rotates(api, monkeypatch, caplog):
+    from testing_agent.services.perf_suite_run import SuiteSweepCursor
+
+    headers, suite, _, _, _, _ = _setup(api, "suite-failure")
+    advance = PerfSuiteRunService._advance_locked
+
+    async def fail_first(self, run, items):
+        if run.suite_run_id == "fault-0":
+            run.status = "failed"
+            await self.repository.session.flush()
+            raise RuntimeError("private payload")
+        return await advance(self, run, items)
+
+    monkeypatch.setattr(PerfSuiteRunService, "_advance_locked", fail_first)
+
+    async def recover():
+        cursor = SuiteSweepCursor()
+        async with api.app.state.test_sessions() as session:
+            session.add_all(
+                [
+                    PerfSuiteRun(
+                        suite_run_id=f"fault-{index}",
+                        suite_id=suite["suiteId"],
+                        project_id=suite["projectId"],
+                        suite_name=suite["name"],
+                        trigger_user_id="owner",
+                        status="running",
+                    )
+                    for index in range(101)
+                ]
+            )
+            await session.commit()
+            service = suite_run_service(session)
+            assert await service.reconcile_active(cursor) == 99
+            assert await service.reconcile_active(cursor) == 1
+            assert await service.reconcile_active(cursor) == 0
+
+    asyncio.run(recover())
+    assert _suite_detail(api, headers, "fault-0")["status"] == "running"
+    for index in (1, 100):
+        assert _suite_detail(api, headers, f"fault-{index}")["status"] == "completed"
+    errors = [r for r in caplog.records if getattr(r, "suite_run_id", "") == "fault-0"]
+    assert len(errors) == 2
+    for record in errors:
+        assert record.error_type == "RuntimeError"
+        assert "fail_first" in str(record.stack_trace)
+        assert "private payload" not in str(record.__dict__)

@@ -8,10 +8,8 @@ export function InterfaceOpenApiImportModal({ page }: { page: InterfaceDetailPag
     setImportOpen,
     repositories,
     draft,
-    isCreate,
-    interfaceId,
+    confirmNavigation,
     navigate,
-    interfaceQuery,
     projectId,
   } = page
   const queryClient = useQueryClient()
@@ -25,17 +23,13 @@ export function InterfaceOpenApiImportModal({ page }: { page: InterfaceDetailPag
       defaultSoftwareRepositoryId={draft.softwareRepositoryId}
       onClose={() => setImportOpen(false)}
       onImported={() => {
+        void queryClient.invalidateQueries({ queryKey: ['apiInterfaces'] })
+        void queryClient.invalidateQueries({ queryKey: ['softwareRepositories', projectId] })
+        void queryClient.invalidateQueries({ queryKey: ['apiInterface', projectId] })
+      }}
+      onViewLibrary={repositoryId => {
         setImportOpen(false)
-        queryClient.invalidateQueries({ queryKey: ['apiInterfaces'] })
-        queryClient.invalidateQueries({ queryKey: ['softwareRepositories', projectId] })
-        if (isCreate) {
-          const target = draft.softwareRepositoryId
-            ? `?tab=interfaces&softwareRepositoryId=${encodeURIComponent(draft.softwareRepositoryId)}`
-            : '?tab=interfaces'
-          navigate(`/asset-library${target}`)
-          return
-        }
-        if (interfaceId) void interfaceQuery.refetch()
+        confirmNavigation(() => navigate(`/asset-library?tab=interfaces&softwareRepositoryId=${encodeURIComponent(repositoryId)}`))
       }}
     />
   )

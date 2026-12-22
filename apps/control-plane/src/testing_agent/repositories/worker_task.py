@@ -35,7 +35,7 @@ def expiry_candidate_ids(domain: str, now: datetime) -> Select[Any]:
         .where(
             WorkerTask.domain == domain,
             WorkerTask.status.in_(["claimed", "running", "stopping"]),
-            WorkerTask.lease_expires_at <= now,
+            or_(WorkerTask.lease_expires_at.is_(None), WorkerTask.lease_expires_at <= now),
         )
         .with_hint(WorkerTask, "FORCE INDEX (idx_worker_domain_lease)", dialect_name="mysql")
     )
@@ -166,7 +166,7 @@ class WorkerTaskRepository(BaseRepository):
                 if task.status not in {"claimed", "running", "stopping"}:
                     continue
                 lease = task.lease_expires_at
-                if lease is None or lease.replace(tzinfo=UTC) > now:
+                if lease is not None and lease.replace(tzinfo=UTC) > now:
                     continue
                 tasks.append(task)
         return tasks

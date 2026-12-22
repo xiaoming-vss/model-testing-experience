@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { VisualizationBatchButton } from './VisualizationBatchButton'
 const mocks = vi.hoisted(() => ({ batch: vi.fn(), getBatch: vi.fn(), choose: vi.fn() }))
 vi.mock('../../api/caseVisualization.api', async original => ({ ...await original<typeof import('../../api/caseVisualization.api')>(), caseVisualizationApi: { batch: mocks.batch, getBatch: mocks.getBatch } }))
-vi.mock('@/features/ai-testing/hooks/usePersonalLlmChoice', () => ({ usePersonalLlmChoice: () => ({ choose: mocks.choose, dialog: null }) }))
+vi.mock('@/domain/llm/hooks/usePersonalLlmChoice', () => ({ usePersonalLlmChoice: () => ({ choose: mocks.choose, dialog: null }) }))
 afterEach(cleanup)
 beforeEach(() => { vi.clearAllMocks() })
 describe('batch visualization', () => {

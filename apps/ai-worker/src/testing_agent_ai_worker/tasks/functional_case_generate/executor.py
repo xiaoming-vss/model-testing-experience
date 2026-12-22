@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections.abc import Awaitable, Callable
 from contextlib import ExitStack
 from datetime import datetime
 from threading import BoundedSemaphore
@@ -17,7 +18,6 @@ from testing_agent_ai_worker.config.models import AgentBackendConfig
 from testing_agent_ai_worker.core.errors import AgentOutputError
 from testing_agent_ai_worker.models.execution import (
     TaskProgress,
-    TaskReporter,
     TaskResult,
     TaskStatus,
 )
@@ -28,6 +28,7 @@ from testing_agent_ai_worker.platform.schemas import (
 )
 from testing_agent_ai_worker.tasks.functional_case_generate.batch_checkpoint import (
     BatchCheckpoint,
+    active_checkpoint,
     skill_digest,
 )
 from testing_agent_ai_worker.tasks.functional_case_generate.chain import (
@@ -40,7 +41,7 @@ from testing_agent_ai_worker.tasks.functional_case_generate.checkpoint import (
 from testing_agent_ai_worker.tasks.functional_case_generate.detailed_batches import (
     run_functional_detailed_case_batches,
 )
-from testing_agent_ai_worker.tasks.retention import active_batches, remove_batches
+from testing_agent_ai_worker.tasks.retention import remove_batches
 from testing_agent_ai_worker.worker.runner import TaskExecutor
 
 from .module_execution import report_preparation
@@ -132,8 +133,8 @@ class FunctionalCaseExecutor(TaskExecutor):
         self,
         *,
         agent_config: AgentBackendConfig,
-        skill_runner=run_functional_skill_step,
-        detailed_batch_runner=run_functional_detailed_case_batches,
+        skill_runner: Callable[..., Awaitable[str]] = run_functional_skill_step,
+        detailed_batch_runner: Callable[..., Awaitable[str]] = run_functional_detailed_case_batches,
         attachment_downloader=None,
         point_draft_concurrency: int = 4,
         detailed_case_concurrency: int = 4,
@@ -193,9 +194,8 @@ class FunctionalCaseExecutor(TaskExecutor):
                     getattr(credentials, "model", ""),
                     getattr(credentials, "base_url", ""),
                 ]
-                checkpoint = BatchCheckpoint(
-                    stack.enter_context(active_batches(workspace)),
-                    [task.task_id, task.attempt_id, *identity],
+                checkpoint = stack.enter_context(
+                    active_checkpoint(workspace, [task.task_id, task.attempt_id, *identity])
                 )
                 stack.enter_context(
                     failed_preparation(task, workspace.parent, identity, checkpoint)
@@ -260,12 +260,8 @@ class FunctionalCaseExecutor(TaskExecutor):
             if result is None:
                 # The checkpoint callback has already saved the complete candidate.
                 remove_batches(workspace, completed=checkpoint.root)
-            elif result.status == TaskStatus.SUCCESS and isinstance(
-                progress_callback, TaskReporter
-            ):
-                progress_callback.after_delivery.callback(
-                    remove_batches, workspace, completed=checkpoint.root
-                )
+            elif result.status == TaskStatus.SUCCESS:
+                result._completed_batch = checkpoint.root
         return result
 
     def _log_execution_context(self, task: Task) -> None:

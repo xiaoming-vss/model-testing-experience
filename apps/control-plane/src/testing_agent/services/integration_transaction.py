@@ -13,7 +13,7 @@ def local_transaction(command):
             try:
                 return await command(self, *args, **kwargs)
             except OperationalError as error:
-                code = getattr(error.orig, "args", (None,))[0]
+                code = (getattr(error.orig, "args", ()) or (None,))[0]
                 await self.session.rollback()
                 if code not in {1205, 1213} or attempt == 2:
                     raise

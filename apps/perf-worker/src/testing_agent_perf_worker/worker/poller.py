@@ -9,6 +9,7 @@ import os
 import signal
 import socket
 import time
+import traceback
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
@@ -35,7 +36,7 @@ from ..core.errors import (
 )
 from ..core.io import write_secure_text
 from ..runner.k6 import K6Execution, K6Runner
-from ..runner.workspace import Workspace
+from ..runner.workspace import Workspace, cleanup_confirmed
 from ..worker.health import HealthFile
 from ..worker.lease import ExecutionWindow
 
@@ -84,7 +85,15 @@ class PerfPoller:
         try:
             await K6Runner(self.settings).check_version()
             self.health.progress("polling")
+            next_cleanup = 0.0
             while not self.shutdown_event.is_set():
+                if loop.time() >= next_cleanup:
+                    await asyncio.to_thread(
+                        cleanup_confirmed, Path(self.settings.runner.workspace_root)
+                    )
+                    next_cleanup = loop.time() + 3600
+                    if self.shutdown_event.is_set():
+                        break
                 try:
                     claim = await self.client.claim(self.worker_id)
                 except LeaseLostError as exc:
@@ -187,7 +196,7 @@ class PerfPoller:
                 # synthesized result would only be rejected again.
                 self._request_stop(StopReason.LEASE_LOST, force=True)
                 return
-            except (ControlPlaneError, PerfWorkerError) as exc:
+            except PerfWorkerError as exc:
                 await self._preflight_failed(
                     claim, started_iso, f"获取运行快照失败: {exc}", None, window
                 )
@@ -233,13 +242,34 @@ class PerfPoller:
 
             self.health.progress("starting")
             try:
-                await self.client.started(claim.task_id, self.worker_id, started_iso)
+                request_started = time.monotonic()
+                state = await self.client.started(claim.task_id, self.worker_id, started_iso)
             except LeaseLostError:
                 self._request_stop(StopReason.LEASE_LOST, force=True)
                 return
             except ControlPlaneError as exc:
                 await self._preflight_failed(
                     claim, started_iso, f"上报运行开始失败: {exc}", workspace, window
+                )
+                return
+
+            if state is not None:
+                if not window.renew(state.lease_seconds, started_monotonic=request_started):
+                    self._request_stop(StopReason.LEASE_LOST, force=True)
+                    return
+                if state.stop_requested:
+                    self._request_stop(StopReason.USER)
+            if not window.alive():
+                self._request_stop(StopReason.LEASE_LOST, force=True)
+                return
+            if self.stop_event.is_set():
+                await self._report(
+                    claim,
+                    _stop_result(
+                        claim.run_id, self.stop_reason or StopReason.SHUTDOWN, started_iso
+                    ),
+                    workspace,
+                    window,
                 )
                 return
 
@@ -278,12 +308,15 @@ class PerfPoller:
                 if compiled is None:
                     preflight_error = "执行计划未生成"
                 else:
-                    execution = await K6Runner(self.settings).run(
-                        compiled, workspace, self.stop_event
-                    )
+                    try:
+                        execution = await K6Runner(self.settings).run(
+                            compiled, workspace, self.stop_event
+                        )
+                    except ExecutionError as exc:
+                        preflight_error = str(exc)
             if execution is not None and compiled is not None:
                 result = self._apply_stop_reason(
-                    build_result(snapshot.run_spec, compiled, execution), execution
+                    build_result(snapshot.run_spec, compiled, execution)
                 )
             elif self.stop_reason is not None:
                 result = _stop_result(claim.run_id, self.stop_reason, started_iso)
@@ -346,14 +379,19 @@ class PerfPoller:
             )
 
     async def _heartbeat(self, task_id: str, window: ExecutionWindow) -> None:
-        interval = max(
-            min(
-                self.settings.worker.heartbeat_interval_seconds,
-                window.lease_seconds / 3,
-            ),
-            1,
-        )
+        try:
+            await self._maintain_lease(task_id, window)
+        except Exception as exc:
+            # A failed background task must never leave k6 running unsupervised.
+            window.lose()
+            self._request_stop(StopReason.LEASE_LOST, force=True)
+            _log_failure("heartbeat", task_id, exc)
+
+    async def _maintain_lease(self, task_id: str, window: ExecutionWindow) -> None:
         while True:
+            interval = min(
+                self.settings.worker.heartbeat_interval_seconds, window.lease_seconds / 3
+            )
             await asyncio.sleep(min(interval, window.remaining_seconds()))
             if not window.alive():
                 window.lose()
@@ -386,8 +424,9 @@ class PerfPoller:
             self.stop_reason = reason
         self.stop_event.set()
 
-    def _apply_stop_reason(self, result: RunResult, execution: K6Execution) -> RunResult:
-        if not execution.stopped or self.stop_reason is None:
+    def _apply_stop_reason(self, result: RunResult) -> RunResult:
+        # A stop may arrive as k6 exits successfully, before the result is frozen.
+        if self.stop_reason is None:
             return result
         status, outcome, _before, after = _STOP_RESULTS[self.stop_reason]
         return result.model_copy(
@@ -401,15 +440,26 @@ class PerfPoller:
         workspace: Workspace | None,
         window: ExecutionWindow,
     ) -> None:
+        reported_text = result.model_dump_json(by_alias=True, indent=2)
         if workspace is not None:
-            workspace.write_result(result.model_dump_json(by_alias=True, indent=2))
+            workspace.write_result(reported_text)
         payload = result.model_dump(by_alias=True, mode="json")
         payload["workerId"] = self.worker_id
         attempt = 0
         while window.alive():
             try:
                 async with asyncio.timeout(window.remaining_seconds()):
-                    await self.client.complete(claim.task_id, payload)
+                    receipt = await self.client.complete(claim.task_id, payload)
+                if receipt.get("taskId") != claim.task_id or receipt.get("status") not in (
+                    "success",
+                    "failed",
+                    "error",
+                    "canceled",
+                ):
+                    logger.warning("Completion not confirmed task_id=%s", claim.task_id)
+                    return
+                if workspace is not None:
+                    workspace.confirm(reported_text)
                 return
             except TimeoutError:
                 logger.error("completion abandoned after lease loss task_id=%s", claim.task_id)
@@ -437,8 +487,8 @@ class PerfPoller:
                     exc.status_code,
                     attempt + 1,
                 )
-            except Exception:
-                logger.exception("completion failed task_id=%s", claim.task_id)
+            except Exception as exc:
+                _log_failure("completion", claim.task_id, exc)
                 return
             if not window.alive():
                 logger.error("completion abandoned after lease loss task_id=%s", claim.task_id)
@@ -476,6 +526,14 @@ _STOP_RESULTS: dict[StopReason, tuple[RunStatus, RunOutcome, str, str]] = {
         "控制面执行租约已失效，执行已停止",
     ),
 }
+
+
+def _log_failure(stage: str, task_id: str, exc: Exception) -> None:
+    frames = traceback.StackSummary.extract(
+        traceback.walk_tb(exc.__traceback__), lookup_lines=False
+    )
+    locations = "\n".join(f"{frame.filename}:{frame.lineno} in {frame.name}" for frame in frames)
+    logger.error("%s failed task_id=%s error=%s\n%s", stage, task_id, type(exc).__name__, locations)
 
 
 def _stop_result(run_id: str, reason: StopReason, started_at: str) -> RunResult:

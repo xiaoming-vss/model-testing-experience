@@ -20,7 +20,7 @@
 | [结构规范](../STRUCTURE.md) 已有 S/C 编号、检查列、豁免和盲区。[设计说明](../DESIGN.md) 负责概括，[界面规范](../UI-GUIDELINES.md) 混合通用规则和业务细节 | 重复整理成另一份长文，之后各自演化 | 保留原规则编号和正文，任务索引只存条件、链接、样例与验证入口 |
 | [列表布局](../UI-GUIDELINES.md#列表页面布局) 展示手写 DOM，[ListSurface](../../../apps/studio/src/shared/components/ListSurface.tsx) 已负责生成这些节点 | 把渲染结果当成调用示例，复制外框和分页容器 | 入口优先指向组件，原 DOM 改标“渲染契约”，保留主题祖先和高度链说明 |
 | 在 `src/features` 非测试 TSX 中，14 个文件出现 `<ListSurface`，9 个出现 `tp-list-panel`，两组可重叠。[ProjectsPage](../../../apps/studio/src/features/projects/pages/ProjectsPage.tsx) 的 Suspense 占位也有该类 | 仅凭类名判定 9 处违规 | 区分完整板面、占位和特殊宿主。先人工归类，再评估静态检查 |
-| [PageToolbar](../../../apps/studio/src/shared/components/PageToolbar.tsx) 自带边框、圆角和背景。本次搜索仅发现测试直接使用它。[账号管理](../../../apps/studio/src/features/admin/pages/AccountManagementPage.tsx) 和 [性能测试](../../../apps/studio/src/features/performance/pages/PerformancePage.tsx) 均向板面传入内置工具栏内容 | 看到组件名就嵌进外框，形成双重边框 | 暂不把 PageToolbar 列为所有列表必选。首批对照独立页头和内嵌工具栏实测后，统一文档与组件去留 |
+| `PageToolbar`（原共享页头组件，已移除）自带边框、圆角和背景。本次搜索仅发现测试直接使用它。[账号管理](../../../apps/studio/src/features/admin/pages/AccountManagementPage.tsx) 和 [性能测试](../../../apps/studio/src/features/performance/pages/PerformancePage.tsx) 均向板面传入内置工具栏内容 | 看到组件名就嵌进外框，形成双重边框 | 暂不把 PageToolbar 列为所有列表必选。首批对照独立页头和内嵌工具栏实测后，统一文档与组件去留 |
 | [界面规范](../UI-GUIDELINES.md#导航与创建) 已将部分页签移到顶栏，列表通则仍有外置 Tab，迭代与需求另有工作区描述 | 给测试、资产库或基础服务再次添加页内导航 | 先确认路由和宿主是否已有切换入口。对迭代双容器与时间线工作区的描述做页面级核对再选样板 |
 | [边界检查](../../../apps/studio/scripts/check-feature-boundaries.node-check.mjs) 已测重导出、动态导入和基线收缩。[verify](../../../apps/studio/package.json) 包括构建、预算和 Vitest | 把本地可运行、合入必跑、浏览器实测混为一谈 | 分开记录检查实现、触发方式和最近证据。现有命令继续复用 |
 

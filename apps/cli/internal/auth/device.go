@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"strings"
@@ -60,9 +61,22 @@ func Login(client platform.Client, store credentials.Store, opts Options, log io
 			return output.Result{}, 3
 		}
 	}
-	deadline := time.Now().Add(10 * time.Minute)
-	for time.Now().Before(deadline) {
-		r, status := client.Call("/v1/agent-auth/exchange", "", map[string]string{"deviceCode": secret})
+	return pollDevice(context.Background(), time.Now().Add(10*time.Minute), client, store, log, secret)
+}
+
+type deviceClient interface {
+	Request(context.Context, string, string, any) (output.Result, int)
+	Call(string, string, any) (output.Result, int)
+}
+
+func pollDevice(parent context.Context, deadline time.Time, client deviceClient, store credentials.Store, log io.Writer, secret string) (output.Result, int) {
+	ctx, cancel := context.WithDeadline(parent, deadline)
+	defer cancel()
+	for ctx.Err() == nil {
+		r, status := client.Request(ctx, "/v1/agent-auth/exchange", "", map[string]string{"deviceCode": secret})
+		if ctx.Err() != nil {
+			break
+		}
 		if status != 0 {
 			return r, status
 		}
@@ -73,10 +87,16 @@ func Login(client platform.Client, store credentials.Store, opts Options, log io
 			if wait < 5 || wait > 60 {
 				return output.Result{}, 8
 			}
-			time.Sleep(time.Duration(wait) * time.Second)
+			timer := time.NewTimer(time.Duration(wait) * time.Second)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return output.Result{}, 3
+			case <-timer.C:
+			}
 		case "issued":
 			token, _ := d["accessToken"].(string)
-			if !strings.HasPrefix(token, "mtx_device_") {
+			if !credentials.ValidDeviceToken(token) {
 				return output.Result{}, 8
 			}
 			if e := store.SaveAccess(token); e != nil {
@@ -84,6 +104,9 @@ func Login(client platform.Client, store credentials.Store, opts Options, log io
 				return output.Result{}, 3
 			}
 
+			if err := store.ClearPending(); err != nil {
+				fmt.Fprintln(log, "Warning: login succeeded, but pending device code cleanup failed. Remove the pending MTX entry for this site and profile from your keyring.")
+			}
 			return output.Result{Code: 0, Message: "ok", Data: map[string]any{"profile": store.Profile, "expiresAt": d["expiresAt"]}}, 0
 		default:
 			return output.Result{}, 8
@@ -92,11 +115,13 @@ func Login(client platform.Client, store credentials.Store, opts Options, log io
 	return output.Result{}, 3
 }
 
-func Logout(client platform.Client, store credentials.Store, token string) (output.Result, int) {
+type accessStore interface{ ClearAccess() error }
+
+func Logout(client platform.Client, store accessStore, token string, log io.Writer) (output.Result, int) {
 	r, status := client.Call("/v1/agent/session/revoke", token, struct{}{})
 	if status == 0 {
-		if store.Profile != "" {
-			store.ClearAccess()
+		if err := store.ClearAccess(); err != nil {
+			fmt.Fprintln(log, "Warning: session revoked remotely, but local credential cleanup failed. Remove the MTX access entry for this site and profile from your keyring.")
 		}
 		r.Data = map[string]bool{"revoked": true}
 	}

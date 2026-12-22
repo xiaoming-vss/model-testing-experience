@@ -209,3 +209,33 @@ def test_stopping_runner_closes_browser_after_context_and_trace_stall(
 
     monkeypatch.setattr(browser_cancellation, "CLEANUP_TIMEOUT_SECONDS", 0.01)
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+def test_trace_failure_never_publishes_a_path_and_still_closes_resources(cancel):
+    calls = []
+
+    async def stop(path):
+        calls.append(path)
+        if cancel:
+            raise asyncio.CancelledError
+        raise RuntimeError("failed")
+
+    async def close_context():
+        calls.append("context")
+
+    async def close_browser():
+        calls.append("browser")
+
+    session = browser_cancellation.finish_browser_session(
+        SimpleNamespace(close=close_browser),
+        SimpleNamespace(close=close_context, tracing=SimpleNamespace(stop=stop)),
+        "task",
+        "trace.zip",
+    )
+    if cancel:
+        with pytest.raises(asyncio.CancelledError):
+            asyncio.run(session)
+    else:
+        assert asyncio.run(session) is None
+    assert calls == ["trace.zip", "context", "browser"]

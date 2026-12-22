@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
 
@@ -74,6 +73,7 @@ from testing_agent.services.worker_domains.events import (
     ensure_final_status,
     parse_event_time,
     record_queue_wait,
+    renew_task_lease,
     task_payload,
     update_task_claimed,
 )
@@ -328,10 +328,6 @@ class WorkerTaskService:
                 )
                 raise
         await apply_event_to_task(task, body, "running")
-        if started_at is not None:
-            task.started_at = started_at
-            task.heartbeat_at = started_at
-            task.lease_expires_at = datetime.now(UTC) + timedelta(seconds=LEASE_SECONDS)
         if domain == "api":
             await api_domain.mark_started(self.repository, task, started_at)
         if domain == "ui":
@@ -366,10 +362,7 @@ class WorkerTaskService:
         heartbeat_at = parse_event_time(body.heartbeat_at)
         if body.heartbeat_at and heartbeat_at is None:
             raise ErrBadRequest()
-        await apply_event_to_task(task, body, task.status)
-        if heartbeat_at is not None:
-            task.heartbeat_at = datetime.now(UTC)
-            task.lease_expires_at = task.heartbeat_at + timedelta(seconds=LEASE_SECONDS)
+        renew_task_lease(task)
         await self.repository.commit()
         return {"taskId": task_id, "workerId": body.worker_id}
 
@@ -409,12 +402,7 @@ class WorkerTaskService:
             await finish_stopped_items(self.repository.session, task)
         await apply_event_to_task(task, body, status)
         await complete_domain_run(self.repository.session, domain, task, body)
-        if domain == "api":
-            task.error_message = redact(
-                task.error_message, private_payload(authority.run).get("secrets", [])
-            )
-        if domain == "ui":
-            # 私密变量的取值在运行记录里加密保存，错误信息里出现时同样打码。
+        if domain in {"api", "ui"}:
             task.error_message = redact(
                 task.error_message, private_payload(authority.run).get("secrets", [])
             )

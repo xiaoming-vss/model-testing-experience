@@ -8,6 +8,7 @@ from testing_agent.models.function_test_suite import FunctionTestSuite
 from testing_agent.repositories.function_test_suite import FunctionTestSuiteRepository
 from testing_agent.schemas.function_test_suite import FunctionSuiteRequest, FunctionSuiteResponse
 from testing_agent.services.common import apply_patch, dump, list_payload
+from testing_agent.services.name_conflict import rollback_on_name_conflict
 from testing_agent.services.project_access import (
     ProjectAction,
     require_project_id,
@@ -46,7 +47,8 @@ class FunctionTestSuiteService:
             description=body.description,
         )
         self.repository.add(suite)
-        await self.repository.commit()
+        async with rollback_on_name_conflict(self.repository):
+            await self.repository.commit()
         await self.repository.refresh(suite)
         return dump(FunctionSuiteResponse, suite)
 
@@ -80,7 +82,8 @@ class FunctionTestSuiteService:
     async def update(self, user_id: str, suite_id: str, body: dict[str, Any]) -> dict:
         suite = await self.get_accessible_entity(user_id, suite_id, action="write")
         apply_patch(suite, body, {"name", "description"})
-        await self.repository.commit()
+        async with rollback_on_name_conflict(self.repository):
+            await self.repository.commit()
         await self.repository.refresh(suite)
         return dump(FunctionSuiteResponse, suite)
 

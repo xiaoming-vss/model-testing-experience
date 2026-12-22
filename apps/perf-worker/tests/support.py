@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 import dataclasses
 from pathlib import Path
 from typing import Any
@@ -43,13 +42,6 @@ def base_spec_dict() -> dict[str, Any]:
         "remoteWrite": {"url": "http://127.0.0.1:19090/api/v1/write"},
         "limits": {"maxDurationSeconds": 30, "stopGraceSeconds": 5},
     }
-
-
-def spec_with(**overrides: Any) -> dict[str, Any]:
-    spec = copy.deepcopy(base_spec_dict())
-    for key, value in overrides.items():
-        spec[key] = value
-    return spec
 
 
 def make_settings(tmp_path: Path, fake_k6: Path) -> Settings:

@@ -273,8 +273,12 @@ class IntegrationJobService:
 
     async def owned(self, job_id: str, identity: IntegrationWorkerIdentity) -> IntegrationJob:
         job = await self.locked(job_id)
-        if job is None:
-            raise ErrNotFound()
+        await self._authorize_owner(job, identity)
+        return job
+
+    async def _authorize_owner(
+        self, job: IntegrationJob, identity: IntegrationWorkerIdentity
+    ) -> None:
         if (
             job.worker_id != identity.worker_id
             or job.claim_generation != identity.claim_generation
@@ -289,7 +293,6 @@ class IntegrationJobService:
         ):
             raise conflict("任务租约已失效")
         await self.authorize(job)
-        return job
 
     async def locked(self, job_id: str) -> IntegrationJob:
         job = await self.repository.get(job_id)
@@ -353,7 +356,7 @@ class IntegrationJobService:
             ):
                 raise conflict("预约不属于该领取者的原请求")
             return {"operationId": step.operation_id, "status": step.status, "writeAllowed": False}
-        job = await self.owned(job_id, body)
+        await self._authorize_owner(job, body)
         require_safe_snapshot(body.input)
         if job.input_revision != body.input_revision or job.target_revision != body.target_revision:
             raise conflict("集成输入或目标已变化")
@@ -439,7 +442,7 @@ class IntegrationJobService:
                 )
             return await self.result_receipt(job, step, body.event_id, event_digest)
         if not evidence:
-            await self.owned(job_id, body)
+            await self._authorize_owner(job, body)
         if step.status not in UNRESOLVED_STEP_STATUSES:
             raise conflict("已明确的步骤结果不能被覆盖")
         if evidence and step.status != StepStatus.UNKNOWN:
@@ -524,7 +527,7 @@ class IntegrationJobService:
                 ):
                     raise conflict("任务运行代次已失效")
                 return receipt["response"]
-        job = await self.owned(job_id, body)
+        await self._authorize_owner(job, body)
         if step.status != StepStatus.PENDING or step.operation_id:
             raise conflict("已有写入意图的步骤不能按未执行处理")
         step.status = StepStatus.FAILED

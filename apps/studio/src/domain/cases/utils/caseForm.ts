@@ -1,4 +1,4 @@
-import type { CreateFunctionTestCasePayload, FunctionCaseContent, FunctionCaseLibraryItem } from '../types'
+import type { CreateFunctionTestCasePayload, FunctionCaseContent, FunctionCaseLibraryItem } from '@/services/api'
 
 export type FunctionCaseFormValues = CreateFunctionTestCasePayload
 

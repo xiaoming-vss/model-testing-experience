@@ -14,14 +14,7 @@ from testing_agent_ai_worker.agent.paths import (
     resolve_runtime_paths,
     resolve_task_workspace,
 )
-
-# 预加载进程级清理函数：SIGTERM 处理器不应在信号上下文里触发模块导入。
-from testing_agent_ai_worker.agent.pi import (
-    check_runtime,
-)
-from testing_agent_ai_worker.agent.pi import (
-    terminate_children as terminate_children_impl,
-)
+from testing_agent_ai_worker.agent.pi import check_runtime
 from testing_agent_ai_worker.agent.temp_configs import cleanup_task_configs
 from testing_agent_ai_worker.config.models import AgentBackendConfig, NanobotConfig, PiConfig
 
@@ -37,7 +30,6 @@ __all__ = [
     "resolve_runtime_paths",
     "resolve_task_workspace",
     "task_config_path",
-    "terminate_children",
     "verify_runtime",
 ]
 
@@ -80,12 +72,6 @@ def verify_runtime(agent_config: AgentBackendConfig) -> None:
 
     if isinstance(agent_config, PiConfig):
         check_runtime(agent_config.executable)
-
-
-def terminate_children() -> None:
-    """立即终止 Pi 子进程；Nanobot 后端下为空操作。"""
-
-    terminate_children_impl()
 
 
 def apply_environment(agent_config: AgentBackendConfig) -> None:

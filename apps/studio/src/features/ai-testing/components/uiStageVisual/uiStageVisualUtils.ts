@@ -1,3 +1,4 @@
+import { parseJsonRecord, toRecord, toRecordArray } from '@/shared/utils/value'
 import { parseUiCaseCandidate, type UiCandidateStepView } from '../../utils/uiCaseCandidate'
 
 export type DesignAction = {
@@ -70,14 +71,8 @@ export type YamlCase = {
   completionIssues: string[]
 }
 
-export function asRecord(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : null
-}
-
-export function asArray<T = unknown>(value: unknown): T[] {
-  return Array.isArray(value) ? value as T[] : []
+export function asArray(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : []
 }
 
 export function asString(value: unknown): string {
@@ -94,20 +89,15 @@ export function asNumber(value: unknown, fallback = 0): number {
 }
 
 export function parseDesign(raw: string): DesignData | null {
-  let parsed: Record<string, unknown> | null
-  try {
-    parsed = asRecord(JSON.parse(raw))
-  } catch {
-    return null
-  }
+  const parsed = parseJsonRecord(raw)
   if (!parsed) return null
 
-  const cases = asArray<Record<string, unknown>>(parsed.cases).flatMap((candidate, index) => {
+  const cases = toRecordArray(parsed.cases).flatMap((candidate, index) => {
     const caseId = asString(candidate.caseId) || `case-${index + 1}`
-    const steps = asArray<Record<string, unknown>>(candidate.steps).map((step, stepIndex) => ({
+    const steps = toRecordArray(candidate.steps).map((step, stepIndex) => ({
       sourceStepNo: asNumber(step.sourceStepNo, stepIndex + 1),
       sourceAction: asString(step.sourceAction),
-      actions: asArray<Record<string, unknown>>(step.actions).map((action, actionIndex) => ({
+      actions: toRecordArray(step.actions).map((action, actionIndex) => ({
         actionId: asString(action.actionId) || `A${stepIndex + 1}-${actionIndex + 1}`,
         operation: asString(action.operation) || '操作',
         target: asString(action.target),
@@ -116,7 +106,7 @@ export function parseDesign(raw: string): DesignData | null {
         reason: asString(action.reason),
         sourceQuote: asString(action.sourceQuote),
       })),
-      expectations: asArray<Record<string, unknown>>(step.expectations).map((expectation, expectationIndex) => ({
+      expectations: toRecordArray(step.expectations).map((expectation, expectationIndex) => ({
         expectationId: asString(expectation.expectationId) || `E${stepIndex + 1}-${expectationIndex + 1}`,
         assertion: asString(expectation.assertion) || '断言',
         target: asString(expectation.target),
@@ -132,24 +122,24 @@ export function parseDesign(raw: string): DesignData | null {
       goal: asString(candidate.goal),
       sourceTitle: asString(candidate.sourceTitle),
       coverage: asString(candidate.coverage) || 'partial',
-      preconditions: asArray<unknown>(candidate.preconditions).map(asString).filter(Boolean),
-      limitations: asArray<unknown>(candidate.limitations).map(asString).filter(Boolean),
+      preconditions: asArray(candidate.preconditions).map(asString).filter(Boolean),
+      limitations: asArray(candidate.limitations).map(asString).filter(Boolean),
       steps,
     }]
   })
 
-  const capabilities = asRecord(parsed.capabilities)
+  const capabilities = toRecord(parsed.capabilities)
   return {
     cases,
-    assertions: asArray<unknown>(capabilities?.assertions).map(asString).filter(Boolean),
-    operations: asArray<unknown>(capabilities?.operations).map(asString).filter(Boolean),
+    assertions: asArray(capabilities?.assertions).map(asString).filter(Boolean),
+    operations: asArray(capabilities?.operations).map(asString).filter(Boolean),
   }
 }
 
 function normalizeMissing(value: unknown): YamlMissing[] {
-  return asArray<Record<string, unknown>>(value).flatMap((entry) => {
+  return toRecordArray(value).flatMap((entry) => {
     const reason = asString(entry.reason)
-    const fields = asArray<unknown>(entry.fields).map(asString).filter(Boolean)
+    const fields = asArray(entry.fields).map(asString).filter(Boolean)
     if (!reason && fields.length === 0) return []
     return [{
       fields,
@@ -163,7 +153,7 @@ function normalizeMissing(value: unknown): YamlMissing[] {
 
 function yamlStep(step: UiCandidateStepView): YamlStep {
   const missing = normalizeMissing(step.extraFields.missingFields)
-  const bindings = asRecord(step.extraFields.dataBindings)
+  const bindings = toRecord(step.extraFields.dataBindings)
   const unresolved = bindings ? Object.keys(bindings).filter(field => step[field as keyof UiCandidateStepView] == null) : []
   if (unresolved.length) missing.push({ fields: unresolved, operation: '补充关联数据', target: '关联测试数据', value: '', reason: '关联数据尚未提供，请核对 YAML 中的 dataRequirements 与 dataBindings。' })
   return {
@@ -182,13 +172,13 @@ export function parseYaml(raw: string): { cases: YamlCase[]; error?: string } {
   if (parsed.error) return { cases: [], error: parsed.error }
   const cases = parsed.cases.map((candidate, index) => {
     const steps = candidate.steps.map(yamlStep)
-    const requirements = asArray<Record<string, unknown>>(candidate.extraFields.dataRequirements)
+    const requirements = toRecordArray(candidate.extraFields.dataRequirements)
     const completionIssues = requirements.filter(item => {
-      const fields = asRecord(item.fields) ?? {}
-      return Object.values(fields).some(field => asRecord(field)?.value == null)
+      const fields = toRecord(item.fields) ?? {}
+      return Object.values(fields).some(field => toRecord(field)?.value == null)
         || (asArray(item.conditions).length > 0 && item.confirmed !== true)
     }).map(item => `待补数据或准备条件：${asString(item.title)}`)
-    completionIssues.push(...asArray<Record<string, unknown>>(candidate.extraFields.designConflicts)
+    completionIssues.push(...toRecordArray(candidate.extraFields.designConflicts)
       .map(item => `设计冲突：${asString(item.reason)}`))
     return {
       name: candidate.name || `UI 用例 ${index + 1}`,

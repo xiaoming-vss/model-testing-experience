@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { useWorkbenchStore } from '@/domain/projects/store/workbench.store'
-import { useAuthStore } from '@/features/auth/store/auth.store'
+import { useAuthStore } from '@/domain/auth/store/auth.store'
 import type { GenerationChain } from '@/features/ai-testing/api/generationChain.api'
 import type {
   InterfaceConfigAttempt,

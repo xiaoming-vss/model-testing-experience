@@ -215,6 +215,7 @@ async def test_stage_worker_running_progress_accepts_empty_config(db):  # noqa: 
         task_id="worker-graph",
         run_id=attempt.id,
         worker_id="node",
+        lease_expires_at=datetime.now(UTC) + timedelta(minutes=1),
         status="running",
     )
     await StageWorkerTransitions(AsyncSessionAdapter(db)).started(

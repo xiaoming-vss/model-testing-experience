@@ -4,7 +4,7 @@ import httpx
 import pytest
 
 from testing_agent_integration_worker.core.errors import PreflightError, WriteUncertain
-from testing_agent_integration_worker.gateways.mcp import McpCallError
+from testing_agent_integration_worker.gateways.mcp import McpCallError, McpClient
 from testing_agent_integration_worker.gateways.zentao import ZentaoGateway
 from testing_agent_integration_worker.schemas.job import Access, JobInput, JobStep
 from testing_agent_integration_worker.schemas.step import Operation
@@ -376,3 +376,86 @@ async def test_field_readback_compares_remote_values_with_the_frozen_target(remo
     assert result.opened_build == remote["openedBuild"]
     assert result.assigned_to == remote["assignedTo"]
     assert result.error_code == error_code
+
+
+@pytest.mark.parametrize("write", [True, False])
+async def test_mcp_total_timeout_preserves_write_uncertainty(write):
+    import asyncio
+
+    calls = []
+
+    async def hang(request):
+        calls.append(request)
+        await asyncio.sleep(1)
+        raise AssertionError
+
+    client = McpClient("http://mcp.test", "token", transport=httpx.MockTransport(hang))
+    try:
+        with pytest.raises(McpCallError) as error:
+            await client.call("tool", {}, write=write, timeout=0.01)
+        assert error.value.uncertain is write
+        assert len(calls) == 1
+        assert client.http.timeout.read == 30
+    finally:
+        await client.http.aclose()
+
+
+class OpenStream(httpx.AsyncByteStream):
+    def __init__(self, chunks):
+        self.chunks = chunks
+        self.closed = False
+
+    async def __aiter__(self):
+        for chunk in self.chunks:
+            if isinstance(chunk, Exception):
+                raise chunk
+            yield chunk
+        pytest.fail("read past the matching response or stream limit")
+
+    async def aclose(self):
+        self.closed = True
+
+
+def streaming_client(stream, content_type="text/event-stream"):
+    def handle(request):
+        return httpx.Response(200, headers={"Content-Type": content_type}, stream=stream)
+
+    return McpClient("http://mcp.test", "token", transport=httpx.MockTransport(handle))
+
+
+async def test_sse_returns_before_keepalive_and_ignores_other_ids():
+    stream = OpenStream(
+        [
+            b': ping\r\n\r\ndata: {"jsonrpc":"2.0","id":99,"result":{}}\n\n',
+            b"event: message\r\nda",
+            b'ta: {"jsonrpc":"2.0","id":1,\r',
+            b'\ndata: "result":{"structuredContent":{"id":7}}}\r\n\r\n',
+        ]
+    )
+    client = streaming_client(stream)
+    async with client.http:
+        assert await client.call("post_bugs", {}, write=True) == {"id": 7}
+    assert stream.closed
+
+
+@pytest.mark.parametrize("content_type", ["application/json", "text/event-stream"])
+@pytest.mark.parametrize("write", [True, False])
+async def test_response_byte_limit_includes_unfinished_frames(monkeypatch, content_type, write):
+    monkeypatch.setattr("testing_agent_integration_worker.gateways.mcp.MAX_RESPONSE_BYTES", 16)
+    stream = OpenStream([b"data: 1234", b"5678901"])
+    client = streaming_client(stream, content_type)
+    with pytest.raises(McpCallError, match="大小限制") as error:
+        async with client.http:
+            await client.call("post_bugs", {}, write=write)
+    assert error.value.uncertain is write
+    assert stream.closed
+
+
+async def test_midstream_read_failure_is_uncertain_after_write():
+    stream = OpenStream([b"data: {", httpx.ReadError("private")])
+    client = streaming_client(stream)
+    with pytest.raises(McpCallError) as error:
+        async with client.http:
+            await client.call("post_bugs", {}, write=True)
+    assert error.value.uncertain and "private" not in str(error.value)
+    assert stream.closed

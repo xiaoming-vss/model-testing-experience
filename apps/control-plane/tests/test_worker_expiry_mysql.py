@@ -24,9 +24,14 @@ async def test_expiry_skips_competing_sweeper_and_does_not_block_heartbeats(mysq
                     "task_type": "api_case_debug",
                     "run_id": f"r{i}",
                     "status": "running",
-                    "lease_expires_at": now + timedelta(hours=1)
-                    if i == 0
-                    else now - timedelta(minutes=1),
+                    # The two sweepers must recover both missing and elapsed leases.
+                    "lease_expires_at": (
+                        now + timedelta(hours=1)
+                        if i == 0
+                        else None
+                        if i % 2
+                        else now - timedelta(minutes=1)
+                    ),
                 }
                 for i in range(211)
             ],

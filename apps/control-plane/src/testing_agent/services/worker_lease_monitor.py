@@ -14,7 +14,7 @@ from testing_agent.services.worker_lease_recovery import WorkerLeaseRecovery
 logger = logging.getLogger(__name__)
 
 
-async def sweep_once(session_factory=AsyncSessionLocal) -> None:
+async def sweep_once(session_factory=AsyncSessionLocal, *, suite_cursor=None) -> None:
     from testing_agent.services.integration_lifecycle import lifecycle
 
     # Every batch has its own session/transaction. A failed domain cannot prevent another
@@ -39,16 +39,19 @@ async def sweep_once(session_factory=AsyncSessionLocal) -> None:
         from testing_agent.services.perf_suite_run import suite_run_service
 
         async with session_factory() as session:
-            await suite_run_service(session).reconcile_active()
+            await suite_run_service(session).reconcile_active(suite_cursor)
     except Exception as exc:
         _log_failure(exc, "perf-suite")
 
 
 async def monitor() -> None:
+    from testing_agent.services.perf_suite_run import SuiteSweepCursor
+
+    suite_cursor = SuiteSweepCursor()
     while True:
         # Recover persisted expiry immediately after startup, even with no online Worker.
         try:
-            await sweep_once()
+            await sweep_once(suite_cursor=suite_cursor)
         except Exception as exc:
             _log_failure(exc)
         await asyncio.sleep(5)

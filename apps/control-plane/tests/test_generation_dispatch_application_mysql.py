@@ -951,3 +951,33 @@ async def test_a_second_leaf_resets_the_graph_while_the_first_run_still_replays(
     assert first_leaf != second_leaf
     assert other_graph["status"] == "not_started" and other_graph["caseRelations"] is None
     assert again["replayed"]
+
+
+@pytest.mark.parametrize("authorization", ["member", "admin"])
+async def test_generation_write_rechecks_revoked_access_in_repeatable_read(
+    mysql, sessions, seeded, authorization
+):
+    from testing_agent.services.ai_task_scope import GenerationAccess
+
+    tables = Base.metadata.tables
+    users, members = tables["users"], tables["project_members"]
+    with mysql.begin() as conn:
+        actor = seed_row(conn, users, {"is_super_admin": authorization == "admin"})["user_id"]
+        if authorization == "member":
+            seed_row(conn, members, {"project_id": seeded.project_id, "user_id": actor})
+    async with sessions() as session:
+        await session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+        access = GenerationAccess(AiGenerateTaskRepository(session))
+        await access.ensure_project_access(actor, seeded.project_id)
+        with mysql.begin() as conn:
+            if authorization == "member":
+                conn.execute(members.delete().where(members.c.user_id == actor))
+            else:
+                conn.execute(
+                    users.update().where(users.c.user_id == actor).values(is_super_admin=False)
+                )
+        # A consistent read still sees the old role in this transaction.
+        await access.ensure_project_access(actor, seeded.project_id)
+        with pytest.raises(AppError) as rejected:
+            await access.ensure_requirement_access(actor, "req", action="execute")
+        assert rejected.value.http_code == 403

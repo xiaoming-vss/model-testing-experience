@@ -1,12 +1,17 @@
 """Task journals and integrity-checked storage for failed preparation snapshots."""
 
+import fcntl
 import hashlib
 import json
 import os
 import tempfile
 from collections import Counter
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from uuid import UUID, uuid4
+
+from testing_agent_ai_worker.tasks.retention import active_batches
 
 
 def digest(value: object) -> str:
@@ -74,7 +79,7 @@ class BatchCheckpoint:
             value = entry["value"]
             if isinstance(value, str) and entry["digest"] == digest([key, value]):
                 return value
-        except (OSError, ValueError, KeyError, TypeError):
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):
             pass
         return None
 
@@ -99,3 +104,15 @@ class BatchCheckpoint:
         value = str(uuid4())
         self.write(key, value)
         return value
+
+
+@contextmanager
+def active_checkpoint(workspace: Path, identity: object) -> Iterator[BatchCheckpoint]:
+    # Protect creation until the exact batch lock takes over from the workspace lock.
+    with ExitStack() as stack:
+        with active_batches(workspace) as root:
+            checkpoint = BatchCheckpoint(root, identity)
+            fd = os.open(checkpoint.root, os.O_DIRECTORY | os.O_NOFOLLOW)
+            stack.callback(os.close, fd)
+            fcntl.flock(fd, fcntl.LOCK_SH)
+        yield checkpoint

@@ -112,6 +112,7 @@ export function useOpenInterfaceTabs({
 
   return {
     openTabs: tabs,
+    confirmNavigation,
     selectOpenTab,
     closeOpenTab,
     createOpenTab,

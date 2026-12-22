@@ -1,7 +1,7 @@
+import { normalizeInstanceUrl } from '@/shared/utils/normalizeInstanceUrl'
 import { ProjectActionButton } from '@/domain/projects/components/ProjectActionButton'
 import { sharedServicesApi } from '../api/sharedServices.api'
 import { zentaoMcpApi } from '../api/zentaoMcp.api'
-import { normalizeInstanceUrl } from '../utils/personalConnections'
 import { useProjectAccess } from '@/domain/projects/hooks/useProjectAccess'
 import { LinkOutlined } from '@ant-design/icons'
 import { Alert, Checkbox, Modal, Popconfirm, Select, Space, Tag, Typography } from 'antd'

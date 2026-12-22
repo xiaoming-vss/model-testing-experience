@@ -19,7 +19,10 @@ from testing_agent.repositories.generation_candidate_storage import (
 )
 from testing_agent.repositories.generation_root_inputs import lock_ui_repository_cases_source
 from testing_agent.schemas.generation_candidates import CandidateRunRequest
-from testing_agent.services.generation_application_scope import GenerationApplicationScope
+from testing_agent.services.generation_application_scope import (
+    GenerationApplicationScope,
+    GenerationParentIdentity,
+)
 from testing_agent.services.generation_candidate_dispatch import (
     dispatch_candidate_stage,
     replay_candidate_stage,
@@ -61,6 +64,7 @@ class UiCandidateDispatch:
         stage: str,
         request: CandidateRunRequest,
         actor_id: str,
+        before_project_lock: Callable[[GenerationParentIdentity], Awaitable[None]] | None = None,
         on_queued: Callable[[str], Awaitable[None]] | None = None,
     ) -> tuple[str, bool]:
         if request.ui_surface_browser is not None and stage != "ui_surface":
@@ -74,6 +78,8 @@ class UiCandidateDispatch:
             self.session, actor_id, "llm", request.connection_id, parent.project_id
         )
         await self.session.rollback()
+        if before_project_lock is not None:
+            await before_project_lock(parent)
         await self.scope.lock_parents(requirement_id, actor_id, parent)
         task = await self._task(requirement_id, stage)
         await require_personal_connection(
@@ -162,6 +168,8 @@ class UiCandidateDispatch:
             source["bindings"] = [rebound]
             await self.session.rollback()
 
+        if before_project_lock is not None:
+            await before_project_lock(parent)
         await self.scope.lock_parents(requirement_id, actor_id, parent)
         task = await self._task(requirement_id, stage)
         await require_personal_connection(

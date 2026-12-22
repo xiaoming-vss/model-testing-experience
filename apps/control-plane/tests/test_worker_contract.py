@@ -749,6 +749,7 @@ async def test_api_collection_item_complete_creates_case_run_and_binds_item(
         status="running",
         task_type="api_collection_run",
         worker_id="worker-1",
+        lease_expires_at=datetime.now(UTC) + timedelta(minutes=1),
         collection_run_id="collection-run-1",
         collection_id="collection-1",
     )

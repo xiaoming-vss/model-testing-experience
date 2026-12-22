@@ -55,7 +55,6 @@ export const tableFooterClass =
 
 /** 工作台页签容器：撑满剩余高度、纵向排列并承载页面内距。 */
 const workbenchTabsBaseClass = 'flex flex-auto min-h-0 flex-col gap-3 overflow-hidden'
-export const workbenchTabsClass = `${workbenchTabsBaseClass} px-[var(--app-page-gutter)] pt-3.5 pb-5`
 /** Sprint 看板沿用 12px 全向内距。 */
 export const workbenchTabsCompactClass = `${workbenchTabsBaseClass} p-3`
 /** AI Skill 库沿用 12px 上、16px 下的内距。 */

@@ -28,6 +28,7 @@ from testing_agent.schemas.requirement import (
 )
 from testing_agent.services.binding_summary import load_code_binding_summaries
 from testing_agent.services.common import list_payload, paged_payload
+from testing_agent.services.name_conflict import rollback_on_name_conflict
 from testing_agent.services.project_access import ProjectAction
 from testing_agent.services.resource_deletion import ResourceDeletion, SqlResourceDeletion
 from testing_agent.services.sprint import SprintService
@@ -79,8 +80,9 @@ class RequirementService:
         sprint_id: str,
         body: CreateRequirementRequest,
     ) -> dict:
-        requirement = await self.stage_create(user_id, sprint_id, body)
-        await self.requirements.commit()
+        async with rollback_on_name_conflict(self.requirements):
+            requirement = await self.stage_create(user_id, sprint_id, body)
+            await self.requirements.commit()
         await self.requirements.refresh(requirement)
         return dump_requirement(requirement)
 
@@ -197,28 +199,34 @@ class RequirementService:
                 attached = await self.files.get(requirement.document_file_id, lock=True)
                 _validate_document_type(body.document_type, attached.filename)
             requirement.document_type = body.document_type
-        if "name" in fields:
-            if body.name is None:
-                raise ErrBadRequest()
-            requirement.name = body.name
-        if file_id:
-            await self._attach_file(
-                user_id, requirement, file_id, sprint.project_id, lock_access=True
-            )
-        elif "document_content" in fields and body.document_content is not None:
-            from testing_agent.domain.requirement_artifacts import requirement_content
+        async with rollback_on_name_conflict(self.requirements):
+            if "name" in fields:
+                if body.name is None:
+                    raise ErrBadRequest()
+                requirement.name = body.name
+            if file_id:
+                await self._attach_file(
+                    user_id, requirement, file_id, sprint.project_id, lock_access=True
+                )
+            elif "document_content" in fields and body.document_content is not None:
+                from testing_agent.domain.requirement_artifacts import requirement_content
 
-            try:
-                requirement.document_content = requirement_content(body.document_content)
-            except ValueError as exc:
-                raise AppError(400, str(exc), 400) from exc
-        after_document = tuple(
-            getattr(requirement, field, "")
-            for field in ("document_type", "document_file_id", "document_filename", "document_hash")
-        )
-        if before_document != after_document and self.requirements.session is not None:
-            await invalidate_document_dependents(self.requirements.session, requirement_id)
-        await self.requirements.commit()
+                try:
+                    requirement.document_content = requirement_content(body.document_content)
+                except ValueError as exc:
+                    raise AppError(400, str(exc), 400) from exc
+            after_document = tuple(
+                getattr(requirement, field, "")
+                for field in (
+                    "document_type",
+                    "document_file_id",
+                    "document_filename",
+                    "document_hash",
+                )
+            )
+            if before_document != after_document and self.requirements.session is not None:
+                await invalidate_document_dependents(self.requirements.session, requirement_id)
+            await self.requirements.commit()
         await self.requirements.refresh(requirement)
         return dump_requirement(requirement)
 

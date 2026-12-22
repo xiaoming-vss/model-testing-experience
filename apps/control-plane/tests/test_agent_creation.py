@@ -172,6 +172,7 @@ def test_invalid_preview_never_creates(api):
         dict(SPRINT, extra=True),
         dict(SPRINT, endTime="2027-01-01"),
         dict(SPRINT, startTime="1735689600"),
+        dict(SPRINT, startTime="0001-01-01T00:00:00+08:00"),
     ]:
         body = dict(requestId=str(uuid4()), content=json.dumps(row))
         assert api.post(path + "/preview", headers=auth, json=body).status_code == 400

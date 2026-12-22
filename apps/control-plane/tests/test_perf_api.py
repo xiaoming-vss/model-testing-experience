@@ -144,6 +144,18 @@ def test_perf_run_claim_execute_and_complete(api):
     assert completed.status_code == 200, completed.text
     assert completed.json()["status"] == "success"
 
+    mismatch = api.post(
+        f"/internal/perf-worker/tasks/{task_id}/completed",
+        headers=worker_headers(),
+        json={
+            "workerId": "worker-1",
+            "runId": "different",
+            "status": "failed",
+            "outcome": "execution_error",
+        },
+    )
+    assert mismatch.status_code == 400
+
     duplicate = api.post(
         f"/internal/perf-worker/tasks/{task_id}/completed",
         headers=worker_headers(),
@@ -178,7 +190,8 @@ def test_perf_worker_requires_its_own_token(api):
     assert wrong.status_code == 401, wrong.text
 
 
-def test_stop_wins_over_late_completion(api):
+@pytest.mark.parametrize("stop_before_start", [True, False])
+def test_stop_wins_over_late_completion(api, stop_before_start):
     worker_settings(api)
     _, headers = account(api, "perf-stop-owner")
     project_id = project(api, headers, "perf-stop-project")
@@ -200,13 +213,24 @@ def test_stop_wins_over_late_completion(api):
         json={"workerId": "worker-stop"},
     ).json()
     task_id = claim["taskId"]
-    api.post(
-        f"/internal/perf-worker/tasks/{task_id}/started",
+    control = api.get(
+        f"/internal/perf-worker/tasks/{task_id}/control",
         headers=worker_headers(),
-        json={"workerId": "worker-stop", "startedAt": "2026-11-16T10:00:00Z"},
+        params={"workerId": "worker-stop"},
     )
+    assert control.json() == {"stopRequested": False}
 
+    def replay(worker="worker-stop"):
+        return api.post(
+            f"/internal/perf-worker/tasks/{task_id}/started",
+            headers={**worker_headers(), "Prefer": "return=representation"},
+            json={"workerId": worker},
+        )
+
+    if not stop_before_start:
+        assert replay().json() == {"stopRequested": False, "leaseSeconds": claim["leaseSeconds"]}
     stopped = api.post(f"/v1/perf-runs/{run_id}/stop", headers=headers)
+    assert replay().json() == {"stopRequested": True, "leaseSeconds": claim["leaseSeconds"]}
     assert stopped.status_code == 200, stopped.text
     assert stopped.json()["data"]["status"] == "stopping"
 
@@ -239,6 +263,8 @@ def test_stop_wins_over_late_completion(api):
     )
     assert completed.status_code == 200, completed.text
     assert completed.json()["status"] == "canceled"
+    assert replay().json() == {"stopRequested": True, "leaseSeconds": 0}
+    assert replay("other").status_code == 403
 
     detail = api.get(f"/v1/perf-runs/{run_id}", headers=headers)
     assert detail.status_code == 200, detail.text

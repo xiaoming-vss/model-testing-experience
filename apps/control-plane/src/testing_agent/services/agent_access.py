@@ -7,12 +7,16 @@ import logging
 import secrets
 from datetime import UTC, datetime, timedelta
 
+# transaction-bound: count failed inspections even when the subsequent device lookup fails.
+from sqlalchemy.exc import IntegrityError
+
 from testing_agent.core.config import Settings
 from testing_agent.core.enums import AccountStatus
 from testing_agent.core.errors import (
     ErrBadRequest,
     ErrForbidden,
     ErrNotFound,
+    ErrTooManyLoginAttempts,
     ErrUnauthorized,
 )
 from testing_agent.core.http_diagnostics import safe_exception_trace
@@ -79,9 +83,17 @@ class AgentAccess:
             if project.project_id != pid:
                 raise ErrNotFound()
 
+    async def _count_attempt(self, subject: str, method: str, maximum: int) -> None:
+        await self.repo.throttle(digest(subject)[:40], method, maximum, now())
+        try:
+            await self.repo.commit()
+        except IntegrityError as exc:
+            await self.repo.rollback()
+            raise ErrTooManyLoginAttempts() from exc
+
     async def start(self, body: Device, ip: str):
         self.enabled()
-        await self.repo.throttle(digest(ip)[:40], "agent_device", 20, now())
+        await self._count_attempt(ip, "agent_device", 20)
         secret = secrets.token_urlsafe(32)
         code = secrets.token_hex(5).upper()
         self.repo.add(
@@ -107,7 +119,7 @@ class AgentAccess:
 
     async def inspect(self, uid: str, code: str):
         self.enabled()
-        await self.repo.throttle(digest(uid)[:40], "agent_inspect", 10, now())
+        await self._count_attempt(uid, "agent_inspect", 10)
         row = await self.repo.device(code=self.short_hash(code))
         if not row or row.state != "pending" or as_utc(row.expires_at) <= now():
             raise ErrNotFound()

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 import os
 from pathlib import Path
 from typing import Any, TypeVar
@@ -88,14 +89,21 @@ class ControlPlaneClient:
         )
         return self._parse(response, SnapshotResponse)
 
-    async def started(self, task_id: str, worker_id: str, started_at: str) -> None:
-        await self._request(
+    async def started(
+        self, task_id: str, worker_id: str, started_at: str
+    ) -> HeartbeatResponse | None:
+        response = await self._request(
             "POST",
             f"tasks/{task_id}/started",
+            headers={"Prefer": "return=representation"},
             json=StartedRequest(worker_id=worker_id, started_at=started_at).model_dump(
                 by_alias=True
             ),
         )
+
+        if not response.content.strip() or self._json(response) == {}:
+            return None
+        return self._parse(response, HeartbeatResponse)
 
     async def heartbeat(self, task_id: str, worker_id: str) -> HeartbeatResponse:
         response = await self._request(
@@ -136,7 +144,7 @@ class ControlPlaneClient:
         destination.parent.mkdir(parents=True, exist_ok=True)
         last_error: Exception | None = None
         for attempt in range(self._attempts):
-            part = destination.with_name(destination.name + f".part-{attempt}")
+            part = destination.with_name(destination.name + f".part-{uuid4().hex}")
             try:
                 await self._download_once(task_id, file, worker_id, part, max_bytes)
                 os.chmod(part, 0o600)
@@ -144,18 +152,23 @@ class ControlPlaneClient:
                 return
             except (ControlPlaneError, DataFileError, httpx.HTTPError, OSError) as exc:
                 last_error = exc
-                try:
-                    part.unlink(missing_ok=True)
-                except OSError:
-                    pass
                 if (
                     isinstance(exc, ControlPlaneError)
                     and exc.status_code
                     and not _retryable(exc.status_code)
                 ):
                     raise
-                if attempt + 1 < self._attempts:
-                    await _backoff(attempt)
+            finally:
+                try:
+                    part.unlink(missing_ok=True)
+                except OSError as error:
+                    logging.getLogger(__name__).warning(
+                        "Partial download cleanup failed task_id=%s error=%s",
+                        task_id,
+                        type(error).__name__,
+                    )
+            if attempt + 1 < self._attempts:
+                await _backoff(attempt)
         if isinstance(last_error, ControlPlaneError | DataFileError):
             raise last_error
         raise DataFileError(f"下载数据文件失败: {file.filename}") from last_error

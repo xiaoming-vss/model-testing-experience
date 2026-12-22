@@ -24,7 +24,10 @@ from testing_agent.services.api_interface_config_source import (
     lock_configured_definitions,
 )
 from testing_agent.services.api_interface_match_source import frozen_api_upstream
-from testing_agent.services.generation_application_scope import GenerationApplicationScope
+from testing_agent.services.generation_application_scope import (
+    GenerationApplicationScope,
+    GenerationParentIdentity,
+)
 from testing_agent.services.generation_candidate_dispatch import (
     dispatch_candidate_stage,
     replay_candidate_stage,
@@ -107,6 +110,7 @@ class CandidateDispatchApplication:
         request: CandidateRunRequest,
         actor_id: str,
         continuation_candidate_id: str | None = None,
+        before_project_lock: Callable[[GenerationParentIdentity], Awaitable[None]] | None = None,
         on_queued: Callable[[str], Awaitable[None]] | None = None,
     ) -> CandidateRunReceipt:
         """Dispatch using only locked current roots and explicit candidate selections."""
@@ -129,6 +133,7 @@ class CandidateDispatchApplication:
                     stage=stage,
                     request=request,
                     actor_id=actor_id,
+                    before_project_lock=before_project_lock,
                     on_queued=on_queued,
                 )
                 return CandidateRunReceipt(str(request.request_id), attempt_id, replayed)
@@ -137,6 +142,8 @@ class CandidateDispatchApplication:
                 self.session, actor_id, "llm", request.connection_id, parent.project_id
             )
             await self.session.rollback()
+            if before_project_lock is not None:
+                await before_project_lock(parent)
             await self.scope.lock_parents(requirement_id, actor_id, parent)
             task = await self._task(requirement_id, kind, stage)
             await require_personal_connection(
@@ -187,6 +194,8 @@ class CandidateDispatchApplication:
             if retry is not None or continuation_candidate_id is not None:
                 # SQLite ignores FOR UPDATE, so acquire its write lock before observing state.
                 await self.session.run_sync(ensure_outer_transaction, write=True)
+            if before_project_lock is not None:
+                await before_project_lock(parent)
             await self.scope.lock_parents(requirement_id, actor_id, parent)
             task = await self._task(requirement_id, kind, stage, ensure_stage=True)
             await require_personal_connection(

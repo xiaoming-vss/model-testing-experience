@@ -5,6 +5,7 @@ from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
+from testing_agent_ai_worker.agent.base import AgentResult
 from testing_agent_ai_worker.config.models import PiConfig
 from testing_agent_ai_worker.models.execution import TaskStatus
 from testing_agent_ai_worker.models.task import Task, TaskPayload
@@ -146,7 +147,7 @@ class RequirementAnalysisExecutorTests(unittest.TestCase):
 
         async def runner(**kwargs):
             calls.append(kwargs)
-            return output
+            return AgentResult(json.dumps(output), "stop")
 
         with tempfile.TemporaryDirectory() as root:
             executor = self.executor(root, runner, downloads)

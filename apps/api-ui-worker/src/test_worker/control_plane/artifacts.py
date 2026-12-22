@@ -5,11 +5,21 @@ from pathlib import Path
 
 import httpx
 
+from ..core import logger
+from ..core.reporting import current_attempt
+
+MAX_UPLOAD_CACHE = 512
+
+
+def _digest(path: Path) -> str:
+    with path.open("rb") as source:
+        return hashlib.file_digest(source, "sha256").hexdigest()
+
 
 class ArtifactUploader:
     def __init__(self, config, request):
         self.config, self.request = config, request
-        self.uploaded = {}
+        self.uploaded: dict[tuple[str, str, str], str] = {}
 
     def publish(self, task_id, value):
         if isinstance(value, list):
@@ -25,19 +35,23 @@ class ArtifactUploader:
         return result
 
     def upload(self, task_id, local_path):
+        attempt = current_attempt.get()
+        if attempt:
+            attempt.check(task_id)
         path = Path(local_path).resolve()
         if (
             not path.is_relative_to(Path(self.config.artifacts_root_dir).resolve())
             or not path.is_file()
         ):
             raise ValueError("Artifact is missing or outside the task workspace")
-        digest = hashlib.sha256()
-        with path.open("rb") as source:
-            for chunk in iter(lambda: source.read(1024 * 1024), b""):
-                digest.update(chunk)
-        key = (task_id, str(path), digest.hexdigest())
-        if key in self.uploaded:
-            return self.uploaded[key]
+        key = (task_id, str(path), _digest(path))
+        cache = attempt.uploaded if attempt else self.uploaded
+        if attempt:
+            attempt.check(task_id)
+        cached = cache.get(key)
+        if cached is not None:
+            return cached
+        options = {"headers": attempt.headers} if attempt and attempt.headers else {}
         endpoint = f"/internal/ui-worker/tasks/{task_id}/files"
         ticket = self.request(
             "POST",
@@ -48,9 +62,12 @@ class ArtifactUploader:
                 "size": path.stat().st_size,
                 "sha256": key[2],
             },
+            **options,
         )
         try:
             with httpx.Client(timeout=300) as storage, path.open("rb") as source:
+                if attempt:
+                    attempt.check(task_id)
                 response = storage.post(
                     ticket["upload"]["url"],
                     data=ticket["upload"]["fields"],
@@ -60,17 +77,51 @@ class ArtifactUploader:
                     raise ValueError("Artifact S3 upload failed")
         except httpx.HTTPError:
             raise ValueError("Artifact S3 upload transport failure") from None
+        if attempt:
+            attempt.check(task_id)
         completed = self.request(
             "POST",
             endpoint + f"/{ticket['fileId']}/complete",
             {"workerId": self.config.worker_id},
+            **options,
         )
-        self.uploaded[key] = completed["path"]
+        if attempt:
+            with attempt.lock:
+                attempt.check(task_id)
+                self._remember(cache, key, completed["path"])
+        else:
+            self._remember(cache, key, completed["path"])
         return completed["path"]
 
-    def cleanup(self, task_id):
-        # Only remove verified uploads after the platform accepts the final result.
-        for key in list(self.uploaded):
-            if key[0] == task_id:
-                Path(key[1]).unlink(missing_ok=True)
-                del self.uploaded[key]
+    @staticmethod
+    def _remember(
+        cache: dict[tuple[str, str, str], str], key: tuple[str, str, str], value: str
+    ) -> None:
+        if len(cache) >= MAX_UPLOAD_CACHE:
+            cache.pop(next(iter(cache)))
+        cache[key] = value
+
+    def cleanup(self, task_id: str) -> None:
+        # A local cleanup failure cannot undo an accepted completion.
+        attempt = current_attempt.get()
+        if attempt:
+            with attempt.lock:
+                attempt.check(task_id)
+                attempt.closed = True
+                cache = attempt.uploaded.copy()
+                attempt.uploaded.clear()
+        else:
+            cache = self.uploaded
+        for key in list(cache):
+            if key[0] != task_id:
+                continue
+            del cache[key]
+            path = Path(key[1])
+            try:
+                if path.is_file() and not path.is_symlink() and _digest(path) == key[2]:
+                    path.unlink(missing_ok=True)
+            except OSError as error:
+                logger.warn(
+                    "artifact cleanup failed",
+                    {"taskId": task_id, "errorType": type(error).__name__},
+                )

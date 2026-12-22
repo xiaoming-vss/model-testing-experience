@@ -1,3 +1,4 @@
+import { toRecord } from '@/shared/utils/value'
 import { parse } from 'yaml'
 
 const caseFieldNames = new Set(['name', 'enabled', 'orderNo', 'stepsJson'])
@@ -32,19 +33,13 @@ export type UiCandidateParseResult = {
   error?: string
 }
 
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : null
-}
-
 function extraFields(record: Record<string, unknown>, knownFields: Set<string>) {
   return Object.fromEntries(Object.entries(record).filter(([key]) => !knownFields.has(key)))
 }
 
 function candidateCaseItems(value: unknown): unknown[] {
   if (Array.isArray(value)) return value
-  const root = asRecord(value)
+  const root = toRecord(value)
   if (!root) return []
 
   // UI 用例导入的标准结构允许最外层直接是一条用例对象。
@@ -72,11 +67,11 @@ export function parseUiCaseCandidate(rawYaml: string): UiCandidateParseResult {
   try {
     const rawCases = candidateCaseItems(parse(rawYaml))
     const cases = rawCases.flatMap((candidate): UiCandidateCaseView[] => {
-      const caseRecord = asRecord(candidate)
+      const caseRecord = toRecord(candidate)
       if (!caseRecord) return []
       const rawSteps = candidateSteps(caseRecord.stepsJson)
       const steps = rawSteps.flatMap((step): UiCandidateStepView[] => {
-        const stepRecord = asRecord(step)
+        const stepRecord = toRecord(step)
         if (!stepRecord) return []
         return [{ ...stepRecord, extraFields: extraFields(stepRecord, stepFieldNames) }]
       })

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 
 from testing_agent_ai_worker.agent.cancellation import run_task_async
@@ -50,14 +51,6 @@ from testing_agent_ai_worker.tasks.result_summary import build_task_result_summa
 from testing_agent_ai_worker.worker.runner import TaskExecutor
 
 
-def _resolve_runner_result(result):
-    """兼容同步假实现和真实异步 nanobot 调用。"""
-
-    if hasattr(result, "__await__"):
-        return run_task_async(result)
-    return result
-
-
 class ApiCaseExecutor(TaskExecutor):
     """API 用例生成执行器。"""
 
@@ -65,7 +58,7 @@ class ApiCaseExecutor(TaskExecutor):
         self,
         *,
         agent_config: AgentBackendConfig,
-        stage_runner=run_api_stage,
+        stage_runner: Callable[..., Awaitable[str]] = run_api_stage,
         attachment_downloader=None,
     ) -> None:
         self.agent_config = agent_config
@@ -180,7 +173,7 @@ class ApiCaseExecutor(TaskExecutor):
                 )
             )
         with task_config_path(agent_config=self.agent_config, task=task) as config_path:
-            output = _resolve_runner_result(
+            output = run_task_async(
                 self.stage_runner(
                     stage=stage,
                     input_text=source,

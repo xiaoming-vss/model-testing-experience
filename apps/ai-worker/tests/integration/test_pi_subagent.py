@@ -9,8 +9,9 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from testing_agent_ai_worker.agent.pi import _CHILDREN, Pi
+from testing_agent_ai_worker.agent.pi import Pi
 from testing_agent_ai_worker.config.models import PiConfig
+from testing_agent_ai_worker.core.children import children as registry
 from testing_agent_ai_worker.core.errors import UserFacingError
 
 
@@ -93,7 +94,7 @@ class PiSubagentSmoke(unittest.IsolatedAsyncioTestCase):
                 pending = asyncio.create_task(bot.run_with_subagents("材料", session_key="run"))
                 try:
                     self.assertTrue(await asyncio.to_thread(child_started.wait, 15))
-                    pgid = next(iter(_CHILDREN))
+                    pgid = next(iter(registry.pids))
                     self.assertGreaterEqual(len(live_group(pgid)), 2)
                     pending.cancel()
                     with self.assertRaises(asyncio.CancelledError):
@@ -114,15 +115,9 @@ class PiSubagentSmoke(unittest.IsolatedAsyncioTestCase):
             thread.join()
 
     async def test_delegation_and_child_failure(self):
-        scenarios = (
-            ("test_points", False, False),
-            ("test_points", True, False),
-            ("detailed_cases", False, False),
-            ("detailed_cases", False, True),
-            ("test_point_review", False, False),
-        )
-        for kind, fail, clarify in scenarios:
-            with self.subTest(kind=kind, fail=fail, clarify=clarify):
+        scenarios = (("test_points", False), ("test_points", True), ("test_point_review", False))
+        for kind, fail in scenarios:
+            with self.subTest(kind=kind, fail=fail):
                 requests = []
                 lock = threading.Lock()
                 active = 0
@@ -148,7 +143,7 @@ class PiSubagentSmoke(unittest.IsolatedAsyncioTestCase):
                                 if active == 2:
                                     overlap.set()
                             # Wait for the peer, independent of Pi process startup skew.
-                            if not fail and not clarify:
+                            if not fail:
                                 overlap.wait(timeout=5)
                             with lock:
                                 active -= 1
@@ -163,11 +158,7 @@ class PiSubagentSmoke(unittest.IsolatedAsyncioTestCase):
                             delta, reason = (
                                 {
                                     "role": "assistant",
-                                    "content": (
-                                        "CLARIFICATION_REQUIRED: 缺少审批结果"
-                                        if clarify
-                                        else "子任务分析结果"
-                                    ),
+                                    "content": "子任务分析结果",
                                 },
                                 "stop",
                             )
@@ -184,10 +175,7 @@ class PiSubagentSmoke(unittest.IsolatedAsyncioTestCase):
                                         "function": {
                                             "name": "subagent",
                                             "arguments": json.dumps(
-                                                {
-                                                    "tasks": ["分析登录流程"]
-                                                    * (1 if fail or clarify else 3)
-                                                }
+                                                {"tasks": ["分析登录流程"] * (1 if fail else 3)}
                                             ),
                                         },
                                     }
@@ -235,12 +223,6 @@ class PiSubagentSmoke(unittest.IsolatedAsyncioTestCase):
                             result = await bot.run_with_subagents(
                                 "冻结材料 marker", session_key="run", delegation_kind=kind
                             )
-                            if clarify:
-                                self.assertEqual(
-                                    result.content, "CLARIFICATION_REQUIRED: 缺少审批结果"
-                                )
-                                self.assertGreaterEqual(len(requests), 2)
-                                continue
                             self.assertEqual(json.loads(result.content), {"ok": True})
                             self.assertEqual(len(requests), 5)
                             self.assertEqual(max_active, 2)
@@ -251,24 +233,14 @@ class PiSubagentSmoke(unittest.IsolatedAsyncioTestCase):
                             child = children[0]
                             self.assertIn("冻结材料 marker", str(child["messages"]))
                             self.assertIn("分析登录流程", str(child["messages"]))
-                            if kind == "detailed_cases":
-                                self.assertIn(
-                                    "skills/mtx-generate-solution-test-cases/references/subagent.md",
-                                    str(child["messages"]),
-                                )
-                                self.assertIn("生成子 Agent", str(child["messages"]))
-                            elif kind == "test_point_review":
-                                self.assertIn(
-                                    "skills/mtx-generate-traceable-test-points/references/subagent.md",
-                                    str(child["messages"]),
-                                )
-                                self.assertIn("复核子 Agent", str(child["messages"]))
-                            else:
-                                self.assertIn(
-                                    "skills/mtx-generate-traceable-test-points/references/subagent.md",
-                                    str(child["messages"]),
-                                )
-                                self.assertIn("生成子 Agent", str(child["messages"]))
+                            self.assertIn(
+                                "skills/mtx-generate-traceable-test-points/references/subagent.md",
+                                str(child["messages"]),
+                            )
+                            section = (
+                                "复核子 Agent" if kind == "test_point_review" else "生成子 Agent"
+                            )
+                            self.assertIn(section, str(child["messages"]))
                             names = [t["function"]["name"] for t in child.get("tools", [])]
                             self.assertNotIn("subagent", names)
                             self.assertNotIn("bash", names)

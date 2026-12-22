@@ -10,7 +10,7 @@ from testing_agent_integration_worker.domain.execution import Execution, Executi
 from testing_agent_integration_worker.gateways.mcp import McpCallError
 from testing_agent_integration_worker.repositories.evidence import EvidenceRepository
 from testing_agent_integration_worker.schemas.job import Access, ClaimJob, JobInput
-from testing_agent_integration_worker.schemas.step import Operation, Permit
+from testing_agent_integration_worker.schemas.step import Operation, Permit, RemoteResult
 from testing_agent_integration_worker.services.step_execution import StepExecution
 
 TARGET = {"instanceUrl": "http://zentao.fixture/sub", "mcpServiceId": "service-1"}
@@ -76,7 +76,7 @@ def _view() -> JobInput:
     )
 
 
-async def _run(permit: Permit, gateway: Gateway, tmp_path, *, write=None) -> tuple[Any, list]:
+async def _run(permit: Permit, gateway: Gateway, tmp_path, window=None) -> tuple[Any, list]:
     control_plane = ControlPlane(permit)
     steps = StepExecution(
         control_plane, lambda _access: gateway, EvidenceRepository(tmp_path / "evidence.json")
@@ -98,7 +98,7 @@ async def _run(permit: Permit, gateway: Gateway, tmp_path, *, write=None) -> tup
     logger.addHandler(handler)
     try:
         await steps.execute(
-            Execution(claim, ExecutionWindow(time.monotonic() + 60)),
+            Execution(claim, window or ExecutionWindow(time.monotonic() + 60)),
             _view(),
             _step(),
             Access(endpoint="http://mcp.test", token="secret"),
@@ -115,10 +115,11 @@ def _step():
     return JobStep(stepKey="create", kind="create_bug", status="pending", dependencies=[], input={})
 
 
-async def test_mcp_failure_before_the_write_is_unavailable_not_rejected(tmp_path):
-    event, _ = await _run(
-        _permit(), Gateway(connect_error=McpCallError("MCP 请求超时或连接失败")), tmp_path
-    )
+@pytest.mark.parametrize(
+    "error", [TimeoutError(), McpCallError("连接失败"), McpCallError("连接失败", uncertain=True)]
+)
+async def test_mcp_failure_before_the_write_is_unavailable_not_rejected(tmp_path, error):
+    event, _ = await _run(_permit(), Gateway(connect_error=error), tmp_path)
 
     # Nothing reached Zentao, so the user is told the remote is unavailable, not that
     # Zentao refused an operation.
@@ -175,3 +176,19 @@ async def test_instance_change_after_permit_preserves_error_code(tmp_path):
     event, _ = await _run(_permit(), ChangedGateway(write=unexpected_write), tmp_path)
     assert event.status == "failed"
     assert event.result.error_code == "baseline_changed"
+
+
+@pytest.mark.parametrize("expected", ["succeeded", "failed", "unknown"])
+async def test_stop_during_write_preserves_remote_outcome(tmp_path, expected):
+    window = ExecutionWindow(time.monotonic() + 60)
+
+    def finish():
+        window.stopped = True
+        if expected == "unknown":
+            raise TimeoutError
+        if expected == "failed":
+            raise McpCallError("rejected")
+        return RemoteResult()
+
+    event, _ = await _run(_permit(), Gateway(write=finish), tmp_path, window)
+    assert window.stopped and event.status == expected

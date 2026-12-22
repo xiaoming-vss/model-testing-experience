@@ -1,13 +1,17 @@
+import { readPerfCaseForm } from './perfCaseForm'
 import { describe, expect, it } from 'vitest'
 import {
   formatPerfLoadSummary,
   parsePerfDurationSeconds,
   perfLoadFormError,
-  readPerfLoadFromYaml,
   stagedLoadPeakVus,
   stagedLoadPoints,
   stagedLoadTotalSeconds,
 } from './perfLoadModel'
+
+function readLoad(yaml: string) {
+  return readPerfCaseForm(yaml, { name: '测试' })?.load ?? null
+}
 
 const SOURCE_YAML = `specVersion: "1.0"
 case:
@@ -52,7 +56,7 @@ case:
 
 describe('performance load model form', () => {
   it('reads the load model and duration fields from YAML', () => {
-    expect(readPerfLoadFromYaml(SOURCE_YAML)).toMatchObject({
+    expect(readLoad(SOURCE_YAML)).toMatchObject({
       model: 'vus',
       vus: 20,
       durationSeconds: 60,
@@ -68,7 +72,7 @@ describe('performance load model form', () => {
   })
 
   it('formats the current load summary and reports invalid combinations', () => {
-    const load = readPerfLoadFromYaml(SOURCE_YAML)!
+    const load = readLoad(SOURCE_YAML)!
     expect(formatPerfLoadSummary(load)).toBe('20 个 VU，持续 60s，10s 内爬坡')
     expect(perfLoadFormError(load, 2)).toBe('')
     expect(perfLoadFormError({ ...load, model: 'request_rate', rate: 10 }, 2)).toBe('固定请求速率只支持单步骤迭代')
@@ -76,7 +80,7 @@ describe('performance load model form', () => {
   })
 
   it('reads a staged spike load and keeps its stage table', () => {
-    const load = readPerfLoadFromYaml(STAGED_YAML)
+    const load = readLoad(STAGED_YAML)
 
     expect(load).toMatchObject({
       model: 'staged_vus',
@@ -103,7 +107,7 @@ describe('performance load model form', () => {
   })
 
   it('reports staged load stage errors', () => {
-    const load = readPerfLoadFromYaml(STAGED_YAML)!
+    const load = readLoad(STAGED_YAML)!
 
     expect(perfLoadFormError(load, 1)).toBe('')
     expect(perfLoadFormError({ ...load, stages: [] }, 1)).toBe('至少添加一个阶段')
@@ -114,7 +118,7 @@ describe('performance load model form', () => {
   })
 
   it('returns null for invalid YAML or a missing load node', () => {
-    expect(readPerfLoadFromYaml('case: [')).toBeNull()
-    expect(readPerfLoadFromYaml('specVersion: "1.0"\ncase:\n  steps: []\n')).toBeNull()
+    expect(readLoad('case: [')).toBeNull()
+    expect(readLoad('specVersion: "1.0"\ncase:\n  steps: []\n')).toBeNull()
   })
 })

@@ -478,6 +478,11 @@ def test_judging_a_case_sets_its_status_and_records_results(api):
     entry_after = entry_detail(api, owner, order["orderId"], summary["entryId"])
     assert entry_after["snapshot"]["steps"][1]["action"] == "第二步"
     assert entry_after["status"] == "blocked"
+    assert entry_after["executedAt"] == blocked.json()["data"]["executedAt"].removesuffix("Z")
+
+    reset = api.patch(url, headers=owner, json={"status": "pending"}).json()["data"]
+    assert reset["executorUserId"] == ""
+    assert reset["executedAt"] is None
 
 
 def test_assigned_entries_can_only_be_judged_by_the_assignee(api):

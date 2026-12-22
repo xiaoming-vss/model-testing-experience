@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from testing_agent_ai_worker.agent.paths import resolve_task_workspace
 from testing_agent_ai_worker.config.models import PiConfig
@@ -18,6 +18,7 @@ from testing_agent_ai_worker.models.task import LlmCredentials, Task, TaskPayloa
 from testing_agent_ai_worker.tasks.functional_case_generate import executor as executor_module
 from testing_agent_ai_worker.tasks.functional_case_generate.executor import FunctionalCaseExecutor
 from testing_agent_ai_worker.tasks.functional_case_generate.validation import context
+from testing_agent_ai_worker.tasks.retention import cleanup_delivered_batch
 from tests.unit.tasks.functional_case_generate.fixtures import analysis, material
 
 from .fixtures import verified_review
@@ -63,7 +64,7 @@ class FunctionalCaseExecutorTests(unittest.TestCase):
 
     def test_execute_fails_before_stage_when_source_format_is_missing(self) -> None:
         task = self._make_task(source_format="", source_format_version="")
-        runner = Mock()
+        runner = AsyncMock()
         executor = FunctionalCaseExecutor(agent_config=PiConfig(), skill_runner=runner)
 
         result = executor.execute(
@@ -78,7 +79,7 @@ class FunctionalCaseExecutorTests(unittest.TestCase):
 
     def test_execute_fails_before_stage_when_source_format_is_unsupported(self) -> None:
         task = self._make_task(source_format="requirement_understanding_markdown")
-        runner = Mock()
+        runner = AsyncMock()
         executor = FunctionalCaseExecutor(agent_config=PiConfig(), skill_runner=runner)
 
         result = executor.execute(
@@ -93,7 +94,7 @@ class FunctionalCaseExecutorTests(unittest.TestCase):
 
     def test_execute_fails_before_stage_when_source_format_version_is_unsupported(self) -> None:
         task = self._make_task(source_format_version="1.0")
-        runner = Mock()
+        runner = AsyncMock()
         executor = FunctionalCaseExecutor(agent_config=PiConfig(), skill_runner=runner)
 
         result = executor.execute(
@@ -109,7 +110,7 @@ class FunctionalCaseExecutorTests(unittest.TestCase):
     def test_execute_accepts_requirement_understanding_json_and_uses_source_content(self) -> None:
         runtime = self.enterContext(tempfile.TemporaryDirectory())
         task = self._make_task()
-        runner = Mock(return_value=json.dumps(analysis()))
+        runner = AsyncMock(return_value=json.dumps(analysis()))
         executor = FunctionalCaseExecutor(
             agent_config=PiConfig(runtime_root=runtime), skill_runner=runner
         )
@@ -128,7 +129,7 @@ class FunctionalCaseExecutorTests(unittest.TestCase):
         self.assertEqual(summary["sourceType"], "requirement")
 
     def test_execute_rejects_snapshots_without_checkpoint_or_valid_stage(self) -> None:
-        runner = Mock()
+        runner = AsyncMock()
         executor = FunctionalCaseExecutor(agent_config=PiConfig(), skill_runner=runner)
         for checkpoint, stage in (
             (False, "requirement_analysis"),
@@ -150,7 +151,7 @@ class FunctionalCaseExecutorTests(unittest.TestCase):
 
     def test_execute_fails_before_stage_when_source_content_is_not_json(self) -> None:
         task = self._make_task(source_content="登录后可以新增、编辑、删除项目")
-        runner = Mock()
+        runner = AsyncMock()
         executor = FunctionalCaseExecutor(agent_config=PiConfig(), skill_runner=runner)
 
         result = executor.execute(
@@ -167,7 +168,7 @@ class FunctionalCaseExecutorTests(unittest.TestCase):
         self,
     ) -> None:
         task = self._make_task(source_content=json.dumps({"artifactType": "other"}))
-        runner = Mock()
+        runner = AsyncMock()
         executor = FunctionalCaseExecutor(agent_config=PiConfig(), skill_runner=runner)
 
         result = executor.execute(
@@ -187,7 +188,7 @@ class FunctionalCaseExecutorTests(unittest.TestCase):
         captured: dict[str, object] = {}
         requirement_analysis_json = json.dumps(analysis(), ensure_ascii=False)
 
-        def fake_skill_runner(**kwargs) -> str:
+        async def fake_skill_runner(**kwargs) -> str:
             captured.update(kwargs)
             return requirement_analysis_json
 
@@ -248,7 +249,7 @@ class FunctionalCaseExecutorTests(unittest.TestCase):
         )
         executor = FunctionalCaseExecutor(
             agent_config=PiConfig(),
-            skill_runner=lambda **kwargs: json.dumps(analysis()),
+            skill_runner=AsyncMock(return_value=json.dumps(analysis())),
         )
 
         result = executor.execute(
@@ -284,7 +285,7 @@ class FunctionalCaseExecutorTests(unittest.TestCase):
             ensure_ascii=False,
         )
 
-        def fake_skill_runner(**kwargs) -> str:
+        async def fake_skill_runner(**kwargs) -> str:
             captured.update(kwargs)
             return case_names_json
 
@@ -376,7 +377,7 @@ class FunctionalCaseExecutorTests(unittest.TestCase):
             ensure_ascii=False,
         )
 
-        def fake_detailed_batch_runner(**kwargs) -> str:
+        async def fake_detailed_batch_runner(**kwargs) -> str:
             captured.update(kwargs)
             return final_batch_json
 
@@ -426,7 +427,7 @@ class FunctionalCaseExecutorTests(unittest.TestCase):
         )
         captured = []
 
-        def fake_skill_runner(**kwargs):
+        async def fake_skill_runner(**kwargs):
             config_path = Path(kwargs["config_path"])
             captured.append(config_path)
             generated_config = json.loads(config_path.read_text(encoding="utf-8"))
@@ -474,7 +475,7 @@ class FunctionalCaseExecutorTests(unittest.TestCase):
             with patch.object(executor_module, "execute_checkpoint_task", side_effect=resume):
                 executor.execute(task, now, reporter)
             self.assertTrue(root.exists())
-            reporter.after_delivery.close()
+            cleanup_delivered_batch(result._completed_batch)
             self.assertFalse(root.exists())
             task.current_stage = "case_names"
             with patch.object(executor_module, "execute_checkpoint_task", return_value=None):
@@ -483,7 +484,6 @@ class FunctionalCaseExecutorTests(unittest.TestCase):
 
     def test_review_timeout_preserves_cases_and_resume_never_calls_writer(self):
         import asyncio
-        from unittest.mock import AsyncMock
 
         from testing_agent_ai_worker.core.errors import AgentOutputError
         from testing_agent_ai_worker.tasks.functional_case_generate.detailed_batches import (
@@ -538,8 +538,8 @@ class FunctionalCaseExecutorTests(unittest.TestCase):
             agent.run.side_effect = run
             return agent
 
-        def batch(**kwargs):
-            return run_functional_detailed_case_batches(**kwargs, from_config=factory)
+        async def batch(**kwargs):
+            return await run_functional_detailed_case_batches(**kwargs, from_config=factory)
 
         def task():
             return self._make_task(current_stage="detailed_cases", config_json=json.dumps(cfg))

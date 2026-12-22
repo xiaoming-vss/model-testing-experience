@@ -48,3 +48,24 @@ def test_invalid_configuration_still_exits_2_outside_the_healthcheck(
         main.main()
 
     assert caught.value.code == 2
+
+
+@pytest.mark.parametrize("pid", [0, -1, True, 2**100, "1"])
+def test_health_rejects_invalid_process_ids(tmp_path, pid):
+    import json
+    import time
+
+    from testing_agent_integration_worker.worker.lifecycle import healthy
+
+    path = tmp_path / "health"
+    path.write_text(json.dumps({"pid": pid, "progressAt": time.time()}))
+    assert not healthy(path, 60)
+
+
+@pytest.mark.parametrize("content", [b"{", b"\xff", b"null", b"[]"])
+def test_corrupt_health_fails_closed(tmp_path, content):
+    from testing_agent_integration_worker.worker.lifecycle import healthy
+
+    path = tmp_path / "health"
+    path.write_bytes(content)
+    assert not healthy(path, 60)

@@ -9,17 +9,17 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import {
   FunctionalCaseRelationsGraph,
   type FunctionalCaseRelationsGraphHandle,
-} from '@/features/ai-testing/components/FunctionalCaseRelationsGraph'
-import { usePersonalLlmChoice } from '@/features/ai-testing/hooks/usePersonalLlmChoice'
+} from '@/domain/case-relations/components/FunctionalCaseRelationsGraph'
+import { usePersonalLlmChoice } from '@/domain/llm/hooks/usePersonalLlmChoice'
 import {
   buildRelationsGraphModel,
   parseCaseRelationsContent,
   parseDetailedCaseMeta,
-} from '@/features/ai-testing/utils/caseRelationsGraph'
+} from '@/domain/case-relations/utils/caseRelationsGraph'
 import {
-  getApiCaseGenerateTaskRunStatusMeta,
-  isApiCaseGenerateTaskRunInProgress,
-} from '@/features/ai-testing/utils/taskStatus'
+  runStatusMeta,
+  isRunInProgress,
+} from '@/domain/runs/status'
 import { api, listItems } from '@/services/api'
 import { getRunPollingInterval } from '@/domain/runs/polling'
 import { TestOrderGraphExecutionPanel } from './TestOrderGraphExecutionPanel'
@@ -93,9 +93,9 @@ export function TestOrderGraphViewer({
     enabled: Boolean(selectedRunId),
   })
   const run = selectedRunId ? selectedRunQuery.data ?? null : graphQuery.data?.run ?? null
-  const inProgress = isApiCaseGenerateTaskRunInProgress(run?.status)
-  const latestInProgress = isApiCaseGenerateTaskRunInProgress(graphQuery.data?.run?.status)
-  const statusMeta = getApiCaseGenerateTaskRunStatusMeta(run?.status)
+  const inProgress = isRunInProgress(run?.status)
+  const latestInProgress = isRunInProgress(graphQuery.data?.run?.status)
+  const statusMeta = runStatusMeta(run?.status)
   const graphContent = useMemo(() => formatStructuredContent(run?.resultYaml), [run?.resultYaml])
   const casesContent = useMemo(() => getGraphCasesContent(run?.configJson), [run?.configJson])
   const stats = useMemo(() => {

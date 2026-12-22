@@ -1,11 +1,12 @@
 """Run historical requirement analysis from the Control Plane's compact snapshot."""
 
 import json
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from testing_agent_ai_worker.agent.base import AgentResult
 from testing_agent_ai_worker.agent.cancellation import run_task_async
 from testing_agent_ai_worker.agent.prompt import distinct_instruction
 from testing_agent_ai_worker.core.errors import UserFacingError
@@ -46,7 +47,7 @@ def execute_history_stage(
     started_at: datetime,
     config_path: str | None,
     workspace: Path,
-    skill_runner: Callable[..., Any],
+    skill_runner: Callable[..., Awaitable[AgentResult]],
     attachment_downloader: Any = None,
 ) -> TaskResult:
     if not task.checkpoint_enabled or not task.session_key:
@@ -78,7 +79,7 @@ def execute_history_stage(
                 downloader=attachment_downloader,
             )
         )
-        response = skill_runner(
+        operation = skill_runner(
             input_text=json.dumps(source, ensure_ascii=False, separators=(",", ":")),
             session_key=task.session_key,
             skill_name=HISTORICAL_REQUIREMENT_SKILL,
@@ -87,8 +88,7 @@ def execute_history_stage(
             extra_instruction="\n\n".join(part for part in instructions if part),
             **({"media": media} if media else {}),
         )
-        if hasattr(response, "__await__"):
-            response = run_task_async(response)
+        response = run_task_async(operation)
         value = read_history_model_output(response, "历史需求关联")
     else:
         value = {

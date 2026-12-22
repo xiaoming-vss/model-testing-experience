@@ -4,7 +4,7 @@ import { ClusterOutlined, CodeOutlined, LogoutOutlined, SettingOutlined, TeamOut
 import { Button, Dropdown, Layout, Popover, Spin, Tooltip } from 'antd'
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { cx } from '@/shared/utils/cx'
-import { useCurrentUser } from '@/features/auth/hooks/useCurrentUser'
+import { useCurrentUser } from '@/domain/auth/hooks/useCurrentUser'
 import { useLogout } from '@/features/auth/hooks/useLogout'
 import { useActiveProject } from '@/domain/projects/hooks/useActiveProject'
 import { AppNavigationBrand, AppSidebar } from './AppSidebar'
@@ -32,10 +32,10 @@ const adminRoutes: Record<string, string> = { 'admin-users': '/admin/users', 'ad
 const AccountManagementPage = lazy(() => import('@/features/admin/pages/AccountManagementPage').then(({ AccountManagementPage }) => ({ default: AccountManagementPage })))
 const AgentHubPage = lazy(() => import('@/features/agent-hub/pages/AgentHubPage').then(({ AgentHubPage }) => ({ default: AgentHubPage })))
 const ProfilePage = lazy(() => import('@/features/profile/pages/ProfilePage').then(({ ProfilePage }) => ({ default: ProfilePage })))
-const ProjectsPage = lazy(() => import('@/features/projects/pages/ProjectsPage').then(({ ProjectsPage }) => ({ default: ProjectsPage })))
+const ProjectsPage = lazy(() => import('@/app/pages/ProjectsPage').then(({ ProjectsPage }) => ({ default: ProjectsPage })))
 const SprintDetailPage = lazy(() => import('@/features/projects/pages/SprintDetailPage').then(({ SprintDetailPage }) => ({ default: SprintDetailPage })))
 const AiSkillLibraryPage = lazy(() => import('@/features/ai-testing/pages/AiSkillLibraryPage').then(({ AiSkillLibraryPage }) => ({ default: AiSkillLibraryPage })))
-const BaseServicesPage = lazy(() => import('@/features/base-services/pages/BaseServicesPage').then(({ BaseServicesPage }) => ({ default: BaseServicesPage })))
+const BaseServicesPage = lazy(() => import('@/app/pages/BaseServicesPage').then(({ BaseServicesPage }) => ({ default: BaseServicesPage })))
 const TestingPage = lazy(() => import('../pages/TestingPage').then(({ TestingPage }) => ({ default: TestingPage })))
 const InterfaceDetailPage = lazy(() => import('@/features/interface-library/pages/InterfaceDetailPage').then(({ InterfaceDetailPage }) => ({ default: InterfaceDetailPage })))
 const TestOrderWorkspacePage = lazy(() => import('@/features/test-orders/pages/TestOrderWorkspacePage').then(({ TestOrderWorkspacePage }) => ({ default: TestOrderWorkspacePage })))

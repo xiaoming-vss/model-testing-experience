@@ -1,7 +1,7 @@
 import type { TestOrderEntry } from '../types'
 import type { ReactNode } from 'react'
 import { ConfigProvider } from 'antd'
-import { useAuthStore } from '@/features/auth/store/auth.store'
+import { useAuthStore } from '@/domain/auth/store/auth.store'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'

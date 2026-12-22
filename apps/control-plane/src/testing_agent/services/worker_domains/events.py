@@ -71,8 +71,8 @@ def parse_event_time(value: str | None) -> datetime | None:
     if not value:
         return None
     try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
+        return as_utc(datetime.fromisoformat(value.replace("Z", "+00:00")))
+    except (ValueError, OverflowError):
         return None
 
 
@@ -102,11 +102,16 @@ async def update_task_claimed(
     *,
     lease_seconds: int = LEASE_SECONDS,
 ) -> None:
-    now = datetime.now(UTC)
     task.worker_id = body.worker_id
     task.status = RunStatus.CLAIMED.value
+    renew_task_lease(task, lease_seconds)
+
+
+def renew_task_lease(task: WorkerTask, lease_seconds: int = LEASE_SECONDS) -> datetime:
+    now = datetime.now(UTC)
     task.heartbeat_at = now
     task.lease_expires_at = now + timedelta(seconds=lease_seconds)
+    return now
 
 
 async def apply_event_to_task(
@@ -116,12 +121,10 @@ async def apply_event_to_task(
     *,
     lease_seconds: int = LEASE_SECONDS,
 ) -> None:
-    now = datetime.now(UTC)
+    now = renew_task_lease(task, lease_seconds)
     task.worker_id = body.worker_id
     if status:
         task.status = status
-    task.heartbeat_at = now
-    task.lease_expires_at = now + timedelta(seconds=lease_seconds)
     if body.started_at:
         task.started_at = parse_event_time(body.started_at)
     if body.finished_at or status in {"success", "failed", "error", "completed", "canceled"}:

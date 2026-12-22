@@ -79,3 +79,14 @@ def test_stop_removes_the_file(tmp_path: Path) -> None:
     assert health.healthy() is False
     # Stopping twice, as an exit path and a signal handler might, is harmless.
     health.stop()
+
+
+def test_malformed_health_files_fail_closed(tmp_path):
+    health = HealthFile(tmp_path / "health", 90)
+    health.path.write_bytes(b"\xff")
+    assert not health.healthy()
+    for pid in [-1, True, 2**100, "1"]:
+        health.path.write_text(
+            json.dumps({"pid": pid, "progressAt": datetime.now(UTC).isoformat()})
+        )
+        assert not health.healthy()

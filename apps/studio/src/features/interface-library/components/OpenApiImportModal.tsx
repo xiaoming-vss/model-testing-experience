@@ -1,7 +1,8 @@
+import { importVersions } from '../utils/importVersions'
 import { FileTextOutlined, InfoCircleOutlined, InboxOutlined, SearchOutlined, WarningOutlined } from '@ant-design/icons'
 import { Alert, Button, Checkbox, Empty, Input, Modal, Segmented, Select, Space, Steps, Tag, Upload } from 'antd'
 import type { UploadFile } from 'antd'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { TextCodeEditor } from '@/shared/components/TextCodeEditor/TextCodeEditor'
 import { MethodBadge } from '@/shared/components/MethodBadge'
 import { message } from '@/shared/utils/feedback'
@@ -20,6 +21,7 @@ type Props = {
   repositories: SoftwareRepository[]
   defaultSoftwareRepositoryId?: string
   onClose: () => void
+  onViewLibrary: (repositoryId: string) => void
   onImported: () => void
 }
 
@@ -43,19 +45,24 @@ const CHANGE_TONES: Record<ImportItem['changeType'], { label: string; dot: strin
   library_only: { label: '仅库中存在', dot: 'bg-[var(--app-status-warning-text)]', text: 'text-[var(--app-status-warning-text)]' },
 }
 
-export function OpenApiImportModal({
-  open,
+export function OpenApiImportModal(props: Props) {
+  if (!props.open) return null
+  return <ImportSession key={props.defaultSoftwareRepositoryId} {...props} />
+}
+
+function ImportSession({
   repositories,
   defaultSoftwareRepositoryId = '',
   onClose,
   onImported,
+  onViewLibrary,
 }: Props) {
   const [step, setStep] = useState(0)
   const [mode, setMode] = useState<ImportMode>('upload')
-  const [softwareRepositoryId, setSoftwareRepositoryId] = useState(defaultSoftwareRepositoryId)
+  const [softwareRepositoryId, setSoftwareRepositoryId] = useState(defaultSoftwareRepositoryId || repositories[0]?.softwareRepositoryId || '')
   const [file, setFile] = useState<File | null>(null)
   const [jsonText, setJsonText] = useState('')
-  const [preview, setPreview] = useState<ImportPreview | null>(null)
+  const [preview, setPreview] = useState<(ImportPreview & { repositoryVersion: number }) | null>(null)
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set())
   const [applyBasePath, setApplyBasePath] = useState(false)
   const [result, setResult] = useState<ImportCommitResult | null>(null)
@@ -66,29 +73,6 @@ export function OpenApiImportModal({
   const [activeGroup, setActiveGroup] = useState('')
   const groupListRef = useRef<HTMLDivElement>(null)
   const groupSectionRefs = useRef(new Map<string, HTMLElement>())
-
-  useEffect(() => {
-    if (!open) return
-    setStep(0)
-    setMode('upload')
-    setSoftwareRepositoryId(
-      defaultSoftwareRepositoryId ||
-        repositories[0]?.softwareRepositoryId ||
-        '',
-    )
-    setFile(null)
-    setJsonText('')
-    setPreview(null)
-    setSelectedKeys(new Set())
-    setApplyBasePath(false)
-    setResult(null)
-    setSubmitting(false)
-    setPreviewing(false)
-    setError('')
-    setGroupSearch('')
-    setActiveGroup('')
-    groupSectionRefs.current.clear()
-  }, [repositories, defaultSoftwareRepositoryId, open])
 
   const selectedRepository = repositories.find(
     repository => repository.softwareRepositoryId === softwareRepositoryId,
@@ -193,7 +177,7 @@ export function OpenApiImportModal({
   }
 
   async function loadPreview() {
-    if (!softwareRepositoryId) {
+    if (!selectedRepository || !softwareRepositoryId) {
       message.error('请选择软件仓库')
       return
     }
@@ -211,7 +195,7 @@ export function OpenApiImportModal({
     setError('')
     try {
       const data = await interfaceLibraryApi.previewOpenApiImport(softwareRepositoryId, source)
-      setPreview(data)
+      setPreview({ ...data, repositoryVersion: selectedRepository.version })
       setSelectedKeys(
         new Set(
           data.items
@@ -244,21 +228,16 @@ export function OpenApiImportModal({
     setSubmitting(true)
     setError('')
     try {
-      const expectedItems: Record<string, number> = {}
-      selectedItems.forEach(item => {
-        if (item.existingVersion !== null && item.existingVersion !== undefined) {
-          expectedItems[item.key] = item.existingVersion
-        }
-      })
       const data = await interfaceLibraryApi.commitOpenApiImport(softwareRepositoryId, {
         file: source,
         sourceDigest: preview.source.digest,
         selectedKeys: selectedItems.map(item => item.key),
-        expectedItems,
+        expectedItems: importVersions(selectedItems),
         applyBasePath: basePathBlocked ? false : applyBasePath,
         expectedSoftwareRepositoryVersion:
-          applyBasePath && !basePathBlocked ? selectedRepository?.version : undefined,
+          applyBasePath && !basePathBlocked ? preview.repositoryVersion : undefined,
       })
+      onImported()
       setResult(data)
       setStep(2)
     } catch (err) {
@@ -346,7 +325,7 @@ export function OpenApiImportModal({
           </>
         ) : null}
         {step === 2 ? (
-          <Button type="primary" onClick={onImported}>查看接口库</Button>
+          <Button type="primary" onClick={() => onViewLibrary(softwareRepositoryId)}>查看接口库</Button>
         ) : null}
       </div>
     </div>
@@ -355,7 +334,7 @@ export function OpenApiImportModal({
   return (
     <Modal
       rootClassName={`tp-surface if-import-modal ${interfaceScopes}`}
-      open={open}
+      open
       title={
         <div className="if-import-heading flex items-start gap-3 pr-7">
           <span
@@ -389,6 +368,7 @@ export function OpenApiImportModal({
           <label className="if-import-field flex flex-col gap-1.5">
             <span className="text-[12px] font-semibold text-[var(--srf-text-secondary)]">软件仓库</span>
             <Select
+              disabled={previewing}
               aria-label="选择导入的软件仓库"
               value={softwareRepositoryId || undefined}
               placeholder="请选择软件仓库"
@@ -399,7 +379,8 @@ export function OpenApiImportModal({
               onChange={setSoftwareRepositoryId}
             />
           </label>
-          <Segmented
+          <Segmented<ImportMode>
+            disabled={previewing}
             className="if-import-mode self-start"
             aria-label="导入方式"
             value={mode}
@@ -408,13 +389,14 @@ export function OpenApiImportModal({
               { label: '直接输入 JSON', value: 'editor' },
             ]}
             onChange={value => {
-              setMode(value as ImportMode)
+              setMode(value)
               setPreview(null)
               setError('')
             }}
           />
           {mode === 'upload' ? (
             <Upload.Dragger
+              disabled={previewing}
               accept=".json,.yaml,.yml"
               maxCount={1}
               fileList={
@@ -443,6 +425,7 @@ export function OpenApiImportModal({
                 </span>
               </div>
               <TextCodeEditor
+                readOnly={previewing}
                 value={jsonText}
                 onChange={value => {
                   setJsonText(value)

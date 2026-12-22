@@ -1,8 +1,12 @@
 """Streamable HTTP client for explicit, program-controlled MCP tool calls."""
 
+import asyncio
 import json
+import re
 
 import httpx
+
+MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 
 
 class McpCallError(Exception):
@@ -11,8 +15,46 @@ class McpCallError(Exception):
         self.uncertain = uncertain
 
 
+async def _response_body(response: httpx.Response, request_id: int, write: bool) -> dict:
+    sse = "text/event-stream" in response.headers.get("content-type", "").lower()
+    remaining = MAX_RESPONSE_BYTES
+    buffer = bytearray()
+    data = bytearray()
+    skip_lf = False
+    async for chunk in response.aiter_bytes():
+        remaining -= len(chunk)
+        if remaining < 0:
+            raise McpCallError("MCP 响应超过大小限制", uncertain=write)
+        if not sse:
+            buffer.extend(chunk)
+            continue
+
+        # A CRLF pair may straddle two HTTP chunks.
+        if skip_lf:
+            chunk = chunk.removeprefix(b"\n")
+        skip_lf = chunk.endswith(b"\r")
+        start = 0
+        for newline in re.finditer(rb"\r\n|[\r\n]", chunk):
+            buffer.extend(chunk[start : newline.start()])
+            start = newline.end()
+            if buffer.startswith(b"data:"):
+                data.extend(buffer[5:].removeprefix(b" "))
+                data.extend(b"\n")
+            elif not buffer and data:
+                message = json.loads(data)
+                if message.get("id") == request_id:
+                    return message
+                data.clear()
+            buffer.clear()
+        buffer.extend(chunk[start:])
+    if sse:
+        raise ValueError("Missing MCP response")
+    return json.loads(buffer)
+
+
 class McpClient:
     def __init__(self, url: str, token: str, *, transport=None, timeout: float = 30):
+        self.timeout = timeout
         self.http = httpx.AsyncClient(
             headers={"token": token, "Accept": "application/json, text/event-stream"},
             timeout=timeout,
@@ -33,9 +75,8 @@ class McpClient:
                     "clientInfo": {"name": "mtx-integration-worker", "version": "0.1.0"},
                 },
             )
-            if not result.get("capabilities", {}).get("tools") and (
-                "tools" not in result.get("capabilities", {})
-            ):
+            capabilities = result.get("capabilities")
+            if not isinstance(capabilities, dict) or "tools" not in capabilities:
                 raise McpCallError("MCP 服务未提供工具调用能力")
             protocol = result.get("protocolVersion")
             if not isinstance(protocol, str):
@@ -68,37 +109,28 @@ class McpClient:
             params = {"cursor": cursor}
         raise McpCallError("MCP 工具列表超过查询上限")
 
-    async def _request(self, method, params, *, write=False, notification=False):
+    async def _request(self, method, params, *, write=False, notification=False, timeout=None):
         self.request_id += 1
         payload = {"jsonrpc": "2.0", "method": method, "params": params}
         if not notification:
             payload["id"] = self.request_id
         try:
-            response = await self.http.post(self.url, json=payload)
-        except httpx.HTTPError as exc:
-            # Do not include request headers, credentials or remote error bodies.
-            raise McpCallError("MCP 请求超时或连接失败", uncertain=write) from exc
-        if response.status_code >= 400:
-            raise McpCallError(
-                f"MCP 请求失败（HTTP {response.status_code}）",
-                uncertain=write and response.status_code >= 500,
-            )
-        if response.headers.get("Mcp-Session-Id"):
-            self.http.headers["Mcp-Session-Id"] = response.headers["Mcp-Session-Id"]
-        if notification and response.status_code in (200, 202, 204):
-            return {}
-        try:
-            if "text/event-stream" in response.headers.get("content-type", ""):
-                messages = []
-                for event in response.text.replace("\r\n", "\n").split("\n\n"):
-                    data = "\n".join(
-                        line[5:].lstrip() for line in event.splitlines() if line.startswith("data:")
-                    )
-                    if data:
-                        messages.append(json.loads(data))
-                body = next(m for m in messages if m.get("id") == payload["id"])
-            else:
-                body = response.json()
+            budget = self.timeout if timeout is None else timeout
+            # Read timeouts alone do not bound a stream of SSE keepalives.
+            async with asyncio.timeout(budget):
+                async with self.http.stream(
+                    "POST", self.url, json=payload, timeout=budget
+                ) as response:
+                    if response.status_code >= 400:
+                        raise McpCallError(
+                            f"MCP 请求失败（HTTP {response.status_code}）",
+                            uncertain=write and response.status_code >= 500,
+                        )
+                    if session := response.headers.get("Mcp-Session-Id"):
+                        self.http.headers["Mcp-Session-Id"] = session
+                    if notification and response.status_code in (200, 202, 204):
+                        return {}
+                    body = await _response_body(response, payload["id"], write)
             if body.get("jsonrpc") != "2.0" or body.get("id") != payload["id"]:
                 raise ValueError()
             if "error" in body:
@@ -111,21 +143,17 @@ class McpClient:
             if not isinstance(result, dict):
                 raise ValueError()
             return result
-        except (ValueError, KeyError, StopIteration, AttributeError, TypeError) as exc:
+        except (TimeoutError, httpx.HTTPError) as exc:
+            raise McpCallError("MCP 请求超时或连接失败", uncertain=write) from exc
+        except (ValueError, KeyError, AttributeError, TypeError) as exc:
             raise McpCallError("MCP 返回格式异常", uncertain=write) from exc
 
     async def call(
         self, name: str, arguments: dict, *, write: bool = False, timeout: float | None = None
     ) -> dict:
-        original_timeout = self.http.timeout
-        try:
-            if timeout is not None:
-                self.http.timeout = httpx.Timeout(timeout)
-            result = await self._request(
-                "tools/call", {"name": name, "arguments": arguments}, write=write
-            )
-        finally:
-            self.http.timeout = original_timeout
+        result = await self._request(
+            "tools/call", {"name": name, "arguments": arguments}, write=write, timeout=timeout
+        )
         if result.get("isError"):
             raise McpCallError("MCP 工具执行失败", uncertain=write)
         data = result.get("structuredContent")

@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Callable
+from typing import Awaitable, Callable
 
+from testing_agent_ai_worker.agent.base import AgentResult
 from testing_agent_ai_worker.agent.cancellation import run_task_async
 from testing_agent_ai_worker.agent.prompt import build_skill_message
 from testing_agent_ai_worker.core.errors import UserFacingError
@@ -27,9 +28,8 @@ def repository_credentials(client: PlatformHttpClient) -> Callable[[Task], list[
     return fetch
 
 
-def repository_output(result: Any) -> str:
-    resolved = run_task_async(result) if hasattr(result, "__await__") else result
-    text = getattr(resolved, "content", resolved)
+def repository_output(result: Awaitable[AgentResult]) -> str:
+    text = run_task_async(result).content
     if not isinstance(text, str):
         raise ValueError("仓库分析结果必须是文本")
     return text

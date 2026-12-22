@@ -8,11 +8,10 @@
 
 from __future__ import annotations
 
-import inspect
 import json
 import logging
 import tempfile
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -88,13 +87,6 @@ def _default_skill_dir_checker(workspace: Path, skill_name: str) -> bool:
     return (workspace / "skills" / skill_name).exists()
 
 
-def _resolve_skill_result(result: Any) -> str:
-    """兼容同步假实现和真实异步技能调用；适配器返回的结果一定是完整回答。"""
-
-    resolved = run_task_async(result) if inspect.isawaitable(result) else result
-    return resolved.content if isinstance(resolved, AgentResult) else str(resolved)
-
-
 class TestOrderGraphExecutor(TaskExecutor):
     """测试单测试图谱执行器。"""
 
@@ -102,7 +94,7 @@ class TestOrderGraphExecutor(TaskExecutor):
         self,
         *,
         agent_config: AgentBackendConfig,
-        skill_runner: Callable[..., Any] = run_skill_step,
+        skill_runner: Callable[..., Awaitable[AgentResult]] = run_skill_step,
         skill_name: str = TEST_ORDER_GRAPH_SKILL_NAME,
         skill_dir_checker: Callable[[Path, str], bool] | None = None,
     ) -> None:
@@ -227,7 +219,7 @@ class TestOrderGraphExecutor(TaskExecutor):
                 if errors:
                     prompt += build_retry_suffix(errors)
                 try:
-                    raw = _resolve_skill_result(
+                    raw = run_task_async(
                         self.skill_runner(
                             input_text=prompt,
                             session_key=f"{task.session_key}-round-{index}",
@@ -235,7 +227,7 @@ class TestOrderGraphExecutor(TaskExecutor):
                             config_path=config_path,
                             workspace=str(workspace),
                         )
-                    )
+                    ).content
                 except Exception as exc:  # 调用失败同样按轮重试
                     # 只有代码里写好的文案可以回显；第三方异常文本只留在日志的类型和栈帧里。
                     LOGGER.warning(

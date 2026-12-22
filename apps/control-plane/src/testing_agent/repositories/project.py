@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from sqlalchemy import or_, select
+from sqlalchemy import and_, or_, select
 
 from testing_agent.models.project import Project
 from testing_agent.models.project_member import ProjectMember
@@ -20,30 +20,19 @@ class ProjectRepository(ResourceRepository):
             )
         )
 
-    async def list_active_by_user(self, user_id: str) -> list[Project]:
-        return list(
-            (
-                await self.session.scalars(
-                    select(Project)
-                    .where(
-                        or_(
-                            Project.user_id == user_id,
-                            Project.project_id.in_(
-                                select(ProjectMember.project_id).where(
-                                    ProjectMember.user_id == user_id
-                                )
-                            ),
-                        ),
-                    )
-                    .order_by(Project.created_at.desc())
-                )
-            ).all()
+    async def list_with_membership(
+        self, user_id: str, *, super_admin: bool
+    ) -> list[tuple[Project, str | None]]:
+        query = select(Project, ProjectMember.role).outerjoin(
+            ProjectMember,
+            and_(ProjectMember.project_id == Project.project_id, ProjectMember.user_id == user_id),
         )
-
-    async def list_all_active(self) -> list[Project]:
-        return list(
-            (await self.session.scalars(select(Project).order_by(Project.created_at.desc()))).all()
+        if not super_admin:
+            query = query.where(or_(Project.user_id == user_id, ProjectMember.id.is_not(None)))
+        rows = await self.session.execute(
+            query.order_by(Project.created_at.desc(), Project.id.desc())
         )
+        return [(project, role) for project, role in rows]
 
     async def owner(self, user_id: str) -> User | None:
         return await self.session.scalar(select(User).where(User.user_id == user_id))
@@ -56,9 +45,3 @@ class ProjectRepository(ResourceRepository):
             .order_by(User.nickname)
         )
         return [(user, role) for user, role in rows]
-
-    def add(self, project: Project) -> None:
-        self.session.add(project)
-
-    async def refresh(self, project: Project) -> None:
-        await self.session.refresh(project)

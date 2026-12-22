@@ -59,11 +59,12 @@ class GenerationAccess:
     async def ensure_project_access(
         self, user_id: str, project_id: str, *, action: ProjectAction = "read"
     ) -> None:
-        getter = self.repository.get_project
         if action != "read":
-            # Write scopes must lock the row; a silent unlocked read would skip the lock.
-            getter = self.repository.get_project_for_update
-        project = await getter(project_id)
+            await lock_project_access(
+                self.repository.session, user_id, project_id, action, exclusive=True
+            )
+            return
+        project = await self.repository.get_project(project_id)
         if project is None:
             raise ErrNotFound()
         await require_project_access(self.repository.session, user_id, project, action)

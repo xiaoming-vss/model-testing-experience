@@ -1,10 +1,11 @@
+import type { RequirementDrawerProps, RequirementFormValues } from '@/domain/requirements/editor'
 import { ProjectActionButton } from '@/domain/projects/components/ProjectActionButton'
 import { UploadOutlined } from '@ant-design/icons'
 import { Alert, Drawer, Form, Input, Progress, Select, Spin, Upload } from 'antd'
-import type { FormInstance, UploadFile } from 'antd'
+import type { UploadFile } from 'antd'
 import { Suspense, lazy, useEffect, useState, type ComponentProps } from 'react'
-import { getRequirementDocumentDisplayName, isWordRequirementDocument as isWordDocument } from '@/features/requirements/utils/requirementDocument'
-import type { RequirementCreatePayload, RequirementDocumentType } from '@/services/api'
+import { getRequirementDocumentDisplayName, isWordRequirementDocument as isWordDocument } from '@/domain/requirements/requirementDocument'
+import type { RequirementDocumentType } from '@/services/api'
 import { message } from '@/shared/utils/feedback'
 import { serviceCardLoadingClass } from '@/shared/utils/surfaceClasses'
 import { getErrorMessage } from '@/utils/format'
@@ -22,13 +23,6 @@ function DeferredRichTextEditor(props: ComponentProps<typeof RichTextEditor>) {
     </Suspense>
   )
 }
-
-export type RequirementFormValues = RequirementCreatePayload & {
-    sprintId?: string
-    documentFileName?: string
-    documentFilename?: string
-    documentDownloadUrl?: string
-  }
 
 const documentTypeOptions: Array<{ label: string; value: RequirementDocumentType }> = [
   { label: '富文本', value: 'richtext' },
@@ -65,21 +59,7 @@ export function RequirementDrawer({
   mode = 'create',
   sprintOptions,
   onFinish,
-}: {
-  title: string
-  open: boolean
-  form: FormInstance
-  loading: boolean
-  error: unknown
-  documentLoading?: boolean
-  documentError?: string
-  projectId?: string
-  onClose: () => void
-  onDocumentTypeChange?: () => void
-  mode?: 'create' | 'edit'
-  sprintOptions?: Array<{ label: string; value: string }>
-  onFinish: (values: RequirementFormValues) => void
-}) {
+}: RequirementDrawerProps) {
   const documentType = Form.useWatch('documentType', form) ?? 'richtext'
   const [imageUploading, setImageUploading] = useState(false)
   const [uploadProgress, setUploadProgress] = useState<number | undefined>()

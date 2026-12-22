@@ -1,3 +1,4 @@
+import type { RequirementCodeBindingModalProps } from '@/domain/requirements/editor'
 import { LinkOutlined } from '@ant-design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Empty, Modal, Popconfirm, Select, Space, Tag, Typography } from 'antd'
@@ -19,13 +20,7 @@ export function RequirementCodeBindingModal({
   projectId,
   requirementId,
   requirementName = '',
-}: {
-  open: boolean
-  onClose: () => void
-  projectId: string
-  requirementId: string
-  requirementName?: string
-}) {
+}: RequirementCodeBindingModalProps) {
   const queryClient = useQueryClient()
   const { can } = useProjectAccess(projectId)
   const canWrite = can('write')

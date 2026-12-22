@@ -260,6 +260,7 @@ async def test_stop_winning_the_lock_prevents_late_success_from_overwriting_canc
         run_id="run",
         status="stopping",
         worker_id="worker",
+        lease_expires_at=datetime.now(UTC) + timedelta(minutes=1),
     )
     db.add_all([run, task])
     db.commit()
@@ -721,7 +722,7 @@ async def test_revocation_lock_scope_is_limited_to_the_actor(db):
     from testing_agent.core.enums import RUN_ACTIVE_STATUSES
     from testing_agent.models.project_member import ProjectMember
     from testing_agent.schemas.api_run import RunApiCollectionRequest
-    from testing_agent.services.worker_authorization import _actor_execution_filter
+    from testing_agent.services.worker_authorization import _execution_filter
 
     seed(db)
     db.add(ProjectMember(project_id="p1", user_id="u2", role="member"))
@@ -742,7 +743,7 @@ async def test_revocation_lock_scope_is_limited_to_the_actor(db):
         db.scalars(
             select(WorkerTask.task_id).where(
                 WorkerTask.status.in_(RUN_ACTIVE_STATUSES),
-                _actor_execution_filter("u2"),
+                _execution_filter("u2", "", ""),
             )
         ).all()
     )
@@ -786,6 +787,7 @@ async def test_suite_item_replays_are_idempotent_and_final_counts_reconcile(run_
     item = db.scalar(select(item_model).where(getattr(item_model, field) == run_id))
     task = db.scalar(select(WorkerTask).where(WorkerTask.run_id == run_id))
     task.worker_id, task.status = "worker", "running"
+    task.lease_expires_at = datetime.now(UTC) + timedelta(minutes=1)
     db.commit()
 
     ids = (task.task_id, item.item_id)

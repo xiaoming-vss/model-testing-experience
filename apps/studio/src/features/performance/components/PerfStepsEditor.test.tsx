@@ -1,3 +1,4 @@
+import workbenchStyles from '../styles/perf-workbench.module.css'
 import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -27,10 +28,10 @@ function step() {
   })
 }
 
-function renderEditor(onChange = vi.fn(), canWrite = true) {
+function renderEditor(onChange = vi.fn(), canWrite = true, currentStep = step()) {
   render(<ThemeProvider>
     <PerfStepEditor
-      step={step()}
+      step={currentStep}
       stepIndex={0}
       stepCount={2}
       variables={['token']}
@@ -126,4 +127,9 @@ it('只读时请求头和请求体的编辑操作均不可用', async () => {
   expect(screen.getByRole('tab', { name: 'raw' })).toBeDisabled()
   expect(screen.getByRole('button', { name: '格式化代码' })).toBeDisabled()
   expect(screen.getByRole('button', { name: /插入变量/ })).toBeDisabled()
+})
+
+it('uses the dedicated PATCH method style in the step editor', () => {
+  renderEditor(vi.fn(), true, { ...step(), method: 'PATCH' })
+  expect(screen.getByText('PATCH').closest('.ant-select')).toHaveClass(workbenchStyles.methodPATCH)
 })

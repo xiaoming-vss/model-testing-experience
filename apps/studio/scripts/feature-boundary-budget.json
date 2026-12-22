@@ -1,22 +1,3 @@
 {
-  "violations": {
-    "src/features/admin/pages/AccountManagementPage.tsx -> auth/hooks/useCurrentUser": 1,
-    "src/features/ai-testing/hooks/useRequirementRepositoryProfileWorkspace.ts -> base-services/components/usePersonalConnectionChoice": 1,
-    "src/features/base-services/pages/BaseServicesPage.tsx -> performance/components/PerfMonitoringPanel": 1,
-    "src/features/profile/pages/ProfilePage.tsx -> auth/store/auth.store": 1,
-    "src/features/projects/components/RequirementCards.tsx -> requirements/utils/requirementDocument": 1,
-    "src/features/projects/pages/ProjectsPage.tsx -> base-services/components/RequirementCodeBindingModal": 1,
-    "src/features/projects/pages/ProjectsPage.tsx -> requirements/components/RequirementDrawer": 1,
-    "src/features/projects/pages/ProjectsPage.tsx -> requirements/utils/requirementDocument": 1,
-    "src/features/requirements/components/RequirementDocumentPreviewModal.tsx -> auth/store/auth.store": 1,
-    "src/features/test-orders/components/AddCasesFromLibraryModal.tsx -> test-cases/utils/caseForm": 1,
-    "src/features/test-orders/components/AddCasesFromLibraryModal.tsx -> test-cases/utils/casePriority": 1,
-    "src/features/test-orders/components/TestOrderGraphViewer.tsx -> ai-testing/components/FunctionalCaseRelationsGraph": 1,
-    "src/features/test-orders/components/TestOrderGraphViewer.tsx -> ai-testing/hooks/usePersonalLlmChoice": 1,
-    "src/features/test-orders/components/TestOrderGraphViewer.tsx -> ai-testing/utils/caseRelationsGraph": 1,
-    "src/features/test-orders/components/TestOrderGraphViewer.tsx -> ai-testing/utils/taskStatus": 1,
-    "src/features/test-orders/components/visualization/CaseVisualizationPanel.tsx -> ai-testing/hooks/usePersonalLlmChoice": 1,
-    "src/features/test-orders/components/visualization/VisualizationBatchButton.tsx -> ai-testing/hooks/usePersonalLlmChoice": 1,
-    "src/features/test-orders/pages/TestOrderWorkspacePage.tsx -> auth/store/auth.store": 1
-  }
+  "violations": {}
 }

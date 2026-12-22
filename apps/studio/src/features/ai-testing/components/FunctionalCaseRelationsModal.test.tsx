@@ -11,7 +11,7 @@ import { FunctionalCaseRelationsModal } from './FunctionalCaseRelationsModal'
 
 vi.mock('../api/generationCandidates.api', () => ({ generationCandidatesApi: { relations: vi.fn(), runRelations: vi.fn() } }))
 vi.mock('@/domain/projects/components/ProjectAccessScope', () => ({ ProjectAccessScope: ({ children }: { children: React.ReactNode }) => children }))
-vi.mock('./FunctionalCaseRelationsGraph', () => ({ FunctionalCaseRelationsGraph: ({ content }: { content: string }) => <div data-testid="relations-content">{content}</div> }))
+vi.mock('@/domain/case-relations/components/FunctionalCaseRelationsGraph', () => ({ FunctionalCaseRelationsGraph: ({ content }: { content: string }) => <div data-testid="relations-content">{content}</div> }))
 
 let client: QueryClient
 let inspector: HTMLDivElement

@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends
 from testing_agent.api.deps import verify_worker_token
 from testing_agent.modules.workers.handlers.api_worker import download_ui_file
 from testing_agent.modules.workers.handlers.ui_worker import (
+    bind_artifact_identity,
     claim_task,
     complete_suite_item,
     complete_task,
@@ -38,8 +39,12 @@ router.post("/tasks/{task_id}/suite-items/{item_id}/completed", status_code=204)
 )
 
 
-router.post("/tasks/{task_id}/files/uploads")(initiate_artifact)
-router.post("/tasks/{task_id}/files/{file_id}/complete")(complete_artifact)
+router.post("/tasks/{task_id}/files/uploads", dependencies=[Depends(bind_artifact_identity)])(
+    initiate_artifact
+)
+router.post(
+    "/tasks/{task_id}/files/{file_id}/complete", dependencies=[Depends(bind_artifact_identity)]
+)(complete_artifact)
 router.get("/tasks/{task_id}/files/{file_id}")(download_ui_file)
 
 router.post("/tasks/{task_id}/steps", status_code=204)(update_case_steps)

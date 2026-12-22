@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 
 from testing_agent_ai_worker.agent.cancellation import run_task_async
@@ -60,8 +61,8 @@ def execute_checkpoint_task(
     config_path: str | None,
     workspace,
     skill_name: str,
-    skill_runner,
-    detailed_batch_runner,
+    skill_runner: Callable[..., Awaitable[str]],
+    detailed_batch_runner: Callable[..., Awaitable[str]],
     attachment_downloader=None,
     recovery_session: str | None = None,
 ) -> TaskResult | None:
@@ -274,14 +275,8 @@ def execute_checkpoint_task(
     )
 
 
-def _resolve_runner_result(result):
-    if hasattr(result, "__await__"):
-        return run_task_async(result)
-    return result
-
-
-def _resolve_text_result(result) -> str:
-    resolved = _resolve_runner_result(result)
+def _resolve_text_result(result: Awaitable[str]) -> str:
+    resolved = run_task_async(result)
     if not isinstance(resolved, str):
         raise ValueError("stage runner result must be text")
     return resolved

@@ -2,6 +2,7 @@
 
 from typing import Any
 
+from testing_agent_ai_worker.agent.base import AgentResult
 from testing_agent_ai_worker.models.task import GitlabCredentials, Task
 
 
@@ -12,9 +13,9 @@ class ScriptedPromptRunner:
         self.outputs = outputs
         self.calls: list[dict[str, Any]] = []
 
-    def __call__(self, **kwargs):
+    async def __call__(self, **kwargs) -> AgentResult:
         self.calls.append(kwargs)
-        return self.outputs[min(len(self.calls) - 1, len(self.outputs) - 1)]
+        return AgentResult(self.outputs[min(len(self.calls) - 1, len(self.outputs) - 1)], "stop")
 
 
 class FakeCredentialsFetcher:

@@ -4,15 +4,21 @@ import threading
 import time
 import unittest
 from datetime import datetime
+from pathlib import Path
 from unittest.mock import patch
 
 import httpx
 
+from testing_agent_ai_worker.agent.paths import resolve_task_workspace
+from testing_agent_ai_worker.config.models import PiConfig
 from testing_agent_ai_worker.core.errors import UserFacingError
 from testing_agent_ai_worker.models.execution import TaskProgress, TaskResult, TaskStatus
 from testing_agent_ai_worker.models.task import Task, TaskPayload
 from testing_agent_ai_worker.platform.http_client import RequestStartExpired
 from testing_agent_ai_worker.platform.result_sink import ResultSink
+from testing_agent_ai_worker.tasks.functional_case_generate.batch_checkpoint import (
+    active_checkpoint,
+)
 from testing_agent_ai_worker.worker.lifecycle import WorkerLifecycle
 from testing_agent_ai_worker.worker.outbox import ResultOutbox
 from testing_agent_ai_worker.worker.runner import (
@@ -455,17 +461,43 @@ class WorkerRunnerTests(unittest.TestCase):
         self.assertEqual(sink.progress_calls[0].current_stage, "interface_extract")
 
     def test_delivery_cleanup_requires_successful_result_submission(self):
-        delivered = []
+        with tempfile.TemporaryDirectory() as temp:
+            task = self._make_task()
+            workspace = resolve_task_workspace(PiConfig(runtime_root=temp), task)
+            with active_checkpoint(workspace, [task.task_id, task.attempt_id]) as batch:
+                completed = batch.root
 
-        class WithCleanup(_SuccessfulExecutor):
-            def execute(self, task, started_at, progress_callback):
-                progress_callback.after_delivery.callback(delivered.append, task.task_id)
-                return super().execute(task, started_at, progress_callback)
+            class WithCleanup(_SuccessfulExecutor):
+                def execute(self, task, started_at, progress_callback):
+                    result = super().execute(task, started_at, progress_callback)
+                    result._completed_batch = completed
+                    return result
 
-        self._lease_runner(_FailingResultSink(), WithCleanup()).process_task(self._make_task())
-        self.assertEqual(delivered, [])
-        self._lease_runner(_RecordingSink(), WithCleanup()).process_task(self._make_task())
-        self.assertEqual(delivered, ["task-1"])
+            def outbox():
+                return ResultOutbox(
+                    Path(temp) / "outbox",
+                    worker_id="worker-1",
+                    platform_url="https://platform.invalid",
+                    completed_path="/{task_id}/completed",
+                    workspaces=workspace.parent.parent,
+                )
+
+            runner = self._lease_runner(_FailingResultSink(), WithCleanup())
+            runner.outbox = outbox()
+            runner.process_task(task)
+            self.assertTrue(completed.exists())
+            runner = self._lease_runner(_RecordingSink(), WithCleanup())
+            runner.outbox = outbox()
+            with active_checkpoint(workspace, [task.task_id, "other"]) as other:
+                other.write("part", "keep")
+                other.restart()
+                self.assertEqual(runner.recover_outbox().delivered, 1)
+                self.assertFalse(completed.exists())
+                self.assertEqual(other.read("part"), "keep")
+                completed.mkdir()
+                runner.process_task(task)
+                self.assertFalse(completed.exists())
+                self.assertEqual(other.read("part"), "keep")
 
     def test_process_task_continues_when_progress_submission_fails(self) -> None:
         sink = _FailingProgressSink()

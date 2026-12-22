@@ -43,6 +43,20 @@ class ManagementTests(unittest.TestCase):
         manage.init(self.root)
         self.data = manage.read(self.root / "config/platform.toml")
 
+    def test_concurrent_init_preserves_first_credentials(self):
+        path = self.root / "config/platform.toml"
+        path.unlink()
+        link = manage.os.link
+
+        def publish_other_config(temp, destination):
+            destination.write_text("winner")
+            link(temp, destination)
+
+        with patch.object(manage.os, "link", side_effect=publish_other_config):
+            manage.init(self.root)
+        self.assertEqual(path.read_text(), "winner")
+        self.assertFalse(list(path.parent.glob("platform.toml.*.tmp")))
+
     def test_agent_origin_isolated_from_docker(self):
         def origin(mode):
             return manage.configurations(self.data, mode, self.root)["control-plane"]["agent_origin"]
@@ -509,6 +523,32 @@ class ManagementTests(unittest.TestCase):
         self.assertEqual(local.read_bytes(), before)
         self.assertEqual((self.root / ".runtime").stat().st_mode & 0o777, 0o700)
 
+    def test_compose_uses_generated_snapshot_after_config_changes(self):
+        path = self.root / "config/platform.toml"
+        original = path.read_text()
+        self.data["database"]["url"] = "mysql+asyncmy://app:secret@db.example.com/db"
+        manage.write(path, manage.toml_text(self.data))
+        configure = manage.configure
+        compose = manage.compose_command
+
+        def generate(mode):
+            snapshot = configure(mode, self.root)
+            path.write_text(original)
+            return snapshot
+
+        with (
+            patch.object(manage.sys, "argv", ["manage.py", "compose", "config"]),
+            patch.object(manage, "configure", side_effect=generate),
+            patch.object(manage, "compose_command", side_effect=lambda **kw: compose(self.root, **kw)),
+            patch.object(manage, "read", wraps=manage.read) as read,
+            patch.object(manage.subprocess, "call", return_value=0) as call,
+            self.assertRaises(SystemExit),
+        ):
+            manage.main()
+        self.assertEqual(sum(c.args == (path,) for c in read.call_args_list), 1)
+        self.assertIn(str(self.root / "deploy/compose.external-db.yaml"), call.call_args.args[0])
+        self.assertIn("MYSQL_ROOT_PASSWORD='unused-external-database'", (self.root / ".runtime/compose.env").read_text())
+
     def test_compose_global_options_are_forwarded(self):
         with (
             patch.object(
@@ -517,6 +557,7 @@ class ManagementTests(unittest.TestCase):
                 ["manage.py", "compose", "-p", "isolated-check", "config", "--quiet"],
             ),
             patch.object(manage, "configure") as configure,
+            patch.object(manage, "compose_command", return_value=manage.compose_command(self.root)),
             patch.object(manage.subprocess, "call", return_value=0) as call,
         ):
             with self.assertRaises(SystemExit) as result:
@@ -563,6 +604,38 @@ class ManagementTests(unittest.TestCase):
                 legacy["volumes"][volume]["name"], f"testing-agent_{volume}"
             )
             self.assertTrue(legacy["volumes"][volume]["external"])
+
+    def test_external_redis_does_not_reserve_local_port(self):
+        self.data["shared"]["redis_port"] = self.data["shared"]["studio_port"]
+        with self.assertRaisesRegex(ValueError, "ports"):
+            manage.validate(self.data)
+        self.data["redis"]["url"] = "rediss://[::1]:6380/0"
+        manage.validate(self.data)
+
+    def test_invalid_redis_url_fails_without_credentials(self):
+        for value in (False, 1, *("redis://user:secret@" + host for host in (
+            "host:", "host:0", "host:65536", "host:abc", "[invalid", "my host", "host/#bad"
+        ))):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "redis.url") as error:
+                manage.external_redis_url({"redis": {"url": value}})
+            self.assertNotIn("secret", str(error.exception))
+
+    def test_upgrade_checks_unchanged_configuration(self):
+        path = self.root / "config/platform.toml"
+        self.data["shared"]["studio_port"] = self.data["shared"]["mysql_port"]
+        manage.write(path, manage.toml_text(self.data))
+        before = path.read_bytes()
+        with self.assertRaisesRegex(ValueError, "ports"):
+            manage.upgrade_config(self.root)
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_runtime_keeps_only_unified_backend_settings(self):
+        worker = self.data["ai_worker"]
+        worker["nanobot"] = {"obsolete": True}
+        worker["agent"]["nanobot"]["provider_request_timeout_seconds"] = 129
+        config = manage.configurations(self.data, "docker", self.root)["ai-worker"]
+        self.assertNotIn("nanobot", config)
+        self.assertEqual(config["agent"]["nanobot"]["provider_request_timeout_seconds"], 129)
 
     def test_duplicate_ports_rejected(self):
         self.data["shared"]["studio_port"] = self.data["shared"]["mysql_port"]

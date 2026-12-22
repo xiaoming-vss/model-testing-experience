@@ -1,3 +1,4 @@
+import { prefersReducedMotion } from '../../utils/prefersReducedMotion'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { notify } from '@/shared/utils/toast'
 import { cx } from '@/shared/utils/cx'
@@ -14,12 +15,6 @@ function isNarrow() {
   return typeof window !== 'undefined'
     && typeof window.matchMedia === 'function'
     && window.matchMedia('(max-width: 900px)').matches
-}
-
-function prefersReducedMotion() {
-  return typeof window !== 'undefined'
-    && typeof window.matchMedia === 'function'
-    && window.matchMedia('(prefers-reduced-motion: reduce)').matches
 }
 
 export function TestScopeAnalysisView({ analysis, materialContent }: {

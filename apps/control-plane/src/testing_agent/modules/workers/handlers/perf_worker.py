@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from typing import Annotated
 
-from fastapi import Depends, Query, Response
+from fastapi import Depends, Header, Query, Response
 from fastapi.responses import StreamingResponse
 
 from testing_agent.api.deps import get_perf_worker_service
@@ -44,9 +44,12 @@ async def snapshot(
 async def started(
     task_id: str,
     body: PerfStartedRequest,
+    prefer: Annotated[str, Header()] = "",
     service=Depends(get_perf_worker_service),
 ):
-    await service.started(task_id, body.worker_id, body.started_at)
+    state = await service.started(task_id, body.worker_id, body.started_at)
+    if prefer == "return=representation":
+        return state
     return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
 

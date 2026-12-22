@@ -115,7 +115,7 @@ class FakeClient:
         self.completions.append(payload)
         if self._on_complete is not None:
             self._on_complete()
-        return {"status": "success"}
+        return {"taskId": task_id, "status": "success"}
 
     async def download_data_file(
         self,
@@ -170,11 +170,12 @@ async def test_execute_claims_runs_and_reports(tmp_path: Path, monkeypatch: pyte
     assert payload["outcome"] == "passed"
     assert len(client.started_calls) == 1
 
-    workspace = Path(poller.settings.runner.workspace_root) / "run-001"
+    (workspace,) = Path(poller.settings.runner.workspace_root).glob("run-001-*")
     assert (workspace / "inputs" / "spec.json").is_file()
     assert (workspace / "plan.json").is_file()
     assert (workspace / "main.js").is_file()
     assert (workspace / "result.json").is_file()
+    assert (workspace / ".confirmed").is_file()
 
 
 @pytest.mark.asyncio
@@ -341,12 +342,12 @@ def test_stop_reason_overrides_completed_result():
         duration_ms=1000,
     )
 
-    canceled = poller._apply_stop_reason(result, _execution(stopped=True))
+    canceled = poller._apply_stop_reason(result)
     assert canceled.status is RunStatus.CANCELED
     assert canceled.outcome is RunOutcome.STOPPED
 
     poller.stop_reason = StopReason.SHUTDOWN
-    stopped = poller._apply_stop_reason(result, _execution(stopped=True))
+    stopped = poller._apply_stop_reason(result)
     assert stopped.status is RunStatus.STOPPED
     assert stopped.outcome is RunOutcome.STOPPED
     assert "关闭" in stopped.error_message
@@ -369,7 +370,7 @@ async def test_completion_retries_until_control_plane_recovers(
             self.completions.append(payload)
             if self.attempts <= 2:
                 raise ControlPlaneError("控制面暂时不可用", 503)
-            return {"status": "success"}
+            return {"taskId": task_id, "status": "success"}
 
     client = FlakyCompleteClient()
     poller = PerfPoller(_settings(tmp_path), client=client)  # type: ignore[arg-type]
@@ -379,7 +380,7 @@ async def test_completion_retries_until_control_plane_recovers(
     assert client.attempts == 3
     assert len(client.completions) == 3
     assert client.completions[0] == client.completions[1] == client.completions[2]
-    workspace = Path(poller.settings.runner.workspace_root) / "run-001"
+    (workspace,) = Path(poller.settings.runner.workspace_root).glob("run-001-*")
     assert json.loads((workspace / "result.json").read_text(encoding="utf-8"))["status"] == (
         "completed"
     )
@@ -415,6 +416,7 @@ async def test_completion_stops_at_lease_deadline_and_keeps_result(tmp_path: Pat
     await poller._report(_CLAIM, result, workspace, window)
 
     assert client.attempts == 1
+    assert not (workspace.root / ".confirmed").exists()
     saved = json.loads(workspace.result_path.read_text(encoding="utf-8"))
     assert saved["status"] == "stopped"
 
@@ -452,6 +454,7 @@ async def test_completion_protocol_error_is_not_retried_and_keeps_result(
         record.getMessage() == "completion rejected as invalid task_id=task-1 status=422"
         for record in caplog.records
     )
+    assert not (workspace.root / ".confirmed").exists()
     saved = json.loads(workspace.result_path.read_text(encoding="utf-8"))
     assert saved["status"] == "failed"
 
@@ -686,3 +689,129 @@ async def test_rejected_claim_and_completion_log_their_status_code(
         for message in messages
     )
     assert sum(message == "claim rejected status=401" for message in messages) == 2
+
+
+@pytest.mark.parametrize("stop", [True, False])
+async def test_runner_start_error_does_not_crash_polling(tmp_path, monkeypatch, stop):
+    client = FakeClient()
+    poller = PerfPoller(_settings(tmp_path), client=client)
+
+    class FailingRunner(FakeRunner):
+        async def run(self, *args):
+            if stop:
+                poller._request_stop(StopReason.USER)
+            raise poller_module.ExecutionError("启动失败")
+
+    monkeypatch.setattr(poller_module, "K6Runner", FailingRunner)
+    await poller._execute(_CLAIM)
+    assert len(client.completions) == 1
+    assert client.completions[0]["status"] == ("canceled" if stop else "failed")
+    assert not poller._active
+
+
+async def test_unexpected_heartbeat_failure_stops_run_without_logging_secrets(
+    tmp_path, monkeypatch, caplog
+):
+    async def no_sleep(_seconds):
+        pass
+
+    class BrokenClient(FakeClient):
+        async def heartbeat(self, *_):
+            raise RuntimeError("SECRET")
+
+    monkeypatch.setattr(poller_module.asyncio, "sleep", no_sleep)
+    poller = PerfPoller(_settings(tmp_path), client=BrokenClient())
+    window = ExecutionWindow.start(60, 5)
+    await poller._heartbeat("task-1", window)
+    assert window.lost and poller.stop_event.is_set()
+    assert poller.stop_reason is StopReason.LEASE_LOST
+    assert "RuntimeError" in caplog.text and "SECRET" not in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("seconds", [0, 60])
+async def test_stop_during_started_skips_launch(tmp_path, seconds, monkeypatch):
+    client = FakeClient()
+
+    async def started(*args):
+        return HeartbeatResponse(stop_requested=True, lease_seconds=seconds)
+
+    monkeypatch.setattr(client, "started", started)
+    monkeypatch.setattr(
+        "testing_agent_perf_worker.worker.poller.compile_run_spec",
+        lambda *a, **kw: pytest.fail("unexpected compile"),
+    )
+    poller = PerfPoller(_settings(tmp_path), client=client)  # type: ignore[arg-type]
+    await poller._execute(_CLAIM)
+    assert [item["status"] for item in client.completions] == (["canceled"] if seconds else [])
+
+
+@pytest.mark.asyncio
+async def test_started_response_cannot_extend_window_by_transport_delay(tmp_path, monkeypatch):
+    client = FakeClient()
+    now = 100.0
+    monkeypatch.setattr(poller_module, "time", type("Clock", (), {"monotonic": lambda: now}))
+
+    async def started(*args):
+        nonlocal now
+        now += 3
+        return HeartbeatResponse(stop_requested=False, lease_seconds=2)
+
+    monkeypatch.setattr(client, "started", started)
+    monkeypatch.setattr(
+        poller_module, "compile_run_spec", lambda *a, **kw: pytest.fail("expired start")
+    )
+    poller = PerfPoller(_settings(tmp_path), client=client)  # type: ignore[arg-type]
+    await poller._execute(_CLAIM)
+    assert poller.stop_reason == StopReason.LEASE_LOST
+    assert not client.completions
+
+
+@pytest.mark.asyncio
+async def test_short_lease_clamps_heartbeat(tmp_path, monkeypatch):
+    poller = PerfPoller(_settings(tmp_path), client=FakeClient())
+
+    async def observe(delay):
+        assert 0 < delay <= 1 / 3
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(asyncio, "sleep", observe)
+    with pytest.raises(asyncio.CancelledError):
+        await poller._maintain_lease("task", ExecutionWindow.start(1, 0))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("reason", "expected"), [(StopReason.USER, "canceled"), (StopReason.SHUTDOWN, "stopped")]
+)
+async def test_stop_as_k6_exits_successfully(tmp_path, monkeypatch, reason, expected):
+    client = FakeClient()
+    poller = PerfPoller(_settings(tmp_path), client=client)
+
+    class FinishingRunner(FakeRunner):
+        async def run(self, compiled, workspace, stop_event=None):
+            poller._request_stop(reason)
+            return _execution()
+
+    monkeypatch.setattr(poller_module, "K6Runner", FinishingRunner)
+    await poller._execute(_CLAIM)
+    assert client.completions[0]["status"] == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "receipt",
+    [{}, {"taskId": "other", "status": "success"}, {"taskId": "task-1", "status": "running"}],
+)
+async def test_unconfirmed_receipt_never_authorizes_cleanup(tmp_path, monkeypatch, receipt):
+    class UnconfirmedClient(FakeClient):
+        async def complete(self, task_id, payload):
+            return receipt
+
+    FakeRunner.executions = [_execution()]
+    monkeypatch.setattr(poller_module, "K6Runner", FakeRunner)
+    poller = PerfPoller(_settings(tmp_path), client=UnconfirmedClient())
+    await poller._execute(_CLAIM)
+    (workspace,) = Path(poller.settings.runner.workspace_root).glob("run-001-*")
+    assert (workspace / "result.json").is_file()
+    assert not (workspace / ".confirmed").exists()
