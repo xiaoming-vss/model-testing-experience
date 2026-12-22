@@ -6,6 +6,7 @@ rejects malformed or platform-conflicting YAML before freezing a run snapshot.
 
 from __future__ import annotations
 
+import math
 import re
 from typing import Any
 
@@ -52,6 +53,8 @@ def _invalid(message: str):
 
 
 def _json_compatible(value: Any, path: str) -> None:
+    if isinstance(value, float) and not math.isfinite(value):
+        raise _invalid(f"{path} 必须是有限数值")
     if value is None or isinstance(value, (str, int, float, bool)):
         return
     if isinstance(value, list):
@@ -138,7 +141,9 @@ def _validate_steps(steps: Any) -> list[dict[str, Any]]:
 
 
 def _validate_staged_load(load: dict[str, Any]) -> None:
-    if "profile" in load and load["profile"] not in _STAGED_PROFILES:
+    if "profile" in load and (
+        not isinstance(load["profile"], str) or load["profile"] not in _STAGED_PROFILES
+    ):
         raise _invalid("case.load.profile 只能是 step/spike/custom")
     stages = load.get("stages")
     if not isinstance(stages, list) or not stages:
@@ -257,7 +262,7 @@ def parse_case_yaml(raw: str) -> dict[str, Any]:
     model = load.get("model")
     if mixed:
         _validate_mixed(case, load)
-    elif model not in _LOAD_MODELS:
+    elif not isinstance(model, str) or model not in _LOAD_MODELS:
         raise _invalid(f"case.load.model 必须是 {_LOAD_MODEL_NAMES} 之一")
     if model == "staged_vus":
         _validate_staged_load(load)
@@ -265,7 +270,7 @@ def parse_case_yaml(raw: str) -> dict[str, Any]:
         raise _invalid("request_rate 只支持单步骤用例")
     acceptance = _require_mapping(case.get("acceptance"), "case.acceptance")
     source = acceptance.get("source")
-    if source not in _ACCEPTANCE_SOURCES:
+    if not isinstance(source, str) or source not in _ACCEPTANCE_SOURCES:
         raise _invalid("case.acceptance.source 不合法")
     if source == "user_confirmed":
         if acceptance.get("confirmed") is not True:
@@ -273,7 +278,8 @@ def parse_case_yaml(raw: str) -> dict[str, Any]:
         criteria = acceptance.get("criteria")
         if not isinstance(criteria, dict) or not criteria:
             raise _invalid("user_confirmed 必须提供验收标准")
-    _validate_data(case.get("data"))
+    if not mixed:
+        _validate_data(case.get("data"))
     _json_compatible(root, "root")
     return root
 

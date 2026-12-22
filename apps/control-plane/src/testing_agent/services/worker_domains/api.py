@@ -390,19 +390,12 @@ async def complete_run(
         )
         if run:
             await reconcile_item_counts(session, run)
-            success_count = run.success_count
             failed_count = run.failed_count
             error_count = run.error_count
             skipped_count = run.skipped_count
-            if status in {RunStatus.CANCELED.value, RunStatus.FAILED.value}:
+            # A lost lease between items leaves successes and skips, but no item error.
+            if status != RunStatus.SUCCESS.value:
                 run.status = status
-            elif (
-                status == RunStatus.ERROR.value
-                and success_count == 0
-                and failed_count == 0
-                and error_count == 0
-            ):
-                run.status = RunStatus.ERROR.value
             elif error_count > 0:
                 run.status = RunStatus.ERROR.value
             elif failed_count > 0:

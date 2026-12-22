@@ -45,6 +45,7 @@ from testing_agent.services.worker_domains.events import (
     apply_event_to_task,
     parse_event_time,
     record_queue_wait,
+    renew_task_lease,
     update_task_claimed,
 )
 from testing_agent.services.worker_domains.guard import ensure_worker_match
@@ -199,12 +200,7 @@ class PerfWorkerService:
             )
         await authorize_execution(self.session, task)
         ensure_worker_match(task, worker_id)
-        await apply_event_to_task(
-            task,
-            WorkerTaskEventRequest(worker_id=worker_id),
-            task.status,
-            lease_seconds=PERF_LEASE_SECONDS,
-        )
+        renew_task_lease(task, PERF_LEASE_SECONDS)
         await self.repository.commit()
         return PerfHeartbeatResponse(
             stop_requested=task.status == "stopping",
@@ -225,6 +221,8 @@ class PerfWorkerService:
 
     async def complete(self, task_id: str, body: PerfResultEvent) -> dict[str, Any]:
         task = await find_task(self.session, "perf", task_id)
+        if body.run_id and body.run_id != task.run_id:
+            raise ErrBadRequest()
         if task.status in RUN_TERMINAL_STATUSES:
             self._ensure_terminal_worker(task, body.worker_id)
             await self.repository.commit()
@@ -232,8 +230,6 @@ class PerfWorkerService:
             return {"taskId": task_id, "status": task.status}
         await authorize_execution(self.session, task)
         ensure_worker_match(task, body.worker_id)
-        if body.run_id and body.run_id != task.run_id:
-            raise ErrBadRequest()
         if body.summary is not None:
             try:
                 encoded = json.dumps(body.summary, ensure_ascii=False).encode("utf-8")

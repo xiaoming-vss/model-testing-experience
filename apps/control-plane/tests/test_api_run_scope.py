@@ -836,3 +836,26 @@ async def test_invalid_legacy_template_does_not_block_other_expired_collections(
     )
     assert "请重新发起运行" in unreadable_report["errorMessage"]
     assert unreadable_run.private_payload == "unreadable-encrypted-snapshot"
+
+
+@pytest.mark.asyncio
+async def test_collection_expiry_between_items_cannot_report_success(db):
+    seed(db)
+    db.add(
+        row(
+            ApiCase, case_id="other", collection_id="collection", method="GET", url_template="/ping"
+        )
+    )
+    db.commit()
+    _, _, workers, task, run, item = await _queue_collection(db)
+    event = WorkerTaskEventRequest(workerId="first", runId=run.collection_run_id)
+    await workers.started("api", task.task_id, event)
+    await workers.start_api_collection_item(task.task_id, item.item_id, event)
+    await workers.complete_api_collection_item(
+        task.task_id, item.item_id, event.model_copy(update={"status": "success"})
+    )
+    task.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    db.commit()
+    assert await _expire_collections(db, workers) == 1
+    assert (run.success_count, run.skipped_count) == (1, 1)
+    assert run.status == task.status == "error"
