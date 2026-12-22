@@ -26,7 +26,7 @@ it('loads options only on open and can search and select beyond the first page',
   expect(change).toHaveBeenCalledWith('21')
   await user.click(screen.getByRole('combobox'))
   await user.type(screen.getByRole('combobox'), 'option 25')
-  await waitFor(() => expect(load).toHaveBeenLastCalledWith(1, 'option 25'))
+  await waitFor(() => expect(load).toHaveBeenLastCalledWith(1, 'option 25', 20))
   await waitFor(() => expect(screen.getByText('option 25')).toBeVisible())
   client.clear()
 })
@@ -39,5 +39,25 @@ it('reports and retries a failed option page', async () => {
   await user.click(screen.getByRole('combobox'))
   await user.click(await screen.findByRole('button', { name: /重\s*试/ }))
   await waitFor(() => expect(screen.getByText('recovered')).toBeVisible())
+  client.clear()
+})
+
+it('never sends a previous scope search to the next scope', async () => {
+  const client = new QueryClient()
+  const load = vi.fn(async (scope: string, page: number, keyword: string) => ({
+    items: [{ label: scope + keyword, value: scope }], total: 1, page,
+  }))
+  const select = (scope: string) => <QueryClientProvider client={client}>
+    <PagedSelect scopeKey={scope} queryKey={['options']} loadPage={(page, keyword) => load(scope, page, keyword)} />
+  </QueryClientProvider>
+  const { rerender } = render(select('one'))
+  const user = userEvent.setup()
+  await user.type(screen.getByRole('combobox'), 'old')
+  await waitFor(() => expect(load).toHaveBeenCalledWith('one', 1, 'old'))
+  rerender(select('two'))
+  expect(screen.getByRole('combobox')).toHaveAttribute('aria-expanded', 'false')
+  await user.click(screen.getByRole('combobox'))
+  await waitFor(() => expect(load).toHaveBeenCalledWith('two', 1, ''))
+  expect(load).not.toHaveBeenCalledWith('two', 1, 'old')
   client.clear()
 })
