@@ -37,11 +37,13 @@ it.each([null, 'extract-failed'])('passes the exact adopted slot token and obser
   const fetch = vi.fn(async () => response({ requestId: 'request', attemptId: 'extract-retry', replayed: false }))
   vi.stubGlobal('fetch', fetch)
   await interfaceConfigApi.continueExtraction('requirement-a', { requestId: 'request', connectionId: 'model',
+    instruction: attemptId ? '重新检查登录' : undefined,
     observed: { candidateId: 'config-a', snapshotId: 'snapshot-a', contentToken: 'current-a', attemptId } })
   const [path, init] = fetch.mock.calls[0] as unknown as [string, RequestInit]
   expect(path).toBe('/v1/requirements/requirement-a/generation/api/stages/interface_extract/candidate-run')
   expect(JSON.parse(String(init.body))).toEqual({
     requestId: 'request', connectionId: 'model',
+    ...(attemptId ? { instruction: '重新检查登录' } : {}),
     requiredCurrentSource: { chainKind: 'api', stage: 'interface_config', sourceKind: 'current', expectedCurrentToken: 'current-a' },
     continuationRetry: { expectedAttemptId: attemptId },
   })

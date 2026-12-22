@@ -14,7 +14,7 @@ import type {
   InterfaceConfigItem,
 } from '../api/interfaceConfig.api'
 import { configCurrentKey, configDetailKey } from '../hooks/useInterfaceConfig'
-import { usePersonalLlmChoice } from '../hooks/usePersonalLlmChoice'
+import { useStageRunPrompt } from './StageRunModal'
 import noGraphSnapshot from './__fixtures__/interface-config-no-graph.json'
 import { InterfaceConfigWorkspace } from './InterfaceConfigWorkspace'
 
@@ -192,7 +192,7 @@ let llmConnections: { connectionId: string; name: string; status: 'active' | 'di
 let calls: { path: string; method: string; body: Record<string, unknown> }[]
 
 const onOpenExtraction = vi.fn()
-const chooseConnection = vi.fn(async () => 'model')
+const chooseConnection = vi.fn(async () => ({ connectionId: 'model', instruction: '' }))
 const prefix = '/v1/requirements/req/generation/api/stages/interface_config'
 const extractRun = '/v1/requirements/req/generation/api/stages/interface_extract/candidate-run'
 const ok = (data: unknown, status = 200) =>
@@ -997,7 +997,7 @@ it('disables and preserves return-to-origin while busy instead of clearing the n
   slot = { ...slot, candidateId: 'adopted-v1', currentToken: 'adopt-a', interfaceConfig: adoptedA.interfaceConfig }
   adoptedCandidates.set('adopted-v1', adoptedA)
   let cancelConnection: ((reason?: unknown) => void) | undefined
-  chooseConnection.mockImplementationOnce(() => new Promise<string>((_, reject) => { cancelConnection = reject }))
+  chooseConnection.mockImplementationOnce(() => new Promise<Awaited<ReturnType<typeof chooseConnection>>>((_, reject) => { cancelConnection = reject }))
   const { close } = mount()
   await screen.findByText('创建采集任务')
 
@@ -1022,22 +1022,29 @@ it('disables and preserves return-to-origin while busy instead of clearing the n
   close()
 })
 
+async function selectModel(name: string) {
+  const select = await screen.findByRole('combobox', { name: '本次使用的模型' })
+  await waitFor(() => expect(select).toBeEnabled())
+  fireEvent.mouseDown(select)
+  fireEvent.click(await screen.findByText(new RegExp(name)))
+}
+
 function mountWithRealLlmPicker(client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   const body = document.createElement('div')
   const footer = document.createElement('div')
   document.body.append(body, footer)
   function Host() {
-    const personalLlm = usePersonalLlmChoice('project')
+    const runPrompt = useStageRunPrompt('project')
     return (
       <>
-        {personalLlm.dialog}
+        {runPrompt.dialog}
         <InterfaceConfigWorkspace
           open
           projectId="project"
           requirementId="req"
           actorId="actor"
           onClose={() => undefined}
-          chooseConnection={personalLlm.choose}
+          chooseConnection={runPrompt.prompt}
           onOpenExtraction={onOpenExtraction}
           inspectorContainer={body}
           inspectorActionContainer={footer}
@@ -1070,24 +1077,23 @@ it('opens the model picker before sidebar rematch even with a single active conn
   fireEvent.click(within(actions).getByRole('button', { name: '重新匹配' }))
 
   // Modal opens even when only one active connection exists; no request is sent before confirm
-  expect(await screen.findByText('选择本人 LLM 授权')).toBeInTheDocument()
+  expect(await screen.findByText('重新匹配接口')).toBeInTheDocument()
   expect(writes('/candidate-run')).toHaveLength(0)
-  const soloRadio = await screen.findByRole('radio', { name: /唯一本人模型/ })
-  expect(soloRadio).not.toBeChecked()
-  expect(screen.queryByRole('radio', { name: /停用模型/ })).not.toBeInTheDocument()
-  expect(screen.getByRole('button', { name: '确认运行' })).toBeDisabled()
+  expect(await screen.findByText('唯一本人模型 · gpt-5-mini')).toBeInTheDocument()
+  expect(screen.queryByRole('textbox', { name: '生成要求（选填）' })).toBeNull()
+  expect(screen.getByRole('button', { name: '开始匹配' })).toBeEnabled()
 
   // Cancel closes picker without sending any request or displaying an error alert
   fireEvent.click(screen.getByRole('button', { name: /^取\s*消$/ }))
-  await waitFor(() => expect(screen.queryByText('选择本人 LLM 授权')).not.toBeInTheDocument())
+  await waitFor(() => expect(screen.queryByText('重新匹配接口')).not.toBeInTheDocument())
   expect(writes('/candidate-run')).toHaveLength(0)
   expect(within(actions).queryByRole('alert')).not.toBeInTheDocument()
 
-  // Reopen, explicitly pick connection, confirm -> sends exact ConfigRun payload
+  // Reopen, use preselected connection, confirm -> sends exact ConfigRun payload
   fireEvent.click(within(actions).getByRole('button', { name: '重新匹配' }))
-  fireEvent.click(await screen.findByRole('radio', { name: /唯一本人模型/ }))
-  expect(screen.getByRole('button', { name: '确认运行' })).toBeEnabled()
-  fireEvent.click(screen.getByRole('button', { name: '确认运行' }))
+  await screen.findByText('唯一本人模型 · gpt-5-mini')
+  expect(screen.getByRole('button', { name: '开始匹配' })).toBeEnabled()
+  fireEvent.click(screen.getByRole('button', { name: '开始匹配' }))
 
   await waitFor(() => expect(writes('/candidate-run')).toHaveLength(1))
   const sent = writes('/candidate-run')[0].body
@@ -1104,10 +1110,10 @@ it('requires model selection from empty state, legacy empty attempt, and legacy 
   const first = mountWithRealLlmPicker()
   const emptyRegion = await screen.findByLabelText('空接口配置')
   fireEvent.click(within(emptyRegion).getByRole('button', { name: '重新匹配' }))
-  expect(await screen.findByText('选择本人 LLM 授权')).toBeInTheDocument()
+  expect(await screen.findByText('重新匹配接口')).toBeInTheDocument()
   expect(writes('/candidate-run')).toHaveLength(0)
-  fireEvent.click(await screen.findByRole('radio', { name: /本人模型 B/ }))
-  fireEvent.click(screen.getByRole('button', { name: '确认运行' }))
+  await selectModel('本人模型 B')
+  fireEvent.click(screen.getByRole('button', { name: '开始匹配' }))
   await waitFor(() => expect(writes('/candidate-run')).toHaveLength(1))
   expect(writes('/candidate-run')[0].body).toEqual({
     requestId: expect.any(String),
@@ -1124,10 +1130,10 @@ it('requires model selection from empty state, legacy empty attempt, and legacy 
   expect(within(emptyAttemptRegion).getByText('上次捕获未产生新候选')).toBeVisible()
   expect(screen.queryByText(/0 命中/)).not.toBeInTheDocument()
   fireEvent.click(within(emptyAttemptRegion).getByRole('button', { name: '重新匹配' }))
-  expect(await screen.findByText('选择本人 LLM 授权')).toBeInTheDocument()
+  expect(await screen.findByText('重新匹配接口')).toBeInTheDocument()
   expect(writes('/candidate-run')).toHaveLength(1)
-  fireEvent.click(await screen.findByRole('radio', { name: /本人模型 A/ }))
-  fireEvent.click(screen.getByRole('button', { name: '确认运行' }))
+  await selectModel('本人模型 A')
+  fireEvent.click(screen.getByRole('button', { name: '开始匹配' }))
   await waitFor(() => expect(writes('/candidate-run')).toHaveLength(2))
   expect(writes('/candidate-run')[1].body).toEqual({
     requestId: expect.any(String),
@@ -1154,8 +1160,8 @@ it('requires model selection from empty state, legacy empty attempt, and legacy 
   await screen.findByText('推送心跳超时告警回调')
   const actions = screen.getByRole('region', { name: '阶段操作' })
   fireEvent.click(within(actions).getByRole('button', { name: '重新匹配' }))
-  fireEvent.click(await screen.findByRole('radio', { name: /本人模型 B/ }))
-  fireEvent.click(screen.getByRole('button', { name: '确认运行' }))
+  await selectModel('本人模型 B')
+  fireEvent.click(screen.getByRole('button', { name: '开始匹配' }))
   await waitFor(() => expect(writes('/candidate-run')).toHaveLength(3))
   expect(writes('/candidate-run')[2].body).toEqual({
     requestId: expect.any(String),
@@ -1175,18 +1181,18 @@ it('requires model selection from both failed-state panel and 304px sidebar retr
 
   // Failed panel "一键重试匹配" opens model picker; cancel leaves failed panel intact with 0 requests
   fireEvent.click(screen.getByRole('button', { name: /一键重试匹配/ }))
-  expect(await screen.findByText('选择本人 LLM 授权')).toBeInTheDocument()
+  expect(await screen.findByText('重新匹配接口')).toBeInTheDocument()
   expect(writes('/candidate-run')).toHaveLength(0)
   fireEvent.click(screen.getByRole('button', { name: /^取\s*消$/ }))
-  await waitFor(() => expect(screen.queryByText('选择本人 LLM 授权')).not.toBeInTheDocument())
+  await waitFor(() => expect(screen.queryByText('重新匹配接口')).not.toBeInTheDocument())
   expect(writes('/candidate-run')).toHaveLength(0)
   expect(screen.getByText('自动捕获接口未完成')).toBeVisible()
 
   // 304px sidebar alert "重试" opens model picker and submits chosen model + retryAttemptId
   const actions = screen.getByRole('region', { name: '阶段操作' })
   fireEvent.click(within(actions).getByRole('button', { name: '重试' }))
-  fireEvent.click(await screen.findByRole('radio', { name: /本人模型 B/ }))
-  fireEvent.click(screen.getByRole('button', { name: '确认运行' }))
+  await selectModel('本人模型 B')
+  fireEvent.click(screen.getByRole('button', { name: '开始匹配' }))
   await waitFor(() => expect(writes('/candidate-run')).toHaveLength(1))
   expect(writes('/candidate-run')[0].body).toEqual({
     requestId: expect.any(String),
@@ -1197,10 +1203,10 @@ it('requires model selection from both failed-state panel and 304px sidebar retr
   // Wait for candidate result to load, then reopen rematch: previous selection must NOT persist
   await screen.findByText('创建采集任务')
   fireEvent.click(within(actions).getByRole('button', { name: '重新匹配' }))
-  expect(await screen.findByText('选择本人 LLM 授权')).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: '确认运行' })).toBeDisabled()
-  fireEvent.click(await screen.findByRole('radio', { name: /本人模型 A/ }))
-  fireEvent.click(screen.getByRole('button', { name: '确认运行' }))
+  expect(await screen.findByText('重新匹配接口')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '开始匹配' })).toBeDisabled()
+  await selectModel('本人模型 A')
+  fireEvent.click(screen.getByRole('button', { name: '开始匹配' }))
   await waitFor(() => expect(writes('/candidate-run')).toHaveLength(2))
   expect(writes('/candidate-run')[1].body).toMatchObject({
     connectionId: 'llm-a',
@@ -1214,30 +1220,32 @@ it('shows empty LLM connection guidance when no active personal connection is av
   const { close } = mountWithRealLlmPicker()
   const actions = screen.getByRole('region', { name: '阶段操作' })
   fireEvent.click(await within(actions).findByRole('button', { name: '重新匹配' }))
-  expect(await screen.findByText('暂无可用的 LLM 连接')).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: '确认运行' })).toBeDisabled()
+  expect(await screen.findByText('暂无可用的本人 LLM 授权，请先在基础服务中配置。')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '开始匹配' })).toBeDisabled()
   expect(writes('/candidate-run')).toHaveLength(0)
   fireEvent.click(screen.getByRole('button', { name: /^取\s*消$/ }))
-  await waitFor(() => expect(screen.queryByText('选择本人 LLM 授权')).not.toBeInTheDocument())
+  await waitFor(() => expect(screen.queryByText('重新匹配接口')).not.toBeInTheDocument())
   expect(within(actions).queryByRole('alert')).not.toBeInTheDocument()
   close()
 })
 
-it('preserves single-connection auto-select for adopt-and-continue and retry-extraction while requiring picker for rematch', async () => {
+it('confirms the preselected model and forwards instructions for adoption and extraction retries', async () => {
   llmConnections = [{ connectionId: 'llm-solo', name: '唯一本人模型', status: 'active', modelId: 'gpt-5-mini' }]
   candidate = makeCandidate([autoWithEvidence], 'version-2')
   const first = mountWithRealLlmPicker()
   fireEvent.click(await screen.findByRole('button', { name: /候选 version-/ }))
   await screen.findByText('创建采集任务')
 
-  // Adopt and continue with a single connection should auto-select without opening modal
   fireEvent.click(screen.getByRole('button', { name: /采用并生成接口用例/ }))
+  await screen.findByText('采用并生成 · 接口配置提取')
+  await screen.findByText('唯一本人模型 · gpt-5-mini')
+  expect(writes('/adoption')).toHaveLength(0)
+  fireEvent.change(screen.getByLabelText('生成要求（选填）'), { target: { value: '覆盖登录' } })
+  fireEvent.click(screen.getByRole('button', { name: '采用并开始生成' }))
   await waitFor(() => expect(writes('/adoption')).toHaveLength(1))
-  expect(writes('/adoption')[0].body).toMatchObject({ continueAfter: true, connectionId: 'llm-solo' })
-  expect(screen.queryByText('选择本人 LLM 授权')).not.toBeInTheDocument()
+  expect(writes('/adoption')[0].body).toMatchObject({ continueAfter: true, connectionId: 'llm-solo', instruction: '覆盖登录' })
   first.close()
 
-  // Retry extraction with a single connection should auto-select without opening modal
   candidate = null
   slot = {
     ...slot,
@@ -1254,13 +1262,17 @@ it('preserves single-connection auto-select for adopt-and-continue and retry-ext
     errorCode: 'continuation_not_queued',
   }
   extractReply = body => {
+    expect(body.instruction).toBe('覆盖注册')
     continuation = { ...continuation!, attemptId: 'extract-a2', errorCode: '' }
     return ok({ requestId: body.requestId, attemptId: 'extract-a2', replayed: false })
   }
   const second = mountWithRealLlmPicker()
   fireEvent.click(await screen.findByRole('button', { name: '重试提取' }))
+  await screen.findByText('重试接口配置提取')
+  await screen.findByText('唯一本人模型 · gpt-5-mini')
+  fireEvent.change(screen.getByLabelText('生成要求（选填）'), { target: { value: '覆盖注册' } })
+  fireEvent.click(screen.getByRole('button', { name: '开始提取' }))
   await waitFor(() => expect(onOpenExtraction).toHaveBeenCalledWith(expect.objectContaining({ attemptId: 'extract-a2' })))
-  expect(screen.queryByText('选择本人 LLM 授权')).not.toBeInTheDocument()
   second.close()
 })
 
@@ -1269,14 +1281,14 @@ it('rejects stale empty-slot or drifted-version rematch when current updates whi
   const first = mountWithRealLlmPicker()
   const actions = screen.getByRole('region', { name: '阶段操作' })
   fireEvent.click(await within(actions).findByRole('button', { name: '重新匹配' }))
-  expect(await screen.findByText('选择本人 LLM 授权')).toBeInTheDocument()
+  expect(await screen.findByText('重新匹配接口')).toBeInTheDocument()
 
   const teammateAdopted = makeCandidate([autoWithEvidence], 'teammate-v1')
   slot = { ...slot, candidateId: 'teammate-v1', currentToken: 'teammate-tok', interfaceConfig: teammateAdopted.interfaceConfig }
   act(() => { first.client.setQueryData(configCurrentKey('req'), slot) })
 
-  fireEvent.click(await screen.findByRole('radio', { name: /本人模型 A/ }))
-  fireEvent.click(screen.getByRole('button', { name: '确认运行' }))
+  await selectModel('本人模型 A')
+  fireEvent.click(screen.getByRole('button', { name: '开始匹配' }))
   expect(await screen.findByText('配置版本已变化，请复核后重试。')).toBeVisible()
   expect(writes('/candidate-run')).toHaveLength(0)
   first.close()
@@ -1289,13 +1301,13 @@ it('rejects stale empty-slot or drifted-version rematch when current updates whi
   await screen.findByText('创建采集任务')
   const secondActions = screen.getByRole('region', { name: '阶段操作' })
   fireEvent.click(within(secondActions).getByRole('button', { name: '重新匹配' }))
-  expect(await screen.findByText('选择本人 LLM 授权')).toBeInTheDocument()
+  expect(await screen.findByText('重新匹配接口')).toBeInTheDocument()
 
   candidate = { ...candidate, candidateToken: 'drifted-token' }
   act(() => { second.client.setQueryData(configDetailKey('req', 'version-2'), candidate) })
 
-  fireEvent.click(await screen.findByRole('radio', { name: /本人模型 B/ }))
-  fireEvent.click(screen.getByRole('button', { name: '确认运行' }))
+  await selectModel('本人模型 B')
+  fireEvent.click(screen.getByRole('button', { name: '开始匹配' }))
   expect(await screen.findByText('配置版本已变化，请复核后重试。')).toBeVisible()
   expect(writes('/candidate-run')).toHaveLength(0)
   second.close()
@@ -1312,8 +1324,8 @@ it('uses current candidate base on main and sidebar rematch after emptying a man
 
   // 1) Main panel "重新匹配" uses candidate base + token (preserving exclusions), NOT retryAttemptId
   fireEvent.click(within(manualEmptyRegion).getByRole('button', { name: '重新匹配' }))
-  fireEvent.click(await screen.findByRole('radio', { name: /本人模型 A/ }))
-  fireEvent.click(screen.getByRole('button', { name: '确认运行' }))
+  await selectModel('本人模型 A')
+  fireEvent.click(screen.getByRole('button', { name: '开始匹配' }))
   await waitFor(() => expect(writes('/candidate-run')).toHaveLength(1))
   expect(writes('/candidate-run')[0].body).toEqual({
     requestId: expect.any(String),
@@ -1335,8 +1347,8 @@ it('uses current candidate base on main and sidebar rematch after emptying a man
   await screen.findByLabelText('空白接口清单')
   const actions = screen.getByRole('region', { name: '阶段操作' })
   fireEvent.click(within(actions).getByRole('button', { name: '重试' }))
-  fireEvent.click(await screen.findByRole('radio', { name: /本人模型 B/ }))
-  fireEvent.click(screen.getByRole('button', { name: '确认运行' }))
+  await selectModel('本人模型 B')
+  fireEvent.click(screen.getByRole('button', { name: '开始匹配' }))
   await waitFor(() => expect(writes('/candidate-run')).toHaveLength(2))
   expect(writes('/candidate-run')[1].body).toEqual({
     requestId: expect.any(String),
@@ -1359,44 +1371,44 @@ it('restores focus to keyboard trigger on cancel, prevents stale parent modal af
   rematchBtn.focus()
   expect(rematchBtn).toHaveFocus()
   await user.keyboard('{Enter}')
-  expect(await screen.findByText('选择本人 LLM 授权')).toBeInTheDocument()
+  expect(await screen.findByText('重新匹配接口')).toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: /^取\s*消$/ }))
-  await waitFor(() => expect(screen.queryByText('选择本人 LLM 授权')).not.toBeInTheDocument())
+  await waitFor(() => expect(screen.queryByText('重新匹配接口')).not.toBeInTheDocument())
   await waitFor(() => expect(rematchBtn).toHaveFocus())
   expect(writes('/candidate-run')).toHaveLength(0)
 
   // 2) Concurrent rapid clicks on rematch and confirm send at most one POST /candidate-run
   fireEvent.click(rematchBtn)
   fireEvent.click(rematchBtn)
-  expect(await screen.findAllByText('选择本人 LLM 授权')).toHaveLength(1)
-  fireEvent.click(await screen.findByRole('radio', { name: /唯一本人模型/ }))
-  const confirmBtn = screen.getByRole('button', { name: '确认运行' })
+  expect(await screen.findAllByText('重新匹配接口')).toHaveLength(1)
+  await screen.findByText('唯一本人模型 · gpt-5-mini')
+  const confirmBtn = screen.getByRole('button', { name: '开始匹配' })
   fireEvent.click(confirmBtn)
   fireEvent.click(confirmBtn)
   await waitFor(() => expect(writes('/candidate-run')).toHaveLength(1))
   first.close()
 
-  // 3) Parent holds usePersonalLlmChoice while workspace unmounts (e.g. panorama overview error) and remounts: no stale modal or request
+  // 3) Parent holds useStageRunPrompt while workspace unmounts (e.g. panorama overview error) and remounts: no stale modal or request
   const body = document.createElement('div')
   const footer = document.createElement('div')
   document.body.append(body, footer)
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   let setFailedOverview!: (failed: boolean) => void
   function PanoramaLikeHost() {
-    const personalLlm = usePersonalLlmChoice('project')
+    const runPrompt = useStageRunPrompt('project')
     const [overviewFailed, setOverviewFailed] = useState(false)
     setFailedOverview = setOverviewFailed
     if (overviewFailed) return <div>概览读取失败</div>
     return (
       <>
-        {personalLlm.dialog}
+        {runPrompt.dialog}
         <InterfaceConfigWorkspace
           open
           projectId="project"
           requirementId="req"
           actorId="actor"
           onClose={() => undefined}
-          chooseConnection={personalLlm.choose}
+          chooseConnection={runPrompt.prompt}
           onOpenExtraction={onOpenExtraction}
           inspectorContainer={body}
           inspectorActionContainer={footer}
@@ -1415,7 +1427,7 @@ it('restores focus to keyboard trigger on cancel, prevents stale parent modal af
   )
   await screen.findByText('创建采集任务')
   fireEvent.click(within(screen.getByRole('region', { name: '阶段操作' })).getByRole('button', { name: '重新匹配' }))
-  expect(await screen.findByText('选择本人 LLM 授权')).toBeInTheDocument()
+  expect(await screen.findByText('重新匹配接口')).toBeInTheDocument()
 
   // Simulate overview background error unmounting workspace & dialog while parent hook stays mounted
   act(() => { setFailedOverview(true) })
@@ -1424,7 +1436,7 @@ it('restores focus to keyboard trigger on cancel, prevents stale parent modal af
   // Recover overview -> remount workspace & dialog: stale modal must NOT reappear and no request is sent
   act(() => { setFailedOverview(false) })
   await screen.findByText('创建采集任务')
-  expect(screen.queryByText('选择本人 LLM 授权')).not.toBeInTheDocument()
+  expect(screen.queryByText('重新匹配接口')).not.toBeInTheDocument()
   expect(writes('/candidate-run')).toHaveLength(1)
   rendered.unmount()
   body.remove()
@@ -1437,12 +1449,12 @@ it('actively fetches fresh GET /current for empty-slot rematch (uninitialized, i
   const first = mountWithRealLlmPicker()
   const actions = screen.getByRole('region', { name: '阶段操作' })
   fireEvent.click(await within(actions).findByRole('button', { name: '重新匹配' }))
-  expect(await screen.findByText('选择本人 LLM 授权')).toBeInTheDocument()
+  expect(await screen.findByText('重新匹配接口')).toBeInTheDocument()
 
   // Update server state ONLY (no focus event, no manual setQueryData)
   slot = { ...slot, candidateId: 'teammate-v1', currentToken: 'teammate-tok', interfaceConfig: listing([autoWithEvidence]) }
-  fireEvent.click(await screen.findByRole('radio', { name: /本人模型 A/ }))
-  fireEvent.click(screen.getByRole('button', { name: '确认运行' }))
+  await selectModel('本人模型 A')
+  fireEvent.click(screen.getByRole('button', { name: '开始匹配' }))
   expect(await screen.findByText('配置版本已变化，请复核后重试。')).toBeVisible()
   expect(writes('/candidate-run')).toHaveLength(0)
   first.close()
@@ -1470,15 +1482,15 @@ it('actively fetches fresh GET /current for empty-slot rematch (uninitialized, i
   const second = mountWithRealLlmPicker()
   const secondActions = screen.getByRole('region', { name: '阶段操作' })
   fireEvent.click(await within(secondActions).findByRole('button', { name: '重新匹配' }))
-  expect(await screen.findByText('选择本人 LLM 授权')).toBeInTheDocument()
+  expect(await screen.findByText('重新匹配接口')).toBeInTheDocument()
 
   // Trigger an in-flight background GET /current (call #2) via window focus
   act(() => { focusManager.setFocused(false); focusManager.setFocused(true) })
   await waitFor(() => expect(currentCalls).toBe(2))
 
   // Confirm while call #2 is pending -> cancels #2, issues fresh #3, and does NOT POST until #3 settles
-  fireEvent.click(await screen.findByRole('radio', { name: /本人模型 B/ }))
-  fireEvent.click(screen.getByRole('button', { name: '确认运行' }))
+  await selectModel('本人模型 B')
+  fireEvent.click(screen.getByRole('button', { name: '开始匹配' }))
   await waitFor(() => expect(currentCalls).toBe(3))
   expect(focusAborted).toBe(true)
   expect(writes('/candidate-run')).toHaveLength(0)
@@ -1499,8 +1511,8 @@ it('actively fetches fresh GET /current for empty-slot rematch (uninitialized, i
   const third = mountWithRealLlmPicker()
   const thirdActions = screen.getByRole('region', { name: '阶段操作' })
   fireEvent.click(await within(thirdActions).findByRole('button', { name: '重新匹配' }))
-  fireEvent.click(await screen.findByRole('radio', { name: /本人模型 A/ }))
-  fireEvent.click(screen.getByRole('button', { name: '确认运行' }))
+  await selectModel('本人模型 A')
+  fireEvent.click(screen.getByRole('button', { name: '开始匹配' }))
   await waitFor(() => expect(writes('/candidate-run')).toHaveLength(2))
   expect(writes('/candidate-run')[1].body).toEqual({
     requestId: expect.any(String),
@@ -1516,10 +1528,10 @@ it('actively fetches fresh GET /current for empty-slot rematch (uninitialized, i
   const fourth = mountWithRealLlmPicker()
   const fourthActions = screen.getByRole('region', { name: '阶段操作' })
   fireEvent.click(await within(fourthActions).findByRole('button', { name: '重新匹配' }))
-  expect(await screen.findByText('选择本人 LLM 授权')).toBeInTheDocument()
+  expect(await screen.findByText('重新匹配接口')).toBeInTheDocument()
   slot = { ...slot, capabilities: { unifiedEnabled: true, matchEnabled: false } }
-  fireEvent.click(await screen.findByRole('radio', { name: /本人模型 A/ }))
-  fireEvent.click(screen.getByRole('button', { name: '确认运行' }))
+  await selectModel('本人模型 A')
+  fireEvent.click(screen.getByRole('button', { name: '开始匹配' }))
   expect(await within(fourthActions).findByText(/自动捕获暂未启用/)).toBeVisible()
   expect(writes('/candidate-run')).toHaveLength(2)
   fourth.close()
@@ -1532,12 +1544,12 @@ it('checks fresh GET /current before main-panel historical empty fallback and re
   const emptyAttemptRegion = await screen.findByLabelText('未产出候选空态')
 
   fireEvent.click(within(emptyAttemptRegion).getByRole('button', { name: '重新匹配' }))
-  expect(await screen.findByText('选择本人 LLM 授权')).toBeInTheDocument()
+  expect(await screen.findByText('重新匹配接口')).toBeInTheDocument()
 
   // Another member adopts while picker is open (no focus event)
   slot = { ...slot, candidateId: 'adopted-ext', currentToken: 'ext-tok', interfaceConfig: listing([autoWithEvidence]) }
-  fireEvent.click(await screen.findByRole('radio', { name: /本人模型 A/ }))
-  fireEvent.click(screen.getByRole('button', { name: '确认运行' }))
+  await selectModel('本人模型 A')
+  fireEvent.click(screen.getByRole('button', { name: '开始匹配' }))
   expect(await screen.findByText('配置版本已变化，请复核后重试。')).toBeVisible()
   expect(writes('/candidate-run')).toHaveLength(0)
   close()
@@ -1557,9 +1569,9 @@ it('allows explicit sidebar historical retry once with chosen connection even wh
 
   const actions = screen.getByRole('region', { name: '阶段操作' })
   fireEvent.click(within(actions).getByRole('button', { name: '重试' }))
-  fireEvent.click(await screen.findByRole('radio', { name: /本人模型 B/ }))
+  await selectModel('本人模型 B')
   failNextCurrent = false
-  fireEvent.click(screen.getByRole('button', { name: '确认运行' }))
+  fireEvent.click(screen.getByRole('button', { name: '开始匹配' }))
   await waitFor(() => expect(writes('/candidate-run')).toHaveLength(1))
   expect(writes('/candidate-run')[0].body).toEqual({
     requestId: expect.any(String),
@@ -1585,9 +1597,9 @@ it('allows explicit sidebar historical retry once with chosen connection even wh
 
   const secondActions = screen.getByRole('region', { name: '阶段操作' })
   fireEvent.click(within(secondActions).getByRole('button', { name: '重试' }))
-  fireEvent.click(await screen.findByRole('radio', { name: /本人模型 A/ }))
+  await selectModel('本人模型 A')
   failCandidate = false
-  fireEvent.click(screen.getByRole('button', { name: '确认运行' }))
+  fireEvent.click(screen.getByRole('button', { name: '开始匹配' }))
   await waitFor(() => expect(writes('/candidate-run')).toHaveLength(2))
   expect(writes('/candidate-run')[1].body).toEqual({
     requestId: expect.any(String),
@@ -1886,10 +1898,10 @@ it('多历史来源分页列出精确身份，支持按契约显式复制、从�
   // 新开视图验证显式按确认身份发起捕获（强制先选模型）
   const viewCapture = mount()
   expect(await screen.findByText('确认 cf-legacy-b')).toBeVisible()
-  chooseConnection.mockResolvedValueOnce('llm-explicit')
+  chooseConnection.mockResolvedValueOnce({ connectionId: 'llm-explicit', instruction: '' })
   const captureButtons = screen.getAllByRole('button', { name: /以此来源捕获/ })
   await user.click(captureButtons[1])
-  await waitFor(() => expect(chooseConnection).toHaveBeenCalledWith(expect.objectContaining({ alwaysConfirm: true })))
+  await waitFor(() => expect(chooseConnection).toHaveBeenCalledWith(expect.objectContaining({ title: '重新匹配接口', showInstruction: false })))
   await waitFor(() => {
     expect(calls.some(call =>
       call.path === '/candidate-run' &&
@@ -1979,7 +1991,7 @@ it('空槽重匹配在模型弹窗确认期间服务端变为多历史歧义时�
     autoCaptureBlockedReason: null,
   }
   let releaseChoice!: (id: string) => void
-  chooseConnection.mockImplementationOnce(() => new Promise<string>(resolve => { releaseChoice = resolve }))
+  chooseConnection.mockImplementationOnce(() => new Promise<Awaited<ReturnType<typeof chooseConnection>>>(resolve => { releaseChoice = connectionId => resolve({ connectionId, instruction: '' }) }))
   let currentCount = 0
   currentReply = () => {
     currentCount += 1
@@ -2040,7 +2052,7 @@ it('从多历史来源显式捕获时重新核对模型选择期间的令牌变�
     pageSize,
   })
   let releaseChoice!: (id: string) => void
-  chooseConnection.mockImplementationOnce(() => new Promise<string>(resolve => { releaseChoice = resolve }))
+  chooseConnection.mockImplementationOnce(() => new Promise<Awaited<ReturnType<typeof chooseConnection>>>(resolve => { releaseChoice = connectionId => resolve({ connectionId, instruction: '' }) }))
   const { close } = mount()
   const user = userEvent.setup()
 

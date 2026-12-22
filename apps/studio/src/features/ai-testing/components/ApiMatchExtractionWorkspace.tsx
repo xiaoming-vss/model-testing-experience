@@ -11,12 +11,15 @@ import type { GenerationChainStage } from '../api/generationChain.api'
 import { activeExtraction, useApiMatchExtraction } from '../hooks/useApiMatchExtraction'
 import { refreshCurrentConfigExtraction, useConfigContinuation, useInterfaceConfig, useInterfaceConfigCurrent } from '../hooks/useInterfaceConfig'
 import { configExtractionSelection } from '../utils/configExtractionSelection'
+import { retryExtractionOptions } from '../hooks/useConfigConnectionSession'
+import type { useStageRunPrompt } from './StageRunModal'
 import { ApiConfigDiagramView } from './ApiConfigDiagramView'
 import { CandidateStageWorkspace, type CandidateRunSourceGuard } from './CandidateStageWorkspace'
 import { GenerationArtifactFrame } from './GenerationArtifactFrame'
 import candidateStyles from '../styles/candidate-workspace.module.css'
 
-type ExtractionProps = Omit<ComponentProps<typeof CandidateStageWorkspace>, 'kind' | 'stage' | 'initialCandidateId'> & {
+type ExtractionProps = Omit<ComponentProps<typeof CandidateStageWorkspace>, 'kind' | 'stage' | 'initialCandidateId' | 'chooseConnection'> & {
+  chooseConnection: ReturnType<typeof useStageRunPrompt>['prompt']
   stage?: GenerationChainStage
   actorId?: string
   onRetryConfig?: (target: ConfigExtractionTarget) => void
@@ -35,6 +38,7 @@ export function ApiMatchExtractionWorkspace({ stage, target, actorId, onRetryCon
     actions={onShowCurrent && <Button onClick={onShowCurrent}>查看当前版本的提取</Button>} />
 
   if (exactCandidate) return <CandidateStageWorkspace {...props}
+    chooseConnection={() => props.chooseConnection({ title: `生成新版本 · ${stage?.label ?? '接口配置提取'}`, okText: '开始生成', showInstruction: true })}
     kind="api" initialCandidateId={exactCandidate.candidateId}
     stage={{ stage: 'interface_extract', label: stage?.label ?? '接口配置提取', order: stage?.order ?? 0,
       state: 'draft', upstreamStages: stage?.upstreamStages ?? [] }} />
@@ -182,10 +186,10 @@ function RetryConfigExtraction({ requirementId, projectId, actorId, receipt, cho
     setChoosing(true)
     setChoiceError(undefined)
     try {
-      const connection = pending ? null : await chooseConnection()
+      const connection = pending ? null : await chooseConnection(retryExtractionOptions)
       onObservedRetry?.(receipt)
       const result = canReplay ? await replay() : connection ? await submit({ kind: 'continueExtraction',
-        body: { connectionId: connection.connectionId, observed: receipt } }) : undefined
+        body: { connectionId: connection.connectionId, instruction: connection.instruction || undefined, observed: receipt } }) : undefined
       if (result?.kind === 'continueExtraction') onRetry(result.target)
     } catch (reason) {
       const message = getErrorMessage(reason)

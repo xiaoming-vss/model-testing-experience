@@ -225,7 +225,7 @@ export function RequirementGenerationPanorama({ actorId, requirementId, requirem
     setProfileReadingOpen(false)
   }
   return <div className="gc-panorama gc-canvas-panorama flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-hidden p-0">
-    {workspace.personalLlm.dialog}
+    {workspace.runPrompt.dialog}
     <div className="gc-canvas-workspace flex min-h-0 min-w-0 flex-1 gap-3 max-narrow:flex-col max-narrow:overflow-auto"><div ref={stageRef} className={`gc-canvas-stage relative flex min-h-0 min-w-0 flex-1 max-narrow:w-full max-narrow:h-[min(60vh,600px)] max-narrow:min-h-[380px] max-narrow:flex-none${readingOpen ? ' is-reading' : ''}`}><div className="gc-canvas-map flex min-h-0 min-w-0 flex-1" inert={readingOpen}><RequirementGenerationCanvas canWrite={canWrite} chains={visibleChains} selected={inspectorOpen && !sourceSelected ? selected : undefined} special={inspectorOpen ? special : null} profileHubTab={profileReadingOpen ? profileHubTab : undefined} apiMatchChip={{ label: matchBadge.chipLabel, running: matchBadge.running }} profile={profileCard} relations={relations}
       sourceSelected={inspectorOpen ? sourceSelected : null} onSelectSource={selectSource}
       onOpenStage={openStageContent} onOpenSpecial={openSpecial} onOpenProfileTab={openProfileHub} onInitialize={retryInitialization} /></div>      <GenerationArtifactFrame hideHeader open={documentOpen} title="需求文档" onCancel={() => closeReading(() => setDocumentOpen(false))}
@@ -238,13 +238,13 @@ export function RequirementGenerationPanorama({ actorId, requirementId, requirem
         onClose={leaveReading} onOpenUiSource={() => selectSource('ui', originRef.current)} />
       <RepositoryProfileHubWorkspace open={profileReadingOpen} activeTab={profileHubTab} onTabChange={setProfileHubTab}
         onClose={closeProfileReading} actorId={actorId} projectId={projectId} requirementId={requirementId}
-        profileWorkspace={profileWorkspace} apiConfigStage={apiConfigStage} chooseConnection={workspace.personalLlm.choose}
+        profileWorkspace={profileWorkspace} apiConfigStage={apiConfigStage} chooseConnection={workspace.runPrompt.prompt}
         onOpenExtraction={openConfigExtraction} onRecordExtraction={extractionSelection.remember}
         headerActionContainer={headerActionHost}
         inspectorContainer={inspectorContainer} inspectorActionContainer={inspectorActionContainer} />
       {candidateRelations ? <FunctionalCaseRelationsModal inspectorContainer={inspectorContainer} inspectorActionContainer={inspectorActionContainer} open={relationsOpen} onClose={() => closeReading(() => setRelationsOpen(false))}
         projectId={projectId} disabled={detailedStage?.state === 'running'}
-        chooseConnection={workspace.personalLlm.choose} candidate={candidateRelations} /> : null}
+        chooseConnection={workspace.runPrompt.prompt} candidate={candidateRelations} /> : null}
     </div>{inspectorOpen ? <InspectorPortal host={inspectorHost}><div className={`gc-inspector-drawer${inspectorCollapsed ? ' is-collapsed' : ''}`}>
       <div className="gc-inspector-rail" aria-hidden="true"><FileTextOutlined /><HistoryOutlined /><EllipsisOutlined /></div>
       {readingOpen ? <button type="button" className="gc-inspector-toggle" aria-controls={inspectorId} aria-expanded={!inspectorCollapsed} aria-label={inspectorCollapsed ? '展开阶段详情' : '收起阶段详情'} title={inspectorCollapsed ? '展开阶段详情' : '收起阶段详情'} onClick={() => setInspectorCollapsed(value => !value)}>{inspectorCollapsed ? <LeftOutlined aria-hidden /> : <RightOutlined aria-hidden />}</button> : null}

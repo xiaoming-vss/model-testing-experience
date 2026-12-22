@@ -1,3 +1,4 @@
+import type { ExecutionConfigResult } from './useExecutionConfig'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useProjectAccess } from '@/domain/projects/hooks/useProjectAccess'
@@ -31,10 +32,27 @@ import {
   resolveContinuation,
   saveSourceIsCurrent,
   type ConfigSaveSource,
-  type InterfaceConfigWorkspaceProps,
+  type InterfaceConfigWorkspaceProps as BaseWorkspaceProps,
 } from './configWorkspaceModel'
 
-export { configSaveSource, type ConfigSaveSource, type InterfaceConfigWorkspaceProps }
+export { configSaveSource, type ConfigSaveSource }
+export type InterfaceConfigWorkspaceProps = Omit<BaseWorkspaceProps, 'chooseConnection'> &
+  Pick<Parameters<typeof useConnectionSession>[0], 'chooseConnection'>
+
+function useLatestView(view: LatestViewState) {
+  const latest = useRef(view)
+  useLayoutEffect(() => { latest.current = view }, [view])
+  return latest
+}
+
+const rematchOptions = {
+  title: '重新匹配接口', okText: '开始匹配', showInstruction: false,
+  summary: '重新捕获需求关联接口并保存为新候选，采用后替换当前清单。',
+}
+const adoptAndExtractOptions = {
+  title: '采用并生成 · 接口配置提取', okText: '采用并开始生成', showInstruction: true,
+  summary: '将采用当前候选接口清单，并立即启动接口配置提取。',
+}
 
 export function useConfigWorkspace({
   actorId, projectId, requirementId, open, chooseConnection, onOpenExtraction, onRecordExtraction,
@@ -61,14 +79,9 @@ export function useConfigWorkspace({
   const viewKey = JSON.stringify([requirementId, isCurrentView, shownId,
     isCurrentView ? slot?.currentToken : selected?.candidateToken, isCurrentView ? (seed?.seedToken ?? legacySourceState) : selected?.currentAttemptId])
   const writable = open && canChange && !running && !version.readError
-  const latestView = useRef<LatestViewState>({
+  const latestView = useLatestView({
     requirementId, viewKey, isCurrentView, base, attempt: state.attempt, running: captureActive, readError: version.readError, writable,
   })
-  useLayoutEffect(() => {
-    latestView.current = {
-      requirementId, viewKey, isCurrentView, base, attempt: state.attempt, running: captureActive, readError: version.readError, writable,
-    }
-  }, [requirementId, viewKey, isCurrentView, base, state.attempt, captureActive, version.readError, writable])
 
   const openExtraction = (result: ConfigContinuation) => {
     const target = configExtractionTarget(result)
@@ -97,12 +110,12 @@ export function useConfigWorkspace({
       ...(request.mode === 'legacy' ? { legacyPage: request.legacyPage, legacyPageSize: request.legacyPageSize } : {}),
       base: runBase, invalidated: Boolean(slot?.invalidatedAt),
     }
-    void withConnection(async (connectionId, signal) => {
+    void withConnection(async ({ connectionId }, signal) => {
       const resolved = await resolveRunBody(client, latestView, clicked, signal)
       if (!mounted.current || resolved.kind === 'aborted') return
       if (resolved.kind === 'error') { setLocalError(resolved.message); return }
       await submit({ kind: 'run', body: { connectionId, ...resolved.body } })
-    }, { alwaysConfirm: true })
+    }, rematchOptions)
   }
 
   async function createCandidate(body: { interfaceIds?: string[]; legacySource?: ReturnType<typeof configLegacySource> }) {
@@ -165,18 +178,20 @@ export function useConfigWorkspace({
       action: 'adopt' as const, candidateId: selected.candidateId, expectedCurrentToken: slot.currentToken,
       expectedCandidateToken: selected.candidateToken, expectedAttemptId: selected.currentAttemptId,
     }
-    const commit = async (connectionId?: string) => {
+    const commit = async (result?: ExecutionConfigResult) => {
       setLocalError(undefined)
-      const receipt = await submit({ kind: 'adopt', body: connectionId ? { ...identity, continueAfter: true, connectionId } : identity })
+      const receipt = await submit({ kind: 'adopt', body: result ? {
+        ...identity, continueAfter: true, connectionId: result.connectionId, instruction: result.instruction || undefined,
+      } : identity })
       if (receipt?.kind === 'adopt') await acceptAdoption(receipt)
     }
-    if (continueAfter) await withConnection(commit)
+    if (continueAfter) await withConnection(commit, adoptAndExtractOptions)
     else await commit()
   }
 
-  async function retryExtraction(connectionId: string) {
+  async function retryExtraction({ connectionId, instruction }: ExecutionConfigResult) {
     if (!continuation) return
-    const receipt = await submit({ kind: 'continueExtraction', body: { connectionId, observed: continuation } })
+    const receipt = await submit({ kind: 'continueExtraction', body: { connectionId, instruction: instruction || undefined, observed: continuation } })
     if (receipt?.kind === 'continueExtraction' && mounted.current) onOpenExtraction(receipt.target)
   }
 

@@ -35,14 +35,6 @@ vi.mock('../api/repositoryProfile.api', () => ({
     getRepositoryProfileTaskRuns: vi.fn(),
   },
 }))
-const choosePersonalLlm = vi.fn<(options?: { alwaysConfirm?: boolean; signal?: AbortSignal }) => Promise<string>>(async () => 'llm')
-vi.mock('../hooks/usePersonalLlmChoice', () => ({
-  usePersonalLlmChoice: () => ({
-    choose: choosePersonalLlm,
-    chooseRun: async () => ({ connectionId: 'llm', checkpointEnabled: true, instruction: '只覆盖登录接口' }),
-    dialog: null,
-  }),
-}))
 vi.mock('@/domain/projects/hooks/useProjectAccess', () => ({ useProjectAccess: () => ({ can: () => true }) }))
 
 const clients: QueryClient[] = []
@@ -443,6 +435,8 @@ it('单击 API 首阶段后从候选工作区发起生成', async () => {
   await screen.findByRole('dialog', { name: '接口配置提取 · 候选与当前内容' })
   const inspector = screen.getByRole('complementary', { name: '阶段详情' })
   await user.click(within(inspector).getByRole('button', { name: '生成新版本' }))
+  await user.type(await screen.findByLabelText('生成要求（选填）'), '只覆盖登录接口')
+  await user.click(screen.getByRole('button', { name: '开始生成' }))
   await waitFor(() => expect(run).toHaveBeenCalledWith('req', 'api', 'interface_extract', expect.objectContaining({ instruction: '只覆盖登录接口', generationMode: 'current' })))
   profiles.mockRestore(); current.mockRestore(); list.mockRestore(); run.mockRestore()
 })
@@ -885,6 +879,9 @@ it('用例图谱节点使用当前完整用例的来源运行', async () => {
   expect(dialog.querySelector('.gc-relations-toolbar')).toBeNull()
   expect(within(inspector).getByRole('heading', { name: '阅读工具' })).toBeInTheDocument()
   await user.click(await within(inspector).findByRole('button', { name: '生成图谱' }))
+  await screen.findByText('生成用例图谱')
+  expect(runRelations).not.toHaveBeenCalled()
+  await user.click(await screen.findByRole('button', { name: '开始生成' }))
   await waitFor(() => expect(runRelations).toHaveBeenCalledWith('req', expect.objectContaining({ currentToken: 'current-token', connectionId: 'llm' })))
   profiles.mockRestore(); current.mockRestore(); relations.mockRestore(); runRelations.mockRestore()
 })
@@ -1207,16 +1204,17 @@ it('全景内打开接口配置并点击重新匹配时强制先弹模型确认�
   vi.spyOn(interfaceConfigApi, 'list').mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 })
   vi.spyOn(interfaceConfigApi, 'attempt').mockResolvedValue({ attempt: null })
   const run = vi.spyOn(interfaceConfigApi, 'run').mockImplementation(async (_req, body) => ({ requestId: body.requestId, attemptId: 'att-1', status: 'queued', replayed: false }))
-  choosePersonalLlm.mockResolvedValueOnce('chosen-llm-2')
   mount()
   const user = userEvent.setup()
   await user.click(await screen.findByRole('button', { name: '选择API 测试分组' }))
   expect(await screen.findByRole('dialog', { name: '仓库画像 · 接口匹配' })).toBeVisible()
   const inspector = screen.getByRole('complementary', { name: '阶段详情' })
   await user.click(await within(inspector).findByRole('button', { name: '重新匹配' }))
-  await waitFor(() => expect(choosePersonalLlm).toHaveBeenCalledWith(expect.objectContaining({ alwaysConfirm: true, signal: expect.any(AbortSignal) })))
+  await screen.findByText('重新匹配接口')
+  expect(run).not.toHaveBeenCalled()
+  await user.click(await screen.findByRole('button', { name: '开始匹配' }))
   await waitFor(() => expect(run).toHaveBeenCalledWith('req', expect.objectContaining({
-    connectionId: 'chosen-llm-2',
+    connectionId: 'llm',
     base: { kind: 'current', expectedCurrentToken: 'adopt-tok' },
   })))
   run.mockRestore()
@@ -1306,6 +1304,8 @@ it('仓库画像统一工作区支持顶部视图分段切换、动态侧栏与�
   const adoptBtn = await within(inspector).findByRole('button', { name: '采用并生成接口用例' })
   await waitFor(() => expect(adoptBtn).toBeEnabled())
   await user.click(adoptBtn)
+  await screen.findByText('采用并生成 · 接口配置提取')
+  await user.click(await screen.findByRole('button', { name: '采用并开始生成' }))
   await waitFor(() => expect(adoptSpy).toHaveBeenCalledWith('req', 'api', 'interface_config', expect.objectContaining({
     candidateId: 'cfg-cand-1', continueAfter: true,
   })))

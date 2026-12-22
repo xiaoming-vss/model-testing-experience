@@ -1,3 +1,5 @@
+import { MemoryRouter } from 'react-router-dom'
+import { useStageRunPrompt } from './StageRunModal'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -57,10 +59,19 @@ function mountRecovery(actorId = 'actor') {
   const onRetry = vi.fn((target: ConfigExtractionTarget) => configExtractionSelection(actorId, 'project', 'req').remember({
     candidateId: target.configCandidateId, contentToken: target.currentToken,
   }))
-  const rendered = render(<QueryClientProvider client={client}><ConfigExtractionRecovery open actorId={actorId}
-    projectId="project" requirementId="req" onClose={() => undefined} fallback={() => <p>普通候选工作区</p>}
-    inspectorContainer={side} inspectorActionContainer={dock}
-    chooseConnection={async () => ({ connectionId: 'llm', instruction: '' })} onRetryConfig={onRetry} /></QueryClientProvider>)
+  client.setQueryDefaults(['llmConnections'], { staleTime: Infinity })
+  client.setQueryData(['llmConnections', 'project', 'select'], [{ connectionId: 'llm', name: '本人模型', status: 'active' }])
+  function Host() {
+    const runPrompt = useStageRunPrompt('project')
+    return <>{runPrompt.dialog}
+      <ConfigExtractionRecovery open actorId={actorId}
+        projectId="project" requirementId="req" onClose={() => undefined} fallback={() => <p>普通候选工作区</p>}
+        inspectorContainer={side} inspectorActionContainer={dock}
+        chooseConnection={runPrompt.prompt}
+        onRetryConfig={onRetry} />
+    </>
+  }
+  const rendered = render(<QueryClientProvider client={client}><MemoryRouter><Host /></MemoryRouter></QueryClientProvider>)
   return { side, dock, onRetry, close: () => { rendered.unmount(); side.remove(); dock.remove() } }
 }
 
@@ -93,9 +104,14 @@ it.each([true, false])('recovers A with writes disabled and attempt already pres
   expect(screen.queryByRole('button', { name: '返回流程' })).not.toBeInTheDocument()
   expect(within(first.side).getByText('提取记录')).toBeVisible()
   fireEvent.click(await within(first.dock).findByRole('button', { name: '重试提取' }))
+  await screen.findByText('重试接口配置提取')
+  expect(commands).toHaveLength(0)
+  fireEvent.change(screen.getByLabelText('生成要求（选填）'), { target: { value: '覆盖登录' } })
+  fireEvent.click(screen.getByRole('button', { name: '开始提取' }))
   await waitFor(() => expect(first.onRetry).toHaveBeenCalledWith({ attemptId: 'extract-a2', confirmationId: null,
     configCandidateId: 'config-a', configSnapshotId: 'snapshot-a', currentToken: 'token-a' }))
   expect(commands).toEqual([expect.objectContaining({
+    instruction: '覆盖登录',
     requiredCurrentSource: { chainKind: 'api', stage: 'interface_config', sourceKind: 'current', expectedCurrentToken: 'token-a' },
     continuationRetry: { expectedAttemptId: hasAttempt ? 'extract-a' : null },
   })])
@@ -172,6 +188,7 @@ it('refreshes exact attempt details when a conflict changes the state of the sam
     content: JSON.stringify({ '已完成的同次提取': { method: 'GET', path: '/completed' } }) } as never)
   const view = mountRecovery()
   fireEvent.click(await within(view.dock).findByRole('button', { name: '重试提取' }))
+  fireEvent.click(await screen.findByRole('button', { name: '开始提取' }))
   expect(await screen.findByRole('heading', { name: '已完成的同次提取' })).toBeVisible()
   expect(view.onRetry).not.toHaveBeenCalled()
   expect(fetcher.mock.calls.filter(([path]) => path === `${api}/interface_extract/candidate-run`)).toHaveLength(1)

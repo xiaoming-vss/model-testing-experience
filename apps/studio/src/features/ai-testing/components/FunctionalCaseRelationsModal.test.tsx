@@ -1,3 +1,5 @@
+import { MemoryRouter } from 'react-router-dom'
+import { useStageRunPrompt } from './StageRunModal'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -24,9 +26,19 @@ beforeEach(() => {
   vi.mocked(generationCandidatesApi.runRelations).mockResolvedValue({ attemptId: 'graph', replayed: false })
 })
 afterEach(() => { cleanup(); inspector.remove(); client.clear(); vi.clearAllMocks() })
+vi.mock('@/domain/projects/hooks/useProjectAccess', () => ({ useProjectAccess: () => ({ can: () => true }) }))
+function Host() {
+  const runPrompt = useStageRunPrompt('project')
+  return <>{runPrompt.dialog}
+    <FunctionalCaseRelationsModal open projectId="project" candidate={{ requirementId: 'req', currentToken: 'token' }}
+      inspectorContainer={inspector} inspectorActionContainer={inspector} onClose={() => {}} chooseConnection={runPrompt.prompt} />
+  </>
+}
 function mount() {
+  client.setQueryDefaults(['llmConnections'], { staleTime: Infinity })
+  client.setQueryData(['llmConnections', 'project', 'select'], [{ connectionId: 'llm', name: '本人模型', status: 'active' }])
   render(<TestThemeProvider><QueryClientProvider client={client}>
-    <FunctionalCaseRelationsModal open projectId="project" candidate={{ requirementId: 'req', currentToken: 'token' }} inspectorContainer={inspector} inspectorActionContainer={inspector} onClose={() => {}} chooseConnection={async () => 'llm'} />
+    <MemoryRouter><Host /></MemoryRouter>
   </QueryClientProvider></TestThemeProvider>)
 }
 
@@ -40,6 +52,11 @@ it('入队后持续刷新，等待真实产物出现再显示图谱', async () =
   mount()
   const user = userEvent.setup()
   await user.click(await screen.findByRole('button', { name: '生成图谱' }))
+  await screen.findByText('生成用例图谱')
+  expect(await screen.findByText('本人模型')).toBeInTheDocument()
+  expect(screen.queryByLabelText('生成要求（选填）')).toBeNull()
+  expect(generationCandidatesApi.runRelations).not.toHaveBeenCalled()
+  await user.click(screen.getByRole('button', { name: '开始生成' }))
   expect(await screen.findByText('已提交图谱生成')).toBeInTheDocument()
   await waitFor(() => expect(generationCandidatesApi.relations).toHaveBeenCalledTimes(2))
   expect(await screen.findByTestId('relations-content')).toHaveTextContent('P01')
@@ -63,6 +80,11 @@ it('以当前完整用例令牌提交生成请求', async () => {
   mount()
   const user = userEvent.setup()
   await user.click(await screen.findByRole('button', { name: '生成图谱' }))
+  await screen.findByText('生成用例图谱')
+  expect(await screen.findByText('本人模型')).toBeInTheDocument()
+  expect(screen.queryByLabelText('生成要求（选填）')).toBeNull()
+  expect(generationCandidatesApi.runRelations).not.toHaveBeenCalled()
+  await user.click(screen.getByRole('button', { name: '开始生成' }))
   await waitFor(() => expect(generationCandidatesApi.runRelations).toHaveBeenCalledWith('req', expect.objectContaining({ currentToken: 'token', connectionId: 'llm', requestId: expect.any(String) })))
   expect(await screen.findByTestId('relations-content')).toHaveTextContent('P01')
 })

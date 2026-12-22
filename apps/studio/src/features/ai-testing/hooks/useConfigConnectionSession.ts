@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
+import type { StageRunPromptOptions, useStageRunPrompt } from '../components/StageRunModal'
+import type { ExecutionConfigResult } from './useExecutionConfig'
 import type { QueryClient } from '@tanstack/react-query'
 import {
   interfaceConfigApi,
@@ -212,11 +214,13 @@ export async function resolveRunBody(
   return syncBaseFresh(client, latest, clicked)
 }
 
+export const retryExtractionOptions: StageRunPromptOptions = { title: '重试接口配置提取', okText: '开始提取', showInstruction: true }
+
 export function useConnectionSession({
   open, chooseConnection, saveOpen, mounted, setLocalError,
 }: {
   open: boolean
-  chooseConnection: (options?: { alwaysConfirm?: boolean; signal?: AbortSignal }) => Promise<string>
+  chooseConnection: ReturnType<typeof useStageRunPrompt>['prompt']
   saveOpen: RefObject<boolean>
   mounted: RefObject<boolean>
   setLocalError: (value?: string) => void
@@ -255,8 +259,8 @@ export function useConnectionSession({
   }, [choosing, restoreTick, mounted])
 
   async function withConnection(
-    action: (id: string, signal: AbortSignal) => Promise<void>,
-    options?: { alwaysConfirm?: boolean },
+    action: (result: ExecutionConfigResult, signal: AbortSignal) => Promise<void>,
+    options: StageRunPromptOptions = retryExtractionOptions,
   ) {
     if (choiceOpen.current || saveOpen.current) return
     const controller = new AbortController()
@@ -269,11 +273,11 @@ export function useConnectionSession({
       if (mounted.current && choiceOpen.current && sessionAbort.current === controller) setChoosing(true)
     }, 0)
     try {
-      const connectionId = await chooseConnection({ ...options, signal: controller.signal })
+      const result = await chooseConnection({ ...options, signal: controller.signal })
       if (!mounted.current || controller.signal.aborted) return
       window.clearTimeout(disableTimer)
       setChoosing(true)
-      await action(connectionId, controller.signal)
+      await action(result, controller.signal)
     } catch (reason) {
       shouldRestoreFocus.current = true
       if (mounted.current && !controller.signal.aborted) {
