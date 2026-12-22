@@ -8,19 +8,19 @@ logger = logging.getLogger(__name__)
 
 
 async def maintain_lease(control_plane, execution, interval, progress) -> None:
-    seconds = execution.claim.lease_seconds
+    lease_seconds = execution.claim.lease_seconds
     while execution.window.alive():
         remaining = execution.window.deadline - execution.window.clock()
-        await asyncio.sleep(min(interval, seconds / 3, remaining / 2))
+        await asyncio.sleep(min(interval, lease_seconds / 3, remaining / 2))
         if not execution.window.alive():
             return
         started = time.monotonic()
         try:
             async with asyncio.timeout(execution.window.deadline - execution.window.clock()):
-                seconds = await control_plane.heartbeat(
+                lease_seconds = await control_plane.heartbeat(
                     execution.claim.job_id, execution.claim.identity()
                 )
-            if not execution.window.renew(started, seconds):
+            if not execution.window.renew(started, lease_seconds):
                 return
         except (ControlPlaneError, TimeoutError) as error:
             status = error.status if isinstance(error, ControlPlaneError) else 0
