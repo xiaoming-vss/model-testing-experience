@@ -239,10 +239,11 @@ export const interfaceConfigApi = {
     send<AdoptionCheck>(`${path(requirementId)}/adoption/check`, body),
   adopt: (requirementId: string, body: CandidateAdoptBody) =>
     generationCandidatesApi.adopt(requirementId, 'api', INTERFACE_CONFIG_STAGE, body),
-  continueExtraction: (requirementId: string, body: { requestId: string; connectionId: string; observed: ConfigRetryObservation }) =>
+  continueExtraction: (requirementId: string, body: { requestId: string; connectionId: string; instruction?: string; observed: ConfigRetryObservation }) =>
     generationCandidatesApi.run(requirementId, 'api', 'interface_extract', {
       requestId: body.requestId,
       connectionId: body.connectionId,
+      ...(body.instruction ? { instruction: body.instruction } : {}),
       requiredCurrentSource: interfaceConfigCurrentSource(body.observed.contentToken),
       continuationRetry: { expectedAttemptId: body.observed.attemptId },
     }),

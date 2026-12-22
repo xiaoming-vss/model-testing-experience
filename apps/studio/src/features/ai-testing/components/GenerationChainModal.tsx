@@ -44,7 +44,7 @@ export function GenerationChainModal({ workspace, requirementId, requirementName
       perfTarget={selected.perfTarget} openPerf={target=>{if(canNavigateAway())workspace.openStage('perf',target.stage,target)}}
       projectId={projectId} kind={selected.kind} stage={stage} open={open} onClose={onClose}
       inspectorContainer={inspectorContainer} inspectorActionContainer={inspectorActionContainer} runSourceGuard={runSourceGuard}
-      chooseConnection={() => workspace.personalLlm.chooseRun(false, { label: '生成要求（选填）', placeholder: '补充本次生成需要关注的内容' })}
+      chooseConnection={() => workspace.runPrompt.prompt({ title: `生成新版本 · ${stage?.label ?? '阶段'}`, okText: '开始生成', showInstruction: true })}
       uiSourceOptions={uiSourceOptions} onOpenProfile={onOpenProfile} chooseGitlab={chooseGitlab} gitlabDialog={gitlabDialog} /></Suspense>
     : <GenerationArtifactFrame open={open} onCancel={onClose} footer={null}
     className="generation-chain-modal" title={stage?.label ?? '阶段详情'}>
@@ -62,7 +62,7 @@ export function GenerationChainModal({ workspace, requirementId, requirementName
   </GenerationArtifactFrame>
   if (!open || selected.kind !== 'api' || selected.stage !== 'interface_extract') return generic()
   const extractionProps = { stage, open, onClose, actorId, requirementId, requirementName, projectId, inspectorContainer,
-    inspectorActionContainer, chooseConnection: () => workspace.personalLlm.chooseRun(false) }
+    inspectorActionContainer, chooseConnection: workspace.runPrompt.prompt }
   return <Suspense fallback={<Spin />}>
     <ConfigExtractionRecovery key={`${actorId}:${projectId}:${requirementId}:${extractionTarget?.attemptId ?? 'open'}`} {...extractionProps}
       target={extractionTarget} fallback={generic} onRetryConfig={openConfigExtraction} />

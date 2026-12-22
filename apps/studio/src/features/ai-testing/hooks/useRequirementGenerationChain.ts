@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { RUN_HISTORY_POLL_INTERVAL } from '@/domain/runs/polling'
 import { generationChainApi, type GenerationChainKind } from '../api/generationChain.api'
 import { requirementDesignApi } from '../api/requirementDesign.api'
-import { usePersonalLlmChoice } from './usePersonalLlmChoice'
+import { useStageRunPrompt } from '../components/StageRunModal'
 
 export type PerfTarget = {stage:string;candidateId:string;snapshotId:string;itemId:string}
 export type SelectedChainStage = { perfTarget?:PerfTarget; kind: GenerationChainKind; stage: string }
@@ -34,7 +34,7 @@ export function useRequirementGenerationChain({ requirementId, projectId, enable
 }) {
   const client = useQueryClient()
   const [selected, setSelected] = useState<SelectedChainStage>()
-  const personalLlm = usePersonalLlmChoice(projectId)
+  const runPrompt = useStageRunPrompt(projectId)
   const overview = useQuery({
     queryKey: OVERVIEW_KEY(requirementId),
     queryFn: () => generationChainApi.overview(requirementId),
@@ -57,7 +57,7 @@ export function useRequirementGenerationChain({ requirementId, projectId, enable
     setSelected({ kind, stage: stageName, perfTarget })
   }, [])
   const clearStage = useCallback(() => setSelected(undefined), [])
-  return { overview, detail, chain, stage, selected, refresh, openStage, clearStage, personalLlm }
+  return { overview, detail, chain, stage, selected, refresh, openStage, clearStage, runPrompt }
 }
 
 export type GenerationChainWorkspace = ReturnType<typeof useRequirementGenerationChain>

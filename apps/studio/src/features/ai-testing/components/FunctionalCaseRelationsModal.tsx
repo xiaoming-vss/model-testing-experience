@@ -1,3 +1,4 @@
+import type { useStageRunPrompt } from './StageRunModal'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Button, Tooltip } from 'antd'
 import { createPortal } from 'react-dom'
@@ -15,7 +16,7 @@ export function FunctionalCaseRelationsModal({ open, onClose, projectId, disable
   onClose: () => void
   projectId: string
   disabled?: boolean
-  chooseConnection: () => Promise<string>
+  chooseConnection: ReturnType<typeof useStageRunPrompt>['prompt']
   inspectorContainer?: HTMLElement | null
   inspectorActionContainer?: HTMLElement | null
   candidate: CandidateRelationsSource
@@ -30,7 +31,10 @@ export function FunctionalCaseRelationsModal({ open, onClose, projectId, disable
   const sidebarMode = Boolean(inspectorContainer && inspectorActionContainer)
   const graph = useMutation({
     mutationFn: async () => {
-      const connectionId = await chooseConnection()
+      const { connectionId } = await chooseConnection({
+        title: failed ? '重新生成用例图谱' : '生成用例图谱', okText: '开始生成', showInstruction: false,
+        summary: '基于当前采用的完整用例派生用例关联图。',
+      })
       const body = { currentToken: candidate.currentToken, connectionId }
       return generationCandidatesApi.runRelations(candidate.requirementId, { ...body, requestId: pendingRequest.forInput(JSON.stringify(body)) })
     },
@@ -39,7 +43,7 @@ export function FunctionalCaseRelationsModal({ open, onClose, projectId, disable
       message.success('已提交图谱生成')
       await client.invalidateQueries({ queryKey: relationQueryKey(candidate) })
     },
-    onError: reason => { if (getErrorMessage(reason) !== '已取消操作') message.error(getErrorMessage(reason)) },
+    onError: reason => { if (!['已取消操作', '已取消上一次操作', '页面已关闭'].includes(getErrorMessage(reason))) message.error(getErrorMessage(reason)) },
   })
   const action = <>
       <Tooltip title={!ready && !generating ? runQuery.isPending ? '正在读取运行状态' : runQuery.error ? getErrorMessage(runQuery.error) : '完整用例采用后才能生成图谱' : undefined}>
