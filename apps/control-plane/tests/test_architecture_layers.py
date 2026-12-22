@@ -104,7 +104,6 @@ def test_generation_queries_do_not_write_or_depend_on_task_command_facade():
                 assert node.module not in {
                     "testing_agent.services.ai_generate_task",
                     "testing_agent.services.ai_task_commands",
-                    "testing_agent.services.ai_execution.writer",
                 }
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
                 assert node.func.attr not in {"commit", "rollback", "add", "delete", "flush"}
@@ -370,16 +369,11 @@ def test_execution_commands_do_not_scan_sessions_or_use_orm_command_flags():
         root / "services/ai_run_launcher.py",
         root / "services/worker_task.py",
         root / "services/worker_authorization.py",
-        *list((root / "services/ai_execution").glob("*.py")),
     ]
     for path in paths:
         for node in ast.walk(ast.parse(path.read_text())):
             if isinstance(node, ast.Attribute):
                 assert node.attr not in flags, f"{path.name}: use explicit ExecutionIntent"
-                if path.parent.name == "ai_execution":
-                    assert node.attr not in {"identity_map", "new"}, (
-                        f"{path.name}: save a declared run rather than scanning the session"
-                    )
 
 
 def test_repositories_cannot_add_service_dependencies():

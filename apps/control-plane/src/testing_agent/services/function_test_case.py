@@ -8,7 +8,7 @@ from testing_agent.core.errors import (
     ErrNotFound,
 )
 from testing_agent.core.sid import new_id
-from testing_agent.domain.function_case_content import CaseContent, set_legacy_content
+from testing_agent.domain.function_case_content import CaseContent, from_legacy, legacy_fields
 from testing_agent.domain.function_case_query import FunctionCaseQuery
 from testing_agent.models.function_test_case import FunctionTestCase
 from testing_agent.repositories.function_test_case import FunctionTestCaseRepository
@@ -72,42 +72,26 @@ class FunctionTestCaseService:
 
     async def update(self, user_id: str, case_id: str, body: dict[str, Any]) -> dict:
         case = await self.access.get_accessible_entity(user_id, case_id, action="write")
-        body = dict(body)
-        structured = body.pop("content", None)
-        legacy = {}
-        for key, alias in (
-            ("preconditions", "preconditions"),
-            ("steps", "steps"),
-            ("expected_results", "expectedResults"),
-        ):
-            if key in body:
-                legacy[key] = body.pop(key)
-            elif alias in body:
-                legacy[key] = body.pop(alias)
+        structured = body.get("content")
         if structured is not None:
             case.content_json = CaseContent.model_validate(structured).model_dump()
-        elif legacy:
-            set_legacy_content(
-                case,
-                **{
-                    key: legacy.get(key, getattr(case, key))
-                    for key in ("preconditions", "steps", "expected_results")
-                },
-            )
-        apply_patch(
-            case,
-            body,
-            {
-                "module",
-                "title",
-                "preconditions",
-                "steps",
-                "expected_results",
-                "priority",
-                "case_type",
-                "order_no",
-            },
-        )
+        elif body.keys() & {"preconditions", "steps", "expected_results", "expectedResults"}:
+            # A legacy text round trip can split a single numbered paragraph.
+            # Convert only the section submitted by the caller.
+            content = dict(case.content_json)
+            if "preconditions" in body:
+                content["preconditions"] = from_legacy(body["preconditions"])["preconditions"]
+            if body.keys() & {"steps", "expected_results", "expectedResults"}:
+                previous = legacy_fields(content)
+                content["steps"] = from_legacy(
+                    steps=body.get("steps", previous["steps"]),
+                    expected_results=body.get(
+                        "expected_results",
+                        body.get("expectedResults", previous["expected_results"]),
+                    ),
+                )["steps"]
+            case.content_json = content
+        apply_patch(case, body, {"module", "title", "priority", "case_type", "order_no"})
         await self.repository.commit()
         await self.repository.refresh(case)
         return dump(FunctionCaseResponse, case)

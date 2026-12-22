@@ -21,7 +21,12 @@ def numbered_parts(value: str):
     matches = list(re.finditer(r"(?m)^\s*(\d+)[.、．)）]\s*", value))
     if not matches or value[: matches[0].start()].strip():
         return None
-    if [int(m.group(1)) for m in matches] != list(range(1, len(matches) + 1)):
+    try:
+        sequential = all(int(m.group(1)) == i for i, m in enumerate(matches, 1))
+    except ValueError:
+        # A digit run beyond Python's integer limit is prose, not a list index.
+        return None
+    if not sequential:
         return None
     return [
         value[m.end() : matches[i + 1].start() if i + 1 < len(matches) else len(value)].strip()

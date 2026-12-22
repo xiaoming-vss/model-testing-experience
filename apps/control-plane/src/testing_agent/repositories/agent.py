@@ -2,7 +2,6 @@ from datetime import datetime, timedelta
 
 from sqlalchemy import delete, or_, select, update
 from sqlalchemy.engine import CursorResult
-from sqlalchemy.exc import IntegrityError
 
 from testing_agent.core.errors import ErrTooManyLoginAttempts
 from testing_agent.core.sid import new_id
@@ -130,11 +129,6 @@ class AgentRepository(BaseRepository):
         if row.attempt_count >= maximum:
             raise ErrTooManyLoginAttempts()
         row.attempt_count += 1
-        try:
-            await self.commit()
-        except IntegrityError as exc:
-            await self.rollback()
-            raise ErrTooManyLoginAttempts() from exc
 
     async def cleanup(self, now: datetime):
         await self.session.execute(delete(AgentDevice).where(AgentDevice.expires_at <= now))

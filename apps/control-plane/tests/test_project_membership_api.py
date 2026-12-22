@@ -727,3 +727,43 @@ def test_material_candidate_reexecution_uses_current_actor(api, operation, creat
     response = api.get(f"/internal/ai-worker/tasks/{new_worker_id}/llm-credentials")
     assert response.status_code == 200, response.text
     assert response.json()["apiKey"] == f"{operator_role}-key"
+
+
+def test_admin_transfer_keeps_actual_previous_owner_as_member(api):
+    from sqlalchemy import update
+
+    from testing_agent.models.user import User
+
+    previous, owner = account(api, "previous")
+    target, member = account(api, "target")
+    admin, operator = account(api, "operator")
+    pid = project(api, owner)
+
+    async def promote():
+        async with api.app.state.test_sessions() as session:
+            await session.execute(
+                update(User)
+                .where(User.user_id == admin["userId"])
+                .values(is_super_admin=True, super_admin_slot=1)
+            )
+            await session.commit()
+
+    asyncio.run(promote())
+    path = f"/v1/projects/{pid}"
+    assert (
+        api.post(
+            path + "/members", headers=owner, json={"name": "target", "role": "viewer"}
+        ).status_code
+        == 200
+    )
+    transfer = api.post(
+        path + "/transfer-ownership", headers=operator, json={"userId": target["userId"]}
+    )
+    assert transfer.status_code == 200, transfer.text
+    assert transfer.json()["data"]["role"] == "owner"
+    members = api.get(path + "/members", headers=member).json()["data"]["items"]
+    assert {item["userId"]: item["role"] for item in members} == {
+        previous["userId"]: "member",
+        target["userId"]: "owner",
+    }
+    assert api.get(path, headers=owner).json()["data"]["role"] == "member"

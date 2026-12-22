@@ -137,7 +137,7 @@ def test_sprint_list_omits_removed_zentao_bindings(lists):
     response = read(f"/v1/projects/{pid}/sprints")
     assert response.status_code == 200, response.text
     rows = {row["sprintId"]: row for row in response.json()["data"]["items"]}
-    assert set(rows) == {"s1", "s2"}
+    assert list(rows) == ["s2", "s1"]
     assert all("zentaoBinding" not in row for row in rows.values())
     assert not any("FROM resource_bindings" in s for s in sql)
 
@@ -150,3 +150,56 @@ def test_project_requirement_lists_validate_scope_and_page_bounds(lists):
         assert read(f"/v1/projects/{pid}/requirements?{params}").status_code == 400
     beyond = read(f"/v1/projects/{pid}/requirements?page=3&pageSize=20").json()["data"]
     assert beyond == {"total": 25, "items": []}
+
+
+def test_duplicate_renames_return_domain_conflicts(api):  # noqa: F811
+    from support.project_api import requirement
+
+    _, owner = account(api, "owner")
+    pid = project(api, owner)
+    rid = requirement(api, owner, pid)
+    sid = api.get(f"/v1/requirements/{rid}", headers=owner).json()["data"]["sprintId"]
+    assert (
+        api.post(
+            f"/v1/sprints/{sid}/requirements", headers=owner, json={"name": "taken"}
+        ).status_code
+        == 200
+    )
+    assert (
+        api.post(
+            f"/v1/projects/{pid}/sprints",
+            headers=owner,
+            json={
+                "name": "taken",
+                "startTime": NOW.isoformat(),
+                "endTime": (NOW + timedelta(days=1)).isoformat(),
+            },
+        ).status_code
+        == 200
+    )
+    suites = f"/v1/requirements/{rid}/function-test-suites"
+    suite = api.post(suites, headers=owner, json={"name": "suite"}).json()["data"]["suiteId"]
+    assert api.post(suites, headers=owner, json={"name": "taken"}).status_code == 200
+    assert api.post(suites, headers=owner, json={"name": "taken"}).status_code == 409
+    for path, code, original in [
+        (f"/v1/function-test-suites/{suite}", 3202, "suite"),
+        (f"/v1/sprints/{sid}", 2102, "iteration"),
+        (f"/v1/requirements/{rid}", 2202, "req"),
+    ]:
+        response = api.patch(path, headers=owner, json={"name": "taken"})
+        assert response.status_code == 409, response.text
+        assert response.json()["code"] == code
+        assert api.get(path, headers=owner).json()["data"]["name"] == original
+
+
+def test_mysql_name_conflict_only_maps_the_business_key():
+    from sqlalchemy.exc import IntegrityError
+
+    from testing_agent.services.name_conflict import name_conflict
+
+    def duplicate(key):
+        return IntegrityError(None, None, Exception(1062, f"Duplicate entry 'x' for key '{key}'"))
+
+    assert name_conflict(duplicate("sprints.uk_sprint_project_name")).code == 2102
+    assert name_conflict(duplicate("uk_project_user_name")).code == 2001
+    assert name_conflict(duplicate("sprints.sprint_id")) is None

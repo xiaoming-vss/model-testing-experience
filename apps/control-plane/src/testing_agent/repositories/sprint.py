@@ -27,7 +27,7 @@ class SprintRepository(ResourceRepository):
                 await self.session.scalars(
                     select(Sprint)
                     .where(Sprint.project_id == project_id)
-                    .order_by(Sprint.created_at.desc())
+                    .order_by(Sprint.created_at.desc(), Sprint.id.desc())
                 )
             ).all()
         )
@@ -78,9 +78,3 @@ class SprintRepository(ResourceRepository):
             )
             result[row.sprint_id] = round(success * 100.0 / executed, 1) if executed > 0 else None
         return result
-
-    def add(self, sprint: Sprint) -> None:
-        self.session.add(sprint)
-
-    async def refresh(self, sprint: Sprint) -> None:
-        await self.session.refresh(sprint)

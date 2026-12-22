@@ -16,6 +16,7 @@ from testing_agent.domain.generation_chain import (
     HISTORICAL_REQUIREMENT_STAGE,
     HISTORICAL_TEST_STAGE,
 )
+from testing_agent.domain.generation_json import parse_generation_json
 from testing_agent.domain.historical_requirement_artifacts import validate_historical_output
 from testing_agent.domain.historical_test_case_artifacts import (
     validate_drafts,
@@ -51,21 +52,9 @@ def _json_object(value: object) -> dict | None:
 
 
 def strict_json_object(content: str) -> dict[str, Any]:
-    """复平面只做浅层严格解析：拒绝重复键、NaN 与 Infinity。"""
-
-    def unique_pairs(pairs: list[tuple[Any, Any]]) -> dict:
-        result: dict[Any, Any] = {}
-        for key, value in pairs:
-            if key in result:
-                raise ValueError(f"重复字段: {key}")
-            result[key] = value
-        return result
-
-    def invalid_constant(value: str) -> None:
-        raise ValueError(f"非法 JSON 数值: {value}")
-
+    """拒绝重复字段、非有限数值和非对象产物。"""
     try:
-        value = json.loads(content, object_pairs_hook=unique_pairs, parse_constant=invalid_constant)
+        value = parse_generation_json(content)
     except ValueError as exc:
         raise dynamic_error(ErrBadRequest, "阶段产物必须是合法 JSON") from exc
     if not isinstance(value, dict) or not value:
