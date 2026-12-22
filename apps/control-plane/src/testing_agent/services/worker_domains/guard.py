@@ -21,11 +21,9 @@ def ensure_worker_lease(task: WorkerTask) -> None:
     # 409, not 400: workers end the execution on it, while a 400 is a request they sent wrong.
     if task.status not in {"claimed", "running", "stopping"}:
         raise ErrWorkerLeaseLost()
-    lease = getattr(task, "lease_expires_at", None)
-    if lease is not None:
-        lease = as_utc(lease)
-        if lease <= datetime.now(UTC):
-            raise ErrWorkerLeaseLost()
+    lease = task.lease_expires_at
+    if lease is None or as_utc(lease) <= datetime.now(UTC):
+        raise ErrWorkerLeaseLost()
 
 
 def ensure_event_identity(task: WorkerTask, body: WorkerTaskEventRequest) -> None:

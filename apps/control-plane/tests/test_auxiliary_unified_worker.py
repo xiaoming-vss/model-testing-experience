@@ -155,6 +155,7 @@ async def test_auxiliary_worker_error_preserves_previous_result(db, status):  # 
         run_id=current.id,
         status="running",
         worker_id="worker",
+        lease_expires_at=datetime.now(UTC) + timedelta(minutes=1),
     )
     db.add(queue)
     await StageWorkerTransitions(session).started(stage.id, current.id, queue.task_id)

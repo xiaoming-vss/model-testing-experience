@@ -1,3 +1,4 @@
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -93,7 +94,7 @@ async def test_ui_step_progress_checks_lease_redacts_and_notifies_after_commit(m
         run_id="run",
         worker_id="w",
         status="running",
-        lease_expires_at=None,
+        lease_expires_at=datetime.now(UTC) + timedelta(minutes=1),
     )
     run = SimpleNamespace(step_results_json=[])
     actions = []

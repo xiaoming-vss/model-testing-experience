@@ -161,3 +161,72 @@ async def test_snapshot_rejects_context_for_another_domain(domain):
     task = WorkerTask(domain=domain, task_type="case_debug", task_id="x", run_id="x")
     with pytest.raises(type(ErrBadRequest)):
         await build_snapshot(None, domain, task, context=AiWorkerContext("task", "llm"))
+
+
+@pytest.mark.parametrize("domain", ["ai", "api"])
+@pytest.mark.parametrize("status", ["claimed", "running", "stopping"])
+async def test_null_lease_rejects_owner_and_recovers_only_active_tasks(
+    db, domain, status, monkeypatch
+):
+    from unittest.mock import AsyncMock
+
+    from support.ai_execution import AsyncSessionAdapter
+
+    from testing_agent.core.errors import AppError, ErrWorkerLeaseLost
+    from testing_agent.models.ai_generation_attempt import AiGenerationAttempt
+    from testing_agent.models.ai_generation_stage import AiGenerationStage
+    from testing_agent.repositories.worker_task import WorkerTaskRepository
+    from testing_agent.schemas.workers import WorkerTaskEventRequest
+    from testing_agent.services import worker_task
+    from testing_agent.services.worker_domains.read_access import ensure_read_lease
+    from testing_agent.services.worker_lease_recovery import WorkerLeaseRecovery
+
+    seed_task(db)
+    if domain == "ai":
+        db.add(
+            AiGenerationStage(
+                id="stage", task_id="task", stage="requirement_analysis", active_attempt_id="run"
+            )
+        )
+        db.flush()
+        db.add(
+            AiGenerationAttempt(
+                id="run",
+                stage_id="stage",
+                attempt_no=1,
+                operation="generate",
+                worker_task_id="active",
+                status="running",
+                input_snapshot_json={},
+            )
+        )
+    kind = "functional_case_generate" if domain == "ai" else "api_case_run"
+    task = WorkerTask(
+        domain=domain,
+        task_id="active",
+        run_id="run",
+        worker_id="holder",
+        status=status,
+        task_type=kind,
+    )
+    pending = WorkerTask(
+        domain=domain, task_id="waiting", run_id="waiting", status="pending", task_type=kind
+    )
+    db.add_all([task, pending])
+    db.commit()
+    repository = WorkerTaskRepository(AsyncSessionAdapter(db))
+    monkeypatch.setattr(worker_task, "authorize_execution", AsyncMock())
+    with pytest.raises(AppError) as lost:
+        await worker_task.WorkerTaskService(repository).heartbeat(
+            domain, task.task_id, WorkerTaskEventRequest(worker_id="holder")
+        )
+    assert lost.value.code == ErrWorkerLeaseLost.code
+    assert task.lease_expires_at is None
+    with pytest.raises(AppError) as lost:
+        ensure_read_lease(task)
+    assert lost.value.code == ErrWorkerLeaseLost.code
+    recovery = WorkerLeaseRecovery(repository)
+    assert await recovery.expire_leases(domain) == 1
+    assert task.status in {"failed", "error", "canceled"}
+    assert pending.status == "pending"
+    assert await recovery.expire_leases(domain) == 0
