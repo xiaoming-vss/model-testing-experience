@@ -29,7 +29,7 @@ function option(user: ProjectMemberCandidate, disabled: boolean) {
 
 export function ProjectMemberPicker({ projectId, enabled, members, roles }: Props) {
   const client = useQueryClient()
-  const [userIds, setUserIds] = useState<string[]>([])
+  const [selected, setSelected] = useState<{ value: string; label: string }[]>([])
   const [role, setRole] = useState<Exclude<ProjectRole, 'owner'>>('member')
   const [search, setSearch] = useState('')
   const [keyword, setKeyword] = useState('')
@@ -44,9 +44,9 @@ export function ProjectMemberPicker({ projectId, enabled, members, roles }: Prop
     enabled,
   })
   const add = useMutation({
-    mutationFn: () => projectsApi.addProjectMembers(projectId, { userIds, role }),
+    mutationFn: () => projectsApi.addProjectMembers(projectId, { userIds: selected.map(user => user.value), role }),
     onSuccess: async () => {
-      setUserIds([])
+      setSelected([])
       setSearch('')
       setKeyword('')
       message.success('已添加项目成员')
@@ -70,7 +70,7 @@ export function ProjectMemberPicker({ projectId, enabled, members, roles }: Prop
     <div className="mb-5 flex flex-wrap items-start gap-2">
       <Select className="min-w-48 flex-1" mode="multiple" aria-label="搜索成员" placeholder="搜索用户名或邮箱"
         showSearch={{ searchValue: search, onSearch: setSearch, filterOption: false }}
-        value={userIds} onChange={setUserIds} disabled={disabled} maxCount={50} maxTagCount="responsive"
+        labelInValue value={selected} onChange={setSelected} disabled={disabled} maxCount={50} maxTagCount={3}
         loading={waiting} notFoundContent={waiting ? '搜索中…' : candidates.error ? '搜索失败' : empty}
         options={options} virtual={false} optionRender={({ data }) =>
           <div className="grid grid-cols-[1fr_auto] items-center gap-2">
@@ -78,9 +78,9 @@ export function ProjectMemberPicker({ projectId, enabled, members, roles }: Prop
             {data.disabled && <Tag>已在项目中</Tag>}
           </div>} />
       <Select className="w-36" options={roles} aria-label="新成员角色" value={role} onChange={setRole} disabled={disabled} />
-      <ProjectActionButton action="manage" projectId={projectId} type="primary" disabled={disabled || !userIds.length}
+      <ProjectActionButton action="manage" projectId={projectId} type="primary" disabled={disabled || !selected.length}
         loading={add.isPending} onClick={() => add.mutate()}>
-        {userIds.length > 1 ? `添加成员 (${userIds.length})` : '添加成员'}
+        {selected.length > 1 ? `添加成员 (${selected.length})` : '添加成员'}
       </ProjectActionButton>
     </div>
   </>

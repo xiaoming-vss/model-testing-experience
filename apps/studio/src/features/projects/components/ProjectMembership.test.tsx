@@ -139,3 +139,34 @@ it.each([
   await userEvent.type(picker, 'OWNER')
   expect((await screen.findByText('已在项目中')).closest('[role="option"]')).toHaveAttribute('aria-disabled', 'true')
 })
+
+it('跨搜索保留已选成员的用户名，并按选择顺序提交用户 ID', async () => {
+  const batches: unknown[] = []
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const path = String(input)
+    if (path.endsWith('/auth/config')) return response({ ldapEnabled: false })
+    if (path.endsWith('/members/batch')) {
+      batches.push(JSON.parse(String(init?.body)))
+      return response({ items: [] })
+    }
+    if (path.endsWith('/member-candidates?search=alice')) return response({ items: [{ userId: 'uid-101', name: 'Alice' }] })
+    if (path.endsWith('/member-candidates?search=bob')) return response({ items: [{ userId: 'uid-202', name: 'Bob' }] })
+    if (path.endsWith('/members') || path.includes('/member-candidates')) return response({ items: [] })
+    return response({ projectId: 'p', role: 'owner', permissions: permissions.owner })
+  })
+  harness(<ProjectMembersModal projectId="p" onClose={() => {}} />)
+  const picker = screen.getByRole('combobox', { name: '搜索成员' })
+  await waitFor(() => expect(picker).toBeEnabled())
+  await userEvent.type(picker, 'alice')
+  await userEvent.click(await screen.findByText('Alice'))
+  await userEvent.clear(picker)
+  await userEvent.type(picker, 'bob')
+  const chip = { selector: '.ant-select-selection-item-content' }
+  expect(screen.getByText('Alice', chip)).toBeInTheDocument()
+  const bob = await screen.findByText('Bob')
+  expect(screen.getByText('Alice', chip)).toBeInTheDocument()
+  expect(screen.queryByText('uid-101')).toBeNull()
+  await userEvent.click(bob)
+  await userEvent.click(screen.getByRole('button', { name: '添加成员 (2)' }))
+  await waitFor(() => expect(batches).toEqual([{ userIds: ['uid-101', 'uid-202'], role: 'member' }]))
+})
