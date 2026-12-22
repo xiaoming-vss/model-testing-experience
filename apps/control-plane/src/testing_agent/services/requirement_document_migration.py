@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import html
+import logging
 import re
 from pathlib import Path
 from typing import Any
@@ -17,11 +18,14 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from testing_agent.core.http_diagnostics import safe_exception_trace
 from testing_agent.domain.rich_text import has_rich_text_content, sanitize_rich_text
 from testing_agent.models.project import Project
 from testing_agent.models.requirement import Requirement
 from testing_agent.models.sprint import Sprint
+from testing_agent.repositories.requirement import RequirementRepository
 from testing_agent.schemas.stored_file import FileUploadRequest
+from testing_agent.services.project_access import lock_project_access
 from testing_agent.services.stored_file import StoredFileService
 
 _PARAGRAPH_BREAK = re.compile(r"\n{2,}")
@@ -62,6 +66,18 @@ async def _context(session: AsyncSession, requirement: Requirement) -> tuple[str
     return sprint.project_id, project.user_id
 
 
+def _source(row: Requirement) -> tuple[str, ...]:
+    return (
+        row.sprint_id,
+        row.document_type,
+        row.document_content,
+        row.document_filename,
+        row.document_file_id,
+        row.document_hash,
+        row.document_download_url,
+    )
+
+
 async def _convert(
     files: StoredFileService,
     requirement: Requirement,
@@ -71,6 +87,8 @@ async def _convert(
     owner_id: str,
     filename: str,
 ) -> str:
+    source = _source(requirement)
+    requirement_id = requirement.requirement_id
     data = content.encode("utf-8")
     ticket = await files.initiate(
         owner_id,
@@ -82,22 +100,44 @@ async def _convert(
             purpose="requirement",
         ),
     )
-    staged = await files.get(ticket["fileId"])
+    file_id = ticket["fileId"]
+    staged = await files.get(file_id)
+    bucket, key = staged.bucket, staged.staging_key
+    await files.session.rollback()
     await asyncio.to_thread(
         files.storage.client.put_object,
-        Bucket=staged.bucket,
-        Key=staged.staging_key,
+        Bucket=bucket,
+        Key=key,
         Body=data,
     )
-    await files.complete(owner_id, staged.file_id)
-    row = await files.get(staged.file_id)
-    await files.attach(
+    await files.complete(owner_id, file_id)
+
+    # Upload and verification commit independently. Re-read the source under
+    # locks before attaching so concurrent edits survive a stale conversion.
+    session = files.session
+    project, _ = await lock_project_access(session, owner_id, project_id, "write")
+    sprint_id = await session.scalar(
+        select(Sprint.sprint_id)
+        .where(Sprint.sprint_id == source[0], Sprint.project_id == project_id)
+        .with_for_update()
+    )
+    current = await RequirementRepository(session).get_for_update(requirement_id)
+    if (
+        project.user_id != owner_id
+        or not sprint_id
+        or current is None
+        or _source(current) != source
+    ):
+        raise RuntimeError("Requirement changed during conversion")
+    requirement = current
+    row = await files.attach(
         owner_id,
-        row.file_id,
+        file_id,
         project_id,
         "requirement",
-        requirement.requirement_id,
+        requirement_id,
         purpose="requirement",
+        lock_access=True,
     )
     requirement.document_type = "richtext"
     requirement.document_file_id = row.file_id
@@ -125,7 +165,11 @@ async def migrate_text_requirements(
     results: list[dict[str, Any]] = []
     for requirement_id in requirement_ids:
         requirement = await session.scalar(
-            select(Requirement).where(Requirement.requirement_id == requirement_id)
+            select(Requirement)
+            .where(
+                Requirement.requirement_id == requirement_id, Requirement.document_type == "text"
+            )
+            .execution_options(populate_existing=True)
         )
         if requirement is None:
             continue
@@ -172,7 +216,12 @@ async def migrate_text_requirements(
         except Exception as exc:
             await session.rollback()
             result["status"] = "failed"
-            result["error"] = str(exc) or type(exc).__name__
+            result["error"] = type(exc).__name__
+            logging.getLogger(__name__).error(
+                "Requirement migration failed requirement_id=%s trace=%s",
+                requirement_id,
+                safe_exception_trace(exc),
+            )
         else:
             result["status"] = "converted"
             result["fileId"] = file_id

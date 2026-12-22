@@ -87,3 +87,50 @@ async def test_migration_is_idempotent(files):
         select(func.count()).select_from(StoredFile).where(StoredFile.purpose == "requirement")
     )
     assert count == 1
+
+
+async def test_migration_does_not_overwrite_edits_during_verification(files, monkeypatch):
+    from sqlalchemy import update
+
+    session = files.session
+    req = await session.scalar(select(Requirement).where(Requirement.requirement_id == "r"))
+    req.document_type = "text"
+    req.document_content = "旧内容"
+    await session.commit()
+    complete = files.complete
+
+    async def edit_after_verification(owner, file_id):
+        result = await complete(owner, file_id)
+        await session.execute(
+            update(Requirement)
+            .where(Requirement.requirement_id == "r")
+            .values(document_content="新内容")
+            .execution_options(synchronize_session=False)
+        )
+        await session.commit()
+        return result
+
+    monkeypatch.setattr(files, "complete", edit_after_verification)
+    results = await migrate_text_requirements(files, apply=True)
+    assert results[0]["status"] == "failed"
+    await session.refresh(req)
+    assert req.document_content == "新内容"
+    assert req.document_type == "text"
+    assert not req.document_file_id
+    assert await session.scalar(select(StoredFile.status)) == "ready"
+
+
+async def test_migration_failure_does_not_print_storage_details(files, monkeypatch, caplog):
+    req = await files.session.scalar(select(Requirement).where(Requirement.requirement_id == "r"))
+    req.document_type = "text"
+    req.document_content = "旧内容"
+    await files.session.commit()
+
+    async def failure(*args, **kwargs):
+        raise RuntimeError("private-storage-detail")
+
+    monkeypatch.setattr(files, "initiate", failure)
+    results = await migrate_text_requirements(files, apply=True)
+    assert results[0]["error"] == "RuntimeError"
+    assert "private-storage-detail" not in caplog.text
+    assert "requirement_id=r" in caplog.text
