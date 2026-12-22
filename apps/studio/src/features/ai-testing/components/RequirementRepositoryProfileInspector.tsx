@@ -1,3 +1,4 @@
+import { StageRunModal } from './StageRunModal'
 import { CheckOutlined, ClockCircleOutlined, InfoCircleOutlined } from '@ant-design/icons'
 import { Alert, Button, Pagination, Spin } from 'antd'
 import { createPortal } from 'react-dom'
@@ -46,8 +47,14 @@ export function RequirementRepositoryProfileInspector({
 
   return <>
     <div className={cx(candidateStyles.scope, 'flex flex-col')}>
-      {workspace.personalLlm.dialog}
-      {workspace.personalGitlab.dialog}
+      {workspace.runModalOpen && <StageRunModal open title="生成新版本 · 仓库画像" okText="开始分析"
+        projectId={workspace.projectId} gitlabMode="by-instance" showInstruction
+        gitlabInstances={workspace.bindings.map(binding => binding.repository?.instanceUrl ?? '')}
+        gitlabInstancesLoading={workspace.bindingsLoading} gitlabInstancesError={workspace.bindingsError}
+        confirmLoading={workspace.start.isPending} onCancel={workspace.closeRunModal}
+        onConfirm={result => workspace.start.mutate(result)}>
+        <span>基于当前采用的材料整理，分析已关联的 {workspace.bindings.length} 个软件仓库。</span>
+      </StageRunModal>}
       {workspace.currentProfileError ? (
         <Alert showIcon type="error" title={`当前画像读取失败：${getErrorMessage(workspace.currentProfileError)}`} />
       ) : null}

@@ -1,24 +1,15 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { interfaceLibraryApi } from '@/features/interface-library/api/interfaceLibrary.api'
 import { aiTestingApi } from '../api/aiTesting.api'
 import { generationCandidatesApi } from '../api/generationCandidates.api'
 import { useRequirementCodeRiskWorkspace } from './useRequirementCodeRiskWorkspace'
-import { usePersonalLlmChoice } from './usePersonalLlmChoice'
 
-vi.mock('./usePersonalLlmChoice', () => ({ usePersonalLlmChoice: vi.fn() }))
-vi.mock('@/features/base-services/components/usePersonalConnectionChoice', () => ({
-  usePersonalConnectionChoice: () => ({ forRequirement: async () => ({ repo: 'gitlab' }) }),
-}))
+const config = { connectionId: 'llm', instruction: '关注权限', gitlabConnectionIds: { 'https://git.test': 'gitlab' } }
+
 vi.mock('@/shared/utils/feedback', () => ({ message: { error: vi.fn(), success: vi.fn() } }))
-
-beforeEach(() => {
-  vi.mocked(usePersonalLlmChoice).mockReturnValue({
-    chooseRun: async () => ({ connectionId: 'llm', instruction: '' }),
-  } as never)
-})
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -55,9 +46,15 @@ it('网络失败后复用请求标识，成功后下一次生成使用新标识'
   const { result, unmount, client } = renderWorkspace(true)
   await waitFor(() => expect(result.current.runDisabledReason).toBeUndefined())
 
-  await act(async () => { await expect(result.current.start.mutateAsync()).rejects.toThrow('network unavailable') })
-  await act(async () => { await result.current.start.mutateAsync() })
-  await act(async () => { await result.current.start.mutateAsync() })
+  act(() => result.current.openRunModal())
+  await act(async () => { await expect(result.current.start.mutateAsync(config)).rejects.toThrow('network unavailable') })
+  expect(result.current.runModalOpen).toBe(true)
+  await act(async () => { await result.current.start.mutateAsync(config) })
+  expect(result.current.runModalOpen).toBe(false)
+  await act(async () => { await result.current.start.mutateAsync(config) })
+  expect(launch).toHaveBeenCalledWith('task', expect.objectContaining({
+    llmConnectionId: 'llm', instruction: config.instruction, gitlabConnectionIds: config.gitlabConnectionIds,
+  }))
   const ids = launch.mock.calls.map(([, body]) => body.requestId)
   expect(ids[0]).toBeTruthy()
   expect(ids[1]).toBe(ids[0])
@@ -70,9 +67,9 @@ it('使用当前材料，不发送历史版本选择', async () => {
   vi.spyOn(generationCandidatesApi, 'current').mockResolvedValue({ candidateId: 'material-a', invalidatedAt: null } as never)
   const launch = vi.spyOn(aiTestingApi, 'runCodeRiskTask').mockResolvedValue({ runId: 'run-1', status: 'pending' } as never)
   const { result, unmount, client } = renderWorkspace(true)
-  await waitFor(() => expect(vi.mocked(usePersonalLlmChoice).mock.calls.at(-1)?.[1]?.confirmDisabled).toBe(false))
+  await waitFor(() => expect(result.current.currentMaterialAvailable).toBe(true))
   await waitFor(() => expect(result.current.runDisabledReason).toBeUndefined())
-  await act(async () => { await result.current.start.mutateAsync() })
+  await act(async () => { await result.current.start.mutateAsync(config) })
   expect(launch.mock.calls[0][1]).not.toHaveProperty('requirementMaterialVersionId')
   unmount()
   client.clear()
@@ -80,9 +77,9 @@ it('使用当前材料，不发送历史版本选择', async () => {
 
 it('没有当前材料时禁用确认', async () => {
   vi.spyOn(generationCandidatesApi, 'current').mockResolvedValue({ candidateId: null, invalidatedAt: null } as never)
-  const { unmount, client } = renderWorkspace(true)
+  const { result, unmount, client } = renderWorkspace(true)
   await waitFor(() => expect(generationCandidatesApi.current).toHaveBeenCalled())
-  await waitFor(() => expect(vi.mocked(usePersonalLlmChoice).mock.calls.at(-1)?.[1]?.confirmDisabled).toBe(true))
+  await waitFor(() => expect(result.current.currentMaterialReason).toBe('请先采用有效的材料整理结果'))
   unmount()
   client.clear()
 })

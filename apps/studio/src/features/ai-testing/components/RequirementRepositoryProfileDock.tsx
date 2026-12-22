@@ -32,7 +32,7 @@ export function RequirementRepositoryProfileDock({
         loading={workspace.start.isPending}
         disabled={Boolean(disabledReason)}
         disabledReason={disabledReason}
-        onRun={() => workspace.start.mutate()}
+        onRun={workspace.openRunModal}
       />
     )
   }
@@ -62,7 +62,7 @@ export function RequirementRepositoryProfileDock({
             tooltip={disabledReason ?? generationTooltipText(false)}
             loading={workspace.start.isPending}
             disabled={Boolean(disabledReason)}
-            onClick={() => workspace.start.mutate()}
+            onClick={workspace.openRunModal}
           />
         ) : (
           <span className="gc-candidate-dock-hint">

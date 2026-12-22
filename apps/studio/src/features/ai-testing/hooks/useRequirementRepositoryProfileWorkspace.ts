@@ -11,7 +11,7 @@ import { generationCandidatesApi } from '../api/generationCandidates.api'
 import { profileCandidatesApi } from '../api/profileCandidates.api'
 import { repositoryProfileApi } from '../api/repositoryProfile.api'
 import { isApiCaseGenerateTaskRunInProgress } from '../utils/taskStatus'
-import { usePersonalLlmChoice } from './usePersonalLlmChoice'
+import type { ExecutionConfigResult } from './useExecutionConfig'
 import { usePersonalConnectionChoice } from '@/features/base-services/components/usePersonalConnectionChoice'
 import type { RepositoryProfile, RepositoryProfileTaskRun, RepositoryProfileCandidateView } from '../types'
 
@@ -62,7 +62,7 @@ export function useRequirementRepositoryProfileWorkspace(
     enabled: active && Boolean(requirementId) && materialCandidateMode,
   })
   const currentMaterialAvailable = Boolean(currentMaterialQuery.data?.candidateId && !currentMaterialQuery.data.invalidatedAt)
-  const personalLlm = usePersonalLlmChoice(projectId)
+  const [runModalOpen, setRunModalOpen] = useState(false)
   const personalGitlab = usePersonalConnectionChoice()
 
   const bindingsQuery = useQuery({
@@ -70,10 +70,7 @@ export function useRequirementRepositoryProfileWorkspace(
     queryFn: () => interfaceLibraryApi.getRequirementSoftwareRepositories(requirementId),
     enabled: active && Boolean(requirementId),
   })
-  const bindings = useMemo(
-    () => listItems(bindingsQuery.data),
-    [bindingsQuery.data],
-  )
+  const bindings = useMemo(() => listItems(bindingsQuery.data), [bindingsQuery.data])
   const hasRunnableBindings = bindingsQuery.data
     ? bindings.some(binding => binding.branch.trim() && binding.baselineBranch.trim())
     : true
@@ -222,9 +219,9 @@ export function useRequirementRepositoryProfileWorkspace(
   })
 
   const start = useMutation({
-    mutationFn: async () => {
-      const { connectionId, instruction } = await personalLlm.chooseRun(false)
-      const gitlabConnectionIds = await personalGitlab.forRequirement(projectId, requirementId)
+    mutationFn: async ({
+      connectionId, instruction, gitlabConnectionIds = {},
+    }: ExecutionConfigResult) => {
       let taskId = requirementTasks[0]?.taskId
       if (!taskId) {
         const task = await repositoryProfileApi.createRepositoryProfileTask(projectId, {
@@ -253,14 +250,13 @@ export function useRequirementRepositoryProfileWorkspace(
       })
     },
     onSuccess: () => {
+      setRunModalOpen(false)
       requestId.current = undefined
       selectAfterRunFromCandidateId.current = candidateViews[0]?.candidateId ?? ''
       refresh()
       message.success('已发起画像分析')
     },
-    onError: reason => {
-      if (getErrorMessage(reason) !== '已取消操作') message.error(getErrorMessage(reason))
-    },
+    onError: reason => message.error(getErrorMessage(reason)),
   })
 
   const busy = start.isPending || adopt.isPending || dispose.isPending
@@ -310,7 +306,11 @@ export function useRequirementRepositoryProfileWorkspace(
     bindingsLoading: bindingsQuery.isPending,
     start,
     refresh,
-    personalLlm,
+    bindingsError: bindingsQuery.error,
+    projectId,
+    runModalOpen,
+    openRunModal: () => setRunModalOpen(true),
+    closeRunModal: () => setRunModalOpen(false),
     personalGitlab,
   }
 }
