@@ -4,7 +4,7 @@
       "maxLinesPerFunction": 167
     },
     "src/domain/projects/components/DynamicValuePickerModal.tsx": {
-      "maxLinesPerFunction": 193
+      "maxLinesPerFunction": 189
     },
     "src/domain/projects/components/EnvironmentDrawer.tsx": {
       "maxLinesPerFunction": 479,

@@ -48,7 +48,7 @@ export function DynamicValuePickerModal({
   onInsert,
   onClose,
 }: Props) {
-  const [mode, setMode] = useState<PickerMode>('environment')
+  const [mode, setMode] = useState<PickerMode>(hasEnvironment ? 'environment' : 'builtin')
   const [search, setSearch] = useState('')
   const [selectedKey, setSelectedKey] = useState('')
 
@@ -80,13 +80,14 @@ export function DynamicValuePickerModal({
     )
   }, [items, search])
 
-  // 弹窗每次打开都回到环境变量页；切换来源时选中第一条，避免保留另一来源的 key。
+  // 弹窗每次打开按是否提供环境决定默认页；切换来源时选中第一条，避免保留另一来源的 key。
   useEffect(() => {
     if (!open) return
-    setMode('environment')
+    const nextMode: PickerMode = hasEnvironment ? 'environment' : 'builtin'
+    setMode(nextMode)
     setSearch('')
-    setSelectedKey(environmentVars[0] ? formatVariableToken(environmentVars[0].varKey) : '')
-  }, [open])  // eslint-disable-line react-hooks/exhaustive-deps
+    setSelectedKey(nextMode === 'builtin' ? builtinFunctions[0]?.token ?? '' : environmentVars[0] ? formatVariableToken(environmentVars[0].varKey) : '')
+  }, [open, hasEnvironment])  // eslint-disable-line react-hooks/exhaustive-deps
 
   const selectedItem = filteredItems.find((item) => item.key === selectedKey)
   // 变量异步到达或搜索把当前选中项过滤掉时，回落到列表第一条，避免预览为空。
@@ -127,7 +128,7 @@ export function DynamicValuePickerModal({
         <div className="api-env-var-picker-heading pr-9">
           <div className="text-[18px] font-bold leading-[26px] text-[var(--tp-text)]">插入动态值</div>
           <div className="mt-[3px] text-xs font-normal leading-[18px] text-[var(--tp-text-secondary)]">
-            从环境变量或内置函数中选择一个值，自动插入到当前输入框
+            {hasEnvironment ? '从环境变量或内置函数中选择一个值，自动插入到当前输入框' : '从内置函数中选择一个值，自动插入到当前输入框'}
             {targetLabel ? `（${targetLabel}）` : ''}
           </div>
         </div>
@@ -142,15 +143,10 @@ export function DynamicValuePickerModal({
       <div className="api-env-var-picker api-env-var-picker-modal-body w-full bg-transparent p-0">
         <div className="api-env-var-picker-workspace min-h-[330px] grid grid-cols-[168px_minmax(320px,1fr)_300px] max-narrow:grid-cols-[132px_minmax(0,1fr)]">
           <nav className="api-env-var-picker-sources flex flex-col gap-1.5 border-r border-[var(--app-frame-card-border)] bg-[var(--app-picker-header-bg)] p-3 max-narrow:p-2" aria-label="动态值来源">
-            <button
-              type="button"
-              className={`api-env-var-picker-source grid min-h-[42px] w-full cursor-pointer grid-cols-[18px_minmax(0,1fr)_auto] items-center gap-2 rounded-[8px] border-0 px-2.5 py-0 text-left text-[13px] leading-[20px] transition-colors max-narrow:grid-cols-[16px_minmax(0,1fr)_auto] max-narrow:gap-1.5 max-narrow:px-1.5 ${mode === 'environment' ? 'bg-[var(--app-picker-option-selected)] text-[var(--app-surface-accent)]' : 'bg-transparent text-[var(--tp-text-secondary)] hover:bg-[var(--app-picker-option-hover)] hover:text-[var(--tp-text)]'}`}
-              onClick={() => selectMode('environment')}
-            >
-              <CodeSandboxOutlined />
-              <span className="overflow-hidden text-ellipsis whitespace-nowrap">环境变量</span>
+            {hasEnvironment ? <button type="button" className={`api-env-var-picker-source grid min-h-[42px] w-full cursor-pointer grid-cols-[18px_minmax(0,1fr)_auto] items-center gap-2 rounded-[8px] border-0 px-2.5 py-0 text-left text-[13px] leading-[20px] transition-colors max-narrow:grid-cols-[16px_minmax(0,1fr)_auto] max-narrow:gap-1.5 max-narrow:px-1.5 ${mode === 'environment' ? 'bg-[var(--app-picker-option-selected)] text-[var(--app-surface-accent)]' : 'bg-transparent text-[var(--tp-text-secondary)] hover:bg-[var(--app-picker-option-hover)] hover:text-[var(--tp-text)]'}`} onClick={() => selectMode('environment')}>
+              <CodeSandboxOutlined /><span className="overflow-hidden text-ellipsis whitespace-nowrap">环境变量</span>
               <span className="api-env-var-picker-source-count inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--app-picker-option-disabled)] px-1.5 text-[10px] leading-[20px] text-[var(--tp-text-muted)] max-narrow:hidden">{environmentVars.length}</span>
-            </button>
+            </button> : null}
             <button
               type="button"
               className={`api-env-var-picker-source grid min-h-[42px] w-full cursor-pointer grid-cols-[18px_minmax(0,1fr)_auto] items-center gap-2 rounded-[8px] border-0 px-2.5 py-0 text-left text-[13px] leading-[20px] transition-colors max-narrow:grid-cols-[16px_minmax(0,1fr)_auto] max-narrow:gap-1.5 max-narrow:px-1.5 ${mode === 'builtin' ? 'bg-[var(--app-picker-option-selected)] text-[var(--app-surface-accent)]' : 'bg-transparent text-[var(--tp-text-secondary)] hover:bg-[var(--app-picker-option-hover)] hover:text-[var(--tp-text)]'}`}

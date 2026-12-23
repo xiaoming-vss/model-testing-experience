@@ -12,7 +12,6 @@ export function useUiCaseSteps(
 ) {
   const { caseForm, selectedStepIndex, setSelectedStepIndex, setCaseDirty,
     templatePickerTarget, setTemplatePickerTarget, watchedSteps } = draft
-  const [stepConfigHost, setStepConfigHost] = useState<HTMLDivElement | null>(null)
   const [stepConfigTab, setStepConfigTab] = useState<'basic' | 'extract'>('basic')
   const templateInputRefs = useRef<Record<string, InputRef | null>>({})
   // 流程末尾的“+”卡片把步骤追加到当前用例，右侧步骤配置负责填写内容。
@@ -111,7 +110,7 @@ export function useUiCaseSteps(
   }
 
   return {
-    stepConfigHost, setStepConfigHost, stepConfigTab, setStepConfigTab, templateInputRefs,
+    stepConfigTab, setStepConfigTab, templateInputRefs,
     addStep, removeStep, getTemplateRefKey, bindTemplateInputRef, templatePickerStep,
     templatePickerUsesXpath, formatEnvironmentTokenForTarget, insertTemplateToken, renderTemplatePickerLabel,
     applyStepFlowOrder,

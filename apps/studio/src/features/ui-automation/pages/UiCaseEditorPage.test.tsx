@@ -1,12 +1,12 @@
 import { UiCaseEditorPage } from '@/features/ui-automation/pages/UiCaseEditorPage'
-import * as debugStream from '@/domain/runs/startDebugStream'
 import { api } from '@/services/api'
 import { TestThemeProvider as ThemeProvider } from '@/test/TestThemeProvider'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+
 vi.mock('@/domain/projects/hooks/useProjectAccess', () => ({
   useProjectAccess: () => ({ can: () => true, loading: false, error: null }),
 }))
@@ -14,8 +14,8 @@ vi.mock('@/shared/utils/feedback', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/shared/utils/feedback')>()),
   message: { success: vi.fn(), warning: vi.fn(), error: vi.fn(), info: vi.fn() },
 }))
+vi.mock('../hooks/useUiCaseOptions', () => ({ useUiCaseOptions: () => ({ repositories: [], requirements: [] }) }))
 
-const list = <T,>(items: T[]) => Object.assign([...items], { items, total: items.length })
 const item = {
   caseId: 'case-1', name: '登录成功-跳转工作台', projectId: 'project-1', module: '账号', requirementId: null,
   softwareRepositoryId: null, softwareRepositoryName: null, requirementName: null, stepCount: 2, invalidatedAt: null,
@@ -26,41 +26,8 @@ const stepsJson = [
   { orderNo: 1, stepName: '打开登录页', keyword: 'open', operationValue: 'http://localhost:5173/login', enabled: true },
   { orderNo: 2, stepName: '输入用户名', keyword: 'input', locatorType: 'placeholder', locatorValue: '请输入用户名', operationValue: 'admin', enabled: true },
 ]
-const caseRun = {
-  runId: 'case-run-1',
-  status: 'success' as const,
-  success: true,
-  durationMs: 1840,
-  snapshot: { suite: { viewportWidth: 1440 } },
-  usedVariables: [
-    { name: 'username', value: 'admin', orderNo: 2, secret: false },
-    { name: 'password', value: '********', orderNo: 2, secret: true },
-  ],
-  variableWrites: [
-    { name: 'taskId', previousValue: '20', value: '31', orderNo: 1, created: false },
-  ],
-  stepResults: [
-    { orderNo: 1, stepName: '打开登录页', keyword: 'open', status: 'success' as const, success: true, durationMs: 312, startedAt: '2026-09-23T02:42:01.120', screenshotPath: 'http://127.0.0.1:9000/files/step-1.png' },
-    { orderNo: 2, stepName: '输入用户名', keyword: 'input', status: 'failed' as const, success: false, durationMs: 45, startedAt: '2026-09-23T02:42:01.442', actualValue: 'admin', errorMessage: '元素未找到', screenshotPath: 'http://127.0.0.1:9000/files/step-2.png' },
-  ],
-}
 
-
-vi.mock('../hooks/useUiCaseOptions', () => ({ useUiCaseOptions: () => ({ repositories: [], requirements: [] }) }))
 const cases = [{ ...item, stepsJson }]
-function mockDetailApis() {
-  vi.spyOn(api, 'getUiCase').mockResolvedValue(cases[0])
-  vi.spyOn(api, 'getUiTestCaseRun').mockResolvedValue(caseRun)
-  vi.spyOn(api, 'getApiEnvironments').mockResolvedValue(
-    list([{ environmentId: 'env-ui-1', kind: 'ui', name: 'UI 环境', baseUrl: 'http://127.0.0.1:5173', isDefault: true }]),
-  )
-  vi.spyOn(api, 'getApiEnvironmentVars').mockResolvedValue(
-    list([
-      { envVarId: 'var-1', environmentId: 'env-ui-1', varKey: 'token', value: 'abc' },
-      { envVarId: 'var-2', environmentId: 'env-ui-1', varKey: 'userId', value: '42' },
-    ]),
-  )
-}
 
 function renderPage() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -79,7 +46,7 @@ function renderPage() {
 }
 
 beforeEach(() => {
-  mockDetailApis()
+  vi.spyOn(api, 'getUiCase').mockResolvedValue(cases[0])
 })
 
 afterEach(() => {
@@ -88,12 +55,21 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
-
 async function openCase(name: string) {
   await waitFor(() => expect(screen.getByLabelText('用例名称')).toHaveValue(name))
   await waitFor(() => expect(document.querySelector('[data-step-index="0"]')).toBeVisible())
   return userEvent.setup()
 }
+
+it('用例库详情页不展示环境选择与执行调试入口', async () => {
+  const { client } = renderPage()
+  await openCase('登录成功-跳转工作台')
+  expect(screen.queryByText('独立调试运行')).not.toBeInTheDocument()
+  expect(screen.queryByText('环境管理')).not.toBeInTheDocument()
+  expect(screen.queryByText('执行回放')).not.toBeInTheDocument()
+  client.clear()
+})
+
 it('流程末尾的添加步骤卡片追加步骤并在侧栏编辑', async () => {
   const { container, client } = renderPage()
   await openCase('登录成功-跳转工作台')
@@ -107,7 +83,7 @@ it('流程末尾的添加步骤卡片追加步骤并在侧栏编辑', async () =
   client.clear()
 })
 
-it('从插入动态值弹窗把环境变量插入当前输入框', async () => {
+it('从插入动态值弹窗把内置函数插入当前输入框', async () => {
   const { container, client } = renderPage()
 
   const user = await openCase('登录成功-跳转工作台')
@@ -116,7 +92,6 @@ it('从插入动态值弹窗把环境变量插入当前输入框', async () => {
   const stepCard = cards[1] as HTMLElement
   expect(stepCard).toBeVisible()
 
-  // 定位值在前、操作值在后；这里插入到「输入用户名」的输入值。
   const insertButtons = within(stepCard).getAllByRole('button', { name: /插入变量/ })
   expect(insertButtons).toHaveLength(2)
   await user.click(insertButtons[1])
@@ -127,73 +102,9 @@ it('从插入动态值弹窗把环境变量插入当前输入框', async () => {
     return node as HTMLElement
   }))
   expect(modal.getByText('插入动态值')).toBeInTheDocument()
-  // 环境变量来自当前选中的 UI 环境，列表默认选中第一个
-  expect((await modal.findAllByText('baseUrl')).length).toBeGreaterThan(0)
-  expect(modal.getByText('userId')).toBeInTheDocument()
-  await user.click(modal.getByRole('button', { name: /token/ }))
-  expect(modal.getByText('{{token}}')).toBeInTheDocument()
-
+  expect(modal.queryByText('环境变量')).not.toBeInTheDocument()
   await user.click(modal.getByRole('button', { name: '插入变量' }))
-  await waitFor(() => expect(within(stepCard).getByDisplayValue(/\{\{token\}\}/)).toBeInTheDocument())
-  client.clear()
-})
-
-it('快速完成的 UI 调试直接展示实时推送的步骤结果', async () => {
-  vi.spyOn(debugStream, 'startDebugStream').mockImplementation(async (_kind, _case, _body, onEvent) => ({
-    initial: { runId: 'case-run-live', status: 'pending' },
-    abort: vi.fn(),
-    activate: () => onEvent({ type: 'finished', data: { ...caseRun, runId: 'case-run-live' } }),
-  }))
-  const { container, client } = renderPage()
-  vi.spyOn(api, 'getUiTestCaseRun').mockRejectedValue(new Error('record already removed'))
-  const user = await openCase('登录成功-跳转工作台')
-  const pageToolbar = within(container.querySelector('.ui-wb-toolbar') as HTMLElement)
-  await user.click(pageToolbar.getByRole('button', { name: /调试运行/ }))
-  await waitFor(() => expect(container.querySelector('.ui-wb-replay-overlay')).toHaveTextContent('打开登录页'))
-  client.clear()
-})
-
-it('最终调试结果不会被较早发出的查询覆盖', async () => {
-  let emit!: (event: { type: string; data: unknown }) => void
-  let resolveQuery!: (value: { runId: string; status: 'running' }) => void
-  const pendingQuery = new Promise<{ runId: string; status: 'running' }>((resolve) => { resolveQuery = resolve })
-  vi.spyOn(debugStream, 'startDebugStream').mockImplementation(async (_kind, _case, _body, onEvent) => {
-    emit = onEvent
-    return { initial: { runId: 'case-run-live', status: 'pending' }, abort: vi.fn(), activate: vi.fn() }
-  })
-  const getRun = vi.spyOn(api, 'getUiTestCaseRun').mockReturnValue(pendingQuery)
-  const { container, client } = renderPage()
-  const user = await openCase('登录成功-跳转工作台')
-  const pageToolbar = within(container.querySelector('.ui-wb-toolbar') as HTMLElement)
-  await user.click(pageToolbar.getByRole('button', { name: /调试运行/ }))
-  await waitFor(() => expect(getRun).toHaveBeenCalledWith('case-run-live', expect.any(AbortSignal)))
-
-  act(() => { emit({ type: 'finished', data: { ...caseRun, runId: 'case-run-live' } }) })
-  await waitFor(() => expect(client.getQueryData<{ status: string }>(['uiTestCaseRun', 'case-run-live'])?.status).toBe('success'))
-  await act(async () => { resolveQuery({ runId: 'case-run-live', status: 'running' }); await pendingQuery })
-  expect(client.getQueryData<{ status: string }>(['uiTestCaseRun', 'case-run-live'])?.status).toBe('success')
-  client.clear()
-})
-
-it('截图接收期间先显示执行结果，旧查询不会覆盖该状态', async () => {
-  let emit!: (event: { type: string; data: unknown }) => void
-  let resolveQuery!: (value: { runId: string; status: 'running' }) => void
-  const pendingQuery = new Promise<{ runId: string; status: 'running' }>((resolve) => { resolveQuery = resolve })
-  vi.spyOn(debugStream, 'startDebugStream').mockImplementation(async (_kind, _case, _body, onEvent) => {
-    emit = onEvent
-    return { initial: { runId: 'case-run-live', status: 'pending' }, abort: vi.fn(), activate: vi.fn() }
-  })
-  vi.spyOn(api, 'getUiTestCaseRun').mockReturnValue(pendingQuery)
-  const { container, client } = renderPage()
-  const user = await openCase('登录成功-跳转工作台')
-  await user.click(within(container.querySelector('.ui-wb-toolbar') as HTMLElement).getByRole('button', { name: /调试运行/ }))
-  act(() => { emit({ type: 'execution_finished', data: { status: 'success' } }) })
-  await userEvent.click(screen.getByRole('tab', { name: '执行日志' }))
-  await waitFor(() => expect(screen.getByText('执行已结束，正在接收截图等临时产物')).toBeInTheDocument())
-  await act(async () => { resolveQuery({ runId: 'case-run-live', status: 'running' }); await pendingQuery })
-  expect(client.getQueryData<{ status: string }>(['uiTestCaseRun', 'case-run-live'])?.status).toBe('success')
-  act(() => { emit({ type: 'finished', data: { ...caseRun, runId: 'case-run-live' } }) })
-  await waitFor(() => expect(screen.queryByText('执行已结束，正在接收截图等临时产物')).not.toBeInTheDocument())
+  await waitFor(() => expect(within(stepCard).getByDisplayValue(/\{\{\$/)).toBeInTheDocument())
   client.clear()
 })
 
@@ -252,7 +163,7 @@ it('保存时检查未选中步骤，并切换到有错误的步骤', async () =
   client.clear()
 })
 
-it('覆盖与引用抽屉展示引用测试集并支持维护覆盖绑定与复核', async () => {
+it('覆盖与引用页签展示引用测试集并支持维护覆盖绑定与复核', async () => {
   const link = {
     linkId: 'link-1', uiCaseId: 'case-1', functionCaseId: 'fc-1', functionCaseTitle: '密码登录', functionCaseModule: '认证',
     requirementId: null, requirementName: null, functionCaseInvalidated: false, coverage: 'partial' as const,
@@ -269,13 +180,12 @@ it('覆盖与引用抽屉展示引用测试集并支持维护覆盖绑定与复�
   const update = vi.spyOn(api, 'updateUiCaseFunctionLink').mockResolvedValue(link)
   const { client } = renderPage()
   const user = await openCase('登录成功-跳转工作台')
-  await user.click(screen.getByRole('button', { name: /覆盖与引用/ }))
-  const drawer = within(await screen.findByRole('dialog'))
-  expect(drawer.getByText(/冒烟测试集/)).toHaveAttribute('href', '/ui-automation/suites/suite-1')
-  await user.click(drawer.getByText('确认已复核'))
+  await user.click(screen.getByRole('tab', { name: /覆盖与引用/ }))
+  expect(screen.getByText(/冒烟测试集/)).toHaveAttribute('href', '/ui-automation/suites/suite-1')
+  await user.click(screen.getByText('确认已复核'))
   await waitFor(() => expect(review).toHaveBeenCalledWith('case-1', 'link-1'))
-  fireEvent.change(drawer.getByLabelText('覆盖限制'), { target: { value: '仅主链路' } })
-  await user.click(drawer.getByText('保存限制'))
+  fireEvent.change(screen.getByLabelText('覆盖限制'), { target: { value: '仅主链路' } })
+  await user.click(screen.getByText('保存限制'))
   await waitFor(() => expect(update).toHaveBeenCalledWith('case-1', 'link-1', { limitations: '仅主链路' }))
   client.clear()
 })
