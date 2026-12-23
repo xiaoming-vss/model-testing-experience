@@ -251,3 +251,31 @@ it('保存时检查未选中步骤，并切换到有错误的步骤', async () =
   expect(save).not.toHaveBeenCalled()
   client.clear()
 })
+
+it('覆盖与引用抽屉展示引用测试集并支持维护覆盖绑定与复核', async () => {
+  const link = {
+    linkId: 'link-1', uiCaseId: 'case-1', functionCaseId: 'fc-1', functionCaseTitle: '密码登录', functionCaseModule: '认证',
+    requirementId: null, requirementName: null, functionCaseInvalidated: false, coverage: 'partial' as const,
+    source: 'manual' as const, limitations: '缺少短信校验', needsReview: true, reviewReason: '上游内容已变更',
+    reviewedAt: null, createdAt: '', updatedAt: '',
+  }
+  vi.spyOn(api, 'getUiCase').mockResolvedValue({
+    ...cases[0],
+    functionLinks: [link],
+    suiteRefs: [{ itemId: 'item-1', suiteId: 'suite-1', suiteName: '冒烟测试集', enabled: true, orderNo: 1 }],
+    suiteRefCount: 1,
+  })
+  const review = vi.spyOn(api, 'reviewUiCaseFunctionLink').mockResolvedValue(link)
+  const update = vi.spyOn(api, 'updateUiCaseFunctionLink').mockResolvedValue(link)
+  const { client } = renderPage()
+  const user = await openCase('登录成功-跳转工作台')
+  await user.click(screen.getByRole('button', { name: /覆盖与引用/ }))
+  const drawer = within(await screen.findByRole('dialog'))
+  expect(drawer.getByText(/冒烟测试集/)).toHaveAttribute('href', '/ui-automation/suites/suite-1')
+  await user.click(drawer.getByText('确认已复核'))
+  await waitFor(() => expect(review).toHaveBeenCalledWith('case-1', 'link-1'))
+  fireEvent.change(drawer.getByLabelText('覆盖限制'), { target: { value: '仅主链路' } })
+  await user.click(drawer.getByText('保存限制'))
+  await waitFor(() => expect(update).toHaveBeenCalledWith('case-1', 'link-1', { limitations: '仅主链路' }))
+  client.clear()
+})

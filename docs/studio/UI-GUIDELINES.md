@@ -174,10 +174,10 @@ Bug 列表。项目选择、页面内迭代筛选与个人设置保留。Bug 中
 
 资产库 → UI 用例库（`/asset-library?tab=ui-cases`）按项目管理正式 UI 用例。与元素库共用 `shared/utils/libraryClasses.ts`。外置 56px 工具栏放标题、前端应用、搜索、刷新、管理状态、导入与新建。左卡 256px，按全部、未绑定、上游变更待复核和业务模块显示项目汇总数。右卡支持状态和来源需求筛选，列表使用 `tp-list-table` 和 `ListPagination`。管理状态弹窗标明当前页范围。新建和手动 YAML / JSON 导入直接写入项目。
 
-- 单击行或用例名打开 440px 右侧查看抽屉。可预览步骤、选环境独立调试、维护功能用例绑定并跳转引用测试集。行内编辑直接进入 `/ui-cases/:caseId`，抽屉顶栏「编辑步骤」到达同一页面。
-- 编辑页使用「UI 用例库 › 用例名称」面包屑。元信息与步骤一起保存。React Flow 节点位置只存本机，连线必须形成包含全部步骤的单一无环顺序；校验失败时切到出错步骤。可从选定前端应用的元素库复制定位，查看运行回放、变量和控制台。
+- 单击行、用例名或行内编辑直接进入 `/ui-cases/:caseId` 详情与编辑页（不在列表页额外展开侧边预览抽屉）。空业务模块统一显示「未分组」，空前端应用显示「未关联」。
+- 编辑页使用「UI 用例库 › 用例名称」面包屑。元信息与步骤一起保存，顶栏提供「覆盖与引用」抽屉维护功能用例覆盖绑定、确认上游变更复核并跳转引用测试集。React Flow 节点位置只存本机，连线必须形成包含全部步骤的单一无环顺序；校验失败时切到出错步骤。可从选定前端应用的元素库复制定位，查看运行回放、变量和控制台。
 - 功能用例库展示静态完全覆盖、部分覆盖、未覆盖和绑定链接，编辑弹窗允许快速关联已有 UI 用例，不展示跨环境运行状态。绑定可单独维护覆盖程度和限制，功能用例变化时显示复核原因。需求详情 UI YAML 导入预览展示绑定与同名冲突，默认导入全部，可按名称选择部分用例并追加到本项目测试集。选择变化后需重新预览。
-- 实现位于 `features/ui-automation/pages/{UiCaseLibraryPage,UiCaseEditorPage}.tsx`、`components/{UiCaseDrawer,UiCaseBindings,UiStepConfigPanel,UiElementPicker}.tsx`，反向绑定见 `features/test-cases/components/FunctionUiCoverage.tsx`，生成导入见 `features/ai-testing/components/CandidateImportModal.tsx`。
+- 实现位于 `features/ui-automation/pages/{UiCaseLibraryPage,UiCaseEditorPage}.tsx`、`components/{UiCaseGroups,uiCaseLibraryColumns,UiCaseBindings,UiStepConfigPanel,UiElementPicker}.tsx`，反向绑定见 `features/test-cases/components/FunctionUiCoverage.tsx`，生成导入见 `features/ai-testing/components/CandidateImportModal.tsx`。
 
 ## 元素库
 

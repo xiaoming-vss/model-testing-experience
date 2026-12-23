@@ -1,7 +1,8 @@
 import { uiDetailHeaderClass } from '../utils/uiDetailClasses'
+import { libraryMetaTextClass } from '@/shared/utils/libraryClasses'
 import { getRunPollingInterval } from '@/domain/runs/polling'
 import { useRef, useState } from 'react'
-import { useParams } from 'react-router-dom'
+import { Link, useParams } from 'react-router-dom'
 import { useQuery, useMutation } from '@tanstack/react-query'
 import { Alert, Button, Drawer, Form, Spin } from 'antd'
 import { ProjectAccessScope } from '@/domain/projects/components/ProjectAccessScope'
@@ -87,7 +88,9 @@ function Editor({ item }: { item: UiTestCase }) {
         <div className="ui-wb-toolbar tp-list-toolbar flex flex-wrap items-center gap-2">
           <UiBreadcrumb name={item.name} /><CaseInvalidatedTag invalidatedAt={item.invalidatedAt} />
           <span className="mr-auto">{draft.caseDirty && '未保存'}</span>
-          <Button onClick={() => setBindings(true)}>功能用例覆盖（{item.functionLinks.length}）</Button>
+          <Button onClick={() => setBindings(true)}>
+            覆盖与引用（{item.functionLinks.length} / {item.suiteRefs.length}）
+          </Button>
           <UiEnvironmentSelect environment={env} />
           <Button disabled={!env.can('execute') || !env.resolvedEnvironmentId || Boolean(item.invalidatedAt) || save.isPending}
             loading={debug.debugRunMutation.isPending} onClick={() => {
@@ -118,8 +121,22 @@ function Editor({ item }: { item: UiTestCase }) {
           refreshing={debug.uiTestCaseRunQuery.isFetching} onRefreshRun={debug.handleRefreshUiRunDetail} />
       </div>
     </Form>
-    <Drawer open={bindings} size={440} title="覆盖绑定" className="tp-surface" onClose={() => setBindings(false)}>
-      <UiCaseBindings item={item} canWrite={writable} />
+    <Drawer open={bindings} size={440} title="覆盖绑定与测试集引用" className="tp-surface" onClose={() => setBindings(false)}>
+      <div className="grid min-w-0 gap-5">
+        <UiCaseBindings item={item} canWrite={writable} />
+        <section className="grid min-w-0 gap-2 border-t border-[var(--srf-divider)] pt-4">
+          <strong>引用测试集（{item.suiteRefs.length}）</strong>
+          {item.suiteRefs.length === 0 ? (
+            <span className={libraryMetaTextClass}>暂未被任何 UI 测试集引用</span>
+          ) : (
+            item.suiteRefs.map(ref => (
+              <Link key={ref.itemId} to={`/ui-automation/suites/${ref.suiteId}`}>
+                {ref.suiteName} · #{ref.orderNo} {ref.enabled ? '' : '（已停用）'}
+              </Link>
+            ))
+          )}
+        </section>
+      </div>
     </Drawer>
     <DynamicValuePickerModal open={Boolean(target)} environmentVars={env.pickerEnvironmentVars} hasEnvironment={Boolean(env.resolvedEnvironmentId)}
       environmentLoading={env.environmentVarsQuery.isLoading} builtinFunctions={uiBuiltinTemplateFunctions} formatVariableToken={steps.formatEnvironmentTokenForTarget}

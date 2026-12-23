@@ -52,8 +52,11 @@ export const uiAutomationApi = {
       { signal },
       { normalizeListResponse: false },
     ),
-  listProjectUiCases: (projectId: string, filters: UiCaseFilters = {}) =>
-    request<ListResponse<UiCaseLibraryItem>>(`/v1/projects/${projectId}/ui-test-cases${buildQuery(filters)}`),
+  listProjectUiCases: (projectId: string, filters: UiCaseFilters = {}) => {
+    const query = buildQuery(filters)
+    const emptyModule = filters.module === '' ? `${query ? '&' : '?'}module=` : ''
+    return request<ListResponse<UiCaseLibraryItem>>(`/v1/projects/${projectId}/ui-test-cases${query}${emptyModule}`)
+  },
   getProjectUiCaseSummary: (projectId: string) =>
     request<UiCaseSummary>(`/v1/projects/${projectId}/ui-test-cases/summary`),
   getUiCase: (caseId: string) => request<UiTestCase>(`/v1/ui-test-cases/${caseId}`),

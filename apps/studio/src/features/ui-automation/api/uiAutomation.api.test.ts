@@ -9,10 +9,12 @@ function captureRequests(data: object = {}) {
   return fetch
 }
 
-it('按仓库、模块、需求及绑定状态查询有效 UI 用例', async () => {
+it('按仓库、模块、需求及绑定状态查询有效 UI 用例，并支持空模块筛选', async () => {
   const fetch = captureRequests({ items: [], total: 0 })
   await api.listProjectUiCases('p', { softwareRepositoryId: 'repo', module: 'login', requirementId: 'req', bindingStatus: 'needs_review', invalidated: false, page: 2, pageSize: 20 })
   expect(fetch.mock.calls[0][0]).toBe('/v1/projects/p/ui-test-cases?softwareRepositoryId=repo&module=login&requirementId=req&bindingStatus=needs_review&invalidated=false&page=2&pageSize=20')
+  await api.listProjectUiCases('p', { module: '', page: 1, pageSize: 20 })
+  expect(fetch.mock.calls[1][0]).toBe('/v1/projects/p/ui-test-cases?page=1&pageSize=20&module=')
 })
 
 it('清空来源传 null，独立调试不传测试集 ID', async () => {
