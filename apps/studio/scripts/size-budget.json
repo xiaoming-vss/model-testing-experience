@@ -149,7 +149,7 @@
       "maxLinesPerFunction": 208
     },
     "src/features/test-cases/hooks/useCaseLibraryPage.ts": {
-      "maxLinesPerFunction": 471,
+      "maxLinesPerFunction": 470,
       "maxLines": 536
     },
     "src/features/test-orders/components/AddCasesFromLibraryModal.tsx": {
@@ -172,14 +172,8 @@
       "maxLinesPerFunction": 437,
       "maxLines": 472
     },
-    "src/features/ui-automation/components/UiSuiteDetailToolbar.tsx": {
-      "maxLinesPerFunction": 222
-    },
-    "src/features/ui-automation/components/UiTestSuiteDrawer.tsx": {
-      "maxLinesPerFunction": 155
-    },
     "src/features/ui-automation/components/UiTestSuiteSection.tsx": {
-      "maxLinesPerFunction": 286
+      "maxLinesPerFunction": 263
     },
     "src/shared/components/RichTextEditor/RichTextEditor.tsx": {
       "maxLinesPerFunction": 247

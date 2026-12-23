@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { getUiTestCaseStepCount, parseStepsJson, serializeSteps } from './uiTestCaseEditor'
+import { parseStepsJson, serializeSteps } from './uiTestCaseEditor'
 
 describe('UI 用例步骤解析', () => {
   it('回显接口返回的结构化 stepsJson 步骤集合', () => {
@@ -26,7 +26,6 @@ describe('UI 用例步骤解析', () => {
         operationValue: 'https://example.test/login',
       }),
     ])
-    expect(getUiTestCaseStepCount({ name: '登录成功', stepsJson })).toBe(1)
   })
 
   it('继续兼容历史 JSON 字符串格式', () => {
@@ -57,11 +56,9 @@ describe('UI 用例步骤解析', () => {
     ] as unknown as Parameters<typeof parseStepsJson>[0]
 
     expect(parseStepsJson(stepsJson).map((step) => step.operationValue)).toEqual(['15000', ''])
-    expect(getUiTestCaseStepCount({ name: '数字超时步骤', stepsJson })).toBe(2)
   })
 
-  it('只序列化关键字规范允许的步骤字段', () => {    const steps = JSON.parse(
-      serializeSteps([
+  it('只序列化关键字规范允许的步骤字段', () => {    const steps = serializeSteps([
         {
           stepName: '断言提示文案',
           keyword: 'assert_text',
@@ -84,8 +81,7 @@ describe('UI 用例步骤解析', () => {
           enabled: true,
           continueOnFailure: false,
         },
-      ]),
-    )
+      ])
 
     expect(steps).toEqual([
       {
@@ -110,8 +106,7 @@ describe('UI 用例步骤解析', () => {
   })
 
   it('press 步骤保留定位字段', () => {
-    const steps = JSON.parse(
-      serializeSteps([
+    const steps = serializeSteps([
         {
           stepName: '在搜索框回车',
           keyword: 'press',
@@ -121,8 +116,7 @@ describe('UI 用例步骤解析', () => {
           enabled: true,
           continueOnFailure: false,
         },
-      ]),
-    )
+      ])
 
     expect(steps).toEqual([
       {
@@ -155,22 +149,18 @@ describe('UI 用例步骤解析', () => {
     ])
     expect(parsed[0].saveTo).toEqual(saveTo)
 
-    const serialized = JSON.parse(
-      serializeSteps([{ stepName: '读取编号', keyword: 'click', saveTo }]),
-    )
+    const serialized = serializeSteps([{ stepName: '读取编号', keyword: 'click', saveTo }])
     expect(serialized[0].saveTo).toEqual(saveTo)
   })
 
   it('空名称的提取规则不会写进 stepsJson', () => {
-    const serialized = JSON.parse(
-      serializeSteps([
+    const serialized = serializeSteps([
         {
           stepName: '读取编号',
           keyword: 'click',
           saveTo: [{ name: '  ', source: 'text' }],
         },
-      ]),
-    )
+      ])
 
     expect(serialized[0].saveTo).toBeUndefined()
   })

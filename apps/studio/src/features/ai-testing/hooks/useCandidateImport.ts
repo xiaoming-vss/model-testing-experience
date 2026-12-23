@@ -24,6 +24,12 @@ export function useCandidateImport({requirementId,projectId,kind,stage,current,p
   const summary = entries && review && reviewSummary(entries, review)
   const binding = kind === 'perf' ? { perfFiles: files } : review ? { functionReview: review } : {}
   const [targetId, setTargetId] = useState('')
+  const [uiCaseNames, setUiCaseNames] = useState<string[]>([])
+  const [selectedCaseNames, setSelectedCaseNames] = useState<string[]>([])
+  const destination = kind === 'ui' ? {
+    ...(targetId && { appendToSuiteId: targetId }),
+    ...(selectedCaseNames.length && { selectedCaseNames }),
+  } : { targetId }
   const [preview, setPreview] = useState<CurrentImportPreview | null>(null)
   const [importOpen, setImportOpen] = useState(false)
   const importPreviewRequest = useRef(0)
@@ -39,12 +45,17 @@ export function useCandidateImport({requirementId,projectId,kind,stage,current,p
     if (summary && !summary.confirmed.length) return notify.warning({ title: '至少确认一条变更才能导入' })
     setPreview(null)
     setImportOpen(true)
-    if (kind === 'function') previewImport()
+    if (kind === 'function' || kind === 'ui') previewImport()
   }
   function closeImport() {
     importPreviewRequest.current += 1
     setImportOpen(false)
     setFiles({})
+    if (kind === 'ui') {
+      setTargetId('')
+      setUiCaseNames([])
+      setSelectedCaseNames([])
+    }
     setPreview(null)
   }
   function changeImportTarget(value: string) {
@@ -53,26 +64,36 @@ export function useCandidateImport({requirementId,projectId,kind,stage,current,p
     setPreview(null)
   }
   function previewImport() {
-    if (kind !== 'function' && !targetId) return
+    if (kind !== 'function' && kind !== 'ui' && !targetId) return
     const request = ++importPreviewRequest.current
     setPreview(null)
     perform(async () => {
       if (!current?.candidateId) throw new Error('请先采用要导入的内容')
-      if (kind !== 'function' && !targetId) throw new Error('请先选择正式导入目标')
+      if (kind !== 'function' && kind !== 'ui' && !targetId) throw new Error('请先选择正式导入目标')
       const result = await generationCandidatesApi.previewImport(requirementId, kind, stage,
-        { expectedCurrentToken: current.currentToken, targetId, ...binding })
-      if (request === importPreviewRequest.current) setPreview(result)
+        { expectedCurrentToken: current.currentToken, ...destination, ...binding })
+      if (request !== importPreviewRequest.current) return
+      if (kind === 'ui' && !selectedCaseNames.length) setUiCaseNames(result.uiImportItems?.map(item => item.name) ?? [])
+      setPreview(result)
     })
   }
   function importCurrent() {
     perform(async () => {
       if (!preview || preview.previewExpiresAt <= Math.floor(Date.now() / 1000) || preview.currentToken !== current?.currentToken) throw new Error('当前内容或预览已变化，请重新预览')
       const body = { expectedCurrentToken: preview.currentToken, expectedLineageHash: preview.fullLineageHash,
-        previewToken: preview.previewToken, targetId, ...binding, confirmOverwrite: preview.requiresConfirmation }
+        previewToken: preview.previewToken, ...destination, ...binding, confirmOverwrite: preview.requiresConfirmation }
       try {
         const result = await generationCandidatesApi.importCurrent(requirementId, kind, stage, { ...body, requestId: idFor('import', body) })
         if (result.requiresConfirmation) throw new Error('导入目标已发生冲突，请重新预览')
         if (kind === 'api' && result.imported) rememberApiMatchImportRefs(client, requirementId, result.importRecords ?? [])
+        if (kind === 'ui') {
+          for (const key of ['uiCases', 'uiCase', 'uiCaseSummary', 'uiTestSuites', 'uiSuiteItems', 'caseLibraryCases']) {
+            void client.invalidateQueries({ queryKey: [key] })
+          }
+          setTargetId('')
+          setUiCaseNames([])
+          setSelectedCaseNames([])
+        }
         if (kind === 'perf') {
           void client.invalidateQueries({queryKey:['perfSuites',projectId]})
           void client.invalidateQueries({queryKey:['perfSuite',targetId]})
@@ -97,5 +118,10 @@ export function useCandidateImport({requirementId,projectId,kind,stage,current,p
     changeImportTarget(targetId)
     setFiles(old => ({...old,[key]:id}))
   }
-  return {review,onReview,summary,openImport,closeImport,changeImportTarget,previewImport,importCurrent,importOpen,targetId,preview,setPreview,files,bindFile}
+  const uiSelection = {
+    names: uiCaseNames,
+    selected: selectedCaseNames,
+    change: (names: string[]) => { changeImportTarget(targetId); setSelectedCaseNames(names) },
+  }
+  return {uiSelection,review,onReview,summary,openImport,closeImport,changeImportTarget,previewImport,importCurrent,importOpen,targetId,preview,setPreview,files,bindFile}
 }

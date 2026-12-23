@@ -16,6 +16,7 @@ type Props = {
   kind: CandidateChainKind
   candidateId?: string
   matchContext?: ApiMatchContext
+  uiSelection?: { names: string[]; selected: string[]; change: (names: string[]) => void }
   targetId: string
   targetOptions: { value: string; label: string }[]
   targetsLoading: boolean
@@ -50,10 +51,10 @@ function ConflictCard({ conflict, index }: { conflict: Record<string, unknown>; 
 
 /** 最终阶段的正式导入：侧栏或底栏只放入口，预览、冲突对比和确认都在弹窗内完成。 */
 export function CandidateImportModal({
-  summary, projectId, datasets, files, bindFile, open, kind, candidateId, matchContext, targetId, targetOptions, targetsLoading, targetsError, preview, loading,
+  uiSelection, summary, projectId, datasets, files, bindFile, open, kind, candidateId, matchContext, targetId, targetOptions, targetsLoading, targetsError, preview, loading,
   onTargetChange, onPreview, onImport, onClose,
 }: Props) {
-  const targetReady = kind === 'function' || (Boolean(targetId) && (datasets ?? []).every(key => files?.[key]))
+  const targetReady = kind === 'function' || kind === 'ui' || (Boolean(targetId) && (datasets ?? []).every(key => files?.[key]))
   const needsTarget = kind !== 'function'
 
   return <Modal
@@ -78,7 +79,7 @@ export function CandidateImportModal({
     <div className="flex flex-col gap-4 pt-1">
       <div className="flex flex-wrap items-center gap-2 text-[11px] text-app-surface-text-muted">
         <span className="inline-flex items-center rounded-[5px] border border-app-accent-border bg-app-accent-surface px-1.5 py-0.5 text-[9.5px] font-semibold text-app-accent">最终阶段</span>
-        <span>{kind === 'function' ? '按模块归入功能测试集' : '导入到所选正式目标'}</span>
+        <span>{kind === 'function' ? '按模块归入功能测试集' : kind === 'ui' ? '导入项目 UI 用例库' : '导入到所选正式目标'}</span>
         {candidateId ? <span className="ml-auto font-mono text-[10px]">当前采用 {candidateId.slice(0, 8)}</span> : null}
       </div>
 
@@ -89,7 +90,15 @@ export function CandidateImportModal({
       </>}
       <section className={STACK_FIELD} aria-label="导入目标">
         <span className="text-[12px] font-semibold text-app-surface-text">导入目标</span>
-        {needsTarget ? <>
+        {kind === 'ui' ? <>
+          <strong>当前项目 · UI 用例库</strong>
+          {uiSelection && uiSelection.names.length > 0 && <Select mode="multiple" allowClear maxTagCount="responsive"
+            aria-label="选择导入的 UI 用例" placeholder="全部 UI 用例（可选取部分）" options={uiSelection.names.map(value => ({ value, label: value }))}
+            value={uiSelection.selected} onChange={uiSelection.change} />}
+          <Select allowClear aria-label="顺手加入 UI 测试集" placeholder="顺手加入 UI 测试集（可选）" options={targetOptions}
+            value={targetId || undefined} loading={targetsLoading} onChange={value => onTargetChange(value ?? '')} />
+          {targetsError && <Alert type="warning" title={targetsError} />}
+        </> : needsTarget ? <>
           <Select
             className="w-full max-w-[420px]"
             aria-label="正式导入目标"
@@ -115,6 +124,13 @@ export function CandidateImportModal({
       </section>
 
       {preview ? <section className={STACK} aria-label="导入预览">
+        {preview.uiImportItems?.map(item => <div className={STACK_FIELD} key={item.name}>
+          <strong>{item.name} · {item.module} · {item.stepCount} 步 {item.conflictCaseId && '（同名冲突）'}</strong>
+          {item.bindings.map(link => <div key={link.functionCaseId}>
+            {link.functionCaseTitle} · {link.coverage === 'full' ? '完全覆盖' : '部分覆盖'} {link.limitations}
+          </div>)}
+          {!item.bindings.length && <span>未绑定功能用例</span>}
+        </div>)}
         {preview.apiMatchCaseSources ? (matchContext && preview.candidateId === candidateId &&
           (!preview.apiMatchCaseSources.confirmationId || preview.apiMatchCaseSources.confirmationId === matchContext.confirmationId)
           ? <ApiMatchArtifactSource context={matchContext} generated={preview.apiMatchCaseSources} />

@@ -55,3 +55,13 @@ it('候选工作流使用当前内容、明确来源和预览令牌', async () =
     method: 'POST', body: JSON.stringify(preview),
   })
 })
+
+it('UI 用例库预览和确认使用同一批选择与追加目标', async () => {
+  const base = '/v1/requirements/req/generation/ui/stages/ui_yaml/current/import'
+  const options = { expectedCurrentToken: 'current', appendToSuiteId: 'suite', selectedCaseNames: ['登录成功'] }
+  await generationCandidatesApi.previewImport('req', 'ui', 'ui_yaml', options)
+  expect(request).toHaveBeenLastCalledWith(base + '/preview', { method: 'POST', body: JSON.stringify(options) })
+  const body = { ...options, expectedLineageHash: 'hash', requestId: 'id', previewToken: 'preview' }
+  await generationCandidatesApi.importCurrent('req', 'ui', 'ui_yaml', body)
+  expect(request).toHaveBeenLastCalledWith(base, { method: 'POST', body: JSON.stringify(body) })
+})

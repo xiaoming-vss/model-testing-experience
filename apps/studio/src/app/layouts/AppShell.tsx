@@ -1,4 +1,4 @@
-import { lazy, useEffect } from 'react'
+import { lazy, useEffect, type ReactNode } from 'react'
 import { ThemeSelect } from '@/shared/components/ThemeSelect'
 import { ClusterOutlined, CodeOutlined, LogoutOutlined, SettingOutlined, TeamOutlined, UserOutlined } from '@ant-design/icons'
 import { Button, Dropdown, Layout, Popover, Spin, Tooltip } from 'antd'
@@ -77,7 +77,7 @@ function AgentHubHeaderButton({ active, onOpen }: { active: boolean; onOpen: () 
   )
 }
 
-export function AppShell() {
+export function AppShell({ children }: { children?: ReactNode }) {
   const location = useLocation()
   const navigate = useNavigate()
   const logout = useLogout()
@@ -188,7 +188,7 @@ export function AppShell() {
         <Content ref={contentRef} className="app-content">
           {projectsQuery.isPending || (projects.length > 0 && !activeProjectId) ? <Spin aria-label="项目加载中" /> : <ProjectRouteGuard>
           <RouteSuspense>
-          <Routes>
+          {children ?? <Routes>
             <Route path="/projects" element={<ProjectsPage />} />
             <Route path="/projects/:projectId/sprints/:sprintId" element={<SprintDetailPage />} />
             <Route path="/testing" element={<TestingPage />} />
@@ -212,7 +212,7 @@ export function AppShell() {
             <Route path="/admin/runtime" element={<RuntimePage adminId={isSuperAdmin ? currentUser?.userId : undefined} />} />
             <Route path="/admin/users" element={<AccountManagementPage />} />
             <Route path="*" element={<Navigate to="/projects" replace />} />
-          </Routes>
+          </Routes>}
           </RouteSuspense>
           </ProjectRouteGuard>}
         </Content>

@@ -1201,3 +1201,24 @@ it('确认期间接口配置刷新仍校验点击时的来源令牌', async () =
   await waitFor(() => expect(generationCandidatesApi.run).toHaveBeenCalledWith('req', 'api', 'interface_extract',
     expect.objectContaining({ requiredCurrentSource: expect.objectContaining({ expectedCurrentToken: 'token-a' }) })))
 })
+
+it('UI YAML 直接预览项目用例库的覆盖绑定与同名冲突，无需测试集', async () => {
+  vi.spyOn(api, 'getProjectUiTestSuites').mockResolvedValue(Object.assign([], { items: [], total: 0 }))
+  vi.mocked(generationCandidatesApi.previewImport).mockResolvedValue({
+    currentToken: 'current-token', fullLineageHash: 'lineage', contentHash: 'content', basisHash: 'basis',
+    candidateId: 'old', targetId: 'project', previewToken: 'preview', conflicts: [{ normalizedName: '登录' }],
+    previewExpiresAt: Math.floor(Date.now() / 1000) + 60, requiresConfirmation: true,
+    uiImportItems: [{ name: '登录', module: '认证', stepCount: 1, softwareRepositoryId: 'repo', conflictCaseId: 'old-case',
+      bindings: [{ functionCaseId: 'f1', functionCaseTitle: '表单登录', coverage: 'partial', limitations: '不含验证码' }] }],
+  })
+  vi.mocked(generationCandidatesApi.importCurrent).mockResolvedValue({
+    imported: true, replayed: false, requiresConfirmation: false, changedCaseIds: ['old-case'], conflicts: [], importRecords: [],
+  })
+  setup({ stage: 'ui_yaml', format: 'yaml', content: '- name: 登录' }, { ...stage, stage: 'ui_yaml', label: '用例 YAML' }, 'ui')
+  fireEvent.click(await screen.findByRole('button', { name: '预览并导入' }))
+  await waitFor(() => expect(screen.getByText(/表单登录.*部分覆盖.*不含验证码/)).toBeInTheDocument())
+  expect(screen.getByText(/当前项目 · UI 用例库/)).toBeInTheDocument()
+  expect(vi.mocked(generationCandidatesApi.previewImport).mock.calls[0][3]).not.toHaveProperty('targetId')
+  fireEvent.click(screen.getByText('确认覆盖并导入'))
+  await waitFor(() => expect(generationCandidatesApi.importCurrent).toHaveBeenCalledWith('req', 'ui', 'ui_yaml', expect.objectContaining({ confirmOverwrite: true })))
+})

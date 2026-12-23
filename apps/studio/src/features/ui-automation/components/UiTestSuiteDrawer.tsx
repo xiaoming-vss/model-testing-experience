@@ -15,7 +15,6 @@ export function UiTestSuiteDrawer({
   loading,
   error,
   onClose,
-  requirementOptions,
   onFinish,
 }: {
   title: string
@@ -24,12 +23,10 @@ export function UiTestSuiteDrawer({
   loading: boolean
   error: unknown
   onClose: () => void
-  requirementOptions?: Array<{ label: string; value: string }>
   onFinish: (values: UiTestSuiteFormValues) => void
 }) {
   const watchedViewportWidth = Form.useWatch('viewportWidth', form)
   const watchedViewportHeight = Form.useWatch('viewportHeight', form)
-  const concreteRequirementOptions = requirementOptions?.filter((option) => option.value !== 'all')
 
   return (
     <Drawer
@@ -53,19 +50,6 @@ export function UiTestSuiteDrawer({
         initialValues={DEFAULT_UI_TEST_SUITE_RUN_CONFIG}
       >
         <div className="ui-test-suite-drawer-shell flex flex-col gap-0">
-          <div className="ui-test-suite-drawer-section flex flex-col border-b border-[var(--tp-border-soft)] pb-4 pt-0.5">
-            <div className="ui-test-suite-drawer-grid ui-test-suite-drawer-grid-2 grid grid-cols-2 gap-x-3 max-narrow:grid-cols-2 max-[720px]:grid-cols-1">
-              {requirementOptions ? (
-                <Form.Item name="requirementId" label="所属需求">
-                  <Select
-                    allowClear
-                    placeholder="不关联需求（项目级测试集）"
-                    options={concreteRequirementOptions}
-                  />
-                </Form.Item>
-              ) : null}
-            </div>
-          </div>
 
           <div className="ui-test-suite-drawer-section flex flex-col border-b border-[var(--tp-border-soft)] pb-4 pt-4">
             <div className="ui-test-suite-drawer-grid ui-test-suite-drawer-grid-1 grid grid-cols-1 gap-x-3">

@@ -1,6 +1,5 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type CSSProperties } from 'react'
-import { Alert, Button, Dropdown, Space } from 'antd'
-import { MoreOutlined } from '@ant-design/icons'
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { Alert, Button, Space } from 'antd'
 import { Background, BaseEdge, Controls, EdgeLabelRenderer, getBezierPath, Handle, MarkerType, Position, ReactFlow, addEdge, reconnectEdge, useEdgesState, useNodesState, type Connection, type Edge, type EdgeProps, type Node, type NodeProps, type OnReconnect, type XYPosition } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import { FlowCanvasCard } from '@/shared/components/FlowCanvasCard'
@@ -12,15 +11,14 @@ import { UiStepResultBadge } from './UiStepResultBadge'
 
 // 画布深层皮肤由详情页引入的 ui-detail-shell.module.css 作用域提供。
 
-export type FlowItemAction = { key: string; label: string; danger?: boolean; onSelect: () => void }
-export type FlowItem = { id: string; title: string; caption: string; serial: string; enabled: boolean; invalidated?: boolean; result?: UiTestCaseRunStepResult; actions?: FlowItemAction[] }
+export type FlowItem = { id: string; title: string; caption: string; serial: string; enabled: boolean; result?: UiTestCaseRunStepResult }
 type FlowNodeData = FlowItem & { sourceSide: FlowHandleSide; targetSide: FlowHandleSide; revealDelay: number }
 type AddFlowNodeData = { label: string; targetSide: FlowHandleSide; revealDelay: number }
 type FlowNode = Node<FlowNodeData, 'execution'>
 type AddFlowNode = Node<AddFlowNodeData, 'add'>
 type StoredFlowPosition = XYPosition & Partial<Pick<FlowNodeData, 'sourceSide' | 'targetSide'>>
 export type UiExecutionFlowHandle = { prepareSave: () => boolean }
-type Props = { inlineSave?: boolean; header?: ReactNode; toolbarExtra?: ReactNode; items: FlowItem[]; storageKey: string; editable: boolean; applying?: boolean; remapPositionsOnApply?: boolean; selectedId?: string; runningIds?: string[]; onSelect?: (id: string) => void; onOpen?: (id: string) => void; onApply: (order: string[]) => void; onAdd?: () => void; addLabel?: string; hint?: string }
+type Props = { inlineSave?: boolean; items: FlowItem[]; storageKey: string; editable: boolean; applying?: boolean; remapPositionsOnApply?: boolean; selectedId?: string; runningIds?: string[]; onSelect?: (id: string) => void; onApply: (order: string[]) => void; onAdd?: () => void; addLabel?: string; hint?: string }
 
 const ADD_NODE_ID = '__ui-flow-add__'
 const HANDLE_POSITION: Record<FlowHandleSide, Position> = { left: Position.Left, right: Position.Right, top: Position.Top, bottom: Position.Bottom }
@@ -28,25 +26,10 @@ const ADD_TARGET_SIDES: FlowHandleSide[] = ['left', 'right', 'top', 'bottom']
 const HIDDEN_HANDLE_STYLE: CSSProperties = { opacity: 0, pointerEvents: 'none' }
 
 function ExecutionNode({ data }: NodeProps<FlowNode>) {
-  const actions = data.actions ?? []
-  return <FlowCanvasCard className={`ui-flow-node group${actions.length ? ' has-actions' : ''}`} style={{ animationDelay: `${data.revealDelay}ms` }}>
+  return <FlowCanvasCard className="ui-flow-node group" style={{ animationDelay: `${data.revealDelay}ms` }}>
     <Handle type="target" position={HANDLE_POSITION[data.targetSide]} />
-    <div className={`ui-flow-node-head flex items-center justify-between gap-2${actions.length ? ' pr-5' : ''}`}><span className="ui-flow-node-serial rounded-[4px] bg-[var(--srf-accent-soft)] px-1.5 py-0.5 text-[11px] text-[var(--srf-accent)]">{data.serial}</span><span className={`ui-flow-node-status text-[12px]${data.invalidated ? ' tone-orange text-[var(--srf-tone-text)]' : data.enabled ? ' tone-green text-[var(--srf-tone-text)]' : ' text-[var(--srf-text-secondary)]'}`}>{data.invalidated ? '● 已失效' : data.enabled ? '● 已启用' : '已禁用'}</span></div>
+    <div className="ui-flow-node-head flex items-center justify-between gap-2"><span className="ui-flow-node-serial rounded-[4px] bg-[var(--srf-accent-soft)] px-1.5 py-0.5 text-[11px] text-[var(--srf-accent)]">{data.serial}</span><span className={`ui-flow-node-status text-[12px]${data.enabled ? ' tone-green text-[var(--srf-tone-text)]' : ' text-[var(--srf-text-secondary)]'}`}>{data.enabled ? '● 已启用' : '已禁用'}</span></div>
     <strong className="mt-1.5 block overflow-hidden text-ellipsis whitespace-nowrap" title={data.title}>{data.title}</strong><span className="ui-flow-node-caption mt-1.5 block text-[12px] text-[var(--srf-text-secondary)] [overflow-wrap:anywhere]">{data.caption}</span>{data.result ? <UiStepResultBadge stepResult={data.result} /> : null}
-    {actions.length ? <div className="ui-flow-node-actions nodrag nopan absolute right-[5px] top-[5px] opacity-0 transition-opacity duration-100 group-hover:opacity-100 group-focus-within:opacity-100 max-[700px]:opacity-100 [@media(pointer:coarse)]:opacity-100" onClick={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
-      <Dropdown
-        trigger={['click']}
-        placement="bottomRight"
-        menu={{
-          items: actions.map((action) => ({ key: action.key, label: action.label, danger: action.danger })),
-          onClick: ({ key }) => actions.find((action) => action.key === key)?.onSelect(),
-        }}
-      >
-        <button type="button" className="ui-flow-node-action-trigger inline-flex h-[22px] w-[22px] cursor-pointer items-center justify-center rounded-[4px] border border-[var(--srf-card-border)] bg-[var(--srf-card)] p-0 text-[var(--srf-text-secondary)] hover:border-[var(--srf-accent)] hover:text-[var(--srf-accent)] focus-visible:border-[var(--srf-accent)] focus-visible:text-[var(--srf-accent)]" aria-label={`${data.title} 更多操作`}>
-          <MoreOutlined />
-        </button>
-      </Dropdown>
-    </div> : null}
     <Handle type="source" position={HANDLE_POSITION[data.sourceSide]} />
   </FlowCanvasCard>
 }
@@ -122,7 +105,7 @@ function isLegacyAutoLayout(positions: Record<string, StoredFlowPosition>, ids: 
   })
 }
 
-export const UiExecutionFlow = forwardRef<UiExecutionFlowHandle, Props>(function UiExecutionFlow({ inlineSave, header, toolbarExtra, items, storageKey, editable, applying, remapPositionsOnApply, selectedId, runningIds, onSelect, onOpen, onApply, onAdd, addLabel = '添加', hint }, ref) {
+export const UiExecutionFlow = forwardRef<UiExecutionFlowHandle, Props>(function UiExecutionFlow({ inlineSave, items, storageKey, editable, applying, remapPositionsOnApply, selectedId, runningIds, onSelect, onApply, onAdd, addLabel = '添加', hint }, ref) {
   const ids = items.map((item) => item.id)
   const savedPositions = readPositions(storageKey)
   const legacyLayout = isLegacyAutoLayout(savedPositions, ids)
@@ -241,20 +224,19 @@ export const UiExecutionFlow = forwardRef<UiExecutionFlowHandle, Props>(function
     return [...list, { id: `${terminalId}-add`, source: terminalId, target: ADD_NODE_ID, targetHandle: `add-${addNode.data.targetSide}`, className: 'ui-flow-edge-add', selectable: false, deletable: false, focusable: false }]
   }, [edges, runningIds, inlineSave, editable, setEdges, setSelectedEdge, terminalId, onAdd, addNode])
   return <section className="ui-flow flex flex-[1_1_auto] flex-col overflow-hidden rounded-[var(--srf-radius-card)] border border-[var(--srf-card-border)] bg-[var(--srf-card)]" aria-label="执行流程图">
-    {header ? <div className="ui-flow-case-toolbar border-b border-[var(--srf-card-border)] px-3 py-2">{header}</div> : null}
-    {!inlineSave || toolbarExtra ? <div className="ui-flow-toolbar flex flex-wrap items-center justify-between gap-3 border-b border-[var(--srf-card-border)] px-3 py-2.5 text-[var(--srf-text)]"><div className="ui-flow-toolbar-title flex flex-wrap items-center gap-2"><strong>执行流程</strong><span className="ui-flow-count ml-2 text-xs text-[var(--srf-text-muted)]">{items.length} 个节点</span>{toolbarExtra}</div>
-      {!inlineSave ? <Space wrap>
+    {!inlineSave ? <div className="ui-flow-toolbar flex flex-wrap items-center justify-between gap-3 border-b border-[var(--srf-card-border)] px-3 py-2.5 text-[var(--srf-text)]"><div className="ui-flow-toolbar-title flex flex-wrap items-center gap-2"><strong>执行流程</strong><span className="ui-flow-count ml-2 text-xs text-[var(--srf-text-muted)]">{items.length} 个节点</span></div>
+      <Space wrap>
         <Button size="small" disabled={!editable || !selectedEdge} onClick={() => { setEdges((current) => current.filter((edge) => edge.id !== selectedEdge)); setSelectedEdge('') }}>删除连线</Button>
         <Button size="small" disabled={!editable || !dirty} onClick={() => { setEdges(items.slice(1).map((item, index) => ({ id: `${items[index].id}-${item.id}`, source: items[index].id, target: item.id, ...edgeStyle }))); setSelectedEdge('') }}>还原连线</Button>
         <Button size="small" type="primary" loading={applying} disabled={!editable || !dirty || !order} onClick={() => { if (order) applyOrder(order) }}>应用顺序</Button>
-      </Space> : null}
+      </Space>
     </div> : null}
     <div className={`ui-flow-canvas relative h-[360px] min-h-[300px] flex-[1_0_360px] bg-[var(--srf-card)] [--xy-controls-button-background-color:var(--srf-card)] [--xy-controls-button-background-color-hover:var(--srf-hover)] [--xy-controls-button-border-color:var(--srf-card-border)] [--xy-controls-button-color:var(--srf-text)]${revealing ? ' is-revealing' : ''}`} onKeyDown={(event) => {
-      if (event.key !== 'Enter' || (!onOpen && !onSelect)) return
+      if (event.key !== 'Enter' || !onSelect) return
       const nodeId = (event.target as HTMLElement).closest<HTMLElement>('.react-flow__node')?.dataset.id
       if (nodeId) {
         if (nodeId === ADD_NODE_ID) { onAdd?.(); return }
-        (onSelect ?? onOpen)?.(nodeId)
+        onSelect(nodeId)
       }
     }}>
       <div className="ui-flow-hint pointer-events-none absolute left-3 top-2.5 z-[2] text-xs text-[var(--srf-text-secondary)]">{hint ?? (onSelect ? '点击步骤编辑 · ' : '')}拖动卡片摆放 · 拖动连接点连线 · 选中连线后可删除或拖动端点</div>
@@ -269,12 +251,12 @@ export const UiExecutionFlow = forwardRef<UiExecutionFlowHandle, Props>(function
           }
           onSelect?.(node.id)
         }}
-        onNodeDoubleClick={(_, node) => { if (node.id !== ADD_NODE_ID) onOpen?.(node.id) }} deleteKeyCode={editable ? ['Backspace', 'Delete'] : null}
+        deleteKeyCode={editable ? ['Backspace', 'Delete'] : null}
         onBeforeDelete={async ({ edges: deleting }) => ({ nodes: [], edges: deleting })} onEdgesDelete={() => setSelectedEdge('')}
         fitView fitViewOptions={{ padding: 0.06, maxZoom: 1 }} minZoom={0.2} maxZoom={1.5} proOptions={{ hideAttribution: true }}>
         <Background gap={20} size={1} /><Controls showInteractive={false} />
       </ReactFlow>
     </div>
-    <div className="ui-flow-footer border-t border-[var(--srf-card-border)] px-3 py-2 text-[12px] text-[var(--srf-text-muted)]">{order ? <span>{dirty ? (inlineSave ? '保存后更新执行顺序；离开画布将丢弃未保存的连线。' : '应用后更新执行顺序；离开画布将丢弃未应用的连线。') : '卡片位置仅保存在此浏览器。'}</span> : <Alert type="warning" showIcon message="连线尚未形成完整顺序，请检查断开、分叉或循环。当前执行顺序未改变，离开画布将丢弃未保存的连线。" />}</div>
+    <div className="ui-flow-footer border-t border-[var(--srf-card-border)] px-3 py-2 text-[12px] text-[var(--srf-text-muted)]">{order ? <span>{dirty ? (inlineSave ? '保存后更新执行顺序；离开画布将丢弃未保存的连线。' : '应用后更新执行顺序；离开画布将丢弃未应用的连线。') : '卡片位置仅保存在此浏览器。'}</span> : <Alert type="warning" showIcon title="连线尚未形成完整顺序，请检查断开、分叉或循环。当前执行顺序未改变，离开画布将丢弃未保存的连线。" />}</div>
   </section>
 })

@@ -3,36 +3,8 @@ import { useMemo, useState } from 'react'
 
 import { useProjectAccess } from '@/domain/projects/hooks/useProjectAccess'
 import { api, listItems, type UiMissingVariable } from '@/services/api'
-import { formatUiScreenshotPolicy } from '../constants/defaultRunConfig'
-import { EMPTY_UI_TEST_CASES } from '../utils/uiTestCaseEditor'
-
-export function useUiCaseSuite(
-  suiteId: string,
-) {
+export function useUiEnvironment(projectId: string) {
   const queryClient = useQueryClient()
-  const suiteQuery = useQuery({
-    queryKey: ['uiTestSuite', suiteId],
-    queryFn: () => api.getUiTestSuite(suiteId),
-    enabled: Boolean(suiteId),
-  })
-  const requirementId = suiteQuery.data?.requirementId ?? ''
-
-  const requirementQuery = useQuery({
-    queryKey: ['requirement', requirementId],
-    queryFn: () => api.getRequirement(requirementId),
-    enabled: Boolean(requirementId),
-  })
-
-  const sprintId = requirementQuery.data?.sprintId ?? ''
-
-  const sprintQuery = useQuery({
-    queryKey: ['sprint', sprintId],
-    queryFn: () => api.getSprint(sprintId),
-    enabled: Boolean(sprintId),
-  })
-
-  // 测试集归属项目，需求/迭代只是可选的来源关联，不能再用它们反推项目。
-  const projectId = suiteQuery.data?.projectId ?? ''
   const environmentsQuery = useQuery({
     queryKey: ['testEnvironments', projectId, 'ui'],
     queryFn: () => api.getApiEnvironments(projectId, 'ui'),
@@ -43,7 +15,6 @@ export function useUiCaseSuite(
   const [environmentDrawerOpen, setEnvironmentDrawerOpen] = useState(false)
   const [missingVariables, setMissingVariables] = useState<UiMissingVariable[]>([])
   const [missingValues, setMissingValues] = useState<Record<string, string>>({})
-  const [lastRunAction, setLastRunAction] = useState<'suite' | 'debug' | ''>('')
   const defaultEnvironmentId = useMemo(
     () => (uiEnvironments.find((item) => item.isDefault) ?? uiEnvironments[0])?.environmentId ?? '',
     [uiEnvironments],
@@ -97,23 +68,13 @@ export function useUiCaseSuite(
   )
 
   const { can } = useProjectAccess(projectId)
-  const casesQuery = useQuery({
-    queryKey: ['uiTestCases', suiteId],
-    queryFn: () => api.getUiTestCases(suiteId),
-    enabled: Boolean(suiteId),
-  })
-
-  const uiTestCases = casesQuery.data ?? EMPTY_UI_TEST_CASES
-  const screenshotText = formatUiScreenshotPolicy(suiteQuery.data?.screenshotPolicy)
-
   return {
-    suiteId, queryClient, suiteQuery, requirementId, requirementQuery, sprintId, sprintQuery, projectId,
-    environmentsQuery, uiEnvironments, selectedEnvironmentId, setSelectedEnvironmentId,
+    queryClient, projectId, environmentsQuery, uiEnvironments, selectedEnvironmentId, setSelectedEnvironmentId,
     environmentDrawerOpen, setEnvironmentDrawerOpen, missingVariables, setMissingVariables,
-    missingValues, setMissingValues, lastRunAction, setLastRunAction, defaultEnvironmentId,
+    missingValues, setMissingValues, defaultEnvironmentId,
     resolvedEnvironmentId, environmentVarsQuery, environmentVars, pickerEnvironmentVars,
-    environmentOptions, missingEnvironmentNames, hasMissingBuiltin, can, casesQuery, uiTestCases, screenshotText,
+    environmentOptions, missingEnvironmentNames, hasMissingBuiltin, can,
   }
 }
 
-export type UiCaseSuite = ReturnType<typeof useUiCaseSuite>
+export type UiEnvironment = ReturnType<typeof useUiEnvironment>

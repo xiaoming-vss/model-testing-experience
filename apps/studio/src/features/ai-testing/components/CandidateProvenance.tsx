@@ -57,7 +57,7 @@ export function CandidateImportDock({ kind, loading, onOpenImport, generate, ext
   generate: DockGenerateConfig
   extra?: ReactNode
 }) {
-  const importHint = `${kind === 'function' ? '按模块归入功能测试集' : '导入到所选正式目标'}；先预览同名冲突，确认后写入正式用例库。`
+  const importHint = `${kind === 'function' ? '按模块归入功能测试集' : kind === 'ui' ? '导入项目 UI 用例库' : '导入到所选正式目标'}；先预览同名冲突，确认后写入正式用例库。`
   const tooltip = `${generationTooltipText(generate.trialAvailable)} ${importHint}`
   return <section className="gc-candidate-dock" aria-label="导入正式用例">
     <DockHintBar text="生成先入候选 · 导入先预览冲突" tooltip={tooltip} />

@@ -162,10 +162,10 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
   const finalStage = (kind === 'function' && stage.stage === 'detailed_cases')
     || (kind === 'perf' && stage.stage === 'perf_cases') || (kind === 'api' && stage.stage === 'generate') || (kind === 'ui' && stage.stage === 'ui_yaml')
   const targets = useQuery({
-    queryKey: ['candidateWorkflow', requirementId, kind, 'targets'],
+    queryKey: ['candidateWorkflow', requirementId, kind, 'targets', projectId],
     queryFn: async () => kind === 'perf' ? listItems(await api.listPerfSuites(projectId)).map(item => ({ value: item.suiteId, label: item.name })) : kind === 'api'
       ? listItems(await api.getApiCollections(requirementId)).map(({ collectionId, name, effectiveImportId }) => ({ value: collectionId ?? '', label: name, effectiveImportId }))
-      : listItems(await api.getUiTestSuites(requirementId)).map(item => ({ value: item.suiteId ?? '', label: item.name })),
+      : listItems(await api.getProjectUiTestSuites(projectId)).map(item => ({ value: item.suiteId ?? '', label: item.name })),
     enabled: open && finalStage && kind !== 'function',
   })
   const candidate = selectedId === 'current' || selectedIsRunning ? undefined : detail.data
@@ -236,7 +236,7 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
     onError: err => notify.error({ title: '操作未完成', description: getErrorMessage(err) }),
     onSuccess: () => refresh(),
   })
-  const {review,onReview,summary,openImport,closeImport,changeImportTarget,previewImport,importCurrent,importOpen,targetId,preview,setPreview,files,bindFile} =
+  const {uiSelection,review,onReview,summary,openImport,closeImport,changeImportTarget,previewImport,importCurrent,importOpen,targetId,preview,setPreview,files,bindFile} =
     useCandidateImport({requirementId,projectId,kind,stage:stage.stage,current:current.data,perform,idFor,pendingIds})
   function perform(action: () => Promise<void>) { operation.mutate(action) }
   function changeSelection(id: string) {
@@ -519,7 +519,7 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
     {sidebarMode && open && !revisionOpen && inspectorContainer ? createPortal(inspectorBody, inspectorContainer) : null}
     {sidebarMode && open && !revisionOpen && inspectorActionContainer && inspectorDock ? createPortal(inspectorDock, inspectorActionContainer) : null}
     <CandidateImportModal
-      open={importOpen} projectId={projectId} datasets={current.data?.perfDatasets} files={files} bindFile={bindFile}
+      open={importOpen} uiSelection={uiSelection} projectId={projectId} datasets={current.data?.perfDatasets} files={files} bindFile={bindFile}
       kind={kind}
       candidateId={current.data?.candidateId ?? undefined}
       targetId={targetId}

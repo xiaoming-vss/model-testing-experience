@@ -10,10 +10,11 @@ export function testingTabForLocation(pathname: string, search: string) {
             ? resolveTestingTab(new URLSearchParams(search).get('tab')) : null
 }
 
-export type AssetLibraryTab = 'cases' | 'interfaces' | 'elements' | 'repositories' | 'test-data'
+export type AssetLibraryTab = 'cases' | 'ui-cases' | 'interfaces' | 'elements' | 'repositories' | 'test-data'
 
 export const ASSET_LIBRARY_TABS = [
   { key: 'cases', label: '用例库' },
+  { key: 'ui-cases', label: 'UI 用例库' },
   { key: 'interfaces', label: '接口库' },
   { key: 'elements', label: '元素库' },
   { key: 'repositories', label: '软件仓库' },
@@ -26,6 +27,7 @@ export function resolveAssetLibraryTab(value: string | null): AssetLibraryTab {
 }
 
 export function assetTabForLocation(pathname: string, search: string): AssetLibraryTab | null {
+  if (pathname.startsWith('/ui-cases/')) return 'ui-cases'
   if (!pathname.startsWith('/asset-library')) return null
   if (pathname.startsWith('/asset-library/interfaces')) return 'interfaces'
   return resolveAssetLibraryTab(new URLSearchParams(search).get('tab'))

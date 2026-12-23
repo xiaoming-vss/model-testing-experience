@@ -86,7 +86,7 @@ export function CaseLibraryCaseList({ page }: { page: CaseLibraryPageModel }) {
         ) : (
           <Table<FunctionCaseLibraryItem>
             className="functional-suite-list-table tp-list-table"
-            scroll={{ x: 1200 }}
+            scroll={{ x: 1390 }}
             columns={columns}
             dataSource={cases}
             rowKey={(item) => normalizeFunctionTestCaseId(item) ?? item.title}
@@ -194,6 +194,10 @@ function CaseLibraryQuickBar({ page }: { page: CaseLibraryPageModel }) {
             {label}
           </button>
         ))}
+        <span className="ml-2 text-xs text-[var(--srf-text-secondary)]">UI 自动化覆盖</span>
+        {([['all', '全部'], ['full', '完全覆盖'], ['partial', '部分覆盖'], ['none', '未覆盖']] as const).map(([value, label]) =>
+          <button type="button" key={value} className={`tp-chip${page.uiCoverage === value ? ' active' : ''}`}
+            aria-pressed={page.uiCoverage === value} onClick={() => { page.setUiCoverage(value); setPage(1) }}>{label}</button>)}
       </div>
       <div className="tp-selection case-library-selection flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1 whitespace-normal text-[12px] text-[var(--srf-text-muted)] [&_strong]:font-semibold [&_strong]:text-[var(--srf-text-secondary)]" aria-live="polite">
         {selectedCaseIds.length > 0 ? (

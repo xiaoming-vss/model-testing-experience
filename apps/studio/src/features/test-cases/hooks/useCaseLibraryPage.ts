@@ -1,3 +1,4 @@
+import { refreshCoverage } from '@/domain/cases/utils/refreshCoverage'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Form, type InputRef } from 'antd'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -82,6 +83,7 @@ export function useCaseLibraryPage() {
   const [suiteId, setSuiteId] = useState<string | null>(null)
   const [priority, setPriority] = useState<string | null>(null)
   const [caseType, setCaseType] = useState<string | null>(null)
+  const [uiCoverage, setUiCoverage] = useState<'all' | 'full' | 'partial' | 'none'>('all')
   const [invalidatedFilter, setInvalidatedFilter] = useState<CaseInvalidationFilter>('all')
   const [keyword, setKeyword] = useState('')
   const [searchResetKey, setSearchResetKey] = useState(0)
@@ -135,7 +137,7 @@ export function useCaseLibraryPage() {
   // 翻页保留选择，业务范围变化则清空，避免把旧测试集的 ID 提交给新范围。
   useEffect(() => {
     setSelectedCaseIds([])
-  }, [activeProjectId, selectedSprintId, selectedRequirementId, suiteId, invalidatedFilter])
+  }, [activeProjectId, selectedSprintId, selectedRequirementId, suiteId, invalidatedFilter, uiCoverage])
 
   const displayRequirementFilterOptions = useMemo(() => {
     if (selectedSprintId) return requirementFilterOptions
@@ -181,7 +183,7 @@ export function useCaseLibraryPage() {
       suiteId,
       priority,
       caseType,
-      invalidatedFilter,
+      invalidatedFilter, uiCoverage,
       keyword,
       page,
       pageSize,
@@ -193,7 +195,7 @@ export function useCaseLibraryPage() {
         suiteId: suiteId ?? '',
         priority: priority ?? '',
         caseType: caseType ?? '',
-        invalidated: invalidatedFilterParam(invalidatedFilter),
+        invalidated: invalidatedFilterParam(invalidatedFilter), ...(uiCoverage !== 'all' && { uiCoverage }),
         keyword,
         page,
         pageSize,
@@ -203,7 +205,7 @@ export function useCaseLibraryPage() {
   })
   const cases = listItems(casesQuery.data)
   const total = listTotal(casesQuery.data)
-  const hasCaseFilters = Boolean(priority || caseType || invalidatedFilter !== 'all' || keyword)
+  const hasCaseFilters = Boolean(priority || caseType || invalidatedFilter !== 'all' || uiCoverage !== 'all' || keyword)
   const hasSuiteData = suitesQuery.data !== undefined
   const hasCaseData = casesQuery.data !== undefined
   const noSuites = suitesQuery.isSuccess && suites.length === 0
@@ -213,6 +215,7 @@ export function useCaseLibraryPage() {
     setPriority(null)
     setCaseType(null)
     setInvalidatedFilter('all')
+    setUiCoverage('all')
     setSearchResetKey((current) => current + 1)
     setKeyword('')
     setPage(1)
@@ -293,7 +296,7 @@ export function useCaseLibraryPage() {
     mutationFn: (caseId: string) => api.deleteFunctionTestCase(caseId),
     onSuccess: (_data, caseId) => {
       message.success('用例已删除')
-      queryClient.invalidateQueries({ queryKey: ['caseLibraryCases'] })
+      void refreshCoverage(queryClient)
       queryClient.invalidateQueries({ queryKey: ['caseLibrarySuites'] })
       forgetDeletedCases([caseId])
     },
@@ -331,7 +334,7 @@ export function useCaseLibraryPage() {
     mutationFn: () => api.batchDeleteFunctionTestCases(suiteId!, selectedCaseIds),
     onSuccess: (result) => {
       message.success(`已删除 ${result?.deletedCount ?? 0} 条用例`)
-      queryClient.invalidateQueries({ queryKey: ['caseLibraryCases'] })
+      void refreshCoverage(queryClient)
       queryClient.invalidateQueries({ queryKey: ['caseLibrarySuites'] })
       forgetDeletedCases(result?.deletedIds ?? selectedCaseIds)
     },
@@ -347,7 +350,7 @@ export function useCaseLibraryPage() {
           ? `已标记失效 ${result?.updatedCount ?? 0} 条用例`
           : `已恢复有效 ${result?.updatedCount ?? 0} 条用例`,
       )
-      queryClient.invalidateQueries({ queryKey: ['caseLibraryCases'] })
+      void refreshCoverage(queryClient)
       setSelectedCaseIds([])
     },
     onError: (error) => message.error(getFunctionCaseErrorMessage(error)),
@@ -358,7 +361,7 @@ export function useCaseLibraryPage() {
     onSuccess: () => {
       message.success('功能测试集已删除')
       queryClient.invalidateQueries({ queryKey: ['caseLibrarySuites'] })
-      queryClient.invalidateQueries({ queryKey: ['caseLibraryCases'] })
+      void refreshCoverage(queryClient)
       setSuiteId(null)
     },
     onError: (error) => message.error(getErrorMessage(error)),
@@ -369,7 +372,7 @@ export function useCaseLibraryPage() {
       api.importFunctionTestCases(suiteId!, file, filename),
     onSuccess: (result) => {
       message.success(`导入成功：${result.imported} 条用例`)
-      queryClient.invalidateQueries({ queryKey: ['caseLibraryCases'] })
+      void refreshCoverage(queryClient)
       queryClient.invalidateQueries({ queryKey: ['caseLibrarySuites'] })
       closeCaseImportModal()
     },
@@ -436,7 +439,7 @@ export function useCaseLibraryPage() {
   }
 
   function handleCaseSaved(testCase: FunctionTestCase) {
-    queryClient.invalidateQueries({ queryKey: ['caseLibraryCases'] })
+    void refreshCoverage(queryClient)
     queryClient.invalidateQueries({ queryKey: ['caseLibrarySuites'] })
     setEditorTarget((current) => {
       if (!current) return current
@@ -507,12 +510,9 @@ export function useCaseLibraryPage() {
     selectSprint,
     suiteId,
     setSuiteId,
-    priority,
-    setPriority,
-    caseType,
-    setCaseType,
+    priority, setPriority, caseType, setCaseType,
     invalidatedFilter,
-    setInvalidatedFilter,
+    setInvalidatedFilter, uiCoverage, setUiCoverage,
     keyword,
     setKeyword,
     searchResetKey,

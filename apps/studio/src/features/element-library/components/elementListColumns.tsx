@@ -1,3 +1,4 @@
+import { libraryNameButtonClass } from '@/shared/utils/libraryClasses'
 import { AppstoreOutlined, CodeOutlined } from '@ant-design/icons'
 import { Popconfirm, Space, Tooltip } from 'antd'
 import type { TableProps } from 'antd'
@@ -8,7 +9,6 @@ import type { ElementWorkspaceModel } from '../hooks/useElementWorkspace'
 import { VerificationBadge } from './ElementDetails'
 import {
   elementLocatorChipClass,
-  elementNameButtonClass,
   elementNameIconClass,
   elementNameIconParameterizedClass,
 } from './elementLibraryClasses'
@@ -36,7 +36,7 @@ export function buildElementListColumns({ page, canWrite, showGroup, groups }: {
           >
             {item.parameterized ? <CodeOutlined /> : <AppstoreOutlined />}
           </span>
-          <button type="button" title={item.name} onClick={() => setSelected(item.elementId)} className={elementNameButtonClass}>
+          <button type="button" title={item.name} onClick={() => setSelected(item.elementId)} className={libraryNameButtonClass}>
             {item.name}
           </button>
           {item.parameterized ? <span className="tp-tone-tag tone-blue flex-none">参数</span> : null}

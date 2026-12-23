@@ -1,3 +1,4 @@
+import { libraryCardShellClass, libraryQuickBarClass } from '@/shared/utils/libraryClasses'
 import { Alert, Button, Table } from 'antd'
 import { ListEmptyState } from '@/shared/components/ListEmptyState'
 import { ListPagination } from '@/shared/components/ListPagination'
@@ -8,10 +9,8 @@ import { getErrorMessage } from '@/utils/format'
 import { all, type ElementWorkspaceModel } from '../hooks/useElementWorkspace'
 import { buildElementListColumns } from './elementListColumns'
 import {
-  elementCardShellClass,
   elementCountStrongClass,
   elementMetaTextClass,
-  elementQuickBarClass,
   elementQuickBarMainClass,
   elementRouteChipClass,
   elementScopeTitleClass,
@@ -38,8 +37,8 @@ export function ElementListCard({ page, canWrite }: { page: ElementWorkspaceMode
   const columns = buildElementListColumns({ page, canWrite, showGroup: group === all.key, groups })
 
   return (
-    <div className={elementCardShellClass}>
-      <div className={elementQuickBarClass}>
+    <div className={libraryCardShellClass}>
+      <div className={libraryQuickBarClass}>
         <div className={elementQuickBarMainClass}>
           <span className="flex min-w-0 items-baseline gap-2">
             <span className={elementScopeTitleClass}>{current.name}</span>

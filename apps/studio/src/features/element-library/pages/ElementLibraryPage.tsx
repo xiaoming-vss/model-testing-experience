@@ -1,3 +1,4 @@
+import { libraryPageClass, libraryLayoutClass, libraryBoardClass, libraryToolbarGroupClass, libraryToolbarActionsClass } from '@/shared/utils/libraryClasses'
 import { SearchOutlined } from '@ant-design/icons'
 import { useQuery } from '@tanstack/react-query'
 import { Alert, Button, Form, Input, Modal, Select, Drawer } from 'antd'
@@ -19,13 +20,6 @@ import { ElementDetails } from '../components/ElementDetails'
 import { ElementEditorDrawer } from '../components/ElementEditorDrawer'
 import { ElementGroupSidebar } from '../components/ElementGroupSidebar'
 import { ElementListCard } from '../components/ElementListCard'
-import {
-  elementBoardClass,
-  elementLayoutClass,
-  elementPageClass,
-  elementToolbarActionsClass,
-  elementToolbarGroupClass,
-} from '../components/elementLibraryClasses'
 
 export function ElementLibraryPage() {
   const projectId = useWorkbenchStore(state => state.activeProjectId) ?? ''
@@ -54,7 +48,7 @@ export function ElementLibraryPage() {
     : repositories.isPending ? '正在加载软件仓库'
     : repositories.isError ? '软件仓库加载失败'
     : '当前项目还没有软件仓库'
-  return <div className={elementPageClass}>
+  return <div className={libraryPageClass}>
     <ListSurface toolbar={<div className="tp-list-toolbar"><h1 className="tp-list-title">元素库</h1></div>}>
       <ListEmptyState description={message}>
         {repositories.isError && <Button onClick={() => void repositories.refetch()}>重试</Button>}
@@ -87,10 +81,10 @@ function ElementWorkspace({ repositoryId, repositoryPicker, canWrite }: {
     : <ListEmptyState description="正在加载元素详情" />
   const writeOptions = [{ value: common.key, label: common.name }, ...pageGroups.map(item => ({ value: item.groupId, label: item.name }))]
 
-  return <div className={elementPageClass}>
-    <section className={elementBoardClass} aria-labelledby="element-library-title">
+  return <div className={libraryPageClass}>
+    <section className={libraryBoardClass} aria-labelledby="element-library-title">
       <div className="tp-list-toolbar flex flex-wrap items-center gap-2">
-        <div className={elementToolbarGroupClass}>
+        <div className={libraryToolbarGroupClass}>
           <h1 id="element-library-title" className="tp-list-title">元素库</h1>
           {repositoryPicker}
           <DebouncedSearchInput ariaLabel="搜索元素" placeholder="搜索元素、范围或定位" className="w-72 max-w-full"
@@ -101,7 +95,7 @@ function ElementWorkspace({ repositoryId, repositoryPicker, canWrite }: {
               setSelected('')
             }} />
         </div>
-        <div className={elementToolbarActionsClass}>
+        <div className={libraryToolbarActionsClass}>
           <ActionButton operation="refresh" iconOnly aria-label="刷新元素列表" loading={refreshPending}
             onClick={() => void refresh()} />
           {canWrite && <ActionButton operation="create" type="primary" className="action-btn-create"
@@ -109,7 +103,7 @@ function ElementWorkspace({ repositoryId, repositoryPicker, canWrite }: {
         </div>
       </div>
 
-      <div className={elementLayoutClass}>
+      <div className={libraryLayoutClass}>
         <ElementGroupSidebar page={page} canWrite={canWrite} />
         <ElementListCard page={page} canWrite={canWrite} />
       </div>

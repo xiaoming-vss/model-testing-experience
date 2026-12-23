@@ -1,3 +1,4 @@
+import { librarySidebarShellClass, librarySidebarBodyClass, libraryNavSectionLabelClass } from '@/shared/utils/libraryClasses'
 import {
   AppstoreOutlined,
   FolderOpenOutlined,
@@ -12,11 +13,8 @@ import { cx } from '@/shared/utils/cx'
 import { all, common, type ElementWorkspaceModel } from '../hooks/useElementWorkspace'
 import {
   elementNavListClass,
-  elementNavSectionLabelClass,
-  elementSidebarBodyClass,
   elementSidebarFootClass,
   elementSidebarHeadClass,
-  elementSidebarShellClass,
   elementSidebarTitleClass,
 } from './elementLibraryClasses'
 
@@ -38,7 +36,7 @@ export function ElementGroupSidebar({ page, canWrite }: { page: ElementWorkspace
       : blocked ? '分组内还有元素，不能删除' : '删除分组'
 
   return (
-    <aside aria-label="页面分组" className={elementSidebarShellClass}>
+    <aside aria-label="页面分组" className={librarySidebarShellClass}>
       <div className={elementSidebarHeadClass}>
         <FolderOpenOutlined className="text-[var(--srf-text-secondary)]" aria-hidden="true" />
         <span className={elementSidebarTitleClass}>页面分组</span>
@@ -47,7 +45,7 @@ export function ElementGroupSidebar({ page, canWrite }: { page: ElementWorkspace
         </span>
       </div>
 
-      <nav className={elementSidebarBodyClass} aria-label="分组列表">
+      <nav className={librarySidebarBodyClass} aria-label="分组列表">
         {groupsQuery.isError ? (
           <Alert
             showIcon
@@ -69,7 +67,7 @@ export function ElementGroupSidebar({ page, canWrite }: { page: ElementWorkspace
                 hint={item.key === common.key ? '公共元素' : '全部元素'}
               />
             ))}
-            <p className={elementNavSectionLabelClass}>页面</p>
+            <p className={libraryNavSectionLabelClass}>页面</p>
             {pages.length === 0 ? (
               <p className="m-0 px-2.5 py-1 text-[12px] leading-[18px] text-[var(--srf-text-secondary)]">还没有页面分组</p>
             ) : pages.map(item => (

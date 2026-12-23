@@ -45,7 +45,7 @@ export function UiSuiteCardActions({
           onClick={onEdit}
         />
       </Tooltip>
-      <Popconfirm title="确认删除该 UI测试集？" onConfirm={onDelete}>
+      <Popconfirm title="确认删除该 UI测试集？" description="将清除集内引用与运行记录，保留 UI 用例库中的用例。" onConfirm={onDelete}>
         <Tooltip title="删除测试集">
           <ProjectActionButton
             action="write"

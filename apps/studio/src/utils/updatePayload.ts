@@ -10,14 +10,11 @@ import type {
   Sprint,
   SprintCreatePayload,
   SprintUpdatePayload,
-  CreateUiTestCasePayload,
-  UiTestCase,
   UiTestSuite,
 } from '../services/api'
 import type { SprintFormValues } from '@/domain/projects/types'
 import type { CollectionFormValues, UiTestSuiteFormValues } from '@/shared/types/forms'
 import {
-  normalizeText,
   setBooleanIfChanged,
   setDefinedValueIfChanged,
   setNormalizedTextIfChanged,
@@ -110,13 +107,8 @@ export function buildUiTestSuiteUpdatePayload(suite: UiTestSuite, values: UiTest
       | 'viewportHeight'
       | 'defaultStepTimeoutMs'
       | 'screenshotPolicy'
-      | 'requirementId'
     >
   > = {}
-  const currentRequirementId = suite.requirementId ?? null
-  const nextRequirementId = values.requirementId ?? null
-
-  if (nextRequirementId !== currentRequirementId) payload.requirementId = nextRequirementId
   setValueIfChanged(payload, 'name', suite.name, values.name)
   setNormalizedTextIfChanged(payload, 'description', suite.description, values.description)
   setDefinedValueIfChanged(payload, 'headless', suite.headless, values.headless)
@@ -132,31 +124,6 @@ export function buildUiTestSuiteUpdatePayload(suite: UiTestSuite, values: UiTest
   setDefinedValueIfChanged(payload, 'screenshotPolicy', suite.screenshotPolicy ?? undefined, values.screenshotPolicy)
 
   return payload
-}
-
-export function buildUiTestCaseUpdatePayload(
-  uiTestCase: UiTestCase,
-  values: CreateUiTestCasePayload,
-) {
-  const payload: Partial<CreateUiTestCasePayload> = {}
-
-  setValueIfChanged(payload, 'name', uiTestCase.name, values.name)
-  setBooleanIfChanged(payload, 'enabled', uiTestCase.enabled, values.enabled)
-  if ((uiTestCase.orderNo ?? undefined) !== (values.orderNo ?? undefined)) payload.orderNo = values.orderNo
-  if (normalizeStepsJson(uiTestCase.stepsJson) !== normalizeStepsJson(values.stepsJson)) payload.stepsJson = values.stepsJson ?? '[]'
-
-  return payload
-}
-
-function normalizeStepsJson(value: UiTestCase['stepsJson']) {
-  if (!value) return ''
-
-  try {
-    const parsed = typeof value === 'string' ? JSON.parse(value) as unknown : value
-    return JSON.stringify(parsed)
-  } catch {
-    return typeof value === 'string' ? normalizeText(value) : ''
-  }
 }
 
 export function buildApiEnvironmentUpdatePayload(

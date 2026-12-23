@@ -4,9 +4,18 @@ import { UiStepResultBadge } from './UiStepResultBadge'
 import { UiStepEditor } from './UiStepEditor'
 import { LeftOutlined, RightOutlined } from '@ant-design/icons'
 import { Button } from 'antd'
-import type { UiTestSuiteCasePageModel } from '../hooks/useUiTestSuiteCasePage'
+import type { UiCaseDraft } from '../hooks/useUiCaseDraft'
+import type { UiCaseSteps } from '../hooks/useUiCaseSteps'
+import type { UiEnvironment } from '../hooks/useUiEnvironment'
+import type { UiTestCaseRunStepResult } from '../types'
+import { UiElementPicker } from './UiElementPicker'
 
-export function UiStepConfigPanel({ page }: { page: UiTestSuiteCasePageModel }) {
+type StepPanelModel = UiCaseDraft & UiCaseSteps & Pick<UiEnvironment, 'can' | 'projectId'> & {
+  repositoryId?: string | null
+  currentRunStepResults: UiTestCaseRunStepResult[]
+}
+
+export function UiStepConfigPanel({ page }: { page: StepPanelModel }) {
   const {
     stepConfigHost,
     watchedSteps,
@@ -39,6 +48,12 @@ export function UiStepConfigPanel({ page }: { page: UiTestSuiteCasePageModel }) 
         {watchedSteps.length > 0 ? <span className="ui-wb-pipeline-chip rounded-full bg-[var(--srf-hover)] px-2 py-0.5 font-[inherit] text-[11px] font-medium leading-4 text-[var(--srf-text-muted)]">#{selectedStepIndex + 1} / {watchedSteps.length}</span> : null}
         {currentRunStepResults.find((result) => result.orderNo === selectedStepIndex + 1) ? <UiStepResultBadge stepResult={currentRunStepResults.find((result) => result.orderNo === selectedStepIndex + 1)!} /> : null}
       </div>
+      {can('write') && watchedSteps.length > 0 && <UiElementPicker key={selectedStepIndex} repositoryId={page.repositoryId}
+        onSelect={(type, value) => {
+          page.caseForm.setFieldValue(['steps', selectedStepIndex, 'locatorType'], type)
+          page.caseForm.setFieldValue(['steps', selectedStepIndex, 'locatorValue'], value)
+          page.setCaseDirty(true)
+        }} />}
       <div className="ui-step-navigation-actions ml-auto flex items-center gap-1">
         <Button size="small" className="text-xs" aria-label="上一个步骤" icon={<LeftOutlined />} disabled={selectedStepIndex <= 0} onClick={() => setSelectedStepIndex(selectedStepIndex - 1)} />
         <Button size="small" className="text-xs" aria-label="下一个步骤" icon={<RightOutlined />} disabled={selectedStepIndex >= watchedSteps.length - 1} onClick={() => setSelectedStepIndex(selectedStepIndex + 1)} />

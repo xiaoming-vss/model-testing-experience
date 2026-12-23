@@ -20,7 +20,19 @@ export type FunctionCaseContent = {
   steps: { action: string; expected: string }[]
 }
 
+export type FunctionCaseUiLinkView = {
+  linkId: string
+  uiCaseId: string
+  uiCaseName: string
+  uiCaseInvalidated: boolean
+  coverage: 'full' | 'partial'
+  source: 'manual' | 'generated'
+  limitations: string
+  needsReview: boolean
+  reviewReason: string
+}
 export type FunctionTestCase = {
+  readonly uiCoverage?: { status: 'full' | 'partial' | 'none'; links: FunctionCaseUiLinkView[] }
   content?: FunctionCaseContent
   caseId?: string
   suiteId?: string
@@ -95,6 +107,7 @@ export type FunctionCaseLibraryItem = FunctionTestCase & {
 }
 
 export type FunctionCaseLibraryFilters = {
+  uiCoverage?: 'all' | 'full' | 'partial' | 'none'
   sprintId?: string
   requirementId?: string
   suiteId?: string

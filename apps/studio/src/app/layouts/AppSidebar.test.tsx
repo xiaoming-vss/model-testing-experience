@@ -54,6 +54,7 @@ describe('AppSidebar', () => {
     ['/test-orders/12', '测试'],
     ['/bugs/12', 'Bug列表'],
     ['/api-automation/collections/12', '测试'],
+    ['/ui-cases/ui-1', '资产库'],
     ['/ui-automation/suites/12', '测试'],
     ['/asset-library/interfaces/12', '资产库'],
     ['/asset-library?tab=apps', '资产库'],
@@ -128,6 +129,7 @@ describe('AppSidebar', () => {
 
     await user.hover(trigger)
     expect(await screen.findByRole('link', { name: '用例库' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'UI 用例库' })).toHaveAttribute('href', expect.stringContaining('tab=ui-cases'))
     expect(screen.getByRole('link', { name: '接口库' })).toHaveAttribute('aria-current', 'page')
     await user.click(screen.getByRole('link', { name: '软件仓库' }))
     expect(screen.getByRole('status')).toHaveTextContent('/asset-library?tab=repositories&foo=1')

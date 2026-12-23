@@ -10,7 +10,7 @@ export function useUiCaseSteps(
   draft: UiCaseDraft,
   canWrite: boolean,
 ) {
-  const { caseForm, selectedStepIndex, setSelectedStepIndex, setCaseDirty, isCreatingCase, setDraftCaseValues,
+  const { caseForm, selectedStepIndex, setSelectedStepIndex, setCaseDirty,
     templatePickerTarget, setTemplatePickerTarget, watchedSteps } = draft
   const [stepConfigHost, setStepConfigHost] = useState<HTMLDivElement | null>(null)
   const [stepConfigTab, setStepConfigTab] = useState<'basic' | 'extract'>('basic')
@@ -23,9 +23,6 @@ export function useUiCaseSteps(
     caseForm.setFields([{ name: 'steps', touched: true }])
     setCaseDirty(true)
     setSelectedStepIndex(nextSteps.length - 1)
-    if (isCreatingCase) {
-      setDraftCaseValues((current) => (current ? { ...current, steps: nextSteps } : current))
-    }
   }
 
   function removeStep(remove: (index: number | number[]) => void, index: number) {
@@ -57,6 +54,7 @@ export function useUiCaseSteps(
   }
 
   function insertTemplateToken(stepIndex: number, fieldKey: UiTemplateFieldKey, token: string) {
+    setCaseDirty(true)
     const path: ['steps', number, UiTemplateFieldKey] = ['steps', stepIndex, fieldKey]
     const currentValue = (caseForm.getFieldValue(path) as string | undefined) ?? ''
     const inputRef = templateInputRefs.current[getTemplateRefKey(stepIndex, fieldKey)]
@@ -108,7 +106,6 @@ export function useUiCaseSteps(
     caseForm.setFieldsValue({ steps: nextSteps })
     caseForm.setFields([{ name: 'steps', touched: true }])
     setCaseDirty(true)
-    if (isCreatingCase) setDraftCaseValues((current) => current ? { ...current, steps: nextSteps } : current)
     const nextSelectedIndex = order.indexOf(String(selectedStepIndex))
     setSelectedStepIndex(Math.max(0, nextSelectedIndex))
   }

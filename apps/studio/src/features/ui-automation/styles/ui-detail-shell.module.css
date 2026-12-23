@@ -1,4 +1,4 @@
-/* UI 测试集详情壳：板面、顶栏输入、检查器统一卡片与流程骨架的深层皮肤。 */
+/* UI 用例步骤编辑器与运行检查器。 */
 
 
 /* 折叠由 hidden 属性表达；步骤卡片是 flex 容器，需要压过作者样式。 */
@@ -6,98 +6,6 @@
   display: none;
 }
 
-/* ===== 顶栏：用例名称输入与校验提示 ===== */
-
-.scope :global(.ui-wb-crumb-name-item .ant-form-item-control-input) {
-  min-height: 26px;
-}
-
-.scope :global(.ui-wb-crumb-name-item .ant-form-item-control-input-content) {
-  display: flex;
-}
-
-.scope :global(.ui-wb-crumb-name-item .ant-input-affix-wrapper) {
-  height: 26px;
-  padding: 0 7px;
-  border-color: transparent;
-  background: var(--srf-hover);
-  box-shadow: none;
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.scope :global(.ui-wb-crumb-name-item .ant-input-affix-wrapper:is(:hover, :focus-within)) {
-  border-color: var(--srf-accent-border);
-  background: var(--srf-card);
-}
-
-.scope :global(.ui-wb-crumb-name-item .ant-input) {
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.scope :global(.ui-wb-crumb-name-item .ant-form-item-explain) {
-  position: absolute;
-  top: 100%;
-  left: 0;
-  z-index: 5;
-  padding: 2px 6px;
-  border: 1px solid var(--srf-tone-border, var(--srf-card-border));
-  border-radius: 4px;
-  background: var(--srf-card);
-  box-shadow: 0 4px 12px var(--srf-shadow-color);
-  font-size: 11px;
-  white-space: nowrap;
-}
-
-/* ===== 顶栏：未保存状态 ===== */
-
-.scope :global(.ui-wb-toolbar-save.is-dirty) {
-  border-color: var(--srf-accent);
-  background: var(--srf-accent);
-  color: var(--srf-on-accent);
-  box-shadow: 0 0 0 3px var(--srf-accent-soft);
-}
-
-.scope :global(.ui-wb-toolbar-save.is-dirty:hover),
-.scope :global(.ui-wb-toolbar-save.is-dirty:focus-visible) {
-  border-color: var(--srf-accent-strong);
-  background: var(--srf-accent-strong);
-  color: var(--srf-on-accent);
-}
-
-.scope :global(.ui-wb-toolbar-save.is-dirty::before) {
-  content: "";
-  flex: 0 0 auto;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--srf-on-accent);
-  box-shadow: 0 0 0 2px var(--srf-accent);
-}
-
-.scope :global(.ui-wb-toolbar.has-unsaved-case .ui-wb-toolbar-run:not(:disabled)) {
-  border-color: var(--srf-accent-border);
-  background: transparent;
-  color: var(--srf-accent);
-  box-shadow: none;
-}
-
-.scope :global(.ui-wb-toolbar.has-unsaved-case .ui-wb-toolbar-run:not(:disabled):hover) {
-  border-color: var(--srf-accent);
-  background: var(--srf-accent-soft);
-  color: var(--srf-accent);
-}
-
-/* ===== 检查器统一卡片 ===== */
-
-.scope :global(.ui-wb-inspector-unified .ui-wb-card) {
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  overflow: visible;
-}
 
 .scope :global(.ui-wb-inspector-unified .ui-wb-console-log) {
   min-height: 85px;
@@ -134,31 +42,6 @@
 .scope :global(.ui-wb-inspector-unified .ui-wb-replay-shot img) {
   object-fit: contain;
 }
-
-/* ===== 动效 ===== */
-
-@media (prefers-reduced-motion: no-preference) {
-  .scope :global(.ui-wb-toolbar-save.is-dirty::before) {
-    animation: ui-wb-save-pulse 1.6s ease-in-out infinite;
-  }
-}
-
-@keyframes ui-wb-save-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: .35; }
-}
-
-@keyframes ui-flow-loading-shimmer {
-  from { background-position: 100% 50%; }
-  to { background-position: 0 50%; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .scope :global(.ui-flow-loading-card) { animation: none; }
-}
-
-/* ===== 原 ui-execution-flow.module.css：React Flow 深层皮肤 ===== */
-
 
 /* 步骤流程嵌在左栏编辑器里：由剩余高度撑开，画布随卡片数量伸缩。 */
 .scope :global(.ui-flow-editor > .ui-flow) {

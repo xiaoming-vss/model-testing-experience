@@ -10,19 +10,10 @@ import { formatTime } from '@/utils/format'
 import { UiAutomationPage } from './UiAutomationPage'
 
 vi.mock('@/shared/utils/feedback', () => ({ message: { success: vi.fn(), error: vi.fn() } }))
-vi.mock('@/domain/projects/hooks/useProjectRequirementOptions', () => ({
-  useProjectRequirementOptions: () => ({
-    allRequirements: [{ requirementId: 'req-1', name: '安装部署', sprintId: 'sprint-1' }],
-    allRequirementsQuery: { isLoading: false, error: null },
-    requirementNameMap: new Map([['req-1', '安装部署']]),
-    requirementSprintMap: new Map([['req-1', 'sprint-1']]),
-    sprintNameMap: new Map([['sprint-1', 'V1.0.0 迭代']]),
-  }),
-}))
 
 const suite = {
   suiteId: 'suite-1',
-  requirementId: 'req-1',
+  itemCount: 8,
   name: 'xiaoming',
   description: '登录链路回放',
   headless: false,
@@ -78,9 +69,10 @@ it('列出测试集，卡片徽标展示运行配置', async () => {
     '/ui-automation/suites/suite-1',
   )
 
-  // 所属需求 / 范围是卡片 meta 的两列。
-  expect(screen.getByText('安装部署')).toBeInTheDocument()
-  expect(screen.getByText('需求关联')).toBeInTheDocument()
+  expect(screen.getByText('引用用例')).toBeInTheDocument()
+  expect(screen.getByText('8')).toBeInTheDocument()
+  expect(screen.getByText('项目级')).toBeInTheDocument()
+  expect(screen.queryByText('所属需求')).toBeNull()
 
   // 运行配置徽标：可视 / 视口 / 超时 + 截图策略
   expect(screen.getByText('可视')).toBeInTheDocument()
@@ -146,19 +138,5 @@ it('工具栏的刷新按钮重新拉取测试集列表', async () => {
 
   await userEvent.setup().click(screen.getByLabelText('刷新测试集列表'))
   await waitFor(() => expect(list).toHaveBeenCalledTimes(2))
-  client.clear()
-})
-
-it('未关联需求的项目级测试集在卡片上显示项目级归属', async () => {
-  vi.spyOn(api, 'getProjectUiTestSuites').mockImplementation(async () =>
-    listResponse([{ ...suite, requirementId: null }]),
-  )
-  const client = buildClient()
-  renderPage(client)
-
-  await screen.findByText('xiaoming')
-  expect(screen.getByText('所属需求')).toBeInTheDocument()
-  // 需求列和范围列都显示项目级，表示没有需求关联。
-  expect(screen.getAllByText('项目级')).toHaveLength(2)
   client.clear()
 })

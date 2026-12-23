@@ -1,11 +1,7 @@
-import type { CreateUiTestCasePayload, UiStepSaveRule, UiTestCase } from '@/services/api'
+import type { UiStepSaveRule, UiTestCase } from '@/services/api'
 import { compareByOrderNo } from '@/shared/utils/order'
 import { formatOptionalValue, prettyPrintValue } from '@/shared/utils/value'
-import { normalizeUiTestCaseId } from '@/utils/format'
 import { requiresUiStepLocator, usesUiStepComparator, usesUiStepOperation } from '../config/stepConfig'
-
-export const DRAFT_CASE_ID = '__draft_ui_test_case__'
-export const EMPTY_UI_TEST_CASES: UiTestCase[] = []
 
 export type UiTestStepFormValue = {
   orderNo?: number
@@ -45,16 +41,10 @@ export function normalizeSaveRule(rule: Partial<UiStepSaveRule>): UiStepSaveRule
 
 export type UiTestCaseFormValues = {
   name: string
-  enabled?: boolean
-  steps?: UiTestStepFormValue[]
-}
-
-export function createDefaultUiTestCaseFormValues(): UiTestCaseFormValues {
-  return {
-    name: '',
-    enabled: true,
-    steps: [],
-  }
+  module: string
+  softwareRepositoryId?: string | null
+  requirementId?: string | null
+  steps: UiTestStepFormValue[]
 }
 
 function normalizeOperationValue(step: Partial<UiTestStepFormValue>, legacyOperationValue: string | undefined) {
@@ -94,7 +84,7 @@ function normalizeStepValue(step: Partial<UiTestStepFormValue>, index: number): 
   }
 }
 
-export function parseStepsJson(value?: UiTestCase['stepsJson']) {
+export function parseStepsJson(value?: UiTestCase['stepsJson'] | string) {
   if (!value) return []
 
   try {
@@ -140,7 +130,7 @@ export function serializeSteps(steps?: UiTestStepFormValue[]) {
       enabled: step.enabled ?? true,
     }))
 
-  return JSON.stringify(normalizedSteps)
+  return normalizedSteps
 }
 
 function buildSaveToPayload(saveTo?: UiStepSaveRule[]) {
@@ -150,45 +140,4 @@ function buildSaveToPayload(saveTo?: UiStepSaveRule[]) {
   return rules.length > 0 ? { saveTo: rules } : {}
 }
 
-export function serializeUiTestCaseValues(values: UiTestCaseFormValues): CreateUiTestCasePayload {
-  return {
-    name: values.name,
-    enabled: values.enabled,
-    stepsJson: serializeSteps(values.steps),
-  }
-}
-
-export function buildUiTestCaseFormValues(uiTestCase: UiTestCase): UiTestCaseFormValues {
-  return {
-    ...createDefaultUiTestCaseFormValues(),
-    name: uiTestCase.name ?? '',
-    enabled: uiTestCase.enabled ?? true,
-    steps: parseStepsJson(uiTestCase.stepsJson),
-  }
-}
-
-function getUiTestCaseCreatedTime(uiTestCase: UiTestCase) {
-  const createdAt = uiTestCase.createdAt
-  const timestamp = createdAt ? new Date(createdAt).getTime() : 0
-  return Number.isNaN(timestamp) ? 0 : timestamp
-}
-
-export function sortUiTestCases(uiTestCases: UiTestCase[]) {
-  return [...uiTestCases].sort(
-    (left, right) =>
-      compareByOrderNo(left, right) ||
-      getUiTestCaseCreatedTime(left) - getUiTestCaseCreatedTime(right) ||
-      normalizeUiTestCaseId(left).localeCompare(normalizeUiTestCaseId(right)),
-  )
-}
-
-export function getUiTestCaseStepCount(uiTestCase: UiTestCase) {
-  return parseStepsJson(uiTestCase.stepsJson).length
-}
-
 export { formatOptionalValue, prettyPrintValue }
-
-export function formatViewportText(width?: number, height?: number) {
-  if (!width || !height) return '-'
-  return `${width} x ${height}`
-}

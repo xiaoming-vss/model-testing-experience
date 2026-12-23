@@ -759,3 +759,19 @@ it('勾选用例后可以批量标记失效与恢复有效', async () => {
   )
   client.clear()
 })
+
+it('筛选静态 UI 覆盖，展示绑定跳转和部分覆盖限制', async () => {
+  vi.spyOn(api, 'getProjectFunctionTestSuites').mockResolvedValue(listResponse([suite]))
+  const cases = vi.spyOn(api, 'getProjectFunctionTestCases').mockResolvedValue(listResponse([{ ...loginCase, uiCoverage: {
+    status: 'partial' as const, links: [{ linkId: 'l', uiCaseId: 'ui1', uiCaseName: '自动登录', uiCaseInvalidated: false,
+      coverage: 'partial' as const, source: 'manual' as const, limitations: '暂不检查验证码', needsReview: false, reviewReason: '' }],
+  } }]))
+  renderPage(buildClient())
+  const user = userEvent.setup()
+  expect(await screen.findByRole('link', { name: '自动登录' })).toHaveAttribute('href', '/ui-cases/ui1')
+  await user.click(screen.getByRole('button', { name: '部分覆盖' }))
+  await waitFor(() => expect(cases.mock.calls.at(-1)?.[1]).toMatchObject({ uiCoverage: 'partial' }))
+  await user.click(await screen.findByText(loginCase.title))
+  await waitFor(() => expect(screen.getByText(/暂不检查验证码/)).toBeInTheDocument())
+  expect(screen.getByText('绑定已有 UI 用例')).toBeInTheDocument()
+})

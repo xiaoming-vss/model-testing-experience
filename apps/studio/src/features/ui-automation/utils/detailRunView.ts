@@ -1,5 +1,5 @@
 /*
- * UI测试集详情页右栏（回放 / 快照 / 控制台）的纯展示数据。
+ * UI 用例编辑页右栏（回放 / 快照 / 控制台）的纯展示数据。
  *
  * 设计稿的右栏是「录屏回放 + 关键帧快照 + Playwright 控制台 + 性能微指标」，其中录屏、视觉差异基线、
  * FCP / 网络请求数 / 内存占用都没有对应数据（见 STRUCTURE.md 的「设计稿里没实现的部分」）。
@@ -111,14 +111,7 @@ export function formatUiRunLogTime(value?: string) {
   return `${clock}.${String(date.getMilliseconds()).padStart(3, '0')}`
 }
 
-/** 用例序号徽标：`CASE-02`。没有 orderNo 时不编造编号。 */
-export function formatUiCaseSerial(orderNo?: number) {
-  if (typeof orderNo !== 'number' || orderNo <= 0) return ''
-
-  return `CASE-${String(orderNo).padStart(2, '0')}`
-}
-
-/** 关键帧上的用时标签：设计稿写作 `0.3s`，超过一分钟折算成 `1:02`。 */
+/** 关键帧用时。 */
 export function formatUiElapsedTime(offsetMs?: number) {
   if (typeof offsetMs !== 'number' || !Number.isFinite(offsetMs) || offsetMs < 0) return ''
 

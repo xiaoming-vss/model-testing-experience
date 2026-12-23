@@ -6,6 +6,9 @@ import { AssetLibraryPage } from './AssetLibraryPage'
 vi.mock('@/features/test-cases/pages/CaseLibraryPage', () => ({
   CaseLibraryPage: () => <p>用例库内容</p>,
 }))
+vi.mock('@/features/ui-automation/pages/UiCaseLibraryPage', () => ({
+  UiCaseLibraryPage: () => <p>UI 用例库内容</p>,
+}))
 vi.mock('@/features/interface-library/pages/InterfaceLibraryPage', () => ({
   InterfaceLibraryPage: () => <p>接口库内容</p>,
 }))
@@ -47,6 +50,12 @@ function expectPaneState(tab: string, options: { visible: boolean; text: string 
 }
 
 describe('AssetLibraryPage', () => {
+  it('opens the project UI case library directly', async () => {
+    renderPage('/asset-library?tab=ui-cases')
+    await screen.findByText('UI 用例库内容')
+    expectPaneState('ui-cases', { visible: true, text: 'UI 用例库内容' })
+  })
+
   it('defaults to the case library and keeps the page free of a duplicate tab bar', async () => {
     renderPage('/asset-library')
 

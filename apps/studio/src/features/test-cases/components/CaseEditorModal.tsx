@@ -1,3 +1,4 @@
+import { FunctionUiCoverage } from './FunctionUiCoverage'
 import { EditOutlined } from '@ant-design/icons'
 import { Modal, Popconfirm, Space } from 'antd'
 import { ProjectActionButton } from '@/domain/projects/components/ProjectActionButton'
@@ -108,6 +109,8 @@ export function CaseEditorModal({ page }: { page: CaseLibraryPageModel }) {
         </div>
       }
     >
+      {editorTarget.mode === 'edit' && page.activeProjectId && <FunctionUiCoverage projectId={page.activeProjectId}
+        item={page.cases.find(row => row.caseId === editingCaseId) ?? editorTarget.item} />}
       <FunctionCaseEditor
         form={caseForm}
         isCreate={editorTarget.mode === 'create'}

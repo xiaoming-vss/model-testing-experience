@@ -2,7 +2,6 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { seedOwnerProject } from '@/test/projectAccess'
 import { Form } from 'antd'
 import { cleanup, render, screen } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { UiTestSuiteDrawer, type UiTestSuiteFormValues } from './UiTestSuiteDrawer'
 
@@ -17,10 +16,6 @@ function DrawerHarness() {
       loading={false}
       error={null}
       onClose={vi.fn()}
-      requirementOptions={[
-        { label: '全部需求', value: 'all' },
-        { label: '安装部署', value: 'requirement-1' },
-      ]}
       onFinish={vi.fn()}
     />
   )
@@ -29,15 +24,12 @@ function DrawerHarness() {
 afterEach(cleanup)
 
 describe('UiTestSuiteDrawer', () => {
-  it('所属需求只展示可关联的具体需求', async () => {
-    const user = userEvent.setup()
+  it('项目级测试集不再选择需求', async () => {
     const client = new QueryClient()
     seedOwnerProject(client)
     render(<QueryClientProvider client={client}><DrawerHarness /></QueryClientProvider>)
 
-    await user.click(screen.getByRole('combobox', { name: '所属需求' }))
-
-    expect(await screen.findByRole('option', { name: '安装部署' })).toBeInTheDocument()
-    expect(screen.queryByRole('option', { name: '全部需求' })).not.toBeInTheDocument()
+    expect(await screen.findByLabelText('测试集名称')).toBeInTheDocument()
+    expect(screen.queryByText('所属需求')).toBeNull()
   })
 })

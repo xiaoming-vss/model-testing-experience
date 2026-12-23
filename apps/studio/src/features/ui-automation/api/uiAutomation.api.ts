@@ -1,13 +1,18 @@
 import { buildQuery, request, type ListResponse } from '@/shared/api/request'
 import type {
-  CreateProjectUiTestSuitePayload,
+  UiCaseFunctionLinkView,
+  UiCaseLibraryItem,
+  UiCaseFilters,
+  UiCaseSummary,
+  UiSuiteItemView,
+  UiCoverage,
   CreateUiTestCasePayload,
   CreateUiTestSuitePayload,
   UiTestCase,
   UiTestCaseDebugRunPayload,
   UiTestCaseRun,
   RunUiTestSuitePayload,
-  UiTestSuiteImportResult,
+  UiCaseImportResponse,
   UiTestSuite,
   UiTestSuiteRunReport,
   UiTestSuiteRunSummary,
@@ -16,16 +21,9 @@ import type {
 } from '../types'
 
 export const uiAutomationApi = {
-  getUiTestSuites: (requirementId: string) =>
-    request<ListResponse<UiTestSuite>>(`/v1/requirements/${requirementId}/ui-test-suites`),
-  createUiTestSuite: (requirementId: string, body: CreateUiTestSuitePayload) =>
-    request<UiTestSuite>(`/v1/requirements/${requirementId}/ui-test-suites`, {
-      method: 'POST',
-      body: JSON.stringify(body),
-    }),
   getProjectUiTestSuites: (projectId: string) =>
     request<ListResponse<UiTestSuite>>(`/v1/projects/${projectId}/ui-test-suites`),
-  createProjectUiTestSuite: (projectId: string, body: CreateProjectUiTestSuitePayload) =>
+  createProjectUiTestSuite: (projectId: string, body: CreateUiTestSuitePayload) =>
     request<UiTestSuite>(`/v1/projects/${projectId}/ui-test-suites`, {
       method: 'POST',
       body: JSON.stringify(body),
@@ -54,40 +52,60 @@ export const uiAutomationApi = {
       { signal },
       { normalizeListResponse: false },
     ),
-  getUiTestCases: (suiteId: string, filters: { invalidated?: boolean } = {}) =>
-    request<ListResponse<UiTestCase>>(
-      `/v1/ui-test-suites/${suiteId}/cases${buildQuery({ ...filters })}`,
-    ),
+  listProjectUiCases: (projectId: string, filters: UiCaseFilters = {}) =>
+    request<ListResponse<UiCaseLibraryItem>>(`/v1/projects/${projectId}/ui-test-cases${buildQuery(filters)}`),
+  getProjectUiCaseSummary: (projectId: string) =>
+    request<UiCaseSummary>(`/v1/projects/${projectId}/ui-test-cases/summary`),
+  getUiCase: (caseId: string) => request<UiTestCase>(`/v1/ui-test-cases/${caseId}`),
   batchInvalidateUiCases: (projectId: string, caseIds: string[], invalidated: boolean) =>
     request<{ caseIds: string[]; updatedCount: number }>(
       `/v1/projects/${projectId}/ui-test-cases/batch-invalidation`,
       { method: 'POST', body: JSON.stringify({ caseIds, invalidated }) },
     ),
-  importUiTestCases: (suiteId: string, file: Blob, filename = 'import.yaml') => {
+  importProjectUiCases: (projectId: string, file: Blob, filename = 'import.yaml') => {
     const formData = new FormData()
     formData.append('file', file, filename)
 
-    return request<UiTestSuiteImportResult>(`/v1/ui-test-suites/${suiteId}/import`, {
+    return request<UiCaseImportResponse>(`/v1/projects/${projectId}/ui-test-cases/import`, {
       method: 'POST',
       body: formData,
     })
   },
-  createUiTestCase: (suiteId: string, body: CreateUiTestCasePayload) =>
-    request<UiTestCase>(`/v1/ui-test-suites/${suiteId}/cases`, {
+  createProjectUiCase: (projectId: string, body: CreateUiTestCasePayload) =>
+    request<UiTestCase>(`/v1/projects/${projectId}/ui-test-cases`, {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  updateUiTestCase: (caseId: string, body: UpdateUiTestCasePayload) =>
+  updateUiCase: (caseId: string, body: UpdateUiTestCasePayload) =>
     request<UiTestCase>(`/v1/ui-test-cases/${caseId}`, {
       method: 'PATCH',
       body: JSON.stringify(body),
     }),
-  deleteUiTestCase: (caseId: string) =>
+  deleteUiCase: (caseId: string) =>
     request<Record<string, never>>(`/v1/ui-test-cases/${caseId}`, { method: 'DELETE' }),
-  debugRunUiTestCase: (caseId: string, body: UiTestCaseDebugRunPayload) =>
+  debugRunUiCase: (caseId: string, body: UiTestCaseDebugRunPayload) =>
     request<UiTestCaseRun>(`/v1/ui-test-cases/${caseId}/debug-run`, {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  addUiCaseFunctionLink: (caseId: string, body: { functionCaseId: string; coverage: UiCoverage; limitations?: string }) =>
+    request<UiCaseFunctionLinkView>(`/v1/ui-test-cases/${caseId}/function-links`, { method: 'POST', body: JSON.stringify(body) }),
+  updateUiCaseFunctionLink: (caseId: string, linkId: string, body: { coverage?: UiCoverage; limitations?: string }) =>
+    request<UiCaseFunctionLinkView>(`/v1/ui-test-cases/${caseId}/function-links/${linkId}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  deleteUiCaseFunctionLink: (caseId: string, linkId: string) =>
+    request<Record<string, never>>(`/v1/ui-test-cases/${caseId}/function-links/${linkId}`, { method: 'DELETE' }),
+  reviewUiCaseFunctionLink: (caseId: string, linkId: string) =>
+    request<UiCaseFunctionLinkView>(`/v1/ui-test-cases/${caseId}/function-links/${linkId}/review`, { method: 'POST' }),
+  listUiSuiteItems: (suiteId: string) => request<ListResponse<UiSuiteItemView>>(`/v1/ui-test-suites/${suiteId}/items`),
+  addUiSuiteItems: (suiteId: string, caseIds: string[]) =>
+    request<{ addedCount: number; skippedCount: number; items: UiSuiteItemView[] }>(`/v1/ui-test-suites/${suiteId}/items`,
+      { method: 'POST', body: JSON.stringify({ caseIds }) }, { normalizeListResponse: false }),
+  updateUiSuiteItem: (suiteId: string, itemId: string, enabled: boolean) =>
+    request<UiSuiteItemView>(`/v1/ui-test-suites/${suiteId}/items/${itemId}`, { method: 'PATCH', body: JSON.stringify({ enabled }) }),
+  reorderUiSuiteItems: (suiteId: string, itemIds: string[]) =>
+    request<{ items: UiSuiteItemView[] }>(`/v1/ui-test-suites/${suiteId}/items/order`,
+      { method: 'PUT', body: JSON.stringify({ itemIds }) }, { normalizeListResponse: false }),
+  deleteUiSuiteItem: (suiteId: string, itemId: string) =>
+    request<Record<string, never>>(`/v1/ui-test-suites/${suiteId}/items/${itemId}`, { method: 'DELETE' }),
   getUiTestCaseRun: (runId: string, signal?: AbortSignal) => request<UiTestCaseRun>(`/v1/ui-test-case-runs/${runId}`, { signal }),
 }

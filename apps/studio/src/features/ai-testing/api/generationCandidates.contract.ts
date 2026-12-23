@@ -189,6 +189,8 @@ export type CandidateDispositionResult = {
 export type FunctionReview = Record<string, 'confirm' | 'reject'>
 
 export type CurrentImportBody = {
+  appendToSuiteId?: string
+  selectedCaseNames?: string[]
   functionReview?: FunctionReview
   perfFiles?: Record<string,string>
   expectedCurrentToken: string
@@ -247,6 +249,14 @@ export type CandidateAdoptResult = {
   continuationError?: string
 }
 export type CurrentImportPreview = {
+  uiImportItems?: {
+    name: string
+    module: string
+    stepCount: number
+    softwareRepositoryId: string | null
+    conflictCaseId: string | null
+    bindings: { functionCaseId: string; functionCaseTitle: string; coverage: 'full' | 'partial'; limitations: string }[]
+  }[]
   apiMatchCaseSources?: ApiMatchOutputSources
   currentToken: string
   fullLineageHash: string

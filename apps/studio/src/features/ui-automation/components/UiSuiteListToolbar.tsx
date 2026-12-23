@@ -6,18 +6,12 @@ import { useEffect, useRef } from 'react'
 import { ProjectActionButton } from '@/domain/projects/components/ProjectActionButton'
 
 /**
- * UI 测试集的筛选工具栏卡片（设计稿的 filter toolbar）：左侧需求 / 搜索，右侧刷新与新建。
+ * UI 测试集的筛选工具栏卡片（设计稿的 filter toolbar）：左侧搜索，右侧刷新与新建。
  *
  * 设计稿里还有「批量删除」和「导出测试配置」两个按钮，都没有对应接口，不做（见 STRUCTURE.md 的未实现清单）。
  * 搜索是前端过滤，实际执行在 UiTestSuiteSection 里，这里只持有输入框。
  */
 export function UiSuiteListToolbar({
-  showScopeFilters,
-  requirementValue,
-  requirementOptions,
-  requirementLoading,
-  requirementDisabled,
-  onRequirementChange,
   keyword,
   onKeywordChange,
   createDisabled,
@@ -30,12 +24,6 @@ export function UiSuiteListToolbar({
   onEnvironmentChange,
   onOpenEnvironments,
 }: {
-  showScopeFilters: boolean
-  requirementValue: string
-  requirementOptions: Array<{ label: string; value: string }>
-  requirementLoading: boolean
-  requirementDisabled: boolean
-  onRequirementChange: (value: string) => void
   keyword: string
   onKeywordChange: (value: string) => void
   createDisabled: boolean
@@ -66,23 +54,6 @@ export function UiSuiteListToolbar({
     <div className="panel-header api-panel-header ui-suite-list-toolbar tp-list-toolbar">
       <div className="ui-suite-list-toolbar-filters flex min-w-0 flex-wrap items-center gap-2">
               <h1 className="tp-list-title">UI测试</h1>
-        {showScopeFilters ? (
-          <div className="api-filter-group">
-            <div className="api-filter-field">
-              <span className="api-filter-field-label text-[var(--srf-text-muted)] font-medium">需求</span>
-              <Select
-                className="api-filter-select business-filter-select"
-                value={requirementValue}
-                options={requirementOptions}
-                loading={requirementLoading}
-                placeholder="请选择需求"
-                disabled={requirementDisabled}
-                onChange={onRequirementChange}
-              />
-            </div>
-          </div>
-        ) : null}
-
         <div className="api-filter-field ui-suite-list-search-field w-72 min-w-64 max-w-full max-narrow:w-full max-narrow:min-w-0">
           <Input
             ref={keywordInputRef}

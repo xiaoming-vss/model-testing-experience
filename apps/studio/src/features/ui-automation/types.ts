@@ -3,7 +3,7 @@ export type UiScreenshotPolicy = 'on_failure' | 'after_each_step' | 'never'
 export type UiTestSuite = {
   suiteId?: string
   projectId?: string
-  requirementId?: string | null
+  itemCount: number
   name: string
   description?: string
   headless?: boolean
@@ -67,16 +67,71 @@ export type UiTestCaseStep = {
   saveTo?: UiStepSaveRule[]
 }
 
-export type UiTestCase = {
-  caseId?: string
-  suiteId?: string
+export type UiCoverage = 'full' | 'partial'
+export type UiCaseFunctionLinkView = {
+  linkId: string
+  uiCaseId: string
+  functionCaseId: string
+  functionCaseTitle: string
+  functionCaseModule: string
+  requirementId: string | null
+  requirementName: string | null
+  functionCaseInvalidated: boolean
+  coverage: UiCoverage
+  source: 'generated' | 'manual'
+  limitations: string
+  needsReview: boolean
+  reviewReason: string
+  reviewedAt: string | null
+  createdAt: string
+  updatedAt: string
+}
+export type UiCaseSuiteRefView = {
+  itemId: string
+  suiteId: string
+  suiteName: string
+  orderNo: number
+  enabled: boolean
+}
+export type UiCaseLibraryItem = {
+  caseId: string
+  projectId: string
   name: string
-  enabled?: boolean
-  orderNo?: number
-  stepsJson?: string | UiTestCaseStep[]
-  createdAt?: string
-  updatedAt?: string
-  invalidatedAt?: string | null
+  softwareRepositoryId: string | null
+  softwareRepositoryName: string | null
+  requirementId: string | null
+  requirementName: string | null
+  module: string
+  stepCount: number
+  invalidatedAt: string | null
+  createdAt: string
+  updatedAt: string
+  functionLinks: UiCaseFunctionLinkView[]
+  suiteRefCount: number
+}
+export type UiSuiteItemView = Omit<UiCaseSuiteRefView, 'suiteName'> & Pick<UiCaseLibraryItem,
+  'caseId' | 'module' | 'softwareRepositoryId' | 'softwareRepositoryName' | 'stepCount' | 'invalidatedAt' | 'functionLinks' | 'suiteRefCount'
+> & { caseName: string }
+export type UiTestCase = UiCaseLibraryItem & {
+  stepsJson: UiTestCaseStep[]
+  suiteRefs: UiCaseSuiteRefView[]
+}
+export type UiCaseFilters = {
+  softwareRepositoryId?: string
+  module?: string
+  requirementId?: string
+  bindingStatus?: 'all' | 'bound' | 'unbound' | 'needs_review'
+  invalidated?: boolean
+  keyword?: string
+  page?: number
+  pageSize?: number
+}
+export type UiCaseSummary = {
+  total: number
+  unboundCount: number
+  needsReviewCount: number
+  invalidatedCount: number
+  modules: { name: string; count: number }[]
 }
 
 export type UiMissingVariable = {
@@ -94,6 +149,12 @@ export type UiTestCaseDebugRunPayload = {
   environmentId: string
   sprintId?: string
   liveDebug?: boolean
+  suiteId?: string
+  headless?: boolean
+  slowMoMs?: number
+  viewportWidth?: number
+  viewportHeight?: number
+  defaultStepTimeoutMs?: number
 }
 
 export type UiRunTestDataFile = { stepNumber: number; filename: string; version: number }
@@ -115,6 +176,7 @@ export type UiTestCaseRunStepResult = {
 }
 
 export type UiTestCaseRun = {
+  suiteId?: string | null
   runId?: string
   caseId?: string
   status?: 'pending' | 'claimed' | 'running' | 'success' | 'failed' | 'error' | 'canceled' | string
@@ -176,7 +238,7 @@ export type UiTestSuiteRunReport = UiTestSuiteRunSummary & {
   items?: UiTestSuiteRunItem[]
 }
 
-export type UiTestSuiteImportResult = {
+export type UiCaseImportResponse = {
   imported?: number
   importedCaseCount?: number
   importedStepCount?: number
@@ -198,19 +260,14 @@ export type RunUiTestSuitePayload = {
   sprintId?: string
 }
 
-export type CreateProjectUiTestSuitePayload = CreateUiTestSuitePayload & {
-  requirementId?: string | null
-}
-
-export type UpdateUiTestSuitePayload = Partial<CreateUiTestSuitePayload> & {
-  requirementId?: string | null
-}
+export type UpdateUiTestSuitePayload = Partial<CreateUiTestSuitePayload>
 
 export type CreateUiTestCasePayload = {
   name: string
-  enabled?: boolean
-  orderNo?: number
-  stepsJson?: string
+  softwareRepositoryId?: string | null
+  requirementId?: string | null
+  module?: string
+  stepsJson: UiTestCaseStep[]
 }
 
 export type UpdateUiTestCasePayload = Partial<CreateUiTestCasePayload>

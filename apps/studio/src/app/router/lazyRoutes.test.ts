@@ -7,6 +7,7 @@ import routesSource from './routes.tsx?raw'
 describe('route-level lazy loading', () => {
   it.each([
     'AppShell',
+    'UiCaseEditorPage',
     'AuthPage',
     'TestOrderGraphPage',
   ])('lazy-loads %s from the root route table', (page) => {
@@ -27,7 +28,7 @@ describe('route-level lazy loading', () => {
     for (const page of ['ApiAutomationPage', 'PerformancePage', 'BugListPage', 'UiAutomationPage']) {
       expect(testingPageSource).toContain(`const ${page} = lazy(() => import(`)
     }
-    for (const page of ['CaseLibraryPage', 'InterfaceLibraryPage', 'SoftwareRepositoriesPage']) {
+    for (const page of ['CaseLibraryPage', 'UiCaseLibraryPage', 'InterfaceLibraryPage', 'SoftwareRepositoriesPage']) {
       expect(assetLibrarySource).toContain(`const ${page} = lazy(() => import(`)
     }
   })

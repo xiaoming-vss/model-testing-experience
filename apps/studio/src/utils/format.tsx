@@ -8,7 +8,6 @@ import type {
   Project,
   Requirement,
   Sprint,
-  UiTestCase,
   UiTestSuite,
   User,
 } from '../services/api'
@@ -49,9 +48,6 @@ export function normalizeFunctionTestCaseId(testCase: FunctionTestCase) {
   return testCase.caseId ?? ''
 }
 
-export function normalizeUiTestCaseId(uiTestCase: UiTestCase) {
-  return uiTestCase.caseId ?? ''
-}
 
 export function normalizeAssertRuleId(assertRule: ApiAssertRule) {
   return assertRule.assertRuleId ?? ''

@@ -1,3 +1,4 @@
+import { CoverageLinks } from './FunctionUiCoverage'
 import { Popconfirm, Space, Tooltip, Typography } from 'antd'
 import type { TableProps } from 'antd'
 import { useMemo } from 'react'
@@ -82,6 +83,10 @@ export function useCaseLibraryColumns(page: CaseLibraryPageModel) {
           ) : (
             <Text type="secondary">-</Text>
           ),
+      },
+      {
+        title: 'UI 自动化覆盖', key: 'uiCoverage', width: 190,
+        render: (_, item) => <CoverageLinks item={item} />,
       },
       {
         title: '最近更新',

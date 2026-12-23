@@ -58,14 +58,6 @@ function useSuiteRunQueries(
       return suiteEventsConnected ? false : getRunEventFallbackInterval(data?.status)
     },
   })
-  // 画布即使在报告关闭时也需要用例和步骤的实时执行状态。
-  const activeSuiteReportQuery = useQuery({
-    queryKey: ['uiTestSuiteRunReport', activePollingSuiteRunId],
-    queryFn: ({ signal }) => api.getUiTestSuiteRunReport(activePollingSuiteRunId, signal),
-    enabled: Boolean(activePollingSuiteRunId),
-    refetchOnWindowFocus: false,
-    refetchInterval: (query) => suiteEventsConnected ? false : getRunEventFallbackInterval(query.state.data?.status),
-  })
   const suiteRunReportQuery = useQuery({
     queryKey: ['uiTestSuiteRunReport', selectedSuiteRunId],
     queryFn: ({ signal }) => api.getUiTestSuiteRunReport(selectedSuiteRunId, signal),
@@ -87,7 +79,7 @@ function useSuiteRunQueries(
   })
 
   return {
-    suiteRunHistoryQuery, refetchSuiteHistory, activeSuiteRunQuery, activeSuiteReportQuery,
+    suiteRunHistoryQuery, refetchSuiteHistory, activeSuiteRunQuery,
     suiteRunReportQuery, polledSuiteRunSummary,
   }
 }
@@ -104,7 +96,7 @@ export function useUiSuiteRuns(suiteId: string) {
   const [expandedSuiteRunItemIds, setExpandedSuiteRunItemIds] = useState<string[]>([])
 
   const {
-    suiteRunHistoryQuery, refetchSuiteHistory, activeSuiteRunQuery, activeSuiteReportQuery,
+    suiteRunHistoryQuery, refetchSuiteHistory, activeSuiteRunQuery,
     suiteRunReportQuery, polledSuiteRunSummary,
   } = useSuiteRunQueries(suiteId, suiteRunHistoryOpen, suiteRunReportOpen, selectedSuiteRunId, activePollingSuiteRunId)
 
@@ -145,9 +137,6 @@ export function useUiSuiteRuns(suiteId: string) {
       ),
     [suiteRunReport?.items],
   )
-
-  const runningSuiteItems = activeSuiteReportQuery.data?.status === 'running' && activeSuiteRunQuery.data?.status === 'running'
-    ? activeSuiteReportQuery.data.items ?? [] : []
 
   useEffect(() => {
     setSuiteRunHistoryOpen(false)
@@ -246,7 +235,6 @@ export function useUiSuiteRuns(suiteId: string) {
 
   return {
     openCreatedRun,
-    runningSuiteItems,
     latestSuiteRun,
     view: {
       suiteRunHistoryOpen, setSuiteRunHistoryOpen, suiteRunHistoryQuery, suiteRunHistory,

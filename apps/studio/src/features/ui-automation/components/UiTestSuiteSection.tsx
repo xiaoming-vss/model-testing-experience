@@ -38,10 +38,6 @@ export const UiTestSuiteSection = forwardRef<
   UiTestSuiteSectionRef,
   {
     projectId?: string
-    requirementId?: string
-    requirementOptions?: Array<{ label: string; value: string }>
-    requirementName?: string
-    requirementNameResolver?: (suite: UiTestSuite) => string
     /** 工具栏里的搜索词，前端过滤名称与描述；空态里的「清空搜索」回调也在这里。 */
     keyword?: string
     onClearKeyword?: () => void
@@ -54,10 +50,6 @@ export const UiTestSuiteSection = forwardRef<
 >(function UiTestSuiteSection(
   {
     projectId,
-    requirementId,
-    requirementOptions,
-    requirementName,
-    requirementNameResolver,
     keyword = '',
     onClearKeyword,
     onRefreshingChange,
@@ -75,36 +67,24 @@ export const UiTestSuiteSection = forwardRef<
   const [form] = Form.useForm<UiTestSuiteFormValues>()
 
   const suitesQuery = useQuery({
-    queryKey: ['uiTestSuites', projectId ?? '', requirementId ?? 'all'],
+    queryKey: ['uiTestSuites', projectId ?? ''],
     queryFn: async () => {
       if (!projectId) return []
       return listItems(await api.getProjectUiTestSuites(projectId))
     },
     enabled: Boolean(projectId),
   })
-  const suites = useMemo(() => {
-    const data = suitesQuery.data ?? []
-    if (!requirementId) return data
-    return data.filter(
-      (suite) => suite.requirementId === requirementId,
-    )
-  }, [requirementId, suitesQuery.data])
-  const resolvedRequirementName =
-    requirementName ||
-    requirementOptions?.find((item) => item.value === requirementId)?.label ||
-    (requirementId ? requirementId : '项目级')
-
   const orderedSuites = useMemo(
     () =>
-      [...suites].sort((left, right) => {
+      [...(suitesQuery.data ?? [])].sort((left, right) => {
         const leftTime = new Date(left.createdAt ?? '').getTime()
         const rightTime = new Date(right.createdAt ?? '').getTime()
         return (Number.isNaN(leftTime) ? 0 : leftTime) - (Number.isNaN(rightTime) ? 0 : rightTime)
       }),
-    [suites],
+    [suitesQuery.data],
   )
 
-  // 测试集数量不多（一个项目一个迭代下的全部），搜索与分页都在前端做，和另外三个列表页一致。
+  // 测试集数量不多（一个项目下的全部），搜索与分页都在前端做，和另外三个列表页一致。
   const filteredSuites = useMemo(() => {
     const text = keyword.trim().toLowerCase()
     if (!text) return orderedSuites
@@ -118,7 +98,7 @@ export const UiTestSuiteSection = forwardRef<
 
   useEffect(() => {
     setPage(1)
-  }, [keyword, requirementId, projectId])
+  }, [keyword, projectId])
 
 
   const saveSuiteMutation = useMutation({
@@ -127,7 +107,6 @@ export const UiTestSuiteSection = forwardRef<
       if (suiteId && editingSuite) {
         return api.updateUiTestSuite(suiteId, buildUiTestSuiteUpdatePayload(editingSuite, values))
       }
-      const targetRequirementId = values.requirementId || requirementId
       const payload = {
         name: values.name,
         description: values.description,
@@ -138,7 +117,6 @@ export const UiTestSuiteSection = forwardRef<
         ...(values.defaultStepTimeoutMs !== undefined ? { defaultStepTimeoutMs: values.defaultStepTimeoutMs } : {}),
         screenshotPolicy: values.screenshotPolicy ?? DEFAULT_UI_TEST_SUITE_RUN_CONFIG.screenshotPolicy,
       }
-      if (targetRequirementId) return api.createUiTestSuite(targetRequirementId, payload)
       if (!projectId) throw new Error('请先选择项目')
       return api.createProjectUiTestSuite(projectId, payload)
     },
@@ -159,6 +137,8 @@ export const UiTestSuiteSection = forwardRef<
     mutationFn: (suiteId: string) => api.deleteUiTestSuite(suiteId),
     onSuccess: () => {
       message.success('UI测试集已删除')
+      void queryClient.invalidateQueries({ queryKey: ['uiCases'] })
+      void queryClient.invalidateQueries({ queryKey: ['uiCase'] })
       queryClient.invalidateQueries({ queryKey: ['uiTestSuites'] })
     },
   })
@@ -191,10 +171,7 @@ export const UiTestSuiteSection = forwardRef<
         return
       }
 
-      queryClient.setQueryData<UiTestSuiteRunSummary[]>(['uiTestSuiteRuns', suiteId], (current) => {
-        const currentItems = current ?? []
-        return [runRecord, ...currentItems.filter((item) => item.suiteRunId !== suiteRunId)]
-      })
+      void queryClient.invalidateQueries({ queryKey: ['uiTestSuiteRuns', suiteId] })
 
       message.success(isUiSuiteRunPollingStatus(runRecord.status) ? '已开始运行测试集' : '测试集运行记录已创建')
       navigate(`/ui-automation/suites/${suiteId}?suiteRunId=${suiteRunId}`)
@@ -204,18 +181,16 @@ export const UiTestSuiteSection = forwardRef<
   const openCreateDrawer = useCallback(() => {
     setEditingSuite(null)
     form.setFieldsValue({
-      requirementId,
       name: '',
       description: '',
       ...DEFAULT_UI_TEST_SUITE_RUN_CONFIG,
     })
     setDrawerOpen(true)
-  }, [form, requirementId])
+  }, [form])
 
   function openEditDrawer(suite: UiTestSuite) {
     setEditingSuite(suite)
     form.setFieldsValue({
-      requirementId: suite.requirementId ?? undefined,
       name: suite.name,
       description: suite.description,
       headless: suite.headless ?? DEFAULT_UI_TEST_SUITE_RUN_CONFIG.headless,
@@ -235,14 +210,11 @@ export const UiTestSuiteSection = forwardRef<
   function getSuiteRowContext(suite: UiTestSuite) {
     const suiteId = normalizeUiTestSuiteId(suite)
     const suiteDescription = suite.description || '暂无测试集描述'
-    const suiteRequirementId = suite.requirementId
-    const suiteRequirementName = requirementNameResolver?.(suite) ?? resolvedRequirementName
-
-    return { suiteDescription, suiteId, suiteRequirementId, suiteRequirementName }
+    return { suiteDescription, suiteId }
   }
 
   function renderSuiteCard(suite: UiTestSuite) {
-    const { suiteDescription, suiteId, suiteRequirementId, suiteRequirementName } =
+    const { suiteDescription, suiteId } =
       getSuiteRowContext(suite)
     const title = suiteId ? (
       <Link to={`/ui-automation/suites/${suiteId}`} title={suite.name}>
@@ -255,8 +227,8 @@ export const UiTestSuiteSection = forwardRef<
         key={suiteId || suite.name}
         title={title}
         meta={[
-          { label: '所属需求', value: suiteRequirementName },
-          { label: '范围', value: suiteRequirementId ? '需求关联' : '项目级' },
+          { label: '引用用例', value: suite.itemCount },
+          { label: '编排范围', value: '项目级' },
         ]}
         footerNote={<>最近更新 {formatTime(suite.updatedAt)}</>}
         actions={
@@ -312,7 +284,7 @@ export const UiTestSuiteSection = forwardRef<
                     <Text type="secondary">
                       {keyword.trim()
                         ? '换个关键词，或者清空搜索看全部测试集。'
-                        : '支持创建测试集，并进入详情管理用例、步骤与正式运行报告。'}
+                        : '支持创建测试集，并进入详情编排用例引用与查看运行报告。'}
                     </Text>
                   </Space>
                 }
@@ -356,7 +328,6 @@ export const UiTestSuiteSection = forwardRef<
           setEditingSuite(null)
           form.resetFields()
         }}
-        requirementOptions={requirementOptions}
         onFinish={(values) => saveSuiteMutation.mutate(values)}
       />
     </div>

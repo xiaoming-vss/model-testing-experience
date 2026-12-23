@@ -7,7 +7,6 @@ export type CollectionFormValues = {
 }
 
 export type UiTestSuiteFormValues = {
-  requirementId?: string
   name: string
   description?: string
   headless?: boolean

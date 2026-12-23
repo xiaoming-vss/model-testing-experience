@@ -4,7 +4,6 @@ import {
   buildUiRunLogLines,
   buildUiRunMetrics,
   buildUiStepSnapshots,
-  formatUiCaseSerial,
   formatUiRunLogTime,
   formatUiRunRelativeTime,
   getUiRunTone,
@@ -89,10 +88,8 @@ describe('UI 运行视图数据', () => {
     expect(formatUiRunRelativeTime(undefined, now)).toBe('')
   })
 
-  it('日志时间戳带毫秒，用例序号补齐两位', () => {
+  it('日志时间戳带毫秒', () => {
     expect(formatUiRunLogTime('2026-09-23T02:42:01.120Z')).toMatch(/^\d{2}:\d{2}:\d{2}\.120$/)
-    expect(formatUiCaseSerial(2)).toBe('CASE-02')
-    expect(formatUiCaseSerial(undefined)).toBe('')
     expect(getUiRunTone('success')).toBe('green')
     expect(getUiRunTone('canceled')).toBe('slate')
   })

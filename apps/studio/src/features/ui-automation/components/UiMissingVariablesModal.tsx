@@ -1,9 +1,9 @@
 import { Alert, Input, Modal } from 'antd'
 import shellStyles from '../styles/ui-detail-shell.module.css'
 import { Text } from '../utils/detailView'
-import type { UiTestSuiteCasePageModel } from '../hooks/useUiTestSuiteCasePage'
+import type { useRunRecovery } from '../hooks/useRunRecovery'
 
-export function UiMissingVariablesModal({ page }: { page: UiTestSuiteCasePageModel }) {
+export function UiMissingVariablesModal({ page, retry }: { retry: () => void; page: ReturnType<typeof useRunRecovery> }) {
   const {
     missingVariables,
     missingValues,
@@ -23,7 +23,7 @@ export function UiMissingVariablesModal({ page }: { page: UiTestSuiteCasePageMod
     destroyOnHidden
     confirmLoading={saveMissingVariablesMutation.isPending}
     okButtonProps={{ disabled: hasMissingBuiltin }}
-    onOk={() => saveMissingVariablesMutation.mutate()}
+    onOk={() => saveMissingVariablesMutation.mutate(undefined, { onSuccess: retry })}
     onCancel={closeMissingVariablesModal}
   >
     {hasMissingBuiltin ? (

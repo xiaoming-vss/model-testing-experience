@@ -7,19 +7,17 @@ import { isRunPollingStatus } from '@/domain/runs/status'
 import { DebugStreamUnavailable, startDebugStream } from '@/domain/runs/startDebugStream'
 import { useRunEvents } from '@/domain/runs/useRunEvents'
 import { api, ApiError, type UiTestCase, type UiTestCaseRun } from '@/services/api'
-import { type ListResponse } from '@/shared/api/request'
 import { isCaseInvalidated } from '@/shared/utils/caseInvalidation'
 import { message } from '@/shared/utils/feedback'
-import { normalizeUiTestCaseId } from '@/utils/format'
 import { getUiTestCaseRunId } from '../utils/runHelpers'
-import type { UiCaseSuite } from './useUiCaseSuite'
+import type { UiEnvironment } from './useUiEnvironment'
 
 export function useUiCaseDebug(
-  suite: UiCaseSuite,
+  environment: UiEnvironment,
   activeCaseId: string,
   handleRunError: (error: Error) => void,
 ) {
-  const { suiteId, queryClient, resolvedEnvironmentId } = suite
+  const { queryClient, resolvedEnvironmentId } = environment
   const [selectedRunId, setSelectedRunId] = useState('')
   const [liveUiRunId, setLiveUiRunId] = useState('')
   const debugStreamRef = useRef<{ abort: () => void } | null>(null)
@@ -34,7 +32,7 @@ export function useUiCaseDebug(
       debugStreamRef.current?.abort()
       debugStreamRef.current = null
     }
-  }, [activeCaseId, suiteId])
+  }, [activeCaseId])
 
   const caseStatus = queryClient.getQueryData<UiTestCaseRun>(['uiTestCaseRun', selectedRunId])?.status
   const caseEventsConnected = useRunEvents('ui-case', selectedRunId, Boolean(selectedRunId) && selectedRunId !== liveUiRunId && getRunPollingInterval(caseStatus) !== false, () => {
@@ -65,11 +63,10 @@ export function useUiCaseDebug(
   }, [selectedRunId, liveUiRunId, queryClient, uiTestCaseRunQuery.error])
 
   const debugRunMutation = useMutation({
-    mutationKey: ['debugUiCase', suiteId, activeCaseId],
+    mutationKey: ['debugUiCase', activeCaseId],
     mutationFn: async (request: symbol) => {
       if (request !== currentRequest.current) throw new Error('已切换用例')
-      const latestCase = queryClient.getQueryData<ListResponse<UiTestCase>>(['uiTestCases', suiteId])
-        ?.find(item => normalizeUiTestCaseId(item) === activeCaseId)
+      const latestCase = queryClient.getQueryData<UiTestCase>(['uiCase', activeCaseId])
       if (!latestCase || isCaseInvalidated(latestCase)) {
         throw new Error('未选择可运行的 UI测试用例')
       }
@@ -112,7 +109,7 @@ export function useUiCaseDebug(
       } catch (error) {
         if (request !== currentRequest.current || !(error instanceof DebugStreamUnavailable)) throw error
         message.warning('实时连接不可用，结果可能无法找回')
-        return { runRecord: await api.debugRunUiTestCase(activeCaseId, { ...body, liveDebug: true }), stream: null }
+        return { runRecord: await api.debugRunUiCase(activeCaseId, { ...body, liveDebug: true }), stream: null }
       }
     },
     onError: (error, request) => {
@@ -154,10 +151,7 @@ export function useUiCaseDebug(
   }
 
   return {
-    selectedRunId, setSelectedRunId, liveUiRunId, setLiveUiRunId, debugStreamRef, caseStatus,
-    caseEventsConnected, uiTestCaseRunQuery, currentRun, currentRunStepResults, debugRunMutation,
+    liveUiRunId, uiTestCaseRunQuery, currentRun, currentRunStepResults, debugRunMutation,
     startDebug, handleRefreshUiRunDetail,
   }
 }
-
-export type UiCaseDebug = ReturnType<typeof useUiCaseDebug>
