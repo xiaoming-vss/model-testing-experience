@@ -57,7 +57,7 @@ def test_missing_go_routes_are_exposed():
         ("GET", "/v1/ui-test-suites/{suite_id}"),
         ("PATCH", "/v1/ui-test-suites/{suite_id}"),
         ("DELETE", "/v1/ui-test-suites/{suite_id}"),
-        ("POST", "/v1/ui-test-suites/{suite_id}/import"),
+        ("POST", "/v1/projects/{project_id}/ui-test-cases/import"),
         ("GET", "/v1/ui-test-cases/{case_id}"),
         ("PATCH", "/v1/ui-test-cases/{case_id}"),
         ("DELETE", "/v1/ui-test-cases/{case_id}"),

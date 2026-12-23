@@ -70,7 +70,12 @@ def test_malformed_missing_metadata_is_rejected(invalid):
 async def test_run_rejects_before_enqueue_or_commit(suite):
     repository = Mock()
     repository.list_cases = AsyncMock(
-        return_value=[SimpleNamespace(steps_json=[pending_step()], invalidated_at=None)]
+        return_value=[
+            (
+                SimpleNamespace(steps_json=[pending_step()], invalidated_at=None),
+                SimpleNamespace(enabled=True, order_no=1),
+            )
+        ]
     )
     repository.commit = AsyncMock()
     service = UiTestCaseRunService(repository)

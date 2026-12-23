@@ -40,6 +40,8 @@ async def prepare_import_preview(
     current_token: str,
     perf_files: dict[str, str] | None = None,
     function_review: Mapping[str, str] | None = None,
+    selected_case_names: list[str] | None = None,
+    append_to_suite_id: str | None = None,
     target_id: str,
     actor_id: str,
     current_root_hashes: dict[RootKey, str],
@@ -61,6 +63,8 @@ async def prepare_import_preview(
         kind=kind,
         target_id=target_id,
         perf_files=perf_files,
+        selected_case_names=selected_case_names,
+        append_to_suite_id=append_to_suite_id,
     )
     source = await lock_current_import_source(
         session,
@@ -103,6 +107,8 @@ async def verify_import_preview(
         kind=kind,
         target_id=request.target_id,
         perf_files=request.perf_files,
+        selected_case_names=request.selected_case_names,
+        append_to_suite_id=request.append_to_suite_id,
     )
     source = await lock_current_import_source(
         session,

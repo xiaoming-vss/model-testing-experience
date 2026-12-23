@@ -86,6 +86,7 @@ async def _blockers(session, obj):
             (m.SharedService, m.SharedService.project_id == obj.project_id, "项目共享服务"),
             (m.SoftwareRepository, m.SoftwareRepository.project_id == obj.project_id, "软件仓库"),
             (m.ApiCollection, m.ApiCollection.project_id == obj.project_id, "API 测试集"),
+            (m.UiTestCase, m.UiTestCase.project_id == obj.project_id, "UI 测试用例"),
             (m.UiTestSuite, m.UiTestSuite.project_id == obj.project_id, "UI 测试集"),
             (m.PerfSuite, m.PerfSuite.project_id == obj.project_id, "性能测试集"),
             (m.PerfCase, m.PerfCase.project_id == obj.project_id, "性能用例"),
@@ -110,8 +111,6 @@ async def _blockers(session, obj):
         )
     elif isinstance(obj, m.FunctionTestSuite):
         checks.append((m.FunctionTestCase, m.FunctionTestCase.suite_id == obj.suite_id, "测试用例"))
-    elif isinstance(obj, m.UiTestSuite):
-        checks.append((m.UiTestCase, m.UiTestCase.suite_id == obj.suite_id, "测试用例"))
     elif isinstance(obj, m.ApiCollection):
         checks.append((m.ApiCase, m.ApiCase.collection_id == obj.collection_id, "测试用例"))
 

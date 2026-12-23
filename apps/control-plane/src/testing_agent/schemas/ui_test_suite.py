@@ -1,11 +1,9 @@
 from __future__ import annotations
 
-# ruff: noqa: F401
-import json
 from datetime import datetime
-from typing import Any, Literal
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
 from testing_agent.schemas.common import StrictRequest
@@ -25,12 +23,7 @@ class UiSuiteRequest(StrictRequest):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
 
-class ProjectUiSuiteRequest(UiSuiteRequest):
-    requirement_id: str | None = Field(default=None, min_length=1, max_length=64)
-
-
 class UiSuiteUpdateRequest(StrictRequest):
-    requirement_id: str | None = Field(default=None, min_length=1, max_length=64)
     name: str | None = None
     description: str | None = None
     headless: bool | None = None
@@ -45,8 +38,7 @@ class UiSuiteUpdateRequest(StrictRequest):
 class UiSuiteResponse(UiSuiteRequest):
     suite_id: str = Field()
     project_id: str = Field()
-    requirement_id: str | None = Field(default=None)
-    effective_import_id: str | None = Field(default=None)
+    item_count: int = 0
     created_at: datetime | str | None = Field(default="")
     updated_at: datetime | str | None = Field(default="")
     model_config = ConfigDict(from_attributes=True, populate_by_name=True, alias_generator=to_camel)

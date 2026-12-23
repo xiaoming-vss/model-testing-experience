@@ -12,6 +12,7 @@ from testing_agent.domain.function_case_content import CaseContent, from_legacy,
 from testing_agent.domain.function_case_query import FunctionCaseQuery
 from testing_agent.models.function_test_case import FunctionTestCase
 from testing_agent.repositories.function_test_case import FunctionTestCaseRepository
+from testing_agent.repositories.ui_coverage import function_coverage
 from testing_agent.schemas.function_test_case import (
     FunctionCaseLibraryItem,
     FunctionCaseRequest,
@@ -52,23 +53,37 @@ class FunctionTestCaseService:
         return dump(FunctionCaseResponse, case)
 
     async def list(
-        self, user_id: str, suite_id: str, *, invalidated: bool | None = None
+        self,
+        user_id: str,
+        suite_id: str,
+        *,
+        ui_coverage: str = "all",
+        invalidated: bool | None = None,
     ) -> dict[str, Any]:
         await self.access.get_accessible_suite(user_id, suite_id, action="read")
-        rows = await self.repository.list_by_suite(suite_id, invalidated=invalidated)
-        return list_payload([dump(FunctionCaseResponse, row) for row in rows])
+        rows = await self.repository.list_by_suite(
+            suite_id, invalidated=invalidated, ui_coverage=ui_coverage
+        )
+        return list_payload(await self._views(rows, FunctionCaseResponse))
 
     async def list_project_cases(self, user_id: str, query: FunctionCaseQuery) -> dict[str, Any]:
         """项目范围内的用例检索：跨迭代 / 需求 / 测试集筛选并分页。"""
         await require_project_id(self.repository.session, user_id, query.project_id, action="read")
         cases, total = await self.repository.list_by_project(query)
-        return paged_payload([dump(FunctionCaseLibraryItem, case) for case in cases], total)
+        return paged_payload(await self._views(cases, FunctionCaseLibraryItem), total)
 
-    async def get(self, user_id: str, case_id: str) -> dict:
-        return dump(
-            FunctionCaseResponse,
-            await self.access.get_accessible_entity(user_id, case_id, action="read"),
-        )
+    async def _views(
+        self, cases: Sequence[FunctionTestCase], schema: type[FunctionCaseResponse]
+    ) -> builtins.list[dict]:
+        coverage = await function_coverage(self.repository.session, cases)
+        return [{**dump(schema, case), "uiCoverage": coverage[case.case_id]} for case in cases]
+
+    async def get(self, user_id: str, case_id: str, *, ui_coverage: str = "all") -> dict:
+        case = await self.access.get_accessible_entity(user_id, case_id, action="read")
+        row = (await self._views([case], FunctionCaseResponse))[0]
+        if ui_coverage not in ("all", row["uiCoverage"]["status"]):
+            raise ErrNotFound()
+        return row
 
     async def update(self, user_id: str, case_id: str, body: dict[str, Any]) -> dict:
         case = await self.access.get_accessible_entity(user_id, case_id, action="write")
@@ -94,7 +109,7 @@ class FunctionTestCaseService:
         apply_patch(case, body, {"module", "title", "priority", "case_type", "order_no"})
         await self.repository.commit()
         await self.repository.refresh(case)
-        return dump(FunctionCaseResponse, case)
+        return (await self._views([case], FunctionCaseResponse))[0]
 
     async def batch_set_invalidated(
         self, user_id: str, project_id: str, case_ids: Sequence[str], invalidated: bool

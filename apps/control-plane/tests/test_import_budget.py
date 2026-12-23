@@ -153,7 +153,7 @@ async def test_http_envelope_replays_body_and_does_not_affect_other_routes():
         pass
 
     middleware = ImportEnvelopeMiddleware(app, ImportLimits())
-    for path in ("/v1/ui-test-suites/a/import", "/internal/ai/tasks/claim"):
+    for path in ("/v1/projects/a/ui-test-cases/import", "/internal/ai/tasks/claim"):
         await middleware({"type": "http", "method": "POST", "path": path}, receive, send)
     assert seen == [b'{"cases": []}'] * 2
     assert middleware.active == 0

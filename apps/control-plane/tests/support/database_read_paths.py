@@ -108,7 +108,7 @@ def seed_cases(session, size):
         [
             ApiCollection(collection_id="ac", project_id="p", requirement_id="req", name="api"),
             FunctionTestSuite(suite_id="fc", requirement_id="req", name="function"),
-            UiTestSuite(suite_id="uc", project_id="p", requirement_id="req", name="ui"),
+            UiTestSuite(suite_id="uc", project_id="p", name="ui"),
             ApiCollection(
                 collection_id="foreign", project_id="p", requirement_id="other", name="foreign"
             ),
@@ -126,7 +126,13 @@ def seed_cases(session, size):
                     url_template="/",
                 ),
                 FunctionTestCase(case_id=f"function-{i}", suite_id="fc", title=f"function-{i}"),
-                UiTestCase(case_id=f"ui-{i}", suite_id="uc", name=f"ui-{i}", steps_json=[]),
+                UiTestCase(
+                    case_id=f"ui-{i}",
+                    project_id="p",
+                    requirement_id="req",
+                    name=f"ui-{i}",
+                    steps_json=[],
+                ),
             ]
         )
         session.flush()

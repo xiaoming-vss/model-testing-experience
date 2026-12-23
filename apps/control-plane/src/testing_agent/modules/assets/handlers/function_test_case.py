@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import Body, Depends, File, Query, UploadFile
 
@@ -65,11 +65,14 @@ async def import_project_function_cases_to_zentao(
 
 async def list_function_cases(
     suite_id: str,
+    ui_coverage: Literal["all", "full", "partial", "none"] = Query("all", alias="uiCoverage"),
     invalidated: bool | None = Query(default=None),
     user_id: str = Depends(get_current_user_id),
     service: FunctionTestCaseService = Depends(get_function_test_case_service),
 ):
-    return success_payload(await service.list(user_id, suite_id, invalidated=invalidated))
+    return success_payload(
+        await service.list(user_id, suite_id, ui_coverage=ui_coverage, invalidated=invalidated)
+    )
 
 
 async def list_project_function_cases(
@@ -80,6 +83,7 @@ async def list_project_function_cases(
     module: str = Query(default=""),
     priority: str = Query(default=""),
     case_type: str = Query(default="", alias="caseType"),
+    ui_coverage: Literal["all", "full", "partial", "none"] = Query("all", alias="uiCoverage"),
     invalidated: bool | None = Query(default=None),
     keyword: str = Query(default=""),
     page: int = Query(default=1, ge=1),
@@ -102,6 +106,7 @@ async def list_project_function_cases(
                 case_type=case_type,
                 invalidated=invalidated,
                 keyword=keyword,
+                ui_coverage=ui_coverage,
             ),
         )
     )
@@ -109,10 +114,11 @@ async def list_project_function_cases(
 
 async def get_function_case(
     case_id: str,
+    ui_coverage: Literal["all", "full", "partial", "none"] = Query("all", alias="uiCoverage"),
     user_id: str = Depends(get_current_user_id),
     service: FunctionTestCaseService = Depends(get_function_test_case_service),
 ):
-    return success_payload(await service.get(user_id, case_id))
+    return success_payload(await service.get(user_id, case_id, ui_coverage=ui_coverage))
 
 
 async def update_function_case(

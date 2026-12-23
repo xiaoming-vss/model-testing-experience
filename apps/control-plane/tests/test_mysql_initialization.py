@@ -242,7 +242,7 @@ def test_mysql_member_unique_per_project_and_bindings_unique_per_instance(mysql)
     "suite_name,case_name,key,case_values",
     [
         ("FunctionTestSuite", "FunctionTestCase", "suite_id", {"title": "case"}),
-        ("UiTestSuite", "UiTestCase", "suite_id", {"name": "case", "steps_json": []}),
+        ("Project", "UiTestCase", "project_id", {"name": "case", "steps_json": []}),
         (
             "ApiCollection",
             "ApiCase",

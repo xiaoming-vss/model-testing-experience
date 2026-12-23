@@ -20,10 +20,10 @@ from testing_agent.models.api_collection import ApiCollection
 from testing_agent.models.function_test_case import FunctionTestCase
 from testing_agent.models.function_test_suite import FunctionTestSuite
 from testing_agent.models.generation_candidates import RequirementGenerationChain
+from testing_agent.models.project import Project
 from testing_agent.models.requirement import Requirement
 from testing_agent.models.sprint import Sprint
 from testing_agent.models.ui_test_case import UiTestCase
-from testing_agent.models.ui_test_suite import UiTestSuite
 
 
 def import_record_view(record: AiGenerateImport) -> dict[str, Any]:
@@ -195,7 +195,7 @@ async def record_current_import(
     expected_type = {
         "function": "function_suite",
         "api": "api_collection",
-        "ui": "ui_suite",
+        "ui": "ui_case_library",
         "perf": "perf_suite",
     }.get(source.kind)
     if expected_type is None:
@@ -301,16 +301,17 @@ async def record_current_import(
             parent = PerfCase.suite_id
         else:
             target = await session.scalar(
-                select(UiTestSuite)
+                select(Project)
+                .join(Sprint)
+                .join(Requirement)
                 .where(
-                    UiTestSuite.suite_id == identifier,
-                    UiTestSuite.requirement_id == source.requirement_id,
+                    Project.project_id == identifier,
+                    Requirement.requirement_id == source.requirement_id,
                 )
                 .with_for_update()
-                .execution_options(populate_existing=True)
             )
             case_model = UiTestCase
-            parent = UiTestCase.suite_id
+            parent = UiTestCase.project_id
         if target is None:
             raise ErrBadRequest()
         if set(ids).intersection(reused):
@@ -378,7 +379,7 @@ async def record_current_import(
             imported_at=now,
         )
         session.add(record)
-        if not actions and ids:
+        if source.kind != "ui" and not actions and ids:
             target.effective_import_id = record.import_id
         records.append(import_record_view(record))
         changed_ids.update(cast(list[str], ids))

@@ -36,7 +36,7 @@ NEW_TABLES = {
     "requirement_generation_chains",
 }
 OLD_COLUMNS = {"next_version_no", "source_batch_id", "source_snapshot_json"}
-TARGETS = {"function_test_suites", "api_collections", "ui_test_suites"}
+TARGETS = {"function_test_suites", "api_collections"}
 ACTIVE_STATES = {
     "worker_tasks": ("pending", "queued", "claimed", "running", "stopping"),
     "integration_jobs": ("queued", "claimed", "running"),
@@ -141,7 +141,7 @@ def prepare(
     old_meta, new_meta = MetaData(), MetaData()
     result = {}
     for name in sorted(new_names - NEW_TABLES):
-        old = Table(name, old_meta, autoload_with=src)
+        old = Table(name, old_meta, autoload_with=src, resolve_fks=False)
         new = Table(name, new_meta, autoload_with=dst)
         extra = set(old.c.keys()) - set(new.c.keys())
         if set(new.c.keys()) - set(old.c.keys()) or extra != (

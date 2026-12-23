@@ -81,7 +81,7 @@ ErrApiCaseInvalidated = AppError(2405, "API用例已失效，不能执行", HTTP
 ErrApiEnvironmentKindMismatch = AppError(
     2503, "环境类型与当前测试类型不匹配", HTTPStatus.BAD_REQUEST
 )
-ErrUiTestSuiteImportInvalid = AppError(2903, "UI测试集导入内容不合法", HTTPStatus.BAD_REQUEST)
+ErrUiCaseImportInvalid = AppError(2903, "UI 用例导入内容不合法", HTTPStatus.BAD_REQUEST)
 ErrUiCaseInvalidated = AppError(2904, "UI用例已失效，不能执行", HTTPStatus.CONFLICT)
 ErrUiTestSuiteNameAlreadyUse = AppError(2905, "该UI测试集名称已存在", HTTPStatus.CONFLICT)
 ErrUiRunEnvironmentMismatch = AppError(3007, "UI运行与环境不属于同一项目", HTTPStatus.BAD_REQUEST)

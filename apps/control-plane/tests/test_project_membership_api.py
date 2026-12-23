@@ -281,7 +281,13 @@ def test_member_can_maintain_shared_assets_while_viewer_cannot(api, kind, id_key
         ).status_code
         == 200
     )
-    created = api.post(f"/v1/requirements/{rid}/{kind}", headers=member, json={"name": "shared"})
+    created = api.post(
+        f"/v1/projects/{pid}/{kind}"
+        if kind == "ui-test-suites"
+        else f"/v1/requirements/{rid}/{kind}",
+        headers=member,
+        json={"name": "shared"},
+    )
     assert created.status_code == 200, created.text
     aid = created.json()["data"][id_key]
     assert (

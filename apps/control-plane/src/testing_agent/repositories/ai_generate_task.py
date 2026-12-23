@@ -21,7 +21,6 @@ from testing_agent.models.sprint import Sprint
 from testing_agent.models.test_order import TestOrder
 from testing_agent.models.ui_test_case import UiTestCase
 from testing_agent.models.ui_test_case_run import UiTestCaseRun
-from testing_agent.models.ui_test_suite import UiTestSuite
 from testing_agent.repositories.auxiliary_execution import latest_task_status_subquery
 from testing_agent.repositories.base import ResourceRepository
 
@@ -412,43 +411,39 @@ class AiGenerateTaskRepository(ResourceRepository):
             ).all()
         )
 
-    async def get_ui_suite(self, suite_id: str) -> UiTestSuite | None:
-        return await self.session.scalar(
-            select(UiTestSuite)
-            .where(
-                UiTestSuite.suite_id == suite_id,
+    async def list_ui_cases(self, project_id: str) -> list[UiTestCase]:
+        return list(
+            await self.session.scalars(
+                select(UiTestCase)
+                .where(UiTestCase.project_id == project_id)
+                .order_by(UiTestCase.case_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
             )
-            .with_for_update()
-            .execution_options(populate_existing=True)
         )
 
-    async def list_ui_cases(self, suite_id: str) -> list[UiTestCase]:
+    async def requirement_ui_cases(self, requirement_id: str) -> list[UiTestCase]:
         return list(
-            (
-                await self.session.scalars(
-                    select(UiTestCase)
-                    .where(
-                        UiTestCase.suite_id == suite_id,
-                    )
-                    .order_by(UiTestCase.order_no, UiTestCase.id)
-                    .with_for_update()
-                    .execution_options(populate_existing=True)
+            await self.session.scalars(
+                select(UiTestCase)
+                .where(
+                    UiTestCase.requirement_id == requirement_id, UiTestCase.invalidated_at.is_(None)
                 )
-            ).all()
+                .order_by(UiTestCase.id)
+            )
         )
 
     async def list_requirement_case_pairs(self, requirement_id: str, kind: str):
         models: dict[
             str,
             tuple[
-                type[FunctionTestCase] | type[ApiCase] | type[UiTestCase],
-                type[FunctionTestSuite] | type[ApiCollection] | type[UiTestSuite],
+                type[FunctionTestCase] | type[ApiCase],
+                type[FunctionTestSuite] | type[ApiCollection],
                 str,
             ],
         ] = {
             "function": (FunctionTestCase, FunctionTestSuite, "suite_id"),
             "api": (ApiCase, ApiCollection, "collection_id"),
-            "ui": (UiTestCase, UiTestSuite, "suite_id"),
         }
         case, parent, parent_key = models[kind]
         rows = await self.session.execute(

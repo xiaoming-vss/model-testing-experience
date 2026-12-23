@@ -41,7 +41,7 @@ def assert_current_schema(connection):
         "requirements": "fk_requirements_sprint",
         "api_collections": "fk_api_collections_requirement",
         "function_test_suites": "fk_function_test_suites_requirement",
-        "ui_test_suites": "fk_ui_test_suites_requirement",
+        "ui_test_cases": "fk_ui_test_cases_requirement_id_requirements",
         "api_cases": "fk_api_cases_collection",
         "api_case_runs": "fk_api_case_runs_case",
         "api_collection_run_items": "fk_api_collection_run_items_case_run",

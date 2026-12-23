@@ -3511,20 +3511,8 @@ def upgrade() -> None:
             nullable=False,
             comment="所属项目业务标识，决定权限、生命周期和名称唯一性",
         ),
-        sa.Column(
-            "requirement_id",
-            sa.String(length=64),
-            nullable=True,
-            comment="可选关联的来源需求业务标识；空值表示项目级测试集",
-        ),
         sa.Column("name", sa.String(length=100), nullable=False, comment="UI 测试集名称"),
         sa.Column("description", sa.String(length=512), nullable=False, comment="业务描述"),
-        sa.Column(
-            "effective_import_id",
-            sa.String(length=64),
-            nullable=True,
-            comment="当前正式来源的审核版本或独立候选导入记录业务标识",
-        ),
         sa.Column(
             "headless",
             sa.Boolean(),
@@ -3566,31 +3554,17 @@ def upgrade() -> None:
             comment="记录最后更新时间（UTC）",
         ),
         sa.ForeignKeyConstraint(
-            ["project_id"],
-            ["projects.project_id"],
-            name="fk_ui_test_suites_project",
-        ),
-        sa.ForeignKeyConstraint(
-            ["requirement_id"],
-            ["requirements.requirement_id"],
-            name="fk_ui_test_suites_requirement",
-            ondelete="SET NULL",
+            ["project_id"], ["projects.project_id"], name="fk_ui_test_suites_project"
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_ui_test_suites")),
         sa.UniqueConstraint("project_id", "name", name="uk_ui_suite_project_name"),
         sa.UniqueConstraint("suite_id", name=op.f("uq_ui_test_suites_suite_id")),
-        comment="项目级 UI 测试集、浏览器执行配置及可选来源需求",
+        comment="项目级 UI 测试集、浏览器执行配置",
     )
     op.create_index(
         "idx_ui_test_suites_project_updated",
         "ui_test_suites",
         ["project_id", "updated_at"],
-        unique=False,
-    )
-    op.create_index(
-        "idx_ui_test_suites_effective_import",
-        "ui_test_suites",
-        ["effective_import_id"],
         unique=False,
     )
     op.create_table(
@@ -3947,12 +3921,18 @@ def upgrade() -> None:
         "ui_test_cases",
         sa.Column("id", sa.Integer(), autoincrement=True, nullable=False, comment="数据库内部主键"),
         sa.Column("case_id", sa.String(length=64), nullable=False, comment="测试用例业务标识"),
+        sa.Column("project_id", sa.String(length=64), nullable=False, comment="所属项目业务标识"),
         sa.Column(
-            "suite_id", sa.String(length=64), nullable=False, comment="所属 UI 测试套件业务标识"
+            "software_repository_id",
+            sa.String(length=64),
+            nullable=True,
+            comment="可选前端软件仓库业务标识",
         ),
+        sa.Column(
+            "requirement_id", sa.String(length=64), nullable=True, comment="可选来源需求业务标识"
+        ),
+        sa.Column("module", sa.String(length=120), nullable=False, comment="用例所属业务模块"),
         sa.Column("name", sa.String(length=120), nullable=False, comment="UI 测试用例名称"),
-        sa.Column("enabled", sa.Boolean(), nullable=False, comment="是否启用"),
-        sa.Column("order_no", sa.Integer(), nullable=False, comment="执行或展示顺序"),
         sa.Column("steps_json", mysql.JSON(), nullable=False, comment="可执行 UI 步骤列表 JSON"),
         sa.Column(
             "created_at", sa.DateTime(timezone=True), nullable=False, comment="记录创建时间（UTC）"
@@ -3970,21 +3950,173 @@ def upgrade() -> None:
             comment="用例标记失效时间（UTC）；空值表示有效",
         ),
         sa.ForeignKeyConstraint(
-            ["suite_id"],
-            ["ui_test_suites.suite_id"],
-            name="fk_ui_test_cases_suite_id",
+            ["project_id"],
+            ["projects.project_id"],
+            name=op.f("fk_ui_test_cases_project_id_projects"),
             ondelete="RESTRICT",
+        ),
+        sa.ForeignKeyConstraint(
+            ["requirement_id"],
+            ["requirements.requirement_id"],
+            name=op.f("fk_ui_test_cases_requirement_id_requirements"),
+            ondelete="SET NULL",
+        ),
+        sa.ForeignKeyConstraint(
+            ["software_repository_id"],
+            ["software_repositories.software_repository_id"],
+            name=op.f("fk_ui_test_cases_software_repository_id_software_repositories"),
+            ondelete="SET NULL",
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_ui_test_cases")),
         sa.UniqueConstraint("case_id", name=op.f("uq_ui_test_cases_case_id")),
-        sa.UniqueConstraint("suite_id", "name", name="uk_ui_case_suite_name"),
+        sa.UniqueConstraint("project_id", "name", name="uk_ui_case_project_name"),
         comment="UI 测试用例及可执行步骤",
     )
     op.create_index(
-        "idx_ui_test_cases_suite_order", "ui_test_cases", ["suite_id", "order_no"], unique=False
+        "idx_ui_test_cases_project_repo",
+        "ui_test_cases",
+        ["project_id", "software_repository_id"],
+        unique=False,
+    )
+    op.create_index(
+        "idx_ui_test_cases_project_req",
+        "ui_test_cases",
+        ["project_id", "requirement_id"],
+        unique=False,
+    )
+    op.create_index(
+        "idx_ui_test_cases_project_updated",
+        "ui_test_cases",
+        ["project_id", "updated_at", "id"],
+        unique=False,
     )
     op.create_index(
         op.f("ix_ui_test_cases_invalidated_at"), "ui_test_cases", ["invalidated_at"], unique=False
+    )
+    op.create_table(
+        "ui_test_suite_items",
+        sa.Column("id", sa.Integer(), autoincrement=True, nullable=False, comment="数据库内部主键"),
+        sa.Column(
+            "item_id", sa.String(length=64), nullable=False, comment="测试集引用条目业务标识"
+        ),
+        sa.Column("suite_id", sa.String(length=64), nullable=False, comment="所属测试集业务标识"),
+        sa.Column(
+            "case_id", sa.String(length=64), nullable=False, comment="引用的 UI 用例业务标识"
+        ),
+        sa.Column("enabled", sa.Boolean(), nullable=False, comment="是否启用"),
+        sa.Column("order_no", sa.Integer(), nullable=False, comment="执行或展示顺序"),
+        sa.Column(
+            "created_at", sa.DateTime(timezone=True), nullable=False, comment="记录创建时间（UTC）"
+        ),
+        sa.Column(
+            "updated_at",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            comment="记录最后更新时间（UTC）",
+        ),
+        sa.ForeignKeyConstraint(
+            ["case_id"],
+            ["ui_test_cases.case_id"],
+            name=op.f("fk_ui_test_suite_items_case_id_ui_test_cases"),
+            ondelete="CASCADE",
+        ),
+        sa.ForeignKeyConstraint(
+            ["suite_id"],
+            ["ui_test_suites.suite_id"],
+            name=op.f("fk_ui_test_suite_items_suite_id_ui_test_suites"),
+            ondelete="CASCADE",
+        ),
+        sa.PrimaryKeyConstraint("id", name=op.f("pk_ui_test_suite_items")),
+        sa.UniqueConstraint("item_id", name=op.f("uq_ui_test_suite_items_item_id")),
+        sa.UniqueConstraint("suite_id", "case_id", name="uk_ui_suite_item_case"),
+        comment="UI 测试集内有序用例引用与启停设置",
+    )
+    op.create_index("idx_ui_suite_item_case", "ui_test_suite_items", ["case_id"], unique=False)
+    op.create_index(
+        "idx_ui_suite_item_order",
+        "ui_test_suite_items",
+        ["suite_id", "order_no", "id"],
+        unique=False,
+    )
+    op.create_table(
+        "ui_case_function_links",
+        sa.Column("id", sa.Integer(), autoincrement=True, nullable=False, comment="数据库内部主键"),
+        sa.Column("link_id", sa.String(length=64), nullable=False, comment="覆盖绑定业务标识"),
+        sa.Column("project_id", sa.String(length=64), nullable=False, comment="所属项目业务标识"),
+        sa.Column("ui_case_id", sa.String(length=64), nullable=False, comment="UI 用例业务标识"),
+        sa.Column(
+            "function_case_id", sa.String(length=64), nullable=False, comment="功能用例业务标识"
+        ),
+        sa.Column(
+            "coverage",
+            sa.String(length=16),
+            nullable=False,
+            comment="覆盖程度：full 完全覆盖，partial 部分覆盖",
+        ),
+        sa.Column(
+            "source",
+            sa.String(length=16),
+            nullable=False,
+            comment="绑定来源：generated 生成导入，manual 手工绑定",
+        ),
+        sa.Column(
+            "limitations", sa.String(length=1000), nullable=False, comment="自动化覆盖限制说明"
+        ),
+        sa.Column(
+            "synced_function_hash",
+            sa.String(length=64),
+            nullable=False,
+            comment="绑定或复核时功能用例标题、内容及失效状态的 SHA-256 摘要",
+        ),
+        sa.Column(
+            "reviewed_at",
+            sa.DateTime(timezone=True),
+            nullable=True,
+            comment="最近人工复核时间（UTC），未复核时为空",
+        ),
+        sa.Column(
+            "created_at", sa.DateTime(timezone=True), nullable=False, comment="记录创建时间（UTC）"
+        ),
+        sa.Column(
+            "updated_at",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            comment="记录最后更新时间（UTC）",
+        ),
+        sa.CheckConstraint(
+            "coverage IN ('full', 'partial')", name=op.f("ck_ui_case_function_links_coverage")
+        ),
+        sa.CheckConstraint(
+            "source IN ('generated', 'manual')", name=op.f("ck_ui_case_function_links_source")
+        ),
+        sa.ForeignKeyConstraint(
+            ["function_case_id"],
+            ["function_test_cases.case_id"],
+            name=op.f("fk_ui_case_function_links_function_case_id_function_test_cases"),
+            ondelete="CASCADE",
+        ),
+        sa.ForeignKeyConstraint(
+            ["project_id"],
+            ["projects.project_id"],
+            name=op.f("fk_ui_case_function_links_project_id_projects"),
+            ondelete="CASCADE",
+        ),
+        sa.ForeignKeyConstraint(
+            ["ui_case_id"],
+            ["ui_test_cases.case_id"],
+            name=op.f("fk_ui_case_function_links_ui_case_id_ui_test_cases"),
+            ondelete="CASCADE",
+        ),
+        sa.PrimaryKeyConstraint("id", name=op.f("pk_ui_case_function_links")),
+        sa.UniqueConstraint("link_id", name=op.f("uq_ui_case_function_links_link_id")),
+        sa.UniqueConstraint("ui_case_id", "function_case_id", name="uk_ui_fc_link"),
+        comment="UI 用例对正式功能用例的自动化覆盖绑定",
+    )
+    op.create_index(
+        "idx_ui_fc_link_fc", "ui_case_function_links", ["function_case_id"], unique=False
+    )
+    op.create_index(
+        "idx_ui_fc_link_project", "ui_case_function_links", ["project_id"], unique=False
     )
     op.create_table(
         "ui_test_suite_runs",
@@ -4963,14 +5095,31 @@ def upgrade() -> None:
         sa.Column(
             "details_archived",
             sa.Boolean(),
-            nullable=False,
             server_default="0",
+            nullable=False,
             comment="运行详情是否已移入压缩归档表",
         ),
         sa.Column("id", sa.Integer(), autoincrement=True, nullable=False, comment="数据库内部主键"),
         sa.Column("run_id", sa.String(length=64), nullable=False, comment="运行业务标识"),
         sa.Column("case_id", sa.String(length=64), nullable=False, comment="测试用例业务标识"),
-        sa.Column("suite_id", sa.String(length=64), nullable=False, comment="测试集或套件业务标识"),
+        sa.Column(
+            "suite_id",
+            sa.String(length=64),
+            nullable=True,
+            comment="运行上下文的测试集业务标识，独立调试时为空",
+        ),
+        sa.Column(
+            "environment_id",
+            sa.String(length=64),
+            nullable=False,
+            comment="运行使用的测试环境业务标识",
+        ),
+        sa.Column(
+            "environment_name",
+            sa.String(length=100),
+            nullable=False,
+            comment="运行时的环境名称快照",
+        ),
         sa.Column(
             "project_id",
             sa.String(length=64),
@@ -5002,18 +5151,6 @@ def upgrade() -> None:
             comment="运行创建时冻结的迭代名称；空值表示未关联",
         ),
         sa.Column(
-            "environment_id",
-            sa.String(length=64),
-            nullable=False,
-            comment="运行使用的测试环境业务标识",
-        ),
-        sa.Column(
-            "environment_name",
-            sa.String(length=100),
-            nullable=False,
-            comment="运行时的环境名称快照",
-        ),
-        sa.Column(
             "trigger_user_id",
             sa.String(length=64),
             nullable=False,
@@ -5030,9 +5167,8 @@ def upgrade() -> None:
             sa.String(length=20),
             nullable=False,
             comment=(
-                "UI 用例运行状态：pending/queued/cla"
-                "imed/running/success/failed/"
-                "error/canceled/skipped"
+                "UI 用例运行状态："
+                "pending/queued/claimed/running/success/failed/error/canceled/skipped"
             ),
         ),
         sa.Column(
@@ -5100,13 +5236,13 @@ def upgrade() -> None:
         op.f("ix_ui_test_case_runs_case_id"), "ui_test_case_runs", ["case_id"], unique=False
     )
     op.create_index(
-        op.f("ix_ui_test_case_runs_project_id"), "ui_test_case_runs", ["project_id"], unique=False
-    )
-    op.create_index(
         op.f("ix_ui_test_case_runs_environment_id"),
         "ui_test_case_runs",
         ["environment_id"],
         unique=False,
+    )
+    op.create_index(
+        op.f("ix_ui_test_case_runs_project_id"), "ui_test_case_runs", ["project_id"], unique=False
     )
     op.create_index(
         op.f("ix_ui_test_case_runs_status"), "ui_test_case_runs", ["status"], unique=False
@@ -5858,7 +5994,7 @@ def upgrade() -> None:
             "target_type",
             sa.String(length=30),
             nullable=False,
-            comment="正式目标类型：function_suite/api_collection/ui_suite/perf_suite",
+            comment="正式目标类型：function_suite/api_collection/ui_case_library/perf_suite",
         ),
         sa.Column("target_id", sa.String(length=64), nullable=False, comment="正式目标审计标识"),
         sa.Column(
@@ -5930,6 +6066,7 @@ def upgrade() -> None:
     )
     create_api_match_tables(op)
     create_api_match_index(op)
+    create_agent_tables(op)
     # The application requires the authentication runtime singleton before serving.
     op.execute(
         sa.text(
@@ -6232,7 +6369,8 @@ def create_api_match_index(op):
         unique=False,
     )
 
-    # ### commands auto generated by Alembic - please adjust! ###
+
+def create_agent_tables(op):
     op.create_table(
         "agent_audit_events",
         sa.Column("id", sa.Integer(), autoincrement=True, nullable=False, comment="内部主键"),
@@ -6445,6 +6583,8 @@ def downgrade() -> None:
     op.drop_table("perf_suites")
     op.drop_table("api_assert_rules")
     op.drop_table("ui_test_suite_runs")
+    op.drop_table("ui_case_function_links")
+    op.drop_table("ui_test_suite_items")
     op.drop_table("ui_test_cases")
     op.drop_table("test_order_entry_visualizations")
     op.drop_table("function_test_cases")

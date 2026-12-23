@@ -144,7 +144,7 @@ class AiGenerateImport(Base):
     target_type: Mapped[str] = mapped_column(
         String(30),
         nullable=False,
-        comment=("正式目标类型：function_suite/api_collection/ui_suite/perf_suite"),
+        comment=("正式目标类型：function_suite/api_collection/ui_case_library/perf_suite"),
     )
     target_id: Mapped[str] = mapped_column(String(64), nullable=False, comment="正式目标审计标识")
     changed_case_ids_json: Mapped[list[str]] = mapped_column(

@@ -27,10 +27,10 @@ def test_test_asset_routes_match_go_contract_subset():
         ("DELETE", "/v1/api-cases/{caseId}"),
         ("POST", "/v1/projects/{projectId}/api-environments"),
         ("GET", "/v1/projects/{projectId}/api-environments"),
-        ("POST", "/v1/requirements/{requirementId}/ui-test-suites"),
-        ("GET", "/v1/requirements/{requirementId}/ui-test-suites"),
-        ("POST", "/v1/ui-test-suites/{suiteId}/cases"),
-        ("GET", "/v1/ui-test-suites/{suiteId}/cases"),
+        ("POST", "/v1/projects/{projectId}/ui-test-suites"),
+        ("GET", "/v1/projects/{projectId}/ui-test-suites"),
+        ("POST", "/v1/ui-test-suites/{suiteId}/items"),
+        ("GET", "/v1/ui-test-suites/{suiteId}/items"),
     }
 
     assert expected <= routes

@@ -136,7 +136,7 @@ class AiGenerateTaskListResponse(BaseModel):
 
 
 class ImportedTarget(BaseModel):
-    target_type: Literal["api_collection", "function_suite", "ui_suite"] = Field()
+    target_type: Literal["api_collection", "function_suite", "ui_case_library"] = Field()
     target_id: str = Field()
 
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)

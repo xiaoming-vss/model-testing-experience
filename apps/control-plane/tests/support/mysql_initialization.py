@@ -132,6 +132,8 @@ def seed_row(connection, table, overrides=None):
             values[col.name] = {}
         else:
             values[col.name] = uuid4().hex[: min(getattr(col.type, "length", None) or 32, 32)]
+    if table.name == "ui_case_function_links":
+        values.update(coverage="full", source="manual")
     if table.name == "project_members":
         values["role"] = "member"
     if table.name == "sprints":

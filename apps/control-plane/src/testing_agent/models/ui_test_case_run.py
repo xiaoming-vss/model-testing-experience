@@ -39,8 +39,8 @@ class UiTestCaseRun(Base):
         nullable=False,
         comment="测试用例业务标识",
     )
-    suite_id: Mapped[str] = mapped_column(
-        String(64), index=True, nullable=False, comment="测试集或套件业务标识"
+    suite_id: Mapped[str | None] = mapped_column(
+        String(64), index=True, nullable=True, comment="运行上下文的测试集业务标识，独立调试时为空"
     )
     environment_id: Mapped[str] = mapped_column(
         String(64), index=True, nullable=False, default="", comment="运行使用的测试环境业务标识"

@@ -9,7 +9,6 @@ from support.project_api import api as api
     "suite_path,suite_key,case_path,case_body",
     [
         ("function-test-suites", "suiteId", "function-test-cases", {"title": "case"}),
-        ("ui-test-suites", "suiteId", "ui-test-cases", {"name": "case", "stepsJson": []}),
         (
             "api-collections",
             "collectionId",

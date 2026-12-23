@@ -881,9 +881,9 @@ async def test_live_queue_claims_are_unique_and_expired_leases_fail_closed(live)
         await session.flush()
         session.add(Requirement(requirement_id="r", sprint_id="s", name="r"))
         await session.flush()
-        session.add(UiTestSuite(suite_id="suite", project_id="p", requirement_id="r", name="suite"))
+        session.add(UiTestSuite(suite_id="suite", project_id="p", name="suite"))
         await session.flush()
-        session.add(UiTestCase(case_id="case", suite_id="suite", name="case", steps_json=[]))
+        session.add(UiTestCase(case_id="case", project_id="p", name="case", steps_json=[]))
         await session.flush()
         for index in range(2):
             session.add(

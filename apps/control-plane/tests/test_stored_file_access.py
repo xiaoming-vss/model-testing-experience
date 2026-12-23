@@ -91,12 +91,11 @@ async def linked_file(files, kind, *, suite_run=False):
         entities["suite"] = UiTestSuite(
             suite_id="access-suite",
             project_id="p",
-            requirement_id="access-r",
             name="access",
         )
         entities["case"] = UiTestCase(
             case_id="access-case",
-            suite_id="access-suite",
+            project_id="p",
             name="access",
             steps_json=[],
         )
@@ -179,7 +178,7 @@ async def linked_file(files, kind, *, suite_run=False):
     ],
 )
 async def test_deleted_business_blocks_download_and_new_ticket(files, kind, removed, monkeypatch):
-    row, entities = await linked_file(files, kind)
+    row, entities = await linked_file(files, kind, suite_run=removed == "suite")
     assert (await files.download("viewer", row.file_id))["sha256"] == row.sha256
     await files.session.delete(entities[removed])
     await files.session.commit()
@@ -338,3 +337,10 @@ async def test_role_change_rechecks_current_permission_for_history(files):
     with pytest.raises(AppError) as rejected:
         await files.download("member", row.file_id)
     assert rejected.value.http_code == 403
+
+
+async def test_debug_artifact_survives_suite_removal(files):
+    row, entities = await linked_file(files, "ui_worker_task")
+    await files.session.delete(entities["suite"])
+    await files.session.commit()
+    assert (await files.download("viewer", row.file_id))["sha256"] == row.sha256

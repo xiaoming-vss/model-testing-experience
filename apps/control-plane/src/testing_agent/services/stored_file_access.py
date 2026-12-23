@@ -134,11 +134,10 @@ async def require_file_resource(session: AsyncSession, row: StoredFile) -> None:
             run_query = (
                 select(UiTestCaseRun.requirement_id)
                 .join(UiTestCase, UiTestCase.case_id == UiTestCaseRun.case_id)
-                .join(UiTestSuite, UiTestSuite.suite_id == UiTestCase.suite_id)
                 .where(
                     UiTestCaseRun.run_id == task.run_id,
                     UiTestCaseRun.project_id == row.project_id,
-                    UiTestSuite.project_id == row.project_id,
+                    UiTestCase.project_id == row.project_id,
                 )
             )
         else:

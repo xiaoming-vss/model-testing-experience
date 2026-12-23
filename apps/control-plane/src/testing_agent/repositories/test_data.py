@@ -1,7 +1,7 @@
 from collections.abc import AsyncIterator, Sequence
 from typing import Any
 
-from sqlalchemy import Row, Select, func, select
+from sqlalchemy import Row, Select, func, literal, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from testing_agent.models.api_case import ApiCase
@@ -10,7 +10,6 @@ from testing_agent.models.perf_case import PerfCase
 from testing_agent.models.stored_file import StoredFile
 from testing_agent.models.test_data_version import TestDataVersion
 from testing_agent.models.ui_test_case import UiTestCase
-from testing_agent.models.ui_test_suite import UiTestSuite
 
 
 def published_files() -> Select[tuple[TestDataVersion, StoredFile]]:
@@ -145,10 +144,8 @@ async def current_reference_inputs(
         .join(ApiCollection, ApiCollection.collection_id == ApiCase.collection_id)
         .where(ApiCollection.project_id == project_id, ApiCase.files_json.is_not(None)),
         "ui": select(
-            UiTestCase.case_id, UiTestCase.name, UiTestCase.suite_id, UiTestCase.steps_json
-        )
-        .join(UiTestSuite, UiTestSuite.suite_id == UiTestCase.suite_id)
-        .where(UiTestSuite.project_id == project_id),
+            UiTestCase.case_id, UiTestCase.name, literal(None), UiTestCase.steps_json
+        ).where(UiTestCase.project_id == project_id),
         "perf": select(
             PerfCase.case_id, PerfCase.name, PerfCase.suite_id, PerfCase.data_files_json
         ).where(PerfCase.project_id == project_id, PerfCase.data_files_json.is_not(None)),

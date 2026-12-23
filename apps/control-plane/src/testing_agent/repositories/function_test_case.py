@@ -12,6 +12,7 @@ from testing_agent.models.requirement import Requirement
 from testing_agent.models.resource_binding import ResourceBinding
 from testing_agent.models.sprint import Sprint
 from testing_agent.repositories.base import ResourceRepository
+from testing_agent.repositories.ui_coverage import coverage_conditions
 
 
 class FunctionTestCaseRepository(ResourceRepository):
@@ -101,9 +102,9 @@ class FunctionTestCaseRepository(ResourceRepository):
         return result
 
     async def list_by_suite(
-        self, suite_id: str, *, invalidated: bool | None = None
+        self, suite_id: str, *, ui_coverage: str = "all", invalidated: bool | None = None
     ) -> list[FunctionTestCase]:
-        conditions = [FunctionTestCase.suite_id == suite_id]
+        conditions = [FunctionTestCase.suite_id == suite_id, *coverage_conditions(ui_coverage)]
         if invalidated is True:
             conditions.append(FunctionTestCase.invalidated_at.is_not(None))
         elif invalidated is False:
@@ -140,7 +141,10 @@ class FunctionTestCaseRepository(ResourceRepository):
 
     async def list_by_project(self, query: FunctionCaseQuery) -> tuple[list[FunctionTestCase], int]:
         """按用例库检索条件取一页用例，并把所属测试集 / 需求 / 迭代挂到用例上供响应复用。"""
-        conditions = [Sprint.project_id == query.project_id]
+        conditions = [
+            Sprint.project_id == query.project_id,
+            *coverage_conditions(query.ui_coverage),
+        ]
         if query.sprint_id:
             conditions.append(Requirement.sprint_id == query.sprint_id)
         if query.requirement_id:

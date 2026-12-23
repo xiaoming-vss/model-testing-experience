@@ -1,13 +1,13 @@
-from types import SimpleNamespace
-
 import pytest
 from authorization_database import AuthorizationDatabase
 from fastapi.testclient import TestClient
+from support.ai_execution import AsyncSessionAdapter
 
 from testing_agent.api.deps import get_current_user_id, get_ui_test_case_service
 from testing_agent.app import create_app
-from testing_agent.core.errors import ErrUiTestSuiteImportInvalid
-from testing_agent.schemas.ui_test_case import UiCaseRequest, UiCaseResponse, UiCaseUpdateRequest
+from testing_agent.core.errors import ErrUiCaseImportInvalid
+from testing_agent.repositories.ui_test_case import UiTestCaseRepository
+from testing_agent.schemas.ui_test_case import UiCaseRequest, UiCaseUpdateRequest
 from testing_agent.services.ui_test_case import UiTestCaseService, validate_ui_import_payload
 
 
@@ -23,38 +23,19 @@ class FakeUpload:
         return result
 
 
-class UiImportRepository:
-    session = AuthorizationDatabase()
-
+class UiImportRepository(UiTestCaseRepository):
     def __init__(self):
+        super().__init__(AsyncSessionAdapter(AuthorizationDatabase().sync))
         self.rows = []
         self.commits = 0
 
-    async def get_suite(self, suite_id):
-        return SimpleNamespace(
-            suite_id=suite_id, project_id="project-1", requirement_id="requirement-1"
-        )
-
-    async def get_requirement(self, requirement_id):
-        return SimpleNamespace(requirement_id=requirement_id, sprint_id="sprint-1")
-
-    async def get_sprint(self, sprint_id):
-        return SimpleNamespace(sprint_id=sprint_id, project_id="project-1")
-
-    async def get_project(self, project_id):
-        return SimpleNamespace(project_id=project_id, user_id="user-1")
-
-    async def get_case(self, case_id):
-        return next((row for row in self.rows if row.case_id == case_id), None)
-
     def add(self, row):
         self.rows.append(row)
+        super().add(row)
 
     async def commit(self):
         self.commits += 1
-
-    async def refresh(self, _row):
-        return None
+        await super().commit()
 
 
 def import_client(repository):
@@ -96,11 +77,9 @@ async def test_create_normalizes_frontend_steps_json_string_to_array():
 
     await service.create(
         "user-1",
-        "suite-1",
+        "project-1",
         UiCaseRequest(
             name="登录成功",
-            enabled=True,
-            orderNo=1,
             stepsJson=steps_json,
         ),
     )
@@ -126,12 +105,10 @@ def test_create_endpoint_normalizes_frontend_steps_json_string_to_array():
     )
 
     response = client.post(
-        "/v1/ui-test-suites/suite-1/cases",
+        "/v1/projects/project-1/ui-test-cases",
         json={
             "name": "登录成功",
-            "enabled": True,
             "stepsJson": steps_json,
-            "orderNo": 1,
         },
     )
 
@@ -146,8 +123,8 @@ async def test_update_normalizes_frontend_steps_json_string_to_array():
     service = UiTestCaseService(repository)
     await service.create(
         "user-1",
-        "suite-1",
-        UiCaseRequest(name="登录成功", enabled=True, orderNo=1, stepsJson=[]),
+        "project-1",
+        UiCaseRequest(name="登录成功", stepsJson=[]),
     )
     case = repository.rows[0]
     body = UiCaseUpdateRequest(stepsJson='[{"orderNo":1,"stepName":"刷新","keyword":"reload"}]')
@@ -159,23 +136,6 @@ async def test_update_normalizes_frontend_steps_json_string_to_array():
     )
 
     assert case.steps_json == [{"orderNo": 1, "stepName": "刷新", "keyword": "reload"}]
-
-
-def test_response_normalizes_legacy_steps_json_string_to_array():
-    legacy = SimpleNamespace(
-        case_id="case-1",
-        suite_id="suite-1",
-        name="登录成功",
-        enabled=True,
-        order_no=1,
-        steps_json='[{"orderNo":1,"stepName":"登录","keyword":"open"}]',
-        created_at=None,
-        updated_at=None,
-    )
-
-    response = UiCaseResponse.model_validate(legacy).model_dump(by_alias=True, mode="json")
-
-    assert response["stepsJson"] == [{"orderNo": 1, "stepName": "登录", "keyword": "open"}]
 
 
 @pytest.mark.asyncio
@@ -192,7 +152,7 @@ stepsJson:
 orderNo: 1
 """
 
-    result = await service.import_cases("user-1", "suite-1", payload, None)
+    result = await service.import_cases("user-1", "project-1", payload, None)
 
     assert result == {"imported": 1, "imported_case_count": 1, "imported_step_count": 1}
     assert repository.commits == 1
@@ -217,7 +177,7 @@ orderNo: 1
 """
 
     response = client.post(
-        "/v1/ui-test-suites/suite-1/import",
+        "/v1/projects/project-1/ui-test-cases/import",
         files={"file": ("ui-cases.yaml", payload.encode("utf-8"), "application/yaml")},
     )
 
@@ -258,10 +218,10 @@ async def test_direct_import_accepts_root_list_and_restarts_step_order_per_case(
   orderNo: 2
 """
 
-    result = await service.import_cases("user-1", "suite-1", None, FakeUpload(payload))
+    result = await service.import_cases("user-1", "project-1", None, FakeUpload(payload))
 
     assert result == {"imported": 2, "imported_case_count": 2, "imported_step_count": 2}
-    assert [row.order_no for row in repository.rows] == [1, 2]
+    assert all(row.project_id == "project-1" for row in repository.rows)
     assert [row.steps_json[0]["orderNo"] for row in repository.rows] == [1, 1]
 
 
@@ -421,7 +381,7 @@ def test_all_supported_keywords_and_locator_types_are_accepted():
     ],
 )
 def test_invalid_ui_import_payload_is_rejected(payload, message):
-    with pytest.raises(type(ErrUiTestSuiteImportInvalid)) as exc:
+    with pytest.raises(type(ErrUiCaseImportInvalid)) as exc:
         validate_ui_import_payload(payload)
 
     assert message in str(exc.value)
@@ -438,8 +398,8 @@ async def test_invalid_batch_is_atomic():
         ]
     }
 
-    with pytest.raises(type(ErrUiTestSuiteImportInvalid)):
-        await service.import_cases("user-1", "suite-1", payload, None)
+    with pytest.raises(type(ErrUiCaseImportInvalid)):
+        await service.import_cases("user-1", "project-1", payload, None)
 
     assert repository.rows == []
     assert repository.commits == 0

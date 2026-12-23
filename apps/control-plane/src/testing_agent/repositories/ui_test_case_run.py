@@ -3,6 +3,7 @@ from __future__ import annotations
 from sqlalchemy import func, select
 from sqlalchemy.orm import load_only
 
+from testing_agent.models import UiTestSuiteItem
 from testing_agent.models.project import Project
 from testing_agent.models.requirement import Requirement
 from testing_agent.models.sprint import Sprint
@@ -72,15 +73,22 @@ class UiTestCaseRunRepository(BaseRepository):
     async def get_project(self, project_id: str) -> Project | None:
         return await self.session.scalar(select(Project).where(Project.project_id == project_id))
 
-    async def list_cases(self, suite_id: str) -> list[UiTestCase]:
-        return list(
-            (
-                await self.session.scalars(
-                    select(UiTestCase)
-                    .where(UiTestCase.suite_id == suite_id)
-                    .order_by(UiTestCase.order_no)
+    async def list_cases(self, suite_id: str) -> list[tuple[UiTestCase, UiTestSuiteItem]]:
+        rows = await self.session.execute(
+            select(UiTestCase, UiTestSuiteItem)
+            .join(UiTestSuiteItem)
+            .where(UiTestSuiteItem.suite_id == suite_id)
+            .order_by(UiTestSuiteItem.order_no, UiTestSuiteItem.id)
+        )
+        return list(rows.tuples())
+
+    async def has_item(self, suite_id: str, case_id: str) -> bool:
+        return bool(
+            await self.session.scalar(
+                select(UiTestSuiteItem.id).where(
+                    UiTestSuiteItem.suite_id == suite_id, UiTestSuiteItem.case_id == case_id
                 )
-            ).all()
+            )
         )
 
     async def get_case_run(self, run_id: str) -> UiTestCaseRun | None:

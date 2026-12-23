@@ -606,7 +606,6 @@ async def seed_ui_source(session, workflow):
         UiTestSuite(
             suite_id="ui-target-suite",
             project_id=workflow.pid,
-            requirement_id=workflow.rid,
             name="UI",
         )
     )
@@ -1478,17 +1477,32 @@ def test_ui_candidates_can_be_adopted_and_imported(workflow, monkeypatch):
     yaml_candidate = ui_complete(workflow, "ui_yaml", yaml_body, yaml_run, "draft", yaml=True)
     yaml_token = adopt(workflow, yaml_candidate, "ui", "ui_yaml")
     preview = workflow.api.post(
-        f"{workflow.ui_base}/stages/ui_yaml/current/import-preview",
+        f"{workflow.ui_base}/stages/ui_yaml/current/import/preview",
         headers=workflow.headers,
-        json={"expectedCurrentToken": yaml_token, "targetId": "ui-target-suite"},
+        json={
+            "expectedCurrentToken": yaml_token,
+            "appendToSuiteId": "ui-target-suite",
+            "selectedCaseNames": ["核对记录名称"],
+        },
     )
     assert preview.status_code == 200, preview.text
     preview_data = preview.json()["data"]
+    item = preview_data["uiImportItems"][0]
+    assert item["softwareRepositoryId"] == "frontend-binding"
+    assert item["bindings"] == [
+        {
+            "functionCaseId": "C1",
+            "functionCaseTitle": "显示记录名称",
+            "coverage": "full",
+            "limitations": "",
+        }
+    ]
     body = {
         "expectedCurrentToken": yaml_token,
         "expectedLineageHash": preview_data["fullLineageHash"],
         "previewToken": preview_data["previewToken"],
-        "targetId": "ui-target-suite",
+        "appendToSuiteId": "ui-target-suite",
+        "selectedCaseNames": ["核对记录名称"],
         "requestId": str(uuid4()),
     }
 
@@ -1503,6 +1517,55 @@ def test_ui_candidates_can_be_adopted_and_imported(workflow, monkeypatch):
     assert current["sourceInputs"]["sourceBatchId"] == detail_source["sourceBatchId"]
     assert imported.status_code == 200 and imported.json()["data"]["imported"], imported.text
     assert retry.status_code == 200 and retry.json()["data"]["replayed"], retry.text
+
+    result = imported.json()["data"]
+    assert result["importRecords"][0]["targetType"] == "ui_case_library"
+    assert result["importRecords"][0]["targetId"] == workflow.pid
+    case_id = result["changedCaseIds"][0]
+    detail = f"/v1/ui-test-cases/{case_id}"
+    saved = read(workflow, detail)
+    assert saved["functionLinks"][0]["source"] == "generated"
+    assert saved["suiteRefs"][0]["suiteId"] == "ui-target-suite"
+    manual = workflow.api.post(
+        "/v1/function-test-suites/ui-source-suite/cases",
+        headers=workflow.headers,
+        json={"title": "额外覆盖"},
+    )
+    assert manual.status_code == 200, manual.text
+    added = workflow.api.post(
+        detail + "/function-links",
+        headers=workflow.headers,
+        json={"functionCaseId": manual.json()["data"]["caseId"], "coverage": "partial"},
+    )
+    assert added.status_code == 200, added.text
+    endpoint = f"{workflow.ui_base}/stages/ui_yaml/current/import"
+    refreshed = workflow.api.post(
+        endpoint + "/preview",
+        headers=workflow.headers,
+        json={
+            "expectedCurrentToken": yaml_token,
+            "appendToSuiteId": "ui-target-suite",
+            "selectedCaseNames": ["核对记录名称"],
+        },
+    )
+    assert refreshed.status_code == 200, refreshed.text
+    plan = refreshed.json()["data"]
+    assert plan["requiresConfirmation"] and plan["uiImportItems"][0]["conflictCaseId"] == case_id
+    overwrite = workflow.api.post(
+        endpoint,
+        headers=workflow.headers,
+        json={
+            **body,
+            "previewToken": plan["previewToken"],
+            "confirmOverwrite": True,
+            "requestId": str(uuid4()),
+        },
+    )
+    assert overwrite.status_code == 200, overwrite.text
+    assert overwrite.json()["data"]["changedCaseIds"] == [case_id]
+    updated = read(workflow, detail)
+    assert updated["suiteRefs"] == saved["suiteRefs"]
+    assert {link["source"] for link in updated["functionLinks"]} == {"manual", "generated"}
 
 
 def test_ui_surface_elements_import_into_the_frozen_repository(workflow, monkeypatch):

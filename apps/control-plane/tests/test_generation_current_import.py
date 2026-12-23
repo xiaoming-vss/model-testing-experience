@@ -264,7 +264,7 @@ async def test_api_and_ui_import_use_current_without_attempt_dependency(
             ApiCollection(collection_id="target", project_id="p", requirement_id="req", name="api")
         )
     else:
-        sync.add(UiTestSuite(suite_id="target", project_id="p", requirement_id="req", name="ui"))
+        sync.add(UiTestSuite(suite_id="target", project_id="p", name="ui"))
     sync.commit()
     session = AsyncSessionAdapter(sync)
     bundle = generation_services(AiGenerateTaskRepository(session))
@@ -274,7 +274,7 @@ async def test_api_and_ui_import_use_current_without_attempt_dependency(
         kind=kind,
         stage=stage,
         current_token=f"{kind}-current-2",
-        target_id="target",
+        target_id="target" if kind == "api" else "",
         actor_id="u",
         current_root_hashes={root.key: root.content_hash},
         secret=SECRET,
@@ -288,7 +288,7 @@ async def test_api_and_ui_import_use_current_without_attempt_dependency(
         expected_lineage_hash=view.full_lineage_hash,
         preview_token=view.preview_token,
         request_id=uuid4(),
-        target_id="target",
+        target_id="target" if kind == "api" else "",
     )
     result = await coordinator.execute(
         requirement_id="req",
@@ -307,12 +307,10 @@ async def test_api_and_ui_import_use_current_without_attempt_dependency(
         receipt.source_attempt_id is None and receipt.source_candidate_id == f"{kind}-candidate-2"
     )
     assert sync.query(ApiCase if kind == "api" else UiTestCase).count() == 1
-    target = (
-        sync.query(ApiCollection if kind == "api" else UiTestSuite)
-        .filter_by(**({"collection_id": "target"} if kind == "api" else {"suite_id": "target"}))
-        .one()
-    )
-    assert target.effective_import_id == receipt.import_id
+    if kind == "api":
+        assert sync.query(ApiCollection).one().effective_import_id == receipt.import_id
+    else:
+        assert receipt.target_type == "ui_case_library" and receipt.target_id == "p"
 
 
 async def test_import_failure_after_receipts_rolls_back_all_targets(database, monkeypatch):  # noqa: F811

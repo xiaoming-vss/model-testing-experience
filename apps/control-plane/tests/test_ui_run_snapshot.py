@@ -76,7 +76,10 @@ class FakeUiRunRepository:
         return self.project if project_id == self.project.project_id else None
 
     async def list_cases(self, suite_id):
-        return list(self.cases) if suite_id == self.suite.suite_id else []
+        return [(case, case) for case in self.cases] if suite_id == self.suite.suite_id else []
+
+    async def has_item(self, suite_id, case_id):
+        return True
 
     async def get_suite_run(self, suite_run_id):
         return getattr(self, "suite_run", None)
@@ -118,7 +121,8 @@ class FakeUiRunRepository:
 def ui_case(case_id, name, order_no, steps):
     return SimpleNamespace(
         case_id=case_id,
-        suite_id="suite-1",
+        project_id="project-1",
+        requirement_id="requirement-1",
         name=name,
         enabled=True,
         invalidated_at=None,
@@ -138,7 +142,7 @@ async def test_debug_run_freezes_case_execution_data_in_snapshot():
     repository = FakeUiRunRepository([case])
 
     await UiTestCaseRunService(repository).debug_run_case(
-        "user-1", "case-1", DebugRunUiCaseRequest(environmentId="ui-env")
+        "user-1", "case-1", DebugRunUiCaseRequest(environmentId="ui-env", suiteId="suite-1")
     )
 
     run = next(row for row in repository.rows if isinstance(row, UiTestCaseRun))
@@ -156,7 +160,7 @@ async def test_debug_run_freezes_case_execution_data_in_snapshot():
         "suiteId": "suite-1",
         "name": "登录成功",
         "enabled": True,
-        "orderNo": 1,
+        "orderNo": 0,
         "stepsJson": [
             {
                 "orderNo": 1,

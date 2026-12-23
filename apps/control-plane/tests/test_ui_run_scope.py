@@ -41,18 +41,19 @@ async def test_run_snapshot_survives_requirement_move(db):
     single = await service.debug_run_case(
         "u1", "case", DebugRunUiCaseRequest(environmentId="ui-env")
     )
-    suite = await service.run_suite("u1", "suite", RunUiSuiteRequest(environmentId="ui-env"))
+    suite = await service.run_suite(
+        "u1", "suite", RunUiSuiteRequest(environmentId="ui-env", sprintId="s1")
+    )
     assert single["projectId"] == suite["projectId"] == "p1"
-    assert single["requirementId"] == suite["requirementId"] == "req"
+    assert single["requirementId"] == "req" and suite["requirementId"] is None
     assert single["sprintId"] == suite["sprintId"] == "s1"
     metrics = SprintDailyMetricsRepository(AsyncSessionAdapter(db))
     assert len(await metrics.list_latest_ui_suite_runs("s1")) == 1
     req = db.scalar(select(Requirement))
     req.sprint_id = "s2"
     db.commit()
-    # Sprint metrics stay requirement-scoped; permissions and run snapshots do not move.
-    assert await metrics.list_latest_ui_suite_runs("s1") == []
-    assert len(await metrics.list_latest_ui_suite_runs("s2")) == 1
+    assert len(await metrics.list_latest_ui_suite_runs("s1")) == 1
+    assert await metrics.list_latest_ui_suite_runs("s2") == []
     assert (await service.get_case_run("u1", single["runId"]))["sprintId"] == "s1"
     assert (await service.suite_report("u1", suite["suiteRunId"]))["sprintId"] == "s1"
     with pytest.raises(type(ErrForbidden)):

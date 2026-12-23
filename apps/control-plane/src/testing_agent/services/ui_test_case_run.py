@@ -53,7 +53,7 @@ class UiCaseRunContext:
     def __init__(
         self,
         case: UiTestCase,
-        suite: UiTestSuite,
+        suite: UiTestSuite | None,
         requirement: Requirement | None,
         sprint: Sprint | None,
         project: Project,
@@ -66,16 +66,8 @@ class UiCaseRunContext:
 
 
 class UiSuiteRunContext:
-    def __init__(
-        self,
-        suite: UiTestSuite,
-        requirement: Requirement | None,
-        sprint: Sprint | None,
-        project: Project,
-    ):
+    def __init__(self, suite: UiTestSuite, project: Project) -> None:
         self.suite = suite
-        self.requirement = requirement
-        self.sprint = sprint
         self.project = project
 
 
@@ -135,7 +127,7 @@ class UiTestCaseRunService:
         requested_sprint_id: str | None,
     ) -> Sprint | None:
         if requested_sprint_id is None:
-            return context.sprint
+            return context.sprint if isinstance(context, UiCaseRunContext) else None
         sprint = await self.repository.get_sprint(requested_sprint_id)
         if sprint is None or sprint.project_id != context.project.project_id:
             raise dynamic_error(ErrBadRequest, "迭代不属于当前项目")
@@ -154,25 +146,35 @@ class UiTestCaseRunService:
         project = await require_project_id(
             self.repository.session, user_id, suite.project_id, action=action
         )
-        requirement, sprint = await resolve_suite_requirement(
-            self.repository, suite.requirement_id, project.project_id
-        )
-        return UiSuiteRunContext(suite, requirement, sprint, project)
+        return UiSuiteRunContext(suite, project)
 
     async def get_accessible_case(
-        self, user_id: str, case_id: str, *, action: ProjectAction = "read"
+        self,
+        user_id: str,
+        case_id: str,
+        *,
+        suite_id: str | None = None,
+        action: ProjectAction = "read",
     ) -> UiCaseRunContext:
         case = await self.repository.get_case(case_id)
         if case is None:
             raise ErrNotFound()
-        suite_context = await self.get_accessible_suite(user_id, case.suite_id, action=action)
-        return UiCaseRunContext(
-            case,
-            suite_context.suite,
-            suite_context.requirement,
-            suite_context.sprint,
-            suite_context.project,
+        project = await require_project_id(
+            self.repository.session, user_id, case.project_id, action
         )
+        suite = None
+        if suite_id is not None:
+            suite = await self.repository.get_suite(suite_id)
+            if (
+                suite is None
+                or suite.project_id != case.project_id
+                or not await self.repository.has_item(suite_id, case_id)
+            ):
+                raise ErrNotFound()
+        requirement, sprint = await resolve_suite_requirement(
+            self.repository, case.requirement_id, case.project_id
+        )
+        return UiCaseRunContext(case, suite, requirement, sprint, project)
 
     async def _selected_environment(self, environment_id: str, project_id: str) -> ApiEnvironment:
         environment = await self.repository.session.scalar(
@@ -224,7 +226,9 @@ class UiTestCaseRunService:
         run_id: str | None = None,
         live_debug: bool = False,
     ) -> dict:
-        context = await self.get_accessible_case(user_id, case_id, action="execute")
+        context = await self.get_accessible_case(
+            user_id, case_id, suite_id=body.suite_id, action="execute"
+        )
         if context.case.invalidated_at is not None:
             raise ErrUiCaseInvalidated()
         require_complete_ui_steps(context.case.steps_json)
@@ -237,7 +241,7 @@ class UiTestCaseRunService:
         run = UiTestCaseRun(
             run_id=run_id,
             case_id=context.case.case_id,
-            suite_id=context.suite.suite_id,
+            suite_id=body.suite_id,
             project_id=context.project.project_id,
             requirement_id=(
                 context.requirement.requirement_id if context.requirement is not None else None
@@ -252,8 +256,21 @@ class UiTestCaseRunService:
             status=RunStatus.PENDING.value,
             snapshot_json={
                 "runId": run_id,
-                "suite": ui_suite_payload(context.suite),
-                "case": ui_case_payload(context.case),
+                "suite": {
+                    **ui_suite_payload(context.suite),
+                    **body.model_dump(
+                        by_alias=True,
+                        exclude_none=True,
+                        include={
+                            "headless",
+                            "slow_mo_ms",
+                            "viewport_width",
+                            "viewport_height",
+                            "default_step_timeout_ms",
+                        },
+                    ),
+                },
+                "case": ui_case_payload(context.case, body.suite_id),
                 "environment": ui_environment_payload(environment),
             },
             step_results_json=[],
@@ -287,9 +304,14 @@ class UiTestCaseRunService:
     async def run_suite(self, user_id: str, suite_id: str, body: RunUiSuiteRequest) -> dict:
         context = await self.get_accessible_suite(user_id, suite_id, action="execute")
         all_cases = await self.repository.list_cases(suite_id)
-        cases = [case for case in all_cases if case.invalidated_at is None]
+        active = [
+            (case, ref.order_no)
+            for case, ref in all_cases
+            if ref.enabled and case.invalidated_at is None
+        ]
+        cases = [case for case, _ in active]
         if all_cases and not cases:
-            raise dynamic_error(ErrBadRequest, "UI 测试集没有有效用例")
+            raise dynamic_error(ErrBadRequest, "UI 测试集没有可执行有效用例")
         for case in cases:
             require_complete_ui_steps(case.steps_json)
         environment = await self._selected_environment(
@@ -299,20 +321,20 @@ class UiTestCaseRunService:
         sprint = await self._resolve_sprint(context, body.sprint_id)
         suite_run_id = new_id()
         items = []
-        for case in cases:
+        for case, order in active:
             item_id = new_id()
             item = UiTestSuiteRunItem(
                 item_id=item_id,
                 suite_run_id=suite_run_id,
                 case_id=case.case_id,
-                order_no=case.order_no,
+                order_no=order,
                 continue_on_failure=False,
                 status=RunStatus.PENDING.value,
                 snapshot_json={
                     "itemId": item_id,
                     "caseId": case.case_id,
-                    "case": ui_case_payload(case),
-                    "orderNo": case.order_no,
+                    "case": ui_case_payload(case, suite_id, order),
+                    "orderNo": order,
                     "continueOnFailure": False,
                     "status": "pending",
                 },
@@ -320,12 +342,9 @@ class UiTestCaseRunService:
             items.append(item)
         run = UiTestSuiteRun(
             suite_run_id=suite_run_id,
+            requirement_name="",
             suite_id=suite_id,
             project_id=context.project.project_id,
-            requirement_id=(
-                context.requirement.requirement_id if context.requirement is not None else None
-            ),
-            requirement_name=(context.requirement.name if context.requirement is not None else ""),
             sprint_id=sprint.sprint_id if sprint is not None else None,
             sprint_name=sprint.name if sprint is not None else "",
             environment_id=environment.environment_id,

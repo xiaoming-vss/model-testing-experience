@@ -76,6 +76,8 @@ class CurrentImportApplication:
         target_id: str,
         perf_files: dict[str, str] | None = None,
         function_review: Mapping[str, str] | None = None,
+        selected_case_names: list[str] | None = None,
+        append_to_suite_id: str | None = None,
         actor_id: str,
         now: int | None = None,
     ) -> CurrentImportPreview:
@@ -90,6 +92,8 @@ class CurrentImportApplication:
                 target_id=target_id,
                 perf_files=perf_files,
                 function_review=function_review,
+                selected_case_names=selected_case_names,
+                append_to_suite_id=append_to_suite_id,
                 actor_id=actor_id,
                 current_root_hashes=roots,
                 secret=self.secret,

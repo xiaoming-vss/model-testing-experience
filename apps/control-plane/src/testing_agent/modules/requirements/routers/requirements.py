@@ -13,6 +13,7 @@ from testing_agent.modules.generation.handlers.generation_candidate_workflow imp
     initialize_candidate_chain,
     preview_candidate_adoption,
     preview_current_import,
+    preview_ui_import,
     revise_candidate_stage,
     run_candidate_stage,
 )
@@ -287,6 +288,10 @@ router.post(
     "/requirements/{requirement_id}/generation/{kind}/stages/{stage}/adoption",
     response_model=ApiResponse[CandidateAdoptResult],
 )(adopt_candidate)
+router.post(
+    "/requirements/{requirement_id}/generation/ui/stages/ui_yaml/current/import/preview",
+    response_model=ApiResponse[CurrentImportPreviewResult],
+)(preview_ui_import)
 router.post(
     "/requirements/{requirement_id}/generation/{kind}/stages/{stage}/current/import-preview",
     response_model=ApiResponse[CurrentImportPreviewResult],

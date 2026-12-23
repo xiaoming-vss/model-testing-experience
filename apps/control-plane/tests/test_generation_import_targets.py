@@ -26,7 +26,7 @@ def seed(sync):
             ApiCollection(
                 collection_id="other-api", project_id="p", requirement_id="other", name="other"
             ),
-            UiTestSuite(suite_id="ui", project_id="p", requirement_id="req", name="ui"),
+            UiTestSuite(suite_id="ui", project_id="p", name="ui"),
         ]
     )
     sync.flush()
@@ -43,7 +43,7 @@ def seed(sync):
                 method="GET",
                 url_template="/v1",
             ),
-            UiTestCase(case_id="ucase", suite_id="ui", name="ui test", steps_json=[]),
+            UiTestCase(case_id="ucase", project_id="p", name="ui test", steps_json=[]),
         ]
     )
     sync.flush()
@@ -110,10 +110,16 @@ async def test_api_fingerprint_includes_assertions_and_extraction_rules(database
 async def test_ui_target_detects_case_changes_and_missing_targets(database):  # noqa: F811
     sync, _, _ = database
     seed(sync)
-    first = await state(sync, "ui", "ui")
+    first = await state(sync, "ui")
     case = sync.query(UiTestCase).filter_by(case_id="ucase").one()
     case.steps_json = [{"action": "click", "target": "button"}]
     sync.flush()
-    assert (await state(sync, "ui", "ui")).fingerprint != first.fingerprint
+    assert (await state(sync, "ui")).fingerprint != first.fingerprint
     with pytest.raises(SourceClosureError, match="source_unknown"):
-        await state(sync, "ui", "missing")
+        await lock_import_target_state(
+            AsyncSessionAdapter(sync),
+            requirement_id="req",
+            kind="ui",
+            target_id="",
+            append_to_suite_id="missing",
+        )

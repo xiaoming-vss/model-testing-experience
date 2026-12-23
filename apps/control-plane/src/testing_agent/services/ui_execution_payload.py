@@ -9,7 +9,16 @@ from testing_agent.models.ui_test_suite import UiTestSuite
 
 def ui_suite_payload(suite: UiTestSuite | Any | None) -> dict[str, Any]:
     if suite is None:
-        return {}
+        return {
+            "suiteId": None,
+            "name": "",
+            "headless": None,
+            "slowMoMs": None,
+            "viewportWidth": None,
+            "viewportHeight": None,
+            "defaultStepTimeoutMs": None,
+            "screenshotPolicy": "on_failure",
+        }
     return {
         "suiteId": suite.suite_id,
         "name": suite.name,
@@ -32,7 +41,9 @@ def ui_environment_payload(environment: Any | None) -> dict[str, Any]:
     }
 
 
-def ui_case_payload(case: UiTestCase | Any | None) -> dict[str, Any]:
+def ui_case_payload(
+    case: UiTestCase | Any | None, suite_id: str | None = None, order_no: int = 0
+) -> dict[str, Any]:
     if case is None:
         return {}
     steps_json = case.steps_json
@@ -40,9 +51,9 @@ def ui_case_payload(case: UiTestCase | Any | None) -> dict[str, Any]:
         raise ValueError("stepsJson 必须是数组")
     return {
         "caseId": case.case_id,
-        "suiteId": case.suite_id,
+        "suiteId": suite_id,
         "name": case.name,
-        "enabled": case.enabled,
-        "orderNo": case.order_no,
+        "enabled": True,
+        "orderNo": order_no,
         "stepsJson": deepcopy(steps_json),
     }
