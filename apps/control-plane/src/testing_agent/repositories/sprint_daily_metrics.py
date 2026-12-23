@@ -16,7 +16,6 @@ from testing_agent.models.sprint import Sprint
 from testing_agent.models.sprint_daily_metrics import SprintDailyMetrics
 from testing_agent.models.test_order import TestOrder
 from testing_agent.models.test_order_entry import TestOrderEntry
-from testing_agent.models.ui_test_suite import UiTestSuite
 from testing_agent.models.ui_test_suite_run import UiTestSuiteRun
 from testing_agent.repositories.base import BaseRepository
 from testing_agent.repositories.latest import latest_per_resource
@@ -162,19 +161,14 @@ class SprintDailyMetricsRepository(BaseRepository):
         return {case_id: status for case_id, status in rows}
 
     async def list_latest_ui_suite_runs(self, sprint_id: str) -> builtins.list:
-        statement = (
-            select(
-                UiTestSuiteRun.suite_id,
-                UiTestSuiteRun.total_count,
-                UiTestSuiteRun.success_count,
-                UiTestSuiteRun.failed_count,
-                UiTestSuiteRun.error_count,
-                UiTestSuiteRun.skipped_count,
-            )
-            .join(UiTestSuite, UiTestSuite.suite_id == UiTestSuiteRun.suite_id)
-            .join(Requirement, Requirement.requirement_id == UiTestSuite.requirement_id)
-            .where(Requirement.sprint_id == sprint_id)
-        )
+        statement = select(
+            UiTestSuiteRun.suite_id,
+            UiTestSuiteRun.total_count,
+            UiTestSuiteRun.success_count,
+            UiTestSuiteRun.failed_count,
+            UiTestSuiteRun.error_count,
+            UiTestSuiteRun.skipped_count,
+        ).where(UiTestSuiteRun.sprint_id == sprint_id)
         rows = await self.session.execute(
             latest_per_resource(
                 statement, UiTestSuiteRun.suite_id, UiTestSuiteRun.created_at, UiTestSuiteRun.id

@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from testing_agent.domain.generation_source_closure import SourceClosureError
 from testing_agent.domain.request_identity import request_signature
+from testing_agent.models import Sprint, UiCaseFunctionLink, UiTestSuite
 from testing_agent.models.api_assert_rule import ApiAssertRule
 from testing_agent.models.api_case import ApiCase
 from testing_agent.models.api_collection import ApiCollection
@@ -17,7 +18,6 @@ from testing_agent.models.function_test_case import FunctionTestCase
 from testing_agent.models.function_test_suite import FunctionTestSuite
 from testing_agent.models.requirement import Requirement
 from testing_agent.models.ui_test_case import UiTestCase
-from testing_agent.models.ui_test_suite import UiTestSuite
 from testing_agent.schemas.requirement_design import DesignKind
 
 
@@ -45,13 +45,15 @@ async def lock_import_target_state(
     kind: DesignKind,
     target_id: str,
     perf_files: dict[str, str] | None = None,
+    selected_case_names: list[str] | None = None,
+    append_to_suite_id: str | None = None,
 ) -> ImportTargetState:
     """Lock every affected target and return its opaque deterministic fingerprint.
 
     The authorized caller must lock the project and sprint before this function.
     Functional imports can create or change several module suites, so their
-    target is the entire requirement and ``target_id`` must be empty. API and UI
-    imports use a single explicit target. Locks remain owned by the transaction.
+    target is the entire requirement and ``target_id`` must be empty.
+    UI imports target the owning project. Locks remain owned by the transaction.
     """
     requirement = await session.scalar(
         select(Requirement)
@@ -59,6 +61,8 @@ async def lock_import_target_state(
         .with_for_update()
         .execution_options(populate_existing=True)
     )
+    if kind != "ui" and (selected_case_names is not None or append_to_suite_id is not None):
+        raise SourceClosureError("source_conflict")
     if perf_files and kind != "perf":
         raise SourceClosureError("source_conflict")
     if requirement is None:
@@ -144,24 +148,43 @@ async def lock_import_target_state(
         if perf_files:
             tables["perfFiles"] = [dict(sorted(perf_files.items()))]
     elif kind == "ui":
-        target = await session.scalar(
-            select(UiTestSuite)
-            .where(UiTestSuite.requirement_id == requirement_id, UiTestSuite.suite_id == target_id)
+        project_id = await session.scalar(
+            select(Sprint.project_id)
+            .where(Sprint.sprint_id == requirement.sprint_id)
+            .with_for_update()
+        )
+        if not project_id:
+            raise SourceClosureError("source_unknown")
+        target_id = project_id
+        if append_to_suite_id:
+            suite = await session.scalar(
+                select(UiTestSuite)
+                .where(
+                    UiTestSuite.project_id == project_id, UiTestSuite.suite_id == append_to_suite_id
+                )
+                .with_for_update()
+            )
+            if suite is None:
+                raise SourceClosureError("source_unknown")
+        ui_cases = await session.scalars(
+            select(UiTestCase)
+            .where(UiTestCase.project_id == project_id)
+            .order_by(UiTestCase.case_id)
             .with_for_update()
             .execution_options(populate_existing=True)
         )
-        if target is None:
-            raise SourceClosureError("source_unknown")
-        ui_cases = (
-            await session.scalars(
-                select(UiTestCase)
-                .where(UiTestCase.suite_id == target_id)
-                .order_by(UiTestCase.case_id)
-                .with_for_update()
-                .execution_options(populate_existing=True)
-            )
-        ).all()
-        tables = {"target": [_row(target)], "cases": [_row(item) for item in ui_cases]}
+        links = await session.scalars(
+            select(UiCaseFunctionLink)
+            .where(UiCaseFunctionLink.project_id == project_id)
+            .order_by(UiCaseFunctionLink.link_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        tables = {
+            "cases": [_row(item) for item in ui_cases],
+            "links": [_row(link) for link in links],
+            "selection": [{"names": selected_case_names, "suite": append_to_suite_id}],
+        }
     else:
         raise SourceClosureError("source_unknown")
     fingerprint = request_signature(

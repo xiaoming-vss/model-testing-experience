@@ -128,6 +128,18 @@ async def adopt_candidate(
     return success_payload(asdict(result))
 
 
+async def preview_ui_import(
+    requirement_id: str,
+    body: CurrentImportPreviewRequest,
+    user_id: str = Depends(get_current_user_id),
+    service: GenerationChainService = Depends(get_generation_chain),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    return await preview_current_import(
+        requirement_id, "ui", "ui_yaml", body, user_id, service, settings
+    )
+
+
 async def preview_current_import(
     requirement_id: str,
     kind: DesignKind,
@@ -145,6 +157,8 @@ async def preview_current_import(
         target_id=body.target_id,
         perf_files=body.perf_files,
         function_review=body.function_review,
+        selected_case_names=body.selected_case_names,
+        append_to_suite_id=body.append_to_suite_id,
         actor_id=user_id,
     )
     return success_payload(asdict(result))

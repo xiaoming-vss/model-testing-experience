@@ -90,7 +90,7 @@ def test_developer_handles_project_bugs_but_cannot_access_other_modules(api):
         f"/v1/requirements/{rid}",
         f"/v1/requirements/{rid}/function-test-suites",
         f"/v1/requirements/{rid}/api-collections",
-        f"/v1/requirements/{rid}/ui-test-suites",
+        f"/v1/projects/{pid}/ui-test-suites",
         f"/v1/projects/{pid}/test-orders",
         f"/v1/projects/{pid}/api-environments",
         f"/v1/projects/{pid}/services/llm",

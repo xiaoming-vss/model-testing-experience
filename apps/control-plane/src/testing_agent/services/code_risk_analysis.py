@@ -432,16 +432,14 @@ class CodeRiskAnalysisService:
 
     async def _ui_cases(self, requirement_id: str) -> list[dict[str, Any]]:
         cases: list[dict[str, Any]] = []
-        pairs = await self.task_repository.list_requirement_case_pairs(requirement_id, "ui")
+        rows = await self.task_repository.requirement_ui_cases(requirement_id)
         latest_runs = await self.task_repository.latest_case_run_summaries(
-            [case.case_id for case, _ in pairs], "ui"
+            [case.case_id for case in rows], "ui"
         )
-        for case, suite in pairs:
+        for case in rows:
             latest = latest_runs.get(case.case_id)
             cases.append(
                 {
-                    "suiteId": suite.suite_id,
-                    "suiteName": suite.name,
                     "caseId": case.case_id,
                     "name": case.name,
                     "stepsJson": case.steps_json,

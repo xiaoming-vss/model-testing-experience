@@ -73,13 +73,12 @@ async def count(db, model):
     "suite_model,case_model,case_args",
     [
         (m.FunctionTestSuite, m.FunctionTestCase, {"title": "case"}),
-        (m.UiTestSuite, m.UiTestCase, {"name": "case", "steps_json": []}),
         (m.ApiCollection, m.ApiCase, {"name": "case", "method": "GET", "url_template": "/"}),
     ],
 )
 async def test_child_first_and_name_reuse(db, suite_model, case_model, case_args):
     key = "collection_id" if suite_model is m.ApiCollection else "suite_id"
-    project = {"project_id": "p"} if suite_model in (m.ApiCollection, m.UiTestSuite) else {}
+    project = {"project_id": "p"} if suite_model is m.ApiCollection else {}
     suite = await add(db, suite_model(**project, **{key: "suite"}, requirement_id="r", name="same"))
     case = await add(db, case_model(**{key: "suite"}, case_id="case", **case_args))
     await db.commit()
@@ -335,8 +334,8 @@ async def test_shared_service_removes_all_authorizations_and_connections(db):
 
 
 async def test_ui_case_deletes_aggregate_history_and_worker_without_deleting_suite(db):
-    await add(db, m.UiTestSuite(suite_id="suite", project_id="p", requirement_id="r", name="UI"))
-    case = await add(db, m.UiTestCase(case_id="case", suite_id="suite", name="case", steps_json=[]))
+    await add(db, m.UiTestSuite(suite_id="suite", project_id="p", name="UI"))
+    case = await add(db, m.UiTestCase(case_id="case", project_id="p", name="case", steps_json=[]))
     await add(
         db,
         m.UiTestCaseRun(

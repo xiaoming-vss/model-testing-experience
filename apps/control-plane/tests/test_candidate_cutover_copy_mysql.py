@@ -59,8 +59,8 @@ def test_cutover_preserves_assets_and_rolls_back_on_failure(mysql, monkeypatch):
             api_case = seed_row(
                 conn, ApiCase.__table__, {"collection_id": collection["collection_id"]}
             )
-            ui_suite = seed_row(conn, UiTestSuite.__table__, {"effective_import_id": "old-u"})
-            ui_case = seed_row(conn, UiTestCase.__table__, {"suite_id": ui_suite["suite_id"]})
+            ui_suite = seed_row(conn, UiTestSuite.__table__)
+            ui_case = seed_row(conn, UiTestCase.__table__, {"project_id": ui_suite["project_id"]})
             conn.exec_driver_sql("ALTER TABLE function_test_cases AUTO_INCREMENT = 10000")
         with pytest.raises(ValueError, match="same database"):
             cutover.copy_database(source, source)
@@ -197,7 +197,7 @@ def test_cutover_preserves_assets_and_rolls_back_on_failure(mysql, monkeypatch):
                 ).scalar_one()
                 == ui_case["name"]
             )
-            for model in (FunctionTestSuite, ApiCollection, UiTestSuite):
+            for model in (FunctionTestSuite, ApiCollection):
                 assert conn.scalar(sa.select(model.effective_import_id)) is None
         with pytest.raises(ValueError, match="not empty"):
             cutover.copy_database(source, mysql)

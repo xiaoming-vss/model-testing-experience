@@ -176,8 +176,8 @@ async def test_three_saved_references_and_queued_upload_snapshots_keep_version(f
         ],
     )
     with pytest.raises(AppError):
-        await ui.create("owner", "ui-q", ui_body)
-    ui_case = await ui.create("owner", "ui", ui_body)
+        await ui.create("owner", "q", ui_body)
+    ui_case = await ui.create("owner", "p", ui_body)
     perf = PerfCaseService(PerfCaseRepository(session), files=files)
     perf_body = PerfCaseCreate(name="upload", yaml=YAML_WITH_FILE, data_file_ids=[first_id])
     with pytest.raises(AppError):

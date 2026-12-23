@@ -49,7 +49,7 @@ def _resources(api, owner):
     pid = project(api, owner)
     rid = requirement(api, owner, pid)
     suite_id = api.post(
-        f"/v1/requirements/{rid}/ui-test-suites", headers=owner, json={"name": "suite"}
+        f"/v1/projects/{pid}/ui-test-suites", headers=owner, json={"name": "suite"}
     ).json()["data"]["suiteId"]
     collection_id = api.post(
         f"/v1/requirements/{rid}/api-collections", headers=owner, json={"name": "collection"}

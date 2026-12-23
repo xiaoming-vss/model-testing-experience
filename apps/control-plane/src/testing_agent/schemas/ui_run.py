@@ -10,7 +10,7 @@ from testing_agent.core.enums import RunStatus
 from testing_agent.schemas.common import StrictRequest
 
 
-class DebugRunUiCaseRequest(StrictRequest):
+class RunUiSuiteRequest(StrictRequest):
     environment_id: str = Field()
     live_debug: bool = False
     sprint_id: str | None = Field(default=None, min_length=1, max_length=64)
@@ -22,9 +22,8 @@ class DebugRunUiCaseRequest(StrictRequest):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
 
-class RunUiSuiteRequest(DebugRunUiCaseRequest):
-    pass
-    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+class DebugRunUiCaseRequest(RunUiSuiteRequest):
+    suite_id: str | None = Field(None, min_length=1, max_length=64)
 
 
 class UiRunTestDataFile(BaseModel):
@@ -39,7 +38,7 @@ class UiCaseRunResponse(BaseModel):
     trace_path: str = ""
     run_id: str = Field()
     case_id: str = Field()
-    suite_id: str = Field()
+    suite_id: str | None = None
     environment_id: str = Field(default="")
     environment_name: str = Field(default="")
     requirement_id: str | None = Field(default=None)

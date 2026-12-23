@@ -12,7 +12,8 @@ from testing_agent.core.errors import AppError, app_error_payload
 from testing_agent.core.import_limits import ImportLimits
 
 _IMPORT_PATH = re.compile(
-    r"/v1/(?:function-test-suites/[^/]+/cases|api-collections/[^/]+|ui-test-suites/[^/]+)/import/?"
+    r"/v1/(?:function-test-suites/[^/]+/cases|api-collections/[^/]+"
+    r"|projects/[^/]+/ui-test-cases)/import/?"
 )
 
 

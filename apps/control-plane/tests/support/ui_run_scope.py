@@ -5,6 +5,7 @@ from datetime import UTC, date, datetime, timedelta
 from support.ai_execution import db as db
 from support.worker_queue_storage import row
 from testing_agent.db.base import Base
+from testing_agent.models import UiTestSuiteItem
 from testing_agent.models.api_environment import ApiEnvironment
 from testing_agent.models.project import Project
 from testing_agent.models.project_member import ProjectMember
@@ -27,6 +28,7 @@ def seed(db):
         Requirement,
         UiTestSuite,
         UiTestCase,
+        UiTestSuiteItem,
         UiTestCaseRun,
         UiTestSuiteRun,
         UiTestSuiteRunItem,
@@ -62,8 +64,9 @@ def seed(db):
             end_time=now + timedelta(days=1),
         ),
         row(Requirement, requirement_id="req", sprint_id="s1"),
-        row(UiTestSuite, suite_id="suite", project_id="p1", requirement_id="req"),
-        row(UiTestCase, case_id="case", suite_id="suite", steps_json=[]),
+        row(UiTestSuite, suite_id="suite", project_id="p1"),
+        row(UiTestCase, case_id="case", project_id="p1", requirement_id="req", steps_json=[]),
+        row(UiTestSuiteItem, item_id="ref", case_id="case", suite_id="suite", enabled=True),
         row(
             SprintDailyMetrics,
             sprint_id="s1",

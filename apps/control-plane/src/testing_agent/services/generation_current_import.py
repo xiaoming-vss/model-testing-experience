@@ -43,6 +43,7 @@ class CurrentImportPreview:
     preview_expires_at: int
     requires_confirmation: bool
     conflicts: list[dict[str, Any]]
+    ui_import_items: list[dict[str, Any]] | None = None
     api_match_case_sources: dict[str, Any] | None = None
 
 
@@ -122,6 +123,8 @@ class CurrentImportCoordinator:
         preview_only: bool,
         perf_files: dict[str, str] | None = None,
         function_review: Mapping[str, str] | None = None,
+        selected_case_names: list[str] | None = None,
+        append_to_suite_id: str | None = None,
     ) -> dict[str, Any]:
         if source.kind == "function":
             return await import_function_run(
@@ -160,6 +163,8 @@ class CurrentImportCoordinator:
                 confirm_overwrite,
                 actor_id,
                 preview_only=preview_only,
+                selected_case_names=selected_case_names,
+                append_to_suite_id=append_to_suite_id,
             )
         raise ErrBadRequest()
 
@@ -172,6 +177,8 @@ class CurrentImportCoordinator:
         current_token: str,
         perf_files: dict[str, str] | None = None,
         function_review: Mapping[str, str] | None = None,
+        selected_case_names: list[str] | None = None,
+        append_to_suite_id: str | None = None,
         target_id: str,
         actor_id: str,
         current_root_hashes: dict[RootKey, str],
@@ -186,6 +193,8 @@ class CurrentImportCoordinator:
             stage=stage,
             current_token=current_token,
             perf_files=perf_files,
+            selected_case_names=selected_case_names,
+            append_to_suite_id=append_to_suite_id,
             function_review=function_review,
             target_id=target_id,
             actor_id=actor_id,
@@ -195,11 +204,13 @@ class CurrentImportCoordinator:
         )
         result = await self._apply(
             preview.source,
-            target_id=target_id,
+            target_id=preview.target.target_id,
             actor_id=actor_id,
             confirm_overwrite=False,
             preview_only=True,
             perf_files=perf_files,
+            selected_case_names=selected_case_names,
+            append_to_suite_id=append_to_suite_id,
             function_review=function_review,
         )
         conflicts = result.get("conflicts") or []
@@ -211,7 +222,8 @@ class CurrentImportCoordinator:
             content_hash=preview.source.content_hash,
             basis_hash=preview.source.basis_hash,
             candidate_id=preview.source.candidate_id,
-            target_id=target_id,
+            target_id=preview.target.target_id,
+            ui_import_items=result.get("uiImportItems"),
             preview_token=preview.preview_token,
             preview_expires_at=preview.expires_at,
             requires_confirmation=bool(conflicts),
@@ -262,7 +274,7 @@ class CurrentImportCoordinator:
                 if replayed:
                     assert reservation.result_json is not None
                     return {**deepcopy(reservation.result_json), "replayed": True}
-                source, _ = await verify_import_preview(
+                source, target = await verify_import_preview(
                     self.session,
                     requirement_id=requirement_id,
                     kind=kind,
@@ -275,11 +287,13 @@ class CurrentImportCoordinator:
                 )
                 result = await self._apply(
                     source,
-                    target_id=request.target_id,
+                    target_id=target.target_id,
                     actor_id=actor_id,
                     confirm_overwrite=request.confirm_overwrite,
                     preview_only=False,
                     perf_files=request.perf_files,
+                    selected_case_names=request.selected_case_names,
+                    append_to_suite_id=request.append_to_suite_id,
                     function_review=request.function_review,
                 )
                 if result.get("requiresConfirmation"):
@@ -298,7 +312,7 @@ class CurrentImportCoordinator:
                     self.session,
                     request=reservation,
                     source=source,
-                    target_id=request.target_id,
+                    target_id=target.target_id,
                     actor_id=actor_id,
                     changes=changes,
                     function_review=request.function_review,

@@ -114,7 +114,10 @@ python3 scripts/manage.py db prune-nodes --days 30 --batch 100
 
 ## API/UI 测试集归属与运行快照
 
-- `api_collections`、`ui_test_suites`：项目级测试资产。`project_id` 非空并决定权限、生命周期和名称唯一性，唯一约束为 `(project_id, name)`；`requirement_id` 可空，只表示来源需求或可选关联，外键 `ON DELETE SET NULL`。接收过正式生成导入的测试集以非空 `effective_import_id` 标记，不允许清空或更换需求；手工测试集可以自由关联和解除。需求删除时测试集自动转为项目级，项目删除前必须先删除测试集。
+- `api_collections`：项目级测试资产。`project_id` 非空并决定权限、生命周期和名称唯一性，唯一约束为 `(project_id, name)`；`requirement_id` 可空，只表示来源需求或可选关联，外键 `ON DELETE SET NULL`。接收过正式生成导入的测试集以非空 `effective_import_id` 标记，不允许清空或更换需求；手工测试集可以自由关联和解除。需求删除时测试集自动转为项目级，项目删除前必须先删除测试集。
+- `ui_test_cases`：项目级 UI 用例库，项目内名称唯一。删除来源需求或软件仓库时对应外键置空，项目删除前须先清理用例。生成回执以 `ui_case_library` 和项目 ID 标识目标。
+- `ui_case_function_links`：同项目 UI 用例与功能用例的多对多绑定。每对用例唯一，记录覆盖程度、来源、限制说明、上游摘要和复核时间。删除任一端同步清理绑定。
+- `ui_test_suites`：项目内名称唯一的执行配置，按 `ui_test_suite_items` 中的顺序和启停状态引用库中用例。同一用例在一个测试集内只能出现一次。删除测试集只清理引用和测试集运行历史，独立调试的 `ui_test_case_runs.suite_id` 为空。详见 [ADR 0094](adr/0094-ui-case-library-and-coverage-bindings.md)。
 - `api_collection_runs`、`api_case_runs`、`ui_test_suite_runs`、`ui_test_case_runs`：运行创建时冻结 `project_id`、可空 `requirement_id`、`requirement_name`、可空 `sprint_id`、`sprint_name` 和 `trigger_type`。权限校验、历史展示和按迭代筛选使用冻结值，不从测试集当前关联推导；未关联需求的项目级运行可以不记录需求和迭代。索引覆盖 `(project_id, sprint_id, created_at)`，供项目级运行记录筛选。
 
 结构决策与备选方案见 [ADR 0027](adr/0027-project-owned-api-ui-test-suites.md)。
@@ -153,7 +156,7 @@ python3 scripts/manage.py db prune-nodes --days 30 --batch 100
 ## 正式用例失效标记
 
 - `function_test_cases`、`api_cases`、`ui_test_cases`、`perf_cases` 统一增加 `invalidated_at DATETIME NULL` 和同名索引：空值表示有效，非空表示已失效并保存首次失效时间；恢复有效只清空该列，重复失效不刷新首次时间。
-- 该列是资产生命周期标记，不是 API/UI 的 `enabled` 执行开关，也不是软删除。失效用例仍属于原测试集或 Collection，并继续占用原有名称/标题唯一约束；`enabled` 原值和语义不变。
+- 该列是资产生命周期标记，不是 API/UI 的 `enabled` 执行开关，也不是软删除。失效用例保留原归属和测试集引用，并继续占用原有名称/标题唯一约束；`enabled` 原值和语义不变。
 - 失效用例退出新的执行与 AI 分析。既有运行、运行快照、测试单执行条目、执行结果、历史统计和已冻结的 AI 快照不受影响；删除资产仍按硬删除处理。结构决策见 [ADR 0026](adr/0026-case-invalidation-marker.md)。
 
 ## 接口库与软件仓库

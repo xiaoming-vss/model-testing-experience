@@ -98,7 +98,7 @@ class FakeFunctionCaseRepository:
                 result[suite_id] = sprint.project_id
         return result
 
-    async def list_by_suite(self, suite_id, *, invalidated=None):
+    async def list_by_suite(self, suite_id, *, invalidated=None, ui_coverage="all"):
         return [case for case in self.cases.values() if case.suite_id == suite_id]
 
     async def get_case(self, case_id):

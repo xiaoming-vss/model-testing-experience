@@ -100,19 +100,19 @@ def _environment(api, owner, project_id, kind):
     return response.json()["data"]["environmentId"]
 
 
-def _ui_suite(api, owner, rid):
+def _ui_suite(api, owner, pid):
     response = api.post(
-        f"/v1/requirements/{rid}/ui-test-suites", headers=owner, json={"name": "UI 套件"}
+        f"/v1/projects/{pid}/ui-test-suites", headers=owner, json={"name": "UI 套件"}
     )
     assert response.status_code == 200, response.text
     return response.json()["data"]["suiteId"]
 
 
-def _ui_case(api, owner, suite_id, name, order_no):
+def _ui_case(api, owner, pid, name):
     response = api.post(
-        f"/v1/ui-test-suites/{suite_id}/cases",
+        f"/v1/projects/{pid}/ui-test-cases",
         headers=owner,
-        json={"name": name, "orderNo": order_no, "stepsJson": UI_STEPS},
+        json={"name": name, "stepsJson": UI_STEPS},
     )
     assert response.status_code == 200, response.text
     return response.json()["data"]["caseId"]
@@ -239,19 +239,27 @@ def test_api_case_invalidation_filters_and_exits_new_runs(api):
 def test_ui_case_invalidation_filters_and_exits_new_runs(api):
     _, owner = account(api, "owner")
     pid, _sid, rid = _project_with_requirement(api, owner)
-    suite_id = _ui_suite(api, owner, rid)
-    invalid_case = _ui_case(api, owner, suite_id, "登录失效", 1)
-    valid_case = _ui_case(api, owner, suite_id, "登录成功", 2)
+    suite_id = _ui_suite(api, owner, pid)
+    invalid_case = _ui_case(api, owner, pid, "登录失效")
+    valid_case = _ui_case(api, owner, pid, "登录成功")
+    assert (
+        api.post(
+            f"/v1/ui-test-suites/{suite_id}/items",
+            headers=owner,
+            json={"caseIds": [invalid_case, valid_case]},
+        ).status_code
+        == 200
+    )
     environment_id = _environment(api, owner, pid, "ui")
 
     _invalidate(api, owner, pid, "ui-test-cases", [invalid_case])
 
-    all_cases = _items(api, owner, f"/v1/ui-test-suites/{suite_id}/cases")
+    all_cases = _items(api, owner, f"/v1/projects/{pid}/ui-test-cases")
     by_id = {item["caseId"]: item for item in all_cases}
     assert by_id[invalid_case]["invalidatedAt"]
     assert by_id[valid_case]["invalidatedAt"] is None
-    assert len(_items(api, owner, f"/v1/ui-test-suites/{suite_id}/cases?invalidated=true")) == 1
-    assert len(_items(api, owner, f"/v1/ui-test-suites/{suite_id}/cases?invalidated=false")) == 1
+    assert len(_items(api, owner, f"/v1/projects/{pid}/ui-test-cases?invalidated=true")) == 1
+    assert len(_items(api, owner, f"/v1/projects/{pid}/ui-test-cases?invalidated=false")) == 1
 
     rejected = api.post(
         f"/v1/ui-test-cases/{invalid_case}/debug-run",
@@ -276,7 +284,7 @@ def test_ui_case_invalidation_filters_and_exits_new_runs(api):
         json={"environmentId": environment_id},
     )
     assert all_invalid.status_code == 400
-    assert "没有有效用例" in all_invalid.json()["message"]
+    assert "没有可执行有效用例" in all_invalid.json()["message"]
 
 
 def test_perf_case_invalidation_filters_and_exits_new_runs(api):

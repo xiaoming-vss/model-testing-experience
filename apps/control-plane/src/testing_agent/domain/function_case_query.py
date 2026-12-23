@@ -15,6 +15,7 @@ class FunctionCaseQuery:
     priority: str = ""
     case_type: str = ""
     invalidated: bool | None = None
+    ui_coverage: str = "all"
     keyword: str = ""
     limit: int = 20
     offset: int = 0
@@ -33,6 +34,7 @@ class FunctionCaseQuery:
         priority: str = "",
         case_type: str = "",
         invalidated: bool | None = None,
+        ui_coverage: str = "all",
         keyword: str = "",
     ) -> FunctionCaseQuery:
         return cls(
@@ -45,6 +47,7 @@ class FunctionCaseQuery:
             case_type=case_type.strip(),
             invalidated=invalidated,
             keyword=keyword.strip(),
+            ui_coverage=ui_coverage,
             limit=page_size,
             offset=(page - 1) * page_size,
         )

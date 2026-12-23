@@ -71,7 +71,7 @@ def test_context_resolves_domain_owner_without_adding_queue_fields(
     db.add_all(
         [
             ApiCollection(collection_id="ac", project_id="p", requirement_id="r", name="API"),
-            UiTestSuite(suite_id="us", project_id="p", requirement_id="r", name="UI"),
+            UiTestSuite(suite_id="us", project_id="p", name="UI"),
         ]
     )
     db.flush()
@@ -80,7 +80,7 @@ def test_context_resolves_domain_owner_without_adding_queue_fields(
             ApiCase(
                 case_id="api", collection_id="ac", name="API case", method="GET", url_template="/"
             ),
-            UiTestCase(case_id="ui", suite_id="us", name="UI case", steps_json=[]),
+            UiTestCase(case_id="ui", project_id="p", name="UI case", steps_json=[]),
         ]
     )
     db.flush()

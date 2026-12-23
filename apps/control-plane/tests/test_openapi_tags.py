@@ -11,6 +11,7 @@ def test_v1_routes_are_grouped_in_openapi():
     assert tags_for("/v1/projects", "get") == ["Projects"]
     assert tags_for("/v1/api-collections/{collectionId}", "get") == ["API Tests"]
     assert tags_for("/v1/function-test-suites/{suiteId}", "get") == ["Function Tests"]
+    assert tags_for("/v1/projects/{projectId}/ui-test-cases", "get") == ["UI Tests"]
     assert tags_for("/v1/ui-test-suites/{suiteId}", "get") == ["UI Tests"]
     assert tags_for("/v1/test-report-generate-runs/{runId}", "get") == ["Test Report AI Tasks"]
     assert tags_for("/v1/test-report-generate-runs/{runId}/pdf", "get") == ["Test Report AI Tasks"]

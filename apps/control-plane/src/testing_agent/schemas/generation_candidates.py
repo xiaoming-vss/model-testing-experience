@@ -388,6 +388,10 @@ class CurrentImportRequest(CandidateContract):
     preview_token: str = Field(min_length=1, max_length=512)
     request_id: UUID
     target_id: str = Field(default="", max_length=64)
+    append_to_suite_id: Identifier | None = Field(None, exclude_if=lambda v: v is None)
+    selected_case_names: list[Annotated[str, Field(min_length=1, max_length=120)]] | None = Field(
+        None, min_length=1, exclude_if=lambda v: v is None
+    )
     confirm_overwrite: bool = False
 
 
@@ -463,9 +467,30 @@ class CurrentImportPreviewRequest(CandidateContract):
     )
     expected_current_token: Identifier
     target_id: str = Field(default="", max_length=64)
+    append_to_suite_id: Identifier | None = Field(None, exclude_if=lambda v: v is None)
+    selected_case_names: list[Annotated[str, Field(min_length=1, max_length=120)]] | None = Field(
+        None, min_length=1, exclude_if=lambda v: v is None
+    )
+
+
+class UiImportBinding(CandidateContract):
+    function_case_id: str
+    function_case_title: str
+    coverage: Literal["full", "partial"]
+    limitations: str
+
+
+class UiImportItem(CandidateContract):
+    name: str
+    module: str
+    step_count: int
+    software_repository_id: str | None
+    conflict_case_id: str | None
+    bindings: list[UiImportBinding]
 
 
 class CurrentImportPreviewResult(CandidateContract):
+    ui_import_items: list[UiImportItem] | None = Field(None, exclude_if=lambda v: v is None)
     current_token: Identifier
     full_lineage_hash: str
     content_hash: str

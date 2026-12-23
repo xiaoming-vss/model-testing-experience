@@ -233,11 +233,13 @@ class FakeTaskRepository:
     async def get_requirement(self, requirement_id: str):
         return self.requirement
 
+    async def requirement_ui_cases(self, requirement_id):
+        return [case for row in self.ui_suites for case in row["cases"]]
+
     async def list_requirement_case_pairs(self, requirement_id, kind):
         rows = {
             "function": self.function_suites,
             "api": self.api_collections,
-            "ui": self.ui_suites,
         }[kind]
         key = "collection" if kind == "api" else "suite"
         return [(case, row[key]) for row in rows for case in row["cases"]]

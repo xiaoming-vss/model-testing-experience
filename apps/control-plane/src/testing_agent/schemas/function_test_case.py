@@ -9,6 +9,7 @@ from pydantic.alias_generators import to_camel
 
 from testing_agent.domain.function_case_content import CaseContent
 from testing_agent.schemas.common import StrictRequest
+from testing_agent.schemas.ui_test_case import FunctionCoverage
 
 
 class FunctionCaseRequest(StrictRequest):
@@ -38,6 +39,7 @@ class FunctionCaseUpdateRequest(StrictRequest):
 
 
 class FunctionCaseResponse(FunctionCaseRequest):
+    ui_coverage: FunctionCoverage = Field(default_factory=FunctionCoverage)
     case_id: str = Field()
     suite_id: str = Field()
     created_at: datetime | str | None = Field(default="")

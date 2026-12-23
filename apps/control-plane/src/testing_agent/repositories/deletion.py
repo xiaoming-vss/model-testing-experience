@@ -151,7 +151,15 @@ async def delete_owned_data(session: AsyncSession, obj: Base) -> None:
         await _erase(
             session, m.ApiEnvironmentVar, m.ApiEnvironmentVar.environment_id == obj.environment_id
         )
+    elif isinstance(obj, m.SoftwareRepository):
+        await session.execute(
+            update(m.UiTestCase)
+            .where(m.UiTestCase.software_repository_id == obj.software_repository_id)
+            .values(software_repository_id=None)
+        )
     elif isinstance(obj, m.UiTestCase):
+        await _erase(session, m.UiTestSuiteItem, m.UiTestSuiteItem.case_id == obj.case_id)
+        await _erase(session, m.UiCaseFunctionLink, m.UiCaseFunctionLink.ui_case_id == obj.case_id)
         containing_runs = select(m.UiTestSuiteRunItem.suite_run_id).where(
             m.UiTestSuiteRunItem.case_id == obj.case_id
         )
@@ -167,6 +175,7 @@ async def delete_owned_data(session: AsyncSession, obj: Base) -> None:
         await _erase(session, m.UiTestSuiteRunItem, m.UiTestSuiteRunItem.case_id == obj.case_id)
         await _erase(session, m.UiTestCaseRun, m.UiTestCaseRun.case_id == obj.case_id)
     elif isinstance(obj, m.UiTestSuite):
+        await _erase(session, m.UiTestSuiteItem, m.UiTestSuiteItem.suite_id == obj.suite_id)
         await _ui_suite_runs(session, m.UiTestSuiteRun.suite_id == obj.suite_id)
     elif isinstance(obj, m.PerfSuite):
         case_ids = select(m.PerfCase.case_id).where(m.PerfCase.suite_id == obj.suite_id)
@@ -200,11 +209,14 @@ async def delete_owned_data(session: AsyncSession, obj: Base) -> None:
         for graph_task in graph_tasks:
             await _delete_owned_child(session, graph_task)
     elif isinstance(obj, m.FunctionTestCase):
+        await _erase(
+            session, m.UiCaseFunctionLink, m.UiCaseFunctionLink.function_case_id == obj.case_id
+        )
         await _entry_visualizations(session, m.TestOrderEntry.case_id == obj.case_id)
         # 引用了该用例的执行条目随用例一起删除（条目只按业务键引用用例，没有外键）。
         await _erase(session, m.TestOrderEntry, m.TestOrderEntry.case_id == obj.case_id)
     elif isinstance(obj, m.Requirement):
-        # API/UI 测试集是项目级资产；需求删除只解除关联，不删除资产。
+        # API 集合与 UI 用例是项目级资产；需求删除只解除关联，不删除资产。
         # 显式更新同时覆盖未启用 SQLite 外键的历史测试库。
         await session.execute(
             update(m.ApiCollection)
@@ -212,8 +224,8 @@ async def delete_owned_data(session: AsyncSession, obj: Base) -> None:
             .values(requirement_id=None)
         )
         await session.execute(
-            update(m.UiTestSuite)
-            .where(m.UiTestSuite.requirement_id == obj.requirement_id)
+            update(m.UiTestCase)
+            .where(m.UiTestCase.requirement_id == obj.requirement_id)
             .values(requirement_id=None)
         )
     elif isinstance(obj, m.AiGenerateTask):

@@ -6,7 +6,6 @@ from sqlalchemy import select
 from support.project_api import account, api, project, requirement  # noqa: F401
 
 from testing_agent.models.api_collection import ApiCollection
-from testing_agent.models.ui_test_suite import UiTestSuite
 
 
 def _set_effective_import(app, model, identity_column, identity, import_id):
@@ -39,7 +38,7 @@ def test_project_level_suites_do_not_require_requirement(api):  # noqa: F811
     assert created_ui.status_code == 200, created_ui.text
     ui_data = created_ui.json()["data"]
     assert ui_data["projectId"] == pid
-    assert ui_data["requirementId"] is None
+    assert "requirementId" not in ui_data and ui_data["itemCount"] == 0
 
     project_apis = api.get(f"/v1/projects/{pid}/api-collections", headers=owner).json()["data"]
     assert {item["collectionId"] for item in project_apis["items"]} == {api_data["collectionId"]}
@@ -49,10 +48,7 @@ def test_project_level_suites_do_not_require_requirement(api):  # noqa: F811
         api.get(f"/v1/requirements/{rid}/api-collections", headers=owner).json()["data"]["total"]
         == 0
     )
-    assert (
-        api.get(f"/v1/requirements/{rid}/ui-test-suites", headers=owner).json()["data"]["total"]
-        == 0
-    )
+    assert api.get(f"/v1/requirements/{rid}/ui-test-suites", headers=owner).status_code == 404
 
 
 def test_project_level_api_suite_runs_without_requirement(api):  # noqa: F811
@@ -155,7 +151,7 @@ def test_requirement_delete_detaches_suites_and_project_delete_blocks(api):  # n
         f"/v1/requirements/{rid}/api-collections", headers=owner, json={"name": "api"}
     ).json()["data"]["collectionId"]
     suite_id = api.post(
-        f"/v1/requirements/{rid}/ui-test-suites", headers=owner, json={"name": "ui"}
+        f"/v1/projects/{pid}/ui-test-suites", headers=owner, json={"name": "ui"}
     ).json()["data"]["suiteId"]
 
     deleted = api.delete(f"/v1/requirements/{rid}", headers=owner)
@@ -163,7 +159,7 @@ def test_requirement_delete_detaches_suites_and_project_delete_blocks(api):  # n
     detached_api = api.get(f"/v1/api-collections/{collection_id}", headers=owner).json()["data"]
     detached_ui = api.get(f"/v1/ui-test-suites/{suite_id}", headers=owner).json()["data"]
     assert detached_api["requirementId"] is None
-    assert detached_ui["requirementId"] is None
+    assert "requirementId" not in detached_ui
 
     blocked = api.delete(f"/v1/projects/{pid}", headers=owner)
     assert blocked.status_code == 409, blocked.text
@@ -175,20 +171,17 @@ def test_requirement_delete_detaches_suites_and_project_delete_blocks(api):  # n
     assert api.delete(f"/v1/projects/{pid}", headers=owner).status_code == 200
 
 
-def test_ui_generated_suite_cannot_unlink_requirement(api):  # noqa: F811
+def test_ui_suites_reject_requirement_associations(api):  # noqa: F811
     _, owner = account(api, "owner")
     pid = project(api, owner)
-    rid = requirement(api, owner, pid)
-    suite_id = api.post(
-        f"/v1/requirements/{rid}/ui-test-suites", headers=owner, json={"name": "generated-ui"}
-    ).json()["data"]["suiteId"]
-    _set_effective_import(api, UiTestSuite, UiTestSuite.suite_id, suite_id, "gi-generated-ui")
-
-    response = api.patch(
-        f"/v1/ui-test-suites/{suite_id}", headers=owner, json={"requirementId": None}
-    )
-
-    assert response.status_code == 400, response.text
+    path = f"/v1/projects/{pid}/ui-test-suites"
+    assert api.post(
+        path, headers=owner, json={"name": "ui", "requirementId": "req"}
+    ).status_code in (400, 422)
+    sid = api.post(path, headers=owner, json={"name": "ui"}).json()["data"]["suiteId"]
+    assert api.patch(
+        f"/v1/ui-test-suites/{sid}", headers=owner, json={"requirementId": None}
+    ).status_code in (400, 422)
 
 
 def test_project_level_suite_names_are_unique_per_project(api):  # noqa: F811
