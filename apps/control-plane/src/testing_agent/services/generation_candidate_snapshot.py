@@ -24,7 +24,7 @@ from testing_agent.domain.generation_source_closure import RootSnapshot, SourceC
 from testing_agent.domain.request_identity import request_signature
 from testing_agent.domain.requirement_artifacts import validate_artifact
 from testing_agent.domain.test_scope_analysis import parse_test_scope
-from testing_agent.schemas.generation_candidates import CandidateRunRequest
+from testing_agent.schemas.generation_candidates import CandidateRunRequest, RecordedDispatch
 from testing_agent.schemas.requirement_design import DesignKind
 from testing_agent.services.ai_task_output import normalize_config_json
 from testing_agent.services.functional_requirement_source import (
@@ -48,7 +48,13 @@ def candidate_request_signature(
     if not request.include_perf_reference:
         body.pop("includePerfReference", None)
     body.pop("uiSurfaceBrowser", None)
-    if request.ui_surface_browser is not None:
+    note = request.recorded.ephemeral_login_note if isinstance(request, RecordedDispatch) else None
+    credentials = (
+        request.ui_surface_browser.secret_payload() if request.ui_surface_browser else None
+    )
+    if note:
+        credentials = {"loginNote": note.get_secret_value()}
+    if credentials:
         # Bind replays without storing credentials or a bare password hash.
         import hashlib
         import hmac
@@ -57,7 +63,7 @@ def candidate_request_signature(
 
         body["uiSurfaceBrowser"] = hmac.new(
             get_settings().integration_key.encode(),
-            json.dumps(request.ui_surface_browser.secret_payload(), sort_keys=True).encode(),
+            json.dumps(credentials, sort_keys=True).encode(),
             hashlib.sha256,
         ).hexdigest()
     if request.required_current_source is None:
@@ -127,6 +133,7 @@ def build_candidate_input_snapshot(
     if set(config) & (
         set(STAGE_CONFIG_FIELDS.values())
         | {
+            "uiRecordedCases",
             "resultYaml",
             "revisionInstruction",
             "revisionAttachments",
@@ -142,6 +149,8 @@ def build_candidate_input_snapshot(
         }
     ):
         raise SourceClosureError("source_conflict")
+    if isinstance(request, RecordedDispatch) and request.retry_candidate_id:
+        config.update({k: source[k] for k in ("retryCaseIds", "preservedCases")})
     if feedback:
         config["adoptedFeedback"] = feedback
     source["instruction"] = request.instruction or ""
@@ -158,7 +167,9 @@ def build_candidate_input_snapshot(
     root_kind = {
         "requirement_analysis": "requirement_document",
         "api": "api_match_confirmation" if "apiMatchContext" in source else "api_interfaces",
-        "ui": "ui_repository_cases",
+        "ui": "ui_recorded_cases"
+        if isinstance(request, RecordedDispatch)
+        else "ui_repository_cases",
     }.get(kind)
     if root_kind is not None:
         try:

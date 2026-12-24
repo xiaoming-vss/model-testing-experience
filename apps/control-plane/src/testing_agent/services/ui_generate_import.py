@@ -34,7 +34,8 @@ def frozen_ui_items(
 ) -> list[dict[str, Any]]:
     snapshot = source.source_snapshot
     frozen = snapshot.get("source") or {}
-    design = (snapshot.get("config") or {}).get("uiDesign") or {}
+    recorded = (snapshot.get("config") or {}).get("uiRecordedCases")
+    design = {} if recorded is not None else (snapshot.get("config") or {}).get("uiDesign") or {}
     if isinstance(design, str):
         design = json.loads(design)
     functions = {fc["caseId"]: fc for fc in frozen.get("functionalCases", [])}
@@ -47,9 +48,19 @@ def frozen_ui_items(
         or repo.get("bindingId")
     )
     scenarios: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    if recorded is not None:
+        repository_id = (recorded.get("sourceRepository") or {}).get("softwareRepositoryId")
+        for scenario in recorded["cases"]:
+            if (
+                scenario.get("status") in {"verified", "partial"}
+                and (scenario.get("replay") or {}).get("status") == "success"
+            ):
+                scenarios[normalized_case_name(scenario["name"])].append(scenario)
     for scenario in design.get("cases", []):
         if scenario.get("coverage") in ("full", "partial"):
             scenarios[normalized_case_name(scenario.get("name"))].append(scenario)
+    if recorded is not None and not scenarios and selected is None:
+        return []
     items = validate_ui_import_payload(parse_import_payload(source.content))
     if selected is not None and (
         not selected
@@ -61,6 +72,8 @@ def frozen_ui_items(
     result = []
     for item in items:
         name = normalized_case_name(item["name"])
+        if recorded is not None and not scenarios[name]:
+            continue
         if name in names:
             raise ErrBadRequest()
         names.add(name)
@@ -69,11 +82,17 @@ def frozen_ui_items(
         bindings = []
         module = ""
         for scenario in scenarios[name]:
-            key = scenario["caseId"]
-            if key not in functions:
-                raise ErrBadRequest()
-            fc = functions[key]
-            module = module or fc.get("module") or ""
+            if recorded is not None:
+                key = scenario["functionCaseId"]
+                title = scenario["functionCaseTitle"]
+                module = module or scenario.get("module") or ""
+            else:
+                key = scenario["caseId"]
+                if key not in functions:
+                    raise ErrBadRequest()
+                fc = functions[key]
+                title = fc["title"]
+                module = module or fc.get("module") or ""
             limits = scenario.get("limitations") or []
             text = limits if isinstance(limits, str) else "；".join(str(entry) for entry in limits)
             if len(text) > 1000:
@@ -81,7 +100,7 @@ def frozen_ui_items(
             bindings.append(
                 dict(
                     functionCaseId=key,
-                    functionCaseTitle=fc["title"],
+                    functionCaseTitle=title,
                     coverage=scenario["coverage"],
                     limitations=text,
                 )
@@ -117,6 +136,8 @@ async def import_ui_run(
         if suite is None or suite.project_id != project_id:
             raise ErrNotFound()
     items = frozen_ui_items(source, selected_case_names)
+    if not items:
+        raise ErrBadRequest()
     repo_id = items[0]["softwareRepositoryId"]
     if repo_id and not await repository.validate_repository(project_id, repo_id):
         raise ErrNotFound()

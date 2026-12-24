@@ -15,7 +15,11 @@ from testing_agent.models.generation_candidates import (
     AiGenerationStageContent,
 )
 from testing_agent.repositories.generation_candidate_storage import candidate_stage_scope
-from testing_agent.schemas.generation_candidates import CandidateRunRequest
+from testing_agent.schemas.generation_candidates import (
+    CandidateRunRequest,
+    RecordedDispatch,
+    UiRecordedRetryRequest,
+)
 
 
 @dataclass(frozen=True)
@@ -36,6 +40,53 @@ async def read_selected_ui_surface_source(
     dispatch must recheck the selected identity and validate the full candidate
     closure and formal-case root under locks after any remote GitLab calls.
     """
+    if isinstance(request, RecordedDispatch) and isinstance(
+        request.recorded, UiRecordedRetryRequest
+    ):
+        scoped = await candidate_stage_scope(
+            session, requirement_id=requirement_id, kind="ui", stage="ui_yaml"
+        )
+        if scoped is None:
+            raise SourceClosureError("source_unknown")
+        previous = await session.scalar(
+            select(AiGenerationCandidate)
+            .where(
+                AiGenerationCandidate.chain_id == scoped[0],
+                AiGenerationCandidate.stage_id == scoped[1],
+                AiGenerationCandidate.candidate_id == request.retry_candidate_id,
+                AiGenerationCandidate.disposition == "available",
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if not previous or previous.candidate_token != request.recorded.expected_candidate_token:
+            raise SourceClosureError("concurrent_change")
+        prior_snapshot = previous.source_snapshot_json or {}
+        frozen = deepcopy(prior_snapshot.get("source") or {})
+        cases = ((prior_snapshot.get("config") or {}).get("uiRecordedCases") or {}).get(
+            "cases"
+        ) or []
+        retry = set(request.recorded.function_case_ids)
+        if frozen.get("uiWorkflowVersion") != "ui_recorded/1.0" or not retry <= {
+            case["functionCaseId"] for case in cases
+        }:
+            raise SourceClosureError("source_conflict")
+        preserved = [
+            c
+            for c in cases
+            if c["functionCaseId"] not in retry
+            and c.get("status") in {"verified", "partial"}
+            and (c.get("replay") or {}).get("status") == "success"
+        ]
+        ids = retry | {c["functionCaseId"] for c in preserved}
+        frozen.update(
+            retryCaseIds=request.recorded.function_case_ids,
+            preservedCases=preserved,
+            functionalCases=[c for c in frozen["functionalCases"] if c["caseId"] in ids],
+        )
+        return SelectedUiSurfaceSource(
+            previous.candidate_id, previous.snapshot_id, previous.candidate_token, None, frozen
+        )
     scope = await candidate_stage_scope(
         session, requirement_id=requirement_id, kind="ui", stage="ui_surface"
     )

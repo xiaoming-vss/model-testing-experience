@@ -75,3 +75,66 @@ def validate_ui_output(run: Any, stage: str, value: Any) -> Any:
     except (ValueError, TypeError, KeyError, AttributeError) as exc:
         raise dynamic_error(ErrBadRequest, "阶段产物不合法：" + str(exc)) from exc
     raise ErrBadRequest()
+
+
+def validate_recorded_cases(source: dict[str, Any], artifact: Any, content: str) -> dict[str, Any]:
+    """Only successful independent replays may contribute formal YAML items."""
+    import yaml
+
+    if (
+        not isinstance(artifact, dict)
+        or artifact.get("schemaVersion") != "ui_recorded_cases/1.0"
+        or artifact.get("environmentId") != source["environmentId"]
+        or artifact.get("writeMode") != source["writeMode"]
+    ):
+        raise ErrBadRequest()
+    rows = artifact.get("cases")
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise ErrBadRequest()
+    expected = {c["caseId"] for c in source["functionalCases"]}
+    by_id = {
+        row.get("functionCaseId"): row for row in rows if isinstance(row.get("functionCaseId"), str)
+    }
+    if by_id.keys() != expected or len(rows) != len(expected):
+        raise ErrBadRequest()
+    for preserved in source.get("preservedCases", []):
+        if by_id.get(preserved["functionCaseId"]) != preserved:
+            raise ErrBadRequest()
+    successful = {}
+    for row in rows:
+        if row.get("status") in ("blocked", "suspected_defect"):
+            continue
+        replay = row.get("replay")
+        name = row.get("name")
+        if (
+            row.get("status") not in ("verified", "partial")
+            or not isinstance(replay, dict)
+            or replay.get("status") != "success"
+            or not isinstance(name, str)
+            or name in successful
+            or not row.get("functionCaseTitle")
+            or row.get("coverage") not in ("full", "partial")
+        ):
+            raise ErrBadRequest()
+        successful[name] = row.get("stepsJson")
+    items = yaml.safe_load(content)
+    if (
+        len(items) != len(successful)
+        or {item["name"]: item["stepsJson"] for item in items} != successful
+    ):
+        raise ErrBadRequest()
+    if items:
+        validate_ui_import_payload({"items": items})
+    repo = source.get("sourceRepository") or {}
+    binding: dict[str, Any] = next(iter(source.get("bindings") or []), {})
+    repo_id = (
+        repo.get("softwareRepositoryId")
+        or binding.get("softwareRepositoryId")
+        or binding.get("bindingId")
+    )
+    reported_repo = artifact.get("sourceRepository")
+    if reported_repo is not None and not isinstance(reported_repo, dict):
+        raise ErrBadRequest()
+    if (reported_repo or {}).get("softwareRepositoryId") != repo_id:
+        raise ErrBadRequest()
+    return artifact

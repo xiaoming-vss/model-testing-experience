@@ -22,7 +22,7 @@ from testing_agent.models.worker_task import WorkerTask
 from testing_agent.repositories.function_test_case import FunctionTestCaseRepository
 from testing_agent.repositories.functional_feedback import adopted_feedback
 from testing_agent.repositories.generation_candidate_storage import candidate_stage_scope
-from testing_agent.schemas.generation_candidates import CandidateRunRequest
+from testing_agent.schemas.generation_candidates import CandidateRunRequest, RecordedDispatch
 from testing_agent.schemas.requirement_design import DesignKind
 from testing_agent.services.generation_candidate_snapshot import (
     build_candidate_input_snapshot,
@@ -194,10 +194,17 @@ async def dispatch_candidate_stage(
         )
         if reused:
             raise ErrBadRequest()
-        if request.ui_surface_browser is not None:
+        credentials = (
+            request.ui_surface_browser.secret_payload() if request.ui_surface_browser else None
+        )
+        if isinstance(request, RecordedDispatch) and (
+            note := request.recorded.ephemeral_login_note
+        ):
+            credentials = {"url": source["baseUrl"], "loginNote": note.get_secret_value()}
+        if credentials:
             cipher = IntegrationCredentialCipher(get_settings().integration_key)
             attempt.ui_browser_credentials = cipher.encrypt(
-                json.dumps(request.ui_surface_browser.secret_payload(), ensure_ascii=False)
+                json.dumps(credentials, ensure_ascii=False)
             )
         return CandidateDispatchResult(attempt, False)
 

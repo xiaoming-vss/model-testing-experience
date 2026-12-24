@@ -15,6 +15,8 @@ from testing_agent.schemas.generation_candidates import (
     CandidateRunRequest,
     CurrentImportPreviewRequest,
     CurrentImportRequest,
+    UiRecordedRetryRequest,
+    UiRecordedRunRequest,
 )
 from testing_agent.schemas.requirement_design import DesignKind
 from testing_agent.schemas.ui_element import UiSurfaceElementImportRequest
@@ -77,6 +79,33 @@ async def run_candidate_stage(
         requirement_id=requirement_id, kind=kind, stage=stage, request=body, actor_id=user_id
     )
     return success_payload(asdict(result))
+
+
+async def run_recorded_ui(
+    requirement_id: str,
+    body: UiRecordedRunRequest,
+    user_id: str = Depends(get_current_user_id),
+    service: GenerationChainService = Depends(get_generation_chain),
+):
+    return success_payload(
+        asdict(await CandidateDispatchApplication(service).record_ui(requirement_id, body, user_id))
+    )
+
+
+async def retry_recorded_ui(
+    requirement_id: str,
+    candidate_id: str,
+    body: UiRecordedRetryRequest,
+    user_id: str = Depends(get_current_user_id),
+    service: GenerationChainService = Depends(get_generation_chain),
+):
+    return success_payload(
+        asdict(
+            await CandidateDispatchApplication(service).record_ui(
+                requirement_id, body, user_id, candidate_id
+            )
+        )
+    )
 
 
 async def revise_candidate_stage(

@@ -28,8 +28,10 @@ async def get_ui_surface_browser(
     if (
         task.task_type != "ui_case_generate"
         or stage is None
-        or stage.stage != "ui_surface"
-        or not source.get("uiSurfaceMaterial")
+        or not (
+            (stage.stage == "ui_surface" and source.get("uiSurfaceMaterial"))
+            or (stage.stage == "ui_yaml" and source.get("uiWorkflowVersion") == "ui_recorded/1.0")
+        )
     ):
         raise ErrNotFound()
     attempt = await session.get(AiGenerationAttempt, authority.attempt_id)

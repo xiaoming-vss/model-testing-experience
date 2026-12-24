@@ -284,6 +284,21 @@ async def test_live_ui_debug_artifact_is_private_but_manual_artifact_is_shared(f
     assert rejected.value.http_code == 403
 
 
+async def test_draft_artifact_belongs_to_the_run_without_a_formal_case(files):
+    row, entities = await linked_file(files, "ui_worker_task")
+    run = entities["run"]
+    run.case_id = None
+    run.suite_id = None
+    run.trigger_type = "ai_draft_replay"
+    await files.session.commit()
+    assert (await files.download("owner", row.file_id))["size"] == row.size
+    run.trigger_type = "manual"
+    await files.session.commit()
+    with pytest.raises(AppError) as rejected:
+        await files.download("owner", row.file_id)
+    assert rejected.value.http_code == 404
+
+
 async def test_finished_suite_artifact_readable_until_run_deleted(files):
     row, entities = await linked_file(files, "ui_worker_task", suite_run=True)
     assert (await files.download("viewer", row.file_id))["size"] == row.size

@@ -55,6 +55,7 @@ from testing_agent.services.test_run_notifications import (
     notify_run_changed,
     notify_ui_debug_execution_finished,
 )
+from testing_agent.services.ui_draft_replay import UiDraftReplay
 from testing_agent.services.worker import (
     build_snapshot,
     complete_domain_run,
@@ -580,6 +581,15 @@ class WorkerTaskService:
             raise
         ensure_read_lease(task)
         return payload
+
+    async def draft_replay(self, task_id: str, identity: ReadIdentity | None) -> UiDraftReplay:
+        task = await self._read_task("ai", task_id, identity)
+        authority = await DirectStageWorkerService(self.repository.session).authorize_read(
+            task, allow_attempt_gone=identity is not None
+        )
+        replay = UiDraftReplay(self.repository.session, task, authority)
+        await replay.authorize()
+        return replay
 
     async def ui_surface_browser(self, task_id: str, identity: ReadIdentity | None = None) -> dict:
         from testing_agent.services.ui_surface_worker import get_ui_surface_browser
