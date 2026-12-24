@@ -109,7 +109,10 @@ class UiCaseRunner:
                 default_step_timeout = default_step_timeout_from_suite(snapshot.suite)
                 resolver = (
                     StepVariableResolver(
-                        self._control_plane_client, snapshot.task_id, snapshot.run_id
+                        self._control_plane_client,
+                        snapshot.task_id,
+                        snapshot.run_id,
+                        draft_replay=not snapshot.case.case_id,
                     )
                     if self._control_plane_client is not None
                     else None
