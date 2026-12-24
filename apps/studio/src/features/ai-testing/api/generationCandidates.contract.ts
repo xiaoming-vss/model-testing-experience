@@ -1,3 +1,4 @@
+import type { UiRecordedCasesArtifact } from './uiRecorded.contract'
 /** Candidate read contracts and target contracts for subsequent write flows. */
 import type { ApiMatchCaseSource, ApiMatchContext, ApiMatchOutputSources, MatchCoverage } from './apiInterfaceMatch.api'
 import type { UiGenerationSourceInputs } from './generationChain.api'
@@ -77,6 +78,7 @@ export type CandidateReference = {
 }
 
 export type CandidateDetail = CandidateSummary & {
+  uiRecordedCases?: UiRecordedCasesArtifact | null
   blockingReferences?: CandidateReference[]
   agentCheck?: AgentCheck
   perfReview?: PerfReview
@@ -121,6 +123,7 @@ export type ReviewDraft = {
   cases: { case_id: string; case_module: string; case_title: string; precondition: string[]; test_steps: string[]; expected_results: string[] }[]
 }
 export type CandidateRunBody = {
+  functionCaseIds?: string[]
   resumeReviewId?: string
   perfRepositoryIds?: string[]
   includePerfReference?: boolean
@@ -211,6 +214,7 @@ export type UpstreamDriftItem = {
   status: 'outdated' | 'cleared'
 }
 export type CurrentStage = {
+  uiRecordedCases?: UiRecordedCasesArtifact | null
   upstreamDrift?: UpstreamDriftItem[]
   functionReview?: FunctionReview
   perfReview?: PerfReview

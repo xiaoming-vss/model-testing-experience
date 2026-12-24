@@ -79,6 +79,7 @@ export type UiGenerationSourceCheck = {
 export type UiSurfaceBrowserInput = { url: string; loginNote: string }
 
 export type UiGenerationRunInputs = {
+  functionCaseIds?: string[]
   browserRevision: string
   uiSurfaceBrowser: UiSurfaceBrowserInput
   sourceProfileCandidateId: string

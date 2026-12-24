@@ -21,7 +21,7 @@ export function UiGenerationSourcePanel({
   existingSource?: UiGenerationSourceInputs | null
   snapshotLoading?: boolean
   onOpenProfile?: () => void
-  onOpenCandidate: () => void
+  onOpenCandidate: (stage: 'ui_surface' | 'ui_yaml') => void
 }) {
   const { resolved } = useUiGenerationSourceSelection(sourceOptions.data)
   const frozen = existingSource?.repository
@@ -47,8 +47,11 @@ export function UiGenerationSourcePanel({
       {busy ? <p className="ui-source-note m-0 text-[11px] leading-[1.7] text-[var(--app-surface-text-muted)]">UI 测试运行中</p> : null}
       {canWrite ? (
         <div className="ui-source-summary-actions mt-3 flex flex-col gap-1.5">
-          <ProjectActionButton projectId={projectId} action="execute" type="primary" disabled={busy} onClick={onOpenCandidate}>
+          <ProjectActionButton projectId={projectId} action="execute" type="primary" disabled={busy} onClick={() => onOpenCandidate('ui_surface')}>
             打开候选工作区
+          </ProjectActionButton>
+          <ProjectActionButton projectId={projectId} action="execute" disabled={busy} onClick={() => onOpenCandidate('ui_yaml')}>
+            打开录制式生成工作区
           </ProjectActionButton>
           {needsProfile && onOpenProfile ? <Button type="link" size="small" onClick={onOpenProfile}>去生成仓库画像</Button> : null}
         </div>

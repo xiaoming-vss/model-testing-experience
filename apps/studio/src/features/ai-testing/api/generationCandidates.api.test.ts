@@ -65,3 +65,14 @@ it('UI 用例库预览和确认使用同一批选择与追加目标', async () =
   await generationCandidatesApi.importCurrent('req', 'ui', 'ui_yaml', body)
   expect(request).toHaveBeenLastCalledWith(base, { method: 'POST', body: JSON.stringify(body) })
 })
+
+it('录制和重试直接使用 UI 生成链并编码需求与候选标识', async () => {
+  const shared = { requestId: 'id', connectionId: 'llm', functionCaseIds: ['case'] }
+  const run = { ...shared, environmentId: 'env', writeMode: 'read_only' as const }
+  const base = '/v1/requirements/req%201/generation/ui/recorded-runs'
+  await generationCandidatesApi.runRecordedUi('req 1', run)
+  expect(request).toHaveBeenLastCalledWith(base, { method: 'POST', body: JSON.stringify(run) })
+  const retry = { ...shared, expectedCandidateToken: 'token', environmentId: null, writeMode: null }
+  await generationCandidatesApi.retryRecordedUiCases('req 1', 'candidate/1', retry)
+  expect(request).toHaveBeenLastCalledWith(base + '/candidate%2F1/retry-cases', { method: 'POST', body: JSON.stringify(retry) })
+})

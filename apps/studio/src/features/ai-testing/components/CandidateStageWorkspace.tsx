@@ -15,7 +15,10 @@ import { CANDIDATE_ACTIVE_POLL_INTERVAL, CANDIDATE_IDLE_POLL_INTERVAL } from '@/
 import { TextCodeEditor } from '@/shared/components/TextCodeEditor/TextCodeEditor'
 import { randomId } from '@/shared/utils/crypto'
 import { notify } from '@/shared/utils/toast'
-import { UNSAVED_NAVIGATION_EVENT } from '@/shared/utils/unsavedChanges'
+import { useCandidateNavigationGuard } from '../hooks/useCandidateNavigationGuard'
+import { UiRecordedGenerationModal, type UiRecordedRetry } from './UiRecordedGenerationModal'
+import { canImportRecording } from '../utils/uiRecorded'
+import { UiRecordedReviewView } from './UiRecordedReviewView'
 import { getErrorMessage, formatCompactTime } from '@/utils/format'
 import { generationCandidatesApi } from '../api/generationCandidates.api'
 import { useRevisionAttachments } from '../hooks/useRevisionAttachments'
@@ -122,7 +125,7 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
   const [continuation, setContinuation] = useState<CandidateAdoptBody | null>(null)
   const [check, setCheck] = useState<AdoptionCheck | null>(null)
   const pendingIds = useRef<Record<string, { key: string; id: string }>>({})
-  const closeConfirmed = useRef(false)
+  const [recording, setRecording] = useState<{ retry?: UiRecordedRetry }>()
   const wasActive = useRef(false)
   const pendingCandidateAttempt = useRef<string | undefined>(undefined)
   const current = useQuery({
@@ -156,7 +159,7 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
     }
   }, [current.data?.active, current.data, selectedId, refetchCandidates, client, requirementId])
   const selectedIsRunning = selectedId === 'running'
-  const detailId = selectedId === 'current' ? (kind === 'api' || kind === 'perf' ? current.data?.candidateId : null) : selectedIsRunning ? null : selectedId
+  const detailId = selectedId === 'current' ? (kind === 'api' || kind === 'perf' || current.data?.uiRecordedCases ? current.data?.candidateId : null) : selectedIsRunning ? null : selectedId
   const detail = useCandidateDetail(requirementId, kind, stage.stage, detailId, open)
   const sources = useCandidateSources(requirementId, kind, stage.upstreamStages, sourcePages, PAGE_SIZE, open)
   const finalStage = (kind === 'function' && stage.stage === 'detailed_cases')
@@ -169,7 +172,7 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
     enabled: open && finalStage && kind !== 'function',
   })
   const candidate = selectedId === 'current' || selectedIsRunning ? undefined : detail.data
-  const { content, format, materialContent, sourceTrace, perfReview } = (selectedId === 'current' ? current.data : selectedIsRunning ? undefined : candidate) ?? {}
+  const { content, format, materialContent, sourceTrace, perfReview, uiRecordedCases } = (selectedId === 'current' ? current.data : selectedIsRunning ? undefined : candidate) ?? {}
   const uiChecklist = kind === 'ui' && stage.stage === 'ui_surface' ? parseUiElementChecklist(content) : null
   const isUiCollection = Boolean(uiChecklist)
   const rawModeLabel = format?.match(/^(yaml|json)$/i)?.[0].toUpperCase() ?? '原文'
@@ -178,31 +181,7 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
   const editingDirty = edit !== null && edit !== editBaseline
   const revisionDirty = Boolean((revisionInstruction !== revisionInitial && revisionInstructionText(revisionInstruction))
     || revisionAttachments.attachments.length)
-  useEffect(() => {
-    if (!editingDirty && !revisionDirty) return
-    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = '' }
-    const navigation = (event: Event) => {
-      if (!closeConfirmed.current && !window.confirm('有未保存的修改，确定放弃并离开吗？')) event.preventDefault()
-    }
-    const historyIndex = window.history.state?.idx
-    let restoringHistory = false
-    const popState = (event: PopStateEvent) => {
-      if (restoringHistory) { restoringHistory = false; event.stopImmediatePropagation(); return }
-      const nextIndex = event.state?.idx
-      if (typeof historyIndex !== 'number' || typeof nextIndex !== 'number' || nextIndex === historyIndex) return
-      if (!window.confirm('有未保存的修改，确定放弃并离开吗？')) {
-        event.stopImmediatePropagation(); restoringHistory = true; window.history.go(historyIndex - nextIndex)
-      }
-    }
-    window.addEventListener('beforeunload', warn)
-    window.addEventListener(UNSAVED_NAVIGATION_EVENT, navigation)
-    window.addEventListener('popstate', popState, true)
-    return () => {
-      window.removeEventListener('beforeunload', warn)
-      window.removeEventListener(UNSAVED_NAVIGATION_EVENT, navigation)
-      window.removeEventListener('popstate', popState, true)
-    }
-  }, [editingDirty, revisionDirty])
+  const closeConfirmedRef = useCandidateNavigationGuard(editingDirty, revisionDirty)
   const trialAvailable = stage.upstreamStages.some(name => name !== 'interface_config') && !['historical_requirement_relations', 'historical_test_case_verification'].includes(stage.stage)
   function sourceChoiceAt(name: string, index: number): SourceChoice | undefined {
     const chosen = choices[name]
@@ -249,11 +228,11 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
   }, [initialCandidateId, selectedId, current.data?.candidateId, editingDirty, revisionDirty])
   function close() {
     if ((editingDirty || revisionDirty) && !window.confirm('有未保存的修改，确定放弃吗？')) return
-    closeConfirmed.current = true
+    closeConfirmedRef.current = true
     closeImport()
     setEdit(null); setRevisionOpen(false); setRevisionInstruction(''); setRevisionInitial(''); revisionCandidate.current = ''; revisionAttachments.clearAttachments()
     onClose()
-    queueMicrotask(() => { closeConfirmed.current = false })
+    queueMicrotask(() => { closeConfirmedRef.current = false })
   }
   async function executeRun(config: ExecutionConfigResult | (ExecutionConfigResult & UiGenerationRunInputs), guardOverride?: CandidateRunSourceGuard) {
     const { connectionId, instruction, gitlabConnectionId } = config
@@ -265,7 +244,7 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
     const input = { connectionId, instruction, generationMode: runMode,
       ...(kind === 'perf' && includeReference ? {includePerfReference:true} : {}),
       ...(withCode ? { perfRepositoryIds: perfRepositories, sourceProfileCandidateId: perfProfile?.candidateId } : {}),
-      ...(inputs ? { uiSurfaceBrowser: inputs.uiSurfaceBrowser, sourceRepositoryId: inputs.sourceRepositoryId, sourceProfileCandidateId: inputs.sourceProfileCandidateId, sourceCommitMode: inputs.sourceCommitMode } : {}),
+      ...(inputs ? { functionCaseIds: inputs.functionCaseIds, uiSurfaceBrowser: inputs.uiSurfaceBrowser, sourceRepositoryId: inputs.sourceRepositoryId, sourceProfileCandidateId: inputs.sourceProfileCandidateId, sourceCommitMode: inputs.sourceCommitMode } : {}),
       ...(gitlabConnectionId ? { gitlabConnectionId } : {}),
       ...(runMode === 'trial' ? { sourceSelections: selectedSourceList } : guard ? { requiredCurrentSource: guard.source } : {}) } as CandidateRunBody
     const requestId = idFor('run', inputs ? { ...input, uiSurfaceBrowser: inputs.browserRevision } : input)
@@ -456,11 +435,13 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
     </div>
   </>
   const canExecute = access.can('execute')
+  const recordingBusy = Boolean(loading || current.data?.active || stage.state === 'running')
+  const retryCandidate = canExecute && !recordingBusy && detail.data?.candidateId === selectedCandidateId && detail.data.content === content ? detail.data : null
   const generateConfig = { trialAvailable: Boolean(trialAvailable), loading, disabled: Boolean(generateActionDisabled), run }
   const perfAuditAction = kind === 'perf' && canExecute && detail.data ? <PerfAuditAction key={detail.data.candidateId} candidate={detail.data} projectId={projectId} requirementId={requirementId} stage={stage.stage} disabled={Boolean(loading || current.data?.active || editingDirty)} perform={perform} /> : null
   const canAdopt = Boolean(!isUiCollection && candidate && access.can('review') && candidate.disposition === 'available' && !selectedIsAdopted)
-  const canEdit = Boolean(!isUiCollection && candidate && !candidate.apiMatchContext && access.can('write') && candidate.currentAttemptId)
-  const canRevise = Boolean(!isUiCollection && candidate && canExecute && candidate.disposition === 'available' && candidate.currentAttemptId)
+  const canEdit = Boolean(!uiRecordedCases && !isUiCollection && candidate && !candidate.apiMatchContext && access.can('write') && candidate.currentAttemptId)
+  const canRevise = Boolean(!uiRecordedCases && !isUiCollection && candidate && canExecute && candidate.disposition === 'available' && candidate.currentAttemptId)
   const canDispose = Boolean(candidate && access.can('write') && !selectedIsAdopted)
   const candidateActions = candidate && (!selectedIsAdopted || edit !== null || revisionOpen) ? <section className="gc-candidate-dock" aria-label="阶段操作">
     <CandidateStageActions
@@ -473,7 +454,7 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
     {check && !check.canAdopt ? <Alert showIcon type="warning" title="还不能采用" description={<ul>{check.blockingSources.map(item => <li key={`${item.chainKind}:${item.stage}`}>{stageLabel(item.stage)}：内容或来源已变化，请刷新后重试</li>)}</ul>} /> : null}
   </section> : null
   const elementImportDock = kind === 'ui' && stage.stage === 'ui_surface' && !isUiCollection && access.can('write') && selectedIsCurrent && current.data?.candidateId && !current.data.invalidatedAt ? <UiSurfaceElementImportDock requirementId={requirementId} currentToken={current.data?.currentToken} candidateId={current.data.candidateId} generate={canExecute ? generateConfig : undefined} /> : null
-  const importDock = canExecute && finalStage && selectedIsCurrent && !current.data?.functionReview && current.data?.candidateId && !current.data.invalidatedAt && !(stage.stage === 'detailed_cases' && hasOnlyGeneratedCaseHistory(current.data.content)) ? <CandidateImportDock kind={kind} loading={loading} onOpenImport={openImport} generate={generateConfig} extra={perfAuditAction} /> : null
+  const importDock = (!uiRecordedCases || uiRecordedCases.cases.some(canImportRecording)) && canExecute && finalStage && selectedIsCurrent && !current.data?.functionReview && current.data?.candidateId && !current.data.invalidatedAt && !(stage.stage === 'detailed_cases' && hasOnlyGeneratedCaseHistory(current.data.content)) ? <CandidateImportDock kind={kind} loading={loading} onOpenImport={openImport} generate={generateConfig} extra={perfAuditAction} /> : null
   const generateDock = canExecute ? <CandidateGenerateDock tooltip={generationTooltipText(Boolean(trialAvailable))} loading={loading} disabled={Boolean(generateActionDisabled)} onRun={run} extra={perfAuditAction} /> : null
   const inspectorDock = candidateActions ?? elementImportDock ?? importDock ?? generateDock
   const showModuleProgress = Boolean(!stage.casePreparation && stage.moduleGeneration && (stage.state === 'running' || stage.state === 'failed') && (selectedIsRunning || (!current.isPending && !content && !current.data?.candidateId)))
@@ -481,6 +462,8 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
   const revisionProps = { projectId, value: revisionInstruction, onChange: setRevisionInstruction, loading, onSubmit: revise, onCancel: () => setRevisionOpen(false), ...(kind === 'ui' ? {} : { attachments: revisionAttachments.attachments, onAddAttachment: revisionAttachments.addAttachment, onRemoveAttachment: revisionAttachments.removeAttachment }) }
   return <><GenerationArtifactFrame hideHeader={sidebarMode} open={open} onCancel={close} title={`${stage.label} · 候选与当前内容`} className={`${chainStyles.scope} ${canvasStyles.scope} ${candidateStyles.scope} ${caseArtifactStyles.scope} ${uiStageStyles.scope} generation-chain-modal`} footer={null}>
     <div className={`flex min-h-0 flex-1 flex-col gap-3 ${apiReview || (kind === 'perf' && !rawView) ? 'overflow-hidden' : 'overflow-auto'} ${edgeToEdgeRaw || edgeToEdgeRail || edgeToEdgeGraph ? 'p-0' : 'p-4'}`}>
+      {kind === 'ui' && stage.stage === 'ui_yaml' && canExecute && edit === null && !revisionOpen &&
+        <Button type="primary" className="self-start" disabled={recordingBusy} onClick={() => setRecording({})}>录制式单用例生成（试点）</Button>}
       {stage.state === 'failed' ? <Alert showIcon type="error" title={stage.errorMessage || '阶段执行失败，Worker 未返回具体原因'} /> : null}
       <section className="flex min-h-0 min-w-0 flex-1 flex-col">
           {showModuleProgress && stage.moduleGeneration ? <ModuleGenerationProgressPanel key={stage.moduleGeneration.attemptId} progress={stage.moduleGeneration} /> : null}
@@ -510,6 +493,8 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
                         } : undefined} /> : kind === 'api'
                       ? stage.stage === 'interface_extract' ? <ApiConfigDiagramView content={content} />
                         : <ApiDesignDiagramView content={content} onShowRaw={() => setViewMode('raw')} />
+                      : uiRecordedCases ? <UiRecordedReviewView key={selectedCandidateId} artifact={uiRecordedCases} onShowRaw={() => setViewMode('raw')}
+                        onRetry={retryCandidate ? ids => setRecording({ retry: { ids, artifact: uiRecordedCases, candidateId: retryCandidate.candidateId, expectedCandidateToken: retryCandidate.candidateToken } }) : undefined} />
                       : <UiStageVisual stage={stage.stage as UiGenerationStage} content={content} onShowRaw={() => setViewMode('raw')} />}</div>
           </div> : !detail.isPending && !current.isPending && !showModuleProgress ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="此阶段还没有可查看的内容" /> : null}
           {open && revisionOpen && candidate ? <RevisionPanel candidateId={candidate.candidateId} gitlabMode={kind === 'ui' ? 'single' : 'none'} host={sidebarMode ? revisionHost : undefined} {...revisionProps} /> : null}
@@ -585,6 +570,15 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
           })}
         </div> : null}
     </StageRunModal>}
+    {recording && <UiRecordedGenerationModal projectId={projectId} requirementId={requirementId} sourceOptions={uiSourceOptions}
+      retry={recording.retry} busy={recordingBusy} onClose={() => setRecording(undefined)} onStarted={attemptId => {
+        pendingCandidateAttempt.current = attemptId
+        setPage(1)
+        changeSelection('running')
+        setViewMode('visual')
+        refresh()
+        notify.success({ title: '已开始录制，完成后将显示新候选' })
+      }} />}
     {uiInputsOpen && kind === 'ui' && stage.stage === 'ui_surface' ? <UiGenerationInputsModal
       projectId={projectId} requirementId={requirementId} sourceOptions={uiSourceOptions ?? { loading: false }}
       busy={loading} onOpenProfile={onOpenProfile} onClose={() => setUiInputsOpen(false)}

@@ -1,3 +1,5 @@
+import { useUiFunctionCases } from '../hooks/useUiFunctionCases'
+import { UiFunctionCasePicker } from './UiFunctionCasePicker'
 import { useExecutionConfig, type ExecutionConfigResult } from '../hooks/useExecutionConfig'
 import { ExecutionConfigSection } from './ExecutionConfigSection'
 import { Alert, Button, Input, Modal, Steps } from 'antd'
@@ -22,6 +24,7 @@ export function UiGenerationInputsModal({
   onClose: () => void
   onSubmit: (inputs: UiGenerationRunInputs & ExecutionConfigResult) => Promise<unknown>
 }) {
+  const scope = useUiFunctionCases(projectId, requirementId)
   const execConfig = useExecutionConfig({ projectId, enabled: true, gitlabMode: 'single' })
   const [step, setStep] = useState(0)
   const [browser, setBrowser] = useState<UiSurfaceBrowserInput>({ url: '', loginNote: '' })
@@ -37,7 +40,7 @@ export function UiGenerationInputsModal({
   const { selection, resolved, setRepositoryId, setCommitMode } = useUiGenerationSourceSelection(sourceOptions.data)
   const { profile, repository } = resolved
   const canContinueSource = !sourceOptions.loading && !sourceOptions.error && resolved.ready
-  const canSubmit = !saving && !busy && canContinueSource
+  const canSubmit = scope.ready && !saving && !busy && canContinueSource
     && /^https?:\/\/\S+$/i.test(browser.url.trim()) && Boolean(browser.loginNote.trim())
 
   useEffect(() => { stepTop.current?.closest('.ant-modal-body')?.scrollTo?.(0, 0) }, [step])
@@ -50,6 +53,7 @@ export function UiGenerationInputsModal({
     try {
       await onSubmit({
         ...execConfig.getResult(),
+        functionCaseIds: scope.ids,
         browserRevision: browserRevision.current,
         uiSurfaceBrowser: { url: browser.url.trim(), loginNote: browser.loginNote.trim() },
         sourceProfileCandidateId: profile.candidateId,
@@ -94,7 +98,8 @@ export function UiGenerationInputsModal({
       onRepositoryChange={setRepositoryId} onCommitModeChange={setCommitMode}
       onOpenProfile={onOpenProfile ? () => { onClose(); onOpenProfile() } : undefined} /> : null}
     {step === 1 ? <fieldset disabled={saving || busy} className="m-0 mt-4 grid min-w-0 gap-3 border-0 p-0">
-      <Alert showIcon type="info" title="以已采用的材料整理确定采集范围，只有定位有缺口时才打开测试环境。" />
+      <Alert showIcon type="info" title="根据所选正式功能用例从源码提取页面和元素，再尝试打开测试环境进行浏览器验证。" />
+      <UiFunctionCasePicker scope={scope} />
       <label className="grid gap-1">测试环境 URL
         <Input value={browser.url} onChange={event => updateBrowser('url', event.target.value)} placeholder="https://test.example.com" />
       </label>
@@ -113,7 +118,7 @@ export function UiGenerationInputsModal({
         <dt>前端仓库</dt><dd>{repository?.pathWithNamespace ?? '未选择'}</dd>
         <dt>分支</dt><dd>{repository?.branch || '未记录'}</dd>
         <dt>Commit</dt><dd>{selection.commitMode === 'profile' ? repository?.commit || '未记录' : '启动时读取分支最新 HEAD'}</dd>
-        <dt>采集依据</dt><dd>当前采用的材料整理 + 当前需求的全部正式功能用例</dd>
+        <dt>采集依据</dt><dd>当前采用的材料整理 + 所选 {scope.ids.length} 条正式功能用例</dd>
         <dt>测试环境</dt><dd>{browser.url.trim()}</dd>
       </dl>
       <Alert showIcon type="info" title="将以本次输入生成一份候选，已有候选和当前内容会保留。" />

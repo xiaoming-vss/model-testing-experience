@@ -57,6 +57,7 @@ function mount({
   onOpenProfile?: () => void
 } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  vi.spyOn(api, 'getProjectFunctionTestCases').mockResolvedValue({ items: [{ caseId: 'a', title: '查询' }, { caseId: 'b', title: '保存' }], total: 2 } as never)
   vi.spyOn(api, 'getLlmConnections').mockResolvedValue({ items: [{ status: 'active', connectionId: 'llm', name: '模型' }] } as never)
   vi.spyOn(api, 'getGitlabConnections').mockResolvedValue({ items: [{ status: 'active', connectionId: 'gitlab', name: '源码' }] } as never)
   clients.push(client)
@@ -88,6 +89,9 @@ it('默认使用最新画像版本和唯一前端仓库，提交仓库来源与�
   expect(screen.queryByText('源码 ZIP')).not.toBeInTheDocument()
   expect(document.querySelector('input[type="file"]')).toBeNull()
   await user.click(screen.getByRole('button', { name: '下一步：测试环境' }))
+  expect(await screen.findByText(/再尝试打开测试环境进行浏览器验证/)).toBeVisible()
+  expect(screen.getByLabelText('全选')).toBeChecked()
+  await user.click(screen.getByLabelText('保存'))
   await fillBrowser(user)
   await user.click(screen.getByRole('button', { name: '核对并运行' }))
   await user.type(screen.getByLabelText('生成要求（选填）'), '核对登录页')
@@ -99,6 +103,7 @@ it('默认使用最新画像版本和唯一前端仓库，提交仓库来源与�
   await waitFor(() => expect(onSubmit).toHaveBeenCalledWith({
     connectionId: 'llm', gitlabConnectionId: 'gitlab', instruction: '核对登录页',
     uiSurfaceBrowser: browser,
+    functionCaseIds: ['a'],
     browserRevision: expect.any(String),
     sourceProfileCandidateId: 'pv2',
     sourceRepositoryId: 'repo-web',
