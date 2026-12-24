@@ -15,7 +15,7 @@ export type UiRecordedRunBody = UiRecordedExecution & {
   writeMode?: UiRecordedWriteMode
   sourceProfileCandidateId?: string | null
   sourceRepositoryId?: string | null
-  sourceCommitMode?: 'profile'
+  sourceCommitMode?: 'profile' | 'latest'
 }
 export type UiRecordedRetryBody = UiRecordedExecution & {
   expectedCandidateToken: string
@@ -31,7 +31,7 @@ export type UiRecordedStepMapping = {
 }
 export type UiRecordedReplay = {
   runId: string
-  status: 'pending' | 'running' | 'success' | 'failed' | 'error' | 'canceled'
+  status: 'not_run' | 'pending' | 'queued' | 'claimed' | 'running' | 'success' | 'failed' | 'error' | 'canceled' | 'skipped'
   durationMs: number | null
   failedStepOrder: number | null
   errorMessage: string

@@ -126,7 +126,14 @@ class RecordedTests(unittest.TestCase):
             TaskReadLease("worker", "attempt", "proof", lambda: time.monotonic() + 90)
         ):
             (row,) = self.execute(
-                [OPEN, ASSERT, DONE], [{"status": "pending"}, {"status": "running"}, SUCCESS]
+                [OPEN, ASSERT, DONE],
+                [
+                    {"status": "pending"},
+                    {"status": "queued"},
+                    {"status": "claimed"},
+                    {"status": "running"},
+                    SUCCESS,
+                ],
             )
         self.fetch.assert_not_called()
         self.assertEqual(self.agent.await_args.kwargs["tools"], ())
@@ -150,7 +157,7 @@ class RecordedTests(unittest.TestCase):
                 timeoutMs=180000,
             ),
         )
-        self.assertEqual(self.client.get.call_count, 3)
+        self.assertEqual(self.client.get.call_count, 5)
         self.client.get.assert_called_with(
             "/replay/run",
             headers=unittest.mock.ANY,

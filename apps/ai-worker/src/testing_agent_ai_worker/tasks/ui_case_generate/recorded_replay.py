@@ -55,7 +55,7 @@ async def replay(
                 result = await asyncio.to_thread(read_task_input, client, path, cutoff=deadline)
                 if result["runId"] != run_id or time.monotonic() >= deadline:
                     raise ValueError
-                if result["status"] not in ("pending", "running"):
+                if result["status"] not in ("pending", "queued", "claimed", "running"):
                     break
     except (TimeoutError, httpx.HTTPError, KeyError, TypeError, ValueError):
         evidence.update(status="error", errorMessage="回放超时或接口不可用，请先核实运行状态")
