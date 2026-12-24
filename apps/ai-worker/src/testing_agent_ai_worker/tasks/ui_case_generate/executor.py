@@ -12,6 +12,7 @@ from pydantic import ValidationError
 
 from testing_agent_ai_worker.agent.config_builder import task_config_path
 from testing_agent_ai_worker.agent.paths import resolve_task_workspace
+from testing_agent_ai_worker.agent.prompt_step import run_agent_prompt
 from testing_agent_ai_worker.agent.skill_step import run_skill_step
 from testing_agent_ai_worker.config.models import AgentBackendConfig, UiGenerationConfig
 from testing_agent_ai_worker.core.errors import UserFacingError, validation_error_message
@@ -92,6 +93,7 @@ class UiCaseExecutor(TaskExecutor):
         ui_generation_config: UiGenerationConfig | None = None,
         client: PlatformHttpClient | None = None,
         skill_runner=run_skill_step,
+        recorded_runner: Callable = run_agent_prompt,
     ) -> None:
         self.agent_config = agent_config
         self.ui_generation_config = ui_generation_config or UiGenerationConfig()
@@ -106,6 +108,7 @@ class UiCaseExecutor(TaskExecutor):
             build_credentials_fetcher(client) if client is not None else None
         )
         self.skill_runner = skill_runner
+        self.recorded_runner = recorded_runner
         self.client = client
 
     def execute(self, task: Task, started_at: datetime, progress_callback) -> TaskResult | None:
@@ -118,9 +121,28 @@ class UiCaseExecutor(TaskExecutor):
             chain.validate_ui_stage_task(task)
             workspace = resolve_task_workspace(self.agent_config, task)
             repository_run_root = task_run_root(self.agent_config, task)
-            source_root, repository_source = self._prepare_repository_source(task)
+            recorded = chain.is_recorded(task)
+            source_root = None
+            if not recorded or (task.bindings and task.payload.metadata.get("sourceRepository")):
+                source_root, repository_source = self._prepare_repository_source(task)
             with task_config_path(agent_config=self.agent_config, task=task) as config_path:
-                if task.current_stage == "ui_surface" and task.payload.metadata.get(
+                if recorded:
+                    from .recorded_executor import execute_recorded
+
+                    if self.client is None:
+                        raise UserFacingError("录制式 UI 生成需要控制面连接")
+                    result = execute_recorded(
+                        task=task,
+                        started_at=started_at,
+                        progress_callback=progress_callback,
+                        source_root=source_root,
+                        workspace=workspace,
+                        config_path=config_path,
+                        settings=self.ui_generation_config,
+                        prompt_runner=self.recorded_runner,
+                        client=self.client,
+                    )
+                elif task.current_stage == "ui_surface" and task.payload.metadata.get(
                     "uiSurfaceMaterial"
                 ):
                     from .surface import execute_surface

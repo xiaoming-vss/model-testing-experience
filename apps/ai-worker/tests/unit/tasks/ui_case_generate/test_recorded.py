@@ -1,0 +1,487 @@
+import asyncio
+import json
+import tempfile
+import time
+import unittest
+from contextlib import asynccontextmanager
+from datetime import datetime
+from pathlib import Path
+from unittest.mock import AsyncMock, Mock, patch
+
+import httpx
+import yaml
+
+from testing_agent_ai_worker.agent.paths import resolve_task_workspace
+from testing_agent_ai_worker.config.models import PiConfig
+from testing_agent_ai_worker.models.execution import TaskStatus
+from testing_agent_ai_worker.platform.skills import required_skills
+from testing_agent_ai_worker.platform.task_reads import (
+    TaskReadLease,
+    bind_task_reads,
+    post_task_input,
+)
+from testing_agent_ai_worker.tasks.ui_case_generate import recorded_replay
+from testing_agent_ai_worker.tasks.ui_case_generate.executor import UiCaseExecutor
+from testing_agent_ai_worker.tasks.ui_case_generate.recorded_browser import (
+    _GUARD,
+    _STEP,
+    Blocked,
+    RecordedBrowser,
+)
+from tests.support.git import credentials
+from tests.unit.tasks.ui_case_generate.test_source_dispatch import _RecordingPreparer, _task
+
+OPEN = dict(
+    sourceStepNo=1, step=dict(keyword="open", stepName="打开", operationValue="{{baseUrl}}")
+)
+EXPECTED = "页面显示记录名称“甲”。"
+ASSERT = dict(
+    sourceStepNo=1,
+    quote=EXPECTED,
+    semanticLabel="名称",
+    containerMarker="列表",
+    step=dict(
+        keyword="assert_text",
+        stepName="验证",
+        locatorType="text",
+        locatorValue="名称",
+        comparator="eq",
+        operationValue="甲",
+    ),
+)
+DONE = {"done": True}
+SUCCESS = {"status": "success", "durationMs": 10}
+FAIL = {
+    "status": "failed",
+    "errorMessage": "strict mode violation",
+    "stepResults": [{"orderNo": 2, "status": "failed"}],
+}
+PATCH = {"locatorType": "test_id", "locatorValue": "name"}
+
+
+class RecordedTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.task = _task(
+            metadata=dict(
+                uiWorkflowVersion="ui_recorded/1.0",
+                uiEnvironment=dict(
+                    environmentId="env", environmentName="测试环境", baseUrl="https://example.org"
+                ),
+                uiDraftReplayUrl="/replay",
+                uiEnvVariablesResolveUrl="/resolve",
+                sourceRepository={},
+            )
+        )
+        self.task.bindings = []
+        self.task.current_stage = "ui_yaml"
+        self.meta = self.task.payload.metadata
+        self.client = Mock()
+        self.client.post.return_value = {"runId": "run"}
+        self.agent = AsyncMock()
+        self.browser = Mock(secret_values=set(), wrote=False)
+        self.browser.observe = AsyncMock(return_value="page")
+        self.browser.finish = AsyncMock()
+        self.browser.route = AsyncMock(return_value="/")
+        self.browser.perform = AsyncMock(return_value={})
+
+        @asynccontextmanager
+        async def start(*_):
+            yield self.browser
+
+        self.enterContext(patch.object(RecordedBrowser, "start", start))
+        self.sleep = self.enterContext(patch.object(asyncio, "sleep", new_callable=AsyncMock))
+        self.progress = []
+        self.fetch = Mock(return_value=credentials())
+        self.executor = UiCaseExecutor(
+            agent_config=PiConfig(runtime_root=str(self.root)),
+            client=self.client,
+            credentials_fetcher=self.fetch,
+            recorded_runner=self.agent,
+            repository_source_preparer=_RecordingPreparer(self.root / "repo"),
+        )
+
+        directory = (
+            resolve_task_workspace(self.executor.agent_config, self.task)
+            / "skills"
+            / "mtx-record-ui-test-case"
+        )
+        (directory / "prompts").mkdir(parents=True)
+        for file in ("SKILL.md", "prompts/record.md", "prompts/repair.md"):
+            (directory / file).write_text(file)
+
+    def execute(self, answers, results=(SUCCESS,)):
+        self.agent.side_effect = [Mock(content=json.dumps(answer)) for answer in answers]
+        self.client.get.side_effect = [dict(runId="run", **result) for result in results]
+        result = self.executor.execute(self.task, datetime.now().astimezone(), self.progress.append)
+        self.assertEqual(result.status, TaskStatus.SUCCESS, result.error_message)
+        self.yaml = yaml.safe_load(result.output_yaml)
+        self.summary = json.loads(result.result_summary_json)
+        self.artifact = json.loads(result.intermediate_json_text)["uiRecordedCases"]
+        return self.artifact["cases"]
+
+    def test_browser_only_and_poll_under_lease(self):
+        self.assertEqual(required_skills(self.task), ["mtx-record-ui-test-case"])
+        with bind_task_reads(
+            TaskReadLease("worker", "attempt", "proof", lambda: time.monotonic() + 90)
+        ):
+            (row,) = self.execute(
+                [OPEN, ASSERT, DONE], [{"status": "pending"}, {"status": "running"}, SUCCESS]
+            )
+        self.fetch.assert_not_called()
+        self.assertEqual(self.agent.await_args.kwargs["tools"], ())
+        self.assertIn("prompts/record.md", self.agent.await_args.kwargs["input_text"])
+        self.assertEqual(self.artifact["schemaVersion"], "ui_recorded_cases/1.0")
+        self.assertIsNone(self.artifact["sourceRepository"])
+        self.assertEqual(row["status"], "verified")
+        self.assertEqual(self.summary["caseCount"], 1)
+        self.assertEqual(self.yaml[0]["stepsJson"], row["stepsJson"])
+        self.assertEqual(len(self.progress), 1)
+        self.assertEqual(
+            self.client.post.call_args.kwargs["headers"]["X-Worker-Lease-Proof"], "proof"
+        )
+        self.assertEqual(
+            self.client.post.call_args.args[1],
+            dict(
+                attemptId="run-1",
+                functionCaseId="C1",
+                caseName="显示记录名称",
+                stepsJson=row["stepsJson"],
+                timeoutMs=180000,
+            ),
+        )
+        self.assertEqual(self.client.get.call_count, 3)
+        self.client.get.assert_called_with(
+            "/replay/run",
+            headers=unittest.mock.ANY,
+            deadline_monotonic=unittest.mock.ANY,
+            stopped=unittest.mock.ANY,
+        )
+        self.sleep.assert_awaited_with(2)
+
+    def test_source_only_after_ambiguity(self):
+        source = _task()
+        self.task.bindings = source.bindings
+        self.meta["sourceRepository"] = source.payload.metadata["sourceRepository"]
+        self.browser.perform.side_effect = [{}, {"ambiguous": True}, {}]
+        (row,) = self.execute([OPEN, ASSERT, ASSERT, DONE])
+        self.assertEqual(row["metrics"]["sourceFilesRead"], 1)
+        self.assertTrue(self.artifact["sourceRepository"]["sourceConsulted"])
+        self.assertNotIn("locatorHints", self.agent.await_args_list[1].kwargs["input_text"])
+        self.assertIn("locatorHints", self.agent.await_args_list[2].kwargs["input_text"])
+
+    def test_partial_and_retry_merge(self):
+        (passed,) = self.execute([OPEN, ASSERT, DONE])
+        self.meta.update(retryCaseIds=["C2"], preservedCases=[passed])
+        self.meta["functionalCases"].append(dict(self.meta["functionalCases"][0], caseId="C2"))
+        rows = self.execute([OPEN, dict(sourceStepNo=1, quote=EXPECTED, excluded="不可表达"), DONE])
+        self.assertEqual(rows[0], passed)
+        self.assertEqual(rows[1]["status"], "partial")
+        self.assertEqual(rows[1]["stepMapping"][0]["expectationCoverage"][0]["status"], "excluded")
+        self.assertEqual([item["orderNo"] for item in self.yaml], [1, 2])
+        self.assertEqual(self.client.post.call_count, 2)
+
+    def test_cache_reused_only_after_success(self):
+        self.meta["functionalCases"].append(dict(self.meta["functionalCases"][0], caseId="C2"))
+        step = ASSERT["step"].copy()
+        del step["locatorValue"], step["locatorType"]
+        rows = self.execute(
+            [OPEN, ASSERT, DONE, OPEN, dict(ASSERT, step=step), DONE], [SUCCESS, SUCCESS]
+        )
+        self.assertEqual(rows[1]["metrics"]["cacheHits"], 1)
+        self.assertEqual(rows[1]["stepsJson"][1]["locatorValue"], "名称")
+
+    def test_defect_freezes_expectation_and_redacts(self):
+        self.browser.secret_values = {"SENSITIVE"}
+        self.browser.perform.side_effect = [{}, dict(mismatch=True)]
+        failure = dict(FAIL, errorMessage="断言失败 期望甲 实际SENSITIVE", tracePath="trace")
+        (row,) = self.execute([OPEN, ASSERT], [failure])
+        self.assertEqual(row["status"], "suspected_defect")
+        self.assertEqual(row["stepsJson"][-1]["operationValue"], "甲")
+        self.assertEqual(row["replay"]["tracePath"], "trace")
+        self.assertNotIn("SENSITIVE", str(row))
+        self.assertEqual(self.yaml, [])
+        self.assertEqual(self.summary["recordedSummary"]["suspectedDefect"], 1)
+
+    def test_repair_revalidates_then_replays_whole_case(self):
+        (row,) = self.execute([OPEN, ASSERT, DONE, PATCH], [FAIL, SUCCESS])
+        self.assertEqual(row["status"], "verified")
+        self.assertEqual(row["repairRounds"], 1)
+        self.assertEqual(row["stepsJson"][1]["locatorValue"], "name")
+        self.assertEqual(row["stepsJson"][1]["operationValue"], "甲")
+        self.assertEqual(self.client.post.call_count, 2)
+        self.assertEqual(self.browser.perform.await_count, 4)
+
+    def test_repair_bound(self):
+        (row,) = self.execute([OPEN, ASSERT, DONE, PATCH, {"waitMs": 300}], [FAIL] * 3)
+        self.assertEqual(row["repairRounds"], 2)
+        self.assertEqual(row["blockingCategory"], "repair_exhausted")
+        self.assertEqual(self.client.post.call_count, 3)
+        self.assertEqual(self.yaml, [])
+
+    def test_no_replay_for_incomplete_draft(self):
+        (row,) = self.execute([dict(OPEN, step=dict(OPEN["step"], missingFields=[{}]))])
+        self.assertEqual(row["status"], "blocked")
+        self.client.post.assert_not_called()
+
+    def test_distinct_write_data_and_no_secret_in_repair_prompt(self):
+        self.meta["writeMode"] = "allow_write"
+        self.browser.secret_values.add("Secret42!")
+        self.browser.observe.return_value = "Secret42!"
+        action = dict(
+            sourceStepNo=1,
+            step=dict(
+                keyword="input",
+                stepName="填入",
+                locatorType="label",
+                locatorValue="名称",
+                operationValue="record-__RUN_SUFFIX__",
+            ),
+        )
+        (row,) = self.execute([OPEN, action, ASSERT, DONE])
+        entered = self.browser.perform.await_args_list[1].args[0]["operationValue"]
+        replayed = row["stepsJson"][1]["operationValue"]
+        self.assertNotEqual(entered, replayed)
+        self.assertNotIn("__RUN_SUFFIX__", entered + replayed)
+        for call in self.agent.await_args_list[1:]:
+            self.assertNotIn("Secret42!", call.kwargs["input_text"])
+
+    def test_forbidden_repair_preserves_assertion(self):
+        (row,) = self.execute(
+            [OPEN, ASSERT, DONE, {"operationValue": "乙", "comparator": "contains"}], [FAIL]
+        )
+        self.assertEqual(row["blockingCategory"], "repair_exhausted")
+        self.assertEqual(row["stepsJson"][-1]["operationValue"], "甲")
+        self.client.post.assert_called_once()
+
+    def test_unknown_submit_outcome_never_retried(self):
+        self.meta["writeMode"] = "allow_write"
+        self.browser.wrote = True
+        (row,) = self.execute([OPEN, ASSERT, DONE], [dict(FAIL, errorMessage="timeout")])
+        self.assertEqual(row["blockingCategory"], "test_data")
+        self.client.post.assert_called_once()
+
+    def test_timeout_and_lost_receipt(self):
+        with patch.object(recorded_replay, "TIMEOUT_MS", 0):
+            (row,) = self.execute([OPEN, ASSERT, DONE])
+        self.assertEqual(row["blockingCategory"], "replay_unavailable")
+        self.client.post.reset_mock()
+        self.client.post.side_effect = httpx.ReadTimeout("SECRET")
+        (row,) = self.execute([OPEN, ASSERT, DONE])
+        self.assertEqual(row["blockingCategory"], "replay_unavailable")
+        self.assertNotIn("SECRET", str(row))
+        self.client.post.assert_called_once()
+
+    def test_failure_does_not_stop_remaining_cases(self):
+        self.meta["functionalCases"].append(dict(self.meta["functionalCases"][0], caseId="C2"))
+        rows = self.execute([{"block": "captcha"}, OPEN, ASSERT, DONE])
+        self.assertEqual(rows[0]["blockingCategory"], "captcha")
+        self.assertEqual(rows[1]["status"], "verified")
+        self.assertEqual(len(self.progress), 2)
+
+    def test_unauthorized_post_loses_lease(self):
+        from testing_agent_ai_worker.agent.cancellation import LeaseLostError
+
+        self.client.post.side_effect = httpx.HTTPStatusError(
+            "blocked",
+            request=httpx.Request("POST", "https://example.org"),
+            response=httpx.Response(403),
+        )
+        with (
+            bind_task_reads(
+                TaskReadLease("worker", "attempt", "proof", lambda: time.monotonic() + 90)
+            ),
+            self.assertRaises(LeaseLostError),
+        ):
+            post_task_input(self.client, "/replay", {})
+
+
+class BrowserTests(unittest.IsolatedAsyncioTestCase):
+    async def test_secret_resolution_redacts_snapshot_and_keeps_templates(self):
+        browser = RecordedBrowser(Mock(), {"url": "https://example.org"}, "https://example.org")
+        browser._code = AsyncMock(return_value="{}")
+        await browser._start()
+        client = Mock()
+        client.post.return_value = {
+            "values": {"password": "Secret42!"},
+            "secretNames": ["password"],
+        }
+        step = dict(keyword="input", operationValue="{{password}}")
+        await browser.perform(step, client, "/resolve")
+        client.post.assert_called_once_with("/resolve", {"names": ["password"]})
+        self.assertEqual(browser._code.call_args.args[1]["step"]["operationValue"], "Secret42!")
+        self.assertEqual(step["operationValue"], "{{password}}")
+        browser._require_origin = AsyncMock()
+        browser._call = AsyncMock(return_value="Secret42! Secret42%21")
+        self.assertNotIn("Secret42", await browser.observe())
+        with self.assertRaises(Blocked):
+            await browser.perform(
+                dict(keyword="open", operationValue="https://other.org"), client, "/resolve"
+            )
+
+    async def test_match_semantics(self):
+        self.assertNotIn("exact", _STEP)
+        for method in ("getByText", "getByLabel", "getByRole", "getByPlaceholder", "getByTestId"):
+            self.assertIn(method, _STEP)
+        self.assertIn("l.count()!==1", _STEP)
+        self.assertIn("!await l.isVisible()", _STEP)
+        self.assertIn("url.origin !== a.origin", _GUARD)
+
+
+class SnapshotTests(unittest.TestCase):
+    def test_recorded_environment_only_carries_names(self):
+        from testing_agent_ai_worker.platform.task_source import HttpClaimTaskSource
+        from tests.unit.test_task_source import FakePlatformHttpClient
+
+        client = FakePlatformHttpClient()
+        claim = client.post("/claim", {})
+        claim.update(taskType="ui_case_generate")
+        snapshot = client.snapshot("/snapshot")
+        snapshot.update(taskType="ui_case_generate", currentStage="ui_yaml")
+        snapshot["run"].update(
+            taskType="ui_case_generate",
+            uiWorkflowVersion="ui_recorded/1.0",
+            environmentId="env",
+            baseUrl="https://test",
+            environmentName="test",
+            writeMode="allow_write",
+            variables=[dict(name="password", value="SECRET")],
+            retryCaseIds=["C1"],
+            preservedCases=[],
+            uiDraftReplayUrl="/replay",
+            uiEnvVariablesResolveUrl="/resolve",
+        )
+        client.post = Mock(return_value=claim)
+        client.snapshot = Mock(return_value=snapshot)
+        task = HttpClaimTaskSource(
+            client, "/claim", "/snapshot/{task_id}", "/credentials/{task_id}", "worker"
+        ).poll_task()
+        meta = task.payload.metadata
+        self.assertEqual(meta["uiEnvironment"]["variableNames"], ["password"])
+        self.assertNotIn("SECRET", str(meta))
+        self.assertEqual(meta["writeMode"], "allow_write")
+        self.assertEqual(meta["retryCaseIds"], ["C1"])
+        self.assertEqual(meta["uiDraftReplayUrl"], "/replay")
+        self.assertEqual(meta["uiEnvVariablesResolveUrl"], "/resolve")
+
+
+@unittest.skipUnless(
+    Path("node_modules/.bin/playwright-mcp").exists(), "local Playwright MCP required"
+)
+class LocalBrowserTests(unittest.IsolatedAsyncioTestCase):
+    async def test_guarded_browser_against_local_form(self):
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        from testing_agent_ai_worker.config.models import UiGenerationConfig
+
+        requests = []
+
+        class Form(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(b"""
+                <p data-testid="name">Hello there</p>
+                <input placeholder="Username here">
+                <button onclick="fetch('/login',{method:'POST'})">Login</button>
+                <button onclick="fetch('/save',{method:'POST'})">Save</button>
+                <button onclick="fetch('/save',{method:'POST'})">Next</button>
+                <button onclick="fetch('/pay',{method:'POST'})">Payment</button>
+                <button>Alpha</button><button>Alphabet</button>
+                """)
+
+            def do_POST(self):
+                requests.append(self.path)
+                self.send_response(204)
+                self.end_headers()
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Form)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{server.server_port}"
+
+        async def click(label):
+            return await browser.perform(
+                dict(keyword="click", locatorType="role", locatorValue="button::" + label), None, ""
+            )
+
+        async with RecordedBrowser.start(dict(url=url), UiGenerationConfig()) as browser:
+            await browser.perform(
+                dict(
+                    keyword="input",
+                    locatorType="placeholder",
+                    locatorValue="Username",
+                    operationValue="abc",
+                    saveTo=[dict(name="saved", source="value")],
+                ),
+                None,
+                "",
+            )
+            self.assertEqual(browser.values["saved"], "abc")
+            for keyword, fields in [
+                ("clear", dict(locatorType="placeholder", locatorValue="Username")),
+                (
+                    "press",
+                    dict(locatorType="placeholder", locatorValue="Username", operationValue="Tab"),
+                ),
+                (
+                    "wait_text",
+                    dict(locatorType="test_id", locatorValue="name", operationValue="Hello"),
+                ),
+                (
+                    "assert_visible",
+                    dict(locatorType="text", locatorValue="Hello", operationValue="500"),
+                ),
+                (
+                    "assert_hidden",
+                    dict(locatorType="text", locatorValue="Missing", operationValue="500"),
+                ),
+                (
+                    "assert_text",
+                    dict(
+                        locatorType="text",
+                        locatorValue="Hello",
+                        operationValue="Hello there",
+                        comparator="eq",
+                    ),
+                ),
+                ("assert_url", dict(operationValue=url, comparator="contains")),
+                ("screenshot", {}),
+                ("sleep", dict(operationValue="5")),
+                ("dblclick", dict(locatorType="testid", locatorValue="name")),
+                ("reload", {}),
+                ("open", dict(operationValue="{{baseUrl}}")),
+            ]:
+                with self.subTest(keyword=keyword):
+                    result = await browser.perform(dict(keyword=keyword, **fields), None, "")
+                    self.assertFalse(
+                        result.get("ambiguous") or result.get("mismatch") or result.get("timing")
+                    )
+            self.assertTrue((await click("Alpha"))["ambiguous"])
+            await click("Login")
+            await asyncio.sleep(0.15)
+            self.assertEqual(requests, ["/login"])
+            with self.assertRaises(Blocked) as block:
+                await click("Save")
+            self.assertEqual(block.exception.category, "write_mode_required")
+            with self.assertRaises(Blocked) as block:
+                await click("Next")
+                await asyncio.sleep(0.15)
+                await browser.observe()
+            self.assertEqual(block.exception.category, "write_mode_required")
+        async with RecordedBrowser.start(
+            dict(url=url, writeMode="allow_write"), UiGenerationConfig()
+        ) as browser:
+            await click("Save")
+            await asyncio.sleep(0.15)
+            await browser.finish()
+            with self.assertRaises(Blocked) as block:
+                await click("Payment")
+            self.assertEqual(block.exception.category, "high_risk_action")
+        self.assertEqual(requests, ["/login", "/save"])

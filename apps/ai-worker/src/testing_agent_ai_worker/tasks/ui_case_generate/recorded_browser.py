@@ -1,0 +1,275 @@
+"""One isolated, origin-confined MCP session per recording."""
+
+import asyncio
+import re
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from urllib.parse import quote
+
+import httpx
+
+from testing_agent_ai_worker.config.models import UiGenerationConfig
+from testing_agent_ai_worker.platform.http_client import PlatformHttpClient
+from testing_agent_ai_worker.platform.task_reads import post_task_input
+
+from .completion import xpath_literal
+from .surface_browser import SurfaceBrowser, origin_of
+from .ui_variable_template import TOKEN_PATTERN, parse_tokens
+
+HIGH_RISK = (
+    r"批量删除|全部删除|删除全部|清空|注销|支付|付款|转账|发(?:送)?(?:短信|邮件)|全局权限|"
+    r"bulk.?delete|delete.?bulk|delete.?all|clear.?all|deactivate|pay(?:ments?)?\b|send.?(?:sms|email)|global.?permissions"
+)
+MUTATION = (
+    r"新增|创建|新建|保存|提交|确认|确定|删除|移除|修改|编辑|更新|发布|导入|上传|启用|禁用|"
+    r"create|add\b|save|submit|confirm|delete|remove|edit|update|publish|upload|import|enable|disable"
+)
+LOGIN = r"登录|登陆|sign.?in|log.?in"
+
+
+class Blocked(Exception):
+    def __init__(self, category: str, reason: str):
+        super().__init__(reason)
+        self.category = category
+        self.reason = reason
+
+
+_GUARD = r"""
+const ctx = page.context();
+ctx.__record = {block:null, wrote:false, pending:0};
+const writes = new Set();
+const settle = (req, uncertain) => {
+  if (!writes.delete(req)) return;
+  ctx.__record.pending--;
+  if (uncertain) ctx.__record.block='test_data';
+};
+ctx.on('requestfailed', req => settle(req,true));
+ctx.on('response', response => settle(response.request(),response.status()>=400));
+await ctx.routeWebSocket('**/*', socket => socket.close());
+await ctx.route('**/*', async route => {
+  const req = route.request(), url = new URL(req.url()), state = ctx.__record;
+  if (url.origin !== a.origin) return route.abort();
+  const safe = ['GET','HEAD','OPTIONS'].includes(req.method());
+  const login = req.method()==='POST' && state.login &&
+      /\/(login|sign[-_]?in|auth|session|token)\/?$/i.test(url.pathname);
+  const target = decodeURI(url.pathname + url.search);
+  if (new RegExp(a.high,'i').test(target)) state.block='high_risk_action';
+  else if (!safe && !login && !a.write) state.block='write_mode_required';
+  if (state.block) return route.abort();
+  if (!safe && !login) {
+    state.wrote=true;
+    writes.add(req);
+    state.pending++;
+  }
+  return route.continue();
+});
+await page.goto(a.url,{waitUntil:'domcontentloaded',timeout:20000});
+"""
+
+_STEP = r"""
+const state=page.context().__record, s=a.step, k=s.keyword, v=s.operationValue;
+const locate = ({locatorType:t,locatorValue:x}) => {
+  switch(t){
+    case 'css': return page.locator(x);
+    case 'xpath': return page.locator('xpath='+x);
+    case 'text': return page.getByText(x);
+    case 'label': return page.getByLabel(x);
+    case 'placeholder': return page.getByPlaceholder(x);
+    case 'testid': case 'test_id': return page.getByTestId(x);
+    case 'role': {
+      const [role,...parts]=x.split('::');
+      const r=x.startsWith('{') ? JSON.parse(x) : {role,name:parts.join('::')};
+      return page.getByRole(r.role,r.name ? {name:String(r.name)} : {});
+    }
+  }
+};
+const saved={}, timeout=8000, options={timeout};
+let actual=null, mismatch=false, submitted=false;
+try {
+  if(state.block) return {block:state.block};
+  if(new URL(page.url()).origin!==a.origin) return {block:'environment'};
+  const l=s.locatorType ? locate(s) : null;
+  if(l && k!=='assert_hidden'){
+    await l.waitFor({state:'visible',timeout:k==='assert_visible'? Number(v)||timeout : timeout});
+    if(await l.count()!==1 || !await l.isVisible()) return {ambiguous:true};
+  }
+  if(['click','dblclick','press'].includes(k)){
+    const label=await l.evaluate(el=>{
+      const button=el.closest('button,a,[role=button]') || el;
+      const submit=el.form?.querySelector('button[type=submit],input[type=submit],button:not([type])');
+      return [button.innerText,button.title,button.getAttribute('aria-label'),button.getAttribute('value'),
+        button.getAttribute('href'),submit?.innerText,submit?.getAttribute('value')].filter(Boolean).join(' ');
+    });
+    if(new RegExp(a.high,'i').test(label.replace(/\s+/g,''))) return {block:'high_risk_action'};
+    state.login=new RegExp(a.login,'i').test(label);
+    submitted=new RegExp(a.mutation,'i').test(label.replace(/\s+/g,''));
+    if(state.pending || (submitted && k==='dblclick')) return {block:'test_data'};
+    if(submitted && !a.write) return {block:'write_mode_required'};
+  }
+  switch(k){
+    case 'open': await page.goto(v,{timeout,waitUntil:'domcontentloaded'}); break;
+    case 'reload': await page.reload(options); break;
+    case 'click': await l.click(options); break;
+    case 'dblclick': await l.dblclick(options); break;
+    case 'input': case 'clear': await l.fill(k==='clear'?'':v,options); break;
+    case 'press': await l.press(v,options); break;
+    case 'assert_hidden': await l.waitFor({state:'hidden',timeout:Number(v)||timeout}); break;
+    case 'assert_visible': break;
+    case 'assert_text': case 'assert_url':
+      actual=l ? (await l.textContent(options)||'').trim() : page.url();
+      mismatch=s.comparator==='eq' ? actual!==v : !actual.includes(v);
+      break;
+    case 'wait_text': {
+      const end=Date.now()+timeout;
+      while(!(await l.textContent(options)||'').includes(v)){
+        if(Date.now()>=end) return {timing:true};
+        await page.waitForTimeout(200);
+      }
+      break;
+    }
+    case 'sleep': await page.waitForTimeout(Number(v)); break;
+    case 'screenshot': await page.screenshot({fullPage:true,timeout}); break;
+    default: return {block:'environment'};
+  }
+  for(const r of s.saveTo||[]){
+    let value=page.url();
+    if(r.source!=='url'){
+      const target=r.locatorType ? locate(r) : l;
+      try {
+        await target.waitFor({state:'attached',timeout});
+        if(await target.count()!==1) return {ambiguous:true};
+        if(r.source==='text'){
+          value=await target.textContent(options)||'';
+          if(r.trim!==false) value=value.trim();
+        } else if(r.source==='value') value=await target.inputValue(options);
+        else value=await target.getAttribute(r.attribute,options);
+      } catch(e){
+        if(r.defaultValue===undefined || e.name!=='TimeoutError') throw e;
+        value=r.defaultValue;
+      }
+    }
+    saved[r.name]=value||r.defaultValue||'';
+  }
+  return {block:state.block,saved,mismatch,wrote:state.wrote};
+} catch(e){
+  if(state.block) return {block:state.block};
+  if(submitted || state.wrote) return {block:'test_data'};
+  return s.locatorType ? {ambiguous:true} : {block:'environment'};
+} finally {state.login=false;}
+"""
+
+
+class RecordedBrowser(SurfaceBrowser):
+    @classmethod
+    @asynccontextmanager
+    async def start(
+        cls, credentials: dict, config: UiGenerationConfig
+    ) -> AsyncIterator["RecordedBrowser"]:
+        # MCP's nested task groups wrap exceptions escaping the context in ExceptionGroup.
+        blocked = None
+        async with super().start(credentials, config) as browser:
+            try:
+                yield browser
+            except Blocked as exc:
+                blocked = exc
+        if blocked:
+            raise blocked
+
+    async def _start(self) -> None:
+        self.write = self.credentials.get("writeMode") == "allow_write"
+        self.values = {"baseUrl": self.credentials["url"]}
+        self.wrote = False
+        await self._code(
+            _GUARD,
+            dict(origin=self.origin, url=self.credentials["url"], write=self.write, high=HIGH_RISK),
+        )
+
+    async def observe(self) -> str:
+        state = self._json_result(await self._code("return page.context().__record;", {}))
+        if state.get("block"):
+            raise Blocked(state["block"], "浏览器已拦截风险请求")
+        self.wrote |= bool(state.get("wrote"))
+        await self._require_origin()
+        raw = await self._call("browser_snapshot")
+        snapshot = raw.split("### Events", 1)[0].split("### Ran Playwright code", 1)[0]
+        snapshot = re.sub(r"(Page URL: [^?#\n]+)[?#][^\n]*", r"\1", snapshot)
+        snapshot = re.sub(r"(textbox.*?\[ref=[^\]]+\]:).*", r"\1", snapshot)
+        return self.redact(snapshot)[:16000]
+
+    async def finish(self) -> None:
+        await self.observe()
+        state = self._json_result(await self._code("return page.context().__record;", {}))
+        if state.get("block") or state.get("pending"):
+            raise Blocked(state.get("block") or "test_data", "提交结果不明，请先查证")
+
+    async def route(self) -> str:
+        return await self._evaluate("return location.pathname + location.hash;", {})
+
+    async def perform(self, step: dict, client: PlatformHttpClient, resolve_url: str) -> dict:
+        rendered = step.copy()
+        for field in ("operationValue", "locatorValue"):
+            raw = step.get(field)
+            if not isinstance(raw, str):
+                continue
+            names = {t.name for t in parse_tokens(raw)}
+            missing = sorted(names - self.values.keys())
+            if missing:
+                if not resolve_url:
+                    raise Blocked("test_data", "缺少环境变量解析接口")
+                try:
+                    result = await asyncio.to_thread(
+                        post_task_input, client, resolve_url, {"names": missing}
+                    )
+                except (httpx.HTTPError, ValueError):
+                    raise Blocked("environment", "环境变量解析失败") from None
+                values = (result or {}).get("values") or {}
+                if any(name not in values for name in missing):
+                    raise Blocked("test_data", "缺少所需环境变量")
+                for name in missing:
+                    value = str(values[name])
+                    self.values[name] = value
+                    if name in result.get("secretNames", []):
+                        self.secret_values.update((value, quote(value, safe="")))
+
+            def replace(match: re.Match) -> str:
+                name = match[1].split("|")[0].strip()
+                if name not in self.values:
+                    raise Blocked("test_data", "不支持的变量表达式")
+                value = self.values[name]
+                if field == "operationValue" and step["keyword"] == "open" and name != "baseUrl":
+                    return quote(value, safe="")
+                if field == "locatorValue":
+                    if step["locatorType"] == "xpath":
+                        return xpath_literal(value)
+                    if step["locatorType"] == "css":
+                        return "".join(f"\\{ord(c):x} " for c in value)
+                return value
+
+            rendered[field] = TOKEN_PATTERN.sub(replace, raw)
+        if step["keyword"] == "open" and origin_of(rendered["operationValue"]) != self.origin:
+            raise Blocked("environment", "禁止跨源访问")
+        if (
+            step["keyword"] in {"sleep", "assert_visible", "assert_hidden"}
+            and not (0 if step["keyword"] == "sleep" else 1)
+            <= int(rendered["operationValue"])
+            <= 30000
+        ):
+            raise Blocked("environment", "等待时间超出录制范围")
+        result = self._json_result(
+            await self._code(
+                _STEP,
+                dict(
+                    step=rendered,
+                    origin=self.origin,
+                    write=self.write,
+                    high=HIGH_RISK,
+                    mutation=MUTATION,
+                    login=LOGIN,
+                ),
+            )
+        )
+        if category := result.get("block"):
+            raise Blocked(category, "操作被拦截或提交结果不明，请先核实实际状态")
+        self.wrote |= bool(result.get("wrote"))
+        self.values.update(result.pop("saved", {}))
+        return result
