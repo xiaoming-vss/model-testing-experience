@@ -26,7 +26,7 @@ vi.mock('@/domain/projects/hooks/useProjectRequirementOptions', () => {
 let authorization = 'gitlab'
 vi.mock('./UiGenerationInputsModal', () => ({
   UiGenerationInputsModal: ({ onSubmit }: { onSubmit: (inputs: unknown) => Promise<unknown> }) =>
-    <button onClick={() => void onSubmit({ connectionId: 'llm', instruction: '盘点', gitlabConnectionId: authorization, browserRevision: 'same-browser', uiSurfaceBrowser: { url: 'https://test.example.test', loginNote: '账号 test，密码 fixture' }, sourceProfileCandidateId: 'profile-a', sourceRepositoryId: 'repo-a', sourceCommitMode: 'profile' }).catch(() => undefined)}>确认 UI 输入</button>,
+    <button onClick={() => void onSubmit({ connectionId: 'llm', instruction: '盘点', gitlabConnectionId: authorization, browserRevision: 'same-browser', functionCaseIds: ['fc-1'], uiSurfaceBrowser: { url: 'https://test.example.test', loginNote: '账号 test，密码 fixture' }, sourceProfileCandidateId: 'profile-a', sourceRepositoryId: 'repo-a', sourceCommitMode: 'profile' }).catch(() => undefined)}>确认 UI 输入</button>,
 }))
 vi.mock('./RevisionSidePanel', () => ({
   RevisionSidePanel: ({ value, onChange, onAddAttachment, onSubmit, onCancel }: { value: string; onChange: (value: string) => void; onAddAttachment?: (item: { fileId: string; name: string }) => void; onSubmit: (result: { connectionId: string }) => void; onCancel: () => void }) =>
@@ -819,7 +819,7 @@ it('UI 首阶段把当前画像、仓库、测试环境和个人授权作为候�
   fireEvent.click(screen.getByRole('button', { name: '生成新版本' }))
   fireEvent.click(screen.getByRole('button', { name: '确认 UI 输入' }))
   await waitFor(() => expect(generationCandidatesApi.run).toHaveBeenCalledWith('req', 'ui', 'ui_surface', expect.objectContaining({
-    sourceProfileCandidateId: 'profile-a', sourceRepositoryId: 'repo-a', sourceCommitMode: 'profile', uiSurfaceBrowser: { url: 'https://test.example.test', loginNote: '账号 test，密码 fixture' }, gitlabConnectionId: 'gitlab',
+    functionCaseIds: ['fc-1'], sourceProfileCandidateId: 'profile-a', sourceRepositoryId: 'repo-a', sourceCommitMode: 'profile', uiSurfaceBrowser: { url: 'https://test.example.test', loginNote: '账号 test，密码 fixture' }, gitlabConnectionId: 'gitlab',
   })))
   const calls = vi.mocked(generationCandidatesApi.run).mock.calls
   for (const connection of ['gitlab', 'another-gitlab']) {
@@ -1202,23 +1202,48 @@ it('确认期间接口配置刷新仍校验点击时的来源令牌', async () =
     expect.objectContaining({ requiredCurrentSource: expect.objectContaining({ expectedCurrentToken: 'token-a' }) })))
 })
 
-it('UI YAML 直接预览项目用例库的覆盖绑定与同名冲突，无需测试集', async () => {
+it.each([false, true])('UI YAML 直接预览项目用例库的覆盖绑定与同名冲突，无需测试集（录制模式 %s）', async recorded => {
+  const uiRecordedCases: CurrentStage['uiRecordedCases'] = recorded ? {
+    schemaVersion: 'ui_recorded_cases/1.0', environmentId: 'env', environmentName: '测试', baseUrl: 'https://qa.test',
+    sourceRepository: null, writeMode: 'read_only', cases: [{
+      functionCaseId: 'f1', functionCaseTitle: '表单登录', name: '登录', module: '认证', status: 'partial',
+      coverage: 'partial', limitations: ['不含验证码'], blockingCategory: null, blockingReason: null, repairRounds: 0,
+      stepsJson: [], stepMapping: [], metrics: { exploreDurationMs: 1, replayDurationMs: 1, llmCalls: 1, cacheHits: 0, sourceFilesRead: 0 },
+      replay: { runId: 'run', status: 'success', durationMs: 1, failedStepOrder: null, errorMessage: '', tracePath: '', stepResults: [] },
+    }],
+  } : null
   vi.spyOn(api, 'getProjectUiTestSuites').mockResolvedValue(Object.assign([], { items: [], total: 0 }))
   vi.mocked(generationCandidatesApi.previewImport).mockResolvedValue({
     currentToken: 'current-token', fullLineageHash: 'lineage', contentHash: 'content', basisHash: 'basis',
     candidateId: 'old', targetId: 'project', previewToken: 'preview', conflicts: [{ normalizedName: '登录' }],
     previewExpiresAt: Math.floor(Date.now() / 1000) + 60, requiresConfirmation: true,
-    uiImportItems: [{ name: '登录', module: '认证', stepCount: 1, softwareRepositoryId: 'repo', conflictCaseId: 'old-case',
+    uiImportItems: [{ name: '登录', module: '认证', stepCount: 1, softwareRepositoryId: recorded ? null : 'repo', conflictCaseId: 'old-case',
       bindings: [{ functionCaseId: 'f1', functionCaseTitle: '表单登录', coverage: 'partial', limitations: '不含验证码' }] }],
   })
   vi.mocked(generationCandidatesApi.importCurrent).mockResolvedValue({
     imported: true, replayed: false, requiresConfirmation: false, changedCaseIds: ['old-case'], conflicts: [], importRecords: [],
   })
-  setup({ stage: 'ui_yaml', format: 'yaml', content: '- name: 登录' }, { ...stage, stage: 'ui_yaml', label: '用例 YAML' }, 'ui')
+  setup({ stage: 'ui_yaml', format: 'yaml', content: '- name: 登录', uiRecordedCases }, { ...stage, stage: 'ui_yaml', label: '用例 YAML' }, 'ui')
+  if (recorded) {
+    expect(await screen.findByText('部分覆盖 1')).toBeInTheDocument()
+    fireEvent.click(screen.getByText('查看 YAML'))
+    expect(await screen.findByDisplayValue('- name: 登录')).toBeInTheDocument()
+  }
   fireEvent.click(await screen.findByRole('button', { name: '预览并导入' }))
   await waitFor(() => expect(screen.getByText(/表单登录.*部分覆盖.*不含验证码/)).toBeInTheDocument())
   expect(screen.getByText(/当前项目 · UI 用例库/)).toBeInTheDocument()
   expect(vi.mocked(generationCandidatesApi.previewImport).mock.calls[0][3]).not.toHaveProperty('targetId')
   fireEvent.click(screen.getByText('确认覆盖并导入'))
   await waitFor(() => expect(generationCandidatesApi.importCurrent).toHaveBeenCalledWith('req', 'ui', 'ui_yaml', expect.objectContaining({ confirmOverwrite: true })))
+})
+
+it('UI YAML 没有上游候选时也能打开录制配置', async () => {
+  vi.spyOn(api, 'getProjectUiTestSuites').mockResolvedValue([] as never)
+  vi.spyOn(api, 'getApiEnvironments').mockResolvedValue([] as never)
+  vi.spyOn(api, 'getProjectFunctionTestCases').mockResolvedValue([] as never)
+  setup({ candidateId: null, content: null, stage: 'ui_yaml' },
+    { ...stage, state: 'not_started', stage: 'ui_yaml', upstreamStages: ['ui_surface', 'ui_design'] }, 'ui')
+  fireEvent.click(await screen.findByRole('button', { name: '录制式单用例生成（试点）' }))
+  expect(await screen.findByRole('button', { name: '开始录制' })).toBeDisabled()
+  expect(await screen.findByText(/当前需求没有有效的正式功能用例/)).toBeInTheDocument()
 })

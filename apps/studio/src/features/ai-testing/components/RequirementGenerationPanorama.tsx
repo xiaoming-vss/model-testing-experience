@@ -259,7 +259,7 @@ export function RequirementGenerationPanorama({ actorId, requirementId, requirem
             busy={Boolean(sourceChain?.busy || sourceChain?.stages.some(item => item.state === 'running'))}
             existingSource={showUiSourceSnapshot ? uiSourceSnapshot.data : undefined}
             snapshotLoading={showUiSourceSnapshot && uiSourceSnapshot.isPending}
-            onOpenCandidate={() => { void openUiCandidateStage(requirementId, uiConfigurationRequestId, sourceChain, overview.refetch, entry => openStageContent('ui', entry)) }}
+            onOpenCandidate={target => { void openUiCandidateStage(target, requirementId, uiConfigurationRequestId, sourceChain, overview.refetch, entry => openStageContent('ui', entry)) }}
             onOpenProfile={openProfileGuide} /> : null}
           {!extractionReading && activeChain?.kind === 'api' && activeStage?.blockedReason ? <section className="gc-inspector-section">
             <Alert showIcon type="info" title={activeStage.blockedReason} />
@@ -283,6 +283,7 @@ export function RequirementGenerationPanorama({ actorId, requirementId, requirem
 }
 
 async function openUiCandidateStage(
+  target: 'ui_surface' | 'ui_yaml',
   requirementId: string,
   requestId: string,
   sourceChain: GenerationChain | undefined,
@@ -296,7 +297,7 @@ async function openUiCandidateStage(
     const result = await refetchOverview()
     if (result.error) throw result.error
     const uiChain = result.data?.chains.find(item => item.kind === 'ui')
-    const entry = uiChain?.stages.find(item => item.stage === 'ui_surface')
+    const entry = uiChain?.stages.find(item => item.stage === target)
     if (!uiChain?.candidateMode || !entry) throw new Error('UI 候选工作区尚未就绪，请刷新后重试')
     onOpen(entry)
   } catch (error) {
