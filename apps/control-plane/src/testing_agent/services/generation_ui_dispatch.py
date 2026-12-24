@@ -18,7 +18,11 @@ from testing_agent.repositories.generation_candidate_storage import (
     lock_stage_content,
 )
 from testing_agent.repositories.generation_root_inputs import lock_ui_repository_cases_source
-from testing_agent.schemas.generation_candidates import CandidateRunRequest
+from testing_agent.schemas.generation_candidates import (
+    CandidateRunRequest,
+    RecordedDispatch,
+    UiRecordedRunRequest,
+)
 from testing_agent.services.generation_application_scope import (
     GenerationApplicationScope,
     GenerationParentIdentity,
@@ -69,7 +73,9 @@ class UiCandidateDispatch:
     ) -> tuple[str, bool]:
         if request.ui_surface_browser is not None and stage != "ui_surface":
             raise ErrBadRequest()
-        if self.chain.ui_sources is None:
+        recorded = request.recorded if isinstance(request, RecordedDispatch) else None
+        initial = recorded if isinstance(recorded, UiRecordedRunRequest) else None
+        if self.chain.ui_sources is None and not recorded:
             raise dynamic_error(ErrBadRequest, "UI 仓库源码解析未配置")
         if request.request_id is None:
             raise ErrBadRequest()
@@ -97,8 +103,20 @@ class UiCandidateDispatch:
         current_profile = None
         prepared_document = None
         selected = None
-        if stage == "ui_surface":
-            if not request.source_repository_id or self.chain.files is None:
+        source: dict[str, Any]
+        if initial and not initial.source_repository_id:
+            source = {
+                "sourceKind": "browser",
+                "sourceType": "browser",
+                "sourceContent": "",
+                "bindings": [],
+                "sourceRepository": None,
+            }
+        elif stage == "ui_surface" or initial:
+            inputs = initial or request
+            if self.chain.ui_sources is None:
+                raise ErrBadRequest()
+            if not inputs.source_repository_id or self.chain.files is None:
                 raise dynamic_error(ErrBadRequest, "请选择当前画像中的前端仓库")
             if request.function_case_ids is not None and (
                 not request.function_case_ids
@@ -109,16 +127,16 @@ class UiCandidateDispatch:
             current_profile = await reader.read(requirement_id=requirement_id, actor_id=actor_id)
             if current_profile is None:
                 raise dynamic_error(ErrBadRequest, "请先采用仓库画像")
-            if request.source_profile_candidate_id and (
-                request.source_profile_candidate_id != current_profile.candidate_id
+            if inputs.source_profile_candidate_id and (
+                inputs.source_profile_candidate_id != current_profile.candidate_id
             ):
                 raise SourceClosureError("concurrent_change")
             resolved = await self.chain.ui_sources.resolve_current(
                 current=current_profile,
                 project_id=parent.project_id,
                 user_id=actor_id,
-                repository_id=request.source_repository_id,
-                commit_mode=request.source_commit_mode,
+                repository_id=inputs.source_repository_id,
+                commit_mode=inputs.source_commit_mode,
                 gitlab_connection_id=request.gitlab_connection_id,
             )
             await self.session.rollback()
@@ -126,7 +144,7 @@ class UiCandidateDispatch:
                 self.session, requirement_id=requirement_id, files=self.chain.files
             )
             await self.session.rollback()
-            source: dict[str, Any] = {
+            source = {
                 "sourceKind": "repository",
                 "sourceType": "repository",
                 "sourceContent": "",
@@ -151,21 +169,24 @@ class UiCandidateDispatch:
             source = deepcopy(selected.source)
             repository = source.get("sourceRepository")
             bindings = source.get("bindings")
-            if (
-                not isinstance(repository, dict)
-                or not isinstance(bindings, list)
-                or len(bindings) != 1
-                or not isinstance(bindings[0], dict)
-            ):
-                raise SourceClosureError("source_unknown")
-            rebound = await self.chain.ui_sources.rebind_frozen(
-                repository=repository,
-                binding=bindings[0],
-                project_id=parent.project_id,
-                user_id=actor_id,
-                gitlab_connection_id=request.gitlab_connection_id,
-            )
-            source["bindings"] = [rebound]
+            if not recorded or repository:
+                if self.chain.ui_sources is None:
+                    raise ErrBadRequest()
+                if (
+                    not isinstance(repository, dict)
+                    or not isinstance(bindings, list)
+                    or len(bindings) != 1
+                    or not isinstance(bindings[0], dict)
+                ):
+                    raise SourceClosureError("source_unknown")
+                rebound = await self.chain.ui_sources.rebind_frozen(
+                    repository=repository,
+                    binding=bindings[0],
+                    project_id=parent.project_id,
+                    user_id=actor_id,
+                    gitlab_connection_id=request.gitlab_connection_id,
+                )
+                source["bindings"] = [rebound]
             await self.session.rollback()
 
         if before_project_lock is not None:
@@ -193,7 +214,7 @@ class UiCandidateDispatch:
                 source_id=current_profile.candidate_id,
                 expected=current_profile,
             )
-        else:
+        elif not initial:
             assert selected is not None
             verified = await read_selected_ui_surface_source(
                 self.session, requirement_id=requirement_id, request=request
@@ -201,27 +222,34 @@ class UiCandidateDispatch:
             if verified != selected:
                 raise SourceClosureError("concurrent_change")
 
-        binding = source["bindings"][0]
-        repository_id = str(binding.get("softwareRepositoryId") or binding.get("bindingId") or "")
-        repository = await self.session.scalar(
-            select(SoftwareRepository)
-            .where(SoftwareRepository.software_repository_id == repository_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
-        if repository is None or repository.project_id != parent.project_id:
-            raise SourceClosureError("source_stale")
-        access = await self.chain.ui_sources.resolve_binding_access(
-            parent.project_id, actor_id, binding, gitlab_connection_id=binding["connectionId"]
-        )
-        source_repository = source.get("sourceRepository")
-        if (
-            access.connection_id != binding["connectionId"]
-            or not isinstance(source_repository, dict)
-            or access.base_url.rstrip("/").lower()
-            != str(source_repository.get("instanceUrl") or "").rstrip("/").lower()
-        ):
-            raise SourceClosureError("concurrent_change")
+        if source.get("bindings"):
+            if self.chain.ui_sources is None:
+                raise ErrBadRequest()
+            binding = source["bindings"][0]
+            repository_id = str(
+                binding.get("softwareRepositoryId") or binding.get("bindingId") or ""
+            )
+            repository = await self.session.scalar(
+                select(SoftwareRepository)
+                .where(SoftwareRepository.software_repository_id == repository_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            if repository is None or repository.project_id != parent.project_id:
+                raise SourceClosureError("source_stale")
+            access = await self.chain.ui_sources.resolve_binding_access(
+                parent.project_id, actor_id, binding, gitlab_connection_id=binding["connectionId"]
+            )
+            source_repository = source.get("sourceRepository")
+            if (
+                access.connection_id != binding["connectionId"]
+                or not isinstance(source_repository, dict)
+                or access.base_url.rstrip("/").lower()
+                != str(source_repository.get("instanceUrl") or "").rstrip("/").lower()
+            ):
+                raise SourceClosureError("concurrent_change")
+            if recorded:
+                source_repository["softwareRepositoryId"] = repository_id
         source.update(
             {
                 "taskId": task.task_id,
@@ -234,6 +262,21 @@ class UiCandidateDispatch:
                 "generationChainManaged": True,
             }
         )
+        if recorded:
+            from testing_agent.services.ui_draft_replay import recorded_environment
+
+            env_id = recorded.environment_id or source["environmentId"]
+            source.update(
+                await recorded_environment(self.session, parent.project_id, actor_id, env_id)
+            )
+            source.update(
+                uiWorkflowVersion="ui_recorded/1.0",
+                writeMode=recorded.write_mode or source["writeMode"],
+                uiSourceBatchId=str(uuid4()),
+                hasLoginNote=bool(recorded.ephemeral_login_note),
+            )
+            if initial:
+                source["functionalCases"] = [{"caseId": key} for key in initial.function_case_ids]
         if stage == "ui_surface":
             cases = await self.chain.tasks.list_ui_source_cases(
                 requirement_id, request.function_case_ids
@@ -277,6 +320,14 @@ class UiCandidateDispatch:
         root, cases = await lock_ui_repository_cases_source(
             self.session, task=task, frozen_source=source
         )
+        if recorded and not initial:
+            originals = {c["caseId"]: c for c in source["functionalCases"]}
+            if any(
+                c != originals[c["caseId"]]
+                for c in cases
+                if c["caseId"] not in recorded.function_case_ids
+            ):
+                raise SourceClosureError("source_stale")
         source["functionalCases"] = cases
         result = await dispatch_candidate_stage(
             self.session,

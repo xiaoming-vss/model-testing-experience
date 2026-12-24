@@ -5101,7 +5101,12 @@ def upgrade() -> None:
         ),
         sa.Column("id", sa.Integer(), autoincrement=True, nullable=False, comment="数据库内部主键"),
         sa.Column("run_id", sa.String(length=64), nullable=False, comment="运行业务标识"),
-        sa.Column("case_id", sa.String(length=64), nullable=False, comment="测试用例业务标识"),
+        sa.Column(
+            "case_id",
+            sa.String(length=64),
+            nullable=True,
+            comment="测试用例业务标识，AI 草稿回放时为空",
+        ),
         sa.Column(
             "suite_id",
             sa.String(length=64),
@@ -5160,7 +5165,7 @@ def upgrade() -> None:
             "trigger_type",
             sa.String(length=20),
             nullable=False,
-            comment="运行触发方式：manual/live_debug",
+            comment="运行触发方式：manual/live_debug/ai_draft_replay",
         ),
         sa.Column(
             "status",

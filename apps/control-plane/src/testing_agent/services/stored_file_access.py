@@ -133,11 +133,17 @@ async def require_file_resource(session: AsyncSession, row: StoredFile) -> None:
         elif task.task_type == "case_debug":
             run_query = (
                 select(UiTestCaseRun.requirement_id)
-                .join(UiTestCase, UiTestCase.case_id == UiTestCaseRun.case_id)
+                .outerjoin(UiTestCase, UiTestCase.case_id == UiTestCaseRun.case_id)
                 .where(
                     UiTestCaseRun.run_id == task.run_id,
                     UiTestCaseRun.project_id == row.project_id,
-                    UiTestCase.project_id == row.project_id,
+                    or_(
+                        UiTestCase.project_id == row.project_id,
+                        and_(
+                            UiTestCaseRun.case_id.is_(None),
+                            UiTestCaseRun.trigger_type == "ai_draft_replay",
+                        ),
+                    ),
                 )
             )
         else:

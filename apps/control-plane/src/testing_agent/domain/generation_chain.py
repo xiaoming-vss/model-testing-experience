@@ -165,7 +165,12 @@ def is_final_stage(kind: str, stage: str) -> bool:
     return rule.final if rule else stage in _AUXILIARY.get(kind, {})
 
 
-def upstream_stages(kind: str, stage: str) -> tuple[str, ...]:
+def upstream_stages(
+    kind: str, stage: str, *, root_kinds: frozenset[str] = frozenset()
+) -> tuple[str, ...]:
+    """Only a server-frozen recording root can replace the UI design and surface."""
+    if (kind, stage) == ("ui", "ui_yaml") and root_kinds == {"ui_recorded_cases"}:
+        return ()
     rule = STAGE_DEFINITIONS.get(kind, {}).get(stage)
     return rule.required if rule else ()
 

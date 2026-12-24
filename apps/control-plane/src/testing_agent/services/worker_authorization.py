@@ -109,7 +109,10 @@ async def authorize_execution(
         if not await session.scalar(select(User.user_id).where(User.user_id == authority.actor)):
             raise ErrForbidden()
         await require_project_id(session, authority.actor, authority.project_id)
-        if task.domain == "api":
+        if (
+            task.domain == "api"
+            or getattr(authority.run, "trigger_type", None) == "ai_draft_replay"
+        ):
             await authorized_environment_vars(
                 session, authority.actor, authority.run.environment_id
             )

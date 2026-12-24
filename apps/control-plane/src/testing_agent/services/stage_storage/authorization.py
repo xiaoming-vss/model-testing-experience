@@ -133,6 +133,7 @@ async def authorize_worker_actor(
         task.project_id,
         action="execute"
         if task.task_type in {"test_order_case_visualization", MATCH_TYPE, "perf_case_generate"}
+        or source.get("uiWorkflowVersion") == "ui_recorded/1.0"
         or source.get("apiMatchContext")
         or (task.task_type == "api_case_generate" and CONFIG_REF in source)
         else "read",

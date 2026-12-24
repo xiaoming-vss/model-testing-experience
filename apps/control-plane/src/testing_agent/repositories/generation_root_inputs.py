@@ -313,7 +313,10 @@ async def lock_ui_repository_cases_source(
     material = frozen_source.get("uiSurfaceMaterial")
     if isinstance(material, dict):
         payload["uiSurfaceMaterial"] = material
-    root = fingerprint_root_input("ui_repository_cases", payload)
+    if frozen_source.get("uiWorkflowVersion") == "ui_recorded/1.0":
+        root = fingerprint_root_input("ui_recorded_cases", {**frozen_source, **payload})
+    else:
+        root = fingerprint_root_input("ui_repository_cases", payload)
     return root, snapshot
 
 

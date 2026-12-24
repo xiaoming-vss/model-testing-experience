@@ -14,8 +14,10 @@ from testing_agent.modules.generation.handlers.generation_candidate_workflow imp
     preview_candidate_adoption,
     preview_current_import,
     preview_ui_import,
+    retry_recorded_ui,
     revise_candidate_stage,
     run_candidate_stage,
+    run_recorded_ui,
 )
 from testing_agent.modules.generation.handlers.generation_candidates import (
     check_ui_candidate_source,
@@ -280,6 +282,14 @@ router.post(
     "/requirements/{requirement_id}/generation/{kind}/stages/{stage}/candidate-run",
     response_model=ApiResponse[CandidateRunResult],
 )(run_candidate_stage)
+router.post(
+    "/requirements/{requirement_id}/generation/ui/recorded-runs",
+    response_model=ApiResponse[CandidateRunResult],
+)(run_recorded_ui)
+router.post(
+    "/requirements/{requirement_id}/generation/ui/recorded-runs/{candidate_id}/retry-cases",
+    response_model=ApiResponse[CandidateRunResult],
+)(retry_recorded_ui)
 router.post(
     "/requirements/{requirement_id}/generation/{kind}/stages/{stage}/adoption/check",
     response_model=ApiResponse[AdoptionCheck],

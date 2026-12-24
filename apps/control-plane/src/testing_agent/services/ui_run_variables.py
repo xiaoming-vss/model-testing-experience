@@ -83,6 +83,7 @@ async def write_run_variables(
 
     results: list[WriteUiRunVariableResult] = []
     records: list[dict[str, Any]] = []
+    draft = getattr(authority.run, "trigger_type", None) == "ai_draft_replay"
     for item in items:
         existing = await session.scalar(
             select(ApiEnvironmentVar).where(
@@ -95,22 +96,24 @@ async def write_run_variables(
             previous = ""
             secret = False
             masked_previous = None
-            session.add(
-                ApiEnvironmentVar(
-                    env_var_id=new_id(),
-                    environment_id=environment.environment_id,
-                    var_key=item["name"],
-                    value=item["value"],
-                    description="",
-                    is_secret=False,
-                    secret_user_id="",
+            if not draft:
+                session.add(
+                    ApiEnvironmentVar(
+                        env_var_id=new_id(),
+                        environment_id=environment.environment_id,
+                        var_key=item["name"],
+                        value=item["value"],
+                        description="",
+                        is_secret=False,
+                        secret_user_id="",
+                    )
                 )
-            )
         else:
             previous = existing.value
             secret = bool(existing.is_secret)
             masked_previous = "********" if secret else previous
-            existing.value = item["value"]
+            if not draft:
+                existing.value = item["value"]
         results.append(
             WriteUiRunVariableResult(
                 name=item["name"],
@@ -182,6 +185,12 @@ async def _run_environment(session: AsyncSession, run: Any) -> ApiEnvironment:
     environment = await session.scalar(
         select(ApiEnvironment).where(ApiEnvironment.environment_id == environment_id)
     )
+    if getattr(run, "trigger_type", None) == "ai_draft_replay" and (
+        not environment
+        or environment.project_id != run.project_id
+        or environment.base_url != (run.snapshot_json or {}).get("environment", {}).get("baseUrl")
+    ):
+        raise ErrBadRequest()
     if environment is None or environment.kind != "ui":
         raise ErrBadRequest()
     return environment

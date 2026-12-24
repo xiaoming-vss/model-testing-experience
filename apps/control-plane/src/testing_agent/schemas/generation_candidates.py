@@ -144,6 +144,42 @@ class CandidateRunRequest(CandidateContract):
         return self
 
 
+class UiRecordedInputs(CandidateContract):
+    request_id: UUID
+    connection_id: Identifier
+    function_case_ids: list[Identifier] = Field(min_length=1)
+    gitlab_connection_id: str = Field(default="", max_length=64)
+    ephemeral_login_note: SecretStr | None = Field(default=None, max_length=1000)
+    instruction: str = ""
+
+    @model_validator(mode="after")
+    def unique_cases(self) -> UiRecordedInputs:
+        if len(set(self.function_case_ids)) != len(self.function_case_ids):
+            raise ValueError("功能用例不可重复")
+        return self
+
+
+class UiRecordedRunRequest(UiRecordedInputs):
+    environment_id: Identifier
+    write_mode: Literal["read_only", "allow_write"] = "read_only"
+    source_repository_id: Identifier | None = None
+    source_profile_candidate_id: Identifier | None = None
+    source_commit_mode: Literal["profile", "latest"] = "profile"
+
+
+class UiRecordedRetryRequest(UiRecordedInputs):
+    expected_candidate_token: Identifier
+    environment_id: Identifier | None = None
+    write_mode: Literal["read_only", "allow_write"] | None = None
+
+
+class RecordedDispatch(CandidateRunRequest):
+    """Internal command, never accepted by the generic candidate endpoint."""
+
+    recorded: UiRecordedRunRequest | UiRecordedRetryRequest
+    retry_candidate_id: str | None = None
+
+
 class CandidateSummaryView(CandidateContract):
     candidate_id: Identifier
     snapshot_id: Identifier
@@ -197,6 +233,9 @@ class CandidateReferenceView(CandidateContract):
 
 
 class CandidateDetailView(CandidateSummaryView):
+    ui_recorded_cases: dict[str, JsonValue] | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
     blocking_references: list[CandidateReferenceView] = Field(default_factory=list)
     agent_check: CheckView | None = Field(default=None, exclude_if=lambda v: v is None)
     perf_review: dict[str, JsonValue] | None = Field(default=None, exclude_if=lambda v: v is None)
@@ -422,6 +461,9 @@ class UpstreamDriftView(CandidateContract):
 
 
 class CurrentStageView(CandidateContract):
+    ui_recorded_cases: dict[str, JsonValue] | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
     upstream_drift: list[UpstreamDriftView] = Field(default_factory=list)
     function_review: dict[str, Literal["confirm", "reject"]] | None = Field(
         default=None, exclude_if=lambda v: v is None

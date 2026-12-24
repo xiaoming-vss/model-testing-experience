@@ -293,6 +293,11 @@ class CandidateQueries:
                 ),
                 "content": candidate.content,
                 "format": candidate.format,
+                "ui_recorded_cases": (
+                    (candidate.source_snapshot_json or {}).get("config") or {}
+                ).get("uiRecordedCases")
+                if stage == "ui_yaml"
+                else None,
                 "source_inputs": _ui_source(kind, candidate.source_snapshot_json),
                 "material_content": _material_content(kind, stage, candidate.source_snapshot_json),
                 "source_trace": _source_trace(candidate.source_manifest_json),
@@ -365,6 +370,11 @@ class CandidateQueries:
             ]
             if stage == "perf_cases"
             else [],
+            ui_recorded_cases=((slot.source_snapshot_json or {}).get("config") or {}).get(
+                "uiRecordedCases"
+            )
+            if stage == "ui_yaml"
+            else None,
             source_inputs=_ui_source(kind, slot.source_snapshot_json),
             material_content=_material_content(kind, stage, slot.source_snapshot_json),
             source_trace=trace,

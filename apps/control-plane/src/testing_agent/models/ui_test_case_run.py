@@ -30,14 +30,14 @@ class UiTestCaseRun(Base):
     run_id: Mapped[str] = mapped_column(
         String(64), unique=True, nullable=False, comment="运行业务标识"
     )
-    case_id: Mapped[str] = mapped_column(
+    case_id: Mapped[str | None] = mapped_column(
         String(64),
         ForeignKey(
             "ui_test_cases.case_id", name="fk_ui_test_case_runs_case_id", ondelete="CASCADE"
         ),
         index=True,
-        nullable=False,
-        comment="测试用例业务标识",
+        nullable=True,
+        comment="测试用例业务标识，AI 草稿回放时为空",
     )
     suite_id: Mapped[str | None] = mapped_column(
         String(64), index=True, nullable=True, comment="运行上下文的测试集业务标识，独立调试时为空"
@@ -67,7 +67,10 @@ class UiTestCaseRun(Base):
         String(64), index=True, nullable=False, comment="本次运行发起者用户业务标识"
     )
     trigger_type: Mapped[str] = mapped_column(
-        String(20), nullable=False, default="manual", comment="运行触发方式：manual/live_debug"
+        String(20),
+        nullable=False,
+        default="manual",
+        comment="运行触发方式：manual/live_debug/ai_draft_replay",
     )
     status: Mapped[str] = mapped_column(
         String(20),

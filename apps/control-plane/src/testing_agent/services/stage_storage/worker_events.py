@@ -370,6 +370,11 @@ async def apply_stage_completion(
             )
             if output_context is not None and CHECKPOINT_RECEIPT_KEY in output_context:
                 raise ErrBadRequest()
+            if stage == "ui_yaml" and source.get("uiWorkflowVersion") == "ui_recorded/1.0":
+                from testing_agent.services.ui_generation_contracts import validate_recorded_cases
+
+                recorded = validate_recorded_cases(source, supplied.get("uiRecordedCases"), content)
+                output_context = {**(output_context or {}), "uiRecordedCases": recorded}
             if kind == "api" and source.get("apiMatchContext") is not None:
                 output_context = {
                     "apiMatchCaseSources": validate_generated_sources(

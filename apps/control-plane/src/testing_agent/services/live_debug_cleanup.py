@@ -4,6 +4,7 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,6 +16,7 @@ from testing_agent.schemas.api_run import ApiCaseRunResponse
 from testing_agent.services.test_run_notifications import has_run_subscribers, notify_run_finished
 
 logger = logging.getLogger(__name__)
+DRAFT_RETENTION = timedelta(days=1)
 
 
 async def finish_api_debug(session: AsyncSession, task_id: str) -> bool:
@@ -113,7 +115,6 @@ async def finish_ui_debug(session: AsyncSession, task_id: str) -> bool:
 
 async def _finish_ui_debug(session: AsyncSession, task_id: str) -> bool:
     """Deliver an ephemeral UI result and retire its records and S3 artifacts."""
-    from datetime import UTC, datetime, timedelta
 
     from testing_agent.core.config import get_settings
     from testing_agent.models.stored_file import StoredFile
@@ -135,9 +136,16 @@ async def _finish_ui_debug(session: AsyncSession, task_id: str) -> bool:
     ):
         return False
     run = await session.scalar(select(UiTestCaseRun).where(UiTestCaseRun.run_id == task.run_id))
-    if run is None or run.trigger_type != "live_debug":
+    if run is None or run.trigger_type not in {"live_debug", "ai_draft_replay"}:
         return False
-    result = dump_case_run(run)
+    # Keep completed drafts available for polling and review for one day.
+    if run.trigger_type == "ai_draft_replay":
+        cutoff = datetime.now(UTC) - DRAFT_RETENTION
+        if not task.finished_at or task.finished_at.replace(tzinfo=UTC) > cutoff:
+            return False
+        result: dict = {}
+    else:
+        result = dump_case_run(run)
     files = list(
         await session.scalars(
             select(StoredFile)
@@ -190,7 +198,8 @@ async def _finish_ui_debug(session: AsyncSession, task_id: str) -> bool:
             step["screenshotPath"] = paths.get(step["screenshotPath"], "")
     if any(not paths.get(path) for path in requested):
         result["errorMessage"] = (result.get("errorMessage") or "") + " 部分临时产物读取失败"
-    await notify_run_finished("ui", run.run_id, result)
+    if run.trigger_type == "live_debug":
+        await notify_run_finished("ui", run.run_id, result)
     await session.delete(task)
     await session.delete(run)
     await session.commit()
@@ -219,7 +228,13 @@ async def recover_ui_debug_runs(
                 WorkerTask.domain == "ui",
                 WorkerTask.task_type == "case_debug",
                 WorkerTask.status.in_(["success", "failed", "error", "canceled"]),
-                UiTestCaseRun.trigger_type == "live_debug",
+                (
+                    (UiTestCaseRun.trigger_type == "live_debug")
+                    | (
+                        (UiTestCaseRun.trigger_type == "ai_draft_replay")
+                        & (WorkerTask.finished_at <= datetime.now(UTC) - DRAFT_RETENTION)
+                    )
+                ),
                 WorkerTask.id > (cursor.after_id if cursor else 0),
                 WorkerTask.id <= cursor.through_id if cursor else true(),
             )

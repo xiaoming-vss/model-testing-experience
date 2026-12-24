@@ -96,7 +96,16 @@ def worker_payloads(
         run["gitlabCredentialsUrl"] = (
             f"/internal/ai-worker/tasks/{worker_task.task_id}/gitlab-credentials"
         )
-    if stage_name == "ui_surface" and run.get("uiSurfaceMaterial"):
+    recorded = stage_name == "ui_yaml" and run.get("uiWorkflowVersion") == "ui_recorded/1.0"
+    if recorded:
+        prefix = f"/internal/ai-worker/tasks/{worker_task.task_id}"
+        run["uiDraftReplayUrl"] = prefix + "/ui-draft-replay"
+        run["uiEnvVariablesResolveUrl"] = prefix + "/ui-env-variables/resolve"
+        if not run.get("bindings"):
+            run.pop("gitlabCredentialsUrl", None)
+    if (stage_name == "ui_surface" and run.get("uiSurfaceMaterial")) or (
+        recorded and run.get("hasLoginNote")
+    ):
         run["uiSurfaceBrowserUrl"] = (
             f"/internal/ai-worker/tasks/{worker_task.task_id}/ui-surface-browser"
         )

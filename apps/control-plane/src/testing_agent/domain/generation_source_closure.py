@@ -187,7 +187,14 @@ def resolve_source_closure(
             parents.append(nodes[parent_id])
         actual_parents = {parent.key for parent in parents}
         expected_parents = {
-            (kind_for_stage(name), name) for name in upstream_stages(node.chain_kind, node.stage)
+            (kind_for_stage(name), name)
+            for name in upstream_stages(
+                node.chain_kind,
+                node.stage,
+                root_kinds=frozenset(
+                    roots[r].resource_kind for r in node.root_snapshot_ids if r in roots
+                ),
+            )
         }
         optional_parents = {
             (kind_for_stage(name), name)
