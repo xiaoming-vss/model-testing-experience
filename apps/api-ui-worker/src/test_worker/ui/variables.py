@@ -21,10 +21,13 @@ class ResolvedVariables(dict[str, str]):
 class StepVariableResolver:
     """通过控制面内部接口读写本次运行环境的当前取值。"""
 
-    def __init__(self, client: Any, task_id: str, run_id: str) -> None:
+    def __init__(
+        self, client: Any, task_id: str, run_id: str, *, draft_replay: bool = False
+    ) -> None:
         self.client = client
         self.task_id = task_id
         self.run_id = run_id
+        self._draft_writes: dict[str, str] | None = {} if draft_replay else None
 
     async def resolve(self, names: list[str]) -> ResolvedVariables:
         if not names:
@@ -42,6 +45,13 @@ class StepVariableResolver:
             for key, value in (payload.get("values") or {}).items()
         }
         missing = [str(name) for name in payload.get("missing") or []]
+        # Resolve all names for lease checks and secret flags, even when the
+        # draft has shadowed a shared value without updating the environment.
+        if self._draft_writes is not None:
+            for name in names:
+                if name in self._draft_writes:
+                    values[name] = self._draft_writes[name]
+            missing = [name for name in missing if name not in self._draft_writes]
         if missing:
             raise ValueError("环境变量不存在：" + "、".join(missing))
         secret_names = [str(name) for name in payload.get("secretNames") or []]
@@ -62,3 +72,5 @@ class StepVariableResolver:
         for result in payload.get("results") or []:
             if isinstance(result, dict) and result.get("success") is False:
                 raise ValueError(f"变量写回失败：{name}")
+        if self._draft_writes is not None:
+            self._draft_writes[name] = value

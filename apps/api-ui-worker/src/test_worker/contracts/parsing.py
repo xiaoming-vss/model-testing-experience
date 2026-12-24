@@ -41,7 +41,7 @@ def parse_ui_task(data: Mapping[str, Any]) -> UiWorkerTask:
         task_id=str(data.get("taskId", "")),
         task_type=_ui_task_type(data.get("taskType")),
         run_id=str(data.get("runId", "")),
-        case_id=str(data.get("caseId", "")),
+        case_id=str(data.get("caseId") or ""),
         lease_seconds=int(data.get("leaseSeconds", 0) or 0),
     )
 
@@ -125,7 +125,7 @@ def parse_suite_run_snapshot(
 
 def _parse_case(case_data: Mapping[str, Any]) -> UiCaseSnapshot:
     return UiCaseSnapshot(
-        case_id=str(case_data.get("caseId", "")),
+        case_id=str(case_data.get("caseId") or ""),
         enabled=case_data.get("enabled"),
         order_no=case_data.get("orderNo"),
         steps_json=case_data.get("stepsJson"),
@@ -151,13 +151,21 @@ def parse_step_definition(raw: Mapping[str, Any], index: int) -> UiStepDefinitio
         or not all(isinstance(item, dict) for item in save_to)
     ):
         raise ValueError(f"步骤 {index} 的 saveTo 必须是对象数组")
+    keyword = str(raw.get("keyword") or "")
+    operation = raw.get("operationValue")
+    # Recorded waits may carry integer milliseconds instead of a template.
+    if (
+        keyword in {"sleep", "assert_visible", "assert_hidden"}
+        and type(operation) is int
+    ):
+        operation = str(operation)
     return UiStepDefinition(
-        keyword=str(raw.get("keyword") or ""),
+        keyword=keyword,
         order_no=raw.get("orderNo"),
         step_name=raw.get("stepName"),
         locator_type=raw.get("locatorType"),
         locator_value=raw.get("locatorValue"),
-        operation_value=raw.get("operationValue"),
+        operation_value=operation,
         expect_value=raw.get("expectValue"),
         timeout_ms=raw.get("timeoutMs"),
         continue_on_failure=raw.get("continueOnFailure"),
