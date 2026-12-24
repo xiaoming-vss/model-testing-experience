@@ -155,6 +155,7 @@ class PlatformHttpClient:
         path: str,
         json_body: dict[str, Any],
         *,
+        headers: dict[str, str] | None = None,
         timeout_seconds: float | None = None,
         deadline_monotonic: float | None = None,
         start_before_monotonic: float | None = None,
@@ -168,6 +169,7 @@ class PlatformHttpClient:
             json_body,
             timeout_seconds,
             deadline_monotonic,
+            headers=headers,
             start_before_monotonic=start_before_monotonic,
             stopped=stopped,
         )
@@ -180,6 +182,7 @@ class PlatformHttpClient:
         limit: float | None,
         deadline_monotonic: float | None,
         *,
+        headers: dict[str, str] | None = None,
         start_before_monotonic: float | None = None,
         stopped: Callable[[], bool] | None = None,
     ) -> dict[str, Any] | None:
@@ -187,6 +190,7 @@ class PlatformHttpClient:
             method,
             path,
             body=body,
+            headers=headers,
             timeout_seconds=limit,
             deadline_monotonic=deadline_monotonic,
             start_before_monotonic=start_before_monotonic,

@@ -86,6 +86,30 @@ def bind_task_reads(lease: TaskReadLease) -> Iterator[None]:
         _lease.reset(token)
 
 
+def post_task_input(
+    client: PlatformHttpClient, path: str, body: dict[str, Any]
+) -> dict[str, Any] | None:
+    """Submit once under the current lease. A lost replay receipt must never start another run."""
+    lease = _lease.get()
+    if lease is None:
+        return client.post(path, body)
+    lease.ensure_active()
+    try:
+        result = client.post(
+            path,
+            body,
+            headers=lease.authorization(),
+            deadline_monotonic=lease.deadline(),
+            stopped=lease.stopped,
+        )
+    except httpx.HTTPStatusError as exc:
+        if lease_rejected(exc):
+            lease.lose(f"input_post_rejected status={exc.response.status_code}")
+        raise
+    lease.ensure_active()
+    return result
+
+
 def read_task_input(
     client: PlatformHttpClient, path: str, *, cutoff: float | None = None
 ) -> dict[str, Any] | None:

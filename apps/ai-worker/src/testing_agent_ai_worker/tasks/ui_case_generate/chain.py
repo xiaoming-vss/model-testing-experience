@@ -37,9 +37,19 @@ from testing_agent_ai_worker.tasks.ui_case_generate.artifacts import (
 from .batches import generate_batches
 from .yaml_batches import generate_yaml_batches
 
+RECORDED_VERSION = "ui_recorded/1.0"
+
+
+def is_recorded(task: Task) -> bool:
+    return task.payload.metadata.get("uiWorkflowVersion") == RECORDED_VERSION
+
 
 def validate_ui_stage_task(task: Task) -> None:
     """Validate the UI stage snapshot before loading Skills or source code."""
+    if is_recorded(task):
+        if task.current_stage != "ui_yaml":
+            raise UserFacingError("录制式 UI 生成仅支持 ui_yaml 阶段")
+        return
     if task.payload.metadata.get("uiWorkflowVersion") != UI_WORKFLOW_VERSION:
         raise UserFacingError("不支持的 UI 工作流版本")
     if not task.checkpoint_enabled or task.current_stage not in UI_STAGES:
