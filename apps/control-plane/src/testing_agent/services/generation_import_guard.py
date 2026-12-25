@@ -2,7 +2,6 @@
 
 # transaction-bound: source and target locks must survive until the caller commits.
 
-from collections.abc import Mapping
 from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -39,7 +38,7 @@ async def prepare_import_preview(
     stage: str,
     current_token: str,
     perf_files: dict[str, str] | None = None,
-    function_review: Mapping[str, str] | None = None,
+    selected_function_keys: list[str] | None = None,
     selected_case_names: list[str] | None = None,
     append_to_suite_id: str | None = None,
     target_id: str,
@@ -63,6 +62,7 @@ async def prepare_import_preview(
         kind=kind,
         target_id=target_id,
         perf_files=perf_files,
+        selected_function_keys=selected_function_keys,
         selected_case_names=selected_case_names,
         append_to_suite_id=append_to_suite_id,
     )
@@ -73,9 +73,13 @@ async def prepare_import_preview(
         stage=stage,
         expected_current_token=current_token,
         current_root_hashes=current_root_hashes,
+        lock_imported_keys=True,
     )
     binding = import_preview_binding(
-        actor_id=actor_id, source=source, target=target, function_review=function_review
+        actor_id=actor_id,
+        source=source,
+        target=target,
+        selected_function_keys=selected_function_keys,
     )
     token = issue_import_preview_token(binding, secret=secret, now=now)
     return VerifiedImportPreview(source, target, token, int(token.split(".")[1]))
@@ -107,6 +111,7 @@ async def verify_import_preview(
         kind=kind,
         target_id=request.target_id,
         perf_files=request.perf_files,
+        selected_function_keys=request.selected_function_keys,
         selected_case_names=request.selected_case_names,
         append_to_suite_id=request.append_to_suite_id,
     )
@@ -118,9 +123,13 @@ async def verify_import_preview(
         expected_current_token=request.expected_current_token,
         expected_lineage_hash=request.expected_lineage_hash,
         current_root_hashes=current_root_hashes,
+        lock_imported_keys=True,
     )
     binding = import_preview_binding(
-        actor_id=actor_id, source=source, target=target, function_review=request.function_review
+        actor_id=actor_id,
+        source=source,
+        target=target,
+        selected_function_keys=request.selected_function_keys,
     )
     if not validate_import_preview_token(request.preview_token, binding, secret=secret, now=now):
         raise SourceClosureError("concurrent_change")

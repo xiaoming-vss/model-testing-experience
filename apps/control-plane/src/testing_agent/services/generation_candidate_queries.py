@@ -10,7 +10,7 @@ from testing_agent.domain.generation_chain import (
 )
 from testing_agent.models.generation_candidates import AiGenerationCandidate
 from testing_agent.repositories.api_interface_match import read_extraction_attempt
-from testing_agent.repositories.function_history_changes import imported_review
+from testing_agent.repositories.function_history_changes import imported_function_keys
 from testing_agent.repositories.generation_candidate_storage import (
     candidate_stage_scope,
     current_source_candidate_id,
@@ -339,11 +339,11 @@ class CandidateQueries:
         return CurrentStageView(
             stage=stage,
             current_token=slot.content_token,
-            function_review=await imported_review(
+            imported_function_keys=await imported_function_keys(
                 self.session, requirement_id, slot.source_candidate_id
             )
             if kind == "function" and stage == "detailed_cases"
-            else None,
+            else [],
             candidate_id=slot.source_candidate_id,
             source_attempt_id=slot.source_attempt_id,
             content=slot.content,

@@ -5,6 +5,7 @@ from copy import deepcopy
 from uuid import uuid4
 
 import pytest
+from pydantic import ValidationError
 from support.ai_execution import AsyncSessionAdapter
 from support.ai_execution import db as db  # noqa: F401
 from support.database_read_paths import database  # noqa: F401
@@ -24,8 +25,12 @@ from testing_agent.models.generation_candidates import (
     AiGenerationStageContent,
 )
 from testing_agent.repositories.ai_generate_task import AiGenerateTaskRepository
+from testing_agent.repositories.function_history_changes import imported_function_keys
 from testing_agent.repositories.generation_current_chain import delete_chain_storage_for_task
-from testing_agent.schemas.generation_candidates import CurrentImportRequest
+from testing_agent.schemas.generation_candidates import (
+    CurrentImportPreviewRequest,
+    CurrentImportRequest,
+)
 from testing_agent.services.generation_current_import import CurrentImportCoordinator
 
 SECRET = "test-only-preview-signing-key-32-bytes"
@@ -81,7 +86,7 @@ def setup(sync, *, conflict, history=None, output=OUTPUT, external=False):
     return session, CurrentImportCoordinator(bundle.access, bundle.api_importer)
 
 
-async def preview(coordinator, review=None):
+async def preview(coordinator, keys=None):
     return await coordinator.preview(
         requirement_id="req",
         kind="function",
@@ -92,17 +97,18 @@ async def preview(coordinator, review=None):
         current_root_hashes={ROOT.key: ROOT.content_hash},
         secret=SECRET,
         now=100,
-        function_review=review,
+        selected_function_keys=keys,
     )
 
 
-def request(preview, *, confirm, request_id=None):
+def request(preview, *, confirm, request_id=None, keys=None):
     return CurrentImportRequest(
         expected_current_token=preview.current_token,
         expected_lineage_hash=preview.full_lineage_hash,
         preview_token=preview.preview_token,
         request_id=request_id or uuid4(),
         confirm_overwrite=confirm,
+        selected_function_keys=keys,
     )
 
 
@@ -118,6 +124,19 @@ async def execute(coordinator, body, **overrides):
         now=101,
     )
     return await coordinator.execute(**{**params, **overrides})
+
+
+@pytest.mark.parametrize("schema", [CurrentImportPreviewRequest, CurrentImportRequest])
+def test_function_selection_request_contract(schema):
+    fields = {"expectedCurrentToken": "current"}
+    if schema is CurrentImportRequest:
+        fields.update(expectedLineageHash="hash", previewToken="token", requestId=uuid4())
+    for selection in ({}, {"selectedFunctionKeys": None}):
+        body = schema.model_validate({**fields, **selection})
+        assert "selectedFunctionKeys" not in body.model_dump(by_alias=True)
+    for invalid in ([], [""], ["x" * 129], "new:0"):
+        with pytest.raises(ValidationError):
+            schema.model_validate({**fields, "selectedFunctionKeys": invalid})
 
 
 async def test_conflict_preview_and_atomic_multi_target_import_replay(database):  # noqa: F811
@@ -143,6 +162,7 @@ async def test_conflict_preview_and_atomic_multi_target_import_replay(database):
     receipts = sync.query(AiGenerateImport).all()
     assert len(receipts) == 2 and all(item.content == OUTPUT for item in receipts)
     assert all("SECRET-" not in str(item.source_snapshot_json) for item in receipts)
+    assert all(item.source_snapshot_json["importedKeys"] == ["new:0", "new:1"] for item in receipts)
     assert all(
         item.source_candidate_id == "d" and item.lineage_hash == view.full_lineage_hash
         for item in receipts
@@ -342,7 +362,7 @@ async def test_import_failure_after_receipts_rolls_back_all_targets(database, mo
     assert sync.query(AiGenerateImport).count() == 0
 
 
-def reviewed_candidate(sync, *, new=True, hold=False, legacy=False):
+def history_candidate(sync, *, new_count=1, hold=False, legacy=False):
     from testing_agent.domain.historical_test_case_artifacts import (
         VERIFICATION_BATCH_INPUT,
         VERIFICATION_RUN_INPUT,
@@ -357,7 +377,7 @@ def reviewed_candidate(sync, *, new=True, hold=False, legacy=False):
     findings = []
     drafts = []
     rows = []
-    review = {}
+    keys = []
     identity = dict(requirementId="req", materialSnapshotId="material", impactResultId="relation")
     reference = dict(batchId="batch-1", impactId="rule")
     for i, decision in enumerate(["modify", "invalidate", "reuse", "modify"]):
@@ -400,7 +420,8 @@ def reviewed_candidate(sync, *, new=True, hold=False, legacy=False):
             row.pop("original")
             row.pop("draft", None)
         rows.append(row)
-        review["history:" + key] = "reject" if i == 3 else "confirm"
+        if i != 3:
+            keys.append("history:" + key)
     batch = {
         **verification_run_header(VERIFICATION_BATCH_INPUT, identity),
         "batchId": "batch-1",
@@ -436,12 +457,11 @@ def reviewed_candidate(sync, *, new=True, hold=False, legacy=False):
         "drafts": drafts,
         "batches": [dict(firstPass=first, fullCasePass=None)],
     }
-    cases = []
-    if new:
-        cases = [
-            dict(module="注册", title="创建账号", steps="填写资料", expected_results="创建成功")
-        ]
-        review["new:0"] = "confirm"
+    cases = [
+        dict(module="注册", title="创建账号", steps="填写资料", expected_results="创建成功"),
+        dict(module="注册", title="重复注册", steps="提交", expected_results="账号已存在"),
+    ][:new_count]
+    keys.extend(f"new:{i}" for i in range(new_count))
     history = dict(input=frozen, verification=result)
     if hold:
         history["currentCases"] = []
@@ -449,30 +469,29 @@ def reviewed_candidate(sync, *, new=True, hold=False, legacy=False):
             decision="needs_confirmation",
             retentionReview={"hold": True, "reason": "目标仍有迁移可能", "evidence": []},
         )
-        del review["history:case-1"]
+        keys.remove("history:case-1")
     session, coordinator = setup(
         sync,
         conflict=False,
         history=history,
         output=json.dumps(dict(cases=cases, historicalCaseFindings=rows), ensure_ascii=False),
     )
-    return session, coordinator, review
+    return session, coordinator, keys
 
 
-@pytest.mark.parametrize("new", [True, False])
-async def test_reviewed_history_only_and_mixed_import(database, new):  # noqa: F811
-    from testing_agent.repositories.function_history_changes import imported_review
-
+@pytest.mark.parametrize("new_count", [1, 0])
+async def test_selected_history_only_and_mixed_import(database, new_count):  # noqa: F811
     sync, _, _ = database
-    session, coordinator, review = reviewed_candidate(sync, new=new)
-    with pytest.raises(AppError):
+    session, coordinator, keys = history_candidate(sync, new_count=new_count)
+    with pytest.raises(AppError, match="请选择要导入的用例变更") as missing:
         await preview(coordinator)
+    assert missing.value.http_code == 400
     sync.rollback()
-    view = await preview(coordinator, review)
+    view = await preview(coordinator, keys)
     assert sync.query(FunctionTestCase).filter_by(case_id="case-0").one().title == "密码登录0"
     assert sync.query(FunctionTestCase).filter_by(case_id="case-1").one().invalidated_at is None
     sync.commit()
-    body = request(view, confirm=False).model_copy(update={"function_review": review})
+    body = request(view, confirm=False, keys=keys)
     result = await execute(coordinator, body)
     sync.commit()
     assert result["imported"]
@@ -487,23 +506,24 @@ async def test_reviewed_history_only_and_mixed_import(database, new):  # noqa: F
     assert sync.query(FunctionTestCase).filter_by(case_id="case-1").one().invalidated_at
     assert sync.query(FunctionTestCase).filter_by(case_id="case-2").one().title == "密码登录2"
     assert sync.query(FunctionTestCase).filter_by(case_id="case-3").one().title == "密码登录3"
-    assert sync.query(FunctionTestCase).count() == 4 + int(new)
-    assert await imported_review(session, "req", "d") == review
+    assert sync.query(FunctionTestCase).count() == 4 + new_count
+    assert await imported_function_keys(session, "req", "d") == sorted(keys)
     assert (await execute(coordinator, body))["replayed"]
-    with pytest.raises(AppError):
-        await preview(coordinator, review)
+    with pytest.raises(AppError, match="部分用例已导入") as duplicate:
+        await preview(coordinator, keys)
+    assert duplicate.value.http_code == 409
 
 
-async def test_reviewed_stale_snapshot_and_tampered_review_rejected(database):  # noqa: F811
+async def test_stale_history_and_tampered_selection_rejected(database):  # noqa: F811
     sync, _, _ = database
-    _, coordinator, review = reviewed_candidate(sync)
-    view = await preview(coordinator, review)
+    _, coordinator, keys = history_candidate(sync)
+    view = await preview(coordinator, keys)
     sync.commit()
-    body = request(view, confirm=False).model_copy(update={"function_review": review})
-    with pytest.raises(SourceClosureError):
+    body = request(view, confirm=False, keys=keys)
+    with pytest.raises(SourceClosureError, match="concurrent_change"):
         await execute(
             coordinator,
-            body.model_copy(update={"function_review": {**review, "history:case-3": "confirm"}}),
+            body.model_copy(update={"selected_function_keys": [*keys, "history:case-3"]}),
         )
     sync.rollback()
     sync.query(FunctionTestCase).filter_by(case_id="case-1").one().title = "其他人已修改"
@@ -516,17 +536,15 @@ async def test_reviewed_stale_snapshot_and_tampered_review_rejected(database):  
     assert sync.query(FunctionTestCase).filter_by(case_id="case-0").one().title == "密码登录0"
 
 
-async def test_held_invalidation_cannot_be_approved_even_in_bulk(database):  # noqa: F811
+async def test_held_invalidation_cannot_be_selected_even_in_bulk(database):  # noqa: F811
     sync, _, _ = database
-    _, coordinator, review = reviewed_candidate(sync, hold=True)
+    _, coordinator, keys = history_candidate(sync, hold=True)
     with pytest.raises(AppError):
-        await preview(coordinator, {**review, "history:case-1": "confirm"})
+        await preview(coordinator, [*keys, "history:case-1"])
     sync.rollback()
-    view = await preview(coordinator, review)
+    view = await preview(coordinator, keys)
     sync.commit()
-    result = await execute(
-        coordinator, request(view, confirm=False).model_copy(update={"function_review": review})
-    )
+    result = await execute(coordinator, request(view, confirm=False, keys=keys))
     sync.commit()
     assert result["imported"]
     assert sync.query(FunctionTestCase).filter_by(case_id="case-1").one().invalidated_at is None
@@ -560,7 +578,7 @@ async def test_formal_library_is_reference_only(database, mode):  # noqa: F811
         decision="modify" if mode == "modified" else "reuse",
         pointRefs=[{"stage": "case_names", "pointId": "tp-1"}],
     )
-    review = {"history:existing": "confirm"}
+    keys = ["history:existing"]
     cases = []
     if mode in ("overwrite", "same_suite"):
         cases = [
@@ -571,7 +589,7 @@ async def test_formal_library_is_reference_only(database, mode):  # noqa: F811
                 expected_results="创建成功",
             )
         ]
-        review["new:0"] = "confirm"
+        keys.append("new:0")
     _, coordinator = setup(
         sync,
         conflict=False,
@@ -580,11 +598,11 @@ async def test_formal_library_is_reference_only(database, mode):  # noqa: F811
     )
     if mode in ("overwrite", "modified"):
         with pytest.raises(AppError):
-            await preview(coordinator, review)
+            await preview(coordinator, keys)
         return
-    view = await preview(coordinator, review)
+    view = await preview(coordinator, keys)
     sync.commit()
-    body = request(view, confirm=False).model_copy(update={"function_review": review})
+    body = request(view, confirm=False, keys=keys)
     if mode == "stale":
         case.title = "手动修改"
         sync.commit()
@@ -602,13 +620,13 @@ async def test_formal_library_is_reference_only(database, mode):  # noqa: F811
 
 async def test_legacy_findings_with_v03_verification_are_read_only(database):  # noqa: F811
     sync, _, _ = database
-    _, coordinator, review = reviewed_candidate(sync, legacy=True)
+    _, coordinator, keys = history_candidate(sync, legacy=True)
     with pytest.raises(AppError):
-        await preview(coordinator, review)
+        await preview(coordinator, keys)
     sync.rollback()
-    view = await preview(coordinator, {"new:0": "confirm"})
+    view = await preview(coordinator, ["new:0"])
     sync.commit()
-    body = request(view, confirm=False).model_copy(update={"function_review": {"new:0": "confirm"}})
+    body = request(view, confirm=False, keys=["new:0"])
     assert (await execute(coordinator, body))["imported"]
     assert sync.query(FunctionTestCase).filter_by(title="创建账号").count() == 1
     assert sync.query(FunctionTestCase).filter_by(case_id="case-0").one().title == "密码登录0"
@@ -648,3 +666,99 @@ async def test_step_identity_is_candidate_only_during_preview_and_import(databas
     assert sync.query(FunctionTestCase).one().content_json["steps"] == [
         {"action": "提交", "expected": "保存成功"}
     ]
+
+
+async def test_mixed_batches_aggregate_keys_and_replay_the_original_batch(database):  # noqa: F811
+    from testing_agent.services.generation_candidate_queries import CandidateQueries
+
+    sync, _, _ = database
+    session, coordinator, _ = history_candidate(sync, new_count=2)
+    queries = CandidateQueries(generation_services(AiGenerateTaskRepository(session)).chain)
+
+    async def current_keys():
+        view = await queries.current("req", "function", "detailed_cases", "u")
+        return view.model_dump(by_alias=True)["importedFunctionKeys"]
+
+    first = ["new:0"]
+    view = await preview(coordinator, first)
+    first_request = request(view, confirm=False, keys=first)
+    result = await execute(coordinator, first_request)
+    sync.commit()
+    assert result["imported"] and len(result["changedCaseIds"]) == 1
+    assert await current_keys() == first
+    assert sync.query(FunctionTestCase).filter_by(title="重复注册").count() == 0
+    assert sync.query(FunctionTestCase).filter_by(case_id="case-0").one().title == "密码登录0"
+
+    second = ["new:1", "history:case-0"]
+    with pytest.raises(AppError, match="部分用例已导入") as overlap:
+        await preview(coordinator, first + second)
+    assert overlap.value.http_code == 409
+    sync.rollback()
+    view = await preview(coordinator, second)
+    result2 = await execute(coordinator, request(view, confirm=False, keys=second[::-1]))
+    sync.commit()
+    assert result2["imported"] and len(result2["changedCaseIds"]) == 2
+    assert await current_keys() == sorted(first + second)
+    assert sync.query(FunctionTestCase).filter_by(title="重复注册").count() == 1
+    assert sync.query(FunctionTestCase).filter_by(case_id="case-0").one().title == "验证码登录0"
+    assert sync.query(FunctionTestCase).filter_by(case_id="case-1").one().invalidated_at is None
+    receipts = sync.query(AiGenerateImport).all()
+    assert len(receipts) == 3
+    for receipt in receipts:
+        expected = first if receipt.request_id == str(first_request.request_id) else sorted(second)
+        assert receipt.source_snapshot_json["importedKeys"] == expected
+    assert await execute(coordinator, first_request) == {**result, "replayed": True}
+    assert sync.query(AiGenerateImport).count() == 3
+
+
+async def test_history_reuse_alone_invalidates_an_outstanding_preview(database):  # noqa: F811
+    sync, _, _ = database
+    _, coordinator, _ = history_candidate(sync)
+    pending = await preview(coordinator, ["new:0"])
+    sync.commit()
+    reuse = ["history:case-2"]
+    other = await preview(coordinator, reuse)
+    result = await execute(coordinator, request(other, confirm=False, keys=reuse))
+    sync.commit()
+    assert result["imported"] and result["changedCaseIds"] == []
+
+    with pytest.raises(SourceClosureError, match="concurrent_change"):
+        await execute(coordinator, request(pending, confirm=False, keys=["new:0"]))
+    sync.commit()
+    assert sync.query(AiGenerateImport).count() == 1
+    assert sync.query(AiGenerateImportRequest).count() == 1
+    assert sync.query(FunctionTestCase).count() == 4
+
+
+@pytest.mark.parametrize(
+    ("keys", "message"),
+    [
+        (["new:0", "new:0"], "导入选择包含重复条目"),
+        (["new:2"], "导入选择包含无效或重复条目"),
+        (["history:missing"], "导入选择包含无效或重复条目"),
+    ],
+)
+async def test_invalid_function_selection(database, keys, message):  # noqa: F811
+    sync, _, _ = database
+    _, coordinator = setup(sync, conflict=False)
+    with pytest.raises(AppError, match=message) as error:
+        await preview(coordinator, keys)
+    assert error.value.http_code == 400
+
+
+@pytest.mark.parametrize("kind", ["api", "ui", "perf"])
+async def test_other_chains_reject_function_selection(database, kind):  # noqa: F811
+    sync, _, _ = database
+    _, coordinator = setup(sync, conflict=False)
+    with pytest.raises(SourceClosureError, match="source_conflict"):
+        await coordinator.preview(
+            requirement_id="req",
+            kind=kind,
+            stage={"api": "generate", "ui": "ui_yaml", "perf": "perf_cases"}[kind],
+            current_token="current",
+            selected_function_keys=["new:0"],
+            target_id="",
+            actor_id="u",
+            current_root_hashes={},
+            secret=SECRET,
+        )

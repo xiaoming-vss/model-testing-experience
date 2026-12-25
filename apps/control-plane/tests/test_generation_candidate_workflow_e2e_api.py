@@ -39,6 +39,7 @@ from testing_agent.domain.historical_test_case_artifacts import (
     VERIFICATION_RUN_RESULT,
     verification_run_header,
 )
+from testing_agent.models.ai_generate_import import AiGenerateImport
 from testing_agent.models.ai_generate_task import AiGenerateTask
 from testing_agent.models.ai_generation_attempt import AiGenerationAttempt
 from testing_agent.models.ai_generation_stage import AiGenerationStage
@@ -306,7 +307,7 @@ def trial_points(workflow, artifact=None):
     return SimpleNamespace(material=material, analysis=analysis, points=points)
 
 
-def trial_cases(workflow, branch, points):
+def trial_cases(workflow, branch, points, output=CASES_YAML):
     """Write the detailed cases from the analysis and ``points`` as a trial."""
     req, run = launch(
         workflow,
@@ -317,7 +318,7 @@ def trial_cases(workflow, branch, points):
             source(points, "function", "case_names"),
         ],
     )
-    return complete(workflow, "function", "detailed_cases", req, run, CASES_YAML, "yaml")
+    return complete(workflow, "function", "detailed_cases", req, run, output, "yaml")
 
 
 def adopt_branch(workflow, branch):
@@ -1160,6 +1161,62 @@ def test_edited_cases_keep_frozen_graph_and_import_after_point_switch(workflow):
     run_in_app(workflow, partial(clear, candidate=branch.cases, expected=token))
     assert dispose("detailed_cases", branch.cases, "delete").status_code == 200
     assert dispose("case_names", branch.points, "delete").status_code == 200
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_partial_function_import_and_remaining_cases(workflow, legacy):
+    branch = trial_points(workflow)
+    output = json.loads(CASES_YAML)
+    output["cases"].append(dict(output["cases"][0], case_id="second", case_title="另存"))
+    branch.cases = trial_cases(workflow, branch, branch.points, json.dumps(output))
+    token = adopt_branch(workflow, branch)
+    url = workflow.bases["function"] + "/stages/detailed_cases/current"
+
+    def post(action, body):
+        return workflow.api.post(url + "/" + action, headers=workflow.headers, json=body)
+
+    def commit_body(selection):
+        response = post("import-preview", selection)
+        assert response.status_code == 200, response.text
+        preview = response.json()["data"]
+        return {
+            **selection,
+            "expectedLineageHash": preview["fullLineageHash"],
+            "previewToken": preview["previewToken"],
+            "requestId": str(uuid4()),
+        }
+
+    assert read(workflow, url)["importedFunctionKeys"] == []
+    base = {"expectedCurrentToken": token}
+    first = dict(base, selectedFunctionKeys=["new:0"])
+    body = commit_body(first)
+    tampered = post("import", dict(body, selectedFunctionKeys=["new:1"]))
+    assert tampered.status_code == 400 and tampered.json()["data"]["reason"] == "concurrent_change"
+    response = post("import", body)
+    assert response.status_code == 200, response.text
+    result = response.json()["data"]
+    assert result["imported"] and not result["replayed"]
+    assert imported_case_count(workflow) == 1 and imported_case_count(workflow, "另存") == 0
+    if legacy:
+
+        async def restore_legacy_receipt(session):
+            receipt = await session.get(AiGenerateImport, result["importRecords"][0]["importId"])
+            receipt.source_snapshot_json = {
+                "functionReview": {"new:0": "confirm", "new:1": "reject"}
+            }
+            await session.commit()
+
+        run_in_app(workflow, restore_legacy_receipt)
+    assert read(workflow, url)["importedFunctionKeys"] == ["new:0"]
+    assert post("import-preview", first).status_code == 409
+    remaining = dict(base, selectedFunctionKeys=["new:1"]) if legacy else base
+    second = post("import", commit_body(remaining))
+    assert second.status_code == 200 and second.json()["data"]["imported"], second.text
+    assert read(workflow, url)["importedFunctionKeys"] == ["new:0", "new:1"]
+    assert imported_case_count(workflow) == 1 and imported_case_count(workflow, "另存") == 1
+    exhausted = post("import-preview", base)
+    assert exhausted.status_code == 409 and "该版本全部用例已导入" in exhausted.text
+    assert post("import", body).json()["data"] == {**result, "replayed": True}
 
 
 def test_adopted_cases_import_once_and_reach_test_orders(workflow):

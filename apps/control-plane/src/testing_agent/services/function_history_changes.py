@@ -1,14 +1,13 @@
-"""Verify all four kinds of reviewed changes against the adopted function candidate."""
+"""Verify all four kinds of selected changes against the adopted function candidate."""
 
 # transaction-bound: keep the source and original case locks until the unified import commits.
 from collections import defaultdict
-from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
 from testing_agent.core.errors import AppError, ErrBadRequest, dynamic_error
 from testing_agent.domain.generation_import_source import CurrentImportSource
-from testing_agent.repositories.function_history_changes import imported_review, lock_history_cases
+from testing_agent.repositories.function_history_changes import lock_history_cases
 from testing_agent.services.ai_task_access import CandidateImportContext
 from testing_agent.services.generation_artifact_validation import (
     validate_detailed_history,
@@ -16,15 +15,15 @@ from testing_agent.services.generation_artifact_validation import (
 from testing_agent.services.historical_test_case_inputs import freeze_historical_case
 
 
-async def reviewed_changes(
+async def selected_function_changes(
     service: CandidateImportContext,
     source: CurrentImportSource,
-    review: Mapping[str, str] | None,
+    selected_function_keys: list[str] | None,
     cases: list[dict[str, Any]],
     sprint_id: str,
     *,
     preview_only: bool,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str]]:
     history = (source.source_snapshot.get("config") or {}).get("historyCasePlanning")
     findings = []
     if history and (
@@ -35,22 +34,34 @@ async def reviewed_changes(
             for item in validate_detailed_history(source.content, history, editing=True)
             if item.get("original") and item["decision"] != "needs_confirmation"
         ]
-    session = service.repository.session
-    if await imported_review(session, source.requirement_id, source.candidate_id):
-        raise AppError(409, "该版本已入库，请刷新查看处理结果", 409)
-    if not findings and review is None:
-        return cases, []
-    keys = {f"new:{i}" for i in range(len(cases))} | {"history:" + f["caseId"] for f in findings}
-    if not review or set(review) != keys or "confirm" not in review.values():
-        raise dynamic_error(ErrBadRequest, "请逐条确认或拒绝变更，并至少确认一项")
-    accepted = {f["caseId"]: f for f in findings if review["history:" + f["caseId"]] == "confirm"}
-    selected = [case for i, case in enumerate(cases) if review[f"new:{i}"] == "confirm"]
+    already_imported = set(source.imported_function_keys)
+    new_keys = {f"new:{i}" for i in range(len(cases))}
+    if selected_function_keys is None:
+        if findings:
+            raise dynamic_error(ErrBadRequest, "请选择要导入的用例变更")
+        selected_keys = new_keys - already_imported
+        if not selected_keys:
+            raise AppError(409, "该版本全部用例已导入，请刷新查看", 409)
+    else:
+        valid_keys = new_keys | {"history:" + f["caseId"] for f in findings}
+        selected_keys = set(selected_function_keys)
+        if (
+            not selected_keys
+            or len(selected_keys) != len(selected_function_keys)
+            or not selected_keys <= valid_keys
+        ):
+            raise dynamic_error(ErrBadRequest, "导入选择包含无效或重复条目")
+        if selected_keys & already_imported:
+            raise AppError(409, "部分用例已导入，请刷新后重新选择", 409)
+
+    selected = [case for i, case in enumerate(cases) if f"new:{i}" in selected_keys]
+    accepted = {f["caseId"]: f for f in findings if "history:" + f["caseId"] in selected_keys}
     if not accepted:
-        return selected, []
+        return selected, [], sorted(selected_keys)
     sprint = await service.repository.get_sprint(sprint_id)
     if sprint is None:
         raise ErrBadRequest()
-    targets = await lock_history_cases(session, sprint.project_id, set(accepted))
+    targets = await lock_history_cases(service.repository.session, sprint.project_id, set(accepted))
     changes: dict[str, dict[str, str]] = defaultdict(dict)
     reused: dict[str, list[str]] = defaultdict(list)
     for key, entry in accepted.items():
@@ -77,7 +88,7 @@ async def reviewed_changes(
             case.content_json = {"preconditions": draft["preconditions"], "steps": draft["steps"]}
         elif decision == "invalidate":
             case.invalidated_at = datetime.now(UTC)
-    return selected, [
+    historical = [
         {
             "targetType": "function_suite",
             "targetId": suite,
@@ -94,3 +105,4 @@ async def reviewed_changes(
         }
         for suite, ids in reused.items()
     ]
+    return selected, historical, sorted(selected_keys)

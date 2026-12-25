@@ -2,7 +2,6 @@
 
 # transaction-bound: receipt reservation, target changes and audit records share one commit.
 
-from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any
@@ -122,7 +121,7 @@ class CurrentImportCoordinator:
         confirm_overwrite: bool,
         preview_only: bool,
         perf_files: dict[str, str] | None = None,
-        function_review: Mapping[str, str] | None = None,
+        selected_function_keys: list[str] | None = None,
         selected_case_names: list[str] | None = None,
         append_to_suite_id: str | None = None,
     ) -> dict[str, Any]:
@@ -133,7 +132,7 @@ class CurrentImportCoordinator:
                 confirm_overwrite,
                 actor_id,
                 preview_only=preview_only,
-                function_review=function_review,
+                selected_function_keys=selected_function_keys,
             )
         if source.kind == "api":
             return await self.api_importer.import_api_run(
@@ -176,7 +175,7 @@ class CurrentImportCoordinator:
         stage: str,
         current_token: str,
         perf_files: dict[str, str] | None = None,
-        function_review: Mapping[str, str] | None = None,
+        selected_function_keys: list[str] | None = None,
         selected_case_names: list[str] | None = None,
         append_to_suite_id: str | None = None,
         target_id: str,
@@ -195,7 +194,7 @@ class CurrentImportCoordinator:
             perf_files=perf_files,
             selected_case_names=selected_case_names,
             append_to_suite_id=append_to_suite_id,
-            function_review=function_review,
+            selected_function_keys=selected_function_keys,
             target_id=target_id,
             actor_id=actor_id,
             current_root_hashes=current_root_hashes,
@@ -211,7 +210,7 @@ class CurrentImportCoordinator:
             perf_files=perf_files,
             selected_case_names=selected_case_names,
             append_to_suite_id=append_to_suite_id,
-            function_review=function_review,
+            selected_function_keys=selected_function_keys,
         )
         conflicts = result.get("conflicts") or []
         if not isinstance(conflicts, list) or any(not isinstance(item, dict) for item in conflicts):
@@ -294,7 +293,7 @@ class CurrentImportCoordinator:
                     perf_files=request.perf_files,
                     selected_case_names=request.selected_case_names,
                     append_to_suite_id=request.append_to_suite_id,
-                    function_review=request.function_review,
+                    selected_function_keys=request.selected_function_keys,
                 )
                 if result.get("requiresConfirmation"):
                     conflicts = result.get("conflicts") or []
@@ -315,7 +314,7 @@ class CurrentImportCoordinator:
                     target_id=target.target_id,
                     actor_id=actor_id,
                     changes=changes,
-                    function_review=request.function_review,
+                    imported_keys=result.get("importedKeys"),
                 )
                 return {**recorded, "replayed": False}
         except _ConfirmationRequired as exc:

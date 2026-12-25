@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy.exc import IntegrityError
@@ -23,7 +22,7 @@ from testing_agent.services.ai_task_output import (
     generated_function_cases,
     validate_function_candidate_cases,
 )
-from testing_agent.services.function_history_changes import reviewed_changes
+from testing_agent.services.function_history_changes import selected_function_changes
 
 if TYPE_CHECKING:
     from testing_agent.domain.generation_import_source import CurrentImportSource
@@ -82,17 +81,17 @@ async def import_function_run(
     user_id: str,
     *,
     preview_only: bool = False,
-    function_review: Mapping[str, str] | None = None,
+    selected_function_keys: list[str] | None = None,
 ) -> dict[str, Any]:
     requirement = await service.ensure_requirement_access(
         user_id, source.requirement_id, action="write"
     )
 
     raw_cases = generated_function_cases(source.content)
-    generated_cases, historical = await reviewed_changes(
+    generated_cases, historical, imported_keys = await selected_function_changes(
         service,
         source,
-        function_review,
+        selected_function_keys,
         validate_function_candidate_cases(raw_cases),
         requirement.sprint_id,
         preview_only=preview_only,
@@ -133,7 +132,7 @@ async def import_function_run(
         if existing is not None:
             if existing.case_id in current_reuse.get(existing.suite_id, []):
                 raise dynamic_error(
-                    ErrBadRequest, "同一正式用例不能同时复用和覆盖，请先调整审核选择"
+                    ErrBadRequest, "同一正式用例不能同时复用和覆盖，请先调整导入选择"
                 )
             conflicts.append(
                 {
@@ -231,5 +230,6 @@ async def import_function_run(
             }
             for target_id in target_ids
         ],
+        "importedKeys": imported_keys,
         "run": {},
     }

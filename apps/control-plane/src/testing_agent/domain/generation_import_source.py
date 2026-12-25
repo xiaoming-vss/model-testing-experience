@@ -32,3 +32,4 @@ class CurrentImportSource:
     confirmed_by: str | None
     confirmed_at: datetime | None
     review_comment: str | None
+    imported_function_keys: tuple[str, ...] = ()
