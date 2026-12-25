@@ -139,6 +139,11 @@ export type UiStepSnapshot = {
   errorMessage?: string
 }
 
+export function findUiSnapshotIndexByOrderNo(snapshots: UiStepSnapshot[], orderNo?: number): number {
+  if (orderNo === undefined) return -1
+  return snapshots.findIndex((snapshot, index) => (snapshot.orderNo ?? index + 1) === orderNo)
+}
+
 export function buildUiStepSnapshots(stepResults: UiTestCaseRunStepResult[]): UiStepSnapshot[] {
   const startedTimes = stepResults
     .map((stepResult) => parseRunTime(stepResult.startedAt ?? ''))

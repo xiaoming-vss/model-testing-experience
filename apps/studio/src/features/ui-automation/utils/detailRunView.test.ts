@@ -4,6 +4,7 @@ import {
   buildUiRunLogLines,
   buildUiRunMetrics,
   buildUiStepSnapshots,
+  findUiSnapshotIndexByOrderNo,
   formatUiRunLogTime,
   formatUiRunRelativeTime,
   getUiRunTone,
@@ -26,6 +27,16 @@ describe('UI 运行视图数据', () => {
     // 失败以 success=false 为准，状态文案不跟着 status 走
     expect(snapshots[1].statusLabel).toBe('失败')
     expect(snapshots[1].tone).toBe('red')
+  })
+
+  it('按实际步骤号定位，缺少步骤号的快照按显示序号定位', () => {
+    const snapshots = buildUiStepSnapshots([{ orderNo: 7 }, { stepName: '未编号' }])
+
+    expect(findUiSnapshotIndexByOrderNo(snapshots, 7)).toBe(0)
+    expect(findUiSnapshotIndexByOrderNo(snapshots, 2)).toBe(1)
+    expect(findUiSnapshotIndexByOrderNo(snapshots, 1)).toBe(-1)
+    expect(findUiSnapshotIndexByOrderNo(snapshots)).toBe(-1)
+    expect(findUiSnapshotIndexByOrderNo([], 1)).toBe(-1)
   })
 
   it('日志行按关键字分级，末行汇总来自实际计数', () => {
