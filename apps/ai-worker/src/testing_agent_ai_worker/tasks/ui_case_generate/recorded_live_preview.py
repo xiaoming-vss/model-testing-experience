@@ -133,6 +133,11 @@ class RecordedLivePreview:
             }
         )
 
+    def emit_frame(self, frame: dict[str, Any]) -> None:
+        self._enqueue_frame(
+            {"kind": "frame", "frame": dict(frame, currentUrl=self._clean(frame["currentUrl"]))}
+        )
+
     def emit_step(self, step_payload: dict[str, Any]) -> None:
         cleaned = self._clean(step_payload)
         if cleaned.get("masked"):

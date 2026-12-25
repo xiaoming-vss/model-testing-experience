@@ -140,6 +140,7 @@ class UiCaseExecutor(TaskExecutor):
                         config_path=config_path,
                         settings=self.ui_generation_config,
                         prompt_runner=self.recorded_runner,
+                        agent_config=self.agent_config,
                         client=self.client,
                     )
                 elif task.current_stage == "ui_surface" and task.payload.metadata.get(

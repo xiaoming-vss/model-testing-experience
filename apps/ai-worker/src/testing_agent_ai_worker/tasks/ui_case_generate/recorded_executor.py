@@ -17,7 +17,7 @@ import httpx
 import yaml
 
 from testing_agent_ai_worker.agent.cancellation import run_task_async
-from testing_agent_ai_worker.config.models import UiGenerationConfig
+from testing_agent_ai_worker.config.models import AgentBackendConfig, UiGenerationConfig
 from testing_agent_ai_worker.core.errors import AgentOutputError, safe_traceback
 from testing_agent_ai_worker.models.execution import TaskProgress, TaskResult, TaskStatus
 from testing_agent_ai_worker.models.task import Task
@@ -159,7 +159,10 @@ class Recording:
         config_path: str,
         prompt_runner: Callable,
         source_root: Path | None,
+        agent_config: AgentBackendConfig | None = None,
     ):
+        self.agent_config = agent_config
+        self.engine, self.vision = settings.recording_options()
         self.task, self.client, self.settings = task, client, settings
         self.workspace, self.config_path, self.runner = workspace, config_path, prompt_runner
         directory = workspace / "skills" / UI_RECORDED_SKILL
@@ -182,6 +185,7 @@ class Recording:
         self.cache: dict[tuple[str, str, str], dict[str, str]] = {}
         self.secrets: set[str] = set()
         self.login_variables: list[str] = []
+        self.state_assertions: list[dict] = []
         self.preview: RecordedLivePreview | None = None
 
     def clean(self, value: Any) -> Any:
@@ -525,6 +529,9 @@ class Recording:
         )
         target = templates[order - 1]
         if "locatorValue" in patch and "locatorValue" in target:
+            if target in self.state_assertions:
+                # A switch state is part of the locator. Never repair it away.
+                raise Blocked("repair_exhausted", "不能替换可见性断言中的状态条件")
             target.update(
                 locatorValue=patch["locatorValue"],
                 locatorType=patch.get("locatorType", target["locatorType"]),
@@ -583,6 +590,7 @@ class Recording:
     async def record(
         self, case: dict, row: dict, *, case_index: int = 1, total_cases: int = 1
     ) -> None:
+        self.state_assertions.clear()
         credentials = {"url": self.env["baseUrl"], "writeMode": self.mode}
         if path := self.meta.get("uiSurfaceBrowserUrl"):
             data = await asyncio.to_thread(read_task_input, self.client, path)
@@ -608,12 +616,17 @@ class Recording:
             )
         try:
             async with asyncio.timeout(self.settings.browser_exploration_seconds):
-                async with RecordedBrowser.start(
-                    credentials, self.settings, self.preview
-                ) as browser:
-                    await self.explore(case, row, browser, pending)
-                    await browser.finish()
-                    wrote = browser.wrote
+                if self.engine == "browser_use":
+                    from .browser_use_recorder import explore_browser_use
+
+                    wrote = await explore_browser_use(self, case, row)
+                else:
+                    async with RecordedBrowser.start(
+                        credentials, self.settings, self.preview
+                    ) as browser:
+                        await self.explore(case, row, browser, pending)
+                        await browser.finish()
+                        wrote = browser.wrote
         finally:
             row["metrics"]["exploreDurationMs"] = int((time.monotonic() - start) * 1000)
         templates = row["stepsJson"]
@@ -762,9 +775,10 @@ def execute_recorded(
     settings: UiGenerationConfig,
     prompt_runner: Callable,
     client: PlatformHttpClient,
+    agent_config: AgentBackendConfig | None = None,
 ) -> TaskResult:
     recording = Recording(
-        task, client, settings, workspace, config_path, prompt_runner, source_root
+        task, client, settings, workspace, config_path, prompt_runner, source_root, agent_config
     )
     rows = run_task_async(recording.run(progress_callback))
     env = recording.env

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from typing import Literal, TypeAlias
 
 from pydantic import BaseModel, Field, field_validator
@@ -118,6 +119,20 @@ class UiGenerationConfig(BaseModel):
     # 仅用于自签名证书的内部测试环境；开启后不再校验证书，可能暴露登录凭据。
     browser_ignore_https_errors: bool = False
     browser_executable_path: str = ""
+    recorded_engine: Literal["mcp", "browser_use"] = "mcp"
+    browser_use_use_vision: bool = True
+    browser_use_max_steps: int = Field(default=40, ge=5, le=120)
+
+    def recording_options(self) -> tuple[str, bool]:
+        engine = os.getenv("MTX_UI_RECORDED_ENGINE", self.recorded_engine).strip().lower()
+        vision = (
+            os.getenv("MTX_BROWSER_USE_VISION", str(self.browser_use_use_vision)).strip().lower()
+        )
+        if engine not in {"mcp", "browser_use"}:
+            raise ValueError("MTX_UI_RECORDED_ENGINE 必须是 mcp 或 browser_use")
+        if engine == "browser_use" and vision not in {"1", "true", "0", "false"}:
+            raise ValueError("MTX_BROWSER_USE_VISION 必须是 0、1、true 或 false")
+        return engine, vision in {"1", "true"}
 
 
 class LoggingConfig(BaseModel):
