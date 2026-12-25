@@ -1,26 +1,27 @@
-import { uiDetailHeaderClass } from '../utils/uiDetailClasses'
+import { HistoryOutlined, PlayCircleOutlined, PlusOutlined } from '@ant-design/icons'
+import { useMutation, useQuery } from '@tanstack/react-query'
+import { Alert, Button } from 'antd'
 import { useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
-import { useQuery, useMutation } from '@tanstack/react-query'
-import { Alert, Button, Popconfirm, Switch, Table } from 'antd'
-import { ArrowDownOutlined, ArrowUpOutlined, HistoryOutlined, PlusOutlined } from '@ant-design/icons'
+import { useParams } from 'react-router-dom'
+import { CaseReferencePicker } from '@/domain/cases/components/CaseReferencePicker'
 import { api, listItems } from '@/services/api'
+import '@/shared/styles/surface-tokens.css'
 import { message } from '@/shared/utils/feedback'
 import { getErrorMessage } from '@/utils/format'
-import { CaseReferencePicker } from '@/domain/cases/components/CaseReferencePicker'
-import { CaseInvalidatedTag } from '@/shared/components/CaseInvalidatedTag'
 import { UiBreadcrumb } from '../components/UiBreadcrumb'
 import { UiEnvironmentSelect } from '../components/UiEnvironmentSelect'
 import { UiMissingVariablesModal } from '../components/UiMissingVariablesModal'
-import { UiSuiteRunReport } from '../components/UiSuiteRunReport'
+import { UiSuiteCaseInspector } from '../components/UiSuiteCaseInspector'
+import { UiSuiteCaseQueue } from '../components/UiSuiteCaseQueue'
 import { UiSuiteRunHistory } from '../components/UiSuiteRunHistory'
-import { useUiEnvironment } from '../hooks/useUiEnvironment'
+import { UiSuiteRunReport } from '../components/UiSuiteRunReport'
 import { useRunRecovery } from '../hooks/useRunRecovery'
-import { formatUiRunRelativeTime } from '../utils/detailRunView'
+import { useUiEnvironment } from '../hooks/useUiEnvironment'
 import { useUiSuiteRuns } from '../hooks/useUiSuiteRuns'
-import type { UiSuiteItemView } from '../types'
-import '@/shared/styles/surface-tokens.css'
-import '@/shared/styles/list-table.css'
+import shellStyles from '../styles/ui-detail-shell.module.css'
+import suiteStyles from '../styles/ui-suite.module.css'
+import { formatUiRunRelativeTime } from '../utils/detailRunView'
+import { uiDetailHeaderClass } from '../utils/uiDetailClasses'
 
 export function UiTestSuiteCasePage() {
   const { suiteId = '' } = useParams()
@@ -29,72 +30,110 @@ export function UiTestSuiteCasePage() {
 
 function UiSuiteSession({ suiteId }: { suiteId: string }) {
   const [picker, setPicker] = useState(false)
+  const [selectedItemId, setSelectedItemId] = useState('')
+  const [transitionDir, setTransitionDir] = useState<'below' | 'above' | null>(null)
   const suite = useQuery({ queryKey: ['uiTestSuite', suiteId], queryFn: () => api.getUiTestSuite(suiteId) })
   const items = useQuery({ queryKey: ['uiSuiteItems', suiteId], queryFn: () => api.listUiSuiteItems(suiteId) })
   const rows = [...listItems(items.data)].sort((a, b) => a.orderNo - b.orderNo)
+  const selected = rows.find((row) => row.itemId === selectedItemId) ?? rows[0]
+
+  function handleSelectItem(nextId: string) {
+    if (!selected || selected.itemId === nextId) return
+    const prevIdx = rows.findIndex((row) => row.itemId === selected.itemId)
+    const nextIdx = rows.findIndex((row) => row.itemId === nextId)
+    setTransitionDir(nextIdx > prevIdx ? 'below' : 'above')
+    setSelectedItemId(nextId)
+  }
   const env = useUiEnvironment(suite.data?.projectId ?? '')
   const { view, openCreatedRun, latestSuiteRun } = useUiSuiteRuns(suiteId)
   const recovery = useRunRecovery(env)
   const run = useMutation({
     mutationFn: () => api.runUiTestSuite(suiteId, { environmentId: env.resolvedEnvironmentId }),
-    onSuccess: record => record.suiteRunId ? openCreatedRun(record.suiteRunId) : message.error('未获取到运行记录 ID'),
+    onSuccess: (record) => (record.suiteRunId ? openCreatedRun(record.suiteRunId) : message.error('未获取到运行记录 ID')),
     onError: recovery.handleRunError,
   })
   const change = useMutation({
     mutationFn: (action: () => Promise<unknown>) => action(),
-    onError: error => message.error(getErrorMessage(error)),
+    onError: (error) => message.error(getErrorMessage(error)),
     onSuccess: async () => {
       setPicker(false)
-      await Promise.all(['uiSuiteItems', 'uiTestSuites', 'uiTestSuite', 'uiCases', 'uiCase'].map(key =>
+      await Promise.all(['uiSuiteItems', 'uiTestSuites', 'uiTestSuite', 'uiCases', 'uiCase'].map((key) =>
         env.queryClient.invalidateQueries({ queryKey: [key] })))
     },
   })
-  function move(from: number, to: number) {
-    const ids = rows.map(item => item.itemId)
-    ids.splice(to, 0, ...ids.splice(from, 1))
-    change.mutate(() => api.reorderUiSuiteItems(suiteId, ids))
-  }
+
   const disabled = !env.can('write') || change.isPending || !items.data
-  const executable = rows.filter(row => row.enabled && !row.invalidatedAt).length
+  const executable = rows.filter((row) => row.enabled && !row.invalidatedAt).length
+  const invalidatedCount = rows.filter((row) => row.invalidatedAt).length
   const error = suite.error ?? items.error ?? env.environmentsQuery.error
-  return <div className="workbench-page tp-surface tp-list-surface flex min-h-0 flex-1 flex-col gap-3 p-3">
-    <header className={uiDetailHeaderClass}>
-      <div className="tp-list-toolbar flex flex-wrap items-center justify-between gap-2">
-        <UiBreadcrumb suite name={suite.data?.name ?? '加载中…'} />
-        <span className={`tp-tone-tag tone-${view.readiness.tone}`} title={view.readiness.hint}>{view.readiness.label}</span>
-        <span className="mr-auto text-xs text-[var(--srf-text-muted)]">{formatUiRunRelativeTime(latestSuiteRun?.startedAt)}</span>
-        <Button icon={<HistoryOutlined />} onClick={() => view.setSuiteRunHistoryOpen(true)}>运行记录</Button>
+
+  return (
+    <div className={`workbench-page tp-surface flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3 ${suiteStyles.scope} ${shellStyles.scope}`}>
+      {/* Single-row Suite Toolbar */}
+      <header className={uiDetailHeaderClass}>
+        <div className="tp-list-toolbar flex flex-wrap items-center gap-2.5">
+          <UiBreadcrumb suite name={suite.data?.name ?? '加载中…'} />
+          <span className={`tp-tone-tag tone-${view.readiness.tone}`} title={view.readiness.hint}>{view.readiness.label}</span>
+          <span
+            className="text-xs text-[var(--srf-text-muted)]"
+            title={`${formatUiRunRelativeTime(latestSuiteRun?.startedAt)} · 运行将排除 ${invalidatedCount} 条失效用例`}
+          >
+            可执行 <strong className="text-[var(--srf-text)]">{executable}/{rows.length}</strong>
+            {invalidatedCount > 0 ? ` · 排除 ${invalidatedCount} 失效` : ''}
+          </span>
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            <UiEnvironmentSelect environment={env} />
+            <Button disabled={disabled} icon={<PlusOutlined />} onClick={() => setPicker(true)}>引用用例</Button>
+            <Button icon={<HistoryOutlined />} onClick={() => view.setSuiteRunHistoryOpen(true)}>运行记录</Button>
+            <Button
+              type="primary"
+              icon={<PlayCircleOutlined />}
+              loading={run.isPending}
+              disabled={!env.can('execute') || !env.resolvedEnvironmentId || !executable || change.isPending}
+              onClick={() => run.mutate()}
+            >
+              运行测试集
+            </Button>
+          </div>
+        </div>
+      </header>
+      {error && <Alert type="error" title={getErrorMessage(error)} />}
+
+      {/* Separated two-card workbench aligned with API suite detail */}
+      <div className="grid min-h-[600px] flex-1 grid-cols-[var(--app-sidebar-width)_minmax(0,1fr)] items-stretch gap-3 max-[1180.01px]:grid-cols-1">
+        <UiSuiteCaseQueue
+          items={rows}
+          selectedId={selected?.itemId}
+          disabled={disabled}
+          onSelect={handleSelectItem}
+          onReorder={(order) => change.mutate(() => api.reorderUiSuiteItems(suiteId, order))}
+          onAdd={() => setPicker(true)}
+        />
+        <UiSuiteCaseInspector
+          selected={selected}
+          environment={env}
+          canExecute={env.can('execute')}
+          disabled={disabled}
+          transitionDir={transitionDir}
+          onToggleEnabled={(target, enabled) => change.mutate(() => api.updateUiSuiteItem(suiteId, target.itemId, enabled))}
+          onRemoveItem={(target) => change.mutate(() => api.deleteUiSuiteItem(suiteId, target.itemId))}
+          onRunError={recovery.handleRunError}
+        />
       </div>
-      <div className="flex flex-wrap items-center gap-2 border-t border-[var(--srf-divider)] px-4 py-3">
-        <UiEnvironmentSelect environment={env} />
-        <span className="mr-auto">可执行 {executable} / {rows.length} · 运行将排除 {rows.filter(row => row.invalidatedAt).length} 条失效用例</span>
-        <Button disabled={disabled} icon={<PlusOutlined />} onClick={() => setPicker(true)}>从 UI 用例库勾选引用</Button>
-        <Button type="primary" loading={run.isPending} disabled={!env.can('execute') || !env.resolvedEnvironmentId || !executable || change.isPending}
-          onClick={() => run.mutate()}>运行测试集</Button>
-      </div>
-    </header>
-    {error && <Alert type="error" title={getErrorMessage(error)} />}
-    <section className="workbench-panel workbench-panel-flat tp-board tp-list-panel">
-      <div className="tp-list-body"><div className="tp-list-scroll p-4">
-        <Table<UiSuiteItemView> rowKey="itemId" className="tp-list-table" dataSource={rows} pagination={false} loading={items.isLoading}
-          scroll={{ x: 820 }} locale={{ emptyText: '从 UI 用例库添加引用后即可运行' }} columns={[
-            { title: '顺序', width: 128, render: (_, item, index) => <>{index + 1}
-              <Button aria-label={`上移 ${item.caseName}`} type="text" icon={<ArrowUpOutlined />} disabled={disabled || !index} onClick={() => move(index, index - 1)} />
-              <Button aria-label={`下移 ${item.caseName}`} type="text" icon={<ArrowDownOutlined />} disabled={disabled || index === rows.length - 1} onClick={() => move(index, index + 1)} />
-            </> },
-            { title: '用例名称', render: (_, item) => <><Link className="tp-list-name" to={`/ui-cases/${item.caseId}`}>{item.caseName}</Link> <CaseInvalidatedTag invalidatedAt={item.invalidatedAt} /></> },
-            { title: '业务模块', dataIndex: 'module' }, { title: '前端应用', dataIndex: 'softwareRepositoryName' }, { title: '步骤', dataIndex: 'stepCount' },
-            { title: '集内启用', render: (_, item) => <Switch aria-label={`启用 ${item.caseName}`} checked={item.enabled} disabled={disabled}
-              onChange={enabled => change.mutate(() => api.updateUiSuiteItem(suiteId, item.itemId, enabled))} /> },
-            { title: '操作', render: (_, item) => <Popconfirm title="移出引用？" description="保留 UI 用例库中的用例。" onConfirm={() => change.mutate(() => api.deleteUiSuiteItem(suiteId, item.itemId))}>
-              <Button type="link" danger disabled={disabled}>移出</Button></Popconfirm> },
-          ]} />
-      </div></div>
-    </section>
-    {picker && <CaseReferencePicker target="suite" projectId={env.projectId} excluded={rows.map(item => item.caseId)}
-      pending={change.isPending} onClose={() => setPicker(false)} onConfirm={ids => change.mutate(() => api.addUiSuiteItems(suiteId, ids))} />}
-    <UiSuiteRunHistory {...view} />
-    <UiSuiteRunReport {...view} canStop={env.can('execute')} />
-    <UiMissingVariablesModal retry={() => run.mutate()} page={recovery} />
-  </div>
+
+      {picker && (
+        <CaseReferencePicker
+          target="suite"
+          projectId={env.projectId}
+          excluded={rows.map((item) => item.caseId)}
+          pending={change.isPending}
+          onClose={() => setPicker(false)}
+          onConfirm={(ids) => change.mutate(() => api.addUiSuiteItems(suiteId, ids))}
+        />
+      )}
+      <UiSuiteRunHistory {...view} />
+      <UiSuiteRunReport {...view} canStop={env.can('execute')} />
+      <UiMissingVariablesModal retry={() => run.mutate()} page={recovery} />
+    </div>
+  )
 }

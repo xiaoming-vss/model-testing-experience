@@ -214,9 +214,11 @@ function InterfaceRequestBar({ page }: { page: InterfaceDetailPageModel }) {
           options={INTERFACE_METHODS.map(method => ({ label: method, value: method }))}
           onChange={method => patch({ method })}
         />
-        <span className="if-base-prefix flex max-w-[170px] flex-none items-center overflow-hidden text-ellipsis whitespace-nowrap border-r border-[var(--srf-divider)] bg-[var(--srf-card-meta-bg)] px-2.5 font-[ui-monospace,SFMono-Regular,Menlo,Consolas,monospace] text-[11px] text-[var(--srf-text-secondary)]" title={repositoryBasePath || '软件仓库未设置 base path'}>
-          {repositoryBasePath || '/…'}
-        </span>
+        {repositoryBasePath ? (
+          <span className="if-base-prefix flex max-w-[170px] flex-none items-center overflow-hidden text-ellipsis whitespace-nowrap border-r border-[var(--srf-divider)] bg-[var(--srf-card-meta-bg)] px-2.5 font-[ui-monospace,SFMono-Regular,Menlo,Consolas,monospace] text-[11px] text-[var(--srf-text-secondary)]" title={repositoryBasePath}>
+            {repositoryBasePath}
+          </span>
+        ) : null}
         <Input
           className="if-path-input"
           value={draft.path}
@@ -248,7 +250,7 @@ function InterfaceEditorTabs({ page }: { page: InterfaceDetailPageModel }) {
   const { tabs, activeTab, setActiveTab } = page
 
   return (
-    <div className="if-editor-tabs flex flex-none items-stretch gap-1 overflow-x-auto border-b border-[var(--srf-card-border)] px-4 [&>.shared-tab-motion-indicator]:hidden" role="tablist" aria-label="接口编辑分区">
+    <div className="if-editor-tabs flex flex-none items-stretch gap-2 overflow-x-auto border-b border-[var(--srf-card-border)] px-4" role="tablist" aria-label="接口编辑分区">
       {tabs.map(tab => (
         <button
           key={tab.key}

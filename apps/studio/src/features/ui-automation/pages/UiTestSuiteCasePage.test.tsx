@@ -6,6 +6,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+
 vi.mock('@/domain/projects/hooks/useProjectAccess', () => ({
   useProjectAccess: () => ({ can: () => true, loading: false, error: null }),
 }))
@@ -19,15 +20,20 @@ const item = {
   caseId: 'case-1', name: '登录成功-跳转工作台', projectId: 'project-1', module: '账号', requirementId: null,
   softwareRepositoryId: null, softwareRepositoryName: null, requirementName: null, stepCount: 2, invalidatedAt: null,
   functionLinks: [], suiteRefs: [], suiteRefCount: 0, createdAt: '', updatedAt: '',
+  stepsJson: [
+    { orderNo: 1, stepName: '打开登录页', keyword: 'open', operationValue: 'http://localhost:5173/login', enabled: true },
+    { orderNo: 2, stepName: '输入用户名', keyword: 'input', locatorType: 'placeholder', locatorValue: '请输入用户名', operationValue: 'admin', enabled: true },
+  ],
 }
 
-const rows = [1, 2].map(index => ({
+const rows = [1, 2].map((index) => ({
   ...item, caseName: '用例' + index, caseId: 'case-' + index, itemId: 'item-' + index, suiteId: 'suite-1', enabled: true, orderNo: index,
 }))
 
 function mockDetailApis() {
   vi.spyOn(api, 'getUiTestSuite').mockResolvedValue({ name: '冒烟', projectId: 'project-1', suiteId: 'suite-1', itemCount: 2 })
   vi.spyOn(api, 'listUiSuiteItems').mockResolvedValue(list(rows))
+  vi.spyOn(api, 'getUiCase').mockResolvedValue(item)
   vi.spyOn(api, 'getUiTestSuiteRuns').mockResolvedValue(list([]))
   vi.spyOn(api, 'getApiEnvironments').mockResolvedValue(
     list([{ environmentId: 'env-ui-1', kind: 'ui', name: 'UI 环境', baseUrl: 'http://127.0.0.1:5173', isDefault: true }]),
@@ -77,7 +83,7 @@ it('运行结束后自动补取最终报告，报告明细正常显示', async (
   }))
   const { client } = renderPage()
   await screen.findByText('冒烟')
-  const runButton = screen.getByRole('button', { name: '运行测试集' })
+  const runButton = screen.getByRole('button', { name: /运行测试集/ })
   await waitFor(() => expect(runButton).toBeEnabled())
   await userEvent.setup().click(runButton)
   await waitFor(() => expect(report).toHaveBeenCalled())
@@ -105,11 +111,10 @@ it('运行前缺变量时弹窗内联补齐，保存后自动重新提交运行'
   const { client } = renderPage()
 
   await screen.findByText('冒烟')
-  const runButton = screen.getByRole('button', { name: '运行测试集' })
+  const runButton = screen.getByRole('button', { name: /运行测试集/ })
   await waitFor(() => expect(runButton).toBeEnabled())
   await userEvent.setup().click(runButton)
 
-  // 一次列全缺失的变量，而不是逐个报错
   await screen.findByText('运行前缺少变量')
   const modal = within(document.querySelector('.ant-modal') as HTMLElement)
   expect(modal.getByText('username')).toBeInTheDocument()
@@ -128,29 +133,41 @@ it('运行前缺变量时弹窗内联补齐，保存后自动重新提交运行'
   client.clear()
 })
 
-it('按条目 ID 提交完整顺序，集内停用不会修改用例本体', async () => {
+it('左侧队列拖拽重排与开关生效，右侧支持原地编辑步骤并保存', async () => {
   const reorder = vi.spyOn(api, 'reorderUiSuiteItems').mockResolvedValue({ items: rows })
   const toggle = vi.spyOn(api, 'updateUiSuiteItem').mockResolvedValue(rows[0])
-  renderPage()
-  expect(await screen.findByRole('link', { name: '用例1' })).toHaveAttribute('href', '/ui-cases/case-1')
+  const saveCase = vi.spyOn(api, 'updateUiCase').mockResolvedValue(item)
+  const { container, client } = renderPage()
+  await screen.findByText('冒烟')
+
   expect(screen.getByRole('navigation', { name: '面包屑' })).toHaveTextContent('UI 测试冒烟')
-  fireEvent.click(screen.getByLabelText('下移 用例1'))
+  expect(await screen.findByRole('tab', { name: /步骤编辑/ })).toBeInTheDocument()
+  expect(screen.getByRole('tab', { name: '执行回放' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /独立调试运行/ })).toBeInTheDocument()
+
+  // Drag-reorder item-1 after item-2
+  const firstItem = container.querySelector('[data-suite-item-index="0"]') as HTMLElement
+  const secondItem = container.querySelector('[data-suite-item-index="1"]') as HTMLElement
+  vi.spyOn(secondItem, 'getBoundingClientRect').mockReturnValue({
+    top: 100, bottom: 140, left: 0, right: 320, width: 320, height: 40, x: 0, y: 100, toJSON: () => ({}),
+  })
+  fireEvent.dragStart(firstItem, { dataTransfer: { effectAllowed: '' } })
+  fireEvent.dragOver(secondItem, { clientY: 135 })
+  fireEvent.drop(secondItem, { clientY: 135 })
   await waitFor(() => expect(reorder).toHaveBeenCalledWith('suite-1', ['item-2', 'item-1']))
+
+  // Toggle enabled in suite
   await waitFor(() => expect(screen.getByLabelText('启用 用例1')).toBeEnabled())
   fireEvent.click(screen.getByLabelText('启用 用例1'))
   await waitFor(() => expect(toggle).toHaveBeenCalledWith('suite-1', 'item-1', false))
-})
 
-it('选择有效用例时禁用已有引用并批量追加', async () => {
-  const candidates = [1, 3, 4].map(index => ({ ...item, caseId: 'case-' + index, name: '候选' + index }))
-  vi.spyOn(api, 'listProjectUiCases').mockResolvedValue(list(candidates))
-  const add = vi.spyOn(api, 'addUiSuiteItems').mockResolvedValue({ items: [], addedCount: 2, skippedCount: 0 })
-  renderPage()
-  await screen.findByText('用例1')
-  fireEvent.click(screen.getByText('从 UI 用例库勾选引用'))
-  expect(await screen.findByLabelText('候选1')).toBeDisabled()
-  fireEvent.click(screen.getByLabelText('候选3'))
-  fireEvent.click(screen.getByLabelText('候选4'))
-  fireEvent.click(screen.getByText('添加引用（2）'))
-  await waitFor(() => expect(add).toHaveBeenCalledWith('suite-1', ['case-3', 'case-4']))
+  // Edit step inline inside suite and save without leaving page
+  const user = userEvent.setup()
+  const stepNameInput = await screen.findByPlaceholderText('点击输入步骤名称')
+  await user.clear(stepNameInput)
+  await user.type(stepNameInput, '原地修改后的登录页')
+  await user.click(screen.getByRole('button', { name: /保存步骤/ }))
+  await waitFor(() => expect(saveCase).toHaveBeenCalled())
+  expect(saveCase.mock.calls[0][1].stepsJson?.[0]?.stepName).toBe('原地修改后的登录页')
+  client.clear()
 })

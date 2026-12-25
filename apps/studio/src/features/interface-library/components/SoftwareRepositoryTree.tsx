@@ -101,8 +101,8 @@ export function SoftwareRepositoryTree({
   }
 
   const treeClassName = mode === 'detail'
-    ? 'if-app-tree if-detail-app-tree flex flex-[0_0_var(--app-sidebar-width)] flex-col min-h-0 max-w-[var(--app-sidebar-width)] rounded-[var(--srf-radius-card)] border border-[var(--srf-card-border)] bg-[var(--srf-card)] p-3 max-[960.01px]:hidden'
-    : 'if-app-tree flex flex-[0_0_var(--app-sidebar-width)] flex-col min-h-0 border-r border-[var(--srf-card-border)] bg-[color-mix(in_srgb,var(--srf-card)_94%,var(--srf-hover))] p-[14px_12px] max-[760.01px]:flex-none max-[760.01px]:max-h-[220px] max-[760.01px]:border-r-0 max-[760.01px]:border-b max-[760.01px]:border-b-[var(--srf-card-border)]'
+    ? 'if-app-tree if-detail-app-tree flex flex-[0_0_var(--app-sidebar-width)] flex-col min-h-0 max-w-[var(--app-sidebar-width)] overflow-hidden rounded-[var(--srf-radius-card)] border border-[var(--srf-card-border)] bg-[var(--srf-card)] max-[960.01px]:hidden'
+    : 'if-app-tree flex flex-[0_0_var(--app-sidebar-width)] flex-col min-h-0 overflow-hidden border-r border-[var(--srf-card-border)] bg-[color-mix(in_srgb,var(--srf-card)_94%,var(--srf-hover))] max-[760.01px]:flex-none max-[760.01px]:max-h-[220px] max-[760.01px]:border-r-0 max-[760.01px]:border-b max-[760.01px]:border-b-[var(--srf-card-border)]'
   // A sticky group header must paint the same surface as the rail behind it.
   const treeSurfaceClass = mode === 'detail'
     ? 'bg-[var(--srf-card)]'
@@ -110,15 +110,15 @@ export function SoftwareRepositoryTree({
 
   return (
     <aside className={treeClassName}>
-      <div className="if-app-tree-head flex min-h-6 items-center justify-between gap-2 text-[12px] font-semibold text-[var(--srf-text-secondary)]">
+      <div className="if-app-tree-head flex flex-none items-center justify-between gap-2 border-b border-[var(--srf-divider)] px-3 py-2.5 text-[12px] font-bold leading-[18px] text-[var(--srf-text)]">
         <div className="if-app-tree-title inline-flex min-w-0 items-center gap-1.5">
-          <FolderOpenOutlined className="text-[var(--srf-accent)]" aria-hidden />
+          <FolderOpenOutlined className="text-[13px] text-[var(--srf-accent)]" aria-hidden />
           <span>接口导航</span>
         </div>
-        <span className="if-app-tree-total flex-none rounded-full border border-[var(--srf-card-border)] bg-[var(--srf-card-meta-bg)] px-2 py-0.5 text-[10px] font-normal tabular-nums text-[var(--srf-text-muted)]">{repositories.length} 个仓库</span>
+        <span className="if-app-tree-total flex-none rounded-full bg-[var(--srf-count-badge)] px-1.5 font-mono text-[11px] font-medium leading-[18px] tabular-nums text-[var(--srf-accent-strong)]">{repositories.length} 个仓库</span>
       </div>
 
-      <div className="-mx-3 mt-2.5 flex flex-none flex-col gap-1.5 border-y border-[var(--srf-divider)] bg-[var(--srf-card-meta-bg)] px-2.5 py-2">
+      <div className="flex flex-none flex-col gap-2 border-b border-[var(--srf-divider)] px-3 py-2.5">
         <Input
           size="small"
           allowClear
@@ -128,7 +128,7 @@ export function SoftwareRepositoryTree({
           value={searchText}
           onChange={event => setSearchText(event.target.value)}
         />
-        <div className="flex flex-wrap items-center gap-1 pt-0.5">
+        <div className="flex flex-wrap items-center gap-1">
           {TREE_METHOD_FILTERS.map(method => {
             const active = methodFilter === method
             return (
@@ -137,11 +137,7 @@ export function SoftwareRepositoryTree({
                 type="button"
                 aria-pressed={active}
                 onClick={() => setMethodFilter(method)}
-                className={`h-5 cursor-pointer rounded border px-1.5 font-mono text-[10px] font-semibold transition-colors ${
-                  active
-                    ? 'border-[var(--srf-accent-border)] bg-[var(--srf-accent-soft)] text-[var(--srf-accent)]'
-                    : 'border-transparent bg-transparent text-[var(--srf-text-muted)] hover:bg-[var(--srf-hover)] hover:text-[var(--srf-text)]'
-                }`}
+                className={`tp-chip px-1.5 font-mono text-[10.5px]${active ? ' active' : ''}`}
               >
                 {method === 'ALL' ? '全部' : method}
               </button>
@@ -152,7 +148,7 @@ export function SoftwareRepositoryTree({
 
       <div
         ref={scrollAreaRef}
-        className="if-app-tree-scroll app-scrollbar-overlay -mr-3 mt-2 flex min-h-0 flex-auto flex-col overflow-auto pr-[14px] max-[760.01px]:max-h-[150px]"
+        className="if-app-tree-scroll app-scrollbar-overlay flex min-h-0 flex-auto flex-col overflow-auto p-2 max-[760.01px]:max-h-[150px]"
         onScroll={handleTreeScroll}
       >
         <button
@@ -205,30 +201,30 @@ export function SoftwareRepositoryTree({
           const groupNames = groups
             .map(group => group.tag)
             .filter(tag => tag !== UNTAGGED_GROUP)
-          const selectedRow = selected && mode === 'list'
+          const selectedRow = selected && (mode === 'list' || !expanded)
           return (
             <div
               key={repository.softwareRepositoryId}
               className={`if-app-group flex min-w-0 flex-col ${expanded ? ' is-expanded' : ''} ${selected ? ' is-selected' : ''}`}
             >
-              <div className={`if-app-row mb-[3px] flex min-w-0 items-center gap-0.5 rounded-[var(--srf-radius-control)] border-b border-[color-mix(in_srgb,var(--srf-card-border)_72%,transparent)] py-0.5 pl-[7px] pr-0.5 ${selectedRow ? ' bg-[var(--srf-accent-soft)]' : ' hover:bg-[var(--srf-hover)] focus-within:bg-[var(--srf-hover)]'}`}>
+              <div className={`if-app-row group/repo mb-0.5 flex min-w-0 items-center gap-1 rounded-[var(--srf-radius-control)] py-0.5 pl-2 pr-1 transition-colors ${selectedRow ? ' bg-[var(--srf-accent-soft)]' : ' bg-transparent hover:bg-[var(--srf-hover)] focus-within:bg-[var(--srf-hover)]'}`}>
                 <button
                   type="button"
-                  className={`if-app-main flex h-7 min-w-0 flex-auto cursor-pointer items-center gap-1.5 border-0 bg-transparent text-left font-[inherit] text-[13px] font-semibold ${selected ? ' text-[var(--srf-accent-strong)]' : ' text-[var(--srf-text)]'}`}
+                  className={`if-app-main flex h-7 min-w-0 flex-auto cursor-pointer items-center gap-1.5 border-0 bg-transparent text-left font-[inherit] text-[13.5px] font-semibold ${selected ? ' text-[var(--srf-accent-strong)]' : ' text-[var(--srf-text)]'}`}
                   title={repository.name}
                   aria-expanded={mode === 'detail' ? expanded : undefined}
                   onClick={() => handleRepositoryMain(repository)}
                 >
                   {expanded
-                    ? <FolderOpenOutlined className="flex-none text-[14px] text-[var(--srf-text-muted)]" aria-hidden />
-                    : <FolderOutlined className="flex-none text-[14px] text-[var(--srf-text-muted)]" aria-hidden />}
-                  <span className="if-app-name min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">{repository.name}</span>
-                  <span className={`if-app-count flex-none text-[10.5px] font-normal tabular-nums ${selectedRow ? ' text-[var(--srf-accent-strong)]' : ' text-[var(--srf-text-muted)]'}`}>{repository.interfaceCount}</span>
+                    ? <FolderOpenOutlined className="flex-none text-[14px] text-[var(--srf-accent)]" aria-hidden />
+                    : <FolderOutlined className={`flex-none text-[14px] ${selected ? 'text-[var(--srf-accent)]' : 'text-[var(--srf-text-muted)]'}`} aria-hidden />}
+                  <span className="if-app-name min-w-0 flex-auto overflow-hidden text-ellipsis whitespace-nowrap">{repository.name}</span>
+                  <span className={`if-app-count flex-none text-[11px] font-normal tabular-nums ${selectedRow ? ' text-[var(--srf-accent-strong)]' : ' text-[var(--srf-text-muted)]'}`}>{repository.interfaceCount}</span>
                 </button>
                 {canManageInterfaces ? (
                   <button
                     type="button"
-                    className="if-app-add-group inline-grid h-[22px] w-[22px] flex-none cursor-pointer place-items-center rounded-[5px] border-0 bg-transparent p-0 text-[var(--srf-text-muted)] hover:bg-[var(--srf-hover)] hover:text-[var(--srf-text)] focus-visible:bg-[var(--srf-hover)] focus-visible:text-[var(--srf-text)]"
+                    className="if-app-add-group inline-grid h-[22px] w-[22px] flex-none cursor-pointer place-items-center rounded-[5px] border-0 bg-transparent p-0 text-[var(--srf-text-muted)] opacity-0 transition-opacity hover:bg-[var(--srf-hover)] hover:text-[var(--srf-text)] focus-visible:bg-[var(--srf-hover)] focus-visible:text-[var(--srf-text)] focus-visible:opacity-100 group-hover/repo:opacity-100"
                     aria-label="新建分组"
                     title="新建分组"
                     onClick={() => onCreateGroup(repository)}
@@ -248,7 +244,7 @@ export function SoftwareRepositoryTree({
               </div>
 
               {expanded ? (
-                <div className="if-app-children flex min-w-0 flex-col pb-[5px]">
+                <div className="if-app-children ml-3 flex min-w-0 flex-col border-l border-[var(--srf-divider)] pb-1.5 pl-2 pt-0.5">
                   {childState?.loading ? (
                     <div className="if-app-tree-loading grid place-items-center py-2.5"><Spin size="small" /></div>
                   ) : null}
@@ -266,13 +262,13 @@ export function SoftwareRepositoryTree({
                       canManageInterfaces && group.tag !== UNTAGGED_GROUP
                     return (
                       <div
-                        className={`if-app-tag-group flex min-w-0 flex-col [&+&]:mt-[3px] ${collapsed ? ' is-collapsed' : ''}`}
+                        className={`if-app-tag-group flex min-w-0 flex-col [&+&]:mt-0.5 ${collapsed ? ' is-collapsed' : ''}`}
                         key={group.tag}
                       >
-                        <div className={`if-app-tag-head group sticky top-0 z-[2] flex h-[27px] min-w-0 items-center gap-0.5 rounded-[5px] ${treeSurfaceClass} px-1 text-[var(--srf-text-secondary)] hover:bg-[var(--srf-hover)] hover:text-[var(--srf-text)]`} title={group.tag}>
+                        <div className={`if-app-tag-head group sticky top-0 z-[2] flex h-[29px] min-w-0 items-center gap-0.5 rounded-[6px] ${treeSurfaceClass} px-1.5 text-[var(--srf-text)] hover:bg-[var(--srf-hover)]`} title={group.tag}>
                           <button
                             type="button"
-                            className="if-app-tag-chevron flex h-full min-w-0 flex-auto cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-left font-[inherit] text-[11.5px] font-semibold tracking-[0.01em]"
+                            className="if-app-tag-chevron flex h-full min-w-0 flex-auto cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-left font-[inherit] text-[12.5px] font-medium"
                             aria-label={`${collapsed ? '展开' : '收起'}分组「${group.tag}」`}
                             aria-expanded={!collapsed}
                             onClick={() =>
@@ -309,14 +305,14 @@ export function SoftwareRepositoryTree({
                           ) : null}
                         </div>
                         {collapsed ? null : group.items.length ? (
-                          <div className="ml-3 flex min-w-0 flex-col gap-0.5 border-l border-[var(--srf-divider)] pb-[5px] pl-2 pt-0.5">
+                          <div className="ml-2.5 flex min-w-0 flex-col gap-0.5 border-l border-[var(--srf-divider)] pb-1 pl-2 pt-0.5">
                             {group.items.map(item => {
                               const active = item.interfaceId === selectedInterfaceId
                               return (
                                 <div className="if-app-child-row group relative flex min-w-0 items-center" key={item.interfaceId}>
                                   <button
                                     type="button"
-                                    className={`if-app-child relative flex h-[30px] min-w-0 flex-auto cursor-pointer items-center gap-2 rounded-[7px] border py-0 pl-2 pr-1.5 text-left font-[inherit] text-[12.5px] transition-colors ${
+                                    className={`if-app-child relative flex h-[27px] min-w-0 flex-auto cursor-pointer items-center gap-1.5 rounded-[6px] border py-0 pl-2 pr-1.5 text-left font-[inherit] text-[12px] transition-colors ${
                                       active
                                         ? 'is-active border-[var(--srf-accent-border)] bg-[var(--srf-accent-soft)] font-semibold text-[var(--srf-accent-strong)] before:absolute before:-left-[9px] before:bottom-1 before:top-1 before:w-0.5 before:rounded-sm before:bg-[var(--srf-accent)] before:content-[""]'
                                         : 'border-transparent bg-transparent text-[var(--srf-text-secondary)] hover:bg-[var(--srf-hover)] hover:text-[var(--srf-text)]'
@@ -324,7 +320,7 @@ export function SoftwareRepositoryTree({
                                     title={`${item.name} ${item.path}`}
                                     onClick={() => onOpenInterface(item.interfaceId)}
                                   >
-                                    <span className={`if-app-method inline-flex h-[18px] w-[42px] flex-[0_0_42px] shrink-0 items-center justify-center rounded-[4px] font-mono text-[9.5px] font-bold tracking-[0.02em] ${methodPillTone(item.method)}`}>{item.method}</span>
+                                    <span className={`if-app-method inline-flex h-[17px] w-[38px] flex-[0_0_38px] shrink-0 items-center justify-center rounded-[4px] font-mono text-[9.5px] font-bold tracking-[0.02em] ${methodPillTone(item.method)}`}>{item.method}</span>
                                     <span className="if-app-child-name min-w-0 flex-auto overflow-hidden text-ellipsis whitespace-nowrap">{item.name}</span>
                                   </button>
                                   {canManageInterfaces ? (

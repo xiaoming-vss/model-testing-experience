@@ -3,6 +3,7 @@ package validation
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 
 	"mtx.local/cli/internal/catalog"
@@ -65,17 +66,8 @@ func Freeze(packet map[string]any) (Constraints, error) {
 	if err != nil {
 		return c, err
 	}
-	// The external schema narrows the shared one. Never accept a preparation
-	// that drops a required base field or the assertion evidence extension.
-	required := arr(c.Schema["required"])
-	for _, key := range arr(base["required"]) {
-		if !slices.Contains(required, key) {
-			return c, fmt.Errorf("incompatible functional schema")
-		}
-	}
-	props := obj(c.Schema["properties"])
-	if c.Stage != "detailed_cases" && obj(props["schemaVersion"])["const"] != obj(obj(base["properties"])["schemaVersion"])["const"] {
-		return c, fmt.Errorf("incompatible version")
+	if !compatibleSchema(c.Stage, base, c.Schema) {
+		return c, fmt.Errorf("incompatible functional schema")
 	}
 	material := obj(in["material"])
 	if material == nil {
@@ -93,7 +85,7 @@ func Freeze(packet map[string]any) (Constraints, error) {
 			c.References[field] = keys(arr(scope[group]))
 		}
 	case "detailed_cases":
-		if !slices.Contains(required, "assertionEvidence") {
+		if !slices.Contains(arr(c.Schema["required"]), "assertionEvidence") {
 			return c, fmt.Errorf("missing assertionEvidence")
 		}
 		c.History = obj(in["historyCasePlanning"]) != nil
@@ -170,4 +162,46 @@ func (c *Constraints) freezePoints(points map[string]any) error {
 		c.Points[id] = fp
 	}
 	return nil
+}
+
+// The platform can narrow the external projection (for example by hiding
+// confirmedCriteria) but cannot weaken the shared nested field definitions.
+func compatibleSchema(stage string, base, wire map[string]any) bool {
+	if wire["type"] != "object" || wire["additionalProperties"] != false {
+		return false
+	}
+	for _, k := range arr(base["required"]) {
+		if !slices.Contains(arr(wire["required"]), k) {
+			return false
+		}
+	}
+	for k, field := range obj(base["properties"]) {
+		if stage == "case_names" && (k == "reviewStatus" || k == "testPoints") || stage == "detailed_cases" && k == "removedCases" {
+			continue
+		}
+		if !reflect.DeepEqual(field, obj(wire["properties"])[k]) {
+			return false
+		}
+	}
+	for name, definition := range obj(base["$defs"]) {
+		got := obj(obj(wire["$defs"])[name])
+		if stage == "detailed_cases" && name == "case" || stage == "case_names" && name == "point" {
+			for _, key := range arr(obj(definition)["required"]) {
+				if !slices.Contains(arr(got["required"]), key) {
+					return false
+				}
+			}
+			for field, rule := range obj(obj(definition)["properties"]) {
+				if name == "point" && field == "confirmedCriteria" {
+					continue
+				}
+				if !reflect.DeepEqual(rule, obj(got["properties"])[field]) {
+					return false
+				}
+			}
+		} else if !reflect.DeepEqual(definition, got) {
+			return false
+		}
+	}
+	return true
 }

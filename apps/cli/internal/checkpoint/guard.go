@@ -71,7 +71,7 @@ func (c Scope) Guard(cmd, token string, flags map[string]string, body any, send 
 		data := obj(r.Data)
 		rules, err := validation.Freeze(data)
 		if err != nil {
-			return output.Result{Code: 8, Message: "cannot freeze validation rules; check input packet", Data: nil}, 8
+			return output.Result{Code: 8, Message: "cannot freeze v2 rules; check platform and CLI versions, then prepare again", Data: nil}, 8
 		}
 		ticket := str(data["attemptId"])
 		// Limit the number of retained packets in this stage.

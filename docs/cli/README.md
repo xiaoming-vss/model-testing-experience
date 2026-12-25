@@ -1,8 +1,14 @@
 # MTX CLI 私有发行
 
-[0.8.0 私有签名版](../records/2026-12-16-agent-creation.md)支持迭代和需求创建、设备授权、标准输入 PAT、目标规划、阶段生成、外部候选提交、自检、澄清和修订。内置用例检索、候选自检和目标流程三个 Skill。保留 [0.7.0](../records/2026-12-15-agent-live-070.md) 和 0.2.1 签名包供已安装的用户回退。Linux x86-64 已做本地联调。Windows x86-64 和 macOS arm64 只交叉编译，使用标准输入 PAT。Linux x86-64 提供签名包、内网安装和离线升级，详见[私有分发指南](private-release.md)。
+[0.9.0 私有签名版](../records/2026-12-22-agent-cli-p5.md)支持迭代和需求创建、设备授权、标准输入 PAT、目标规划、阶段生成、外部候选提交、自检、澄清和修订。内置用例检索、候选自检和目标流程三个 Skill。保留 [0.7.0](../records/2026-12-15-agent-live-070.md) 和 0.2.1 签名包供已安装的用户回退。Linux x86-64 已做本地联调。Windows x86-64 和 macOS arm64 只交叉编译，使用标准输入 PAT。Linux x86-64 提供签名包、内网安装和离线升级，详见[私有分发指南](private-release.md)。
 
 [P3.1 能力清单、验证结果和后续缺口](../records/2026-12-16-agent-cli-p31.md)区分源码试装与已签名版本。先运行 `mtx version`。`mtx skill list` 离线列出内置 Skill、安装内容的 SHA-256 和默认项。该清单不代表已安装。对业务命令运行 `mtx generation plan --help` 等同于 `mtx schema generation.plan`，无需凭据。
+
+## 功能生成 v2.0
+
+使用 [ADR 0093](../control-plane/adr/0093-functional-pipeline-v2-assertions.md) 的站点请一起升级 CLI 和 mtx-workflow。独立安装过 mtx-candidate-review 的用户也需更新该技能。升级后重新加载 Agent 会话，用 `mtx version` 和 `mtx skill verify --agent codex --name mtx-workflow` 核对版本，ZCode 将 codex 换成 zcode。Agent API 版本仍为 v1。
+
+范围分析核对所有材料块，测试点内嵌 assertions，完整用例按 assertionId 和 pointId 逐项提供 assertionEvidence。外部自检不能替代独立审核。先核实未决提交再更换准备包，详见[断点恢复](checkpoints.md)。
 
 ## 直接向 Agent 提问
 

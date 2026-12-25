@@ -18,6 +18,12 @@
 | [catalog](../../apps/cli/internal/catalog/) / [skills](../../apps/cli/internal/skills/) | 提供离线命令契约、工作流拼装、安装和摘要校验 |
 | [cmd/mtx-install](../../apps/cli/cmd/mtx-install/main_linux.go) / [installer](../../apps/cli/internal/installer/) | 入口保留发布器注入的 main.publicKey，安装器独立处理下载、签名核验、升级和回滚 |
 
+## 功能生成契约
+
+[同步清单](../../scripts/contract-copies.json)将控制面范围与测试点 Schema、完整用例默认技能的输出 Schema 同步到 [CLI 内嵌目录](../../apps/cli/internal/catalog/functional/)。变更后运行 `python3 scripts/sync_contract_copies.py`，用 `--check` 检查副本漂移。不要直接编辑副本。
+
+[准备包冻结](../../apps/cli/internal/validation/freeze.go)核对共有字段及嵌套定义，允许平台按外部权限收窄输出，并要求完整用例提供断言证据。每轮仍用服务端准备包的规则摘要和 outputSchema，CLI 仅执行本地可确定的检查。[三阶段联调](../../tests/fixtures/agent_functional_v2.py)由 `python3 -m unittest tests.test_agent_cli_contract` 运行，签名发布前也会运行。测试使用临时 SQLite 和回环地址，检查错误产物在发送前被拒，合法产物可回读和幂等重放。
+
 ## 如何扩展
 
 新增查询时先核对 [契约生成器](../../scripts/generate_agent_contract.py) 和控制面授权。普通查询复用契约驱动的路径、参数和响应校验。存在资源归属约束时补充 [回执核对](../../apps/cli/internal/validation/receipt.go) 和错误归属测试。

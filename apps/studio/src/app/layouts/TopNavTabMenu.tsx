@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useEffect,
   useRef,
   type FocusEvent as ReactFocusEvent,
@@ -11,7 +12,7 @@ import { Popover } from 'antd'
 import { SidebarIcon, type SidebarIconName } from './SidebarIcon'
 import topNavStyles from '../styles/top-nav.module.css'
 
-export type TopNavTabItem<Key extends string> = { key: Key; label: string }
+export type TopNavTabItem<Key extends string> = { key: Key; label: string; group?: string }
 
 type TopNavTabMenuProps<Key extends string> = {
   label: string
@@ -157,12 +158,20 @@ export function TopNavTabMenu<Key extends string>({
 
   const menu = <nav ref={menuRef} className="top-nav-menu flex items-center gap-1" aria-label={menuLabel}
     onKeyDown={handleMenuKeyDown} onBlur={handleMenuBlur}>
-    {items.map(item => <Link key={item.key} to={hrefForItem(item.key)}
-      className="top-nav-menu-link inline-flex h-[34px] items-center justify-center whitespace-nowrap rounded-lg border border-transparent px-4 text-[13px] leading-5 text-[var(--srf-text-secondary)] transition-[background-color,border-color,color] duration-[140ms] hover:bg-[var(--srf-list-row-hover)] hover:text-[var(--srf-text)] aria-[current=page]:border-[var(--app-accent-border)] aria-[current=page]:bg-[var(--app-accent-surface)] aria-[current=page]:font-semibold aria-[current=page]:text-[var(--app-accent)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--app-accent)]"
-      aria-current={activeKey === item.key ? 'page' : undefined}
-      onClick={handleSelectTab}>
-      {item.label}
-    </Link>)}
+    {items.map((item, index) => {
+      const startsGroup = Boolean(item.group && item.group !== items[index - 1]?.group)
+      return (
+        <Fragment key={item.key}>
+          {startsGroup && index > 0 ? <span className="mx-1 h-[18px] w-px flex-none bg-[var(--app-shell-divider)]" aria-hidden="true" /> : null}
+          <Link to={hrefForItem(item.key)}
+            className="top-nav-menu-link inline-flex h-[34px] items-center justify-center whitespace-nowrap rounded-lg border border-transparent px-4 text-[13px] leading-5 text-[var(--srf-text-secondary)] transition-[background-color,border-color,color] duration-[140ms] hover:bg-[var(--srf-list-row-hover)] hover:text-[var(--srf-text)] aria-[current=page]:border-[var(--app-accent-border)] aria-[current=page]:bg-[var(--app-accent-surface)] aria-[current=page]:font-semibold aria-[current=page]:text-[var(--app-accent)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--app-accent)]"
+            aria-current={activeKey === item.key ? 'page' : undefined}
+            onClick={handleSelectTab}>
+            {item.label}
+          </Link>
+        </Fragment>
+      )
+    })}
   </nav>
 
   return <Popover
