@@ -272,6 +272,36 @@ class RecordedTests(unittest.TestCase):
         self.assertEqual(row["stepMapping"][0]["mappedStepOrders"], [1])
         self.client.post.assert_not_called()
 
+    def test_first_non_open_action_auto_prepends_base_url_open_for_replay(self):
+        tenant = dict(
+            sourceStepNo=1,
+            semanticLabel="租户名",
+            containerMarker="登录",
+            step=dict(
+                keyword="input",
+                stepName="输入租户名",
+                locatorType="placeholder",
+                locatorValue="请输入租户名",
+                operationValue="zata",
+            ),
+        )
+        self.browser.observe.side_effect = [
+            'textbox "请输入租户名" [ref=e1]',
+            'textbox "请输入租户名" [ref=e1]: <filled>',
+            "首页名称：甲",
+        ]
+        (row,) = self.execute([tenant, ASSERT, DONE])
+        self.assertEqual(row["status"], "verified")
+        self.assertEqual([s["keyword"] for s in row["stepsJson"]], ["open", "input", "assert_text"])
+        self.assertEqual(row["stepsJson"][0]["operationValue"], "{{baseUrl}}")
+        self.assertEqual([s["orderNo"] for s in row["stepsJson"]], [1, 2, 3])
+        self.assertEqual(row["stepMapping"][0]["mappedStepOrders"], [1, 2, 3])
+        self.assertEqual(row["stepMapping"][0]["expectationCoverage"][0]["stepOrder"], 3)
+        self.assertEqual(
+            [call.args[0]["keyword"] for call in self.browser.perform.await_args_list],
+            ["input", "assert_text"],
+        )
+
     def test_duplicate_input_on_same_field_is_rejected_until_value_or_form_changes(self):
         tenant = dict(
             sourceStepNo=1,

@@ -353,12 +353,25 @@ class Recording:
                 if reason not in row["limitations"]:
                     row["limitations"].append(reason)
                 continue
-            step = dict(
-                answer["step"], orderNo=len(steps) + 1, enabled=True, continueOnFailure=False
+            keyword = answer["step"]["keyword"]
+            implicit_open = (
+                dict(
+                    orderNo=1,
+                    stepName="打开测试页面",
+                    keyword="open",
+                    operationValue="{{baseUrl}}",
+                    enabled=True,
+                    continueOnFailure=False,
+                )
+                if not steps and keyword != "open"
+                else None
             )
-            keyword = step["keyword"]
-            if not steps and keyword != "open":
-                raise Blocked("environment", "独立回放必须从打开测试页面开始")
+            step = dict(
+                answer["step"],
+                orderNo=len(steps) + (2 if implicit_open else 1),
+                enabled=True,
+                continueOnFailure=False,
+            )
             if quote and not keyword.startswith("assert_"):
                 raise ValueError
             label = answer.get("semanticLabel", "")
@@ -432,7 +445,14 @@ class Recording:
                         stagnated=True, unchangedTurns=unchanged_turns, hint=STAGNATION_HINT
                     )
                 continue
-            _yaml([dict(row, stepsJson=steps + [step])])
+            _yaml(
+                [
+                    dict(
+                        row,
+                        stepsJson=steps + ([implicit_open] if implicit_open else []) + [step],
+                    )
+                ]
+            )
             wrote_before = browser.wrote
             result = await self.act(browser, step, suffix, case_id=case["caseId"])
             last_action = keyword
@@ -458,6 +478,19 @@ class Recording:
             if label and "locatorValue" in step:
                 pending[key] = (step["orderNo"], step["locatorValue"])
             failures = 0
+            if implicit_open is not None:
+                step_meta.append(
+                    dict(
+                        state_before=state,
+                        state_after=state,
+                        source_step_no=index,
+                        action_sig=(route, "open", "", ""),
+                        step_name=implicit_open["stepName"],
+                        prunable=False,
+                    )
+                )
+                steps.append(implicit_open)
+                mapping["mappedStepOrders"].append(len(steps))
             step_wrote = bool(result.get("wrote")) or (not wrote_before and browser.wrote)
             step_meta.append(
                 dict(
