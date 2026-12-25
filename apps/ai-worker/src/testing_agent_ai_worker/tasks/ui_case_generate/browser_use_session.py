@@ -253,9 +253,10 @@ class GuardedPage:
         if not self.sensitive:
             return True
         # Never pass secret values to page JavaScript. Withhold images on pages
-        # containing a filled secret field or a visible echo of credentials.
+        # containing a visible echo of credentials (password inputs render bullets).
         text = await self.page.evaluate("""() => [document.body?.innerText,
-            ...Array.from(document.querySelectorAll('input,textarea'), el=>el.value)].join('\\n')""")
+            ...Array.from(document.querySelectorAll('input:not([type="password"]),textarea'),
+                el=>el.value)].join('\\n')""")
         return not any(value and value in text for value in self.sensitive.values())
 
     async def frame(self) -> None:

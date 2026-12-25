@@ -73,6 +73,8 @@ class BrowserUseRecorder:
         self.current = 1
         self.mismatch = False
         self.unsupported_vision = False
+        self.recent_inputs: set[tuple[str, str, str, str]] = set()
+        self.last_outcome = "已记录"
 
     async def resolve(self, names: list[str]) -> None:
         missing = sorted(set(names) - self.values.keys())
@@ -187,6 +189,7 @@ class BrowserUseRecorder:
             continueOnFailure=False,
             orderNo=len(steps) + 1,
         )
+        route = browser.page.url.split("?")[0]
         if value is not None:
             step["operationValue"] = value
         if comparator:
@@ -203,6 +206,16 @@ class BrowserUseRecorder:
                     )
                     if keyword in {"click", "input", "press"} and ax.get("name"):
                         step["stepName"] += " " + self.recording.clean(ax["name"])[:48]
+                    input_sig = (
+                        route,
+                        locator["locatorType"],
+                        locator["locatorValue"],
+                        value or "",
+                    )
+                    if keyword == "input" and input_sig in self.recent_inputs:
+                        raise ValueError(
+                            f"输入框「{step['stepName']}」已填入相同值，禁止重复输入，请填写下一个字段或点击按钮"
+                        )
                     box = await element.bounding_box()
                     self._validate(step)
                     self._emit(step, "running", box)
@@ -240,6 +253,8 @@ class BrowserUseRecorder:
                         actual != rendered if comparator == "eq" else rendered not in actual
                     )
             browser.check()
+        except ValueError:
+            raise
         except Exception:
             self._emit(step, "failed", box, int((time.monotonic() - start) * 1000))
             if browser.blocked:
@@ -247,6 +262,20 @@ class BrowserUseRecorder:
             raise
         finally:
             browser.login = False
+        if keyword == "input":
+            self.recent_inputs.add(
+                (
+                    route,
+                    str(step.get("locatorType") or ""),
+                    str(step.get("locatorValue") or ""),
+                    value or "",
+                )
+            )
+            self.last_outcome = f"已完成：{step['stepName']}（填入 {value or ''}），该字段已有值，请继续填写下一项或点击按钮"
+        else:
+            if keyword in {"open", "click", "press"}:
+                self.recent_inputs.clear()
+            self.last_outcome = f"已完成：{step['stepName']}"
         steps.append(step)
         if state:
             self.recording.state_assertions.append(step)
@@ -297,15 +326,24 @@ class BrowserUseRecorder:
                 @tools.action(description)
                 @wraps(fn)
                 async def guarded(*args, **kwargs):
+                    self.last_outcome = "已记录"
                     try:
                         self.browser.check()
                         await fn(*args, **kwargs)
                     except Blocked as exc:
                         self.browser.blocked = exc
-                    except ValueError:
-                        return ActionResult(
-                            error="检查功能步骤编号、quote 原文顺序、变量和参数格式"
+                    except ValueError as exc:
+                        detail = (
+                            self.recording.clean(str(exc))
+                            or "检查功能步骤编号、quote 原文顺序、变量和参数格式"
                         )
+                        LOGGER.warning(
+                            "Browser-Use action validation task_id=%s action=%s detail=%s",
+                            self.recording.task.task_id,
+                            fn.__name__,
+                            detail[:240],
+                        )
+                        return ActionResult(error=detail)
                     except Exception as exc:
                         LOGGER.warning(
                             "Browser-Use action task_id=%s error=%s\n%s",
@@ -319,7 +357,7 @@ class BrowserUseRecorder:
                         )
                     if self.browser.blocked or self.mismatch:
                         return ActionResult(is_done=True, success=False)
-                    return ActionResult(extracted_content="已记录")
+                    return ActionResult(extracted_content=self.last_outcome)
 
                 return guarded
 
@@ -334,7 +372,8 @@ class BrowserUseRecorder:
             await self._perform("click", "点击控件", index=index)
 
         @register("Fill the indexed field. Use {{variableName}} for credentials.")
-        async def input(index: int, text: str):
+        async def input(index: int, text: str, clear: bool = True):
+            del clear
             template = re.sub(r"<secret>([^<>]+)</secret>", r"{{\1}}", text)
             if template in self.names:
                 template = "{{" + template + "}}"
@@ -356,7 +395,8 @@ class BrowserUseRecorder:
             await self._perform("press", "按键", index=index, value=keys)
 
         @register("Open a same-origin URL in this tab.")
-        async def navigate(url: str):
+        async def navigate(url: str, new_tab: bool = False):
+            del new_tab
             await self._perform(
                 "open", "打开页面", value=urljoin(self.base, url) if "{{" not in url else url
             )
@@ -456,14 +496,27 @@ class BrowserUseRecorder:
                 except Exception as exc:
                     # Agent.step normally puts provider errors into the next model prompt.
                     recorder.unsupported_vision = _vision_error(exc)
+                    LOGGER.warning(
+                        "Browser-Use LLM error task_id=%s type=%s vision=%s detail=%s",
+                        recorder.recording.task.task_id,
+                        type(exc).__name__,
+                        recorder.browser.vision,
+                        recorder.recording.clean(str(exc))[:300],
+                    )
                     raise RuntimeError("模型请求失败") from None
 
+        extra = (
+            {}
+            if api == "anthropic-messages"
+            else dict(frequency_penalty=None, reasoning_effort=None)
+        )
         return RecordingModel(
             model=credentials.model,
             base_url=credentials.base_url or None,
             api_key=credentials.api_key,
             timeout=75,
             max_retries=0,
+            **extra,
         )
 
     async def run(self) -> bool:
@@ -520,6 +573,17 @@ class BrowserUseRecorder:
                             _complete(self.row)
                         return browser.wrote
                     if agent.history.is_done() or agent.state.consecutive_failures >= 3:
+                        LOGGER.warning(
+                            "Browser-Use stopped early task_id=%s case=%s steps=%d llm_calls=%d "
+                            "is_done=%s consecutive_failures=%d vision=%s",
+                            self.recording.task.task_id,
+                            self.case["caseId"],
+                            len(self.row["stepsJson"]),
+                            self.row["metrics"]["llmCalls"],
+                            agent.history.is_done(),
+                            agent.state.consecutive_failures,
+                            agent.settings.use_vision,
+                        )
                         raise Blocked("environment", "浏览器探索未完成")
                 raise Blocked("locator_ambiguous", "未能在探索预算内完成定位")
             finally:
