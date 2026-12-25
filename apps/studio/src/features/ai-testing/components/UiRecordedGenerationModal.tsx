@@ -49,6 +49,7 @@ export function UiRecordedGenerationModal({ projectId, requirementId, sourceOpti
   const repo = repos.find(item => item.repositoryId === (repoId ?? defaultId)) ?? repos[0]
   const withSource = retry ? Boolean(retry.artifact.sourceRepository) : source && Boolean(repo)
   const config = useExecutionConfig({ projectId, enabled: true, gitlabMode: withSource ? 'single' : 'none' })
+  const [instruction, setInstruction] = useState('')
   const [note, setNote] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<unknown>()
@@ -68,7 +69,7 @@ export function UiRecordedGenerationModal({ projectId, requirementId, sourceOpti
     setError(undefined)
     try {
       const execution = { gitlabConnectionId: '', ...config.getResult(), environmentId: environment.environmentId,
-        functionCaseIds: retry?.ids ?? scope.ids, writeMode }
+        functionCaseIds: retry?.ids ?? scope.ids, writeMode, instruction: instruction.trim() }
       const binding = { sourceProfileCandidateId: withSource ? profile?.candidateId : null,
         sourceRepositoryId: withSource ? repo?.repositoryId : null, sourceCommitMode: 'profile' as const }
       const key = JSON.stringify([execution, binding])
@@ -92,9 +93,21 @@ export function UiRecordedGenerationModal({ projectId, requirementId, sourceOpti
     onCancel={() => { if (!saving) onClose() }} onOk={() => void submit()} okText={retry ? '开始重试' : '开始录制'}
     cancelText="取消" confirmLoading={saving} cancelButtonProps={{ disabled: saving }} okButtonProps={{ disabled: !enabled }}>
     <div className="grid min-w-0 gap-4" inert={saving}>
-      {retryCases ? <div>重试 {retryCases.length} 条，保留其余已通过的结果。<div className="max-h-24 overflow-auto">
-        {retryCases.map(item => <div key={item.functionCaseId}>{item.functionCaseTitle}</div>)}</div></div>
-        : <UiFunctionCasePicker scope={scope} />}
+      {retryCases ? <div>
+        重试 {retryCases.length} 条，保留其余已通过的结果。
+        <div className="max-h-24 overflow-auto">
+          {retryCases.map(item => <div key={item.functionCaseId} className="break-all border-b border-[var(--app-list-row-border)] py-1">
+            {item.functionCaseTitle}
+            {item.blockingReason && <div className="text-xs text-[var(--app-surface-text-muted)]">{item.blockingReason}</div>}
+          </div>)}
+        </div>
+      </div> : <UiFunctionCasePicker scope={scope} />}
+      <label className="flex min-w-0 flex-col gap-1">
+        <strong>探索提示（选填）</strong>
+        <Input.TextArea aria-label="探索提示（选填）" autoSize={{ minRows: 2, maxRows: 4 }} maxLength={1000}
+          placeholder="可补充菜单入口、前置筛选或测试数据说明，例如：目标在“任务中心 → 视频采集”，不在“真机采集”"
+          value={instruction} onChange={event => setInstruction(event.target.value)} />
+      </label>
       <div className="grid min-w-0 gap-1">
         <strong>UI 测试环境</strong>
         <Select aria-label="UI 测试环境" placeholder="选择测试环境" loading={environments.isPending}
@@ -122,7 +135,7 @@ export function UiRecordedGenerationModal({ projectId, requirementId, sourceOpti
         <Input.TextArea aria-label="临时登录说明" autoComplete="off" placeholder="环境变量不足时填写，运行结束后清除"
           value={note} onChange={event => { pending.current = undefined; setNote(event.target.value) }} />
       </details>
-      <ExecutionConfigSection config={config} withTopDivider onNavigateAway={onClose} />
+      <ExecutionConfigSection config={config} showInstruction={false} withTopDivider onNavigateAway={onClose} />
       {error ? <Alert type="error" title={getErrorMessage(error)} /> : null}
     </div>
   </Modal>
