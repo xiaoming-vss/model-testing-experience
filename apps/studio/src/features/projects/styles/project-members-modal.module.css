@@ -1,0 +1,301 @@
+.modalRoot :global(.ant-modal-mask) {
+  backdrop-filter: blur(3px);
+}
+
+.modalRoot :global(.ant-modal) {
+  max-width: calc(100vw - 48px);
+}
+
+.modalRoot :global(.ant-modal-container),
+.modalRoot :global(.ant-modal-content) {
+  padding: 0;
+  overflow: hidden;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--srf-text) 14%, var(--srf-card-border));
+  background: var(--app-surface-raised);
+  box-shadow: 0 28px 80px var(--app-surface-shadow);
+}
+
+.modalShell {
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr);
+  height: min(760px, calc(100vh - 80px));
+  min-height: 580px;
+  overflow: hidden;
+  background: var(--app-surface-raised);
+  color: var(--srf-text);
+}
+
+.rail {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 0;
+  padding: 22px 16px 18px;
+  background: var(--app-list-toolbar-bg, var(--srf-card));
+  border-right: 1px solid var(--srf-divider);
+}
+
+.railHeader {
+  padding: 0 8px 14px;
+  border-bottom: 1px solid var(--srf-divider);
+}
+
+.railTitle {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--srf-text);
+  overflow-wrap: anywhere;
+}
+
+.railMeta {
+  margin-top: 3px;
+  font-size: 12px;
+  color: color-mix(in srgb, var(--srf-text) 68%, var(--srf-text-secondary));
+}
+
+.railNav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.railItem {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 12px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: color-mix(in srgb, var(--srf-text) 72%, var(--srf-text-secondary));
+  font-size: 13.5px;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.railItem:hover {
+  background: var(--srf-hover);
+  color: var(--srf-text);
+}
+
+.railItemActive {
+  background: var(--srf-accent-soft);
+  border-color: var(--srf-accent-border);
+  color: var(--srf-accent-strong);
+  font-weight: 600;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--srf-accent-strong) 18%, transparent);
+}
+
+.railCount {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.9;
+}
+
+.capCard {
+  margin-top: auto;
+  padding: 13px 14px;
+  border-radius: 10px;
+  background: var(--app-surface-raised);
+  border: 1px solid var(--srf-card-border);
+}
+
+.capTitle {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--srf-text);
+  margin-bottom: 8px;
+}
+
+.capHint {
+  font-size: 12px;
+  color: color-mix(in srgb, var(--srf-text) 68%, var(--srf-text-secondary));
+  line-height: 1.6;
+}
+
+.capList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.capListItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: color-mix(in srgb, var(--srf-text) 74%, var(--srf-text-secondary));
+}
+
+.capYes {
+  color: var(--srf-result-passed);
+  font-weight: 700;
+}
+
+.capNo {
+  color: var(--srf-text-muted);
+}
+
+.capTextDisabled {
+  color: var(--srf-text-muted);
+  text-decoration: line-through;
+}
+
+.main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--app-surface-raised);
+}
+
+.mainHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 24px;
+  border-bottom: 1px solid var(--srf-divider);
+}
+
+.mainTitle {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 600;
+  color: var(--srf-text);
+}
+
+.mainCount {
+  font-size: 12.5px;
+  color: color-mix(in srgb, var(--srf-text) 68%, var(--srf-text-secondary));
+  font-variant-numeric: tabular-nums;
+}
+
+.addBar {
+  padding: 16px 24px;
+  background: var(--app-surface-raised);
+  border-bottom: 1px solid var(--srf-divider);
+}
+
+.addBar :global(.ant-select-outlined) {
+  min-height: 36px;
+  align-items: center;
+  background: var(--app-bg);
+}
+
+.addBar :global(.ant-select-single),
+.addBar :global(.ant-btn) {
+  height: 36px;
+}
+
+.addBar :global(.ant-select-placeholder) {
+  color: var(--srf-text-secondary);
+}
+
+.listScroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px 24px 16px;
+}
+
+.memberRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--srf-divider);
+}
+
+.memberRow:last-child {
+  border-bottom: 0;
+}
+
+.avatar {
+  width: 38px;
+  height: 38px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--srf-tone-text);
+  background: var(--srf-tone-bg);
+  border: 1px solid var(--srf-tone-border);
+}
+
+.meBadge {
+  display: inline-flex;
+  align-items: center;
+  height: 19px;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--srf-accent-strong);
+  background: var(--srf-accent-soft);
+}
+
+.rolePill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--srf-tone-text);
+  background: var(--srf-tone-bg);
+  border: 1px solid var(--srf-tone-border);
+  white-space: nowrap;
+}
+
+.confirmBox {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px 3px 10px;
+  border-radius: var(--srf-radius-control);
+  color: var(--srf-tone-text);
+  background: var(--srf-tone-bg);
+  border: 1px solid var(--srf-tone-border);
+  font-size: 12px;
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 24px;
+  border-top: 1px solid var(--srf-divider);
+  background: var(--app-list-toolbar-bg, var(--srf-card));
+  font-size: 12px;
+  color: color-mix(in srgb, var(--srf-text) 68%, var(--srf-text-secondary));
+}
+
+@media (max-width: 720px) {
+  .modalShell {
+    grid-template-columns: 1fr;
+    height: auto;
+    max-height: calc(100vh - 64px);
+  }
+
+  .rail {
+    border-right: 0;
+    border-bottom: 1px solid var(--srf-divider);
+  }
+
+  .capCard {
+    display: none;
+  }
+}

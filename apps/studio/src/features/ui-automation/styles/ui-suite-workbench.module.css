@@ -1,0 +1,52 @@
+@keyframes uiSuiteStageFromBelow {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes uiSuiteStageFromAbove {
+  from {
+    opacity: 0;
+    transform: translateY(-12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes uiSuiteStepReveal {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.stageFromBelow {
+  animation: uiSuiteStageFromBelow 210ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.stageFromAbove {
+  animation: uiSuiteStageFromAbove 210ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.stepReveal {
+  animation: uiSuiteStepReveal 150ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stageFromBelow,
+  .stageFromAbove,
+  .stepReveal {
+    animation: none;
+  }
+}

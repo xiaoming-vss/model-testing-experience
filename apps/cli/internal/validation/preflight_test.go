@@ -106,3 +106,20 @@ func TestEvidenceStates(t *testing.T) {
 		t.Fatal("changed pending text")
 	}
 }
+
+func TestContractDrift(t *testing.T) {
+	for _, stage := range []string{"requirement_analysis", "case_names", "detailed_cases"} {
+		base, err := catalog.FunctionalSchema(stage)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wire, _ := catalog.FunctionalSchema(stage)
+		if !compatibleSchema(stage, base, wire) {
+			t.Fatal(stage)
+		}
+		delete(obj(wire["$defs"]), "text")
+		if compatibleSchema(stage, base, wire) {
+			t.Fatal("accepted nested drift", stage)
+		}
+	}
+}

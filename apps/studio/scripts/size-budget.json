@@ -169,8 +169,7 @@
       "maxLines": 571
     },
     "src/features/ui-automation/components/UiStepEditor.tsx": {
-      "maxLinesPerFunction": 437,
-      "maxLines": 472
+      "maxLinesPerFunction": 238
     },
     "src/features/ui-automation/components/UiTestSuiteSection.tsx": {
       "maxLinesPerFunction": 263

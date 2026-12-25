@@ -51,6 +51,23 @@
   min-height: 0;
 }
 
+/* ===== 编辑分区页签：下划线指示器 ===== */
+
+.scope :global(.if-editor-tabs > .shared-tab-motion-indicator) {
+  border-radius: 0;
+  background: transparent;
+}
+
+.scope :global(.if-editor-tabs > .shared-tab-motion-indicator::after) {
+  position: absolute;
+  right: 8px;
+  bottom: 0;
+  left: 8px;
+  height: 2px;
+  background: var(--srf-accent);
+  content: '';
+}
+
 /* ===== 面板快捷按钮 ===== */
 
 .scope :global(.if-quick-pill.ant-btn) {

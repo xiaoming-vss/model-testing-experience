@@ -1,492 +1,345 @@
+import { CopyOutlined, DownOutlined, HolderOutlined, PlusOutlined } from '@ant-design/icons'
+import { Button, Empty, Form, Switch, Tooltip, type FormListFieldData, type InputRef } from 'antd'
+import { useState, type JSX } from 'react'
 import { ProjectActionButton } from '@/domain/projects/components/ProjectActionButton'
-import {
-  isValidUiIntegerOrVariable,
-  isValidUiOpenUrl,
-  isValidUiStepComparator,
-  isValidUiStepKeyword,
-  isValidUiStepLocatorType,
-  requiresUiStepLocator,
-  uiTestComparatorOptions,
-  uiStepSaveSourceOptions,
-  uiTestKeywordOptions,
-  uiTestLocatorTypeOptions,
-  usesUiStepComparator
-} from '@/features/ui-automation/config/stepConfig'
-import { buildUiStepRowView } from '@/features/ui-automation/utils/stepRowView'
-import { type UiTemplateFieldKey } from '@/features/ui-automation/utils/detailView'
-import type { UiTestStepFormValue } from '@/features/ui-automation/utils/uiTestCaseEditor'
-import { EditOutlined } from '@ant-design/icons'
-import type { InputRef } from 'antd'
-import { Empty, Form, Input, Select, Tooltip } from 'antd'
-
 import type { ProjectAction } from '@/domain/projects/types'
-
-import { UiStepTestDataItem } from './UiStepTestDataField'
-import type { JSX, ReactNode } from 'react'
+import type { UiStepTab } from '@/features/ui-automation/hooks/useUiCaseSteps'
+import { type UiTemplateFieldKey } from '@/features/ui-automation/utils/detailView'
+import {
+  getUiStepKeywordToneClass,
+  matchesUiStepFilter,
+  type UiStepCategoryFilter,
+} from '@/features/ui-automation/utils/stepCategory'
+import type { UiTestStepFormValue } from '@/features/ui-automation/utils/uiTestCaseEditor'
+import workbenchStyles from '../styles/ui-suite-workbench.module.css'
+import { UiStepBasicFields } from './UiStepBasicFields'
+import { UiStepExtractFields } from './UiStepExtractFields'
 
 type Props = {
   projectId: string
+  repositoryId?: string | null
   watchedSteps: UiTestStepFormValue[]
-  selectedStepIndex: number
-  activeTab?: 'basic' | 'extract'
-  onTabChange?: (tab: 'basic' | 'extract') => void
-  detailActions?: ReactNode
+  expandedIndices: Set<number>
+  onToggleExpand: (index: number) => void
+  stepTabs: Record<number, UiStepTab>
+  onTabChange: (index: number, tab: UiStepTab) => void
+  filterCategory?: UiStepCategoryFilter
+  searchQuery?: string
   can: (action: ProjectAction) => boolean
+  onInsertAfter?: (index: number) => void
+  onDuplicate?: (index: number) => void
+  onReorder?: (fromIndex: number, toIndex: number) => void
+  onSelectElement?: (index: number, locatorType: string, locatorValue: string) => void
   removeStep: (remove: (index: number | number[]) => void, index: number) => void
   renderTemplatePickerLabel: (stepIndex: number, fieldKey: UiTemplateFieldKey, label: string) => JSX.Element
   bindTemplateInputRef: (stepIndex: number, fieldKey: UiTemplateFieldKey) => (instance: InputRef | null) => void
 }
 
-// 步骤编辑器样式由宿主页面引入的 ui-suite.module.css 作用域提供。
-export function UiStepEditor({ projectId, watchedSteps, selectedStepIndex, activeTab = 'basic', onTabChange, detailActions, can, removeStep, renderTemplatePickerLabel, bindTemplateInputRef }: Props) {
+type RowProps = Props & {
+  field: FormListFieldData
+  index: number
+  step?: UiTestStepFormValue
+  writable: boolean
+  saveNameOwners: Map<string, number>
+  dragIndex: number | null
+  dropTarget: { index: number; position: 'before' | 'after' } | null
+  setDragIndex: (index: number | null) => void
+  setDropTarget: (target: { index: number; position: 'before' | 'after' } | null) => void
+  remove: (index: number | number[]) => void
+}
+
+function StepAccordionRow(props: RowProps) {
+  const {
+    projectId, repositoryId, field, index, step, expandedIndices, onToggleExpand, stepTabs, onTabChange,
+    filterCategory = 'all', searchQuery = '', can, writable, onInsertAfter, onDuplicate, onReorder,
+    onSelectElement, removeStep, remove, renderTemplatePickerLabel, bindTemplateInputRef,
+    saveNameOwners, dragIndex, dropTarget, setDragIndex, setDropTarget,
+  } = props
+  const { key: _fieldKey, ...fieldProps } = field
+  const isExpanded = expandedIndices.has(index)
+  const compact = !isExpanded
+  const activeTab = stepTabs[index] ?? 'basic'
+  const visibleByFilter = matchesUiStepFilter(step, filterCategory, searchQuery)
+  const enabled = step?.enabled !== false
+  const saveCount = step?.saveTo?.length ?? 0
+  const firstSaveName = step?.saveTo?.[0]?.name?.trim()
+  const isDropBefore = dropTarget?.index === index && dropTarget.position === 'before'
+  const isDropAfter = dropTarget?.index === index && dropTarget.position === 'after'
+
+  return (
+    <article
+      data-step-index={index}
+      hidden={!visibleByFilter}
+      draggable={writable}
+      onDragStart={(event) => {
+        const target = event.target as HTMLElement
+        if (!writable || ['INPUT', 'TEXTAREA', 'BUTTON', 'SELECT'].includes(target.tagName)) {
+          event.preventDefault()
+          return
+        }
+        setDragIndex(index)
+        event.dataTransfer.effectAllowed = 'move'
+      }}
+      onDragEnd={() => { setDragIndex(null); setDropTarget(null) }}
+      onDragOver={(event) => {
+        if (dragIndex === null || dragIndex === index) return
+        event.preventDefault()
+        const rect = event.currentTarget.getBoundingClientRect()
+        setDropTarget({ index, position: event.clientY < rect.top + rect.height / 2 ? 'before' : 'after' })
+      }}
+      onDrop={(event) => {
+        event.preventDefault()
+        if (dragIndex === null || dragIndex === index) return
+        const rect = event.currentTarget.getBoundingClientRect()
+        const before = event.clientY < rect.top + rect.height / 2
+        let toIndex = index
+        if (dragIndex < index) toIndex -= 1
+        if (!before) toIndex += 1
+        onReorder?.(dragIndex, toIndex)
+        setDragIndex(null)
+        setDropTarget(null)
+      }}
+      className={`group relative overflow-hidden rounded-[var(--srf-radius-control)] border transition-[background-color,border-color,box-shadow] ${
+        isExpanded
+          ? 'border-[var(--srf-accent-border)] bg-[var(--srf-card)] shadow-[inset_3px_0_0_var(--srf-accent)]'
+          : 'border-[var(--srf-card-border)] bg-[var(--srf-card)] hover:border-[var(--srf-accent-border)] hover:bg-[var(--srf-hover)]'
+      } ${dragIndex === index ? 'opacity-40' : !enabled ? 'opacity-55' : ''} ${
+        isDropBefore ? 'border-t-2 border-t-[var(--srf-accent)]' : ''
+      } ${isDropAfter ? 'border-b-2 border-b-[var(--srf-accent)]' : ''}`}
+    >
+      <div
+        role="button"
+        tabIndex={0}
+        aria-expanded={isExpanded}
+        onClick={() => onToggleExpand(index)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault()
+            onToggleExpand(index)
+          }
+        }}
+        className="flex cursor-pointer select-none items-center gap-3 px-4 py-2.5"
+      >
+        <span
+          title={writable ? '按住拖拽调整顺序' : undefined}
+          onClick={(event) => event.stopPropagation()}
+          className={`inline-flex h-5 w-4 shrink-0 items-center justify-center rounded text-[var(--srf-text-muted)] transition-opacity ${
+            writable ? 'cursor-grab opacity-45 hover:bg-[var(--srf-hover)] hover:text-[var(--srf-text)] hover:opacity-100 active:cursor-grabbing' : 'opacity-25'
+          }`}
+        >
+          <HolderOutlined />
+        </span>
+        <span className="w-7 shrink-0 font-mono text-xs text-[var(--srf-text-muted)]">#{String(index + 1).padStart(2, '0')}</span>
+        <span className="w-[96px] shrink-0">
+          <span className={`inline-flex h-[22px] items-center rounded px-2 font-mono text-[11px] font-medium ${getUiStepKeywordToneClass(step?.keyword)}`}>
+            {step?.keyword || '待配置'}
+          </span>
+        </span>
+        <span className={`w-[190px] shrink-0 truncate text-[13px] text-[var(--srf-text)] max-[1200px]:w-auto max-[1200px]:flex-1 ${isExpanded ? 'font-semibold' : 'font-medium'}`}>
+          {step?.stepName || '未命名步骤'}
+        </span>
+        <div className="flex min-w-0 flex-1 items-center gap-2.5 font-mono text-xs text-[var(--srf-text-muted)] max-[1200px]:hidden">
+          {step?.locatorType && step?.locatorValue ? (
+            <span className="max-w-[340px] truncate" title={`${step.locatorType}=${step.locatorValue}`}>
+              {`${step.locatorType}=${step.locatorValue}`}
+            </span>
+          ) : null}
+          {step?.operationValue ? (
+            <span
+              title={step.operationValue}
+              className="max-w-[280px] flex-none truncate rounded border border-[var(--srf-card-border)] bg-[var(--srf-hover)] px-2 py-0.5 text-[11px] text-[var(--srf-text)]"
+            >
+              {step.keyword?.startsWith('assert_') ? `期望: ${step.operationValue}` : step.operationValue}
+            </span>
+          ) : null}
+          {firstSaveName ? (
+            <span className="flex-none rounded bg-[var(--app-status-review-bg)] px-1.5 py-0.5 text-[11px] text-[var(--app-status-review-text)]">
+              → {firstSaveName}
+            </span>
+          ) : null}
+        </div>
+        <div className="ml-auto flex shrink-0 items-center gap-1" onClick={(event) => event.stopPropagation()}>
+          {writable && onInsertAfter ? (
+            <Tooltip title="在下方插入步骤">
+              <Button
+                type="text"
+                size="small"
+                aria-label="在下方插入步骤"
+                icon={<PlusOutlined />}
+                className="opacity-0 transition-opacity group-hover:opacity-100"
+                onClick={() => onInsertAfter(index)}
+              />
+            </Tooltip>
+          ) : null}
+          <Tooltip title="删除步骤">
+            <ProjectActionButton
+              action="write"
+              type="text"
+              size="small"
+              operation="delete"
+              iconOnly
+              className="action-btn-delete opacity-0 transition-opacity group-hover:opacity-100"
+              onClick={() => removeStep(remove, index)}
+            />
+          </Tooltip>
+          <Button
+            type="text"
+            size="small"
+            aria-label={isExpanded ? '收起步骤' : '展开步骤'}
+            icon={<DownOutlined className={`text-[11px] transition-transform ${isExpanded ? 'rotate-180' : ''}`} />}
+            onClick={() => onToggleExpand(index)}
+          />
+        </div>
+      </div>
+
+      {compact ? (
+        <>
+          <Form.Item {...fieldProps} name={[field.name, 'enabled']} valuePropName="checked" noStyle>{null}</Form.Item>
+          <Form.Item {...fieldProps} name={[field.name, 'continueOnFailure']} valuePropName="checked" noStyle>{null}</Form.Item>
+        </>
+      ) : null}
+
+      <div
+        hidden={compact}
+        onClick={(event) => event.stopPropagation()}
+        className={`border-t border-[var(--srf-divider)] bg-[var(--srf-hover)] px-5 pb-4 pt-0 ${workbenchStyles.stepReveal}`}
+      >
+        {compact ? null : (
+          <div className="mb-3.5 flex flex-wrap items-center justify-between gap-4 border-b border-[var(--srf-divider)]">
+            <div className="ui-step-config-tabs flex items-center gap-5" role="tablist" aria-label="步骤配置分类">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'basic'}
+                className={`cursor-pointer border-0 border-b-2 border-transparent bg-transparent px-0 py-2.5 text-xs ${
+                  activeTab === 'basic'
+                    ? 'border-b-[var(--srf-accent)] font-semibold text-[var(--srf-accent)]'
+                    : 'text-[var(--srf-text-secondary)] hover:text-[var(--srf-text)]'
+                }`}
+                onClick={() => onTabChange(index, 'basic')}
+              >
+                基础配置
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'extract'}
+                className={`cursor-pointer border-0 border-b-2 border-transparent bg-transparent px-0 py-2.5 text-xs ${
+                  activeTab === 'extract'
+                    ? 'border-b-[var(--srf-accent)] font-semibold text-[var(--srf-accent)]'
+                    : 'text-[var(--srf-text-secondary)] hover:text-[var(--srf-text)]'
+                }`}
+                onClick={() => onTabChange(index, 'extract')}
+              >
+                后置提取{saveCount > 0 ? ` (${saveCount})` : ''}
+              </button>
+            </div>
+            <div className="flex items-center gap-4">
+              <label className="flex items-center gap-1.5 whitespace-nowrap text-xs text-[var(--srf-text-secondary)]">
+                <Form.Item {...fieldProps} name={[field.name, 'enabled']} valuePropName="checked" noStyle>
+                  <Switch size="small" aria-label="启用步骤" disabled={!writable} />
+                </Form.Item>
+                启用
+              </label>
+              <label className="flex items-center gap-1.5 whitespace-nowrap text-xs text-[var(--srf-text-secondary)]">
+                <Form.Item {...fieldProps} name={[field.name, 'continueOnFailure']} valuePropName="checked" noStyle>
+                  <Switch size="small" aria-label="失败后继续" disabled={!writable} />
+                </Form.Item>
+                失败后继续
+              </label>
+            </div>
+          </div>
+        )}
+
+        <UiStepBasicFields
+          projectId={projectId}
+          repositoryId={repositoryId}
+          field={field}
+          index={index}
+          step={step}
+          compact={compact}
+          hidden={activeTab !== 'basic'}
+          writable={writable}
+          onSelectElement={onSelectElement}
+          renderTemplatePickerLabel={renderTemplatePickerLabel}
+          bindTemplateInputRef={bindTemplateInputRef}
+        />
+
+        <UiStepExtractFields
+          stepName={field.name}
+          stepIndex={index}
+          step={step}
+          compact={compact}
+          hidden={activeTab !== 'extract'}
+          saveNameOwners={saveNameOwners}
+          can={can}
+        />
+
+        {compact ? null : (
+          <div className="mt-3.5 flex items-center gap-2 border-t border-[var(--srf-divider)] pt-3">
+            {writable && onInsertAfter ? (
+              <Button size="small" icon={<PlusOutlined />} onClick={() => onInsertAfter(index)}>
+                在下方插入步骤
+              </Button>
+            ) : null}
+            {writable && onDuplicate ? (
+              <Button size="small" icon={<CopyOutlined />} onClick={() => onDuplicate(index)}>
+                复制此步骤
+              </Button>
+            ) : null}
+            <Button type="text" size="small" className="ml-auto" onClick={() => onToggleExpand(index)}>
+              收起
+            </Button>
+          </div>
+        )}
+      </div>
+    </article>
+  )
+}
+
+export function UiStepEditor(props: Props) {
+  const { watchedSteps, can } = props
+  const [dragIndex, setDragIndex] = useState<number | null>(null)
+  const [dropTarget, setDropTarget] = useState<{ index: number; position: 'before' | 'after' } | null>(null)
+  const writable = can('write')
+
   // 同一用例内允许跨步骤重名（后写覆盖），编辑器提示第一次写入的步骤号。
   const saveNameOwners = new Map<string, number>()
   watchedSteps.forEach((step, stepIndex) =>
-    step.saveTo?.forEach((rule) => {
+    step?.saveTo?.forEach((rule) => {
       const name = rule.name?.trim()
       if (name && !saveNameOwners.has(name)) saveNameOwners.set(name, stepIndex)
-    }))
+    }),
+  )
 
   return (
     <Form.List name="steps">
-      {(fields, { remove }) => (
-        <>
-          {fields.length === 0 ? (
-            <div className="ui-test-case-step-empty rounded-[12px] border border-dashed border-[var(--tp-border-soft)] bg-[var(--app-review-surface)] p-[18px]">
-              <Empty description="当前还没有步骤，请在流程末尾的「+ 添加步骤」卡片中添加" />
-            </div>
-          ) : (
-            <div className="ui-test-case-step-list flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-0.5">
-              {fields.map((field, index) => {
-                const { key: fieldKey, ...fieldProps } = field
-                const step = watchedSteps[index]
-                const {
-                  requiresLocator: stepRequiresLocator,
-                  usesComparator: stepUsesComparator,
-                  showLocatorFields,
-                  showOperationField,
-                  showLocatorTypeField,
-                  operationFieldLabel,
-                  operationFieldPlaceholder,
-                } = buildUiStepRowView(step)
-                // 详情面板一次只显示一个步骤；其余步骤只保留字段注册（noStyle + 无控件），
-                // 这样保存时仍校验全部步骤，却不用为每步挂载一整套 Select / Input。
-                const compact = selectedStepIndex !== index
-
-                return (
-                  <div
-                    key={fieldKey}
-                    data-step-index={index}
-                    hidden={compact}
-                    className="ui-test-case-step-card is-detail expanded overflow-visible rounded-none border-0 bg-transparent p-0 shadow-none transition-[border-color,box-shadow] duration-200"
-                  >
-                    <div className="ui-test-case-step-card-top flex cursor-default items-center justify-between gap-4 px-0 pb-3 pt-0">
-                      <div className="ui-test-case-step-card-main min-w-0 flex flex-1 items-center gap-2.5">
-                        <div className="ui-test-case-step-card-leading flex flex-none items-center gap-2">
-                          <span className="ui-test-case-step-order inline-flex h-6 w-6 flex-none items-center justify-center rounded-[6px] bg-[var(--srf-accent)] p-0 font-[ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace] text-[11px] font-bold text-[var(--srf-on-accent)]">#{index + 1}</span>
-                        </div>
-                        <div className="ui-test-case-step-card-title min-w-0 flex flex-1 flex-col gap-1">
-                          <div className="ui-test-case-step-title-head flex items-center gap-3">
-                            <Form.Item
-                              {...fieldProps}
-                              noStyle={compact}
-                              name={[field.name, 'stepName']}
-                              className="ui-test-case-step-title-item mb-0 min-w-0 flex-1"
-                              rules={[{ required: true, whitespace: true, message: '请输入步骤名称' }]}
-                            >
-                              {compact ? null : <Input
-                                placeholder="点击输入步骤名称"
-                                maxLength={120}
-                                className="ui-test-case-step-title-input"
-                                suffix={<EditOutlined className="ui-test-case-step-title-edit-icon text-xs text-[var(--tp-text-muted)]" />}
-                              />}
-                            </Form.Item>
-                          </div>
-                        </div>
-                      </div>
-                      <div className="ui-test-case-step-actions flex flex-none flex-wrap items-center gap-2 pt-1.5">
-                        {compact ? null : <Tooltip title="删除步骤">
-                          <ProjectActionButton action="write"
-                            type="text"
-                            size="small"
-                            className="ui-test-case-step-delete-action action-btn-delete"
-                            operation="delete" iconOnly
-                            onClick={() => removeStep(remove, index)}
-                          />
-                        </Tooltip>}
-                      </div>
-                    </div>
-
-                    {compact ? null : detailActions}
-                    {compact ? null : <div className="ui-step-config-tabs mb-4 flex gap-6 border-b border-[var(--srf-card-border)]" role="tablist" aria-label="步骤配置分类">
-                      <button type="button" role="tab" aria-selected={activeTab === 'basic'} className={`cursor-pointer border-0 border-b-2 border-transparent bg-transparent px-0 py-2 text-[var(--srf-text-secondary)]${activeTab === 'basic' ? ' border-b-[var(--srf-accent)] font-semibold text-[var(--srf-accent)]' : ''}`} onClick={() => onTabChange?.('basic')}>基础配置</button>
-                      <button type="button" role="tab" aria-selected={activeTab === 'extract'} className={`cursor-pointer border-0 border-b-2 border-transparent bg-transparent px-0 py-2 text-[var(--srf-text-secondary)]${activeTab === 'extract' ? ' border-b-[var(--srf-accent)] font-semibold text-[var(--srf-accent)]' : ''}`} onClick={() => onTabChange?.('extract')}>后置提取</button>
-                    </div>}
-                    <div className="ui-test-case-step-body flex flex-col gap-2 border-0 bg-transparent p-0">
-                      <div className="ui-test-case-step-grid ui-test-case-step-core-grid grid grid-cols-1 items-start gap-4" hidden={activeTab !== 'basic'}>
-                        <Form.Item
-                          {...fieldProps}
-                          noStyle={compact}
-                          name={[field.name, 'keyword']}
-                          label="关键字"
-                          rules={[
-                            { required: true, message: '请选择步骤关键字' },
-                            {
-                              validator(_, value: string | undefined) {
-                                if (!value || isValidUiStepKeyword(value)) return Promise.resolve()
-                                return Promise.reject(new Error('当前关键字不受支持，请重新选择'))
-                              },
-                            },
-                          ]}
-                        >
-                          {compact ? null : <Select
-                            showSearch
-                            placeholder="请选择关键字"
-                            options={uiTestKeywordOptions}
-                            optionFilterProp="label"
-                          />}
-                        </Form.Item>
-                        <Form.Item
-                          {...fieldProps}
-                          noStyle={compact}
-                          name={[field.name, 'locatorType']}
-                          label="定位方式"
-                          hidden={!compact && !showLocatorTypeField}
-                          dependencies={[['steps', field.name, 'keyword']]}
-                          rules={[
-                            ({ getFieldValue }) => ({
-                              validator(_, value: string | undefined) {
-                                const keyword = getFieldValue(['steps', field.name, 'keyword'])
-                                if (!requiresUiStepLocator(keyword)) {
-                                  return Promise.resolve()
-                                }
-                                if (!value?.trim()) {
-                                  return Promise.reject(new Error('当前关键字需要选择定位方式'))
-                                }
-                                if (!isValidUiStepLocatorType(value)) {
-                                  return Promise.reject(new Error('当前定位方式不受支持，请重新选择'))
-                                }
-                                return Promise.resolve()
-                              },
-                            }),
-                          ]}
-                        >
-                          {compact ? null : <Select
-                            showSearch
-                            placeholder={stepRequiresLocator ? '请选择定位方式' : '按需选择定位方式'}
-                            options={uiTestLocatorTypeOptions}
-                            optionFilterProp="label"
-                            allowClear={!stepRequiresLocator}
-                          />}
-                        </Form.Item>
-                      </div>
-
-                      <div className="ui-test-case-step-detail-grid grid grid-cols-1 items-start gap-4" hidden={activeTab !== 'basic'}>
-                        <Form.Item
-                          {...fieldProps}
-                          noStyle={compact}
-                          name={[field.name, 'locatorValue']}
-                          label="定位值"
-                          hidden={!compact && !showLocatorFields}
-                          className="ui-test-case-step-field col-span-1"
-                          dependencies={[['steps', field.name, 'keyword']]}
-                          rules={[
-                            ({ getFieldValue }) => ({
-                              validator(_, value: string | undefined) {
-                                const keyword = getFieldValue(['steps', field.name, 'keyword'])
-                                if (!requiresUiStepLocator(keyword) || value?.trim()) {
-                                  return Promise.resolve()
-                                }
-                                return Promise.reject(new Error('当前关键字需要填写定位值'))
-                              },
-                            }),
-                          ]}
-                        >
-                          {compact ? null : <Input
-                            ref={bindTemplateInputRef(field.name, 'locatorValue')}
-                            suffix={renderTemplatePickerLabel(field.name, 'locatorValue', '')}
-                            placeholder={stepRequiresLocator ? '例如：#username' : '按需填写'}
-                            maxLength={400}
-                          />}
-                        </Form.Item>
-
-                        {step?.keyword === 'upload_file' ? <UiStepTestDataItem index={field.name} compact={compact} projectId={projectId} disabled={!can('write')} /> : null}
-                        <Form.Item
-                          {...fieldProps}
-                          noStyle={compact}
-                          name={[field.name, 'operationValue']}
-                          label={<span title={operationFieldLabel}>{step?.keyword === 'open' ? '页面 URL' : '操作值'}</span>}
-                          hidden={!compact && !showOperationField}
-                          className="ui-test-case-step-field col-span-1"
-                          dependencies={[['steps', field.name, 'keyword']]}
-                          rules={[
-                            {
-                              warningOnly: true,
-                              validator(_, value: string | undefined) {
-                                if (value && /\{\{\s*baseUrl\s*\}\}(?![/?#]|$)/.test(value.trim())) {
-                                  return Promise.reject(new Error('{{baseUrl}} 后面建议加 /，避免和域名拼在一起'))
-                                }
-                                return Promise.resolve()
-                              },
-                            },
-                            ({ getFieldValue }) => ({
-                              validator(_, value: string | undefined) {
-                                const keyword = getFieldValue(['steps', field.name, 'keyword'])
-                                const trimmedValue = value?.trim()
-
-                                if (keyword === 'open') {
-                                  if (!trimmedValue) {
-                                    return Promise.reject(new Error('open 步骤请填写完整 URL 或 {{baseUrl}} 模板'))
-                                  }
-                                  if (isValidUiOpenUrl(trimmedValue)) {
-                                    return Promise.resolve()
-                                  }
-                                  return Promise.reject(new Error('open 步骤请填写完整 URL 或 {{baseUrl}} 模板'))
-                                }
-
-                                const requiredValueLabels: Record<string, string> = {
-                                  input: '输入值',
-                                  press: '按键或组合键',
-                                  wait_text: '等待文本',
-                                  assert_text: '期望文本',
-                                  assert_url: '期望 URL',
-                                }
-                                if (keyword && requiredValueLabels[keyword] && !trimmedValue) {
-                                  return Promise.reject(new Error(`${keyword} 步骤请填写${requiredValueLabels[keyword]}`))
-                                }
-
-                                if (keyword === 'sleep' || keyword === 'assert_visible' || keyword === 'assert_hidden') {
-                                  if (!trimmedValue) {
-                                    return Promise.reject(new Error(`${keyword} 步骤请填写毫秒数`))
-                                  }
-                                  if (isValidUiIntegerOrVariable(trimmedValue)) {
-                                    return Promise.resolve()
-                                  }
-                                  return Promise.reject(new Error(`${keyword} 步骤请填写非负整数毫秒数或变量模板`))
-                                }
-
-                                if (!trimmedValue) {
-                                  return Promise.resolve()
-                                }
-
-                                return Promise.resolve()
-                              },
-                            }),
-                          ]}
-                        >
-                          {compact ? null : <Input
-                            ref={bindTemplateInputRef(field.name, 'operationValue')}
-                            suffix={renderTemplatePickerLabel(field.name, 'operationValue', '')}
-                            placeholder={operationFieldPlaceholder}
-                            maxLength={400}
-                          />}
-                        </Form.Item>
-
-                        <Form.Item
-                          {...fieldProps}
-                          noStyle={compact}
-                          name={[field.name, 'comparator']}
-                          label="比较器"
-                          hidden={!compact && !stepUsesComparator}
-                          className="ui-test-case-step-field col-span-1"
-                          dependencies={[['steps', field.name, 'keyword']]}
-                          rules={[
-                            ({ getFieldValue }) => ({
-                              validator(_, value: string | undefined) {
-                                const keyword = getFieldValue(['steps', field.name, 'keyword'])
-                                if (!usesUiStepComparator(keyword)) {
-                                  return Promise.resolve()
-                                }
-                                if (!value?.trim()) {
-                                  return Promise.reject(new Error('当前断言步骤需要选择比较器'))
-                                }
-                                if (!isValidUiStepComparator(value)) {
-                                  return Promise.reject(new Error('当前比较器不受支持，请重新选择'))
-                                }
-                                return Promise.resolve()
-                              },
-                            }),
-                          ]}
-                        >
-                          {compact ? null : <Select placeholder="请选择比较器" options={uiTestComparatorOptions} />}
-                        </Form.Item>
-                      </div>
-
-                      <div className="ui-test-case-step-extract flex flex-col gap-2 border-t border-dashed border-[var(--tp-border)] pt-3" hidden={activeTab !== 'extract'}>
-                        <div className="ui-test-case-step-extract-head flex items-baseline gap-2.5">
-                          <span className="ui-test-case-step-extract-title text-xs font-semibold">后置提取</span>
-                        </div>
-                        <Form.List name={[field.name, 'saveTo']}>
-                          {(saveFields, { add: addSaveRule, remove: removeSaveRule }) => (
-                            <>
-                              {saveFields.length === 0 && !compact ? (
-                                <div className="ui-test-case-step-extract-empty text-xs leading-[18px] text-[var(--tp-text-secondary)]">当前没有提取规则</div>
-                              ) : null}
-                              {saveFields.map((saveField) => {
-                                const { key: saveKey, ...saveFieldProps } = saveField
-                                const ruleName = step?.saveTo?.[saveField.name]?.name?.trim() ?? ''
-                                const ownerStepIndex = ruleName ? saveNameOwners.get(ruleName) : undefined
-                                return (
-                                  <div key={saveKey} className="ui-test-case-step-extract-row grid grid-cols-2 items-start gap-2 max-[1180px]:grid-cols-2">
-                                    <Form.Item
-                                      {...saveFieldProps}
-                                      noStyle={compact}
-                                      name={[saveField.name, 'name']}
-                                      className="ui-test-case-step-extract-name"
-                                      extra={
-                                        ownerStepIndex !== undefined && ownerStepIndex < index ? (
-                                          <span className="ui-test-case-step-extract-warning text-[11px] leading-4 text-[var(--app-status-warning-text)]">
-                                            同名变量会覆盖第 {ownerStepIndex + 1} 步写入的值
-                                          </span>
-                                        ) : undefined
-                                      }
-                                      rules={[
-                                        { required: true, whitespace: true, message: '请输入变量名' },
-                                        {
-                                          validator(_, value: string | undefined) {
-                                            const name = value?.trim() ?? ''
-                                            if (!name) return Promise.resolve()
-                                            if (/[{}|]/.test(name) || /\s/.test(name)) {
-                                              return Promise.reject(new Error('变量名不能包含空白、{ } 或 |'))
-                                            }
-                                            if (name === 'baseUrl') {
-                                              return Promise.reject(new Error('baseUrl 是内置变量名'))
-                                            }
-                                            if (name.startsWith('$') || name.startsWith('data.')) {
-                                              return Promise.reject(new Error('变量名不能以 $ 或 data. 开头'))
-                                            }
-                                            return Promise.resolve()
-                                          },
-                                        },
-                                      ]}
-                                    >
-                                      {compact ? null : <Input placeholder="变量名" maxLength={120} />}
-                                    </Form.Item>
-                                    <Form.Item
-                                      {...saveFieldProps}
-                                      noStyle={compact}
-                                      name={[saveField.name, 'source']}
-                                      className="ui-test-case-step-extract-source"
-                                      initialValue="text"
-                                    >
-                                      {compact ? null : <Select options={uiStepSaveSourceOptions} />}
-                                    </Form.Item>
-                                    <Form.Item
-                                      {...saveFieldProps}
-                                      noStyle={compact}
-                                      name={[saveField.name, 'locatorType']}
-                                      className="ui-test-case-step-extract-locator-type"
-                                      dependencies={[['steps', field.name, 'saveTo', saveField.name, 'locatorValue']]}
-                                    >
-                                      {compact ? null : <Select
-                                        allowClear
-                                        placeholder="定位方式"
-                                        options={uiTestLocatorTypeOptions}
-                                        optionFilterProp="label"
-                                        showSearch
-                                      />}
-                                    </Form.Item>
-                                    <Form.Item
-                                      {...saveFieldProps}
-                                      noStyle={compact}
-                                      name={[saveField.name, 'locatorValue']}
-                                      className="ui-test-case-step-extract-locator-value"
-                                      dependencies={[['steps', field.name, 'saveTo', saveField.name, 'locatorType']]}
-                                      rules={[
-                                        ({ getFieldValue }) => ({
-                                          validator(_, value: string | undefined) {
-                                            const path = ['steps', field.name, 'saveTo', saveField.name] as const
-                                            const locatorType = getFieldValue([...path, 'locatorType']) as string | undefined
-                                            const source = getFieldValue([...path, 'source']) as string | undefined
-                                            const locatorValue = value?.trim() ?? ''
-                                            if (source === 'url') return Promise.resolve()
-                                            if (/\{\{/.test(locatorValue)) {
-                                              return Promise.reject(new Error('提取定位不支持变量'))
-                                            }
-                                            if (Boolean(locatorType?.trim()) !== Boolean(locatorValue)) {
-                                              return Promise.reject(new Error('定位方式与定位值需要同时填写或同时留空'))
-                                            }
-                                            const stepLocatorType = getFieldValue(['steps', field.name, 'locatorType']) as string | undefined
-                                            const stepLocatorValue = getFieldValue(['steps', field.name, 'locatorValue']) as string | undefined
-                                            if (!locatorType?.trim() && !locatorValue && !(stepLocatorType?.trim() && stepLocatorValue?.trim())) {
-                                              return Promise.reject(new Error('本步骤没有可继承的定位，请填写定位方式与定位值'))
-                                            }
-                                            return Promise.resolve()
-                                          },
-                                        }),
-                                      ]}
-                                    >
-                                      {compact ? null : <Input placeholder="定位值，留空继承步骤定位" maxLength={400} />}
-                                    </Form.Item>
-                                    <Form.Item
-                                      {...saveFieldProps}
-                                      noStyle={compact}
-                                      name={[saveField.name, 'attribute']}
-                                      className="ui-test-case-step-extract-attribute"
-                                      dependencies={[['steps', field.name, 'saveTo', saveField.name, 'source']]}
-                                      rules={[
-                                        ({ getFieldValue }) => ({
-                                          validator(_, value: string | undefined) {
-                                            const source = getFieldValue([
-                                              'steps',
-                                              field.name,
-                                              'saveTo',
-                                              saveField.name,
-                                              'source',
-                                            ]) as string | undefined
-                                            if (source === 'attribute' && !value?.trim()) {
-                                              return Promise.reject(new Error('属性来源必须填写属性名'))
-                                            }
-                                            return Promise.resolve()
-                                          },
-                                        }),
-                                      ]}
-                                    >
-                                      {compact ? null : <Input placeholder="属性名（属性来源必填）" maxLength={120} />}
-                                    </Form.Item>
-                                    <Form.Item
-                                      {...saveFieldProps}
-                                      noStyle={compact}
-                                      name={[saveField.name, 'defaultValue']}
-                                      className="ui-test-case-step-extract-default"
-                                    >
-                                      {compact ? null : <Input placeholder="默认值（可选）" maxLength={400} />}
-                                    </Form.Item>
-                                    {compact ? null : <Tooltip title="删除提取规则">
-                                      <ProjectActionButton
-                                        action="write"
-                                        type="text"
-                                        size="small"
-                                        operation="delete"
-                                        iconOnly
-                                        className="ui-test-case-step-extract-remove action-btn-delete"
-                                        onClick={() => removeSaveRule(saveField.name)}
-                                      />
-                                    </Tooltip>}
-                                  </div>
-                                )
-                              })}
-                              {compact ? null : <ProjectActionButton
-                                action="write"
-                                type="dashed"
-                                size="small"
-                                operation="create"
-                                onClick={() => addSaveRule({ name: '', source: 'text' })}
-                              >
-                                添加提取
-                              </ProjectActionButton>}
-                            </>
-                          )}
-                        </Form.List>
-                      </div>
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
-          )}
-        </>
-      )}
+      {(fields, { remove }) =>
+        fields.length === 0 ? (
+          <div className="p-8">
+            <Empty description="当前还没有步骤，请点击右上角「添加步骤」开始编写" />
+          </div>
+        ) : (
+          <div className="grid gap-2 px-5 py-3">
+            {fields.map((field, index) => (
+              <StepAccordionRow
+                key={field.key}
+                {...props}
+                field={field}
+                index={index}
+                step={watchedSteps[index]}
+                writable={writable}
+                saveNameOwners={saveNameOwners}
+                dragIndex={dragIndex}
+                dropTarget={dropTarget}
+                setDragIndex={setDragIndex}
+                setDropTarget={setDropTarget}
+                remove={remove}
+              />
+            ))}
+          </div>
+        )
+      }
     </Form.List>
   )
 }

@@ -49,9 +49,8 @@ it('所有者可添加开发成员，并在转移后失去管理入口', async (
   harness(<ProjectMembersModal projectId="p" onClose={() => {}} />)
   await screen.findByText('同事')
   await userEvent.click(screen.getByRole('combobox', { name: '新成员角色' }))
-  await userEvent.click(await screen.findByText('开发（仅 Bug）', { selector: '.ant-select-item-option-content' }))
+  await userEvent.click(await screen.findByText('仅进入 Bug 列表，支持评论、转派与状态流转，不可访问其他模块'))
   expect(screen.getByText('owner@example.test')).toBeInTheDocument()
-  expect(screen.getByText('同事').closest('td')).toHaveTextContent(/^同事$/)
   const picker = screen.getByRole('combobox', { name: '搜索成员' })
   await userEvent.click(picker)
   await userEvent.type(picker, 'new')
@@ -60,10 +59,10 @@ it('所有者可添加开发成员，并在转移后失去管理入口', async (
   await userEvent.click(screen.getByRole('button', { name: '添加成员 (2)' }))
   await waitFor(() => expect(requests).toContainEqual({ path: '/v1/projects/p/members/batch', method: 'POST', body: { userIds: ['a', 'b'], role: 'developer' } }))
   await waitFor(() => expect(screen.getByRole('button', { name: '添加成员' })).toBeDisabled())
-  await userEvent.click(screen.getByRole('button', { name: '转移所有权' }))
-  await userEvent.click(await screen.findByRole('button', { name: /OK|确\s*定/ }))
-  await waitFor(() => expect(screen.getByRole('button', { name: '添加成员' })).toBeDisabled())
-  await waitFor(() => expect(picker).toBeDisabled())
+  await userEvent.click(screen.getByRole('button', { name: '同事的更多操作' }))
+  await userEvent.click(await screen.findByText('转移项目所有权'))
+  await userEvent.click(await screen.findByRole('button', { name: '确认转移' }))
+  await waitFor(() => expect(screen.queryByRole('combobox', { name: '搜索成员' })).not.toBeInTheDocument())
   expect(await screen.findByRole('button', { name: '退出项目' })).toBeInTheDocument()
 })
 it('权限撤销后隐藏已缓存的项目内容', async () => {
@@ -113,9 +112,40 @@ it('普通成员不能搜索或添加成员', async () => {
     ? response({ items: [] }) : response({ projectId: 'p', role: 'member', permissions: permissions.member }))
   harness(<ProjectMembersModal projectId="p" onClose={() => {}} />)
   await screen.findByRole('button', { name: '退出项目' })
-  expect(screen.getByRole('combobox', { name: '搜索成员' })).toBeDisabled()
-  expect(screen.getByRole('button', { name: '添加成员' })).toBeDisabled()
+  expect(screen.queryByRole('combobox', { name: '搜索成员' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '添加成员' })).not.toBeInTheDocument()
   expect(fetch.mock.calls.some(([url]) => String(url).includes('/member-candidates'))).toBe(false)
+})
+
+it('支持左侧按角色筛选、展示权限范围并通过顶栏图标筛选已有成员', async () => {
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+    const path = String(input)
+    if (path.endsWith('/auth/config')) return response({ ldapEnabled: false })
+    if (path.includes('/member-candidates')) return response({ items: [] })
+    if (path.endsWith('/members')) {
+      return response({
+        items: [
+          { userId: 'u1', name: 'limingjiang', email: 'limingjiang@zkirobo.com', role: 'owner' },
+          { userId: 'u2', name: 'sunwei', email: 'sunwei@zkirobo.com', role: 'developer' },
+        ],
+      })
+    }
+    return response({ projectId: 'p', name: 'Zata-Platform', role: 'owner', permissions: permissions.owner })
+  })
+  harness(<ProjectMembersModal projectId="p" onClose={() => {}} />)
+  await screen.findByText('limingjiang')
+  expect(screen.getByText('sunwei')).toBeInTheDocument()
+
+  await userEvent.click(screen.getByRole('button', { name: /开发（仅 Bug）/ }))
+  expect(screen.getByText('开发权限范围')).toBeInTheDocument()
+  expect(screen.getByText('sunwei')).toBeInTheDocument()
+  expect(screen.queryByText('limingjiang')).not.toBeInTheDocument()
+
+  await userEvent.click(screen.getByRole('button', { name: /全部成员/ }))
+  await userEvent.click(screen.getByRole('button', { name: '筛选已有成员' }))
+  await userEvent.type(screen.getByRole('textbox', { name: '筛选已有成员' }), 'liming')
+  expect(screen.getByText('limingjiang')).toBeInTheDocument()
+  expect(screen.queryByText('sunwei')).not.toBeInTheDocument()
 })
 
 it.each([
@@ -155,7 +185,7 @@ it('跨搜索保留已选成员的用户名，并按选择顺序提交用户 ID'
     return response({ projectId: 'p', role: 'owner', permissions: permissions.owner })
   })
   harness(<ProjectMembersModal projectId="p" onClose={() => {}} />)
-  const picker = screen.getByRole('combobox', { name: '搜索成员' })
+  const picker = await screen.findByRole('combobox', { name: '搜索成员' })
   await waitFor(() => expect(picker).toBeEnabled())
   await userEvent.type(picker, 'alice')
   await userEvent.click(await screen.findByText('Alice'))
