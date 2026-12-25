@@ -3,7 +3,7 @@
 - 日期：2026-12-15
 - 状态：已接受
 - 取代：[0064](0064-history-case-drafts.md) 的逐条审核与独立写库流程，保留核验阶段生成草稿的规则。
-- 被取代：—
+- 被取代：自 2026-12-25 起由 [0095](0095-functional-selective-batch-import.md) 部分取代，移除入库前审核状态，改为选择性分批导入。
 - 关联：[0038 完整用例规划](0038-plan-complete-cases-with-history.md)、[0064 历史草稿](0064-history-case-drafts.md)
 - 消费方：控制面、AI Worker、Studio
 

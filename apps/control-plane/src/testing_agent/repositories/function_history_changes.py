@@ -1,4 +1,4 @@
-"""Read historical targets and durable review results within the authorized project."""
+"""Read historical targets and imported change keys within the authorized project."""
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -28,19 +28,32 @@ async def lock_history_cases(
     return {case.case_id: (case, rid) for case, rid in rows}
 
 
-async def imported_review(
-    session: AsyncSession, requirement_id: str, candidate_id: str | None
-) -> dict | None:
+async def imported_function_keys(
+    session: AsyncSession,
+    requirement_id: str,
+    candidate_id: str | None,
+    *,
+    for_update: bool = False,
+) -> list[str]:
+    """Combine all batches, using a current read inside import transactions."""
     if not candidate_id:
-        return None
-    result = await session.scalar(
-        select(AiGenerateImport.source_snapshot_json)
-        .where(
-            AiGenerateImport.requirement_id == requirement_id,
-            AiGenerateImport.kind == "function",
-            AiGenerateImport.source_candidate_id == candidate_id,
-        )
-        .order_by(AiGenerateImport.imported_at.desc())
-        .limit(1)
+        return []
+    query = select(AiGenerateImport.source_snapshot_json).where(
+        AiGenerateImport.requirement_id == requirement_id,
+        AiGenerateImport.kind == "function",
+        AiGenerateImport.source_candidate_id == candidate_id,
     )
-    return (result or {}).get("functionReview")
+    if for_update:
+        query = query.with_for_update()
+    keys: set[str] = set()
+    for snapshot in await session.scalars(query):
+        if not isinstance(snapshot, dict):
+            continue
+        imported = snapshot.get("importedKeys")
+        if isinstance(imported, list):
+            keys.update(key for key in imported if isinstance(key, str))
+        elif "importedKeys" not in snapshot:
+            legacy = snapshot.get("functionReview")
+            if isinstance(legacy, dict):
+                keys.update(key for key, value in legacy.items() if value == "confirm")
+    return sorted(keys)

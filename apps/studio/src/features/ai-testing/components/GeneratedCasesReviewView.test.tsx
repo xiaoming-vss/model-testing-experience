@@ -205,19 +205,19 @@ const mixed = JSON.stringify({
   ],
 })
 
-it('四类变更分别筛选，审核目标只包含当前筛选内的待审项', async () => {
-  const onReview = vi.fn()
-  render(<GeneratedCasesReviewView content={mixed} review={{ 'history:C2': 'reject' }} onReview={onReview} />)
+it('按类型筛选不改变版本导入进度，历史对照不再提供审核操作', async () => {
+  render(<GeneratedCasesReviewView content={mixed} importedKeys={new Set(['history:C1', 'new:0'])} />)
   expect(screen.getByText('全部 4')).toBeVisible()
-  fireEvent.click(screen.getByRole('button', { name: /确\s*认$/ }))
-  expect(onReview).toHaveBeenCalledWith(['new:0', 'history:C1', 'history:C3'], 'confirm')
+  expect(screen.queryByText(/待审核|已拒绝|已确认/)).toBeNull()
+  expect(screen.queryByRole('button', { name: /^(确\s*认|拒\s*绝)$/ })).toBeNull()
   fireEvent.click(screen.getByText('修改 1'))
+  expect(screen.getByText('已导入 2 / 4')).toBeVisible()
   fireEvent.click(screen.getByRole('button', { name: '选择第一' }))
   const dialog = within(await screen.findByRole('dialog'))
   expect(dialog.getByText('无需验证码')).toBeInTheDocument()
   expect(dialog.getByText('验证成功')).toBeInTheDocument()
-  fireEvent.click(dialog.getByRole('button', { name: /拒\s*绝/ }))
-  expect(onReview).toHaveBeenLastCalledWith(['history:C1'], 'reject')
+  expect(dialog.queryByRole('button', { name: /^(确\s*认|拒\s*绝)$/ })).toBeNull()
+  expect(screen.getByTitle('回到总览')).toHaveTextContent('新的校验')
 })
 
 it('完整用例中编辑历史草稿不覆盖原文或混入新增数组', async () => {
@@ -232,15 +232,13 @@ it('完整用例中编辑历史草稿不覆盖原文或混入新增数组', asyn
   expect(value.historicalCaseFindings[0].draft.steps[0].expected).toBe('新预期')
 })
 
-it('待确认的失效项从批量审核中隔离，复核入口展示冲突原因和补充证据', async () => {
-  const onReview = vi.fn()
+it('待确认的失效项不计入导入进度，复核入口展示冲突原因和补充证据', async () => {
   const data = JSON.parse(mixed)
   Object.assign(data.historicalCaseFindings[1], { decision: 'needs_confirmation', retentionReview: { hold: true, reason: '版本检查仍然需要' } })
   data.coverageChecks = [{ status: 'added', target: '超时拦截', resolution: '已补充可执行步骤', blockId: 'b-1' }]
-  render(<GeneratedCasesReviewView content={JSON.stringify(data)} review={{}} onReview={onReview} />)
+  render(<GeneratedCasesReviewView content={JSON.stringify(data)} importedKeys={new Set(['new:0', 'history:C1', 'history:C3'])} />)
   expect(screen.getByText('全部 3')).toBeVisible()
-  fireEvent.click(screen.getByRole('button', { name: /确\s*认$/ }))
-  expect(onReview).toHaveBeenCalledWith(['new:0', 'history:C1', 'history:C3'], 'confirm')
+  expect(screen.getByText('已全部导入 3')).toBeVisible()
   fireEvent.click(screen.getByText('覆盖复核 2 · 待核实 1'))
   const dialog = within(await screen.findByRole('dialog'))
   expect(dialog.getByText('版本检查仍然需要')).toBeInTheDocument()
@@ -256,18 +254,18 @@ it('明确区分当前需求正式库与外部历史用例', async () => {
   expect(within(await screen.findByRole('dialog')).getByText(/本需求正式库/)).toBeInTheDocument()
 })
 
-it('联合覆盖展示分支步骤，拒绝成员后提示补测，待确认内容单独提示', async () => {
+it('联合覆盖展示分支步骤，待确认内容单独提示', async () => {
   const data = JSON.parse(mixed)
   data.jointChecks = [{ target: '禁止非失败重试', execution: '回查下发记录', members: [
     { caseId: 'C1', branch: '等待', steps: [1, 2] }, { caseId: 'C3', branch: '执行中', steps: [1] },
   ] }]
   data.pendingConfirmations = [{ blockId: 'b1', items: ['文案待定'] }]
   data.assertionEvidence = [{ assertionId: 'tp-1.a1', pointId: 'tp-1', status: 'needs_review', check: '停留原阶段', evidence: [{ caseId: 'C1', step: 2 }] }]
-  render(<GeneratedCasesReviewView content={JSON.stringify(data)} review={{ 'history:C1': 'reject' }} />)
-  fireEvent.click(screen.getByText('覆盖复核 3 · 待核实 3'))
+  render(<GeneratedCasesReviewView content={JSON.stringify(data)} importedKeys={new Set(['history:C1'])} />)
+  fireEvent.click(screen.getByText('覆盖复核 3 · 待核实 2'))
   const modal = within(await screen.findByRole('dialog'))
-  expect(modal.getByText('联合覆盖待补测')).toBeInTheDocument()
-  expect(modal.getByText(/已拒绝.*步骤 1、2.*等待.*执行中/)).toBeInTheDocument()
+  expect(modal.getByText('联合覆盖')).toBeInTheDocument()
+  expect(modal.getByText(/步骤 1、2.*等待.*执行中/)).toBeInTheDocument()
   expect(modal.getByText('文案待定')).toBeInTheDocument()
   expect(modal.getByText(/tp-1.a1 · 停留原阶段/)).toBeInTheDocument()
 })

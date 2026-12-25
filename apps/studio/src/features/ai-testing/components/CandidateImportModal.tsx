@@ -1,8 +1,10 @@
+import { useRef } from 'react'
 import { TestDataPickerButton } from '@/shared/components/files/TestDataPicker'
 import { Alert, Button, Modal, Select } from 'antd'
 import type { ApiMatchContext } from '../api/apiInterfaceMatch.api'
 import { ApiMatchArtifactSource, ApiMatchCaseSourceList, ApiMatchOutputCoverage } from './ApiMatchArtifactSource'
 import type { CandidateChainKind, CurrentImportPreview } from '../api/generationCandidates.contract'
+import { FunctionImportSelectionTree, type FunctionImportSelection } from './FunctionImportSelectionTree'
 
 const ROW_WRAP = 'flex flex-wrap items-center gap-2'
 const STACK_FIELD = 'flex flex-col gap-1.5'
@@ -10,7 +12,7 @@ const STACK = 'flex flex-col gap-2'
 const STRONG_LABEL = 'font-semibold text-app-surface-text'
 
 type Props = {
-  summary?: ReturnType<typeof import('../utils/functionChanges').reviewSummary>
+  functionSelection?: FunctionImportSelection
   projectId?: string; datasets?: string[]; files?: Record<string,string>; bindFile?: (key:string,id:string)=>void
   open: boolean
   kind: CandidateChainKind
@@ -51,10 +53,12 @@ function ConflictCard({ conflict, index }: { conflict: Record<string, unknown>; 
 
 /** 最终阶段的正式导入：侧栏或底栏只放入口，预览、冲突对比和确认都在弹窗内完成。 */
 export function CandidateImportModal({
-  uiSelection, summary, projectId, datasets, files, bindFile, open, kind, candidateId, matchContext, targetId, targetOptions, targetsLoading, targetsError, preview, loading,
+  uiSelection, functionSelection, projectId, datasets, files, bindFile, open, kind, candidateId, matchContext, targetId, targetOptions, targetsLoading, targetsError, preview, loading,
   onTargetChange, onPreview, onImport, onClose,
 }: Props) {
-  const targetReady = kind === 'function' || kind === 'ui' || (Boolean(targetId) && (datasets ?? []).every(key => files?.[key]))
+  const previewSection = useRef<HTMLElement>(null)
+  const selectedCount = functionSelection?.selectedFunctionKeys.length ?? 0
+  const targetReady = kind === 'function' ? selectedCount > 0 : kind === 'ui' || (Boolean(targetId) && (datasets ?? []).every(key => files?.[key]))
   const needsTarget = kind !== 'function'
 
   return <Modal
@@ -64,12 +68,14 @@ export function CandidateImportModal({
     centered
     destroyOnHidden
     footer={<div className={ROW_WRAP}>
-      <span className="text-[10px] text-app-surface-text-muted">导入后可在正式用例库查看</span>
-      <span className="ml-auto flex gap-2">
+      {kind === 'function' && preview?.requiresConfirmation
+        ? <Button type="link" size="small" onClick={() => previewSection.current?.focus()}>查看 {preview.conflicts.length} 个同名冲突</Button>
+        : <span className="text-[10px] text-app-surface-text-muted">导入后可在正式用例库查看</span>}
+      <span className="ml-auto flex flex-wrap justify-end gap-2">
         <Button onClick={onClose}>取消</Button>
         {preview ? <Button loading={loading} onClick={onPreview}>重新预览</Button> : null}
         {preview
-          ? <Button type="primary" loading={loading} onClick={onImport}>{preview.requiresConfirmation ? '确认覆盖并导入' : '确认导入'}</Button>
+          ? <Button type="primary" loading={loading} onClick={onImport}>{preview.requiresConfirmation ? '确认覆盖并导入' : '确认导入'}{kind === 'function' && ` (${selectedCount})`}</Button>
           : <Button type="primary" loading={loading} disabled={!targetReady} onClick={onPreview}>预览导入</Button>}
       </span>
     </div>}
@@ -83,11 +89,9 @@ export function CandidateImportModal({
         {candidateId ? <span className="ml-auto font-mono text-[10px]">当前采用 {candidateId.slice(0, 8)}</span> : null}
       </div>
 
-      {summary && <>
-        <div className={STRONG_LABEL}>{summary.breakdown} · 已拒绝 {summary.rejected.length}</div>
-        {summary.gaps.length > 0 && <Alert type="warning" showIcon title="以下用例被拒绝，请核对是否需要补测"
-          description={<ul>{summary.gaps.map(entry => <li key={entry.key}>{entry.testCase.displayName} {entry.finding?.points.join('、')}</li>)}</ul>} />}
-      </>}
+      {kind === 'function' && functionSelection && <div inert={loading && Boolean(preview)}>
+        <FunctionImportSelectionTree {...functionSelection} />
+      </div>}
       <section className={STACK_FIELD} aria-label="导入目标">
         <span className="text-[12px] font-semibold text-app-surface-text">导入目标</span>
         {kind === 'ui' ? <>
@@ -123,7 +127,7 @@ export function CandidateImportModal({
         </div>}
       </section>
 
-      {preview ? <section className={STACK} aria-label="导入预览">
+      {preview ? <section ref={previewSection} tabIndex={-1} className={STACK} aria-label="导入预览">
         {preview.uiImportItems?.map(item => <div className={STACK_FIELD} key={item.name}>
           <strong>{item.name} · {item.module} · {item.stepCount} 步 {item.conflictCaseId && '（同名冲突）'}</strong>
           {item.bindings.map(link => <div key={link.functionCaseId}>

@@ -1,12 +1,16 @@
 import { toRecord, toRecordArray } from '@/shared/utils/value'
 import { draftOf, snapshotOf } from './historicalCaseVerificationView'
 import { toDisplayText } from './functionalOutput'
-import type { FunctionReview } from '../api/generationCandidates.contract'
-import type { GeneratedCaseEntry } from './generatedCasesModel'
 
 export const changeLabels = { new: '新增', modify: '修改', invalidate: '建议失效', reuse: '复用' }
+export const changeTone = {
+  new: 'bg-[var(--app-status-approved-bg)] text-app-status-approved-text',
+  modify: 'bg-app-accent-surface text-app-accent',
+  invalidate: 'bg-app-status-warning-bg text-app-status-warning-text',
+  reuse: 'bg-app-surface-hover text-app-surface-text-muted',
+}
 export type ChangeKind = keyof typeof changeLabels
-export type ReviewAction = (keys: string[], action: 'confirm' | 'reject') => void
+export const changeKinds = Object.keys(changeLabels) as ChangeKind[]
 
 export function historyRows(value?: Record<string, unknown> | null) {
   const seen = new Set<string>()
@@ -37,6 +41,7 @@ export function historyRows(value?: Record<string, unknown> | null) {
       evidence: toRecordArray(finding.evidence).map(row => (row.kind === 'precondition' ? '前置条件 ' : '步骤 ') + row.position),
       points: toRecordArray(finding.pointRefs).map(row => toDisplayText(row.assertion ?? row.title ?? row.pointId ?? row)),
       raw: {
+        priority: finding.priority ?? toRecord(finding.original)?.priority,
         case_module: draft?.module ?? original.module,
         case_title: draft?.title ?? original.title,
         case_type: toDisplayText(finding.caseType) || (finding.origin === 'current' ? '本需求正式用例' : '历史用例'),
@@ -46,16 +51,4 @@ export function historyRows(value?: Record<string, unknown> | null) {
       },
     }]
   })
-}
-
-export function reviewSummary(entries: GeneratedCaseEntry[], review: FunctionReview) {
-  const confirmed = entries.filter(row => review[row.reviewKey] === 'confirm')
-  const rejected = entries.filter(row => review[row.reviewKey] === 'reject')
-  return {
-    pending: entries.length - confirmed.length - rejected.length,
-    confirmed, rejected,
-    gaps: rejected.filter(entry => entry.changeType !== 'invalidate'),
-    breakdown: (Object.keys(changeLabels) as ChangeKind[]).map(kind =>
-      changeLabels[kind] + ' ' + confirmed.filter(row => row.changeType === kind).length).join(' · '),
-  }
 }

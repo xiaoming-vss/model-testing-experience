@@ -416,8 +416,8 @@ class CurrentClearRequest(CandidateContract):
 
 
 class CurrentImportRequest(CandidateContract):
-    function_review: dict[str, Literal["confirm", "reject"]] | None = Field(
-        default=None, exclude_if=lambda v: v is None
+    selected_function_keys: list[Annotated[str, Field(min_length=1, max_length=128)]] | None = (
+        Field(default=None, min_length=1, exclude_if=lambda v: v is None)
     )
     perf_files: dict[Annotated[str, Field(max_length=129)], Identifier] = Field(
         default_factory=dict, max_length=200
@@ -465,9 +465,7 @@ class CurrentStageView(CandidateContract):
         default=None, exclude_if=lambda v: v is None
     )
     upstream_drift: list[UpstreamDriftView] = Field(default_factory=list)
-    function_review: dict[str, Literal["confirm", "reject"]] | None = Field(
-        default=None, exclude_if=lambda v: v is None
-    )
+    imported_function_keys: list[str] = Field(default_factory=list)
     perf_review: dict[str, JsonValue] | None = Field(default=None, exclude_if=lambda v: v is None)
     perf_datasets: list[str] = Field(default_factory=list)
     stage: Identifier
@@ -501,8 +499,8 @@ class CurrentClearResult(CandidateContract):
 
 
 class CurrentImportPreviewRequest(CandidateContract):
-    function_review: dict[str, Literal["confirm", "reject"]] | None = Field(
-        default=None, exclude_if=lambda v: v is None
+    selected_function_keys: list[Annotated[str, Field(min_length=1, max_length=128)]] | None = (
+        Field(default=None, min_length=1, exclude_if=lambda v: v is None)
     )
     perf_files: dict[Annotated[str, Field(max_length=129)], Identifier] = Field(
         default_factory=dict, max_length=200

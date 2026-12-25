@@ -7,6 +7,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from testing_agent.core.errors import ErrBadRequest, dynamic_error
 from testing_agent.domain.generation_source_closure import SourceClosureError
 from testing_agent.domain.request_identity import request_signature
 from testing_agent.models import Sprint, UiCaseFunctionLink, UiTestSuite
@@ -45,6 +46,7 @@ async def lock_import_target_state(
     kind: DesignKind,
     target_id: str,
     perf_files: dict[str, str] | None = None,
+    selected_function_keys: list[str] | None = None,
     selected_case_names: list[str] | None = None,
     append_to_suite_id: str | None = None,
 ) -> ImportTargetState:
@@ -61,6 +63,11 @@ async def lock_import_target_state(
         .with_for_update()
         .execution_options(populate_existing=True)
     )
+    if selected_function_keys is not None:
+        if kind != "function":
+            raise SourceClosureError("source_conflict")
+        if len(set(selected_function_keys)) != len(selected_function_keys):
+            raise dynamic_error(ErrBadRequest, "导入选择包含重复条目")
     if kind != "ui" and (selected_case_names is not None or append_to_suite_id is not None):
         raise SourceClosureError("source_conflict")
     if perf_files and kind != "perf":

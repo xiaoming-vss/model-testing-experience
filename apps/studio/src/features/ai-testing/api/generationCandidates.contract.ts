@@ -189,12 +189,11 @@ export type CandidateDispositionResult = {
   disposition: 'rejected' | 'deleted'
   candidateToken: string | null
 }
-export type FunctionReview = Record<string, 'confirm' | 'reject'>
 
 export type CurrentImportBody = {
   appendToSuiteId?: string
   selectedCaseNames?: string[]
-  functionReview?: FunctionReview
+  selectedFunctionKeys?: string[]
   perfFiles?: Record<string,string>
   expectedCurrentToken: string
   expectedLineageHash: string
@@ -216,7 +215,7 @@ export type UpstreamDriftItem = {
 export type CurrentStage = {
   uiRecordedCases?: UiRecordedCasesArtifact | null
   upstreamDrift?: UpstreamDriftItem[]
-  functionReview?: FunctionReview
+  importedFunctionKeys?: string[]
   perfReview?: PerfReview
   perfDatasets?: string[]
   stage: string

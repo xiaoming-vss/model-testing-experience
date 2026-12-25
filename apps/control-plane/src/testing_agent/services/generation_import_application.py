@@ -2,7 +2,6 @@
 
 # transaction-bound: project, requirement, roots, source and targets are checked together.
 
-from collections.abc import Mapping
 from typing import Any
 
 from sqlalchemy.exc import IntegrityError
@@ -75,7 +74,7 @@ class CurrentImportApplication:
         current_token: str,
         target_id: str,
         perf_files: dict[str, str] | None = None,
-        function_review: Mapping[str, str] | None = None,
+        selected_function_keys: list[str] | None = None,
         selected_case_names: list[str] | None = None,
         append_to_suite_id: str | None = None,
         actor_id: str,
@@ -91,7 +90,7 @@ class CurrentImportApplication:
                 current_token=current_token,
                 target_id=target_id,
                 perf_files=perf_files,
-                function_review=function_review,
+                selected_function_keys=selected_function_keys,
                 selected_case_names=selected_case_names,
                 append_to_suite_id=append_to_suite_id,
                 actor_id=actor_id,
@@ -160,7 +159,7 @@ class CurrentImportApplication:
             raise closure_error(exc) from exc
         except IntegrityError as exc:
             await self.session.rollback()
-            if kind == "function" and request.function_review:
+            if kind == "function":
                 raise AppError(409, "目标用例发生冲突，已撤销本次入库，请刷新后重试", 409) from exc
             raise
         except Exception:

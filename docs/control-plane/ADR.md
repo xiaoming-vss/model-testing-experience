@@ -2,7 +2,7 @@
 
 - 状态：现行
 - 负责人：control-plane maintainers
-- 最近复核：2026-12-16
+- 最近复核：2026-12-25
 - 复核周期：每季度
 - 适用范围：`docs/control-plane/adr/`
 - 变更/废弃：按[规范变更检查清单](../agents/domain.md#规范变更检查清单)执行。
@@ -65,7 +65,7 @@
 - [0061 按用例综合核验与跨规则补测复核](adr/0061-history-case-review.md)
 - [0063 历史用例按原验证目标区分修改与失效](adr/0063-history-goal-continuity.md)
 - [0064 历史用例修改草稿与逐条审核](adr/0064-history-case-drafts.md)（逐条审核已由 [0069](adr/0069-functional-change-list.md) 取代）
-- [0069 完整用例统一审核功能用例变更](adr/0069-functional-change-list.md)
+- [0069 完整用例统一审核功能用例变更](adr/0069-functional-change-list.md)（入库前逐条审核与单次导入限制已由 [0095](adr/0095-functional-selective-batch-import.md) 取代）
 - [0070 完整用例联合核对正式库和补测断言](adr/0070-functional-coverage-reconciliation.md)
 - [0071 独立分支联合覆盖与待确认要求](adr/0071-independent-coverage.md)
 - [0072 私有化 MTX CLI 与外部 Agent 授权边界](adr/0072-agent-cli-boundary.md)
@@ -79,3 +79,4 @@
 - [0080 外部候选自检、澄清与连续修订](adr/0080-agent-candidate-self-check.md)
 - [0081 按功能测试目标生成只读计划](adr/0081-agent-goal-plan.md)
 - [0093 功能测试生成全链路 v2.0：结构化测试点内嵌断言与去重编排](adr/0093-functional-pipeline-v2-assertions.md)
+- [0095 完整功能用例选择性分批导入](adr/0095-functional-selective-batch-import.md)

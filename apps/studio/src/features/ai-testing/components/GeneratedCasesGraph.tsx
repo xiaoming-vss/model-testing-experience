@@ -1,4 +1,4 @@
-import { changeLabels } from '../utils/functionChanges'
+import { changeLabels, changeTone } from '../utils/functionChanges'
 import { Background, BackgroundVariant, Handle, Position, ReactFlow, type NodeProps, type ReactFlowInstance } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import { CheckCircleFilled, CloseOutlined, DeleteOutlined, PlayCircleOutlined, SnippetsOutlined } from '@ant-design/icons'
@@ -100,7 +100,7 @@ function CaseDetailCard({ entry, editable, canDelete, onChangeCase, onDelete, on
     <div className={styles.detailHead}>
       <div className={styles.detailTags}>
         <span className={cx(styles.tag, changeTone[entry.changeType])}>{changeLabels[entry.changeType]}</span>
-        {entry.status && <span className={styles.tag}>{entry.status}</span>}
+        {entry.imported && <span className={cx(styles.tag, 'bg-app-surface-hover text-app-surface-text-muted')}>{entry.status}</span>}
         {!entry.finding && <span className={cx(styles.tag, styles.tagType)}>{entry.caseType}</span>}
         {priority && <span className={cx(styles.tag, styles.tagPriority)}>{/^\d+$/.test(priority) ? `P${priority}` : priority}</span>}
       </div>
@@ -164,13 +164,6 @@ function TreeNode({ data }: { data: Extract<GeneratedCasesNodeData, { kind: 'roo
   </CaseTreeNode>
 }
 
-const changeTone = {
-  new: 'bg-[var(--app-status-approved-bg)] text-[var(--app-status-approved-text)]',
-  modify: 'bg-app-accent-surface text-app-accent',
-  invalidate: 'bg-[var(--app-status-warning-bg)] text-[var(--app-status-warning-text)]',
-  reuse: 'bg-app-surface-hover text-app-surface-text-muted',
-}
-
 function CaseNode({ entry }: { entry: GeneratedCaseEntry }) {
   const actions = useGraphActions()
   return <>
@@ -187,7 +180,7 @@ function CaseNode({ entry }: { entry: GeneratedCaseEntry }) {
       >
         <span className={cx('ai-case-name-tree-node-label', workbenchStyles.pointName, actions.canDelete && !entry.finding && 'pr-6')}>
           <span className={cx('mr-1 rounded px-1 text-[11px] font-semibold', changeTone[entry.changeType])}>{changeLabels[entry.changeType]}</span>
-          {entry.status && <span className="mr-1 text-[11px] text-app-surface-text-muted">{entry.status}</span>}
+          {entry.imported && <span className="mr-1 rounded bg-app-surface-hover px-1 text-[11px] text-app-surface-text-muted">{entry.status}</span>}
           {entry.testCase.displayName}</span>
       </div>
       {actions.canDelete && !entry.finding ? <Button

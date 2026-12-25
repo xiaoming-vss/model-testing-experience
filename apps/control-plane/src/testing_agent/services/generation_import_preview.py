@@ -1,7 +1,5 @@
 """Build preview bindings from server-verified source and target records."""
 
-from collections.abc import Mapping
-
 from testing_agent.domain.generation_import_preview import ImportPreviewBinding
 from testing_agent.domain.generation_import_source import CurrentImportSource
 from testing_agent.domain.generation_source_closure import SourceClosureError
@@ -14,17 +12,22 @@ def import_preview_binding(
     actor_id: str,
     source: CurrentImportSource,
     target: ImportTargetState,
-    function_review: Mapping[str, str] | None = None,
+    selected_function_keys: list[str] | None = None,
 ) -> ImportPreviewBinding:
     """Combine scoped, authoritative source and target identities without raw content."""
     if not actor_id or source.requirement_id != target.requirement_id or source.kind != target.kind:
         raise SourceClosureError("source_conflict")
     fingerprint = target.fingerprint
-    if function_review is not None:
-        if source.kind != "function":
-            raise SourceClosureError("source_conflict")
+    if source.kind == "function":
         fingerprint = request_signature(
-            "function-review", {"target": fingerprint, "review": function_review}
+            "function-import",
+            {
+                "target": fingerprint,
+                "selectedFunctionKeys": sorted(selected_function_keys)
+                if selected_function_keys is not None
+                else None,
+                "importedFunctionKeys": source.imported_function_keys,
+            },
         )
     return ImportPreviewBinding(
         actor_id=actor_id,

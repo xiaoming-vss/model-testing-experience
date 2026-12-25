@@ -267,6 +267,18 @@ async def test_preview_holds_the_formal_targets_until_it_ends(sessions, import_t
     assert blocked
 
 
+async def test_locked_preview_reads_batches_committed_after_reader_snapshot(
+    sessions, import_targets
+):
+    owner = import_targets.owner
+    request = await confirmed_request(sessions, owner)
+    async with sessions() as reader:
+        assert await reader.scalar(sa.select(AiGenerateImport.import_id)) is None
+        await execute(sessions, request, owner)
+        preview = await prepare(reader)
+        assert preview.source.imported_function_keys == ("new:0", "new:1")
+
+
 async def test_verification_rejects_a_target_changed_after_the_preview(sessions, import_targets):
     async with sessions() as reader, sessions() as writer:
         request = bound_request(await prepare(reader))

@@ -15,6 +15,7 @@ from testing_agent.models.generation_candidates import (
     AiGenerationCandidate,
     AiGenerationStageContent,
 )
+from testing_agent.repositories.function_history_changes import imported_function_keys
 from testing_agent.repositories.generation_candidate_storage import (
     candidate_stage_scope,
     lock_stage_content,
@@ -37,6 +38,7 @@ async def lock_current_import_source(
     expected_current_token: str,
     current_root_hashes: dict[RootKey, str],
     expected_lineage_hash: str | None = None,
+    lock_imported_keys: bool = False,
 ) -> CurrentImportSource:
     """Verify the selected current leaf and its frozen closure in this transaction.
 
@@ -44,7 +46,8 @@ async def lock_current_import_source(
     root hashes from real inputs before calling. Preview callers may omit the
     expected lineage; import callers must supply the previously previewed hash
     and keep all locks until the target and receipt are committed. No candidate
-    is frozen or changed merely by running this source check.
+    is frozen or changed merely by running this source check. Import guards
+    also lock batch receipts. Derived case graphs only need the frozen source.
     """
     if kind not in {"function", "api", "ui", "perf"} or not is_final_stage(kind, stage):
         raise SourceClosureError("source_unknown")
@@ -169,4 +172,11 @@ async def lock_current_import_source(
         confirmed_by=slot.confirmed_by,
         confirmed_at=slot.confirmed_at,
         review_comment=slot.comment,
+        imported_function_keys=tuple(
+            await imported_function_keys(
+                session, requirement_id, candidate.candidate_id, for_update=True
+            )
+        )
+        if lock_imported_keys and kind == "function"
+        else (),
     )

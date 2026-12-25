@@ -57,7 +57,6 @@ import { createQuestionRevisionDraft, getRevisionQuestions, revisionInstructionT
 import { preparationLabel } from '../utils/generationStageDisplay'
 import { formatJsonArtifact } from '../utils/artifactFormat'
 import { stageContentStats } from '../utils/stageContentStats'
-import { hasOnlyGeneratedCaseHistory } from '../utils/generatedCasesModel'
 import type { UiGenerationSourceOptionsState } from './UiGenerationSourceConfig'
 import chainStyles from '../styles/generation-chain.module.css'
 import canvasStyles from '../styles/generation-canvas.module.css'
@@ -216,7 +215,7 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
     onError: err => notify.error({ title: '操作未完成', description: getErrorMessage(err) }),
     onSuccess: () => refresh(),
   })
-  const {uiSelection,review,onReview,summary,openImport,closeImport,changeImportTarget,previewImport,importCurrent,importOpen,targetId,preview,setPreview,files,bindFile} =
+  const { uiSelection, functionSelection, importedKeys, allImported, openImport, closeImport, changeImportTarget, previewImport, importCurrent, importOpen, targetId, preview, invalidatePreview, files, bindFile } =
     useCandidateImport({requirementId,projectId,kind,stage:stage.stage,current:current.data,perform,idFor,pendingIds})
   function perform(action: () => Promise<void>) { operation.mutate(action) }
   function changeSelection(id: string) {
@@ -285,7 +284,7 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
     }
     const result = await generationCandidatesApi.adopt(requirementId, kind, stage.stage, body)
     delete pendingIds.current[exec ? 'adopt-continue' : 'adopt']
-    setCheck(null); if (!initialCandidateId) setSelectedId('current'); setPreview(null)
+    setCheck(null); if (!initialCandidateId) setSelectedId('current'); invalidatePreview()
     if (result.continuationError) notify.warning({ title: '已采用该候选，下一阶段未启动', description: result.continuationError })
     else notify.success({ title: '已采用该候选', description: exec ? '下一阶段已开始生成。' : '正式用例尚未改变。' })
   }
@@ -455,7 +454,7 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
     {check && !check.canAdopt ? <Alert showIcon type="warning" title="还不能采用" description={<ul>{check.blockingSources.map(item => <li key={`${item.chainKind}:${item.stage}`}>{stageLabel(item.stage)}：内容或来源已变化，请刷新后重试</li>)}</ul>} /> : null}
   </section> : null
   const elementImportDock = kind === 'ui' && stage.stage === 'ui_surface' && !isUiCollection && access.can('write') && selectedIsCurrent && current.data?.candidateId && !current.data.invalidatedAt ? <UiSurfaceElementImportDock requirementId={requirementId} currentToken={current.data?.currentToken} candidateId={current.data.candidateId} generate={canExecute ? generateConfig : undefined} /> : null
-  const importDock = (!uiRecordedCases || uiRecordedCases.cases.some(canImportRecording)) && canExecute && finalStage && selectedIsCurrent && !current.data?.functionReview && current.data?.candidateId && !current.data.invalidatedAt && !(stage.stage === 'detailed_cases' && hasOnlyGeneratedCaseHistory(current.data.content)) ? <CandidateImportDock kind={kind} loading={loading} onOpenImport={openImport} generate={generateConfig} extra={perfAuditAction} /> : null
+  const importDock = (!uiRecordedCases || uiRecordedCases.cases.some(canImportRecording)) && canExecute && finalStage && selectedIsCurrent && current.data?.candidateId && !current.data.invalidatedAt && (kind !== 'function' || functionSelection) ? <CandidateImportDock kind={kind} allImported={allImported} loading={loading} onOpenImport={openImport} generate={generateConfig} extra={perfAuditAction} /> : null
   const generateDock = canExecute ? <CandidateGenerateDock tooltip={generationTooltipText(Boolean(trialAvailable))} loading={loading} disabled={Boolean(generateActionDisabled)} onRun={run} extra={perfAuditAction} /> : null
   const inspectorDock = candidateActions ?? elementImportDock ?? importDock ?? generateDock
   const showModuleProgress = Boolean(!stage.casePreparation && stage.moduleGeneration && (stage.state === 'running' || stage.state === 'failed') && (selectedIsRunning || (!current.isPending && !content && !current.data?.candidateId)))
@@ -485,8 +484,7 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
                     ? stage.stage === 'requirement_analysis' ? <RequirementAnalysisDiagramView content={content} materialContent={materialContent ?? undefined} />
                       : stage.stage === 'case_names' ? <TraceablePointsView content={edit ?? content} materialContent={materialContent ?? undefined} rootTitle={stage.label} requirementName={requirementName} onChange={edit !== null ? setEdit : undefined} />
                         : <GeneratedCasesReviewView key={selectedCandidateId} content={edit ?? content}
-                          review={selectedIsCurrent ? review : undefined} imported={Boolean(selectedIsCurrent && current.data?.functionReview)}
-                          onReview={importDock && kind === 'function' ? onReview : undefined} rootTitle={stage.label} onChange={edit !== null ? setEdit : undefined} allowDelete />
+                          importedKeys={selectedIsCurrent ? importedKeys : undefined} rootTitle={stage.label} onChange={edit !== null ? setEdit : undefined} allowDelete />
                     : kind === 'perf' ? <PerfCandidateView key={selectedCandidateId} content={edit ?? content} review={edit === null ? perfReview : undefined} onChange={edit !== null ? setEdit : undefined}
                         location={openPerf && edit === null && !revisionOpen && !loading && detail.data && detail.data.content === content ? {
                           requirementId, stage: stage.stage, candidate: detail.data, open: openPerf,
@@ -512,7 +510,7 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
       targetOptions={targets.data ?? []}
       targetsLoading={targets.isPending}
       targetsError={targets.error ? getErrorMessage(targets.error) : null}
-      summary={summary} preview={preview} matchContext={selectedIsCurrent ? detail.data?.apiMatchContext : undefined}
+      functionSelection={functionSelection} preview={preview} matchContext={selectedIsCurrent ? detail.data?.apiMatchContext : undefined}
       loading={loading}
       onTargetChange={changeImportTarget}
       onPreview={previewImport}

@@ -1,3 +1,4 @@
+import { ConfigProvider } from 'antd'
 import { MemoryRouter } from 'react-router-dom'
 import { interfaceConfigApi } from '../api/interfaceConfig.api'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -851,7 +852,7 @@ it('检查候选冻结 commit，不改变候选来源', async () => {
 
 it('shows both sides of an import conflict before confirming the overwrite', async () => {
   const final: GenerationChainStage = { ...stage, stage: 'detailed_cases', label: '详细用例' }
-  vi.mocked(generationCandidatesApi.current).mockResolvedValue(current)
+  vi.mocked(generationCandidatesApi.current).mockResolvedValue({ ...current, stage: final.stage, format: 'json', content: JSON.stringify({ cases: [{ case_title: '验证登录' }] }) })
   vi.mocked(generationCandidatesApi.list).mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 })
   vi.mocked(generationCandidatesApi.previewImport).mockResolvedValue({
     currentToken: 'current-token', fullLineageHash: 'lineage', contentHash: 'content', basisHash: 'basis',
@@ -863,6 +864,7 @@ it('shows both sides of an import conflict before confirming the overwrite', asy
   render(<MemoryRouter><QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="function" stage={final} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} /></QueryClientProvider></MemoryRouter>)
   fireEvent.click(await screen.findByRole('button', { name: '预览并导入' }))
   expect(await screen.findByText('登录')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '查看 1 个同名冲突' })).toBeInTheDocument()
   expect(screen.getByText(/已有用例/, { selector: 'pre' })).toBeInTheDocument()
   expect(screen.getByText(/新用例/, { selector: 'pre' })).toBeInTheDocument()
   expect(generationCandidatesApi.importCurrent).not.toHaveBeenCalled()
@@ -926,13 +928,124 @@ it('moves the final-stage import entry into the sidebar footer and previews in a
   expect(importRegion).toBeInTheDocument()
   expect(within(importRegion).getByRole('button', { name: '生成新版本' })).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '预览导入' })).not.toBeInTheDocument()
-  fireEvent.click(trigger)
-  expect(generationCandidatesApi.previewImport).not.toHaveBeenCalled()
-  fireEvent.click(screen.getByRole('button', { name: /确\s*认$/ }))
+  expect(screen.getByText('已导入 0 / 1')).toBeVisible()
   fireEvent.click(trigger)
   expect(await screen.findByText('登录')).toBeInTheDocument()
   expect(generationCandidatesApi.previewImport).toHaveBeenCalledWith('req', 'function', 'detailed_cases',
-    { expectedCurrentToken: 'current-token', targetId: '', functionReview: { 'new:0': 'confirm' } })
+    { expectedCurrentToken: 'current-token', selectedFunctionKeys: ['new:0'] })
+})
+
+const functionStage = { ...stage, stage: 'detailed_cases', label: '完整用例' }
+const batchContent = JSON.stringify({
+  cases: [{ case_title: '密码登录', case_module: '登录' }],
+  historicalCaseFindings: [
+    { caseId: 'C1', decision: 'modify', original: { module: '登录', title: '修改短信' } },
+    { caseId: 'C2', decision: 'invalidate', original: { module: '登录', title: '移除口令' } },
+    { caseId: 'C3', decision: 'reuse', original: { module: '登录', title: '登录成功' } },
+  ],
+})
+function setupBatchImport() {
+  const adopted = { ...current, stage: functionStage.stage, content: batchContent, format: 'json' }
+  vi.mocked(generationCandidatesApi.current).mockResolvedValue(adopted)
+  vi.mocked(generationCandidatesApi.list).mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 })
+  const client = createClient()
+  render(<ConfigProvider theme={{ token: { motion: false } }}>
+    <MemoryRouter><QueryClientProvider client={client}>
+      <CandidateStageWorkspace requirementId="req" projectId="project" kind="function" stage={functionStage}
+        open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} />
+    </QueryClientProvider></MemoryRouter>
+  </ConfigProvider>)
+  return { adopted, client }
+}
+function batchPreview() {
+  return {
+    currentToken: 'current-token', fullLineageHash: 'lineage', contentHash: 'content', basisHash: 'basis',
+    candidateId: 'old', targetId: '', previewToken: 'preview', conflicts: [],
+    previewExpiresAt: Math.floor(Date.now() / 1000) + 60, requiresConfirmation: false,
+  }
+}
+
+it('功能用例分批导入默认只选新增与复用，余下历史变更手动勾选，全部导入后保留新版本', async () => {
+  const { adopted } = setupBatchImport()
+  const first = ['new:0', 'history:C3']
+  const second = ['history:C1', 'history:C2']
+  vi.mocked(generationCandidatesApi.previewImport).mockResolvedValue(batchPreview())
+  vi.mocked(generationCandidatesApi.importCurrent).mockImplementation(async (_, __, ___, body) => {
+    const importedFunctionKeys = body.selectedFunctionKeys?.includes('new:0') ? first : [...first, ...second]
+    vi.mocked(generationCandidatesApi.current).mockResolvedValue({ ...adopted, importedFunctionKeys })
+    return { imported: true, replayed: false, requiresConfirmation: false, changedCaseIds: ['new-case'], conflicts: [], importRecords: [] }
+  })
+  fireEvent.click(await screen.findByRole('button', { name: '预览并导入' }))
+  const modal = within(await screen.findByRole('dialog', { name: '导入正式用例' }))
+  const confirm = await modal.findByRole('button', { name: /确认导入 \(2\)/ })
+  expect(modal.getByRole('checkbox', { name: '用例：密码登录' })).toBeChecked()
+  expect(modal.getByRole('checkbox', { name: '用例：登录成功' })).toBeChecked()
+  expect(modal.getByRole('checkbox', { name: '用例：修改短信' })).not.toBeChecked()
+  expect(modal.getByRole('checkbox', { name: '用例：移除口令' })).not.toBeChecked()
+  expect(generationCandidatesApi.previewImport).toHaveBeenCalledWith('req', 'function', 'detailed_cases',
+    { expectedCurrentToken: 'current-token', selectedFunctionKeys: first })
+  fireEvent.click(confirm)
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '导入正式用例' })).toBeNull())
+  expect(generationCandidatesApi.importCurrent).toHaveBeenCalledWith('req', 'function', 'detailed_cases',
+    expect.objectContaining({ selectedFunctionKeys: first, previewToken: 'preview' }))
+  expect(notify.success).toHaveBeenCalledWith(expect.objectContaining({ title: '本批导入 2 条，剩余 2 条可继续分批导入' }))
+  expect(await screen.findByText('已导入 2 / 4')).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: '预览并导入' }))
+  const next = within(await screen.findByRole('dialog', { name: '导入正式用例' }))
+  expect(next.getByRole('checkbox', { name: '用例：登录成功' })).toBeDisabled()
+  expect(next.getByRole('checkbox', { name: '用例：密码登录' })).toBeDisabled()
+  expect(next.getByRole('button', { name: /预览导入/ })).toBeDisabled()
+  expect(generationCandidatesApi.previewImport).toHaveBeenCalledTimes(1)
+  fireEvent.click(next.getByRole('checkbox', { name: '模块：登录' }))
+  fireEvent.click(next.getByRole('button', { name: /预览导入/ }))
+  fireEvent.click(await next.findByRole('button', { name: /确认导入 \(2\)/ }))
+  expect(await screen.findByText('该版本全部用例已导入')).toBeVisible()
+  expect(generationCandidatesApi.importCurrent).toHaveBeenLastCalledWith('req', 'function', 'detailed_cases',
+    expect.objectContaining({ selectedFunctionKeys: second }))
+  expect(screen.getByText('已全部导入 4')).toBeVisible()
+  expect(screen.queryByRole('button', { name: '预览并导入' })).toBeNull()
+  expect(screen.getByRole('button', { name: '生成新版本' })).toBeVisible()
+})
+
+it('变更勾选使在途和已完成预览失效，必须重新预览才能确认导入', async () => {
+  let resolvePreview!: (preview: ReturnType<typeof batchPreview>) => void
+  const pending = new Promise<ReturnType<typeof batchPreview>>(resolve => { resolvePreview = resolve })
+  vi.mocked(generationCandidatesApi.previewImport).mockResolvedValue(batchPreview()).mockReturnValueOnce(pending)
+  setupBatchImport()
+  fireEvent.click(await screen.findByRole('button', { name: '预览并导入' }))
+  const modal = within(await screen.findByRole('dialog', { name: '导入正式用例' }))
+  fireEvent.click(modal.getByRole('checkbox', { name: '用例：密码登录' }))
+  await act(async () => { resolvePreview(batchPreview()); await pending })
+  const preview = await modal.findByRole('button', { name: /预览导入/ })
+  await waitFor(() => expect(preview).toBeEnabled())
+  expect(modal.queryByRole('button', { name: /确认导入/ })).toBeNull()
+  fireEvent.click(preview)
+  expect(await modal.findByRole('button', { name: /确认导入 \(1\)/ })).toBeVisible()
+  expect(generationCandidatesApi.previewImport).toHaveBeenLastCalledWith('req', 'function', 'detailed_cases',
+    { expectedCurrentToken: 'current-token', selectedFunctionKeys: ['history:C3'] })
+  fireEvent.click(modal.getByRole('checkbox', { name: '用例：修改短信' }))
+  expect(modal.queryByRole('button', { name: /确认导入/ })).toBeNull()
+  expect(modal.queryByText('预览完成，没有同名冲突')).toBeNull()
+  fireEvent.click(modal.getByRole('button', { name: /预览导入/ }))
+  expect(await modal.findByRole('button', { name: /确认导入 \(2\)/ })).toBeVisible()
+  expect(generationCandidatesApi.previewImport).toHaveBeenLastCalledWith('req', 'function', 'detailed_cases',
+    { expectedCurrentToken: 'current-token', selectedFunctionKeys: ['history:C3', 'history:C1'] })
+  expect(generationCandidatesApi.importCurrent).not.toHaveBeenCalled()
+})
+
+it('当前版本的导入进度从其他会话更新时，旧选择和预览不能继续提交', async () => {
+  vi.mocked(generationCandidatesApi.previewImport).mockResolvedValue(batchPreview())
+  const { adopted, client } = setupBatchImport()
+  fireEvent.click(await screen.findByRole('button', { name: '预览并导入' }))
+  expect(await screen.findByText('确认导入 (2)')).toBeInTheDocument()
+  const updated = { ...adopted, importedFunctionKeys: ['new:0'] }
+  vi.mocked(generationCandidatesApi.current).mockResolvedValue(updated)
+  client.setQueryData(['candidateWorkflow', 'req', 'function', 'detailed_cases', 'current'], updated)
+  await waitFor(() => expect(screen.queryByText('确认导入 (2)')).toBeNull())
+  fireEvent.click(screen.getByRole('button', { name: '预览并导入' }))
+  expect(await screen.findByText('确认导入 (1)')).toBeInTheDocument()
+  expect(generationCandidatesApi.previewImport).toHaveBeenLastCalledWith('req', 'function', 'detailed_cases',
+    { expectedCurrentToken: 'current-token', selectedFunctionKeys: ['history:C3'] })
 })
 
 it('offers element-library import for adopted UI surface content', async () => {

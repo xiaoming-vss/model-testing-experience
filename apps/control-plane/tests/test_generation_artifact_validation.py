@@ -116,7 +116,7 @@ def test_downstream_rejects_old_analysis_and_accepts_current_contract():
         parse_test_scope(json.dumps({"functionalOverview": {}}))
 
 
-async def test_function_review_metadata_stays_in_candidate_only():
+async def test_detailed_case_review_metadata_stays_in_candidate_only():
     from testing_agent.services.ai_task_output import (
         generated_function_cases,
         validate_function_candidate_cases,

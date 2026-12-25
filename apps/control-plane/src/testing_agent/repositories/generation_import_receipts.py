@@ -1,6 +1,5 @@
 """Idempotent, self-contained receipts for current-content formal imports."""
 
-from collections.abc import Mapping
 from copy import deepcopy
 from datetime import UTC, datetime
 from typing import Any, cast
@@ -176,7 +175,7 @@ async def record_current_import(
     target_id: str,
     actor_id: str,
     changes: list[dict[str, Any]],
-    function_review: Mapping[str, str] | None = None,
+    imported_keys: list[str] | None = None,
 ) -> dict[str, Any]:
     """Record imported targets and point each target to its durable receipt.
 
@@ -202,8 +201,9 @@ async def record_current_import(
         raise ErrBadRequest()
     evidence = import_source_evidence(source.source_snapshot)
     evidence["upstreamOutputs"] = deepcopy(list(source.upstream_outputs))
-    if function_review is not None:
-        evidence["functionReview"] = dict(function_review)
+    imported_key_set = set(imported_keys or [])
+    if source.kind == "function" and imported_key_set:
+        evidence["importedKeys"] = sorted(imported_key_set)
     now = datetime.now(UTC)
     records = []
     changed_ids: set[str] = set()
@@ -220,10 +220,8 @@ async def record_current_import(
             and (
                 source.kind != "function"
                 or actions is not None
-                or not function_review
                 or any(
-                    not isinstance(k, str) or function_review.get("history:" + k) != "confirm"
-                    for k in reused
+                    not isinstance(k, str) or "history:" + k not in imported_key_set for k in reused
                 )
                 or len(set(reused)) != len(reused)
             )
@@ -234,10 +232,10 @@ async def record_current_import(
                 not isinstance(actions, dict)
                 or not actions
                 or source.kind != "function"
-                or not function_review
                 or any(
-                    action not in ("modify", "invalidate", "reuse")
-                    or function_review.get("history:" + k) != "confirm"
+                    not isinstance(k, str)
+                    or action not in ("modify", "invalidate", "reuse")
+                    or "history:" + k not in imported_key_set
                     for k, action in actions.items()
                 )
                 or ids != sorted(k for k, v in actions.items() if v != "reuse")
