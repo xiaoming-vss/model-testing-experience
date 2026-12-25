@@ -1315,6 +1315,30 @@ it('确认期间接口配置刷新仍校验点击时的来源令牌', async () =
     expect.objectContaining({ requiredCurrentSource: expect.objectContaining({ expectedCurrentToken: 'token-a' }) })))
 })
 
+it('录制完整但当前环境断言失败的候选可采用并预览导入', async () => {
+  const uiRecordedCases: CurrentStage['uiRecordedCases'] = {
+    schemaVersion: 'ui_recorded_cases/1.0', environmentId: 'env', environmentName: '测试', baseUrl: 'https://qa.test',
+    sourceRepository: null, writeMode: 'read_only', cases: [{
+      functionCaseId: 'f1', functionCaseTitle: '表单登录', name: '登录', module: '认证', status: 'suspected_defect',
+      coverage: 'full', limitations: [], blockingCategory: null, blockingReason: null, repairRounds: 0,
+      stepsJson: [{ orderNo: 1, keyword: 'assert_text', stepName: '检查欢迎语', operationValue: '欢迎' }],
+      stepMapping: [], replay: null, metrics: { exploreDurationMs: 1, replayDurationMs: 0, llmCalls: 1, cacheHits: 0, sourceFilesRead: 0 },
+    }],
+  }
+  const output = { stage: 'ui_yaml', format: 'yaml', content: '- name: 登录', uiRecordedCases } as const
+  vi.spyOn(api, 'getProjectUiTestSuites').mockResolvedValue(Object.assign([], { items: [], total: 0 }))
+  setup({ stage: 'ui_yaml', candidateId: null, content: null }, { ...stage, stage: 'ui_yaml', label: '用例 YAML' }, 'ui')
+  vi.mocked(generationCandidatesApi.detail).mockResolvedValue({ ...candidate, ...output })
+  vi.mocked(generationCandidatesApi.checkAdoption).mockResolvedValue({ canAdopt: true, lineageHash: 'lineage', blockingSources: [] })
+  vi.mocked(generationCandidatesApi.adopt).mockResolvedValue({ requestId: 'request', candidateId: candidate.candidateId, contentToken: 'token-new', replayed: false })
+  fireEvent.click(await screen.findByRole('button', { name: /候选 candidat/ }))
+  expect(await screen.findByText(/1 条用例可在采用后导入/)).toBeVisible()
+  vi.mocked(generationCandidatesApi.current).mockResolvedValue({ ...current, ...output, candidateId: candidate.candidateId })
+  fireEvent.click(screen.getByRole('button', { name: '采用' }))
+  expect(await screen.findByRole('button', { name: '预览并导入' })).toBeEnabled()
+  expect(generationCandidatesApi.adopt).toHaveBeenCalledOnce()
+})
+
 it.each([false, true])('UI YAML 直接预览项目用例库的覆盖绑定与同名冲突，无需测试集（录制模式 %s）', async recorded => {
   const uiRecordedCases: CurrentStage['uiRecordedCases'] = recorded ? {
     schemaVersion: 'ui_recorded_cases/1.0', environmentId: 'env', environmentName: '测试', baseUrl: 'https://qa.test',

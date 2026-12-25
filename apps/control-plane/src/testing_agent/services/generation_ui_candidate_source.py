@@ -20,6 +20,7 @@ from testing_agent.schemas.generation_candidates import (
     RecordedDispatch,
     UiRecordedRetryRequest,
 )
+from testing_agent.services.ui_generation_contracts import can_import_recording
 
 
 @dataclass(frozen=True)
@@ -72,11 +73,7 @@ async def read_selected_ui_surface_source(
         }:
             raise SourceClosureError("source_conflict")
         preserved = [
-            c
-            for c in cases
-            if c["functionCaseId"] not in retry
-            and c.get("status") in {"verified", "partial"}
-            and (c.get("replay") or {}).get("status") == "success"
+            c for c in cases if c["functionCaseId"] not in retry and can_import_recording(c)
         ]
         ids = retry | {c["functionCaseId"] for c in preserved}
         frozen.update(

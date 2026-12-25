@@ -77,8 +77,22 @@ def validate_ui_output(run: Any, stage: str, value: Any) -> Any:
     raise ErrBadRequest()
 
 
+def can_import_recording(row: dict[str, Any]) -> bool:
+    if row.get("coverage") not in ("full", "partial"):
+        return False
+    if row.get("status") == "suspected_defect":
+        steps = row.get("stepsJson")
+        return isinstance(steps, list) and bool(steps)
+    replay = row.get("replay")
+    return (
+        row.get("status") in ("verified", "partial")
+        and isinstance(replay, dict)
+        and replay.get("status") == "success"
+    )
+
+
 def validate_recorded_cases(source: dict[str, Any], artifact: Any, content: str) -> dict[str, Any]:
-    """Only successful independent replays may contribute formal YAML items."""
+    """Require YAML to match the importable recordings, including their expected assertions."""
     import yaml
 
     if (
@@ -100,27 +114,29 @@ def validate_recorded_cases(source: dict[str, Any], artifact: Any, content: str)
     for preserved in source.get("preservedCases", []):
         if by_id.get(preserved["functionCaseId"]) != preserved:
             raise ErrBadRequest()
-    successful = {}
+    publishable = {}
     for row in rows:
-        if row.get("status") in ("blocked", "suspected_defect"):
+        status = row.get("status")
+        if status == "blocked" or (
+            status == "suspected_defect" and row.get("coverage") == "excluded"
+        ):
             continue
-        replay = row.get("replay")
         name = row.get("name")
+        title = row.get("functionCaseTitle")
         if (
-            row.get("status") not in ("verified", "partial")
-            or not isinstance(replay, dict)
-            or replay.get("status") != "success"
+            not can_import_recording(row)
             or not isinstance(name, str)
-            or name in successful
-            or not row.get("functionCaseTitle")
-            or row.get("coverage") not in ("full", "partial")
+            or not name.strip()
+            or name in publishable
+            or not isinstance(title, str)
+            or not title.strip()
         ):
             raise ErrBadRequest()
-        successful[name] = row.get("stepsJson")
+        publishable[name] = row.get("stepsJson")
     items = yaml.safe_load(content)
     if (
-        len(items) != len(successful)
-        or {item["name"]: item["stepsJson"] for item in items} != successful
+        len(items) != len(publishable)
+        or {item["name"]: item["stepsJson"] for item in items} != publishable
     ):
         raise ErrBadRequest()
     if items:

@@ -11,6 +11,7 @@ from testing_agent.models import UiCaseFunctionLink, UiTestCase
 from testing_agent.repositories.ui_test_case import UiTestCaseRepository
 from testing_agent.repositories.ui_test_suite import UiTestSuiteRepository
 from testing_agent.services.import_payload import parse_import_payload
+from testing_agent.services.ui_generation_contracts import can_import_recording
 from testing_agent.services.ui_test_case import validate_ui_import_payload
 from testing_agent.services.ui_test_suite import append_suite_items
 
@@ -51,10 +52,7 @@ def frozen_ui_items(
     if recorded is not None:
         repository_id = (recorded.get("sourceRepository") or {}).get("softwareRepositoryId")
         for scenario in recorded["cases"]:
-            if (
-                scenario.get("status") in {"verified", "partial"}
-                and (scenario.get("replay") or {}).get("status") == "success"
-            ):
+            if can_import_recording(scenario):
                 scenarios[normalized_case_name(scenario["name"])].append(scenario)
     for scenario in design.get("cases", []):
         if scenario.get("coverage") in ("full", "partial"):
