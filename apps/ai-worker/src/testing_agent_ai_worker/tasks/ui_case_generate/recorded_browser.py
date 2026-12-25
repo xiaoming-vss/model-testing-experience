@@ -13,6 +13,7 @@ from testing_agent_ai_worker.platform.http_client import PlatformHttpClient
 from testing_agent_ai_worker.platform.task_reads import post_task_input
 
 from .completion import xpath_literal
+from .recorded_live_preview import RecordedLivePreview
 from .surface_browser import SurfaceBrowser, origin_of
 from .ui_variable_template import TOKEN_PATTERN, parse_tokens
 
@@ -36,7 +37,11 @@ class Blocked(Exception):
 
 _GUARD = r"""
 const ctx = page.context();
-ctx.__record = {block:null, wrote:false, pending:0};
+ctx.__record = {
+  block:null, wrote:false, pending:0, secretMask:false,
+  previewUrl:a.previewUrl||'', previewSecret:a.previewSecret||'',
+  cdp:null, lastFrameAt:0, frameInFlight:false,
+};
 const writes = new Set();
 const settle = (req, uncertain) => {
   if (!writes.delete(req)) return;
@@ -63,6 +68,45 @@ await ctx.route('**/*', async route => {
   }
   return route.continue();
 });
+if (ctx.__record.previewUrl && ctx.__record.previewSecret) {
+  try {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    const cdp = await ctx.newCDPSession(page);
+    ctx.__record.cdp = cdp;
+    cdp.on('Page.screencastFrame', async payload => {
+      try { await cdp.send('Page.screencastFrameAck', { sessionId: payload.sessionId }); } catch {}
+      const st = ctx.__record;
+      const now = Date.now();
+      if (st.secretMask || st.frameInFlight || now - st.lastFrameAt < 150) return;
+      st.frameInFlight = true;
+      st.lastFrameAt = now;
+      const meta = payload.metadata || {};
+      const vp = page.viewportSize() || { width: 1280, height: 720 };
+      const dw = Math.max(1, Math.round(meta.deviceWidth || vp.width || 1280));
+      const dh = Math.max(1, Math.round(meta.deviceHeight || vp.height || 720));
+      fetch(st.previewUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Preview-Secret': st.previewSecret },
+        body: JSON.stringify({
+          kind: 'frame',
+          frame: {
+            mime: 'image/jpeg',
+            data: payload.data,
+            width: Math.min(dw, 1280),
+            height: Math.min(dh, 720),
+            deviceWidth: dw,
+            deviceHeight: dh,
+            currentUrl: page.url(),
+            ts: now / 1000,
+          },
+        }),
+      }).catch(() => {}).finally(() => { st.frameInFlight = false; });
+    });
+    await cdp.send('Page.startScreencast', {
+      format: 'jpeg', quality: 55, maxWidth: 1280, maxHeight: 720, everyNthFrame: 2,
+    });
+  } catch {}
+}
 await page.goto(a.url,{waitUntil:'domcontentloaded',timeout:20000});
 """
 
@@ -83,16 +127,50 @@ const locate = ({locatorType:t,locatorValue:x}) => {
     }
   }
 };
-const saved={}, timeout=8000, options={timeout};
-let actual=null, mismatch=false, submitted=false;
+const saved={}, timeout=8000, options={timeout}, t0=Date.now();
+const vp = page.viewportSize() || { width: 1280, height: 720 };
+const emitStep = (status, durationMs, errorMessage, box) => {
+  if (!state.previewUrl || !state.previewSecret) return;
+  fetch(state.previewUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Preview-Secret': state.previewSecret },
+    body: JSON.stringify({
+      kind: 'step',
+      step: {
+        phase: 'exploring',
+        functionCaseId: a.caseId || '',
+        stepOrder: Number(s.orderNo || 0),
+        stepName: String(s.stepName || ''),
+        keyword: String(k || ''),
+        locatorType: s.locatorType || null,
+        locatorValue: s.locatorValue ? String(s.locatorValue).slice(0, 512) : null,
+        displayValue: a.displayValue ?? null,
+        status,
+        durationMs,
+        errorMessage: errorMessage ? String(errorMessage).slice(0, 500) : null,
+        box: box ? { x: box.x, y: box.y, width: box.width, height: box.height } : null,
+        viewport: { width: vp.width, height: vp.height },
+        masked: !!a.masked,
+        ts: Date.now() / 1000,
+      },
+    }),
+  }).catch(() => {});
+};
+let actual=null, mismatch=false, submitted=false, box=null;
 try {
   if(state.block) return {block:state.block};
   if(new URL(page.url()).origin!==a.origin) return {block:'environment'};
   const l=s.locatorType ? locate(s) : null;
   if(l && k!=='assert_hidden'){
     await l.waitFor({state:'visible',timeout:k==='assert_visible'? Number(v)||timeout : timeout});
-    if(await l.count()!==1 || !await l.isVisible()) return {ambiguous:true};
+    if(await l.count()!==1 || !await l.isVisible()) {
+      emitStep('failed', Date.now()-t0, '页面元素定位不唯一或不可见', null);
+      return {ambiguous:true};
+    }
+    box = await l.boundingBox().catch(() => null);
   }
+  emitStep('running', null, null, box);
+  if (a.masked) state.secretMask = true;
   if(['click','dblclick','press'].includes(k)){
     const label=await l.evaluate(el=>{
       const button=el.closest('button,a,[role=button]') || el;
@@ -150,12 +228,14 @@ try {
     }
     saved[r.name]=value||r.defaultValue||'';
   }
+  emitStep(mismatch ? 'failed' : 'passed', Date.now()-t0, mismatch ? '断言预期不匹配' : null, box);
   return {block:state.block,saved,mismatch,wrote:state.wrote};
 } catch(e){
+  emitStep('failed', Date.now()-t0, e && e.message ? e.message : '步骤执行失败', box);
   if(state.block) return {block:state.block};
   if(submitted || state.wrote) return {block:'test_data'};
   return s.locatorType ? {ambiguous:true} : {block:'environment'};
-} finally {state.login=false;}
+} finally {state.login=false; state.secretMask=false;}
 """
 
 
@@ -163,25 +243,48 @@ class RecordedBrowser(SurfaceBrowser):
     @classmethod
     @asynccontextmanager
     async def start(
-        cls, credentials: dict, config: UiGenerationConfig
+        cls,
+        credentials: dict,
+        config: UiGenerationConfig,
+        preview: RecordedLivePreview | None = None,
     ) -> AsyncIterator["RecordedBrowser"]:
         # MCP's nested task groups wrap exceptions escaping the context in ExceptionGroup.
         blocked = None
-        async with super().start(credentials, config) as browser:
+        enriched = dict(credentials)
+        if preview is not None and preview.loopback_url:
+            enriched["previewUrl"] = preview.loopback_url
+            enriched["previewSecret"] = preview.secret
+        async with super().start(enriched, config) as browser:
             try:
                 yield browser
             except Blocked as exc:
                 blocked = exc
+            finally:
+                try:
+                    await browser._code(
+                        "if (page.context().__record?.cdp) { await page.context().__record.cdp.send('Page.stopScreencast').catch(() => {}); }",
+                        {},
+                    )
+                except Exception:
+                    pass
         if blocked:
             raise blocked
 
     async def _start(self) -> None:
         self.write = self.credentials.get("writeMode") == "allow_write"
         self.values = {"baseUrl": self.credentials["url"]}
+        self.secret_names: set[str] = set()
         self.wrote = False
         await self._code(
             _GUARD,
-            dict(origin=self.origin, url=self.credentials["url"], write=self.write, high=HIGH_RISK),
+            dict(
+                origin=self.origin,
+                url=self.credentials["url"],
+                write=self.write,
+                high=HIGH_RISK,
+                previewUrl=self.credentials.get("previewUrl", ""),
+                previewSecret=self.credentials.get("previewSecret", ""),
+            ),
         )
 
     async def observe(self) -> str:
@@ -205,13 +308,22 @@ class RecordedBrowser(SurfaceBrowser):
     async def route(self) -> str:
         return await self._evaluate("return location.pathname + location.hash;", {})
 
-    async def perform(self, step: dict, client: PlatformHttpClient, resolve_url: str) -> dict:
+    async def perform(
+        self,
+        step: dict,
+        client: PlatformHttpClient,
+        resolve_url: str,
+        *,
+        case_id: str = "",
+    ) -> dict:
         rendered = step.copy()
+        referenced_names: set[str] = set()
         for field in ("operationValue", "locatorValue"):
             raw = step.get(field)
             if not isinstance(raw, str):
                 continue
             names = {t.name for t in parse_tokens(raw)}
+            referenced_names.update(names)
             missing = sorted(names - self.values.keys())
             if missing:
                 if not resolve_url:
@@ -229,6 +341,7 @@ class RecordedBrowser(SurfaceBrowser):
                     value = str(values[name])
                     self.values[name] = value
                     if name in result.get("secretNames", []):
+                        self.secret_names.add(name)
                         self.secret_values.update((value, quote(value, safe="")))
 
             def replace(match: re.Match) -> str:
@@ -255,6 +368,22 @@ class RecordedBrowser(SurfaceBrowser):
             <= 30000
         ):
             raise Blocked("environment", "等待时间超出录制范围")
+        op_str = str(rendered.get("operationValue") or "")
+        is_secret = bool(referenced_names & self.secret_names) or any(
+            secret and secret in op_str for secret in self.secret_values
+        )
+        display_value: str | None = None
+        if is_secret:
+            display_value = "••••"
+        elif step["keyword"] in {
+            "input",
+            "open",
+            "assert_text",
+            "assert_url",
+            "wait_text",
+            "press",
+        }:
+            display_value = op_str[:120]
         result = self._json_result(
             await self._code(
                 _STEP,
@@ -265,6 +394,9 @@ class RecordedBrowser(SurfaceBrowser):
                     high=HIGH_RISK,
                     mutation=MUTATION,
                     login=LOGIN,
+                    caseId=case_id,
+                    masked=is_secret,
+                    displayValue=display_value,
                 ),
             )
         )

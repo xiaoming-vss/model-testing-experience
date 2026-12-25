@@ -91,6 +91,8 @@ def parse_case_run_snapshot(
         run_id=str(data.get("runId") or ""),
         case=_parse_case(case_data),
         suite=_parse_suite(data, default_screenshot_policy),
+        trigger_type=str(data.get("triggerType") or ""),
+        function_case_id=str(data.get("functionCaseId") or ""),
     )
 
 

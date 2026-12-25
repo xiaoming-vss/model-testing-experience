@@ -101,6 +101,7 @@ def worker_payloads(
         prefix = f"/internal/ai-worker/tasks/{worker_task.task_id}"
         run["uiDraftReplayUrl"] = prefix + "/ui-draft-replay"
         run["uiEnvVariablesResolveUrl"] = prefix + "/ui-env-variables/resolve"
+        run["uiLivePreviewUrl"] = prefix + "/live-preview"
         if not run.get("bindings"):
             run.pop("gitlabCredentialsUrl", None)
     if (stage_name == "ui_surface" and run.get("uiSurfaceMaterial")) or (

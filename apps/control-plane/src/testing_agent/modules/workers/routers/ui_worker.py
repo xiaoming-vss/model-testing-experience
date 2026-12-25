@@ -14,10 +14,12 @@ from testing_agent.modules.workers.handlers.ui_worker import (
     heartbeat,
     mark_started,
     mark_suite_item_started,
+    report_ui_live_preview,
     update_case_steps,
     update_suite_item_steps,
 )
 from testing_agent.modules.workers.handlers.worker_files import complete_artifact, initiate_artifact
+from testing_agent.schemas.ui_recorded_live import UiRecordedLivePreviewAck
 from testing_agent.schemas.workers import WorkerClaimPayload, WorkerSnapshotResponse
 
 router = APIRouter(prefix="/ui-worker", dependencies=[Depends(verify_worker_token)])
@@ -53,3 +55,6 @@ router.post("/tasks/{task_id}/suite-items/{item_id}/steps", status_code=204)(
 )
 
 router.get("/tasks/{task_id}/control")(control_state)
+router.post("/tasks/{task_id}/live-preview", response_model=UiRecordedLivePreviewAck)(
+    report_ui_live_preview
+)

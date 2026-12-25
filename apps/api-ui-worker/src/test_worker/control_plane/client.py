@@ -544,6 +544,21 @@ class ControlPlaneClient:
             self._serialize(payload),
         )
 
+    def report_ui_live_preview(
+        self, task_id: str, run_id: str, payload: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        """Best-effort publish of CDP frame or step overlay for ai_draft_replay."""
+        headers = {"X-Worker-Id": self._config.worker_id}
+        if run_id:
+            headers["X-Run-Id"] = run_id
+        return self._request(
+            "POST",
+            f"/internal/ui-worker/tasks/{task_id}/live-preview",
+            payload,
+            timeout=2.0,
+            headers=headers,
+        )
+
     def report_ui_steps(
         self, task_id: str, item_id: str | None, steps: list[dict[str, Any]]
     ) -> None:

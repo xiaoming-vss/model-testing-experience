@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter
-from fastapi.responses import Response
+from fastapi.responses import Response, StreamingResponse
 
 from testing_agent.modules.generation.handlers import api_interface_config, api_interface_match
 from testing_agent.modules.generation.handlers.generation_candidate_workflow import (
@@ -18,6 +18,7 @@ from testing_agent.modules.generation.handlers.generation_candidate_workflow imp
     revise_candidate_stage,
     run_candidate_stage,
     run_recorded_ui,
+    stream_recorded_ui_live,
 )
 from testing_agent.modules.generation.handlers.generation_candidates import (
     check_ui_candidate_source,
@@ -290,6 +291,10 @@ router.post(
     "/requirements/{requirement_id}/generation/ui/recorded-runs/{candidate_id}/retry-cases",
     response_model=ApiResponse[CandidateRunResult],
 )(retry_recorded_ui)
+router.get(
+    "/requirements/{requirement_id}/generation/ui/recorded-runs/{attempt_id}/live-stream",
+    response_class=StreamingResponse,
+)(stream_recorded_ui_live)
 router.post(
     "/requirements/{requirement_id}/generation/{kind}/stages/{stage}/adoption/check",
     response_model=ApiResponse[AdoptionCheck],

@@ -4,6 +4,7 @@ from fastapi import Depends, Response
 
 from testing_agent.api.deps import get_ui_worker_artifact_service, get_worker_task_service
 from testing_agent.api.worker_read import execution_read_identity
+from testing_agent.schemas.ui_recorded_live import UiRecordedLivePreviewRequest
 from testing_agent.schemas.workers import WorkerClaimRequest, WorkerTaskEventRequest
 from testing_agent.services.ui_worker_artifacts import UiWorkerArtifactService
 from testing_agent.services.worker_domains.read_access import ReadIdentity
@@ -100,6 +101,18 @@ async def control_state(
     service: WorkerTaskService = Depends(get_worker_task_service),
 ):
     return await service.control_state("ui", task_id, worker_id)
+
+
+async def report_ui_live_preview(
+    task_id: str,
+    body: UiRecordedLivePreviewRequest,
+    identity: ReadIdentity | None = Depends(execution_read_identity),
+    service: WorkerTaskService = Depends(get_worker_task_service),
+):
+    from testing_agent.services.ui_recorded_live_stream import publish_recorded_live_preview
+
+    attempt_id = await service.ui_live_preview_attempt_id(task_id, identity)
+    return await publish_recorded_live_preview(attempt_id, body)
 
 
 def bind_artifact_identity(

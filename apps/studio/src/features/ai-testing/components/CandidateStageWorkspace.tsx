@@ -17,6 +17,7 @@ import { randomId } from '@/shared/utils/crypto'
 import { notify } from '@/shared/utils/toast'
 import { useCandidateNavigationGuard } from '../hooks/useCandidateNavigationGuard'
 import { UiRecordedGenerationModal, type UiRecordedRetry } from './UiRecordedGenerationModal'
+import { UiRecordedLiveMonitor } from './UiRecordedLiveMonitor'
 import { canImportRecording } from '../utils/uiRecorded'
 import { UiRecordedReviewView } from './UiRecordedReviewView'
 import { getErrorMessage, formatCompactTime } from '@/utils/format'
@@ -125,7 +126,7 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
   const [continuation, setContinuation] = useState<CandidateAdoptBody | null>(null)
   const [check, setCheck] = useState<AdoptionCheck | null>(null)
   const pendingIds = useRef<Record<string, { key: string; id: string }>>({})
-  const [recording, setRecording] = useState<{ retry?: UiRecordedRetry }>()
+  const [recording, setRecording] = useState<{ retry?: UiRecordedRetry }>(); const [liveAttemptId, setLiveAttemptId] = useState<string>()
   const wasActive = useRef(false)
   const pendingCandidateAttempt = useRef<string | undefined>(undefined)
   const current = useQuery({
@@ -471,7 +472,7 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
           {detail.error && selectedId !== 'current' && !selectedIsRunning ? <Alert showIcon type="error" title="候选读取失败" description={getErrorMessage(detail.error)} action={<Button onClick={() => void detail.refetch()}>重试</Button>} /> : null}
           {candidate?.agentCheck && edit === null && candidate.snapshotId === candidate.agentCheck.snapshotId
             ? <CandidateSelfCheck check={candidate.agentCheck} /> : null}
-          {selectedIsRunning ? (!showModuleProgress ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={preparationLabel(stage) ?? "正在生成新候选，完成后自动显示为候选"} /> : null) : content ? <div className="min-h-0 flex-1 flex flex-col">
+          {selectedIsRunning ? (kind === 'ui' && stage.stage === 'ui_yaml' && (stage.activeRunId || liveAttemptId) ? <UiRecordedLiveMonitor requirementId={requirementId} attemptId={stage.activeRunId || liveAttemptId || ''} onCompleted={refresh} /> : !showModuleProgress ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={preparationLabel(stage) ?? "正在生成新候选，完成后自动显示为候选"} /> : null) : content ? <div className="min-h-0 flex-1 flex flex-col">
             <div className={readingRaw ? 'gc-reading-body min-h-0 flex-1 flex flex-col' : 'flex min-h-0 min-w-0 w-full flex-1 flex-col'}>
               {apiReview ? <ApiCandidateResultView key={detailId} data={apiReview}
                 sources={detail.data?.candidateId === detailId && detail.data?.content === content ? detail.data.apiMatchCaseSources : undefined} />
@@ -572,11 +573,7 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
     </StageRunModal>}
     {recording && <UiRecordedGenerationModal projectId={projectId} requirementId={requirementId} sourceOptions={uiSourceOptions}
       retry={recording.retry} busy={recordingBusy} onClose={() => setRecording(undefined)} onStarted={attemptId => {
-        pendingCandidateAttempt.current = attemptId
-        setPage(1)
-        changeSelection('running')
-        setViewMode('visual')
-        refresh()
+        pendingCandidateAttempt.current = attemptId; setLiveAttemptId(attemptId); setPage(1); changeSelection('running'); setViewMode('visual'); refresh()
         notify.success({ title: '已开始录制，完成后将显示新候选' })
       }} />}
     {uiInputsOpen && kind === 'ui' && stage.stage === 'ui_surface' ? <UiGenerationInputsModal

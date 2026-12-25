@@ -2,7 +2,8 @@
 
 from dataclasses import asdict
 
-from fastapi import Depends
+from fastapi import Depends, Request
+from fastapi.responses import StreamingResponse
 
 from testing_agent.api.deps import get_current_user_id, get_generation_chain
 from testing_agent.api.deps_projects import get_ui_element_service
@@ -28,6 +29,7 @@ from testing_agent.services.generation_dispatch_application import CandidateDisp
 from testing_agent.services.generation_import_application import CurrentImportApplication
 from testing_agent.services.generation_revision_application import CandidateRevisionApplication
 from testing_agent.services.ui_element import UiElementService
+from testing_agent.services.ui_recorded_live_stream import authorize_and_stream_recorded_ui_live
 from testing_agent.services.ui_surface_element_import import UiSurfaceElementImport
 
 
@@ -105,6 +107,18 @@ async def retry_recorded_ui(
                 requirement_id, body, user_id, candidate_id
             )
         )
+    )
+
+
+async def stream_recorded_ui_live(
+    requirement_id: str,
+    attempt_id: str,
+    request: Request,
+    user_id: str = Depends(get_current_user_id),
+    service: GenerationChainService = Depends(get_generation_chain),
+) -> StreamingResponse:
+    return await authorize_and_stream_recorded_ui_live(
+        service, requirement_id, attempt_id, request, user_id
     )
 
 

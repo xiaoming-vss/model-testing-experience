@@ -62,6 +62,7 @@ def _recorded_metadata(run: dict[str, Any]) -> dict[str, Any]:
     return {
         "uiDraftReplayUrl": run.get("uiDraftReplayUrl"),
         "uiEnvVariablesResolveUrl": run.get("uiEnvVariablesResolveUrl"),
+        "uiLivePreviewUrl": run.get("uiLivePreviewUrl"),
         "writeMode": run.get("writeMode", "read_only"),
         "retryCaseIds": run.get("retryCaseIds") or [],
         "preservedCases": run.get("preservedCases") or [],

@@ -28,6 +28,7 @@ from testing_agent_ai_worker.tasks.runtime_json import strict_json, strip_json_f
 from .chain import RECORDED_VERSION
 from .executor import _validate_ui_stage_yaml
 from .recorded_browser import Blocked, RecordedBrowser
+from .recorded_live_preview import RecordedLivePreview
 from .recorded_replay import BLOCKS, classify, empty_replay, replay
 from .surface_browser import BrowserUnavailable
 from .ui_step_extract import normalize_save_to
@@ -151,6 +152,7 @@ class Recording:
         self.cache: dict[tuple[str, str, str], dict[str, str]] = {}
         self.secrets: set[str] = set()
         self.login_variables: list[str] = []
+        self.preview: RecordedLivePreview | None = None
 
     def clean(self, value: Any) -> Any:
         if isinstance(value, dict):
@@ -195,12 +197,15 @@ class Recording:
             raise Blocked(answer["block"], str(answer.get("reason") or "无法完成操作"))
         return answer
 
-    async def act(self, browser: RecordedBrowser, step: dict, suffix: str) -> dict:
+    async def act(
+        self, browser: RecordedBrowser, step: dict, suffix: str, *, case_id: str = ""
+    ) -> dict:
         try:
             return await browser.perform(
                 _materialize([step], suffix)[0],
                 self.client,
                 self.meta.get("uiEnvVariablesResolveUrl", ""),
+                case_id=case_id,
             )
         finally:
             self.secrets.update(browser.secret_values)
@@ -253,7 +258,7 @@ class Recording:
             if "saveTo" in step:
                 step["saveTo"] = normalize_save_to(step, field_path="step")
             _yaml([dict(row, stepsJson=steps + [step])])
-            result = await self.act(browser, step, suffix)
+            result = await self.act(browser, step, suffix, case_id=case["caseId"])
             if result.get("ambiguous") or result.get("timing"):
                 failures += 1
                 if failures >= 4:
@@ -332,15 +337,17 @@ class Recording:
             raise Blocked("repair_exhausted", "仅允许修复定位和等待，禁止修改断言预期")
         _yaml([dict(row, stepsJson=templates)])
         # Check the repaired target in a fresh guarded browser before handing it to replay.
-        async with RecordedBrowser.start(credentials, self.settings) as browser:
+        async with RecordedBrowser.start(credentials, self.settings, self.preview) as browser:
             suffix = uuid4().hex[:12]
             for step in templates:
-                result = await self.act(browser, step, suffix)
+                result = await self.act(browser, step, suffix, case_id=case["caseId"])
                 if result.get("ambiguous") or result.get("timing"):
                     raise Blocked("locator_ambiguous", "修复后仍无法唯一定位")
             await browser.finish()
 
-    async def record(self, case: dict, row: dict) -> None:
+    async def record(
+        self, case: dict, row: dict, *, case_index: int = 1, total_cases: int = 1
+    ) -> None:
         credentials = {"url": self.env["baseUrl"], "writeMode": self.mode}
         if path := self.meta.get("uiSurfaceBrowserUrl"):
             data = await asyncio.to_thread(read_task_input, self.client, path)
@@ -355,9 +362,20 @@ class Recording:
                 ]
         pending = {}
         start = time.monotonic()
+        if self.preview is not None:
+            self.preview.emit_phase(
+                "exploring",
+                case_index=case_index,
+                total_cases=total_cases,
+                function_case_id=case["caseId"],
+                function_case_title=row["functionCaseTitle"],
+                message="正在启动浏览器探索并录制操作步骤",
+            )
         try:
             async with asyncio.timeout(self.settings.browser_exploration_seconds):
-                async with RecordedBrowser.start(credentials, self.settings) as browser:
+                async with RecordedBrowser.start(
+                    credentials, self.settings, self.preview
+                ) as browser:
                     await self.explore(case, row, browser, pending)
                     await browser.finish()
                     wrote = browser.wrote
@@ -367,6 +385,16 @@ class Recording:
         while True:
             row["stepsJson"] = _materialize(templates, uuid4().hex[:12])
             _yaml([row])
+            if self.preview is not None:
+                self.preview.emit_phase(
+                    "replaying",
+                    case_index=case_index,
+                    total_cases=total_cases,
+                    function_case_id=case["caseId"],
+                    function_case_title=row["functionCaseTitle"],
+                    repair_round=row["repairRounds"],
+                    message="正在提交独立回放验证",
+                )
             await replay(
                 self.client,
                 self.meta.get("uiDraftReplayUrl"),
@@ -395,6 +423,16 @@ class Recording:
             if row["repairRounds"] >= 2:
                 raise Blocked("repair_exhausted", "两轮修复后仍未通过回放")
             row["repairRounds"] += 1
+            if self.preview is not None:
+                self.preview.emit_phase(
+                    "repairing",
+                    case_index=case_index,
+                    total_cases=total_cases,
+                    function_case_id=case["caseId"],
+                    function_case_title=row["functionCaseTitle"],
+                    repair_round=row["repairRounds"],
+                    message=f"正在执行第 {row['repairRounds']} 轮自动修复",
+                )
             await self.repair(case, row, credentials, templates)
 
     async def run(self, progress: Callable) -> list[dict]:
@@ -408,52 +446,72 @@ class Recording:
             if retry and r["functionCaseId"] not in retry
         }
         names = {row["name"] for row in rows.values()}
-        for case in cases:
-            if retry and case["caseId"] not in retry:
-                continue
-            row = _row(case)
-            if row["name"] in names:
-                row["name"] += f" ({case['caseId']})"
-            names.add(row["name"])
-            try:
-                await self.record(case, row)
-            except Blocked as exc:
-                row.update(blockingCategory=exc.category, blockingReason=exc.reason)
-            except (
-                ValueError,
-                KeyError,
-                TypeError,
-                AgentOutputError,
-                BrowserUnavailable,
-                OSError,
-                httpx.HTTPError,
-                ExceptionGroup,
-            ) as exc:
-                LOGGER.warning(
-                    "UI recording task_id=%s error=%s\n%s",
-                    self.task.task_id,
-                    type(exc).__name__,
-                    safe_traceback(exc),
-                )
-                row.update(
-                    blockingCategory="environment",
-                    blockingReason="录制失败，请检查浏览器环境和步骤格式",
-                )
-            rows[case["caseId"]] = self.clean(row)
-            progress(
-                TaskProgress(
-                    task_id=self.task.task_id,
-                    attempt_id=self.task.attempt_id,
-                    current_stage="ui_yaml",
-                    stage_status="running",
-                    intermediate_json_text="{}",
-                    result_summary_json=json.dumps(
-                        dict(
-                            functionCaseId=case["caseId"], status=row["status"], completed=len(rows)
-                        )
-                    ),
-                )
+        active_cases = [case for case in cases if not retry or case["caseId"] in retry]
+        total_cases = len(active_cases)
+        preview = RecordedLivePreview(
+            self.client, str(self.meta.get("uiLivePreviewUrl") or ""), self.clean
+        )
+        self.preview = preview
+        async with preview:
+            preview.emit_phase(
+                "launching",
+                case_index=0,
+                total_cases=total_cases,
+                message="正在准备录制任务",
             )
+            for idx, case in enumerate(active_cases, 1):
+                row = _row(case)
+                if row["name"] in names:
+                    row["name"] += f" ({case['caseId']})"
+                names.add(row["name"])
+                try:
+                    await self.record(case, row, case_index=idx, total_cases=total_cases)
+                except Blocked as exc:
+                    row.update(blockingCategory=exc.category, blockingReason=exc.reason)
+                except (
+                    ValueError,
+                    KeyError,
+                    TypeError,
+                    AgentOutputError,
+                    BrowserUnavailable,
+                    OSError,
+                    httpx.HTTPError,
+                    ExceptionGroup,
+                ) as exc:
+                    LOGGER.warning(
+                        "UI recording task_id=%s error=%s\n%s",
+                        self.task.task_id,
+                        type(exc).__name__,
+                        safe_traceback(exc),
+                    )
+                    row.update(
+                        blockingCategory="environment",
+                        blockingReason="录制失败，请检查浏览器环境和步骤格式",
+                    )
+                rows[case["caseId"]] = self.clean(row)
+                progress(
+                    TaskProgress(
+                        task_id=self.task.task_id,
+                        attempt_id=self.task.attempt_id,
+                        current_stage="ui_yaml",
+                        stage_status="running",
+                        intermediate_json_text="{}",
+                        result_summary_json=json.dumps(
+                            dict(
+                                functionCaseId=case["caseId"],
+                                status=row["status"],
+                                completed=len(rows),
+                            )
+                        ),
+                    )
+                )
+            preview.emit_phase(
+                "finishing",
+                case_index=total_cases,
+                total_cases=total_cases,
+                message="正在汇总录制候选",
+            )
+        self.preview = None
         order = dict.fromkeys([case["caseId"] for case in cases] + list(rows))
         return [rows[key] for key in order if key in rows]
 

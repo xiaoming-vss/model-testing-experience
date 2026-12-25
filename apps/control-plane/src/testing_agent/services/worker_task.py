@@ -409,6 +409,12 @@ class WorkerTaskService:
             )
         await self.repository.commit()
         await notify_run_changed(domain, task.run_id)
+        if domain == "ai" and task.task_type == "ui_case_generate" and task.run_id:
+            from testing_agent.services.ui_recorded_live_stream import (
+                publish_recorded_live_completed,
+            )
+
+            await publish_recorded_live_completed(task.run_id, status)
         if domain in {"api", "ui"} and getattr(authority.run, "trigger_type", "") == "live_debug":
             if domain == "api":
                 from testing_agent.services.live_debug_cleanup import finish_api_debug
@@ -590,6 +596,16 @@ class WorkerTaskService:
         replay = UiDraftReplay(self.repository.session, task, authority)
         await replay.authorize()
         return replay
+
+    async def ui_live_preview_attempt_id(self, task_id: str, identity: ReadIdentity | None) -> str:
+        task = await self._read_task("ui", task_id, identity)
+        run = await self.repository.get_ui_case_run(task.run_id)
+        if run is None or run.trigger_type != "ai_draft_replay":
+            raise ErrNotFound()
+        attempt_id = (run.snapshot_json or {}).get("aiAttemptId")
+        if not isinstance(attempt_id, str) or not attempt_id:
+            raise ErrNotFound()
+        return attempt_id
 
     async def ui_surface_browser(self, task_id: str, identity: ReadIdentity | None = None) -> dict:
         from testing_agent.services.ui_surface_worker import get_ui_surface_browser

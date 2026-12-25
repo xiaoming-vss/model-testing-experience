@@ -61,6 +61,7 @@ class StepExecutionContext:
     masked_locators: list[Any] = field(default_factory=list)
     file_client: ControlPlaneClient | None = None
     task_id: str = ""
+    live_preview: Any | None = None
 
 
 def duration_ms(started_at: float) -> int:
@@ -274,6 +275,61 @@ class StepExecutor:
 
         actual_value: str | None = None
         screenshot_path: str | None = None
+        live = context.live_preview
+        is_secret_step = bool(
+            secret_names.intersection(referenced_names(step.operation_value))
+        )
+        display_value: str | None = None
+        if is_secret_step:
+            display_value = "••••"
+        elif keyword in {
+            "input",
+            "open",
+            "assert_text",
+            "assert_url",
+            "wait_text",
+            "press",
+        }:
+            display_value = (resolved_step.operation_value or "")[:120]
+        viewport_info: dict[str, int] | None = None
+        step_box: dict[str, float] | None = None
+        if live is not None:
+            vp = getattr(context.page, "viewport_size", None) or {
+                "width": 1280,
+                "height": 720,
+            }
+            viewport_info = {
+                "width": int(vp.get("width") or 1280),
+                "height": int(vp.get("height") or 720),
+            }
+            if resolved_step.locator_type and keyword != "assert_hidden":
+                try:
+                    raw_box = await resolve_locator(
+                        context.page, resolved_step
+                    ).bounding_box(timeout=500)
+                    if isinstance(raw_box, dict):
+                        step_box = {
+                            "x": float(raw_box["x"]),
+                            "y": float(raw_box["y"]),
+                            "width": float(raw_box["width"]),
+                            "height": float(raw_box["height"]),
+                        }
+                except Exception:
+                    step_box = None
+            live.emit_step(
+                step_order=order_no,
+                step_name=step_name,
+                keyword=keyword,
+                locator_type=resolved_step.locator_type,
+                locator_value=resolved_step.locator_value,
+                display_value=display_value,
+                status="running",
+                box=step_box,
+                viewport=viewport_info,
+                masked=is_secret_step,
+            )
+            if is_secret_step:
+                live.set_secret_mask(True)
 
         try:
             save_rules = fill_inherited_locator(
@@ -423,11 +479,44 @@ class StepExecutor:
         except ExecutionLeaseLost:
             raise
         except Exception as e:
+            if live is not None:
+                live.emit_step(
+                    step_order=order_no,
+                    step_name=step_name,
+                    keyword=keyword,
+                    locator_type=resolved_step.locator_type,
+                    locator_value=resolved_step.locator_value,
+                    display_value=display_value,
+                    status="failed",
+                    duration_ms=duration_ms(started_at),
+                    error_message=str(e),
+                    box=step_box,
+                    viewport=viewport_info,
+                    masked=is_secret_step,
+                )
             raise StepExecutionFailure(str(e), used_variables=used_variables) from e
+        finally:
+            if live is not None and is_secret_step:
+                live.set_secret_mask(False)
 
         save_results = await self._run_extractions(
             save_rules, order_no, timeout_ms, context, resolved_step, used_variables
         )
+        elapsed_ms = duration_ms(started_at)
+        if live is not None:
+            live.emit_step(
+                step_order=order_no,
+                step_name=step_name,
+                keyword=keyword,
+                locator_type=resolved_step.locator_type,
+                locator_value=resolved_step.locator_value,
+                display_value=display_value,
+                status="passed",
+                duration_ms=elapsed_ms,
+                box=step_box,
+                viewport=viewport_info,
+                masked=is_secret_step,
+            )
 
         return UiStepRunResult(
             order_no=order_no,
@@ -437,7 +526,7 @@ class StepExecutor:
             success=True,
             started_at=started_at_iso,
             finished_at=now_iso(),
-            duration_ms=duration_ms(started_at),
+            duration_ms=elapsed_ms,
             actual_value=actual_value,
             screenshot_path=screenshot_path,
             save_results=save_results,

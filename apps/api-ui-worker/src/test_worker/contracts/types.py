@@ -112,6 +112,8 @@ class UiCaseRunSnapshot:
     run_id: str
     case: UiCaseSnapshot
     suite: UiSuiteSnapshot | None = None
+    trigger_type: str = ""
+    function_case_id: str = ""
 
 
 @dataclass

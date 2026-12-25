@@ -31,6 +31,7 @@ from .browser_options import (
     launch_options_from_suite,
     screenshot_policy_from_suite,
 )
+from .live_preview import UiReplayLivePreview
 from .playwright_session import playwright_session
 from .step_executor import StepExecutionContext, StepExecutor
 from .step_normalizer import enabled_case_steps
@@ -94,8 +95,13 @@ class UiCaseRunner:
             success = True
             context = None
             trace_started = False
+            live_preview: UiReplayLivePreview | None = None
 
             try:
+                if snapshot.trigger_type == "ai_draft_replay":
+                    context_options.setdefault(
+                        "viewport", {"width": 1280, "height": 720}
+                    )
                 # 创建浏览器上下文
                 context = await browser.new_context(**context_options)
 
@@ -106,6 +112,17 @@ class UiCaseRunner:
 
                 # 创建页面
                 page = await context.new_page()
+                if (
+                    snapshot.trigger_type == "ai_draft_replay"
+                    and self._control_plane_client is not None
+                ):
+                    live_preview = UiReplayLivePreview(
+                        self._control_plane_client,
+                        snapshot.task_id,
+                        snapshot.run_id,
+                        snapshot.function_case_id,
+                    )
+                    await live_preview.start(context, page)
                 default_step_timeout = default_step_timeout_from_suite(snapshot.suite)
                 resolver = (
                     StepVariableResolver(
@@ -124,6 +141,7 @@ class UiCaseRunner:
                     variables=resolver,
                     file_client=self._control_plane_client,
                     task_id=snapshot.task_id,
+                    live_preview=live_preview,
                 )
                 screenshot_policy = screenshot_policy_from_suite(snapshot.suite)
 
@@ -147,6 +165,8 @@ class UiCaseRunner:
                 error_message = str(e)
 
             finally:
+                if live_preview is not None:
+                    await live_preview.stop()
                 trace_path = await finish_browser_session(
                     browser,
                     context,

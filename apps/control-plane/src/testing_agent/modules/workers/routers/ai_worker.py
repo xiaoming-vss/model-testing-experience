@@ -15,6 +15,7 @@ from testing_agent.modules.workers.handlers.ai_worker import (
     llm_credentials,
     mark_started,
     report_progress,
+    report_ui_live_preview,
     requirement_document,
     requirement_image,
     resolve_ui_environment,
@@ -25,6 +26,7 @@ from testing_agent.modules.workers.handlers.ai_worker import (
 from testing_agent.modules.workers.handlers.worker_skills import skill_file, skill_manifest
 from testing_agent.schemas.stored_file import FileDownloadTicket
 from testing_agent.schemas.ui_draft_replay import UiDraftCreated, UiDraftResult
+from testing_agent.schemas.ui_recorded_live import UiRecordedLivePreviewAck
 from testing_agent.schemas.ui_variables import ResolveUiRunVariablesResponse
 from testing_agent.schemas.workers import (
     AiCheckpointAck,
@@ -70,6 +72,9 @@ router.get("/tasks/{task_id}/ui-draft-replay/{run_id}", response_model=UiDraftRe
 router.post(
     "/tasks/{task_id}/ui-env-variables/resolve", response_model=ResolveUiRunVariablesResponse
 )(resolve_ui_environment)
+router.post("/tasks/{task_id}/live-preview", response_model=UiRecordedLivePreviewAck)(
+    report_ui_live_preview
+)
 router.patch("/tasks/{task_id}/progress", status_code=204)(report_progress)
 router.post(
     "/tasks/{task_id}/checkpoints/{stage}",

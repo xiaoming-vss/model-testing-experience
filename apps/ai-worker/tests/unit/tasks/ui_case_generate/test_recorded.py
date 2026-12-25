@@ -357,6 +357,7 @@ class SnapshotTests(unittest.TestCase):
             preservedCases=[],
             uiDraftReplayUrl="/replay",
             uiEnvVariablesResolveUrl="/resolve",
+            uiLivePreviewUrl="/live-preview",
         )
         client.post = Mock(return_value=claim)
         client.snapshot = Mock(return_value=snapshot)
@@ -370,6 +371,7 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual(meta["retryCaseIds"], ["C1"])
         self.assertEqual(meta["uiDraftReplayUrl"], "/replay")
         self.assertEqual(meta["uiEnvVariablesResolveUrl"], "/resolve")
+        self.assertEqual(meta["uiLivePreviewUrl"], "/live-preview")
 
 
 @unittest.skipUnless(
@@ -492,3 +494,86 @@ class LocalBrowserTests(unittest.IsolatedAsyncioTestCase):
                 await click("Payment")
             self.assertEqual(block.exception.category, "high_risk_action")
         self.assertEqual(requests, ["/login", "/save"])
+
+    async def test_live_preview_streams_cdp_frames_and_step_bounding_boxes(self):
+        import base64
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        from testing_agent_ai_worker.config.models import UiGenerationConfig
+        from testing_agent_ai_worker.tasks.ui_case_generate.recorded_live_preview import (
+            RecordedLivePreview,
+        )
+
+        class Page(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(
+                    b"""<!doctype html><html><body>
+                    <input placeholder="Tenant" />
+                    <button id="go">Continue</button>
+                    </body></html>"""
+                )
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Page)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{server.server_port}"
+
+        posted: list[dict] = []
+        preview_client = Mock()
+
+        def fake_post(path, body):
+            posted.append(body)
+            return {"hasViewers": True, "suggestedIntervalMs": 200}
+
+        preview_client.post.side_effect = fake_post
+
+        async with RecordedLivePreview(preview_client, "/live-preview", lambda x: x) as preview:
+            self.assertTrue(preview.loopback_url.startswith("http://127.0.0.1:"))
+            async with RecordedBrowser.start(
+                dict(url=url), UiGenerationConfig(), preview
+            ) as browser:
+                await browser.perform(
+                    dict(
+                        orderNo=1,
+                        stepName="输入租户",
+                        keyword="input",
+                        locatorType="placeholder",
+                        locatorValue="Tenant",
+                        operationValue="acme",
+                    ),
+                    None,
+                    "",
+                    case_id="fc-1",
+                )
+                await browser.perform(
+                    dict(
+                        orderNo=2,
+                        stepName="点击继续",
+                        keyword="click",
+                        locatorType="css",
+                        locatorValue="#go",
+                    ),
+                    None,
+                    "",
+                    case_id="fc-1",
+                )
+                await asyncio.sleep(0.4)
+
+        frames = [item["frame"] for item in posted if item.get("kind") == "frame"]
+        steps = [item["step"] for item in posted if item.get("kind") == "step"]
+        self.assertGreaterEqual(len(frames), 1)
+        jpeg_bytes = base64.b64decode(frames[0]["data"])
+        self.assertTrue(jpeg_bytes.startswith(b"\xff\xd8"))
+        self.assertGreaterEqual(len(steps), 2)
+        located_boxes = [s["box"] for s in steps if s.get("box")]
+        self.assertGreaterEqual(len(located_boxes), 2)
+        self.assertGreater(located_boxes[0]["width"], 0)
+        self.assertGreater(located_boxes[0]["height"], 0)
