@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildGeneratedCasesModel, hasOnlyGeneratedCaseHistory, readGeneratedCaseHistory } from './generatedCasesModel'
+import { buildGeneratedCasesModel, readGeneratedCaseHistory } from './generatedCasesModel'
 
 const content = JSON.stringify({
   cases: [
@@ -20,6 +20,16 @@ describe('generatedCasesModel', () => {
     expect(model.entries.map(entry => entry.key)).toEqual(['清洗核验:0', '清洗核验:1', '清洗核验:2', '数据切片:3'])
     expect(model.sceneByEntryKey.get('清洗核验:2')?.title).toBe('异常测试')
     expect(model.moduleByEntryKey.get('数据切片:3')?.title).toBe('数据切片')
+  })
+
+  it('按原始序号匹配入库记录，模块分组不改变导入键', () => {
+    const data = JSON.parse(content)
+    data.cases[1].case_module = '数据切片'
+    const model = buildGeneratedCasesModel(JSON.stringify(data), 'all', new Set(['new:1']))!
+    expect(model.entries.map(entry => entry.importKey)).toEqual(['new:0', 'new:2', 'new:1', 'new:3'])
+    expect(model.entries[2]).toMatchObject({ imported: true, status: '已导入' })
+    expect(model.entries[1].imported).toBe(false)
+    expect(model.entries[1].status).toBeUndefined()
   })
 
   it('只投影标准详情字段，保留来源对象供候选编辑保存', () => {
@@ -43,11 +53,10 @@ describe('generatedCasesModel', () => {
     expect(readGeneratedCaseHistory('not json')).toBeNull()
   })
 
-  it('只有历史结论、没有新用例的完整用例产物不提供导入', () => {
-    expect(hasOnlyGeneratedCaseHistory(JSON.stringify({ cases: [], historicalCaseFindings: [] }))).toBe(true)
-    expect(hasOnlyGeneratedCaseHistory(JSON.stringify({ cases: [{ case_id: 'case-a' }], historicalCaseFindings: [] }))).toBe(false)
-    expect(hasOnlyGeneratedCaseHistory(content)).toBe(false)
-    expect(hasOnlyGeneratedCaseHistory('')).toBe(false)
-    expect(hasOnlyGeneratedCaseHistory(undefined)).toBe(false)
+  it('旧版无快照的历史结论仅可阅读，有快照的复用项可导入', () => {
+    const finding = { caseId: 'C1', decision: 'reuse' }
+    expect(buildGeneratedCasesModel(JSON.stringify({ cases: [], historicalCaseFindings: [finding] }))).toBeNull()
+    const data = { cases: [], historicalCaseFindings: [{ ...finding, original: { title: '登录' } }] }
+    expect(buildGeneratedCasesModel(JSON.stringify(data))?.entries[0].importKey).toBe('history:C1')
   })
 })

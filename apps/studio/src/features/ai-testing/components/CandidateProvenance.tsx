@@ -50,8 +50,9 @@ export function RunningFocusCard({ activeRunId }: { activeRunId?: string }) {
   </section>
 }
 
-export function CandidateImportDock({ kind, loading, onOpenImport, generate, extra }: {
+export function CandidateImportDock({ kind, allImported, loading, onOpenImport, generate, extra }: {
   kind: CandidateChainKind
+  allImported: boolean
   loading: boolean
   onOpenImport: () => void
   generate: DockGenerateConfig
@@ -60,10 +61,11 @@ export function CandidateImportDock({ kind, loading, onOpenImport, generate, ext
   const importHint = `${kind === 'function' ? '按模块归入功能测试集' : kind === 'ui' ? '导入项目 UI 用例库' : '导入到所选正式目标'}；先预览同名冲突，确认后写入正式用例库。`
   const tooltip = `${generationTooltipText(generate.trialAvailable)} ${importHint}`
   return <section className="gc-candidate-dock" aria-label="导入正式用例">
-    <DockHintBar text="生成先入候选 · 导入先预览冲突" tooltip={tooltip} />
+    <DockHintBar text={allImported ? '该版本全部用例已导入' : '生成先入候选 · 导入先预览冲突'}
+      tooltip={allImported ? generationTooltipText(generate.trialAvailable) : tooltip} />
     <div className="gc-candidate-primary-row">
       <DockCompactGenerateButton generate={generate} />
-      <Button className="gc-candidate-primary" type="primary" loading={loading} onClick={onOpenImport}>预览并导入</Button>
+      {!allImported && <Button className="gc-candidate-primary" type="primary" loading={loading} onClick={onOpenImport}>预览并导入</Button>}
     </div>
     {extra}
   </section>

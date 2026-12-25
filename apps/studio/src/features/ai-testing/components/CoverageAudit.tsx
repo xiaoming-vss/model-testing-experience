@@ -4,9 +4,8 @@ import { parseJsonRecord, toRecord, toRecordArray } from '@/shared/utils/value'
 import { toDisplayText } from '../utils/functionalOutput'
 
 import { evidenceLabels, type Evidence } from '../utils/functionalDraft'
-import type { FunctionReview } from '../api/generationCandidates.contract'
 
-function auditRows(content: string, review?: FunctionReview) {
+function auditRows(content: string) {
   const doc = parseJsonRecord(content)
   const current = toRecordArray(doc?.historicalCaseFindings)
   const names = new Map([
@@ -26,15 +25,13 @@ function auditRows(content: string, review?: FunctionReview) {
   }))
   const groups = toRecordArray(doc?.jointChecks).map(group => {
     const members = toRecordArray(group.members)
-    const rejected = (id: unknown) => review?.['history:' + toDisplayText(id)] === 'reject'
-    const incomplete = members.some(row => rejected(row.caseId))
     const lines = members.map(row => {
       const name = toDisplayText(names.get(row.caseId) ?? row.caseId)
       const steps = Array.isArray(row.steps) ? row.steps.join('、') : ''
-      return (rejected(row.caseId) ? '已拒绝 · ' : '') + name + '（步骤 ' + steps + '）\n' + toDisplayText(row.branch)
+      return name + '（步骤 ' + steps + '）\n' + toDisplayText(row.branch)
     })
     return {
-      title: group.target, pending: incomplete, type: incomplete ? '联合覆盖待补测' : '联合覆盖',
+      title: group.target, pending: false, type: '联合覆盖',
       detail: lines.join('\n'), context: toDisplayText(group.execution),
     }
   })
@@ -70,9 +67,9 @@ function auditRows(content: string, review?: FunctionReview) {
   return [...disputed, ...groups, ...pending, ...assertions, ...holds, ...checks, ...warnings, ...shared]
 }
 
-export function CoverageAudit({ content, review }: { content: string; review?: FunctionReview }) {
+export function CoverageAudit({ content }: { content: string }) {
   const [open, setOpen] = useState(false)
-  const rows = useMemo(() => auditRows(content, review), [content, review])
+  const rows = useMemo(() => auditRows(content), [content])
   if (!rows.length) return null
   const pending = rows.filter(row => row.pending).length
   return <>

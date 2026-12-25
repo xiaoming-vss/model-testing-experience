@@ -49,10 +49,15 @@ it('候选工作流使用当前内容、明确来源和预览令牌', async () =
   expect(request).toHaveBeenLastCalledWith(`${base}/stages/case_names/candidate-run`, {
     method: 'POST', body: JSON.stringify(run),
   })
-  const preview = { expectedCurrentToken: 'current', targetId: 'suite' }
+  const preview = { expectedCurrentToken: 'current', selectedFunctionKeys: ['new:2', 'history:C1'] }
   await generationCandidatesApi.previewImport('req 1', 'function', 'detailed_cases', preview)
   expect(request).toHaveBeenLastCalledWith(`${base}/stages/detailed_cases/current/import-preview`, {
     method: 'POST', body: JSON.stringify(preview),
+  })
+  const body = { ...preview, expectedLineageHash: 'hash', requestId: 'batch', previewToken: 'preview' }
+  await generationCandidatesApi.importCurrent('req 1', 'function', 'detailed_cases', body)
+  expect(request).toHaveBeenLastCalledWith(`${base}/stages/detailed_cases/current/import`, {
+    method: 'POST', body: JSON.stringify(body),
   })
 })
 
