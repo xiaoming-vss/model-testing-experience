@@ -351,12 +351,13 @@ async def authorize_and_stream_recorded_ui_live(
     user_id: str,
 ) -> StreamingResponse:
     """Authorize read access, release request DB session, and stream live preview SSE."""
-    access = await recorded_ui_attempt_access(service.session, requirement_id, attempt_id)
+    session = service.repository.session
+    access = await recorded_ui_attempt_access(session, requirement_id, attempt_id)
     if access is None:
         raise ErrNotFound()
     project_id, is_active = access
-    await require_project_id(service.session, user_id, project_id, "read")
-    await service.session.rollback()
+    await require_project_id(session, user_id, project_id, "read")
+    await session.rollback()
 
     async def reauthorize() -> bool:
         async with AsyncSessionLocal() as db:
