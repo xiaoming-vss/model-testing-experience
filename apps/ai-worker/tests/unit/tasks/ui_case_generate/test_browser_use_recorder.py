@@ -295,34 +295,59 @@ class BrowserUseTests(unittest.IsolatedAsyncioTestCase):
                 secret, str(prompts) + str(self.row) + str(self.recording.preview.mock_calls)
             )
 
-    async def test_mismatch_stops_before_next_action(self):
+    async def test_mismatch_records_expected_switch_state_and_continues_to_next_step(self):
         from browser_use.llm.views import ChatInvokeCompletion
 
-        self.rec.current = 2
+        self.case["content"]["steps"] = [
+            dict(action="检查开关", expected="深度信息开启"),
+            dict(action="点击开关", expected="深度信息开启"),
+        ]
+        self.row = _row(self.case)
+        self.rec = BrowserUseRecorder(self.recording, self.case, self.row)
+        turns = iter(["assert", "mark", "click", "assert", "done"])
 
-        async def mismatch(agent, messages, output_format, **kwargs):
-            ids = [
-                k
-                for k, n in self.rec.browser.session._cached_selector_map.items()
-                if n.attributes.get("role") == "switch"
-            ]
-            args = dict(
-                source_step_no=2,
-                index=ids[0],
-                step_name="未选中",
-                quote="深度信息关闭。",
-                state_check="unchecked",
-            )
-            return ChatInvokeCompletion(
-                completion=output_format(action=[{"assert_element_visible": args}]), usage=None
-            )
+        async def invoke(agent, messages, output_format, **kwargs):
+            turn = next(turns)
+            if turn == "done":
+                action = {"done": dict(text="已录制，初始状态不符", success=False)}
+            elif turn == "mark":
+                action = {"mark_functional_step": dict(source_step_no=2)}
+            else:
+                ids = [
+                    k
+                    for k, n in self.rec.browser.session._cached_selector_map.items()
+                    if n.attributes.get("role") == "switch"
+                ]
+                if turn == "click":
+                    action = {"click": dict(index=ids[-1])}
+                else:
+                    action = {
+                        "assert_element_visible": dict(
+                            source_step_no=self.rec.current,
+                            index=ids[-1],
+                            step_name="验证深度信息开启",
+                            quote="深度信息开启",
+                            state_check="checked",
+                        )
+                    }
+            return ChatInvokeCompletion(completion=output_format(action=[action]), usage=None)
 
-        with patch("browser_use.ChatOpenAI.ainvoke", mismatch):
+        with patch("browser_use.ChatOpenAI.ainvoke", invoke):
             self.assertFalse(await self.rec.run())
-        self.assertTrue(self.rec.mismatch)
-        self.assertEqual(self.row["metrics"]["llmCalls"], 1)
-        self.assertIn("@aria-checked='false'", self.row["stepsJson"][-1]["locatorValue"])
-        self.assertEqual(self.row["stepMapping"][1]["expectationCoverage"][0]["stepOrder"], 2)
+        self.assertEqual(self.rec.mismatched_orders, {2})
+        self.assertEqual(self.row["coverage"], "full")
+        self.assertEqual([m["mappedStepOrders"] for m in self.row["stepMapping"]], [[1, 2], [3, 4]])
+        steps = self.row["stepsJson"]
+        self.assertIn("@aria-checked='true'", steps[1]["locatorValue"])
+        self.assertEqual(steps[2]["keyword"], "click")
+        self.assertEqual(steps[3]["locatorValue"], steps[1]["locatorValue"])
+        previews = [
+            call.args[0]
+            for call in self.recording.preview.emit_step.call_args_list
+            if call.args[0]["stepOrder"] == 2
+        ]
+        self.assertEqual([step["status"] for step in previews], ["running", "passed"])
+        self.assertIsNone(previews[-1]["errorMessage"])
 
 
 class RoutingTests(unittest.TestCase):
@@ -390,14 +415,37 @@ class RoutingTests(unittest.TestCase):
 
         from testing_agent_ai_worker.tasks.ui_case_generate import browser_use_recorder
 
-        for env in [False, True]:
-            with self.subTest(env=env):
+        timeout = dict(status="failed", failedStepOrder=4, errorMessage="Timeout 8000ms exceeded")
+        for env, matches, replay in [
+            (False, True, dict(status="success")),
+            (False, False, timeout),
+            (
+                False,
+                True,
+                dict(
+                    status="failed",
+                    stepResults=[
+                        dict(
+                            stepOrder=4,
+                            keyword="assert_visible",
+                            success=False,
+                            errorMessage="Locator.wait_for: Timeout 8000ms exceeded",
+                        )
+                    ],
+                ),
+            ),
+            (True, False, dict(status="success")),
+        ]:
+            with self.subTest(env=env, matches=matches, replay=replay):
                 settings = UiGenerationConfig(recorded_engine="mcp" if env else "browser_use")
                 if env:
                     os.environ["MTX_UI_RECORDED_ENGINE"] = "browser_use"
                 rec, case = fixture(self, settings=settings)
                 rec.meta["uiSurfaceBrowserUrl"] = "/browser"
-                case["content"]["steps"] = [dict(action="登录", expected="可见已登录。布局")]
+                case["content"]["steps"] = [
+                    dict(action="登录", expected="开关开启"),
+                    dict(action="检查", expected="已登录。布局"),
+                ]
 
                 def post(path, body):
                     if path == "/resolve":
@@ -407,7 +455,7 @@ class RoutingTests(unittest.TestCase):
                 rec.client.post.side_effect = post
                 rec.client.get.side_effect = [
                     {"loginNote": "输入{{password}}"},
-                    {"runId": "run", "status": "success", "durationMs": 10},
+                    dict(runId="run", durationMs=10, **replay),
                 ]
                 agent = Mock()
                 agent.history.is_done.return_value = False
@@ -440,7 +488,7 @@ class RoutingTests(unittest.TestCase):
                         dict(
                             source_step_no=1,
                             index=3,
-                            quote="可见",
+                            quote="开关开启",
                             step_name="开关",
                             state_check="checked",
                         ),
@@ -448,7 +496,7 @@ class RoutingTests(unittest.TestCase):
                     (
                         "assert_element_text",
                         dict(
-                            source_step_no=1,
+                            source_step_no=2,
                             index=4,
                             quote="已登录。",
                             expected_text="已登录",
@@ -458,7 +506,7 @@ class RoutingTests(unittest.TestCase):
                     ),
                     (
                         "exclude_expectation",
-                        dict(source_step_no=1, quote="布局", reason="不可断言"),
+                        dict(source_step_no=2, quote="布局", reason="不可断言"),
                     ),
                 ]
 
@@ -472,7 +520,7 @@ class RoutingTests(unittest.TestCase):
                     return dict(
                         locatorType="css",
                         locatorValue='[aria-checked="true"]' if state else "#item",
-                        actual_matches=True,
+                        actual_matches=matches if state else True,
                     )
 
                 agent.step = step
@@ -498,8 +546,14 @@ class RoutingTests(unittest.TestCase):
                 artifact = json.loads(result.intermediate_json_text)["uiRecordedCases"]
                 self.assertEqual(artifact["schemaVersion"], "ui_recorded_cases/1.0")
                 row = artifact["cases"][0]
-                self.assertEqual(row["status"], "partial", row)
-                self.assertEqual(row["stepMapping"][0]["mappedStepOrders"], [1, 2, 3, 4, 5])
+                expected = "partial" if replay["status"] == "success" else "suspected_defect"
+                self.assertEqual(row["status"], expected, row)
+                self.assertEqual(row["coverage"], "partial")
+                self.assertEqual(row["repairRounds"], 0)
+                self.assertEqual(row["stepMapping"][0]["mappedStepOrders"], [1, 2, 3, 4])
+                self.assertEqual(row["stepMapping"][1]["mappedStepOrders"], [5])
+                self.assertEqual(row["stepsJson"][3]["locatorValue"], '[aria-checked="true"]')
+                self.assertEqual(json.loads(result.result_summary_json)["caseCount"], 1)
                 self.assertEqual(row["stepsJson"][1]["operationValue"], "{{password}}")
                 self.assertEqual(
                     row["stepsJson"], yaml.safe_load(result.output_yaml)[0]["stepsJson"]
@@ -557,17 +611,19 @@ class ActionTests(unittest.IsolatedAsyncioTestCase):
         await self.action("navigate", dict(url="{{baseUrl}}"))
         await self.action("send_keys", dict(index=1, keys="Enter"))
         self.element.press.assert_awaited_once_with("Enter")
-        await self.action(
+        url = await self.action(
             "assert_page_url",
             dict(
                 source_step_no=1,
-                expected_url="{{baseUrl}}",
+                expected_url="{{baseUrl}}/expected",
                 comparator="eq",
                 quote="网址。",
                 step_name="网址",
             ),
         )
-        self.assertFalse(self.rec.mismatch)
+        self.assertFalse(url.is_done)
+        self.assertIn("继续录制", url.extracted_content)
+        self.assertEqual(self.row["stepsJson"][-1]["operationValue"], "{{baseUrl}}/expected")
         result = await self.action(
             "assert_element_text",
             dict(
@@ -579,8 +635,10 @@ class ActionTests(unittest.IsolatedAsyncioTestCase):
                 step_name="名称",
             ),
         )
-        self.assertTrue(result.is_done)
-        self.assertTrue(self.rec.mismatch)
+        self.assertFalse(result.is_done)
+        self.assertIn("继续录制", result.extracted_content)
+        self.assertEqual(self.rec.mismatched_orders, {3, 4})
+        self.assertEqual(self.recording.mismatched_orders, {3, 4})
         self.assertEqual(self.row["stepsJson"][-1]["operationValue"], "预期名称")
         self.assertEqual(self.row["stepMapping"][0]["mappedStepOrders"], [1, 2, 3, 4])
         _yaml([self.row])

@@ -523,7 +523,7 @@ class RecordedTests(unittest.TestCase):
         self.assertEqual(rows[1]["metrics"]["cacheHits"], 1)
         self.assertEqual(rows[1]["stepsJson"][1]["locatorValue"], "名称")
 
-    def test_defect_freezes_expectation_and_redacts(self):
+    def test_complete_defect_publishes_frozen_expectation_and_redacts(self):
         self.browser.secret_values = {"SENSITIVE"}
         self.browser.perform.side_effect = [{}, dict(mismatch=True)]
         failure = dict(FAIL, errorMessage="断言失败 期望甲 实际SENSITIVE", tracePath="trace")
@@ -532,8 +532,49 @@ class RecordedTests(unittest.TestCase):
         self.assertEqual(row["stepsJson"][-1]["operationValue"], "甲")
         self.assertEqual(row["replay"]["tracePath"], "trace")
         self.assertNotIn("SENSITIVE", str(row))
-        self.assertEqual(self.yaml, [])
+        self.assertEqual(row["coverage"], "full")
+        self.assertEqual(self.yaml[0]["stepsJson"], row["stepsJson"])
+        self.assertEqual(self.summary["caseCount"], 1)
         self.assertEqual(self.summary["recordedSummary"]["suspectedDefect"], 1)
+
+    def test_incomplete_mcp_defect_remains_excluded(self):
+        self.meta["functionalCases"][0]["content"]["steps"].append({"action": "关闭弹窗"})
+        self.browser.perform.side_effect = [{}, dict(mismatch=True)]
+        (row,) = self.execute([OPEN, ASSERT], [dict(FAIL, errorMessage="断言失败")])
+        self.assertEqual(row["status"], "suspected_defect")
+        self.assertEqual(row["coverage"], "excluded")
+        self.assertEqual(row["repairRounds"], 0)
+        self.assertEqual(self.yaml, [])
+        self.assertEqual(self.summary["caseCount"], 0)
+
+    def test_wait_repair_before_mismatch_tracks_new_assertion_order(self):
+        self.browser.perform.side_effect = lambda step, *args, **kwargs: dict(
+            mismatch=step["keyword"] == "assert_text"
+        )
+        (row,) = self.execute(
+            [OPEN, EDIT, ASSERT, {"waitMs": 300}],
+            [dict(FAIL, errorMessage="click timeout"), dict(status="failed", failedStepOrder=4)],
+        )
+        self.assertEqual(row["status"], "suspected_defect")
+        self.assertEqual(row["repairRounds"], 1)
+        self.assertIn("正式执行", row["blockingReason"])
+        self.assertEqual(row["stepMapping"][0]["expectationCoverage"][0]["stepOrder"], 4)
+        self.assertEqual(self.yaml[0]["stepsJson"][3]["operationValue"], "甲")
+
+    def test_mismatch_does_not_suppress_click_repair_at_same_order_in_next_case(self):
+        self.meta["functionalCases"].append(dict(self.meta["functionalCases"][0], caseId="C2"))
+        self.browser.perform.side_effect = lambda step, *args, case_id, **kwargs: dict(
+            mismatch=case_id == "C1" and step["keyword"] == "assert_text"
+        )
+        timeout = dict(FAIL, errorMessage="timeout")
+        first, second = self.execute(
+            [OPEN, ASSERT, OPEN, EDIT, ASSERT, DONE, PATCH], [timeout, timeout, SUCCESS]
+        )
+        self.assertEqual(first["status"], "suspected_defect")
+        self.assertEqual(first["repairRounds"], 0)
+        self.assertEqual(second["status"], "verified")
+        self.assertEqual(second["repairRounds"], 1)
+        self.assertEqual(self.yaml[1]["stepsJson"][1]["locatorValue"], "name")
 
     def test_repair_revalidates_then_replays_whole_case(self):
         (row,) = self.execute([OPEN, ASSERT, DONE, PATCH], [FAIL, SUCCESS])

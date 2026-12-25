@@ -105,9 +105,24 @@ BLOCKS = {
 }
 
 
-def classify(evidence: dict) -> str:
+def classify(
+    evidence: dict,
+    *,
+    mismatched_orders: set[int] | None = None,
+    state_assertion_orders: set[int] | None = None,
+) -> str:
     if evidence["status"] == "success":
         return "success"
+    failed_order = evidence.get("failedStepOrder")
+    if mismatched_orders and failed_order in mismatched_orders:
+        return "suspected_defect"
+    if state_assertion_orders and failed_order in state_assertion_orders:
+        for step in evidence["stepResults"]:
+            order = step.get("orderNo") or step.get("stepOrder")
+            if order == failed_order and step.get("keyword") == "assert_visible":
+                error = step.get("errorMessage") or evidence["errorMessage"]
+                if re.search(r"timeout|timed out|超时", error, re.I):
+                    return "suspected_defect"
     message = " ".join(
         [evidence["errorMessage"]]
         + [str(x.get("errorMessage") or "") for x in evidence["stepResults"]]

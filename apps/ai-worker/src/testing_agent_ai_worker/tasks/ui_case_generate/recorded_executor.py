@@ -186,6 +186,7 @@ class Recording:
         self.secrets: set[str] = set()
         self.login_variables: list[str] = []
         self.state_assertions: list[dict] = []
+        self.mismatched_orders: set[int] = set()
         self.preview: RecordedLivePreview | None = None
 
     def clean(self, value: Any) -> Any:
@@ -516,6 +517,7 @@ class Recording:
             feedback = {"mismatch": bool(result.get("mismatch"))}
             if feedback["mismatch"]:
                 # Freeze the observed expectation immediately. Replay is the authority.
+                self.mismatched_orders.add(step["orderNo"])
                 return
         raise Blocked("locator_ambiguous", "未能在探索预算内完成定位")
 
@@ -559,6 +561,7 @@ class Recording:
             )
             for i, step in enumerate(templates, 1):
                 step["orderNo"] = i
+            self.mismatched_orders = {i + (i >= order) for i in self.mismatched_orders}
             for m in row["stepMapping"]:
                 orders = m["mappedStepOrders"]
                 m["mappedStepOrders"] = [i + (i >= order) for i in orders]
@@ -591,6 +594,7 @@ class Recording:
         self, case: dict, row: dict, *, case_index: int = 1, total_cases: int = 1
     ) -> None:
         self.state_assertions.clear()
+        self.mismatched_orders.clear()
         credentials = {"url": self.env["baseUrl"], "writeMode": self.mode}
         if path := self.meta.get("uiSurfaceBrowserUrl"):
             data = await asyncio.to_thread(read_task_input, self.client, path)
@@ -650,7 +654,11 @@ class Recording:
                 row,
                 self.clean,
             )
-            decision = classify(row["replay"])
+            decision = classify(
+                row["replay"],
+                mismatched_orders=self.mismatched_orders,
+                state_assertion_orders={step["orderNo"] for step in self.state_assertions},
+            )
             if decision == "success":
                 _complete(row)
                 row["status"] = "verified" if row["coverage"] == "full" else "partial"
@@ -662,7 +670,16 @@ class Recording:
                             )
                 return
             if decision == "suspected_defect":
-                row.update(status=decision, blockingReason=row["replay"]["errorMessage"])
+                try:
+                    _complete(row)
+                except Blocked:
+                    # MCP may freeze a mismatch before the remaining steps are mapped.
+                    row["coverage"] = "excluded"
+                row.update(
+                    status=decision,
+                    blockingReason=row["replay"]["errorMessage"]
+                    or "录制时当前环境数据与预期状态不一致，已按预期保留断言，以正式执行结果为准",
+                )
                 return
             if decision != "repair":
                 raise Blocked(decision, row["replay"]["errorMessage"] or "回放未成功")
@@ -807,7 +824,12 @@ def execute_recorded(
     accepted = [
         r
         for r in rows
-        if r["status"] in {"verified", "partial"} and r["replay"]["status"] == "success"
+        if (r["status"] in {"verified", "partial"} and r["replay"]["status"] == "success")
+        or (
+            r["status"] == "suspected_defect"
+            and r["coverage"] in {"full", "partial"}
+            and bool(r["stepsJson"])
+        )
     ]
     counts = Counter(r["status"] for r in rows)
     summary = dict(

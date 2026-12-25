@@ -37,8 +37,9 @@ _RULES = """请在已打开的测试环境中实际执行单条功能用例。�
 - 严格遵循 writeMode。read_only 仅查询、登录，禁止提交修改。任何模式都禁止高危操作。
   allow_write 新建数据需要唯一名称时用 __RUN_SUFFIX__。列表为空先检查同级菜单、页签和筛选条件，再报告 test_data。
 - 按原文顺序拆分每步 expected。quote 必须逐字包含标点和空格，所有片段拼接必须恰好等于该步 expected。
-- assert_element_visible 验证可见性，开关或复选框的开关状态必须用 state_check=checked 或 unchecked，
-  必须按预期填写而非抄录实际状态。assert_element_text 验证文字，assert_page_url 验证网址，用 eq 或 contains。
+- assert_element_visible 验证可见性，开关或复选框的开关状态必须用 state_check=checked 或 unchecked。
+  assert_element_text 验证文字，assert_page_url 验证网址，用 eq 或 contains。
+- 当前状态、文字或网址与 expected 不符时，仍按 expected 断言，禁止改成实际值，继续录完所有步骤和预期后再调用 done。
 - 仅对平台无法表达的预期（如布局次序、悬停）调用 exclude_expectation 并说明原因，禁止跳过失败断言。
 - 无法继续请 report_blocked(category, reason)。完成全部步骤和预期后调用 done。"""
 
@@ -71,7 +72,7 @@ class BrowserUseRecorder:
         self.values = {"baseUrl": self.base}
         self.suffix = uuid4().hex[:12]
         self.current = 1
-        self.mismatch = False
+        self.mismatched_orders = recording.mismatched_orders
         self.unsupported_vision = False
         self.recent_inputs: set[tuple[str, str, str, str]] = set()
         self.last_outcome = "已记录"
@@ -205,6 +206,7 @@ class BrowserUseRecorder:
             step["comparator"] = comparator
         rendered = await self._render(keyword, value) if value else ""
         box = None
+        mismatch = False
         start = time.monotonic()
         try:
             if index is not None:
@@ -248,12 +250,10 @@ class BrowserUseRecorder:
                             raise Blocked("auth", "密码必须使用环境变量")
                         await element.fill(rendered)
                     elif keyword == "assert_visible":
-                        self.mismatch = (
-                            not locator["actual_matches"] or not await element.is_visible()
-                        )
+                        mismatch = not locator["actual_matches"] or not await element.is_visible()
                     elif keyword == "assert_text":
                         actual = (await element.text_content() or "").strip()
-                        self.mismatch = (
+                        mismatch = (
                             actual != rendered if comparator == "eq" else rendered not in actual
                         )
             else:
@@ -265,9 +265,7 @@ class BrowserUseRecorder:
                     await browser.page.goto(rendered, wait_until="domcontentloaded", timeout=20000)
                 else:
                     actual = browser.page.url
-                    self.mismatch = (
-                        actual != rendered if comparator == "eq" else rendered not in actual
-                    )
+                    mismatch = actual != rendered if comparator == "eq" else rendered not in actual
             browser.check()
         except ValueError:
             raise
@@ -292,6 +290,11 @@ class BrowserUseRecorder:
             if keyword in {"open", "click", "press"}:
                 self.recent_inputs.clear()
             self.last_outcome = f"已完成：{step['stepName']}"
+        if mismatch:
+            self.mismatched_orders.add(step["orderNo"])
+            self.last_outcome += (
+                "（已按预期写入断言，当前环境与预期不同，将在正式执行时判定，请继续录制剩余步骤）"
+            )
         steps.append(step)
         if state:
             self.recording.state_assertions.append(step)
@@ -300,12 +303,7 @@ class BrowserUseRecorder:
             mapping["expectationCoverage"].append(
                 dict(quote=fragment, status="covered", stepOrder=len(steps), reason="")
             )
-        self._emit(
-            step,
-            "failed" if self.mismatch else "passed",
-            box,
-            int((time.monotonic() - start) * 1000),
-        )
+        self._emit(step, "passed", box, int((time.monotonic() - start) * 1000))
         await browser.frame()
 
     def _validate(self, step: dict) -> None:
@@ -324,7 +322,7 @@ class BrowserUseRecorder:
                 return
 
             async def act(self, action, **kwargs):
-                if recorder.mismatch or recorder.browser.blocked:
+                if recorder.browser.blocked:
                     return ActionResult(is_done=True, success=False)
                 # Keep sensitive_data active for message filtering. Resolve tokens
                 # only at the Playwright boundary, never in recorded arguments.
@@ -371,7 +369,7 @@ class BrowserUseRecorder:
                             "locator_ambiguous" if isinstance(exc, Error) else "environment",
                             "无法安全执行录制操作",
                         )
-                    if self.browser.blocked or self.mismatch:
+                    if self.browser.blocked:
                         return ActionResult(is_done=True, success=False)
                     return ActionResult(extracted_content=self.last_outcome)
 
@@ -585,7 +583,7 @@ class BrowserUseRecorder:
             browser.vision = bool(agent.settings.use_vision)
             try:
                 # Drive individual steps so the SDK does not install process signal
-                # handlers and a mismatch or guard rejection ends the case immediately.
+                # handlers and guard rejections end the case immediately.
                 await browser.session.start()
                 maximum = settings.browser_use_max_steps
                 for i in range(maximum):
@@ -604,10 +602,11 @@ class BrowserUseRecorder:
                         agent.settings.use_vision = browser.vision = False
                         self.unsupported_vision = False
                         continue
-                    if self.mismatch or agent.history.is_successful():
+                    if agent.history.is_successful() or (
+                        agent.history.is_done() and not agent.state.consecutive_failures
+                    ):
                         browser.check(finish=True)
-                        if not self.mismatch:
-                            _complete(self.row)
+                        _complete(self.row)
                         return browser.wrote
                     if agent.history.is_done() or agent.state.consecutive_failures >= 3:
                         LOGGER.warning(
