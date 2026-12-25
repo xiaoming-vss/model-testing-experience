@@ -143,7 +143,10 @@ it('左侧队列拖拽重排与开关生效，右侧支持原地编辑步骤并�
 
   expect(screen.getByRole('navigation', { name: '面包屑' })).toHaveTextContent('UI 测试冒烟')
   expect(await screen.findByRole('tab', { name: /步骤编辑/ })).toBeInTheDocument()
-  expect(screen.getByRole('tab', { name: '执行回放' })).toBeInTheDocument()
+  const tabs = within(screen.getByRole('tablist', { name: '测试集用例工作区' }))
+  expect(tabs.getAllByRole('tab')).toHaveLength(2)
+  expect(tabs.getByRole('tab', { name: '调试结果' })).toBeInTheDocument()
+  expect(tabs.queryByRole('tab', { name: /执行回放|执行日志|运行变量/ })).toBeNull()
   expect(screen.getByRole('button', { name: /独立调试运行/ })).toBeInTheDocument()
 
   // Drag-reorder item-1 after item-2
@@ -173,7 +176,7 @@ it('左侧队列拖拽重排与开关生效，右侧支持原地编辑步骤并�
   client.clear()
 })
 
-it('独立调试运行携带当前测试集 suiteId，回放舞台展示真实视口与截图策略', async () => {
+it('独立调试运行携带当前测试集 suiteId，调试结果展示运行配置、定位失败步骤并双向同步日志与回放', async () => {
   vi.spyOn(api, 'getUiTestSuite').mockResolvedValue({
     name: '冒烟',
     projectId: 'project-1',
@@ -183,6 +186,12 @@ it('独立调试运行携带当前测试集 suiteId，回放舞台展示真实�
     viewportHeight: 720,
     screenshotPolicy: 'after_each_step',
   })
+  const stepResults = [
+    { orderNo: 1, stepName: '打开登录页', keyword: 'open', status: 'success' },
+    { orderNo: 2, stepName: '检查标题', keyword: 'assert', status: 'failed' },
+  ]
+  const result = { runId: 'debug-run-1', status: 'failed', stepResults }
+  vi.spyOn(api, 'getUiTestCaseRun').mockResolvedValue(result)
   const startStream = vi.spyOn(debugStreamModule, 'startDebugStream').mockResolvedValue({
     initial: {
       runId: 'debug-run-1',
@@ -212,7 +221,20 @@ it('独立调试运行携带当前测试集 suiteId，回放舞台展示真实�
       expect.any(Function),
     ),
   )
+  expect(await screen.findByRole('tab', { name: /调试结果.*1\/2/, selected: true })).toBeInTheDocument()
   expect(screen.getByText('1280×720')).toBeInTheDocument()
   expect(screen.getByText('每个步骤后截图')).toBeInTheDocument()
+  expect(await screen.findByText('Step 2: assert（检查标题）')).toBeVisible()
+  const logs = within(screen.getByRole('log', { name: '执行日志' }))
+  fireEvent.click(logs.getByRole('button', { name: /打开登录页/ }))
+  expect(screen.getByText('Step 1: open（打开登录页）')).toBeVisible()
+
+  client.setQueryData(['uiTestCaseRun', result.runId], {
+    ...result, stepResults: [stepResults[0], { ...stepResults[1], durationMs: 123 }],
+  })
+  await screen.findByText(/123/, { selector: '[role="log"] button' })
+  expect(screen.getByText('Step 1: open（打开登录页）')).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: '下一步' }))
+  expect(logs.getByRole('button', { name: /检查标题/ })).toHaveAttribute('aria-current', 'step')
   client.clear()
 })

@@ -684,7 +684,9 @@ LDAP 管理页复用公共 `tp-list-panel` 单一外框、标题栏和 16px 内�
 
 `features/ui-automation/pages/UiAutomationPage.tsx` 与 `components/UiTestSuiteSection.tsx` 使用项目级 EntityCard，meta 为引用用例数和编排范围，保留运行配置、环境与搜索。创建和编辑测试集不选择需求。删除测试集只清除引用和集内运行记录，保留用例库资产。
 
-`pages/UiTestSuiteCasePage.tsx` 顶栏分两行。第一行为「UI 测试 › 测试集名称」和运行记录，第二行为环境选择、有效启用数量、勾选引用与运行。选择器 `domain/cases/components/CaseReferencePicker.tsx` 仅列有效用例，禁选已有引用。名称跳到独立步骤页。上下移动提交全量条目 ID，启停只影响本集，移出保留用例。批量运行跳过失效及停用项。记录与报告沿用 `UiSuiteRunHistory`、`UiSuiteRunReport`。
+`pages/UiTestSuiteCasePage.tsx` 顶栏集中展示面包屑、可执行数量、环境选择、引用用例、运行记录和运行测试集。选择器 `domain/cases/components/CaseReferencePicker.tsx` 仅列有效用例，禁选已有引用。点击左栏引用后在右栏原地编辑步骤或独立调试。拖拽排序提交全量条目 ID，启停只影响本集，移出保留用例。批量运行跳过失效及停用项。记录与报告沿用 `UiSuiteRunHistory`、`UiSuiteRunReport`。
+
+`UiSuiteCaseInspector` 只保留「步骤编辑」与「调试结果」。`UiDebugResultPane` 铺满调试页签，顶部放置 `UiDebugRunStrip`，下方的 `UiDebugReplayStage` 和 `UiDebugSideInspector` 共用分隔线与步骤选择。宽度小于 1100px 时回放在上、检查器在下。
 
 ### 性能生成来源
 

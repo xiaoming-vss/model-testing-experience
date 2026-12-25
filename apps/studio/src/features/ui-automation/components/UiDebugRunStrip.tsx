@@ -5,7 +5,6 @@ import { StopRunButton } from '@/domain/runs/StopRunButton'
 import type { UiTestCaseRun } from '@/services/api'
 import { ActionButton } from '@/shared/components/ActionButton'
 import { StoredFileDownload } from '@/shared/components/files/StoredFile'
-import { runCardChipClass } from '@/shared/components/RunCard'
 import { getUiRunTone, type UiStepSnapshot } from '../utils/detailRunView'
 
 export type UiDebugRunStripProps = {
@@ -18,6 +17,8 @@ export type UiDebugRunStripProps = {
   canStop?: boolean
 }
 
+const chipClass =
+  'whitespace-nowrap rounded-[4px] bg-[var(--srf-chip)] px-1.5 py-px font-[ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace] text-[11px] font-medium leading-4 text-[var(--srf-chip-text)]'
 const groupClass = 'flex min-w-0 flex-wrap items-center gap-2'
 
 export function UiDebugRunStrip({
@@ -34,16 +35,16 @@ export function UiDebugRunStrip({
           {snapshots.length ? ` · ${passed}/${snapshots.length} 步` : null}
         </span>
         <RunWaitingReason status={run.status} />
-        {typeof run.durationMs === 'number' ? <span className={runCardChipClass}>{run.durationMs} ms</span> : null}
-        {run.runId ? <span className={`${runCardChipClass} max-w-48 truncate`} title={run.runId}>{run.runId}</span> : null}
+        {typeof run.durationMs === 'number' ? <span className={chipClass}>{run.durationMs} ms</span> : null}
+        {run.runId ? <span className={`${chipClass} max-w-48 truncate`} title={run.runId}>{run.runId}</span> : null}
       </> : <>
         <span className="tp-tone-tag tone-slate">尚未运行</span>
         <span className="text-[var(--srf-text-secondary)]">点击右上角「独立调试运行」开始执行</span>
       </>}
     </div>
     <div className={groupClass}>
-      <span className={runCardChipClass}>{viewportText}</span>
-      <Tooltip title="截图策略"><span className={runCardChipClass}>{screenshotText}</span></Tooltip>
+      <span className={chipClass}>{viewportText}</span>
+      <Tooltip title="截图策略"><span className={chipClass}>{screenshotText}</span></Tooltip>
       {run ? <>
         <ActionButton operation="refresh" type="text" size="small" loading={refreshing} onClick={onRefresh}>刷新</ActionButton>
         {canStop ? <StopRunButton kind="ui-case" runId={run.runId} status={run.status} /> : null}
