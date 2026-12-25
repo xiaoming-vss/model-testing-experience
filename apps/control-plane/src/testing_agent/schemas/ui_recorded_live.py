@@ -49,6 +49,7 @@ class UiRecordedLivePhaseInput(_LiveContract):
 class UiRecordedLiveStepInput(_LiveContract):
     phase: Literal["exploring", "replaying"]
     function_case_id: str = Field(default="", alias="functionCaseId", max_length=128)
+    repair_round: int = Field(default=0, alias="repairRound", ge=0)
     step_order: int = Field(default=0, alias="stepOrder", ge=0)
     step_name: str = Field(default="", alias="stepName", max_length=256)
     keyword: str = Field(default="", max_length=64)

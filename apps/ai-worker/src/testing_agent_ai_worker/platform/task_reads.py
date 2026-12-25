@@ -110,6 +110,19 @@ def post_task_input(
     return result
 
 
+def post_optional_preview(
+    client: PlatformHttpClient, path: str, body: dict[str, Any]
+) -> dict[str, Any] | None:
+    """Best-effort POST for live preview; never loses or cancels the task lease."""
+    lease = _lease.get()
+    try:
+        if lease is None:
+            return client.post(path, body)
+        return client.post(path, body, headers=lease.authorization())
+    except (httpx.HTTPError, ValueError, OSError, RuntimeError):
+        return None
+
+
 def read_task_input(
     client: PlatformHttpClient, path: str, *, cutoff: float | None = None
 ) -> dict[str, Any] | None:

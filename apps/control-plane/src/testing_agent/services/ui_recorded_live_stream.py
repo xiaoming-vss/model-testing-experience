@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import suppress
@@ -53,6 +54,24 @@ def _frame_key(attempt_id: str) -> str:
     return f"mtx:ui-live:frame:{attempt_id}"
 
 
+_UUID_SEGMENT = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE
+)
+_TOKEN_SEGMENT = re.compile(r"^[A-Za-z0-9._~-]{32,}$")
+
+
+def _sanitize_path(path: str) -> str:
+    if not path:
+        return ""
+    segments: list[str] = []
+    for seg in path.split("/"):
+        if seg and not _UUID_SEGMENT.fullmatch(seg) and _TOKEN_SEGMENT.fullmatch(seg):
+            segments.append("<redacted>")
+        else:
+            segments.append(seg)
+    return "/".join(segments)
+
+
 def _sanitize_url(raw: str) -> str:
     text = (raw or "").strip()
     if not text:
@@ -61,9 +80,11 @@ def _sanitize_url(raw: str) -> str:
         parsed = urlsplit(text)
     except ValueError:
         return ""
-    if parsed.scheme in {"http", "https"} and parsed.netloc:
-        return f"{parsed.scheme}://{parsed.netloc}{parsed.path}"
-    return text.split("?", 1)[0].split("#", 1)[0][:512]
+    if parsed.scheme in {"http", "https"} and parsed.hostname:
+        host = f"[{parsed.hostname}]" if ":" in parsed.hostname else parsed.hostname
+        port = f":{parsed.port}" if parsed.port is not None else ""
+        return f"{parsed.scheme}://{host}{port}{_sanitize_path(parsed.path)}"[:512]
+    return ""
 
 
 def _cipher() -> IntegrationCredentialCipher:
@@ -109,12 +130,18 @@ def _merge_step(steps: list[dict[str, Any]], incoming: dict[str, Any]) -> list[d
     key = (
         incoming.get("phase"),
         incoming.get("functionCaseId"),
+        incoming.get("repairRound", 0),
         incoming.get("stepOrder"),
     )
     merged = list(steps)
     for idx in range(len(merged) - 1, -1, -1):
         item = merged[idx]
-        if (item.get("phase"), item.get("functionCaseId"), item.get("stepOrder")) == key:
+        if (
+            item.get("phase"),
+            item.get("functionCaseId"),
+            item.get("repairRound", 0),
+            item.get("stepOrder"),
+        ) == key:
             merged[idx] = {**item, **incoming}
             return merged[-_MAX_CACHED_STEPS:]
     merged.append(incoming)
@@ -223,7 +250,7 @@ async def stream_recorded_live_preview(
     attempt_id: str,
     *,
     initial_active: bool,
-    reauthorize: Callable[[], Awaitable[None]] | None = None,
+    reauthorize: Callable[[], Awaitable[bool | None]] | None = None,
 ) -> StreamingResponse:
     """Open an authenticated SSE stream for an active recorded UI generation attempt."""
     url = request.app.state.settings.test_run_redis_url
@@ -269,7 +296,14 @@ async def stream_recorded_live_preview(
             next_auth = time.monotonic() + _REAUTHORIZE_INTERVAL_SECONDS
             while not await request.is_disconnected():
                 if reauthorize is not None and time.monotonic() >= next_auth:
-                    await reauthorize()
+                    still_active = await reauthorize()
+                    if still_active is False:
+                        yield (
+                            "event: completed\ndata: "
+                            + json.dumps({"attemptId": attempt_id, "status": "completed"})
+                            + "\n\n"
+                        )
+                        return
                     next_auth = time.monotonic() + _REAUTHORIZE_INTERVAL_SECONDS
                 message = await pubsub.get_message(
                     ignore_subscribe_messages=True, timeout=_HEARTBEAT_TIMEOUT_SECONDS
@@ -324,9 +358,11 @@ async def authorize_and_stream_recorded_ui_live(
     await require_project_id(service.session, user_id, project_id, "read")
     await service.session.rollback()
 
-    async def reauthorize() -> None:
+    async def reauthorize() -> bool:
         async with AsyncSessionLocal() as db:
             await require_project_id(db, user_id, project_id, "read")
+            refreshed = await recorded_ui_attempt_access(db, requirement_id, attempt_id)
+            return bool(refreshed and refreshed[1])
 
     return await stream_recorded_live_preview(
         request, attempt_id, initial_active=is_active, reauthorize=reauthorize

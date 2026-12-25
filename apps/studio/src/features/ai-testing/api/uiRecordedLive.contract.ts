@@ -42,6 +42,7 @@ export type UiRecordedLivePhaseEvent = {
 export type UiRecordedLiveStep = {
   phase: 'exploring' | 'replaying'
   functionCaseId: string
+  repairRound?: number
   stepOrder: number
   stepName: string
   keyword: string

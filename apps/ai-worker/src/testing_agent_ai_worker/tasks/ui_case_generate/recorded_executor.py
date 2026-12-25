@@ -198,7 +198,13 @@ class Recording:
         return answer
 
     async def act(
-        self, browser: RecordedBrowser, step: dict, suffix: str, *, case_id: str = ""
+        self,
+        browser: RecordedBrowser,
+        step: dict,
+        suffix: str,
+        *,
+        case_id: str = "",
+        repair_round: int = 0,
     ) -> dict:
         try:
             return await browser.perform(
@@ -206,6 +212,7 @@ class Recording:
                 self.client,
                 self.meta.get("uiEnvVariablesResolveUrl", ""),
                 case_id=case_id,
+                repair_round=repair_round,
             )
         finally:
             self.secrets.update(browser.secret_values)
@@ -340,7 +347,13 @@ class Recording:
         async with RecordedBrowser.start(credentials, self.settings, self.preview) as browser:
             suffix = uuid4().hex[:12]
             for step in templates:
-                result = await self.act(browser, step, suffix, case_id=case["caseId"])
+                result = await self.act(
+                    browser,
+                    step,
+                    suffix,
+                    case_id=case["caseId"],
+                    repair_round=row["repairRounds"],
+                )
                 if result.get("ambiguous") or result.get("timing"):
                     raise Blocked("locator_ambiguous", "修复后仍无法唯一定位")
             await browser.finish()

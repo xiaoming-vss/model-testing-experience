@@ -150,7 +150,7 @@ def test_live_preview_publish_sanitizes_encrypts_and_streams_sse(monkeypatch) ->
         )
         assert ack_idle == {"hasViewers": False, "suggestedIntervalMs": 3000}
 
-        # Frame strips query/fragment and encrypts payload.
+        # Frame strips credentials, query/fragment, long path tokens and encrypts payload.
         await publish_recorded_live_preview(
             "att-1",
             UiRecordedLivePreviewRequest(
@@ -162,15 +162,16 @@ def test_live_preview_publish_sanitizes_encrypts_and_streams_sse(monkeypatch) ->
                     height=720,
                     deviceWidth=1280,
                     deviceHeight=720,
-                    currentUrl="https://test.example.com/login?token=secret#hash",
+                    currentUrl="https://alice:topsecret@test.example.com:8443/callback/eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payload.sig?token=secret#hash",
                 ),
             ),
         )
         raw_frame = fake.store["mtx:ui-live:frame:att-1"]
         assert "secret" not in raw_frame
+        assert "topsecret" not in raw_frame
         assert "abc123" not in raw_frame
 
-        # Step with masked=True redacts displayValue.
+        # Step with masked=True redacts displayValue, and different repairRound stays distinct.
         await publish_recorded_live_preview(
             "att-1",
             UiRecordedLivePreviewRequest(
@@ -178,6 +179,7 @@ def test_live_preview_publish_sanitizes_encrypts_and_streams_sse(monkeypatch) ->
                 step=UiRecordedLiveStepInput(
                     phase="exploring",
                     functionCaseId="fc-1",
+                    repairRound=0,
                     stepOrder=2,
                     stepName="输入密码",
                     keyword="input",
@@ -187,6 +189,22 @@ def test_live_preview_publish_sanitizes_encrypts_and_streams_sse(monkeypatch) ->
                     status="running",
                     box=LiveBox(x=10, y=20, width=200, height=36),
                     viewport=LiveViewport(width=1280, height=720),
+                    masked=True,
+                ),
+            ),
+        )
+        await publish_recorded_live_preview(
+            "att-1",
+            UiRecordedLivePreviewRequest(
+                kind="step",
+                step=UiRecordedLiveStepInput(
+                    phase="exploring",
+                    functionCaseId="fc-1",
+                    repairRound=1,
+                    stepOrder=2,
+                    stepName="输入密码（修复）",
+                    keyword="input",
+                    status="passed",
                     masked=True,
                 ),
             ),
@@ -201,8 +219,9 @@ def test_live_preview_publish_sanitizes_encrypts_and_streams_sse(monkeypatch) ->
         assert isinstance(first, str) and first.startswith("event: snapshot\ndata: ")
         snap = json.loads(first.split("data: ", 1)[1])
         assert snap["phase"] == "exploring"
-        assert snap["currentUrl"] == "https://test.example.com/login"
+        assert snap["currentUrl"] == "https://test.example.com:8443/callback/<redacted>"
         assert snap["frame"]["data"] == "abc123"
+        assert len(snap["steps"]) == 2
         assert snap["steps"][0]["displayValue"] == "••••"
         assert snap["steps"][0]["box"] == {"x": 10.0, "y": 20.0, "width": 200.0, "height": 36.0}
 

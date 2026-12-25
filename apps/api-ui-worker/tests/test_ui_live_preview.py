@@ -55,6 +55,7 @@ def test_replay_live_preview_streams_cdp_frames_and_masks_secret_steps() -> None
         locator.bounding_box = AsyncMock(
             return_value={"x": 40, "y": 80, "width": 180, "height": 36}
         )
+        locator.get_attribute = AsyncMock(return_value="password")
         locator.fill = AsyncMock()
         page = MagicMock()
         page.url = "https://test.example.com/login"

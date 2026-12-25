@@ -276,8 +276,26 @@ class StepExecutor:
         actual_value: str | None = None
         screenshot_path: str | None = None
         live = context.live_preview
+        secret_values = sorted(
+            {values[n] for n in secret_names if values.get(n)},
+            key=len,
+            reverse=True,
+        )
+
+        def _scrub_live(text: str | None) -> str | None:
+            if not text:
+                return text
+            cleaned = text
+            for secret in secret_values:
+                cleaned = cleaned.replace(secret, "••••")
+            return cleaned
+
         is_secret_step = bool(
-            secret_names.intersection(referenced_names(step.operation_value))
+            secret_names.intersection(
+                referenced_names(
+                    step.locator_value, step.operation_value, step.expect_value
+                )
+            )
         )
         display_value: str | None = None
         if is_secret_step:
@@ -290,7 +308,9 @@ class StepExecutor:
             "wait_text",
             "press",
         }:
-            display_value = (resolved_step.operation_value or "")[:120]
+            display_value = _scrub_live((resolved_step.operation_value or "")[:120])
+        # Always publish the raw template locator (never resolved secret values).
+        safe_locator_value = _scrub_live(step.locator_value)
         viewport_info: dict[str, int] | None = None
         step_box: dict[str, float] | None = None
         if live is not None:
@@ -304,9 +324,8 @@ class StepExecutor:
             }
             if resolved_step.locator_type and keyword != "assert_hidden":
                 try:
-                    raw_box = await resolve_locator(
-                        context.page, resolved_step
-                    ).bounding_box(timeout=500)
+                    target_loc = resolve_locator(context.page, resolved_step)
+                    raw_box = await target_loc.bounding_box(timeout=500)
                     if isinstance(raw_box, dict):
                         step_box = {
                             "x": float(raw_box["x"]),
@@ -314,14 +333,18 @@ class StepExecutor:
                             "width": float(raw_box["width"]),
                             "height": float(raw_box["height"]),
                         }
+                    if is_secret_step and keyword == "input":
+                        input_type = await target_loc.get_attribute("type", timeout=300)
+                        if (input_type or "").lower() != "password":
+                            live.latch_secret_page(str(context.page.url or ""))
                 except Exception:
                     step_box = None
             live.emit_step(
                 step_order=order_no,
                 step_name=step_name,
                 keyword=keyword,
-                locator_type=resolved_step.locator_type,
-                locator_value=resolved_step.locator_value,
+                locator_type=step.locator_type,
+                locator_value=safe_locator_value,
                 display_value=display_value,
                 status="running",
                 box=step_box,
@@ -484,12 +507,12 @@ class StepExecutor:
                     step_order=order_no,
                     step_name=step_name,
                     keyword=keyword,
-                    locator_type=resolved_step.locator_type,
-                    locator_value=resolved_step.locator_value,
+                    locator_type=step.locator_type,
+                    locator_value=safe_locator_value,
                     display_value=display_value,
                     status="failed",
                     duration_ms=duration_ms(started_at),
-                    error_message=str(e),
+                    error_message=_scrub_live(str(e)),
                     box=step_box,
                     viewport=viewport_info,
                     masked=is_secret_step,
@@ -508,8 +531,8 @@ class StepExecutor:
                 step_order=order_no,
                 step_name=step_name,
                 keyword=keyword,
-                locator_type=resolved_step.locator_type,
-                locator_value=resolved_step.locator_value,
+                locator_type=step.locator_type,
+                locator_value=safe_locator_value,
                 display_value=display_value,
                 status="passed",
                 duration_ms=elapsed_ms,

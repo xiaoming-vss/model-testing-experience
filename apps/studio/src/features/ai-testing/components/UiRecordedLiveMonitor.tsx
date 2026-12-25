@@ -182,9 +182,10 @@ function LiveStepTimeline({
               const isCurrent =
                 activeStep?.phase === step.phase &&
                 activeStep?.functionCaseId === step.functionCaseId &&
+                (activeStep?.repairRound ?? 0) === (step.repairRound ?? 0) &&
                 activeStep?.stepOrder === step.stepOrder
               return (
-                <li key={`${step.phase}:${step.functionCaseId}:${step.stepOrder}:${index}`}>
+                <li key={`${step.phase}:${step.functionCaseId}:${step.repairRound ?? 0}:${step.stepOrder}:${index}`}>
                   {prevPhase !== step.phase ? (
                     <div className="my-1 text-[11px] font-medium text-[var(--app-surface-text-muted)]">
                       {step.phase === 'replaying' ? '独立回放阶段' : 'AI 探索录制阶段'}
@@ -244,7 +245,7 @@ export function UiRecordedLiveMonitor({
 }) {
   const [showOverlay, setShowOverlay] = useState(true)
   const [paused, setPaused] = useState(false)
-  const { connection, snapshot, frame } = useUiRecordedLiveStream({
+  const { connection, snapshot, frame, activeStep } = useUiRecordedLiveStream({
     requirementId,
     attemptId,
     enabled: Boolean(requirementId && attemptId),
@@ -252,7 +253,6 @@ export function UiRecordedLiveMonitor({
     onCompleted,
   })
   const phaseMeta = PHASE_LABELS[snapshot?.phase ?? 'launching']
-  const activeStep = snapshot?.activeStep ?? null
   const viewport: UiRecordedLiveViewport | null =
     activeStep?.viewport ??
     snapshot?.viewport ??

@@ -13,6 +13,7 @@ _DEFAULT_INTERVAL_MS = 500
 _MIN_INTERVAL_MS = 200
 _MAX_INTERVAL_MS = 5000
 _MAX_EVENT_QUEUE = 64
+_CDP_OP_TIMEOUT_SECONDS = 2.0
 
 
 class UiReplayLivePreview:
@@ -41,10 +42,17 @@ class UiReplayLivePreview:
         self._interval_ms = _DEFAULT_INTERVAL_MS
         self._last_frame_sent = 0.0
         self._secret_mask = False
+        self._secret_page_url = ""
         self._closed = False
 
     def set_secret_mask(self, active: bool) -> None:
         self._secret_mask = active
+        if active:
+            self._pending_frame = None
+
+    def latch_secret_page(self, url: str) -> None:
+        self._secret_page_url = url
+        self._pending_frame = None
 
     async def start(self, context: BrowserContext, page: Page) -> None:
         if self._client is None or not hasattr(self._client, "report_ui_live_preview"):
@@ -53,18 +61,23 @@ class UiReplayLivePreview:
         self._frame_task = asyncio.create_task(self._frame_loop())
         self._event_task = asyncio.create_task(self._event_loop())
         try:
-            cdp = await context.new_cdp_session(page)
+            cdp = await asyncio.wait_for(
+                context.new_cdp_session(page), timeout=_CDP_OP_TIMEOUT_SECONDS
+            )
             self._cdp = cdp
             cdp.on("Page.screencastFrame", self._on_screencast_frame)
-            await cdp.send(
-                "Page.startScreencast",
-                {
-                    "format": "jpeg",
-                    "quality": 55,
-                    "maxWidth": 1280,
-                    "maxHeight": 720,
-                    "everyNthFrame": 2,
-                },
+            await asyncio.wait_for(
+                cdp.send(
+                    "Page.startScreencast",
+                    {
+                        "format": "jpeg",
+                        "quality": 55,
+                        "maxWidth": 1280,
+                        "maxHeight": 720,
+                        "everyNthFrame": 2,
+                    },
+                ),
+                timeout=_CDP_OP_TIMEOUT_SECONDS,
             )
         except Exception:
             # CDP screencast is best-effort (e.g. unit-test mocks without new_cdp_session).
@@ -75,9 +88,14 @@ class UiReplayLivePreview:
         self._frame_ready.set()
         if self._cdp is not None:
             with suppress(Exception):
-                await self._cdp.send("Page.stopScreencast")
+                await asyncio.wait_for(
+                    self._cdp.send("Page.stopScreencast"),
+                    timeout=_CDP_OP_TIMEOUT_SECONDS,
+                )
             with suppress(Exception):
-                await self._cdp.detach()
+                await asyncio.wait_for(
+                    self._cdp.detach(), timeout=_CDP_OP_TIMEOUT_SECONDS
+                )
             self._cdp = None
         for task in (self._frame_task, self._event_task):
             if task is not None:
@@ -91,7 +109,13 @@ class UiReplayLivePreview:
         session_id = payload.get("sessionId")
         if self._cdp is not None and session_id is not None:
             asyncio.create_task(self._ack_frame(session_id))
-        if self._secret_mask:
+        current_url = ""
+        if self._page is not None:
+            with suppress(Exception):
+                current_url = str(self._page.url or "")
+        if self._secret_page_url and current_url != self._secret_page_url:
+            self._secret_page_url = ""
+        if self._secret_mask or self._secret_page_url:
             return
         data = payload.get("data")
         if not isinstance(data, str) or not data:
@@ -104,10 +128,6 @@ class UiReplayLivePreview:
         )
         dw = max(1, int(metadata.get("deviceWidth") or vp["width"] or 1280))
         dh = max(1, int(metadata.get("deviceHeight") or vp["height"] or 720))
-        current_url = ""
-        if self._page is not None:
-            with suppress(Exception):
-                current_url = str(self._page.url or "")
         self._pending_frame = {
             "kind": "frame",
             "frame": {

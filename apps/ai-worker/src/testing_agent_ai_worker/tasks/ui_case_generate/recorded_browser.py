@@ -38,7 +38,7 @@ class Blocked(Exception):
 _GUARD = r"""
 const ctx = page.context();
 ctx.__record = {
-  block:null, wrote:false, pending:0, secretMask:false,
+  block:null, wrote:false, pending:0, secretMask:false, secretPageUrl:'',
   previewUrl:a.previewUrl||'', previewSecret:a.previewSecret||'',
   cdp:null, lastFrameAt:0, frameInFlight:false,
 };
@@ -77,7 +77,11 @@ if (ctx.__record.previewUrl && ctx.__record.previewSecret) {
       try { await cdp.send('Page.screencastFrameAck', { sessionId: payload.sessionId }); } catch {}
       const st = ctx.__record;
       const now = Date.now();
-      if (st.secretMask || st.frameInFlight || now - st.lastFrameAt < 150) return;
+      const curUrl = page.url();
+      if (st.secretPageUrl && curUrl !== st.secretPageUrl) {
+        st.secretPageUrl = '';
+      }
+      if (st.secretMask || st.secretPageUrl || st.frameInFlight || now - st.lastFrameAt < 150) return;
       st.frameInFlight = true;
       st.lastFrameAt = now;
       const meta = payload.metadata || {};
@@ -139,11 +143,12 @@ const emitStep = (status, durationMs, errorMessage, box) => {
       step: {
         phase: 'exploring',
         functionCaseId: a.caseId || '',
+        repairRound: Number(a.repairRound || 0),
         stepOrder: Number(s.orderNo || 0),
         stepName: String(s.stepName || ''),
         keyword: String(k || ''),
         locatorType: s.locatorType || null,
-        locatorValue: s.locatorValue ? String(s.locatorValue).slice(0, 512) : null,
+        locatorValue: a.rawLocatorValue ? String(a.rawLocatorValue).slice(0, 512) : null,
         displayValue: a.displayValue ?? null,
         status,
         durationMs,
@@ -170,7 +175,13 @@ try {
     box = await l.boundingBox().catch(() => null);
   }
   emitStep('running', null, null, box);
-  if (a.masked) state.secretMask = true;
+  if (a.masked) {
+    state.secretMask = true;
+    if (l && k === 'input') {
+      const inputType = await l.evaluate(el => String(el.getAttribute('type') || '').toLowerCase()).catch(() => '');
+      if (inputType !== 'password') state.secretPageUrl = page.url();
+    }
+  }
   if(['click','dblclick','press'].includes(k)){
     const label=await l.evaluate(el=>{
       const button=el.closest('button,a,[role=button]') || el;
@@ -315,6 +326,7 @@ class RecordedBrowser(SurfaceBrowser):
         resolve_url: str,
         *,
         case_id: str = "",
+        repair_round: int = 0,
     ) -> dict:
         rendered = step.copy()
         referenced_names: set[str] = set()
@@ -369,8 +381,9 @@ class RecordedBrowser(SurfaceBrowser):
         ):
             raise Blocked("environment", "等待时间超出录制范围")
         op_str = str(rendered.get("operationValue") or "")
+        loc_str = str(rendered.get("locatorValue") or "")
         is_secret = bool(referenced_names & self.secret_names) or any(
-            secret and secret in op_str for secret in self.secret_values
+            secret and (secret in op_str or secret in loc_str) for secret in self.secret_values
         )
         display_value: str | None = None
         if is_secret:
@@ -384,6 +397,7 @@ class RecordedBrowser(SurfaceBrowser):
             "press",
         }:
             display_value = op_str[:120]
+        raw_locator = step.get("locatorValue")
         result = self._json_result(
             await self._code(
                 _STEP,
@@ -395,6 +409,8 @@ class RecordedBrowser(SurfaceBrowser):
                     mutation=MUTATION,
                     login=LOGIN,
                     caseId=case_id,
+                    repairRound=repair_round,
+                    rawLocatorValue=raw_locator if isinstance(raw_locator, str) else None,
                     masked=is_secret,
                     displayValue=display_value,
                 ),

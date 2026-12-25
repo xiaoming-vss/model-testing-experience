@@ -116,7 +116,7 @@ describe('UiRecordedLiveMonitor', () => {
     fireEvent.click(screen.getByRole('button', { name: /显示叠加层/ }))
     expect(screen.getByLabelText('当前定位高亮框')).toBeInTheDocument()
 
-    // Pause freezes incoming frame until resumed
+    // Pause freezes BOTH incoming frame AND activeStep highlight box until resumed
     fireEvent.click(screen.getByRole('button', { name: /暂停画面/ }))
     await act(async () => {
       sse.push('frame', {
@@ -127,19 +127,32 @@ describe('UiRecordedLiveMonitor', () => {
         deviceWidth: 1280,
         deviceHeight: 720,
       })
+      sse.push('step', {
+        phase: 'exploring',
+        functionCaseId: 'fc-1',
+        repairRound: 1,
+        stepOrder: 4,
+        stepName: '修复后点击',
+        keyword: 'click',
+        status: 'running',
+        box: { x: 640, y: 360, width: 128, height: 72 },
+        viewport: { width: 1280, height: 720 },
+      })
       await new Promise(resolve => setTimeout(resolve, 20))
     })
     expect(screen.getByAltText('实时浏览器画面')).toHaveAttribute(
       'src',
       'data:image/jpeg;base64,ZmFrZQ==',
     )
+    expect((screen.getByLabelText('当前定位高亮框').firstElementChild as HTMLElement).style.left).toBe('10%')
     fireEvent.click(screen.getByRole('button', { name: /恢复画面/ }))
-    await waitFor(() =>
+    await waitFor(() => {
       expect(screen.getByAltText('实时浏览器画面')).toHaveAttribute(
         'src',
         'data:image/jpeg;base64,bmV3ZnJhbWU=',
-      ),
-    )
+      )
+      expect((screen.getByLabelText('当前定位高亮框').firstElementChild as HTMLElement).style.left).toBe('50%')
+    })
 
     // Replay phase + completion callback
     act(() => {

@@ -384,7 +384,16 @@ class WorkerTaskService:
         if domain == "ai":
             direct = DirectStageWorkerService(self.repository.session)
             if await direct.is_direct(task):
-                return await direct.complete(task, body)
+                result = await direct.complete(task, body)
+                if task.task_type == "ui_case_generate" and task.run_id:
+                    from testing_agent.services.ui_recorded_live_stream import (
+                        publish_recorded_live_completed,
+                    )
+
+                    await publish_recorded_live_completed(
+                        task.run_id, str(result.get("status") or "completed")
+                    )
+                return result
             raise ErrNotFound()
         if domain in {"api", "ui"} and is_late_event(task, body):
             # Duplicate completion after the run closed is a no-op.
@@ -409,12 +418,6 @@ class WorkerTaskService:
             )
         await self.repository.commit()
         await notify_run_changed(domain, task.run_id)
-        if domain == "ai" and task.task_type == "ui_case_generate" and task.run_id:
-            from testing_agent.services.ui_recorded_live_stream import (
-                publish_recorded_live_completed,
-            )
-
-            await publish_recorded_live_completed(task.run_id, status)
         if domain in {"api", "ui"} and getattr(authority.run, "trigger_type", "") == "live_debug":
             if domain == "api":
                 from testing_agent.services.live_debug_cleanup import finish_api_debug
@@ -597,6 +600,13 @@ class WorkerTaskService:
         await replay.authorize()
         return replay
 
+    async def ai_live_preview_attempt_id(self, task_id: str, identity: ReadIdentity | None) -> str:
+        replay = await self.draft_replay(task_id, identity)
+        attempt_id = replay.authority.attempt_id
+        # Release the DB transaction before waiting on Redis Pub/Sub.
+        await self.repository.rollback()
+        return attempt_id
+
     async def ui_live_preview_attempt_id(self, task_id: str, identity: ReadIdentity | None) -> str:
         task = await self._read_task("ui", task_id, identity)
         run = await self.repository.get_ui_case_run(task.run_id)
@@ -605,6 +615,8 @@ class WorkerTaskService:
         attempt_id = (run.snapshot_json or {}).get("aiAttemptId")
         if not isinstance(attempt_id, str) or not attempt_id:
             raise ErrNotFound()
+        # Release the DB transaction before waiting on Redis Pub/Sub.
+        await self.repository.rollback()
         return attempt_id
 
     async def ui_surface_browser(self, task_id: str, identity: ReadIdentity | None = None) -> dict:

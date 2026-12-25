@@ -158,8 +158,8 @@ async def report_ui_live_preview(
 ):
     from testing_agent.services.ui_recorded_live_stream import publish_recorded_live_preview
 
-    replay = await service.draft_replay(task_id, identity)
-    return await publish_recorded_live_preview(replay.authority.attempt_id, body)
+    attempt_id = await service.ai_live_preview_attempt_id(task_id, identity)
+    return await publish_recorded_live_preview(attempt_id, body)
 
 
 async def ui_surface_browser(

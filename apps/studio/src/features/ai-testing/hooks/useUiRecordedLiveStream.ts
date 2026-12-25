@@ -19,6 +19,7 @@ function mergeLiveStep(steps: UiRecordedLiveStep[], incoming: UiRecordedLiveStep
     if (
       item.phase === incoming.phase &&
       item.functionCaseId === incoming.functionCaseId &&
+      (item.repairRound ?? 0) === (incoming.repairRound ?? 0) &&
       item.stepOrder === incoming.stepOrder
     ) {
       next[i] = { ...item, ...incoming }
@@ -110,7 +111,9 @@ export function useUiRecordedLiveStream({
   const [connection, setConnection] = useState<LiveConnectionState>('connecting')
   const [snapshot, setSnapshot] = useState<UiRecordedLiveSnapshot | null>(null)
   const [visibleFrame, setVisibleFrame] = useState<UiRecordedLiveFrame | null>(null)
+  const [visibleActiveStep, setVisibleActiveStep] = useState<UiRecordedLiveStep | null>(null)
   const latestFrameRef = useRef<UiRecordedLiveFrame | null>(null)
+  const latestActiveStepRef = useRef<UiRecordedLiveStep | null>(null)
   const pausedRef = useRef(paused)
   const onCompletedRef = useRef(onCompleted)
 
@@ -120,7 +123,10 @@ export function useUiRecordedLiveStream({
 
   useEffect(() => {
     pausedRef.current = paused
-    if (!paused && latestFrameRef.current) setVisibleFrame(latestFrameRef.current)
+    if (!paused) {
+      if (latestFrameRef.current) setVisibleFrame(latestFrameRef.current)
+      setVisibleActiveStep(latestActiveStepRef.current)
+    }
   }, [paused])
 
   useEffect(() => {
@@ -131,8 +137,10 @@ export function useUiRecordedLiveStream({
     let retryMs = 3000
 
     latestFrameRef.current = null
+    latestActiveStepRef.current = null
     setSnapshot(null)
     setVisibleFrame(null)
+    setVisibleActiveStep(null)
     setConnection('connecting')
 
     const applyFrame = (frame: UiRecordedLiveFrame) => {
@@ -141,17 +149,29 @@ export function useUiRecordedLiveStream({
       if (frame.currentUrl) setSnapshot(prev => (prev ? { ...prev, currentUrl: frame.currentUrl } : prev))
     }
 
+    const applyActiveStep = (step: UiRecordedLiveStep | null) => {
+      latestActiveStepRef.current = step
+      if (!pausedRef.current) setVisibleActiveStep(step)
+    }
+
     const handleParsed = (event: string, rawData: string): boolean => {
       try {
         const payload = JSON.parse(rawData)
         if (event === 'snapshot') {
           const next = payload as UiRecordedLiveSnapshot
           setSnapshot(next)
+          applyActiveStep(next.activeStep ?? null)
           if (next.frame) applyFrame(next.frame)
         } else if (event === 'phase') {
-          setSnapshot(prev => reducePhase(prev, attemptId, payload as UiRecordedLivePhaseEvent))
+          const phase = payload as UiRecordedLivePhaseEvent
+          if (phase.phase === 'launching' || phase.phase === 'replaying' || phase.phase === 'repairing') {
+            applyActiveStep(null)
+          }
+          setSnapshot(prev => reducePhase(prev, attemptId, phase))
         } else if (event === 'step') {
-          setSnapshot(prev => reduceStep(prev, attemptId, payload as UiRecordedLiveStep))
+          const step = payload as UiRecordedLiveStep
+          applyActiveStep(step)
+          setSnapshot(prev => reduceStep(prev, attemptId, step))
         } else if (event === 'frame') {
           applyFrame(payload as UiRecordedLiveFrame)
         } else if (event === 'completed') {
@@ -228,5 +248,5 @@ export function useUiRecordedLiveStream({
     }
   }, [enabled, requirementId, attemptId])
 
-  return { connection, snapshot, frame: visibleFrame }
+  return { connection, snapshot, frame: visibleFrame, activeStep: visibleActiveStep }
 }

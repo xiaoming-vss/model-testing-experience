@@ -21,7 +21,7 @@ from typing import Any
 import httpx
 
 from testing_agent_ai_worker.platform.http_client import PlatformHttpClient
-from testing_agent_ai_worker.platform.task_reads import post_task_input
+from testing_agent_ai_worker.platform.task_reads import post_optional_preview
 
 LOGGER = logging.getLogger(__name__)
 
@@ -148,7 +148,9 @@ class RecordedLivePreview:
         if not self.enabled or self._client is None:
             return
         try:
-            response = await asyncio.to_thread(post_task_input, self._client, self._url, payload)
+            response = await asyncio.to_thread(
+                post_optional_preview, self._client, self._url, payload
+            )
             if isinstance(response, dict):
                 suggested = response.get("suggestedIntervalMs")
                 if isinstance(suggested, int) and _MIN_INTERVAL_MS <= suggested <= _MAX_INTERVAL_MS:
@@ -212,6 +214,8 @@ class RecordedLivePreview:
                 if kind == "frame" and isinstance(payload.get("frame"), dict):
                     self._enqueue_frame(payload)
                 elif kind == "step" and isinstance(payload.get("step"), dict):
+                    if payload["step"].get("masked"):
+                        self._pending_frame = None
                     self.emit_step(payload["step"])
             writer.write(
                 b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
