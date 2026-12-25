@@ -40,6 +40,19 @@ SIBLING = dict(
     sourceStepNo=1,
     step=dict(keyword="click", stepName="切换菜单", locatorType="text", locatorValue="视频采集"),
 )
+
+
+def click(label: str) -> dict:
+    return dict(
+        sourceStepNo=1,
+        semanticLabel=label,
+        step=dict(keyword="click", stepName=label, locatorType="text", locatorValue=label),
+    )
+
+
+EDIT = click("编辑任务")
+CLOSE = click("关闭弹窗")
+TOGGLE = click("自动AI标注总开关")
 EXPECTED = "页面显示记录名称“甲”。"
 ASSERT = dict(
     sourceStepNo=1,
@@ -128,6 +141,150 @@ class RecordedTests(unittest.TestCase):
 
     def prompt_payload(self, index: int) -> dict:
         return json.loads(self.agent.await_args_list[index].kwargs["input_text"].rsplit("\n", 1)[1])
+
+    def test_memory_is_redacted_and_retained_until_replaced(self):
+        self.browser.secret_values.add("Secret42!")
+        (row,) = self.execute(
+            [dict(OPEN, memory="  已检查 Secret42!，试试总开关  "), dict(ASSERT, memory=" "), DONE]
+        )
+        self.assertEqual(self.prompt_payload(0)["memory"], "")
+        for turn in (1, 2):
+            self.assertEqual(self.prompt_payload(turn)["memory"], "已检查 <redacted>，试试总开关")
+        self.assertNotIn("memory", row)
+
+    def test_modal_backtrack_is_pruned_and_repeat_rejected_before_inline_toggle(self):
+        self.browser.observe.side_effect = [
+            "首页",
+            "详情 [ref=e1]",
+            "弹窗",
+            "详情 [ref=f1e3]",
+            "详情 [ref=e4]",
+            "展开",
+            "展开",
+        ]
+        (row,) = self.execute([OPEN, EDIT, CLOSE, EDIT, TOGGLE, ASSERT, DONE])
+        after_close = self.prompt_payload(3)
+        self.assertTrue(after_close["feedback"]["loopDetected"])
+        self.assertEqual(after_close["feedback"]["prunedSteps"], 2)
+        self.assertIn("编辑任务 → 关闭弹窗", after_close["triedDeadEnds"][0])
+        self.assertEqual(after_close["stepMapping"][0]["mappedStepOrders"], [1])
+        pivot = self.prompt_payload(4)
+        self.assertEqual(pivot["triedDeadEnds"], after_close["triedDeadEnds"])
+        self.assertTrue(pivot["feedback"]["loopDetected"])
+        self.assertTrue(pivot["feedback"]["stagnated"])
+        self.assertIn("禁止重复执行", pivot["feedback"]["hint"])
+        self.assertEqual(
+            [call.args[0]["stepName"] for call in self.browser.perform.await_args_list],
+            ["打开", "编辑任务", "关闭弹窗", "自动AI标注总开关", "验证"],
+        )
+        self.assertEqual(row["status"], "verified")
+        self.assertEqual(
+            [s["stepName"] for s in row["stepsJson"]], ["打开", "自动AI标注总开关", "验证"]
+        )
+        self.assertEqual(row["stepMapping"][0]["mappedStepOrders"], [1, 2, 3])
+        self.assertEqual(row["stepMapping"][0]["expectationCoverage"][0]["stepOrder"], 3)
+        self.assertEqual(self.yaml[0]["stepsJson"], row["stepsJson"])
+
+    def test_backtrack_keeps_assertions_saved_values_and_open(self):
+        save = dict(EDIT, step=dict(EDIT["step"], saveTo=[dict(name="title", source="text")]))
+        for protected in (dict(ASSERT, quote=""), save, OPEN):
+            with self.subTest(keyword=protected["step"]["keyword"]):
+                self.browser.observe.side_effect = ["首页", "详情", "弹窗", "详情", "详情"]
+                (row,) = self.execute([OPEN, protected, CLOSE, ASSERT, DONE])
+                self.assertEqual(row["status"], "verified")
+                self.assertEqual(row["stepMapping"][0]["mappedStepOrders"], [1, 2, 3, 4])
+                self.assertEqual(row["stepsJson"][1]["stepName"], protected["step"]["stepName"])
+
+    def test_backtrack_keeps_writes_reported_by_result_or_browser(self):
+        self.meta["writeMode"] = "allow_write"
+        for source in ("result", "perform", "observe", "already_written"):
+            with self.subTest(source=source):
+                self.browser.wrote = source == "already_written"
+                pages = iter(["首页", "详情", "弹窗", "详情", "详情"])
+
+                def observe():
+                    page = next(pages)
+                    if source == "observe" and page == "弹窗":
+                        self.browser.wrote = True
+                    return page
+
+                def perform(step, *args, **kwargs):
+                    if step["stepName"] == "编辑任务":
+                        if source == "perform":
+                            self.browser.wrote = True
+                        return {"wrote": source == "result"}
+                    return {}
+
+                self.browser.observe.side_effect = observe
+                self.browser.perform.side_effect = perform
+                (row,) = self.execute([OPEN, EDIT, CLOSE, ASSERT, DONE])
+                self.assertEqual(row["status"], "verified")
+                self.assertEqual(row["stepMapping"][0]["mappedStepOrders"], [1, 2, 3, 4])
+
+    def test_pruned_locators_do_not_enter_verified_cache_or_leak_into_next_case(self):
+        self.meta["functionalCases"].append(dict(self.meta["functionalCases"][0], caseId="C2"))
+        self.browser.observe.side_effect = [
+            "首页",
+            "详情",
+            "弹窗",
+            "详情",
+            "详情",
+            "首页",
+            "详情",
+            "弹窗",
+            "弹窗",
+        ]
+        first, second = self.execute(
+            [
+                OPEN,
+                EDIT,
+                dict(CLOSE, memory="编辑弹窗无开关"),
+                ASSERT,
+                DONE,
+                OPEN,
+                EDIT,
+                ASSERT,
+                DONE,
+            ],
+            [SUCCESS, SUCCESS],
+        )
+        self.assertEqual(first["status"], "verified")
+        self.assertEqual(second["status"], "verified")
+        self.assertEqual(self.prompt_payload(5)["memory"], "")
+        self.assertEqual(self.prompt_payload(5)["triedDeadEnds"], [])
+        self.assertEqual(second["metrics"]["cacheHits"], 1)  # Only the assertion was retained.
+
+    def test_backtrack_does_not_span_functional_steps(self):
+        self.meta["functionalCases"][0]["content"]["steps"].append({"action": "关闭弹窗"})
+        self.browser.observe.side_effect = ["首页", "详情", "弹窗", "详情", "详情"]
+        (row,) = self.execute([OPEN, EDIT, dict(CLOSE, sourceStepNo=2), ASSERT, DONE])
+        self.assertEqual(row["status"], "verified")
+        self.assertEqual(row["stepMapping"][0]["mappedStepOrders"], [1, 2, 4])
+        self.assertEqual(row["stepMapping"][1]["mappedStepOrders"], [3])
+
+    def test_third_dead_end_rejection_blocks_without_replay(self):
+        self.browser.observe.side_effect = ["首页", "详情", "弹窗", "详情", "详情", "详情"]
+        (row,) = self.execute([OPEN, EDIT, CLOSE, EDIT, EDIT, EDIT])
+        self.assertEqual(row["blockingCategory"], "test_data")
+        self.assertIn("相同无效路径", row["blockingReason"])
+        self.assertEqual(row["metrics"]["llmCalls"], 6)
+        self.assertEqual(self.browser.perform.await_count, 3)
+        self.assertEqual(row["stepMapping"][0]["mappedStepOrders"], [1])
+        self.client.post.assert_not_called()
+
+    def test_fourth_identical_action_is_rejected_despite_snapshot_drift(self):
+        for action in (EDIT, dict(EDIT, step=dict(EDIT["step"], keyword="dblclick")), RELOAD):
+            with self.subTest(keyword=action["step"]["keyword"]):
+                self.agent.reset_mock()
+                self.browser.perform.reset_mock()
+                self.browser.observe.side_effect = [f"任务更新时间 10:00:0{i}" for i in range(7)]
+                (row,) = self.execute([OPEN] + [action] * 4 + [ASSERT, DONE])
+                self.assertEqual(row["status"], "verified")
+                feedback = self.prompt_payload(5)["feedback"]
+                self.assertTrue(feedback["loopDetected"])
+                self.assertTrue(feedback["stagnated"])
+                self.assertEqual(self.browser.perform.await_count, 5)
+                self.assertEqual(row["stepMapping"][0]["mappedStepOrders"], [1, 2, 3, 4, 5])
 
     def test_third_sleep_redirects_to_sibling_without_recording_or_performing_it(self):
         self.task.payload.extra_instruction = "优先检查任务中心下的视频采集"
@@ -261,6 +418,16 @@ class RecordedTests(unittest.TestCase):
         self.assertTrue(self.artifact["sourceRepository"]["sourceConsulted"])
         self.assertNotIn("locatorHints", self.agent.await_args_list[1].kwargs["input_text"])
         self.assertIn("locatorHints", self.agent.await_args_list[2].kwargs["input_text"])
+
+    def test_duplicate_exclusions_preserve_coverage_but_list_one_limitation(self):
+        reason = "平台不支持该预期"
+        quotes = [EXPECTED[:4], EXPECTED[4:]]
+        excluded = [dict(sourceStepNo=1, quote=q, excluded=reason) for q in quotes]
+        (row,) = self.execute([OPEN, *excluded, DONE])
+        self.assertEqual(row["status"], "partial")
+        self.assertEqual(row["limitations"], [reason])
+        coverage = row["stepMapping"][0]["expectationCoverage"]
+        self.assertEqual([item["quote"] for item in coverage], quotes)
 
     def test_partial_and_retry_merge(self):
         (passed,) = self.execute([OPEN, ASSERT, DONE])

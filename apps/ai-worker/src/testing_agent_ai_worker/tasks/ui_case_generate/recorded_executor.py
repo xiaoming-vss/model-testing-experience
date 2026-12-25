@@ -125,6 +125,30 @@ def _materialize(steps: list[dict], suffix: str) -> list[dict]:
     return json.loads(json.dumps(steps).replace("__RUN_SUFFIX__", suffix))
 
 
+def _prune_backtrack(row: dict, step_meta: list[dict], pending: dict) -> list[dict]:
+    """Remove the longest read-only suffix returning to a prior recorded state."""
+    last = step_meta[-1]
+    cut = len(step_meta)
+    for start in range(len(step_meta) - 1, 0, -1):
+        meta = step_meta[start]
+        if not meta["prunable"] or meta["source_step_no"] != last["source_step_no"]:
+            break
+        if step_meta[start - 1]["state_after"] == last["state_after"]:
+            cut = start
+    if cut == len(step_meta):
+        return []
+
+    pruned = step_meta[cut:]
+    del step_meta[cut:]
+    del row["stepsJson"][cut:]
+    mapping = row["stepMapping"][last["source_step_no"] - 1]
+    del mapping["mappedStepOrders"][-len(pruned) :]
+    for key, (order, _) in list(pending.items()):
+        if order > cut:
+            del pending[key]
+    return pruned
+
+
 class Recording:
     def __init__(
         self,
@@ -227,6 +251,13 @@ class Recording:
         suffix = uuid4().hex[:12]
         steps = row["stepsJson"]
         feedback = {}
+        memory = ""
+        tried_dead_ends: list[str] = []
+        step_meta: list[dict] = []
+        last_appended = False
+        dead_end_actions = set()
+        same_action_count = Counter()
+        seen_states = set()
         failures = 0
         consecutive_sleeps = stagnation_rejects = 0
         unchanged_turns = unchanged_reloads = 0
@@ -237,10 +268,46 @@ class Recording:
             # Playwright renumbers refs on reload even when the page is identical.
             stable_snapshot = re.sub(r"\[ref=(?:f\d+)?e\d+\]", "[ref]", snapshot)
             state = (route, hashlib.sha256(stable_snapshot.encode("utf-8")).digest())
+            if last_appended:
+                last = step_meta[-1]
+                last["state_after"] = state
+                if browser.wrote:
+                    # The browser's write flag is sticky and can first appear during observation.
+                    last["prunable"] = False
+                # Unchanged snapshots (including redacted form inputs) are not backtracks.
+                pruned = (
+                    _prune_backtrack(row, step_meta, pending) if state != previous_state else []
+                )
+                if pruned:
+                    first = pruned[0]
+                    dead_end_actions.add(
+                        (first["source_step_no"], first["state_before"], first["action_sig"])
+                    )
+                    names = " → ".join(meta["step_name"] for meta in pruned[:4])
+                    summary = f"在 {route} 尝试「{names}」后回到原页面，目标不在此路径"
+                    if summary in tried_dead_ends:
+                        tried_dead_ends.remove(summary)
+                    tried_dead_ends.append(summary)
+                    del tried_dead_ends[:-12]
+                    feedback.update(
+                        loopDetected=True,
+                        prunedSteps=len(pruned),
+                        hint="刚才的操作折返回到了原页面状态，已自动移除该无效路径并记入 "
+                        "triedDeadEnds。请勿重复同一路径，改查当前页其他控件（如总开关/折叠面板）或同级菜单",
+                    )
+                elif last_action != "sleep" and (
+                    state not in seen_states
+                    or last_action.startswith("assert_")
+                    or (
+                        len(step_meta) > 1
+                        and last["source_step_no"] > step_meta[-2]["source_step_no"]
+                    )
+                ):
+                    stagnation_rejects = 0
+                last_appended = False
+            seen_states.add(state)
             if state != previous_state:
                 unchanged_turns = unchanged_reloads = 0
-                if last_action and last_action != "sleep":
-                    stagnation_rejects = 0
             elif last_action:
                 unchanged_turns += 1
                 if last_action == "reload":
@@ -251,7 +318,18 @@ class Recording:
                     )
             # Rejected proposals and exclusions do not execute a browser action.
             previous_state, last_action = state, None
-            answer = await self.ask(case, row, phase="record", snapshot=snapshot, feedback=feedback)
+            answer = await self.ask(
+                case,
+                row,
+                phase="record",
+                snapshot=snapshot,
+                feedback=feedback,
+                memory=memory,
+                triedDeadEnds=tried_dead_ends,
+            )
+            note = answer.get("memory")
+            if isinstance(note, str) and note.strip():
+                memory = self.clean(note.strip())[:500]
             if answer.get("done") is True:
                 _complete(row)
                 return
@@ -271,7 +349,8 @@ class Recording:
                 mapping["expectationCoverage"].append(
                     dict(quote=quote, status="excluded", stepOrder=None, reason=reason)
                 )
-                row["limitations"].append(reason)
+                if reason not in row["limitations"]:
+                    row["limitations"].append(reason)
                 continue
             step = dict(
                 answer["step"], orderNo=len(steps) + 1, enabled=True, continueOnFailure=False
@@ -281,16 +360,54 @@ class Recording:
                 raise Blocked("environment", "独立回放必须从打开测试页面开始")
             if quote and not keyword.startswith("assert_"):
                 raise ValueError
-            if (keyword == "sleep" and consecutive_sleeps >= 2) or (
-                keyword == "reload" and unchanged_turns >= 2 and unchanged_reloads > 0
+            label = answer.get("semanticLabel", "")
+            key = (route, answer.get("containerMarker", ""), label)
+            cached = self.cache.get(key)
+            if cached and (
+                not step.get("locatorValue") or all(step.get(k) == v for k, v in cached.items())
             ):
+                step.update(cached)
+                row["metrics"]["cacheHits"] += 1
+            if "saveTo" in step:
+                step["saveTo"] = normalize_save_to(step, field_path="step")
+            action_sig = (
+                route,
+                keyword,
+                str(step.get("locatorType") or ""),
+                str(step.get("locatorValue") or ""),
+            )
+            exploratory = not (quote or step.get("saveTo") or keyword.startswith("assert_"))
+            repeated_dead_end = exploratory and (index, state, action_sig) in dead_end_actions
+            count_action = exploratory and keyword in {"click", "dblclick", "reload"}
+            action_key = (index, *action_sig)
+            loop_detected = repeated_dead_end or (
+                count_action and same_action_count[action_key] >= 3
+            )
+            too_many_sleeps = keyword == "sleep" and consecutive_sleeps >= 2
+            unchanged_reload = (
+                keyword == "reload" and unchanged_turns >= 2 and unchanged_reloads > 0
+            )
+            if loop_detected or too_many_sleeps or unchanged_reload:
                 stagnation_rejects += 1
                 if stagnation_rejects >= 3:
                     raise Blocked(
                         "test_data",
-                        "页面连续等待无变化，请检查是否进入错误菜单或在重试时补充入口提示",
+                        "探索多次进入相同无效路径且未找到目标控件，请检查功能步骤描述或在重试时补充探索提示"
+                        if loop_detected
+                        else "页面连续等待无变化，请检查是否进入错误菜单或在重试时补充入口提示",
                     )
-                if keyword == "sleep":
+                if loop_detected:
+                    feedback = dict(
+                        loopDetected=True,
+                        stagnated=True,
+                        hint=(
+                            "该操作先前已尝试并折返到原页面，禁止重复执行；"
+                            "请检查当前页面其他控件或同级菜单，若确认不存在再报告阻塞"
+                            if repeated_dead_end
+                            else "当前功能步骤已执行三次相同操作，禁止重复执行；请检查其他控件或同级菜单"
+                        ),
+                    )
+                elif too_many_sleeps:
                     feedback = {
                         "stagnated": True,
                         "consecutiveSleeps": consecutive_sleeps,
@@ -302,17 +419,8 @@ class Recording:
                         stagnated=True, unchangedTurns=unchanged_turns, hint=STAGNATION_HINT
                     )
                 continue
-            label = answer.get("semanticLabel", "")
-            key = (route, answer.get("containerMarker", ""), label)
-            cached = self.cache.get(key)
-            if cached and (
-                not step.get("locatorValue") or all(step.get(k) == v for k, v in cached.items())
-            ):
-                step.update(cached)
-                row["metrics"]["cacheHits"] += 1
-            if "saveTo" in step:
-                step["saveTo"] = normalize_save_to(step, field_path="step")
             _yaml([dict(row, stepsJson=steps + [step])])
+            wrote_before = browser.wrote
             result = await self.act(browser, step, suffix, case_id=case["caseId"])
             last_action = keyword
             consecutive_sleeps = consecutive_sleeps + 1 if keyword == "sleep" else 0
@@ -328,9 +436,23 @@ class Recording:
                 if browser.wrote:
                     raise Blocked("test_data", "已提交，请查证结果后再试")
                 continue
+            if count_action:
+                same_action_count[action_key] += 1
             if label and "locatorValue" in step:
                 pending[key] = (step["orderNo"], step["locatorValue"])
             failures = 0
+            step_wrote = bool(result.get("wrote")) or (not wrote_before and browser.wrote)
+            step_meta.append(
+                dict(
+                    state_before=state,
+                    state_after=None,
+                    source_step_no=index,
+                    action_sig=action_sig,
+                    step_name=str(step.get("stepName") or keyword),
+                    prunable=exploratory and not step_wrote and keyword != "open",
+                )
+            )
+            last_appended = True
             steps.append(step)
             mapping["mappedStepOrders"].append(len(steps))
             if quote:

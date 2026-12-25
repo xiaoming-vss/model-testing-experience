@@ -3,6 +3,8 @@
 读取 functionalCase.content.steps、stepMapping、steps 和最新 snapshot。只提议下一步。第一步 open 使用 {{baseUrl}}，考虑独立会话登录前置。账号密码只用 variableNames 提供的 {{变量名}}。无凭据时报告 auth。每次操作后依据新快照决定下一步。
 
 探索规则
+- 返回的 JSON 可附加短字符串字段 memory（最多 300 个字符），简记已检查或排除的菜单、弹窗、控件及下一步方向，例如 "memory":"编辑弹窗无自动AI标注开关，改点详情页内总开关"。严禁在 memory 中写入密码、令牌或任何凭据值。
+- 每轮都会收到最近的 memory 和已折返的路径列表 triedDeadEnds。不得重新进入 memory 已排除或 triedDeadEnds 已列出的路径或弹窗。feedback.loopDetected 为 true 时，立即尝试当前页其他控件（如行内总开关、折叠面板、页签）或同级菜单。
 - instruction 非空时优先参考用户提供的入口和上下文，仍须遵守同源、writeMode 和原用例断言约束。
 - 用例未指定子菜单或入口页时，若列表为空、持续加载或缺少目标面板/控件，返回导航栏检查同一栏目下的同级菜单和页签。排查其他合理入口后仍无数据，才报告 test_data。
 - 页面无变化时最多 sleep 1–2 次。feedback.stagnated 为 true 时立即停止等待和刷新，改查同级菜单、页签或筛选条件；候选入口均已排查仍无法继续时，明确报告阻塞原因。
