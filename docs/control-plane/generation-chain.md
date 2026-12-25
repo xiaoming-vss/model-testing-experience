@@ -41,7 +41,7 @@
 
 历史需求关联阶段 `historical_requirement_relations` 位于 `requirement_analysis` 链，只接受已采用的材料整理作为本次需求上游。控制面按项目流式查询各迭代的已采用整理条目，每个本次功能最多取五个匹配项，另补命中功能的页面入口和功能目标与背景，每类最多三条。业务相关性、明确的需求 ID 和已采用的历史关联提供排序依据。每次派发冻结条目和可引用的已确认关系。Worker 以独立尝试运行关联 Skill，回传结果进入候选和采用。候选与当前内容读取通过 `materialContent` 返回同一份冻结输入，供 Studio 还原条目原文。功能测试范围分析及测试点各自使用既有来源。详见 [ADR 0028](adr/0028-historical-requirement-relations-stage.md)。
 
-历史用例核验阶段 `historical_test_case_verification` 读取当前采用的关联结果。可从关联候选使用「采用并核验历史用例」继续，也可在关联采用后单独发起。沿用规则保留在历史需求关联；纯补充只生成新增行为的补测测试点；变更、替代和取消才匹配历史功能用例。每条补测测试点用一句话表达验证目标和必要条件，依据取自关联规则影响项。控制面按新旧规则短语和同一字段的多词证据分级筛选，冻结入选的有效功能用例和正文快照，每批最多六条。检索策略见 [ADR 0060](adr/0060-history-retrieval.md)。同一用例合并全部匹配规则和命中步骤，只进入一个批次。命中内容与完整快照一致时首轮直接提供全文，其他片段按需补读。Worker 根据原验证目标能否保留区分修改和失效，仅允许对全文建议失效，并在独立复核中检查取消依据。见 [ADR 0063](adr/0063-history-goal-continuity.md)。补测在所有批次完成后统一规划及独立复核，按规则挂回首批。见 [ADR 0061](adr/0061-history-case-review.md)。新运行对最终需修改项生成完整草稿，独立复核后与核验结果一起保存。编辑仅保存候选，采用核验仅选定下游输入。正式审核和入库见 [ADR 0069](adr/0069-functional-change-list.md)。候选与当前内容读取通过 `materialContent` 返回同一份冻结输入，供 Studio 还原规则原文和用例全文。详见 [ADR 0029](adr/0029-historical-test-case-verification-stage.md) 与 [ADR 0030](adr/0030-historical-supplemental-test-points.md)。
+历史用例核验阶段 `historical_test_case_verification` 读取当前采用的关联结果。可从关联候选使用「采用并核验历史用例」继续，也可在关联采用后单独发起。沿用规则保留在历史需求关联；纯补充只生成新增行为的补测测试点；变更、替代和取消才匹配历史功能用例。每条补测测试点用一句话表达验证目标和必要条件，依据取自关联规则影响项。控制面按新旧规则短语和同一字段的多词证据分级筛选，冻结入选的有效功能用例和正文快照，每批最多六条。检索策略见 [ADR 0060](adr/0060-history-retrieval.md)。同一用例合并全部匹配规则和命中步骤，只进入一个批次。命中内容与完整快照一致时首轮直接提供全文，其他片段按需补读。Worker 根据原验证目标能否保留区分修改和失效，仅允许对全文建议失效，并在独立复核中检查取消依据。见 [ADR 0063](adr/0063-history-goal-continuity.md)。补测在所有批次完成后统一规划及独立复核，按规则挂回首批。见 [ADR 0061](adr/0061-history-case-review.md)。新运行对最终需修改项生成完整草稿，独立复核后与核验结果一起保存。编辑仅保存候选，采用核验仅选定下游输入。历史变更由完整用例统一处理，见 [ADR 0069](adr/0069-functional-change-list.md) 和[分批导入规则](adr/0095-functional-selective-batch-import.md)。候选与当前内容读取通过 `materialContent` 返回同一份冻结输入，供 Studio 还原规则原文和用例全文。详见 [ADR 0029](adr/0029-historical-test-case-verification-stage.md) 与 [ADR 0030](adr/0030-historical-supplemental-test-points.md)。
 
 功能链使用材料整理的当前内容或显式选择的候选。测试点和完整用例沿用对应来源快照。API 新提取输入来自已采用接口清单的锁定定义，已有提取和设计的下游按所选产物冻结的来源核验。UI 输入冻结仓库画像、提交和选中的正式功能用例。运行开始后，上游变化不会修改本次输入。再次采用或导入时也只校验该内容自身的冻结来源，不追随当前上游。多上游同时参与生成时，若各来源不属于同一完整分支，服务拒绝并提示用试生成选择一致的一组候选。功能关系图使用当前完整用例来源，独立任务保留原有关系图流程。
 
@@ -49,11 +49,13 @@
 
 完整用例可选读取当前采用的历史用例核验。控制面冻结其结论和核验用例快照，校验其与功能测试点来自同一材料分支。Worker 先归并双来源测试点，按复用原文、修改草稿核对覆盖，失效建议不抵扣新目标。候选的 `cases` 保存新编用例，`historicalCaseFindings` 保存与本次核验相关的三类处理结论，全部复用时允许零条新用例。见 [ADR 0038](adr/0038-plan-complete-cases-with-history.md)。
 
-带可审核原文的完整用例在预览与提交时须发送相同的 `functionReview`。新增键为 `new:<原始数组下标>`，历史键为 `history:<用例编号>`。每条选择 `confirm` 或 `reject`，至少确认一项。历史结论携带 `original`、规则和修改项的 `draft`。服务端复核冻结来源和当前用例正文，修改保留原编号及测试集，失效保留执行记录，复用只记引用。被拒绝项不会写入，界面提示核查拒绝项涉及的覆盖。入库前选择在当前工作台暂存，入库后通过当前版本读取回执。见 [ADR 0069](adr/0069-functional-change-list.md)。
+同一份已采用的完整用例可分批导入。按 [ADR 0095](adr/0095-functional-selective-batch-import.md)，先从 `GET /stages/detailed_cases/current` 读取 `importedFunctionKeys`，其中包含该需求下同一功能候选各批回执的已导入键。预览与提交传相同的 `selectedFunctionKeys`，只选本批要导入的条目。新增用 `new:<idx>`（原始 `cases` 数组下标），历史变更用 `history:<caseId>`（正式用例编号）。只有纯新增候选可省略选择，默认导入剩余新增用例。存在历史结论时省略选择会返回 HTTP 400。批内重复选键返回 HTTP 400，选中已导入项返回 HTTP 409。预览令牌绑定本批选择和累计已导入键，改选或其他批次先提交后须重新预览。
+
+历史结论携带 `original`、规则和修改项的 `draft`。控制面按 [ADR 0069](adr/0069-functional-change-list.md) 锁定本批选中的历史用例并复核冻结快照。修改保留原编号及测试集，失效保留执行记录，复用只记引用。任一项校验或写入失败均回滚本批。未选项可留待下次导入。
 
 新派发在有关联核验或本需求有有效正式用例时，额外冻结 `historyCasePlanning.currentCases`。当只有本需求正式用例时，规划输入没有 `input` 和 `verification`。本需求命中以 `origin=current` 和 `decision=reuse` 返回，预览和导入重新检查同一需求、项目、用例编号与正文。复用和新增可以落入同一测试集回执，`reusedCaseIds` 不计入写入数量，不能同时覆盖复用的用例。
 
-完整用例的 `retentionReview.hold` 为真时，原建议失效转为 `needs_confirmation`，保留原核验依据，禁止该编号参与审核导入。原库引用、核验结论不能由编辑候选修改，修改草稿可编辑。旧快照没有 `currentCases` 且所有历史结论都没有 `original` 和 `draft` 时，即使上游核验版本是 0.3，也只校验冻结结论并允许导入新编用例，历史结论只读。见 [ADR 0070](adr/0070-functional-coverage-reconciliation.md)。
+完整用例的 `retentionReview.hold` 为真时，原建议失效转为 `needs_confirmation`，保留原核验依据，该编号不能加入导入批次。原库引用、核验结论不能由编辑候选修改，修改草稿可编辑。旧快照没有 `currentCases` 且所有历史结论都没有 `original` 和 `draft` 时，即使上游核验版本是 0.3，也只校验冻结结论并允许导入新编用例，历史结论只读。见 [ADR 0070](adr/0070-functional-coverage-reconciliation.md)。
 
 按 [ADR 0071](adr/0071-independent-coverage.md)，完整用例可记录独立分支的联合覆盖及执行说明。控制面核对每个成员的有效身份、来源和实际步骤，校验待确认材料条目。原冻结条件仅在其依据全部为未确认材料且无已确认预期时可标记为待确认，证据必须为空。编辑候选不能修改分组与待确认提示。
 

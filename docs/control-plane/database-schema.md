@@ -184,7 +184,7 @@ python3 scripts/manage.py db prune-nodes --days 30 --batch 100
 - `ai_generation_attempts`：阶段内的生成、修订或人工编辑尝试，保存冻结输入、输出、错误和可选执行关联；人工编辑可以没有 Worker 队列。UI 元素采集尝试可有独立的 `ui_browser_credentials` 加密字段，终止时清除。
 - `ai_generate_imports` 和 `ai_generate_import_requests`：正式资产导入的自包含来源回执及幂等请求，不依赖生成任务或尝试继续存在。
 
-完整用例审核结果与历史操作明细存放在 `ai_generate_imports.source_snapshot_json` 的 `functionReview`、`historyActions`。旧 `ai_generation_review_receipts` 中的 case_applied 和 case_kept 回执仅用于历史审计。见 [ADR 0069](adr/0069-functional-change-list.md)。
+完整用例每批导入在 `ai_generate_imports.source_snapshot_json` 中用 `importedKeys` 保存本批已导入的变更键，用 `historyActions` 保存历史操作明细。按 `(requirement_id, kind="function", source_candidate_id)` 汇总所有回执的键并去重，得到 `CurrentStageView.importedFunctionKeys`。旧回执中的 `functionReview` 保留供审计，仅在缺少 `importedKeys` 时只读提取值为 `"confirm"` 的键。旧 `ai_generation_review_receipts` 中的 `case_applied` 和 `case_kept` 回执仅用于历史审计。见 [ADR 0095](adr/0095-functional-selective-batch-import.md) 和 [ADR 0069](adr/0069-functional-change-list.md)。
 
 预发布单基线包含 `requirement_generation_chains`、`ai_generation_candidates`、`ai_generation_stage_contents` 和 `ai_generation_review_receipts`，用于多候选和唯一当前内容。候选以 `(stage_id, origin_attempt_id)` 防止同一尝试重复入池，当前内容以阶段及 `(chain_id, stage)` 保证唯一，并保留空槽令牌；`source_candidate_id` 是阶段本地采用指针，采用和导入只校验该内容自身的冻结来源闭包，不要求上游阶段当前指针一致。材料、功能、API、UI 和画像候选的公开读取、派发、采用及清空入口已接入。
 
