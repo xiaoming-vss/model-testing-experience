@@ -257,6 +257,7 @@ class Recording:
         last_appended = False
         dead_end_actions = set()
         same_action_count = Counter()
+        recent_inputs: set[tuple[str, str, str, str]] = set()
         seen_states = set()
         failures = 0
         consecutive_sleeps = stagnation_rejects = 0
@@ -378,10 +379,19 @@ class Recording:
             )
             exploratory = not (quote or step.get("saveTo") or keyword.startswith("assert_"))
             repeated_dead_end = exploratory and (index, state, action_sig) in dead_end_actions
+            input_sig = (
+                route,
+                str(step.get("locatorType") or ""),
+                str(step.get("locatorValue") or ""),
+                str(step.get("operationValue") or ""),
+            )
+            repeated_input = exploratory and keyword == "input" and input_sig in recent_inputs
             count_action = exploratory and keyword in {"click", "dblclick", "reload"}
             action_key = (index, *action_sig)
-            loop_detected = repeated_dead_end or (
-                count_action and same_action_count[action_key] >= 3
+            loop_detected = (
+                repeated_dead_end
+                or repeated_input
+                or (count_action and same_action_count[action_key] >= 3)
             )
             too_many_sleeps = keyword == "sleep" and consecutive_sleeps >= 2
             unchanged_reload = (
@@ -401,7 +411,10 @@ class Recording:
                         loopDetected=True,
                         stagnated=True,
                         hint=(
-                            "该操作先前已尝试并折返到原页面，禁止重复执行；"
+                            "该输入框已填入相同值（快照中显示为 <filled>），禁止重复 input；"
+                            "请继续填写下一个字段或点击按钮"
+                            if repeated_input
+                            else "该操作先前已尝试并折返到原页面，禁止重复执行；"
                             "请检查当前页面其他控件或同级菜单，若确认不存在再报告阻塞"
                             if repeated_dead_end
                             else "当前功能步骤已执行三次相同操作，禁止重复执行；请检查其他控件或同级菜单"
@@ -438,6 +451,10 @@ class Recording:
                 continue
             if count_action:
                 same_action_count[action_key] += 1
+            if keyword == "input":
+                recent_inputs.add(input_sig)
+            elif keyword in {"open", "reload", "click", "dblclick", "press", "clear"}:
+                recent_inputs.clear()
             if label and "locatorValue" in step:
                 pending[key] = (step["orderNo"], step["locatorValue"])
             failures = 0

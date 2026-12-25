@@ -307,7 +307,12 @@ class RecordedBrowser(SurfaceBrowser):
         raw = await self._call("browser_snapshot")
         snapshot = raw.split("### Events", 1)[0].split("### Ran Playwright code", 1)[0]
         snapshot = re.sub(r"(Page URL: [^?#\n]+)[?#][^\n]*", r"\1", snapshot)
-        snapshot = re.sub(r"(textbox.*?\[ref=[^\]]+\]:).*", r"\1", snapshot)
+        snapshot = re.sub(
+            r"""(textbox.*?\[ref=[^\]]+\]:)[ \t]*(?!(?:""|'')?[ \t]*$)\S.*""",
+            r"\1 <filled>",
+            snapshot,
+            flags=re.MULTILINE,
+        )
         return self.redact(snapshot)[:16000]
 
     async def finish(self) -> None:

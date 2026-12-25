@@ -272,6 +272,49 @@ class RecordedTests(unittest.TestCase):
         self.assertEqual(row["stepMapping"][0]["mappedStepOrders"], [1])
         self.client.post.assert_not_called()
 
+    def test_duplicate_input_on_same_field_is_rejected_until_value_or_form_changes(self):
+        tenant = dict(
+            sourceStepNo=1,
+            semanticLabel="租户名",
+            containerMarker="登录",
+            step=dict(
+                keyword="input",
+                stepName="输入租户名",
+                locatorType="placeholder",
+                locatorValue="请输入租户名",
+                operationValue="zata",
+            ),
+        )
+        username = dict(
+            sourceStepNo=1,
+            semanticLabel="用户名",
+            containerMarker="登录",
+            step=dict(
+                keyword="input",
+                stepName="输入用户名",
+                locatorType="placeholder",
+                locatorValue="请输入用户名",
+                operationValue="admin",
+            ),
+        )
+        self.browser.observe.side_effect = [
+            "首页",
+            'textbox "请输入租户名" [ref=e1]',
+            'textbox "请输入租户名" [ref=e1]: <filled>',
+            'textbox "请输入租户名" [ref=e1]: <filled>',
+            'textbox "请输入租户名" [ref=e1]: <filled>\ntextbox "请输入用户名" [ref=e2]: <filled>',
+            "首页名称：甲",
+        ]
+        (row,) = self.execute([OPEN, tenant, tenant, username, ASSERT, DONE])
+        self.assertEqual(row["status"], "verified")
+        feedback = self.prompt_payload(3)["feedback"]
+        self.assertTrue(feedback["loopDetected"])
+        self.assertIn("<filled>", feedback["hint"])
+        self.assertEqual(
+            [s["stepName"] for s in row["stepsJson"]],
+            ["打开", "输入租户名", "输入用户名", "验证"],
+        )
+
     def test_fourth_identical_action_is_rejected_despite_snapshot_drift(self):
         for action in (EDIT, dict(EDIT, step=dict(EDIT["step"], keyword="dblclick")), RELOAD):
             with self.subTest(keyword=action["step"]["keyword"]):
@@ -571,8 +614,22 @@ class BrowserTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(browser._code.call_args.args[1]["step"]["operationValue"], "Secret42!")
         self.assertEqual(step["operationValue"], "{{password}}")
         browser._require_origin = AsyncMock()
-        browser._call = AsyncMock(return_value="Secret42! Secret42%21")
-        self.assertNotIn("Secret42", await browser.observe())
+        browser._call = AsyncMock(
+            return_value=(
+                'textbox "请输入租户名" [active] [ref=e5]: zata\n'
+                'textbox "请输入用户名" [ref=e6]\n'
+                'textbox "请输入密码" [ref=e7]: Secret42!\n'
+                'textbox "备注" [ref=e8]: ""\n'
+                "Secret42! Secret42%21"
+            )
+        )
+        observed = await browser.observe()
+        self.assertNotIn("Secret42", observed)
+        self.assertNotIn("zata", observed)
+        self.assertIn('textbox "请输入租户名" [active] [ref=e5]: <filled>', observed)
+        self.assertIn('textbox "请输入用户名" [ref=e6]\n', observed)
+        self.assertIn('textbox "请输入密码" [ref=e7]: <filled>', observed)
+        self.assertIn('textbox "备注" [ref=e8]: ""', observed)
         with self.assertRaises(Blocked):
             await browser.perform(
                 dict(keyword="open", operationValue="https://other.org"), client, "/resolve"
