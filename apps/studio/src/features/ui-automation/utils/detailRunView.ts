@@ -9,9 +9,10 @@
  * 不要在组件里写死颜色。
  */
 
-import type { UiTestCaseRun, UiTestCaseRunStepResult, UiTestSuiteRunSummary } from '@/services/api'
+import type { UiScreenshotPolicy, UiTestCaseRun, UiTestCaseRunStepResult, UiTestSuite, UiTestSuiteRunSummary } from '@/services/api'
 import { isRunPollingStatus, runStatusMeta } from '@/domain/runs/status'
 import { compareByOrderNo } from '@/shared/utils/order'
+import { DEFAULT_UI_TEST_SUITE_RUN_CONFIG, formatUiScreenshotPolicy } from '../constants/defaultRunConfig'
 
 
 /** 九色盘里本页用到的色调，对应 `.tone-green` 等类名。 */
@@ -296,4 +297,49 @@ export function buildUiRunMetrics(run?: UiTestCaseRun | null): UiRunMetric[] {
       tone: failedCount > 0 ? 'red' : undefined,
     },
   ]
+}
+
+const VALID_SCREENSHOT_POLICIES = new Set<UiScreenshotPolicy>(['on_failure', 'after_each_step', 'never'])
+
+function asPositiveNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined
+}
+
+function asScreenshotPolicy(value: unknown): UiScreenshotPolicy | undefined {
+  return typeof value === 'string' && VALID_SCREENSHOT_POLICIES.has(value as UiScreenshotPolicy)
+    ? (value as UiScreenshotPolicy)
+    : undefined
+}
+
+export type UiReplayConfig = {
+  viewportWidth: number
+  viewportHeight: number
+  viewportText: string
+  screenshotText: string
+}
+
+/** 回放舞台的视口与截图策略优先取本次运行快照，尚未运行时回退到当前测试集配置。 */
+export function resolveUiReplayConfig(run?: UiTestCaseRun | null, suite?: UiTestSuite | null): UiReplayConfig {
+  const snapshotSuite = run?.snapshot?.suite && typeof run.snapshot.suite === 'object'
+    ? (run.snapshot.suite as Record<string, unknown>)
+    : undefined
+  const viewportWidth =
+    asPositiveNumber(snapshotSuite?.viewportWidth) ??
+    asPositiveNumber(suite?.viewportWidth) ??
+    DEFAULT_UI_TEST_SUITE_RUN_CONFIG.viewportWidth!
+  const viewportHeight =
+    asPositiveNumber(snapshotSuite?.viewportHeight) ??
+    asPositiveNumber(suite?.viewportHeight) ??
+    DEFAULT_UI_TEST_SUITE_RUN_CONFIG.viewportHeight!
+  const policy =
+    asScreenshotPolicy(snapshotSuite?.screenshotPolicy) ??
+    asScreenshotPolicy(suite?.screenshotPolicy) ??
+    DEFAULT_UI_TEST_SUITE_RUN_CONFIG.screenshotPolicy
+
+  return {
+    viewportWidth,
+    viewportHeight,
+    viewportText: `${viewportWidth}×${viewportHeight}`,
+    screenshotText: formatUiScreenshotPolicy(policy),
+  }
 }

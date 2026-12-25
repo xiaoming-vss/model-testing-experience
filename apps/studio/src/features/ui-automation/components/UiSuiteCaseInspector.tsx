@@ -14,8 +14,8 @@ import { useUiCaseDebug } from '../hooks/useUiCaseDebug'
 import { useUiCaseDraft } from '../hooks/useUiCaseDraft'
 import { useUiCaseSteps } from '../hooks/useUiCaseSteps'
 import type { UiEnvironment } from '../hooks/useUiEnvironment'
-import type { UiSuiteItemView, UiTestCase } from '../types'
-import { buildUiStepSnapshots } from '../utils/detailRunView'
+import type { UiSuiteItemView, UiTestCase, UiTestSuite } from '../types'
+import { buildUiStepSnapshots, resolveUiReplayConfig } from '../utils/detailRunView'
 import { UI_TEMPLATE_FIELD_LABELS } from '../utils/detailView'
 import type { UiStepCategoryFilter } from '../utils/stepCategory'
 import { parseStepsJson, serializeSteps, type UiTestCaseFormValues } from '../utils/uiTestCaseEditor'
@@ -168,6 +168,7 @@ function WorkbenchHeader({
 
 type WorkbenchProps = {
   selected: UiSuiteItemView
+  suite?: UiTestSuite
   caseData: UiTestCase
   environment: UiEnvironment
   canExecute: boolean
@@ -179,7 +180,7 @@ type WorkbenchProps = {
 }
 
 function SuiteCaseWorkbench({
-  selected, caseData, environment, canExecute, suiteDisabled, transitionDir, onToggleEnabled, onRemoveItem, onRunError,
+  selected, suite, caseData, environment, canExecute, suiteDisabled, transitionDir, onToggleEnabled, onRemoveItem, onRunError,
 }: WorkbenchProps) {
   const [activeTab, setActiveTab] = useState<WorkbenchTab>('steps')
   const [filterCategory, setFilterCategory] = useState<UiStepCategoryFilter>('all')
@@ -192,7 +193,8 @@ function SuiteCaseWorkbench({
   const draft = useUiCaseDraft()
   const { caseForm, watchedSteps, templatePickerTarget: target } = draft
   const steps = useUiCaseSteps(draft, writable)
-  const debug = useUiCaseDebug(environment, caseData.caseId, onRunError)
+  const debug = useUiCaseDebug(environment, caseData.caseId, onRunError, suite?.suiteId ?? selected.suiteId)
+  const replayConfig = resolveUiReplayConfig(debug.currentRun, suite)
 
   const snapshots = useMemo(() => buildUiStepSnapshots(debug.currentRun?.stepResults ?? []), [debug.currentRun?.stepResults])
   const runKey = debug.currentRun?.runId ?? ''
@@ -311,7 +313,7 @@ function SuiteCaseWorkbench({
       </div>
 
       <div className="min-h-0 flex-1 overflow-auto p-5" hidden={activeTab !== 'replay'}>
-        <UiRunReplayStage run={debug.currentRun} snapshots={snapshots} activeIndex={safeSnapshotIdx} viewportText="1440×900" viewportWidth={1440} viewportHeight={900} screenshotText="逐步截图" onActiveIndexChange={setActiveSnapshotIdx} />
+        <UiRunReplayStage run={debug.currentRun} snapshots={snapshots} activeIndex={safeSnapshotIdx} {...replayConfig} onActiveIndexChange={setActiveSnapshotIdx} />
       </div>
       <div className="min-h-0 flex-1 overflow-auto p-5" hidden={activeTab !== 'logs'}>
         <UiRunConsoleCard run={debug.currentRun} refreshing={debug.uiTestCaseRunQuery.isFetching} onRefresh={() => void debug.handleRefreshUiRunDetail()} canStop={canExecute} />
@@ -336,6 +338,7 @@ function SuiteCaseWorkbench({
 
 type Props = {
   selected?: UiSuiteItemView
+  suite?: UiTestSuite
   environment: UiEnvironment
   canExecute: boolean
   disabled: boolean
@@ -345,7 +348,7 @@ type Props = {
   onRunError: (error: Error) => void
 }
 
-export function UiSuiteCaseInspector({ selected, environment, canExecute, disabled, transitionDir, onToggleEnabled, onRemoveItem, onRunError }: Props) {
+export function UiSuiteCaseInspector({ selected, suite, environment, canExecute, disabled, transitionDir, onToggleEnabled, onRemoveItem, onRunError }: Props) {
   const activeCaseId = selected?.caseId ?? ''
   const caseQuery = useQuery({
     queryKey: ['uiCase', activeCaseId],
@@ -379,6 +382,7 @@ export function UiSuiteCaseInspector({ selected, environment, canExecute, disabl
     <SuiteCaseWorkbench
       key={caseQuery.data.caseId}
       selected={selected}
+      suite={suite}
       caseData={caseQuery.data}
       environment={environment}
       canExecute={canExecute}

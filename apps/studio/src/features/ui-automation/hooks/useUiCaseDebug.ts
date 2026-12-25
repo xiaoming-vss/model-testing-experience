@@ -16,6 +16,7 @@ export function useUiCaseDebug(
   environment: UiEnvironment,
   activeCaseId: string,
   handleRunError: (error: Error) => void,
+  suiteId?: string,
 ) {
   const { queryClient, resolvedEnvironmentId } = environment
   const [selectedRunId, setSelectedRunId] = useState('')
@@ -74,7 +75,9 @@ export function useUiCaseDebug(
         throw new Error('请先选择 UI 环境')
       }
 
-      const body = { environmentId: resolvedEnvironmentId }
+      const body = suiteId
+        ? { environmentId: resolvedEnvironmentId, suiteId }
+        : { environmentId: resolvedEnvironmentId }
       let runId = ''
       try {
         const stream = await startDebugStream<UiTestCaseRun>('ui-case', activeCaseId, body, (event) => {

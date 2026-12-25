@@ -1,3 +1,4 @@
+import * as debugStreamModule from '@/domain/runs/startDebugStream'
 import { UiTestSuiteCasePage } from '@/features/ui-automation/pages/UiTestSuiteCasePage'
 import { api, ApiError } from '@/services/api'
 import { TestThemeProvider as ThemeProvider } from '@/test/TestThemeProvider'
@@ -169,5 +170,49 @@ it('左侧队列拖拽重排与开关生效，右侧支持原地编辑步骤并�
   await user.click(screen.getByRole('button', { name: /保存步骤/ }))
   await waitFor(() => expect(saveCase).toHaveBeenCalled())
   expect(saveCase.mock.calls[0][1].stepsJson?.[0]?.stepName).toBe('原地修改后的登录页')
+  client.clear()
+})
+
+it('独立调试运行携带当前测试集 suiteId，回放舞台展示真实视口与截图策略', async () => {
+  vi.spyOn(api, 'getUiTestSuite').mockResolvedValue({
+    name: '冒烟',
+    projectId: 'project-1',
+    suiteId: 'suite-1',
+    itemCount: 2,
+    viewportWidth: 1280,
+    viewportHeight: 720,
+    screenshotPolicy: 'after_each_step',
+  })
+  const startStream = vi.spyOn(debugStreamModule, 'startDebugStream').mockResolvedValue({
+    initial: {
+      runId: 'debug-run-1',
+      caseId: 'case-1',
+      suiteId: 'suite-1',
+      status: 'running',
+      snapshot: {
+        suite: { viewportWidth: 1280, viewportHeight: 720, screenshotPolicy: 'after_each_step' },
+      },
+      stepResults: [],
+    },
+    activate: vi.fn(),
+    abort: vi.fn(),
+  })
+  const { client } = renderPage()
+  await screen.findByText('冒烟')
+
+  const debugButton = await screen.findByRole('button', { name: /独立调试运行/ })
+  await waitFor(() => expect(debugButton).toBeEnabled())
+  await userEvent.setup().click(debugButton)
+
+  await waitFor(() =>
+    expect(startStream).toHaveBeenCalledWith(
+      'ui-case',
+      'case-1',
+      { environmentId: 'env-ui-1', suiteId: 'suite-1' },
+      expect.any(Function),
+    ),
+  )
+  expect(screen.getByText('1280×720')).toBeInTheDocument()
+  expect(screen.getByText('每个步骤后截图')).toBeInTheDocument()
   client.clear()
 })

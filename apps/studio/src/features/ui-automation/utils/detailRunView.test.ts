@@ -8,6 +8,7 @@ import {
   formatUiRunRelativeTime,
   getUiRunTone,
   getUiSuiteReadiness,
+  resolveUiReplayConfig,
 } from './detailRunView'
 
 const stepResults = [
@@ -92,5 +93,38 @@ describe('UI 运行视图数据', () => {
     expect(formatUiRunLogTime('2026-09-23T02:42:01.120Z')).toMatch(/^\d{2}:\d{2}:\d{2}\.120$/)
     expect(getUiRunTone('success')).toBe('green')
     expect(getUiRunTone('canceled')).toBe('slate')
+  })
+
+  it('回放视口与截图策略优先取本次运行快照，其次回退到测试集配置与默认值', () => {
+    expect(
+      resolveUiReplayConfig(
+        { snapshot: { suite: { viewportWidth: 1280, viewportHeight: 720, screenshotPolicy: 'after_each_step' } } },
+        { name: 'demo', itemCount: 1, viewportWidth: 1440, viewportHeight: 900, screenshotPolicy: 'on_failure' },
+      ),
+    ).toEqual({
+      viewportWidth: 1280,
+      viewportHeight: 720,
+      viewportText: '1280×720',
+      screenshotText: '每个步骤后截图',
+    })
+
+    expect(
+      resolveUiReplayConfig(
+        null,
+        { name: 'demo', itemCount: 1, viewportWidth: 1366, viewportHeight: 768, screenshotPolicy: 'never' },
+      ),
+    ).toEqual({
+      viewportWidth: 1366,
+      viewportHeight: 768,
+      viewportText: '1366×768',
+      screenshotText: '不截图',
+    })
+
+    expect(resolveUiReplayConfig(null, null)).toEqual({
+      viewportWidth: 1440,
+      viewportHeight: 900,
+      viewportText: '1440×900',
+      screenshotText: '失败时截图',
+    })
   })
 })
